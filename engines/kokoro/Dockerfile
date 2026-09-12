@@ -2,7 +2,7 @@ FROM audiobook-engine-base
 
 RUN pip install --no-cache-dir \
         kokoro==0.9.4 "misaki[en]==0.9.4" \
-        soundfile fastapi "uvicorn[standard]"
+        soundfile fastapi "uvicorn[standard]" python-multipart
 
 COPY engines/common /app/common
 COPY engines/kokoro /app/engine_kokoro

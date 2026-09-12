@@ -5,7 +5,8 @@ Every `engines/*/run.py` calls `create_app(backend)` with a concrete
     GET  /health
     GET  /info
     GET  /voices
-    POST /voices        (reference-clip engines only; 404 otherwise)
+    POST /voices        (reference-clip engines only; 405 otherwise)
+    DELETE /voices/{id} (reference-clip engines only; 405 otherwise)
     POST /load
     POST /unload
     POST /synthesize
@@ -21,10 +22,13 @@ import os
 import threading
 import time
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import Response
 
+from common import guard, voices
 from common.audio import pcm16_to_wav_b64, trim_trailing_silence
 from common.backend import EngineBackend
+from common.guard import SynthAttempt
 from common.schemas import (
     HealthResponse,
     InfoResponse,
@@ -45,6 +49,7 @@ class _EngineState:
     def __init__(self, backend: EngineBackend, idle_unload_s: float) -> None:
         self.backend = backend
         self.idle_unload_s = idle_unload_s
+        self.timing_source = backend.info().timing_source
 
         self.status: str = "idle"  # idle | loading | ready | error
         self.loaded = False
@@ -166,17 +171,32 @@ class _EngineState:
             time.sleep(0.2)
         raise TimeoutError("timed out waiting for engine to load")
 
-    def synthesize(self, req: SynthesizeRequest):
+    def synthesize(self, req: SynthesizeRequest) -> guard.GuardOutcome:
         self._touch()
         self.ensure_loaded_blocking()
-        t0 = time.monotonic()
-        with self._synth_lock:
-            result = self.backend.synth(
-                text=req.text, voice=req.voice, speed=req.speed, seed=req.seed
+
+        def attempt(seed: int | None):
+            t0 = time.monotonic()
+            with self._synth_lock:
+                result = self.backend.synth(
+                    text=req.text, voice=req.voice, speed=req.speed, seed=seed
+                )
+            gen_time_s = time.monotonic() - t0
+            return (
+                result,
+                gen_time_s,
+                SynthAttempt(
+                    audio_len=len(result.audio),
+                    sample_rate=result.sample_rate,
+                    words=result.words,
+                ),
             )
-        gen_time_s = time.monotonic() - t0
+
+        outcome = guard.synthesize_with_guard(
+            attempt, req.text, self.timing_source, seed=req.seed
+        )
         self._touch()
-        return result, gen_time_s
+        return outcome
 
 
 def _vram_used_mb() -> float | None:
@@ -197,6 +217,10 @@ def _idle_unload_s_from_env() -> float:
         return 900.0
 
 
+def _models_root() -> str:
+    return os.environ.get("MODELS_DIR", "/models")
+
+
 def create_app(backend: EngineBackend) -> FastAPI:
     app = FastAPI(title=f"engine-{backend.engine_id}")
     state = _EngineState(backend, idle_unload_s=_idle_unload_s_from_env())
@@ -215,14 +239,30 @@ def create_app(backend: EngineBackend) -> FastAPI:
         return backend.voices()
 
     @app.post("/voices", response_model=Voice, status_code=201)
-    async def add_voice() -> Voice:
-        # Reference-clip voice upload is an M5 feature (Chatterbox/TADA).
-        # Preset-voice engines (Kokoro) don't support it.
-        if info.voice_kind != "reference" or not hasattr(backend, "add_voice"):
+    async def add_voice(file: UploadFile = File(...), name: str = Form(...)) -> Voice:
+        # Reference-clip voice upload (Chatterbox/TADA). Preset-voice
+        # engines (Kokoro, Qwen3-TTS) don't support it.
+        if info.voice_kind != "reference":
             raise HTTPException(
-                status_code=404, detail="this engine does not accept uploaded voices"
+                status_code=405, detail="this engine does not accept uploaded voices"
             )
-        raise HTTPException(status_code=501, detail="not implemented")
+        data = await file.read()
+        try:
+            result = await voices.add_voice(backend.engine_id, name, data, models_root=_models_root())
+        except voices.VoiceValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return result
+
+    @app.delete("/voices/{voice_id}", status_code=204)
+    async def delete_voice(voice_id: str) -> Response:
+        if info.voice_kind != "reference":
+            raise HTTPException(
+                status_code=405, detail="this engine does not accept uploaded voices"
+            )
+        deleted = voices.delete_voice(backend.engine_id, voice_id, models_root=_models_root())
+        if not deleted:
+            raise HTTPException(status_code=404, detail=f"unknown user-uploaded voice {voice_id!r}")
+        return Response(status_code=204)
 
     @app.post("/load", status_code=202, response_model=LoadAccepted)
     def load() -> LoadAccepted:
@@ -245,13 +285,14 @@ def create_app(backend: EngineBackend) -> FastAPI:
                 detail=f"text exceeds max_chars ({len(req.text)} > {info.max_chars})",
             )
         try:
-            result, gen_time_s = state.synthesize(req)
+            outcome = state.synthesize(req)
         except TimeoutError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         except Exception as exc:  # noqa: BLE001
             logger.exception("synthesis failed")
             raise HTTPException(status_code=500, detail=str(exc)) from exc
 
+        result = outcome.result
         audio = trim_trailing_silence(result.audio, result.sample_rate)
         duration_s = len(audio) / result.sample_rate if result.sample_rate else 0.0
         words = result.words
@@ -262,6 +303,12 @@ def create_app(backend: EngineBackend) -> FastAPI:
                 w.model_copy(update={"s": min(w.s, duration_s), "e": min(w.e, duration_s)})
                 for w in words
             ]
+        if outcome.degraded:
+            logger.warning(
+                "synthesis for engine_id=%s marked degraded after %d retries "
+                "(duration_s=%.2f, coverage=%s)",
+                backend.engine_id, outcome.retries, outcome.duration_s, outcome.coverage,
+            )
         return SynthesizeResponse(
             sample_rate=result.sample_rate,
             duration_s=duration_s,
@@ -269,7 +316,10 @@ def create_app(backend: EngineBackend) -> FastAPI:
             words=words,
             timing_source=info.timing_source,
             meta=SynthesizeMeta(
-                seed=result.seed, gen_time_s=gen_time_s, retries=result.retries
+                seed=result.seed,
+                gen_time_s=outcome.gen_time_s,
+                retries=outcome.retries,
+                degraded=outcome.degraded,
             ),
         )
 

@@ -11,7 +11,7 @@
 FROM audiobook-engine-base
 
 RUN pip install --no-cache-dir \
-        fastapi "uvicorn[standard]" soundfile \
+        fastapi "uvicorn[standard]" soundfile python-multipart \
         "transformers==4.57.3" \
         "qwen-tts==0.1.1" \
         ctc-forced-aligner

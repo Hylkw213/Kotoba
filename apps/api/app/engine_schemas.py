@@ -79,6 +79,7 @@ class SynthesizeMeta(BaseModel):
     seed: int | None = None
     gen_time_s: float
     retries: int = 0
+    degraded: bool = False
 
 
 class SynthesizeResponse(BaseModel):

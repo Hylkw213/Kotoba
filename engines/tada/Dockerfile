@@ -5,7 +5,7 @@
 FROM audiobook-engine-base
 
 RUN pip install --no-cache-dir \
-        fastapi "uvicorn[standard]" soundfile \
+        fastapi "uvicorn[standard]" soundfile python-multipart \
         "hume-tada==0.1.9" \
         ctc-forced-aligner
 
