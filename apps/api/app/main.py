@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import get_db_path, load_engine_configs
 from app.db import open_db
-from app.routers import audio, documents, engines, events
+from app.routers import audio, documents, engines, events, exports
 from app.services import extraction
 from app.services.engines import EngineManager
 from app.services.events import EventBus
@@ -61,6 +61,7 @@ app.include_router(engines.router)
 app.include_router(documents.router)
 app.include_router(audio.router)
 app.include_router(events.router)
+app.include_router(exports.router)
 
 
 if STATIC_DIR.exists():

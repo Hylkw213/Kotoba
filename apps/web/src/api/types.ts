@@ -225,3 +225,46 @@ export interface EngineStatusEvent {
   progress?: EngineProgress | null;
   error?: string | null;
 }
+
+// ---- M4: export ----
+
+export type ExportFormat = "m4b" | "mp3";
+export type JobStatus = "pending" | "running" | "done" | "failed";
+
+export interface ExportRequest {
+  format: ExportFormat;
+  engine_id?: string | null;
+  voice_id?: string | null;
+  speed?: number | null;
+  include_skippable?: boolean;
+}
+
+export interface Job {
+  id: string;
+  doc_id: string;
+  kind: "extract" | "export";
+  status: JobStatus;
+  progress: number;
+  message: string | null;
+  result_path: string | null;
+  created_at: string;
+  finished_at: string | null;
+}
+
+// SSE payloads for `export.*` on the doc's topic.
+export interface ExportProgressEvent {
+  job_id: string;
+  progress: number;
+  message: string;
+}
+
+export interface ExportDoneEvent {
+  job_id: string;
+  result_path: string;
+  duration_s: number;
+}
+
+export interface ExportFailedEvent {
+  job_id: string;
+  error: string;
+}

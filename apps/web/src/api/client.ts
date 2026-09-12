@@ -7,6 +7,8 @@ import type {
   DocumentText,
   ChunksResponse,
   Engine,
+  ExportRequest,
+  Job,
   PositionUpdate,
   SynthesisPriorityResponse,
 } from "./types";
@@ -150,4 +152,22 @@ export function unloadEngine(id: string): Promise<void> {
 
 export function enginePreviewUrl(engineId: string, voiceId: string): string {
   return `/api/engines/${engineId}/voices/${encodeURIComponent(voiceId)}/preview.opus`;
+}
+
+// ---- M4: export ----
+
+export function createExport(docId: string, body: ExportRequest): Promise<{ job_id: string }> {
+  return request<{ job_id: string }>(`/api/docs/${docId}/exports`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export function getJob(jobId: string): Promise<Job> {
+  return request<Job>(`/api/jobs/${jobId}`);
+}
+
+export function exportDownloadUrl(jobId: string): string {
+  return `/api/exports/${jobId}/download`;
 }

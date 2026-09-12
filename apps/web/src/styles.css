@@ -438,3 +438,165 @@ a {
   cursor: not-allowed;
   opacity: 0.6;
 }
+
+.player-bar-export {
+  width: auto !important;
+  height: auto !important;
+  border-radius: 6px !important;
+  padding: 0.35rem 0.8rem;
+  font-size: 0.8rem;
+  margin-left: auto;
+}
+
+/* ---- export dialog ---- */
+
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: color-mix(in srgb, black 45%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+}
+
+.modal {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 1.25rem 1.5rem 1.5rem;
+  width: 22rem;
+  max-width: calc(100vw - 2rem);
+  font-family: var(--font-ui);
+  box-shadow: 0 8px 32px color-mix(in srgb, black 25%, transparent);
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.75rem;
+}
+
+.modal-header h2 {
+  font-size: 1.05rem;
+  margin: 0;
+}
+
+.modal-close {
+  background: none;
+  border: none;
+  font-size: 1.2rem;
+  line-height: 1;
+  color: var(--text-muted);
+  padding: 0.1rem 0.3rem;
+  border-radius: 4px;
+}
+
+.modal-close:hover {
+  color: var(--text);
+}
+
+.export-format {
+  border: none;
+  padding: 0;
+  margin: 0 0 0.75rem;
+}
+
+.export-format legend {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+  padding: 0;
+  margin-bottom: 0.3rem;
+}
+
+.export-format label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.9rem;
+  padding: 0.25rem 0;
+}
+
+.export-settings-note {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  margin: 0 0 0.75rem;
+}
+
+.export-skippable {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.88rem;
+  margin-bottom: 1rem;
+}
+
+.export-start {
+  width: 100%;
+  padding: 0.55rem;
+  border-radius: 6px;
+  border: none;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-weight: 600;
+}
+
+.export-start:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.export-progress {
+  margin-top: 0.25rem;
+}
+
+.export-progress-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.export-progress-bar-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.3s ease;
+}
+
+.export-progress-label {
+  display: block;
+  margin-top: 0.4rem;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.export-download {
+  display: block;
+  text-align: center;
+  margin-top: 0.9rem;
+  padding: 0.5rem;
+  border-radius: 6px;
+  background: var(--badge-ready);
+  color: var(--accent-contrast);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.export-retry {
+  width: 100%;
+  margin-top: 0.75rem;
+  padding: 0.5rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+}
+
+.export-error {
+  margin-top: 0.5rem;
+  font-size: 0.82rem;
+  color: var(--danger);
+}

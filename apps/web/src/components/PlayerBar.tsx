@@ -1,6 +1,8 @@
+import { useState } from "react";
 import { useReaderStore } from "../store/reader";
 import { useAudioStore } from "../store/audio";
 import { usePlayer } from "../player/PlayerContext";
+import { ExportDialog } from "./ExportDialog";
 import type { PlaybackState } from "../store/audio";
 
 const SPEED_MIN = 0.8;
@@ -44,6 +46,8 @@ export function PlayerBar() {
 
   const playbackState = useAudioStore((s) => s.playbackState);
   const currentChunkId = useAudioStore((s) => s.currentChunkId);
+
+  const [exportOpen, setExportOpen] = useState(false);
 
   if (!doc || !player.isReady) {
     return (
@@ -144,6 +148,16 @@ export function PlayerBar() {
           </select>
         </label>
       )}
+
+      <button
+        className="player-bar-export"
+        aria-label="Export audiobook"
+        onClick={() => setExportOpen(true)}
+      >
+        Export
+      </button>
+
+      {exportOpen && <ExportDialog onClose={() => setExportOpen(false)} />}
     </div>
   );
 }
