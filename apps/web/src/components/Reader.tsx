@@ -1,6 +1,7 @@
 import { useReaderStore } from "../store/reader";
 import { TextView } from "./TextView";
 import { PlayerBar } from "./PlayerBar";
+import { PlayerProvider } from "../player/PlayerContext";
 
 export function Reader() {
   const currentDoc = useReaderStore((s) => s.currentDoc);
@@ -37,24 +38,26 @@ export function Reader() {
   const chapterId = currentChapterId ?? text.chapters[0]?.id;
 
   return (
-    <div className="reader">
-      <nav className="chapter-nav" aria-label="Chapters">
-        {text.chapters.map((ch) => (
-          <button
-            key={ch.id}
-            className={`chapter-nav-item${ch.id === chapterId ? " active" : ""}`}
-            onClick={() => setCurrentChapter(ch.id)}
-          >
-            {ch.title}
-          </button>
-        ))}
-      </nav>
-      <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
-        <div className="reader-column-wrap">
-          {chapterId && <TextView text={text} chapterId={chapterId} />}
+    <PlayerProvider>
+      <div className="reader">
+        <nav className="chapter-nav" aria-label="Chapters">
+          {text.chapters.map((ch) => (
+            <button
+              key={ch.id}
+              className={`chapter-nav-item${ch.id === chapterId ? " active" : ""}`}
+              onClick={() => setCurrentChapter(ch.id)}
+            >
+              {ch.title}
+            </button>
+          ))}
+        </nav>
+        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+          <div className="reader-column-wrap">
+            {chapterId && <TextView text={text} chapterId={chapterId} />}
+          </div>
+          <PlayerBar />
         </div>
-        <PlayerBar />
       </div>
-    </div>
+    </PlayerProvider>
   );
 }

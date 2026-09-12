@@ -13,7 +13,8 @@ import type {
   Document,
   DocumentSettingsUpdate,
   DocumentText,
-  EngineStatusEntry,
+  Engine,
+  EngineStatusEvent,
   PositionUpdate,
 } from "../api/types";
 
@@ -31,7 +32,7 @@ export interface ReaderState {
   readiness: Record<string, ChunkAudioStatus>;
   currentChapterId: string | null;
   extraction: ExtractionProgress | null;
-  engineStatuses: EngineStatusEntry[];
+  engines: Engine[];
   libraryLoading: boolean;
   docLoading: boolean;
   error: string | null;
@@ -48,7 +49,8 @@ export interface ReaderState {
   onExtractProgress: (docId: string, stage: string, pct: number | null) => void;
   onExtractDone: (docId: string) => Promise<void>;
   onExtractFailed: (docId: string, error: string | null) => void;
-  setEngineStatuses: (entries: EngineStatusEntry[]) => void;
+  loadEngines: () => Promise<void>;
+  applyEngineStatus: (evt: EngineStatusEvent) => void;
 }
 
 export const useReaderStore = create<ReaderState>((set, get) => ({
@@ -60,7 +62,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   readiness: {},
   currentChapterId: null,
   extraction: null,
-  engineStatuses: [],
+  engines: [],
   libraryLoading: false,
   docLoading: false,
   error: null,
@@ -184,5 +186,51 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     }));
   },
 
-  setEngineStatuses: (entries: EngineStatusEntry[]) => set({ engineStatuses: entries }),
+  loadEngines: async () => {
+    try {
+      const engines = await api.listEngines();
+      set({ engines });
+    } catch (err) {
+      set({ error: String(err) });
+    }
+  },
+
+  /** Merges a single-engine SSE `engine.status` update into the engine
+   * list fetched via `GET /api/engines` (by `engine_id`); if it arrives
+   * before that fetch completes, inserts a minimal stub so the UI still
+   * has something to show. */
+  applyEngineStatus: (evt: EngineStatusEvent) =>
+    set((s) => {
+      const idx = s.engines.findIndex((e) => e.id === evt.engine_id);
+      if (idx === -1) {
+        const stub: Engine = {
+          id: evt.engine_id,
+          display_name: evt.engine_id,
+          coresident: false,
+          default_voice: "",
+          availability: evt.availability,
+          loaded: evt.loaded,
+          warm: evt.warm,
+          device: "",
+          progress: evt.progress,
+          error: evt.error,
+          max_chars: 0,
+          supports_speed: true,
+          timing_source: "none",
+          voice_kind: "preset",
+          voices: [],
+        };
+        return { engines: [...s.engines, stub] };
+      }
+      const next = s.engines.slice();
+      next[idx] = {
+        ...next[idx],
+        availability: evt.availability,
+        loaded: evt.loaded,
+        warm: evt.warm,
+        progress: evt.progress,
+        error: evt.error,
+      };
+      return { engines: next };
+    }),
 }));

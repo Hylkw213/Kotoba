@@ -31,7 +31,7 @@ function resetStore() {
     readiness: {},
     currentChapterId: null,
     extraction: null,
-    engineStatuses: [],
+    engines: [],
     libraryLoading: false,
     docLoading: false,
     error: null,

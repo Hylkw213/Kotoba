@@ -1,11 +1,14 @@
-/** Typed fetch wrappers for the M2 `/api/docs` endpoints. */
+/** Typed fetch wrappers for the M2 `/api/docs` endpoints, plus the M3
+ * audio/engine/synthesis endpoints (see the pinned M3 API contract). */
 
 import type {
   Document,
   DocumentSettingsUpdate,
   DocumentText,
   ChunksResponse,
+  Engine,
   PositionUpdate,
+  SynthesisPriorityResponse,
 } from "./types";
 
 export class ApiError extends Error {
@@ -30,7 +33,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(res.status, detail);
   }
   if (res.status === 204) return undefined as T;
-  return (await res.json()) as T;
+  try {
+    const text = await res.text();
+    return text ? (JSON.parse(text) as T) : (undefined as T);
+  } catch {
+    return undefined as T;
+  }
 }
 
 export async function uploadDocument(file: File): Promise<Document> {
@@ -76,4 +84,70 @@ export function updateDocumentPosition(id: string, update: PositionUpdate): Prom
     headers: { "content-type": "application/json" },
     body: JSON.stringify(update),
   });
+}
+
+// ---- M3: audio ----
+
+/** Speed is quantized to 0.1 and rendered as "1.0"/"1.5" in URLs/paths
+ * (per the pinned contract). */
+export function formatSpeed(speed: number): string {
+  return speed.toFixed(1);
+}
+
+export interface AudioSettingsKey {
+  e: string;
+  v: string;
+  s: number | string;
+}
+
+/** Builds the (cacheable, query-param-addressed) URL for a chunk's audio or
+ * timing sidecar. `e`/`v`/`s` are REQUIRED per the contract. */
+export function audioUrl(
+  docId: string,
+  chunkId: string,
+  settings: AudioSettingsKey,
+  ext: "opus" | "json",
+): string {
+  const s = typeof settings.s === "number" ? formatSpeed(settings.s) : settings.s;
+  const params = new URLSearchParams({ e: settings.e, v: settings.v, s });
+  return `/api/docs/${docId}/audio/${chunkId}.${ext}?${params.toString()}`;
+}
+
+// ---- M3: synthesis control ----
+
+export function postSynthesisPriority(
+  docId: string,
+  chunkIds: string[],
+): Promise<SynthesisPriorityResponse> {
+  return request<SynthesisPriorityResponse>(`/api/docs/${docId}/synthesis/priority`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chunk_ids: chunkIds }),
+  });
+}
+
+export function postSynthesisPause(docId: string): Promise<{ paused: boolean }> {
+  return request(`/api/docs/${docId}/synthesis/pause`, { method: "POST" });
+}
+
+export function postSynthesisResume(docId: string): Promise<{ paused: boolean }> {
+  return request(`/api/docs/${docId}/synthesis/resume`, { method: "POST" });
+}
+
+// ---- M3: engines ----
+
+export function listEngines(): Promise<Engine[]> {
+  return request<Engine[]>("/api/engines");
+}
+
+export function loadEngine(id: string): Promise<void> {
+  return request<void>(`/api/engines/${id}/load`, { method: "POST" });
+}
+
+export function unloadEngine(id: string): Promise<void> {
+  return request<void>(`/api/engines/${id}/unload`, { method: "POST" });
+}
+
+export function enginePreviewUrl(engineId: string, voiceId: string): string {
+  return `/api/engines/${engineId}/voices/${encodeURIComponent(voiceId)}/preview.opus`;
 }

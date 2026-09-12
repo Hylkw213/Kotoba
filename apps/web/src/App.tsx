@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useReaderStore } from "./store/reader";
 import { docEventsUrl, globalEventsUrl, subscribeToEvents } from "./api/sse";
 import type {
-  EngineStatusEntry,
+  EngineStatusEvent,
   ExtractDoneEvent,
   ExtractFailedEvent,
   ExtractProgressEvent,
@@ -30,13 +30,15 @@ export default function App() {
   const onExtractProgress = useReaderStore((s) => s.onExtractProgress);
   const onExtractDone = useReaderStore((s) => s.onExtractDone);
   const onExtractFailed = useReaderStore((s) => s.onExtractFailed);
-  const setEngineStatuses = useReaderStore((s) => s.setEngineStatuses);
-  const engineStatuses = useReaderStore((s) => s.engineStatuses);
+  const loadEngines = useReaderStore((s) => s.loadEngines);
+  const applyEngineStatus = useReaderStore((s) => s.applyEngineStatus);
+  const engines = useReaderStore((s) => s.engines);
   const currentDocId = useReaderStore((s) => s.currentDocId);
 
   useEffect(() => {
     void loadLibrary();
-  }, [loadLibrary]);
+    void loadEngines();
+  }, [loadLibrary, loadEngines]);
 
   // Hash-based routing (`#/doc/<id>`) — no router library, per the plan.
   useEffect(() => {
@@ -55,13 +57,16 @@ export default function App() {
     }
   }, [hashDocId, openDocument, closeDocument]);
 
-  // Global SSE: engine availability (informational only until M5/M6).
+  // Global SSE: one `engine.status` event per engine (see the pinned M3
+  // contract) — merged into the `engines` list seeded from `GET
+  // /api/engines`. The PlayerBar's engine/voice selector and StatusBanner
+  // both read from this.
   useEffect(() => {
     const sub = subscribeToEvents(globalEventsUrl(), {
-      "engine.status": (entries: EngineStatusEntry[]) => setEngineStatuses(entries),
+      "engine.status": (evt: EngineStatusEvent) => applyEngineStatus(evt),
     });
     return () => sub.close();
-  }, [setEngineStatuses]);
+  }, [applyEngineStatus]);
 
   // Per-doc SSE: extraction progress for whichever document is open.
   useEffect(() => {
@@ -82,7 +87,7 @@ export default function App() {
         <div className="sidebar-header">
           <h1>Local Speechify</h1>
         </div>
-        <StatusBanner engines={engineStatuses} />
+        <StatusBanner engines={engines} />
         <Upload onUploaded={(docId) => navigateToDoc(docId)} />
         <Library currentDocId={hashDocId} onSelect={(docId) => navigateToDoc(docId)} />
       </aside>
