@@ -9,9 +9,25 @@ import yaml
 from pydantic import BaseModel
 
 APP_DIR = Path(__file__).parent
-DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
-MODELS_DIR = Path(os.environ.get("MODELS_DIR", "/models"))
 ENGINES_CONFIG_PATH = Path(os.environ.get("ENGINES_CONFIG", str(APP_DIR / "engines.yaml")))
+
+
+def get_data_dir() -> Path:
+    """Resolved on every call (not cached at import time) so tests can set
+    `DATA_DIR` per test run and point it at a fresh `tmp_path`."""
+    return Path(os.environ.get("DATA_DIR", "/data"))
+
+
+def get_models_dir() -> Path:
+    return Path(os.environ.get("MODELS_DIR", "/models"))
+
+
+def get_db_path() -> Path:
+    return get_data_dir() / "app.sqlite"
+
+
+def get_docs_dir() -> Path:
+    return get_data_dir() / "docs"
 
 
 class EngineConfig(BaseModel):

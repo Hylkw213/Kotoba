@@ -29,7 +29,10 @@ test:
         echo "skip: packages/textpipe not present yet"
     fi
     if [ -d apps/api/tests ]; then
-        (cd apps/api && uv run --python 3.12 --with pytest --with pytest-asyncio --with httpx pytest tests)
+        (cd apps/api && uv run pytest tests)
+    fi
+    if [ -f apps/web/package.json ]; then
+        (cd apps/web && npm run test)
     fi
 
 # Pre-pull model weights into ./models/hf.

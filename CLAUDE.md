@@ -41,7 +41,7 @@ running engine — defaults to Kokoro on `:8101`) to confirm the contract
 still holds end-to-end. If you change the shape of the contract itself,
 edit both files identically in the same change.
 
-## Repo map (M0 subset — see the plan for the full picture)
+## Repo map (M2 subset — see the plan for the full picture)
 
 ```
 docker-compose.yml   compose.dev.yml   justfile
@@ -50,13 +50,45 @@ engines/
   common/             the one contract implementation (server/backend/schemas/audio/...)
   kokoro/             the only engine actually implemented in M0
   chatterbox/ qwen3tts/ tada/   Dockerfiles staged for M5/M6, not yet built
-apps/api/             FastAPI app: /api/health, /api/engines (+ placeholder static UI)
+packages/textpipe/    PDF -> clean text -> chunks (pure Python, CPU-testable; M1)
+apps/api/             FastAPI: /api/health, /api/engines, /api/docs/* + SSE (M2);
+                      multi-stage Dockerfile builds apps/web into its static dir
+apps/web/             React+Vite+TS SPA: upload/library/reader (M2); playback is
+                      a disabled placeholder until M3
 tests/contract/       engine contract test, run against any engines/* container
 scripts/              justfile recipe bodies (contract-test.sh, smoke.sh, download-models.sh)
+samples/              public-domain PDFs used by textpipe/api tests
 ```
 
-`packages/textpipe/` and `samples/` are owned by a separate workstream
-(M1) — don't assume they exist yet.
+## Extraction pipeline (M1 + M2)
+
+`apps/api/app/services/extraction.py` runs `textpipe.pipeline.run` in a
+`ProcessPoolExecutor` (module-level pool, created in the app lifespan) so a
+slow PDF doesn't block the event loop. `textpipe`'s `progress_cb` is a
+plain sync callback invoked *inside the worker process*; it's bridged back
+to the API's asyncio loop via a `multiprocessing.Manager().Queue()` plus a
+drain thread (`loop.run_in_executor` + `call_soon_threadsafe`) — see that
+file's docstring before changing the progress-reporting shape.
+
+`apps/api/pyproject.toml` depends on `textpipe` via
+`[tool.uv.sources] textpipe = { path = "../../packages/textpipe", editable
+= true }`. If `uv sync` ever produces a `textpipe` install with no
+importable module (silently missing `_editable_impl_textpipe.pth` in
+`.venv/lib/python3.12/site-packages/` — this has happened after touching
+`packages/textpipe/pyproject.toml` while an old build was cached), delete
+`apps/api/uv.lock` and `apps/api/.venv` and re-run `uv sync`.
+
+## Testing SSE endpoints
+
+`httpx.AsyncClient` + `ASGITransport` (and Starlette's `TestClient`, in
+this environment's package versions) fully buffer a request's response
+before returning it — fine for normal JSON endpoints, but incompatible
+with an intentionally endless SSE stream (`GET /api/docs/{id}/events`,
+`GET /api/events`), which will hang forever waiting for a response that
+never completes. `apps/api/tests/conftest.py::read_sse` drives the ASGI
+app callable directly instead, reading `send()` messages as they arrive
+and cancelling the app task once enough events have been seen — use it
+(not `client.stream(...)`) for any new SSE test.
 
 ## Compose / GPU
 

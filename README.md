@@ -8,9 +8,11 @@ ready. Whole documents can also be exported as an M4B/MP3 audiobook. No
 cloud calls at inference time; everything runs in Docker Compose on your
 own GPU.
 
-Status: **M0** (compose skeleton, engine contract, Kokoro engine). See
-`CLAUDE.md` for repo conventions and the full implementation plan for the
-rest of the roadmap.
+Status: **M2** (compose skeleton, engine contract, Kokoro engine, the
+`textpipe` PDF-to-chunks pipeline, and the upload → extract → read flow:
+FastAPI documents API + SSE progress, React reader UI). See `CLAUDE.md`
+for repo conventions and the full implementation plan for the rest of the
+roadmap.
 
 ## Quickstart
 
@@ -28,7 +30,16 @@ curl -X POST localhost:8101/synthesize \
     -H 'content-type: application/json' \
     -d '{"text":"Hello world, this is Kokoro speaking.","voice":"af_heart"}'
 curl localhost:8000/api/engines | python3 -m json.tool
+
+# upload a PDF, poll until extracted, read it back
+curl -F file=@samples/outline.pdf localhost:8000/api/docs
+curl localhost:8000/api/docs/<doc_id>            # poll "status" until "ready"
+curl localhost:8000/api/docs/<doc_id>/chunks | python3 -m json.tool
 ```
+
+For frontend development, run the API as above and the Vite dev server
+separately (`cd apps/web && npm install && npm run dev`) — its dev
+server proxies `/api` to `localhost:8000` (see `apps/web/vite.config.ts`).
 
 Other recipes: `just down`, `just dev` (api with hot reload), `just test`,
 `just models` (pre-pull weights), `just smoke` (end-to-end check), `just
@@ -54,8 +65,12 @@ logs`.
 - Only `engine-kokoro` and `api` are built/verified so far; `engine-
   chatterbox`, `engine-qwen3tts`, and `engine-tada` have Dockerfiles staged
   for later milestones but are not yet buildable end-to-end.
-- The web UI (`apps/web`) doesn't exist yet (lands in M2) — `api` serves a
-  placeholder page at `http://localhost:8000` in the meantime.
+- The web UI (`apps/web`, React + Vite + TS) is built by `apps/api/Dockerfile`
+  (a `node:26-slim` stage) and served by `api` from `STATIC_DIR`
+  (`/app/static` in the container). It covers the upload → extract → read
+  flow; playback (M3) is a disabled placeholder for now.
+- Playback engines aren't wired to documents yet (that's M3) — `PATCH
+  /api/docs/{id}/settings` persists the choice but doesn't call an engine.
 
 ## Layout
 

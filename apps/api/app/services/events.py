@@ -1,0 +1,90 @@
+"""In-process pub/sub -> Server-Sent Events.
+
+One `EventBus` per process, created in the app lifespan. Each subscriber
+gets its own `asyncio.Queue`; publishing fans out to every queue whose
+topic matches (`doc:<id>` or the global `"*"` topic subscribed to by
+`GET /api/events`). `sse_stream` turns a subscription into a
+`text/event-stream` body with `event:`/`data:` lines and a `: keepalive`
+comment every 15s so proxies/browsers don't time out an idle connection.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from dataclasses import dataclass, field
+from typing import Any, AsyncIterator
+
+KEEPALIVE_INTERVAL_S = 15.0
+GLOBAL_TOPIC = "*"
+
+
+@dataclass(eq=False)
+class _Subscriber:
+    """`eq=False` keeps identity-based hashing (dataclass's generated `__eq__`
+    would otherwise make instances unhashable, since they hold a mutable
+    `asyncio.Queue` field) — subscribers are tracked in a `set` by identity.
+    """
+
+    queue: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(maxsize=256))
+
+
+class EventBus:
+    def __init__(self) -> None:
+        self._subscribers: dict[str, set[_Subscriber]] = {}
+        self._lock = asyncio.Lock()
+
+    async def subscribe(self, topic: str) -> _Subscriber:
+        sub = _Subscriber()
+        async with self._lock:
+            self._subscribers.setdefault(topic, set()).add(sub)
+        return sub
+
+    async def unsubscribe(self, topic: str, sub: _Subscriber) -> None:
+        async with self._lock:
+            subs = self._subscribers.get(topic)
+            if subs is not None:
+                subs.discard(sub)
+                if not subs:
+                    self._subscribers.pop(topic, None)
+
+    async def publish(self, topic: str, event: str, data: Any) -> None:
+        async with self._lock:
+            subs = list(self._subscribers.get(topic, ()))
+        payload = (event, data)
+        for sub in subs:
+            try:
+                sub.queue.put_nowait(payload)
+            except asyncio.QueueFull:
+                # Slow consumer: drop the oldest rather than block publishers.
+                try:
+                    sub.queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    pass
+                try:
+                    sub.queue.put_nowait(payload)
+                except asyncio.QueueFull:
+                    pass
+
+
+def format_sse(event: str, data: Any) -> str:
+    body = json.dumps(data) if not isinstance(data, str) else data
+    lines = body.splitlines() or [""]
+    out = [f"event: {event}"]
+    out.extend(f"data: {line}" for line in lines)
+    out.append("")
+    return "\n".join(out) + "\n"
+
+
+async def sse_stream(bus: EventBus, topic: str) -> AsyncIterator[str]:
+    sub = await bus.subscribe(topic)
+    try:
+        while True:
+            try:
+                event, data = await asyncio.wait_for(sub.queue.get(), timeout=KEEPALIVE_INTERVAL_S)
+            except asyncio.TimeoutError:
+                yield ": keepalive\n\n"
+                continue
+            yield format_sse(event, data)
+    finally:
+        await bus.unsubscribe(topic, sub)
