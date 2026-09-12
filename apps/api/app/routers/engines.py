@@ -1,106 +1,88 @@
-"""`GET /api/engines`, `GET /api/health`.
+"""`GET /api/engines`, `GET /api/health`, `POST /api/engines/{id}/load|unload`,
+`GET /api/engines/{id}/voices/{voice_id}/preview.opus`.
 
-Merges the static catalog (`app/engines.yaml`) with each engine's live
-`/health` + `/info`. An engine that can't be reached (container not up,
-still building, network error) is reported with `availability: "unreachable"`
-rather than failing the whole request — the plan calls for engines to show
-up "greyed-out with the reason" in the UI.
+Status/voices come from `app.state.engines` (`EngineManager`), which polls
+each engine's `/health` + `/info` + `/voices` every 10s and caches the
+merged result (see `app/services/engines.py`) — this router just serves
+that cache (filling on demand if empty) rather than hitting the engines
+itself, and drives arbitration (`acquire`/`unload`) through the same
+manager the scheduler uses, so there's exactly one place that talks GPU
+arbitration.
 """
 
 from __future__ import annotations
 
-import asyncio
-from typing import Literal
+import base64
 
-import httpx
-from fastapi import APIRouter
-from pydantic import BaseModel
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import FileResponse
 
-from app.config import EngineConfig, load_engine_configs
-from app.engine_schemas import HealthResponse, InfoResponse
+from app.config import get_previews_dir
+from app.services import audio_store
+from app.services.background import track_acquire
+from app.services.engines import EngineManager
 
 router = APIRouter()
 
-_TIMEOUT = httpx.Timeout(2.0)
-
-Availability = Literal["ready", "idle", "loading", "error", "unreachable"]
+_PREVIEW_TEXT = "Hello! This is a short preview of this voice."
 
 
-class EngineCatalogEntry(BaseModel):
-    id: str
-    display_name: str
-    url: str
-    coresident: bool
-    default_voice: str | None
-    availability: Availability
-    error: str | None = None
-
-    # From /health, when reachable.
-    loaded: bool | None = None
-    warm: bool | None = None
-    device: str | None = None
-
-    # From /info, when reachable.
-    version: str | None = None
-    license: str | None = None
-    max_chars: int | None = None
-    supports_speed: bool | None = None
-    timing_source: str | None = None
-    voice_kind: str | None = None
-    sample_rate: int | None = None
-
-
-async def _fetch_status(client: httpx.AsyncClient, cfg: EngineConfig) -> EngineCatalogEntry:
-    base = dict(
-        id=cfg.id,
-        display_name=cfg.display_name,
-        url=cfg.url,
-        coresident=cfg.coresident,
-        default_voice=cfg.default_voice,
-    )
-    try:
-        health_r, info_r = await asyncio.gather(
-            client.get(f"{cfg.url}/health"), client.get(f"{cfg.url}/info")
-        )
-        health_r.raise_for_status()
-        info_r.raise_for_status()
-        health = HealthResponse.model_validate(health_r.json())
-        info = InfoResponse.model_validate(info_r.json())
-    except (httpx.HTTPError, ValueError) as exc:
-        return EngineCatalogEntry(**base, availability="unreachable", error=str(exc))
-
-    return EngineCatalogEntry(
-        **base,
-        availability=health.status,
-        error=health.error,
-        loaded=health.loaded,
-        warm=health.warm,
-        device=health.device,
-        version=info.version,
-        license=info.license,
-        max_chars=info.max_chars,
-        supports_speed=info.supports_speed,
-        timing_source=info.timing_source,
-        voice_kind=info.voice_kind,
-        sample_rate=info.sample_rate,
-    )
-
-
-async def _catalog() -> list[EngineCatalogEntry]:
-    configs = load_engine_configs()
-    async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-        return await asyncio.gather(*(_fetch_status(client, cfg) for cfg in configs))
-
-
-@router.get("/api/engines", response_model=list[EngineCatalogEntry])
-async def get_engines() -> list[EngineCatalogEntry]:
-    return await _catalog()
+@router.get("/api/engines")
+async def get_engines(request: Request) -> list[dict]:
+    mgr: EngineManager = request.app.state.engines
+    return await mgr.catalog()
 
 
 @router.get("/api/health")
-async def get_health() -> dict:
-    entries = await _catalog()
-    return {
-        "status": "ok",
-        "engines": {e.id: e.availability for e in entries},
-    }
+async def get_health(request: Request) -> dict:
+    mgr: EngineManager = request.app.state.engines
+    entries = await mgr.catalog()
+    return {"status": "ok", "engines": {e["id"]: e["availability"] for e in entries}}
+
+
+@router.post("/api/engines/{engine_id}/load", status_code=202)
+async def load_engine(engine_id: str, request: Request) -> dict:
+    mgr: EngineManager = request.app.state.engines
+    if engine_id not in mgr.configs:
+        raise HTTPException(404, f"unknown engine {engine_id!r}")
+    # `acquire` can take a while (cold start / first-run download) — same
+    # pattern as `PATCH settings`: accept immediately, report progress via
+    # `engine.status` SSE.
+    track_acquire(request, engine_id)
+    return {"accepted": True}
+
+
+@router.post("/api/engines/{engine_id}/unload")
+async def unload_engine(engine_id: str, request: Request) -> dict:
+    mgr: EngineManager = request.app.state.engines
+    if engine_id not in mgr.configs:
+        raise HTTPException(404, f"unknown engine {engine_id!r}")
+    await mgr.unload(engine_id)
+    return {"unloaded": True}
+
+
+@router.get("/api/engines/{engine_id}/voices/{voice_id}/preview.opus")
+async def voice_preview(engine_id: str, voice_id: str, request: Request) -> FileResponse:
+    mgr: EngineManager = request.app.state.engines
+    if engine_id not in mgr.configs:
+        raise HTTPException(404, f"unknown engine {engine_id!r}")
+
+    preview_path = get_previews_dir() / engine_id / f"{voice_id}.opus"
+    if not preview_path.exists():
+        voices = await mgr.voices(engine_id)
+        if voices and not any(v["id"] == voice_id for v in voices):
+            raise HTTPException(404, f"unknown voice {voice_id!r} for engine {engine_id!r}")
+        await mgr.acquire(engine_id)
+        synth = await mgr.synthesize(engine_id, _PREVIEW_TEXT, voice_id, 1.0)
+        wav_bytes = base64.b64decode(synth.audio_wav_b64)
+        opus_bytes = await audio_store.encode_wav_to_opus(wav_bytes)
+        preview_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = preview_path.with_suffix(".opus.tmp")
+        tmp.write_bytes(opus_bytes)
+        tmp.replace(preview_path)
+
+    return FileResponse(
+        preview_path,
+        media_type="audio/ogg",
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )

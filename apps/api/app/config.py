@@ -30,6 +30,18 @@ def get_docs_dir() -> Path:
     return get_data_dir() / "docs"
 
 
+def get_previews_dir() -> Path:
+    return get_data_dir() / "previews"
+
+
+def get_opus_bitrate() -> str:
+    return os.environ.get("OPUS_BITRATE", "48k")
+
+
+def get_scheduler_lookahead() -> int:
+    return int(os.environ.get("SCHEDULER_LOOKAHEAD", "6"))
+
+
 class EngineConfig(BaseModel):
     id: str
     display_name: str
@@ -39,5 +51,16 @@ class EngineConfig(BaseModel):
 
 
 def load_engine_configs(path: Path = ENGINES_CONFIG_PATH) -> list[EngineConfig]:
+    """Loads `engines.yaml`, applying `ENGINE_URL_<ID_UPPER>` env overrides on
+    top of the compose-hostname URLs baked into the catalog — lets the API
+    run on the host with uvicorn against a live engine container (e.g.
+    `ENGINE_URL_KOKORO=http://localhost:8101`) without editing the catalog.
+    Resolved on every call (not cached) so tests can set the env per run.
+    """
     data = yaml.safe_load(path.read_text())
-    return [EngineConfig(**e) for e in data.get("engines", [])]
+    configs = [EngineConfig(**e) for e in data.get("engines", [])]
+    for cfg in configs:
+        override = os.environ.get(f"ENGINE_URL_{cfg.id.upper()}")
+        if override:
+            cfg.url = override
+    return configs

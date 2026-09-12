@@ -7,7 +7,6 @@ kicks off extraction as a background task.
 
 from __future__ import annotations
 
-import asyncio
 import datetime
 import uuid
 from pathlib import Path
@@ -18,6 +17,8 @@ from fastapi.responses import Response
 
 from app.config import get_docs_dir
 from app.models import ChunksResponse, Document, DocumentSettingsUpdate, PositionUpdate
+from app.services import audio_store
+from app.services.background import track_acquire, track_background
 from app.services.extraction import delete_doc_dir, run_extraction
 
 router = APIRouter(prefix="/api/docs", tags=["documents"])
@@ -60,10 +61,7 @@ async def _fetch_doc_row(db: aiosqlite.Connection, doc_id: str) -> aiosqlite.Row
 
 
 def _track_background(request: Request, coro) -> None:
-    task = asyncio.create_task(coro)
-    tasks: set = request.app.state.background_tasks
-    tasks.add(task)
-    task.add_done_callback(tasks.discard)
+    track_background(request, coro)
 
 
 @router.post("", response_model=Document, status_code=201)
@@ -147,6 +145,7 @@ async def delete_document(doc_id: str, request: Request) -> Response:
     await db.execute("DELETE FROM chunk_audio WHERE doc_id = ?", (doc_id,))
     await db.commit()
     delete_doc_dir(get_docs_dir() / doc_id)
+    request.app.state.scheduler.invalidate_doc(doc_id)
     return Response(status_code=204)
 
 
@@ -170,9 +169,9 @@ async def get_document_chunks(doc_id: str, request: Request) -> ChunksResponse:
     import json
 
     chunks = json.loads(chunks_path.read_text(encoding="utf-8"))
-    # M3 fills this in from `chunk_audio` for the doc's active (engine,
-    # voice, speed); for now every chunk is reported pending.
-    readiness = {c["id"]: "pending" for c in chunks}
+    readiness = await audio_store.readiness_map(
+        db, doc_id, chunks, row["engine_id"], row["voice_id"], row["speed"]
+    )
     return ChunksResponse(chunks=chunks, readiness=readiness)
 
 
@@ -181,13 +180,34 @@ async def update_document_settings(
     doc_id: str, update: DocumentSettingsUpdate, request: Request
 ) -> Document:
     db: aiosqlite.Connection = request.app.state.db
-    await _fetch_doc_row(db, doc_id)
+    row = await _fetch_doc_row(db, doc_id)
+
+    engines_mgr = request.app.state.engines
+    target_engine_id = update.engine_id if update.engine_id is not None else row["engine_id"]
+
+    if update.engine_id is not None and update.engine_id not in engines_mgr.configs:
+        raise HTTPException(400, f"unknown engine {update.engine_id!r}")
+
+    if update.voice_id is not None:
+        if not target_engine_id:
+            raise HTTPException(400, "cannot set voice_id without an engine_id")
+        try:
+            voices = await engines_mgr.voices(target_engine_id)
+        except KeyError:
+            raise HTTPException(400, f"unknown engine {target_engine_id!r}")
+        if voices and not any(v["id"] == update.voice_id for v in voices):
+            raise HTTPException(400, f"unknown voice {update.voice_id!r} for engine {target_engine_id!r}")
 
     fields: dict[str, object] = {}
-    for name in ("engine_id", "voice_id", "speed", "skip_captions", "skip_footnotes", "skip_tables"):
+    for name in ("engine_id", "voice_id", "skip_captions", "skip_footnotes", "skip_tables"):
         value = getattr(update, name)
         if value is not None:
             fields[name] = int(value) if isinstance(value, bool) else value
+    if update.speed is not None:
+        # Speed is quantized to 0.1 (0.8-3.0 per the plan); cached audio is
+        # keyed by this rendered string (`audio_store.speed_key`), so every
+        # write path must agree on the same rounding.
+        fields["speed"] = round(max(0.8, min(3.0, update.speed)), 1)
 
     if fields:
         set_clause = ", ".join(f"{k} = ?" for k in fields)
@@ -197,7 +217,18 @@ async def update_document_settings(
         await db.commit()
 
     row = await _fetch_doc_row(db, doc_id)
-    return _row_to_document(row)
+    doc = _row_to_document(row)
+
+    if doc.engine_id:
+        # Acquiring a (possibly cold) engine can take a while (first-run
+        # download, MIOpen warm-up) — don't block the PATCH response on it;
+        # the frontend watches `engine.status` for load progress instead.
+        track_acquire(request, doc.engine_id)
+        scheduler = request.app.state.scheduler
+        scheduler.touch(doc_id)
+        scheduler.retarget(doc_id)
+
+    return doc
 
 
 @router.put("/{doc_id}/position", response_model=Document)

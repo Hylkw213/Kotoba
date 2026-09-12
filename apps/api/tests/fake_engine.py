@@ -1,0 +1,178 @@
+"""`FakeEngine`: an in-memory stand-in for the engine HTTP contract
+(`/health /info /voices /load /unload /synthesize`), for wiring into an
+`httpx.MockTransport` so `EngineManager`/`Scheduler` tests don't need a
+real (GPU) engine container.
+
+`do_synthesize` returns a synthetic sine WAV (24 kHz, ~1s per 20 chars by
+default) plus evenly-spaced words whose char ranges land on real word
+boundaries within the *normalized* text handed to it (mirroring how a real
+engine's tokenizer stops before trailing punctuation — verified against
+the live Kokoro container while building the M3 backend).
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import math
+import re
+import struct
+import wave
+from typing import Any
+
+import httpx
+
+_WORD_RE = re.compile(r"[A-Za-z0-9]+(?:[-'][A-Za-z0-9]+)*")
+
+
+def make_wav_b64(duration_s: float, sample_rate: int = 24000, freq_hz: float = 220.0) -> str:
+    n_samples = max(1, int(duration_s * sample_rate))
+    amp = 3000
+    frames = bytearray()
+    for i in range(n_samples):
+        val = int(amp * math.sin(2 * math.pi * freq_hz * i / sample_rate))
+        frames += struct.pack("<h", val)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(bytes(frames))
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def evenly_spaced_words(text: str, duration_s: float) -> list[dict[str, Any]]:
+    tokens = [(m.start(), m.end()) for m in _WORD_RE.finditer(text)]
+    if not tokens:
+        return []
+    per = duration_s / len(tokens)
+    words: list[dict[str, Any]] = []
+    t = 0.0
+    for s, e in tokens:
+        words.append({"w": text[s:e], "s": round(t, 6), "e": round(t + per, 6), "char_start": s, "char_end": e})
+        t += per
+    return words
+
+
+class FakeEngine:
+    """One fake engine's server state + HTTP handling. Records calls
+    (`load_calls`, `unload_calls`, `synth_calls`) so tests can assert
+    ordering (e.g. "unload happened before the target's load")."""
+
+    def __init__(
+        self,
+        engine_id: str,
+        base_url: str,
+        *,
+        voices: list[dict[str, Any]] | None = None,
+        coresident: bool = False,
+        supports_speed: bool = True,
+        timing_source: str = "native",
+        sample_rate: int = 24000,
+        max_chars: int = 300,
+        chars_per_second: float = 20.0,
+        fail_synthesize: bool = False,
+        initially_loaded: bool = False,
+    ) -> None:
+        self.engine_id = engine_id
+        self.base_url = base_url.rstrip("/")
+        self.voices = voices or [
+            {"id": "v1", "name": "Voice One", "gender": None, "description": None,
+             "preview_url": None, "user_uploaded": False}
+        ]
+        self.coresident = coresident
+        self.supports_speed = supports_speed
+        self.timing_source = timing_source
+        self.sample_rate = sample_rate
+        self.max_chars = max_chars
+        self.chars_per_second = chars_per_second
+        self.fail_synthesize = fail_synthesize
+
+        self.loaded = False
+        self.warm = False
+        self.status = "idle"
+        self.load_calls = 0
+        self.unload_calls = 0
+        self.synth_calls: list[tuple[str, str, float]] = []
+        if initially_loaded:
+            self.do_load()
+
+    # -- contract responses ---------------------------------------------
+
+    def health(self) -> dict[str, Any]:
+        return {
+            "engine_id": self.engine_id, "status": self.status, "loaded": self.loaded,
+            "warm": self.warm, "device": "cpu", "vram_used_mb": 0.0, "progress": None, "error": None,
+        }
+
+    def info(self) -> dict[str, Any]:
+        return {
+            "engine_id": self.engine_id, "display_name": self.engine_id, "version": "0.0.1",
+            "license": "MIT", "max_chars": self.max_chars, "supports_speed": self.supports_speed,
+            "timing_source": self.timing_source, "coresident": self.coresident,
+            "voice_kind": "preset", "sample_rate": self.sample_rate,
+        }
+
+    def do_load(self) -> None:
+        self.load_calls += 1
+        self.loaded = True
+        self.warm = True
+        self.status = "ready"
+
+    def do_unload(self) -> None:
+        self.unload_calls += 1
+        self.loaded = False
+        self.warm = False
+        self.status = "idle"
+
+    def do_synthesize(self, text: str, voice: str, speed: float) -> dict[str, Any]:
+        self.synth_calls.append((text, voice, speed))
+        divisor = speed if self.supports_speed else 1.0
+        duration_s = max(0.05, len(text) / self.chars_per_second) / divisor
+        words = None if self.timing_source == "none" else evenly_spaced_words(text, duration_s)
+        return {
+            "sample_rate": self.sample_rate,
+            "duration_s": duration_s,
+            "audio_wav_b64": make_wav_b64(duration_s, self.sample_rate),
+            "words": words,
+            "timing_source": self.timing_source,
+            "meta": {"seed": None, "gen_time_s": 0.01, "retries": 0},
+        }
+
+    # -- request routing ---------------------------------------------------
+
+    def matches(self, request: httpx.Request) -> bool:
+        return str(request.url).startswith(self.base_url)
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/health":
+            return httpx.Response(200, json=self.health())
+        if path == "/info":
+            return httpx.Response(200, json=self.info())
+        if path == "/voices":
+            return httpx.Response(200, json=self.voices)
+        if path == "/load":
+            self.do_load()
+            return httpx.Response(202, json={"accepted": True})
+        if path == "/unload":
+            self.do_unload()
+            return httpx.Response(200, json=self.health())
+        if path == "/synthesize":
+            if self.fail_synthesize:
+                return httpx.Response(500, json={"detail": "synthesize failed (forced)"})
+            body = json.loads(request.content)
+            result = self.do_synthesize(body["text"], body["voice"], body.get("speed", 1.0))
+            return httpx.Response(200, json=result)
+        return httpx.Response(404, json={"detail": f"no such route {path!r}"})
+
+
+def make_transport(engines: list[FakeEngine]) -> httpx.MockTransport:
+    def handler(request: httpx.Request) -> httpx.Response:
+        for eng in engines:
+            if eng.matches(request):
+                return eng.handle(request)
+        return httpx.Response(404, json={"detail": f"no fake engine registered for {request.url}"})
+
+    return httpx.MockTransport(handler)
