@@ -125,3 +125,37 @@ def test_oversized_sentence_gets_split_across_chunks_with_shared_sentence_id():
     assert sentence_ids == {"b0:s0"}
     for c in chunks:
         assert "b0:s0" in c.sentence_ids
+
+
+def test_normalized_length_respects_budget():
+    """Chunks are budgeted by NORMALIZED length: number/abbreviation expansion
+    must not push a chunk past the engine's max_chars (regression: Kokoro 400s)."""
+    from textpipe.chunk import chunk_block
+    from textpipe.normalize import normalize
+    from textpipe.types import Block, PipelineOptions, Sentence
+
+    text = (
+        "In the year 1999, Dr. Alvarez began cataloguing the old manuscripts left "
+        "behind in the library's northern annex. It was, e.g., a task nobody else "
+        "wanted, costing $12,345.67 and 15% of the annual budget by the 3rd of "
+        "September, 2011, according to Mr. Grant and Mrs. St. Clair."
+    )
+    sentences, pos = [], 0
+    for i, part in enumerate(text.split(". ")):
+        frag = part if part.endswith(".") else part + "."
+        start = text.index(part, pos)
+        sentences.append(Sentence(id=f"s{i}", block_id="b1", char_start=start, char_end=start + len(frag)))
+        pos = start + len(part)
+    block = Block(
+        id="b1", chapter_id="c1", kind="text", page=0, skippable=False,
+        text=text, char_start=0, char_end=len(text), sentences=sentences,
+    )
+    opts = PipelineOptions(max_chunk_chars=300)
+    chunks = chunk_block(text, block, opts)
+    assert chunks
+    for c in chunks:
+        assert len(c.normalized_text) <= opts.max_chunk_chars, (
+            f"normalized chunk is {len(c.normalized_text)} chars "
+            f"(> {opts.max_chunk_chars}): {c.normalized_text!r}"
+        )
+        assert len(normalize(c.text).text) == len(c.normalized_text)

@@ -10,9 +10,17 @@
   {
     "chapter_id": "ch-0",
     "block_id": "b1",
-    "text": "In the year 1999, Dr. Alvarez began cataloguing the old manuscripts left behind in the library's northern annex. It was, e.g., a task nobody else wanted, given that the budget for the whole project was only $12,345.67 and roughly 15% of the documents were already falling apart.",
-    "normalized_text": "In the year nineteen ninety-nine, Doctor Alvarez began cataloguing the old manuscripts left behind in the library's northern annex. It was, for example, a task nobody else wanted, given that the budget for the whole project was only twelve thousand, three hundred and forty-five dollars, sixty-seven cents and roughly fifteen percent of the documents were already falling apart.",
+    "text": "In the year 1999, Dr. Alvarez began cataloguing the old manuscripts left behind in the library's northern annex.",
+    "normalized_text": "In the year nineteen ninety-nine, Doctor Alvarez began cataloguing the old manuscripts left behind in the library's northern annex.",
     "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b1",
+    "text": "It was, e.g., a task nobody else wanted, given that the budget for the whole project was only $12,345.67 and roughly 15% of the documents were already falling apart.",
+    "normalized_text": "It was, for example, a task nobody else wanted, given that the budget for the whole project was only twelve thousand, three hundred and forty-five dollars, sixty-seven cents and roughly fifteen percent of the documents were already falling apart.",
+    "gap_before_ms": 0,
     "is_heading": false
   },
   {

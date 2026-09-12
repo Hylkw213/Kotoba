@@ -43,6 +43,17 @@ class Piece:
     text: str
 
 
+def _norm_len(text: str) -> int:
+    """Length of `text` after TTS normalization.
+
+    Chunk budgets are spent against the text the ENGINE receives, not the
+    source: normalization expands tokens ("1999" -> "nineteen ninety-nine",
+    "Dr." -> "Doctor"), and a chunk that fits in 300 source chars can blow
+    past an engine's max_chars once expanded (the engine then 400s).
+    """
+    return len(normalize(text).text)
+
+
 def _best_cut(text: str, candidates: list[int]) -> int | None:
     if not candidates:
         return None
@@ -102,7 +113,7 @@ def _pack_pieces(pieces: list[Piece], max_chunk_chars: int) -> list[list[Piece]]
     for piece in pieces:
         if not piece.text:
             continue
-        piece_len = len(piece.text)
+        piece_len = _norm_len(piece.text)
         if not current:
             current = [piece]
             current_len = piece_len
@@ -125,15 +136,70 @@ def _merge_short_tail(groups: list[list[Piece]], min_chunk_chars: int, max_chunk
         return groups
     merged: list[list[Piece]] = [groups[0]]
     for group in groups[1:]:
-        group_len = sum(len(p.text) for p in group) + (len(group) - 1)
+        group_len = _norm_len(_group_text(group))
         if group_len < min_chunk_chars:
             prev = merged[-1]
-            prev_len = sum(len(p.text) for p in prev) + (len(prev) - 1)
-            if prev_len + 1 + group_len <= int(max_chunk_chars * 1.5):
+            prev_len = _norm_len(_group_text(prev))
+            if prev_len + 1 + group_len <= max_chunk_chars:
                 merged[-1] = prev + group
                 continue
         merged.append(group)
     return merged
+
+
+def _split_piece_to_fit(piece: Piece, max_chunk_chars: int) -> list[Piece]:
+    """Re-split a single piece whose NORMALIZED text alone exceeds the budget.
+
+    Shrink the source-side budget by the observed expansion ratio until every
+    fragment fits; give up after a few rounds and return what we have (the
+    scheduler treats an over-long chunk as a permanent failure, so this is a
+    best effort, not a guarantee we can always meet).
+    """
+    src_budget = max_chunk_chars
+    for _ in range(4):
+        ratio = _norm_len(piece.text) / max(1, len(piece.text))
+        src_budget = min(src_budget, int(max_chunk_chars / max(ratio, 1.0)))
+        src_budget = max(40, src_budget)
+        out: list[Piece] = []
+        for start, end in split_long_text(piece.text, src_budget):
+            frag = piece.text[start:end].strip()
+            if not frag:
+                continue
+            lead_ws = len(piece.text[start:end]) - len(piece.text[start:end].lstrip())
+            abs_start = piece.start + start + lead_ws
+            out.append(Piece(piece.sentence_id, abs_start, abs_start + len(frag), frag))
+        if all(_norm_len(p.text) <= max_chunk_chars for p in out):
+            return out
+        src_budget = int(src_budget * 0.7)
+    return out or [piece]
+
+
+def _enforce_norm_limit(groups: list[list[Piece]], max_chunk_chars: int) -> list[list[Piece]]:
+    """Final guard: normalization is not compositional, so a packed group can
+    still exceed the budget even when each piece fit individually."""
+    out: list[list[Piece]] = []
+    for group in groups:
+        if _norm_len(_group_text(group)) <= max_chunk_chars:
+            out.append(group)
+            continue
+        if len(group) == 1:
+            out.extend([p] for p in _split_piece_to_fit(group[0], max_chunk_chars))
+            continue
+        # re-pack this group's pieces one at a time, verifying as we go
+        current: list[Piece] = []
+        for piece in group:
+            candidate = current + [piece]
+            if current and _norm_len(_group_text(candidate)) > max_chunk_chars:
+                out.append(current)
+                current = [piece]
+            else:
+                current = candidate
+        if current:
+            if _norm_len(_group_text(current)) > max_chunk_chars and len(current) == 1:
+                out.extend([p] for p in _split_piece_to_fit(current[0], max_chunk_chars))
+            else:
+                out.append(current)
+    return out
 
 
 def _group_text(group: list[Piece]) -> str:
@@ -164,6 +230,7 @@ def chunk_block(document_text: str, block: Block, opts: PipelineOptions) -> list
 
     groups = _pack_pieces(all_pieces, opts.max_chunk_chars)
     groups = _merge_short_tail(groups, opts.min_chunk_chars, opts.max_chunk_chars)
+    groups = _enforce_norm_limit(groups, opts.max_chunk_chars)
 
     is_heading = block.kind in _HEADING_KINDS
     chunks: list[Chunk] = []
