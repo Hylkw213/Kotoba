@@ -1,0 +1,22 @@
+# Dev overlay: `docker compose -f docker-compose.yml -f compose.dev.yml up api`
+# Mounts source so edits are picked up by uvicorn --reload instead of
+# requiring a rebuild. Engines are unaffected — use the base compose file
+# for those.
+services:
+  api:
+    volumes:
+      - ./apps/api/app:/app/app
+      - ./data:/data
+      - ./models:/models
+    command:
+      [
+        "uvicorn",
+        "app.main:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000",
+        "--reload",
+        "--reload-dir",
+        "/app/app",
+      ]

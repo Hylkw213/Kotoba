@@ -1,0 +1,13 @@
+data/
+models/
+node_modules/
+__pycache__/
+*.pyc
+.venv/
+*.opus
+dist/
+.env
+.DS_Store
+*.egg-info/
+.pytest_cache/
+.ruff_cache/

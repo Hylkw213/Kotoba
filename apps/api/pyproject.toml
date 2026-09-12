@@ -1,0 +1,26 @@
+[project]
+name = "audiobook-api"
+version = "0.1.0"
+description = "Local Speechify — FastAPI backend"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.30",
+  "aiosqlite>=0.20",
+  "pydantic>=2.9",
+  "httpx>=0.27",
+  "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+  "pytest-asyncio>=0.24",
+]
+
+# This project isn't published as a library — `app/` is run in place (via
+# uvicorn's cwd-relative import, or `uv run` below). Telling uv not to build
+# it as a package avoids needing a build backend for a plain application.
+[tool.uv]
+package = false
+
