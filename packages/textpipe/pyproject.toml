@@ -1,0 +1,27 @@
+[project]
+name = "textpipe"
+version = "0.1.0"
+description = "PDF to clean-text-to-chunks pipeline for the local audiobook generator"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "pymupdf4llm>=1.28.2",
+    "pymupdf",
+    "wtpsplit-lite",
+    "nltk",
+    "num2words",
+    "inflect",
+    "pydantic>=2",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "reportlab",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["textpipe"]

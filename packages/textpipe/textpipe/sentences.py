@@ -1,0 +1,123 @@
+"""Sentence splitting with character offsets.
+
+Primary backend: ``wtpsplit-lite`` (``sat-3l-sm``, ONNX, CPU, MIT). Verified
+working in this environment (model + tokenizer fetched from the Hugging
+Face Hub on first use, cached under ``HF_HOME``/the default HF cache
+thereafter) and correctly avoids splitting inside "Dr.", "e.g.", "U.S.",
+and "3.14".
+
+Fallback: NLTK Punkt (``punkt_tab``), downloaded into this package's own
+cache directory (``textpipe/.nltk_data``) on first use if not already
+present, used only if wtpsplit-lite fails to import or its model can't be
+fetched (offline, etc).
+
+Set the ``TEXTPIPE_SENTENCE_BACKEND`` environment variable to ``wtpsplit``
+or ``punkt`` to force a backend (mainly for tests); default is ``auto``.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+_PACKAGE_DIR = Path(__file__).resolve().parent
+_NLTK_DATA_DIR = _PACKAGE_DIR / ".nltk_data"
+
+_sat_model = None
+_punkt_tokenizer = None
+_active_backend: str | None = None
+
+
+def _load_wtpsplit():
+    global _sat_model
+    if _sat_model is not None:
+        return _sat_model
+    from wtpsplit_lite import SaT
+
+    _sat_model = SaT("sat-3l-sm")
+    return _sat_model
+
+
+def _load_punkt():
+    global _punkt_tokenizer
+    if _punkt_tokenizer is not None:
+        return _punkt_tokenizer
+    import nltk
+
+    _NLTK_DATA_DIR.mkdir(parents=True, exist_ok=True)
+    nltk_path = str(_NLTK_DATA_DIR)
+    if nltk_path not in nltk.data.path:
+        nltk.data.path.insert(0, nltk_path)
+    try:
+        nltk.data.find("tokenizers/punkt_tab")
+    except LookupError:
+        nltk.download("punkt_tab", download_dir=nltk_path, quiet=True)
+    from nltk.tokenize.punkt import PunktSentenceTokenizer
+
+    extra_abbrev = {
+        "dr", "mr", "mrs", "ms", "prof", "sr", "jr", "st", "vs", "etc",
+        "e.g", "i.e", "u.s", "u.k", "vol", "fig", "no", "cf", "al",
+    }
+    tok = PunktSentenceTokenizer()
+    tok._params.abbrev_types.update(extra_abbrev)
+    _punkt_tokenizer = tok
+    return _punkt_tokenizer
+
+
+def get_backend() -> str:
+    """Which backend is actually active ('wtpsplit' or 'punkt'). Triggers
+    loading on first call."""
+    global _active_backend
+    if _active_backend is not None:
+        return _active_backend
+    forced = os.environ.get("TEXTPIPE_SENTENCE_BACKEND", "auto")
+    if forced == "punkt":
+        _load_punkt()
+        _active_backend = "punkt"
+        return _active_backend
+    if forced in ("auto", "wtpsplit"):
+        try:
+            _load_wtpsplit()
+            _active_backend = "wtpsplit"
+            return _active_backend
+        except Exception:
+            if forced == "wtpsplit":
+                raise
+    _load_punkt()
+    _active_backend = "punkt"
+    return _active_backend
+
+
+def _split_wtpsplit(text: str) -> list[tuple[int, int]]:
+    model = _load_wtpsplit()
+    segments = model.split(text)
+    offsets: list[tuple[int, int]] = []
+    pos = 0
+    for seg in segments:
+        start, end = pos, pos + len(seg)
+        s, e = start, end
+        while s < e and text[s].isspace():
+            s += 1
+        while e > s and text[e - 1].isspace():
+            e -= 1
+        if e > s:
+            offsets.append((s, e))
+        pos = end
+    return offsets
+
+
+def _split_punkt(text: str) -> list[tuple[int, int]]:
+    tok = _load_punkt()
+    return list(tok.span_tokenize(text))
+
+
+def split_sentences(text: str) -> list[tuple[int, int]]:
+    """Return non-overlapping, monotonically increasing (start, end) char
+    offsets into ``text``, one per detected sentence, trimmed of
+    surrounding whitespace. Empty/whitespace-only input returns []."""
+    if not text or not text.strip():
+        return []
+    backend = get_backend()
+    if backend == "wtpsplit":
+        return _split_wtpsplit(text)
+    return _split_punkt(text)

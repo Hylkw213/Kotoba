@@ -1,0 +1,118 @@
+from textpipe.extract import Box, Line, Page, RawDocument
+from textpipe.structure import (
+    detect_chapters,
+    from_font_clustering,
+    from_heading_boxes,
+    from_toc,
+    looks_like_chapter_heading,
+)
+
+
+def _line(text: str, size: float = 11.0) -> Line:
+    return Line(text=text, bbox=(0, 0, 100, 10), spans=[], max_size=size)
+
+
+def _box(boxclass: str, text: str, index: int = 0, max_fontsize=None, header_level=0, role="speak") -> Box:
+    b = Box(
+        index=index,
+        boxclass=boxclass,
+        bbox=(0, 0, 100, 10),
+        max_fontsize=max_fontsize,
+        header_level=header_level,
+        lines=[_line(text, max_fontsize or 11.0)],
+    )
+    b.role = role
+    return b
+
+
+def test_from_toc_uses_pdf_outline():
+    raw = RawDocument(
+        page_count=3,
+        pages=[Page(page_number=i, width=600, height=800, boxes=[]) for i in range(3)],
+        toc=[(1, "Chapter One", 1), (1, "Chapter Two", 2)],
+        metadata={},
+    )
+    seeds = from_toc(raw)
+    assert [s.title for s in seeds] == ["Chapter One", "Chapter Two"]
+    assert [s.start_page for s in seeds] == [0, 1]
+
+    # detect_chapters should prefer TOC over anything else
+    all_seeds = detect_chapters(raw)
+    assert all_seeds == seeds
+
+
+def test_from_heading_boxes_fallback():
+    p0 = Page(
+        page_number=0,
+        width=600,
+        height=800,
+        boxes=[
+            _box("section-header", "Introduction", header_level=1),
+            _box("text", "Body text goes here.", index=1),
+        ],
+    )
+    p1 = Page(
+        page_number=1,
+        width=600,
+        height=800,
+        boxes=[_box("section-header", "Conclusion", header_level=1)],
+    )
+    raw = RawDocument(page_count=2, pages=[p0, p1], toc=[], metadata={})
+    seeds = from_heading_boxes(raw)
+    assert [s.title for s in seeds] == ["Introduction", "Conclusion"]
+    assert seeds[0].box_ref == (0, 0)
+    assert seeds[1].box_ref == (1, 0)
+
+    # detect_chapters falls back to this tier since there's no TOC
+    assert detect_chapters(raw) == seeds
+
+
+def test_from_heading_boxes_ignores_dropped_boxes():
+    p0 = Page(
+        page_number=0,
+        width=600,
+        height=800,
+        boxes=[_box("section-header", "Should be ignored", role="drop")],
+    )
+    raw = RawDocument(page_count=1, pages=[p0], toc=[], metadata={})
+    assert from_heading_boxes(raw) == []
+
+
+def test_font_clustering_fallback():
+    p0 = Page(
+        page_number=0,
+        width=600,
+        height=800,
+        boxes=[
+            _box("text", "Chapter One", max_fontsize=20.0, index=0),
+            _box("text", "Regular body paragraph text at normal size.", max_fontsize=11.0, index=1),
+            _box("text", "Regular body paragraph text at normal size.", max_fontsize=11.0, index=2),
+            _box("text", "Regular body paragraph text at normal size.", max_fontsize=11.0, index=3),
+        ],
+    )
+    raw = RawDocument(page_count=1, pages=[p0], toc=[], metadata={})
+    # no TOC, no title/section-header boxes -> should fall to font clustering
+    seeds = detect_chapters(raw)
+    assert len(seeds) == 1
+    assert seeds[0].title == "Chapter One"
+
+    direct = from_font_clustering(raw)
+    assert len(direct) == 1
+
+
+def test_detect_chapters_empty_when_nothing_found():
+    p0 = Page(
+        page_number=0,
+        width=600,
+        height=800,
+        boxes=[_box("text", "Just a plain paragraph with nothing special about it.", max_fontsize=11.0)],
+    )
+    raw = RawDocument(page_count=1, pages=[p0], toc=[], metadata={})
+    assert detect_chapters(raw) == []
+
+
+def test_looks_like_chapter_heading():
+    assert looks_like_chapter_heading("Chapter 1")
+    assert looks_like_chapter_heading("chapter one")
+    assert looks_like_chapter_heading("Part IV")
+    assert not looks_like_chapter_heading("This is just a sentence.")
