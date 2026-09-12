@@ -20,9 +20,9 @@ RUN pip install --no-cache-dir \
     && pip install --no-cache-dir ctc-forced-aligner
 
 COPY engines/common /app/common
-COPY engines/chatterbox /app/chatterbox
+COPY engines/chatterbox /app/engine_chatterbox
 
-ENV ENGINE_MODULE=chatterbox.engine
+ENV ENGINE_MODULE=engine_chatterbox.engine
 ENV ENGINE_PORT=8102
 ENV PYTHONUNBUFFERED=1
 

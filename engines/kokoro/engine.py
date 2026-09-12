@@ -140,6 +140,15 @@ class Backend(EngineBackend):
         # progress hook is exposed, so we report coarse before/after stages.
         self.pipeline = KPipeline(lang_code="a", device=device)
         self.device = device
+        # ROCm workaround: MIOpen's RNN path JIT-compiles a dropout kernel
+        # whenever an LSTM carries a non-zero `dropout`, and that kernel
+        # #includes rocrand headers the PyTorch ROCm wheel doesn't ship ->
+        # "miopenStatusUnknownError". The model runs in eval mode where
+        # dropout is a no-op, so zeroing it is output-identical.
+        if self.pipeline.model is not None:
+            for m in self.pipeline.model.modules():
+                if isinstance(m, torch.nn.LSTM) and m.dropout:
+                    m.dropout = 0.0
         progress_cb("loading", 80)
         # Pre-load the default voice pack so the warm-up synth in
         # common/server.py doesn't pay for it on top of MIOpen search.

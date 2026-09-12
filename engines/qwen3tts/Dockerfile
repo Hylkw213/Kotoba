@@ -17,9 +17,9 @@ RUN pip install --no-cache-dir \
         ctc-forced-aligner
 
 COPY engines/common /app/common
-COPY engines/qwen3tts /app/qwen3tts
+COPY engines/qwen3tts /app/engine_qwen3tts
 
-ENV ENGINE_MODULE=qwen3tts.engine
+ENV ENGINE_MODULE=engine_qwen3tts.engine
 ENV ENGINE_PORT=8103
 ENV PYTHONUNBUFFERED=1
 

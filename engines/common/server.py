@@ -254,11 +254,19 @@ def create_app(backend: EngineBackend) -> FastAPI:
 
         audio = trim_trailing_silence(result.audio, result.sample_rate)
         duration_s = len(audio) / result.sample_rate if result.sample_rate else 0.0
+        words = result.words
+        if words:
+            # Native/aligned timestamps may extend into the trailing silence
+            # we just trimmed; clamp so every word lies within the audio.
+            words = [
+                w.model_copy(update={"s": min(w.s, duration_s), "e": min(w.e, duration_s)})
+                for w in words
+            ]
         return SynthesizeResponse(
             sample_rate=result.sample_rate,
             duration_s=duration_s,
             audio_wav_b64=pcm16_to_wav_b64(audio, result.sample_rate),
-            words=result.words,
+            words=words,
             timing_source=info.timing_source,
             meta=SynthesizeMeta(
                 seed=result.seed, gen_time_s=gen_time_s, retries=result.retries

@@ -10,9 +10,9 @@ RUN pip install --no-cache-dir \
         ctc-forced-aligner
 
 COPY engines/common /app/common
-COPY engines/tada /app/tada
+COPY engines/tada /app/engine_tada
 
-ENV ENGINE_MODULE=tada.engine
+ENV ENGINE_MODULE=engine_tada.engine
 ENV ENGINE_PORT=8104
 ENV PYTHONUNBUFFERED=1
 

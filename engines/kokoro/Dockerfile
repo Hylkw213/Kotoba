@@ -5,9 +5,9 @@ RUN pip install --no-cache-dir \
         soundfile fastapi "uvicorn[standard]"
 
 COPY engines/common /app/common
-COPY engines/kokoro /app/kokoro
+COPY engines/kokoro /app/engine_kokoro
 
-ENV ENGINE_MODULE=kokoro.engine
+ENV ENGINE_MODULE=engine_kokoro.engine
 ENV ENGINE_PORT=8101
 ENV PYTHONUNBUFFERED=1
 
