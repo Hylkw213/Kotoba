@@ -1,0 +1,16 @@
+# Opt-in overlay: everything in the default minikube overlay, plus
+# engine-tada (mirrors compose's `experimental` profile -- see
+# docker-compose.yml / README). Apply with:
+#   kubectl apply -k k8s/overlays/minikube-tada
+# TADA is unverified on ROCm (PROGRESS.md M6) and its LLM tokenizer needs
+# an accepted-license HF token for most accounts -- see
+# k8s/base/engines/tada.yaml's comments before using this.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../minikube
+  - ../../base/engines/tada
+
+patches:
+  - path: idle-unload-tada.yaml

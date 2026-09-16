@@ -1,0 +1,138 @@
+[
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b0",
+    "text": "'The Annex Diaries'",
+    "normalized_text": "'The Annex Diaries'",
+    "gap_before_ms": 0,
+    "is_heading": true
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b1",
+    "text": "by Aldea Samples",
+    "normalized_text": "by Aldea Samples",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b2",
+    "text": "Illustrations by Test Illustrator",
+    "normalized_text": "Illustrations by Test Illustrator",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b3",
+    "text": "Text copyright © 2024 by Aldea Samples",
+    "normalized_text": "Text copyright © twenty twenty-four by Aldea Samples",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b4",
+    "text": "All rights reserved.",
+    "normalized_text": "All rights reserved.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b5",
+    "text": "Chapter One: The Discovery",
+    "normalized_text": "Chapter One: The Discovery",
+    "gap_before_ms": 1000,
+    "is_heading": true
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b6",
+    "text": "In the year 1999, Dr. Alvarez began cataloguing the old manuscripts left behind in the library's northern annex.",
+    "normalized_text": "In the year nineteen ninety-nine, Doctor Alvarez began cataloguing the old manuscripts left behind in the library's northern annex.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b6",
+    "text": "It was, e.g., a task nobody else wanted, given that the budget for the whole project was only $12,345.67 and roughly 15% of the documents were already falling apart.",
+    "normalized_text": "It was, for example, a task nobody else wanted, given that the budget for the whole project was only twelve thousand, three hundred and forty-five dollars, sixty-seven cents and roughly fifteen percent of the documents were already falling apart.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b6",
+    "text": "She resolved to be self-aware about her own limits before starting the paragraph by paragraph review of every single folder.",
+    "normalized_text": "She resolved to be self-aware about her own limits before starting the paragraph by paragraph review of every single folder.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b7",
+    "text": "By the third week, Dr. Alvarez had read 3rd shelf twice over. Mr. Grant, her assistant, kept insisting that St. Aldric's diary was the most important find, but she was not so sure.",
+    "normalized_text": "By the third week, Doctor Alvarez had read third shelf twice over. Mister Grant, her assistant, kept insisting that Saint Aldric's diary was the most important find, but she was not so sure.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b8",
+    "text": "Chapter Two: The Letter",
+    "normalized_text": "Chapter Two: The Letter",
+    "gap_before_ms": 1000,
+    "is_heading": true
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b9",
+    "text": "The letter, dated to around 2005, described a journey across the mountains that took nearly 20% longer than expected. It cost the travelers $1,234.50 in supplies alone, a considerable sum in that period.",
+    "normalized_text": "The letter, dated to around two thousand and five, described a journey across the mountains that took nearly twenty percent longer than expected. It cost the travelers one thousand, two hundred and thirty-four dollars, fifty cents in supplies alone, a considerable sum in that period.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b9",
+    "text": "Mrs. Hale, who had translated the letter, said it read like a well-known folk tale rather than a real account.",
+    "normalized_text": "Missus Hale, who had translated the letter, said it read like a well-known folk tale rather than a real account.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b10",
+    "text": "Later that spring, in 2006, a second letter arrived, apparently written by the same hand. It repeated several of the same claims, down to the exact $1,234.50 figure, which struck Mrs. Hale as suspicious rather than confirming.",
+    "normalized_text": "Later that spring, in two thousand and six, a second letter arrived, apparently written by the same hand. It repeated several of the same claims, down to the exact one thousand, two hundred and thirty-four dollars, fifty cents figure, which struck Missus Hale as suspicious rather than confirming.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-2",
+    "block_id": "b11",
+    "text": "Chapter Three: The Return",
+    "normalized_text": "Chapter Three: The Return",
+    "gap_before_ms": 1000,
+    "is_heading": true
+  },
+  {
+    "chapter_id": "ch-2",
+    "block_id": "b12",
+    "text": "When they finally returned in 2012, the whole town gathered to hear the story. Prof. Whitfield, ever the skeptic, asked for evidence, i.e. anything beyond hearsay. Dr. Alvarez smiled and produced the re-assembled pages of the diary, now numbering 42 in total.",
+    "normalized_text": "When they finally returned in twenty twelve, the whole town gathered to hear the story. Professor Whitfield, ever the skeptic, asked for evidence, that is anything beyond hearsay. Doctor Alvarez smiled and produced the re-assembled pages of the diary, now numbering forty-two in total.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-2",
+    "block_id": "b13",
+    "text": "It was, all things considered, a fitting end to a search that had cost the university nearly $9,999 and 10 years of careful, cross-referenced study.",
+    "normalized_text": "It was, all things considered, a fitting end to a search that had cost the university nearly nine thousand, nine hundred and ninety-nine dollars, zero cents and ten years of careful, cross-referenced study.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  }
+]

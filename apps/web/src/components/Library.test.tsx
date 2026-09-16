@@ -1,0 +1,336 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Document, Engine, SynthesisProgress } from "../api/types";
+import { Library } from "./Library";
+
+let documents: Document[] = [];
+let engines: Engine[] = [];
+let synthesisProgress: Record<string, SynthesisProgress> = {};
+const removeDocument = vi.fn();
+const reextractDocument = vi.fn();
+const refreshSynthesisProgress = vi.fn();
+
+// A hand-rolled mock rather than the real zustand store: the selector
+// form (`useReaderStore((s) => ...)`) AND `useReaderStore.getState()` (used
+// by the library's fallback poll interval) both need to read the same
+// mutable test state below.
+vi.mock("../store/reader", () => {
+  function state() {
+    return { documents, engines, synthesisProgress, removeDocument, reextractDocument, refreshSynthesisProgress };
+  }
+  function useReaderStore(selector: (s: ReturnType<typeof state>) => unknown) {
+    return selector(state());
+  }
+  useReaderStore.getState = state;
+  return { useReaderStore };
+});
+
+function testDoc(overrides: Partial<Document> = {}): Document {
+  return {
+    id: "doc-a",
+    title: "outline",
+    filename: "outline.pdf",
+    format: "pdf",
+    page_count: 42,
+    status: "ready",
+    error: null,
+    created_at: "2026-09-08T12:00:00Z",
+    engine_id: null,
+    voice_id: null,
+    speed: 1,
+    skip_captions: false,
+    skip_footnotes: false,
+    skip_tables: false,
+    skip_front_matter: true,
+    position_sentence_id: null,
+    position_offset_s: 0,
+    total_words: null,
+    ...overrides,
+  };
+}
+
+function testEngine(): Engine {
+  return {
+    id: "kokoro",
+    display_name: "Kokoro",
+    coresident: true,
+    default_voice: "af_heart",
+    availability: "ready",
+    loaded: true,
+    warm: true,
+    device: "cuda:0",
+    progress: null,
+    error: null,
+    max_chars: 300,
+    supports_speed: true,
+    timing_source: "native",
+    voice_kind: "preset",
+    license: "Apache-2.0",
+    voices: [{ id: "af_heart", name: "Heart" }],
+  };
+}
+
+describe("Library item meta line", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    // `formatRelativeDate` defaults to `new Date()` — pin the clock so
+    // these "N days ago" assertions don't depend on the real wall clock.
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-09-13T12:00:00Z"));
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    documents = [];
+    engines = [];
+    synthesisProgress = {};
+    removeDocument.mockClear();
+    reextractDocument.mockClear();
+    refreshSynthesisProgress.mockClear();
+    vi.useRealTimers();
+  });
+
+  it("shows page count and a relative upload date", () => {
+    documents = [testDoc()];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    const meta = container.querySelector(".library-item-meta")?.textContent;
+    expect(meta).toBe("42 pages · uploaded 5 days ago");
+  });
+
+  it("uses singular 'page' for a one-page document", () => {
+    documents = [testDoc({ page_count: 1 })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-item-meta")?.textContent).toBe("1 page · uploaded 5 days ago");
+  });
+
+  it("omits the page count when unknown", () => {
+    documents = [testDoc({ page_count: null })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-item-meta")?.textContent).toBe("uploaded 5 days ago");
+  });
+
+  it("appends the current engine and voice once set", () => {
+    engines = [testEngine()];
+    documents = [testDoc({ engine_id: "kokoro", voice_id: "af_heart" })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-item-meta")?.textContent).toBe(
+      "42 pages · uploaded 5 days ago · Kokoro · Heart",
+    );
+  });
+
+  it("uses 'sections' instead of 'pages' for an epub document", () => {
+    documents = [testDoc({ format: "epub", page_count: 3 })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-item-meta")?.textContent).toBe(
+      "3 sections · uploaded 5 days ago",
+    );
+  });
+
+  it("shows a format badge next to the title", () => {
+    documents = [testDoc({ format: "epub" })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-item-format-badge")?.textContent).toBe("EPUB");
+  });
+});
+
+describe("Library re-extract action", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+  const originalConfirm = window.confirm;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    documents = [];
+    engines = [];
+    synthesisProgress = {};
+    removeDocument.mockClear();
+    reextractDocument.mockClear();
+    refreshSynthesisProgress.mockClear();
+    window.confirm = originalConfirm;
+  });
+
+  it("confirms, then calls reextractDocument with the doc id, without selecting the item", () => {
+    window.confirm = vi.fn(() => true);
+    const onSelect = vi.fn();
+    documents = [testDoc({ id: "doc-a" })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={onSelect} />);
+    });
+
+    const button = container.querySelector<HTMLButtonElement>(".library-item-reextract");
+    expect(button?.getAttribute("aria-label")).toBe("Re-extract outline");
+    act(() => {
+      button?.click();
+    });
+
+    expect(window.confirm).toHaveBeenCalledOnce();
+    expect(reextractDocument).toHaveBeenCalledWith("doc-a");
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("does nothing when the confirm dialog is dismissed", () => {
+    window.confirm = vi.fn(() => false);
+    documents = [testDoc()];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>(".library-item-reextract")?.click();
+    });
+
+    expect(reextractDocument).not.toHaveBeenCalled();
+  });
+
+  it("disables the button while the document is already extracting", () => {
+    documents = [testDoc({ status: "extracting" })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+
+    const button = container.querySelector<HTMLButtonElement>(".library-item-reextract");
+    expect(button?.disabled).toBe(true);
+  });
+});
+
+function testProgress(overrides: Partial<SynthesisProgress> = {}): SynthesisProgress {
+  return {
+    engine_id: "kokoro",
+    voice_id: "af_heart",
+    total: 100,
+    ready: 0,
+    degraded: 0,
+    failed: 0,
+    pending: 100,
+    synthesizing: 0,
+    fraction: 0,
+    per_chapter: [],
+    ...overrides,
+  };
+}
+
+describe("Library synthesis progress bar", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    documents = [];
+    engines = [];
+    synthesisProgress = {};
+    removeDocument.mockClear();
+    reextractDocument.mockClear();
+    refreshSynthesisProgress.mockClear();
+  });
+
+  it("shows 'not generated' at 0%", () => {
+    documents = [testDoc()];
+    synthesisProgress = { "doc-a": testProgress({ fraction: 0, ready: 0 }) };
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-item-progress-label")?.textContent).toBe("not generated");
+    const fill = container.querySelector<HTMLDivElement>(".library-item-progress-fill");
+    expect(fill?.style.width).toBe("0%");
+  });
+
+  it("shows a percentage and fill width partway through", () => {
+    documents = [testDoc()];
+    synthesisProgress = { "doc-a": testProgress({ fraction: 0.17, ready: 17 }) };
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-item-progress-label")?.textContent).toBe("17% generated");
+    const fill = container.querySelector<HTMLDivElement>(".library-item-progress-fill");
+    expect(fill?.style.width).toBe("17%");
+  });
+
+  it("counts degraded chunks as generated", () => {
+    documents = [testDoc()];
+    synthesisProgress = { "doc-a": testProgress({ fraction: 0.5, ready: 40, degraded: 10 }) };
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-item-progress")?.getAttribute("title")).toBe(
+      "50 / 100 chunks generated",
+    );
+  });
+
+  it("hides the bar entirely at 100%", () => {
+    documents = [testDoc()];
+    synthesisProgress = { "doc-a": testProgress({ fraction: 1, ready: 100 }) };
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-item-progress")).toBeNull();
+  });
+
+  it("hides the bar when there's no coverage data yet", () => {
+    documents = [testDoc()];
+    synthesisProgress = {};
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-item-progress")).toBeNull();
+  });
+
+  it("hides the bar for a document with zero chunks", () => {
+    documents = [testDoc()];
+    synthesisProgress = { "doc-a": testProgress({ total: 0, fraction: 1 }) };
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-item-progress")).toBeNull();
+  });
+
+  it("never shows the bar for a document that isn't ready yet, even with stale coverage data", () => {
+    documents = [testDoc({ status: "extracting" })];
+    synthesisProgress = { "doc-a": testProgress({ fraction: 0.4 }) };
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-item-progress")).toBeNull();
+  });
+
+  it("refreshes synthesis progress for every ready document on mount", () => {
+    documents = [testDoc({ id: "doc-a", status: "ready" }), testDoc({ id: "doc-b", status: "extracting" })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(refreshSynthesisProgress).toHaveBeenCalledWith("doc-a");
+    expect(refreshSynthesisProgress).not.toHaveBeenCalledWith("doc-b");
+  });
+});

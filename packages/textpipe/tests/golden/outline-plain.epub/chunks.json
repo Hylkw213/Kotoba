@@ -1,0 +1,290 @@
+[
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b0",
+    "text": "'The Annex Diaries'",
+    "normalized_text": "'The Annex Diaries'",
+    "gap_before_ms": 0,
+    "is_heading": true
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b1",
+    "text": "by",
+    "normalized_text": "by",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b2",
+    "text": "Aldea Samples",
+    "normalized_text": "Aldea Samples",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b3",
+    "text": "Illustrations by Test Illustrator",
+    "normalized_text": "Illustrations by Test Illustrator",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b4",
+    "text": "Aldea Press",
+    "normalized_text": "Aldea Press",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b5",
+    "text": "An Imprint Of Aldea Press.",
+    "normalized_text": "An Imprint Of Aldea Press.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b6",
+    "text": "To the Archivists,",
+    "normalized_text": "To the Archivists,",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b7",
+    "text": "In Memory of Old Libraries",
+    "normalized_text": "In Memory of Old Libraries",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b8",
+    "text": "And to Future Readers,",
+    "normalized_text": "And to Future Readers,",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b9",
+    "text": "Who found these pages",
+    "normalized_text": "Who found these pages",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b10",
+    "text": "This edition begins with a short note from the archivists describing how these pages were found, sorted, and prepared for readers, offering context that later chapters build upon without repeating any of it here so that newcomers can follow along without difficulty.",
+    "normalized_text": "This edition begins with a short note from the archivists describing how these pages were found, sorted, and prepared for readers, offering context that later chapters build upon without repeating any of it here so that newcomers can follow along without difficulty.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b11",
+    "text": "Text copyright © 2024 by Aldea Samples",
+    "normalized_text": "Text copyright © twenty twenty-four by Aldea Samples",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b12",
+    "text": "All rights reserved. Published by Aldea Press.",
+    "normalized_text": "All rights reserved. Published by Aldea Press.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b13",
+    "text": "ALDEA, ALDEA PRESS, and the ARCHIVE LOGO",
+    "normalized_text": "ALDEA, ALDEA PRESS, and the ARCHIVE LOGO",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b14",
+    "text": "are trademarks and/or registered trademarks of Aldea Samples.",
+    "normalized_text": "are trademarks and/or registered trademarks of Aldea Samples.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b15",
+    "text": "No part of this publication may be reproduced, stored in a retrieval system, or transmitted without the prior written permission of the publisher.",
+    "normalized_text": "No part of this publication may be reproduced, stored in a retrieval system, or transmitted without the prior written permission of the publisher.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b16",
+    "text": "Library of Congress Cataloging-in-Publication Data Available",
+    "normalized_text": "Library of Congress Cataloging-in-Publication Data Available",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b17",
+    "text": "Library of Congress catalog card number: 24-000000",
+    "normalized_text": "Library of Congress catalog card number: twenty-four-zero",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b18",
+    "text": "ISBN 0-000-00000-0",
+    "normalized_text": "ISBN zero-zero-zero-zero",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b19",
+    "text": "Sequel to: The First Annex",
+    "normalized_text": "Sequel to: The First Annex",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b20",
+    "text": "Summary: Fourteen-year-old wizard Elyra Voss returns to school for her fourth year only to find it hosting a dangerous inter-academy tournament, drawing rivals, old enemies, and a shadow from the past back into the open once more.",
+    "normalized_text": "Summary: Fourteen-year-old wizard Elyra Voss returns to school for her fourth year only to find it hosting a dangerous inter-academy tournament, drawing rivals, old enemies, and a shadow from the past back into the open once more.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b21",
+    "text": "40 39 38 37 36 35 34 33 05 06 07 08 09 10 11 12",
+    "normalized_text": "forty thirty-nine thirty-eight thirty-seven thirty-six thirty-five thirty-four thirty-three five six seven eight nine ten eleven twelve",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b22",
+    "text": "Printed in the U.S.A. 55",
+    "normalized_text": "Printed in the U.S.A. fifty-five",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b23",
+    "text": "First American edition, July 2024",
+    "normalized_text": "First American edition, July twenty twenty-four",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b24",
+    "text": "Chapter One: The Discovery",
+    "normalized_text": "Chapter One: The Discovery",
+    "gap_before_ms": 1000,
+    "is_heading": true
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b25",
+    "text": "In the year 1999, Dr. Alvarez began cataloguing the old manuscripts left behind in the library's northern annex.",
+    "normalized_text": "In the year nineteen ninety-nine, Doctor Alvarez began cataloguing the old manuscripts left behind in the library's northern annex.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b25",
+    "text": "It was, e.g., a task nobody else wanted, given that the budget for the whole project was only $12,345.67 and roughly 15% of the documents were already falling apart.",
+    "normalized_text": "It was, for example, a task nobody else wanted, given that the budget for the whole project was only twelve thousand, three hundred and forty-five dollars, sixty-seven cents and roughly fifteen percent of the documents were already falling apart.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b25",
+    "text": "She resolved to be self-aware about her own limits before starting the paragraph by paragraph review of every single folder.",
+    "normalized_text": "She resolved to be self-aware about her own limits before starting the paragraph by paragraph review of every single folder.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b26",
+    "text": "By the third week, Dr. Alvarez had read 3rd shelf twice over. Mr. Grant, her assistant, kept insisting that St. Aldric's diary was the most important find, but she was not so sure.",
+    "normalized_text": "By the third week, Doctor Alvarez had read third shelf twice over. Mister Grant, her assistant, kept insisting that Saint Aldric's diary was the most important find, but she was not so sure.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b27",
+    "text": "Chapter Two: The Letter",
+    "normalized_text": "Chapter Two: The Letter",
+    "gap_before_ms": 1000,
+    "is_heading": true
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b28",
+    "text": "The letter, dated to around 2005, described a journey across the mountains that took nearly 20% longer than expected. It cost the travelers $1,234.50 in supplies alone, a considerable sum in that period.",
+    "normalized_text": "The letter, dated to around two thousand and five, described a journey across the mountains that took nearly twenty percent longer than expected. It cost the travelers one thousand, two hundred and thirty-four dollars, fifty cents in supplies alone, a considerable sum in that period.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b28",
+    "text": "Mrs. Hale, who had translated the letter, said it read like a well-known folk tale rather than a real account.",
+    "normalized_text": "Missus Hale, who had translated the letter, said it read like a well-known folk tale rather than a real account.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b29",
+    "text": "Later that spring, in 2006, a second letter arrived, apparently written by the same hand. It repeated several of the same claims, down to the exact $1,234.50 figure, which struck Mrs. Hale as suspicious rather than confirming.",
+    "normalized_text": "Later that spring, in two thousand and six, a second letter arrived, apparently written by the same hand. It repeated several of the same claims, down to the exact one thousand, two hundred and thirty-four dollars, fifty cents figure, which struck Missus Hale as suspicious rather than confirming.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-2",
+    "block_id": "b30",
+    "text": "Chapter Three: The Return",
+    "normalized_text": "Chapter Three: The Return",
+    "gap_before_ms": 1000,
+    "is_heading": true
+  },
+  {
+    "chapter_id": "ch-2",
+    "block_id": "b31",
+    "text": "When they finally returned in 2012, the whole town gathered to hear the story. Prof. Whitfield, ever the skeptic, asked for evidence, i.e. anything beyond hearsay. Dr. Alvarez smiled and produced the re-assembled pages of the diary, now numbering 42 in total.",
+    "normalized_text": "When they finally returned in twenty twelve, the whole town gathered to hear the story. Professor Whitfield, ever the skeptic, asked for evidence, that is anything beyond hearsay. Doctor Alvarez smiled and produced the re-assembled pages of the diary, now numbering forty-two in total.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-2",
+    "block_id": "b32",
+    "text": "It was, all things considered, a fitting end to a search that had cost the university nearly $9,999 and 10 years of careful, cross-referenced study.",
+    "normalized_text": "It was, all things considered, a fitting end to a search that had cost the university nearly nine thousand, nine hundred and ninety-nine dollars, zero cents and ten years of careful, cross-referenced study.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  }
+]

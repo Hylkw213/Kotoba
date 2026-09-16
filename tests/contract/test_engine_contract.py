@@ -98,6 +98,14 @@ def test_info_fields(engine_url: str) -> None:
     assert info["voice_kind"] in {"preset", "reference"}
     assert isinstance(info["supports_speed"], bool)
     assert isinstance(info["coresident"], bool)
+    # `languages` is optional-with-default on the wire (an unrebuilt engine
+    # image predating this field, e.g. Chatterbox, simply won't send it —
+    # see CLAUDE.md's contract note) — assert its shape only when present.
+    if "languages" in info:
+        assert isinstance(info["languages"], list) and info["languages"], (
+            "languages, if present, must be a non-empty list"
+        )
+        assert all(isinstance(code, str) and code for code in info["languages"])
 
 
 # --- /voices ---------------------------------------------------------------
@@ -111,6 +119,13 @@ def test_voices_list_shape(engine_url: str) -> None:
         assert voices, "preset-voice engines must list at least one voice"
     for v in voices:
         assert "id" in v and "name" in v
+        # `language`/`language_label` are optional-with-default on the wire
+        # (same rationale as `languages` on /info above) — assert their
+        # shape only when the engine actually sends them.
+        if "language" in v:
+            assert isinstance(v["language"], str) and v["language"]
+        if "language_label" in v:
+            assert isinstance(v["language_label"], str) and v["language_label"]
 
 
 # --- /synthesize: validation --------------------------------------------

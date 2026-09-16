@@ -16,9 +16,9 @@ import aiosqlite
 SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
-# in a way existing databases need to catch up on. Right now there's a
-# single version — schema.sql is applied in full for a fresh DB.
-SCHEMA_VERSION = 1
+# in a way existing databases need to catch up on. schema.sql itself always
+# holds the full CURRENT-version shape, applied in one shot for a fresh DB.
+SCHEMA_VERSION = 6
 
 
 async def open_db(db_path: Path) -> aiosqlite.Connection:
@@ -37,8 +37,72 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
     version = row[0] if row else 0
 
     if version < 1:
+        # schema.sql always reflects the latest shape, so a fresh DB is
+        # fully migrated by this one script -- return early rather than
+        # falling into the `version < 2` branch below, which would try to
+        # ALTER a column schema.sql already created.
         await conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
         await conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         await conn.commit()
+        return
 
-    # Future migrations: `if version < 2: ... ALTER TABLE ...`
+    if version < 2:
+        # Adds `jobs.progress_json` (see schema.sql) for existing DBs
+        # created before ProgressTracker snapshots existed.
+        await conn.execute("ALTER TABLE jobs ADD COLUMN progress_json TEXT")
+        await conn.execute("PRAGMA user_version = 2")
+        await conn.commit()
+
+    if version < 3:
+        # Adds `documents.skip_front_matter` (see schema.sql), defaulting
+        # to 1 -- SQLite applies a column's DEFAULT to every existing row
+        # when the column is added, same as every other skip_* column got
+        # its (0) default when the table was first created.
+        await conn.execute("ALTER TABLE documents ADD COLUMN skip_front_matter INTEGER NOT NULL DEFAULT 1")
+        await conn.execute("PRAGMA user_version = 3")
+        await conn.commit()
+
+    if version < 4:
+        # Adds the singleton `settings` table (see schema.sql) -- app-level
+        # defaults applied to newly uploaded documents. `CREATE TABLE IF NOT
+        # EXISTS` + `INSERT OR IGNORE` rather than a bare CREATE/INSERT so
+        # this branch is safe to run even if a partially-applied prior
+        # attempt already left the table (or its row) in place.
+        await conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS settings (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                default_engine_id TEXT NOT NULL DEFAULT 'kokoro',
+                default_voice_id TEXT NOT NULL DEFAULT 'af_heart',
+                default_speed REAL NOT NULL DEFAULT 1.0,
+                default_skip_captions INTEGER NOT NULL DEFAULT 0,
+                default_skip_footnotes INTEGER NOT NULL DEFAULT 0,
+                default_skip_tables INTEGER NOT NULL DEFAULT 0,
+                default_skip_front_matter INTEGER NOT NULL DEFAULT 1
+            )
+            """
+        )
+        await conn.execute("INSERT OR IGNORE INTO settings (id) VALUES (1)")
+        await conn.execute("PRAGMA user_version = 4")
+        await conn.commit()
+
+    if version < 5:
+        # Adds `settings.gpu_mode` ("full"|"shared"|"paused" -- the "free
+        # the GPU" control, see schema.sql's comment above it) for existing
+        # DBs, defaulting every row (there's only ever one) to "full" --
+        # today's behavior, unchanged until a user opts into sharing.
+        await conn.execute("ALTER TABLE settings ADD COLUMN gpu_mode TEXT NOT NULL DEFAULT 'full'")
+        await conn.execute("PRAGMA user_version = 5")
+        await conn.commit()
+
+    if version < 6:
+        # Adds `settings.vram_reserve_mb` (see schema.sql's comment above
+        # it) -- the VRAM governor's user-editable reserve, defaulting
+        # every existing row to 4096 (GPU_VRAM_RESERVE_MB's own default;
+        # see config.get_gpu_vram_reserve_mb_default) until a user changes
+        # it via Settings.
+        await conn.execute("ALTER TABLE settings ADD COLUMN vram_reserve_mb INTEGER NOT NULL DEFAULT 4096")
+        await conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        await conn.commit()
+
+    # Future migrations: `if version < 7: ... ALTER TABLE ...`

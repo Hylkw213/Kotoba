@@ -1,0 +1,127 @@
+# engine-qwen3tts: preset-voice engine (M6, non-coresident). ROCm/GPU setup here
+# mirrors docker-compose.yml's `x-rocm` anchor exactly -- see CLAUDE.md and
+# that file's comments for why each setting exists. No AMD device plugin
+# is installed in this cluster: minikube's docker-driver node container
+# itself runs `--privileged` (verified: it sees the host's /dev/kfd and
+# /dev/dri), so a `privileged: true` engine Pod sees the same devices the
+# same way a `--privileged docker run` on the host does -- no explicit
+# `/dev/kfd`/`/dev/dri` hostPath volume mount is needed on top of that.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: engine-qwen3tts
+  namespace: audiobook
+  labels:
+    app: engine-qwen3tts
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate # only one Pod may hold the GPU / MIOpen cache at a time
+  selector:
+    matchLabels:
+      app: engine-qwen3tts
+  template:
+    metadata:
+      labels:
+        app: engine-qwen3tts
+    spec:
+      hostIPC: true # ipc: host
+      securityContext:
+        supplementalGroups: [983, 987] # group_add: /dev/dri's video+render groups
+      containers:
+        - name: engine-qwen3tts
+          image: audiobook-engine-qwen3tts:latest
+          imagePullPolicy: Never
+          securityContext:
+            privileged: true # devices: /dev/kfd, /dev/dri (see note above)
+            seccompProfile:
+              type: Unconfined # security_opt: seccomp=unconfined
+          ports:
+            - containerPort: 8103
+              name: http
+          env:
+            - name: MIOPEN_FIND_MODE
+              value: FAST
+            - name: TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL
+              value: "1"
+            - name: ROCBLAS_USE_HIPBLASLT
+              value: "0"
+            - name: HF_HOME
+              value: /models/hf
+            - name: ENGINE_DEVICE
+              value: cuda
+            - name: ENGINE_IDLE_UNLOAD_S
+              value: "900"
+            - name: HF_HUB_OFFLINE
+              value: "0"
+          volumeMounts:
+            - name: models
+              mountPath: /models
+            - name: miopen-cache
+              mountPath: /root/.cache/miopen
+            - name: dshm
+              mountPath: /dev/shm
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8103
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            failureThreshold: 6
+          startupProbe: # model load itself happens lazily on POST /load,
+            # but importing torch/ROCm at process start can still take a
+            # while in a cold container -- generous budget before the
+            # readiness/liveness probes above start counting failures.
+            httpGet:
+              path: /health
+              port: 8103
+            periodSeconds: 10
+            failureThreshold: 60 # 10 minutes
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8103
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: "1"
+              memory: "4Gi"
+            limits:
+              cpu: "4"
+              memory: "12Gi"
+              # No `amd.com/gpu` resource: no AMD device plugin is
+              # installed (see k8s/overlays/minikube's notes / README). The
+              # scheduler therefore doesn't know about VRAM at all -- same
+              # single-GPU, no-arbitration-across-processes caveat compose
+              # already has today, just made explicit here.
+      volumes:
+        - name: models
+          hostPath:
+            path: /repo/models
+            type: DirectoryOrCreate
+        - name: miopen-cache
+          emptyDir: {} # ephemeral, unlike compose's named `miopen_cache`
+          # volume -- a Pod restart loses the MIOpen kernel-search cache
+          # and re-pays that cost on next load. Kept simple deliberately;
+          # see README's k8s section for the trade-off.
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 8Gi # shm_size: 8g
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: engine-qwen3tts
+  namespace: audiobook
+  labels:
+    app: engine-qwen3tts
+spec:
+  selector:
+    app: engine-qwen3tts
+  ports:
+    - name: http
+      port: 8103
+      targetPort: 8103

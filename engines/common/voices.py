@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import tempfile
 import unicodedata
 from pathlib import Path
 
@@ -80,20 +81,29 @@ async def _run_ffmpeg(args: list[str], input_bytes: bytes) -> bytes:
 
 
 async def _probe_duration_s(data: bytes) -> float:
-    proc = await asyncio.create_subprocess_exec(
-        "ffprobe",
-        "-v",
-        "error",
-        "-show_entries",
-        "format=duration",
-        "-of",
-        "default=noprint_wrappers=1:nokey=1",
-        "pipe:0",
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    stdout, stderr = await proc.communicate(input=data)
+    # ffprobe can't determine a plain WAV/PCM container's duration from a
+    # non-seekable stream (`pipe:0`) — it needs the file size to divide by
+    # bitrate, which requires seeking to EOF. Fed via a pipe it silently
+    # reports `duration=N/A` (exit code 0, so this isn't caught by the
+    # returncode/empty-stdout check below) instead of erroring; float("N/A")
+    # then raises. Probing a real temp file instead of a pipe sidesteps
+    # this entirely.
+    with tempfile.NamedTemporaryFile(suffix=".upload") as tmp:
+        tmp.write(data)
+        tmp.flush()
+        proc = await asyncio.create_subprocess_exec(
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            tmp.name,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, stderr = await proc.communicate()
     if proc.returncode != 0 or not stdout.strip():
         raise VoiceValidationError(
             f"could not read audio clip (not a valid audio file?): "
@@ -102,7 +112,9 @@ async def _probe_duration_s(data: bytes) -> float:
     try:
         return float(stdout.decode().strip())
     except ValueError as exc:
-        raise VoiceValidationError("could not determine clip duration") from exc
+        raise VoiceValidationError(
+            f"could not determine clip duration (ffprobe returned {stdout.decode().strip()!r})"
+        ) from exc
 
 
 async def add_voice(

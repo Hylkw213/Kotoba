@@ -16,6 +16,28 @@ DOC_ID = "doc-audio-test"
 CHUNK = {"id": "chunk-00000", "text": "Hello there friend", "text_hash": "hash-1"}
 
 
+async def _mark_ready(
+    client, chunk_id: str, engine_id: str = "kokoro", voice_id: str = "af_heart", text_hash: str | None = None
+) -> None:
+    """Writes ready audio (+ DB status) for `chunk_id` -- `text_hash` MUST
+    match the chunk's own `text_hash` in `chunks.json`, or `audio_store.
+    status()` treats the pair as stale and reports "pending" (see its
+    docstring); defaults to the `f"hash-{chunk_id}"` convention the tests
+    below use for their own synthetic chunks."""
+    synth = SynthesizeResponse(
+        sample_rate=24000, duration_s=1.0, audio_wav_b64=make_wav_b64(1.0),
+        words=None, timing_source="native", meta=SynthesizeMeta(seed=None, gen_time_s=0.1, retries=0),
+    )
+    await audio_store.write(
+        doc_id=DOC_ID, chunk_id=chunk_id, engine_id=engine_id, voice_id=voice_id, speed=1.0,
+        synth=synth, words=[], timing_source="native", text_hash=text_hash or f"hash-{chunk_id}",
+    )
+    await audio_store.set_status(
+        client.app.state.db, DOC_ID, chunk_id, engine_id, voice_id, 1.0, "ready",
+        duration_s=1.0, timing_source="native",
+    )
+
+
 async def _seed_doc(client) -> None:
     db = client.app.state.db
     await db.execute(
@@ -117,4 +139,227 @@ async def test_priority_pause_resume_endpoints(client):
 
 async def test_audio_endpoints_404_for_missing_document(client):
     r = await client.get(f"/api/docs/doc-does-not-exist/audio/chunk-00000.opus?e=kokoro&v=af_heart&s=1.0")
+    assert r.status_code == 404
+
+
+async def test_chunk_durations_all_ready(client):
+    """Test durations endpoint with all chunks having ready audio at base speed."""
+    await _seed_doc(client)
+    chunk2 = {"id": "chunk-00001", "index": 1, "text": "Goodbye", "text_hash": "hash-2"}
+    doc_dir = get_docs_dir() / DOC_ID
+    (doc_dir / "chunks.json").write_text(json.dumps([CHUNK, chunk2]))
+
+    synth1 = SynthesizeResponse(
+        sample_rate=24000, duration_s=2.5, audio_wav_b64=make_wav_b64(2.5),
+        words=None, timing_source="native", meta=SynthesizeMeta(seed=None, gen_time_s=0.1, retries=0),
+    )
+    synth2 = SynthesizeResponse(
+        sample_rate=24000, duration_s=1.5, audio_wav_b64=make_wav_b64(1.5),
+        words=None, timing_source="native", meta=SynthesizeMeta(seed=None, gen_time_s=0.1, retries=0),
+    )
+    await audio_store.write(
+        doc_id=DOC_ID, chunk_id=CHUNK["id"], engine_id="kokoro", voice_id="af_heart", speed=1.0,
+        synth=synth1, words=[], timing_source="native", text_hash=CHUNK["text_hash"],
+    )
+    await audio_store.set_status(
+        client.app.state.db, DOC_ID, CHUNK["id"], "kokoro", "af_heart", 1.0, "ready",
+        duration_s=2.5, timing_source="native",
+    )
+    await audio_store.write(
+        doc_id=DOC_ID, chunk_id=chunk2["id"], engine_id="kokoro", voice_id="af_heart", speed=1.0,
+        synth=synth2, words=[], timing_source="native", text_hash=chunk2["text_hash"],
+    )
+    await audio_store.set_status(
+        client.app.state.db, DOC_ID, chunk_id=chunk2["id"], engine_id="kokoro", voice_id="af_heart", speed=1.0, new_status="ready",
+        duration_s=1.5, timing_source="native",
+    )
+
+    r = await client.get(f"/api/docs/{DOC_ID}/audio/durations?e=kokoro&v=af_heart")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["base_speed"] == 1.0
+    assert body["durations"] == [2.5, 1.5]
+
+
+async def test_chunk_durations_missing_chunks(client):
+    """Test durations endpoint with some chunks missing audio."""
+    await _seed_doc(client)
+    chunk2 = {"id": "chunk-00001", "index": 1, "text": "Goodbye", "text_hash": "hash-2"}
+    doc_dir = get_docs_dir() / DOC_ID
+    (doc_dir / "chunks.json").write_text(json.dumps([CHUNK, chunk2]))
+
+    # Only chunk 1 has audio
+    synth = SynthesizeResponse(
+        sample_rate=24000, duration_s=2.5, audio_wav_b64=make_wav_b64(2.5),
+        words=None, timing_source="native", meta=SynthesizeMeta(seed=None, gen_time_s=0.1, retries=0),
+    )
+    await audio_store.write(
+        doc_id=DOC_ID, chunk_id=CHUNK["id"], engine_id="kokoro", voice_id="af_heart", speed=1.0,
+        synth=synth, words=[], timing_source="native", text_hash=CHUNK["text_hash"],
+    )
+    await audio_store.set_status(
+        client.app.state.db, DOC_ID, CHUNK["id"], "kokoro", "af_heart", 1.0, "ready",
+        duration_s=2.5, timing_source="native",
+    )
+
+    r = await client.get(f"/api/docs/{DOC_ID}/audio/durations?e=kokoro&v=af_heart")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["base_speed"] == 1.0
+    assert body["durations"] == [2.5, None]
+
+
+async def test_chunk_durations_back_computed_from_derived_speed(client):
+    """Test durations endpoint back-computing from derived speeds."""
+    await _seed_doc(client)
+    doc_dir = get_docs_dir() / DOC_ID
+    (doc_dir / "chunks.json").write_text(json.dumps([CHUNK]))
+
+    # Only have 2.0x speed audio, should back-compute to base speed
+    synth = SynthesizeResponse(
+        sample_rate=24000, duration_s=1.25, audio_wav_b64=make_wav_b64(1.25),
+        words=None, timing_source="native", meta=SynthesizeMeta(seed=None, gen_time_s=0.1, retries=0),
+    )
+    await audio_store.write(
+        doc_id=DOC_ID, chunk_id=CHUNK["id"], engine_id="kokoro", voice_id="af_heart", speed=2.0,
+        synth=synth, words=[], timing_source="native", text_hash=CHUNK["text_hash"],
+    )
+    await audio_store.set_status(
+        client.app.state.db, DOC_ID, CHUNK["id"], "kokoro", "af_heart", 2.0, "ready",
+        duration_s=1.25, timing_source="native",
+    )
+
+    r = await client.get(f"/api/docs/{DOC_ID}/audio/durations?e=kokoro&v=af_heart")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["base_speed"] == 1.0
+    # 1.25 * 2.0 = 2.5 at base speed
+    assert body["durations"] == [2.5]
+
+
+# -- GET .../synthesis: coverage progress ("how much of this book is generated") --
+
+
+async def test_synthesis_progress_empty_doc(client):
+    """No chunks.json at all yet (extraction hasn't produced one) — total 0,
+    fraction 1.0 (vacuously "done", so the progress bar hides rather than
+    showing a permanent 0% for a book with nothing to synthesize)."""
+    await _seed_doc(client)
+    (get_docs_dir() / DOC_ID / "chunks.json").write_text(json.dumps([]))
+
+    r = await client.get(f"/api/docs/{DOC_ID}/synthesis?e=kokoro&v=af_heart")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["total"] == 0
+    assert body["ready"] == 0
+    assert body["fraction"] == 1.0
+    assert body["per_chapter"] == []
+
+
+async def test_synthesis_progress_partial(client):
+    """A mix of ready/synthesizing/failed/pending chunks — counts and
+    fraction reflect only ready+degraded as "generated"."""
+    await _seed_doc(client)
+    chunks = [
+        {"id": "c0", "index": 0, "chapter_id": "ch1", "text_hash": "hash-c0"},
+        {"id": "c1", "index": 1, "chapter_id": "ch1", "text_hash": "hash-c1"},
+        {"id": "c2", "index": 2, "chapter_id": "ch1", "text_hash": "hash-c2"},
+        {"id": "c3", "index": 3, "chapter_id": "ch1", "text_hash": "hash-c3"},
+    ]
+    (get_docs_dir() / DOC_ID / "chunks.json").write_text(json.dumps(chunks))
+
+    await _mark_ready(client, "c0")
+    await audio_store.set_status(client.app.state.db, DOC_ID, "c1", "kokoro", "af_heart", 1.0, "synthesizing")
+    await audio_store.set_status(client.app.state.db, DOC_ID, "c2", "kokoro", "af_heart", 1.0, "failed", error="boom")
+    # c3 left untouched -> pending
+
+    r = await client.get(f"/api/docs/{DOC_ID}/synthesis?e=kokoro&v=af_heart")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["engine_id"] == "kokoro"
+    assert body["voice_id"] == "af_heart"
+    assert body["total"] == 4
+    assert body["ready"] == 1
+    assert body["degraded"] == 0
+    assert body["failed"] == 1
+    assert body["synthesizing"] == 1
+    assert body["pending"] == 1
+    assert body["fraction"] == 0.25
+
+
+async def test_synthesis_progress_per_chapter_split(client):
+    """Two chapters, one fully generated and one not — `per_chapter` reports
+    each chapter's own ready/total independently, in chapter order."""
+    await _seed_doc(client)
+    chunks = [
+        {"id": "a0", "index": 0, "chapter_id": "ch-a", "text_hash": "hash-a0"},
+        {"id": "a1", "index": 1, "chapter_id": "ch-a", "text_hash": "hash-a1"},
+        {"id": "b0", "index": 2, "chapter_id": "ch-b", "text_hash": "hash-b0"},
+        {"id": "b1", "index": 3, "chapter_id": "ch-b", "text_hash": "hash-b1"},
+    ]
+    (get_docs_dir() / DOC_ID / "chunks.json").write_text(json.dumps(chunks))
+
+    await _mark_ready(client, "a0")
+    await _mark_ready(client, "a1")
+    await _mark_ready(client, "b0")
+    # b1 left pending
+
+    r = await client.get(f"/api/docs/{DOC_ID}/synthesis?e=kokoro&v=af_heart")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["total"] == 4
+    assert body["ready"] == 3
+    assert body["fraction"] == 0.75
+    assert body["per_chapter"] == [
+        {"chapter_id": "ch-a", "total": 2, "ready": 2},
+        {"chapter_id": "ch-b", "total": 2, "ready": 1},
+    ]
+
+
+async def test_synthesis_progress_wrong_engine_all_pending(client):
+    """Audio generated for kokoro/af_heart doesn't count toward a different
+    (engine, voice) pair's coverage — reports everything pending, not an
+    error."""
+    await _seed_doc(client)
+    chunk1 = {**CHUNK, "index": 0, "chapter_id": "ch1"}
+    chunk2 = {"id": "chunk-00001", "index": 1, "chapter_id": "ch1", "text_hash": "hash-chunk-00001"}
+    doc_dir = get_docs_dir() / DOC_ID
+    (doc_dir / "chunks.json").write_text(json.dumps([chunk1, chunk2]))
+
+    await _mark_ready(client, chunk1["id"], text_hash=chunk1["text_hash"])
+    await _mark_ready(client, chunk2["id"], text_hash=chunk2["text_hash"])
+
+    r = await client.get(f"/api/docs/{DOC_ID}/synthesis?e=kokoro&v=af_sky")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["total"] == 2
+    assert body["ready"] == 0
+    assert body["pending"] == 2
+    assert body["fraction"] == 0.0
+    assert body["per_chapter"] == [{"chapter_id": "ch1", "total": 2, "ready": 0}]
+
+
+async def test_synthesis_progress_defaults_to_doc_engine_voice(client):
+    """Omitting `e`/`v` falls back to the document's own current
+    engine/voice (the Library/Reader UI's common case)."""
+    await _seed_doc(client)
+    db = client.app.state.db
+    await db.execute(
+        "UPDATE documents SET engine_id=?, voice_id=? WHERE id=?", ("kokoro", "af_heart", DOC_ID)
+    )
+    await db.commit()
+    await _mark_ready(client, CHUNK["id"], text_hash=CHUNK["text_hash"])
+
+    r = await client.get(f"/api/docs/{DOC_ID}/synthesis")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["engine_id"] == "kokoro"
+    assert body["voice_id"] == "af_heart"
+    assert body["total"] == 1
+    assert body["ready"] == 1
+    assert body["fraction"] == 1.0
+
+
+async def test_synthesis_progress_404_for_missing_document(client):
+    r = await client.get("/api/docs/doc-does-not-exist/synthesis?e=kokoro&v=af_heart")
     assert r.status_code == 404

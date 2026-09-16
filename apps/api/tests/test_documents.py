@@ -11,7 +11,7 @@ import time
 import httpx
 import pytest
 
-from tests.conftest import OUTLINE_PDF
+from tests.conftest import OUTLINE_PDF, PAPER_PDF
 
 
 async def _poll_status(client: httpx.AsyncClient, doc_id: str, timeout: float = 60.0) -> dict:
@@ -110,3 +110,438 @@ async def test_text_and_chunks_409_before_ready(client):
     r = await client.get(f"/api/docs/{doc_id}/text")
     assert r.status_code in (200, 409)
     await _poll_status(client, doc_id)
+
+
+async def test_delete_document_returns_204_and_deletes_dir(client):
+    """Test that DELETE /api/docs/{id} returns 204 and removes the directory."""
+    from app.config import get_docs_dir
+
+    with OUTLINE_PDF.open("rb") as f:
+        r = await client.post(
+            "/api/docs", files={"file": ("outline.pdf", f, "application/pdf")}
+        )
+    assert r.status_code == 201
+    doc_id = r.json()["id"]
+
+    # Wait for extraction to finish so the directory is fully set up
+    await _poll_status(client, doc_id)
+
+    doc_dir = get_docs_dir() / doc_id
+    assert doc_dir.exists(), "document directory should exist before delete"
+
+    # Delete the document
+    r = await client.delete(f"/api/docs/{doc_id}")
+    assert r.status_code == 204
+
+    # Verify the directory is gone
+    assert not doc_dir.exists(), "document directory should be deleted"
+
+    # Verify the document is no longer in the DB
+    r = await client.get(f"/api/docs/{doc_id}")
+    assert r.status_code == 404
+
+
+async def test_title_is_updated_from_pdf_metadata_after_extraction(client):
+    """documents.title starts out as the filename stem ("outline"); once
+    extraction finishes it should be replaced by the PDF's own title, from
+    textpipe's text.json (see extraction.resolve_title)."""
+    with OUTLINE_PDF.open("rb") as f:
+        r = await client.post(
+            "/api/docs", files={"file": ("outline.pdf", f, "application/pdf")}
+        )
+    doc_id = r.json()["id"]
+    assert r.json()["title"] == "outline"
+
+    doc = await _poll_status(client, doc_id)
+    assert doc["status"] == "ready", doc
+    assert doc["title"] == "The Annex Diaries (sample outline PDF)"
+
+    # the library list reflects the updated title too, not just the single-doc fetch
+    r = await client.get("/api/docs")
+    listed = next(d for d in r.json() if d["id"] == doc_id)
+    assert listed["title"] == "The Annex Diaries (sample outline PDF)"
+
+
+async def test_title_falls_back_to_first_heading_when_pdf_has_no_title_metadata(client):
+    """samples/paper.pdf carries no PDF /Title metadata at all; textpipe's
+    pipeline falls back to the first heading box that looks like a real
+    title ("Attention Is All You Need") rather than leaving the filename
+    stem "paper" -- see textpipe.pipeline._guess_title."""
+    with PAPER_PDF.open("rb") as f:
+        r = await client.post(
+            "/api/docs", files={"file": ("paper.pdf", f, "application/pdf")}
+        )
+    doc_id = r.json()["id"]
+    assert r.json()["title"] == "paper"
+
+    doc = await _poll_status(client, doc_id, timeout=120.0)
+    assert doc["status"] == "ready", doc
+    assert doc["title"] == "Attention Is All You Need"
+
+
+async def test_backfill_titles_updates_existing_ready_docs(client, data_dir):
+    """The startup backfill (app.main's lifespan -> extraction.backfill_titles)
+    retroactively fixes docs extracted before documents.title tracked the
+    PDF's own title: a `ready` doc whose title still equals its filename
+    stem gets it re-derived from its already-written text.json, with no
+    re-extraction needed. Second call is a no-op (idempotent)."""
+    import json
+
+    from app.services.extraction import backfill_titles
+
+    db = client.app.state.db
+    doc_dir = data_dir / "docs" / "doc-legacy"
+    doc_dir.mkdir(parents=True)
+    (doc_dir / "text.json").write_text(
+        json.dumps({"title": "A Real Extracted Title", "page_count": 1, "chapters": [], "blocks": []})
+    )
+    await db.execute(
+        "INSERT INTO documents (id, title, filename, status, created_at) "
+        "VALUES ('doc-legacy', 'legacy', 'legacy.pdf', 'ready', '2024-01-01T00:00:00Z')"
+    )
+    await db.commit()
+
+    updated = await backfill_titles(db, data_dir / "docs")
+    assert updated == 1
+
+    r = await client.get("/api/docs/doc-legacy")
+    assert r.json()["title"] == "A Real Extracted Title"
+
+    # idempotent: running it again touches nothing
+    updated_again = await backfill_titles(db, data_dir / "docs")
+    assert updated_again == 0
+
+
+async def test_upload_blank_pdf_fails_with_friendly_message(client):
+    """A PDF with no readable text (blank pages, or image-only pages OCR
+    couldn't read) used to land `status=ready` with 0 chunks, hanging the
+    UI forever. It must instead fail with a clear, actionable message."""
+    import pymupdf
+
+    doc = pymupdf.open()
+    doc.new_page()
+    blank_pdf_bytes = doc.tobytes()
+    doc.close()
+
+    r = await client.post(
+        "/api/docs", files={"file": ("blank.pdf", blank_pdf_bytes, "application/pdf")}
+    )
+    assert r.status_code == 201, r.text
+    doc_id = r.json()["id"]
+
+    result = await _poll_status(client, doc_id)
+    assert result["status"] == "failed", result
+    assert "no readable text" in result["error"].lower()
+
+
+async def test_upload_encrypted_pdf_fails_with_friendly_message(client, tmp_path):
+    """An encrypted/password-protected PDF fails deep inside pymupdf with
+    the raw message "cannot initialize - document still encrypted"; that
+    must be mapped to something a user can act on."""
+    import pymupdf
+
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((72, 72), "Secret content")
+    encrypted_path = tmp_path / "encrypted.pdf"
+    doc.save(
+        str(encrypted_path),
+        encryption=pymupdf.PDF_ENCRYPT_AES_256,
+        user_pw="secret",
+        owner_pw="secret",
+    )
+    doc.close()
+
+    with encrypted_path.open("rb") as f:
+        r = await client.post(
+            "/api/docs", files={"file": ("encrypted.pdf", f, "application/pdf")}
+        )
+    assert r.status_code == 201, r.text
+    doc_id = r.json()["id"]
+
+    result = await _poll_status(client, doc_id)
+    assert result["status"] == "failed", result
+    assert "password-protected" in result["error"].lower()
+
+
+async def test_skip_front_matter_defaults_true_and_is_patchable(client):
+    """Front matter (metadata blocks: copyright page, bylines/affiliations,
+    dedication...) is skipped by default for new documents -- unlike the
+    other skip_* toggles, which all default off. See schema.sql."""
+    with OUTLINE_PDF.open("rb") as f:
+        r = await client.post("/api/docs", files={"file": ("outline.pdf", f, "application/pdf")})
+    assert r.status_code == 201, r.text
+    doc_id = r.json()["id"]
+    assert r.json()["skip_front_matter"] is True
+    assert r.json()["skip_captions"] is False
+    assert r.json()["skip_footnotes"] is False
+    assert r.json()["skip_tables"] is False
+
+    r = await client.get(f"/api/docs/{doc_id}")
+    assert r.json()["skip_front_matter"] is True
+
+    r = await client.patch(f"/api/docs/{doc_id}/settings", json={"skip_front_matter": False})
+    assert r.status_code == 200, r.text
+    assert r.json()["skip_front_matter"] is False
+
+    r = await client.get(f"/api/docs/{doc_id}")
+    assert r.json()["skip_front_matter"] is False
+
+    r = await client.patch(f"/api/docs/{doc_id}/settings", json={"skip_front_matter": True})
+    assert r.status_code == 200, r.text
+    assert r.json()["skip_front_matter"] is True
+
+
+async def test_patch_settings_rejects_speed_out_of_range(client):
+    with OUTLINE_PDF.open("rb") as f:
+        r = await client.post("/api/docs", files={"file": ("outline.pdf", f, "application/pdf")})
+    doc_id = r.json()["id"]
+
+    r = await client.patch(f"/api/docs/{doc_id}/settings", json={"speed": 9})
+    assert r.status_code == 422, r.text
+
+    r = await client.patch(f"/api/docs/{doc_id}/settings", json={"speed": 0.05})
+    assert r.status_code == 422, r.text
+
+    # server allows a bit wider than the UI's own 0.8-3.0 range
+    r = await client.patch(f"/api/docs/{doc_id}/settings", json={"speed": 0.5})
+    assert r.status_code == 200, r.text
+    assert r.json()["speed"] == 0.5
+
+    r = await client.patch(f"/api/docs/{doc_id}/settings", json={"speed": 3.0})
+    assert r.status_code == 200, r.text
+    assert r.json()["speed"] == 3.0
+
+
+async def test_patch_settings_rounds_speed_to_one_decimal(client):
+    with OUTLINE_PDF.open("rb") as f:
+        r = await client.post("/api/docs", files={"file": ("outline.pdf", f, "application/pdf")})
+    doc_id = r.json()["id"]
+
+    r = await client.patch(f"/api/docs/{doc_id}/settings", json={"speed": 1.23})
+    assert r.status_code == 200, r.text
+    assert r.json()["speed"] == 1.2
+
+
+async def _upload_and_configure(client) -> tuple[str, str]:
+    """Uploads outline.pdf, waits for it to be ready, sets engine/voice/
+    speed/skip settings, and returns (doc_id, a real sentence id from its
+    current chunks) -- shared setup for the reextract tests below."""
+    with OUTLINE_PDF.open("rb") as f:
+        r = await client.post("/api/docs", files={"file": ("outline.pdf", f, "application/pdf")})
+    doc_id = r.json()["id"]
+    await _poll_status(client, doc_id)
+
+    r = await client.patch(
+        f"/api/docs/{doc_id}/settings",
+        json={"engine_id": "kokoro", "voice_id": "af_heart", "speed": 1.3, "skip_footnotes": True},
+    )
+    assert r.status_code == 200, r.text
+
+    r = await client.get(f"/api/docs/{doc_id}/chunks")
+    assert r.status_code == 200
+    sentence_id = r.json()["chunks"][0]["sentence_ids"][0]
+    return doc_id, sentence_id
+
+
+async def test_reextract_ready_doc_ends_ready_with_settings_and_position_preserved(client):
+    doc_id, sentence_id = await _upload_and_configure(client)
+
+    r = await client.put(
+        f"/api/docs/{doc_id}/position",
+        json={"position_sentence_id": sentence_id, "position_offset_s": 2.5},
+    )
+    assert r.status_code == 200, r.text
+
+    r = await client.post(f"/api/docs/{doc_id}/reextract")
+    assert r.status_code == 202, r.text
+    # The router flips status -> 'extracting' synchronously before the
+    # background task even starts, so this response already reflects it.
+    assert r.json()["status"] == "extracting"
+
+    doc = await _poll_status(client, doc_id, timeout=120.0)
+    assert doc["status"] == "ready", doc
+    # engine/voice/speed/skip settings are untouched by re-extraction.
+    assert doc["engine_id"] == "kokoro"
+    assert doc["voice_id"] == "af_heart"
+    assert doc["speed"] == 1.3
+    assert doc["skip_footnotes"] is True
+    # outline.pdf re-extracted against the same textpipe pipeline produces
+    # the same block/sentence numbering, so the saved position survives.
+    assert doc["position_sentence_id"] == sentence_id
+    assert doc["position_offset_s"] == 2.5
+
+    r = await client.get(f"/api/docs/{doc_id}/text")
+    assert r.status_code == 200
+    assert len(r.json()["blocks"]) > 0
+
+
+async def test_reextract_clears_position_that_no_longer_resolves(client):
+    doc_id, _sentence_id = await _upload_and_configure(client)
+
+    r = await client.put(
+        f"/api/docs/{doc_id}/position",
+        json={"position_sentence_id": "b999:s999", "position_offset_s": 4.0},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["position_sentence_id"] == "b999:s999"
+
+    r = await client.post(f"/api/docs/{doc_id}/reextract")
+    assert r.status_code == 202, r.text
+
+    doc = await _poll_status(client, doc_id, timeout=120.0)
+    assert doc["status"] == "ready", doc
+    assert doc["position_sentence_id"] is None
+    assert doc["position_offset_s"] == 0.0
+
+
+async def test_reextract_while_already_extracting_returns_409(client):
+    doc_id, _sentence_id = await _upload_and_configure(client)
+
+    r1 = await client.post(f"/api/docs/{doc_id}/reextract")
+    assert r1.status_code == 202, r1.text
+
+    # The first call already flipped status -> 'extracting' synchronously
+    # (before its own background extraction even started), so this second
+    # call deterministically sees it, regardless of how fast the real
+    # pipeline finishes.
+    r2 = await client.post(f"/api/docs/{doc_id}/reextract")
+    assert r2.status_code == 409, r2.text
+
+    await _poll_status(client, doc_id, timeout=120.0)
+
+
+async def test_reextract_unknown_doc_404s(client):
+    r = await client.post("/api/docs/doc-does-not-exist/reextract")
+    assert r.status_code == 404
+
+
+async def test_reextract_preserves_cached_audio_for_unchanged_chunk_text(client):
+    """Re-extracting the identical source PDF reproduces identical chunk
+    text/hashes, so `audio_store.status()` (keyed by `text_hash`, not
+    chunk id) should keep reporting cached audio as ready across a
+    reextract -- proving the scheduler cache invalidation the router does
+    (`stop_document`/`resume_document`) doesn't itself delete anything on
+    disk."""
+    import json
+
+    from app.services import audio_store
+
+    doc_id, _sentence_id = await _upload_and_configure(client)
+
+    r = await client.get(f"/api/docs/{doc_id}/chunks")
+    chunk = r.json()["chunks"][0]
+
+    # Write the sidecar directly (bypassing ffmpeg/a real engine) -- only
+    # `audio_store.status()`'s text_hash check matters for this test.
+    # Every non-1.0 speed is derived from the 1.0 base via ffmpeg atempo
+    # (see `audio_store.derive_speed_variant`), and `status()` treats a
+    # non-base-speed sidecar with no `derived_from == "1.0"` marker as a
+    # stale native-speed leftover -- so a hand-written sidecar at 1.3 must
+    # carry that marker too, or it's (correctly) reported as not ready.
+    d = audio_store.chunk_audio_dir(doc_id, "kokoro", "af_heart", 1.3)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{chunk['id']}.opus").write_bytes(b"fake-opus")
+    (d / f"{chunk['id']}.json").write_text(
+        json.dumps(
+            {
+                "chunk_id": chunk["id"],
+                "engine_id": "kokoro",
+                "voice_id": "af_heart",
+                "speed": 1.3,
+                "duration_s": 1.0,
+                "timing_source": "none",
+                "words": [],
+                "text_hash": chunk["text_hash"],
+                "degraded": False,
+                "meta": {"degraded": False},
+                "derived_from": "1.0",
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert audio_store.status(chunk, doc_id, "kokoro", "af_heart", 1.3) == "ready"
+
+    r = await client.post(f"/api/docs/{doc_id}/reextract")
+    assert r.status_code == 202, r.text
+    doc = await _poll_status(client, doc_id, timeout=120.0)
+    assert doc["status"] == "ready", doc
+
+    r = await client.get(f"/api/docs/{doc_id}/chunks")
+    new_chunks = r.json()["chunks"]
+    new_chunk = next(c for c in new_chunks if c["id"] == chunk["id"])
+    # Identical source PDF -> identical text -> identical text_hash -> the
+    # cached opus/json pair is still reported ready (not evicted).
+    assert new_chunk["text_hash"] == chunk["text_hash"]
+    assert audio_store.status(new_chunk, doc_id, "kokoro", "af_heart", 1.3) == "ready"
+
+
+async def test_pdf_figures_extracted_as_images_and_served(client, data_dir):
+    """samples/paper.pdf ("Attention Is All You Need") has several figures
+    -- pymupdf4llm's "picture" boxes, extracted as real `kind: "image"`
+    blocks (see textpipe.pipeline._finalize_images / extract.py's
+    `_try_attach_pdf_image`) since M... this feature. Covers the whole
+    chain: extraction writes `data/docs/<id>/images/*`, `/text` carries
+    `image_path` pointing at those files, and `GET .../images/<name>`
+    actually serves the bytes with long-cache headers."""
+    with PAPER_PDF.open("rb") as f:
+        r = await client.post("/api/docs", files={"file": ("paper.pdf", f, "application/pdf")})
+    doc_id = r.json()["id"]
+    doc = await _poll_status(client, doc_id, timeout=120.0)
+    assert doc["status"] == "ready", doc
+
+    r = await client.get(f"/api/docs/{doc_id}/text")
+    blocks = r.json()["blocks"]
+    image_blocks = [b for b in blocks if b["kind"] == "image"]
+    assert len(image_blocks) > 0
+    for b in image_blocks:
+        assert b["skippable"] is True
+        assert b["text"] == ""
+        assert b["image_path"]
+
+    images_dir = data_dir / "docs" / doc_id / "images"
+    on_disk = {p.name for p in images_dir.glob("*")}
+    assert on_disk  # something was actually written
+    for b in image_blocks:
+        assert b["image_path"].split("/")[-1] in on_disk
+
+    name = image_blocks[0]["image_path"].split("/")[-1]
+    r = await client.get(f"/api/docs/{doc_id}/images/{name}")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("image/")
+    assert "immutable" in r.headers["cache-control"]
+    assert len(r.content) > 0
+
+    r = await client.get(f"/api/docs/{doc_id}/images/does-not-exist.png")
+    assert r.status_code == 404
+
+    r = await client.get(f"/api/docs/{doc_id}/images/..%2F..%2Fsource.pdf")
+    assert r.status_code in (400, 404)
+
+
+async def test_reextract_clears_stale_images_directory(client, data_dir):
+    """A re-extraction must not leave behind image files the new
+    extraction no longer references -- `_run_pipeline_in_worker` clears
+    `images/` before re-running the pipeline (see services/extraction.py).
+    Simulated here by dropping in a fake stray file before reextracting a
+    plain PDF with no figures at all (outline.pdf) and confirming it's
+    gone afterward."""
+    with OUTLINE_PDF.open("rb") as f:
+        r = await client.post("/api/docs", files={"file": ("outline.pdf", f, "application/pdf")})
+    doc_id = r.json()["id"]
+    doc = await _poll_status(client, doc_id)
+    assert doc["status"] == "ready", doc
+
+    images_dir = data_dir / "docs" / doc_id / "images"
+    images_dir.mkdir(parents=True, exist_ok=True)
+    stray = images_dir / "stale0123456789ab.png"
+    stray.write_bytes(b"stale")
+    assert stray.exists()
+
+    r = await client.post(f"/api/docs/{doc_id}/reextract")
+    assert r.status_code == 202, r.text
+    doc = await _poll_status(client, doc_id, timeout=60.0)
+    assert doc["status"] == "ready", doc
+
+    assert not stray.exists()
+    assert r.json()["readiness"][chunk["id"]] == "ready"

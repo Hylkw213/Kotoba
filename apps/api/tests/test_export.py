@@ -15,6 +15,7 @@ import json
 import shutil
 import subprocess
 import time
+from typing import Any
 
 import pytest
 
@@ -42,6 +43,17 @@ BLOCKS = [
     {"id": "fn1", "chapter_id": "ch-1", "kind": "footnote", "page": 2, "skippable": True},
     {"id": "b2", "chapter_id": "ch-2", "kind": "text", "page": 3, "skippable": False},
 ]
+
+
+def _long_chunk(idx: int, chapter_id: str, block_id: str, n_chars: int, gap_before_ms: int = 0) -> dict:
+    """Like `_chunk`, but with `n_chars` of real (repeating) text instead
+    of one short sentence -- used by the encoding-progress test below,
+    which needs enough `FakeEngine`-synthesized audio (at its default
+    `chars_per_second=20.0`) for the final ffmpeg mux to run long enough
+    for its own `-progress` reporting period to land an in-progress tick,
+    not just the stage-boundary 0%/100% events."""
+    text = ("The quick brown fox jumps over the lazy dog. " * ((n_chars // 47) + 1))[:n_chars]
+    return _chunk(idx, chapter_id, block_id, text, gap_before_ms=gap_before_ms)
 
 
 def _chunk(idx: int, chapter_id: str, block_id: str, text: str, gap_before_ms: int = 0) -> dict:
@@ -186,6 +198,91 @@ async def test_export_m4b_has_3_chapters_and_correct_total_duration(data_dir, tm
         await db.close()
 
 
+async def test_synthesize_at_native_speed_honors_engine_meta_degraded(data_dir, tmp_path):
+    """Regression test: `export._synthesize_at_native_speed` must mark a
+    chunk `degraded` when the engine's own `meta.degraded=True` says so,
+    even though the export-side duration heuristic (`_is_degraded`) sees
+    nothing wrong with this short, in-bounds chunk."""
+    doc_id = "doc-export-degraded"
+    chunk = CHUNKS[0]
+    _write_doc_files(doc_id)
+    kokoro = FakeEngine(
+        "kokoro", "http://kokoro.test", coresident=True, timing_source="native",
+        initially_loaded=True, force_degraded=True,
+    )
+    db, bus, mgr = await _make_ctx(tmp_path, [kokoro])
+    try:
+        await _insert_doc(db, doc_id)
+        await mgr.acquire("kokoro")
+        await export._synthesize_at_native_speed(
+            db=db, engines=mgr, doc_id=doc_id, chunk=chunk, engine_id="kokoro", voice_id="v1",
+        )
+        row = await audio_store.get_chunk_audio(db, doc_id, chunk["id"], "kokoro", "v1", 1.0)
+        assert row["status"] == "degraded"
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+async def test_synthesize_at_native_speed_guards_against_normalized_text_not_source(
+    data_dir, tmp_path
+):
+    """Regression test: `_is_degraded` must bound against `normalized_text`
+    (what's actually sent to the engine), not the source `text` -- number
+    expansion can make normalized_text run several times longer than the
+    source, and bounding against the shorter source text used to
+    false-positive-flag these chunks as `degraded`."""
+    doc_id = "doc-export-normalized-guard"
+    source_text = "$12,345.67"
+    normalized_text = "twelve thousand, three hundred and forty-five dollars, sixty-seven cents"
+    assert len(normalized_text) > 2 * len(source_text)
+
+    chunk = {
+        "id": "chunk-00000",
+        "index": 0,
+        "chapter_id": "ch-0",
+        "block_id": "b0",
+        "sentence_ids": ["b0:s0"],
+        "char_start": 0,
+        "char_end": len(source_text),
+        "text": source_text,
+        "normalized_text": normalized_text,
+        "text_hash": "hash-0",
+        "gap_before_ms": 0,
+        "is_heading": False,
+    }
+    doc_dir = get_docs_dir() / doc_id
+    doc_dir.mkdir(parents=True, exist_ok=True)
+    (doc_dir / "chunks.json").write_text(json.dumps([chunk]))
+    (doc_dir / "text.json").write_text(
+        json.dumps(
+            {
+                "title": "t",
+                "page_count": 1,
+                "chapters": [
+                    {"id": "ch-0", "index": 0, "title": "Ch", "level": 1, "start_page": 1, "block_ids": ["b0"]}
+                ],
+                "blocks": [{"id": "b0", "chapter_id": "ch-0", "kind": "text", "page": 1, "skippable": False}],
+            }
+        )
+    )
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True, timing_source="native", initially_loaded=True)
+    db, bus, mgr = await _make_ctx(tmp_path, [kokoro])
+    try:
+        await _insert_doc(db, doc_id)
+        await mgr.acquire("kokoro")
+        await export._synthesize_at_native_speed(
+            db=db, engines=mgr, doc_id=doc_id, chunk=chunk, engine_id="kokoro", voice_id="v1",
+        )
+        assert kokoro.synth_calls
+        assert kokoro.synth_calls[0][0] == normalized_text
+        row = await audio_store.get_chunk_audio(db, doc_id, chunk["id"], "kokoro", "v1", 1.0)
+        assert row["status"] == "ready"
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
 async def test_export_mp3(data_dir, tmp_path):
     _write_doc_files(DOC_ID)
     kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True, timing_source="native")
@@ -243,17 +340,25 @@ async def test_export_include_skippable_true_includes_footnote(data_dir, tmp_pat
         await db.close()
 
 
-async def test_get_job_and_download_endpoints(data_dir, tmp_path, client):
-    """The router glue: `POST .../exports` -> `GET /api/jobs/{id}` ->
-    `GET /api/exports/{id}/download`, against the full app with its
-    `EngineManager` transport swapped for a `FakeEngine`."""
-    doc_id = "doc-export-router"
+async def _start_and_finish_export(
+    client, doc_id: str, *, doc_speed: float = 1.0, body: dict | None = None
+) -> str:
+    """Shared router-level setup for the two `.../download` tests below
+    (and the speed-related router tests): writes doc files, wires a
+    `FakeEngine` transport into the running app, starts an export via the
+    router, and polls until it's done. Returns the job id.
+
+    `doc_speed` seeds the document's *live playback* speed (`documents.
+    speed`) -- exports must ignore it (see `test_export_always_uses_1x_
+    speed_regardless_of_document_speed` below). `body` overrides/extends
+    the POST body (default just `{"format": "m4b"}`), for asserting the
+    deprecated `speed` field in the request is also ignored."""
     _write_doc_files(doc_id)
     kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True, timing_source="native")
     db = client.app.state.db
     await _insert_doc(db, doc_id)
     await db.execute(
-        "UPDATE documents SET engine_id='kokoro', voice_id='v1', speed=1.0 WHERE id=?", (doc_id,)
+        "UPDATE documents SET engine_id='kokoro', voice_id='v1', speed=? WHERE id=?", (doc_speed, doc_id)
     )
     await db.commit()
 
@@ -267,7 +372,7 @@ async def test_get_job_and_download_endpoints(data_dir, tmp_path, client):
         "kokoro": EngineConfig(id="kokoro", display_name="kokoro", url=kokoro.base_url, coresident=True)
     }
 
-    r = await client.post(f"/api/docs/{doc_id}/exports", json={"format": "m4b"})
+    r = await client.post(f"/api/docs/{doc_id}/exports", json=body or {"format": "m4b"})
     assert r.status_code == 202, r.text
     job_id = r.json()["job_id"]
 
@@ -281,8 +386,238 @@ async def test_get_job_and_download_endpoints(data_dir, tmp_path, client):
             break
         await asyncio.sleep(0.05)
     assert job is not None and job["status"] == "done", job
+    return job_id
+
+
+async def test_export_always_uses_1x_speed_regardless_of_document_speed(
+    data_dir, tmp_path, client, monkeypatch
+):
+    """Exports must always run at 1.0x, even when the document's live
+    playback `speed` is something else (e.g. 1.5x, as in the reported
+    screenshot) -- see `routers/exports.py::start_export`, which now
+    hardcodes `speed = 1.0` unconditionally. Also asserts the atempo
+    speed-derivation path (`audio_store.derive_speed_variant`) is never
+    invoked, since export no longer needs it at 1.0x."""
+
+    def _fail_if_called(*args, **kwargs):
+        raise AssertionError("derive_speed_variant must not be called for an export (always 1.0x)")
+
+    monkeypatch.setattr(audio_store, "derive_speed_variant", _fail_if_called)
+
+    job_id = await _start_and_finish_export(client, "doc-export-speed-1", doc_speed=1.5)
+
+    r = await client.get("/api/docs/doc-export-speed-1/exports")
+    assert r.status_code == 200
+    items = r.json()
+    match = next(i for i in items if i["job_id"] == job_id)
+    assert match["speed"] == 1.0
+
+
+async def test_export_ignores_explicit_deprecated_speed_in_request_body(
+    data_dir, tmp_path, client, monkeypatch
+):
+    """Backward compatibility: an old web client that still sends `speed`
+    explicitly in the POST body must not be rejected, and the value it
+    sends must be ignored -- the resulting job still records `speed:
+    1.0`."""
+
+    def _fail_if_called(*args, **kwargs):
+        raise AssertionError("derive_speed_variant must not be called for an export (always 1.0x)")
+
+    monkeypatch.setattr(audio_store, "derive_speed_variant", _fail_if_called)
+
+    job_id = await _start_and_finish_export(
+        client, "doc-export-speed-2", doc_speed=1.0, body={"format": "m4b", "speed": 1.5}
+    )
+
+    r = await client.get("/api/docs/doc-export-speed-2/exports")
+    assert r.status_code == 200
+    items = r.json()
+    match = next(i for i in items if i["job_id"] == job_id)
+    assert match["speed"] == 1.0
+
+
+async def test_get_job_and_download_endpoints(data_dir, tmp_path, client):
+    """The router glue: `POST .../exports` -> `GET /api/jobs/{id}` ->
+    `GET /api/exports/{id}/download`, against the full app with its
+    `EngineManager` transport swapped for a `FakeEngine`."""
+    job_id = await _start_and_finish_export(client, "doc-export-router")
 
     r = await client.get(f"/api/exports/{job_id}/download")
     assert r.status_code == 200
     assert r.headers["content-type"] == "audio/mp4"
     assert len(r.content) > 0
+
+
+async def test_download_endpoint_supports_head(data_dir, tmp_path, client):
+    """`HEAD /api/exports/{id}/download` must return the same headers
+    (content-type, content-length, content-disposition) as the equivalent
+    `GET`, with an empty body -- regression test for `curl -I` giving 405."""
+    job_id = await _start_and_finish_export(client, "doc-export-router-head")
+
+    r = await client.get(f"/api/exports/{job_id}/download")
+    assert r.status_code == 200
+
+    head = await client.head(f"/api/exports/{job_id}/download")
+    assert head.status_code == 200
+    assert head.headers["content-type"] == r.headers["content-type"]
+    assert head.headers["content-length"] == r.headers["content-length"]
+    assert head.headers["content-disposition"] == r.headers["content-disposition"]
+    assert head.content == b""
+
+
+# -- encoding-stage progress instrumentation --------------------------------
+#
+# `_assemble`'s final concat->mux ffmpeg call used to run with no progress
+# instrumentation at all: the `ProgressTracker` snapshot just sat frozen
+# (whatever it last was at the end of synthesis) for the entire mux, which
+# on this repo's real 2h45min sample book takes minutes. The fix feeds
+# ffmpeg's own `-progress pipe:1 -nostats` stream (parsed by
+# `export._FfmpegProgressParser`) into the tracker in real time. The opus
+# decode step turned out to be non-trivial too -- measured directly against
+# this repo's sample book (`doc-bb7a81c4ae24`, 771 chunks / ~135 min of
+# audio): decoding all chunks' cached `.opus` to WAV took ~40s wall time,
+# essentially the SAME order of magnitude as the final encode on the same
+# book (~44s) -- so it gets its own "decoding" stage rather than being
+# folded silently into "encoding" or left unaccounted for (see `_assemble`'s
+# docstring for the same numbers).
+
+# A real `-progress pipe:1 -nostats` transcript, captured from an actual
+# `ffmpeg ... -c:a aac ...` run against this repo's sample audio (2 report
+# blocks: one mid-encode, one at completion) -- used to unit-test
+# `_FfmpegProgressParser`/`_progress_out_time_s` against real ffmpeg output
+# rather than a hand-typed guess at the wire format.
+_CAPTURED_PROGRESS_SAMPLE = """\
+bitrate=  68.7kbits/s
+total_size=786476
+out_time_us=91562667
+out_time_ms=91562667
+out_time=00:01:31.562667
+dup_frames=0
+drop_frames=0
+speed= 183x
+progress=continue
+bitrate=  70.1kbits/s
+total_size=1029952
+out_time_us=117533500
+out_time_ms=117533500
+out_time=00:01:57.533500
+dup_frames=0
+drop_frames=0
+speed= 185x
+progress=end
+"""
+
+
+def test_ffmpeg_progress_parser_extracts_blocks_from_captured_sample():
+    parser = export._FfmpegProgressParser()
+    blocks: list[dict[str, str]] = []
+    for line in _CAPTURED_PROGRESS_SAMPLE.splitlines():
+        block = parser.feed_line(line)
+        if block is not None:
+            blocks.append(block)
+
+    assert len(blocks) == 2
+    first, second = blocks
+
+    assert first["progress"] == "continue"
+    assert first["out_time_us"] == "91562667"
+    assert first["speed"] == "183x"
+
+    assert second["progress"] == "end"
+    assert second["out_time_us"] == "117533500"
+
+    # out_time_ms is (per ffmpeg's own long-standing quirk) ALSO
+    # microseconds, not milliseconds -- both fields agree here, and the
+    # parser must treat them the same way.
+    assert first["out_time_ms"] == first["out_time_us"]
+
+
+def test_ffmpeg_progress_parser_returns_none_mid_block():
+    parser = export._FfmpegProgressParser()
+    lines = _CAPTURED_PROGRESS_SAMPLE.splitlines()
+    # Every line up to (but not including) the first "progress=..." line
+    # is mid-block -- none of them are a complete, trustworthy snapshot.
+    terminator_idx = next(i for i, line in enumerate(lines) if line.startswith("progress="))
+    for line in lines[:terminator_idx]:
+        assert parser.feed_line(line) is None
+
+
+def test_progress_out_time_s_prefers_out_time_us_and_converts_to_seconds():
+    assert export._progress_out_time_s({"out_time_us": "91562667"}) == pytest.approx(91.562667)
+    assert export._progress_out_time_s({"out_time_us": "0"}) == 0.0
+    # Falls back to out_time_ms only when out_time_us is absent -- and
+    # treats it as microseconds too (see the parser test above).
+    assert export._progress_out_time_s({"out_time_ms": "117533500"}) == pytest.approx(117.5335)
+    assert export._progress_out_time_s({}) is None
+    assert export._progress_out_time_s({"out_time_us": "not-a-number"}) is None
+
+
+async def test_export_publishes_encoding_and_decoding_progress_events(data_dir, tmp_path, monkeypatch):
+    """End-to-end: `export.create_export` -> real ffmpeg assembly, with
+    enough fake audio that the final mux's own `-progress` reporting
+    period (observed empirically at ~0.5s wall-clock, well under the
+    ~185x realtime this repo's ffmpeg encodes at) lands at least one
+    in-progress tick, not just the stage-boundary 0%/100% publishes.
+    `_STAGE_PUBLISH_INTERVAL_S` is disabled so every tick actually reaches
+    the bus instead of being rate-limited away (real usage throttles to
+    ~1/s; this test cares that the plumbing WORKS, not about the
+    production cadence, which `test_progress.py`/the throttle helper cover
+    separately)."""
+    monkeypatch.setattr(export, "_STAGE_PUBLISH_INTERVAL_S", 0.0)
+
+    doc_id = "doc-export-progress"
+    chapters = [
+        {"id": "ch-0", "index": 0, "title": "Chapter One", "level": 1, "start_page": 1, "block_ids": ["b0"]}
+    ]
+    blocks = [{"id": "b0", "chapter_id": "ch-0", "kind": "text", "page": 1, "skippable": False}]
+    # 6 chunks x 1000 chars @ FakeEngine's default chars_per_second=20.0 ->
+    # ~300s (5 min) of fake audio -- comfortably past the ~92s needed for
+    # a >=185x-realtime encode to run longer than one ~0.5s progress tick.
+    chunks = [_long_chunk(i, "ch-0", "b0", 1000) for i in range(6)]
+
+    doc_dir = get_docs_dir() / doc_id
+    doc_dir.mkdir(parents=True, exist_ok=True)
+    (doc_dir / "chunks.json").write_text(json.dumps(chunks))
+    (doc_dir / "text.json").write_text(
+        json.dumps({"title": "t", "page_count": 1, "chapters": chapters, "blocks": blocks})
+    )
+
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True, timing_source="native")
+    db, bus, mgr = await _make_ctx(tmp_path, [kokoro])
+    try:
+        await _insert_doc(db, doc_id)
+        sub = await bus.subscribe(f"doc:{doc_id}")
+        try:
+            job_id = await export.create_export(
+                db=db, bus=bus, engines=mgr, background_tasks=set(),
+                doc_id=doc_id, fmt="m4b", engine_id="kokoro", voice_id="v1", speed=1.0,
+                include_skippable=False,
+            )
+            job = await _wait_for_job(db, job_id, timeout=60.0)
+            assert job["status"] == "done", job
+
+            events: list[tuple[str, Any]] = []
+            while not sub.queue.empty():
+                events.append(sub.queue.get_nowait())
+        finally:
+            await bus.unsubscribe(f"doc:{doc_id}", sub)
+
+        progress_events = [data for (name, data) in events if name == "export.progress"]
+        assert progress_events, "no export.progress events published at all"
+
+        decoding = [e for e in progress_events if e["stage"] == "decoding"]
+        assert decoding, "no 'decoding' stage export.progress events published"
+        assert all(e["unit"] == "chunks" for e in decoding)
+
+        encoding = [e for e in progress_events if e["stage"] == "encoding"]
+        assert encoding, "no 'encoding' stage export.progress events published"
+        assert all(e["unit"] == "s" for e in encoding)
+        assert any(0 < e["fraction"] < 1 for e in encoding), [e["fraction"] for e in encoding]
+        # The final encoding snapshot converges to a clean 100%, not
+        # whatever fraction ffmpeg's last -progress tick happened to land
+        # on (see _assemble's post-encode top-up).
+        assert encoding[-1]["fraction"] == 1.0
+    finally:
+        await mgr.stop()
+        await db.close()

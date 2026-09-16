@@ -43,16 +43,47 @@ export function chunkForSentence(chunks: Chunk[], sentenceId: string): Chunk | u
   return chunks.find((c) => c.sentence_ids.includes(sentenceId));
 }
 
+/** The chapter a chunk belongs to (via its `block_id`), or `null` if the
+ * chunk/block isn't known. Used to keep `TextView`'s rendered chapter in
+ * sync with whatever chunk is actually playing — see
+ * `PlayerContext.tsx`'s `syncChapterForChunk`, called both from the
+ * Highlighter's natural-playback update and from every explicit seek
+ * (click / arrow keys / chapter nav). Without this, playback (or a seek)
+ * crossing into a chapter other than the one currently rendered leaves the
+ * newly-active sentence with no `[data-sentence-id]` element to highlight
+ * — the highlight silently disappears until the user manually switches
+ * chapters. */
+export function chapterIdForChunk(chunk: Chunk | undefined, blockMap: Map<string, Block>): string | null {
+  if (!chunk) return null;
+  return blockMap.get(chunk.block_id)?.chapter_id ?? null;
+}
+
+/** Every sentence id in the document, in playback order (chunks sorted by
+ * `index`; each chunk's own `sentence_ids` is already char-ordered) —
+ * used by the ArrowLeft/ArrowRight keyboard shortcuts to step one sentence
+ * at a time regardless of chunk boundaries. Does not filter out skipped
+ * blocks: stepping through skip-marked sentences is harmless (there's
+ * nothing to play there, but nothing breaks either), and keeping it simple
+ * avoids the seek target silently jumping past a block the user can still
+ * see/toggle back on. */
+export function orderedSentenceIds(chunks: Chunk[]): string[] {
+  return [...chunks].sort((a, b) => a.index - b.index).flatMap((c) => c.sentence_ids);
+}
+
 /** A block is skipped when it's marked `skippable` AND the matching
- * skip_* toggle is on (captions/footnotes/tables — see `Document`). */
+ * skip_* toggle is on (captions/footnotes/tables/front-matter — see
+ * `Document`). `metadata` (author bylines/affiliations/emails/copyright
+ * lines, dedication, copyright page) is gated by its own `skip_front_
+ * matter` toggle, matching the API. */
 export function isBlockSkipped(
   block: Block | undefined,
-  doc: Pick<Document, "skip_captions" | "skip_footnotes" | "skip_tables">,
+  doc: Pick<Document, "skip_captions" | "skip_footnotes" | "skip_tables" | "skip_front_matter">,
 ): boolean {
   if (!block || !block.skippable) return false;
   const byKind: Partial<Record<BoxKind, boolean>> = {
     caption: doc.skip_captions,
     footnote: doc.skip_footnotes,
+    metadata: doc.skip_front_matter,
     table: doc.skip_tables,
   };
   return byKind[block.kind] ?? false;
@@ -84,7 +115,30 @@ export function offsetForSentenceInChunk(
 export function playableChunks(
   chunks: Chunk[],
   blockMap: Map<string, Block>,
-  doc: Pick<Document, "skip_captions" | "skip_footnotes" | "skip_tables">,
+  doc: Pick<Document, "skip_captions" | "skip_footnotes" | "skip_tables" | "skip_front_matter">,
 ): Chunk[] {
   return chunks.filter((c) => !isBlockSkipped(blockMap.get(c.block_id), doc));
+}
+
+/** True if a playable chunk exists after `chunkId` in the full ordered chunk
+ * list. Finds `chunkId` in the FULL list (not just playable chunks) and
+ * checks if any chunk after it is playable. Used by `AudioEngine.hasMoreAfter`
+ * to handle the case where the currently-playing chunk is skipped (explicitly
+ * sought into) but the next playable chunk still exists. Returns false if
+ * `chunkId` isn't found or if only skipped chunks follow it. */
+export function hasPlayableAfter(
+  chunks: Chunk[],
+  blockMap: Map<string, Block>,
+  doc: Pick<Document, "skip_captions" | "skip_footnotes" | "skip_tables" | "skip_front_matter">,
+  chunkId: string,
+): boolean {
+  const fullChunks = [...chunks].sort((a, b) => a.index - b.index);
+  const idx = fullChunks.findIndex((c) => c.id === chunkId);
+  if (idx === -1) return false;
+  for (let i = idx + 1; i < fullChunks.length; i++) {
+    if (!isBlockSkipped(blockMap.get(fullChunks[i].block_id), doc)) {
+      return true;
+    }
+  }
+  return false;
 }

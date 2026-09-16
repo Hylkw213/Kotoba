@@ -1,0 +1,144 @@
+{
+  "title": "The Annex Diaries",
+  "page_count": 4,
+  "chapters": [
+    {
+      "title": "Front matter",
+      "level": 1,
+      "start_page": 0,
+      "n_blocks": 5
+    },
+    {
+      "title": "Chapter One: The Discovery",
+      "level": 1,
+      "start_page": 1,
+      "n_blocks": 3
+    },
+    {
+      "title": "Chapter Two: The Letter",
+      "level": 1,
+      "start_page": 2,
+      "n_blocks": 3
+    },
+    {
+      "title": "Chapter Three: The Return",
+      "level": 1,
+      "start_page": 3,
+      "n_blocks": 3
+    }
+  ],
+  "blocks": [
+    {
+      "chapter_title": "Front matter",
+      "kind": "title",
+      "page": 0,
+      "skippable": false,
+      "text": "'The Annex Diaries'",
+      "n_sentences": 1
+    },
+    {
+      "chapter_title": "Front matter",
+      "kind": "metadata",
+      "page": 0,
+      "skippable": true,
+      "text": "by Aldea Samples",
+      "n_sentences": 1
+    },
+    {
+      "chapter_title": "Front matter",
+      "kind": "metadata",
+      "page": 0,
+      "skippable": true,
+      "text": "Illustrations by Test Illustrator",
+      "n_sentences": 1
+    },
+    {
+      "chapter_title": "Front matter",
+      "kind": "metadata",
+      "page": 0,
+      "skippable": true,
+      "text": "Text copyright © 2024 by Aldea Samples",
+      "n_sentences": 1
+    },
+    {
+      "chapter_title": "Front matter",
+      "kind": "metadata",
+      "page": 0,
+      "skippable": true,
+      "text": "All rights reserved.",
+      "n_sentences": 1
+    },
+    {
+      "chapter_title": "Chapter One: The Discovery",
+      "kind": "title",
+      "page": 1,
+      "skippable": false,
+      "text": "Chapter One: The Discovery",
+      "n_sentences": 1
+    },
+    {
+      "chapter_title": "Chapter One: The Discovery",
+      "kind": "text",
+      "page": 1,
+      "skippable": false,
+      "text": "In the year 1999, Dr. Alvarez began cataloguing the old manuscripts left behind in the library's northern annex. It was, e.g., a task nobody else wanted, given that the budget for the whole project was only $12,345.67 and roughly 15% of the documents were already falling apart. She resolved to be self-aware about her own limits before starting the paragraph by paragraph review of every single folder.",
+      "n_sentences": 3
+    },
+    {
+      "chapter_title": "Chapter One: The Discovery",
+      "kind": "text",
+      "page": 1,
+      "skippable": false,
+      "text": "By the third week, Dr. Alvarez had read 3rd shelf twice over. Mr. Grant, her assistant, kept insisting that St. Aldric's diary was the most important find, but she was not so sure.",
+      "n_sentences": 2
+    },
+    {
+      "chapter_title": "Chapter Two: The Letter",
+      "kind": "section-header",
+      "page": 2,
+      "skippable": false,
+      "text": "Chapter Two: The Letter",
+      "n_sentences": 1
+    },
+    {
+      "chapter_title": "Chapter Two: The Letter",
+      "kind": "text",
+      "page": 2,
+      "skippable": false,
+      "text": "The letter, dated to around 2005, described a journey across the mountains that took nearly 20% longer than expected. It cost the travelers $1,234.50 in supplies alone, a considerable sum in that period. Mrs. Hale, who had translated the letter, said it read like a well-known folk tale rather than a real account.",
+      "n_sentences": 3
+    },
+    {
+      "chapter_title": "Chapter Two: The Letter",
+      "kind": "text",
+      "page": 2,
+      "skippable": false,
+      "text": "Later that spring, in 2006, a second letter arrived, apparently written by the same hand. It repeated several of the same claims, down to the exact $1,234.50 figure, which struck Mrs. Hale as suspicious rather than confirming.",
+      "n_sentences": 2
+    },
+    {
+      "chapter_title": "Chapter Three: The Return",
+      "kind": "section-header",
+      "page": 3,
+      "skippable": false,
+      "text": "Chapter Three: The Return",
+      "n_sentences": 1
+    },
+    {
+      "chapter_title": "Chapter Three: The Return",
+      "kind": "text",
+      "page": 3,
+      "skippable": false,
+      "text": "When they finally returned in 2012, the whole town gathered to hear the story. Prof. Whitfield, ever the skeptic, asked for evidence, i.e. anything beyond hearsay. Dr. Alvarez smiled and produced the re-assembled pages of the diary, now numbering 42 in total.",
+      "n_sentences": 3
+    },
+    {
+      "chapter_title": "Chapter Three: The Return",
+      "kind": "text",
+      "page": 3,
+      "skippable": false,
+      "text": "It was, all things considered, a fitting end to a search that had cost the university nearly $9,999 and 10 years of careful, cross-referenced study.",
+      "n_sentences": 1
+    }
+  ]
+}

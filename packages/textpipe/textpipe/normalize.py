@@ -3,9 +3,12 @@
 Handles (in priority order, since regex alternation picks the first
 matching alternative at a given start position, not the longest):
 bare/``www.`` URLs -> domain only, currency (``$1,234.56``), percentages
-(``15%``), ordinals (``3rd``), 4-digit years (``1999``), other numbers,
-an abbreviation dictionary (``Dr.``, ``Mr.``, ``e.g.``, ...), em/en dashes
--> ``", "``, and stray markdown residue (``*_#``).
+(``15%``), ordinals (``3rd``), 4-digit years (``1999``), simple fractions
+(``2/3`` -> "two thirds", ``1/2`` -> "one half" -- guarded against
+matching either half of a slash-delimited date like ``12/05/2020``, which
+is left untouched), clock times (``5:30pm`` -> "five thirty p m"), other
+numbers, an abbreviation dictionary (``Dr.``, ``Mr.``, ``e.g.``, ...),
+em/en dashes -> ``", "``, and stray markdown residue (``*_#``).
 
 ``normalize(text) -> NormalizedText`` returns the normalized text plus a
 list of ``(norm_start, norm_end, src_start, src_end)`` spans that fully
@@ -50,6 +53,8 @@ _COMBINED_RE = re.compile(
     r"|(?P<percent>\d+(?:\.\d+)?\s?%)"
     r"|(?P<ordinal>\d+(?:st|nd|rd|th)\b)"
     r"|(?P<year>\b(?:1[5-9]\d{2}|20\d{2})\b)"
+    r"|(?P<fraction>(?<![\d/])\d{1,2}/\d{1,2}(?![\d/]))"
+    r"|(?P<time>\b\d{1,2}:\d{2}(?:\s?[AaPp]\.?[Mm]\.?)?)"
     r"|(?P<number>\d[\d,]*(?:\.\d+)?)"
     r"|(?P<abbr>" + _ABBREV_ALT + r")"
     r"|(?P<dash>[—–])"
@@ -88,6 +93,47 @@ def _year_to_words(text: str) -> str:
     return num2words(int(text), to="year")
 
 
+def _fraction_to_words(text: str) -> str:
+    numstr, denstr = text.split("/", 1)
+    num = int(numstr)
+    den = int(denstr)
+
+    # Reject improper fractions (num >= den), out-of-range denominators,
+    # and specific problematic cases (24/7, 50/50, 9/11, 7/10, 10/10).
+    _DENY_SET = {(24, 7), (50, 50), (9, 11), (7, 10), (10, 10)}
+    if num >= den or den < 2 or den > 16 or (num, den) in _DENY_SET:
+        return text
+
+    if den == 2:
+        den_word = "half" if num == 1 else "halves"
+    else:
+        den_word = num2words(den, to="ordinal")
+        if num != 1:
+            den_word = _INFLECT.plural(den_word)
+    return f"{_number_to_words(numstr)} {den_word}"
+
+
+_TIME_RE = re.compile(r"(\d{1,2}):(\d{2})(\s?([AaPp])\.?([Mm])\.?)?")
+
+
+def _time_to_words(text: str) -> str:
+    m = _TIME_RE.match(text)
+    assert m
+    hour = int(m.group(1))
+    minute = int(m.group(2))
+    hour_word = num2words(hour)
+    if minute == 0:
+        minute_word = "o'clock"
+    elif minute < 10:
+        minute_word = "oh " + num2words(minute)
+    else:
+        minute_word = num2words(minute)
+    result = f"{hour_word} {minute_word}"
+    if m.group(3):
+        result += f" {m.group(4).lower()} {m.group(5).lower()}"
+    return result
+
+
 def _shorten_url(url: str) -> str:
     u = re.sub(r"^https?://", "", url)
     u = re.sub(r"^www\.", "", u)
@@ -107,6 +153,10 @@ def _transform(m: re.Match) -> str:
         return _ordinal_to_words(gd["ordinal"])
     if gd.get("year"):
         return _year_to_words(gd["year"])
+    if gd.get("fraction"):
+        return _fraction_to_words(gd["fraction"])
+    if gd.get("time"):
+        return _time_to_words(gd["time"])
     if gd.get("number"):
         return _number_to_words(gd["number"])
     if gd.get("abbr"):
@@ -135,7 +185,7 @@ def normalize(text: str) -> NormalizedText:
         # the expansion doesn't run into the next word ("three point one
         # fourpm"); URL/abbreviation/dash/markdown replacements don't.
         if (
-            m.lastgroup in ("currency", "percent", "ordinal", "year", "number")
+            m.lastgroup in ("currency", "percent", "ordinal", "year", "number", "fraction", "time")
             and m.end() < len(text)
             and text[m.end()].isalpha()
         ):

@@ -11,13 +11,15 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
   type ReactNode,
 } from "react";
 import { useReaderStore } from "../store/reader";
-import { useAudioStore, decodedChunks } from "../store/audio";
+import { useAudioStore, decodedChunks, type PlaybackState, recordPlayedChunkDuration } from "../store/audio";
 import * as api from "../api/client";
 import { docEventsUrl, subscribeToEvents } from "../api/sse";
 import type {
+  Block,
   Chunk,
   ChunkFailedEvent,
   ChunkReadyEvent,
@@ -28,18 +30,45 @@ import type {
 import { AudioEngine } from "./AudioEngine";
 import { Prefetcher } from "./Prefetcher";
 import { Highlighter } from "./Highlighter";
+import { MediaSessionController, toMediaSessionPlaybackState } from "./mediaSession";
+import { nextBrowsingState, nextChapterIdForNav, shouldSyncChapterOnPlayback } from "./chapterBrowsing";
 import {
   buildBlockMap,
   buildChunkInfoMap,
   buildSentenceMap,
+  chapterIdForChunk,
   chunkForSentence,
+  hasPlayableAfter,
   isBlockSkipped,
   offsetForSentenceInChunk,
+  orderedSentenceIds,
   playableChunks,
   sentenceRangesForChunk,
 } from "./textIndex";
+import { walkOnNeedChunk, type NeedChunkDeps } from "./needChunk";
+import { TabLock } from "../lib/tabLock";
 
 const POSITION_SAVE_INTERVAL_MS = 5000;
+
+/** Same key `store/audio.ts`'s volume slice persists to — both read it
+ * independently on their own mount (this module owns applying the value to
+ * the `AudioEngine`'s `GainNode`; `store/audio.ts` owns the UI slider/mute
+ * state and is the one that actually writes it back on change), so a
+ * fresh load always converges on the same number either way. */
+const VOLUME_STORAGE_KEY = "player.volume";
+
+function loadStoredVolume(): number {
+  try {
+    const raw = window.localStorage.getItem(VOLUME_STORAGE_KEY);
+    if (raw === null) return 1;
+    const v = Number(raw);
+    return Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 1;
+  } catch {
+    // localStorage unavailable (private browsing, disabled storage) --
+    // fall back to the default rather than throwing.
+    return 1;
+  }
+}
 
 function getAudioContextCtor(): typeof AudioContext {
   const w = window as unknown as {
@@ -66,13 +95,33 @@ export interface PlayerApi {
   pause: () => void;
   toggle: () => void;
   seekToSentence: (sentenceId: string) => void;
+  /** Steps one sentence back (-1) or forward (+1) from the currently
+   * highlighted sentence (ArrowLeft/ArrowRight shortcuts) — a no-op past
+   * either end of the document. */
+  seekRelativeSentence: (dir: 1 | -1) => void;
   nextChapter: () => void;
   prevChapter: () => void;
+  /** Sidebar chapter click (`Reader.tsx`) — browses to `chapterId` without
+   * seeking; see `chapterBrowsing.ts`. */
+  browseChapter: (chapterId: string) => void;
   setSpeed: (speed: number) => Promise<void>;
   setEngineVoice: (engineId: string, voiceId: string) => Promise<void>;
+  /** Clears every chunk the Prefetcher has given up on (410) and
+   * re-requests audio for everything around the playhead — a 410 is not
+   * permanent (the API re-queues transient failures once the engine is
+   * reachable again). Called automatically when the doc's engine reports
+   * `ready`/reachable again or a `chunk.ready` SSE event arrives, and from
+   * `PlayerBar`'s "Retry" button. A no-op if nothing has failed. */
+  retryFailed: () => void;
   isBlockSkipped: (blockId: string) => boolean;
   wordsForChunk: (chunkId: string) => WordTiming[] | undefined;
   timingSourceForChunk: (chunkId: string) => TimingSource | undefined;
+  /** Master volume, 0-1 — applied to the `AudioEngine`'s master `GainNode`.
+   * Read from `localStorage["player.volume"]` on mount (default 1) and
+   * applied to every context the engine (re)creates thereafter (a doc
+   * switch tears down and recreates the `AudioEngine`). */
+  volume: number;
+  setVolume: (v: number) => void;
 }
 
 const PlayerCtx = createContext<PlayerApi | null>(null);
@@ -81,6 +130,19 @@ export function usePlayer(): PlayerApi {
   const ctx = useContext(PlayerCtx);
   if (!ctx) throw new Error("usePlayer must be used within a PlayerProvider");
   return ctx;
+}
+
+/** Like `usePlayer()`, but returns `null` instead of throwing when there's
+ * no `PlayerProvider` ancestor — `PlayerProvider` only wraps `Reader.tsx`
+ * (it needs an open document), but some components render in both
+ * contexts: `EngineVoicePicker` is also embedded in `SettingsDialog`
+ * (mounted from `App.tsx`, outside the reader) in a plain "choose a
+ * default engine/voice" mode that never touches the live player at all.
+ * Use this wherever a component's player usage is genuinely conditional;
+ * `usePlayer()` remains correct (and preferred) wherever the component
+ * only ever renders inside the reader. */
+export function usePlayerOptional(): PlayerApi | null {
+  return useContext(PlayerCtx);
 }
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
@@ -92,13 +154,32 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const updateSettings = useReaderStore((s) => s.updateSettings);
   const updatePosition = useReaderStore((s) => s.updatePosition);
   const setCurrentChapter = useReaderStore((s) => s.setCurrentChapter);
+  // Reactive (not a ref/`.getState()` read) -- drives the Media Session
+  // metadata effect below, which needs to re-run whenever the playing
+  // chunk (and therefore possibly the playing chapter) changes.
+  const currentChunkId = useAudioStore((s) => s.currentChunkId);
 
   const engineRef = useRef<AudioEngine | null>(null);
   const prefetcherRef = useRef<Prefetcher | null>(null);
   const highlighterRef = useRef<Highlighter | null>(null);
+  const tabLockRef = useRef<TabLock | null>(null);
+  const mediaSessionRef = useRef<MediaSessionController | null>(null);
   const docIdRef = useRef<string | null>(null);
   const lastSettingsKeyRef = useRef<string | null>(null);
   const lastPlayheadChunkRef = useRef<string | null>(null);
+  const [volume, setVolumeState] = useState<number>(() => loadStoredVolume());
+  // "Latest value" ref (see the block below) -- the engine-(re)creation
+  // effect only depends on `[doc?.id, doc?.status, text, chunks.length]`,
+  // so it needs a live read of `volume` rather than whatever was closed
+  // over when that effect was last defined.
+  const volumeRef = useRef(volume);
+  volumeRef.current = volume;
+  /** True while the user is browsing a chapter (via the sidebar) other
+   * than the one actually playing — see `chapterBrowsing.ts` and
+   * `syncChapterForChunk` below. A plain ref: nothing renders differently
+   * off this value directly, it only gates whether natural playback is
+   * allowed to call `setCurrentChapter`. */
+  const browsingChapterRef = useRef(false);
 
   // "Latest value" refs so the long-lived engine/prefetcher/highlighter
   // callbacks (created once per doc) never see stale closures.
@@ -121,6 +202,74 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (!d) return false;
     return isBlockSkipped(blockMapRef.current.get(chunk.block_id), d);
   };
+
+  /** The first PLAYABLE chunk in document order, or the literal first
+   * chunk if every single one happens to be skipped (e.g. skip toggles
+   * somehow cover the entire document) — better to start somewhere than
+   * play nothing at all. Used to pick where a freshly opened document
+   * with no saved reading position starts: `chunks[0]` alone isn't
+   * skip-aware, so without this, a document whose very first chunk is
+   * skippable-and-skipped (front matter, by default — see
+   * `skip_front_matter`) would still have that chunk primed and played on
+   * the first Play click, defeating the toggle's whole purpose for
+   * exactly the case it exists for. */
+  function firstPlayableChunk(chunks: Chunk[], blockMap: Map<string, Block>, doc: Document): Chunk | undefined {
+    const ordered = [...chunks].sort((a, b) => a.index - b.index);
+    return playableChunks(ordered, blockMap, doc)[0] ?? ordered[0];
+  }
+
+  /** The next non-skipped chunk after `chunkId` in document order, or
+   * `undefined` at (or past) the end. Used by `onNeedChunk` below to walk
+   * forward re-delivering a contiguous run of still-cached chunks after a
+   * seek — see that callback's docstring. */
+  function nextPlayableChunkId(chunkId: string): string | undefined {
+    const ordered = [...chunksRef.current].sort((a, b) => a.index - b.index);
+    const idx = ordered.findIndex((c) => c.id === chunkId);
+    if (idx === -1) return undefined;
+    for (let i = idx + 1; i < ordered.length; i++) {
+      if (!isChunkSkippedFn(ordered[i])) return ordered[i].id;
+    }
+    return undefined;
+  }
+
+  /** Keeps `currentChapterId` (and therefore which chapter `TextView`
+   * renders) in sync with whatever chunk is actually playing. Without
+   * this, playback crossing a chapter boundary — either by an explicit
+   * seek (click/ArrowLeft-Right/chapterNav) OR by plain uninterrupted
+   * forward playback running past the last sentence of a chapter — leaves
+   * `TextView` showing the OLD chapter's blocks: the newly-active
+   * sentence has no `[data-sentence-id]` element there for `.current-
+   * sentence`/`.current-word` to attach to, so the highlight silently
+   * disappears (and stays gone) until the user manually clicks the right
+   * chapter in the sidebar. `chapterNav` (Shift+Arrow) already switched
+   * chapters explicitly; this makes every OTHER path (natural playback
+   * via the Highlighter, and any seek) do the same. */
+  function syncChapterForChunk(chunkId: string): void {
+    if (!shouldSyncChapterOnPlayback(browsingChapterRef.current)) return;
+    const chunk = chunksRef.current.find((c) => c.id === chunkId);
+    const chapterId = chapterIdForChunk(chunk, blockMapRef.current);
+    if (chapterId && chapterId !== useReaderStore.getState().currentChapterId) {
+      setCurrentChapter(chapterId);
+    }
+  }
+
+  /** The sidebar (`Reader.tsx`) calls this instead of `setCurrentChapter`
+   * directly — it additionally starts/stops "browsing" (see
+   * `chapterBrowsing.ts`) depending on whether the clicked chapter differs
+   * from whatever chapter is actually playing right now. */
+  function browseChapter(chapterId: string): void {
+    const playingChunkId = useAudioStore.getState().currentChunkId;
+    const playingChunk = playingChunkId
+      ? chunksRef.current.find((c) => c.id === playingChunkId)
+      : undefined;
+    const playingChapterId = chapterIdForChunk(playingChunk, blockMapRef.current);
+    browsingChapterRef.current = nextBrowsingState(browsingChapterRef.current, {
+      type: "sidebarClick",
+      clickedChapterId: chapterId,
+      playingChapterId,
+    });
+    setCurrentChapter(chapterId);
+  }
 
   function persistPositionNow(): void {
     const d = docRef.current;
@@ -151,8 +300,24 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     prefetcherRef.current?.destroy();
     const settingsKey = { e: d.engine_id, v: d.voice_id, s: api.formatSpeed(d.speed) };
     useAudioStore.getState().setSettingsKey(settingsKey);
+    // `setSettingsKey` always forces `playbackState` to "buffering" — correct
+    // for a *live* engine/voice/speed switch (the plan's M5 "shows buffering
+    // + StatusBanner" behavior), but wrong for the very first settings
+    // assignment on a freshly opened document: that's just priming, nothing
+    // is playing or buffering yet, and a stray "buffering" here makes
+    // `toggle()` treat the very first Play click as a *pause* (since
+    // "buffering" is one of its "already active" states) — the user's first
+    // click would silently no-op instead of starting playback. Only a real
+    // switch (isFirstForDoc === false) should show buffering.
+    if (isFirstForDoc) {
+      useAudioStore.getState().setPlaybackState("idle");
+    }
 
-    let startChunkId = chunksRef.current[0]?.id;
+    let startChunkId = firstPlayableChunk(chunksRef.current, blockMapRef.current, d)?.id;
+    if (isFirstForDoc && d.position_sentence_id) {
+      const savedChunk = chunkForSentence(chunksRef.current, d.position_sentence_id);
+      if (savedChunk) startChunkId = savedChunk.id;
+    }
     if (!isFirstForDoc && previousPosition) {
       startChunkId = previousPosition.chunkId;
       lastPlayheadChunkRef.current = null;
@@ -177,15 +342,26 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           durationS: payload.durationS,
         });
         useAudioStore.getState().markChunkStatus(chunkId, payload.degraded ? "degraded" : "ready");
+        // Content is cached above regardless -- still useful on a future
+        // seek back onto this chunk under whatever generation is current
+        // then. Only the *scheduling* is generation-gated: `schedule()`
+        // itself drops it if stale and it isn't what's currently wanted
+        // (see `AudioEngine`'s "Seek generations" docstring).
         const chunk = chunksRef.current.find((c) => c.id === chunkId);
-        engineRef.current?.schedule({ id: chunkId }, payload.buffer, chunk?.gap_before_ms ?? 0);
+        engineRef.current?.schedule({ id: chunkId }, payload.buffer, chunk?.gap_before_ms ?? 0, payload.generation);
       },
       onFailed: (chunkId, error) => {
         useAudioStore.getState().markChunkStatus(chunkId, "failed", error);
       },
       postPriority: api.postSynthesisPriority,
+      getGeneration: () => engineRef.current?.getGeneration() ?? 0,
     });
     prefetcherRef.current = prefetcher;
+    // Re-point the shared cache's eviction callback at the Prefetcher that's
+    // actually live now — see `DecodedChunkCache`/`Prefetcher.onEvicted`
+    // docstrings for why this is required to un-stall a seek back onto an
+    // evicted chunk.
+    decodedChunks.setOnEvict((chunkId) => prefetcherRef.current?.onEvicted(chunkId));
     prefetcher.setPlayhead(startChunkId);
   }
 
@@ -213,17 +389,126 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       hasMoreAfter: (chunkId) => {
         const d = docRef.current;
         if (!d) return false;
-        const playable = playableChunks(chunksRef.current, blockMapRef.current, d);
-        const idx = playable.findIndex((c) => c.id === chunkId);
-        return idx !== -1 && idx < playable.length - 1;
+        return hasPlayableAfter(chunksRef.current, blockMapRef.current, d, chunkId);
       },
       onNeedChunk: (chunkId) => {
-        prefetcherRef.current?.resetDeliveryAnchor(chunkId);
-        prefetcherRef.current?.requestChunk(chunkId);
+        // Extract the walk logic into `walkOnNeedChunk` for testability.
+        // See `needChunk.ts` for the full docstring on the walk algorithm.
+        const deps: NeedChunkDeps<ReturnType<typeof decodedChunks.get>> = {
+          getCached: (id) => decodedChunks.get(id),
+          resetDeliveryAnchor: (id) => {
+            prefetcherRef.current?.resetDeliveryAnchor(id);
+          },
+          schedule: (id, cached) => {
+            if (cached) {
+              const chunk = chunksRef.current.find((c) => c.id === id);
+              // Synchronous within the `seekToChunk()` call that triggered
+              // this walk, so "current generation" here always matches
+              // what `AudioEngine` just set -- tagged explicitly anyway for
+              // clarity/symmetry with the async `onDecoded` path above.
+              engineRef.current?.schedule(
+                { id },
+                cached.buffer,
+                chunk?.gap_before_ms ?? 0,
+                engineRef.current?.getGeneration(),
+              );
+            }
+          },
+          nextPlayableChunkId,
+          requestChunk: (id) => {
+            prefetcherRef.current?.requestChunk(id);
+          },
+        };
+        walkOnNeedChunk(chunkId, deps);
       },
     });
-    engine.setListener((s) => useAudioStore.getState().setPlaybackState(s));
+    engine.setListener((s) => {
+      useAudioStore.getState().setPlaybackState(s);
+      // Tell other tabs to pause the instant playback actually starts (not
+      // "loading"/"buffering"/"seeking") -- see `lib/tabLock.ts`.
+      if (s === "playing") tabLockRef.current?.announcePlay(doc.id);
+      // `setStream()` before `setPlaybackState()`: the latter's "playing"
+      // branch calls `play()` on the hidden <audio> element, which needs a
+      // real stream already assigned to actually play anything audible --
+      // see `mediaSession.ts`'s module docstring for why that's what earns
+      // this tab the OS media session at all. Cheap to call on every
+      // transition: `setStream()` no-ops when the stream instance hasn't
+      // changed (e.g. still null before the first play(), or the same
+      // MediaStreamAudioDestinationNode once the context exists).
+      mediaSessionRef.current?.setStream(engine.getMediaStream());
+      mediaSessionRef.current?.setPlaybackState(toMediaSessionPlaybackState(s));
+    });
     engineRef.current = engine;
+    engine.setGain(volumeRef.current);
+
+    // Prevent clock jitter at chunk boundaries by making playhead updates atomic:
+    // - When chunkId changes (chunk boundary): call setPlayhead() IMMEDIATELY with
+    //   chunk-change work (sentence/highlight/chapter sync, playback duration record)
+    //   to ensure currentChunkId and positionOffsetS never get out of sync
+    // - Otherwise (same chunk): throttle positionOffsetS updates to ~4 Hz (250ms)
+    //   for smooth clock animation without excessive re-renders
+    // - Sentence/word highlight updates kept at existing 2 Hz cadence (500ms)
+    let lastChunkChangeMs = 0;
+    let lastPositionOffsetMs = 0;
+    // Feeds the Media Session's `setPositionState` -- modeled as "duration/
+    // position within the currently-playing CHUNK", not the whole document
+    // or chapter: `PlayerBar`'s `computeClock` (the whole-document elapsed/
+    // total estimate, with WPM fallbacks for undecoded chunks) lives in a
+    // component file and pulling it in here would be a component ->
+    // player-internals layering inversion, so this reuses only what's
+    // already tracked at this layer (`decodedChunks`' real per-chunk
+    // duration, exactly like `recordPlayedChunkDuration` above) rather than
+    // reimplementing that whole-document estimate. Coarser than a real
+    // scrub bar, but truthful -- and cleared (`null`) whenever the current
+    // chunk's real duration isn't known yet, rather than guessing.
+    const updateMediaPositionState = (chunkId: string, offsetS: number) => {
+      const durationS = decodedChunks.get(chunkId)?.durationS;
+      if (durationS === undefined || durationS <= 0) {
+        mediaSessionRef.current?.setPositionState(null);
+        return;
+      }
+      mediaSessionRef.current?.setPositionState({
+        duration: durationS,
+        position: offsetS,
+        playbackRate: docRef.current?.speed || 1,
+      });
+    };
+    const throttledOnUpdate = (chunkId: string, result: any, offsetS: number) => {
+      const now = Date.now();
+      const chunkIdChanged = chunkId !== lastPlayheadChunkRef.current;
+
+      if (chunkIdChanged) {
+        // Chunk boundary: update playhead IMMEDIATELY (atomic), then handle chunk-change work
+        useAudioStore.getState().setPlayhead(chunkId, offsetS);
+        lastChunkChangeMs = now;
+        lastPositionOffsetMs = now;
+
+        // Record the previous chunk's real duration before switching
+        if (lastPlayheadChunkRef.current) {
+          const prevChunkDuration = decodedChunks.get(lastPlayheadChunkRef.current)?.durationS;
+          if (prevChunkDuration !== undefined) {
+            recordPlayedChunkDuration(lastPlayheadChunkRef.current, prevChunkDuration);
+          }
+        }
+        lastPlayheadChunkRef.current = chunkId;
+        syncChapterForChunk(chunkId);
+        prefetcherRef.current?.setPlayhead(chunkId);
+        updateMediaPositionState(chunkId, offsetS);
+      } else {
+        // Same chunk: throttle positionOffsetS updates to ~4 Hz (250ms)
+        if (now - lastPositionOffsetMs >= 250) {
+          lastPositionOffsetMs = now;
+          useAudioStore.getState().setPlayhead(chunkId, offsetS);
+          updateMediaPositionState(chunkId, offsetS);
+        }
+      }
+
+      // Throttle sentence/word highlight updates to 2 Hz (500ms)
+      if (now - lastChunkChangeMs >= 500) {
+        lastChunkChangeMs = now;
+        useAudioStore.getState().setPosition(chunkId, result.sentenceId, result.wordIndex, offsetS);
+      }
+    };
 
     const highlighter = new Highlighter({
       engine,
@@ -234,22 +519,35 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         const chunk = chunksRef.current.find((c) => c.id === info.id);
         return chunk ? sentenceRangesForChunk(chunk, sentenceMapRef.current) : [];
       },
-      onUpdate: (chunkId, result, offsetS) => {
-        useAudioStore.getState().setPosition(chunkId, result.sentenceId, result.wordIndex, offsetS);
-        if (chunkId !== lastPlayheadChunkRef.current) {
-          lastPlayheadChunkRef.current = chunkId;
-          prefetcherRef.current?.setPlayhead(chunkId);
-        }
-      },
+      onUpdate: throttledOnUpdate,
     });
     highlighter.start();
     highlighterRef.current = highlighter;
 
-    // Prime at the saved position (deliverable 7) — no autoplay.
+    // Prime at the saved position (deliverable 7) — no autoplay. With no
+    // saved position, prime at the first PLAYABLE chunk rather than the
+    // literal first chunk — see `firstPlayableChunk`'s docstring.
     const startChunk =
-      (doc.position_sentence_id && chunkForSentence(chunks, doc.position_sentence_id)) || chunks[0];
+      (doc.position_sentence_id && chunkForSentence(chunks, doc.position_sentence_id)) ||
+      firstPlayableChunk(chunks, blockMap, doc);
     if (startChunk) {
       engine.primeAt(startChunk.id, doc.position_sentence_id ? doc.position_offset_s : 0);
+      // Seed the store's highlight directly: the Highlighter's rAF loop is
+      // already running (started below) but nothing has been `schedule()`d
+      // yet, so `AudioEngine.getChunkTiming()` would return undefined and
+      // `computeHighlight`'s no-information fallback correctly reports
+      // `null` now (see Highlighter.ts) rather than guessing the chunk's
+      // first sentence — which used to visibly show the wrong sentence
+      // highlighted whenever the saved position was a later sentence within
+      // the same chunk. Without this seed there'd be no highlight at all
+      // (and nothing for TextView to scroll to) until real playback starts.
+      const initialSentenceId =
+        (doc.position_sentence_id && chunkForSentence(chunks, doc.position_sentence_id) && doc.position_sentence_id) ||
+        sentenceRangesForChunk(startChunk, sentenceMapRef.current)[0]?.id ||
+        null;
+      useAudioStore
+        .getState()
+        .setPosition(startChunk.id, initialSentenceId, null, doc.position_sentence_id ? doc.position_offset_s : 0);
     }
 
     if (doc.engine_id && doc.voice_id) {
@@ -272,6 +570,34 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc?.engine_id, doc?.voice_id, doc?.speed]);
 
+  // --- Fetch chunk durations when engine/voice changes ---
+  useEffect(() => {
+    if (!doc || !doc.engine_id || !doc.voice_id) return;
+    void api.getChunkDurations(doc.id, doc.engine_id, doc.voice_id).then((res) => {
+      useAudioStore.getState().setChunkDurations(res.durations);
+    }).catch(() => {
+      // Silently ignore errors on fetching durations
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc?.id, doc?.engine_id, doc?.voice_id]);
+
+  // --- Retry chunks the Prefetcher gave up on (410) once the doc's active
+  // engine is reachable again -- a 410 is not permanent (see Prefetcher's
+  // docstring and the API's Scheduler.reset_failed_for_engine, which
+  // re-queues such chunks the moment EngineManager reports the engine
+  // reachable). `engines` is kept live by the app's global `engine.status`
+  // SSE subscription (see App.tsx / store/reader.ts), so this reacts
+  // within one poll/event of the engine actually coming back -- no page
+  // reload needed. ---
+  const activeEngineAvailability = engines.find((e) => e.id === doc?.engine_id)?.availability ?? null;
+  useEffect(() => {
+    if (!activeEngineAvailability) return;
+    if (activeEngineAvailability !== "unreachable" && activeEngineAvailability !== "error") {
+      prefetcherRef.current?.retryFailed();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeEngineAvailability]);
+
   // --- Position persistence: every 5s while playing, and on unload. ---
   useEffect(() => {
     if (!doc) return;
@@ -288,20 +614,41 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [doc?.id]);
 
   // --- Per-doc SSE: chunk.ready / chunk.failed (see the pinned M3
-  // contract — one event per chunk, not a batch). ---
+  // contract — one event per chunk, not a batch). Also refresh durations
+  // on chunk.ready, debounced to avoid hammering the API. ---
+  const durationsRefreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     if (!doc) return;
     const sub = subscribeToEvents(docEventsUrl(doc.id), {
       "chunk.ready": (evt: ChunkReadyEvent) => {
         useAudioStore.getState().markChunkStatus(evt.chunk_id, evt.degraded ? "degraded" : "ready");
         prefetcherRef.current?.onChunkReadyEvent(evt.chunk_id);
+        // A chunk landing ready is a sign the engine is producing audio
+        // again in general (not just for this one chunk) -- revive
+        // anything else the Prefetcher had given up on too, rather than
+        // waiting out each one's own backoff timer.
+        prefetcherRef.current?.retryFailed();
+        // Debounce duration refresh by at least 2 seconds
+        if (durationsRefreshTimeoutRef.current) clearTimeout(durationsRefreshTimeoutRef.current);
+        durationsRefreshTimeoutRef.current = setTimeout(() => {
+          if (doc?.engine_id && doc?.voice_id) {
+            void api.getChunkDurations(doc.id, doc.engine_id, doc.voice_id).then((res) => {
+              useAudioStore.getState().setChunkDurations(res.durations);
+            }).catch(() => {
+              // Silently ignore errors on refreshing durations
+            });
+          }
+        }, 2000);
       },
       "chunk.failed": (evt: ChunkFailedEvent) => {
         useAudioStore.getState().markChunkStatus(evt.chunk_id, "failed", evt.error);
       },
     });
-    return () => sub.close();
-  }, [doc?.id]);
+    return () => {
+      sub.close();
+      if (durationsRefreshTimeoutRef.current) clearTimeout(durationsRefreshTimeoutRef.current);
+    };
+  }, [doc?.id, doc?.engine_id, doc?.voice_id]);
 
   // Full teardown on unmount.
   useEffect(() => {
@@ -309,12 +656,152 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       highlighterRef.current?.stop();
       prefetcherRef.current?.destroy();
       engineRef.current?.destroy();
+      decodedChunks.setOnEvict(undefined);
     };
   }, []);
+
+  // --- Cross-tab lock: pause THIS tab the instant another tab starts
+  // playing (see `lib/tabLock.ts`) -- without it, opening the reader in a
+  // second tab and pressing play lets two `AudioEngine`s run at once, each
+  // wired straight to the speakers. Mount-once and doc-independent: a
+  // single tab-wide lock covers every doc this tab opens, not just the one
+  // open when the lock was created (`pause()` below is a hoisted function
+  // declaration, so it's safe to reference here even though it's defined
+  // later in this component). ---
+  useEffect(() => {
+    const lock = new TabLock({
+      onForcePause: (docId) => {
+        if (docRef.current?.id === docId) pause();
+      },
+    });
+    tabLockRef.current = lock;
+    return () => {
+      lock.destroy();
+      tabLockRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // --- Media Session (OS/hardware media-key, Bluetooth-headset, MPRIS
+  // integration) -- see `player/mediaSession.ts`'s module docstring for why
+  // this is needed at all for a Web-Audio-only player. Mount-once and
+  // doc-independent, like the TabLock effect above: one controller for the
+  // tab's lifetime, wired to hoisted function declarations (`play`,
+  // `pause`, `chapterNav`, `seekByOffset`) so it always calls whatever doc
+  // is current via their own ref reads, not a stale closure. ---
+  useEffect(() => {
+    const controller = new MediaSessionController({
+      onPlay: () => void play(),
+      onPause: () => pause(),
+      // No distinct "stop" behavior in this app's model (nothing to
+      // unload/close mid-session) -- treat it the same as pause.
+      onStop: () => pause(),
+      onPreviousTrack: () => chapterNav(-1),
+      onNextTrack: () => chapterNav(1),
+      onSeekBackward: (offsetS) => seekByOffset(-offsetS),
+      onSeekForward: (offsetS) => seekByOffset(offsetS),
+    });
+    controller.attach();
+    mediaSessionRef.current = controller;
+    return () => {
+      controller.detach();
+      mediaSessionRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // --- Media Session metadata: title = the chapter actually playing (or
+  // about to resume), artist = the document title, album = "<engine
+  // display name> · <voice name>". Recomputed whenever any of those
+  // inputs change -- including `currentChunkId`, so metadata tracks
+  // playback crossing a chapter boundary the same way `syncChapterForChunk`
+  // keeps `TextView` in sync (see that function's docstring). ---
+  useEffect(() => {
+    const controller = mediaSessionRef.current;
+    if (!controller) return;
+    if (!doc) {
+      controller.setMetadata(null);
+      return;
+    }
+    const chunk = currentChunkId ? chunks.find((c) => c.id === currentChunkId) : undefined;
+    const chapterId = chapterIdForChunk(chunk, blockMap);
+    const chapterTitle = (chapterId && text?.chapters.find((c) => c.id === chapterId)?.title) || doc.title;
+    const engine = engines.find((e) => e.id === doc.engine_id);
+    const voiceName = engine?.voices.find((v) => v.id === doc.voice_id)?.name;
+    const album = engine ? [engine.display_name, voiceName].filter(Boolean).join(" · ") : "";
+    controller.setMetadata({ title: chapterTitle, artist: doc.title, album });
+  }, [doc, currentChunkId, chunks, blockMap, text, engines]);
+
+  /** Re-fetches this doc's saved position from the server and, if it
+   * differs from wherever the engine currently is, re-primes the seek
+   * target — WITHOUT starting playback. Paired with the cross-tab lock
+   * above: when another tab plays (and, per that lock, pauses THIS tab),
+   * that other tab's own periodic/pause-time position saves
+   * (`PUT /api/docs/{id}/position`) are the only record of how far it
+   * got — this is what lets a paused tab regaining focus pick that up
+   * without a page reload. A no-op while this tab is itself actively
+   * playing (never disturb live playback) — re-checked after the await in
+   * case playback started while the fetch was in flight. */
+  async function resyncPositionFromServer(): Promise<void> {
+    const d = docRef.current;
+    if (!d || !engineRef.current) return;
+    if (isActivePlaybackState(useAudioStore.getState().playbackState)) return;
+    let fresh: Document;
+    try {
+      fresh = await api.getDocument(d.id);
+    } catch {
+      return; // network hiccup -- the next visibilitychange retries
+    }
+    if (docRef.current?.id !== d.id) return; // doc switched while awaiting
+    if (isActivePlaybackState(useAudioStore.getState().playbackState)) return;
+    if (!fresh.position_sentence_id || !engineRef.current) return;
+    const chunk = chunkForSentence(chunksRef.current, fresh.position_sentence_id);
+    if (!chunk) return;
+    const sentence = sentenceMapRef.current.get(fresh.position_sentence_id);
+    const words = decodedChunks.get(chunk.id)?.words;
+    const offset = sentence
+      ? offsetForSentenceInChunk(
+          chunk,
+          { id: fresh.position_sentence_id, charStart: sentence.char_start, charEnd: sentence.char_end },
+          words,
+        )
+      : fresh.position_offset_s;
+    const cur = engineRef.current.currentPosition();
+    if (cur && cur.chunkId === chunk.id && Math.abs(cur.offsetS - offset) < 0.5) return; // already there
+    prefetcherRef.current?.resetDeliveryAnchor(chunk.id);
+    lastPlayheadChunkRef.current = chunk.id;
+    engineRef.current.seekToChunk(chunk.id, offset);
+    prefetcherRef.current?.setPlayhead(chunk.id);
+    syncChapterForChunk(chunk.id);
+  }
+
+  // --- Cross-tab position resync: a paused tab regaining focus picks up
+  // wherever the doc's position was last saved (e.g. by another tab that
+  // played and paused it since) -- see `resyncPositionFromServer`. ---
+  useEffect(() => {
+    if (!doc) return;
+    function onVisibilityChange(): void {
+      if (document.visibilityState === "visible") void resyncPositionFromServer();
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc?.id]);
+
+  /** "Actively playing" per the plan's `toggle()` semantics — used both to
+   * decide whether `toggle()` should pause vs. play, and to decide whether
+   * `seekToSentence` needs to explicitly start playback afterward. */
+  function isActivePlaybackState(s: PlaybackState): boolean {
+    return s === "playing" || s === "buffering" || s === "seeking" || s === "loading";
+  }
 
   function seekToSentence(sentenceId: string): void {
     const chunk = chunkForSentence(chunksRef.current, sentenceId);
     if (!chunk || !engineRef.current) return;
+    browsingChapterRef.current = nextBrowsingState(browsingChapterRef.current, { type: "explicitNav" });
+    syncChapterForChunk(chunk.id);
+    useAudioStore.getState().setPositionOffset(0);
+    const wasActive = isActivePlaybackState(engineRef.current.getState());
     const sentence = sentenceMapRef.current.get(sentenceId);
     const words = decodedChunks.get(chunk.id)?.words;
     const offset = sentence
@@ -328,23 +815,108 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     lastPlayheadChunkRef.current = chunk.id;
     engineRef.current.seekToChunk(chunk.id, offset);
     prefetcherRef.current?.setPlayhead(chunk.id);
+    // Speechify behavior: clicking a sentence seeks AND starts playback if
+    // the player wasn't already active — but only when it wasn't, since if
+    // it WAS playing, `seekToChunk`'s synchronous `onNeedChunk` may have
+    // already redelivered a cached buffer and restarted playback (consuming
+    // `pendingStart`); calling `play()` again afterward would then fall
+    // into AudioEngine's "no pendingStart -> restart from entries[0]"
+    // branch and rewind playback.
+    if (!wasActive) engineRef.current.play();
   }
 
+  function seekRelativeSentence(dir: 1 | -1): void {
+    const ids = orderedSentenceIds(chunksRef.current);
+    if (ids.length === 0) return;
+    const curId = useAudioStore.getState().currentSentenceId;
+    const curIdx = curId ? ids.indexOf(curId) : -1;
+    const nextIdx = Math.min(Math.max(curIdx + dir, 0), ids.length - 1);
+    const targetId = ids[nextIdx];
+    if (targetId && targetId !== curId) {
+      seekToSentence(targetId);
+    }
+  }
+
+  /** Media Session `seekbackward`/`seekforward` (double-tap-and-hold on a
+   * headset, a hardware "skip 10s" key, etc.) -- moves `deltaS` seconds
+   * (negative = backward) from wherever the engine currently is, walking
+   * across chunk boundaries as needed. Only walks through chunks whose
+   * real decoded duration is already known (`decodedChunks`); hitting an
+   * undecoded chunk stops the walk there rather than guessing at a WPM
+   * estimate the way `PlayerBar`'s clock display does, since landing a few
+   * seconds off within a chunk is harmless but landing in the wrong chunk
+   * entirely (from a bad estimate) isn't. A no-op if nothing is primed yet
+   * or the current chunk isn't in `chunks` (shouldn't happen in practice). */
+  function seekByOffset(deltaS: number): void {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const pos = engine.currentPosition();
+    if (!pos) return;
+    const ordered = [...chunksRef.current].sort((a, b) => a.index - b.index).filter((c) => !isChunkSkippedFn(c));
+    let idx = ordered.findIndex((c) => c.id === pos.chunkId);
+    if (idx === -1) return;
+    let targetOffset = pos.offsetS + deltaS;
+    while (targetOffset > 0 && idx < ordered.length - 1) {
+      const dur = decodedChunks.get(ordered[idx].id)?.durationS;
+      if (dur === undefined || targetOffset <= dur) break;
+      targetOffset -= dur;
+      idx++;
+    }
+    while (targetOffset < 0 && idx > 0) {
+      idx--;
+      const dur = decodedChunks.get(ordered[idx].id)?.durationS;
+      if (dur === undefined) {
+        targetOffset = 0;
+        break;
+      }
+      targetOffset += dur;
+    }
+    targetOffset = Math.max(0, targetOffset);
+    const targetChunk = ordered[idx];
+    if (!targetChunk) return;
+    browsingChapterRef.current = nextBrowsingState(browsingChapterRef.current, { type: "explicitNav" });
+    syncChapterForChunk(targetChunk.id);
+    const wasActive = isActivePlaybackState(engine.getState());
+    prefetcherRef.current?.resetDeliveryAnchor(targetChunk.id);
+    lastPlayheadChunkRef.current = targetChunk.id;
+    engine.seekToChunk(targetChunk.id, targetOffset);
+    prefetcherRef.current?.setPlayhead(targetChunk.id);
+    if (!wasActive) engine.play();
+  }
+
+  /** Shift+ArrowLeft/Right (also the sidebar's implicit prev/next, via
+   * `PlayerApi.prevChapter`/`nextChapter`). Relative to the chapter that's
+   * actually PLAYING (or about to resume, if idle at a restored position)
+   * -- never to `currentChapterId`, which is the *browsed* chapter while
+   * the user is mid-browse (see `chapterBrowsing.ts`'s `nextChapterIdForNav`
+   * docstring for why: using the browsed chapter let a browse-to-the-last-
+   * chapter followed by Shift+ArrowRight run off the end and silently
+   * leave playback paused with no current sentence). A no-op past either
+   * end of the document -- nothing here runs if `nextChapterIdForNav`
+   * returns `null`, so playback is untouched and browsing (if any) stays
+   * in effect. */
   function chapterNav(dir: 1 | -1): void {
     if (!text) return;
-    const curChId = useReaderStore.getState().currentChapterId ?? text.chapters[0]?.id;
-    const idx = text.chapters.findIndex((c) => c.id === curChId);
-    const next = text.chapters[idx + dir];
-    if (!next) return;
-    setCurrentChapter(next.id);
-    const firstBlock = text.blocks.find((b) => b.chapter_id === next.id);
+    const playingChunkId = useAudioStore.getState().currentChunkId;
+    const playingChunk = playingChunkId
+      ? chunksRef.current.find((c) => c.id === playingChunkId)
+      : undefined;
+    const playingChapterId = chapterIdForChunk(playingChunk, blockMapRef.current);
+    const nextId = nextChapterIdForNav(text.chapters, playingChapterId, dir);
+    if (!nextId) return;
+    browsingChapterRef.current = nextBrowsingState(browsingChapterRef.current, { type: "explicitNav" });
+    setCurrentChapter(nextId);
+    const firstBlock = text.blocks.find((b) => b.chapter_id === nextId);
     const firstSentence = firstBlock?.sentences[0];
-    if (firstSentence) seekToSentence(firstSentence.id);
+    if (firstSentence) {
+      seekToSentence(firstSentence.id);
+    }
   }
 
   async function play(): Promise<void> {
     const d = docRef.current;
     if (!d) return;
+    browsingChapterRef.current = nextBrowsingState(browsingChapterRef.current, { type: "playFromStopped" });
     if (!d.engine_id || !d.voice_id) {
       const kokoro = engines.find((e) => e.id === "kokoro");
       const voiceId = kokoro?.default_voice || "af_heart";
@@ -356,13 +928,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }
 
   function pause(): void {
+    useAudioStore.getState().setPositionOffset(0);
     engineRef.current?.pause();
     persistPositionNow();
   }
 
   function toggle(): void {
     const state = useAudioStore.getState().playbackState;
-    if (state === "playing" || state === "buffering" || state === "seeking" || state === "loading") {
+    if (isActivePlaybackState(state)) {
       pause();
     } else {
       void play();
@@ -377,15 +950,22 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     await updateSettings({ engine_id: engineId, voice_id: voiceId });
   }
 
+  function retryFailed(): void {
+    prefetcherRef.current?.retryFailed();
+  }
+
   const value: PlayerApi = {
     isReady: !!doc && doc.status === "ready" && !!text && chunks.length > 0,
     play: () => void play(),
     pause,
     toggle,
     seekToSentence,
+    seekRelativeSentence,
     nextChapter: () => chapterNav(1),
     prevChapter: () => chapterNav(-1),
+    browseChapter,
     setSpeed,
+    retryFailed,
     setEngineVoice,
     isBlockSkipped: (blockId: string) => {
       const d = docRef.current;
@@ -393,6 +973,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     },
     wordsForChunk: (chunkId: string) => decodedChunks.get(chunkId)?.words,
     timingSourceForChunk: (chunkId: string) => decodedChunks.get(chunkId)?.timingSource,
+    volume,
+    setVolume: (v: number) => {
+      const clamped = Math.min(1, Math.max(0, v));
+      setVolumeState(clamped);
+      engineRef.current?.setGain(clamped);
+    },
   };
 
   return <PlayerCtx.Provider value={value}>{children}</PlayerCtx.Provider>;

@@ -33,6 +33,13 @@ BoxKind = Literal[
     "caption",
     "footnote",
     "table",
+    "metadata",
+    # Never chunked/spoken (skippable=True, unconditionally -- not gated by
+    # any skip_* toggle, unlike every other skippable kind above). Carries
+    # image_path/alt/width/height instead of a real `text` (always "").
+    # Placement is document order, which naturally puts it immediately
+    # before a following caption/figcaption block -- see epub.py/extract.py.
+    "image",
 ]
 
 OcrMode = Literal["auto", "force", "off"]
@@ -64,6 +71,17 @@ class Block(BaseModel):
     char_start: int
     char_end: int
     sentences: list[Sentence] = Field(default_factory=list)
+    # Only ever set for kind=="image" (None for every other kind).
+    # `image_path` is relative to the document's output dir, e.g.
+    # "images/ab12cd34ef56.jpg" -- content-hash-named so identical image
+    # bytes reused across a document (e.g. a repeated logo) dedupe to one
+    # file. Set even when no `assets_dir` was passed to `pipeline.run`
+    # (the bytes then simply aren't written to disk) so golden/unit tests
+    # can assert on it without touching the filesystem.
+    image_path: str | None = None
+    alt: str | None = None
+    width: int | None = None
+    height: int | None = None
 
 
 class Chunk(BaseModel):
@@ -106,6 +124,22 @@ class PipelineOptions(BaseModel):
     skip_captions: bool = False
     skip_footnotes: bool = False
     skip_tables: bool = False
+    # Covers "metadata"-kind blocks: EPUB front matter (epub:type-tagged
+    # copyright/titlepage/dedication/... sections, and now also the
+    # heuristically-reclassified plain-<p> front matter -- see
+    # layout.mark_epub_front_matter) plus the PDF page-0
+    # author/affiliation/copyright reclassification (layout.
+    # mark_page0_front_matter). Separate from skip_footnotes -- footnotes
+    # and front matter are different kinds of "cruft a listener doesn't
+    # need read aloud" and a caller may want to skip one but not the other.
+    skip_front_matter: bool = False
     ocr: OcrMode = "auto"
     max_chunk_chars: int = 300
     min_chunk_chars: int = 60
+    # Used by `pipeline._guess_title` only when the PDF carries neither
+    # `/Title` metadata nor a plausible first heading box. MUST NOT be
+    # derived from the on-disk pdf path -- the API always runs extraction
+    # against the stored copy `data/docs/<id>/source.pdf`, so callers that
+    # want a sensible fallback (the API: the original upload filename
+    # stem; the CLI: its own pdf path's stem) pass it explicitly here.
+    fallback_title: str = ""

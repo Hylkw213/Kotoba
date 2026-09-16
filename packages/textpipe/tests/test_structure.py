@@ -111,6 +111,36 @@ def test_detect_chapters_empty_when_nothing_found():
     assert detect_chapters(raw) == []
 
 
+def test_from_heading_boxes_rejects_quoted_letter_sign_off():
+    """Regression test for book.pdf: pymupdf4llm classified a letter's
+    quoted sign-off ("“Your friend," / "“H.J.") as section-header boxes at
+    the same font size as body text, which used to split a real chapter
+    into three bogus ones. A candidate heading that opens with a quotation
+    mark, or one with font-size/weight info indistinguishable from body
+    text, must be rejected -- even though pymupdf4llm itself calls it a
+    section-header."""
+    p0 = Page(
+        page_number=0,
+        width=600,
+        height=800,
+        boxes=[
+            _box("section-header", "Chapter: Dr. Lanyon’s Narrative", max_fontsize=16.0, header_level=1),
+            _box("text", "Body paragraph one, plain prose at the normal size.", index=1, max_fontsize=11.0),
+            _box("text", "Body paragraph two, plain prose at the normal size.", index=2, max_fontsize=11.0),
+            # The quoted sign-off lines: same font size as body text, not
+            # bold, but pymupdf4llm still classified them as section-header.
+            _box("section-header", "“Your friend,", index=3, max_fontsize=11.0, header_level=2),
+            _box("section-header", "“H.J.", index=4, max_fontsize=11.0, header_level=2),
+            _box("text", "Body paragraph three, plain prose at the normal size.", index=5, max_fontsize=11.0),
+        ],
+    )
+    raw = RawDocument(page_count=1, pages=[p0], toc=[], metadata={})
+
+    seeds = from_heading_boxes(raw)
+
+    assert [s.title for s in seeds] == ["Chapter: Dr. Lanyon’s Narrative"]
+
+
 def test_looks_like_chapter_heading():
     assert looks_like_chapter_heading("Chapter 1")
     assert looks_like_chapter_heading("chapter one")

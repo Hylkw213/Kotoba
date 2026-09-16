@@ -1,6 +1,22 @@
 """M4B/MP3 audiobook export (see the plan's "Research conclusions -> Audio ->
 Export" and "Milestones -> M4").
 
+Design note — export always runs at 1.0x:
+
+Exports are always synthesized and assembled at the engine's native 1.0x
+speed, regardless of the document's live playback `speed` setting — 1.0x
+is cheaper (no `ffmpeg -af atempo` derivation pass) and lossless (no
+re-encode artifact), and every audiobook player already has its own speed
+control. `POST .../exports` accepts a `speed` field only for backward
+compatibility with old web clients; the router ignores its value and this
+module is always invoked with `speed=1.0` (see `_synthesize_at_native_speed`,
+the only synthesis path exports use — there is no atempo-derivation branch
+here). The `speed` parameter still threads through this module's functions
+(rather than being dropped) since it's still meaningful for cache keying
+(`audio_store` layout, `chunks.json` re-use across a document's history)
+and keeps this module's functions honest about which `(engine, voice,
+speed)` triple they're reading/writing — it's just always 1.0 in practice.
+
 Design note — how missing chunk audio gets synthesized:
 
 The M3 `Scheduler` derives its queue from each *document's* single active
@@ -10,23 +26,24 @@ only ever looks at that one column triple, and `_next_job` has no notion of
 regardless of the document's current settings". An export's requested
 format settings default to the document's active settings but can be
 overridden per the API contract (`POST .../exports` accepts
-`engine_id`/`voice_id`/`speed`), so an export can legitimately need audio
-at a triple the scheduler isn't (and, without mutating the live document
-row out from under a reader who might be mid-playback with different
-settings, can't safely be made to be) currently serving.
+`engine_id`/`voice_id`), so an export can legitimately need audio at a
+triple the scheduler isn't (and, without mutating the live document row out
+from under a reader who might be mid-playback with different settings,
+can't safely be made to be) currently serving.
 
 So export.py drives synthesis **directly through `EngineManager`**
 (`acquire` + `synthesize`) rather than going through
 `Scheduler.priority()`/the derived queue, reusing the actual reusable
 pieces — `timings.compute_words` (word-timing mapping), `audio_store.write`
-/ `audio_store.status` / `audio_store.derive_speed_variant` (cache I/O,
-speed-variant derivation) and the same hallucination-guard bounds the
-scheduler uses (`app.services.scheduler.GUARD_*`) — instead of duplicating
-them. What's genuinely export-specific and NOT reused is the scheduler's
-queue/priority/retry-with-backoff machinery, which an export doesn't need:
-its chunk list is already fully known up front, and a single failed
-`/synthesize` call should fail the whole export job rather than being
-silently retried into the derived queue forever.
+/ `audio_store.status` (cache I/O) and the same hallucination-guard bounds
+the scheduler uses (`app.services.scheduler.GUARD_*`) — instead of
+duplicating them. `audio_store.derive_speed_variant` (ffmpeg atempo) is
+NOT used here — that's a live-playback-only path now, owned by
+`services/scheduler.py`. What's genuinely export-specific and NOT reused
+is the scheduler's queue/priority/retry-with-backoff machinery, which an
+export doesn't need: its chunk list is already fully known up front, and a
+single failed `/synthesize` call should fail the whole export job rather
+than being silently retried into the derived queue forever.
 
 One side effect worth calling out: if an export's settings happen to match
 the document's live active settings, the scheduler may *also* be
@@ -45,7 +62,8 @@ import re
 import tempfile
 import uuid
 from pathlib import Path
-from typing import Any
+from time import monotonic
+from typing import Any, Awaitable, Callable
 
 import aiosqlite
 
@@ -53,15 +71,24 @@ from app.config import get_docs_dir
 from app.services import audio_store, timings
 from app.services.engines import EngineManager
 from app.services.events import EventBus
-from app.services.scheduler import GUARD_MAX_S_PER_CHAR, GUARD_MIN_S_PER_CHAR
+from app.services.progress import ProgressTracker
+from app.services.scheduler import GUARD_MAX_S_PER_CHAR, GUARD_MIN_S_PER_CHAR, _duration_guard_degraded
 
 logger = logging.getLogger(__name__)
 
-# How much of the job's 0-100 progress bar synthesis vs. encoding occupies.
-# Synthesis is the slow, GPU-bound part; assembly/encoding is comparatively
-# quick ffmpeg work, so it gets a small fixed slice at the end.
+# How much of the job's legacy 0-100 progress number each stage occupies --
+# kept only for old readers of `jobs.progress`/`message`; the
+# `ProgressTracker` snapshot (`jobs.progress_json`, `export.progress`'s
+# richer payload) is the source of truth now. Synthesis is the slow,
+# GPU-bound part and gets most of the range; `_assemble`'s decoding
+# (opus->wav per chunk) and final encoding (concat demuxer -> aac/mp3)
+# stages each measurably take from seconds to low minutes on a long book
+# (see `_assemble`'s docstring / this module's progress-instrumentation
+# design note) and get real, tracker-fraction-driven slices of the
+# remaining range rather than one frozen number.
 _SYNTH_PROGRESS_MAX = 85.0
-_ENCODE_PROGRESS = 90.0
+_DECODE_PROGRESS_MAX = 92.0
+_ENCODE_PROGRESS_MAX = 99.0
 
 # Sanity-check tolerance between our own cumulative-duration bookkeeping and
 # what `ffprobe` reports for the finished file (container/codec framing,
@@ -70,14 +97,61 @@ _ENCODE_PROGRESS = 90.0
 # end").
 _DURATION_SANITY_TOLERANCE_S = 1.5
 
+# A rough per-character audio-duration estimate for chunks that haven't
+# been synthesized yet, used ONLY to size a `ProgressTracker`'s total
+# "weight" (estimated total audio-seconds) so the fraction/ETA reflect
+# remaining AUDIO rather than remaining CHUNK COUNT -- once a chunk is
+# actually synthesized its real duration replaces the estimate. Reuses the
+# scheduler's own duration-guard bounds (the codebase's one existing dial
+# for "how many seconds of audio a character of normalized text should
+# produce") rather than inventing a second one.
+_EXPECTED_S_PER_CHAR = (GUARD_MIN_S_PER_CHAR + GUARD_MAX_S_PER_CHAR) / 2
+
+# Running exports' asyncio Tasks, keyed by job id, so `cancel_export()` can
+# find and cancel one. Populated in `create_export()`, cleaned up via each
+# task's `add_done_callback` regardless of how it ends (done/failed/
+# cancelled) -- module-level rather than on some request-scoped object
+# since a cancel request arrives on its own, unrelated request.
+_RUNNING_EXPORTS: dict[str, asyncio.Task] = {}
+
+
+def _estimate_chunk_duration_s(chunk: dict[str, Any]) -> float:
+    return max(0.05, len(chunk.get("normalized_text", "")) * _EXPECTED_S_PER_CHAR)
+
+
+def cancel_export(job_id: str) -> bool:
+    """Requests cooperative cancellation of a running export job: calls
+    `Task.cancel()`, which raises `asyncio.CancelledError` at whatever
+    `await` the task is currently suspended on -- including an in-flight
+    `/synthesize` HTTP call, which is fine to abandon: the ENGINE keeps
+    computing that one chunk on its own and we simply never use the
+    (discarded) response. `_run_export`'s `except asyncio.CancelledError`
+    handler does the actual bookkeeping (job status, cleanup, the
+    `export.cancelled` event).
+
+    Returns `False` if `job_id` isn't a currently-running export (already
+    finished, or unknown) -- the caller (the `/cancel` router) turns that
+    into a 404/409 as appropriate."""
+    task = _RUNNING_EXPORTS.get(job_id)
+    if task is None or task.done():
+        return False
+    task.cancel()
+    return True
+
 
 def _now_iso() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 
 def _is_degraded(text: str, duration_s: float) -> bool:
-    n = max(len(text), 1)
-    return duration_s > n * GUARD_MAX_S_PER_CHAR or duration_s < n * GUARD_MIN_S_PER_CHAR
+    """`text` must be the chunk's `normalized_text` (what's actually sent to
+    the engine), not its source `text` -- number/abbreviation expansion can
+    run normalized_text ~2-3x longer than the source for number-heavy
+    chunks, and bounding against the shorter source text produces
+    false-positive `degraded` flags. Delegates to
+    `scheduler._duration_guard_degraded` (also behind
+    `Scheduler._guard_degraded`) so both call sites share one guard."""
+    return _duration_guard_degraded(text, duration_s)
 
 
 async def _update_job(db: aiosqlite.Connection, job_id: str, **fields: Any) -> None:
@@ -88,10 +162,106 @@ async def _update_job(db: aiosqlite.Connection, job_id: str, **fields: Any) -> N
     await db.commit()
 
 
-async def _publish_progress(bus: EventBus, doc_id: str, job_id: str, progress: float, message: str) -> None:
-    await bus.publish(
-        f"doc:{doc_id}", "export.progress", {"job_id": job_id, "progress": progress, "message": message}
+def _legacy_progress_number(tracker: ProgressTracker) -> float:
+    """The old flat 0-100 number `jobs.progress` and pre-`ProgressTracker`
+    SSE subscribers expect -- derived from the tracker so it stays
+    consistent with the richer snapshot rather than tracked separately."""
+    if tracker.stage == "decoding":
+        return round(_SYNTH_PROGRESS_MAX + tracker.fraction * (_DECODE_PROGRESS_MAX - _SYNTH_PROGRESS_MAX), 1)
+    if tracker.stage == "encoding":
+        return round(_DECODE_PROGRESS_MAX + tracker.fraction * (_ENCODE_PROGRESS_MAX - _DECODE_PROGRESS_MAX), 1)
+    if tracker.stage in ("done",):
+        return 100.0
+    return round(tracker.fraction * _SYNTH_PROGRESS_MAX, 1)
+
+
+async def _publish_tracker(
+    db: aiosqlite.Connection, bus: EventBus, doc_id: str, job_id: str, tracker: ProgressTracker
+) -> None:
+    """Persists the tracker's `snapshot()` on the job row (`progress_json`)
+    alongside the legacy `progress`/`message` columns, and publishes the
+    same snapshot (plus `job_id` and the legacy `progress` number, for old
+    subscribers) as an `export.progress` SSE event."""
+    snapshot = tracker.snapshot()
+    progress_number = _legacy_progress_number(tracker)
+    message = snapshot["message"] or tracker.stage
+    await _update_job(
+        db, job_id, progress=progress_number, message=message, progress_json=json.dumps(snapshot)
     )
+    await bus.publish(
+        f"doc:{doc_id}",
+        "export.progress",
+        {"job_id": job_id, "progress": progress_number, "message": message, **snapshot},
+    )
+
+
+# How often (wall-clock) the decoding/encoding stages are allowed to hit the
+# DB + SSE bus via `_publish_tracker` -- those stages tick far more often
+# than that's worth publishing for (once per chunk decoded, once per ffmpeg
+# `-progress` block, both well under a second apart on a fast machine).
+_STAGE_PUBLISH_INTERVAL_S = 1.0
+
+
+def _make_throttled_publisher(
+    db: aiosqlite.Connection, bus: EventBus, doc_id: str, job_id: str, tracker: ProgressTracker
+) -> Callable[..., Awaitable[None]]:
+    """Returns an async `publish(force=False)` closure around
+    `_publish_tracker` that silently no-ops unless at least
+    `_STAGE_PUBLISH_INTERVAL_S` has passed since the last publish IT
+    actually performed -- `force=True` bypasses the throttle, for the
+    handful of stage-boundary calls (start, stage switch, the final tick)
+    that must land regardless of timing. One instance is shared across
+    the whole job so the throttle window is job-wide, not per-stage."""
+    last_published = 0.0
+
+    async def publish(force: bool = False) -> None:
+        nonlocal last_published
+        now = monotonic()
+        if not force and (now - last_published) < _STAGE_PUBLISH_INTERVAL_S:
+            return
+        last_published = now
+        await _publish_tracker(db, bus, doc_id, job_id, tracker)
+
+    return publish
+
+
+# -- export planning: what needs synthesizing, what's already cached -------
+
+
+def compute_export_plan(
+    doc_id: str, engine_id: str, voice_id: str, speed: float, include_skippable: bool
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, dict], dict[str, str]]:
+    """Reads `chunks.json`/`text.json` and returns
+    `(included, pending, blocks_by_id, chapter_titles)`: `included` is
+    every chunk that will end up in the assembled file after the
+    skip-skippable filter; `pending` is the subset of those that still
+    need synthesis at `(engine_id, voice_id, speed)` per
+    `audio_store.status`. Raises `ValueError` on a missing/empty doc.
+
+    The one source of truth for "what counts as already done" -- used both
+    by the `/exports` router (to report `resumed_from` immediately in its
+    response) and `_run_export` (the actual synthesis loop), so the two
+    never disagree about which chunks are cached."""
+    chunks_path = get_docs_dir() / doc_id / "chunks.json"
+    text_path = get_docs_dir() / doc_id / "text.json"
+    if not chunks_path.exists() or not text_path.exists():
+        raise ValueError(f"document {doc_id!r} has no chunks/text yet")
+
+    chunks = sorted(json.loads(chunks_path.read_text(encoding="utf-8")), key=lambda c: c["index"])
+    text_doc = json.loads(text_path.read_text(encoding="utf-8"))
+    blocks_by_id = {b["id"]: b for b in text_doc.get("blocks", [])}
+    chapter_titles = {c["id"]: c["title"] for c in text_doc.get("chapters", [])}
+
+    included = [
+        c
+        for c in chunks
+        if include_skippable or not blocks_by_id.get(c["block_id"], {}).get("skippable", False)
+    ]
+    if not included:
+        raise ValueError("no chunks to export (document is empty, or all content is skippable)")
+
+    pending = [c for c in included if audio_store.status(c, doc_id, engine_id, voice_id, speed) != "ready"]
+    return included, pending, blocks_by_id, chapter_titles
 
 
 # -- public entry point -----------------------------------------------------
@@ -148,6 +318,8 @@ async def create_export(
     )
     background_tasks.add(task)
     task.add_done_callback(background_tasks.discard)
+    _RUNNING_EXPORTS[job_id] = task
+    task.add_done_callback(lambda _t, jid=job_id: _RUNNING_EXPORTS.pop(jid, None))
     return job_id
 
 
@@ -167,6 +339,7 @@ async def _run_export(
     speed: float,
     include_skippable: bool,
 ) -> None:
+    tracker: ProgressTracker | None = None
     try:
         doc_cur = await db.execute("SELECT title FROM documents WHERE id = ?", (doc_id,))
         doc_row = await doc_cur.fetchone()
@@ -174,39 +347,52 @@ async def _run_export(
             raise ValueError(f"document {doc_id!r} not found")
         title = doc_row["title"]
 
-        chunks_path = get_docs_dir() / doc_id / "chunks.json"
-        text_path = get_docs_dir() / doc_id / "text.json"
-        if not chunks_path.exists() or not text_path.exists():
-            raise ValueError(f"document {doc_id!r} has no chunks/text yet")
+        included, pending, _blocks_by_id, chapter_titles = compute_export_plan(
+            doc_id, engine_id, voice_id, speed, include_skippable
+        )
+        pending_ids = {c["id"] for c in pending}
 
-        chunks = sorted(json.loads(chunks_path.read_text(encoding="utf-8")), key=lambda c: c["index"])
-        text_doc = json.loads(text_path.read_text(encoding="utf-8"))
-        blocks_by_id = {b["id"]: b for b in text_doc.get("blocks", [])}
-        chapter_titles = {c["id"]: c["title"] for c in text_doc.get("chapters", [])}
+        # Size the tracker's weighted total from ACTUAL cached durations
+        # where known (already-`ready` chunks) and an estimate otherwise
+        # (see `_estimate_chunk_duration_s`) -- and seed `done`/`done_weight`
+        # from those same already-ready chunks, so a resumed export (same
+        # settings as a prior run/cancellation) starts at its true
+        # completion fraction instead of 0%.
+        total_weight = 0.0
+        done_weight = 0.0
+        for c in included:
+            if c["id"] in pending_ids:
+                total_weight += _estimate_chunk_duration_s(c)
+            else:
+                sidecar = audio_store.read_sidecar(doc_id, engine_id, voice_id, speed, c["id"]) or {}
+                dur = float(sidecar.get("duration_s") or _estimate_chunk_duration_s(c))
+                total_weight += dur
+                done_weight += dur
 
-        included = [
-            c
-            for c in chunks
-            if include_skippable or not blocks_by_id.get(c["block_id"], {}).get("skippable", False)
-        ]
-        if not included:
-            raise ValueError("no chunks to export (document is empty, or all content is skippable)")
+        tracker = ProgressTracker()
+        publish = _make_throttled_publisher(db, bus, doc_id, job_id, tracker)
+        already_done = len(included) - len(pending)
+        # Always starts in "synthesizing" even when `pending` is empty (a
+        # fully-cached resume) -- `_assemble` switches to "decoding" then
+        # "encoding" itself (each with its own `total`/`unit` via
+        # `set_stage(..., total=...)`), so there's no need to pre-guess
+        # which stage label applies before synthesis has even been
+        # skipped.
+        tracker.start(len(included), "chunks", total_weight=total_weight, stage="synthesizing")
+        tracker.seed_done(already_done, done_weight=done_weight)
+        tracker.set_stage("synthesizing", f"synthesizing {already_done}/{len(included)} chunks")
+        await publish(force=True)
 
-        pending = [
-            c for c in included if audio_store.status(c, doc_id, engine_id, voice_id, speed) != "ready"
-        ]
-        total = len(pending)
-        start_message = f"synthesizing 0/{total}" if total else "encoding"
-        await _update_job(db, job_id, message=start_message)
-        await _publish_progress(bus, doc_id, job_id, 0, start_message)
-
-        if total:
+        if pending:
             await engines.acquire(engine_id)
-            engine_info = engines.get_cached(engine_id) or {}
-            supports_speed = bool(engine_info.get("supports_speed", True))
+            # Export only ever runs at the base 1.0x speed (see the module
+            # docstring's "export always runs at 1.0x" note) -- there is no
+            # atempo-derivation branch here, unlike the live-playback path
+            # in `services/scheduler.py::_run_job`, which still derives
+            # non-1.0 speeds via `audio_store.derive_speed_variant`.
 
-            for i, chunk in enumerate(pending, start=1):
-                await _synthesize_chunk(
+            for chunk in pending:
+                await _synthesize_at_native_speed(
                     db=db,
                     engines=engines,
                     doc_id=doc_id,
@@ -214,21 +400,26 @@ async def _run_export(
                     engine_id=engine_id,
                     voice_id=voice_id,
                     speed=speed,
-                    supports_speed=supports_speed,
                 )
+                sidecar = audio_store.read_sidecar(doc_id, engine_id, voice_id, speed, chunk["id"]) or {}
+                actual_duration_s = float(sidecar.get("duration_s") or _estimate_chunk_duration_s(chunk))
+                tracker.advance(1, weight=actual_duration_s)
                 await bus.publish(
                     f"doc:{doc_id}",
                     "chunk.ready",
                     {"chunk_id": chunk["id"], "engine_id": engine_id, "voice_id": voice_id, "speed": speed},
                 )
-                progress = round(i / total * _SYNTH_PROGRESS_MAX, 1)
-                message = f"synthesizing {i}/{total}"
-                await _update_job(db, job_id, progress=progress, message=message)
-                await _publish_progress(bus, doc_id, job_id, progress, message)
+                tracker.set_stage("synthesizing", f"synthesizing {int(tracker.done)}/{int(tracker.total)} chunks")
+                # Unthrottled (force=True): synthesis is the GPU-bound,
+                # seconds-per-chunk part of the job, so one publish per
+                # chunk is exactly the update cadence readers want -- unlike
+                # `_assemble`'s decode/encode ticks (see `publish` usage
+                # below), which fire far more often than that.
+                await publish(force=True)
 
-        await _update_job(db, job_id, progress=_ENCODE_PROGRESS, message="encoding")
-        await _publish_progress(bus, doc_id, job_id, _ENCODE_PROGRESS, "encoding")
-
+        # `_assemble` drives the tracker itself from here -- "decoding"
+        # then "encoding", each `set_stage(..., total=..., unit=...)` with
+        # its own units, via the same throttled `publish` closure.
         out_path, total_ms = await _assemble(
             doc_id=doc_id,
             title=title,
@@ -238,9 +429,12 @@ async def _run_export(
             voice_id=voice_id,
             speed=speed,
             fmt=fmt,
+            tracker=tracker,
+            publish=publish,
             job_id=job_id,
         )
 
+        tracker.set_stage("done", "done")
         await _update_job(
             db,
             job_id,
@@ -249,6 +443,7 @@ async def _run_export(
             message="done",
             result_path=str(out_path),
             finished_at=_now_iso(),
+            progress_json=json.dumps(tracker.snapshot()),
         )
         await bus.publish(
             f"doc:{doc_id}",
@@ -256,51 +451,50 @@ async def _run_export(
             {"job_id": job_id, "result_path": str(out_path), "duration_s": round(total_ms / 1000, 2)},
         )
     except asyncio.CancelledError:
+        logger.info("export %s cancelled for doc %s", job_id, doc_id)
+        if tracker is not None:
+            # `tracker.unit_label` (not a hardcoded "chunks") because a
+            # cancel landing during `_assemble`'s "decoding"/"encoding"
+            # stages sees `done`/`total` in that stage's own unit --
+            # "chunks" during decoding, "s" of audio muxed during
+            # encoding -- not the synthesis stage's chunk count.
+            message = (
+                f"cancelled at {int(tracker.done)}/{int(tracker.total)} {tracker.unit_label}; "
+                "already-synthesized audio is kept"
+            )
+            tracker.set_stage("cancelled", message)
+            snapshot = tracker.snapshot()
+        else:
+            message = "cancelled"
+            snapshot = None
+        await _update_job(
+            db,
+            job_id,
+            status="cancelled",
+            message=message,
+            finished_at=_now_iso(),
+            progress_json=json.dumps(snapshot) if snapshot is not None else None,
+        )
+        await bus.publish(
+            f"doc:{doc_id}",
+            "export.cancelled",
+            {"job_id": job_id, "message": message, **(snapshot or {})},
+        )
         raise
     except Exception as exc:  # noqa: BLE001 - surface any failure on the job/SSE
         logger.exception("export failed for doc %s", doc_id)
-        await _update_job(db, job_id, status="failed", message=str(exc), finished_at=_now_iso())
+        snapshot = None
+        if tracker is not None:
+            tracker.set_stage("failed", str(exc))
+            snapshot = tracker.snapshot()
+        await _update_job(
+            db, job_id, status="failed", message=str(exc), finished_at=_now_iso(),
+            progress_json=json.dumps(snapshot) if snapshot is not None else None,
+        )
         await bus.publish(f"doc:{doc_id}", "export.failed", {"job_id": job_id, "error": str(exc)})
 
 
 # -- synthesis (direct EngineManager path — see module docstring) -----------
-
-
-async def _synthesize_chunk(
-    *,
-    db: aiosqlite.Connection,
-    engines: EngineManager,
-    doc_id: str,
-    chunk: dict[str, Any],
-    engine_id: str,
-    voice_id: str,
-    speed: float,
-    supports_speed: bool,
-) -> None:
-    chunk_id = chunk["id"]
-    if not supports_speed and speed != 1.0:
-        # Mirrors `Scheduler._ensure_base_speed` + `audio_store.derive_speed_variant`:
-        # non-native-speed engines always synthesize at 1.0 and derive other
-        # speeds via `ffmpeg -af atempo`.
-        if audio_store.status(chunk, doc_id, engine_id, voice_id, 1.0) != "ready":
-            await _synthesize_at_native_speed(
-                db=db, engines=engines, doc_id=doc_id, chunk=chunk, engine_id=engine_id, voice_id=voice_id
-            )
-        await audio_store.derive_speed_variant(
-            doc_id=doc_id, chunk_id=chunk_id, engine_id=engine_id, voice_id=voice_id,
-            from_speed=1.0, to_speed=speed,
-        )
-        sidecar = audio_store.read_sidecar(doc_id, engine_id, voice_id, speed, chunk_id) or {}
-        await audio_store.set_status(
-            db, doc_id, chunk_id, engine_id, voice_id, speed,
-            "degraded" if sidecar.get("degraded") else "ready",
-            duration_s=sidecar.get("duration_s"), timing_source=sidecar.get("timing_source"),
-        )
-    else:
-        await _synthesize_at_native_speed(
-            db=db, engines=engines, doc_id=doc_id, chunk=chunk, engine_id=engine_id, voice_id=voice_id,
-            speed=speed,
-        )
 
 
 async def _synthesize_at_native_speed(
@@ -314,25 +508,28 @@ async def _synthesize_at_native_speed(
     speed: float = 1.0,
 ) -> None:
     chunk_id = chunk["id"]
-    await audio_store.set_status(db, doc_id, chunk_id, engine_id, voice_id, speed, "synthesizing")
-    synth = await engines.synthesize(engine_id, chunk["normalized_text"], voice_id, speed)
-    words, timing_source_out = timings.compute_words(
-        chunk_text=chunk["text"],
-        chunk_normalized_text=chunk["normalized_text"],
-        engine_words=[w.model_dump() for w in synth.words] if synth.words else None,
-        engine_timing_source=synth.timing_source,
-        duration_s=synth.duration_s,
-    )
-    degraded = _is_degraded(chunk["text"], synth.duration_s)
-    opath = await audio_store.write(
-        doc_id=doc_id, chunk_id=chunk_id, engine_id=engine_id, voice_id=voice_id, speed=speed,
-        synth=synth, words=words, timing_source=timing_source_out, text_hash=chunk["text_hash"],
-        degraded=degraded,
-    )
-    await audio_store.set_status(
-        db, doc_id, chunk_id, engine_id, voice_id, speed, "degraded" if degraded else "ready",
-        duration_s=synth.duration_s, timing_source=timing_source_out, path=str(opath),
-    )
+    try:
+        await audio_store.set_status(db, doc_id, chunk_id, engine_id, voice_id, speed, "synthesizing")
+        synth = await engines.synthesize(engine_id, chunk["normalized_text"], voice_id, speed)
+        words, timing_source_out = timings.compute_words(
+            chunk_text=chunk["text"],
+            chunk_normalized_text=chunk["normalized_text"],
+            engine_words=[w.model_dump() for w in synth.words] if synth.words else None,
+            engine_timing_source=synth.timing_source,
+            duration_s=synth.duration_s,
+        )
+        degraded = synth.meta.degraded or _is_degraded(chunk["normalized_text"], synth.duration_s)
+        opath = await audio_store.write(
+            doc_id=doc_id, chunk_id=chunk_id, engine_id=engine_id, voice_id=voice_id, speed=speed,
+            synth=synth, words=words, timing_source=timing_source_out, text_hash=chunk["text_hash"],
+            degraded=degraded,
+        )
+        await audio_store.set_status(
+            db, doc_id, chunk_id, engine_id, voice_id, speed, "degraded" if degraded else "ready",
+            duration_s=synth.duration_s, timing_source=timing_source_out, path=str(opath),
+        )
+    except audio_store.DocumentDeleted as exc:
+        raise ValueError(f"document {doc_id!r} was deleted during synthesis") from exc
 
 
 # -- assembly: decode -> silence gaps -> concat demuxer -> encode -----------
@@ -343,7 +540,126 @@ async def _run_ffmpeg(args: list[str]) -> None:
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
     )
-    _, stderr = await proc.communicate()
+    try:
+        _, stderr = await proc.communicate()
+    except asyncio.CancelledError:
+        # A cancelled export (see `cancel_export`) can land here mid-encode
+        # -- don't leave the ffmpeg child running past the job that started
+        # it. `tempfile.TemporaryDirectory`'s own cleanup (in `_assemble`)
+        # still removes the tmp WAV/concat files as this exception unwinds.
+        proc.kill()
+        raise
+    if proc.returncode != 0:
+        raise RuntimeError(f"ffmpeg failed (exit {proc.returncode}): {stderr.decode(errors='replace')}")
+
+
+class _FfmpegProgressParser:
+    """Incrementally parses ffmpeg's `-progress pipe:1 -nostats` machine-
+    readable progress stream, fed one line at a time as it arrives from
+    the subprocess (or, in tests, from a captured sample with no
+    subprocess involved).
+
+    The format (see `ffmpeg -h full` / `Progress information`) is a
+    repeating sequence of plain `key=value` lines, one full "block" of
+    stats per report -- terminated by ffmpeg's own `progress=continue` (or
+    `progress=end` on the last one) line, e.g.:
+
+        bitrate=  70.1kbits/s
+        total_size=1029952
+        out_time_us=117533500
+        out_time_ms=117533500
+        out_time=00:01:57.533500
+        dup_frames=0
+        drop_frames=0
+        speed= 185x
+        progress=continue
+
+    `feed_line` returns the completed block as a `{key: value}` dict the
+    moment the terminator line arrives, and `None` for every line before
+    that (an in-progress block's fields aren't meaningful on their own --
+    e.g. `out_time_us` without the paired `progress=` line could be read
+    mid-update).
+    """
+
+    def __init__(self) -> None:
+        self._current: dict[str, str] = {}
+
+    def feed_line(self, line: str) -> dict[str, str] | None:
+        line = line.strip()
+        if not line or "=" not in line:
+            return None
+        key, _, value = line.partition("=")
+        self._current[key] = value.strip()
+        if key != "progress":
+            return None
+        block, self._current = self._current, {}
+        return block
+
+
+def _progress_out_time_s(block: dict[str, str]) -> float | None:
+    """Extracts the elapsed output position (seconds) from one parsed
+    `-progress` block. Prefers `out_time_us` (microseconds, per ffmpeg's
+    own docs) over `out_time_ms` -- despite its name, `out_time_ms` is
+    ALSO reported in microseconds by ffmpeg (a long-standing quirk/bug
+    across ffmpeg versions: the two fields carry the same raw value), so
+    treating it as milliseconds would overstate progress by 1000x. Only
+    falls back to it at all in case some ffmpeg build ever omits
+    `out_time_us`."""
+    for key in ("out_time_us", "out_time_ms"):
+        raw = block.get(key)
+        if raw is None:
+            continue
+        try:
+            return int(raw) / 1_000_000.0
+        except ValueError:
+            continue
+    return None
+
+
+async def _run_ffmpeg_encode(
+    args: list[str], *, on_progress: Callable[[float], Awaitable[None]] | None = None
+) -> None:
+    """Like `_run_ffmpeg`, but for the final concat-demuxer -> aac/mp3 mux
+    specifically: appends `-progress pipe:1 -nostats` and streams stdout
+    line-by-line through `_FfmpegProgressParser`, `await`ing
+    `on_progress(out_time_s)` for each completed block -- this is what
+    lets `_assemble` advance a `ProgressTracker` in real time during the
+    mux instead of the tracker sitting frozen from the moment "encoding"
+    starts until ffmpeg exits (the bug this function exists to fix; long
+    books' final mux takes minutes, not the sub-second per-chunk ffmpeg
+    calls used everywhere else in this module).
+
+    stdout and stderr are drained concurrently (`asyncio.gather`) rather
+    than via `communicate()` -- `communicate()` buffers the whole output
+    and only returns after the process exits, which is exactly the
+    "invisible until done" behavior being fixed here.
+
+    Cancel semantics match `_run_ffmpeg`: a `CancelledError` raised while
+    awaiting (including from inside `on_progress`, e.g. a slow DB write)
+    kills the ffmpeg child before re-raising.
+    """
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args, "-progress", "pipe:1", "-nostats",
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+    assert proc.stdout is not None and proc.stderr is not None
+
+    async def _drain_progress() -> None:
+        parser = _FfmpegProgressParser()
+        async for raw_line in proc.stdout:
+            block = parser.feed_line(raw_line.decode(errors="replace"))
+            if block is None or on_progress is None:
+                continue
+            out_s = _progress_out_time_s(block)
+            if out_s is not None:
+                await on_progress(out_s)
+
+    try:
+        _, stderr = await asyncio.gather(_drain_progress(), proc.stderr.read())
+    except asyncio.CancelledError:
+        proc.kill()
+        raise
+    await proc.wait()
     if proc.returncode != 0:
         raise RuntimeError(f"ffmpeg failed (exit {proc.returncode}): {stderr.decode(errors='replace')}")
 
@@ -421,6 +737,8 @@ async def _assemble(
     speed: float,
     fmt: str,
     job_id: str,
+    tracker: ProgressTracker | None = None,
+    publish: Callable[..., Awaitable[None]] | None = None,
 ) -> tuple[Path, float]:
     """Decodes each included chunk's cached `.opus` to WAV, generates
     silence WAVs for `gap_before_ms`, and encodes the concat-demuxer
@@ -433,12 +751,49 @@ async def _assemble(
     chunk's audio finishes (NOT including the next chapter's leading gap,
     which belongs to that next chapter). This makes chapters contiguous
     (`end[i] == start[i+1]`) and the first chapter start exactly 0.
+
+    Progress instrumentation (both `tracker`/`publish` optional -- callers
+    that don't care about progress, e.g. a future direct/test caller, can
+    omit both and get the old silent behavior): drives `tracker` through
+    two stages of its own, each sized with `set_stage(..., total=...,
+    unit=...)` --
+
+    - **"decoding"**: one unit per chunk as its `.opus` (+ any silence gap)
+      is decoded to WAV. Measured on this repo's sample book
+      (`doc-bb7a81c4ae24`, 771 chunks, ~135 min of audio): ~40s wall time
+      -- dominated by ffmpeg's own process-spawn overhead (one subprocess
+      per chunk, ~38ms each) rather than chunk audio length, hence tracking
+      it in chunks (not decoded-seconds) like the synthesis stage. That
+      ~40s is NOT trivial next to the final encode step measured on the
+      same book (~44s, see "encoding" below) -- comparable magnitude, not
+      a rounding error -- so it gets its own tracked stage rather than
+      being silently absorbed into "encoding" or left unaccounted for.
+    - **"encoding"**: seconds of output muxed, fed by `_run_ffmpeg_encode`
+      parsing the final ffmpeg's own `-progress pipe:1` stream in real
+      time (see `_FfmpegProgressParser`) -- this is the fix for the bug
+      this stage was added for: previously the tracker's snapshot just
+      sat frozen (`fraction: 1.0` left over from synthesis, `elapsed_s`
+      not advancing between publishes) for the whole mux, which the same
+      771-chunk book takes ~44s wall time to run (real ffmpeg `speed=`
+      reported ~185x realtime -- i.e. `rate_label` here reads something
+      like "185.0x realtime", not a placeholder).
+
+    `publish` is expected to be a throttled closure (see
+    `_make_throttled_publisher`) -- it's called after every chunk decoded
+    and every encode progress tick, both of which fire far more often than
+    is worth a DB write + SSE publish, so the throttling has to live in
+    `publish` itself, not here.
     """
     out_dir = get_docs_dir() / doc_id / "exports"
     out_dir.mkdir(parents=True, exist_ok=True)
     export_id = f"exp-{uuid.uuid4().hex[:12]}"
     ext = "m4b" if fmt == "m4b" else "mp3"
     out_path = out_dir / f"{export_id}.{ext}"
+
+    if tracker is not None:
+        tracker.set_stage("decoding", f"decoding 0/{len(chunks)} chunks", total=len(chunks), unit="chunks")
+        if publish is not None:
+            await publish(force=True)
 
     with tempfile.TemporaryDirectory(prefix=f"audiobook-export-{job_id}-") as tmp:
         tmp_path = Path(tmp)
@@ -477,25 +832,55 @@ async def _assemble(
             duration_s = float(sidecar.get("duration_s") or 0.0)
             cumulative_ms += gap_ms + duration_s * 1000.0
 
+            if tracker is not None:
+                tracker.advance(1)
+                tracker.set_stage("decoding", f"decoding {int(tracker.done)}/{int(tracker.total)} chunks")
+                if publish is not None:
+                    await publish()
+
         if current_chapter_id is not None:
             chapter_bounds[current_chapter_id]["end"] = cumulative_ms
 
         list_txt = tmp_path / "list.txt"
         list_txt.write_text("\n".join(list_lines) + "\n", encoding="utf-8")
 
+        expected_s = cumulative_ms / 1000.0
+
+        if tracker is not None:
+            tracker.set_stage("encoding", "encoding", total=max(expected_s, 0.001), unit="s")
+            if publish is not None:
+                await publish(force=True)
+
+        async def _on_encode_progress(out_time_s: float) -> None:
+            if tracker is None:
+                return
+            # Clamp: ffmpeg's own `out_time` can overshoot the expected
+            # total by a hair (encoder priming/trailing samples) -- never
+            # let the tracker's `done` exceed its `total`.
+            capped = min(out_time_s, expected_s)
+            delta = capped - tracker.done
+            if delta > 0:
+                tracker.advance(delta, weight=delta)
+            tracker.set_stage("encoding", f"encoding ({tracker.rate_label or '...'})")
+            if publish is not None:
+                await publish()
+
+        on_progress = _on_encode_progress if tracker is not None else None
+
         if fmt == "m4b":
             chapters_txt = tmp_path / "chapters.txt"
             chapters_txt.write_text(_build_ffmetadata(title, chapter_bounds), encoding="utf-8")
-            await _run_ffmpeg(
+            await _run_ffmpeg_encode(
                 [
                     "-f", "concat", "-safe", "0", "-i", str(list_txt),
                     "-i", str(chapters_txt), "-map_metadata", "1",
                     "-vn", "-c:a", "aac", "-b:a", "64k", "-ac", "1", "-ar", "24000",
                     "-movflags", "+faststart", "-f", "mp4", str(out_path),
-                ]
+                ],
+                on_progress=on_progress,
             )
         else:
-            await _run_ffmpeg(
+            await _run_ffmpeg_encode(
                 [
                     "-f", "concat", "-safe", "0", "-i", str(list_txt),
                     "-vn", "-c:a", "libmp3lame", "-b:a", "64k", "-ac", "1", "-ar", "24000",
@@ -505,11 +890,22 @@ async def _assemble(
                     "-metadata", "genre=Audiobook",
                     "-id3v2_version", "3",
                     str(out_path),
-                ]
+                ],
+                on_progress=on_progress,
             )
 
+        if tracker is not None:
+            # ffmpeg's LAST `-progress` block isn't guaranteed to land
+            # exactly on `expected_s` (see the clamp above) -- force the
+            # stage to a clean 100% and publish once more so the final
+            # snapshot before "done" doesn't show e.g. 99.4%.
+            delta = expected_s - tracker.done
+            if delta > 0:
+                tracker.advance(delta, weight=delta)
+            if publish is not None:
+                await publish(force=True)
+
     probed = await _ffprobe_duration(out_path)
-    expected_s = cumulative_ms / 1000.0
     if probed is not None and abs(probed - expected_s) > _DURATION_SANITY_TOLERANCE_S:
         logger.warning(
             "export %s: assembled duration %.2fs vs ffprobe-reported %.2fs (diff %.2fs) for %s",

@@ -2,19 +2,52 @@ import { useEffect, useState } from "react";
 import { useReaderStore } from "../store/reader";
 import * as api from "../api/client";
 import { docEventsUrl, subscribeToEvents } from "../api/sse";
+import { useEscapeToClose } from "../lib/useEscapeToClose";
+import { ExportsPanel } from "./ExportsPanel";
 import type {
+  ExportCancelledEvent,
   ExportDoneEvent,
   ExportFailedEvent,
   ExportFormat,
-  ExportProgressEvent,
   Job,
 } from "../api/types";
+import "../exports.css";
 
-/** Export-to-audiobook modal, opened from `PlayerBar`. Kicks off
- * `POST /api/docs/{id}/exports`, then tracks progress purely from the doc's
+const WORDS_PER_MINUTE = 155;
+
+// Rough real-time factors (synthesis compute time ÷ output audio duration)
+// per engine, used only to turn "N words" into a "≈ N min" export-time
+// hint below -- the API contract has no per-engine expected-duration
+// field, so this is a small hardcoded table rather than something
+// measured live. Kokoro runs on-GPU and fast; Chatterbox and Qwen3-TTS are
+// heavier autoregressive models.
+const ENGINE_RTF: Record<string, number> = {
+  kokoro: 0.02,
+  chatterbox: 0.22,
+  qwen3tts: 0.76,
+};
+const DEFAULT_RTF = 0.3; // unknown/unlisted engine — rough middle-of-the-road guess
+
+function estimateExportMinutes(
+  totalWords: number | null | undefined,
+  engineId: string | null | undefined,
+): number | null {
+  if (!totalWords || totalWords <= 0) return null;
+  const audioSeconds = (totalWords / WORDS_PER_MINUTE) * 60;
+  const rtf = ENGINE_RTF[engineId || ''] ?? DEFAULT_RTF;
+  const minutes = Math.round((audioSeconds * rtf) / 60);
+  return Math.max(1, minutes);
+}
+
+/** "Download audiobook" modal, opened from `PlayerBar` and from `Reader`'s
+ * header button. Top section starts a new export
+ * (`POST /api/docs/{id}/exports`), tracking progress purely from the doc's
  * SSE topic (`export.progress`/`export.done`/`export.failed`) — the initial
  * `GET /api/jobs/{id}` fetch right after creating the job just seeds the bar
- * in case the first SSE event arrives a beat later. */
+ * in case the first SSE event arrives a beat later. Below that,
+ * `ExportsPanel` lists every past/running export for this doc so a
+ * finished (or still-running) file stays reachable after this form's own
+ * job settles or the dialog is closed and reopened. */
 export function ExportDialog({ onClose }: { onClose: () => void }) {
   const doc = useReaderStore((s) => s.currentDoc);
   const engines = useReaderStore((s) => s.engines);
@@ -22,27 +55,23 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const [format, setFormat] = useState<ExportFormat>("m4b");
   const [includeSkippable, setIncludeSkippable] = useState(false);
   const [job, setJob] = useState<Job | null>(null);
-  const [progress, setProgress] = useState(0);
-  const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
 
+  useEscapeToClose(onClose);
+
   const engine = engines.find((e) => e.id === doc?.engine_id);
   const voice = engine?.voices.find((v) => v.id === doc?.voice_id);
+  const estimateMinutes = doc ? estimateExportMinutes(doc.total_words, doc.engine_id) : null;
 
   useEffect(() => {
-    if (!doc || !job || job.status === "done" || job.status === "failed") return;
+    if (!doc || !job || job.status === "done" || job.status === "failed" || job.status === "cancelled") {
+      return;
+    }
     const jobId = job.id;
     const sub = subscribeToEvents(docEventsUrl(doc.id), {
-      "export.progress": (evt: ExportProgressEvent) => {
-        if (evt.job_id !== jobId) return;
-        setProgress(evt.progress);
-        setMessage(evt.message);
-      },
       "export.done": (evt: ExportDoneEvent) => {
         if (evt.job_id !== jobId) return;
-        setProgress(100);
-        setMessage("done");
         setJob((j) => (j ? { ...j, status: "done", result_path: evt.result_path } : j));
       },
       "export.failed": (evt: ExportFailedEvent) => {
@@ -50,9 +79,27 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
         setError(evt.error);
         setJob((j) => (j ? { ...j, status: "failed" } : j));
       },
+      // The panel below is what surfaces "Cancelled -- Resume" -- this just
+      // stops this effect's own subscription and lets the reset effect
+      // below free the top form so a new export can be started.
+      "export.cancelled": (evt: ExportCancelledEvent) => {
+        if (evt.job_id !== jobId) return;
+        setJob((j) => (j ? { ...j, status: "cancelled" } : j));
+      },
     });
     return () => sub.close();
   }, [doc, job]);
+
+  // Once the top form's own job settles (finished, failed, or cancelled --
+  // via the panel below or this dialog's own SSE handlers above), free the
+  // form to start a new export rather than leaving it permanently disabled.
+  // The finished/failed/cancelled job itself stays visible in `ExportsPanel`
+  // below regardless.
+  useEffect(() => {
+    if (job && (job.status === "done" || job.status === "failed" || job.status === "cancelled")) {
+      setJob(null);
+    }
+  }, [job]);
 
   if (!doc) return null;
 
@@ -64,8 +111,6 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       const { job_id } = await api.createExport(doc.id, { format, include_skippable: includeSkippable });
       const initial = await api.getJob(job_id);
       setJob(initial);
-      setProgress(initial.progress);
-      setMessage(initial.message);
     } catch (err) {
       setError(String(err));
     } finally {
@@ -75,16 +120,19 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
 
   const isDone = job?.status === "done";
   const isFailed = job?.status === "failed";
+  const isSettled = isDone || isFailed || job?.status === "cancelled";
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal export-dialog" onClick={(e) => e.stopPropagation()}>
+      <div className="modal export-dialog export-dialog-wide" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h2>Export audiobook</h2>
+          <h2>Download audiobook</h2>
           <button className="modal-close" aria-label="Close" onClick={onClose}>
             ×
           </button>
         </div>
+
+        <h3 className="exports-panel-title">Start a new export</h3>
 
         <fieldset className="export-format" disabled={!!job}>
           <legend>Format</legend>
@@ -112,7 +160,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
 
         <p className="export-settings-note">
           Using {engine?.display_name ?? doc.engine_id ?? "the document's default engine"}
-          {voice ? `, ${voice.name}` : ""} at {doc.speed.toFixed(1)}×.
+          {voice ? `, ${voice.name}` : ""} (1.0× — adjust speed in your audiobook app).
         </p>
 
         <label className="export-skippable">
@@ -126,38 +174,29 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
         </label>
 
         {!job && (
-          <button className="export-start" onClick={() => void startExport()} disabled={starting}>
-            {starting ? "Starting…" : "Export"}
-          </button>
+          <>
+            <button className="export-start" onClick={() => void startExport()} disabled={starting}>
+              {starting ? "Starting…" : "Export"}
+            </button>
+            {estimateMinutes != null && (
+              <p className="export-estimate">≈ {estimateMinutes} min to generate</p>
+            )}
+          </>
         )}
 
-        {job && (
-          <div className="export-progress">
-            <div className="export-progress-bar">
-              <div
-                className="export-progress-bar-fill"
-                style={{ width: `${Math.min(Math.max(progress, 0), 100)}%` }}
-              />
-            </div>
-            <span className="export-progress-label">
-              {isFailed ? error ?? "Export failed" : message ?? job.message ?? "…"}
-            </span>
-          </div>
-        )}
-
-        {isDone && job?.result_path && (
-          <a className="export-download" href={api.exportDownloadUrl(job.id)}>
-            Download {format.toUpperCase()}
-          </a>
-        )}
-
-        {isFailed && (
-          <button className="export-retry" onClick={() => setJob(null)}>
-            Try again
-          </button>
+        {job && !isSettled && (
+          <p className="export-estimate">Export started — progress below</p>
         )}
 
         {error && !job && <div className="export-error">{error}</div>}
+
+        <hr className="exports-panel-divider" />
+
+        <ExportsPanel
+          docId={doc.id}
+          onStartedRetry={() => setJob(null)}
+          pendingJobId={job && !isSettled ? job.id : null}
+        />
       </div>
     </div>
   );

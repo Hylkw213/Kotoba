@@ -16,12 +16,27 @@ from textpipe.types import PipelineOptions
 
 from .conftest import GOLDEN_DIR, SAMPLES_DIR
 
-SAMPLES = ["outline.pdf", "paper.pdf", "scanned.pdf", "book.pdf"]
+SAMPLES = [
+    "outline.pdf",
+    "paper.pdf",
+    "scanned.pdf",
+    "book.pdf",
+    "outline.epub",
+    "outline-plain.epub",
+    "outline-calibre.epub",
+    "outline-images.epub",
+]
 
 
 def _run_sample(name: str):
     pdf_path = SAMPLES_DIR / name
     opts = PipelineOptions()
+    # No assets_dir: image bytes are never written to disk here, but
+    # every "image" block still gets its `image_path` set (see
+    # pipeline._finalize_images) -- image DETECTION is exercised by this
+    # golden run regardless; only the "does it actually reach disk" half
+    # needs a real assets_dir, which apps/api always supplies (see
+    # test_extraction.py-equivalent coverage on the API side).
     document_text, chunks = pipeline.run(pdf_path, opts)
     return document_text, chunks
 
@@ -107,7 +122,14 @@ def test_golden_invariants(sample):
     chapter_ids = {c.id for c in document_text.chapters}
     for b in document_text.blocks:
         assert b.chapter_id in chapter_ids
-        assert b.char_start < b.char_end
+        # An "image" block carries no spoken text at all (see
+        # types.BoxKind's "image" docstring) -- char_start == char_end for
+        # it is expected, not a bug.
+        if b.kind == "image":
+            assert b.char_start == b.char_end
+            assert b.text == ""
+        else:
+            assert b.char_start < b.char_end
         for s in b.sentences:
             assert b.char_start <= s.char_start < s.char_end <= b.char_end
 
@@ -132,3 +154,34 @@ def test_golden_invariants(sample):
 
         assert not re.search(r"\[\d+\]", joined)
         assert "https://" not in joined
+
+
+def test_book_chapters_exclude_misdetected_letter_lines():
+    """Regression test: book.pdf has no PDF outline, so its chapters come
+    from ``structure.from_heading_boxes``, which trusts pymupdf4llm's
+    boxclass classification. pymupdf4llm used to misclassify two short,
+    isolated lines from an in-text letter -- its salutation/sign-off,
+    quoted in the body ("“Your friend," / "“H.J.") -- as
+    section-headers, splitting one real chapter ("Dr. Lanyon's Narrative")
+    into three bogus ones. Assert those two never come back as chapter
+    titles, and that all 11 real chapters (10 numbered + the title page)
+    are still detected."""
+    document_text, _ = _run_sample("book.pdf")
+    titles = [c.title for c in document_text.chapters]
+
+    assert "“Your friend," not in titles
+    assert "“H.J." not in titles
+
+    assert titles == [
+        "The Strange Case of Dr. Jekyll and Mr. Hyde",
+        "Chapter: Story Of The Door",
+        "Chapter: Search For Mr. Hyde",
+        "Chapter: Dr. Jekyll Was Quite At Ease",
+        "Chapter: The Carew Murder Case",
+        "Chapter: Incident Of The Letter",
+        "Chapter: Incident Of Dr. Lanyon",
+        "Chapter: Incident At The Window",
+        "Chapter: The Last Night",
+        "Chapter: Dr. Lanyon’S Narrative",
+        "Chapter: Henry Jekyll’S Full Statement Of The Case",
+    ]

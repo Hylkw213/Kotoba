@@ -19,10 +19,44 @@ from pydantic import BaseModel
 from app.config import get_docs_dir
 from app.routers.documents import _fetch_doc_row
 from app.services import audio_store
+from app.services.engines import EngineManager
+from app.services.scheduler import TRANSIENT_ERROR_PREFIX
 
 router = APIRouter(prefix="/api/docs/{doc_id}", tags=["audio"])
 
+
+class ChunkDurationsResponse(BaseModel):
+    base_speed: float
+    durations: list[float | None]
+
+
+class ChapterSynthesisProgress(BaseModel):
+    chapter_id: str
+    total: int
+    ready: int
+
+
+class SynthesisProgressResponse(BaseModel):
+    engine_id: str
+    voice_id: str
+    total: int
+    ready: int
+    degraded: int
+    failed: int
+    pending: int
+    synthesizing: int
+    fraction: float
+    per_chapter: list[ChapterSynthesisProgress]
+
 _CACHE_HEADERS = {"Cache-Control": "public, max-age=31536000, immutable"}
+
+
+def _strip_transient_tag(error: str | None) -> str | None:
+    """Never expose the internal `TRANSIENT_ERROR_PREFIX` bookkeeping tag
+    (see `services/scheduler.py`) in a client-facing error string."""
+    if error and error.startswith(TRANSIENT_ERROR_PREFIX):
+        return error[len(TRANSIENT_ERROR_PREFIX):]
+    return error
 
 
 def _load_chunk(doc_id: str, chunk_id: str) -> dict:
@@ -42,10 +76,148 @@ async def _not_ready_response(
     db = request.app.state.db
     row = await audio_store.get_chunk_audio(db, doc_id, chunk_id, engine_id, voice_id, speed)
     db_status = row["status"] if row else "pending"
+    # Invalidate the chunk from the ready cache so it gets re-synthesized if its
+    # files were deleted (e.g., via prune or manual deletion)
+    request.app.state.scheduler.forget_chunk(doc_id, chunk_id)
     if db_status == "failed":
-        return JSONResponse({"status": "failed", "error": row["error"] if row else None}, status_code=410)
+        error = row["error"] if row else None
+        if error and error.startswith(TRANSIENT_ERROR_PREFIX):
+            # This chunk gave up because the engine was unreachable/erroring
+            # (see `Scheduler._record_transient_failure`), not because of a
+            # permanent 4xx input problem. If the engine is reachable again,
+            # `Scheduler.reset_failed_for_engine` (wired to `EngineManager`'s
+            # unreachable/error -> ready transition) will flip this row back
+            # to `pending` and re-queue it shortly — tell the client to keep
+            # polling instead of surfacing a permanent 410 for an outage
+            # that has already ended.
+            engines: EngineManager = request.app.state.engines
+            cached = engines.get_cached(engine_id)
+            reachable = bool(cached) and cached.get("availability") not in ("unreachable", "error")
+            if reachable:
+                # Match whatever `Scheduler._maybe_rearm_transient_failures`
+                # is actually waiting out for this chunk (see
+                # `Scheduler.transient_retry_after_s`) instead of a fixed
+                # guess, so the client's poll cadence tracks reality.
+                retry_after = request.app.state.scheduler.transient_retry_after_s(
+                    doc_id, chunk_id, engine_id, voice_id, speed
+                )
+                return JSONResponse(
+                    {"status": "pending"}, status_code=404, headers={"Retry-After": str(retry_after)}
+                )
+        return JSONResponse({"status": "failed", "error": _strip_transient_tag(error)}, status_code=410)
     body_status = db_status if db_status in ("pending", "synthesizing") else "pending"
     return JSONResponse({"status": body_status}, status_code=404, headers={"Retry-After": "2"})
+
+
+@router.get("/audio/durations")
+async def get_chunk_durations(
+    doc_id: str,
+    request: Request,
+    e: str = Query(...),
+    v: str = Query(...),
+) -> ChunkDurationsResponse:
+    """Fetch real base-speed (1.0x) chunk durations, indexed by chunk index.
+
+    Returns durations for chunks that have been synthesized at the base speed,
+    and falls back to back-computing from derived-speed rows if available.
+    Chunks with no audio at any speed get null in the durations array.
+    """
+    await _fetch_doc_row(request.app.state.db, doc_id)
+    chunks_path = get_docs_dir() / doc_id / "chunks.json"
+    if not chunks_path.exists():
+        raise HTTPException(404, f"document {doc_id!r} has no chunks yet")
+
+    chunks = json.loads(chunks_path.read_text(encoding="utf-8"))
+    # Sort by index to ensure correct ordering
+    chunks_by_index = sorted(chunks, key=lambda c: c.get("index", 0))
+
+    db = request.app.state.db
+    durations: list[float | None] = []
+
+    for chunk in chunks_by_index:
+        chunk_id = chunk["id"]
+        # Try to get duration at base speed (1.0)
+        row = await audio_store.get_chunk_audio(db, doc_id, chunk_id, e, v, 1.0)
+
+        if row and row["status"] in ("ready", "degraded") and row["duration_s"] is not None:
+            durations.append(float(row["duration_s"]))
+        else:
+            # Try to find a derived speed version and back-compute
+            # Query for any speed > 1.0 and back-compute duration at 1.0
+            found_duration = None
+            cur = await db.execute(
+                """SELECT duration_s, speed FROM chunk_audio
+                   WHERE doc_id=? AND chunk_id=? AND engine_id=? AND voice_id=?
+                   AND speed > ? AND status IN ('ready', 'degraded') AND duration_s IS NOT NULL
+                   LIMIT 1""",
+                (doc_id, chunk_id, e, v, 1.0),
+            )
+            derived_row = await cur.fetchone()
+            if derived_row:
+                # Back-compute base speed duration from derived speed
+                # duration_at_1x = duration_at_speed * speed
+                found_duration = float(derived_row["duration_s"]) * float(derived_row["speed"])
+
+            durations.append(found_duration)
+
+    return ChunkDurationsResponse(base_speed=1.0, durations=durations)
+
+
+@router.get("/synthesis")
+async def get_synthesis_progress(
+    doc_id: str,
+    request: Request,
+    e: str | None = Query(None),
+    v: str | None = Query(None),
+) -> SynthesisProgressResponse:
+    """How much of this document has been synthesized, at base speed 1.0
+    (variants are derived from the base file -- see `audio_store`'s module
+    docstring -- so base-speed readiness IS "has this chunk been
+    generated", independent of the document's own playback speed).
+
+    `e`/`v` default to the document's current engine/voice when omitted --
+    the Library/Reader progress UI's common case. Passing an (engine,
+    voice) pair the document has never synthesized under (or before any
+    chunk has synthesized at all) reports everything `pending`, not an
+    error -- there's nothing wrong with the request, there's just no audio
+    yet for that pair.
+    """
+    row = await _fetch_doc_row(request.app.state.db, doc_id)
+    engine_id = e or row["engine_id"] or ""
+    voice_id = v or row["voice_id"] or ""
+
+    chunks_path = get_docs_dir() / doc_id / "chunks.json"
+    chunks: list[dict] = []
+    if chunks_path.exists():
+        chunks = json.loads(chunks_path.read_text(encoding="utf-8"))
+        chunks.sort(key=lambda c: c.get("index", 0))
+
+    db = request.app.state.db
+    summary = await audio_store.synthesis_summary(db, doc_id, chunks, engine_id, voice_id)
+    counts = summary["counts"]
+    total = len(chunks)
+    # A doc with no chunks (nothing to synthesize) reports 100% -- both
+    # because it's vacuously true and so the UI's "hide the bar at 100%"
+    # rule kicks in instead of showing a permanent 0% for an empty book.
+    fraction = 1.0 if total == 0 else (counts["ready"] + counts["degraded"]) / total
+
+    per_chapter = [
+        ChapterSynthesisProgress(chapter_id=chapter_id, total=c["total"], ready=c["ready"])
+        for chapter_id, c in summary["per_chapter"].items()
+    ]
+
+    return SynthesisProgressResponse(
+        engine_id=engine_id,
+        voice_id=voice_id,
+        total=total,
+        ready=counts["ready"],
+        degraded=counts["degraded"],
+        failed=counts["failed"],
+        pending=counts["pending"],
+        synthesizing=counts["synthesizing"],
+        fraction=fraction,
+        per_chapter=per_chapter,
+    )
 
 
 @router.get("/audio/{chunk_id}.opus")
@@ -89,6 +261,10 @@ class PriorityRequest(BaseModel):
 @router.post("/synthesis/priority", status_code=202)
 async def set_priority(doc_id: str, body: PriorityRequest, request: Request) -> dict:
     await _fetch_doc_row(request.app.state.db, doc_id)
+    # Invalidate requested chunks from the ready cache so they get re-synthesized
+    # if their cached files were deleted (e.g., via prune or manual deletion)
+    for chunk_id in body.chunk_ids:
+        request.app.state.scheduler.forget_chunk(doc_id, chunk_id)
     request.app.state.scheduler.priority(doc_id, body.chunk_ids)
     return {"queued": len(body.chunk_ids)}
 

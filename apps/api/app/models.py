@@ -10,18 +10,36 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 DocumentStatus = Literal["uploaded", "extracting", "ready", "failed"]
-JobStatus = Literal["pending", "running", "done", "failed"]
+JobStatus = Literal["pending", "running", "done", "failed", "cancelled"]
 JobKind = Literal["extract", "export"]
 ChunkAudioStatus = Literal["pending", "synthesizing", "ready", "failed", "degraded"]
+DocumentFormat = Literal["pdf", "epub"]
+# "Free the GPU" / GPU-sharing mode (see `app/services/engines.py::
+# EngineManager.set_gpu_mode` and `app/services/scheduler.py`'s gpu_mode
+# branches in `_next_job`):
+#   full   - today's behavior: unbounded background prefetch for every
+#            open document, engines unload only per `ENGINE_IDLE_UNLOAD_S`.
+#   shared - background prefetch capped to a couple of chunks ahead for
+#            only the actively-playing document; engines (Kokoro included)
+#            self-unload after a short idle window.
+#   paused - no synthesis at all; every loaded engine is unloaded
+#            immediately. Already-cached audio still plays.
+GpuMode = Literal["full", "shared", "paused"]
 
 
 class Document(BaseModel):
     id: str
     title: str
     filename: str
+    # Derived from `filename`'s extension (see `routers/documents.py::
+    # _format_from_filename`) rather than a DB column -- cheap to derive,
+    # and it's exactly what decided which `source.<ext>` was written at
+    # upload time. `page_count` is pages for pdf, spine-document count
+    # ("sections") for epub -- the web layer picks the label.
+    format: DocumentFormat = "pdf"
     page_count: int | None = None
     status: DocumentStatus
     error: str | None = None
@@ -32,6 +50,10 @@ class Document(BaseModel):
     skip_captions: bool = False
     skip_footnotes: bool = False
     skip_tables: bool = False
+    # Copyright page / bylines-affiliations / dedication ("metadata" blocks
+    # -- see textpipe's `BoxKind`) -- skipped by default for new documents,
+    # unlike the other skip_* toggles (see schema.sql).
+    skip_front_matter: bool = True
     position_sentence_id: str | None = None
     position_offset_s: float = 0.0
     total_words: int | None = None
@@ -40,10 +62,53 @@ class Document(BaseModel):
 class DocumentSettingsUpdate(BaseModel):
     engine_id: str | None = None
     voice_id: str | None = None
-    speed: float | None = None
+    # UI's own range is 0.8-3.0; server allows a bit wider (0.5-3.0) and
+    # rejects anything outside it with a 422 rather than silently clamping
+    # (see routers/documents.py::update_settings, which rounds to 1 decimal).
+    speed: float | None = Field(default=None, ge=0.5, le=3.0)
     skip_captions: bool | None = None
     skip_footnotes: bool | None = None
     skip_tables: bool | None = None
+    skip_front_matter: bool | None = None
+
+
+class Settings(BaseModel):
+    """App-level defaults applied to newly uploaded documents (see
+    `routers/documents.py::upload_document`) -- mirrors the singleton
+    `settings` table (id=1, see `schema.sql`). Existing documents keep
+    their own settings regardless of later changes here."""
+
+    default_engine_id: str = "kokoro"
+    default_voice_id: str = "af_heart"
+    default_speed: float = 1.0
+    default_skip_captions: bool = False
+    default_skip_footnotes: bool = False
+    default_skip_tables: bool = False
+    default_skip_front_matter: bool = True
+    # NOT a per-document default like the fields above -- a live, global
+    # switch (see the GpuMode docstring above) that takes effect
+    # immediately on write, independent of any document's own settings.
+    gpu_mode: GpuMode = "full"
+    # VRAM (MB) the governor always keeps free for the desktop compositor /
+    # games / anything else on the card -- see `app/services/vram.py` and
+    # `EngineManager`'s governor docstring. Live like `gpu_mode`: applied to
+    # `app.state.engines` immediately on write (`routers/settings.py`), not
+    # just persisted for later. Default mirrors `GPU_VRAM_RESERVE_MB`'s own
+    # default (see `config.get_gpu_vram_reserve_mb_default`).
+    vram_reserve_mb: int = Field(default=4096, ge=0, le=24000)
+
+
+class SettingsUpdate(BaseModel):
+    default_engine_id: str | None = None
+    default_voice_id: str | None = None
+    # Same range/rounding contract as DocumentSettingsUpdate.speed above.
+    default_speed: float | None = Field(default=None, ge=0.5, le=3.0)
+    default_skip_captions: bool | None = None
+    default_skip_footnotes: bool | None = None
+    default_skip_tables: bool | None = None
+    default_skip_front_matter: bool | None = None
+    gpu_mode: GpuMode | None = None
+    vram_reserve_mb: int | None = Field(default=None, ge=0, le=24000)
 
 
 class PositionUpdate(BaseModel):

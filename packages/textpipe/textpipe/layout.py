@@ -18,9 +18,25 @@ import re
 from collections import Counter
 
 from .extract import Box, Page, RawDocument
+from .structure import _normalize_title, _title_matches_box
 
 DROP_CLASSES = {"page-header", "page-footer", "picture", "formula"}
-SKIPPABLE_CLASSES = {"caption", "footnote", "table"}
+# "metadata" is the EPUB-only front-matter kind (copyright-page,
+# dedication, ... -- see epub.py's _METADATA_EPUB_TYPES) plus the PDF
+# path's own page-0 author/affiliation/copyright reclassification (see
+# mark_page0_front_matter, which currently sets role explicitly rather
+# than relying on this set -- included here mainly so EPUB metadata boxes,
+# which get no such follow-up pass, land skippable via base_role alone).
+SKIPPABLE_CLASSES = {"caption", "footnote", "table", "metadata"}
+# "image" boxes (set at extraction time by epub.py/extract.py -- see
+# extract.py's `_try_attach_pdf_image`/epub.py's `_walk_element` -- only
+# when real image bytes were actually resolved) are always skippable
+# (role="skippable" via base_role below), but pipeline._should_skip_chunks
+# additionally excludes them from chunk-building UNCONDITIONALLY -- unlike
+# every kind in SKIPPABLE_CLASSES above, they're never gated by a
+# skip_* toggle. Kept as a separate set (rather than folded into
+# SKIPPABLE_CLASSES) so that distinction is visible at a glance here too.
+IMAGE_CLASSES = {"image"}
 SPEAK_CLASSES = {"title", "section-header", "text", "list-item"}
 
 _ROMAN_RE = re.compile(r"^[ivxlcdm]+$", re.IGNORECASE)
@@ -34,6 +50,22 @@ _PAGE_NUM_RES = [
     re.compile(r"^-\s*\d+\s*-$"),
 ]
 
+# Page-0 front-matter heuristics (see mark_page0_front_matter below): an
+# academic-paper title page typically carries an author/affiliation/email
+# block and sometimes a copyright/permission boilerplate footnote, both of
+# which pymupdf4llm classifies as plain "text" boxes (not "footnote") --
+# see packages/textpipe's PROGRESS notes / CLAUDE.md front-matter
+# investigation. Scoped tightly to page 0, before an actual "Abstract"
+# heading, so it can't misfire on documents that don't have one (novels,
+# outlines -- see test_layout.py).
+_EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[A-Za-z]{2,}")
+_URL_RE = re.compile(r"https?://\S+|www\.\S+")
+_ABSTRACT_HEADING_RE = re.compile(r"^abstract:?$", re.IGNORECASE)
+_COPYRIGHT_BOILERPLATE_RES = [
+    re.compile(r"hereby grants permission", re.IGNORECASE),
+    re.compile(r"all rights reserved", re.IGNORECASE),
+]
+
 # Boxes considered for the header/footer band heuristic (fraction of page height)
 _BAND_FRACTION = 0.15
 _REPEAT_THRESHOLD = 0.30
@@ -42,7 +74,7 @@ _REPEAT_THRESHOLD = 0.30
 def base_role(boxclass: str) -> str:
     if boxclass in DROP_CLASSES:
         return "drop"
-    if boxclass in SKIPPABLE_CLASSES:
+    if boxclass in SKIPPABLE_CLASSES or boxclass in IMAGE_CLASSES:
         return "skippable"
     return "speak"
 
@@ -123,6 +155,264 @@ def strip_page_number_lines(box: Box) -> None:
     box.lines = [l for l in box.lines if not is_page_number_line(l.text)]
 
 
+def _is_copyright_boilerplate(text: str) -> bool:
+    return any(rx.search(text) for rx in _COPYRIGHT_BOILERPLATE_RES)
+
+
+def _is_author_affiliation_block(text: str) -> bool:
+    """True for a "text"-classed box that reads like an author/affiliation
+    list rather than body prose: it contains at least one email address or
+    bare URL. (A percentage-of-tokens threshold was considered but doesn't
+    actually clear a 30% bar for boxes that mix several authors' names with
+    just one email each -- e.g. samples/paper.pdf's four-author byline box
+    is ~20% email tokens -- so "contains at least one" is used instead,
+    scoped tightly to page 0 before the Abstract heading where this box
+    class of content can appear.)"""
+    return bool(_EMAIL_RE.search(text) or _URL_RE.search(text))
+
+
+def mark_page0_front_matter(raw: RawDocument) -> None:
+    """Mutates raw in place: on page 0 only, and only up to (not including)
+    a heading box whose text is exactly "Abstract" -- if no such heading
+    exists on page 0 (nearly every document that isn't an academic paper),
+    this is a no-op. Within that window:
+
+    - a "text" box that reads like a copyright/permission boilerplate
+      notice, and a "text" box that reads like an author/affiliation/email
+      byline, are both reclassified as ``boxclass="metadata"`` and marked
+      skippable. Neither is a footnote (the copyright box used to be
+      misclassified as one); "metadata" is its own kind, folded under the
+      same skip_footnotes toggle as footnotes on the API side (see
+      `apps/api/app/services/scheduler.py::_is_skipped`) since it's the
+      same "front-matter cruft a listener doesn't need read aloud" bucket.
+
+    Must run after ``classify()`` (needs ``box.role`` to skip already-
+    dropped boxes) and before draft-block assembly.
+    """
+    if not raw.pages:
+        return
+    page = raw.pages[0]
+    abstract_index: int | None = None
+    for bi, box in enumerate(page.boxes):
+        if box.role == "drop":
+            continue
+        if box.boxclass in ("title", "section-header") and _ABSTRACT_HEADING_RE.match(
+            box.raw_text.strip()
+        ):
+            abstract_index = bi
+            break
+    if abstract_index is None:
+        return
+
+    for bi, box in enumerate(page.boxes[:abstract_index]):
+        if box.role != "speak" or box.boxclass != "text":
+            continue
+        text = box.raw_text.strip()
+        if not text:
+            continue
+        if _is_copyright_boilerplate(text) or _is_author_affiliation_block(text):
+            box.boxclass = "metadata"
+            box.role = "skippable"
+
+
+
+# --------------------------------------------------------------------------
+# EPUB front-matter heuristic classification
+# --------------------------------------------------------------------------
+#
+# epub.py's epub:type path (_METADATA_EPUB_TYPES) only catches front matter
+# on EPUBs that actually mark it up semantically. Plenty of real-world
+# commercial EPUBs (observed live: a 40-spine-doc "Harry Potter and the
+# Goblet of Fire" export with no epub:type anywhere) put front matter
+# (title page, byline, dedication, copyright/legal boilerplate) in plain
+# <p> tags in a spine doc before the first real chapter, which without this
+# pass is read aloud as ordinary body text. This is a content-based
+# heuristic scoped to a strict positional window (see
+# _epub_front_matter_window) so it can never misfire on real chapter prose:
+# a copyright-flavored sentence appearing *inside* chapter 1 is left alone.
+_EPUB_FRONTMATTER_RE = re.compile(
+    r"©|copyright|all rights reserved|isbn|library of congress|cataloging|"
+    r"printed in|first (american |uk )?edition|published by|publisher|"
+    r"imprint|trademark|reproduced|retrieval system|"
+    r"without (the )?(prior )?written permission|catalog card number|"
+    r"edition,? \d{4}|www\.|\.com",
+    re.IGNORECASE,
+)
+_EPUB_FRONTMATTER_PREFIX_RE = re.compile(
+    r"^(sequel to:|summary:|cover|jacket (design|illustration)|"
+    r"illustrations? by|translated by|edited by|design(ed)? by)",
+    re.IGNORECASE,
+)
+# A printing-number/impression line ("40 39 38 37 ... 08 09 10 11 12"):
+# nothing but digits, whitespace and light punctuation, at least one digit.
+_PRINTING_NUMBER_RE = re.compile(r"^[\d\s.,/-]+$")
+
+# Max chars for the short byline/dedication rule ("by", "J. K. Rowling",
+# "To Peter Rowling,") and the max window size (total boxes strictly before
+# the front-matter/chapter-1 boundary) it's gated behind, so a real, longer
+# preface's many short-ish paragraphs don't all get swept up by accident.
+_SHORT_LINE_MAX_CHARS = 60
+_WINDOW_MAX_BLOCKS_FOR_SHORT_LINE = 40
+_TERMINAL_SENTENCE_PUNCT = ".!?"
+
+_QUOTE_STRIP_CHARS = "'\"“”‘’"
+
+
+def _normalize_loose(s: str) -> str:
+    s = s.strip().strip(_QUOTE_STRIP_CHARS).strip()
+    s = re.sub(r"\s+", " ", s)
+    return s.rstrip(".,;: ").lower()
+
+
+def _matches_doc_title(text: str, meta_title: str) -> bool:
+    meta_title = (meta_title or "").strip()
+    if not meta_title:
+        return False
+    return _normalize_loose(text) == _normalize_loose(meta_title)
+
+
+def _is_short_byline_or_dedication(text: str, window_size: int) -> bool:
+    if window_size > _WINDOW_MAX_BLOCKS_FOR_SHORT_LINE:
+        return False
+    stripped = text.strip()
+    if not stripped or len(stripped) > _SHORT_LINE_MAX_CHARS:
+        return False
+    return stripped[-1] not in _TERMINAL_SENTENCE_PUNCT
+
+
+def _is_epub_front_matter_metadata(text: str, window_size: int) -> bool:
+    """True if a "text"/"list-item" box's text, already known to sit inside
+    the front-matter window, reads like skippable front-matter cruft
+    (copyright/publishing boilerplate, a printing-number line, or a short
+    byline/dedication line) rather than real prose. Long prose (>=200
+    chars) that doesn't match the regex/prefix families falls through to
+    False here since it can never satisfy the short-line length cap either
+    -- a real preface survives as speakable "text"."""
+    if _EPUB_FRONTMATTER_RE.search(text):
+        return True
+    if _EPUB_FRONTMATTER_PREFIX_RE.match(text):
+        return True
+    if _PRINTING_NUMBER_RE.match(text) and any(c.isdigit() for c in text):
+        return True
+    return _is_short_byline_or_dedication(text, window_size)
+
+
+def _epub_toc_level1_start_page(raw: RawDocument) -> int | None:
+    """1-based spine-document index of the earliest level-1 TOC entry, or
+    None if the EPUB's TOC carries no level-1 entry at all (including no
+    TOC whatsoever) -- in which case the caller falls back to the first
+    h1/h2 heading box as the front-matter boundary."""
+    pages = [page for level, _title, page in raw.toc if level == 1]
+    return min(pages) if pages else None
+
+
+def _epub_front_matter_window(raw: RawDocument) -> list[Box]:
+    """Boxes strictly before the front-matter/first-chapter boundary, in
+    reading order. With a TOC: searches for a box whose text matches the first
+    level-1 TOC entry's title (trying title-matching-box logic, reusing
+    structure._title_matches_box). Searches from the start of the document
+    through the TOC page + 1 (so a heading in the next file after the TOC
+    anchor is found). If no matching box is found, falls back to the current
+    page rule: every box on every spine doc before the one the first level-1
+    TOC entry starts on. Without a TOC: every box before the first h1/h2
+    heading box in the whole document, including earlier boxes on that same
+    heading's own page. Returns [] if there's no TOC and no heading anywhere
+    -- no safe boundary to bound the window by, so nothing is reclassified."""
+    toc_page = _epub_toc_level1_start_page(raw)
+
+    if toc_page is not None:
+        # Try to find a box matching the first level-1 TOC entry's title
+        first_level1_title = None
+        for level, title, _ in raw.toc:
+            if level == 1:
+                first_level1_title = title
+                break
+
+        if first_level1_title:
+            # Search from start through the TOC page + 1
+            boundary_page_number = min(toc_page, len(raw.pages) - 1)  # 0-based
+            search_end_page = boundary_page_number + 1
+            window: list[Box] = []
+
+            for page in raw.pages:
+                if page.page_number > search_end_page:
+                    break
+                for box in page.boxes:
+                    # Check if this box matches the title
+                    if _title_matches_box(box.raw_text, first_level1_title):
+                        # Found the boundary; return window as all boxes before this one
+                        return window
+                    window.append(box)
+            # No matching box found; fall back to page rule
+            window = []
+            for page in raw.pages:
+                if page.page_number >= toc_page - 1:  # 0-based; excluded
+                    break
+                window.extend(page.boxes)
+            return window
+
+        # No first-level title found in TOC; use page rule
+        boundary_page_number = toc_page - 1  # 0-based; excluded
+        window = []
+        for page in raw.pages:
+            if page.page_number >= boundary_page_number:
+                break
+            window.extend(page.boxes)
+        return window
+
+    window = []
+    for page in raw.pages:
+        boundary_found = False
+        for box in page.boxes:
+            if box.boxclass in ("title", "section-header") and box.header_level in (1, 2):
+                boundary_found = True
+                break
+            window.append(box)
+        if boundary_found:
+            return window
+    return []  # no heading anywhere -- no safe boundary
+
+
+def mark_epub_front_matter(raw: RawDocument) -> None:
+    """Mutates raw in place: reclassify plain "text"/"list-item" boxes in
+    the front-matter window (see _epub_front_matter_window) as
+    boxclass="metadata"/role="skippable" when they read like front-matter
+    cruft (_is_epub_front_matter_metadata), except the very first box in
+    the window, which is promoted to boxclass="title"/role="speak" (spoken
+    once, not skipped) instead when its text matches the OPF title
+    (_matches_doc_title) -- otherwise it's evaluated by the normal rule
+    like any other box. Boxes after the window (including everything in
+    chapter 1 itself) are never touched, so a matching line that happens to
+    appear in real chapter prose is left alone. epub:type-tagged sections
+    (epub.py's own _METADATA_EPUB_TYPES path) are untouched by this pass
+    -- they're already "metadata" before this runs, and this function only
+    ever looks at "text"/"list-item" boxes.
+    """
+    window = _epub_front_matter_window(raw)
+    if not window:
+        return
+
+    window_size = len(window)
+    first_box = window[0]
+    meta_title = (raw.metadata or {}).get("title", "")
+
+    for box in window:
+        if box.boxclass not in ("text", "list-item"):
+            continue
+        text = box.raw_text.strip()
+        if not text:
+            continue
+
+        if box is first_box and box.boxclass == "text" and _matches_doc_title(text, meta_title):
+            box.boxclass = "title"
+            box.role = "speak"
+            continue
+
+        if _is_epub_front_matter_metadata(text, window_size):
+            box.boxclass = "metadata"
+            box.role = "skippable"
+
+
 def classify(raw: RawDocument) -> None:
     """Full layout classification pass, mutating raw.pages[*].boxes[*].role.
 
@@ -130,10 +420,29 @@ def classify(raw: RawDocument) -> None:
     2. running header/footer band heuristic
     3. drop lines that are pure page numbers from remaining boxes; if that
        empties a box, drop the whole box.
+    4. page-0 front-matter heuristic (author/affiliation/email byline,
+       copyright/permission footnote) -- see mark_page0_front_matter.
+
+    Steps 2-4 are all position/page-geometry heuristics that exist to
+    correct for things a real PDF layout model gets wrong (running
+    headers repeating in a page-edge band, bare page numbers, an academic
+    title page's byline/copyright block misclassified as body text).
+    ``epub.py`` already classifies every box correctly from HTML semantics
+    (dummy bbox geometry, one flattened line per box, no page numbers to
+    strip), so for ``format == "epub"`` documents step 1 (kind-based
+    base_role, e.g. flagging "footnote"/"metadata" boxes skippable) runs,
+    followed by ``mark_epub_front_matter`` -- a content heuristic (not a
+    geometry one, EPUB has no real page geometry) that catches front
+    matter with no ``epub:type`` semantics at all -- instead of steps 2-4,
+    which are meaningless for EPUB's synthetic per-spine-doc pages.
     """
     for page in raw.pages:
         for box in page.boxes:
             box.role = base_role(box.boxclass)
+
+    if (raw.metadata or {}).get("format") == "epub":
+        mark_epub_front_matter(raw)
+        return
 
     strip_running_headers_footers(raw)
 
@@ -145,3 +454,5 @@ def classify(raw: RawDocument) -> None:
             if not box.raw_text.strip():
                 box.role = "drop"
                 box.drop_reason = box.drop_reason or "empty-after-page-number-strip"
+
+    mark_page0_front_matter(raw)

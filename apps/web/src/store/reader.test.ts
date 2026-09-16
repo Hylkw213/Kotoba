@@ -1,11 +1,17 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { useReaderStore } from "./reader";
-import type { Document } from "../api/types";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  chapterIdForSentence,
+  chapterSynthesisPercent,
+  chapterSynthesisStatus,
+  useReaderStore,
+} from "./reader";
+import type { Document, DocumentText } from "../api/types";
 
 const baseDoc: Document = {
   id: "doc-a",
   title: "A",
   filename: "a.pdf",
+  format: "pdf",
   page_count: null,
   status: "extracting",
   error: null,
@@ -16,6 +22,7 @@ const baseDoc: Document = {
   skip_captions: false,
   skip_footnotes: false,
   skip_tables: false,
+  skip_front_matter: true,
   position_sentence_id: null,
   position_offset_s: 0,
   total_words: null,
@@ -35,8 +42,22 @@ function resetStore() {
     libraryLoading: false,
     docLoading: false,
     error: null,
+    settings: null,
+    synthesisProgress: {},
   });
 }
+
+const baseSettings = {
+  default_engine_id: "kokoro",
+  default_voice_id: "af_heart",
+  default_speed: 1.0,
+  default_skip_captions: false,
+  default_skip_footnotes: false,
+  default_skip_tables: false,
+  default_skip_front_matter: true,
+  gpu_mode: "full" as const,
+  vram_reserve_mb: 4096,
+};
 
 describe("useReaderStore", () => {
   beforeEach(resetStore);
@@ -78,5 +99,507 @@ describe("useReaderStore", () => {
     expect(useReaderStore.getState().currentDocId).toBeNull();
     expect(useReaderStore.getState().currentDoc).toBeNull();
     expect(useReaderStore.getState().text).toBeNull();
+  });
+});
+
+describe("updateSettings (skip toggles)", () => {
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    resetStore();
+    useReaderStore.setState({
+      documents: [baseDoc],
+      currentDocId: baseDoc.id,
+      currentDoc: baseDoc,
+    });
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it("PATCHes skip_footnotes and updates currentDoc + the matching library entry in place", async () => {
+    const patched = { ...baseDoc, skip_footnotes: true };
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      expect(url).toBe(`/api/docs/${baseDoc.id}/settings`);
+      expect(init?.method).toBe("PATCH");
+      expect(JSON.parse(String(init?.body))).toEqual({ skip_footnotes: true });
+      return new Response(JSON.stringify(patched), { status: 200 });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await useReaderStore.getState().updateSettings({ skip_footnotes: true });
+
+    expect(useReaderStore.getState().currentDoc?.skip_footnotes).toBe(true);
+    expect(useReaderStore.getState().documents.find((d) => d.id === baseDoc.id)?.skip_footnotes).toBe(true);
+  });
+
+  it("propagates a PATCH failure without touching currentDoc (caller reverts optimistic UI)", async () => {
+    globalThis.fetch = vi.fn(async () => new Response("boom", { status: 500 })) as unknown as typeof fetch;
+
+    await expect(useReaderStore.getState().updateSettings({ skip_footnotes: true })).rejects.toThrow();
+    expect(useReaderStore.getState().currentDoc?.skip_footnotes).toBe(false);
+  });
+
+  it("does nothing when there's no open document", async () => {
+    resetStore();
+    const fetchMock = vi.fn();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await useReaderStore.getState().updateSettings({ skip_captions: true });
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("onExtractDone", () => {
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(resetStore);
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it("refetches the document and merges title/page_count/total_words into the matching library entry", async () => {
+    const stem = { ...baseDoc, id: "doc-x", title: "outline", status: "extracting" as const };
+    useReaderStore.setState({ documents: [stem] });
+    const refreshed = {
+      ...stem,
+      title: "The Annex Diaries (sample outline EPUB)",
+      page_count: 42,
+      total_words: 5000,
+      status: "ready" as const,
+    };
+    const fetchMock = vi.fn(async (url: string) => {
+      expect(url).toBe("/api/docs/doc-x");
+      return new Response(JSON.stringify(refreshed), { status: 200 });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await useReaderStore.getState().onExtractDone("doc-x");
+
+    const doc = useReaderStore.getState().documents.find((d) => d.id === "doc-x");
+    expect(doc?.title).toBe("The Annex Diaries (sample outline EPUB)");
+    expect(doc?.page_count).toBe(42);
+    expect(doc?.total_words).toBe(5000);
+    expect(doc?.status).toBe("ready");
+  });
+
+  it("also updates currentDoc (via openDocument) when the extracted doc is the one open", async () => {
+    const stem = { ...baseDoc, id: "doc-y", title: "outline", status: "extracting" as const };
+    useReaderStore.setState({ documents: [stem], currentDocId: "doc-y", currentDoc: stem });
+    const refreshed = { ...stem, title: "Real Title", status: "ready" as const };
+    globalThis.fetch = vi.fn(async (url: string) => {
+      if (url === "/api/docs/doc-y") return new Response(JSON.stringify(refreshed), { status: 200 });
+      if (url === "/api/docs/doc-y/text") {
+        return new Response(
+          JSON.stringify({ title: "Real Title", page_count: 1, chapters: [], blocks: [] }),
+          { status: 200 },
+        );
+      }
+      if (url === "/api/docs/doc-y/chunks") {
+        return new Response(JSON.stringify({ chunks: [], readiness: {} }), { status: 200 });
+      }
+      return new Response("not found", { status: 404 });
+    }) as unknown as typeof fetch;
+
+    await useReaderStore.getState().onExtractDone("doc-y");
+
+    expect(useReaderStore.getState().currentDoc?.title).toBe("Real Title");
+    expect(useReaderStore.getState().extraction).toBeNull();
+  });
+
+  it("falls back to a local status flip when the refetch itself fails", async () => {
+    const stem = { ...baseDoc, id: "doc-z", title: "outline", status: "extracting" as const };
+    useReaderStore.setState({ documents: [stem] });
+    globalThis.fetch = vi.fn(async () => new Response("boom", { status: 500 })) as unknown as typeof fetch;
+
+    await useReaderStore.getState().onExtractDone("doc-z");
+
+    const doc = useReaderStore.getState().documents.find((d) => d.id === "doc-z");
+    expect(doc?.status).toBe("ready");
+    expect(doc?.title).toBe("outline");
+  });
+});
+
+describe("reextractDocument", () => {
+  const originalFetch = globalThis.fetch;
+
+  // Mirrors `api/sse.test.ts`'s FakeEventSource: `sse.ts` reads
+  // `globalThis.EventSource` at call time, so a lazily-installed fake
+  // works even though jsdom itself doesn't implement EventSource.
+  class FakeEventSource {
+    static instances: FakeEventSource[] = [];
+    url: string;
+    listeners = new Map<string, Set<(ev: MessageEvent<string>) => void>>();
+
+    constructor(url: string) {
+      this.url = url;
+      FakeEventSource.instances.push(this);
+    }
+
+    addEventListener(name: string, cb: (ev: MessageEvent<string>) => void) {
+      if (!this.listeners.has(name)) this.listeners.set(name, new Set());
+      this.listeners.get(name)!.add(cb);
+    }
+
+    removeEventListener(name: string, cb: (ev: MessageEvent<string>) => void) {
+      this.listeners.get(name)?.delete(cb);
+    }
+
+    close() {}
+
+    emit(name: string, data: unknown) {
+      const raw = JSON.stringify(data);
+      for (const cb of this.listeners.get(name) ?? []) {
+        cb({ data: raw } as MessageEvent<string>);
+      }
+    }
+  }
+
+  beforeEach(() => {
+    resetStore();
+    FakeEventSource.instances = [];
+    (globalThis as unknown as { EventSource: unknown }).EventSource = FakeEventSource;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    delete (globalThis as { EventSource?: unknown }).EventSource;
+  });
+
+  // Each test below uses its own doc id: `api/sse.ts` keeps a module-level
+  // `connections` map keyed by URL that outlives any single test (it's a
+  // real singleton, unlike the store), so re-using one id across tests
+  // would make a later `subscribeToEvents` call silently reuse an earlier
+  // test's now-orphaned `FakeEventSource` instead of creating a fresh one.
+
+  it("POSTs /reextract and applies the returned (already-extracting) document", async () => {
+    useReaderStore.setState({ documents: [{ ...baseDoc, id: "doc-post", status: "ready" }] });
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      expect(url).toBe("/api/docs/doc-post/reextract");
+      expect(init?.method).toBe("POST");
+      return new Response(JSON.stringify({ ...baseDoc, id: "doc-post", status: "extracting" }), {
+        status: 202,
+      });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await useReaderStore.getState().reextractDocument("doc-post");
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(useReaderStore.getState().documents[0].status).toBe("extracting");
+  });
+
+  it("also updates currentDoc when the re-extracted document is the one open", async () => {
+    useReaderStore.setState({
+      documents: [{ ...baseDoc, id: "doc-current", status: "ready" }],
+      currentDocId: "doc-current",
+      currentDoc: { ...baseDoc, id: "doc-current", status: "ready" },
+    });
+    globalThis.fetch = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ ...baseDoc, id: "doc-current", status: "extracting" }), { status: 202 }),
+    ) as unknown as typeof fetch;
+
+    await useReaderStore.getState().reextractDocument("doc-current");
+
+    expect(useReaderStore.getState().currentDoc?.status).toBe("extracting");
+  });
+
+  it("subscribes to the doc's own SSE stream and applies extract.done even when it isn't the open document", async () => {
+    useReaderStore.setState({
+      documents: [{ ...baseDoc, id: "doc-done", status: "ready" }],
+      currentDocId: null,
+    });
+    // POST /reextract flips to "extracting"; `onExtractDone`'s own GET
+    // refetch (triggered by the `extract.done` emit below) then returns the
+    // final "ready" document with its real extracted title.
+    globalThis.fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        return new Response(JSON.stringify({ ...baseDoc, id: "doc-done", status: "extracting" }), {
+          status: 202,
+        });
+      }
+      expect(url).toBe("/api/docs/doc-done");
+      return new Response(
+        JSON.stringify({ ...baseDoc, id: "doc-done", status: "ready", title: "Real Title" }),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+
+    await useReaderStore.getState().reextractDocument("doc-done");
+
+    const source = FakeEventSource.instances.find((s) => s.url === "/api/docs/doc-done/events");
+    expect(source).toBeTruthy();
+
+    source!.emit("extract.done", {
+      doc_id: "doc-done",
+      page_count: 3,
+      chapter_count: 2,
+      chunk_count: 10,
+      elapsed_s: 0.4,
+    });
+    // onExtractDone's refetch is awaited internally but the SSE handler in
+    // `reextractDocument` fires it without awaiting -- a macrotask flush
+    // (rather than a fixed number of `Promise.resolve()` ticks) reliably
+    // drains however many microtasks the fetch mock's own Response body
+    // read takes.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const doc = useReaderStore.getState().documents.find((d) => d.id === "doc-done");
+    expect(doc?.status).toBe("ready");
+    expect(doc?.title).toBe("Real Title");
+  });
+
+  it("applies extract.failed from its own subscription, with the error", async () => {
+    useReaderStore.setState({
+      documents: [{ ...baseDoc, id: "doc-failed", status: "ready" }],
+      currentDocId: null,
+    });
+    globalThis.fetch = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ ...baseDoc, id: "doc-failed", status: "extracting" }), { status: 202 }),
+    ) as unknown as typeof fetch;
+
+    await useReaderStore.getState().reextractDocument("doc-failed");
+
+    const source = FakeEventSource.instances.find((s) => s.url === "/api/docs/doc-failed/events");
+    source!.emit("extract.failed", { doc_id: "doc-failed", error: "boom" });
+
+    const doc = useReaderStore.getState().documents.find((d) => d.id === "doc-failed");
+    expect(doc?.status).toBe("failed");
+    expect(doc?.error).toBe("boom");
+  });
+
+  it("propagates a 409 (already extracting) without touching the document", async () => {
+    useReaderStore.setState({ documents: [{ ...baseDoc, id: "doc-409", status: "extracting" }] });
+    globalThis.fetch = vi.fn(
+      async () => new Response(JSON.stringify({ detail: "already extracting" }), { status: 409 }),
+    ) as unknown as typeof fetch;
+
+    await expect(useReaderStore.getState().reextractDocument("doc-409")).rejects.toThrow();
+  });
+});
+
+describe("chapterIdForSentence", () => {
+  const text: DocumentText = {
+    title: "T",
+    page_count: 3,
+    chapters: [
+      { id: "ch-0", index: 0, title: "One", level: 1, start_page: 1, block_ids: ["b0"] },
+      { id: "ch-1", index: 1, title: "Two", level: 1, start_page: 2, block_ids: ["b1"] },
+    ],
+    blocks: [
+      {
+        id: "b0",
+        chapter_id: "ch-0",
+        kind: "text",
+        page: 1,
+        skippable: false,
+        text: "Hello.",
+        char_start: 0,
+        char_end: 6,
+        sentences: [{ id: "b0:s0", block_id: "b0", char_start: 0, char_end: 6 }],
+      },
+      {
+        id: "b1",
+        chapter_id: "ch-1",
+        kind: "text",
+        page: 2,
+        skippable: false,
+        text: "World.",
+        char_start: 6,
+        char_end: 12,
+        sentences: [{ id: "b1:s0", block_id: "b1", char_start: 6, char_end: 12 }],
+      },
+    ],
+  };
+
+  it("resolves a sentence id to its block's chapter, even in a later chapter", () => {
+    expect(chapterIdForSentence(text, "b1:s0")).toBe("ch-1");
+  });
+
+  it("returns null for a null sentence id (no saved position)", () => {
+    expect(chapterIdForSentence(text, null)).toBeNull();
+  });
+
+  it("returns null for an unknown/stale sentence id instead of throwing", () => {
+    expect(chapterIdForSentence(text, "b99:s0")).toBeNull();
+  });
+});
+
+describe("settings (app-level defaults)", () => {
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(resetStore);
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it("loadSettings GETs /api/settings and stores the result", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      expect(url).toBe("/api/settings");
+      return new Response(JSON.stringify(baseSettings), { status: 200 });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await useReaderStore.getState().loadSettings();
+
+    expect(useReaderStore.getState().settings).toEqual(baseSettings);
+  });
+
+  it("loadSettings records the error instead of throwing on failure", async () => {
+    globalThis.fetch = vi.fn(async () => new Response("boom", { status: 500 })) as unknown as typeof fetch;
+
+    await useReaderStore.getState().loadSettings();
+
+    expect(useReaderStore.getState().settings).toBeNull();
+    expect(useReaderStore.getState().error).toBeTruthy();
+  });
+
+  it("saveSettings PUTs the partial update and replaces settings with the response", async () => {
+    useReaderStore.setState({ settings: baseSettings });
+    const updated = { ...baseSettings, default_voice_id: "af_bella", default_speed: 1.5 };
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      expect(url).toBe("/api/settings");
+      expect(init?.method).toBe("PUT");
+      expect(JSON.parse(String(init?.body))).toEqual({
+        default_voice_id: "af_bella",
+        default_speed: 1.5,
+      });
+      return new Response(JSON.stringify(updated), { status: 200 });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await useReaderStore
+      .getState()
+      .saveSettings({ default_voice_id: "af_bella", default_speed: 1.5 });
+
+    expect(useReaderStore.getState().settings).toEqual(updated);
+  });
+
+  it("saveSettings propagates a failed PUT without touching settings", async () => {
+    useReaderStore.setState({ settings: baseSettings });
+    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ detail: "bad" }), { status: 400 })) as unknown as typeof fetch;
+
+    await expect(useReaderStore.getState().saveSettings({ default_engine_id: "nope" })).rejects.toThrow();
+    expect(useReaderStore.getState().settings).toEqual(baseSettings);
+  });
+});
+
+describe("refreshSynthesisProgress", () => {
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(resetStore);
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const progress = {
+    engine_id: "kokoro",
+    voice_id: "af_heart",
+    total: 10,
+    ready: 3,
+    degraded: 0,
+    failed: 0,
+    pending: 7,
+    synthesizing: 0,
+    fraction: 0.3,
+    per_chapter: [{ chapter_id: "ch1", total: 10, ready: 3 }],
+  };
+
+  it("fetches coverage for the doc's own engine/voice and stores it keyed by doc id", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      expect(url).toBe("/api/docs/doc-a/synthesis");
+      return new Response(JSON.stringify(progress), { status: 200 });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await useReaderStore.getState().refreshSynthesisProgress("doc-a");
+
+    expect(useReaderStore.getState().synthesisProgress["doc-a"]).toEqual(progress);
+  });
+
+  it("merges into synthesisProgress without clobbering other documents' entries", async () => {
+    useReaderStore.setState({ synthesisProgress: { "doc-other": { ...progress, total: 5 } } });
+    globalThis.fetch = vi.fn(
+      async () => new Response(JSON.stringify(progress), { status: 200 }),
+    ) as unknown as typeof fetch;
+
+    await useReaderStore.getState().refreshSynthesisProgress("doc-a");
+
+    const state = useReaderStore.getState().synthesisProgress;
+    expect(state["doc-a"]).toEqual(progress);
+    expect(state["doc-other"].total).toBe(5);
+  });
+
+  it("swallows a failed fetch instead of throwing, leaving prior data in place", async () => {
+    useReaderStore.setState({ synthesisProgress: { "doc-a": progress } });
+    globalThis.fetch = vi.fn(async () => new Response("boom", { status: 500 })) as unknown as typeof fetch;
+
+    await expect(useReaderStore.getState().refreshSynthesisProgress("doc-a")).resolves.toBeUndefined();
+    expect(useReaderStore.getState().synthesisProgress["doc-a"]).toEqual(progress);
+  });
+});
+
+describe("removeDocument clears synthesisProgress for the deleted doc", () => {
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(resetStore);
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it("drops the entry keyed by the deleted doc id", async () => {
+    useReaderStore.setState({
+      documents: [{ ...baseDoc, id: "doc-a" }, { ...baseDoc, id: "doc-b" }],
+      synthesisProgress: {
+        "doc-a": {
+          engine_id: "kokoro", voice_id: "af_heart", total: 1, ready: 1, degraded: 0,
+          failed: 0, pending: 0, synthesizing: 0, fraction: 1, per_chapter: [],
+        },
+        "doc-b": {
+          engine_id: "kokoro", voice_id: "af_heart", total: 2, ready: 0, degraded: 0,
+          failed: 0, pending: 2, synthesizing: 0, fraction: 0, per_chapter: [],
+        },
+      },
+    });
+    globalThis.fetch = vi.fn(async () => new Response(null, { status: 204 })) as unknown as typeof fetch;
+
+    await useReaderStore.getState().removeDocument("doc-a");
+
+    const progress = useReaderStore.getState().synthesisProgress;
+    expect(progress["doc-a"]).toBeUndefined();
+    expect(progress["doc-b"]).toBeDefined();
+  });
+});
+
+describe("chapterSynthesisStatus / chapterSynthesisPercent", () => {
+  it("reports \"none\" for undefined coverage or a chapter with zero chunks", () => {
+    expect(chapterSynthesisStatus(undefined)).toBe("none");
+    expect(chapterSynthesisStatus({ chapter_id: "ch1", total: 0, ready: 0 })).toBe("none");
+    expect(chapterSynthesisPercent(undefined)).toBe(0);
+    expect(chapterSynthesisPercent({ chapter_id: "ch1", total: 0, ready: 0 })).toBe(0);
+  });
+
+  it("reports \"none\" when nothing in the chapter is ready yet", () => {
+    expect(chapterSynthesisStatus({ chapter_id: "ch1", total: 5, ready: 0 })).toBe("none");
+  });
+
+  it("reports \"partial\" with a rounded percent while some but not all chunks are ready", () => {
+    const chapter = { chapter_id: "ch1", total: 3, ready: 1 };
+    expect(chapterSynthesisStatus(chapter)).toBe("partial");
+    expect(chapterSynthesisPercent(chapter)).toBe(33);
+  });
+
+  it("reports \"done\" once every chunk in the chapter is ready", () => {
+    const chapter = { chapter_id: "ch1", total: 4, ready: 4 };
+    expect(chapterSynthesisStatus(chapter)).toBe("done");
+    expect(chapterSynthesisPercent(chapter)).toBe(100);
   });
 });

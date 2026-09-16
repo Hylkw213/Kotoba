@@ -1,0 +1,112 @@
+/** Crisp inline SVG icons for the player bar (replaces the old emoji
+ * glyphs — ▶ ⏸ ⏮ ⏭ rendered inconsistently across platforms/fonts and
+ * looked visually noisy next to the rest of the UI).
+ *
+ * All icons: 20px square, `currentColor`-driven (so button CSS controls
+ * color per state/theme — see `.player-bar > button` / `.player-bar-
+ * toggle` in `styles.css`), `aria-hidden` (the enclosing `<button>` carries
+ * the real `aria-label` — see `PlayerBar.tsx`). Play/pause are solid
+ * (filled) shapes; the transport/volume icons are outlined strokes —
+ * matches the "play/pause filled, the rest subtle" styling called for in
+ * the player-bar redesign.
+ */
+
+export interface IconProps {
+  className?: string;
+}
+
+const SIZE = 20;
+
+function StrokeSvg({
+  className,
+  children,
+}: IconProps & { children: React.ReactNode }): React.ReactElement {
+  return (
+    <svg
+      className={className}
+      width={SIZE}
+      height={SIZE}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {children}
+    </svg>
+  );
+}
+
+export function IconPlay({ className }: IconProps): React.ReactElement {
+  return (
+    <svg
+      className={className}
+      width={SIZE}
+      height={SIZE}
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M7 4.5v15l13-7.5-13-7.5z" />
+    </svg>
+  );
+}
+
+export function IconPause({ className }: IconProps): React.ReactElement {
+  return (
+    <svg
+      className={className}
+      width={SIZE}
+      height={SIZE}
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <rect x="6" y="4.5" width="4" height="15" rx="1" />
+      <rect x="14" y="4.5" width="4" height="15" rx="1" />
+    </svg>
+  );
+}
+
+export function IconPrevChapter({ className }: IconProps): React.ReactElement {
+  return (
+    <StrokeSvg className={className}>
+      <line x1="5" y1="5" x2="5" y2="19" />
+      <polygon points="19 5 8 12 19 19" fill="currentColor" stroke="none" />
+    </StrokeSvg>
+  );
+}
+
+export function IconNextChapter({ className }: IconProps): React.ReactElement {
+  return (
+    <StrokeSvg className={className}>
+      <line x1="19" y1="5" x2="19" y2="19" />
+      <polygon points="5 5 16 12 5 19" fill="currentColor" stroke="none" />
+    </StrokeSvg>
+  );
+}
+
+export function IconVolume({ className }: IconProps): React.ReactElement {
+  return (
+    <StrokeSvg className={className}>
+      <polygon points="4 9 4 15 8 15 13 19 13 5 8 9 4 9" fill="currentColor" stroke="none" />
+      <path d="M16.5 8.5a5 5 0 0 1 0 7" />
+      <path d="M19.5 5.5a9.5 9.5 0 0 1 0 13" />
+    </StrokeSvg>
+  );
+}
+
+export function IconVolumeMuted({ className }: IconProps): React.ReactElement {
+  return (
+    <StrokeSvg className={className}>
+      <polygon points="4 9 4 15 8 15 13 19 13 5 8 9 4 9" fill="currentColor" stroke="none" />
+      <line x1="16" y1="9" x2="22" y2="15" />
+      <line x1="22" y1="9" x2="16" y2="15" />
+    </StrokeSvg>
+  );
+}

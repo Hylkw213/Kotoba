@@ -48,5 +48,66 @@ smoke:
 contract url="http://localhost:8101":
     ./scripts/contract-test.sh {{url}}
 
+# Browser E2E suite (tests/e2e) against a running stack (BASE_URL, default
+# http://localhost:8000). Skips cleanly if the api isn't up or chromium
+# isn't installed. `E2E_ENGINES=1 just e2e` also runs the slow
+# Chatterbox/Qwen3-TTS + voice-upload tests.
+e2e *ARGS:
+    ./scripts/e2e.sh {{ARGS}}
+
 logs:
     docker compose logs -f
+
+# Reclaim disk space: orphaned doc dirs, stale audio (old speed variants /
+# voices no longer in use), stale sidecars, old exports. Dry-run by
+# default — pass `--yes` to actually delete. `just prune -- --export-days 7`
+# for a shorter export retention.
+prune *ARGS:
+    ./scripts/prune.sh {{ARGS}}
+
+# --- Kubernetes (minikube) -------------------------------------------
+# Run the whole stack on a local minikube cluster instead of compose —
+# see README.md's "Running on Kubernetes (minikube)" section. Stop the
+# compose stack first (`docker compose stop`): both paths want the same
+# GPU and host ports. `just k8s-up -- --with-tada --download-models`
+# passes flags through to scripts/minikube-up.sh.
+k8s-up *ARGS:
+    ./scripts/minikube-up.sh {{ARGS}}
+
+# Deletes the `audiobook` namespace; add `-- --delete-cluster` to also
+# `minikube delete` the whole cluster.
+k8s-down *ARGS:
+    ./scripts/minikube-down.sh {{ARGS}}
+
+# Tail logs for one deployment (api, engine-kokoro, engine-chatterbox,
+# engine-qwen3tts, engine-tada). Defaults to api.
+k8s-logs svc="api":
+    kubectl -n audiobook logs -f deployment/{{svc}}
+
+# End-to-end smoke test against the running k8s deployment (pods
+# Ready, GPU reachable inside engine-kokoro's Pod, upload -> synth ->
+# delete, plus the contract test over a port-forward).
+k8s-smoke:
+    ./scripts/k8s-smoke.sh
+
+# Print the fixed NodePort URL for the api Service.
+k8s-url:
+    @echo "http://$(minikube ip):30080"
+
+# Scale every engine Deployment to 0 replicas -- the fast "give the GPU
+# back" path for a shared/gaming machine (see README's "Sharing the GPU
+# with games" note). Frees VRAM immediately, no need to wait for
+# ENGINE_IDLE_UNLOAD_S. `api` stays up (it's CPU-only); only synthesis
+# stops working until `just k8s-gpu-resume`. engine-tada is scaled too if
+# it's deployed (`--with-tada`), ignored otherwise.
+k8s-gpu-free:
+    kubectl -n audiobook scale deployment engine-kokoro engine-chatterbox engine-qwen3tts --replicas=0
+    -kubectl -n audiobook scale deployment engine-tada --replicas=0
+
+# Undo `just k8s-gpu-free` -- scales the engine Deployments back to 1
+# replica. Pods restart cold (MIOpen cache is an ephemeral emptyDir — see
+# README), so the next `/load` on each engine pays the JIT warm-up cost
+# again.
+k8s-gpu-resume:
+    kubectl -n audiobook scale deployment engine-kokoro engine-chatterbox engine-qwen3tts --replicas=1
+    -kubectl -n audiobook scale deployment engine-tada --replicas=1

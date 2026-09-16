@@ -1,0 +1,410 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Engine, GpuStatus, Settings } from "../api/types";
+import { SettingsDialog } from "./SettingsDialog";
+
+// Same `vi.hoisted` + mutable-fixture pattern `EngineVoicePicker.test.tsx`
+// uses -- `SettingsDialog` embeds the real `EngineVoicePicker` (in its
+// "choose" mode, via `onSelect`/`selected`), which itself reads
+// `useReaderStore`/`usePlayer`, so both need mocking here too even though
+// this file is only testing `SettingsDialog`'s own behavior.
+const state = vi.hoisted(() => ({
+  settings: null as Settings | null,
+  engines: [] as Engine[],
+  loadSettings: vi.fn(),
+  saveSettings: vi.fn(),
+}));
+
+vi.mock("../store/reader", () => ({
+  useReaderStore: (selector: (s: typeof state) => unknown) => selector(state),
+}));
+// `EngineVoicePicker` reads the player via `usePlayerOptional()` (returns
+// `null` outside a `PlayerProvider`, rather than throwing like
+// `usePlayer()`) precisely because this dialog is mounted with no
+// `PlayerProvider` ancestor (it's opened from `App.tsx`'s sidebar, not
+// from inside the reader) -- mocked away here the same way
+// `EngineVoicePicker.test.tsx` does.
+vi.mock("../player/PlayerContext", () => ({
+  usePlayerOptional: () => null,
+}));
+
+// `SettingsDialog`'s GPU section polls `GET /api/gpu` (`api.getGpuStatus`)
+// for the budget bar -- mocked here, leaving every other `api/client`
+// export as the real (unused-by-these-tests) implementation, the same
+// `importOriginal` pattern used so a mock added for one endpoint doesn't
+// silently break `EngineVoicePicker`'s own (unmocked, in this file) calls.
+const getGpuStatus = vi.fn<() => Promise<GpuStatus>>(async () => ({
+  available: false,
+  total_mb: null,
+  used_mb: null,
+  budget_mb: null,
+  reserve_mb: 4096,
+  others_mb: null,
+  engines: {},
+  pressure: false,
+}));
+vi.mock("../api/client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../api/client")>();
+  return { ...actual, getGpuStatus: () => getGpuStatus() };
+});
+
+function baseSettings(): Settings {
+  return {
+    default_engine_id: "kokoro",
+    default_voice_id: "af_heart",
+    default_speed: 1.0,
+    default_skip_captions: false,
+    default_skip_footnotes: false,
+    default_skip_tables: false,
+    default_skip_front_matter: true,
+    gpu_mode: "full",
+    vram_reserve_mb: 4096,
+  };
+}
+
+function kokoroEngine(): Engine {
+  return {
+    id: "kokoro",
+    display_name: "Kokoro",
+    coresident: true,
+    default_voice: "af_heart",
+    availability: "ready",
+    loaded: true,
+    warm: true,
+    device: "cuda:0",
+    progress: null,
+    error: null,
+    max_chars: 300,
+    supports_speed: true,
+    timing_source: "native",
+    voice_kind: "preset",
+    license: "Apache-2.0",
+    voices: [
+      { id: "af_heart", name: "Heart" },
+      { id: "af_bella", name: "Bella" },
+    ],
+  };
+}
+
+describe("SettingsDialog", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    state.settings = baseSettings();
+    state.engines = [kokoroEngine()];
+    state.loadSettings = vi.fn();
+    state.saveSettings = vi.fn(async () => baseSettings());
+    getGpuStatus.mockReset();
+    getGpuStatus.mockImplementation(async () => ({
+      available: false,
+      total_mb: null,
+      used_mb: null,
+      budget_mb: null,
+      reserve_mb: 4096,
+      others_mb: null,
+      engines: {},
+      pressure: false,
+    }));
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+    document.body.removeAttribute("data-modal-open");
+  });
+
+  it("seeds the draft from store settings and shows the current voice summary", async () => {
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+
+    expect(state.loadSettings).not.toHaveBeenCalled(); // settings already present, no fetch needed
+    const voiceButton = container.querySelector(".settings-voice-button") as HTMLButtonElement;
+    expect(voiceButton.textContent).toBe("Kokoro · Heart");
+    const speedSelect = container.querySelector("#settings-default-speed") as HTMLSelectElement;
+    expect(speedSelect.value).toBe("1.0");
+  });
+
+  it("fetches settings on open when the store hasn't loaded them yet", async () => {
+    state.settings = null;
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+    expect(state.loadSettings).toHaveBeenCalledTimes(1);
+    expect(container.querySelector(".settings-loading")).toBeTruthy();
+  });
+
+  it("Save sends the unedited draft as-is and closes the dialog", async () => {
+    const onClose = vi.fn();
+    await act(async () => {
+      root.render(<SettingsDialog onClose={onClose} />);
+    });
+
+    const saveButton = container.querySelector(".settings-save") as HTMLButtonElement;
+    await act(async () => {
+      saveButton.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+
+    expect(state.saveSettings).toHaveBeenCalledWith({
+      default_engine_id: "kokoro",
+      default_voice_id: "af_heart",
+      default_speed: 1.0,
+      default_skip_captions: false,
+      default_skip_footnotes: false,
+      default_skip_tables: false,
+      default_skip_front_matter: true,
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("changing the speed select updates what gets saved", async () => {
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+
+    const speedSelect = container.querySelector("#settings-default-speed") as HTMLSelectElement;
+    await act(async () => {
+      speedSelect.value = "2.0";
+      speedSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    const saveButton = container.querySelector(".settings-save") as HTMLButtonElement;
+    await act(async () => {
+      saveButton.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+
+    expect(state.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ default_speed: 2.0 }));
+  });
+
+  it("toggling a skip checkbox updates what gets saved", async () => {
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+
+    const checkboxes = Array.from(container.querySelectorAll<HTMLInputElement>(".settings-skip-toggles input"));
+    const captionsCheckbox = checkboxes.find((c) => c.parentElement?.textContent?.includes("Captions"));
+    expect(captionsCheckbox).toBeTruthy();
+    await act(async () => {
+      captionsCheckbox!.click();
+    });
+
+    const saveButton = container.querySelector(".settings-save") as HTMLButtonElement;
+    await act(async () => {
+      saveButton.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+
+    expect(state.saveSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ default_skip_captions: true }),
+    );
+  });
+
+  it("choosing a different voice via the embedded EngineVoicePicker updates the summary and the saved payload", async () => {
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+
+    const voiceButton = container.querySelector(".settings-voice-button") as HTMLButtonElement;
+    await act(async () => {
+      voiceButton.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    });
+    expect(container.querySelector(".voice-picker")).toBeTruthy();
+
+    // The current engine's card starts expanded already in "choose" mode
+    // (`EngineVoicePicker`'s `expandedId` initializes from `selected.
+    // engineId`, which matches the draft's current engine here) -- no
+    // expand click needed, unlike the default (player-bar) mode.
+    const voiceRows = Array.from(container.querySelectorAll<HTMLButtonElement>(".voice-row-select"));
+    const bellaRow = voiceRows.find((row) => row.textContent?.includes("Bella"));
+    expect(bellaRow).toBeTruthy();
+    await act(async () => {
+      bellaRow!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    });
+
+    // Picker closes itself after selection; the dialog's own summary updates.
+    expect(container.querySelector(".voice-picker")).toBeFalsy();
+    const updatedVoiceButton = container.querySelector(".settings-voice-button") as HTMLButtonElement;
+    expect(updatedVoiceButton.textContent).toBe("Kokoro · Bella");
+
+    const saveButton = container.querySelector(".settings-save") as HTMLButtonElement;
+    await act(async () => {
+      saveButton.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    expect(state.saveSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ default_engine_id: "kokoro", default_voice_id: "af_bella" }),
+    );
+  });
+
+  it("shows an error and does not close when saving fails", async () => {
+    state.saveSettings = vi.fn(async () => {
+      throw new Error("boom");
+    });
+    const onClose = vi.fn();
+    await act(async () => {
+      root.render(<SettingsDialog onClose={onClose} />);
+    });
+
+    const saveButton = container.querySelector(".settings-save") as HTMLButtonElement;
+    await act(async () => {
+      saveButton.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector(".settings-error")?.textContent).toContain("boom");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("renders the three GPU mode options with the current one selected", async () => {
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+
+    const radios = Array.from(
+      container.querySelectorAll<HTMLInputElement>('input[name="gpu-mode"]'),
+    );
+    expect(radios.map((r) => r.value)).toEqual(["full", "shared", "paused"]);
+    expect(radios.find((r) => r.value === "full")?.checked).toBe(true);
+    expect(radios.find((r) => r.value === "shared")?.checked).toBe(false);
+  });
+
+  it("clicking a GPU mode saves it immediately, independent of the Save button", async () => {
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+
+    const sharedRadio = container.querySelector<HTMLInputElement>(
+      'input[name="gpu-mode"][value="shared"]',
+    )!;
+    await act(async () => {
+      sharedRadio.click();
+      await Promise.resolve();
+    });
+
+    expect(state.saveSettings).toHaveBeenCalledWith({ gpu_mode: "shared" });
+    // The dialog must NOT have closed and must not have touched the
+    // per-document-default draft fields (that's the separate Save button).
+    expect(container.querySelector(".modal-overlay")).toBeTruthy();
+  });
+
+  it("shows live VRAM for loaded engines", async () => {
+    state.engines = [{ ...kokoroEngine(), vram_used_mb: 812.4 }];
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+
+    const vram = container.querySelector(".settings-gpu-vram");
+    expect(vram?.textContent).toContain("Kokoro");
+    expect(vram?.textContent).toContain("812 MB");
+  });
+
+  it("does not show a VRAM row when no engine is loaded", async () => {
+    state.engines = [{ ...kokoroEngine(), loaded: false, vram_used_mb: null }];
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+
+    expect(container.querySelector(".settings-gpu-vram")).toBeFalsy();
+  });
+
+  it("renders a budget bar with per-engine segments once GET /api/gpu resolves", async () => {
+    getGpuStatus.mockImplementation(async () => ({
+      available: true,
+      total_mb: 20000,
+      used_mb: 5000,
+      budget_mb: 16000,
+      reserve_mb: 4000,
+      others_mb: 4000,
+      engines: { kokoro: 1000 },
+      pressure: false,
+    }));
+    state.engines = [{ ...kokoroEngine(), loaded: true, vram_used_mb: 1000 }];
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const bar = container.querySelector(".settings-gpu-budget-bar");
+    expect(bar).toBeTruthy();
+    expect(bar?.querySelectorAll(".settings-gpu-budget-seg-engine")).toHaveLength(1);
+    expect(bar?.querySelector(".settings-gpu-budget-seg-others")).toBeTruthy();
+    expect(container.querySelector(".settings-gpu-budget-legend")?.textContent).toContain(
+      "5000 / 16000 MB",
+    );
+  });
+
+  it("shows an unavailable message instead of a bar when the governor is disabled", async () => {
+    // Default `getGpuStatus` mock (see beforeEach) already reports
+    // `available: false` -- covers "no GPU sysfs on this host".
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector(".settings-gpu-budget-unavailable")).toBeTruthy();
+    expect(container.querySelector(".settings-gpu-budget-bar")).toBeFalsy();
+  });
+
+  it("blurring the VRAM-reserve input commits it via saveSettings", async () => {
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+
+    const input = container.querySelector<HTMLInputElement>("#settings-vram-reserve")!;
+    expect(input.value).toBe("4096");
+
+    // React tracks a controlled input's value via a hidden property set by
+    // the native `value` setter -- assigning `input.value = ...` directly
+    // (bypassing that setter, as jsdom's own property does) leaves React
+    // thinking nothing changed, so `onChange` never fires. Go through the
+    // native prototype setter instead, the standard workaround.
+    const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      nativeSetter.call(input, "2048");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      input.dispatchEvent(new Event("focusout", { bubbles: true }));
+      await Promise.resolve();
+    });
+
+    expect(state.saveSettings).toHaveBeenCalledWith({ vram_reserve_mb: 2048 });
+  });
+
+  it("does not call saveSettings on blur when the reserve input is unchanged", async () => {
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+
+    const input = container.querySelector<HTMLInputElement>("#settings-vram-reserve")!;
+    await act(async () => {
+      input.dispatchEvent(new Event("focusout", { bubbles: true }));
+      await Promise.resolve();
+    });
+
+    expect(state.saveSettings).not.toHaveBeenCalled();
+  });
+
+  it("closes on Escape", async () => {
+    const onClose = vi.fn();
+    await act(async () => {
+      root.render(<SettingsDialog onClose={onClose} />);
+    });
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});

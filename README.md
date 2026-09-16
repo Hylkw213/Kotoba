@@ -1,78 +1,671 @@
 # Local Speechify
 
-A fully local "Speechify": upload a PDF, get clean extracted text split
-into segments, synthesized by a locally-running TTS model (your choice of
-engine/voice), and played back in the browser with the spoken text
-highlighted as it plays — streaming audio as soon as the first segments are
-ready. Whole documents can also be exported as an M4B/MP3 audiobook. No
-cloud calls at inference time; everything runs in Docker Compose on your
-own GPU.
+A fully local "Speechify": upload a PDF or EPUB, get clean extracted text
+split into segments, synthesized by a locally-running TTS model (your
+choice of engine/voice), and played back in the browser with the spoken
+text highlighted as it plays — streaming audio as soon as the first
+segments are ready. Whole documents can also be exported as an M4B/MP3
+audiobook. No cloud calls at inference time; everything runs in Docker
+Compose on your own GPU.
 
-Status: **M2** (compose skeleton, engine contract, Kokoro engine, the
-`textpipe` PDF-to-chunks pipeline, and the upload → extract → read flow:
-FastAPI documents API + SSE progress, React reader UI). See `CLAUDE.md`
-for repo conventions and the full implementation plan for the rest of the
-roadmap.
+Status: **M0–M5 done, M6 engine half done** (Kokoro, Chatterbox, and
+Qwen3-TTS all verified end-to-end on a real ROCm GPU; Hume TADA is an
+`experimental`-profile engine with a documented, non-ROCm-specific failure
+— see "Engines" below). See `CLAUDE.md` for repo conventions and
+`PROGRESS.md` for the full milestone-by-milestone handoff (bugs found on
+real hardware, exact verification evidence, open items).
+
+## Prerequisites
+
+- **Docker + Compose v2** (`docker compose version`). Your user needs to be
+  in the `docker` group (`sudo usermod -aG docker $USER`, then log out/in —
+  or `newgrp docker` for just the current shell, which is what's needed in
+  this project's dev sandbox since a `usermod` doesn't retroactively affect
+  already-running shells).
+- **An AMD GPU with ROCm support** (this project was built/verified against
+  gfx1100 — RX 7900 XT/XTX — on ROCm 7.2.4) exposing `/dev/kfd` and
+  `/dev/dri`. Your user needs read/write access to those devices — either
+  they're world-accessible (`ls -l /dev/kfd /dev/dri`; `crw-rw-rw-` means
+  you don't need anything further) or your user needs to be in whichever
+  groups own them (commonly `video` and `render`). `docker-compose.yml`'s
+  `x-rocm` anchor hardcodes `group_add: ["983", "987"]` — those are this
+  project's dev host's `video`/`render` GIDs (`getent group video render`).
+  **If your host's GIDs differ, edit `group_add` in `docker-compose.yml` to
+  match** (`getent group video` / `getent group render` on your machine).
+  No GPU, or a non-AMD GPU? Set `ENGINE_DEVICE=cpu` in `.env` — every engine
+  falls back to CPU (slow, but functional; see "Engines" for what's
+  actually been verified on CPU).
+- Enough disk: the shared base image is ~21 GB, each engine image adds
+  ~1–3 GB on top (see "Images" below), and model weights land in `./models`
+  (see "Model downloads" for per-engine sizes).
 
 ## Quickstart
 
 ```sh
-just up      # builds engines/base, then api + engine-kokoro; starts both
+just build-base   # builds the shared engines/base ROCm+python3.12 image
+just up           # api + engine-kokoro only (the default, lightweight pair)
+just models       # pre-pull model weights for kokoro/chatterbox/qwen3tts
 ```
 
-Then:
+`just up` runs `build-base` for you, so in practice just:
 
 ```sh
-curl localhost:8101/health                       # {"loaded": false, ...}
-curl -X POST localhost:8101/load                  # 202, starts loading in the background
-curl localhost:8101/health                        # poll until "warm": true
-curl -X POST localhost:8101/synthesize \
-    -H 'content-type: application/json' \
-    -d '{"text":"Hello world, this is Kokoro speaking.","voice":"af_heart"}'
-curl localhost:8000/api/engines | python3 -m json.tool
-
-# upload a PDF, poll until extracted, read it back
-curl -F file=@samples/outline.pdf localhost:8000/api/docs
-curl localhost:8000/api/docs/<doc_id>            # poll "status" until "ready"
-curl localhost:8000/api/docs/<doc_id>/chunks | python3 -m json.tool
+just up
 ```
+
+Then open **http://localhost:8000**, upload a PDF or EPUB, and once it's
+extracted press play. Kokoro is the default engine — it's small (<1 GB
+VRAM) and loads in well under a minute.
+
+To bring up the other engines (each is its own Compose service, not
+started by `just up`):
+
+```sh
+docker compose up -d --build engine-chatterbox   # :8102, MIT, 4-6 GB VRAM
+docker compose up -d --build engine-qwen3tts     # :8103, Apache-2.0, 4-8 GB VRAM
+```
+
+Hume TADA sits behind the `experimental` Compose profile (see "Engines"
+below for why) and needs an extra `--profile` flag on every compose
+invocation that should include it:
+
+```sh
+docker compose --profile experimental build engine-tada
+docker compose --profile experimental up -d engine-tada   # :8104
+```
+
+Other `just` recipes: `just down`, `just dev` (api with source mounted +
+`uvicorn --reload`, engine-kokoro unchanged), `just logs`.
 
 For frontend development, run the API as above and the Vite dev server
 separately (`cd apps/web && npm install && npm run dev`) — its dev
 server proxies `/api` to `localhost:8000` (see `apps/web/vite.config.ts`).
 
-Other recipes: `just down`, `just dev` (api with hot reload), `just test`,
-`just models` (pre-pull weights), `just smoke` (end-to-end check), `just
-contract [url]` (engine HTTP contract test, defaults to Kokoro), `just
-logs`.
+## Reader
 
-## First-run notes
+**PDF and EPUB**: both are dropped/uploaded the same way; each document's
+Library entry shows a `PDF`/`EPUB` badge and, for EPUB, "N sections" in
+place of "N pages" (`page_count` there is the EPUB's spine-document count,
+not a print page count).
 
-- **First `/load`** on `engine-kokoro` downloads Kokoro's weights (~0.3 GB)
-  into `./models/hf` and runs a warm-up synthesis so MIOpen's kernel search
-  happens then, not on your first real request. On a cold GPU cache this
-  can take several minutes; subsequent loads are fast (the `miopen_cache`
-  Docker volume persists the kernel search results).
-- **GPU**: engines request `/dev/kfd` + `/dev/dri` and your host's `video`/
-  `render` group GIDs (baked into `docker-compose.yml`'s `x-rocm` anchor —
-  adjust `group_add` there if your host's GIDs differ from `983`/`987`).
-  If ROCm isn't usable in-container, set `ENGINE_DEVICE=cpu` in `.env` as a
-  fallback (copy `.env.example` first).
-- **ROCm wheel choice**: `engines/base/Dockerfile` installs `torch==2.9.1`
-  / `torchaudio==2.9.1` from the `rocm6.4` PyTorch wheel index — verified
-  available for cp312 and matches the plan's pin exactly (no fallback to a
-  different ROCm/torch version was needed).
-- Only `engine-kokoro` and `api` are built/verified so far; `engine-
-  chatterbox`, `engine-qwen3tts`, and `engine-tada` have Dockerfiles staged
-  for later milestones but are not yet buildable end-to-end.
-- The web UI (`apps/web`, React + Vite + TS) is built by `apps/api/Dockerfile`
-  (a `node:26-slim` stage) and served by `api` from `STATIC_DIR`
-  (`/app/static` in the container). It covers the upload → extract → read
-  flow; playback (M3) is a disabled placeholder for now.
-- Playback engines aren't wired to documents yet (that's M3) — `PATCH
-  /api/docs/{id}/settings` persists the choice but doesn't call an engine.
+**Skip toggles**: the player bar has "Skip: Captions / Footnotes / Tables /
+Front matter" checkboxes next to the speed selector. Each toggles a
+per-document setting (`PATCH /api/docs/{id}/settings`) that excludes
+blocks of that kind from playback — toggling one mid-playback doesn't stop
+or rebuffer audio, it just takes effect from the next chunk onward. "Front
+matter" (copyright page, bylines/affiliations, dedication — the `metadata`
+block kind) is **on by default** for new documents, unlike the other three
+toggles, which all default off — so an EPUB doesn't start by reading its
+copyright page aloud.
+
+**Keyboard shortcuts** (active whenever a document is open and the focus
+isn't in a text field):
+
+| Key | Action |
+|---|---|
+| `Space` | Play / pause |
+| `←` / `→` | Previous / next sentence |
+| `Shift+←` / `Shift+→` | Previous / next chapter |
+| `↑` / `↓` | Speed up / down (0.1 steps) |
+| `?` | Toggle this shortcut list |
+
+**OS media controls**: play/pause/chapter-skip/seek±10s also work from hardware media keys, a Bluetooth headset, and Linux MPRIS (`playerctl`), via the browser's Media Session API.
+
+**Default voice**: new documents no longer start with "Choose engine" —
+they pick up an app-level default (`Kokoro · Heart` at 1.0×, front matter
+skipped, out of the box) from `GET /api/settings`, applied once at upload
+time. Change the defaults from the ⚙ Settings button in the sidebar
+header (`PUT /api/settings`): a voice picker for the default engine/voice,
+a default speed selector, and default skip toggles, all applied only to
+documents uploaded *after* the change — a document you're already reading
+keeps its own settings, changeable as always from the player bar.
+
+**GPU sharing**: the same ⚙ Settings dialog has a **GPU** section — Full /
+Shared / Paused, applied immediately (not just to future uploads, unlike
+everything above) — see "GPU sharing" under Configuration below for what
+each mode does. When `paused`, a sticky notice appears in the sidebar
+("Synthesis paused — GPU free for other apps") with a one-click Resume.
+
+**Re-extract**: each Library item has a ↻ button that re-runs text
+extraction against the document's already-stored source file (`POST
+/api/docs/{id}/reextract`) — use it after a `textpipe` improvement to
+rebuild a document's chapters/blocks without delete + re-upload, which
+would otherwise lose its engine/voice/speed/skip settings, reading
+position, and cached audio. Settings are preserved; the reading position
+is kept only if its sentence id still exists in the freshly re-extracted
+text (block/sentence ids are positional, so any change in block
+count/order upstream of it renumbers everything after) and is cleared
+otherwise; cached audio for chunks whose text is unchanged (same
+`text_hash`) stays usable. The item shows `EXTRACTING` until it finishes.
+
+**Export**: the ⬇ Download button opens a dialog to export the whole
+document as an M4B (chapters) or MP3. Exports are always produced at
+1.0× — regardless of the document's live playback speed — since 1.0× is
+cheaper to synthesize (no `ffmpeg atempo` derivation pass) and lossless,
+and every audiobook app already has its own speed control.
+
+## Configuration (`.env`)
+
+Copy `.env.example` to `.env` and adjust. Compose reads `.env`
+automatically for `${VAR}` substitution in `docker-compose.yml`.
+
+| Var | Default | Effect |
+|---|---|---|
+| `ENGINE_DEVICE` | `cuda` | `"cuda"` (ROCm reports itself as the CUDA device API — this is correct, not a typo) or `"cpu"`. Forwarded to every engine container via `x-rocm`'s `environment:` block. |
+| `ENGINE_IDLE_UNLOAD_S` | `900` | Seconds of inactivity before an engine unloads its model (`0` = never). Read by each container's own watchdog (`engines/common/server.py::_EngineState._idle_watchdog`); forwarded to every engine container via `x-rocm`'s `environment:` block. This is a *per-container* timer keyed off `/synthesize` calls, not a `coresident`-aware one — `coresident` (`apps/api/app/engines.yaml`) only affects the API's own arbitration (`EngineManager.acquire`: which *other* loaded engine to evict), never this watchdog, so Kokoro unloads on 900s of inactivity exactly like every other engine. See "GPU sharing" below for `gpu_mode`, the app-level control that's actually aware of Kokoro/coresident. |
+| `HF_HUB_OFFLINE` | `0` | Set to `1` after `just models` has pre-pulled everything, to stop Hugging Face Hub calls at load time. Forwarded to every engine container via `x-rocm`'s `environment:` block. The `api` container is unaffected either way — its own `Dockerfile` hardcodes `HF_HUB_OFFLINE=1` at build time, after prefetching `textpipe`'s sentence-splitter weights, and never touches this var. |
+| `HF_TOKEN` | (empty) | Only needed for `engine-tada`: its LLM tokenizer defaults to the *gated* `meta-llama/Llama-3.2-1B` repo. See "Engines" → TADA below. Forwarded to every engine container (harmless empty default for the others, all of which use fully public weights). |
+
+### GPU sharing
+
+If the GPU is also used for other things (a game, most likely) while this
+app runs, `⚙ Settings` → **GPU** has a `gpu_mode` switch, `PUT
+/api/settings {"gpu_mode": ...}` under the hood (default `"full"`):
+
+- **`full`** — today's default: unbounded background synthesis for every
+  open document, engines unloaded only per `ENGINE_IDLE_UNLOAD_S` above.
+- **`shared`** — background prefetch is capped to a couple of chunks past
+  the reading position, only for the document actually playing (no
+  speculative synthesis for other open documents), and every engine —
+  Kokoro included — unloads after ~60s with no synthesis activity. Use
+  this while gaming: it keeps playback gapless but hands VRAM/compute back
+  quickly whenever you're not actively listening.
+- **`paused`** — no synthesis at all; every loaded engine unloads
+  immediately (this is what actually gets Kokoro to unload right away,
+  unlike waiting out `ENGINE_IDLE_UNLOAD_S`). Already-cached audio keeps
+  playing. The "I'm gaming *now*" switch — flip it before a session
+  starts if you want zero chance of a chunk generating mid-game.
+
+Switching modes takes effect immediately (no restart) and the Settings
+dialog shows each loaded engine's live VRAM usage so you can see what's
+actually held.
+
+**None of this is a hard reservation.** ROCm gives this app no QoS or
+preemption over a game sharing the same device — `shared`/`full` only
+control whether the API *chooses* to run a `/synthesize` call, and while
+one is running it competes for the same compute units a game is using
+for as long as that call takes (seconds, not idle-timer minutes). `paused`
+is the only mode that guarantees zero contention, because it guarantees
+no synthesis call is ever issued in the first place.
+
+## Model downloads
+
+```sh
+just models
+```
+
+Pre-pulls weights into `./models/hf` for every engine whose image has been
+built (skips ones that aren't — see `scripts/download-models.sh`).
+Approximate sizes:
+
+| Engine | Weights |
+|---|---|
+| Kokoro | ~0.3 GB |
+| Chatterbox | ~4 GB (Turbo checkpoint) + ~0.36 GB (`wav2vec2-base-960h`, shared forced-aligner used by every non-Kokoro engine) |
+| Qwen3-TTS | ~4–8 GB (`Qwen3-TTS-12Hz-1.7B-CustomVoice`) |
+| Hume TADA | **gated** — needs `HF_TOKEN` from an HF account that has accepted the Llama 3.2 Community License at https://huggingface.co/meta-llama/Llama-3.2-1B, *and* its image must be built first (`docker compose --profile experimental build engine-tada`); a prefetch failure here only logs a warning, it doesn't abort the script for the other engines. See PROGRESS.md's M6 section for the exact 401 and repo-id gotchas found getting this far. |
+
+Once everything you need is pulled, set `HF_HUB_OFFLINE=1` in `.env` (see
+"Configuration" above) to guarantee no engine container makes a network
+call at load time.
+
+## Engines
+
+All engine containers speak one shared HTTP contract (`/health /info
+/voices /load /unload /synthesize`, implemented once in
+`engines/common/server.py`) and self-unload after `ENGINE_IDLE_UNLOAD_S` of
+idleness (Kokoro excepted — it's coresident and stays loaded). The API
+arbitrates GPU access: acquiring one non-coresident engine unloads any
+other, so only one heavy engine is ever resident at a time (Kokoro can
+share VRAM alongside it).
+
+| Engine | License | VRAM (loaded) | Voices | Max chunk | Word timings | Port |
+|---|---|---|---|---|---|---|
+| **Kokoro-82M** | Apache-2.0 | <1 GB | 54 presets (`af_heart`, `am_michael`, …) | 300 chars | native | 8101 |
+| **Chatterbox Turbo** | MIT | ~3.4–3.7 GB | zero-shot from a 5–10 s reference clip: 4 shipped CC0-provenance clips (see `engines/chatterbox/VOICES.md`) + user uploads | 300 chars | forced-aligned (CTC, `wav2vec2-base-960h`) | 8102 |
+| **Qwen3-TTS-12Hz-1.7B-CustomVoice** | Apache-2.0 | ~4.45–4.56 GB | 2 presets: `Ryan`, `Aiden` | 300 chars | forced-aligned | 8103 |
+| **Hume TADA-1B** | code MIT / weights under the Llama 3.2 Community License | ~2.5 GB (expected — never actually loaded, see below) | reference clip (2 shipped clips + user uploads) | 300 chars | forced-aligned | 8104, `experimental` profile |
+
+VRAM figures are measured (`torch.cuda.memory_allocated` via `/health`) on
+the dev host's RX 7900 XT — see `PROGRESS.md`'s M5/M6 sections for the raw
+readings and RTF (realtime factor) numbers per engine.
+
+**Hume TADA is experimental and, as shipped, fails to load**: its LLM
+backbone's tokenizer defaults to the gated `meta-llama/Llama-3.2-1B` repo,
+which 401s without an `HF_TOKEN` from an account that has accepted that
+model's license. This was confirmed to *not* be a ROCm/AMD issue (identical
+401 on `ENGINE_DEVICE=cpu`, before any GPU code runs). To unblock: accept
+the license at https://huggingface.co/meta-llama/Llama-3.2-1B, generate a
+token, set `HF_TOKEN=hf_...` in `.env`, then
+`docker compose --profile experimental up -d --build engine-tada` and
+retry `POST :8104/load`. Until then, `scripts/contract-test.sh
+http://localhost:8104` passes the 6/9 tests that don't need a loaded model
+and fails the 3 that do — that's the expected, documented state, not a
+regression.
+
+## Where data lives
+
+```
+data/app.sqlite                         # SQLite DB (WAL mode) — documents, chunk_audio, jobs
+data/docs/<doc_id>/source.pdf|source.epub
+data/docs/<doc_id>/text.json            # extracted chapters/blocks/sentences
+data/docs/<doc_id>/chunks.json          # TTS-ready chunks + text_hash per chunk
+data/docs/<doc_id>/extract.log
+data/docs/<doc_id>/audio/<engine>/<voice>/<speed>/<chunk_id>.opus + .json
+data/docs/<doc_id>/exports/<export_id>.m4b|.mp3
+
+models/hf/                              # Hugging Face cache (HF_HOME), shared by every engine
+models/voices/<engine>/<voice_id>.wav   # user-uploaded reference-clip voices
+```
+
+`data/` and `models/` are bind-mounted from the repo root (see
+`docker-compose.yml`) — both survive `docker compose down`/`up` and any
+image rebuild.
+
+## Tests
+
+- `just test` — `packages/textpipe` pytest (once present), `apps/api`
+  pytest, `apps/web` `npm run test`.
+- `just contract [url]` — the engine HTTP contract test suite against any
+  running `engines/*` container. Defaults to Kokoro on `:8101`; e.g. `just
+  contract http://localhost:8102` for Chatterbox.
+- `just smoke` — end-to-end: brings up `api` + `engine-kokoro`, uploads
+  `samples/outline.pdf`, polls extraction, synthesizes the first chunk,
+  `ffprobe`-asserts it's valid Opus audio with a word-level sidecar, then
+  cleans the doc up. Can also run against an already-running server:
+  `API_URL=http://localhost:8010 ENGINE_URL=http://localhost:8101
+  ./scripts/smoke.sh`.
+- `just prune [--yes] [--export-days N] [--data-dir DIR]` — reclaims disk
+  space under `./data`: orphaned doc directories, stale audio (old speed
+  variants, and voices no longer in use by any document), stale sidecars
+  (after a re-extraction changes chunk text), and exports older than
+  `--export-days` (default 30). **Dry-run by default** — prints what it
+  would delete and the total bytes reclaimed; pass `--yes` to actually
+  delete. Safe to run anytime the stack is up or down (it only touches
+  files and the SQLite DB directly, no HTTP calls). Data written by the
+  containers is root-owned; if deletions fail due to permission errors,
+  run `sudo just prune --yes` or `docker compose exec api sh -c 'rm -rf /data/docs/<id>'`.
+
+## Running on Kubernetes (minikube)
+
+Everything above runs on `docker compose`. The same stack also runs on a
+local single-node minikube cluster (`k8s/`) — useful for testing the app
+the way it'd run on a real cluster, without changing anything about the
+compose path (`just up` keeps working exactly as documented above).
+
+**Compose and k8s must not run the GPU engines at the same time** — both
+want the same `/dev/kfd`/`/dev/dri` and, for Kokoro specifically, the same
+host port. Before `just k8s-up`, stop compose: `docker compose stop` (or
+`just down`). Bring compose back with `docker compose up -d api
+engine-kokoro engine-chatterbox engine-qwen3tts` (or `just up`) when
+you're done with k8s.
+
+### Prerequisites
+
+- Docker images already built on the host (`just build-base && docker
+  compose build`, or however you normally build) — `just k8s-up` loads
+  *existing* images into the cluster, it doesn't build them.
+- `minikube` and `kubectl` — `just k8s-up` installs both as user binaries
+  into `~/.local/bin` (no sudo) the first time, pinned to specific
+  versions with checksum verification. `kubectl kustomize` is used for
+  manifest rendering, so no separate `kustomize` binary is needed.
+- The same ROCm-capable AMD GPU + kernel driver compose already needs.
+
+### Bring it up
+
+```sh
+docker compose stop                  # free the GPU + ports for k8s
+just k8s-up                          # core stack: api + kokoro/chatterbox/qwen3tts
+just k8s-up -- --with-tada           # also deploy engine-tada (experimental)
+just k8s-up -- --download-models     # also run the model-prefetch Jobs (fresh cluster, empty ./models)
+```
+
+`scripts/minikube-up.sh` is idempotent: `minikube start --driver=docker
+--container-runtime=docker --cpus=12 --memory=24g --disk-size=120g --mount
+--mount-string="<repo>:/repo"` brings the repo's `./data`, `./models`, and
+`./samples` into the node at `/repo/*` (one mount covers all three), then
+it verifies `/dev/kfd`/`/dev/dri` are visible inside the node and fails
+loudly if not, `minikube image load`s the already-built images (skipping
+any already present, ~30 GB the first time — it prints progress), and
+applies `k8s/overlays/minikube` (or `k8s/overlays/minikube-tada`) via
+`kubectl apply -k`.
+
+Reach the UI:
+
+```sh
+kubectl port-forward -n audiobook svc/api 8000:8000   # http://localhost:8000, same as compose
+# or, the fixed NodePort:
+just k8s-url                                          # prints http://$(minikube ip):30080
+```
+
+Other recipes: `just k8s-logs [deployment]` (default `api`), `just
+k8s-smoke` (see below), `just k8s-down` (deletes the `audiobook` namespace,
+leaves the cluster running — add `-- --delete-cluster` to `minikube
+delete` it entirely).
+
+### How manifests are laid out
+
+```
+k8s/base/                    namespace, api Deployment+Service, one
+                              Deployment+Service per verified engine
+                              (kokoro/chatterbox/qwen3tts)
+k8s/base/engines/tada/        engine-tada, its own kustomization — NOT in
+                              k8s/base/kustomization.yaml's resource list,
+                              mirrors compose's `experimental` profile
+k8s/base/jobs/                model-prefetch Jobs (one per engine, same
+                              split as scripts/download-models.sh) — not
+                              applied by default
+k8s/overlays/minikube/        = base, as-is (the default `just k8s-up` target)
+k8s/overlays/minikube-tada/   = minikube overlay + engine-tada
+```
+
+Design choices worth knowing about:
+
+- **hostPath volumes directly, no PV/PVC.** A single-node cluster with one
+  producer and one consumer per path gets nothing from the extra
+  indirection of a PersistentVolume/PersistentVolumeClaim pair — every
+  Deployment just mounts `hostPath: /repo/data` or `/repo/models`
+  (`DirectoryOrCreate`), the same directories compose bind-mounts.
+- **No AMD device plugin — `privileged: true` instead, deliberately, so
+  the GPU stays shared.** minikube's docker-driver node container itself
+  runs `--privileged`, and a `--privileged docker run` on this host sees
+  `/dev/kfd` and `/dev/dri` with no extra flags (verified directly:
+  `docker run --rm --privileged alpine ls -l /dev/kfd /dev/dri`). A
+  `privileged: true` engine Pod inherits that the same way, so no device
+  plugin, no explicit `/dev/kfd`/`/dev/dri` volume mount, and — this is
+  intentional, not just simplicity — **no `amd.com/gpu` resource request
+  or limit anywhere in `k8s/base/engines/*.yaml`.** ROCm has no
+  k8s-level GPU partitioning/isolation primitive the way Kubernetes'
+  device-plugin resource model implies; requesting a device resource
+  would only make the *scheduler* pretend it can allocate/exclude access
+  to the GPU, when in reality every process on the host (including a game
+  running directly on the host, outside k8s entirely) shares the one
+  physical device cooperatively regardless of what k8s thinks. Since this
+  machine's GPU is also used for gaming while the app runs, hostPath-style
+  shared access — no resource accounting, nothing that could look like an
+  exclusive claim — is the correct model here, not a limitation to fix
+  later. See "Sharing the GPU with games" below for the practical
+  consequences and controls. `group_add: ["983","987"]` becomes
+  `securityContext.supplementalGroups`, `shm_size: 8g` becomes an
+  `emptyDir{medium: Memory, sizeLimit: 8Gi}` at `/dev/shm`, and the rest of
+  `x-rocm`'s env vars are copied onto each engine container verbatim.
+- **`ENGINE_URL_<ID>` env overrides, not the baked-in `engines.yaml`.**
+  `apps/api/app/config.py::load_engine_configs` already supports
+  overriding each engine's URL via env var — the api Deployment sets all
+  four, pointing at the in-namespace Service DNS names
+  (`http://engine-kokoro:8101`, etc.) — so nothing in `apps/api/app/**`
+  needed to change for k8s at all. (They happen to equal the hostnames
+  already in `engines.yaml`, since Service names mirror compose's service
+  names, but the override makes that coincidental, not load-bearing.)
+- **`strategy: Recreate`, not `RollingUpdate`, everywhere.** The api
+  Deployment owns a single hostPath-backed SQLite file two Pods must never
+  write concurrently; the engine Deployments own the GPU, which only one
+  Pod can hold at a time. Both cases want the old Pod fully gone before
+  the new one starts.
+- **`imagePullPolicy: Never` everywhere.** Images are preloaded via
+  `minikube image load` — there's no registry involved and no in-cluster
+  build step.
+- **`ENGINE_IDLE_UNLOAD_S=300` in this overlay, not compose's `900`
+  default.** `k8s/overlays/minikube/patches/idle-unload-*.yaml` turns it
+  down for all three core engines (and `minikube-tada`'s
+  `idle-unload-tada.yaml` for TADA) via a strategic-merge patch on each
+  engine Deployment's `env`. See "Sharing the GPU with games" below.
+- **MIOpen kernel-search cache is an ephemeral `emptyDir`, not persisted.**
+  Compose has a named `miopen_cache` volume that survives container
+  recreation; the k8s manifests don't carry an equivalent, so a Pod
+  restart re-pays the JIT kernel-search cost on next load (see the
+  Troubleshooting section's "first GPU synth is slow" note above — the
+  first `/load` after any engine Pod restart will be slow again).
+
+### Iterating
+
+Rebuilding an image on the host doesn't automatically reach the cluster —
+reload and restart it:
+
+```sh
+docker compose build api                     # or engine-kokoro, etc.
+minikube image load audiobook-api:latest
+kubectl -n audiobook rollout restart deployment/api
+```
+
+(`just k8s-up -- --skip-images` re-applies manifests without touching
+images at all, for quick YAML-only iteration.)
+
+### Model download as a Job
+
+For a cluster whose `./models` is genuinely empty (this host's `./models`
+already has everything, so this isn't needed here, but the whole point of
+"fully containerised from start to end" is that it doesn't have to be):
+`just k8s-up -- --download-models` runs `k8s/base/jobs/download-models.yaml`
+— one `batch/v1` Job per engine, each using that engine's own image so
+`python -m common.prefetch` (see `engines/common/prefetch.py`) sees the
+packages it actually needs, writing into the same `models` hostPath every
+Deployment mounts. `engine-tada`'s prefetch (`download-models-tada.yaml`)
+is opt-in via `--with-tada`, same as compose's script.
+
+### Sharing the GPU with games
+
+This deployment assumes the GPU is *not* dedicated to the app — the same
+machine games on it while `just k8s-up` is running. Nothing here reserves
+the device (see "No AMD device plugin" above); the controls available are
+cooperative, not exclusive:
+
+- **VRAM held per engine, once loaded:** Kokoro < 1 GB, Chatterbox
+  ~3.5 GB, Qwen3-TTS ~4.5 GB. Idle (nothing ever `/load`ed, or after an
+  idle-unload/scale-to-0), an engine Pod holds ~0 VRAM of its own — what
+  `/sys/class/drm/card1/device/mem_info_vram_used` reports at that point
+  is other processes' usage (desktop compositor, a game, etc.), not this
+  app's.
+- **Idle-unload reclaims VRAM automatically after 300s.** Every engine
+  container runs its own idle watchdog
+  (`engines/common/server.py::_EngineState._idle_watchdog`, reading
+  `ENGINE_IDLE_UNLOAD_S`) that calls the backend's `unload()` — which
+  frees the model and calls `torch.cuda.empty_cache()` — after that many
+  idle seconds since the last `/synthesize` call. This overlay sets it to
+  `300` (5 min) instead of compose's `900` default, so VRAM comes back
+  faster when you switch to a game. **Verified finding, worth flagging to
+  whoever owns `apps/api`/`engines`:** despite Kokoro being
+  `coresident: true` in `apps/api/app/engines.yaml` and a code comment
+  elsewhere describing coresident engines as unload-exempt, nothing in
+  `engines/common/server.py` actually special-cases `coresident` — that
+  flag is consulted only by the API's own arbitration logic
+  (`apps/api/app/services/engines.py`, deciding which *other* engine to
+  evict when switching), never inside the engine container's own idle
+  watchdog. In practice Kokoro unloads on idle exactly like every other
+  engine (confirmed: `_touch()` — the only thing that resets the idle
+  clock — is called from `/synthesize` and post-load, never from
+  `/health`, so periodic health polling does not keep it warm either).
+  This doc doesn't change that behavior (out of scope here — no
+  `apps/api/app/**` or `engines/**` edits); noted so it doesn't quietly
+  become "assumed exempt" when it isn't in the current code.
+- **Fast, immediate "give the GPU back":**
+  ```sh
+  just k8s-gpu-free      # scales engine-kokoro/chatterbox/qwen3tts (+tada) to 0 replicas
+  just k8s-gpu-resume    # scales them back to 1
+  ```
+  or by hand: `kubectl scale deploy/engine-kokoro --replicas=0 -n
+  audiobook` (and similarly per engine). This is immediate — no need to
+  wait out the 300s idle window — and drops VRAM back to baseline because
+  the Pod (and its ROCm context) is gone entirely, not just idled. `api`
+  stays up throughout (it's CPU-only); the reader UI keeps working, only
+  synthesis fails until you `k8s-gpu-resume`. **Verified on this host**:
+  see "Verification (this run)" below for the before/after
+  `mem_info_vram_used` numbers.
+- **What this does *not* solve: compute contention while synthesis is
+  actually running.** Idle-unload and scale-to-0 only help when nothing
+  is being synthesized. A chunk actively generating on the GPU competes
+  for the same shading/compute units a game is using and will cost frame
+  rate for as long as that one `/synthesize` call runs (seconds, not
+  idle-watchdog-scale minutes) — there's no k8s-level fix for that
+  (cooperative scheduling only, per the "No AMD device plugin" note
+  above). A "pause synthesis" control in the app itself would be the
+  right fix and is being added separately (another agent's scope, not
+  this k8s work) — until then, `just k8s-gpu-free` is the blunt
+  workaround if a game is about to start and you don't want any chance of
+  a background chunk generating mid-session.
+
+### Verification (this run)
+
+Verified end to end on this host — compose stopped first
+(`docker compose stop`), restored after
+(`docker compose up -d api engine-kokoro engine-chatterbox
+engine-qwen3tts`). Real output, not a rehearsed happy path — one real
+issue was hit and fixed along the way (see the CoreDNS note below).
+
+- **`just k8s-up` from a stopped cluster**: minikube started clean
+  (`--cpus=12 --memory=24g --disk-size=120g --mount
+  --mount-string=<repo>:/repo`), `/dev/kfd`+`/dev/dri` confirmed visible
+  in the node, all four images loaded (`audiobook-api` 21s,
+  `audiobook-engine-kokoro` 1m25s, `-chatterbox` 2m14s, `-qwen3tts`
+  4m08s — later ones faster per GB thanks to shared base layers already
+  present), manifests applied, and all four Deployments reached
+  `Running`/`1/1 Ready`:
+  ```
+  NAME                                 READY   STATUS    RESTARTS   AGE
+  api-795f578f55-nwhbt                 1/1     Running   0          41s
+  engine-chatterbox-7bf4b47865-69jxc   1/1     Running   0          41s
+  engine-kokoro-6df4997bf6-vgf9v       1/1     Running   0          41s
+  engine-qwen3tts-7fdd4bf558-zwhps     1/1     Running   0          41s
+  ```
+- **Found and fixed: broken external DNS inside the cluster.** The first
+  `scripts/k8s-smoke.sh` run failed at `POST /load` on Kokoro —
+  `misaki`'s load path hits `raw.githubusercontent.com` and that lookup
+  hard-failed (`NameResolutionError`). Root cause, confirmed by hand:
+  minikube's node `/etc/resolv.conf` points at the docker-embedded
+  resolver for the `minikube` network (`192.168.49.1`), which SERVFAILed
+  on *every* external hostname on this host (`google.com` included) even
+  though the host itself resolves fine and the same node can resolve
+  everything correctly by querying a public resolver directly
+  (`nslookup raw.githubusercontent.com 8.8.8.8` worked from `minikube
+  ssh`). Likely a docker-embedded-DNS-vs-systemd-resolved interaction
+  specific to this host's `resolv.conf` setup, not a minikube bug per
+  se. `scripts/minikube-up.sh` now detects this (`minikube ssh --
+  getent hosts raw.githubusercontent.com`) on every run and, only if it's
+  actually broken, patches `kube-system/coredns`'s Corefile to `forward .
+  1.1.1.1 1.0.0.1 8.8.8.8` instead of `/etc/resolv.conf` and restarts
+  CoreDNS — a no-op on a host where this isn't an issue. After the patch,
+  `kubectl exec` into the Kokoro pod confirmed
+  `socket.gethostbyname('raw.githubusercontent.com')` resolves, and the
+  smoke test's `/load` succeeded on the next run.
+- **`scripts/k8s-smoke.sh`, full run, real output:**
+  ```
+  ==> GET /api/health
+  {"status":"ok","engines":{"kokoro":"error","chatterbox":"ready","qwen3tts":"idle","tada":"unreachable"}}
+  kokoro reachable per /api/health: OK
+  ==> POST /load on engine-kokoro (via port-forward, direct engine URL)
+  ==> polling engine /health until status=ready
+  status=ready device=cuda
+  ==> proving the GPU is really in use inside the engine-kokoro Pod
+  pod=engine-kokoro-6df4997bf6-vgf9v
+  torch.cuda.is_available(): True
+  torch.cuda.get_device_name(0): AMD Radeon Graphics
+  ==> uploading samples/outline.pdf -> doc_id=doc-0150607a2d4d
+  ==> polling for extraction to finish -> status=ready
+  ==> reading first chunk id -> chunk-00000
+  ==> polling .../audio/chunk-00000.opus?e=kokoro&v=af_heart&s=1.0 until 200
+  opus ready (200), 10361 bytes
+  ==> deleting document doc-0150607a2d4d -> delete OK
+  ==> running contract test against in-cluster engine-kokoro (via port-forward)
+  9 passed in 1.84s
+  ==> k8s-smoke OK
+  ```
+  (`kokoro: "error"` in that first `/api/health` line is a stale cached
+  poll from the earlier failed `/load` attempt before the DNS fix — it
+  self-corrected to `ready` within the API's next 10s poll cycle, well
+  before the test needed it.)
+- **Playwright, standalone script (not part of `tests/e2e`) against the
+  port-forwarded UI** (`kubectl -n audiobook port-forward svc/api
+  18000:8000`): uploaded `samples/outline.pdf` through the real
+  `#upload-input`, clicked `.player-bar-toggle`, confirmed
+  `playback_state` reached `playing`, and watched `.current-word` advance
+  through 8 distinct words in reading order (`Chapter`, `The`,
+  `Discovery`, `1999`, `Dr.`, `Alvarez`, `cataloguing`, `old`) within the
+  poll window — same assertion as
+  `tests/e2e/test_playback.py::test_play_and_highlight`, reused without
+  modifying that suite.
+- **GPU-sharing verification — VRAM before/after `just k8s-gpu-free`**,
+  measured via `/sys/class/drm/card1/device/mem_info_vram_used` on the
+  host (Kokoro and Chatterbox loaded at the "before" snapshot):
+  ```
+  before (kokoro + chatterbox loaded): 10431053824 bytes  (~9.7 GiB)
+  after  (just k8s-gpu-free):           1403510784 bytes  (~1.3 GiB)
+  ```
+  ~8.4 GiB freed, and the "after" figure matches this host's baseline
+  VRAM use with no engine loaded at all (~1.3 GiB, measured separately —
+  desktop compositor etc., not this app). `just k8s-gpu-resume`
+  afterwards brought all three engine Pods back to `Running`/`1/1 Ready`
+  within ~20s. Both recipes' underlying `kubectl scale` commands were run
+  directly too, not just through `just`, with the same result.
+
+Known limitations:
+
+- **The CoreDNS forward-target patch above is host-specific and not
+  fully idempotent across `minikube delete` cycles** — it's reapplied by
+  `scripts/minikube-up.sh` every run (detected, not assumed), but it does
+  mean a brand-new cluster on a host with this same DNS quirk needs that
+  first `k8s-up` run to notice and fix it before any engine's `/load`
+  that touches the network (first real Kokoro/Chatterbox/Qwen3-TTS load
+  on a from-scratch `./models`) will succeed. Already-cached models
+  (`HF_HUB_OFFLINE=1`, or this host's pre-populated `./models`) are
+  largely unaffected since they don't need the network at load time
+  *except* for Kokoro's `misaki` GitHub lookup specifically, which isn't
+  a Hugging Face call and isn't skipped by `HF_HUB_OFFLINE`.
+- `--mount` (the `/repo` 9p-ish mount) adds real syscall overhead vs. a
+  native volume — fine for this workload (mostly large sequential reads:
+  model weights, audio writes), not benchmarked for anything more
+  demanding.
+- Only one GPU-resident engine at a time is realistic on this hardware —
+  same as compose. The k8s manifests don't add any cross-Pod GPU
+  arbitration beyond what `engines/common/server.py`'s idle-unload already
+  does; see "Sharing the GPU with games" above for what *is* provided
+  (idle-unload tuned to 300s, `just k8s-gpu-free`/`k8s-gpu-resume`) and
+  its limits (no help during an in-flight `/synthesize` call).
+- TADA (`--with-tada`) still needs `HF_TOKEN` from an HF account that
+  accepted the Llama 3.2 license for most setups, and remains unverified
+  on ROCm per `PROGRESS.md`'s M6 section regardless of k8s vs. compose.
+  Not deployed or exercised in this verification run.
+
+## Troubleshooting
+
+- **`docker: permission denied`** despite being in the `docker` group:
+  group membership is read at login/shell-start, so a `usermod -aG docker`
+  doesn't affect shells opened before it. Either log out and back in, or
+  run `newgrp docker` (drops you into a subshell with the new group active)
+  before any `docker`/`just` commands.
+- **GPU not detected / `torch.cuda.is_available()` is `False` in a
+  container**: check `/dev/kfd` and `/dev/dri` exist and are accessible
+  (see "Prerequisites" above re: `group_add` GIDs); as a fallback, set
+  `ENGINE_DEVICE=cpu` in `.env`.
+- **First GPU synth is very slow (tens of seconds to minutes)**: MIOpen
+  JIT-compiles and searches for the fastest GPU kernels the first time it
+  sees a given op/shape. `MIOPEN_FIND_MODE=FAST` (already set by
+  `x-rocm`) plus the persisted `miopen_cache` Docker volume mean this only
+  really costs you once — subsequent `/load`s reuse the cached search
+  results and warm up in well under a minute. `POST /load` always runs a
+  warm-up synthesis for exactly this reason (so the cost lands there, not
+  on a user's first real chunk).
+- **`miopenStatusUnknownError` on gfx1100**: seen (and fixed) during
+  development — MIOpen JIT-compiles a dropout kernel for any `nn.LSTM`
+  with `dropout>0`, and that kernel `#include`s rocrand headers the PyTorch
+  ROCm wheel doesn't ship. The fix (zeroing any nonzero `LSTM.dropout`
+  after `.eval()`, a no-op in eval mode) is already applied everywhere an
+  `nn.LSTM` shows up (`engines/kokoro`, `engines/chatterbox`'s voice
+  encoder) — if a *new* engine hits this, apply the same fix there.
+- **`OfflineModeIsEnabled` / a 401 talking to Hugging Face when you thought
+  everything was cached**: double-check `HF_HUB_OFFLINE=1` is actually set
+  in `.env` and the container was recreated (`docker compose up -d
+  <service>`) after setting it. If it's set and you still see this with
+  Qwen3-TTS specifically: its
+  `from_pretrained()` wrapper calls `huggingface_hub.model_info()` over the
+  network to detect a base Mistral tokenizer *unless* it's handed an
+  already-resolved local directory — `engines/qwen3tts/engine.py`'s
+  `load()` already resolves the repo id via `snapshot_download()` first to
+  avoid this; if you're seeing it, check that fix is actually in the image
+  you built (`docker compose build engine-qwen3tts`).
+- **TADA won't load**: see "Engines" → Hume TADA above — this is almost
+  certainly the gated `meta-llama/Llama-3.2-1B` tokenizer, not a bug.
 
 ## Layout
 
-See `CLAUDE.md` for conventions and the plan's "Repository layout" section
-for the full module map.
+See `CLAUDE.md` for repo conventions and the implementation plan's
+"Repository layout" section for the full module map.

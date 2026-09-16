@@ -1,0 +1,101 @@
+# Containerised equivalent of scripts/download-models.sh, for a cluster
+# that has never had `./models` populated on the host: one Job per
+# buildable engine, each running that engine's own image so
+# `python -m common.prefetch` sees exactly the packages/weights that
+# engine actually needs (see engines/common/prefetch.py). Writes into the
+# shared `models` hostPath (/repo/models on the node -- the same directory
+# `docker compose`'s `just models` populates), so prefetched weights are
+# visible to compose too.
+#
+# Not part of k8s/base/kustomization.yaml's default resource list --
+# apply explicitly (`scripts/minikube-up.sh --download-models`, or by hand
+# with `kubectl apply -f k8s/base/jobs/download-models.yaml -n audiobook`)
+# since models already exist on this host. Jobs are immutable once
+# created, so re-running deletes any prior Job of the same name first
+# (see scripts/minikube-up.sh).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: download-models-kokoro
+  namespace: audiobook
+spec:
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: prefetch
+          image: audiobook-engine-kokoro:latest
+          imagePullPolicy: Never
+          command: ["python", "-m", "common.prefetch"]
+          env:
+            - name: ENGINE_MODULE
+              value: engine_kokoro.engine
+            - name: HF_HOME
+              value: /models/hf
+          volumeMounts:
+            - name: models
+              mountPath: /models
+      volumes:
+        - name: models
+          hostPath:
+            path: /repo/models
+            type: DirectoryOrCreate
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: download-models-chatterbox
+  namespace: audiobook
+spec:
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: prefetch
+          image: audiobook-engine-chatterbox:latest
+          imagePullPolicy: Never
+          command: ["python", "-m", "common.prefetch"]
+          env:
+            - name: ENGINE_MODULE
+              value: engine_chatterbox.engine
+            - name: HF_HOME
+              value: /models/hf
+          volumeMounts:
+            - name: models
+              mountPath: /models
+      volumes:
+        - name: models
+          hostPath:
+            path: /repo/models
+            type: DirectoryOrCreate
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: download-models-qwen3tts
+  namespace: audiobook
+spec:
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: prefetch
+          image: audiobook-engine-qwen3tts:latest
+          imagePullPolicy: Never
+          command: ["python", "-m", "common.prefetch"]
+          env:
+            - name: ENGINE_MODULE
+              value: engine_qwen3tts.engine
+            - name: HF_HOME
+              value: /models/hf
+          volumeMounts:
+            - name: models
+              mountPath: /models
+      volumes:
+        - name: models
+          hostPath:
+            path: /repo/models
+            type: DirectoryOrCreate

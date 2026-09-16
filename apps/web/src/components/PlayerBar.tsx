@@ -1,14 +1,38 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useReaderStore } from "../store/reader";
 import { useAudioStore } from "../store/audio";
 import { usePlayer } from "../player/PlayerContext";
+import type { PlayerApi } from "../player/PlayerContext";
+import { SPEED_MIN, SPEED_MAX, SPEED_STEP } from "../player/constants";
 import { ExportDialog } from "./ExportDialog";
+import { EngineVoicePicker } from "./EngineVoicePicker";
+import { availabilityReason, shortReason } from "./engineAvailability";
+import { IconNextChapter, IconPause, IconPlay, IconPrevChapter, IconVolume, IconVolumeMuted } from "./icons";
+import { GPU_MODE_OPTIONS } from "./gpuMode";
 import type { PlaybackState } from "../store/audio";
+import type { DocumentSettingsUpdate, GpuMode } from "../api/types";
 
-const SPEED_MIN = 0.8;
-const SPEED_MAX = 3.0;
-const SPEED_STEP = 0.1;
 const WORDS_PER_MINUTE = 155;
+
+/** How long `buffering` has to persist, while the doc's active engine
+ * reports `unreachable`/`error`, before the bar names the reason instead
+ * of the generic "Buffering — synthesizing…" — long enough that a normal
+ * first-chunk synth (a few seconds) never shows it. */
+const LONG_BUFFERING_MS = 20_000;
+
+type SkipField = "skip_captions" | "skip_footnotes" | "skip_tables" | "skip_front_matter";
+
+const SKIP_TOGGLES: Array<{ field: SkipField; label: string }> = [
+  { field: "skip_captions", label: "Captions" },
+  { field: "skip_footnotes", label: "Footnotes" },
+  { field: "skip_tables", label: "Tables" },
+  // Copyright page / bylines-affiliations / dedication ("metadata" blocks)
+  // -- see `player/textIndex.ts`'s `isBlockSkipped`. Defaults on (see
+  // `Document.skip_front_matter`), unlike the other three toggles.
+  { field: "skip_front_matter", label: "Front matter" },
+];
+
+const NO_TEXT_LABEL = "No readable text in this document";
 
 const STATE_LABEL: Record<PlaybackState, string> = {
   idle: "Not started",
@@ -31,9 +55,194 @@ function speedOptions(): number[] {
 
 function formatClock(totalSeconds: number): string {
   if (!Number.isFinite(totalSeconds) || totalSeconds < 0) return "--:--";
-  const m = Math.floor(totalSeconds / 60);
-  const s = Math.floor(totalSeconds % 60);
+  const total = Math.floor(totalSeconds);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) {
+    return `${h}:${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
+  }
   return `${m}:${s.toString().padStart(2, "0")}`;
+}
+
+export interface ClockEstimate {
+  elapsedEstimateS: number;
+  totalEstimateS: number;
+  hasUnknownDurations: boolean;
+}
+
+/** Pure helper behind the player bar's "elapsed / total" clock. Uses real
+ * chunk durations where available, falls back to WPM estimate for unknown
+ * chunks. Computes wall-clock times by dividing by speed.
+ *
+ * If durations are provided, they're assumed to be at base speed (1.0x).
+ * When fewer than 20 chunks have known durations, falls back to 155 WPM for
+ * unknown chunks; otherwise uses the average known-chunk duration to infer
+ * an appropriate pace for unknown chunks.
+ *
+ * Returns `hasUnknownDurations: true` if any chunk in the range [0, chunkIndex)
+ * is unknown, or if there are chunks after the current one that are still
+ * unknown — this signals the UI to show an "≈" indicator. */
+export function computeClock(
+  totalWords: number,
+  speed: number,
+  chunkIndex: number,
+  chunkCount: number,
+  offsetS: number = 0,
+  durations?: (number | null)[],
+): ClockEstimate {
+  const effectiveSpeed = speed > 0 ? speed : 1;
+
+  // Compute the WPM-based fallback estimate (for the entire doc at base speed)
+  const wpmTotalS = totalWords > 0 ? (totalWords / WORDS_PER_MINUTE) * 60 : 0;
+
+  // Determine if we should use real durations
+  if (!durations || durations.length === 0 || chunkCount <= 0) {
+    // No duration data at all, or invalid chunk count — pure WPM estimate
+    const totalAtSpeed = wpmTotalS / effectiveSpeed;
+    if (chunkCount <= 0 || chunkIndex < 0) {
+      return {
+        elapsedEstimateS: 0,
+        totalEstimateS: totalAtSpeed,
+        hasUnknownDurations: true,
+      };
+    }
+    // Estimate per chunk at base speed and at actual speed
+    const perChunkBase = wpmTotalS / chunkCount;
+    const perChunkAtSpeed = perChunkBase / effectiveSpeed;
+    // Sum up to current + offset (clamped to current chunk's actual duration)
+    const clampedOffset = Math.min(offsetS, perChunkAtSpeed);
+    const elapsedAtSpeed = (perChunkAtSpeed * chunkIndex) + clampedOffset;
+    return {
+      elapsedEstimateS: Math.min(elapsedAtSpeed, totalAtSpeed),
+      totalEstimateS: totalAtSpeed,
+      hasUnknownDurations: true,
+    };
+  }
+
+  // Count known durations
+  const knownCount = durations.filter((d) => d !== null).length;
+
+  // Compute the sum of known durations (at base speed 1.0x)
+  let knownSum = 0;
+  for (const d of durations) {
+    if (d !== null) knownSum += d;
+  }
+
+  // Estimate the average pace for unknown chunks
+  let unknownChunkEstimateS: number;
+  if (knownCount >= 20) {
+    // Use average of known chunks
+    unknownChunkEstimateS = knownSum / knownCount;
+  } else {
+    // Fall back to WPM estimate per chunk (or 0 if no chunks)
+    unknownChunkEstimateS = chunkCount > 0 ? wpmTotalS / chunkCount : 0;
+  }
+
+  // Compute total duration: sum of known + estimate for unknown (all at base speed)
+  const unknownCount = durations.length - knownCount;
+  const totalAtBaseSpeed = knownSum + unknownCount * unknownChunkEstimateS;
+  const totalAtSpeed = totalAtBaseSpeed / effectiveSpeed;
+
+  // Compute elapsed: sum known chunks before current + estimate for unknown + current chunk offset
+  let elapsedAtBaseSpeed = 0;
+
+  // Sum known chunks strictly before current
+  for (let i = 0; i < chunkIndex && i < durations.length; i++) {
+    const dur = durations[i];
+    if (dur !== null) {
+      elapsedAtBaseSpeed += dur;
+    } else {
+      elapsedAtBaseSpeed += unknownChunkEstimateS;
+    }
+  }
+
+  // Add offset within current chunk. offsetS is wall-clock seconds at the
+  // playing speed, so clamp it to the current chunk's wall-clock duration
+  // before adding.
+  let currentChunkDurationS = unknownChunkEstimateS;
+  if (chunkIndex < durations.length && durations[chunkIndex] !== null) {
+    currentChunkDurationS = durations[chunkIndex];
+  }
+  const currentChunkWallClockS = currentChunkDurationS / effectiveSpeed;
+  const clampedOffset = Math.min(offsetS, currentChunkWallClockS);
+  const elapsedAtSpeed = Math.min(elapsedAtBaseSpeed / effectiveSpeed + clampedOffset, totalAtSpeed);
+
+  // Check if there are unknown durations in the relevant range
+  const hasUnknownBefore = durations.slice(0, chunkIndex).some((d) => d === null);
+  const hasUnknownAfter = durations.slice(chunkIndex + 1).some((d) => d === null);
+  const hasUnknownCurrent = chunkIndex < durations.length && durations[chunkIndex] === null;
+
+  return {
+    elapsedEstimateS: elapsedAtSpeed,
+    totalEstimateS: totalAtSpeed,
+    hasUnknownDurations: hasUnknownBefore || hasUnknownCurrent || hasUnknownAfter,
+  };
+}
+
+/** `PlayerApi` extended with the volume control another agent is adding
+ * to `player/PlayerContext.tsx` (`PlayerApi.setVolume(v)` /
+ * `PlayerApi.volume`, 0-1, driving the master GainNode) — not yet present
+ * as of this change, so every access goes through the `"setVolume" in
+ * player` runtime guard below rather than assuming the static type. Once
+ * that API lands, `PlayerApi` itself should declare these and this local
+ * extension/guard can be dropped. */
+interface PlayerApiWithVolume extends PlayerApi {
+  setVolume: (v: number) => void;
+}
+
+function hasVolumeApi(player: PlayerApi): player is PlayerApiWithVolume {
+  return "setVolume" in player && typeof (player as PlayerApiWithVolume).setVolume === "function";
+}
+
+/** Compact "Full · Shared · Paused" segmented control -- the player-bar
+ * counterpart to `SettingsDialog.tsx`'s GPU section (same `GPU_MODE_
+ * OPTIONS` labels/tooltips, same `PUT /api/settings` write via the
+ * shared `useReaderStore` `settings`/`saveSettings` slice, so the two
+ * stay in sync automatically: `saveSettings` replaces the store's
+ * `settings` object, and every component reading it via `useReaderStore`
+ * re-renders, no reload or extra plumbing needed). Kept as its own
+ * component (rather than inlined in `PlayerBar`) so its `pending`/mount
+ * effect don't add noise to the already-large parent. */
+export function GpuModeControl() {
+  const gpuMode = useReaderStore((s) => s.settings?.gpu_mode ?? "full");
+  const settingsLoaded = useReaderStore((s) => s.settings !== null);
+  const loadSettings = useReaderStore((s) => s.loadSettings);
+  const saveSettings = useReaderStore((s) => s.saveSettings);
+  const [pending, setPending] = useState<GpuMode | null>(null);
+
+  useEffect(() => {
+    if (!settingsLoaded) void loadSettings();
+  }, [settingsLoaded, loadSettings]);
+
+  async function handleChange(mode: GpuMode): Promise<void> {
+    if (mode === gpuMode || pending) return;
+    setPending(mode);
+    try {
+      await saveSettings({ gpu_mode: mode });
+    } finally {
+      setPending(null);
+    }
+  }
+
+  return (
+    <div className="player-bar-gpu-mode" role="radiogroup" aria-label="GPU mode">
+      {GPU_MODE_OPTIONS.map((opt) => (
+        <button
+          key={opt.value}
+          type="button"
+          role="radio"
+          aria-checked={gpuMode === opt.value}
+          className={`player-bar-gpu-pill gpu-mode-${opt.value}${gpuMode === opt.value ? " active" : ""}`}
+          title={opt.description}
+          disabled={pending !== null}
+          onClick={() => void handleChange(opt.value)}
+        >
+          {opt.label}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 export function PlayerBar() {
@@ -43,19 +252,121 @@ export function PlayerBar() {
   const chunks = useReaderStore((s) => s.chunks);
   const currentChapterId = useReaderStore((s) => s.currentChapterId);
   const engines = useReaderStore((s) => s.engines);
+  const updateSettings = useReaderStore((s) => s.updateSettings);
 
   const playbackState = useAudioStore((s) => s.playbackState);
   const currentChunkId = useAudioStore((s) => s.currentChunkId);
+  const positionOffsetS = useAudioStore((s) => s.positionOffsetS);
+  const volume = useAudioStore((s) => s.volume);
+  const setStoreVolume = useAudioStore((s) => s.setVolume);
 
   const [exportOpen, setExportOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
 
-  if (!doc || !player.isReady) {
+  // Remembers the volume level to restore on unmute — updated whenever the
+  // slider moves to a non-zero value, so muting (which drives volume to 0)
+  // never loses it. Starts at the current (possibly localStorage-restored)
+  // volume, or 1 if that happened to already be 0.
+  const lastNonZeroVolumeRef = useRef(volume > 0 ? volume : 1);
+  useEffect(() => {
+    if (volume > 0) lastNonZeroVolumeRef.current = volume;
+  }, [volume]);
+
+  // Apply the current volume to the player on mount and on every change —
+  // see `hasVolumeApi`'s docstring for why this goes through a runtime
+  // guard instead of a plain `player.setVolume(volume)` call.
+  useEffect(() => {
+    if (hasVolumeApi(player)) player.setVolume(volume);
+  }, [player, volume]);
+
+  function toggleMute(): void {
+    if (volume > 0) {
+      lastNonZeroVolumeRef.current = volume;
+      setStoreVolume(0);
+    } else {
+      setStoreVolume(lastNonZeroVolumeRef.current || 1);
+    }
+  }
+
+  // Optimistic overrides for the skip_* checkboxes: set the instant a
+  // checkbox is clicked, cleared again once the PATCH settles (on success
+  // `currentDoc` already reflects the new value by then; on failure it
+  // still holds the old one, so clearing the override *is* the revert —
+  // see `toggleSkip` below). Deliberately does NOT feed into any effect
+  // dependency array elsewhere (PlayerContext's prefetcher-rebuild effect
+  // keys only off engine/voice/speed) — toggling these must never rebuild
+  // the Prefetcher/AudioEngine or otherwise interrupt playback.
+  const [pendingSkip, setPendingSkip] = useState<Partial<Record<SkipField, boolean>>>({});
+
+  const readiness = useAudioStore((s) => s.readiness);
+  const failedReason = useAudioStore((s) => s.failedReason);
+  const chunkDurationsS = useAudioStore((s) => s.chunkDurationsS);
+
+  // Tracks how long `playbackState` has continuously been "buffering", so
+  // the bar can name the reason (engine unreachable/erroring) once it's
+  // been stuck a while instead of forever saying the generic "Buffering —
+  // synthesizing…" (see LONG_BUFFERING_MS).
+  const [bufferingSinceMs, setBufferingSinceMs] = useState<number | null>(null);
+  useEffect(() => {
+    if (playbackState !== "buffering") {
+      setBufferingSinceMs(null);
+      return;
+    }
+    setBufferingSinceMs((prev) => prev ?? Date.now());
+  }, [playbackState]);
+
+  const [longBuffering, setLongBuffering] = useState(false);
+  useEffect(() => {
+    if (bufferingSinceMs === null) {
+      setLongBuffering(false);
+      return;
+    }
+    const remaining = LONG_BUFFERING_MS - (Date.now() - bufferingSinceMs);
+    if (remaining <= 0) {
+      setLongBuffering(true);
+      return;
+    }
+    const timer = window.setTimeout(() => setLongBuffering(true), remaining);
+    return () => window.clearTimeout(timer);
+  }, [bufferingSinceMs]);
+
+  async function toggleSkip(field: SkipField, value: boolean): Promise<void> {
+    setPendingSkip((p) => ({ ...p, [field]: value }));
+    try {
+      await updateSettings({ [field]: value } as DocumentSettingsUpdate);
+    } finally {
+      setPendingSkip((p) => {
+        const next = { ...p };
+        delete next[field];
+        return next;
+      });
+    }
+  }
+
+  // A document that finished extraction with zero chunks (e.g. a blank/
+  // image-only PDF that produced no readable text) is `status === "ready"`
+  // forever — it will never gain chunks, so `player.isReady` (which
+  // requires `chunks.length > 0`) never becomes true either. Without this
+  // check the generic "not ready yet" branch below keeps guessing this is
+  // still "Loading…", hanging the bar forever instead of explaining there's
+  // simply nothing to play.
+  const hasNoReadableText = doc?.status === "ready" && !!text && chunks.length === 0;
+
+  if (!doc || hasNoReadableText || !player.isReady) {
     return (
       <div className="player-bar">
-        <button disabled aria-label="Play">
-          ▶
+        <button className="player-bar-toggle" disabled aria-label="Play">
+          <IconPlay />
         </button>
-        <span>{doc?.status === "extracting" ? "Extracting…" : "Loading…"}</span>
+        <span>
+          {!doc
+            ? "Loading…"
+            : hasNoReadableText
+              ? NO_TEXT_LABEL
+              : doc.status === "extracting"
+                ? "Extracting…"
+                : "Loading…"}
+        </span>
       </div>
     );
   }
@@ -65,14 +376,59 @@ export function PlayerBar() {
   const currentChunkIndex = currentChunkId
     ? chunks.findIndex((c) => c.id === currentChunkId)
     : -1;
-  const totalEstimateS = doc.total_words ? (doc.total_words / WORDS_PER_MINUTE) * 60 : 0;
-  const progressFraction =
-    chunks.length > 0 && currentChunkIndex >= 0 ? currentChunkIndex / chunks.length : 0;
-  const elapsedEstimateS = totalEstimateS * progressFraction;
+
+  // Calculate elapsed time using real chunk durations where available
+  const { elapsedEstimateS, totalEstimateS, hasUnknownDurations } = computeClock(
+    doc.total_words ?? 0,
+    doc.speed,
+    currentChunkIndex,
+    chunks.length,
+    positionOffsetS,
+    chunkDurationsS ?? undefined,
+  );
 
   const isPlaying = playbackState === "playing";
-  const availableEngines = engines.filter((e) => e.availability !== "unreachable");
-  const currentEngine = availableEngines.find((e) => e.id === doc.engine_id);
+  const currentEngine = engines.find((e) => e.id === doc.engine_id);
+  const currentVoice = currentEngine?.voices.find((v) => v.id === doc.voice_id);
+
+  // The chunk the engine is actually waiting on: if IT failed, "Buffering —
+  // synthesizing…" is actively misleading (nothing is happening — see the
+  // observed bug: an engine outage 410s the chunk, and the bar was stuck
+  // saying "Buffering" forever with no error and no way to retry).
+  const currentChunkFailed = !!(currentChunkId && readiness[currentChunkId] === "failed");
+  const currentChunkError = currentChunkId ? failedReason[currentChunkId] : undefined;
+  const engineUnreachable =
+    !!currentEngine && (currentEngine.availability === "unreachable" || currentEngine.availability === "error");
+
+  let stateClassName = `player-bar-state state-${playbackState}`;
+  let stateTitle: string | undefined;
+  let stateNode: React.ReactNode = STATE_LABEL[playbackState];
+
+  // A freshly-opened document that's resuming a saved position starts in
+  // `idle` (nothing has been scheduled/primed into an actually-playing
+  // engine yet) with a sentence already highlighted from that saved
+  // position — "Not started" reads as wrong/stale in that case (playback
+  // *has* progressed before, it's just not running right now).
+  if (playbackState === "idle" && doc.position_sentence_id) {
+    stateNode = "Ready to resume";
+  }
+
+  if (currentChunkFailed) {
+    stateClassName = "player-bar-state state-failed";
+    stateTitle = currentChunkError ?? "Synthesis failed";
+    stateNode = (
+      <>
+        Synthesis failed —{" "}
+        <button type="button" className="player-bar-retry" onClick={() => player.retryFailed()}>
+          Retry
+        </button>
+      </>
+    );
+  } else if (playbackState === "buffering" && longBuffering && engineUnreachable && currentEngine) {
+    const reason = availabilityReason(currentEngine);
+    stateTitle = reason ?? undefined;
+    stateNode = `Waiting for ${currentEngine.display_name}${reason ? ` — ${shortReason(reason, 80)}` : ""}`;
+  }
 
   return (
     <div className="player-bar">
@@ -81,23 +437,45 @@ export function PlayerBar() {
         className="player-bar-toggle"
         onClick={() => player.toggle()}
       >
-        {isPlaying ? "⏸" : "▶"}
+        {isPlaying ? <IconPause /> : <IconPlay />}
       </button>
       <button aria-label="Previous chapter" onClick={() => player.prevChapter()}>
-        ⏮
+        <IconPrevChapter />
       </button>
       <button aria-label="Next chapter" onClick={() => player.nextChapter()}>
-        ⏭
+        <IconNextChapter />
       </button>
+
+      <div className="player-bar-volume">
+        <button
+          type="button"
+          className="player-bar-mute"
+          aria-label={volume === 0 ? "Unmute" : "Mute"}
+          onClick={toggleMute}
+        >
+          {volume === 0 ? <IconVolumeMuted /> : <IconVolume />}
+        </button>
+        <input
+          type="range"
+          className="player-bar-volume-slider"
+          aria-label="Volume"
+          min={0}
+          max={100}
+          value={Math.round(volume * 100)}
+          onChange={(e) => setStoreVolume(Number(e.target.value) / 100)}
+        />
+      </div>
 
       <div className="player-bar-info">
         <span className="player-bar-chapter">{currentChapter?.title ?? doc.title}</span>
         <span className="player-bar-time">
-          {formatClock(elapsedEstimateS)} / {formatClock(totalEstimateS)}
+          {formatClock(elapsedEstimateS)} / {hasUnknownDurations ? "≈" : ""}{formatClock(totalEstimateS)}
         </span>
       </div>
 
-      <span className={`player-bar-state state-${playbackState}`}>{STATE_LABEL[playbackState]}</span>
+      <span className={stateClassName} title={stateTitle}>
+        {stateNode}
+      </span>
 
       <label className="player-bar-speed">
         Speed
@@ -113,41 +491,31 @@ export function PlayerBar() {
         </select>
       </label>
 
-      {availableEngines.length > 0 && (
-        <label className="player-bar-engine">
-          Engine
-          <select
-            value={doc.engine_id ?? ""}
-            onChange={(e) => {
-              const engine = availableEngines.find((en) => en.id === e.target.value);
-              if (engine) void player.setEngineVoice(engine.id, engine.default_voice);
-            }}
-          >
-            {doc.engine_id == null && <option value="">(default)</option>}
-            {availableEngines.map((e) => (
-              <option key={e.id} value={e.id}>
-                {e.display_name}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
+      <fieldset className="player-bar-skip" disabled={!doc}>
+        <legend>Skip:</legend>
+        {SKIP_TOGGLES.map(({ field, label }) => (
+          <label key={field} className="player-bar-skip-toggle">
+            <input
+              type="checkbox"
+              checked={field in pendingSkip ? !!pendingSkip[field] : doc[field]}
+              onChange={(e) => void toggleSkip(field, e.target.checked)}
+            />
+            {label}
+          </label>
+        ))}
+      </fieldset>
 
-      {currentEngine && currentEngine.voices.length > 0 && (
-        <label className="player-bar-voice">
-          Voice
-          <select
-            value={doc.voice_id ?? ""}
-            onChange={(e) => void player.setEngineVoice(currentEngine.id, e.target.value)}
-          >
-            {currentEngine.voices.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
+      <GpuModeControl />
+
+      <button
+        type="button"
+        className="player-bar-voice-picker"
+        aria-label="Choose engine and voice"
+        onClick={() => setPickerOpen(true)}
+      >
+        🎙 {currentEngine ? currentEngine.display_name : "Choose engine"}
+        {currentVoice ? ` · ${currentVoice.name}` : ""}
+      </button>
 
       <button
         className="player-bar-export"
@@ -158,6 +526,7 @@ export function PlayerBar() {
       </button>
 
       {exportOpen && <ExportDialog onClose={() => setExportOpen(false)} />}
+      {pickerOpen && <EngineVoicePicker onClose={() => setPickerOpen(false)} />}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-"""``python -m textpipe <pdf> --out <dir> [options]``"""
+"""``python -m textpipe <pdf-or-epub> --out <dir> [options]``"""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ from .types import PipelineOptions
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="textpipe", description="PDF -> clean text -> chunks")
-    p.add_argument("pdf", type=str, help="Path to the input PDF")
+    p = argparse.ArgumentParser(prog="textpipe", description="PDF/EPUB -> clean text -> chunks")
+    p.add_argument("pdf", type=str, help="Path to the input PDF or EPUB")
     p.add_argument("--out", type=str, required=True, help="Output directory for text.json/chunks.json/extract.log")
     p.add_argument("--skip-captions", action="store_true")
     p.add_argument("--skip-footnotes", action="store_true")
@@ -33,6 +33,11 @@ def main(argv: list[str] | None = None) -> int:
         ocr=args.ocr,
         max_chunk_chars=args.max_chunk_chars,
         min_chunk_chars=args.min_chunk_chars,
+        # Unlike the API (which runs on a stored `source.pdf` copy and must
+        # NOT use that path's stem -- see PipelineOptions.fallback_title's
+        # docstring), the CLI's own pdf argument IS the real file, so its
+        # stem is a reasonable last-resort title.
+        fallback_title=Path(args.pdf).stem,
     )
 
     start = time.perf_counter()
@@ -45,7 +50,11 @@ def main(argv: list[str] | None = None) -> int:
 
     outdir = Path(args.out)
     document_text, chunks = pipeline.run(
-        args.pdf, opts, progress_cb=progress, extract_log_path=outdir / "extract.log"
+        args.pdf,
+        opts,
+        progress_cb=progress,
+        extract_log_path=outdir / "extract.log",
+        assets_dir=outdir / "images",
     )
     pipeline.write(document_text, chunks, outdir)
 

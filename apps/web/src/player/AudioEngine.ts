@@ -31,6 +31,38 @@
  * round-trip). `seekToChunk()` also sets it, but additionally clears
  * `entries` and asks the caller (via `onNeedChunk`) to fetch/decode that
  * chunk — playback actually restarts once `schedule()` delivers it.
+ *
+ * Seek generations
+ * -----------------
+ * A chunk requested via `onNeedChunk` (a seek/resume target, or an
+ * ahead-of-playhead prefetch) is decoded *asynchronously* by the caller
+ * (`Prefetcher`) and delivered back via `schedule()` some unknown time
+ * later. If the user seeks again before that delivery arrives, the first
+ * request is now stale: without tracking that, its late `schedule()` call
+ * would (a) sit inertly in `entries` blocking a future legitimate
+ * redelivery of the same chunk id (see `schedule()`'s duplicate guard), or
+ * worse, (b) reach `schedule()` while a *different* chunk is already
+ * actively playing with nothing else pending, hitting the plain
+ * "chain forward" branch and getting appended — and started — right after
+ * whatever's actually playing. That's the "switching sections gets stuck,
+ * then talks over itself" bug: a late, abandoned chunk plays alongside (or
+ * right after, sometimes with a `nextStart` already behind
+ * `ctx.currentTime`, i.e. audibly overlapping) the chunk the user actually
+ * seeked to.
+ *
+ * `generation` is a counter bumped on every `seekToChunk()` (and
+ * `destroy()`). Callers that initiate an async decode tag the eventual
+ * `schedule()` call with the generation that was live *when the decode was
+ * requested* (see `Prefetcher`'s `getGeneration` dep / `DecodedPayload
+ * .generation`, threaded through by `PlayerContext`). `schedule()` drops
+ * any delivery whose generation is stale UNLESS it's exactly the chunk
+ * `pendingStart` is currently waiting for — `pendingStart` is always
+ * overwritten in full by the latest `seekToChunk()`, so matching it is
+ * proof of current relevance regardless of which generation's fetch
+ * produced the bytes (this specifically keeps a double-seek onto the same
+ * still-loading chunk from stalling forever). Anything else stale --
+ * chunks belonging to an abandoned seek target that isn't what's currently
+ * wanted -- is dropped before it ever reaches `entries`.
  */
 
 import type { PlaybackState } from "../store/audio";
@@ -83,6 +115,16 @@ const EPS = 1e-6;
 
 export class AudioEngine {
   private ctx: AudioContext | null = null;
+  private gainNode: GainNode | null = null;
+  /** Where the master gain node's output actually goes -- see
+   * `_ensureCtx()`. Exposed via `getMediaStream()` for `player/
+   * mediaSession.ts`'s hidden `<audio>` element to play, which is what
+   * lets Chrome/Firefox grant this tab an OS Media Session (MPRIS,
+   * Bluetooth headset play/pause) at all: neither browser exposes one for
+   * a page whose only audio comes from raw Web Audio API nodes, only once
+   * a real `<audio>`/`<video>` element is genuinely playing. */
+  private mediaStreamDest: MediaStreamAudioDestinationNode | null = null;
+  private gainValue = 1;
   private entries: Entry[] = [];
   private timeline = new Map<string, ChunkTiming>();
   private nextStart = 0;
@@ -91,6 +133,9 @@ export class AudioEngine {
   private lastKnown: EnginePosition | null = null;
   private state: PlaybackState = "idle";
   private listener: ((s: PlaybackState) => void) | null = null;
+  /** Bumped on every `seekToChunk()`/`destroy()` — see the module
+   * docstring's "Seek generations" section. */
+  private generation = 0;
 
   constructor(private opts: AudioEngineOptions) {}
 
@@ -110,8 +155,53 @@ export class AudioEngine {
   private _ensureCtx(): AudioContext {
     if (!this.ctx) {
       this.ctx = this.opts.ctxFactory();
+      // Master gain sits between every source and the destination so
+      // `setGain()` (and a freshly-restored volume on doc/context
+      // recreation) applies uniformly regardless of how many sources have
+      // been created so far.
+      this.gainNode = this.ctx.createGain();
+      this.gainNode.gain.value = this.gainValue;
+      // Route to a MediaStreamAudioDestinationNode INSTEAD OF
+      // `ctx.destination` -- `player/mediaSession.ts` plays this stream
+      // through a real (audible) `<audio>` element, which is the only
+      // thing that actually makes this tab audible; connecting to
+      // `ctx.destination` as well would double the volume. Feature-detected
+      // for robustness (some nonstandard/very old AudioContext shims used
+      // in tests may not implement it), falling back to direct output --
+      // without OS media-session integration -- if it's missing.
+      if (typeof this.ctx.createMediaStreamDestination === "function") {
+        this.mediaStreamDest = this.ctx.createMediaStreamDestination();
+        this.gainNode.connect(this.mediaStreamDest);
+      } else {
+        this.gainNode.connect(this.ctx.destination);
+      }
     }
     return this.ctx;
+  }
+
+  /** The live `MediaStream` carrying this engine's actual audio output, or
+   * `null` before the context exists (nothing has played yet) or if the
+   * runtime doesn't support `createMediaStreamDestination`. `player/
+   * mediaSession.ts` plays this through a hidden real `<audio>` element --
+   * see `_ensureCtx()`'s docstring for why. */
+  getMediaStream(): MediaStream | null {
+    return this.mediaStreamDest?.stream ?? null;
+  }
+
+  /** Master volume, 0-1 — applied to the current context's `GainNode`
+   * immediately, and remembered so a context created later (e.g. after
+   * `destroy()` + a fresh doc) starts at the same level. */
+  setGain(v: number): void {
+    this.gainValue = Math.min(1, Math.max(0, v));
+    if (this.gainNode) this.gainNode.gain.value = this.gainValue;
+  }
+
+  /** Current seek generation — see the module docstring's "Seek
+   * generations" section. Callers that kick off an async decode (the
+   * `Prefetcher`, via `PlayerContext`) read this at request time and tag
+   * the eventual `schedule()` call with it. */
+  getGeneration(): number {
+    return this.generation;
   }
 
   /** Prime the engine to start at `chunkId`/`offsetS` without playing —
@@ -127,7 +217,38 @@ export class AudioEngine {
    * start/resume/seek target), playback (re)starts from it. Otherwise, if
    * already actively playing with nothing pending, the chunk is chained
    * onto the end of the running schedule. */
-  schedule(chunk: EngineChunkRef, buffer: AudioBuffer, gapBeforeMs: number): void {
+  schedule(chunk: EngineChunkRef, buffer: AudioBuffer, gapBeforeMs: number, generation?: number): void {
+    if (this.entries.some((e) => e.chunkId === chunk.id)) {
+      // Duplicate delivery for a chunk already in the schedule -- e.g. two
+      // paths racing to redeliver the same already-decoded-but-undelivered
+      // chunk after a seek (see PlayerContext's `onNeedChunk`, which reads
+      // the cache before calling `Prefetcher.resetDeliveryAnchor` to avoid
+      // this in the first place, but this guard is the last line of
+      // defense). A second `schedule()` for the same chunk would push a
+      // duplicate `Entry`, chain the same buffer to play again, overwrite
+      // `timeline[chunkId]` (breaking the Highlighter for that chunk), and
+      // confuse `_handleEnded`'s tail-of-`entries` check. A real re-seek
+      // onto the same chunk doesn't hit this: `seekToChunk()` clears
+      // `entries` first, so by the time `schedule()` is called again for it,
+      // `entries` no longer holds it.
+      console.debug(`AudioEngine.schedule: ignoring duplicate schedule for chunk ${chunk.id}`);
+      return;
+    }
+    // Stale-generation guard -- see the module docstring's "Seek
+    // generations" section. A delivery tagged with an older generation is
+    // dropped UNLESS it's exactly what `pendingStart` is currently waiting
+    // for (that's always kept live by the latest `seekToChunk()`, so
+    // matching it proves current relevance regardless of when the
+    // underlying fetch was requested -- otherwise a double-seek onto the
+    // same still-loading chunk would stall forever).
+    const matchesPending = this.pendingStart?.chunkId === chunk.id;
+    if (generation !== undefined && generation !== this.generation && !matchesPending) {
+      console.debug(
+        `AudioEngine.schedule: dropping stale delivery for chunk ${chunk.id} ` +
+          `(generation ${generation}, current ${this.generation})`,
+      );
+      return;
+    }
     const entry: Entry = { chunkId: chunk.id, buffer, gapBeforeMs };
     this.entries.push(entry);
 
@@ -168,7 +289,7 @@ export class AudioEngine {
     const startAt = this.nextStart + gapS;
     const source = ctx.createBufferSource();
     source.buffer = entry.buffer;
-    source.connect(ctx.destination);
+    source.connect(this.gainNode ?? ctx.destination);
     source.onended = () => this._handleEnded(entry.chunkId);
     source.start(startAt, innerOffsetS);
     entry.source = source;
@@ -194,10 +315,19 @@ export class AudioEngine {
    * gesture) and (re)starts playback from `pendingStart`, or from the
    * first scheduled entry if nothing is pending yet. */
   play(): void {
-    const ctx = this._ensureCtx();
-    if (ctx.state === "suspended" && typeof ctx.resume === "function") {
-      void ctx.resume();
+    if (this.isPlaying && !this.pendingStart) {
+      // Already actively playing with a live schedule -- a redundant
+      // `play()` call (e.g. the OS media session's "play" action firing a
+      // second time while already playing: some browsers/hardware do send
+      // this) must be a no-op. Without this guard, falling through treats
+      // "no pendingStart" as a cold start and rebuilds the ENTIRE schedule
+      // from the very first ever scheduled chunk (`entries[0]`) via
+      // `_tryStartPending()` -- while the currently-running sources are
+      // never stopped, so the whole document plays over itself. See
+      // `AudioEngine.test.ts`'s regression test for this exact scenario.
+      return;
     }
+    const ctx = this._ensureCtx();
     if (this.state === "ended") return; // caller should seek to restart
 
     this.isPlaying = true;
@@ -208,6 +338,17 @@ export class AudioEngine {
         return;
       }
       this.pendingStart = { chunkId: this.entries[0].chunkId, offsetS: 0 };
+    }
+
+    // A still-suspended context (autoplay policy) is legal to schedule
+    // against per spec, but doing so is more fragile in a real browser than
+    // deferring the actual scheduling until resume() completes -- defer
+    // `_tryStartPending()` until then instead of firing it immediately.
+    if (ctx.state === "suspended" && typeof ctx.resume === "function") {
+      void ctx.resume().then(() => {
+        if (this.isPlaying) this._tryStartPending();
+      });
+      return;
     }
     this._tryStartPending();
   }
@@ -246,6 +387,7 @@ export class AudioEngine {
    * `schedule()`, at which point playback (if currently playing) resumes
    * from `offsetS` inside it. */
   seekToChunk(chunkId: string, offsetS: number): void {
+    this.generation++;
     for (const e of this.entries) {
       if (e.source) {
         e.source.onended = null;
@@ -309,6 +451,7 @@ export class AudioEngine {
   /** Full teardown — stop everything and close the context (doc switch /
    * unmount). Safe to call even if `play()` was never invoked. */
   destroy(): void {
+    this.generation++;
     for (const e of this.entries) {
       if (e.source) {
         e.source.onended = null;
@@ -327,6 +470,8 @@ export class AudioEngine {
       void this.ctx.close();
     }
     this.ctx = null;
+    this.gainNode = null;
+    this.mediaStreamDest = null;
     this._setState("idle");
   }
 }

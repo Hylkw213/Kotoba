@@ -5,12 +5,96 @@
  * the WHATWG spec's "reestablish the connection" step); we just need to
  * re-attach listeners once, which `EventSource` preserves across
  * reconnects since it's the same object.
+ *
+ * Callers (App.tsx, PlayerContext, ExportDialog, ExportsPanel, ...) each
+ * subscribe to the same per-doc URL independently, which used to mean one
+ * `EventSource` (one HTTP connection) per subscriber — 2-3 long-lived
+ * connections per open document, competing with audio fetches for the
+ * browser's 6-per-host HTTP/1.1 connection limit. Instead we keep a
+ * registry of one shared `EventSource` per URL, ref-counted across
+ * subscribers: the first `subscribeToEvents` call for a URL opens the
+ * socket, later calls attach their own handlers to the same socket, and
+ * `close()` detaches only that subscriber's handlers. The socket itself
+ * closes once the last subscriber has closed — after a short grace period,
+ * so a document switch that closes and immediately re-subscribes to the
+ * same URL doesn't tear down and reopen the connection.
  */
 
 export type SSEHandler<T> = (data: T) => void;
 
 export interface SSESubscription {
   close: () => void;
+}
+
+const CLOSE_GRACE_MS = 250;
+
+interface SharedConnection {
+  source: EventSource;
+  refCount: number;
+  closeTimer: ReturnType<typeof setTimeout> | null;
+  /** Per-subscriber listeners, keyed by event name, so a subscriber only
+   * ever sees the events it registered for and one subscriber's throwing
+   * handler can't stop another's from running. */
+  listenersByEvent: Map<string, Set<SSEHandler<any>>>;
+  errorHandlers: Set<(ev: Event) => void>;
+}
+
+const connections = new Map<string, SharedConnection>();
+
+function getOrCreateConnection(url: string): SharedConnection {
+  const existing = connections.get(url);
+  if (existing) {
+    if (existing.closeTimer !== null) {
+      clearTimeout(existing.closeTimer);
+      existing.closeTimer = null;
+    }
+    return existing;
+  }
+
+  const source = new EventSource(url);
+  const conn: SharedConnection = {
+    source,
+    refCount: 0,
+    closeTimer: null,
+    listenersByEvent: new Map(),
+    errorHandlers: new Set(),
+  };
+
+  source.addEventListener("error", (ev) => {
+    for (const handler of conn.errorHandlers) {
+      try {
+        handler(ev);
+      } catch {
+        // Don't let one subscriber's error handler break others.
+      }
+    }
+  });
+
+  connections.set(url, conn);
+  return conn;
+}
+
+function addEventDispatcher(conn: SharedConnection, eventName: string) {
+  if (conn.listenersByEvent.has(eventName)) return;
+  const handlers = new Set<SSEHandler<any>>();
+  conn.listenersByEvent.set(eventName, handlers);
+
+  conn.source.addEventListener(eventName, (ev) => {
+    const raw = (ev as MessageEvent<string>).data;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      parsed = raw;
+    }
+    for (const handler of handlers) {
+      try {
+        handler(parsed);
+      } catch {
+        // Isolate one subscriber's handler failure from the rest.
+      }
+    }
+  });
 }
 
 /** `handlers` maps SSE `event:` names to typed callbacks; the payload is
@@ -21,25 +105,43 @@ export function subscribeToEvents(
   handlers: Record<string, SSEHandler<any>>,
   onError?: (ev: Event) => void,
 ): SSESubscription {
-  const source = new EventSource(url);
+  const conn = getOrCreateConnection(url);
+  conn.refCount += 1;
 
+  const ownHandlers: Array<[string, SSEHandler<any>]> = [];
   for (const [eventName, handler] of Object.entries(handlers)) {
-    source.addEventListener(eventName, (ev) => {
-      const raw = (ev as MessageEvent<string>).data;
-      try {
-        handler(JSON.parse(raw));
-      } catch {
-        handler(raw);
-      }
-    });
+    addEventDispatcher(conn, eventName);
+    conn.listenersByEvent.get(eventName)!.add(handler);
+    ownHandlers.push([eventName, handler]);
   }
 
   if (onError) {
-    source.addEventListener("error", onError);
+    conn.errorHandlers.add(onError);
   }
 
+  let closed = false;
   return {
-    close: () => source.close(),
+    close: () => {
+      if (closed) return;
+      closed = true;
+
+      for (const [eventName, handler] of ownHandlers) {
+        conn.listenersByEvent.get(eventName)?.delete(handler);
+      }
+      if (onError) {
+        conn.errorHandlers.delete(onError);
+      }
+
+      conn.refCount -= 1;
+      if (conn.refCount <= 0 && conn.closeTimer === null) {
+        conn.closeTimer = setTimeout(() => {
+          if (conn.refCount <= 0) {
+            conn.source.close();
+            connections.delete(url);
+          }
+        }, CLOSE_GRACE_MS);
+      }
+    },
   };
 }
 

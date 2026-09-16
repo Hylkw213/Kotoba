@@ -1,0 +1,104 @@
+# FastAPI + prebuilt SPA (apps/api/Dockerfile). Talks to the engine
+# Services below over in-cluster DNS via ENGINE_URL_<ID> overrides (see
+# apps/api/app/config.py::load_engine_configs) rather than relying on the
+# hostnames baked into apps/api/app/engines.yaml (which happen to match
+# compose's service names, but the env override keeps that an
+# implementation detail rather than a hard requirement).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: audiobook
+  labels:
+    app: api
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate # single hostPath-backed sqlite db (app/db.py) -- no
+    # two Pods may write it concurrently, so roll old-pod-down-first.
+  selector:
+    matchLabels:
+      app: api
+  template:
+    metadata:
+      labels:
+        app: api
+    spec:
+      containers:
+        - name: api
+          image: audiobook-api:latest
+          imagePullPolicy: Never # image is preloaded via `minikube image load`
+          ports:
+            - containerPort: 8000
+              name: http
+          env:
+            - name: DATA_DIR
+              value: /data
+            - name: MODELS_DIR
+              value: /models
+            - name: ENGINE_URL_KOKORO
+              value: http://engine-kokoro:8101
+            - name: ENGINE_URL_CHATTERBOX
+              value: http://engine-chatterbox:8102
+            - name: ENGINE_URL_QWEN3TTS
+              value: http://engine-qwen3tts:8103
+            - name: ENGINE_URL_TADA
+              value: http://engine-tada:8104
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: models
+              mountPath: /models
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 8000
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "2"
+              memory: "4Gi"
+      volumes:
+        # hostPath, not PV+PVC: single-node minikube, no dynamic
+        # provisioning or multi-claim need -- a PV/PVC pair would only add
+        # indirection here. Paths come from `minikube start
+        # --mount --mount-string=<repo>:/repo` (scripts/minikube-up.sh),
+        # which brings the host's ./data and ./models along under /repo on
+        # the node -- the same directories `docker compose` bind-mounts.
+        - name: data
+          hostPath:
+            path: /repo/data
+            type: DirectoryOrCreate
+        - name: models
+          hostPath:
+            path: /repo/models
+            type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  namespace: audiobook
+  labels:
+    app: api
+spec:
+  type: NodePort
+  selector:
+    app: api
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+      nodePort: 30080

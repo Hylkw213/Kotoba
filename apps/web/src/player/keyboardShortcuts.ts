@@ -1,0 +1,105 @@
+/** Pure keydown -> action mapping for the reader's global keyboard
+ * shortcuts, kept framework-free (like `AudioEngine`/`Prefetcher`/
+ * `Highlighter`) so it can be unit-tested by dispatching real
+ * `KeyboardEvent`s against a plain `Document`/`EventTarget`, without
+ * mounting React. `useKeyboardShortcuts.ts` is the thin React hook that
+ * wires this to `PlayerContext`.
+ *
+ * Bindings:
+ *   Space              play/pause
+ *   ArrowLeft/Right    previous/next sentence
+ *   Shift+Arrow(L/R)   previous/next chapter
+ *   ArrowUp/Down       speed +/- 0.1 (clamped, see `constants.ts`)
+ *   ?                  toggle the shortcuts help overlay
+ *   Escape             close the help overlay (only; otherwise ignored)
+ *
+ * Ignored: any event whose target is an input/textarea/select/
+ * contenteditable element, or held with ctrl/meta/alt (shift is fine —
+ * it's part of the chapter-nav and "?" bindings themselves); ALL of the
+ * above while a modal (engine/voice picker, export dialog — see
+ * `lib/modalState.ts`) is open, so Space/arrows/"?" don't fire in the
+ * background while one of those is up. Escape-to-close for those modals
+ * is handled separately by `lib/useEscapeToClose.ts`, attached by the
+ * modal itself — not by this module.
+ */
+
+import { isModalOpen } from "../lib/modalState";
+import { SPEED_STEP, clampSpeed } from "./constants";
+
+export interface KeyboardShortcutActions {
+  toggle: () => void;
+  seekRelativeSentence: (dir: 1 | -1) => void;
+  prevChapter: () => void;
+  nextChapter: () => void;
+  getSpeed: () => number;
+  setSpeed: (speed: number) => void;
+  toggleHelp: () => void;
+  isHelpOpen: () => boolean;
+  closeHelp: () => void;
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  // `isContentEditable` walks the same ancestor chain but isn't reliably
+  // computed in jsdom (always `false` there even with the attribute set) —
+  // check the attribute directly too so this behaves the same in tests and
+  // in a real browser.
+  return target.isContentEditable || target.closest('[contenteditable]:not([contenteditable="false"])') !== null;
+}
+
+export function handleShortcutKeydown(e: KeyboardEvent, actions: KeyboardShortcutActions): void {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (isEditableTarget(e.target)) return;
+  if (isModalOpen()) return;
+
+  switch (e.key) {
+    case "Escape":
+      if (actions.isHelpOpen()) {
+        e.preventDefault();
+        actions.closeHelp();
+      }
+      return;
+    case "?":
+      e.preventDefault();
+      actions.toggleHelp();
+      return;
+    case " ":
+    case "Spacebar": // old Firefox/IE value for Space, kept just in case
+      e.preventDefault();
+      actions.toggle();
+      return;
+    case "ArrowLeft":
+      e.preventDefault();
+      if (e.shiftKey) actions.prevChapter();
+      else actions.seekRelativeSentence(-1);
+      return;
+    case "ArrowRight":
+      e.preventDefault();
+      if (e.shiftKey) actions.nextChapter();
+      else actions.seekRelativeSentence(1);
+      return;
+    case "ArrowUp":
+      e.preventDefault();
+      actions.setSpeed(clampSpeed(actions.getSpeed() + SPEED_STEP));
+      return;
+    case "ArrowDown":
+      e.preventDefault();
+      actions.setSpeed(clampSpeed(actions.getSpeed() - SPEED_STEP));
+      return;
+    default:
+      return;
+  }
+}
+
+/** Attaches the shortcut handler to `target` (normally `document`) and
+ * returns a cleanup function that removes it. */
+export function attachKeyboardShortcuts(
+  target: Pick<EventTarget, "addEventListener" | "removeEventListener">,
+  actions: KeyboardShortcutActions,
+): () => void {
+  const listener = (e: Event) => handleShortcutKeydown(e as KeyboardEvent, actions);
+  target.addEventListener("keydown", listener);
+  return () => target.removeEventListener("keydown", listener);
+}

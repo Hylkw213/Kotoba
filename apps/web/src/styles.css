@@ -1,4 +1,9 @@
 :root {
+  /* Tells the browser which palette its OWN chrome (native `<select>`
+   * popups, checkboxes, scrollbars) should render in — without this, dark
+   * mode gets light-themed native form controls no matter what colors we
+   * give the elements themselves, since the two are independent. */
+  color-scheme: light;
   --bg: #faf9f6;
   --bg-elevated: #ffffff;
   --bg-sidebar: #f1efe9;
@@ -18,6 +23,7 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
+    color-scheme: dark;
     --bg: #1a1815;
     --bg-elevated: #211f1b;
     --bg-sidebar: #171613;
@@ -65,6 +71,26 @@ button {
 
 a {
   color: var(--accent);
+}
+
+/* Tokenized backgrounds for every plain form control — without this, a
+ * bare `<select>`/text `<input>` (e.g. `PlayerBar`'s speed dropdown, the
+ * voice-upload name field) renders with the browser's default WHITE
+ * control background, unreadable against the dark palette's near-black
+ * page background and light text. Rules elsewhere with a more specific
+ * selector (`.voice-upload-name`, etc.) already override this fine. */
+select,
+input[type="text"],
+input[type="number"],
+input[type="search"],
+textarea {
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.25rem 0.5rem;
+  font-family: inherit;
+  font-size: inherit;
 }
 
 /* ---- app shell ---- */
@@ -127,9 +153,32 @@ a {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
+  max-width: 100%;
+}
+
+.status-banner-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 32rem;
+}
+
+.status-banner-dismiss {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  line-height: 1;
+  padding: 0 0.15rem;
+  font-size: 0.9rem;
+}
+
+.status-banner-dismiss:hover {
+  color: var(--text);
 }
 
 .status-dot {
+  flex-shrink: 0;
   width: 0.5rem;
   height: 0.5rem;
   border-radius: 50%;
@@ -147,6 +196,66 @@ a {
 .status-dot.error,
 .status-dot.unreachable {
   background: var(--badge-failed);
+}
+
+/* gpu_mode="paused" notice (StatusBanner.tsx) — "dismissible-but-sticky":
+ * distinguished from the plain engine-status entries above with an accent
+ * left border so it reads as an active user choice, not a transient
+ * error. */
+.gpu-paused-notice {
+  padding-left: 0.5rem;
+  border-left: 2px solid var(--accent);
+  /* Text below can span multiple lines (see .gpu-paused-text) — align the
+   * Resume/dismiss buttons to the top of it rather than the vertical
+   * center of the whole (potentially multi-line) notice. */
+  align-items: flex-start;
+}
+
+/* Unlike the per-engine .status-banner-text (deliberately truncated to one
+ * line — full text lives in that span's `title`), this is a short,
+ * important sentence next to the Resume button with no `title` fallback:
+ * it must always be fully readable, so let it wrap instead of ellipsizing. */
+.gpu-paused-text {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  max-width: none;
+}
+
+.gpu-paused-resume {
+  flex-shrink: 0;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  background: none;
+  color: var(--accent);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.gpu-paused-resume:hover {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.gpu-paused-resume:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* VRAM-pressure notice (StatusBanner.tsx, `GET /api/gpu`'s `pressure`
+ * flag) — same "dismissible-but-sticky" shape as .gpu-paused-notice, but
+ * an amber accent (not the calm --accent brown, not full --danger red):
+ * it's the governor reacting to something outside the app (another
+ * process grabbing VRAM), self-clearing once that resolves, not a user
+ * choice or a hard failure. */
+.gpu-pressure-notice {
+  padding-left: 0.5rem;
+  border-left: 2px solid var(--badge-extracting);
+  align-items: flex-start;
+}
+.gpu-pressure-notice .gpu-paused-text {
+  color: var(--badge-extracting);
 }
 
 /* ---- upload ---- */
@@ -213,8 +322,8 @@ a {
 
 .library-item {
   display: flex;
-  align-items: center;
-  gap: 0.5rem;
+  flex-direction: column;
+  gap: 0.15rem;
   padding: 0.5rem 0.6rem;
   border-radius: 6px;
   cursor: pointer;
@@ -230,6 +339,12 @@ a {
   box-shadow: inset 2px 0 0 var(--accent);
 }
 
+.library-item-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 .library-item-title {
   flex: 1;
   min-width: 0;
@@ -237,6 +352,29 @@ a {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 0.9rem;
+}
+
+.library-item-format-badge {
+  font-size: 0.62rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+/* Secondary line (page count, relative upload date, current engine/voice)
+ * — without it, documents with the same filename stem (e.g. three PDFs
+ * all named "outline") are indistinguishable in the sidebar. */
+.library-item-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.72rem;
+  color: var(--text-muted);
 }
 
 .badge {
@@ -260,6 +398,24 @@ a {
 }
 .badge.failed {
   background: var(--badge-failed);
+}
+
+.library-item-reextract {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  padding: 0.1rem 0.3rem;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.library-item-reextract:hover {
+  color: var(--accent);
+}
+
+.library-item-reextract:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .library-item-delete {
@@ -387,6 +543,20 @@ a {
   cursor: pointer;
 }
 
+/* The actively-spoken sentence/word — see `TextView.tsx`/`Highlighter.ts`.
+ * Word timings (native or aligned) put `.current-word` on one `<span>`
+ * inside the active sentence; when no word timings exist yet/at all, only
+ * `.current-sentence` shows (sentence-level interpolation fallback). */
+.sentence.current-sentence {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.current-word {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  border-radius: 2px;
+}
+
 .extraction-banner {
   margin: 0 auto 1.5rem;
   max-width: 72ch;
@@ -409,7 +579,7 @@ a {
   color: var(--danger);
 }
 
-/* ---- player bar (placeholder until M3) ---- */
+/* ---- player bar ---- */
 
 .player-bar {
   position: sticky;
@@ -418,14 +588,29 @@ a {
   background: var(--bg-elevated);
   padding: 0.6rem 1.5rem;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.6rem 0.75rem;
   font-family: var(--font-ui);
   font-size: 0.85rem;
   color: var(--text-muted);
 }
 
-.player-bar button {
+/* Direct-child combinator, deliberately NOT a plain descendant selector:
+ * `ExportDialog`/`EngineVoicePicker` render as modal overlays that are DOM
+ * children of this `.player-bar` div (see `PlayerBar.tsx`), even though
+ * they visually float above everything via `position: fixed`. A bare
+ * `.player-bar button` selector matches every button inside those modals
+ * too — `.engine-card-header` and `.voice-row-select` in particular — and
+ * forces them to this rule's fixed 2.2rem/50%-radius circle regardless of
+ * their own CSS (its class-only selectors lose the specificity fight
+ * against this class+tag one), squashing them into a tiny circle with
+ * overflowing text or, once flexbox stretches a wide/short flex item to
+ * fill the row, a stretched ellipse. Scoping to `>` keeps this rule to the
+ * player bar's own transport controls (its only direct-child `<button>`s).
+ */
+.player-bar > button {
+  flex-shrink: 0;
   width: 2.2rem;
   height: 2.2rem;
   border-radius: 50%;
@@ -434,18 +619,199 @@ a {
   color: var(--text-muted);
 }
 
-.player-bar button:disabled {
+.player-bar > button:disabled {
   cursor: not-allowed;
   opacity: 0.6;
 }
 
+/* The idle/enabled play button previously inherited the same muted style
+ * as every other transport control, which read as disabled even when it
+ * was the one thing on the bar you could always click. Give it a filled,
+ * high-contrast look whenever it's actually clickable, and let :disabled
+ * (rendered without this class at all — see the `!player.isReady` branch
+ * in `PlayerBar.tsx`) keep the plain muted look. */
+/* `.player-bar > button` above (one class + one type = same specificity
+ * as a bare `.player-bar-toggle` class rule) would otherwise win any
+ * specificity tie that goes to source order — pin this down with the
+ * extra class so it isn't fragile to reordering the file. */
+.player-bar > button.player-bar-toggle {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-contrast);
+  font-size: 1.05rem;
+}
+
+.player-bar > button.player-bar-toggle:hover {
+  filter: brightness(1.08);
+}
+
+.player-bar > button.player-bar-toggle:disabled {
+  background: var(--bg);
+  border-color: var(--border);
+  color: var(--text-muted);
+}
+
+/* Chapter title + clock: the only part allowed to shrink/truncate — every
+ * other control (state, speed, skip toggles, engine button, export) stays
+ * fixed-size so it never gets squeezed into an unreadable sliver (see the
+ * "The Discovery0:08 / 1:44" / "K…" bugs at 1280x720 this fixes). */
+.player-bar-info {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  flex: 1 1 9rem;
+  min-width: 4rem;
+  overflow: hidden;
+}
+
+.player-bar-chapter {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.player-bar-time {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.player-bar-state {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.player-bar-state.state-failed {
+  color: var(--danger);
+}
+
+.player-bar-retry {
+  flex-shrink: 0;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1;
+  padding: 0.2rem 0.6rem;
+  cursor: pointer;
+}
+
+.player-bar-retry:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
 .player-bar-export {
+  flex-shrink: 0;
   width: auto !important;
   height: auto !important;
   border-radius: 6px !important;
   padding: 0.35rem 0.8rem;
   font-size: 0.8rem;
   margin-left: auto;
+}
+
+.player-bar-speed {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  white-space: nowrap;
+}
+
+.player-bar-skip {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  border: none;
+  margin: 0;
+  padding: 0;
+}
+
+.player-bar-skip:disabled {
+  opacity: 0.5;
+}
+
+.player-bar-skip legend {
+  padding: 0;
+  font-size: 0.8rem;
+}
+
+.player-bar-skip-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.player-bar-skip-toggle input {
+  margin: 0;
+}
+
+/* ---- keyboard shortcuts help overlay ---- */
+
+.shortcuts-overlay {
+  position: fixed;
+  bottom: 4.5rem;
+  right: 1.5rem;
+  width: 16rem;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px color-mix(in srgb, black 25%, transparent);
+  padding: 0.75rem 1rem;
+  font-family: var(--font-ui);
+  font-size: 0.82rem;
+  z-index: 50;
+}
+
+.shortcuts-overlay-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.5rem;
+}
+
+.shortcuts-overlay-close {
+  border: none;
+  background: none;
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+  color: var(--text-muted);
+  width: auto;
+  height: auto;
+}
+
+.shortcuts-overlay-list {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.shortcuts-overlay-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.shortcuts-overlay-row dt {
+  font-family: var(--font-mono, monospace);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.shortcuts-overlay-row dd {
+  margin: 0;
+  text-align: right;
 }
 
 /* ---- export dialog ---- */
@@ -599,4 +965,488 @@ a {
   margin-top: 0.5rem;
   font-size: 0.82rem;
   color: var(--danger);
+}
+
+/* ---- engine/voice picker (M5) ---- */
+
+.player-bar-voice-picker {
+  flex-shrink: 0;
+  width: auto !important;
+  height: auto !important;
+  border-radius: 6px !important;
+  padding: 0.35rem 0.8rem;
+  font-size: 0.8rem;
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.voice-picker {
+  width: 30rem;
+  max-height: calc(100vh - 4rem);
+  display: flex;
+  flex-direction: column;
+}
+
+.voice-picker-body {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.voice-picker-empty {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  margin: 0.25rem 0;
+}
+
+.engine-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.6rem 0.75rem;
+}
+
+.engine-card.current {
+  border-color: var(--accent);
+}
+
+.engine-card.disabled {
+  opacity: 0.55;
+}
+
+.engine-card-header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  background: none;
+  border: none;
+  padding: 0;
+  text-align: left;
+  font-size: 0.9rem;
+  color: var(--text);
+}
+
+.engine-card-header:disabled {
+  cursor: not-allowed;
+}
+
+.engine-card-avatar {
+  flex-shrink: 0;
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 50%;
+  background: var(--bg-sidebar);
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.engine-card.current .engine-card-avatar {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.engine-card-name {
+  font-weight: 600;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.engine-card-status {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.engine-card-current-badge {
+  flex-shrink: 0;
+  font-size: 0.65rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 0.12rem 0.4rem;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.engine-card-reason {
+  margin-top: 0.3rem;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.engine-card-meta {
+  margin-top: 0.35rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.engine-card-voices {
+  margin-top: 0.6rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.voice-language-section {
+  display: flex;
+  flex-direction: column;
+}
+
+.voice-language-header {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: 100%;
+  background: none;
+  border: none;
+  padding: 0.3rem 0.2rem;
+  text-align: left;
+  font-size: 0.8rem;
+  color: var(--text);
+  border-radius: 6px;
+}
+
+.voice-language-header:hover {
+  background: var(--bg-sidebar);
+}
+
+.voice-language-caret {
+  flex-shrink: 0;
+  width: 0.9rem;
+  color: var(--text-muted);
+  font-size: 0.7rem;
+}
+
+.voice-language-name {
+  font-weight: 600;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.voice-language-count {
+  flex-shrink: 0;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.voice-language-voices {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.1rem 0 0.3rem 1.3rem;
+}
+
+.voice-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.2rem 0;
+}
+
+.voice-row.selected {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-radius: 6px;
+}
+
+.voice-row-preview {
+  width: 1.8rem !important;
+  height: 1.8rem !important;
+  flex-shrink: 0;
+  font-size: 0.75rem;
+}
+
+.voice-row-select {
+  flex: 1;
+  /* Without this, this flex item's automatic `min-width: auto` is derived
+   * from `.voice-row-description`'s min-content size below -- and since
+   * that child is `white-space: nowrap`, its min-content width is its
+   * FULL unwrapped text width, not just its widest word. That forced this
+   * button (and the row) wider than the modal, clipping long descriptions
+   * at the modal edge with no ellipsis even though the child's own
+   * `overflow`/`text-overflow` rules were already correct — they never
+   * got a chance to apply because nothing here was ever narrower than the
+   * text. */
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  background: none;
+  border: none;
+  padding: 0.2rem 0.3rem;
+  text-align: left;
+  border-radius: 6px;
+  width: auto;
+  height: auto;
+  color: var(--text);
+}
+
+.voice-row-select:hover {
+  background: var(--bg-sidebar);
+}
+
+.voice-row-name {
+  font-size: 0.85rem;
+}
+
+.voice-row-check {
+  flex-shrink: 0;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.voice-row-gender {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.voice-row-description {
+  /* Forces it onto its own line below name/gender (the row is
+   * `flex-wrap: wrap`) and lets it truncate instead of overflowing past
+   * the row — long descriptions (e.g. Chatterbox's reference-clip
+   * provenance string) go in `title` for the full text on hover. */
+  flex-basis: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.voice-badge {
+  font-size: 0.65rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 0.05rem 0.35rem;
+  border-radius: 4px;
+  background: var(--badge-uploaded);
+  color: var(--accent-contrast);
+}
+
+.voice-row-delete {
+  width: 1.8rem !important;
+  height: 1.8rem !important;
+  flex-shrink: 0;
+  font-size: 0.75rem;
+  color: var(--danger);
+}
+
+.voice-row-confirm {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.voice-row-confirm button {
+  width: auto !important;
+  height: auto !important;
+  padding: 0.1rem 0.4rem;
+  font-size: 0.75rem;
+}
+
+.voice-row-error {
+  font-size: 0.72rem;
+  color: var(--danger);
+}
+
+.voice-upload {
+  margin-top: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px dashed var(--border);
+}
+
+.voice-upload-title {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  margin-bottom: 0.35rem;
+}
+
+.voice-upload-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.voice-upload-name {
+  flex: 1;
+  min-width: 8rem;
+  padding: 0.3rem 0.5rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.82rem;
+}
+
+.voice-upload-controls button {
+  width: auto !important;
+  height: auto !important;
+  padding: 0.3rem 0.6rem;
+  border-radius: 6px !important;
+  font-size: 0.78rem;
+}
+
+.voice-upload-recording {
+  color: var(--danger);
+  border-color: var(--danger) !important;
+}
+
+.voice-upload-submit {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  border: none !important;
+}
+
+.voice-upload-submit:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.voice-upload-clip {
+  margin-top: 0.35rem;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.voice-upload-hint {
+  color: var(--badge-extracting);
+}
+
+.voice-upload-error {
+  margin-top: 0.35rem;
+  font-size: 0.78rem;
+  color: var(--danger);
+}
+
+/* ---- player bar: volume control ---- */
+/* Owned/appended by the volume-control + icon-button change (user
+ * feedback #1/#2). Deliberately does not touch the pre-existing
+ * `.player-bar` rules above (other in-flight agents own other blocks in
+ * this file) -- the one exception is re-declaring `.player-bar > button`
+ * below to add flex centering for the new inline SVG icons (play/pause/
+ * prev/next), which only adds properties that rule doesn't already set,
+ * so it can't conflict with it. */
+
+.player-bar > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.player-bar-volume {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-shrink: 0;
+}
+
+.player-bar-mute {
+  flex-shrink: 0;
+  width: 2.2rem;
+  height: 2.2rem;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.player-bar-mute:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+/* `accent-color` is respected by both Firefox's and Chromium's native
+ * `<input type="range">` thumb+track rendering -- a single declaration
+ * covers the slider in both themes (the CSS var it reads is already
+ * theme-aware), no vendor-prefixed ::-webkit-slider-thumb/::-moz-range-
+ * thumb overrides needed. */
+.player-bar-volume-slider {
+  width: 5.5rem;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* ---- player bar: GPU mode segmented control ---- */
+/* Owned/appended by the GPU-sharing change (`apps/api/app/services/
+ * engines.py`/`scheduler.py`, `SettingsDialog.tsx`'s GPU section). Purely
+ * additive -- doesn't touch the pre-existing `.player-bar*` rules above
+ * (other agents own other blocks in this file); see `PlayerBar.tsx`'s
+ * `GpuModeControl`. */
+
+.player-bar-gpu-mode {
+  flex-shrink: 0;
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+/* Not a direct child of `.player-bar` (it's inside `.player-bar-gpu-mode`),
+ * so none of the `.player-bar > button` circular-icon-button rules apply
+ * here -- no `!important` overrides needed, unlike `.player-bar-export`. */
+.player-bar-gpu-pill {
+  flex-shrink: 0;
+  border: none;
+  padding: 0.25rem 0.55rem;
+  font-size: 0.72rem;
+  line-height: 1;
+  background: var(--bg);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.player-bar-gpu-pill:not(:last-child) {
+  border-right: 1px solid var(--border);
+}
+
+.player-bar-gpu-pill:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.player-bar-gpu-pill.active {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-weight: 600;
+}
+
+/* "Paused" gets the warning tone even when active -- it means "no new
+ * audio will be generated", worth standing out from the neutral accent
+ * the other two modes use when selected. */
+.player-bar-gpu-pill.gpu-mode-paused.active {
+  background: var(--badge-extracting);
+  color: var(--bg);
+}
+
+.player-bar-gpu-pill:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
 }

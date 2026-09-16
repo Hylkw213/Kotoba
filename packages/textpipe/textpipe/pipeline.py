@@ -8,12 +8,14 @@ stitching) -> chapter assignment -> Block/Sentence construction -> chunking.
 from __future__ import annotations
 
 import json
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from . import clean, layout, ocr, sentences, structure
+from . import clean, images, layout, ocr, sentences, structure
 from .chunk import chunk_block
+from .epub import extract_epub
 from .extract import Box, RawDocument, extract_document
 from .types import Block, Chapter, Chunk, DocumentText, PipelineOptions, Sentence
 from .structure import ChapterSeed
@@ -29,14 +31,120 @@ class DraftBlock:
     text: str
     box_ref: tuple[int, int]
     chapter_index: int = -1
+    # Only ever set for kind=="image" -- see types.Block's matching fields.
+    image_path: str | None = None
+    alt: str | None = None
+    img_width: int | None = None
+    img_height: int | None = None
 
 
-def _guess_title(raw: RawDocument, pdf_path: str | Path) -> str:
+# Total, post-dedup/post-downscale image bytes a single document may embed
+# before further images are silently dropped (still classified/detected,
+# just not written/linked) -- guards against a pathological EPUB/PDF
+# blowing up a document's `images/` dir and the reader's page weight.
+MAX_TOTAL_IMAGE_BYTES = 200 * 1024 * 1024
+
+
+def _finalize_images(raw: RawDocument, assets_dir: Path | None) -> None:
+    """Mutates `raw` in place: for every box.boxclass == "image" box in
+    document order, content-hashes its bytes (deduping identical images to
+    one path/file -- e.g. a repeated logo), enforces `MAX_TOTAL_IMAGE_
+    BYTES` across the whole document (warns once and drops -- role="drop",
+    so it never becomes a Block -- every image after the cap is hit), and,
+    when `assets_dir` is given, writes each unique image's bytes there
+    (skipping a write if that exact hash's file already exists, e.g. a
+    previous extraction already wrote it). Always sets `box.image_path`
+    (a "images/<hash>.<ext>"-shaped relative path) for every box that
+    survives, regardless of whether `assets_dir` was given -- so golden/
+    unit tests can assert on it without touching the filesystem.
+    """
+    path_by_hash: dict[str, str] = {}
+    total_bytes = 0
+    cap_hit = False
+    assets_path = Path(assets_dir) if assets_dir is not None else None
+    for page in raw.pages:
+        for box in page.boxes:
+            if box.boxclass != "image" or not box.image_data:
+                continue
+            if cap_hit:
+                box.role = "drop"
+                box.drop_reason = "image-size-cap"
+                continue
+            h = images.content_hash(box.image_data)
+            ext = (box.image_ext or "png").lower()
+            if h not in path_by_hash:
+                if total_bytes + len(box.image_data) > MAX_TOTAL_IMAGE_BYTES:
+                    warnings.warn(
+                        f"document images exceed the {MAX_TOTAL_IMAGE_BYTES // (1024 * 1024)}"
+                        " MB per-document cap -- remaining images will not be embedded",
+                        stacklevel=2,
+                    )
+                    cap_hit = True
+                    box.role = "drop"
+                    box.drop_reason = "image-size-cap"
+                    continue
+                total_bytes += len(box.image_data)
+                path_by_hash[h] = f"images/{h}.{ext}"
+                if assets_path is not None:
+                    assets_path.mkdir(parents=True, exist_ok=True)
+                    out_file = assets_path / f"{h}.{ext}"
+                    if not out_file.exists():
+                        out_file.write_bytes(box.image_data)
+            box.image_path = path_by_hash[h]
+
+
+_MAX_HEADING_TITLE_CHARS = 120
+
+
+def _looks_like_title(text: str) -> bool:
+    """Conservative filter for "does this heading-box text look like a real
+    document title" -- used only as a fallback when the PDF carries no
+    ``/Title`` metadata (e.g. samples/paper.pdf). Rejects empty/overlong
+    text and all-caps garbage (a common layout-model artifact: a running
+    header or decorative banner misclassified as title/section-header)."""
+    text = text.strip()
+    if not text or len(text) > _MAX_HEADING_TITLE_CHARS:
+        return False
+    if len(text) > 3 and text == text.upper() and text != text.lower():
+        return False
+    return True
+
+
+def _first_heading_title(raw: RawDocument) -> str:
+    """The first ``title``/``section-header`` box in document reading order
+    that looks like a plausible title, cleaned the same way body text is.
+    Used by ``_guess_title`` when PDF metadata carries no title at all
+    (e.g. samples/paper.pdf, where the first heading box on page 0 is
+    literally "Attention Is All You Need")."""
+    for page in raw.pages:
+        for box in page.boxes:
+            if box.role == "drop":
+                continue
+            if box.boxclass not in ("title", "section-header"):
+                continue
+            text = clean.clean_box_text([l.text for l in box.lines])
+            if _looks_like_title(text):
+                return text
+    return ""
+
+
+def _guess_title(raw: RawDocument, fallback_title: str = "") -> str:
+    """Prefer PDF `/Title` metadata, then a plausible first heading box.
+    When neither exists, fall back to ``fallback_title`` (empty string by
+    default) -- callers that have a meaningful name for this document (the
+    CLI's own pdf path, the API's original upload filename stem) should
+    pass it via ``PipelineOptions.fallback_title``. Must NOT derive a
+    fallback from ``pdf_path`` itself: the API always runs this on the
+    stored copy `data/docs/<id>/source.pdf`, so that stem is always
+    literally "source" -- see CLAUDE.md's title-bug writeup."""
     meta_title = (raw.metadata or {}).get("title") or ""
     meta_title = meta_title.strip()
     if meta_title:
         return meta_title
-    return Path(pdf_path).stem
+    heading_title = _first_heading_title(raw)
+    if heading_title:
+        return heading_title
+    return fallback_title.strip()
 
 
 def _build_draft_blocks(raw: RawDocument, opts: PipelineOptions) -> list[DraftBlock]:
@@ -44,6 +152,28 @@ def _build_draft_blocks(raw: RawDocument, opts: PipelineOptions) -> list[DraftBl
     for page in raw.pages:
         for bi, box in enumerate(page.boxes):
             if box.role == "drop":
+                continue
+            if box.boxclass == "image":
+                # No text at all (never chunked/spoken -- see
+                # types.BoxKind's "image" docstring): skip the
+                # clean/text-emptiness handling every other kind below
+                # goes through, since an image box is legitimately
+                # text-empty. `box.image_path` is only set once
+                # `_finalize_images` has run (before this is called, in
+                # `run()` below).
+                drafts.append(
+                    DraftBlock(
+                        kind="image",
+                        page=page.page_number,
+                        skippable=True,
+                        text="",
+                        box_ref=(page.page_number, bi),
+                        image_path=box.image_path,
+                        alt=box.alt,
+                        img_width=box.img_width,
+                        img_height=box.img_height,
+                    )
+                )
                 continue
             text = clean.clean_box_text([l.text for l in box.lines])
             if not text.strip():
@@ -61,7 +191,17 @@ def _build_draft_blocks(raw: RawDocument, opts: PipelineOptions) -> list[DraftBl
     return drafts
 
 
-def _stitch_cross_page(drafts: list[DraftBlock]) -> list[DraftBlock]:
+def _stitch_cross_page(drafts: list[DraftBlock], is_epub: bool = False) -> list[DraftBlock]:
+    """Join a mid-sentence paragraph split across a page break (see
+    clean.should_stitch). For EPUB, each "page" is a separate spine
+    document (a whole XHTML file, e.g. a chapter) -- a paragraph never
+    legitimately continues from the end of one spine document into the
+    start of the next, so this is a no-op for ``is_epub=True`` regardless
+    of what clean.should_stitch would say about the boundary text (which
+    could false-positive, e.g. a chapter deliberately ending on a
+    lowercase abbreviation)."""
+    if is_epub:
+        return drafts
     result: list[DraftBlock] = []
     i = 0
     while i < len(drafts):
@@ -108,51 +248,81 @@ def _assign_chapters(drafts: list[DraftBlock], seeds: list[ChapterSeed]) -> None
 
 
 def _should_skip_chunks(kind: str, opts: PipelineOptions) -> bool:
+    if kind == "image":
+        return True  # never gated by a skip_* toggle -- always silent
     if kind == "caption":
         return opts.skip_captions
     if kind == "footnote":
         return opts.skip_footnotes
+    if kind == "metadata":
+        return opts.skip_front_matter
     if kind == "table":
         return opts.skip_tables
     return False
 
 
 def run(
-    pdf_path: str | Path,
+    source_path: str | Path,
     opts: PipelineOptions | None = None,
     progress_cb: ProgressCallback | None = None,
     extract_log_path: str | Path | None = None,
+    assets_dir: str | Path | None = None,
 ) -> tuple[DocumentText, list[Chunk]]:
+    """Dispatches on ``source_path``'s suffix: ``.pdf`` -> the pymupdf4llm
+    layout-model extraction path, ``.epub`` -> ``epub.extract_epub`` (same
+    ``RawDocument`` shape, so every stage below runs unchanged). Any other
+    suffix is a hard error (``ValueError``) -- a closed set rather than a
+    "try to sniff the format" fallback, so callers get a clear failure for
+    anything textpipe doesn't actually support yet.
+
+    ``assets_dir``, when given, is where embedded-image bytes get written
+    (as ``<assets_dir>/<content-hash>.<ext>``, see ``_finalize_images``) --
+    every resulting ``Block.image_path`` is relative to it (e.g.
+    ``"images/ab12cd34ef56.jpg"``), and is set the same way whether or not
+    ``assets_dir`` is given (callers that only want the detected image
+    metadata, e.g. tests, can pass ``None`` and skip disk I/O entirely).
+    """
     opts = opts or PipelineOptions()
+    suffix = Path(source_path).suffix.lower()
 
     def report(stage: str, current: int, total: int) -> None:
         if progress_cb:
             progress_cb(stage, current, total)
 
     report("extract", 0, 1)
-    raw = extract_document(
-        pdf_path,
-        use_ocr=(opts.ocr != "off"),
-        force_ocr=(opts.ocr == "force"),
-    )
+    if suffix == ".pdf":
+        raw = extract_document(
+            source_path,
+            use_ocr=(opts.ocr != "off"),
+            force_ocr=(opts.ocr == "force"),
+        )
+    elif suffix == ".epub":
+        raw = extract_epub(source_path)
+    else:
+        raise ValueError(f"unsupported input format: {suffix}")
     report("extract", 1, 1)
 
+    is_epub = suffix == ".epub"
+
     report("ocr", 0, 1)
-    scanned_pages = ocr.run_ocr_if_needed(pdf_path, raw, opts)
+    scanned_pages: list[int] = []
+    if not is_epub:
+        scanned_pages = ocr.run_ocr_if_needed(source_path, raw, opts)
     report("ocr", 1, 1)
 
     layout.classify(raw)
+    _finalize_images(raw, assets_dir)
 
     if extract_log_path is not None:
         _write_extract_log(raw, extract_log_path, scanned_pages)
 
     seeds = structure.detect_chapters(raw)
-    title = _guess_title(raw, pdf_path)
+    title = _guess_title(raw, opts.fallback_title)
     if not seeds:
         seeds = [ChapterSeed(title=title, level=1, start_page=0, box_ref=None)]
 
     drafts = _build_draft_blocks(raw, opts)
-    drafts = _stitch_cross_page(drafts)
+    drafts = _stitch_cross_page(drafts, is_epub=is_epub)
     _assign_chapters(drafts, seeds)
 
     has_front_matter = any(d.chapter_index == -1 for d in drafts)
@@ -196,6 +366,10 @@ def run(
             char_start=char_start,
             char_end=char_end,
             sentences=[],
+            image_path=db.image_path,
+            alt=db.alt,
+            width=db.img_width,
+            height=db.img_height,
         )
         for k, (s0, s1) in enumerate(sentences.split_sentences(text)):
             block.sentences.append(

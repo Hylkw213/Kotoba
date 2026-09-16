@@ -7,7 +7,9 @@
 
 import { create } from "zustand";
 import * as api from "../api/client";
+import { docEventsUrl, subscribeToEvents } from "../api/sse";
 import type {
+  ChapterSynthesisProgress,
   Chunk,
   ChunkAudioStatus,
   Document,
@@ -15,12 +17,53 @@ import type {
   DocumentText,
   Engine,
   EngineStatusEvent,
+  ExtractDoneEvent,
+  ExtractFailedEvent,
+  ExtractProgressEvent,
   PositionUpdate,
+  Settings,
+  SettingsUpdate,
+  SynthesisProgress,
 } from "../api/types";
 
 export interface ExtractionProgress {
   stage: string;
   pct: number | null;
+}
+
+/** Three-state UI signal for a chapter's synthesis coverage, driving the
+ * chapter list's per-chapter indicator: a check mark for "done", a
+ * percentage for "partial", nothing for "none". `undefined` (no coverage
+ * data yet for this chapter, or it's absent from `per_chapter` because it
+ * has zero chunks) is treated the same as "none". Pure so it's testable
+ * without touching the store or SSE. */
+export type ChapterSynthesisStatus = "done" | "partial" | "none";
+
+export function chapterSynthesisStatus(
+  chapter: ChapterSynthesisProgress | undefined,
+): ChapterSynthesisStatus {
+  if (!chapter || chapter.total === 0) return "none";
+  if (chapter.ready >= chapter.total) return "done";
+  if (chapter.ready > 0) return "partial";
+  return "none";
+}
+
+/** Whole-percent coverage for one chapter, for the "partial" badge's label
+ * (e.g. "42%") -- 0 for a chapter with no chunks or no coverage data. */
+export function chapterSynthesisPercent(
+  chapter: ChapterSynthesisProgress | undefined,
+): number {
+  if (!chapter || chapter.total === 0) return 0;
+  return Math.round((chapter.ready / chapter.total) * 100);
+}
+
+/** The chapter a saved `position_sentence_id` belongs to (via the sentence's
+ * block), or `null` if there's no saved position or it doesn't resolve to
+ * any block (stale/foreign id). */
+export function chapterIdForSentence(text: DocumentText, sentenceId: string | null): string | null {
+  if (!sentenceId) return null;
+  const block = text.blocks.find((b) => b.sentences.some((s) => s.id === sentenceId));
+  return block?.chapter_id ?? null;
 }
 
 export interface ReaderState {
@@ -36,12 +79,23 @@ export interface ReaderState {
   libraryLoading: boolean;
   docLoading: boolean;
   error: string | null;
+  /** App-level defaults applied to newly uploaded documents (see
+   * `SettingsDialog.tsx`) -- `null` until `loadSettings` resolves once,
+   * same "not fetched yet" convention `text`/`chunks` use. */
+  settings: Settings | null;
+  /** Synthesis coverage per document, keyed by doc id -- fetched on demand
+   * via `refreshSynthesisProgress` (Library/Reader poll it and refresh it
+   * off `chunk.ready` SSE; see those components for the cadence). Absent
+   * until the first fetch resolves for that doc, same "not fetched yet"
+   * convention `text`/`chunks` use. */
+  synthesisProgress: Record<string, SynthesisProgress>;
 
   loadLibrary: () => Promise<void>;
   uploadAndTrack: (file: File) => Promise<Document>;
   openDocument: (id: string) => Promise<void>;
   closeDocument: () => void;
   removeDocument: (id: string) => Promise<void>;
+  reextractDocument: (id: string) => Promise<void>;
   setCurrentChapter: (chapterId: string) => void;
   updateSettings: (update: DocumentSettingsUpdate) => Promise<void>;
   updatePosition: (update: PositionUpdate) => Promise<void>;
@@ -51,6 +105,16 @@ export interface ReaderState {
   onExtractFailed: (docId: string, error: string | null) => void;
   loadEngines: () => Promise<void>;
   applyEngineStatus: (evt: EngineStatusEvent) => void;
+
+  loadSettings: () => Promise<void>;
+  saveSettings: (update: SettingsUpdate) => Promise<void>;
+
+  /** Fetches synthesis coverage for `docId` (the doc's own current
+   * engine/voice -- see `api.getSynthesisProgress`) and merges it into
+   * `synthesisProgress`. Swallows errors (a transient poll failure just
+   * means the next 10s interval / SSE-triggered refresh tries again) so
+   * callers can fire this without their own try/catch. */
+  refreshSynthesisProgress: (docId: string) => Promise<void>;
 }
 
 export const useReaderStore = create<ReaderState>((set, get) => ({
@@ -66,6 +130,8 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   libraryLoading: false,
   docLoading: false,
   error: null,
+  settings: null,
+  synthesisProgress: {},
 
   loadLibrary: async () => {
     set({ libraryLoading: true, error: null });
@@ -97,7 +163,14 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
           text,
           chunks: chunksResp.chunks,
           readiness: chunksResp.readiness,
-          currentChapterId: text.chapters[0]?.id ?? null,
+          // Land on the saved position's OWN chapter, not always chapter 0 —
+          // `TextView` only renders `currentChapterId`'s blocks, so without
+          // this a saved position past chapter 1 has no matching
+          // `[data-sentence-id]` element in the DOM at all: the highlighter
+          // has nothing to highlight and the reader silently looks like it
+          // reset to the start, even though `AudioEngine.primeAt()` (see
+          // `PlayerContext`) correctly primed the *audio* position.
+          currentChapterId: chapterIdForSentence(text, doc.position_sentence_id) ?? text.chapters[0]?.id ?? null,
           docLoading: false,
         });
       } else {
@@ -122,20 +195,55 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
 
   removeDocument: async (id: string) => {
     await api.deleteDocument(id);
+    set((s) => {
+      const synthesisProgress = { ...s.synthesisProgress };
+      delete synthesisProgress[id];
+      return {
+        documents: s.documents.filter((d) => d.id !== id),
+        synthesisProgress,
+        ...(s.currentDocId === id
+          ? {
+              currentDocId: null,
+              currentDoc: null,
+              text: null,
+              chunks: [],
+              readiness: {},
+              currentChapterId: null,
+              extraction: null,
+            }
+          : {}),
+      };
+    });
+  },
+
+  reextractDocument: async (id: string) => {
+    const doc = await api.reextractDocument(id);
     set((s) => ({
-      documents: s.documents.filter((d) => d.id !== id),
-      ...(s.currentDocId === id
-        ? {
-            currentDocId: null,
-            currentDoc: null,
-            text: null,
-            chunks: [],
-            readiness: {},
-            currentChapterId: null,
-            extraction: null,
-          }
-        : {}),
+      documents: s.documents.map((d) => (d.id === id ? doc : d)),
+      ...(s.currentDocId === id ? { currentDoc: doc } : {}),
     }));
+
+    // `App.tsx`'s own per-doc SSE subscription only covers `currentDocId`
+    // -- re-extracting a document that ISN'T the one currently open (e.g.
+    // from the Library list) would otherwise never see its `extracting`
+    // status pill resolve once the background job finishes. This is a
+    // second, one-shot subscription to the same events; `subscribeToEvents`
+    // (`api/sse.ts`) ref-counts one shared `EventSource` per URL, so when
+    // the doc IS open this is a cheap extra listener, not a duplicate
+    // connection -- and `onExtractDone`/`onExtractFailed` are idempotent
+    // (plain `documents` array updates) if both subscriptions fire.
+    const sub = subscribeToEvents(docEventsUrl(id), {
+      "extract.progress": (data: ExtractProgressEvent) =>
+        get().onExtractProgress(id, data.stage, data.pct),
+      "extract.done": (_data: ExtractDoneEvent) => {
+        sub.close();
+        void get().onExtractDone(id);
+      },
+      "extract.failed": (data: ExtractFailedEvent) => {
+        sub.close();
+        get().onExtractFailed(id, data.error);
+      },
+    });
   },
 
   setCurrentChapter: (chapterId: string) => set({ currentChapterId: chapterId }),
@@ -166,10 +274,28 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   },
 
   onExtractDone: async (docId: string) => {
-    set((s) => ({
-      documents: s.documents.map((d) => (d.id === docId ? { ...d, status: "ready" } : d)),
-    }));
+    // The `extract.done` payload itself doesn't carry every field a
+    // Library row needs (page_count/total_words in particular) — refetch
+    // the full `Document` rather than patching in just `status`, so the
+    // row picks up the real extracted title (`services/extraction.py`'s
+    // `resolve_title`) instead of staying stuck on the upload filename
+    // stem until the next full reload.
+    try {
+      const doc = await api.getDocument(docId);
+      set((s) => ({
+        documents: s.documents.map((d) => (d.id === docId ? doc : d)),
+      }));
+    } catch {
+      // Refetch failed (e.g. the doc was deleted in the meantime) — at
+      // least flip status locally so the row doesn't look stuck forever.
+      set((s) => ({
+        documents: s.documents.map((d) => (d.id === docId ? { ...d, status: "ready" } : d)),
+      }));
+    }
     if (get().currentDocId === docId) {
+      // `openDocument` does its own `GET /api/docs/{id}` fetch and sets
+      // `currentDoc` (plus text/chunks) from it, so this covers the
+      // "merge into currentDoc" half without a third fetch here.
       set({ extraction: null });
       await get().openDocument(docId);
     }
@@ -195,42 +321,41 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     }
   },
 
-  /** Merges a single-engine SSE `engine.status` update into the engine
-   * list fetched via `GET /api/engines` (by `engine_id`); if it arrives
-   * before that fetch completes, inserts a minimal stub so the UI still
-   * has something to show. */
+  /** Merges an `engine.status` update into the engine list fetched via
+   * `GET /api/engines` (by `id` — `engine.status`'s payload IS the same
+   * merged-status dict `GET /api/engines` returns per engine, `voices`
+   * included, so a full replace keeps everything — including the voice
+   * list the picker/upload UI reads — in sync without a second fetch).
+   * Inserts it outright if it arrives before that initial fetch completes. */
   applyEngineStatus: (evt: EngineStatusEvent) =>
     set((s) => {
-      const idx = s.engines.findIndex((e) => e.id === evt.engine_id);
-      if (idx === -1) {
-        const stub: Engine = {
-          id: evt.engine_id,
-          display_name: evt.engine_id,
-          coresident: false,
-          default_voice: "",
-          availability: evt.availability,
-          loaded: evt.loaded,
-          warm: evt.warm,
-          device: "",
-          progress: evt.progress,
-          error: evt.error,
-          max_chars: 0,
-          supports_speed: true,
-          timing_source: "none",
-          voice_kind: "preset",
-          voices: [],
-        };
-        return { engines: [...s.engines, stub] };
-      }
+      const idx = s.engines.findIndex((e) => e.id === evt.id);
+      if (idx === -1) return { engines: [...s.engines, evt] };
       const next = s.engines.slice();
-      next[idx] = {
-        ...next[idx],
-        availability: evt.availability,
-        loaded: evt.loaded,
-        warm: evt.warm,
-        progress: evt.progress,
-        error: evt.error,
-      };
+      next[idx] = evt;
       return { engines: next };
     }),
+
+  loadSettings: async () => {
+    try {
+      const settings = await api.getSettings();
+      set({ settings });
+    } catch (err) {
+      set({ error: String(err) });
+    }
+  },
+
+  saveSettings: async (update: SettingsUpdate) => {
+    const settings = await api.updateSettings(update);
+    set({ settings });
+  },
+
+  refreshSynthesisProgress: async (docId: string) => {
+    try {
+      const progress = await api.getSynthesisProgress(docId);
+      set((s) => ({ synthesisProgress: { ...s.synthesisProgress, [docId]: progress } }));
+    } catch {
+      // Transient poll failure -- next interval/SSE-triggered refresh retries.
+    }
+  },
 }));

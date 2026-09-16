@@ -4,7 +4,14 @@ Three tiers, tried in order, first non-empty result wins:
 
 1. The PDF's own outline (``doc.get_toc()``).
 2. ``title``/``section-header`` boxes as classified by the pymupdf4llm
-   layout model (already includes a computed ``header_level``).
+   layout model (already includes a computed ``header_level``), excluding
+   candidates that read like a fragment quoted out of running prose
+   (``_looks_like_body_fragment``: opens with a quotation mark, or ends in a
+   comma/semicolon) or that carry font-size/weight info indistinguishable
+   from body text (``_indistinguishable_from_body``: not bold and under
+   1.3x the modal body font size) -- pymupdf4llm's layout model sometimes
+   misfiles a short, isolated line from the body (e.g. a letter's
+   salutation or sign-off) as a section-header.
 3. Font-size clustering: "text" boxes whose max font size is >= 1.3x the
    document's modal body font size, short (<=80 chars, <=2 lines), and
    either bold or matching ``^(chapter|part|book)\\s+<number>``.
@@ -30,6 +37,50 @@ _CHAPTER_HEADING_RE = re.compile(
     r"^(chapter|part|book)\s+(\d+|[ivxlc]+|" + "|".join(_NUMBER_WORDS) + r")\b",
     re.IGNORECASE,
 )
+
+# Opening quotation marks (straight and curly). A "heading" that starts with
+# one of these is almost always a quoted line from the body (dialogue, a
+# letter's salutation/sign-off) that pymupdf4llm's layout model misfiled as
+# title/section-header -- e.g. a short, isolated, indented sign-off line like
+# `"Your friend,` or `"H.J.` at the end of an in-text letter. Real chapter
+# headings don't open with a quote mark.
+_OPENING_QUOTE_CHARS = "\"'“‘"
+
+
+def _looks_like_body_fragment(text: str) -> bool:
+    """True for candidate heading text that reads like a fragment quoted out
+    of running prose rather than an actual heading: opens with a quotation
+    mark, or trails off with a comma/semicolon (a sign-off or a clause that
+    continues on the next line)."""
+    stripped = text.strip()
+    if not stripped:
+        return False
+    if stripped[0] in _OPENING_QUOTE_CHARS:
+        return True
+    if stripped[-1] in (",", ";"):
+        return True
+    return False
+
+
+def _is_bold(box: Box) -> bool:
+    for line in box.lines:
+        for span in line.spans:
+            if "bold" in span.font.lower():
+                return True
+    return False
+
+
+def _indistinguishable_from_body(box: Box, modal_size: float) -> bool:
+    """True when we *do* have font-size/weight info for this box (not every
+    box carries it -- see extract.py) and that info says the box reads like
+    body text rather than a heading: not bold, and not meaningfully larger
+    than the document's modal body font size. Boxes with no font info return
+    False (signal unavailable -> don't reject on this basis)."""
+    if not box.max_fontsize:
+        return False
+    if _is_bold(box):
+        return False
+    return box.max_fontsize < modal_size * 1.3
 
 
 @dataclass
@@ -100,6 +151,7 @@ def _attach_toc_box_refs(raw: RawDocument, seeds: list[ChapterSeed]) -> None:
 
 
 def from_heading_boxes(raw: RawDocument) -> list[ChapterSeed]:
+    modal = modal_font_size(raw)
     seeds: list[ChapterSeed] = []
     for page in raw.pages:
         for bi, box in enumerate(page.boxes):
@@ -109,6 +161,10 @@ def from_heading_boxes(raw: RawDocument) -> list[ChapterSeed]:
                 continue
             text = box.raw_text.strip()
             if not text:
+                continue
+            if _looks_like_body_fragment(text):
+                continue
+            if _indistinguishable_from_body(box, modal):
                 continue
             level = box.header_level or 1
             seeds.append(
@@ -120,14 +176,6 @@ def from_heading_boxes(raw: RawDocument) -> list[ChapterSeed]:
                 )
             )
     return seeds
-
-
-def _is_bold(box: Box) -> bool:
-    for line in box.lines:
-        for span in line.spans:
-            if "bold" in span.font.lower():
-                return True
-    return False
 
 
 def from_font_clustering(raw: RawDocument) -> list[ChapterSeed]:

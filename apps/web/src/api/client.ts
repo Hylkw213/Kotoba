@@ -7,11 +7,17 @@ import type {
   DocumentText,
   ChunksResponse,
   Engine,
+  EngineVoice,
   ExportRequest,
+  GpuStatus,
   Job,
   PositionUpdate,
+  Settings,
+  SettingsUpdate,
   SynthesisPriorityResponse,
+  SynthesisProgress,
 } from "./types";
+import type { ExportListItem, ResumedFrom } from "./exports";
 
 export class ApiError extends Error {
   status: number;
@@ -88,6 +94,17 @@ export function updateDocumentPosition(id: string, update: PositionUpdate): Prom
   });
 }
 
+/** Re-runs text extraction against a document's already-stored source PDF
+ * (same worker-pool path as upload) -- rebuilds chapters/blocks after a
+ * `textpipe` improvement without losing settings/position/cached audio.
+ * Returns the document with `status: "extracting"` already set (the API
+ * flips it synchronously before this resolves); 409 if it's already
+ * extracting. Live `extract.progress`/`extract.done`/`extract.failed`
+ * updates arrive over SSE, same as the initial upload. */
+export function reextractDocument(id: string): Promise<Document> {
+  return request<Document>(`/api/docs/${id}/reextract`, { method: "POST" });
+}
+
 // ---- M3: audio ----
 
 /** Speed is quantized to 0.1 and rendered as "1.0"/"1.5" in URLs/paths
@@ -113,6 +130,25 @@ export function audioUrl(
   const s = typeof settings.s === "number" ? formatSpeed(settings.s) : settings.s;
   const params = new URLSearchParams({ e: settings.e, v: settings.v, s });
   return `/api/docs/${docId}/audio/${chunkId}.${ext}?${params.toString()}`;
+}
+
+export interface ChunkDurationsResponse {
+  base_speed: number;
+  durations: (number | null)[];
+}
+
+/** Fetches real chunk durations (base speed) for a document and engine/voice.
+ * Returns durations indexed by chunk index, with null for chunks not yet
+ * synthesized. */
+export function getChunkDurations(
+  docId: string,
+  engineId: string,
+  voiceId: string,
+): Promise<ChunkDurationsResponse> {
+  const params = new URLSearchParams({ e: engineId, v: voiceId });
+  return request<ChunkDurationsResponse>(
+    `/api/docs/${docId}/audio/durations?${params.toString()}`,
+  );
 }
 
 // ---- M3: synthesis control ----
@@ -150,14 +186,46 @@ export function unloadEngine(id: string): Promise<void> {
   return request<void>(`/api/engines/${id}/unload`, { method: "POST" });
 }
 
+/** Live VRAM-governor numbers (see `EngineManager.vram_status` /
+ * `GET /api/gpu` in the API) — polled by `SettingsDialog`'s GPU section
+ * while it's open. */
+export function getGpuStatus(): Promise<GpuStatus> {
+  return request<GpuStatus>("/api/gpu");
+}
+
 export function enginePreviewUrl(engineId: string, voiceId: string): string {
   return `/api/engines/${engineId}/voices/${encodeURIComponent(voiceId)}/preview.opus`;
 }
 
+/** Uploads a 5-15s reference clip as a new voice (reference-clip engines
+ * only — Chatterbox/TADA; 400 for preset engines). Returns the created
+ * `EngineVoice`; the engine list itself refreshes via the `engine.status`
+ * SSE event the API publishes right after (see `applyEngineStatus`). */
+export function uploadVoice(engineId: string, file: File | Blob, name: string): Promise<EngineVoice> {
+  const form = new FormData();
+  const filename = file instanceof File ? file.name : "recording.webm";
+  form.append("file", file, filename);
+  form.append("name", name);
+  return request<EngineVoice>(`/api/engines/${engineId}/voices`, { method: "POST", body: form });
+}
+
+export async function deleteVoice(engineId: string, voiceId: string): Promise<void> {
+  await request<void>(`/api/engines/${engineId}/voices/${encodeURIComponent(voiceId)}`, {
+    method: "DELETE",
+  });
+}
+
 // ---- M4: export ----
 
-export function createExport(docId: string, body: ExportRequest): Promise<{ job_id: string }> {
-  return request<{ job_id: string }>(`/api/docs/${docId}/exports`, {
+/** `resumed_from` is `null` when the plan couldn't be computed upfront (a
+ * genuinely fresh job then reports `done: 0` via its own first progress
+ * snapshot instead) -- see `POST /api/docs/{id}/exports` in
+ * `routers/exports.py`. */
+export function createExport(
+  docId: string,
+  body: ExportRequest,
+): Promise<{ job_id: string; resumed_from: ResumedFrom | null }> {
+  return request<{ job_id: string; resumed_from: ResumedFrom | null }>(`/api/docs/${docId}/exports`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
@@ -170,4 +238,48 @@ export function getJob(jobId: string): Promise<Job> {
 
 export function exportDownloadUrl(jobId: string): string {
   return `/api/exports/${jobId}/download`;
+}
+
+export function listExports(docId: string): Promise<ExportListItem[]> {
+  return request<ExportListItem[]>(`/api/docs/${docId}/exports`);
+}
+
+export async function deleteExport(jobId: string): Promise<void> {
+  await request<void>(`/api/exports/${jobId}`, { method: "DELETE" });
+}
+
+export async function cancelExport(jobId: string): Promise<void> {
+  await request<void>(`/api/exports/${jobId}/cancel`, { method: "POST" });
+}
+
+// ---- App-level settings ----
+
+export function getSettings(): Promise<Settings> {
+  return request<Settings>("/api/settings");
+}
+
+export function updateSettings(update: SettingsUpdate): Promise<Settings> {
+  return request<Settings>("/api/settings", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(update),
+  });
+}
+
+// ---- Synthesis coverage ----
+
+/** Fetches how much of a document has been synthesized (base speed 1.0),
+ * for the doc's current engine/voice by default -- pass `engineId`/
+ * `voiceId` to check a specific (engine, voice) pair instead (e.g. after
+ * switching voices, before the doc row's own fields have caught up). */
+export function getSynthesisProgress(
+  docId: string,
+  engineId?: string | null,
+  voiceId?: string | null,
+): Promise<SynthesisProgress> {
+  const params = new URLSearchParams();
+  if (engineId) params.set("e", engineId);
+  if (voiceId) params.set("v", voiceId);
+  const qs = params.toString();
+  return request<SynthesisProgress>(`/api/docs/${docId}/synthesis${qs ? `?${qs}` : ""}`);
 }

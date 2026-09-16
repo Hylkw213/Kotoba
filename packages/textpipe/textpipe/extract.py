@@ -78,6 +78,19 @@ class Box:
     # Filled in by layout.py: "drop" | "skippable" | "speak"
     role: str = "speak"
     drop_reason: str | None = None
+    # Only ever set when boxclass == "image" (extract.py/epub.py set these
+    # at extraction time when they could resolve real image bytes for a
+    # <img>/SVG <image>/PDF "picture" box; see each module's docstring).
+    # `image_data`/`image_ext` are in-memory only -- pipeline._finalize_images
+    # hashes/dedupes/downscales-if-needed/writes them and fills in
+    # `image_path` (what actually ends up on Block.image_path); never
+    # serialized itself.
+    image_data: bytes | None = None
+    image_ext: str | None = None
+    image_path: str | None = None
+    alt: str | None = None
+    img_width: int | None = None
+    img_height: int | None = None
 
     @property
     def raw_text(self) -> str:
@@ -99,6 +112,90 @@ class RawDocument:
     pages: list[Page]
     toc: list[tuple[int, str, int]]  # (level, title, 1-based page)
     metadata: dict
+
+
+# "picture" boxes smaller than this (in PDF points -- close enough to
+# pixels at the common 72dpi baseline for a "is this even worth speaking
+# of/embedding" cutoff) in either dimension are decorations (rules,
+# bullets, tiny icons), not real figures -- never embedded.
+_MIN_PICTURE_DIM = 60.0
+
+
+def _try_attach_pdf_image(box: "Box", doc: "pymupdf.Document", page: "pymupdf.Page") -> None:
+    """Mutates `box` in place: if a real, embeddable image can be found for
+    this "picture" box's bbox, sets boxclass="image" plus image_data/
+    image_ext/img_width/img_height. Otherwise leaves the box untouched (it
+    stays boxclass="picture", which `layout.DROP_CLASSES` drops as before).
+
+    Two extraction strategies, per the plan:
+    1. A single embedded XObject whose own bbox on the page overlaps this
+       box's bbox well (IoU > 0.6, and no other embedded image overlaps
+       almost as well -- i.e. an unambiguous one-box-one-image match):
+       extract those original bytes verbatim via `doc.extract_image`
+       (keeps the source format, no re-encoding).
+    2. Otherwise, render the box's own clip rect at a fixed 110dpi -- covers
+       vector art, multi-image composites, and anything else that isn't a
+       clean single-XObject match.
+    """
+    x0, y0, x1, y1 = box.bbox
+    width, height = x1 - x0, y1 - y0
+    if width < _MIN_PICTURE_DIM or height < _MIN_PICTURE_DIM:
+        return
+
+    box_rect = pymupdf.Rect(box.bbox)
+    best_xref: int | None = None
+    best_iou = 0.0
+    second_best_iou = 0.0
+    try:
+        image_infos = page.get_image_info(xrefs=True)
+    except Exception:
+        image_infos = []
+    for info in image_infos:
+        xref = info.get("xref") or 0
+        if not xref:
+            continue
+        img_rect = pymupdf.Rect(info.get("bbox") or (0, 0, 0, 0))
+        inter = box_rect & img_rect
+        union_area = box_rect.get_area() + img_rect.get_area() - inter.get_area()
+        iou = (inter.get_area() / union_area) if union_area > 0 else 0.0
+        if iou > best_iou:
+            second_best_iou = best_iou
+            best_iou = iou
+            best_xref = xref
+        elif iou > second_best_iou:
+            second_best_iou = iou
+
+    data: bytes | None = None
+    ext = "png"
+    if best_xref is not None and best_iou > 0.6 and second_best_iou < 0.4:
+        try:
+            extracted = doc.extract_image(best_xref)
+            data = extracted.get("image")
+            ext = (extracted.get("ext") or "png").lower()
+        except Exception:
+            data = None
+
+    if data is None:
+        try:
+            pix = page.get_pixmap(clip=box_rect, dpi=110)
+            data = pix.tobytes("png")
+            ext = "png"
+        except Exception:
+            return
+
+    if not data:
+        return
+
+    from . import images as _images
+
+    data, ext, w, h = _images.downscale_if_needed(data, ext)
+    if not data:
+        return
+    box.boxclass = "image"
+    box.image_data = data
+    box.image_ext = ext
+    box.img_width = w or None
+    box.img_height = h or None
 
 
 def _span_text(span: dict) -> str:
@@ -138,9 +235,16 @@ def _line_from_dict(line: dict) -> Line:
     return Line(text=text.strip(), bbox=bbox, spans=spans, max_size=max_size)
 
 
-def _box_from_dict(index: int, b: dict) -> Box:
+def _box_from_dict(
+    index: int,
+    b: dict,
+    *,
+    doc: "pymupdf.Document | None" = None,
+    page: "pymupdf.Page | None" = None,
+    full_ocred: bool = False,
+) -> Box:
     lines = [_line_from_dict(l) for l in (b.get("textlines") or [])]
-    return Box(
+    box = Box(
         index=index,
         boxclass=b.get("boxclass", "text"),
         bbox=tuple(b.get("bbox") if "bbox" in b else (b["x0"], b["y0"], b["x1"], b["y1"])),
@@ -149,6 +253,13 @@ def _box_from_dict(index: int, b: dict) -> Box:
         lines=lines,
         has_table=b.get("table") is not None,
     )
+    # A "picture" box on a fully-OCR'd page is (almost always) the whole
+    # rasterized page itself, not a real embedded figure -- never try to
+    # extract/embed it (see module docstring / CLAUDE.md's image-handling
+    # notes).
+    if box.boxclass == "picture" and doc is not None and page is not None and not full_ocred:
+        _try_attach_pdf_image(box, doc, page)
+    return box
 
 
 def extract_document(
@@ -181,28 +292,38 @@ def extract_document(
             force_ocr=force_ocr,
             ocr_language=ocr_language,
         )
-    data = json.loads(js)
-    raw_pages: list[Page] = []
-    for p in data.get("pages", []):
-        boxes = [_box_from_dict(i, b) for i, b in enumerate(p.get("boxes") or [])]
-        # pymupdf4llm's own JSON numbers pages 1-based; normalize to 0-based
-        # here so it matches plain PyMuPDF page indexing (doc[i]) used by
-        # ocr.py and every other module in this package.
-        raw_pages.append(
-            Page(
-                page_number=int(p.get("page_number", 1)) - 1,
-                width=float(p.get("width", 0.0)),
-                height=float(p.get("height", 0.0)),
-                boxes=boxes,
-                full_ocred=bool(p.get("full_ocred", False)),
+        data = json.loads(js)
+        raw_pages: list[Page] = []
+        for p in data.get("pages", []):
+            # pymupdf4llm's own JSON numbers pages 1-based; normalize to
+            # 0-based here so it matches plain PyMuPDF page indexing
+            # (doc[i]) used by ocr.py and every other module in this
+            # package -- also needed below to look up the real `pymupdf.
+            # Page` object for image extraction while `doc` is still open.
+            page_number = int(p.get("page_number", 1)) - 1
+            full_ocred = bool(p.get("full_ocred", False))
+            pdf_page = doc[page_number] if 0 <= page_number < doc.page_count else None
+            boxes = [
+                _box_from_dict(i, b, doc=doc, page=pdf_page, full_ocred=full_ocred)
+                for i, b in enumerate(p.get("boxes") or [])
+            ]
+            raw_pages.append(
+                Page(
+                    page_number=page_number,
+                    width=float(p.get("width", 0.0)),
+                    height=float(p.get("height", 0.0)),
+                    boxes=boxes,
+                    full_ocred=full_ocred,
+                )
             )
-        )
     toc = [(int(lvl), str(title), int(pg)) for lvl, title, pg in toc_raw]
+    metadata = dict(data.get("metadata") or {})
+    metadata["format"] = "pdf"
     return RawDocument(
         page_count=page_count,
         pages=raw_pages,
         toc=toc,
-        metadata=data.get("metadata") or {},
+        metadata=metadata,
     )
 
 

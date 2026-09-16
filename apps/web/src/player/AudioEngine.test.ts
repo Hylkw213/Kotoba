@@ -21,15 +21,39 @@ class FakeSourceNode {
   }
 }
 
+class FakeGainNode {
+  gain = { value: 1 };
+  connectedTo: unknown[] = [];
+  connect(dest: unknown): void {
+    this.connectedTo.push(dest);
+  }
+}
+
+class FakeMediaStreamDestNode {
+  stream = { id: "fake-media-stream" } as unknown as MediaStream;
+}
+
 class FakeAudioContext {
   currentTime = 0;
   state: "running" | "suspended" | "closed" = "running";
   createdSources: FakeSourceNode[] = [];
+  createdGains: FakeGainNode[] = [];
+  createdMediaStreamDests: FakeMediaStreamDestNode[] = [];
   destination = {};
 
   createBufferSource(): FakeSourceNode {
     const node = new FakeSourceNode();
     this.createdSources.push(node);
+    return node;
+  }
+  createGain(): FakeGainNode {
+    const node = new FakeGainNode();
+    this.createdGains.push(node);
+    return node;
+  }
+  createMediaStreamDestination(): FakeMediaStreamDestNode {
+    const node = new FakeMediaStreamDestNode();
+    this.createdMediaStreamDests.push(node);
     return node;
   }
   resume(): Promise<void> {
@@ -180,6 +204,283 @@ describe("AudioEngine", () => {
     hasMore = false;
     ctx.createdSources.at(-1)!.fireEnded();
     expect(states.at(-1)).toBe("ended");
+  });
+
+  it("primeAt() + play() before any chunk is scheduled goes to buffering, then starts once the target chunk arrives", () => {
+    // Models the real app's mount-time sequence: `PlayerContext` always
+    // calls `primeAt()` before the first `play()`, and no chunk is
+    // scheduled yet (the Prefetcher is still fetching/decoding it).
+    const needed: string[] = [];
+    engine = new AudioEngine({
+      ctxFactory: () => ctx as unknown as AudioContext,
+      hasMoreAfter: () => false,
+      onNeedChunk: (id) => needed.push(id),
+    });
+    engine.setListener((s) => states.push(s));
+
+    engine.primeAt("c1", 0);
+    engine.play();
+    expect(engine.isCtxCreated()).toBe(true);
+    // `_tryStartPending()` finds no matching entry yet -> asks the caller
+    // for it and reports "buffering" (not "loading" -- "loading" is only
+    // the *other* cold-start path, when play() runs with no pendingStart
+    // AND no entries at all; here pendingStart is already set by primeAt).
+    expect(needed).toEqual(["c1"]);
+    expect(states.at(-1)).toBe("buffering");
+
+    engine.schedule({ id: "c1" }, fakeBuffer(2), 0);
+    expect(states.at(-1)).toBe("playing");
+    const started = ctx.createdSources.at(-1)!;
+    expect(started.startCalls).toEqual([{ when: ctx.currentTime + 0.05, offset: 0 }]);
+  });
+
+  it("seekToChunk() while idle (never played), then schedule(), then play() starts at the seek offset", () => {
+    // Reproduces the `seekToSentence`-from-idle mechanism added to
+    // `PlayerContext`: a seek while paused/idle should queue up correctly
+    // so that an explicit `play()` afterward starts exactly at the sought
+    // offset, without needing a prior play() call.
+    const needed: string[] = [];
+    engine = new AudioEngine({
+      ctxFactory: () => ctx as unknown as AudioContext,
+      hasMoreAfter: () => false,
+      onNeedChunk: (id) => needed.push(id),
+    });
+    engine.setListener((s) => states.push(s));
+
+    engine.seekToChunk("c5", 1.5); // isPlaying has never been true
+    expect(engine.isCtxCreated()).toBe(false); // seeking alone doesn't create the ctx
+    expect(needed).toEqual(["c5"]);
+    expect(states.at(-1)).toBe("paused");
+
+    engine.schedule({ id: "c5" }, fakeBuffer(4), 0); // queues only -- not playing yet
+    expect(states.at(-1)).toBe("paused");
+
+    engine.play();
+    expect(states.at(-1)).toBe("playing");
+    const started = ctx.createdSources.at(-1)!;
+    expect(started.startCalls).toEqual([{ when: ctx.currentTime + 0.05, offset: 1.5 }]);
+  });
+
+  it("schedule() ignores a duplicate call for a chunk already in entries", () => {
+    engine.schedule({ id: "c1" }, fakeBuffer(2), 0);
+    engine.play();
+    expect(ctx.createdSources.length).toBe(1);
+
+    // A second schedule() for the same chunk id (e.g. two paths racing to
+    // redeliver an already-decoded-but-undelivered chunk) must not push a
+    // second source or re-chain the schedule.
+    engine.schedule({ id: "c1" }, fakeBuffer(2), 0);
+    expect(ctx.createdSources.length).toBe(1);
+
+    engine.schedule({ id: "c2" }, fakeBuffer(3), 0);
+    expect(ctx.createdSources.length).toBe(2);
+    // c2 chains directly after c1's original (un-duplicated) duration.
+    expect(ctx.createdSources[1].startCalls).toEqual([{ when: 0.05 + 2, offset: 0 }]);
+
+    // A genuine re-seek onto the same chunk id clears `entries` first, so
+    // the very next schedule() for it is NOT treated as a duplicate.
+    engine.seekToChunk("c1", 0.5);
+    engine.schedule({ id: "c1" }, fakeBuffer(2), 0);
+    expect(ctx.createdSources.length).toBe(3);
+  });
+
+  it("setGain() applies to a running context's GainNode, and to a freshly (re)created one", () => {
+    engine.schedule({ id: "c1" }, fakeBuffer(2), 0);
+    engine.setGain(0.5); // before play() -- ctx doesn't exist yet
+    engine.play();
+    expect(ctx.createdGains.length).toBe(1);
+    expect(ctx.createdGains[0].gain.value).toBe(0.5);
+
+    engine.setGain(0.2); // live update while the context is running
+    expect(ctx.createdGains[0].gain.value).toBe(0.2);
+
+    // A destroy()+recreate (doc switch) must carry the last-set gain over
+    // to the new context's own GainNode.
+    engine.destroy();
+    engine.schedule({ id: "c2" }, fakeBuffer(1), 0);
+    engine.play();
+    expect(ctx.createdGains.length).toBe(2);
+    expect(ctx.createdGains[1].gain.value).toBe(0.2);
+  });
+
+  describe("media-stream routing (for player/mediaSession.ts)", () => {
+    it("getMediaStream() is null before the context exists", () => {
+      expect(engine.getMediaStream()).toBeNull();
+    });
+
+    it("play() routes the gain node to a MediaStreamAudioDestinationNode instead of ctx.destination", () => {
+      engine.schedule({ id: "c1" }, fakeBuffer(2), 0);
+      engine.play();
+      expect(ctx.createdMediaStreamDests.length).toBe(1);
+      expect(ctx.createdGains[0].connectedTo).toEqual([ctx.createdMediaStreamDests[0]]);
+      // Never also connected straight to ctx.destination -- that would
+      // double the audible output once mediaSession.ts plays the stream.
+      expect(ctx.createdGains[0].connectedTo).not.toContain(ctx.destination);
+    });
+
+    it("getMediaStream() returns the destination node's stream once the context exists", () => {
+      engine.schedule({ id: "c1" }, fakeBuffer(2), 0);
+      engine.play();
+      expect(engine.getMediaStream()).toBe(ctx.createdMediaStreamDests[0].stream);
+    });
+
+    it("getMediaStream() is null again after destroy(), and a fresh context gets a fresh stream", () => {
+      engine.schedule({ id: "c1" }, fakeBuffer(2), 0);
+      engine.play();
+      const firstStream = engine.getMediaStream();
+      engine.destroy();
+      expect(engine.getMediaStream()).toBeNull();
+
+      engine.schedule({ id: "c2" }, fakeBuffer(1), 0);
+      engine.play();
+      expect(engine.getMediaStream()).not.toBe(firstStream);
+      expect(engine.getMediaStream()).toBe(ctx.createdMediaStreamDests[1].stream);
+    });
+
+    it("falls back to connecting straight to ctx.destination when createMediaStreamDestination isn't supported", () => {
+      // `createMediaStreamDestination` is defined on the class prototype,
+      // not as an own property -- shadow it with `undefined` on the
+      // instance (a `delete` here would be a no-op) to simulate a runtime
+      // that doesn't implement it.
+      (ctx as unknown as { createMediaStreamDestination?: unknown }).createMediaStreamDestination = undefined;
+      engine.schedule({ id: "c1" }, fakeBuffer(2), 0);
+      engine.play();
+      expect(ctx.createdGains[0].connectedTo).toEqual([ctx.destination]);
+      expect(engine.getMediaStream()).toBeNull();
+    });
+  });
+
+  describe("seek generations", () => {
+    it("getGeneration() starts at 0 and is bumped by every seekToChunk()", () => {
+      expect(engine.getGeneration()).toBe(0);
+      engine.seekToChunk("c1", 0);
+      expect(engine.getGeneration()).toBe(1);
+      engine.seekToChunk("c2", 0);
+      expect(engine.getGeneration()).toBe(2);
+    });
+
+    it("drops a schedule() call tagged with a stale generation when it doesn't match pendingStart", () => {
+      // Reproduces the "switching sections gets stuck, then talks over
+      // itself" bug: chunk A's async decode was requested under
+      // generation 0 (seekToChunk("cA", ...)), but by the time it's
+      // delivered the user has already seeked again to "cB" (generation
+      // 1), which is what's actually playing now. cA's late delivery must
+      // not chain onto the live schedule.
+      const needed: string[] = [];
+      engine = new AudioEngine({
+        ctxFactory: () => ctx as unknown as AudioContext,
+        hasMoreAfter: () => false,
+        onNeedChunk: (id) => needed.push(id),
+      });
+      engine.setListener((s) => states.push(s));
+
+      engine.seekToChunk("cA", 0); // generation -> 1, pendingStart = cA
+      const genForA = engine.getGeneration();
+      engine.play();
+
+      engine.seekToChunk("cB", 0); // generation -> 2, pendingStart = cB
+      engine.schedule({ id: "cB" }, fakeBuffer(2), 0, engine.getGeneration());
+      const bSource = ctx.createdSources.at(-1)!;
+      expect(bSource.startCalls.length).toBe(1); // cB started normally
+
+      states.length = 0;
+      // cA's stale decode finally arrives, tagged with the OLD generation.
+      // (cA itself never got a source started -- play() found no matching
+      // entry yet and went straight to "buffering" -- so only cB's single
+      // source should exist.)
+      engine.schedule({ id: "cA" }, fakeBuffer(2), 0, genForA);
+
+      // Nothing new was started for cA, and cB's playback state is
+      // undisturbed (no bogus "playing" re-emit from a chain that didn't
+      // happen).
+      expect(ctx.createdSources.length).toBe(1); // only cB's
+      expect(states).toEqual([]);
+    });
+
+    it("still accepts a stale-generation delivery when it's exactly the current pendingStart target", () => {
+      // A double-seek onto the SAME still-loading chunk (e.g. a double
+      // click) must not stall forever: the second seekToChunk() bumps the
+      // generation again, but the in-flight fetch from the first seek was
+      // already for this exact chunk and is the only thing that will ever
+      // arrive for it.
+      const needed: string[] = [];
+      engine = new AudioEngine({
+        ctxFactory: () => ctx as unknown as AudioContext,
+        hasMoreAfter: () => false,
+        onNeedChunk: (id) => needed.push(id),
+      });
+      engine.setListener((s) => states.push(s));
+
+      engine.seekToChunk("cA", 0.5); // generation -> 1
+      const staleGen = engine.getGeneration();
+      engine.play();
+      engine.seekToChunk("cA", 0.5); // generation -> 2, same target chunk
+
+      engine.schedule({ id: "cA" }, fakeBuffer(3), 0, staleGen);
+
+      const started = ctx.createdSources.at(-1)!;
+      expect(started.startCalls).toEqual([{ when: ctx.currentTime + 0.05, offset: 0.5 }]);
+      expect(states.at(-1)).toBe("playing");
+    });
+
+    it("a stale delivery that doesn't match pendingStart isn't left polluting entries (no duplicate-guard starvation)", () => {
+      // Without dropping the stale delivery *before* pushing into
+      // `entries`, chunk A would sit there inertly, and a later legitimate
+      // re-delivery of A (e.g. re-seeking back to it) would be silently
+      // swallowed by schedule()'s duplicate guard.
+      engine.seekToChunk("cA", 0); // generation -> 1
+      const staleGen = engine.getGeneration();
+      engine.play();
+      engine.seekToChunk("cB", 0); // generation -> 2
+      engine.schedule({ id: "cB" }, fakeBuffer(1), 0, engine.getGeneration());
+
+      engine.schedule({ id: "cA" }, fakeBuffer(1), 0, staleGen); // dropped, stale
+      engine.seekToChunk("cA", 0); // re-seek back onto cA, generation -> 3
+      engine.schedule({ id: "cA" }, fakeBuffer(1), 0, engine.getGeneration());
+
+      const started = ctx.createdSources.at(-1)!;
+      expect(started.startCalls).toEqual([{ when: ctx.currentTime + 0.05, offset: 0 }]);
+      expect(states.at(-1)).toBe("playing");
+    });
+
+    it("a schedule() call with no generation argument is never treated as stale (back-compat)", () => {
+      engine.seekToChunk("cA", 0);
+      engine.play();
+      engine.seekToChunk("cB", 0);
+      // Omitted generation param -- must still chain normally onto the
+      // live schedule once it matches pendingStart.
+      engine.schedule({ id: "cB" }, fakeBuffer(1), 0);
+      expect(states.at(-1)).toBe("playing");
+    });
+  });
+
+  it("play() while already actively playing (no pendingStart) is a no-op -- doesn't rebuild the whole schedule from entries[0] over the running sources", () => {
+    // Reproduces the "audio plays over itself" bug: a redundant OS
+    // media-session "play" action (or any other caller) firing while
+    // playback is already steady-state used to be treated as a cold start
+    // -- `pendingStart` was null (already playing), so `play()` fell into
+    // the "no pendingStart -> start from entries[0]" branch and replayed
+    // the ENTIRE document from the very first scheduled chunk while the
+    // currently-running sources kept playing untouched (never stopped).
+    engine.schedule({ id: "c1" }, fakeBuffer(2), 0);
+    engine.schedule({ id: "c2" }, fakeBuffer(3), 0);
+    engine.schedule({ id: "c3" }, fakeBuffer(1), 0);
+    engine.play(); // starts c1/c2/c3 chained from t=0.05
+    expect(ctx.createdSources).toHaveLength(3);
+    const originalSources = [...ctx.createdSources];
+
+    ctx.advance(0.05 + 2 + 1.5); // now partway into c2, well past c1
+
+    // A redundant play() call while already playing steady-state.
+    engine.play();
+
+    // No new sources should have been created, and none of the original
+    // ones stopped -- play() must be a no-op here.
+    expect(ctx.createdSources).toHaveLength(3);
+    expect(ctx.createdSources).toEqual(originalSources);
+    for (const s of ctx.createdSources) expect(s.stopped).toBe(false);
+    // Position must be unaffected -- still tracking c2, not rewound to c1.
+    expect(engine.currentPosition()?.chunkId).toBe("c2");
   });
 
   it("ignores a stale onended from a source stopped by an intervening seek", () => {

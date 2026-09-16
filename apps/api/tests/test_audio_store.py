@@ -37,6 +37,11 @@ def _ffprobe_json(path) -> dict:
 
 
 async def test_write_produces_opus_audio_and_sidecar(data_dir):
+    from app.config import get_docs_dir
+    # Create the doc directory (as would happen in real usage)
+    doc_dir = get_docs_dir() / "doc-1"
+    doc_dir.mkdir(parents=True, exist_ok=True)
+
     chunk = {"id": "chunk-00000", "text": "Hello world", "text_hash": "hash-a"}
     words = [{"w": "Hello", "s": 0.0, "e": 0.5, "char_start": 0, "char_end": 5}]
     synth = _synth_response(1.0)
@@ -68,6 +73,11 @@ async def test_status_pending_when_no_file(data_dir):
 
 
 async def test_status_stale_hash_is_treated_as_pending_and_deleted(data_dir):
+    from app.config import get_docs_dir
+    # Create the doc directory (as would happen in real usage)
+    doc_dir = get_docs_dir() / "doc-1"
+    doc_dir.mkdir(parents=True, exist_ok=True)
+
     chunk = {"id": "chunk-00001", "text": "Hello world", "text_hash": "old-hash"}
     synth = _synth_response(1.0)
     await audio_store.write(
@@ -87,6 +97,11 @@ async def test_status_stale_hash_is_treated_as_pending_and_deleted(data_dir):
 
 
 async def test_derive_speed_variant_scales_duration_and_word_timings(data_dir):
+    from app.config import get_docs_dir
+    # Create the doc directory (as would happen in real usage)
+    doc_dir = get_docs_dir() / "doc-2"
+    doc_dir.mkdir(parents=True, exist_ok=True)
+
     chunk_id = "chunk-00002"
     words = [
         {"w": "Hello", "s": 0.0, "e": 0.5, "char_start": 0, "char_end": 5},
@@ -121,3 +136,98 @@ async def test_derive_speed_variant_scales_duration_and_word_timings(data_dir):
     # word text/char offsets are untouched by a speed change
     assert sidecar["words"][0]["w"] == "Hello"
     assert sidecar["words"][1]["char_start"] == 6
+    # `status()` keys a non-base speed's readiness off this marker (see
+    # test_status_treats_non_base_speed_without_derived_from_marker_as_stale
+    # below) -- a legitimately-derived variant must carry it.
+    assert sidecar["derived_from"] == "1.0"
+
+
+# -- every engine synthesizes only at 1.0; every other speed is a derived
+# -- atempo variant (see audio_store.BASE_SPEED) -----------------------------
+
+
+def test_atempo_factors_chains_for_ratios_outside_0_5_to_2_0():
+    assert audio_store._atempo_factors(1.5) == [1.5]
+    assert audio_store._atempo_factors(0.8) == [0.8]
+    assert audio_store._atempo_factors(3.0) == pytest.approx([2.0, 1.5])
+    assert audio_store._atempo_factors(2.5) == pytest.approx([2.0, 1.25])
+    assert audio_store._atempo_factors(0.3) == pytest.approx([0.5, 0.6])
+
+
+async def test_derive_speed_variant_chains_atempo_above_2x(data_dir):
+    from app.config import get_docs_dir
+    doc_dir = get_docs_dir() / "doc-3"
+    doc_dir.mkdir(parents=True, exist_ok=True)
+
+    chunk_id = "chunk-00003"
+    synth = _synth_response(6.0)  # 6s base
+    await audio_store.write(
+        doc_id="doc-3", chunk_id=chunk_id, engine_id="kokoro", voice_id="af_heart", speed=1.0,
+        synth=synth, words=[], timing_source="native", text_hash="h",
+    )
+
+    # 3.0x is above the single-`atempo`-instance ceiling of 2.0 -- must
+    # chain (2.0 then 1.5, per _atempo_factors) rather than fail/clamp.
+    opath = await audio_store.derive_speed_variant(
+        doc_id="doc-3", chunk_id=chunk_id, engine_id="kokoro", voice_id="af_heart",
+        from_speed=1.0, to_speed=3.0,
+    )
+    assert opath.exists()
+    probe = _ffprobe_json(opath)
+    derived_duration = float(probe["format"]["duration"])
+    # 6s / 3.0 = 2.0s expected; ffmpeg/opus framing means this isn't exact.
+    assert abs(derived_duration - 2.0) < 0.2
+
+    sidecar = json.loads(audio_store.json_path("doc-3", "kokoro", "af_heart", 3.0, chunk_id).read_text())
+    assert sidecar["derived_from"] == "1.0"
+    assert sidecar["duration_s"] == pytest.approx(2.0)
+
+
+async def test_status_treats_non_base_speed_without_derived_from_marker_as_stale(data_dir):
+    """Regression test for the hybrid-speed-removal fix: before it, Kokoro
+    synthesized non-1.0 speeds natively, so a `.../kokoro/<voice>/1.5/`
+    cache directory could hold real, playable-but-never-derived audio with
+    no `derived_from` sidecar marker. `status()` must not serve that file
+    as `speed=1.5` any more (native Kokoro speed smears words past ~1.5x)
+    -- it must be treated exactly like stale/missing audio, forcing a
+    fresh atempo derivation from the 1.0 base on next request."""
+    from app.config import get_docs_dir
+    doc_dir = get_docs_dir() / "doc-4"
+    doc_dir.mkdir(parents=True, exist_ok=True)
+
+    chunk = {"id": "chunk-00004", "text": "Hello world", "text_hash": "hash-b"}
+    synth = _synth_response(1.0)
+    # `write()` directly at speed=1.5 -- simulates a pre-fix cached file
+    # that was synthesized *natively* at 1.5x, so its sidecar has no
+    # `derived_from` marker (only `derive_speed_variant` sets that).
+    await audio_store.write(
+        doc_id="doc-4", chunk_id=chunk["id"], engine_id="kokoro", voice_id="af_heart", speed=1.5,
+        synth=synth, words=[], timing_source="native", text_hash=chunk["text_hash"],
+    )
+    opath = audio_store.opus_path("doc-4", "kokoro", "af_heart", 1.5, chunk["id"])
+    jpath = audio_store.json_path("doc-4", "kokoro", "af_heart", 1.5, chunk["id"])
+    assert opath.exists() and jpath.exists()
+
+    assert audio_store.status(chunk, "doc-4", "kokoro", "af_heart", 1.5) == "pending"
+    assert not opath.exists()
+    assert not jpath.exists()
+
+
+async def test_status_ready_for_legitimately_derived_variant(data_dir):
+    from app.config import get_docs_dir
+    doc_dir = get_docs_dir() / "doc-5"
+    doc_dir.mkdir(parents=True, exist_ok=True)
+
+    chunk = {"id": "chunk-00005", "text": "Hello world", "text_hash": "hash-c"}
+    synth = _synth_response(2.0)
+    await audio_store.write(
+        doc_id="doc-5", chunk_id=chunk["id"], engine_id="kokoro", voice_id="af_heart", speed=1.0,
+        synth=synth, words=[], timing_source="native", text_hash=chunk["text_hash"],
+    )
+    await audio_store.derive_speed_variant(
+        doc_id="doc-5", chunk_id=chunk["id"], engine_id="kokoro", voice_id="af_heart",
+        from_speed=1.0, to_speed=1.5,
+    )
+    assert audio_store.status(chunk, "doc-5", "kokoro", "af_heart", 1.5) == "ready"
+    # the 1.0 base itself is never subject to the derived_from check.
+    assert audio_store.status(chunk, "doc-5", "kokoro", "af_heart", 1.0) == "ready"

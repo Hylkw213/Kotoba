@@ -1,0 +1,138 @@
+"""`GET /api/settings`, `PUT /api/settings` — app-level defaults applied to
+NEWLY uploaded documents (see `routers/documents.py::upload_document`).
+Backed by the singleton `settings` table (id=1, seeded by the
+SCHEMA_VERSION 4 migration / `schema.sql` for a fresh DB) — a single-user
+app per the plan, so there's exactly one row, never a per-user table.
+
+Validation mirrors `routers/documents.py::update_document_settings`
+exactly (same engine/voice-existence checks against `EngineManager`'s
+cached status, same speed range) — changing these defaults is the same
+shape of write as changing one document's own settings, just against a
+different table.
+
+`gpu_mode` and `vram_reserve_mb` are the two fields here that AREN'T a
+per-document default: both are live, global switches (see `GpuMode` and
+`Settings.vram_reserve_mb`'s docstrings in `app/models.py`) applied
+immediately to `app.state.engines`/`app.state.scheduler` on write, not
+just persisted for future uploads.
+"""
+
+from __future__ import annotations
+
+import aiosqlite
+from fastapi import APIRouter, HTTPException, Request
+
+from app.models import Settings, SettingsUpdate
+
+router = APIRouter(prefix="/api/settings", tags=["settings"])
+
+
+def _row_to_settings(row: aiosqlite.Row) -> Settings:
+    return Settings(
+        default_engine_id=row["default_engine_id"],
+        default_voice_id=row["default_voice_id"],
+        default_speed=row["default_speed"],
+        default_skip_captions=bool(row["default_skip_captions"]),
+        default_skip_footnotes=bool(row["default_skip_footnotes"]),
+        default_skip_tables=bool(row["default_skip_tables"]),
+        default_skip_front_matter=bool(row["default_skip_front_matter"]),
+        gpu_mode=row["gpu_mode"],
+        vram_reserve_mb=row["vram_reserve_mb"],
+    )
+
+
+async def _fetch_row(db: aiosqlite.Connection) -> aiosqlite.Row:
+    cur = await db.execute("SELECT * FROM settings WHERE id = 1")
+    row = await cur.fetchone()
+    if row is None:
+        # Defensive only -- the migration/schema.sql always seeds this row
+        # for both fresh and upgraded DBs -- but a DB that somehow lost it
+        # shouldn't 500 forever; reseed with the column defaults and retry.
+        await db.execute("INSERT OR IGNORE INTO settings (id) VALUES (1)")
+        await db.commit()
+        cur = await db.execute("SELECT * FROM settings WHERE id = 1")
+        row = await cur.fetchone()
+    return row
+
+
+@router.get("", response_model=Settings)
+async def get_settings(request: Request) -> Settings:
+    db: aiosqlite.Connection = request.app.state.db
+    row = await _fetch_row(db)
+    return _row_to_settings(row)
+
+
+@router.put("", response_model=Settings)
+async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
+    db: aiosqlite.Connection = request.app.state.db
+    engines_mgr = request.app.state.engines
+    row = await _fetch_row(db)
+
+    target_engine_id = (
+        update.default_engine_id if update.default_engine_id is not None else row["default_engine_id"]
+    )
+
+    if update.default_engine_id is not None and update.default_engine_id not in engines_mgr.configs:
+        raise HTTPException(400, f"unknown engine {update.default_engine_id!r}")
+
+    if update.default_voice_id is not None:
+        if not target_engine_id:
+            raise HTTPException(400, "cannot set default_voice_id without a default_engine_id")
+        try:
+            voices = await engines_mgr.voices(target_engine_id)
+        except KeyError:
+            raise HTTPException(400, f"unknown engine {target_engine_id!r}")
+        # An unreachable engine reports an empty voice list (see
+        # `EngineManager._fetch_status`) -- same permissive fallback
+        # `update_document_settings` uses, since we can't validate a voice
+        # id against an engine we can't currently ask.
+        if voices and not any(v["id"] == update.default_voice_id for v in voices):
+            raise HTTPException(
+                400, f"unknown voice {update.default_voice_id!r} for engine {target_engine_id!r}"
+            )
+
+    fields: dict[str, object] = {}
+    for name in (
+        "default_engine_id",
+        "default_voice_id",
+        "default_skip_captions",
+        "default_skip_footnotes",
+        "default_skip_tables",
+        "default_skip_front_matter",
+        "gpu_mode",
+        "vram_reserve_mb",
+    ):
+        value = getattr(update, name)
+        if value is not None:
+            fields[name] = int(value) if isinstance(value, bool) else value
+    if update.default_speed is not None:
+        # Range (0.5-3.0) validated by SettingsUpdate's Field constraint
+        # (422 outside it); quantized to 0.1 here -- same rounding
+        # `update_document_settings` applies to a document's own speed.
+        fields["default_speed"] = round(update.default_speed, 1)
+
+    if fields:
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        await db.execute(f"UPDATE settings SET {set_clause} WHERE id = 1", tuple(fields.values()))
+        await db.commit()
+
+    # `gpu_mode` is a live switch, not a per-document default (see
+    # `Settings.gpu_mode`'s docstring in app/models.py) -- apply it to the
+    # running system immediately rather than waiting for the next document
+    # to touch the scheduler. `set_gpu_mode` itself unloads every loaded
+    # engine right away for "paused"; `wake_all_engines` covers "shared"
+    # (retarget to the capped lookahead) and "full" (resume unbounded
+    # prefetch) without waiting out `IDLE_POLL_S`.
+    if update.gpu_mode is not None:
+        await engines_mgr.set_gpu_mode(update.gpu_mode)
+        request.app.state.scheduler.wake_all_engines()
+
+    # `vram_reserve_mb` is likewise live (see its docstring in
+    # app/models.py) -- the next governor tick (<=3s) picks up the new
+    # budget on its own, but applying it here means a test (or a user
+    # narrowing the reserve to force pressure) doesn't have to wait one out.
+    if update.vram_reserve_mb is not None:
+        engines_mgr.set_vram_reserve_mb(update.vram_reserve_mb)
+
+    row = await _fetch_row(db)
+    return _row_to_settings(row)

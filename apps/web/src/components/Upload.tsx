@@ -1,8 +1,18 @@
 import { useRef, useState } from "react";
 import { useReaderStore } from "../store/reader";
 
-/** Drag-drop + file-picker PDF upload. Extraction progress itself is shown
- * by the Reader once the doc is open (via SSE) — this component only
+/** The message shown in the upload error banner. `uploadAndTrack` throws
+ * `ApiError` (see `api/client.ts`) for a server-rejected upload -- its
+ * `.message` is the API's `detail` string (e.g. "not a valid EPUB"), not
+ * `Error`'s default `String(err)` rendering ("ApiError: not a valid
+ * EPUB"). Falls back to `String(err)` for anything that isn't an `Error`
+ * (there shouldn't be any, but this must never itself throw). */
+export function uploadErrorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** Drag-drop + file-picker PDF/EPUB upload. Extraction progress itself is
+ * shown by the Reader once the doc is open (via SSE) — this component only
  * handles the upload request and navigates to the new doc.
  */
 export function Upload({ onUploaded }: { onUploaded: (docId: string) => void }) {
@@ -14,8 +24,11 @@ export function Upload({ onUploaded }: { onUploaded: (docId: string) => void }) 
 
   async function handleFile(file: File | undefined) {
     if (!file) return;
-    if (!file.name.toLowerCase().endsWith(".pdf")) {
-      setError("Only PDF files are supported.");
+    const name = file.name.toLowerCase();
+    const isPdf = name.endsWith(".pdf") || file.type === "application/pdf";
+    const isEpub = name.endsWith(".epub") || file.type === "application/epub+zip";
+    if (!isPdf && !isEpub) {
+      setError("Only PDF and EPUB files are supported.");
       return;
     }
     setBusy(true);
@@ -24,7 +37,7 @@ export function Upload({ onUploaded }: { onUploaded: (docId: string) => void }) 
       const doc = await uploadAndTrack(file);
       onUploaded(doc.id);
     } catch (err) {
-      setError(String(err));
+      setError(uploadErrorMessage(err));
     } finally {
       setBusy(false);
       if (inputRef.current) inputRef.current.value = "";
@@ -49,18 +62,22 @@ export function Upload({ onUploaded }: { onUploaded: (docId: string) => void }) 
         "Uploading…"
       ) : (
         <>
-          Drop a PDF here or{" "}
+          Drop a PDF or EPUB here or{" "}
           <label htmlFor="upload-input">choose a file</label>
           <input
             id="upload-input"
             ref={inputRef}
             type="file"
-            accept="application/pdf,.pdf"
+            accept="application/pdf,.pdf,application/epub+zip,.epub"
             onChange={(e) => void handleFile(e.target.files?.[0])}
           />
         </>
       )}
-      {error && <div style={{ color: "var(--danger)", marginTop: "0.5rem" }}>{error}</div>}
+      {error && (
+        <div className="upload-error" style={{ color: "var(--danger)", marginTop: "0.5rem" }}>
+          {error}
+        </div>
+      )}
     </div>
   );
 }

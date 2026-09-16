@@ -1,0 +1,88 @@
+"""Unit tests for pipeline.py's title-guessing fallback.
+
+``_guess_title`` prefers the PDF's own ``/Title`` metadata; when that's
+empty (samples/paper.pdf has none) it falls back to the first
+title/section-header box that looks like a real heading rather than
+running-header noise. See the docstring on ``_first_heading_title`` /
+``_looks_like_title`` for the exact rule. When neither exists, it falls
+back to whatever ``fallback_title`` the caller passed in (empty string by
+default) -- NEVER to the on-disk pdf path's own stem, since the API always
+runs this against the stored copy `data/docs/<id>/source.pdf` (see
+CLAUDE.md's "Documents get the title 'source'" bug writeup).
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+from textpipe import pipeline
+from textpipe.extract import Box, Line, Page, RawDocument
+
+from .conftest import SAMPLES_DIR
+
+
+def _box(boxclass: str, text: str, role: str = "speak") -> Box:
+    b = Box(index=0, boxclass=boxclass, bbox=(0, 0, 0, 0), max_fontsize=None, header_level=0)
+    b.lines = [Line(text=text, bbox=(0, 0, 0, 0))]
+    b.role = role
+    return b
+
+
+def _raw(boxes: list[Box], metadata: dict | None = None) -> RawDocument:
+    page = Page(page_number=0, width=612, height=792, boxes=boxes)
+    return RawDocument(page_count=1, pages=[page], toc=[], metadata=metadata or {})
+
+
+def test_guess_title_prefers_metadata():
+    raw = _raw([_box("title", "Some Heading")], metadata={"title": "Real Title"})
+    assert pipeline._guess_title(raw, "irrelevant fallback") == "Real Title"
+
+
+def test_guess_title_falls_back_to_first_heading_box():
+    raw = _raw(
+        [
+            _box("text", "some body text, not a heading"),
+            _box("section-header", "Attention Is All You Need"),
+            _box("text", "Ashish Vaswani ... avaswani@google.com"),
+        ],
+        metadata={"title": ""},
+    )
+    assert pipeline._guess_title(raw, "fallback") == "Attention Is All You Need"
+
+
+def test_guess_title_skips_dropped_and_all_caps_boxes():
+    raw = _raw(
+        [
+            _box("title", "RUNNING HEADER BANNER", role="drop"),
+            _box("section-header", "SHOUTY ALL CAPS HEADING"),
+            _box("section-header", "A Real Title"),
+        ],
+        metadata={"title": ""},
+    )
+    assert pipeline._guess_title(raw, "fallback") == "A Real Title"
+
+
+def test_guess_title_falls_back_to_explicit_fallback_title_when_no_heading():
+    raw = _raw([_box("text", "just body text")], metadata={"title": ""})
+    assert pipeline._guess_title(raw, "my-document") == "my-document"
+
+
+def test_guess_title_returns_empty_string_when_no_fallback_given():
+    """No metadata, no heading, and no explicit fallback_title -> empty
+    string, NOT the on-disk pdf path's stem (that's the bug: the API
+    always runs this against a stored `source.pdf` copy, so a stem
+    fallback derived from `pdf_path` would always be the literal string
+    "source"). `resolve_title` (apps/api) then keeps whatever title is
+    already stored rather than overwriting it with this empty string."""
+    raw = _raw([_box("text", "just body text")], metadata={"title": ""})
+    assert pipeline._guess_title(raw) == ""
+    assert pipeline._guess_title(raw, "") == ""
+
+
+def test_paper_pdf_title_comes_from_first_heading_box():
+    """paper.pdf's PDF metadata carries no title at all; the fallback should
+    land on the actual paper title, not any filename-derived stem (the pdf
+    is opened here via its real samples/ path, but _guess_title must not
+    rely on that path at all -- see the empty-fallback test above)."""
+    document_text, _ = pipeline.run(SAMPLES_DIR / "paper.pdf")
+    assert document_text.title == "Attention Is All You Need"

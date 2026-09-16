@@ -15,11 +15,49 @@ thread (via `loop.run_in_executor`) blocks on `queue.get()` and forwards
 each item to the event loop with `loop.call_soon_threadsafe`, which
 schedules an `EventBus.publish(...)` task. A final `None` sentinel stops
 the drain thread once the worker is done.
+
+Title backfill: `documents.title` used to be set once, at upload, to the
+filename stem, and never touched again -- see `resolve_title` for the fix
+(applied going forward inside `run_extraction`). `backfill_titles`, called
+once from `app.main`'s lifespan right after the DB opens, applies the same
+rule retroactively to already-`ready` docs whose title still equals their
+filename stem, using each doc's already-written `text.json` (no need to
+re-run extraction). It's idempotent: a doc whose title has already been
+updated (by this backfill or by a later `run_extraction`) no longer
+matches the "title == stem" condition, so re-running it is a no-op.
+It also repairs the older "title literally became the string 'source'"
+bug (`textpipe.pipeline._guess_title` used to fall back to
+`Path(pdf_path).stem`, and the API always ran extraction against the
+stored copy `data/docs/<id>/source.pdf`) by resetting such docs' titles
+to their real filename stem; also idempotent (a repaired doc's title no
+longer equals "source", unless its real filename actually is
+"source.pdf", in which case there's nothing to repair).
+
+Re-extraction: `routers/documents.py`'s `POST /{id}/reextract` calls this
+same function against the doc's already-stored `source.pdf` to rebuild
+`text.json`/`chunks.json` after a `textpipe` improvement, without losing
+the document row (settings, cached audio). Two things specific to that
+path live here rather than there:
+
+- `_write_outputs_atomically` (used from the worker instead of
+  `textpipe.pipeline.write`, which writes both files in place) so a
+  `GET .../text` or `.../chunks` request that lands mid-write never sees
+  a half-written/truncated file -- only matters for re-extraction, since
+  a fresh upload's `text.json`/`chunks.json` don't exist yet for anyone
+  to be reading concurrently.
+- the `position_sentence_id` reconciliation at the end of the success
+  branch below: sentence ids are `b<block-index>:s<sentence-index-within-
+  block>`, assigned in document order at extraction time (see
+  `textpipe.pipeline.run`), so ANY change in block count/order changes
+  every id from that point on. A saved position is kept only if it still
+  names a real sentence in the freshly-written `chunks.json`, else
+  cleared -- never left pointing at content that no longer exists.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import shutil
 import time
 import uuid
@@ -78,8 +116,85 @@ class ExtractionResult:
     total_words: int
 
 
+_SOURCE_EXTENSIONS = ("pdf", "epub")
+
+
+def source_path(doc_dir: Path) -> Path:
+    """Returns the doc's stored source file -- `source.pdf` or
+    `source.epub`, whichever exists on disk -- so every call site that used
+    to hardcode `source.pdf` (upload, reextract, backfill, export) can
+    support both input formats without duplicating this lookup. Raises
+    `FileNotFoundError` if neither exists (a doc dir that was never fully
+    written, or was deleted out from under a concurrent request)."""
+    for ext in _SOURCE_EXTENSIONS:
+        candidate = doc_dir / f"source.{ext}"
+        if candidate.exists():
+            return candidate
+    raise FileNotFoundError(f"no source.pdf or source.epub in {doc_dir}")
+
+
+def resolve_title(current_title: str, extracted_title: str) -> str:
+    """`documents.title` starts out as the upload filename stem (set by the
+    upload endpoint before extraction has even run). Once extraction
+    finishes, prefer textpipe's title -- PDF `/Title` metadata, or its own
+    first-heading-box fallback, see `textpipe.pipeline._guess_title` --
+    whenever it's non-empty and actually different from what's already
+    stored. Shared with `app.main`'s startup backfill migration so both
+    apply the exact same rule to old and new documents alike."""
+    extracted_title = (extracted_title or "").strip()
+    if extracted_title and extracted_title != current_title:
+        return extracted_title
+    return current_title
+
+
+def _position_sentence_exists(position_sentence_id: str, doc_dir: Path) -> bool:
+    """True if `position_sentence_id` (`b<block>:s<n>`, see the module
+    docstring) still names a real sentence in `doc_dir`'s just-written
+    `chunks.json` -- checked against each chunk's `sentence_ids`, the same
+    list `Scheduler._position_index` forward-fills from."""
+    chunks_path = doc_dir / "chunks.json"
+    try:
+        chunks = json.loads(chunks_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return any(position_sentence_id in (c.get("sentence_ids") or []) for c in chunks)
+
+
+def _friendly_error(raw_error: str) -> str:
+    """Map known-ugly exception text from the extraction worker to a
+    message fit for `documents.error` / the UI. pymupdf raises a bare
+    RuntimeError("cannot initialize - document still encrypted") for a
+    password-protected PDF opened without a password; everything else
+    passes through unchanged."""
+    if "still encrypted" in raw_error.lower():
+        return "This PDF is password-protected — remove the password and upload again"
+    return raw_error
+
+
+def _write_outputs_atomically(document_text: Any, chunks: list[Any], outdir: Path) -> None:
+    """Writes `text.json`/`chunks.json` the same way `textpipe.pipeline.
+    write` does (same content, same indent), but via temp-file + rename
+    instead of an in-place `write_text` -- see the module docstring's
+    "Re-extraction" section. `Path.replace` is an atomic rename on the
+    same filesystem (true for `data/docs/<id>/` here), so a concurrent
+    reader (`GET .../text`, `.../chunks`) always sees either the old file
+    or the fully-written new one, never a partial write."""
+    outdir.mkdir(parents=True, exist_ok=True)
+    text_path = outdir / "text.json"
+    chunks_path = outdir / "chunks.json"
+    tmp_text_path = outdir / "text.json.tmp"
+    tmp_chunks_path = outdir / "chunks.json.tmp"
+
+    tmp_text_path.write_text(document_text.model_dump_json(indent=2), encoding="utf-8")
+    chunks_payload = [c.model_dump() for c in chunks]
+    tmp_chunks_path.write_text(json.dumps(chunks_payload, indent=2), encoding="utf-8")
+
+    tmp_text_path.replace(text_path)
+    tmp_chunks_path.replace(chunks_path)
+
+
 def _run_pipeline_in_worker(
-    pdf_path: str,
+    source_file_path: str,
     opts_dict: dict[str, Any],
     doc_dir: str,
     progress_queue: Any,
@@ -93,6 +208,15 @@ def _run_pipeline_in_worker(
 
     opts = PipelineOptions(**opts_dict)
     outdir = Path(doc_dir)
+    images_dir = outdir / "images"
+
+    # A re-extraction must not leave behind images from the previous run
+    # that the new text.json no longer references (e.g. a figure removed
+    # between textpipe versions, or a document that just changed) --
+    # `pipeline._finalize_images` only ever adds/skips-if-present, it never
+    # removes, so the directory is cleared first. A no-op for a fresh
+    # upload (the directory doesn't exist yet).
+    shutil.rmtree(images_dir, ignore_errors=True)
 
     def progress(stage: str, current: int, total: int) -> None:
         try:
@@ -101,12 +225,17 @@ def _run_pipeline_in_worker(
             pass
 
     document_text, chunks = pipeline.run(
-        pdf_path, opts, progress_cb=progress, extract_log_path=outdir / "extract.log"
+        source_file_path,
+        opts,
+        progress_cb=progress,
+        extract_log_path=outdir / "extract.log",
+        assets_dir=images_dir,
     )
-    pipeline.write(document_text, chunks, outdir)
+    _write_outputs_atomically(document_text, chunks, outdir)
 
     total_words = sum(len(b.text.split()) for b in document_text.blocks)
     return {
+        "title": document_text.title,
         "page_count": document_text.page_count,
         "chapter_count": len(document_text.chapters),
         "chunk_count": len(chunks),
@@ -131,7 +260,7 @@ async def run_extraction(
     bus: EventBus,
     doc_id: str,
     doc_dir: Path,
-    pdf_path: Path,
+    source_file_path: Path,
     opts_dict: dict[str, Any],
 ) -> None:
     """Drives one document's extraction end to end. Fire-and-forget from the
@@ -171,13 +300,13 @@ async def run_extraction(
         result = await loop.run_in_executor(
             pool,
             _run_pipeline_in_worker,
-            str(pdf_path),
+            str(source_file_path),
             opts_dict,
             str(doc_dir),
             progress_queue,
         )
     except Exception as exc:  # noqa: BLE001 - surface any worker failure to the doc
-        error = str(exc) or exc.__class__.__name__
+        error = _friendly_error(str(exc) or exc.__class__.__name__)
     finally:
         progress_queue.put(None)
         await drain_future
@@ -185,12 +314,40 @@ async def run_extraction(
     elapsed = time.perf_counter() - start
     finished_at = _now_iso()
 
-    if error is None and result is not None:
-        await db.execute(
-            "UPDATE documents SET status = 'ready', page_count = ?, total_words = ?, error = NULL "
-            "WHERE id = ?",
-            (result["page_count"], result["total_words"], doc_id),
+    if error is None and result is not None and result["chunk_count"] == 0:
+        # Blank pages, image-only pages OCR couldn't read, etc. -- extraction
+        # "succeeded" in the sense that pymupdf didn't raise, but there is
+        # nothing to play; surface it as a failure rather than a `ready` doc
+        # with 0 chunks (which used to hang the UI forever).
+        error = (
+            "No readable text found in this PDF (blank or image-only pages "
+            "that OCR could not read)"
         )
+        result = None
+
+    if error is None and result is not None:
+        row_cur = await db.execute(
+            "SELECT title, position_sentence_id FROM documents WHERE id = ?", (doc_id,)
+        )
+        doc_row = await row_cur.fetchone()
+        current_title = doc_row["title"] if doc_row else ""
+        new_title = resolve_title(current_title, result["title"])
+
+        # A saved reading position may name a sentence id that no longer
+        # exists in the freshly-(re)written chunks.json -- see the module
+        # docstring's "Re-extraction" section for why block renumbering
+        # invalidates ids. Keep it only if it still resolves; a fresh
+        # upload never has a position set yet, so this is a no-op there.
+        clear_position = False
+        old_position = doc_row["position_sentence_id"] if doc_row else None
+        if old_position and not _position_sentence_exists(old_position, doc_dir):
+            clear_position = True
+
+        set_clause = "status = 'ready', title = ?, page_count = ?, total_words = ?, error = NULL"
+        params: list[Any] = [new_title, result["page_count"], result["total_words"]]
+        if clear_position:
+            set_clause += ", position_sentence_id = NULL, position_offset_s = 0.0"
+        await db.execute(f"UPDATE documents SET {set_clause} WHERE id = ?", (*params, doc_id))
         await db.execute(
             "UPDATE jobs SET status = 'done', progress = 100, message = ?, finished_at = ? WHERE id = ?",
             (f"extracted in {elapsed:.2f}s", finished_at, job_id),
@@ -201,6 +358,7 @@ async def run_extraction(
             "extract.done",
             {
                 "doc_id": doc_id,
+                "title": new_title,
                 "page_count": result["page_count"],
                 "chapter_count": result["chapter_count"],
                 "chunk_count": result["chunk_count"],
@@ -217,6 +375,48 @@ async def run_extraction(
         )
         await db.commit()
         await bus.publish(f"doc:{doc_id}", "extract.failed", {"doc_id": doc_id, "error": error})
+
+
+async def backfill_titles(db: aiosqlite.Connection, docs_dir: Path) -> int:
+    """One-off, idempotent backfill for docs extracted before `resolve_title`
+    started being applied in `run_extraction`: for every `ready` doc whose
+    title still equals its filename stem, re-derive the title from its
+    already-written `data/docs/<id>/text.json` (no re-extraction needed).
+    Called once at app startup (see `app.main`'s lifespan). Returns the
+    number of documents updated, purely so the caller can log it."""
+    cur = await db.execute("SELECT id, title, filename FROM documents WHERE status = 'ready'")
+    rows = await cur.fetchall()
+    updated = 0
+    for row in rows:
+        doc_id, title, filename = row["id"], row["title"], row["filename"]
+        stem = Path(filename).stem or "Untitled"
+        if title == "source" and stem != "source":
+            # Repair the on-disk-stem bug: `_guess_title` used to fall back
+            # to `Path(pdf_path).stem`, and the API always ran it on the
+            # stored copy `data/docs/<id>/source.pdf` -- so any doc with no
+            # metadata/heading title got the literal title "source"
+            # regardless of its real filename. There's no real extracted
+            # title to recover here (text.json's own "title" field carries
+            # the same stale "source" value), so just use the filename stem.
+            await db.execute("UPDATE documents SET title = ? WHERE id = ?", (stem, doc_id))
+            updated += 1
+            continue
+        if title != stem:
+            continue  # already has a real title (either updated already, or user-set)
+        text_path = docs_dir / doc_id / "text.json"
+        if not text_path.exists():
+            continue
+        try:
+            extracted_title = json.loads(text_path.read_text(encoding="utf-8")).get("title", "")
+        except (OSError, ValueError):
+            continue
+        new_title = resolve_title(title, extracted_title)
+        if new_title != title:
+            await db.execute("UPDATE documents SET title = ? WHERE id = ?", (new_title, doc_id))
+            updated += 1
+    if updated:
+        await db.commit()
+    return updated
 
 
 def delete_doc_dir(doc_dir: Path) -> None:

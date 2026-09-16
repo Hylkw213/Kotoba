@@ -1,25 +1,27 @@
 """`/api/docs` — upload, list, fetch, delete, settings/position, text/chunks.
 
 Extraction itself lives in `app/services/extraction.py`; this router just
-validates the upload, writes `source.pdf`, inserts the `documents` row, and
-kicks off extraction as a background task.
+validates the upload, writes `source.pdf`/`source.epub` (see
+`extraction.source_path` for how call sites find it again), inserts the
+`documents` row, and kicks off extraction as a background task.
 """
 
 from __future__ import annotations
 
 import datetime
 import uuid
+import zipfile
 from pathlib import Path
 
 import aiosqlite
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 
 from app.config import get_docs_dir
 from app.models import ChunksResponse, Document, DocumentSettingsUpdate, PositionUpdate
 from app.services import audio_store
 from app.services.background import track_acquire, track_background
-from app.services.extraction import delete_doc_dir, run_extraction
+from app.services.extraction import delete_doc_dir, run_extraction, source_path
 
 router = APIRouter(prefix="/api/docs", tags=["documents"])
 
@@ -31,11 +33,39 @@ def _now_iso() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 
+def _format_from_filename(filename: str) -> str:
+    """Derived from the stored filename's extension rather than a DB column
+    -- cheap, and the extension is exactly what decided which `source.<ext>`
+    was written at upload time (see `upload_document`)."""
+    return "epub" if Path(filename).suffix.lower() == ".epub" else "pdf"
+
+
+def _is_valid_epub(path: Path) -> bool:
+    """EPUB validation by magic, per the plan: it's a zip whose first entry
+    is `mimetype` with content `application/epub+zip` (the EPUB spec
+    requires this entry be first and stored uncompressed); falls back to
+    "contains `META-INF/container.xml`" for well-formed-but-slightly-off
+    zips (e.g. produced by a tool that didn't preserve entry order)."""
+    try:
+        with zipfile.ZipFile(path) as zf:
+            names = zf.namelist()
+            if names and names[0] == "mimetype":
+                try:
+                    if zf.read("mimetype") == b"application/epub+zip":
+                        return True
+                except KeyError:
+                    pass
+            return "META-INF/container.xml" in names
+    except zipfile.BadZipFile:
+        return False
+
+
 def _row_to_document(row: aiosqlite.Row) -> Document:
     return Document(
         id=row["id"],
         title=row["title"],
         filename=row["filename"],
+        format=_format_from_filename(row["filename"]),
         page_count=row["page_count"],
         status=row["status"],
         error=row["error"],
@@ -46,6 +76,7 @@ def _row_to_document(row: aiosqlite.Row) -> Document:
         skip_captions=bool(row["skip_captions"]),
         skip_footnotes=bool(row["skip_footnotes"]),
         skip_tables=bool(row["skip_tables"]),
+        skip_front_matter=bool(row["skip_front_matter"]),
         position_sentence_id=row["position_sentence_id"],
         position_offset_s=row["position_offset_s"],
         total_words=row["total_words"],
@@ -67,17 +98,36 @@ def _track_background(request: Request, coro) -> None:
 @router.post("", response_model=Document, status_code=201)
 async def upload_document(request: Request, file: UploadFile = File(...)) -> Document:
     filename = file.filename or "upload.pdf"
-    if not filename.lower().endswith(".pdf"):
-        raise HTTPException(400, "only PDF uploads are supported")
+    suffix = Path(filename).suffix.lower()
+    content_type = (file.content_type or "").lower()
+    if suffix == ".pdf":
+        ext = "pdf"
+    elif suffix == ".epub":
+        ext = "epub"
+    elif content_type == "application/epub+zip":
+        ext = "epub"
+    elif content_type == "application/pdf":
+        ext = "pdf"
+    else:
+        raise HTTPException(400, "only PDF and EPUB uploads are supported")
+
+    if suffix != f".{ext}":
+        # The upload was accepted by content-type alone (no recognized
+        # extension, or a mismatched one, e.g. filename "upload" with
+        # content-type application/epub+zip) -- normalize the stored
+        # `filename` so it carries the extension that actually matches what
+        # was written to disk, since `_format_from_filename` (used for every
+        # `Document.format` response) derives purely from this string.
+        filename = f"{Path(filename).stem or 'upload'}.{ext}"
 
     doc_id = f"doc-{uuid.uuid4().hex[:12]}"
     doc_dir = get_docs_dir() / doc_id
     doc_dir.mkdir(parents=True, exist_ok=True)
-    pdf_path = doc_dir / "source.pdf"
+    stored_source_path = doc_dir / f"source.{ext}"
 
     size = 0
     try:
-        with pdf_path.open("wb") as out:
+        with stored_source_path.open("wb") as out:
             while True:
                 chunk = await file.read(UPLOAD_CHUNK_BYTES)
                 if not chunk:
@@ -88,8 +138,12 @@ async def upload_document(request: Request, file: UploadFile = File(...)) -> Doc
                 out.write(chunk)
         if size == 0:
             raise HTTPException(400, "empty file")
-        if pdf_path.read_bytes()[:5] != b"%PDF-":
-            raise HTTPException(400, "not a valid PDF")
+        if ext == "pdf":
+            if stored_source_path.read_bytes()[:5] != b"%PDF-":
+                raise HTTPException(400, "not a valid PDF")
+        else:
+            if not _is_valid_epub(stored_source_path):
+                raise HTTPException(400, "not a valid EPUB")
     except HTTPException:
         delete_doc_dir(doc_dir)
         raise
@@ -99,9 +153,55 @@ async def upload_document(request: Request, file: UploadFile = File(...)) -> Doc
     title = Path(filename).stem or "Untitled"
     now = _now_iso()
     db: aiosqlite.Connection = request.app.state.db
+
+    # New documents start with the app-level defaults (`settings`, id=1 —
+    # see `routers/settings.py`) instead of null engine_id/voice_id, so a
+    # freshly uploaded doc is playable immediately rather than showing
+    # "Choose engine" until the user picks one. Existing documents are
+    # never touched when these defaults change later.
+    settings_cur = await db.execute("SELECT * FROM settings WHERE id = 1")
+    settings_row = await settings_cur.fetchone()
+    if settings_row is None:
+        defaults = {
+            "engine_id": "kokoro",
+            "voice_id": "af_heart",
+            "speed": 1.0,
+            "skip_captions": 0,
+            "skip_footnotes": 0,
+            "skip_tables": 0,
+            "skip_front_matter": 1,
+        }
+    else:
+        defaults = {
+            "engine_id": settings_row["default_engine_id"],
+            "voice_id": settings_row["default_voice_id"],
+            "speed": settings_row["default_speed"],
+            "skip_captions": settings_row["default_skip_captions"],
+            "skip_footnotes": settings_row["default_skip_footnotes"],
+            "skip_tables": settings_row["default_skip_tables"],
+            "skip_front_matter": settings_row["default_skip_front_matter"],
+        }
+
     await db.execute(
-        "INSERT INTO documents (id, title, filename, status, created_at) VALUES (?, ?, ?, 'uploaded', ?)",
-        (doc_id, title, filename, now),
+        """
+        INSERT INTO documents
+            (id, title, filename, status, created_at, engine_id, voice_id, speed,
+             skip_captions, skip_footnotes, skip_tables, skip_front_matter)
+        VALUES (?, ?, ?, 'uploaded', ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            doc_id,
+            title,
+            filename,
+            now,
+            defaults["engine_id"],
+            defaults["voice_id"],
+            defaults["speed"],
+            defaults["skip_captions"],
+            defaults["skip_footnotes"],
+            defaults["skip_tables"],
+            defaults["skip_front_matter"],
+        ),
     )
     await db.commit()
 
@@ -112,8 +212,97 @@ async def upload_document(request: Request, file: UploadFile = File(...)) -> Doc
             bus=request.app.state.bus,
             doc_id=doc_id,
             doc_dir=doc_dir,
-            pdf_path=pdf_path,
-            opts_dict={},
+            source_file_path=stored_source_path,
+            opts_dict={"fallback_title": title},
+        ),
+    )
+
+    row = await _fetch_doc_row(db, doc_id)
+    return _row_to_document(row)
+
+
+async def _reextract_and_resume(
+    *,
+    db: aiosqlite.Connection,
+    bus,
+    doc_id: str,
+    doc_dir: Path,
+    source_file_path: Path,
+    fallback_title: str,
+    scheduler,
+) -> None:
+    """Background-task body for `POST /{id}/reextract`: runs the normal
+    `run_extraction` (same worker-pool path as upload -- flips status
+    `extracting -> ready`/`failed`, rewrites `text.json`/`chunks.json`
+    atomically, reconciles a stale `position_sentence_id`, see
+    `services/extraction.py`), then always resumes the scheduler
+    regardless of outcome (`scheduler.stop_document(doc_id)` was called
+    synchronously in the request handler below, before this task was even
+    scheduled, so in-flight synthesis can't race the rewrite) -- a
+    `finally` rather than only the success path, so a worker crash doesn't
+    leave the document's synthesis permanently stuck as "deleted"."""
+    try:
+        await run_extraction(
+            db=db,
+            bus=bus,
+            doc_id=doc_id,
+            doc_dir=doc_dir,
+            source_file_path=source_file_path,
+            opts_dict={"fallback_title": fallback_title},
+        )
+    finally:
+        scheduler.resume_document(doc_id)
+
+
+@router.post("/{doc_id}/reextract", response_model=Document, status_code=202)
+async def reextract_document(doc_id: str, request: Request) -> Document:
+    """Re-runs text extraction against a document's already-stored
+    `source.pdf`/`source.epub` -- for a doc whose chapters/blocks were
+    produced by an older, since-improved `textpipe` and can't otherwise be
+    refreshed without delete + re-upload (losing settings/position/cached
+    audio). `engine_id`/`voice_id`/`speed`/`skip_*` are untouched (this only
+    updates `status`/`title`/`page_count`/`total_words`/`error`, same
+    columns `run_extraction` always touches); a `position_sentence_id`
+    that no longer resolves in the new `chunks.json` is cleared (see
+    `extraction._position_sentence_exists`). Cached audio for chunks whose
+    text is unchanged is kept -- `audio_store.status()` matches sidecars by
+    `text_hash`, not chunk id."""
+    db: aiosqlite.Connection = request.app.state.db
+    row = await _fetch_doc_row(db, doc_id)
+    if row["status"] == "extracting":
+        raise HTTPException(409, f"document {doc_id!r} is already extracting")
+
+    doc_dir = get_docs_dir() / doc_id
+    try:
+        stored_source_path = source_path(doc_dir)
+    except FileNotFoundError:
+        raise HTTPException(404, f"document {doc_id!r} has no stored source file to re-extract")
+
+    scheduler = request.app.state.scheduler
+    # Stop any in-flight synthesis for this doc *before* kicking off the
+    # background task -- unlike delete, the doc is NOT actually deleted;
+    # `_reextract_and_resume` clears this mark in a `finally` once the new
+    # text.json/chunks.json are safely in place (or extraction fails).
+    scheduler.stop_document(doc_id)
+
+    # Flip to 'extracting' synchronously (rather than relying on the
+    # background task, which also does this inside run_extraction, but only
+    # once it's actually scheduled to run) so a second reextract call issued
+    # immediately after this one reliably sees 409, and this response's own
+    # body already reflects the new status.
+    await db.execute("UPDATE documents SET status = 'extracting' WHERE id = ?", (doc_id,))
+    await db.commit()
+
+    _track_background(
+        request,
+        _reextract_and_resume(
+            db=db,
+            bus=request.app.state.bus,
+            doc_id=doc_id,
+            doc_dir=doc_dir,
+            source_file_path=stored_source_path,
+            fallback_title=row["title"],
+            scheduler=scheduler,
         ),
     )
 
@@ -140,12 +329,14 @@ async def get_document(doc_id: str, request: Request) -> Document:
 async def delete_document(doc_id: str, request: Request) -> Response:
     db: aiosqlite.Connection = request.app.state.db
     await _fetch_doc_row(db, doc_id)  # 404 if missing
+    # Stop the document's synthesis work immediately so in-flight jobs will
+    # discard their results instead of recreating the directory
+    request.app.state.scheduler.stop_document(doc_id)
     await db.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
     await db.execute("DELETE FROM jobs WHERE doc_id = ?", (doc_id,))
     await db.execute("DELETE FROM chunk_audio WHERE doc_id = ?", (doc_id,))
     await db.commit()
     delete_doc_dir(get_docs_dir() / doc_id)
-    request.app.state.scheduler.invalidate_doc(doc_id)
     return Response(status_code=204)
 
 
@@ -157,6 +348,41 @@ async def get_document_text(doc_id: str, request: Request) -> Response:
     if not text_path.exists():
         raise HTTPException(409, f"document {doc_id!r} is not ready yet (status={row['status']!r})")
     return Response(content=text_path.read_bytes(), media_type="application/json")
+
+
+@router.get("/{doc_id}/images/{name}")
+async def get_document_image(doc_id: str, name: str, request: Request) -> Response:
+    """Serves one embedded-image file written by extraction under
+    `data/docs/<id>/images/` (see `textpipe.pipeline._finalize_images` /
+    `services/extraction.py`'s `assets_dir` wiring) -- `Block.image_path`
+    (e.g. `"images/ab12cd34ef56.jpg"`) names the same file this endpoint
+    serves; the web client only ever needs the basename (see
+    `apps/web/src/api/client.ts::docImageUrl`).
+
+    `name` is content-hash-named and never contains a path separator (see
+    `_finalize_images`), but it still comes from the URL -- reject
+    anything that isn't a bare filename before joining it onto the doc's
+    images dir, rather than trusting that invariant alone. Long cache
+    headers are safe because the name IS the content hash: the same name
+    can never later resolve to different bytes.
+    """
+    db: aiosqlite.Connection = request.app.state.db
+    await _fetch_doc_row(db, doc_id)  # 404 if the document itself doesn't exist
+    if not name or "/" in name or "\\" in name or name in (".", ".."):
+        raise HTTPException(400, "invalid image name")
+    images_dir = get_docs_dir() / doc_id / "images"
+    image_path = images_dir / name
+    try:
+        if images_dir.resolve() not in image_path.resolve().parents:
+            raise HTTPException(400, "invalid image name")
+    except OSError:
+        raise HTTPException(404, "image not found")
+    if not image_path.is_file():
+        raise HTTPException(404, "image not found")
+    return FileResponse(
+        image_path,
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
 
 
 @router.get("/{doc_id}/chunks", response_model=ChunksResponse)
@@ -199,15 +425,23 @@ async def update_document_settings(
             raise HTTPException(400, f"unknown voice {update.voice_id!r} for engine {target_engine_id!r}")
 
     fields: dict[str, object] = {}
-    for name in ("engine_id", "voice_id", "skip_captions", "skip_footnotes", "skip_tables"):
+    for name in (
+        "engine_id",
+        "voice_id",
+        "skip_captions",
+        "skip_footnotes",
+        "skip_tables",
+        "skip_front_matter",
+    ):
         value = getattr(update, name)
         if value is not None:
             fields[name] = int(value) if isinstance(value, bool) else value
     if update.speed is not None:
-        # Speed is quantized to 0.1 (0.8-3.0 per the plan); cached audio is
-        # keyed by this rendered string (`audio_store.speed_key`), so every
-        # write path must agree on the same rounding.
-        fields["speed"] = round(max(0.8, min(3.0, update.speed)), 1)
+        # Range (0.5-3.0) is validated by DocumentSettingsUpdate's Field
+        # constraint (422 outside it); quantized to 0.1 here -- cached audio
+        # is keyed by this rendered string (`audio_store.speed_key`), so
+        # every write path must agree on the same rounding.
+        fields["speed"] = round(update.speed, 1)
 
     if fields:
         set_clause = ", ".join(f"{k} = ?" for k in fields)

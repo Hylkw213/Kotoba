@@ -21,6 +21,13 @@ derived queue ("chunks whose status is not ready") — it only ever returns
 `chunk_audio` table itself is for the richer states (`synthesizing`,
 `failed`, `degraded`) the audio router and `/chunks` readiness endpoint need
 to report to clients, and for the scheduler's per-chunk attempt counter.
+
+Every engine synthesizes only at `BASE_SPEED` (1.0); every other speed is
+an `ffmpeg -af atempo` derivation of that base file, written by
+`derive_speed_variant` and tagged `derived_from` in its sidecar so
+`status()` can tell a genuine derived variant apart from stale audio a
+non-1.0 speed directory might hold from before this was the only path
+(e.g. Kokoro used to synthesize speeds up to 1.5x natively).
 """
 
 from __future__ import annotations
@@ -40,8 +47,25 @@ FileStatus = Literal["ready", "pending"]
 ChunkAudioStatus = Literal["pending", "synthesizing", "ready", "failed", "degraded"]
 
 
+class DocumentDeleted(Exception):
+    """Raised when attempting to write audio for a document that has been deleted."""
+
+    pass
+
+
 def speed_key(speed: float) -> str:
     return f"{round(speed, 1):.1f}"
+
+
+# Every engine synthesizes only at this speed; every other speed is derived
+# via `derive_speed_variant`'s `ffmpeg -af atempo` from that base file (see
+# `Scheduler._run_job`, which hardcodes `from_speed=BASE_SPEED` for live
+# playback speed changes -- `export.py` no longer uses this derivation path
+# at all, since exports always run at `BASE_SPEED`/1.0). `status()` below
+# refuses to serve a non-base
+# speed file that isn't tagged `derived_from` this speed -- see its
+# docstring for why that check exists.
+BASE_SPEED = 1.0
 
 
 def chunk_audio_dir(doc_id: str, engine_id: str, voice_id: str, speed: float) -> Path:
@@ -139,11 +163,26 @@ async def write(
     degraded: bool = False,
 ) -> Path:
     """Encodes `synth`'s WAV to Opus and writes the chunk's `.opus` + `.json`
-    sidecar. Returns the `.opus` path."""
+    sidecar. Returns the `.opus` path.
+
+    Raises `DocumentDeleted` if the document's base directory has been deleted."""
     wav_bytes = base64.b64decode(synth.audio_wav_b64)
     opus_bytes = await encode_wav_to_opus(wav_bytes)
 
     d = chunk_audio_dir(doc_id, engine_id, voice_id, speed)
+    doc_dir = d.parents[3]  # <docs>/<doc_id>/audio/<engine_id>/...
+    # Check if the document's base directory was deleted (only if audio dir
+    # exists or doc_dir is being accessed for the first time, to distinguish
+    # from fresh document creation). If doc_dir exists but audio doesn't, it
+    # means the doc was created but audio writing is just starting. If doc_dir
+    # is missing entirely, it was deleted after synthesis started.
+    if not doc_dir.exists():
+        raise DocumentDeleted(f"document {doc_id!r} has been deleted")
+
+    # Re-check immediately before mkdir to catch any delete that happened during encoding
+    if not doc_dir.exists():
+        raise DocumentDeleted(f"document {doc_id!r} has been deleted")
+
     d.mkdir(parents=True, exist_ok=True)
     opath = d / f"{chunk_id}.opus"
     jpath = d / f"{chunk_id}.json"
@@ -173,7 +212,20 @@ def status(chunk: dict[str, Any], doc_id: str, engine_id: str, voice_id: str, sp
     """Ground-truth ready/pending check: the opus+json files must exist and
     the sidecar's `text_hash` must match the chunk's *current* hash (a
     re-extraction can change `text_hash` without deleting old cached audio).
-    A stale pair is deleted so it isn't mistaken for ready audio again."""
+    A stale pair is deleted so it isn't mistaken for ready audio again.
+
+    A non-`BASE_SPEED` file must also carry a `derived_from == speed_key(
+    BASE_SPEED)` sidecar marker (written by `derive_speed_variant`) or it's
+    treated the same as a stale pair. This catches audio left over from
+    before every engine was forced through the derive-from-1.0 path
+    (Kokoro used to synthesize non-1.0 speeds natively, e.g. a cached
+    `kokoro/<voice>/1.5/` file that's real 1.5x-native audio, not an atempo
+    derivation) -- such a file is real, playable audio, but no longer the
+    file this speed is supposed to serve (native Kokoro speed turned out to
+    smear words past ~1.5x -- see the hybrid-speed bug report), so it must
+    not be mistaken for a valid derived variant. Deleting it here forces a
+    one-time re-derivation from the base the next time this (doc, engine,
+    voice, speed) is requested."""
     chunk_id = chunk["id"]
     opath = opus_path(doc_id, engine_id, voice_id, speed, chunk_id)
     jpath = json_path(doc_id, engine_id, voice_id, speed, chunk_id)
@@ -185,6 +237,9 @@ def status(chunk: dict[str, Any], doc_id: str, engine_id: str, voice_id: str, sp
         _remove_pair(opath, jpath)
         return "pending"
     if sidecar.get("text_hash") != chunk.get("text_hash"):
+        _remove_pair(opath, jpath)
+        return "pending"
+    if speed_key(speed) != speed_key(BASE_SPEED) and sidecar.get("derived_from") != speed_key(BASE_SPEED):
         _remove_pair(opath, jpath)
         return "pending"
     return "ready"
@@ -218,19 +273,36 @@ async def derive_speed_variant(
     to_speed: float,
 ) -> Path:
     """Derives the `to_speed` opus+sidecar from the already-synthesized
-    `from_speed` (normally 1.0) pair via `ffmpeg -af atempo`, scaling word
-    timings and duration by `1/ratio`. For engines with `supports_speed:
-    false` — Kokoro (the only engine live in M3) always synthesizes speed
-    natively and never calls this."""
+    `from_speed` (always `BASE_SPEED`/1.0 — every caller hardcodes it) pair
+    via `ffmpeg -af atempo`, scaling word timings and duration by `1/ratio`.
+    Every engine goes through this for every non-1.0 speed (no engine
+    synthesizes a non-1.0 speed natively — see the module-level `BASE_SPEED`
+    comment and `Scheduler._run_job`). This is a live-playback-only path
+    now — `export.py` always exports at `BASE_SPEED`/1.0 and never calls
+    this function.
+
+    The written sidecar carries a `derived_from: speed_key(from_speed)`
+    marker `status()` checks for — see its docstring for why.
+
+    Raises `DocumentDeleted` if the document's base directory has been deleted."""
     ratio = to_speed / from_speed
     src_opus = opus_path(doc_id, engine_id, voice_id, from_speed, chunk_id)
     src_json = json_path(doc_id, engine_id, voice_id, from_speed, chunk_id)
     if not src_opus.exists() or not src_json.exists():
         raise FileNotFoundError(f"base speed {from_speed} audio missing for {chunk_id!r}")
 
+    # Check if the document's base directory was deleted
+    doc_dir = get_docs_dir() / doc_id
+    if not doc_dir.exists():
+        raise DocumentDeleted(f"document {doc_id!r} has been deleted")
+
     src_sidecar = json.loads(src_json.read_text(encoding="utf-8"))
     opus_bytes = src_opus.read_bytes()
     new_opus_bytes = await apply_atempo_opus(opus_bytes, ratio)
+
+    # Re-check immediately before mkdir to catch any delete that happened during atempo
+    if not doc_dir.exists():
+        raise DocumentDeleted(f"document {doc_id!r} has been deleted")
 
     scaled_words = [
         {**w, "s": w["s"] / ratio, "e": w["e"] / ratio} for w in src_sidecar.get("words") or []
@@ -240,6 +312,7 @@ async def derive_speed_variant(
         "speed": to_speed,
         "duration_s": src_sidecar["duration_s"] / ratio,
         "words": scaled_words,
+        "derived_from": speed_key(from_speed),
     }
 
     d = chunk_audio_dir(doc_id, engine_id, voice_id, to_speed)
@@ -351,3 +424,57 @@ async def readiness_map(
         else:
             out[c["id"]] = db_status.get(c["id"], "pending")  # type: ignore[assignment]
     return out
+
+
+async def synthesis_summary(
+    db: aiosqlite.Connection,
+    doc_id: str,
+    chunks: list[dict[str, Any]],
+    engine_id: str | None,
+    voice_id: str | None,
+) -> dict[str, Any]:
+    """Synthesis coverage for `GET /docs/{id}/synthesis`: overall
+    ready/degraded/failed/pending/synthesizing counts plus a per-chapter
+    ready/total breakdown, always at `BASE_SPEED` (every other speed is an
+    `atempo` derivation of the base file -- see the module docstring -- so
+    base-speed readiness IS "has this chunk been generated", independent
+    of whatever playback speed the document happens to be set to).
+
+    Resolution matches `readiness_map`: file status (ground truth for
+    "ready") layered with the `chunk_audio` table for the finer-grained
+    states. `ready`/`degraded` are both counted as "generated" for a
+    chapter's `ready` count (and for the caller's overall `fraction`) --
+    a degraded chunk has real audio, just from a fallback path."""
+    counts: dict[str, int] = {
+        "ready": 0, "degraded": 0, "failed": 0, "pending": 0, "synthesizing": 0,
+    }
+    per_chapter: dict[str, dict[str, int]] = {}
+
+    def _record(chunk: dict[str, Any], resolved: str) -> None:
+        counts[resolved] = counts.get(resolved, 0) + 1
+        chap = per_chapter.setdefault(chunk.get("chapter_id", ""), {"total": 0, "ready": 0})
+        chap["total"] += 1
+        if resolved in ("ready", "degraded"):
+            chap["ready"] += 1
+
+    if not engine_id or not voice_id:
+        for c in chunks:
+            _record(c, "pending")
+        return {"counts": counts, "per_chapter": per_chapter}
+
+    cur = await db.execute(
+        "SELECT chunk_id, status FROM chunk_audio WHERE doc_id=? AND engine_id=? AND voice_id=? AND speed=?",
+        (doc_id, engine_id, voice_id, BASE_SPEED),
+    )
+    db_status = {r["chunk_id"]: r["status"] for r in await cur.fetchall()}
+
+    for c in chunks:
+        if status(c, doc_id, engine_id, voice_id, BASE_SPEED) == "ready":
+            resolved = "degraded" if db_status.get(c["id"]) == "degraded" else "ready"
+        else:
+            resolved = db_status.get(c["id"], "pending")
+            if resolved not in counts:
+                resolved = "pending"
+        _record(c, resolved)
+
+    return {"counts": counts, "per_chapter": per_chapter}

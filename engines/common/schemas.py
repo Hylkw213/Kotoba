@@ -49,6 +49,12 @@ class InfoResponse(BaseModel):
     coresident: bool
     voice_kind: VoiceKind
     sample_rate: int
+    # BCP-47-ish codes this engine's voices collectively speak, e.g.
+    # ["en-US", "en-GB"]. Defaulted (not required) so an already-built
+    # engine image that predates this field (e.g. Chatterbox, unrebuilt —
+    # see CLAUDE.md's contract note) still validates against this schema
+    # without a rebuild.
+    languages: list[str] = Field(default_factory=lambda: ["en-US"])
 
 
 class Voice(BaseModel):
@@ -58,6 +64,13 @@ class Voice(BaseModel):
     description: str | None = None
     preview_url: str | None = None
     user_uploaded: bool = False
+    # BCP-47-ish language code (e.g. "en-US", "en-GB", "es") and a short
+    # human label for it (e.g. "American English") — lets the picker group
+    # voices by language instead of listing them all flat. Defaulted to
+    # English so an old engine image's `/voices` response (missing these
+    # fields entirely) still validates — see `languages` above.
+    language: str = "en-US"
+    language_label: str = "English"
 
 
 class WordTiming(BaseModel):

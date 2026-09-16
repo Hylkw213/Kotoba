@@ -60,19 +60,7 @@
       "title": "Chapter: Dr. Lanyon’S Narrative",
       "level": 1,
       "start_page": 34,
-      "n_blocks": 7
-    },
-    {
-      "title": "“Your friend,",
-      "level": 2,
-      "start_page": 35,
-      "n_blocks": 1
-    },
-    {
-      "title": "“H.J.",
-      "level": 2,
-      "start_page": 35,
-      "n_blocks": 27
+      "n_blocks": 35
     },
     {
       "title": "Chapter: Henry Jekyll’S Full Statement Of The Case",
@@ -2443,7 +2431,7 @@
       "n_sentences": 3
     },
     {
-      "chapter_title": "“Your friend,",
+      "chapter_title": "Chapter: Dr. Lanyon’S Narrative",
       "kind": "section-header",
       "page": 35,
       "skippable": false,
@@ -2451,7 +2439,7 @@
       "n_sentences": 1
     },
     {
-      "chapter_title": "“H.J.",
+      "chapter_title": "Chapter: Dr. Lanyon’S Narrative",
       "kind": "section-header",
       "page": 35,
       "skippable": false,
@@ -2459,7 +2447,7 @@
       "n_sentences": 1
     },
     {
-      "chapter_title": "“H.J.",
+      "chapter_title": "Chapter: Dr. Lanyon’S Narrative",
       "kind": "text",
       "page": 35,
       "skippable": false,
@@ -2467,7 +2455,7 @@
       "n_sentences": 4
     },
     {
-      "chapter_title": "“H.J.",
+      "chapter_title": "Chapter: Dr. Lanyon’S Narrative",
       "kind": "text",
       "page": 35,
       "skippable": false,
@@ -2475,7 +2463,7 @@
       "n_sentences": 8
     },
     {
-      "chapter_title": "“H.J.",
+      "chapter_title": "Chapter: Dr. Lanyon’S Narrative",
       "kind": "text",
       "page": 35,
       "skippable": false,
@@ -2483,7 +2471,7 @@
       "n_sentences": 13
     },
     {
-      "chapter_title": "“H.J.",
+      "chapter_title": "Chapter: Dr. Lanyon’S Narrative",
       "kind": "text",
       "page": 36,
       "skippable": false,
@@ -2491,7 +2479,7 @@
       "n_sentences": 2
     },
     {
-      "chapter_title": "“H.J.",
+      "chapter_title": "Chapter: Dr. Lanyon’S Narrative",
       "kind": "text",
       "page": 36,
       "skippable": false,
@@ -2499,7 +2487,7 @@
       "n_sentences": 1
     },
     {
-      "chapter_title": "“H.J.",
+      "chapter_title": "Chapter: Dr. Lanyon’S Narrative",
       "kind": "text",
       "page": 36,
       "skippable": false,
@@ -2507,7 +2495,7 @@
       "n_sentences": 2
     },
     {
-      "chapter_title": "“H.J.",
+      "chapter_title": "Chapter: Dr. Lanyon’S Narrative",
       "kind": "text",
       "page": 36,
       "skippable": false,
@@ -2515,7 +2503,7 @@
       "n_sentences": 7
     },
     {
-      "chapter_title": "“H.J.",
+      "chapter_title": "Chapter: Dr. Lanyon’S Narrative",
       "kind": "text",
       "page": 36,
       "skippable": false,
@@ -2523,7 +2511,7 @@
       "n_sentences": 3
     },
     {
-      "chapter_title": "“H.J.",
+      "chapter_title": "Chapter: Dr. Lanyon’S Narrative",
       "kind": "text",
       "page": 36,
       "skippable": false,
@@ -2531,7 +2519,7 @@
       "n_sentences": 2
     },
     {
-      "chapter_title": "“H.J.",
+      "chapter_title": "Chapter: Dr. Lanyon’S Narrative",
       "kind": "text",
       "page": 37,
       "skippable": false,
@@ -2539,7 +2527,7 @@
       "n_sentences": 3
     },
     {
-      "chapter_title": "“H.J.",
+      "chapter_title": "Chapter: Dr. Lanyon’S Narrative",
       "kind": "text",
       "page": 37,
       "skippable": false,
@@ -2547,7 +2535,7 @@
       "n_sentences": 5
     },
     {
-      "chapter_title": "“H.J.",
+      "chapter_title": "Chapter: Dr. Lanyon’S Narrative",
       "kind": "text",
       "page": 37,
       "skippable": false,
@@ -2555,7 +2543,7 @@
       "n_sentences": 4
     },
     {
-      "chapter_title": "“H.J.",
+      "chapter_title": "Chapter: Dr. Lanyon’S Narrative",
       "kind": "text",
       "page": 37,
       "skippable": false,
@@ -2563,7 +2551,7 @@
       "n_sentences": 1
     },
     {
-      "chapter_title": "“H.J.",
+      "chapter_title": "Chapter: Dr. Lanyon’S Narrative",
       "kind": "text",
       "page": 37,
       "skippable": false,
@@ -2571,7 +2559,7 @@
       "n_sentences": 1
     },
     {
-      "chapter_title": "“H.J.",
+      "chapter_title": "Chapter: Dr. Lanyon’S Narrative",
       "kind": "text",
       "page": 37,
       "skippable": false,
@@ -2579,7 +2567,7 @@
       "n_sentences": 2
     },
     {
-      "chapter_title": "“H.J.",
+      "chapter_title": "Chapter: Dr. Lanyon’S Narrative",
       "kind": "text",
       "page": 37,
       "skippable": false,
@@ -2587,7 +2575,7 @@
       "n_sentences": 1
     },
     {
-      "chapter_title": "“H.J.",
+      "chapter_title": "Chapter: Dr. Lanyon’S Narrative",
       "kind": "text",
       "page": 37,
       "skippable": false,
@@ -2595,7 +2583,7 @@
       "n_sentences": 3
     },
     {
-      "chapter_title": "“H.J.",
+      "chapter_title": "Chapter: Dr. Lanyon’S Narrative",
       "kind": "text",
       "page": 37,
       "skippable": false,
@@ -2603,7 +2591,7 @@
       "n_sentences": 1
     },
     {
-      "chapter_title": "“H.J.",
+      "chapter_title": "Chapter: Dr. Lanyon’S Narrative",
       "kind": "text",
       "page": 37,
       "skippable": false,
@@ -2611,7 +2599,7 @@
       "n_sentences": 4
     },
     {
-      "chapter_title": "“H.J.",
+      "chapter_title": "Chapter: Dr. Lanyon’S Narrative",
       "kind": "text",
       "page": 37,
       "skippable": false,
@@ -2619,7 +2607,7 @@
       "n_sentences": 8
     },
     {
-      "chapter_title": "“H.J.",
+      "chapter_title": "Chapter: Dr. Lanyon’S Narrative",
       "kind": "text",
       "page": 38,
       "skippable": false,
@@ -2627,7 +2615,7 @@
       "n_sentences": 2
     },
     {
-      "chapter_title": "“H.J.",
+      "chapter_title": "Chapter: Dr. Lanyon’S Narrative",
       "kind": "text",
       "page": 38,
       "skippable": false,
@@ -2635,7 +2623,7 @@
       "n_sentences": 3
     },
     {
-      "chapter_title": "“H.J.",
+      "chapter_title": "Chapter: Dr. Lanyon’S Narrative",
       "kind": "text",
       "page": 38,
       "skippable": false,
@@ -2643,7 +2631,7 @@
       "n_sentences": 3
     },
     {
-      "chapter_title": "“H.J.",
+      "chapter_title": "Chapter: Dr. Lanyon’S Narrative",
       "kind": "text",
       "page": 38,
       "skippable": false,
@@ -2651,7 +2639,7 @@
       "n_sentences": 1
     },
     {
-      "chapter_title": "“H.J.",
+      "chapter_title": "Chapter: Dr. Lanyon’S Narrative",
       "kind": "text",
       "page": 38,
       "skippable": false,
@@ -2659,7 +2647,7 @@
       "n_sentences": 6
     },
     {
-      "chapter_title": "“H.J.",
+      "chapter_title": "Chapter: Dr. Lanyon’S Narrative",
       "kind": "text",
       "page": 38,
       "skippable": false,

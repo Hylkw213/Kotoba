@@ -4,12 +4,21 @@ Plan: reject a synthesis attempt when `duration_s > len(text)/6` (too slow —
 runaway repetition/silence) or `duration_s < len(text)/60` (too fast —
 garbled/truncated output), or — for engines whose word timings come from
 forced alignment (`timing_source="aligned"`) — when the aligned words cover
-less than 85% of the source text's characters (a symptom of the aligner
-giving up partway through, itself usually a sign the audio doesn't match
-the text). On a bad attempt, retry synthesis with a new random seed up to
-`max_retries` (2) times; if every attempt is still bad, return the best of
-the attempts made, marked `degraded=True` in `SynthesizeMeta` so the caller
-can surface it without blocking the pipeline.
+less than 85% of the source text's *non-whitespace* characters (a symptom
+of the aligner giving up partway through, itself usually a sign the audio
+doesn't match the text). On a bad attempt, retry synthesis with a new
+random seed up to `max_retries` (2) times; if every attempt is still bad,
+return the best of the attempts made, marked `degraded=True` in
+`SynthesizeMeta` so the caller can surface it without blocking the
+pipeline.
+
+Note on the coverage check specifically: `align.py`'s forced aligner
+assigns a char span to *every* word it emits (falling back to
+interpolation rather than dropping words outright), so `word_coverage`
+mostly only drops below threshold when alignment failed badly enough to
+fall back to interpolation across large gaps or produced no words at all
+— the duration-bounds check above remains the primary hallucination
+signal; coverage is a secondary net for alignment-specific failure modes.
 
 `synthesize_with_guard` is engine-agnostic: it drives an `attempt_fn`
 callback (`common/server.py` wires this to `backend.synth`) and never
@@ -43,14 +52,28 @@ class _HasCharSpan(Protocol):
     char_end: int
 
 
-def word_coverage(words: list[_HasCharSpan] | None, n_chars: int) -> float:
-    """Fraction of `[0, n_chars)` covered by the union of word char spans.
+def word_coverage(words: list[_HasCharSpan] | None, text: str) -> float:
+    """Fraction of `text`'s *non-whitespace* characters covered by the
+    union of word char spans.
+
+    Word char spans (from forced alignment) never include the whitespace
+    *between* words, so measuring coverage against every character of
+    `text` (spaces and punctuation included) makes even a perfectly
+    aligned sentence score well under 1.0 purely from inter-word spacing —
+    that was a false-positive bug, not a real signal. Counting only
+    non-whitespace characters, on both the numerator (covered) and
+    denominator (total), fixes that: a fully-aligned sentence now scores
+    1.0 regardless of spacing/punctuation, while a partial/garbled
+    alignment (which leaves large gaps with no word spans at all) still
+    scores well below 1.0.
 
     Used as a stand-in for "the aligner found a home for most of the text"
     without needing per-token confidence scores wired through the wire
-    contract — a partial/garbled alignment naturally leaves large gaps.
+    contract.
     """
-    if n_chars <= 0:
+    n_chars = len(text)
+    total_countable = sum(1 for c in text if not c.isspace())
+    if total_countable == 0:
         return 1.0
     if not words:
         return 0.0
@@ -58,16 +81,20 @@ def word_coverage(words: list[_HasCharSpan] | None, n_chars: int) -> float:
     spans = [s for s in spans if s[1] > s[0]]
     if not spans:
         return 0.0
-    covered = 0
+
+    def _count_non_ws(start: int, end: int) -> int:
+        return sum(1 for c in text[start:end] if not c.isspace())
+
+    covered_countable = 0
     cur_start, cur_end = spans[0]
     for s, e in spans[1:]:
         if s <= cur_end:
             cur_end = max(cur_end, e)
         else:
-            covered += cur_end - cur_start
+            covered_countable += _count_non_ws(cur_start, cur_end)
             cur_start, cur_end = s, e
-    covered += cur_end - cur_start
-    return covered / n_chars
+    covered_countable += _count_non_ws(cur_start, cur_end)
+    return covered_countable / total_countable
 
 
 @dataclass
@@ -127,7 +154,7 @@ def synthesize_with_guard(
         coverage: float | None = None
         cov_ok = True
         if timing_source == "aligned":
-            coverage = word_coverage(attempt.words, n_chars)
+            coverage = word_coverage(attempt.words, text)
             cov_ok = alignment_coverage_ok(coverage, coverage_threshold)
 
         ok = dur_ok and cov_ok

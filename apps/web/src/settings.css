@@ -1,0 +1,306 @@
+/* Styles for `SettingsDialog.tsx` (app-level defaults for newly uploaded
+ * documents) and its sidebar-header trigger button in `App.tsx`.
+ *
+ * Deliberately kept separate from `styles.css` (owned by another agent
+ * this session) -- reuses that file's CSS custom properties (--bg,
+ * --bg-elevated, --border, --text, --text-muted, --accent,
+ * --accent-contrast, --danger) and the shared `.modal`/`.modal-overlay`/
+ * `.modal-header`/`.modal-close` base classes it already defines, only
+ * adding what those don't cover (mirrors `exports.css`'s approach).
+ */
+
+.sidebar-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.settings-trigger {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.settings-trigger:hover {
+  color: var(--text);
+  border-color: var(--text-muted);
+}
+
+.settings-dialog {
+  width: 24rem;
+}
+
+.settings-note {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  margin: 0 0 1rem;
+}
+
+.settings-loading {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  margin: 0;
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.85rem;
+}
+
+.settings-label {
+  font-size: 0.88rem;
+  color: var(--text);
+}
+
+.settings-voice-button {
+  flex-shrink: 0;
+  max-width: 13rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0.35rem 0.65rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.85rem;
+}
+
+.settings-voice-button:hover {
+  border-color: var(--text-muted);
+}
+
+.settings-speed-select {
+  padding: 0.3rem 0.5rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.85rem;
+}
+
+.settings-skip-toggles {
+  border: none;
+  padding: 0;
+  margin: 0 0 0.9rem;
+}
+
+.settings-skip-toggles legend {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+  padding: 0;
+  margin-bottom: 0.3rem;
+}
+
+.settings-skip-toggles label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.88rem;
+  padding: 0.25rem 0;
+}
+
+.settings-error {
+  margin: 0 0 0.75rem;
+  font-size: 0.82rem;
+  color: var(--danger);
+}
+
+.settings-save {
+  width: 100%;
+  padding: 0.55rem;
+  border-radius: 6px;
+  border: none;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-weight: 600;
+}
+
+.settings-save:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* -- GPU section (gpu_mode: full|shared|paused) ------------------------- */
+
+.settings-gpu-section {
+  border: none;
+  padding: 0;
+  margin: 0 0 1rem;
+}
+
+.settings-gpu-section legend {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+  padding: 0;
+  margin-bottom: 0.4rem;
+}
+
+.settings-gpu-modes {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.settings-gpu-mode {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 0.5rem;
+  align-items: baseline;
+  padding: 0.4rem 0.55rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.settings-gpu-mode:hover {
+  border-color: var(--text-muted);
+}
+
+.settings-gpu-mode.selected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg));
+}
+
+.settings-gpu-mode input[type="radio"] {
+  grid-row: 1 / span 2;
+  margin: 0.15rem 0 0;
+}
+
+.settings-gpu-mode-label {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.settings-gpu-mode-description {
+  grid-column: 2;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  line-height: 1.3;
+}
+
+.settings-gpu-vram {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.6rem;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.settings-gpu-vram-label {
+  font-weight: 600;
+}
+
+.settings-gpu-vram-entry {
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+}
+
+/* -- VRAM governor (vram_reserve_mb + GET /api/gpu budget bar) ---------- */
+
+.settings-gpu-reserve {
+  margin-top: 0.7rem;
+}
+
+.settings-gpu-reserve-input-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+
+.settings-vram-reserve-input {
+  width: 5.5rem;
+  padding: 0.3rem 0.5rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.85rem;
+}
+
+.settings-gpu-reserve-unit {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.settings-gpu-budget-unavailable {
+  margin: 0.4rem 0 0;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.settings-gpu-budget {
+  margin-top: 0.6rem;
+}
+
+/* The bar itself: engine segments (accent) + "other apps" (muted) laid out
+ * left-to-right by their share of total VRAM, with a thin marker line at
+ * `total - reserve` showing where the budget cuts off -- free space past
+ * the last segment (and before the marker, ideally) is just the bar's own
+ * background showing through. */
+.settings-gpu-budget-bar {
+  position: relative;
+  display: flex;
+  height: 0.6rem;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.settings-gpu-budget-seg {
+  height: 100%;
+  flex-shrink: 0;
+}
+
+.settings-gpu-budget-seg-engine {
+  background: var(--accent);
+}
+.settings-gpu-budget-seg-engine + .settings-gpu-budget-seg-engine {
+  border-left: 1px solid var(--bg-elevated);
+}
+
+.settings-gpu-budget-seg-others {
+  background: var(--text-muted);
+}
+
+.settings-gpu-budget-reserve-marker {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  width: 2px;
+  background: var(--badge-extracting);
+}
+
+.settings-gpu-budget-legend {
+  margin-top: 0.3rem;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.settings-gpu-budget-pressure {
+  color: var(--badge-extracting);
+  font-weight: 600;
+}

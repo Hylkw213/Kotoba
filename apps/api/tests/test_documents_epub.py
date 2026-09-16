@@ -1,0 +1,275 @@
+"""EPUB upload support for `/api/docs` (see the plan's "Feature: EPUB
+input"). The textpipe side (`textpipe.pipeline.run` dispatching on
+`.epub`) may not have landed yet when these run, so every test that needs
+extraction to actually finish monkeypatches `documents.run_extraction`
+with a fake that writes a minimal `text.json`/`chunks.json` and flips the
+doc to `ready` -- this exercises the API's own upload validation,
+`source_path` resolution, and `format` field independently of textpipe.
+The one thing this file does NOT fake is EPUB *file* validity -- the
+uploaded bytes are always a real (if minimal), well-formed EPUB built with
+`zipfile`, or a deliberately broken one for the rejection tests.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import zipfile
+
+import pytest
+
+from app.routers import documents as documents_router
+
+
+def _build_epub_bytes(*, include_mimetype: bool = True) -> bytes:
+    """A minimal but well-formed EPUB: `mimetype` stored first and
+    uncompressed (per the EPUB spec, and per `_is_valid_epub`'s primary
+    check), a `META-INF/container.xml` pointing at one OPF, one OPF
+    manifesting one XHTML chapter, and that XHTML itself."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        if include_mimetype:
+            # ZIP_STORED (uncompressed), written first -- both required by
+            # the EPUB spec and checked by `_is_valid_epub`.
+            zf.writestr(zipfile.ZipInfo("mimetype"), "application/epub+zip", zipfile.ZIP_STORED)
+        zf.writestr(
+            "META-INF/container.xml",
+            """<?xml version="1.0" encoding="UTF-8"?>
+<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>""",
+        )
+        zf.writestr(
+            "OEBPS/content.opf",
+            """<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="bookid">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>Test Book</dc:title>
+    <dc:identifier id="bookid">urn:uuid:00000000-0000-0000-0000-000000000000</dc:identifier>
+    <dc:language>en</dc:language>
+  </metadata>
+  <manifest>
+    <item id="chap1" href="chap1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+  </manifest>
+  <spine toc="ncx">
+    <itemref idref="chap1"/>
+  </spine>
+</package>""",
+        )
+        zf.writestr(
+            "OEBPS/chap1.xhtml",
+            """<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter 1</title></head>
+<body><h1>Chapter 1</h1><p>Hello world.</p></body></html>""",
+        )
+        zf.writestr(
+            "OEBPS/toc.ncx",
+            """<?xml version="1.0" encoding="UTF-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+  <navMap><navPoint id="np1"><navLabel><text>Chapter 1</text></navLabel>
+  <content src="chap1.xhtml"/></navPoint></navMap>
+</ncx>""",
+        )
+    return buf.getvalue()
+
+
+async def _fake_run_extraction(
+    *, db, bus, doc_id, doc_dir, source_file_path, opts_dict
+) -> None:
+    """Stand-in for `extraction.run_extraction` that skips the real
+    (possibly-not-yet-epub-aware) textpipe pipeline entirely: writes a
+    trivial `text.json`/`chunks.json` pair and flips the doc straight to
+    `ready`, mirroring just enough of the real function's DB/file side
+    effects for these tests to exercise upload validation, `source_path`,
+    and the `format` field."""
+    doc_dir.mkdir(parents=True, exist_ok=True)
+    title = opts_dict.get("fallback_title") or "Untitled"
+    text_doc = {
+        "title": title,
+        "page_count": 3,
+        "chapters": [
+            {"id": "c0", "index": 0, "title": "Chapter 1", "level": 1, "start_page": 0, "block_ids": ["b0"]}
+        ],
+        "blocks": [
+            {
+                "id": "b0",
+                "chapter_id": "c0",
+                "kind": "text",
+                "page": 0,
+                "skippable": False,
+                "text": "Hello world.",
+                "char_start": 0,
+                "char_end": 12,
+                "sentences": [{"id": "b0:s0", "block_id": "b0", "char_start": 0, "char_end": 12}],
+            }
+        ],
+    }
+    chunks = [
+        {
+            "id": "chunk-0",
+            "index": 0,
+            "chapter_id": "c0",
+            "block_id": "b0",
+            "sentence_ids": ["b0:s0"],
+            "char_start": 0,
+            "char_end": 12,
+            "text": "Hello world.",
+            "normalized_text": "Hello world.",
+            "text_hash": "deadbeef",
+            "gap_before_ms": 0,
+            "is_heading": False,
+        }
+    ]
+    (doc_dir / "text.json").write_text(json.dumps(text_doc), encoding="utf-8")
+    (doc_dir / "chunks.json").write_text(json.dumps(chunks), encoding="utf-8")
+    await db.execute(
+        "UPDATE documents SET status = 'ready', title = ?, page_count = ?, total_words = ? WHERE id = ?",
+        (title, 3, 2, doc_id),
+    )
+    await db.commit()
+    await bus.publish(
+        f"doc:{doc_id}",
+        "extract.done",
+        {"doc_id": doc_id, "title": title, "page_count": 3, "chapter_count": 1, "chunk_count": 1, "elapsed_s": 0.01},
+    )
+
+
+@pytest.fixture
+def fake_extraction(monkeypatch):
+    """Swaps `documents.run_extraction` for `_fake_run_extraction` so
+    upload/reextract tests don't depend on textpipe's EPUB support having
+    landed yet."""
+    monkeypatch.setattr(documents_router, "run_extraction", _fake_run_extraction)
+
+
+async def _poll_status(client, doc_id: str, timeout: float = 10.0) -> dict:
+    import asyncio
+    import time
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        r = await client.get(f"/api/docs/{doc_id}")
+        assert r.status_code == 200
+        doc = r.json()
+        if doc["status"] in ("ready", "failed"):
+            return doc
+        await asyncio.sleep(0.05)
+    raise TimeoutError(f"document {doc_id} did not finish in {timeout}s")
+
+
+async def test_upload_valid_epub_reaches_ready_with_epub_format(client, fake_extraction):
+    epub_bytes = _build_epub_bytes()
+    r = await client.post(
+        "/api/docs", files={"file": ("book.epub", epub_bytes, "application/epub+zip")}
+    )
+    assert r.status_code == 201, r.text
+    created = r.json()
+    assert created["format"] == "epub"
+    doc_id = created["id"]
+
+    doc = await _poll_status(client, doc_id)
+    assert doc["status"] == "ready", doc
+    assert doc["format"] == "epub"
+    assert doc["page_count"] == 3
+
+    from app.config import get_docs_dir
+
+    assert (get_docs_dir() / doc_id / "source.epub").exists()
+    assert not (get_docs_dir() / doc_id / "source.pdf").exists()
+
+    # library list also reflects the format
+    r = await client.get("/api/docs")
+    listed = next(d for d in r.json() if d["id"] == doc_id)
+    assert listed["format"] == "epub"
+
+
+async def test_upload_epub_accepts_case_insensitive_extension(client, fake_extraction):
+    epub_bytes = _build_epub_bytes()
+    r = await client.post(
+        "/api/docs", files={"file": ("Book.EPUB", epub_bytes, "application/octet-stream")}
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["format"] == "epub"
+
+
+async def test_upload_epub_accepts_by_content_type_with_odd_filename(client, fake_extraction):
+    """No `.epub` suffix at all, but the content-type is the EPUB mimetype
+    -- per the plan, that alone should be accepted."""
+    epub_bytes = _build_epub_bytes()
+    r = await client.post(
+        "/api/docs", files={"file": ("upload", epub_bytes, "application/epub+zip")}
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["format"] == "epub"
+
+
+async def test_upload_epub_missing_mimetype_but_with_container_xml_falls_back_valid(
+    client, fake_extraction
+):
+    """Per the plan's validation rule, a zip missing the `mimetype` entry
+    still passes if it contains `META-INF/container.xml` -- the documented
+    fallback for slightly-off-but-genuine EPUBs."""
+    epub_bytes = _build_epub_bytes(include_mimetype=False)
+    r = await client.post(
+        "/api/docs", files={"file": ("book.epub", epub_bytes, "application/epub+zip")}
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["format"] == "epub"
+
+
+async def test_upload_invalid_epub_zip_with_neither_marker_rejected(client):
+    """A zip with no `mimetype` entry AND no `META-INF/container.xml` --
+    the actually-invalid case, distinct from the fallback above."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("readme.txt", "just some random zip, not an epub")
+    r = await client.post(
+        "/api/docs", files={"file": ("book.epub", buf.getvalue(), "application/epub+zip")}
+    )
+    assert r.status_code == 400, r.text
+    assert "not a valid epub" in r.json()["detail"].lower()
+
+
+async def test_upload_invalid_epub_not_a_zip_at_all_rejected(client):
+    r = await client.post(
+        "/api/docs", files={"file": ("book.epub", b"this is not a zip file", "application/epub+zip")}
+    )
+    assert r.status_code == 400, r.text
+    assert "not a valid epub" in r.json()["detail"].lower()
+
+
+async def test_upload_mobi_rejected(client):
+    r = await client.post(
+        "/api/docs", files={"file": ("book.mobi", b"whatever bytes", "application/x-mobipocket-ebook")}
+    )
+    assert r.status_code == 400, r.text
+    assert "pdf and epub" in r.json()["detail"].lower()
+
+
+async def test_pdf_upload_still_reports_pdf_format(client):
+    from tests.conftest import OUTLINE_PDF
+
+    with OUTLINE_PDF.open("rb") as f:
+        r = await client.post("/api/docs", files={"file": ("outline.pdf", f, "application/pdf")})
+    assert r.status_code == 201, r.text
+    assert r.json()["format"] == "pdf"
+
+
+async def test_reextract_works_on_epub_doc(client, fake_extraction):
+    epub_bytes = _build_epub_bytes()
+    r = await client.post(
+        "/api/docs", files={"file": ("book.epub", epub_bytes, "application/epub+zip")}
+    )
+    doc_id = r.json()["id"]
+    await _poll_status(client, doc_id)
+
+    r = await client.post(f"/api/docs/{doc_id}/reextract")
+    assert r.status_code == 202, r.text
+    assert r.json()["status"] == "extracting"
+
+    doc = await _poll_status(client, doc_id)
+    assert doc["status"] == "ready", doc
+    assert doc["format"] == "epub"

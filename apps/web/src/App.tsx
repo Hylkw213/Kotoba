@@ -11,6 +11,8 @@ import { StatusBanner } from "./components/StatusBanner";
 import { Upload } from "./components/Upload";
 import { Library } from "./components/Library";
 import { Reader } from "./components/Reader";
+import { SettingsDialog } from "./components/SettingsDialog";
+import "./settings.css";
 
 function parseDocIdFromHash(hash: string): string | null {
   const m = hash.match(/^#\/doc\/([^/]+)$/);
@@ -23,6 +25,7 @@ function navigateToDoc(docId: string) {
 
 export default function App() {
   const [hashDocId, setHashDocId] = useState(() => parseDocIdFromHash(window.location.hash));
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const loadLibrary = useReaderStore((s) => s.loadLibrary);
   const openDocument = useReaderStore((s) => s.openDocument);
@@ -34,6 +37,7 @@ export default function App() {
   const applyEngineStatus = useReaderStore((s) => s.applyEngineStatus);
   const engines = useReaderStore((s) => s.engines);
   const currentDocId = useReaderStore((s) => s.currentDocId);
+  const activeEngineId = useReaderStore((s) => s.currentDoc?.engine_id ?? null);
 
   useEffect(() => {
     void loadLibrary();
@@ -85,9 +89,20 @@ export default function App() {
     <div className="app">
       <aside className="sidebar">
         <div className="sidebar-header">
-          <h1>Local Speechify</h1>
+          <div className="sidebar-header-row">
+            <h1>Local Speechify</h1>
+            <button
+              type="button"
+              className="settings-trigger"
+              aria-label="Settings"
+              title="Settings"
+              onClick={() => setSettingsOpen(true)}
+            >
+              ⚙
+            </button>
+          </div>
         </div>
-        <StatusBanner engines={engines} />
+        <StatusBanner engines={engines} activeEngineId={activeEngineId} />
         <Upload onUploaded={(docId) => navigateToDoc(docId)} />
         <Library currentDocId={hashDocId} onSelect={(docId) => navigateToDoc(docId)} />
       </aside>
@@ -95,9 +110,10 @@ export default function App() {
         {hashDocId ? (
           <Reader />
         ) : (
-          <div className="main-empty">Select a document, or upload a PDF to get started.</div>
+          <div className="main-empty">Select a document, or upload a PDF or EPUB to get started.</div>
         )}
       </main>
+      {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
     </div>
   );
 }

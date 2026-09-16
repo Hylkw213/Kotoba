@@ -112,8 +112,18 @@ export function computeHighlight(params: ComputeHighlightParams): HighlightResul
   }
 
   // Sentence-level interpolation fallback.
-  if (sentenceRanges.length === 0 || chunkDurationS <= 0) {
-    return { sentenceId: sentenceRanges[0]?.id ?? null, wordIndex: null };
+  if (sentenceRanges.length === 0) {
+    return { sentenceId: null, wordIndex: null };
+  }
+  if (chunkDurationS <= 0) {
+    // No real information yet (nothing scheduled/playing for this chunk) —
+    // report "nothing known" rather than guessing the chunk's first
+    // sentence, which is wrong whenever the real position is a later
+    // sentence within the same chunk (e.g. a freshly primed, not-yet-played
+    // saved position). See `Highlighter.tick()`, which skips `onUpdate`
+    // entirely for this result so it can't clobber a previously-set,
+    // correct highlight.
+    return { sentenceId: null, wordIndex: null };
   }
   const totalChars = sentenceRanges.reduce(
     (sum, s) => sum + Math.max(1, s.charEnd - s.charStart),
@@ -150,6 +160,7 @@ export class Highlighter {
   private rafId: number | null = null;
   private lastEmitted: HighlightResult = { sentenceId: null, wordIndex: null };
   private lastChunkId: string | null = null;
+  private lastPositionUpdateMs: number = 0;
 
   constructor(private deps: HighlighterDeps) {}
 
@@ -188,13 +199,29 @@ export class Highlighter {
       sentenceRanges,
       chunkDurationS: timing?.duration ?? 0,
     });
+    // No real information yet (see `computeHighlight`'s `chunkDurationS <=
+    // 0` fallback) — don't let a "nothing known" result overwrite a
+    // previously-set, correct highlight (e.g. the initial saved-position
+    // seed `PlayerContext` writes directly to the store before playback
+    // actually starts).
+    if (result.sentenceId === null && result.wordIndex === null) return;
     const changed =
       pos.chunkId !== this.lastChunkId ||
       result.sentenceId !== this.lastEmitted.sentenceId ||
       result.wordIndex !== this.lastEmitted.wordIndex;
+
+    // Call onUpdate if highlight changed, OR at least every 250ms for position updates
+    // (so clock advances smoothly even during long words/pauses with no highlight change)
+    const now = Date.now();
+    const positionUpdateNeeded = now - this.lastPositionUpdateMs >= 250;
+
     if (changed) {
       this.lastEmitted = result;
       this.lastChunkId = pos.chunkId;
+      this.lastPositionUpdateMs = now;
+      this.deps.onUpdate(pos.chunkId, result, pos.offsetS);
+    } else if (positionUpdateNeeded) {
+      this.lastPositionUpdateMs = now;
       this.deps.onUpdate(pos.chunkId, result, pos.offsetS);
     }
   }

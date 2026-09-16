@@ -4,11 +4,16 @@
  */
 
 export type DocumentStatus = "uploaded" | "extracting" | "ready" | "failed";
+export type DocumentFormat = "pdf" | "epub";
 
 export interface Document {
   id: string;
   title: string;
   filename: string;
+  /** Derived from `filename`'s extension (see `apps/api/app/routers/
+   * documents.py::_format_from_filename`). `page_count` is pages for pdf,
+   * spine-document count ("sections") for epub -- see `Library.tsx`. */
+  format: DocumentFormat;
   page_count: number | null;
   status: DocumentStatus;
   error: string | null;
@@ -19,6 +24,10 @@ export interface Document {
   skip_captions: boolean;
   skip_footnotes: boolean;
   skip_tables: boolean;
+  /** Copyright page / bylines-affiliations / dedication ("metadata"
+   * blocks) — defaults true for new documents, unlike the other skip_*
+   * toggles (see `apps/api/app/schema.sql`). */
+  skip_front_matter: boolean;
   position_sentence_id: string | null;
   position_offset_s: number;
   total_words: number | null;
@@ -31,6 +40,7 @@ export interface DocumentSettingsUpdate {
   skip_captions?: boolean | null;
   skip_footnotes?: boolean | null;
   skip_tables?: boolean | null;
+  skip_front_matter?: boolean | null;
 }
 
 export interface PositionUpdate {
@@ -45,7 +55,11 @@ export type BoxKind =
   | "list-item"
   | "caption"
   | "footnote"
-  | "table";
+  | "table"
+  // Author bylines/affiliations/emails/copyright lines on a paper's first
+  // page — always `skippable: true`, gated by the skip_front_matter
+  // toggle (see `isBlockSkipped` in `player/textIndex.ts`).
+  | "metadata";
 
 export interface Chapter {
   id: string;
@@ -102,6 +116,11 @@ export type ChunkAudioStatus = "pending" | "synthesizing" | "ready" | "failed" |
 export interface ChunksResponse {
   chunks: Chunk[];
   readiness: Record<string, ChunkAudioStatus>;
+}
+
+export interface ChunkDurationsResponse {
+  base_speed: number;
+  durations: (number | null)[];
 }
 
 // SSE event payloads (see apps/api/app/services/extraction.py,
@@ -173,6 +192,16 @@ export interface EngineVoice {
   name: string;
   gender?: string | null;
   description?: string | null;
+  preview_url?: string | null;
+  user_uploaded?: boolean;
+  /** BCP-47-ish code (e.g. "en-US", "en-GB", "es") — defaults to "en-US"
+   * on the wire for engines that predate this field (see
+   * `engines/common/schemas.py::Voice`). */
+  language?: string;
+  /** Short human label for `language` (e.g. "American English") — used to
+   * group voices into language sections in `EngineVoicePicker`. Defaults
+   * to "English" on the wire alongside `language`. */
+  language_label?: string;
 }
 
 export interface Engine {
@@ -184,12 +213,40 @@ export interface Engine {
   loaded: boolean;
   warm: boolean;
   device: string;
+  /** VRAM currently held by this engine's process, in MB — `null` when
+   * unloaded, unreachable, or the engine couldn't report it (e.g. no
+   * `torch.cuda` device). Surfaced in `SettingsDialog`'s GPU section so
+   * the user can see what's held before switching `gpu_mode`. */
+  vram_used_mb?: number | null;
   progress?: EngineProgress | null;
+  /** Short, human-readable reason (e.g. "engine not reachable — is the
+   * container running?") — safe to render inline. The raw underlying
+   * exception text (e.g. "[Errno -3] Temporary failure in name
+   * resolution") is kept separately in `error_detail`, for a `title`
+   * tooltip only (see `components/engineAvailability.ts`). */
   error?: string | null;
+  /** Raw exception text behind `error` for an `unreachable` engine — only
+   * ever shown in a tooltip, never inline. `null`/absent otherwise. */
+  error_detail?: string | null;
+  /** Set by the VRAM governor (see `apps/api/app/services/engines.py`)
+   * while `acquire()` is refusing to load this engine because doing so
+   * would exceed the VRAM budget even after unloading idle engines — a
+   * short human reason like "waiting for VRAM (need 4700 MB, 1200 MB
+   * free)". `null`/absent once admission next succeeds. Independent of
+   * `availability`/`error` (the engine's own `/health` is untouched by an
+   * admission refusal — the governor never even calls `/load`). */
+  waiting_for_vram?: string | null;
+  /** Present only on the ONE `engine.status` SSE event a governor action
+   * (a load refusal, or an idle-eviction to free VRAM/under pressure)
+   * itself publishes — a human reason like "unloaded to keep 4.0 GB free
+   * for other apps". Not part of the resting `GET /api/engines` shape;
+   * `StatusBanner` uses it only transiently off the live event. */
+  gpu_action_reason?: string | null;
   max_chars: number;
   supports_speed: boolean;
   timing_source: TimingSource;
   voice_kind: "preset" | "reference";
+  license?: string | null;
   voices: EngineVoice[];
 }
 
@@ -217,19 +274,19 @@ export interface ChunkFailedEvent {
   error: string;
 }
 
-export interface EngineStatusEvent {
-  engine_id: string;
-  availability: EngineAvailability;
-  loaded: boolean;
-  warm: boolean;
-  progress?: EngineProgress | null;
-  error?: string | null;
-}
+/** `engine.status` (global SSE topic) publishes the SAME merged-status
+ * dict `GET /api/engines` returns per engine (see `EngineManager._fetch_
+ * status` in the API) — keyed `id`, not `engine_id` — so this is just an
+ * alias for `Engine` rather than a bespoke slim shape. Kept as its own
+ * name at the call sites (`applyEngineStatus`) for readability. */
+export type EngineStatusEvent = Engine;
 
 // ---- M4: export ----
 
+import type { ProgressSnapshot } from "./exports";
+
 export type ExportFormat = "m4b" | "mp3";
-export type JobStatus = "pending" | "running" | "done" | "failed";
+export type JobStatus = "pending" | "running" | "done" | "failed" | "cancelled";
 
 export interface ExportRequest {
   format: ExportFormat;
@@ -256,6 +313,7 @@ export interface ExportProgressEvent {
   job_id: string;
   progress: number;
   message: string;
+  snapshot?: ProgressSnapshot | null;
 }
 
 export interface ExportDoneEvent {
@@ -267,4 +325,113 @@ export interface ExportDoneEvent {
 export interface ExportFailedEvent {
   job_id: string;
   error: string;
+}
+
+export interface ExportCancelledEvent {
+  job_id: string;
+}
+
+// ---- App-level settings (defaults for newly uploaded documents) ----
+
+/** Mirrors `apps/api/app/models.py::GpuMode`. Unlike every other
+ * `Settings`/`SettingsUpdate` field, `gpu_mode` is NOT a per-document
+ * default — it's a live, global "free the GPU" switch applied immediately
+ * on `PUT /api/settings` (see `SettingsDialog.tsx`'s GPU section and
+ * `StatusBanner.tsx`'s "paused" notice).
+ *   full   - today's behavior: unbounded background synthesis.
+ *   shared - capped look-ahead for only the actively-playing document;
+ *            engines (including Kokoro) self-unload after a short idle
+ *            window. Use while also gaming on the same GPU.
+ *   paused - no synthesis at all; every loaded engine unloads immediately.
+ *            Already-cached audio still plays. The "I'm gaming now" switch.
+ */
+export type GpuMode = "full" | "shared" | "paused";
+
+/** Mirrors `apps/api/app/models.py::Settings` -- the singleton `GET/PUT
+ * /api/settings` row. Applied to a document only at upload time (see
+ * `apps/api/app/routers/documents.py::upload_document`); changing these
+ * later never touches documents that already exist. `gpu_mode` is the one
+ * exception -- see the `GpuMode` docstring above. */
+export interface Settings {
+  default_engine_id: string;
+  default_voice_id: string;
+  default_speed: number;
+  default_skip_captions: boolean;
+  default_skip_footnotes: boolean;
+  default_skip_tables: boolean;
+  default_skip_front_matter: boolean;
+  gpu_mode: GpuMode;
+  /** VRAM (MB) the governor always keeps free for the desktop/games (see
+   * `apps/api/app/services/vram.py`) — live like `gpu_mode`: applied to
+   * the running governor immediately on `PUT /api/settings`, not just
+   * persisted. Mirrors `apps/api/app/models.py::Settings.vram_reserve_mb`. */
+  vram_reserve_mb: number;
+}
+
+export interface SettingsUpdate {
+  default_engine_id?: string | null;
+  default_voice_id?: string | null;
+  default_speed?: number | null;
+  default_skip_captions?: boolean | null;
+  default_skip_footnotes?: boolean | null;
+  default_skip_tables?: boolean | null;
+  default_skip_front_matter?: boolean | null;
+  gpu_mode?: GpuMode | null;
+  vram_reserve_mb?: number | null;
+}
+
+// ---- VRAM governor (`GET /api/gpu`) ----
+// Mirrors `apps/api/app/services/engines.py::EngineManager.vram_status`.
+
+/** Live snapshot of the whole card's VRAM budget. `available: false` means
+ * the host sysfs VRAM files aren't readable (no GPU, not Linux, a
+ * permissions/bind-mount problem) — every other field is `null` and the
+ * governor is fully disabled (no admission refusals, no pressure
+ * shedding); `SettingsDialog`'s GPU section should say so rather than
+ * rendering a budget bar with nulls. */
+export interface GpuStatus {
+  available: boolean;
+  total_mb: number | null;
+  used_mb: number | null;
+  budget_mb: number | null;
+  reserve_mb: number;
+  /** `used_mb` minus every loaded engine's own reported `vram_used_mb` —
+   * the desktop compositor, games, anything else on the card. `null` only
+   * when `available` is `false`. */
+  others_mb: number | null;
+  /** Loaded engines' own reported VRAM use, keyed by engine id — engines
+   * that are unloaded or haven't reported a number are simply absent. */
+  engines: Record<string, number>;
+  /** `true` while synthesis is paused because even unloading every engine
+   * couldn't bring usage back under budget (some other process alone
+   * exceeds it) — see `StatusBanner`'s sticky notice. Independent of the
+   * user's stored `gpu_mode`; clears itself automatically. */
+  pressure: boolean;
+}
+
+// ---- Synthesis coverage ("how much of this book is generated") --
+// Mirrors `apps/api/app/routers/audio.py::SynthesisProgressResponse`
+// (`GET /api/docs/{id}/synthesis`) -- always reports base-speed (1.0)
+// coverage, since every other speed is derived from the base file.
+
+export interface ChapterSynthesisProgress {
+  chapter_id: string;
+  total: number;
+  ready: number;
+}
+
+export interface SynthesisProgress {
+  engine_id: string;
+  voice_id: string;
+  total: number;
+  ready: number;
+  degraded: number;
+  failed: number;
+  pending: number;
+  synthesizing: number;
+  /** (ready + degraded) / total -- both count as "generated" (a degraded
+   * chunk has real, playable audio, just from a fallback path). 1.0 for a
+   * document with zero chunks (vacuously "nothing left to generate"). */
+  fraction: number;
+  per_chapter: ChapterSynthesisProgress[];
 }

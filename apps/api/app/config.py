@@ -42,12 +42,57 @@ def get_scheduler_lookahead() -> int:
     return int(os.environ.get("SCHEDULER_LOOKAHEAD", "6"))
 
 
+# -- VRAM governor (see app/services/vram.py + EngineManager's governor) ---
+
+# Pins the sysfs card `VramReader` reads (e.g. "card1"); unset auto-detects
+# the first `/sys/class/drm/card*` with a `mem_info_vram_total` file.
+def get_gpu_sysfs_card() -> str | None:
+    return os.environ.get("GPU_SYSFS_CARD") or None
+
+
+# VRAM (MB) reserved for the desktop compositor / games / anything else on
+# the card -- the governor's budget is `total - reserve`. This is only the
+# PROCESS DEFAULT: the live, user-editable value lives in the persisted
+# `settings.vram_reserve_mb` column (see models.py/schema.sql) and always
+# wins once the DB is up; this env var seeds that column's default and is
+# also `EngineManager`'s own fallback before the settings row has been
+# read (defensive only -- `Scheduler.start()` restores it from the DB the
+# same way it restores `gpu_mode`).
+def get_gpu_vram_reserve_mb_default() -> int:
+    return int(os.environ.get("GPU_VRAM_RESERVE_MB", "4096"))
+
+
+# Optional hard override for the budget itself (bypasses `total - reserve`
+# entirely) -- env-only, not user-editable via Settings, for an operator
+# who wants a fixed number regardless of what the card reports as total.
+def get_gpu_vram_budget_mb_override() -> int | None:
+    v = os.environ.get("GPU_VRAM_BUDGET_MB")
+    return int(v) if v else None
+
+
+# Fallback "expected VRAM once loaded" per engine (MB), used by the
+# governor's admission check *before* an engine has ever been loaded (so
+# there's no observed `vram_used_mb` yet to go on). Overridable per engine
+# via `expected_vram_mb` in engines.yaml; refined at runtime from the last
+# observed `vram_used_mb` after a successful `/load` (see EngineManager).
+DEFAULT_EXPECTED_VRAM_MB: dict[str, int] = {
+    "kokoro": 1000,
+    "chatterbox": 3700,
+    "qwen3tts": 4700,
+    "tada": 3000,
+}
+
+
 class EngineConfig(BaseModel):
     id: str
     display_name: str
     url: str
     coresident: bool = False
     default_voice: str | None = None
+    # None means "use DEFAULT_EXPECTED_VRAM_MB.get(id)" -- see
+    # `load_engine_configs` below, which fills this in from the table for
+    # any engine that doesn't set it explicitly in engines.yaml.
+    expected_vram_mb: int | None = None
 
 
 def load_engine_configs(path: Path = ENGINES_CONFIG_PATH) -> list[EngineConfig]:
@@ -63,4 +108,6 @@ def load_engine_configs(path: Path = ENGINES_CONFIG_PATH) -> list[EngineConfig]:
         override = os.environ.get(f"ENGINE_URL_{cfg.id.upper()}")
         if override:
             cfg.url = override
+        if cfg.expected_vram_mb is None:
+            cfg.expected_vram_mb = DEFAULT_EXPECTED_VRAM_MB.get(cfg.id)
     return configs

@@ -11,13 +11,26 @@ Priority, per the plan and the M3 brief, in order:
   3. export jobs (stub: none exist yet)
   4. other open docs with settings set
 
-Chunks that are "skippable and currently skipped" (caption/footnote/table
-whose `skip_*` is on) are deprioritized to the very end of the queue for
-their engine, not excluded — so they don't need to be resynthesized should
-skip settings later change.
+Chunks that are "skippable and currently skipped" (caption/footnote/
+metadata/table whose `skip_*` is on -- metadata keys off `skip_front_
+matter`, footnote off `skip_footnotes`) are deprioritized to the very end
+of the queue for their engine, not excluded — so they don't need to be
+resynthesized should skip settings later change.
 
 Re-evaluated after every completed chunk (or on an explicit wake) so a seek
 retargets within one in-flight chunk's synth time.
+
+`EngineManager.gpu_mode` ("full"|"shared"|"paused", see `services/
+engines.py`) gates dispatch in `_next_job`: "paused" hands out no jobs at
+all, "shared" caps forward-fill to `SHARED_MODE_MAX_LOOKAHEAD` chunks and
+only for the actively-playing document (rank_doc 0), "full" is today's
+unbounded-forward-fill-for-every-open-doc behavior.
+
+`EngineManager.vram_pressure` (the VRAM governor's "some other process
+alone exceeds the VRAM budget, even with every engine unloaded" flag) gates
+`_next_job`/`_run_job` the same way "paused" does, independent of the
+user's stored `gpu_mode` — see `services/engines.py`'s module docstring for
+the governor's admission/shedding policy.
 """
 
 from __future__ import annotations
@@ -25,14 +38,17 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
+import shutil
+import time
 from typing import Any
 
 import aiosqlite
 import httpx
 
-from app.config import get_docs_dir
+from app.config import get_docs_dir, get_scheduler_lookahead
 from app.services import audio_store, timings
-from app.services.engines import EngineManager
+from app.services.engines import EngineManager, EngineUnreachableError
 from app.services.events import EventBus
 
 logger = logging.getLogger(__name__)
@@ -42,12 +58,159 @@ ENGINE_CONCURRENCY = {"kokoro": 2}
 MAX_ATTEMPTS = 3
 IDLE_POLL_S = 2.0
 
+# `gpu_mode="shared"` (see `EngineManager.set_gpu_mode`) caps forward-fill
+# lookahead to "just enough chunks ahead to keep playback gapless" — the
+# smaller of this hard cap and the (previously unused) `SCHEDULER_LOOKAHEAD`
+# env var, so an operator can tighten it further but never loosen it past
+# what "shared" is supposed to mean. "full" mode is unaffected (unbounded
+# forward-fill, today's behavior).
+SHARED_MODE_MAX_LOOKAHEAD = 2
+
+# A failed/pending chunk_audio row's `error` is tagged with this prefix when
+# the failure was engine-side (unreachable, or a reachable engine erroring)
+# rather than a permanent bad-input 4xx — `reset_failed_for_engine` and
+# `routers/audio.py`'s 404-vs-410 branch both key off this tag to decide
+# whether a `failed` row is safe to resurrect once the engine is reachable
+# again. A plain (untagged) `failed` error means either a permanent 4xx or
+# an unexpected internal bug — neither should auto-retry just because the
+# engine came back.
+TRANSIENT_ERROR_PREFIX = "[transient] "
+
+# Per-engine dispatch backoff (capped exponential) applied by `_engine_loop`
+# after an unreachable/erroring engine failure — see `_note_engine_
+# unreachable`. Keeps a dead container from being hammered with a fresh
+# `/load` + `/synthesize` attempt every dispatch tick (the observed live
+# bug: 3 chunk attempts within seconds of `docker compose stop`).
+ENGINE_BACKOFF_BASE_S = 2.0
+ENGINE_BACKOFF_CAP_S = 30.0
+
+# `_maybe_rearm_transient_failures`'s per-chunk re-arm delay (capped
+# exponential, same shape as the engine backoff above but tracked per
+# chunk key rather than per engine) and the number of times it will
+# re-arm the same chunk before giving up for good. Covers the bug where
+# `/health` stays fine while `/synthesize` keeps 500ing: `reset_failed_
+# for_engine` only fires on an unreachable/error -> reachable *health*
+# transition, so a chunk that gave up while the engine looked reachable
+# the whole time would otherwise never come back. `REARM_BASE_DELAY_S`
+# deliberately matches the `Retry-After` `routers/audio.py` has always
+# sent for this case (a plain "2") so a chunk that hasn't been scheduled
+# for a re-arm yet still gets a sensible header value from `Scheduler.
+# transient_retry_after_s`.
+REARM_BASE_DELAY_S = 2.0
+REARM_CAP_DELAY_S = 30.0
+MAX_REARM_ROUNDS = 3
+
+
+def _rearm_delay_s(rounds: int) -> float:
+    return min(REARM_BASE_DELAY_S * (2**rounds), REARM_CAP_DELAY_S)
+
 # Guard bounds (plan "Risks -> Chatterbox hallucination", generalized): a
-# chunk whose audio is wildly too slow or too fast relative to its source
-# text length is marked `degraded` rather than served as ready. Kokoro is
-# deterministic, so a guard hit there is never retried.
+# chunk whose audio is wildly too slow or too fast relative to its text
+# length is marked `degraded` rather than served as ready. Bound against
+# `normalized_text` (what's actually sent to the engine, see
+# `_guard_degraded` callers below), NOT `text` (the source) -- number/
+# abbreviation expansion can make normalized_text run ~2-3x longer than
+# the source for number-heavy chunks ("$12,345.67" -> "twelve thousand,
+# three hundred and forty-five dollars, sixty-seven cents"), and bounding
+# against the shorter source text was flagging those as false-positive
+# `degraded`. Kokoro is deterministic, so a guard hit there is never
+# retried.
 GUARD_MAX_S_PER_CHAR = 1 / 6
 GUARD_MIN_S_PER_CHAR = 1 / 60
+
+
+def _duration_guard_degraded(text: str, duration_s: float) -> bool:
+    """Shared implementation behind `Scheduler._guard_degraded` /
+    `export._is_degraded` (kept there as thin wrappers so call sites don't
+    change) and `reclassify_stale_degraded_chunks`'s startup migration.
+    `text` must be the chunk's `normalized_text` -- see the GUARD_* comment
+    above."""
+    n = max(len(text), 1)
+    return duration_s > n * GUARD_MAX_S_PER_CHAR or duration_s < n * GUARD_MIN_S_PER_CHAR
+
+
+def _is_engine_unreachable_exc(exc: Exception) -> bool:
+    """True for errors that mean "we could not talk to the engine at all"
+    — DNS/connection failure, or `EngineManager`'s own `EngineUnreachableError`
+    (couldn't `/load` it, it errored while warming up, it never warmed up in
+    time, or `/synthesize` 503'd until `EngineManager` gave up retrying). A
+    chunk that fails this way is never the chunk's own fault, so it must
+    never burn `MAX_ATTEMPTS` into a permanent `failed` (see
+    `_record_transient_failure`) — unlike a reachable engine responding
+    with a genuine 5xx, which still counts against `MAX_ATTEMPTS` (just
+    tagged the same way so it heals identically once the engine recovers)."""
+    return isinstance(exc, (httpx.ConnectError, httpx.TimeoutException, EngineUnreachableError))
+
+
+def _is_engine_side_exc(exc: Exception) -> bool:
+    """Broader than `_is_engine_unreachable_exc`: also covers a *reachable*
+    engine responding with a server error (5xx, after `EngineManager`'s own
+    internal synth retries are exhausted) — still not the chunk's fault,
+    so it's tagged `TRANSIENT_ERROR_PREFIX` and backs the engine's whole
+    queue off, but (unlike a pure connectivity failure) can still exhaust
+    `MAX_ATTEMPTS` into a `failed` row if the engine keeps erroring."""
+    if _is_engine_unreachable_exc(exc):
+        return True
+    return isinstance(exc, httpx.HTTPStatusError) and exc.response is not None and exc.response.status_code >= 500
+
+
+async def reclassify_stale_degraded_chunks(db: aiosqlite.Connection) -> int:
+    """One-off, idempotent startup migration for the "guard bounded against
+    the wrong text" bug: chunks the guard flagged `degraded` while it was
+    still comparing duration against the (much shorter) source `text`
+    instead of `normalized_text` can now read as legitimately in-bounds.
+    Re-checks every `degraded` `chunk_audio` row's sidecar against the
+    fixed heuristic and flips it back to `ready` when (a) the engine's own
+    `meta.degraded` was never the reason -- that must stick regardless --
+    and (b) the recomputed guard against `normalized_text` now passes.
+    Cheap (one query + one `chunks.json` read per affected document,
+    cached; no re-synthesis). Called once from `app.main`'s lifespan,
+    before the scheduler starts. Returns the number of rows flipped, purely
+    for the caller to log."""
+    cur = await db.execute(
+        "SELECT doc_id, chunk_id, engine_id, voice_id, speed FROM chunk_audio WHERE status = 'degraded'"
+    )
+    rows = await cur.fetchall()
+    if not rows:
+        return 0
+
+    chunk_cache: dict[str, dict[str, dict[str, Any]]] = {}
+
+    def _chunks_for(doc_id: str) -> dict[str, dict[str, Any]]:
+        if doc_id not in chunk_cache:
+            path = get_docs_dir() / doc_id / "chunks.json"
+            try:
+                chunks = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                chunks = []
+            chunk_cache[doc_id] = {c["id"]: c for c in chunks}
+        return chunk_cache[doc_id]
+
+    fixed = 0
+    for row in rows:
+        doc_id, chunk_id, engine_id, voice_id, speed = (
+            row["doc_id"], row["chunk_id"], row["engine_id"], row["voice_id"], row["speed"],
+        )
+        sidecar = audio_store.read_sidecar(doc_id, engine_id, voice_id, speed, chunk_id)
+        if sidecar is None:
+            continue
+        if (sidecar.get("meta") or {}).get("degraded"):
+            continue  # the engine itself flagged this one; still degraded
+        duration_s = sidecar.get("duration_s")
+        if duration_s is None:
+            continue
+        chunk = _chunks_for(doc_id).get(chunk_id)
+        if chunk is None:
+            continue
+        normalized_text = chunk.get("normalized_text") or chunk.get("text") or ""
+        if _duration_guard_degraded(normalized_text, duration_s):
+            continue  # still legitimately out of bounds
+        await audio_store.set_status(
+            db, doc_id, chunk_id, engine_id, voice_id, speed, "ready",
+            duration_s=duration_s, timing_source=sidecar.get("timing_source"),
+        )  # set_status already commits
+        fixed += 1
+    return fixed
 
 
 class Scheduler:
@@ -63,7 +226,36 @@ class Scheduler:
         self._active_order: list[str] = []  # doc_ids, most-recently-touched first
         self._doc_cache: dict[str, tuple[list[dict[str, Any]], dict[str, str]]] = {}
         self._reserved: dict[str, set[tuple]] = {}  # engine_id -> in-flight job keys
+        # Chunk keys (doc_id, chunk_id, engine_id, voice_id, speed) already
+        # confirmed `"ready"` by `audio_store.status()` — memoizes the
+        # per-chunk disk stat+JSON-parse `_next_job` would otherwise redo
+        # on *every* dispatch call for every already-ready chunk in the
+        # doc (O(ready-count) per call, O(chunks^2) cumulative over a
+        # whole synthesis run), which was blocking the event loop for
+        # extended stretches on large documents.
+        self._ready_cache: set[tuple] = set()
+        self._deleted_docs: set[str] = set()
         self._stopping = False
+        # Per-engine dispatch backoff — see `_note_engine_unreachable`/
+        # `reset_failed_for_engine` and `_engine_loop`'s use of these.
+        self._engine_backoff_until: dict[str, float] = {}
+        self._engine_backoff_delay: dict[str, float] = {}
+        # Per-chunk re-arm bookkeeping for `_maybe_rearm_transient_failures`
+        # — keyed by (doc_id, chunk_id, engine_id, voice_id, speed).
+        # `_rearm_rounds` counts re-arms already spent on this chunk key;
+        # `_rearm_next_at` is the `time.monotonic()` deadline for the next
+        # one (absent while the chunk isn't currently a scheduled-but-not-
+        # due failure). In-memory only — `chunk_audio` has no timestamp
+        # column to persist this against (see schema.sql), and losing this
+        # bookkeeping on restart just resets a chunk's round count, which
+        # is harmless.
+        self._rearm_rounds: dict[tuple, int] = {}
+        self._rearm_next_at: dict[tuple, float] = {}
+
+        # `EngineManager` calls this back the moment `engine_id`'s merged
+        # availability recovers from unreachable/error — see `_refresh` in
+        # services/engines.py and `reset_failed_for_engine` below.
+        self.engines.add_recovery_listener(self.reset_failed_for_engine)
 
     # -- lifecycle -----------------------------------------------------
 
@@ -71,7 +263,25 @@ class Scheduler:
         """Picks up any document that already has settings from a previous
         run (the queue is derived from `documents`/`chunk_audio`/the on-disk
         cache, never persisted as its own list, so a restart just needs its
-        per-engine worker tasks re-created)."""
+        per-engine worker tasks re-created). Also restores `gpu_mode` from
+        the persisted `settings` row -- `EngineManager.gpu_mode` otherwise
+        always starts back at `"full"` in memory on every process restart,
+        which would silently drop a user's "paused"/"shared" choice (and,
+        for "paused", start dispatching jobs again) across a routine
+        `docker compose up`/crash/restart, not just an explicit `PUT
+        /api/settings`. Read directly here (not via `routers/settings.py`)
+        since that router only runs in response to a request."""
+        cur = await self.db.execute("SELECT gpu_mode, vram_reserve_mb FROM settings WHERE id = 1")
+        row = await cur.fetchone()
+        if row is not None and row["gpu_mode"] != self.engines.gpu_mode:
+            await self.engines.set_gpu_mode(row["gpu_mode"])
+        # Same reasoning as gpu_mode above: `EngineManager.vram_reserve_mb`
+        # otherwise always starts back at its env-var default in memory on
+        # every process restart, silently dropping a user's Settings-UI
+        # edit across a routine `docker compose up`/crash/restart.
+        if row is not None and row["vram_reserve_mb"] != self.engines.vram_reserve_mb:
+            self.engines.set_vram_reserve_mb(row["vram_reserve_mb"])
+
         cur = await self.db.execute("SELECT DISTINCT engine_id FROM documents WHERE engine_id IS NOT NULL")
         for row in await cur.fetchall():
             self._ensure_engine_task(row["engine_id"])
@@ -117,6 +327,228 @@ class Scheduler:
         self._paused.discard(doc_id)
         if doc_id in self._active_order:
             self._active_order.remove(doc_id)
+        self._ready_cache = {k for k in self._ready_cache if k[0] != doc_id}
+        self._rearm_rounds = {k: v for k, v in self._rearm_rounds.items() if k[0] != doc_id}
+        self._rearm_next_at = {k: v for k, v in self._rearm_next_at.items() if k[0] != doc_id}
+
+    def _evict_deleted_docs(self) -> None:
+        """Evicts entries from `_deleted_docs` that have no in-flight jobs and
+        are beyond the 256-entry limit. Prevents unbounded growth of the set
+        over long runs with many document deletions."""
+        if len(self._deleted_docs) <= 256:
+            return
+        # Find all doc_ids with in-flight jobs
+        reserved_doc_ids: set[str] = set()
+        for reserved in self._reserved.values():
+            reserved_doc_ids.update(k[0] for k in reserved)
+        # Evict oldest-added entries that have no reserved jobs
+        # (LRU-ish: Python 3.7+ sets maintain insertion order)
+        to_evict = [doc_id for doc_id in self._deleted_docs if doc_id not in reserved_doc_ids]
+        for doc_id in to_evict:
+            if len(self._deleted_docs) <= 256:
+                break
+            self._deleted_docs.discard(doc_id)
+
+    def stop_document(self, doc_id: str) -> None:
+        """Marks a document as deleted so in-flight synthesis jobs will
+        discard their results instead of writing to the deleted directory."""
+        self._deleted_docs.add(doc_id)
+        self._evict_deleted_docs()
+        self.invalidate_doc(doc_id)
+        # Clear any reserved jobs for this doc (so _next_job won't re-add them)
+        for engine_id, reserved in self._reserved.items():
+            to_remove = {k for k in reserved if k[0] == doc_id}
+            reserved -= to_remove
+
+    def resume_document(self, doc_id: str) -> None:
+        """Reverses `stop_document`'s permanent-deletion mark for a document
+        that was only paused, not actually deleted -- used by `POST
+        .../reextract` (see `routers/documents.py`): `stop_document` is
+        called first so any in-flight synthesis job discards its result
+        instead of racing the rewrite of `chunks.json`/`text.json`, then
+        this once the new files are safely in place, so future synthesis
+        jobs for the document aren't silently discarded forever.
+
+        Also invalidates the doc/chunk/ready caches again (on top of
+        whatever `stop_document` already cleared) -- `_load_doc_data` may
+        have repopulated them from the *old* `chunks.json` if anything
+        queried this doc_id while it was paused, and those entries would
+        otherwise still look valid (same doc_id, no size/mtime check) even
+        though they no longer match what's on disk."""
+        self._deleted_docs.discard(doc_id)
+        self.invalidate_doc(doc_id)
+        self.retarget(doc_id)
+
+    def forget_chunk(self, doc_id: str, chunk_id: str) -> None:
+        """Invalidates _ready_cache entries for a specific chunk, so it will
+        be re-synthesized if requested again (e.g., when cached audio files
+        are deleted manually or via prune)."""
+        self._ready_cache = {k for k in self._ready_cache if not (k[0] == doc_id and k[1] == chunk_id)}
+
+    async def reset_failed_for_engine(self, engine_id: str) -> None:
+        """Wired to `EngineManager.add_recovery_listener` in `__init__`:
+        called when `engine_id`'s merged availability transitions from
+        unreachable/error back to reachable. Clears this engine's dispatch
+        backoff immediately (rather than waiting out whatever exponential
+        delay was in progress) and re-queues any chunk that gave up with a
+        *transient* (engine-side, `TRANSIENT_ERROR_PREFIX`-tagged) error
+        while the engine was down — permanent 4xx-input failures (and
+        untagged internal-bug failures) are left alone, since retrying
+        identical input against a fixed engine can't succeed.
+
+        Also clears `_maybe_rearm_transient_failures`'s per-chunk
+        bookkeeping for every row it resurrects here — this health-based
+        recovery and that idle-poll-based one are two paths to the same
+        outcome (a transiently-failed chunk becoming pending again), and a
+        chunk resurrected via this path should start its re-arm round
+        count fresh if it ever fails again."""
+        self._engine_backoff_delay.pop(engine_id, None)
+        self._engine_backoff_until.pop(engine_id, None)
+
+        cur = await self.db.execute(
+            "SELECT doc_id, chunk_id, voice_id, speed FROM chunk_audio "
+            "WHERE engine_id = ? AND status = 'failed' AND error LIKE ?",
+            (engine_id, f"{TRANSIENT_ERROR_PREFIX}%"),
+        )
+        rows = await cur.fetchall()
+        doc_ids: set[str] = set()
+        for row in rows:
+            await audio_store.set_status(
+                self.db, row["doc_id"], row["chunk_id"], engine_id, row["voice_id"], row["speed"],
+                "pending", attempts=0, error=None,
+            )
+            self.forget_chunk(row["doc_id"], row["chunk_id"])
+            key = (row["doc_id"], row["chunk_id"], engine_id, row["voice_id"], row["speed"])
+            self._rearm_rounds.pop(key, None)
+            self._rearm_next_at.pop(key, None)
+            doc_ids.add(row["doc_id"])
+
+        if rows:
+            logger.info(
+                "engine %r reachable again; re-queued %d chunk(s) that failed transiently while it was down",
+                engine_id, len(rows),
+            )
+        self._wake_engine(engine_id)
+        for doc_id in doc_ids:
+            self.retarget(doc_id)
+
+    def transient_retry_after_s(
+        self, doc_id: str, chunk_id: str, engine_id: str, voice_id: str, speed: float
+    ) -> int:
+        """`Retry-After` (whole seconds, >=1) for `routers/audio.py`'s
+        404-pending response to a `[transient]`-tagged `failed` chunk
+        whose engine is currently reachable — matches whatever
+        `_maybe_rearm_transient_failures` is actually waiting out for this
+        chunk, so the client's poll cadence tracks reality instead of a
+        fixed guess. Falls back to the (not-yet-scheduled) next round's
+        delay if the idle poll hasn't reached this chunk yet."""
+        key = (doc_id, chunk_id, engine_id, voice_id, speed)
+        next_at = self._rearm_next_at.get(key)
+        if next_at is not None:
+            return max(1, math.ceil(next_at - time.monotonic()))
+        rounds = self._rearm_rounds.get(key, 0)
+        return max(1, math.ceil(_rearm_delay_s(rounds)))
+
+    async def _maybe_rearm_transient_failures(self, engine_id: str) -> bool:
+        """Called from `_engine_loop`'s idle-wait branch: the companion to
+        `reset_failed_for_engine` for the case that method can never see —
+        `/health` stays fine the whole time (so no unreachable/error ->
+        reachable transition ever fires) while `/synthesize` keeps
+        500ing, so a chunk exhausts `MAX_ATTEMPTS` into `failed`+
+        transient and would otherwise sit there forever (with `routers/
+        audio.py::_not_ready_response` telling the client to keep polling,
+        since the engine still reads reachable).
+
+        For each `[transient]`-tagged `failed` row on this (reachable,
+        not dispatch-backed-off) engine, waits out a capped-exponential
+        per-chunk delay (`_rearm_rounds`/`_rearm_next_at` — see their
+        `__init__` docstring) and then resets it to `pending` with
+        `attempts=0` for another `MAX_ATTEMPTS`. After `MAX_REARM_ROUNDS`
+        such re-arms without the chunk ever landing `ready` (each one
+        must have failed all `MAX_ATTEMPTS` times again to still be here),
+        gives up for good: strips `TRANSIENT_ERROR_PREFIX` so `routers/
+        audio.py` reads it as a genuinely permanent failure (410).
+
+        Returns True if any chunk was just re-armed (a hint to the caller
+        to skip the rest of its idle wait and dispatch immediately)."""
+        if self._engine_backoff_until.get(engine_id, 0.0) > time.monotonic():
+            return False  # let the dispatch backoff run out first
+        cached = self.engines.get_cached(engine_id)
+        if not cached or cached.get("availability") in ("unreachable", "error"):
+            return False
+
+        cur = await self.db.execute(
+            "SELECT doc_id, chunk_id, voice_id, speed, error FROM chunk_audio "
+            "WHERE engine_id = ? AND status = 'failed' AND error LIKE ?",
+            (engine_id, f"{TRANSIENT_ERROR_PREFIX}%"),
+        )
+        rows = await cur.fetchall()
+        if not rows:
+            return False
+
+        now = time.monotonic()
+        rearmed_doc_ids: set[str] = set()
+        for row in rows:
+            key = (row["doc_id"], row["chunk_id"], engine_id, row["voice_id"], row["speed"])
+            rounds = self._rearm_rounds.get(key, 0)
+
+            if rounds >= MAX_REARM_ROUNDS:
+                stripped = (row["error"] or "")[len(TRANSIENT_ERROR_PREFIX):]
+                await audio_store.set_status(
+                    self.db, row["doc_id"], row["chunk_id"], engine_id, row["voice_id"], row["speed"],
+                    "failed", error=stripped,
+                )
+                await self.bus.publish(
+                    f"doc:{row['doc_id']}", "chunk.failed",
+                    {
+                        "chunk_id": row["chunk_id"], "engine_id": engine_id, "voice_id": row["voice_id"],
+                        "speed": row["speed"], "error": stripped,
+                    },
+                )
+                logger.warning(
+                    "chunk %s/%s gave up permanently after %d re-arm round(s) against engine %r",
+                    row["doc_id"], row["chunk_id"], MAX_REARM_ROUNDS, engine_id,
+                )
+                self._rearm_rounds.pop(key, None)
+                self._rearm_next_at.pop(key, None)
+                continue
+
+            next_at = self._rearm_next_at.get(key)
+            if next_at is None:
+                # First time we've seen this chunk as failed+transient —
+                # schedule its next re-arm attempt rather than firing
+                # immediately, so a chunk isn't hammered the instant it
+                # fails (mirrors the engine dispatch backoff's shape).
+                self._rearm_next_at[key] = now + _rearm_delay_s(rounds)
+                continue
+            if now < next_at:
+                continue
+
+            await audio_store.set_status(
+                self.db, row["doc_id"], row["chunk_id"], engine_id, row["voice_id"], row["speed"],
+                "pending", attempts=0, error=None,
+            )
+            self.forget_chunk(row["doc_id"], row["chunk_id"])
+            self._rearm_rounds[key] = rounds + 1
+            self._rearm_next_at.pop(key, None)
+            rearmed_doc_ids.add(row["doc_id"])
+
+        if rearmed_doc_ids:
+            logger.info(
+                "engine %r reachable; re-armed %d chunk(s) whose /synthesize kept failing "
+                "with no health transition to trigger reset_failed_for_engine",
+                engine_id, len(rearmed_doc_ids),
+            )
+            # No `retarget()`/`_wake_engine()` here, deliberately: this
+            # method only ever runs from inside `engine_id`'s own
+            # `_engine_loop` iteration (see its call site), which already
+            # `continue`s straight back to the dispatch block when this
+            # returns True — spinning up another task for the very loop
+            # already running us would just race it (the same footgun
+            # `retarget()`'s other callers, e.g. `priority()`, avoid in
+            # tests by not calling it from inside a manually-driven
+            # `_next_job`/`_run_job` sequence).
+        return bool(rearmed_doc_ids)
 
     def retarget(self, doc_id: str) -> None:
         """Called after a settings change (or priority/resume): ensures the
@@ -148,6 +580,17 @@ class Scheduler:
         if ev is not None:
             ev.set()
 
+    def wake_all_engines(self) -> None:
+        """Wakes every engine worker task that currently exists — called by
+        `PUT /api/settings` right after a `gpu_mode` change so the new mode
+        (capped lookahead, no dispatch at all, or a return to unbounded
+        prefetch) takes effect within one `IDLE_POLL_S` tick instead of
+        waiting it out. A no-op for an engine with no task yet (nothing
+        queued for it); `retarget()`/`_ensure_engine_task` create one on
+        demand the next time a document targets it."""
+        for engine_id in list(self._wake.keys()):
+            self._wake_engine(engine_id)
+
     async def _engine_loop(self, engine_id: str) -> None:
         concurrency = ENGINE_CONCURRENCY.get(engine_id, DEFAULT_CONCURRENCY)
         wake = self._wake[engine_id]
@@ -155,7 +598,21 @@ class Scheduler:
         inflight: set[asyncio.Task] = set()
         try:
             while not self._stopping:
-                while len(inflight) < concurrency:
+                # While backed off (see `_note_engine_unreachable`), don't
+                # dispatch fresh jobs at this dead/erroring engine — just
+                # wait out the remaining delay (or an early wake, e.g. from
+                # `reset_failed_for_engine` clearing it). Already-inflight
+                # jobs are still awaited below as normal.
+                backoff_remaining = self._engine_backoff_until.get(engine_id, 0.0) - time.monotonic()
+                if backoff_remaining > 0 and not inflight:
+                    wake.clear()
+                    try:
+                        await asyncio.wait_for(wake.wait(), timeout=min(IDLE_POLL_S, backoff_remaining))
+                    except asyncio.TimeoutError:
+                        pass
+                    continue
+
+                while len(inflight) < concurrency and self._engine_backoff_until.get(engine_id, 0.0) <= time.monotonic():
                     job = await self._next_job(engine_id, reserved)
                     if job is None:
                         break
@@ -163,6 +620,11 @@ class Scheduler:
                     inflight.add(asyncio.create_task(self._run_job(engine_id, job, reserved)))
 
                 if not inflight:
+                    if await self._maybe_rearm_transient_failures(engine_id):
+                        # Something just came back to `pending` — loop
+                        # straight back to the dispatch block above instead
+                        # of waiting out the rest of `IDLE_POLL_S`.
+                        continue
                     wake.clear()
                     try:
                         await asyncio.wait_for(wake.wait(), timeout=IDLE_POLL_S)
@@ -219,6 +681,8 @@ class Scheduler:
             return bool(doc_row["skip_captions"])
         if kind == "footnote":
             return bool(doc_row["skip_footnotes"])
+        if kind == "metadata":
+            return bool(doc_row["skip_front_matter"])
         if kind == "table":
             return bool(doc_row["skip_tables"])
         return False
@@ -242,6 +706,22 @@ class Scheduler:
         return {r["chunk_id"] for r in await cur.fetchall()}
 
     async def _next_job(self, engine_id: str, reserved: set[tuple]) -> dict[str, Any] | None:
+        # gpu_mode="paused" (see `EngineManager.set_gpu_mode`): no synthesis
+        # at all. `set_gpu_mode` already unloads every loaded engine right
+        # away; this is what keeps them unloaded (nothing ever calls
+        # `acquire()`/`synthesize()` again while paused).
+        gpu_mode = self.engines.gpu_mode
+        if gpu_mode == "paused":
+            return None
+        # `EngineManager.vram_pressure` (the VRAM governor's "some OTHER
+        # process alone exceeds the budget, even with every engine
+        # unloaded" flag -- see services/engines.py) gates dispatch the
+        # same way "paused" does, WITHOUT touching the user's stored
+        # `gpu_mode` -- it clears itself automatically once VRAM frees up,
+        # at which point dispatch resumes with no user action needed.
+        if self.engines.vram_pressure:
+            return None
+
         docs = await self._docs_for_engine(engine_id)
         if not docs:
             return None
@@ -254,12 +734,26 @@ class Scheduler:
 
         docs = sorted(docs, key=lambda d: doc_rank(d["id"]))
 
+        # gpu_mode="shared": cap how many chunks past the reading position
+        # get speculatively synthesized -- "just enough to keep playback
+        # gapless", not a full-document background render.
+        shared_lookahead = min(SHARED_MODE_MAX_LOOKAHEAD, get_scheduler_lookahead()) if gpu_mode == "shared" else None
+
         best: tuple | None = None
         best_job: dict[str, Any] | None = None
         for rank_doc, doc in enumerate(docs):
             doc_id = doc["id"]
             if doc_id in self._paused:
                 continue
+            # gpu_mode="shared": no speculative synthesis for documents
+            # that aren't the actively-playing one (rank_doc 0 -- the most
+            # recently `touch()`ed doc). Explicit priority requests for a
+            # background doc are still honored below (tier 0) since those
+            # are a deliberate user action, not speculation.
+            if gpu_mode == "shared" and rank_doc != 0:
+                pri_list_bg = self._priority.get(doc_id, [])
+                if not pri_list_bg:
+                    continue
             chunks, block_kind = self._load_doc_data(doc_id)
             if not chunks:
                 continue
@@ -272,16 +766,31 @@ class Scheduler:
                 key = (doc_id, chunk["id"], engine_id, voice_id, speed)
                 if key in reserved or chunk["id"] in failed_ids:
                     continue
+                if key in self._ready_cache:
+                    continue
                 if audio_store.status(chunk, doc_id, engine_id, voice_id, speed) == "ready":
+                    self._ready_cache.add(key)
                     continue
 
                 if chunk["id"] in pri_list:
                     tier = (0, rank_doc, pri_list.index(chunk["id"]))
+                elif gpu_mode == "shared" and rank_doc != 0:
+                    # Only explicit priority chunks are eligible for a
+                    # non-active doc in shared mode (see the doc-level
+                    # check above) -- everything else on this doc is
+                    # speculative and must be skipped.
+                    continue
                 elif self._is_skipped(chunk, block_kind, doc):
+                    if gpu_mode == "shared":
+                        continue  # don't spend the capped shared-mode budget on skipped content
                     tier = (999, rank_doc, chunk["index"])
                 elif rank_doc == 0 and chunk["index"] >= pos_index:
+                    if shared_lookahead is not None and chunk["index"] >= pos_index + shared_lookahead:
+                        continue  # beyond the shared-mode lookahead cap
                     tier = (1, chunk["index"] - pos_index, 0)
                 else:
+                    if gpu_mode == "shared":
+                        continue  # behind the reading position: not needed for gapless playback
                     tier = (3, rank_doc, chunk["index"])
 
                 if best is None or tier < best:
@@ -294,32 +803,69 @@ class Scheduler:
 
     @staticmethod
     def _guard_degraded(text: str, duration_s: float) -> bool:
-        n = max(len(text), 1)
-        return duration_s > n * GUARD_MAX_S_PER_CHAR or duration_s < n * GUARD_MIN_S_PER_CHAR
+        return _duration_guard_degraded(text, duration_s)
 
     async def _run_job(self, engine_id: str, job: dict[str, Any], reserved: set[tuple]) -> None:
         doc = job["doc"]
         chunk = job["chunk"]
         doc_id, chunk_id, voice_id, speed = doc["id"], chunk["id"], job["voice_id"], job["speed"]
         try:
+            # If the document was deleted while this job was queued/running,
+            # discard the result instead of writing it back to a deleted directory.
+            if doc_id in self._deleted_docs:
+                logger.debug("discarding synthesis result for deleted document %s", doc_id)
+                return
+            # gpu_mode flipped to "paused" between this job being dispatched
+            # and now (e.g. the user hit "Paused" mid-dispatch) -- discard
+            # rather than reload/acquire the engine `set_gpu_mode` just
+            # unloaded. `_next_job` is the primary guard (stops handing out
+            # new jobs at all); this covers the narrow race window for one
+            # already in flight.
+            if self.engines.gpu_mode == "paused" or self.engines.vram_pressure:
+                logger.debug(
+                    "discarding job for %s/%s: gpu_mode=%s vram_pressure=%s",
+                    doc_id, chunk_id, self.engines.gpu_mode, self.engines.vram_pressure,
+                )
+                return
+
             await audio_store.set_status(self.db, doc_id, chunk_id, engine_id, voice_id, speed, "synthesizing")
             await self.engines.acquire(engine_id)
 
-            engine_info = self.engines.get_cached(engine_id) or {}
-            supports_speed = engine_info.get("supports_speed", True)
-
-            if not supports_speed and speed != 1.0:
+            # Every engine synthesizes only at the 1.0 base speed; every
+            # other requested speed is derived via ffmpeg atempo from that
+            # base (see `audio_store.derive_speed_variant`) — this used to
+            # be gated on the engine's own `supports_speed` (Kokoro
+            # synthesized non-1.0 speeds natively), but Kokoro's native
+            # speed control turned out to be inaccurate past ~1.5x (see
+            # CLAUDE.md/the hybrid-speed bug report), so the API now
+            # ignores `supports_speed` entirely for scheduling purposes —
+            # it stays in the wire contract (`engine_schemas.py`) purely as
+            # informational engine metadata, unused here.
+            if speed != 1.0:
                 await self._ensure_base_speed(engine_id, doc, chunk)
+                # Re-check if document was deleted while _ensure_base_speed was running
+                if doc_id in self._deleted_docs:
+                    logger.debug("discarding speed-variant derivation result for deleted document %s", doc_id)
+                    return
                 opath = await audio_store.derive_speed_variant(
                     doc_id=doc_id, chunk_id=chunk_id, engine_id=engine_id, voice_id=voice_id,
                     from_speed=1.0, to_speed=speed,
                 )
+                # Re-check if document was deleted while derive_speed_variant was running
+                if doc_id in self._deleted_docs:
+                    logger.debug("discarding derived speed audio for deleted document %s", doc_id)
+                    shutil.rmtree(get_docs_dir() / doc_id, ignore_errors=True)
+                    return
                 sidecar = audio_store.read_sidecar(doc_id, engine_id, voice_id, speed, chunk_id) or {}
                 duration_s = sidecar.get("duration_s", 0.0)
                 degraded = bool(sidecar.get("degraded"))
                 timing_source_out = sidecar.get("timing_source", "none")
             else:
                 synth = await self.engines.synthesize(engine_id, chunk["normalized_text"], voice_id, speed)
+                # Re-check if document was deleted while synthesize was running
+                if doc_id in self._deleted_docs:
+                    logger.debug("discarding synthesis result for deleted document %s", doc_id)
+                    return
                 words, timing_source_out = timings.compute_words(
                     chunk_text=chunk["text"],
                     chunk_normalized_text=chunk["normalized_text"],
@@ -327,19 +873,38 @@ class Scheduler:
                     engine_timing_source=synth.timing_source,
                     duration_s=synth.duration_s,
                 )
-                degraded = self._guard_degraded(chunk["text"], synth.duration_s)
+                degraded = synth.meta.degraded or self._guard_degraded(
+                    chunk["normalized_text"], synth.duration_s
+                )
                 opath = await audio_store.write(
                     doc_id=doc_id, chunk_id=chunk_id, engine_id=engine_id, voice_id=voice_id, speed=speed,
                     synth=synth, words=words, timing_source=timing_source_out,
                     text_hash=chunk["text_hash"], degraded=degraded,
                 )
+                # Re-check if document was deleted while write was running
+                if doc_id in self._deleted_docs:
+                    logger.debug("discarding written audio for deleted document %s", doc_id)
+                    shutil.rmtree(get_docs_dir() / doc_id, ignore_errors=True)
+                    return
                 duration_s = synth.duration_s
 
             final_status = "degraded" if degraded else "ready"
+            # Re-check if document was deleted right before the final status update/publish
+            if doc_id in self._deleted_docs:
+                logger.debug("discarding status update and publish for deleted document %s", doc_id)
+                return
             await audio_store.set_status(
                 self.db, doc_id, chunk_id, engine_id, voice_id, speed, final_status,
                 duration_s=duration_s, timing_source=timing_source_out, path=str(opath),
             )
+            self._ready_cache.add((doc_id, chunk_id, engine_id, voice_id, speed))
+            # A chunk that just landed ready/degraded should start any
+            # future failure's re-arm round count fresh (see
+            # `_maybe_rearm_transient_failures`) rather than inheriting
+            # whatever it had accumulated the last time it was failing.
+            rearm_key = (doc_id, chunk_id, engine_id, voice_id, speed)
+            self._rearm_rounds.pop(rearm_key, None)
+            self._rearm_next_at.pop(rearm_key, None)
             await self.bus.publish(
                 f"doc:{doc_id}", "chunk.ready",
                 {
@@ -349,6 +914,9 @@ class Scheduler:
             )
         except asyncio.CancelledError:
             raise
+        except audio_store.DocumentDeleted:
+            # Document was deleted while this job was in-flight; discard the result
+            logger.debug("synthesis result discarded for deleted document %s", doc_id)
         except httpx.HTTPStatusError as exc:
             # `EngineManager.synthesize` already retries 503s/connection
             # errors/5xx internally, so a 4xx getting here means the
@@ -381,24 +949,67 @@ class Scheduler:
             reserved.discard(job["key"])
             self._wake_engine(engine_id)
 
+    def _note_engine_unreachable(self, engine_id: str) -> None:
+        """Advances `engine_id`'s dispatch backoff (capped exponential —
+        `ENGINE_BACKOFF_BASE_S` doubling up to `ENGINE_BACKOFF_CAP_S`) so
+        `_engine_loop` stops hammering a down/erroring engine with a fresh
+        `/load` + `/synthesize` attempt every dispatch tick. Cleared
+        immediately by `reset_failed_for_engine` once `EngineManager`
+        reports the engine reachable again."""
+        prev_delay = self._engine_backoff_delay.get(engine_id)
+        delay = min(prev_delay * 2, ENGINE_BACKOFF_CAP_S) if prev_delay else ENGINE_BACKOFF_BASE_S
+        self._engine_backoff_delay[engine_id] = delay
+        self._engine_backoff_until[engine_id] = time.monotonic() + delay
+        logger.warning(
+            "engine %r unreachable/erroring; backing off its synthesis queue for %.1fs", engine_id, delay
+        )
+
     async def _record_transient_failure(
         self, doc_id: str, chunk_id: str, engine_id: str, voice_id: str, speed: float, exc: Exception
     ) -> None:
         """Shared attempts-counter path for failures that *might* succeed
         on a later try (repeated 5xx, connection errors, guard/derive
-        issues) — up to `MAX_ATTEMPTS` before giving up."""
+        issues).
+
+        Engine-side failures (`_is_engine_side_exc` — unreachable, or a
+        reachable engine erroring) back the whole engine's queue off (see
+        `_note_engine_unreachable`) instead of retrying within seconds, and
+        are tagged `TRANSIENT_ERROR_PREFIX` so `reset_failed_for_engine`
+        (and `routers/audio.py`'s 404-vs-410 branch) can tell them apart
+        from a permanent 4xx/internal-bug failure once the engine is
+        reachable again. A pure connectivity failure
+        (`_is_engine_unreachable_exc`) never even reaches `MAX_ATTEMPTS` —
+        it was never the chunk's fault, so it stays `pending` forever
+        (paced by the backoff) rather than becoming a dead-end `failed`.
+        Anything else (guard/derive bugs, unexpected errors) keeps the
+        original untagged, eventually-permanent behavior — those aren't
+        about engine reachability, so they must NOT auto-resurrect just
+        because the engine came back."""
+        engine_side = _is_engine_side_exc(exc)
+        if engine_side:
+            self._note_engine_unreachable(engine_id)
+
+        if _is_engine_unreachable_exc(exc):
+            await audio_store.increment_attempts(self.db, doc_id, chunk_id, engine_id, voice_id, speed)
+            await audio_store.set_status(
+                self.db, doc_id, chunk_id, engine_id, voice_id, speed, "pending",
+                error=f"{TRANSIENT_ERROR_PREFIX}{exc}",
+            )
+            return
+
         attempts = await audio_store.increment_attempts(self.db, doc_id, chunk_id, engine_id, voice_id, speed)
+        error_text = f"{TRANSIENT_ERROR_PREFIX}{exc}" if engine_side else str(exc)
         if attempts >= MAX_ATTEMPTS:
             await audio_store.set_status(
-                self.db, doc_id, chunk_id, engine_id, voice_id, speed, "failed", error=str(exc)
+                self.db, doc_id, chunk_id, engine_id, voice_id, speed, "failed", error=error_text
             )
             await self.bus.publish(
                 f"doc:{doc_id}", "chunk.failed",
-                {"chunk_id": chunk_id, "engine_id": engine_id, "voice_id": voice_id, "speed": speed, "error": str(exc)},
+                {"chunk_id": chunk_id, "engine_id": engine_id, "voice_id": voice_id, "speed": speed, "error": error_text},
             )
         else:
             await audio_store.set_status(
-                self.db, doc_id, chunk_id, engine_id, voice_id, speed, "pending", error=str(exc)
+                self.db, doc_id, chunk_id, engine_id, voice_id, speed, "pending", error=error_text
             )
 
     async def _ensure_base_speed(self, engine_id: str, doc: aiosqlite.Row, chunk: dict[str, Any]) -> None:
@@ -406,6 +1017,10 @@ class Scheduler:
         if audio_store.status(chunk, doc_id, engine_id, voice_id, 1.0) == "ready":
             return
         synth = await self.engines.synthesize(engine_id, chunk["normalized_text"], voice_id, 1.0)
+        # Re-check if document was deleted while synthesize was running
+        if doc_id in self._deleted_docs:
+            logger.debug("discarding base-speed synthesis result for deleted document %s", doc_id)
+            return
         words, timing_source_out = timings.compute_words(
             chunk_text=chunk["text"],
             chunk_normalized_text=chunk["normalized_text"],
@@ -413,14 +1028,26 @@ class Scheduler:
             engine_timing_source=synth.timing_source,
             duration_s=synth.duration_s,
         )
-        degraded = self._guard_degraded(chunk["text"], synth.duration_s)
+        degraded = synth.meta.degraded or self._guard_degraded(
+            chunk["normalized_text"], synth.duration_s
+        )
         opath = await audio_store.write(
             doc_id=doc_id, chunk_id=chunk_id, engine_id=engine_id, voice_id=voice_id, speed=1.0,
             synth=synth, words=words, timing_source=timing_source_out,
             text_hash=chunk["text_hash"], degraded=degraded,
         )
+        # Re-check if document was deleted while write was running
+        if doc_id in self._deleted_docs:
+            logger.debug("discarding base-speed written audio for deleted document %s", doc_id)
+            shutil.rmtree(get_docs_dir() / doc_id, ignore_errors=True)
+            return
+        # Re-check if document was deleted right before the final status update
+        if doc_id in self._deleted_docs:
+            logger.debug("discarding base-speed status update for deleted document %s", doc_id)
+            return
         await audio_store.set_status(
             self.db, doc_id, chunk_id, engine_id, voice_id, 1.0,
             "degraded" if degraded else "ready",
             duration_s=synth.duration_s, timing_source=timing_source_out, path=str(opath),
         )
+        self._ready_cache.add((doc_id, chunk_id, engine_id, voice_id, 1.0))

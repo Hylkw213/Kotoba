@@ -1,9 +1,9 @@
 {
-  "title": "scanned",
+  "title": "",
   "page_count": 1,
   "chapters": [
     {
-      "title": "scanned",
+      "title": "",
       "level": 1,
       "start_page": 0,
       "n_blocks": 7
@@ -11,7 +11,7 @@
   ],
   "blocks": [
     {
-      "chapter_title": "scanned",
+      "chapter_title": "",
       "kind": "text",
       "page": 0,
       "skippable": false,
@@ -19,7 +19,7 @@
       "n_sentences": 14
     },
     {
-      "chapter_title": "scanned",
+      "chapter_title": "",
       "kind": "text",
       "page": 0,
       "skippable": false,
@@ -27,7 +27,7 @@
       "n_sentences": 1
     },
     {
-      "chapter_title": "scanned",
+      "chapter_title": "",
       "kind": "text",
       "page": 0,
       "skippable": false,
@@ -35,7 +35,7 @@
       "n_sentences": 6
     },
     {
-      "chapter_title": "scanned",
+      "chapter_title": "",
       "kind": "text",
       "page": 0,
       "skippable": false,
@@ -43,7 +43,7 @@
       "n_sentences": 1
     },
     {
-      "chapter_title": "scanned",
+      "chapter_title": "",
       "kind": "text",
       "page": 0,
       "skippable": false,
@@ -51,7 +51,7 @@
       "n_sentences": 2
     },
     {
-      "chapter_title": "scanned",
+      "chapter_title": "",
       "kind": "text",
       "page": 0,
       "skippable": false,
@@ -59,7 +59,7 @@
       "n_sentences": 1
     },
     {
-      "chapter_title": "scanned",
+      "chapter_title": "",
       "kind": "text",
       "page": 0,
       "skippable": false,

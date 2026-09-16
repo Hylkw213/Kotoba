@@ -1,0 +1,39 @@
+# TADA prefetch, split out of download-models.yaml the same way
+# scripts/download-models.sh treats it separately: experimental,
+# unverified on ROCm, and its image may not even be built -- a failure
+# here shouldn't be treated the same as a core-engine prefetch failure.
+# Opt-in only: `kubectl apply -f k8s/base/jobs/download-models-tada.yaml -n audiobook`.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: download-models-tada
+  namespace: audiobook
+spec:
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: prefetch
+          image: audiobook-engine-tada:latest
+          imagePullPolicy: Never
+          command: ["python", "-m", "common.prefetch"]
+          env:
+            - name: ENGINE_MODULE
+              value: engine_tada.engine
+            - name: HF_HOME
+              value: /models/hf
+            - name: HF_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: hf-token
+                  key: HF_TOKEN
+                  optional: true
+          volumeMounts:
+            - name: models
+              mountPath: /models
+      volumes:
+        - name: models
+          hostPath:
+            path: /repo/models
+            type: DirectoryOrCreate
