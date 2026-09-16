@@ -3,7 +3,15 @@
 # Build the shared engines/base image. Every engine Dockerfile is `FROM
 # audiobook-engine-base`, and compose has no native way to express "build
 # this other image first" — so `up` depends on this recipe instead.
+#
+# Also runs scripts/detect-gpu.sh first, which writes the right
+# COMPOSE_FILE into .env (base compose file only on a CPU-only host like a
+# laptop with just integrated graphics; base + compose.gpu.yml on a ROCm
+# host) so every `docker compose` call below — and any bare one a script
+# or README command makes — picks up the right engine device config
+# automatically.
 build-base:
+    ./scripts/detect-gpu.sh
     docker compose build engine-base
 
 # Bring up the api + Kokoro engine (the only two verified in M0).
