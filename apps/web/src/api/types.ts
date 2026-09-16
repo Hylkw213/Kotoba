@@ -59,7 +59,11 @@ export type BoxKind =
   // Author bylines/affiliations/emails/copyright lines on a paper's first
   // page — always `skippable: true`, gated by the skip_front_matter
   // toggle (see `isBlockSkipped` in `player/textIndex.ts`).
-  | "metadata";
+  | "metadata"
+  // Embedded images from EPUB/PDF — never chunked/spoken, always
+  // `skippable: true`. Placed above captions in document order. Carries
+  // image_path/alt/width/height instead of text (which is always "").
+  | "image";
 
 export interface Chapter {
   id: string;
@@ -87,6 +91,15 @@ export interface Block {
   char_start: number;
   char_end: number;
   sentences: Sentence[];
+  // Only set for kind == "image" (null for every other kind).
+  // `image_path` is relative to the document's output dir, e.g.
+  // "images/ab12cd34ef56.jpg" — content-hash-named so identical bytes
+  // dedupe to one file. See `apps/api/app/routers/documents.py::
+  // get_document_image` for how the API serves them.
+  image_path?: string | null;
+  alt?: string | null;
+  width?: number | null;
+  height?: number | null;
 }
 
 export interface DocumentText {

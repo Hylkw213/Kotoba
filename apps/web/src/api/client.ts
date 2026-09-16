@@ -105,6 +105,20 @@ export function reextractDocument(id: string): Promise<Document> {
   return request<Document>(`/api/docs/${id}/reextract`, { method: "POST" });
 }
 
+// ---- Embedded images (EPUB/PDF pictures) ----
+
+/** Builds the URL to fetch one image file extracted during text processing.
+ * `imageName` is the basename from `Block.image_path` (e.g. the last segment
+ * of "images/ab12cd34ef56.jpg" — just "ab12cd34ef56.jpg"), extracted by
+ * `docImageUrl(docId, block.image_path)`. The endpoint (`GET
+ * /api/docs/{id}/images/{name}`) performs path validation on the name. */
+export function docImageUrl(docId: string, imagePath: string | null | undefined): string | null {
+  if (!imagePath) return null;
+  const name = imagePath.split("/").pop();
+  if (!name) return null;
+  return `/api/docs/${docId}/images/${name}`;
+}
+
 // ---- M3: audio ----
 
 /** Speed is quantized to 0.1 and rendered as "1.0"/"1.5" in URLs/paths

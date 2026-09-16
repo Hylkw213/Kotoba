@@ -4,6 +4,7 @@ import { useAudioStore } from "../store/audio";
 import { useReaderStore } from "../store/reader";
 import { usePlayer } from "../player/PlayerContext";
 import { chunkForSentence } from "../player/textIndex";
+import { docImageUrl } from "../api/client";
 
 /** How long the reader waits, after the last manual scroll signal
  * (wheel/touch), before auto-follow catches back up to the live sentence
@@ -17,8 +18,11 @@ export const RESUME_FOLLOWING_IDLE_MS = 4000;
  * the plan. Skippable blocks are muted; a block currently skipped by a
  * skip_* toggle is muted more strongly and won't be visited during
  * playback (see `player/Prefetcher.ts`'s `isChunkSkipped`).
+ *
+ * `docId` is optional — only used for rendering embedded images (passed
+ * to `docImageUrl` to build the fetch URL).
  */
-export function TextView({ text, chapterId }: { text: DocumentText; chapterId: string }) {
+export function TextView({ text, chapterId, docId }: { text: DocumentText; chapterId: string; docId?: string }) {
   const blocks = text.blocks.filter((b) => b.chapter_id === chapterId);
   const chunks = useReaderStore((s) => s.chunks);
   const currentSentenceId = useAudioStore((s) => s.currentSentenceId);
@@ -105,6 +109,7 @@ export function TextView({ text, chapterId }: { text: DocumentText; chapterId: s
           onSentenceClick={player.seekToSentence}
           isSkipped={player.isBlockSkipped(block.id)}
           wordsForChunk={player.wordsForChunk}
+          docId={docId}
         />
       ))}
     </div>
@@ -268,6 +273,11 @@ export function skippableLabelText(kind: Block["kind"], isSkipped: boolean): str
   return `${kind}${isSkipped ? " (skipped)" : ""}`;
 }
 
+interface BlockViewProps extends SentencesProps {
+  isSkipped: boolean;
+  docId?: string;
+}
+
 function BlockView({
   block,
   chunks,
@@ -276,7 +286,30 @@ function BlockView({
   onSentenceClick,
   isSkipped,
   wordsForChunk,
-}: SentencesProps & { isSkipped: boolean }) {
+  docId,
+}: BlockViewProps) {
+  // Image blocks are rendered as <figure> with the image and optional caption
+  if (block.kind === "image") {
+    const imageUrl = docId ? docImageUrl(docId, block.image_path) : null;
+    const width = block.width || undefined;
+    const height = block.height || undefined;
+    const aspectRatio = width && height ? `${width} / ${height}` : undefined;
+    return (
+      <figure className="reader-figure">
+        {imageUrl && (
+          <img
+            src={imageUrl}
+            alt={block.alt || "Embedded image"}
+            loading="lazy"
+            width={width}
+            height={height}
+            style={aspectRatio ? { aspectRatio } : undefined}
+          />
+        )}
+      </figure>
+    );
+  }
+
   const content = (
     <BlockSentences
       block={block}

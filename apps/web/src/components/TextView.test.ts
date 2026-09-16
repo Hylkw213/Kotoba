@@ -91,5 +91,7 @@ describe("skippableLabelText", () => {
     expect(skippableLabelText("footnote", true)).toBe("footnote (skipped)");
     expect(skippableLabelText("caption", true)).toBe("caption (skipped)");
     expect(skippableLabelText("table", true)).toBe("table (skipped)");
+    expect(skippableLabelText("image", false)).toBe("image");
+    expect(skippableLabelText("image", true)).toBe("image (skipped)");
   });
 });

@@ -579,6 +579,26 @@ textarea {
   color: var(--danger);
 }
 
+/* Embedded images (EPUB/PDF figures) — placed above captions in document
+ * order, never chunked/spoken. The <figure> has no caption/figcaption here
+ * (those are separate blocks handled normally), just the image itself with
+ * lazy loading. Width/height set via inline style (from block metadata) so
+ * the browser pre-allocates space and doesn't reflow during load. */
+.reader-figure {
+  margin: 1.5rem auto;
+  padding: 0;
+  max-width: 100%;
+  text-align: center;
+}
+
+.reader-figure img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+}
+
 /* ---- player bar ---- */
 
 .player-bar {

@@ -41,6 +41,7 @@ async def test_get_settings_defaults(client):
         "default_skip_tables": False,
         "default_skip_front_matter": True,
         "gpu_mode": "full",
+        "vram_reserve_mb": 4096,
     }
 
 
@@ -190,7 +191,7 @@ async def test_settings_migration_adds_row_to_existing_db(tmp_path):
     try:
         cur = await conn.execute("PRAGMA user_version")
         (version,) = await cur.fetchone()
-        assert version == SCHEMA_VERSION == 5
+        assert version == SCHEMA_VERSION == 6
 
         cur = await conn.execute("SELECT * FROM settings WHERE id = 1")
         row = await cur.fetchone()
@@ -201,6 +202,7 @@ async def test_settings_migration_adds_row_to_existing_db(tmp_path):
         assert row["default_skip_captions"] == 0
         assert row["default_skip_front_matter"] == 1
         assert row["gpu_mode"] == "full"
+        assert row["vram_reserve_mb"] == 4096
 
         # Pre-existing data untouched by the migration.
         cur = await conn.execute("SELECT id FROM documents WHERE id = 'doc-1'")
@@ -249,12 +251,13 @@ async def test_settings_migration_adds_gpu_mode_to_v4_db(tmp_path):
     try:
         cur = await conn.execute("PRAGMA user_version")
         (version,) = await cur.fetchone()
-        assert version == SCHEMA_VERSION == 5
+        assert version == SCHEMA_VERSION == 6
 
-        cur = await conn.execute("SELECT default_voice_id, gpu_mode FROM settings WHERE id = 1")
+        cur = await conn.execute("SELECT default_voice_id, gpu_mode, vram_reserve_mb FROM settings WHERE id = 1")
         row = await cur.fetchone()
         assert row["default_voice_id"] == "af_bella"  # untouched by this migration
         assert row["gpu_mode"] == "full"
+        assert row["vram_reserve_mb"] == 4096
     finally:
         await conn.close()
 

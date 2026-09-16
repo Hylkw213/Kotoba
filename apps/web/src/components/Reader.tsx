@@ -252,7 +252,7 @@ export function Reader() {
         </div>
         <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
           <div className="reader-column-wrap">
-            {chapterId && <TextView text={text} chapterId={chapterId} />}
+            {chapterId && <TextView text={text} chapterId={chapterId} docId={docId ?? undefined} />}
           </div>
           <PlayerBar />
         </div>

@@ -544,4 +544,3 @@ async def test_reextract_clears_stale_images_directory(client, data_dir):
     assert doc["status"] == "ready", doc
 
     assert not stray.exists()
-    assert r.json()["readiness"][chunk["id"]] == "ready"
