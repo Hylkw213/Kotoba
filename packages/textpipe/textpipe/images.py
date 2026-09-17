@@ -43,22 +43,27 @@ def probe(data: bytes) -> tuple[int, int] | None:
         return None
 
 
-def downscale_if_needed(data: bytes, ext: str) -> tuple[bytes, str, int, int]:
+def downscale_if_needed(data: bytes, ext: str, max_dimension: int = MAX_DIMENSION) -> tuple[bytes, str, int, int]:
     """Returns `(data, ext, width, height)`. If Pillow can't decode `data`
     at all, returns `(data, ext, 0, 0)` unchanged -- callers should treat a
     `(0, 0)` size as "dimensions unknown" rather than fail the whole
     extraction over one bad image. If the longer side is already
-    <= MAX_DIMENSION, returns the original bytes byte-for-byte (no
+    <= `max_dimension`, returns the original bytes byte-for-byte (no
     re-encoding, so a JPEG stays exactly the source JPEG). Otherwise
-    resizes (Lanczos) so the longer side is MAX_DIMENSION and re-encodes
+    resizes (Lanczos) so the longer side is `max_dimension` and re-encodes
     in the same format (falling back to PNG for a format Pillow can't
-    re-save, e.g. one it can only read)."""
+    re-save, e.g. one it can only read).
+
+    `max_dimension` defaults to the module-level `MAX_DIMENSION` (embedded
+    document images); callers wanting a smaller cap -- e.g.
+    `covers.py`'s cover thumbnails, which only ever render at library-grid
+    tile size -- pass a smaller value explicitly."""
     try:
         with Image.open(io.BytesIO(data)) as im:
             width, height = im.size
-            if max(width, height) <= MAX_DIMENSION:
+            if max(width, height) <= max_dimension:
                 return data, ext, width, height
-            scale = MAX_DIMENSION / max(width, height)
+            scale = max_dimension / max(width, height)
             new_size = (max(1, round(width * scale)), max(1, round(height * scale)))
             resized = im.convert("RGBA") if im.mode in ("P", "LA") else im.copy()
             resized = resized.resize(new_size, Image.LANCZOS)

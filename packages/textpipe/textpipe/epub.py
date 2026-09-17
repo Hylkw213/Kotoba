@@ -58,7 +58,10 @@ _log = logging.getLogger(__name__)
 # (_is_svg_tag/_is_svg_media_type below) and always skipped: converting it
 # would need `cairosvg`, which isn't a dependency here (see module
 # docstring's provenance note and CLAUDE.md).
-_IMAGE_EXT_BY_MEDIA_TYPE = {
+#
+# Public (not underscore-prefixed) because `covers.py::extract_epub_cover`
+# reuses it too, rather than duplicating this table.
+IMAGE_EXT_BY_MEDIA_TYPE = {
     "image/jpeg": "jpg",
     "image/jpg": "jpg",
     "image/png": "png",
@@ -265,7 +268,7 @@ def _try_make_image_box(el, tag: str, state: _WalkState, book, base_href: str) -
     if item is None:
         return None
     media_type = getattr(item, "media_type", "") or ""
-    ext = _IMAGE_EXT_BY_MEDIA_TYPE.get(media_type.lower())
+    ext = IMAGE_EXT_BY_MEDIA_TYPE.get(media_type.lower())
     if ext is None:
         return None  # unresolvable extension (includes SVG -- see module docstring)
     try:

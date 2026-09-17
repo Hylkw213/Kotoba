@@ -92,6 +92,14 @@ export interface ReaderState {
 
   loadLibrary: () => Promise<void>;
   uploadAndTrack: (file: File) => Promise<Document>;
+  /** Prepends an already-created `Document` into `documents` -- used by
+   * `LibraryFolder.tsx` after a successful `POST /api/library/books/{id}
+   * /import`, mirroring how `uploadAndTrack` adds a freshly-uploaded doc
+   * (the import call itself lives in that component, not the store, since
+   * unlike upload it doesn't need to navigate to the new doc). A no-op if
+   * `doc.id` is already present (shouldn't happen, but keeps this
+   * idempotent rather than duplicating a row). */
+  addDocument: (doc: Document) => void;
   openDocument: (id: string) => Promise<void>;
   closeDocument: () => void;
   removeDocument: (id: string) => Promise<void>;
@@ -148,6 +156,9 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     set((s) => ({ documents: [doc, ...s.documents] }));
     return doc;
   },
+
+  addDocument: (doc: Document) =>
+    set((s) => (s.documents.some((d) => d.id === doc.id) ? s : { documents: [doc, ...s.documents] })),
 
   openDocument: async (id: string) => {
     set({ docLoading: true, error: null, currentDocId: id, currentDoc: null, text: null, chunks: [] });

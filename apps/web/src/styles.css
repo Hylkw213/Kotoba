@@ -308,10 +308,34 @@ textarea {
 
 /* ---- library ---- */
 
+/* Wraps a sidebar tab's own fixed-height top bit (nothing for "My Books"
+ * today; the search input for "Library", see `.libraryfolder-search-input`
+ * below) plus the `.library`/`.library-empty`/`.libraryfolder-empty-*`
+ * scrollable content below it -- a flex column (itself `flex: 1` inside
+ * `.sidebar`'s own column layout, `min-height: 0` so the scrollable child's
+ * own `overflow-y: auto` scrolls instead of the whole sidebar growing).
+ * Shared by both `Library.tsx`'s wrapper in `App.tsx` and
+ * `LibraryFolder.tsx`'s own root. */
+.library-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Cover-art grid -- `auto-fill`/`minmax` reflows the tile count to
+ * whatever width is actually available (the 280px sidebar today, but
+ * doesn't assume that width, and never needs a horizontal scrollbar at any
+ * width down to a single column). */
 .library {
   flex: 1;
   overflow-y: auto;
-  padding: 0 0.5rem 1rem;
+  overflow-x: hidden;
+  padding: 0.25rem 0.6rem 1rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 0.7rem 0.6rem;
+  align-content: start;
 }
 
 .library-empty {
@@ -323,42 +347,93 @@ textarea {
 .library-item {
   display: flex;
   flex-direction: column;
-  gap: 0.15rem;
-  padding: 0.5rem 0.6rem;
-  border-radius: 6px;
+  gap: 0.35rem;
+  min-width: 0;
+  border-radius: 8px;
   cursor: pointer;
   color: var(--text);
 }
 
-.library-item:hover {
-  background: var(--bg-elevated);
+.library-item:hover .library-item-cover-wrap,
+.library-item.active .library-item-cover-wrap {
+  box-shadow: 0 0 0 2px var(--accent);
 }
 
-.library-item.active {
-  background: var(--bg-elevated);
-  box-shadow: inset 2px 0 0 var(--accent);
+/* Holds the cover image/placeholder plus the status badge and re-extract/
+ * delete buttons, absolutely positioned over its corners -- always
+ * visible (not hover-only), so every action stays reachable by keyboard
+ * and touch, not just a mouse hover. */
+.library-item-cover-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.library-item-cover {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Plain bordered-box placeholder for a book with no cover -- shared by
+ * `Library.tsx` (already-uploaded documents) and `LibraryFolder.tsx`
+ * (folder-browsed books) via `CoverThumb.tsx`, so "no cover" only has one
+ * look anywhere in the app. */
+.library-item-cover-placeholder {
+  background: var(--bg);
+}
+
+.library-item-cover-wrap .badge {
+  position: absolute;
+  top: 0.3rem;
+  left: 0.3rem;
+}
+
+.library-item-actions {
+  position: absolute;
+  top: 0.25rem;
+  right: 0.25rem;
+  display: flex;
+  gap: 0.2rem;
+}
+
+.library-item-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0 0.1rem;
 }
 
 .library-item-row {
   display: flex;
-  align-items: center;
-  gap: 0.5rem;
+  align-items: baseline;
+  gap: 0.35rem;
 }
 
+/* Clamped to 2 lines (rather than the old single-line ellipsis) -- a tile
+ * has vertical room a sidebar row didn't, and a long title cut off after a
+ * few words reads worse in a grid where titles are the primary label. */
 .library-item-title {
   flex: 1;
   min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 0.9rem;
+  font-size: 0.82rem;
+  line-height: 1.25;
 }
 
 .library-item-format-badge {
-  font-size: 0.62rem;
+  font-size: 0.6rem;
   text-transform: uppercase;
   letter-spacing: 0.03em;
-  padding: 0.1rem 0.35rem;
+  padding: 0.08rem 0.3rem;
   border-radius: 4px;
   border: 1px solid var(--border);
   color: var(--text-muted);
@@ -367,21 +442,21 @@ textarea {
 
 /* Secondary line (page count, relative upload date, current engine/voice)
  * — without it, documents with the same filename stem (e.g. three PDFs
- * all named "outline") are indistinguishable in the sidebar. */
+ * all named "outline") are indistinguishable in the grid. */
 .library-item-meta {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.72rem;
+  font-size: 0.68rem;
   color: var(--text-muted);
 }
 
 .badge {
-  font-size: 0.65rem;
+  font-size: 0.6rem;
   text-transform: uppercase;
   letter-spacing: 0.03em;
-  padding: 0.12rem 0.4rem;
+  padding: 0.1rem 0.35rem;
   border-radius: 999px;
   color: var(--accent-contrast);
   flex-shrink: 0;
@@ -400,17 +475,25 @@ textarea {
   background: var(--badge-failed);
 }
 
-.library-item-reextract {
-  background: none;
-  border: none;
-  color: var(--text-muted);
-  padding: 0.1rem 0.3rem;
+.library-item-reextract,
+.library-item-delete {
+  width: 1.4rem;
+  height: 1.4rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
   border-radius: 4px;
-  flex-shrink: 0;
+  background: color-mix(in srgb, var(--bg-elevated) 85%, transparent);
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  line-height: 1;
+  padding: 0;
 }
 
 .library-item-reextract:hover {
   color: var(--accent);
+  border-color: var(--accent);
 }
 
 .library-item-reextract:disabled {
@@ -418,17 +501,147 @@ textarea {
   cursor: default;
 }
 
-.library-item-delete {
-  background: none;
-  border: none;
-  color: var(--text-muted);
-  padding: 0.1rem 0.3rem;
-  border-radius: 4px;
-  flex-shrink: 0;
-}
-
 .library-item-delete:hover {
   color: var(--danger);
+  border-color: var(--danger);
+}
+
+/* ---- sidebar tabs ("My Books" / "Library") ---- */
+
+.sidebar-tabs {
+  flex-shrink: 0;
+  display: flex;
+  margin: 0 0.75rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.sidebar-tab {
+  flex: 1;
+  border: none;
+  padding: 0.4rem 0.5rem;
+  font-size: 0.8rem;
+  background: var(--bg);
+  color: var(--text-muted);
+}
+
+.sidebar-tab:not(:last-child) {
+  border-right: 1px solid var(--border);
+}
+
+.sidebar-tab:hover {
+  color: var(--text);
+}
+
+.sidebar-tab.active {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-weight: 600;
+}
+
+/* ---- "Library" tab (LibraryFolder.tsx -- folder-scanned books) ---- */
+
+.libraryfolder-search-input {
+  display: block;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: calc(100% - 1.2rem);
+  margin: 0 0.6rem 0.6rem;
+}
+
+.libraryfolder-empty-message {
+  margin: 0.5rem 0.75rem;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.libraryfolder-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.6rem;
+  margin: 0.25rem 0.75rem;
+}
+
+.libraryfolder-open-settings {
+  padding: 0.35rem 0.65rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.82rem;
+}
+
+.libraryfolder-open-settings:hover {
+  border-color: var(--text-muted);
+}
+
+/* A browsable (not-yet-imported) tile -- same box/cover/info layout as
+ * `.library-item` (the "My Books" tile), but not clickable as a whole (no
+ * "open this document" action here, just the explicit Import button below),
+ * so it skips that class's pointer cursor and hover/active selection
+ * highlight. */
+.libraryfolder-tile {
+  cursor: default;
+}
+
+.libraryfolder-tile:hover .library-item-cover-wrap {
+  box-shadow: none;
+}
+
+.libraryfolder-import-button {
+  align-self: flex-start;
+  margin-top: 0.15rem;
+  padding: 0.25rem 0.6rem;
+  border-radius: 6px;
+  border: none;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.libraryfolder-import-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.libraryfolder-imported-badge {
+  align-self: flex-start;
+  margin-top: 0.15rem;
+  padding: 0.2rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 0.68rem;
+}
+
+.libraryfolder-row-error {
+  font-size: 0.68rem;
+  color: var(--danger);
+}
+
+.libraryfolder-load-more {
+  flex-shrink: 0;
+  display: block;
+  width: calc(100% - 1.2rem);
+  margin: 0 0.6rem 0.6rem;
+  padding: 0.5rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.85rem;
+}
+
+.libraryfolder-load-more:hover {
+  border-color: var(--text-muted);
+}
+
+.libraryfolder-load-more:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 /* ---- reader ---- */

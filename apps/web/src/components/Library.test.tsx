@@ -17,7 +17,14 @@ const refreshSynthesisProgress = vi.fn();
 // mutable test state below.
 vi.mock("../store/reader", () => {
   function state() {
-    return { documents, engines, synthesisProgress, removeDocument, reextractDocument, refreshSynthesisProgress };
+    return {
+      documents,
+      engines,
+      synthesisProgress,
+      removeDocument,
+      reextractDocument,
+      refreshSynthesisProgress,
+    };
   }
   function useReaderStore(selector: (s: ReturnType<typeof state>) => unknown) {
     return selector(state());
@@ -46,6 +53,7 @@ function testDoc(overrides: Partial<Document> = {}): Document {
     position_sentence_id: null,
     position_offset_s: 0,
     total_words: null,
+    has_cover: false,
     ...overrides,
   };
 }
@@ -149,6 +157,64 @@ describe("Library item meta line", () => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
     expect(container.querySelector(".library-item-format-badge")?.textContent).toBe("EPUB");
+  });
+});
+
+describe("Library cover art", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    documents = [];
+    engines = [];
+    synthesisProgress = {};
+  });
+
+  it("renders an <img> pointed at the cover URL when has_cover is true", () => {
+    documents = [testDoc({ id: "doc-a", has_cover: true })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+
+    const img = container.querySelector<HTMLImageElement>("img.library-item-cover");
+    expect(img).toBeTruthy();
+    expect(img?.getAttribute("src")).toBe("/api/docs/doc-a/cover");
+    expect(img?.getAttribute("loading")).toBe("lazy");
+    expect(container.querySelector(".library-item-cover-placeholder")).toBeNull();
+  });
+
+  it("renders a placeholder box (no <img>) when has_cover is false", () => {
+    documents = [testDoc({ has_cover: false })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+
+    expect(container.querySelector("img.library-item-cover")).toBeNull();
+    expect(container.querySelector(".library-item-cover-placeholder")).toBeTruthy();
+  });
+
+  it("falls back to the placeholder when the cover image fails to load despite has_cover", () => {
+    documents = [testDoc({ has_cover: true })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+
+    const img = container.querySelector<HTMLImageElement>("img.library-item-cover");
+    expect(img).toBeTruthy();
+    act(() => {
+      img!.dispatchEvent(new Event("error", { bubbles: true }));
+    });
+
+    expect(container.querySelector("img.library-item-cover")).toBeNull();
+    expect(container.querySelector(".library-item-cover-placeholder")).toBeTruthy();
   });
 });
 

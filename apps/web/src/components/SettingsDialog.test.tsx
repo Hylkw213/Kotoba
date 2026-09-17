@@ -60,6 +60,7 @@ function baseSettings(): Settings {
     default_skip_front_matter: true,
     gpu_mode: "full",
     vram_reserve_mb: 4096,
+    library_folder_path: null,
   };
 }
 
@@ -394,6 +395,91 @@ describe("SettingsDialog", () => {
     });
 
     expect(state.saveSettings).not.toHaveBeenCalled();
+  });
+
+  it("renders the library folder path field empty when unset", async () => {
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+
+    const input = container.querySelector<HTMLInputElement>("#settings-library-path")!;
+    expect(input.value).toBe("");
+    expect(input.placeholder).toBe("/home/you/Books");
+    expect(container.querySelector(".settings-library-caption")?.textContent).toContain(
+      "LIBRARY_MOUNT_DIR",
+    );
+  });
+
+  it("seeds the library folder path field from settings when already set", async () => {
+    state.settings = { ...baseSettings(), library_folder_path: "/home/user/Books" };
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+
+    const input = container.querySelector<HTMLInputElement>("#settings-library-path")!;
+    expect(input.value).toBe("/home/user/Books");
+  });
+
+  it("blurring the library folder path input commits it via saveSettings", async () => {
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+
+    const input = container.querySelector<HTMLInputElement>("#settings-library-path")!;
+    const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      nativeSetter.call(input, "/home/user/Books");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      input.dispatchEvent(new Event("focusout", { bubbles: true }));
+      await Promise.resolve();
+    });
+
+    expect(state.saveSettings).toHaveBeenCalledWith({
+      library_folder_path: "/home/user/Books",
+    });
+  });
+
+  it("does not call saveSettings on blur when the library folder path is unchanged", async () => {
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+
+    const input = container.querySelector<HTMLInputElement>("#settings-library-path")!;
+    await act(async () => {
+      input.dispatchEvent(new Event("focusout", { bubbles: true }));
+      await Promise.resolve();
+    });
+
+    expect(state.saveSettings).not.toHaveBeenCalled();
+  });
+
+  it("shows the server's rejection message and keeps the typed value on a bad library folder path", async () => {
+    state.saveSettings = vi.fn(async () => {
+      throw new Error("path is not under LIBRARY_MOUNT_DIR -- edit .env and restart");
+    });
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+
+    const input = container.querySelector<HTMLInputElement>("#settings-library-path")!;
+    const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      nativeSetter.call(input, "/etc/not-allowed");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      input.dispatchEvent(new Event("focusout", { bubbles: true }));
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector(".settings-library-section .settings-error")?.textContent).toContain(
+      "LIBRARY_MOUNT_DIR",
+    );
+    // Convention (matching the VRAM-reserve field): the bad value stays in
+    // the input rather than reverting, so the user can see/fix what they typed.
+    expect(input.value).toBe("/etc/not-allowed");
   });
 
   it("closes on Escape", async () => {

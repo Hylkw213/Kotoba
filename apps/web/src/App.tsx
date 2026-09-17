@@ -10,9 +10,12 @@ import type {
 import { StatusBanner } from "./components/StatusBanner";
 import { Upload } from "./components/Upload";
 import { Library } from "./components/Library";
+import { LibraryFolder } from "./components/LibraryFolder";
 import { Reader } from "./components/Reader";
 import { SettingsDialog } from "./components/SettingsDialog";
 import "./settings.css";
+
+type SidebarTab = "my-books" | "library";
 
 function parseDocIdFromHash(hash: string): string | null {
   const m = hash.match(/^#\/doc\/([^/]+)$/);
@@ -26,6 +29,10 @@ function navigateToDoc(docId: string) {
 export default function App() {
   const [hashDocId, setHashDocId] = useState(() => parseDocIdFromHash(window.location.hash));
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // "My Books" (upload + the cover-grid of already-uploaded documents) is
+  // the default -- "Library" (browsing a configured folder of PDF/EPUB
+  // files to import) is opt-in per session, not persisted.
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>("my-books");
 
   const loadLibrary = useReaderStore((s) => s.loadLibrary);
   const openDocument = useReaderStore((s) => s.openDocument);
@@ -103,8 +110,36 @@ export default function App() {
           </div>
         </div>
         <StatusBanner engines={engines} activeEngineId={activeEngineId} />
-        <Upload onUploaded={(docId) => navigateToDoc(docId)} />
-        <Library currentDocId={hashDocId} onSelect={(docId) => navigateToDoc(docId)} />
+
+        <div className="sidebar-tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={sidebarTab === "my-books"}
+            className={`sidebar-tab${sidebarTab === "my-books" ? " active" : ""}`}
+            onClick={() => setSidebarTab("my-books")}
+          >
+            My Books
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={sidebarTab === "library"}
+            className={`sidebar-tab${sidebarTab === "library" ? " active" : ""}`}
+            onClick={() => setSidebarTab("library")}
+          >
+            Library
+          </button>
+        </div>
+
+        {sidebarTab === "my-books" ? (
+          <div className="library-panel">
+            <Upload onUploaded={(docId) => navigateToDoc(docId)} />
+            <Library currentDocId={hashDocId} onSelect={(docId) => navigateToDoc(docId)} />
+          </div>
+        ) : (
+          <LibraryFolder onOpenSettings={() => setSettingsOpen(true)} />
+        )}
       </aside>
       <main className="main">
         {hashDocId ? (

@@ -52,12 +52,25 @@ path live here rather than there:
   every id from that point on. A saved position is kept only if it still
   names a real sentence in the freshly-written `chunks.json`, else
   cleared -- never left pointing at content that no longer exists.
+
+Cover generation: after a successful extraction, `run_extraction` also
+renders a small cover-thumbnail image (`data/docs/<id>/cover.<ext>`) via
+`textpipe.covers`, dispatching on `source_path(doc_dir)`'s extension the
+same way the rest of this file already dispatches pdf-vs-epub. It runs in
+the same worker process pool as the main pipeline (cover rendering is
+CPU-bound like everything else in `_run_pipeline_in_worker`), and is
+wrapped in its own `try/except` at the call site -- a cover is a
+nice-to-have for the library grid, never allowed to fail extraction as a
+whole; a failure just logs a warning and leaves the doc coverless.
+`backfill_covers` (mirrors `backfill_titles`'s shape, see below) covers
+documents whose directory predates this feature.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import shutil
 import time
 import uuid
@@ -71,6 +84,8 @@ from typing import Any
 import aiosqlite
 
 from app.services.events import EventBus
+
+_log = logging.getLogger(__name__)
 
 MAX_WORKERS = 4
 
@@ -243,6 +258,55 @@ def _run_pipeline_in_worker(
     }
 
 
+def _generate_cover(source_file_path: Path, doc_dir: Path) -> str | None:
+    """Dispatches on `source_file_path`'s suffix to `textpipe.covers`
+    (same pdf-vs-epub dispatch this file already does elsewhere), writes
+    `doc_dir/cover.<ext>` if a cover was found, and returns the extension
+    written (or `None` if no cover could be generated). Any stale
+    `cover.*` is removed first -- extension or cover-presence can change
+    between (re-)extractions of the same doc, and a leftover file from a
+    previous run must not linger next to (or instead of) a fresh one.
+
+    Shared body for both call sites: `_extract_cover_in_worker` (used from
+    the extraction process pool, by `run_extraction`) and `backfill_covers`
+    below (which runs synchronously in-process, before the pool even
+    exists -- see its own docstring). `textpipe.covers`' two functions are
+    already fully defensive (broad try/except, log+return `None` on any
+    failure) -- nothing here needs its own try/except beyond that.
+    """
+    from textpipe import covers as _covers
+
+    for stale in doc_dir.glob("cover.*"):
+        try:
+            stale.unlink()
+        except OSError:
+            pass
+
+    suffix = source_file_path.suffix.lower()
+    if suffix == ".pdf":
+        result = _covers.extract_pdf_cover(source_file_path)
+    elif suffix == ".epub":
+        result = _covers.extract_epub_cover(source_file_path)
+    else:
+        result = None
+    if result is None:
+        return None
+
+    data, ext = result
+    doc_dir.mkdir(parents=True, exist_ok=True)
+    (doc_dir / f"cover.{ext}").write_bytes(data)
+    return ext
+
+
+def _extract_cover_in_worker(source_file_path: str, doc_dir: str) -> str | None:
+    """Picklable wrapper around `_generate_cover` for the extraction
+    process pool -- cover rendering is CPU-bound like the rest of
+    extraction (PDF page render / EPUB zip read + image decode), so it
+    runs in a worker process rather than blocking the event loop, exactly
+    like `_run_pipeline_in_worker` above."""
+    return _generate_cover(Path(source_file_path), Path(doc_dir))
+
+
 def _drain_progress(queue: Any, loop: asyncio.AbstractEventLoop, on_progress) -> None:
     """Runs in a plain thread (via run_in_executor). Blocks on the
     Manager queue and hands each item to the event loop thread-safely.
@@ -365,6 +429,16 @@ async def run_extraction(
                 "elapsed_s": round(elapsed, 2),
             },
         )
+
+        # Best-effort cover thumbnail for the library grid -- never allowed
+        # to fail extraction itself (already `ready`/committed above), so
+        # any failure here just logs a warning and leaves the doc
+        # coverless (see `_generate_cover`'s docstring / the module
+        # docstring's "Cover generation" section).
+        try:
+            await loop.run_in_executor(pool, _extract_cover_in_worker, str(source_file_path), str(doc_dir))
+        except Exception:
+            _log.warning("cover generation failed for document %s", doc_id, exc_info=True)
     else:
         await db.execute(
             "UPDATE documents SET status = 'failed', error = ? WHERE id = ?", (error, doc_id)
@@ -417,6 +491,44 @@ async def backfill_titles(db: aiosqlite.Connection, docs_dir: Path) -> int:
     if updated:
         await db.commit()
     return updated
+
+
+async def backfill_covers(db: aiosqlite.Connection, docs_dir: Path) -> int:
+    """One-off, idempotent backfill for docs whose directory predates the
+    cover-thumbnail feature: for every document row, generates
+    `data/docs/<id>/cover.<ext>` from its already-stored `source.pdf`/
+    `source.epub` if one doesn't already exist. Called once at app
+    startup (see `app.main`'s lifespan), right after `backfill_titles` --
+    deliberately BEFORE `extraction.init_pool()` runs, so unlike
+    `run_extraction`'s own cover generation (which always goes through the
+    extraction process pool), this calls `_generate_cover` directly,
+    synchronously, in-process. That's fine: this is a startup-only cost,
+    a doc that already has a cover skips almost for free (one `Path.glob`
+    call, no textpipe import even needed), and a single page render / EPUB
+    image fetch is only a few hundred ms (see `textpipe.covers`).
+
+    Idempotent the same way `backfill_titles` is: a doc that already has a
+    `cover.*` file (generated by this backfill, or by a normal
+    `run_extraction`) is skipped, so re-running this is a no-op for it.
+    Best-effort per doc -- a missing/unreadable source file, or a source
+    with no findable cover, just skips that doc; never raises. Returns the
+    number of covers actually generated, matching `backfill_titles`'s
+    return-count convention."""
+    cur = await db.execute("SELECT id FROM documents")
+    rows = await cur.fetchall()
+    generated = 0
+    for row in rows:
+        doc_id = row["id"]
+        doc_dir = docs_dir / doc_id
+        if any(doc_dir.glob("cover.*")):
+            continue
+        try:
+            src = source_path(doc_dir)
+        except FileNotFoundError:
+            continue
+        if _generate_cover(src, doc_dir) is not None:
+            generated += 1
+    return generated
 
 
 def delete_doc_dir(doc_dir: Path) -> None:

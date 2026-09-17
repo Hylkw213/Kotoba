@@ -42,6 +42,20 @@ def get_scheduler_lookahead() -> int:
     return int(os.environ.get("SCHEDULER_LOOKAHEAD", "6"))
 
 
+# The host's $HOME, passed through by docker-compose.yml's `api` service
+# (`HOST_HOME: ${HOME}`) alongside the matching `${HOME}:${HOME}:ro` bind
+# mount -- the container always has read-only access to the whole host
+# home directory, at the identical path, with zero user configuration.
+# The library-import feature's folder path (`settings.library_folder_path`,
+# live/user-editable via Settings) must resolve to somewhere under this
+# directory; see `app/services/library_scan.py::resolve_library_path`.
+# `None` (not `""`) means the container wasn't started via docker-compose
+# (e.g. `uv run` on the host directly) or `$HOME` was somehow unset --
+# same "not configured" convention as `get_gpu_sysfs_card`.
+def get_host_home_dir() -> str | None:
+    return os.environ.get("HOST_HOME") or None
+
+
 # -- VRAM governor (see app/services/vram.py + EngineManager's governor) ---
 
 # Pins the sysfs card `VramReader` reads (e.g. "card1"); unset auto-detects
