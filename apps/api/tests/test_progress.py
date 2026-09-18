@@ -81,6 +81,30 @@ def test_rate_label_uses_realtime_phrasing_for_audio_seconds_unit():
     assert tracker.rate_label == "4.3× realtime"
 
 
+def test_rate_label_uses_realtime_phrasing_for_weight_unit_audio_s():
+    """Chunks tracked with audio-seconds weight should show realtime rate."""
+    clock = FakeClock()
+    tracker = ProgressTracker(clock=clock)
+    tracker.start(10, "chunks", total_weight=10.0, weight_unit="audio_s")
+    clock.advance(1.0)
+    tracker.advance(1, weight=4.3)
+    clock.advance(1.0)
+    tracker.advance(1, weight=4.3)
+    assert tracker.rate_label == "4.3× realtime"
+
+
+def test_rate_label_uses_generic_phrasing_for_chunks_without_weight_unit():
+    """Chunks tracked with chunk weight (no explicit weight_unit) should show generic rate."""
+    clock = FakeClock()
+    tracker = ProgressTracker(clock=clock)
+    tracker.start(10, "chunks", total_weight=10.0)  # weight_unit defaults to "chunks"
+    clock.advance(1.0)
+    tracker.advance(1, weight=1.0)
+    clock.advance(1.0)
+    tracker.advance(1, weight=1.0)
+    assert tracker.rate_label == "1.00 chunks/s"
+
+
 def test_rate_label_uses_generic_phrasing_for_other_units():
     clock = FakeClock()
     tracker = ProgressTracker(clock=clock)
@@ -195,6 +219,98 @@ def test_set_stage_with_total_resets_counters_and_rate_window_for_new_stage():
     assert tracker.fraction == 0.5
     assert tracker.rate == 10.0
     assert tracker.rate_label == "10.0× realtime"  # unit_label "s" -> realtime phrasing
+
+
+def test_set_stage_with_weight_unit_parameter():
+    """Test that set_stage can update weight_unit independently."""
+    clock = FakeClock()
+    tracker = ProgressTracker(clock=clock)
+    tracker.start(10, "chunks", total_weight=100.0, weight_unit="chunks")
+    assert tracker.weight_unit == "chunks"
+
+    # Switch to decoding with chunk units but audio-seconds weight
+    tracker.set_stage(
+        "decoding", "decoding", total=100.0, unit="chunks", weight_unit="audio_s"
+    )
+    assert tracker.unit_label == "chunks"
+    assert tracker.weight_unit == "audio_s"
+    assert tracker.rate_label is None  # no samples yet
+
+    clock.advance(1.0)
+    tracker.advance(1, weight=10.0)
+    clock.advance(1.0)
+    tracker.advance(1, weight=10.0)
+    # weight_unit="audio_s" should make rate_label show realtime even though unit is chunks
+    assert tracker.rate_label == "10.0× realtime"
+
+
+def test_set_stage_with_separate_total_weight_for_decoding():
+    """Regression test: decoding stage tracks chunks for done/total display,
+    but audio-seconds weight for rate. Snapshot must show done=1, total=12,
+    but fraction and rate based on audio-seconds."""
+    clock = FakeClock()
+    tracker = ProgressTracker(clock=clock)
+    tracker.start(12, "chunks", total_weight=120.0, weight_unit="audio_s")
+
+    # Switch to decoding: 12 chunks to process, but 125 audio-seconds total weight
+    tracker.set_stage(
+        "decoding",
+        "decoding 0/12 chunks",
+        total=12,
+        total_weight=125.0,
+        unit="chunks",
+        weight_unit="audio_s",
+    )
+    assert tracker.unit_label == "chunks"
+    assert tracker.weight_unit == "audio_s"
+    assert tracker.done == 0
+    assert tracker.total == 12
+    assert tracker.fraction == 0.0
+
+    # Process 1 chunk (10 audio-seconds)
+    clock.advance(1.0)
+    tracker.advance(1, weight=10.0)
+    assert tracker.done == 1  # 1 chunk done
+    assert tracker.total == 12  # 12 chunks total
+    assert round(tracker.fraction, 2) == 0.08  # 10/125
+    assert tracker.rate_label is None  # still only one sample
+
+    # Process another chunk (15 audio-seconds) to get rate
+    clock.advance(1.0)
+    tracker.advance(1, weight=15.0)
+    assert tracker.done == 2
+    assert tracker.total == 12
+    assert round(tracker.fraction, 2) == 0.20  # 25/125
+    # rate = 15/1 = 15 (from the second sample's weight over the span)
+    assert tracker.rate == 15.0
+    assert tracker.rate_label == "15.0× realtime"
+
+
+def test_set_stage_degenerate_zero_weight_falls_back_to_chunks():
+    """When decoding has zero total_weight (degenerate case: no sidecars),
+    weight_unit must be "chunks" not None, so rate_label shows chunks/s."""
+    clock = FakeClock()
+    tracker = ProgressTracker(clock=clock)
+    tracker.start(12, "chunks", total_weight=120.0, weight_unit="audio_s")
+
+    # Degenerate: zero weight falls back to chunk-count weighting
+    tracker.set_stage(
+        "decoding",
+        "decoding 0/12 chunks",
+        total=12,
+        total_weight=None,  # degenerate case
+        unit="chunks",
+        weight_unit="chunks",  # explicitly "chunks", not inheriting "audio_s"
+    )
+    assert tracker.unit_label == "chunks"
+    assert tracker.weight_unit == "chunks"
+
+    clock.advance(1.0)
+    tracker.advance(1, weight=1.0)
+    clock.advance(1.0)
+    tracker.advance(1, weight=1.0)
+    # With weight_unit="chunks", rate_label should show generic chunks/s, not realtime
+    assert tracker.rate_label == "1.00 chunks/s"
 
 
 def test_set_stage_elapsed_s_not_reset_across_stage_switch():

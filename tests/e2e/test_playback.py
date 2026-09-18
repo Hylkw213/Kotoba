@@ -7,7 +7,7 @@ from __future__ import annotations
 import random
 import time
 
-from helpers import current_sentence_id, playback_state, poll_until, wait_for_playback_state
+from helpers import current_sentence_id, playback_state, poll_until, wait_for_playback_state, scaled, scaled_ms
 
 # Patches `AudioBufferSourceNode.start`/`stop` to record each source's
 # actual scheduled `[start, end)` audio-timeline interval (in `AudioContext`
@@ -95,7 +95,7 @@ def test_play_and_highlight(page, uploaded_doc, console_errors):
     # order (current-word only ever moves forward), within 15s.
     words_seen: list[str] = []
     last_word = None
-    deadline = time.monotonic() + 15.0
+    deadline = time.monotonic() + scaled(15.0)
     while time.monotonic() < deadline and len(words_seen) < 10:
         word = page.evaluate("document.querySelector('.current-word')?.textContent ?? null")
         if word and word != last_word:
@@ -106,7 +106,7 @@ def test_play_and_highlight(page, uploaded_doc, console_errors):
 
     # No buffering/seeking after the first `playing`, over 20s of play.
     states_seen: set[str] = set()
-    deadline = time.monotonic() + 20.0
+    deadline = time.monotonic() + scaled(20.0)
     while time.monotonic() < deadline:
         states_seen.add(playback_state(page))
         page.wait_for_timeout(200)
@@ -142,7 +142,7 @@ def test_click_to_seek_and_chapter_sync(page, uploaded_doc, doc_text):
     # only ever renders the currently-selected chapter's blocks, so a
     # sentence in chapter 3 can't be clicked before this).
     page.click(f'.chapter-nav-item:has-text("{chapter3["title"]}")')
-    page.wait_for_timeout(300)
+    page.wait_for_timeout(scaled_ms(300))
 
     # Pick a sentence that isn't necessarily the chapter's very first one,
     # so this exercises a real cross-chapter seek rather than a near no-op.
@@ -151,7 +151,7 @@ def test_click_to_seek_and_chapter_sync(page, uploaded_doc, doc_text):
     target_block = blocks_in_ch3[min(1, len(blocks_in_ch3) - 1)]
     target_sentence_id = target_block["sentences"][0]["id"]
 
-    page.wait_for_selector(f'[data-sentence-id="{target_sentence_id}"]', timeout=5000)
+    page.wait_for_selector(f'[data-sentence-id="{target_sentence_id}"]', timeout=scaled_ms(5000))
     page.click(f'[data-sentence-id="{target_sentence_id}"]')
 
     landed = poll_until(
@@ -167,7 +167,7 @@ def test_click_to_seek_and_chapter_sync(page, uploaded_doc, doc_text):
     # A few more seconds of natural playback from the seeked point -- the
     # highlight must still be present, not silently vanish (the actual bug
     # this guards against).
-    page.wait_for_timeout(5000)
+    page.wait_for_timeout(scaled_ms(5000))
     assert current_sentence_id(page) is not None, "highlight vanished after playing past the seek point"
 
 
@@ -209,7 +209,7 @@ def test_rapid_chapter_switching_never_overlaps(page, uploaded_doc, doc_text, co
 
     page.click(".player-bar-toggle")
     wait_for_playback_state(page, "playing", timeout_s=15.0)
-    page.wait_for_timeout(5000)  # let natural playback run a bit first
+    page.wait_for_timeout(scaled_ms(5000))  # let natural playback run a bit first
 
     random.seed(1234)
     actions = (
@@ -231,16 +231,16 @@ def test_rapid_chapter_switching_never_overlaps(page, uploaded_doc, doc_text, co
             page.keyboard.press("Shift+ArrowRight")
         else:
             try:
-                page.click('button[aria-label="Next chapter"]', timeout=1000)
+                page.click('button[aria-label="Next chapter"]', timeout=scaled_ms(1000))
             except Exception:  # noqa: BLE001 -- button may be transiently absent/disabled
                 pass
         # Deliberately short and sometimes overlapping with mid-seek states
         # (seeking/buffering) -- that's exactly the race window the bug
         # needs.
-        page.wait_for_timeout(random.choice([200, 400, 800, 1500, 2500]))
+        page.wait_for_timeout(scaled_ms(random.choice([200, 400, 800, 1500, 2500])))
 
     # Let anything still in flight resolve before reading the final tally.
-    page.wait_for_timeout(3000)
+    page.wait_for_timeout(scaled_ms(3000))
 
     intervals = page.evaluate("window.__intervals || []")
     assert len(intervals) > 0, "no AudioBufferSourceNode was ever started -- test setup is broken"
@@ -282,7 +282,7 @@ def test_redundant_media_session_play_never_overlaps(page, uploaded_doc, console
     # more than one chunk actually scheduled) before firing the redundant
     # "play" -- the bug only reproduces once the engine is past its initial
     # cold start.
-    page.wait_for_timeout(4000)
+    page.wait_for_timeout(scaled_ms(4000))
     sentence_before = current_sentence_id(page)
     assert sentence_before is not None, "no highlight established before the redundant play()"
 
@@ -292,7 +292,7 @@ def test_redundant_media_session_play_never_overlaps(page, uploaded_doc, console
 
     # Give the (would-be) rebuilt schedule + a bit more natural playback
     # time to actually produce overlapping audio if the bug is present.
-    page.wait_for_timeout(4000)
+    page.wait_for_timeout(scaled_ms(4000))
 
     intervals = page.evaluate("window.__intervals || []")
     assert len(intervals) > 0, "no AudioBufferSourceNode was ever started -- test setup is broken"

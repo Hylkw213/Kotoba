@@ -8,17 +8,17 @@ import type { Engine } from "../api/types";
 import type { ExportListItem, ProgressSnapshot } from "../api/exports";
 import type { ExportDoneEvent, ExportFailedEvent, ExportProgressEvent } from "../api/types";
 
-/** The tracker's numeric `rate` is audio-seconds (or, for the `encoding`
- * stage, output-seconds) produced per compute-second regardless of
- * `unit_label` (see `ProgressTracker.rate`'s docstring in
- * `services/progress.py`) -- i.e. it already IS the realtime factor. The
- * backend's own `rate_label` string only renders it that way when
- * `unit_label` is "audio_s"/"s"/"seconds" -- true for `encoding` (e.g.
- * "185× realtime"), but `synthesizing`/`decoding` stay "chunks" (a
- * friendlier N/M count for the label text below) so THEIR `rate_label`
- * comes back as e.g. "4.30 chunks/s" instead. Format the numeric `rate`
- * ourselves so every stage's rate reads the same way. */
+/** Format the progress rate as a realtime factor for display. The backend's
+ * `rate_label` now labels every export stage correctly (synthesizing,
+ * decoding, and encoding all show "× realtime" when the weight is in
+ * audio-seconds), so prefer it when present. Fall back to client-side
+ * formatting only for older payloads that don't include it. */
 export function realtimeRateLabel(snapshot: JobSnapshot): string | undefined {
+  // Prefer backend-computed rate_label when available
+  if (snapshot.rate_label != null) {
+    return snapshot.rate_label;
+  }
+  // Fallback for older payloads without rate_label
   return snapshot.rate != null ? `${snapshot.rate.toFixed(1)}× realtime` : undefined;
 }
 

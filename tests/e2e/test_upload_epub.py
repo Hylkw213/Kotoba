@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-from helpers import current_word_text, playback_state, poll_until, wait_for_playback_state
+from helpers import current_word_text, playback_state, poll_until, wait_for_playback_state, scaled, scaled_ms
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 OUTLINE_EPUB = REPO_ROOT / "samples" / "outline.epub"
@@ -68,7 +68,7 @@ def test_upload_epub_extracts_and_plays(page, uploaded_doc, doc_text, base_url, 
         )
 
     # Format badge in the library sidebar (see Library.tsx) reads "EPUB".
-    page.wait_for_selector(".library-item-format-badge", timeout=5000)
+    page.wait_for_selector(".library-item-format-badge", timeout=scaled_ms(5000))
     badge_texts = {
         el.inner_text() for el in page.query_selector_all(".library-item-format-badge")
     }
@@ -83,7 +83,7 @@ def test_upload_epub_extracts_and_plays(page, uploaded_doc, doc_text, base_url, 
     last_word = None
     import time
 
-    deadline = time.monotonic() + 15.0
+    deadline = time.monotonic() + scaled(15.0)
     while time.monotonic() < deadline and len(words_seen) < 5:
         word = current_word_text(page)
         if word and word != last_word:
@@ -136,7 +136,7 @@ def test_upload_invalid_epub_shows_friendly_error_message(page, base_url, tmp_pa
     bad_epub.write_bytes(b"this is not a zip file, just plain bytes")
 
     page.goto(base_url)
-    page.wait_for_selector("#upload-input", state="attached", timeout=15_000)
+    page.wait_for_selector("#upload-input", state="attached", timeout=scaled_ms(15_000))
     page.set_input_files("#upload-input", str(bad_epub))
 
     error_el = poll_until(
@@ -180,7 +180,7 @@ def test_epub_skips_front_matter_by_default(page, uploaded_doc, doc_text):
     )
 
     page.click(f'.chapter-nav-item:has-text("{front_chapter["title"]}")')
-    page.wait_for_selector(f'[data-sentence-id="{front_sentence_id}"]', timeout=5000)
+    page.wait_for_selector(f'[data-sentence-id="{front_sentence_id}"]', timeout=scaled_ms(5000))
 
     block_selector = f'p.reader-block:has([data-sentence-id="{front_sentence_id}"])'
     block_classes = poll_until(

@@ -378,7 +378,7 @@ async def _run_export(
         # `set_stage(..., total=...)`), so there's no need to pre-guess
         # which stage label applies before synthesis has even been
         # skipped.
-        tracker.start(len(included), "chunks", total_weight=total_weight, stage="synthesizing")
+        tracker.start(len(included), "chunks", total_weight=total_weight, weight_unit="audio_s", stage="synthesizing")
         tracker.seed_done(already_done, done_weight=done_weight)
         tracker.set_stage("synthesizing", f"synthesizing {already_done}/{len(included)} chunks")
         await publish(force=True)
@@ -790,8 +790,27 @@ async def _assemble(
     ext = "m4b" if fmt == "m4b" else "mp3"
     out_path = out_dir / f"{export_id}.{ext}"
 
+    # Pre-calculate total audio duration for decoding stage (for accurate
+    # progress rate tracking in audio-seconds per compute-second).
+    decoding_total_s = 0.0
+    for chunk in chunks:
+        gap_ms = chunk.get("gap_before_ms") or 0
+        sidecar = audio_store.read_sidecar(doc_id, engine_id, voice_id, speed, chunk["id"]) or {}
+        duration_s = float(sidecar.get("duration_s") or 0.0)
+        decoding_total_s += (gap_ms / 1000.0) + duration_s
+
     if tracker is not None:
-        tracker.set_stage("decoding", f"decoding 0/{len(chunks)} chunks", total=len(chunks), unit="chunks")
+        # Guard against degenerate case: if no sidecars / zero durations,
+        # fall back to chunk-count weighting so fraction still advances.
+        decoding_weight = decoding_total_s if decoding_total_s > 0 else None
+        tracker.set_stage(
+            "decoding",
+            f"decoding 0/{len(chunks)} chunks",
+            total=len(chunks),
+            total_weight=decoding_weight,
+            unit="chunks",
+            weight_unit="audio_s" if decoding_weight is not None else "chunks",
+        )
         if publish is not None:
             await publish(force=True)
 
@@ -833,7 +852,8 @@ async def _assemble(
             cumulative_ms += gap_ms + duration_s * 1000.0
 
             if tracker is not None:
-                tracker.advance(1)
+                chunk_duration_s = (gap_ms / 1000.0) + duration_s
+                tracker.advance(1, weight=chunk_duration_s)
                 tracker.set_stage("decoding", f"decoding {int(tracker.done)}/{int(tracker.total)} chunks")
                 if publish is not None:
                     await publish()
@@ -847,7 +867,7 @@ async def _assemble(
         expected_s = cumulative_ms / 1000.0
 
         if tracker is not None:
-            tracker.set_stage("encoding", "encoding", total=max(expected_s, 0.001), unit="s")
+            tracker.set_stage("encoding", "encoding", total=max(expected_s, 0.001), unit="s", weight_unit="audio_s")
             if publish is not None:
                 await publish(force=True)
 

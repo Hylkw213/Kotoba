@@ -10,7 +10,7 @@ not covered by this selector."""
 
 from __future__ import annotations
 
-from helpers import playback_state, wait_for_playback_state, poll_until
+from helpers import playback_state, wait_for_playback_state, poll_until, scaled_ms
 
 
 def test_skip_toggle_mid_play(page, uploaded_doc, doc_text):
@@ -30,7 +30,7 @@ def test_skip_toggle_mid_play(page, uploaded_doc, doc_text):
     wait_for_playback_state(page, "playing", timeout_s=30.0)
 
     page.click(f'.chapter-nav-item:has-text("{chapter["title"]}")')
-    page.wait_for_selector(f'[data-sentence-id="{sentence_id}"]', timeout=5000)
+    page.wait_for_selector(f'[data-sentence-id="{sentence_id}"]', timeout=scaled_ms(5000))
 
     footnotes_checkbox = page.query_selector('label.player-bar-skip-toggle:has-text("Footnotes") input')
     assert footnotes_checkbox is not None, "Footnotes skip toggle not found"

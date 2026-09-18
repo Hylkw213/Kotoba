@@ -15,7 +15,7 @@ import {
   type ReactNode,
 } from "react";
 import { useReaderStore } from "../store/reader";
-import { useAudioStore, decodedChunks, type PlaybackState, recordPlayedChunkDuration } from "../store/audio";
+import { useAudioStore, decodedChunks, type PlaybackState } from "../store/audio";
 import * as api from "../api/client";
 import { docEventsUrl, subscribeToEvents } from "../api/sse";
 import type {
@@ -457,10 +457,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     // component file and pulling it in here would be a component ->
     // player-internals layering inversion, so this reuses only what's
     // already tracked at this layer (`decodedChunks`' real per-chunk
-    // duration, exactly like `recordPlayedChunkDuration` above) rather than
-    // reimplementing that whole-document estimate. Coarser than a real
-    // scrub bar, but truthful -- and cleared (`null`) whenever the current
-    // chunk's real duration isn't known yet, rather than guessing.
+    // duration) rather than reimplementing that whole-document estimate.
+    // Coarser than a real scrub bar, but truthful -- and cleared (`null`)
+    // whenever the current chunk's real duration isn't known yet, rather
+    // than guessing.
     const updateMediaPositionState = (chunkId: string, offsetS: number) => {
       const durationS = decodedChunks.get(chunkId)?.durationS;
       if (durationS === undefined || durationS <= 0) {
@@ -483,13 +483,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         lastChunkChangeMs = now;
         lastPositionOffsetMs = now;
 
-        // Record the previous chunk's real duration before switching
-        if (lastPlayheadChunkRef.current) {
-          const prevChunkDuration = decodedChunks.get(lastPlayheadChunkRef.current)?.durationS;
-          if (prevChunkDuration !== undefined) {
-            recordPlayedChunkDuration(lastPlayheadChunkRef.current, prevChunkDuration);
-          }
-        }
         lastPlayheadChunkRef.current = chunkId;
         syncChapterForChunk(chunkId);
         prefetcherRef.current?.setPlayhead(chunkId);

@@ -27,14 +27,14 @@ real hardware, exact verification evidence, open items).
   `/dev/dri`. Your user needs read/write access to those devices — either
   they're world-accessible (`ls -l /dev/kfd /dev/dri`; `crw-rw-rw-` means
   you don't need anything further) or your user needs to be in whichever
-  groups own them (commonly `video` and `render`). `docker-compose.yml`'s
-  `x-rocm` anchor hardcodes `group_add: ["983", "987"]` — those are this
+  groups own them (commonly `video` and `render`). The ROCm overlay
+  `compose.gpu.yml` hardcodes `group_add: ["983", "987"]` — those are this
   project's dev host's `video`/`render` GIDs (`getent group video render`).
-  **If your host's GIDs differ, edit `group_add` in `docker-compose.yml` to
+  **If your host's GIDs differ, edit `group_add` in `compose.gpu.yml` to
   match** (`getent group video` / `getent group render` on your machine).
-  No GPU, or a non-AMD GPU? Set `ENGINE_DEVICE=cpu` in `.env` — every engine
-  falls back to CPU (slow, but functional; see "Engines" for what's
-  actually been verified on CPU).
+  CPU-only hosts are supported automatically — `scripts/detect-gpu.sh`
+  detects the absence of `/dev/kfd` and skips the GPU overlay, building a
+  CPU torch wheel instead.
 - Enough disk: the shared base image is ~21 GB, each engine image adds
   ~1–3 GB on top (see "Images" below), and model weights land in `./models`
   (see "Model downloads" for per-engine sizes).
@@ -151,9 +151,9 @@ automatically for `${VAR}` substitution in `docker-compose.yml`.
 
 | Var | Default | Effect |
 |---|---|---|
-| `ENGINE_DEVICE` | `cuda` | `"cuda"` (ROCm reports itself as the CUDA device API — this is correct, not a typo) or `"cpu"`. Forwarded to every engine container via `x-rocm`'s `environment:` block. |
-| `ENGINE_IDLE_UNLOAD_S` | `900` | Seconds of inactivity before an engine unloads its model (`0` = never). Read by each container's own watchdog (`engines/common/server.py::_EngineState._idle_watchdog`); forwarded to every engine container via `x-rocm`'s `environment:` block. This is a *per-container* timer keyed off `/synthesize` calls, not a `coresident`-aware one — `coresident` (`apps/api/app/engines.yaml`) only affects the API's own arbitration (`EngineManager.acquire`: which *other* loaded engine to evict), never this watchdog, so Kokoro unloads on 900s of inactivity exactly like every other engine. See "GPU sharing" below for `gpu_mode`, the app-level control that's actually aware of Kokoro/coresident. |
-| `HF_HUB_OFFLINE` | `0` | Set to `1` after `just models` has pre-pulled everything, to stop Hugging Face Hub calls at load time. Forwarded to every engine container via `x-rocm`'s `environment:` block. The `api` container is unaffected either way — its own `Dockerfile` hardcodes `HF_HUB_OFFLINE=1` at build time, after prefetching `textpipe`'s sentence-splitter weights, and never touches this var. |
+| `ENGINE_DEVICE` | `cuda` | `"cuda"` (ROCm reports itself as the CUDA device API — this is correct, not a typo) or `"cpu"`. Forwarded to every engine container via `x-engine-common`'s `environment:` block (GPU overlay in `compose.gpu.yml` overrides to `cuda` on a detected ROCm host). |
+| `ENGINE_IDLE_UNLOAD_S` | `900` | Seconds of inactivity before an engine unloads its model (`0` = never). Read by each container's own watchdog (`engines/common/server.py::_EngineState._idle_watchdog`); forwarded to every engine container via `x-engine-common`'s `environment:` block. This is a *per-container* timer keyed off `/synthesize` calls, not a `coresident`-aware one — `coresident` (`apps/api/app/engines.yaml`) only affects the API's own arbitration (`EngineManager.acquire`: which *other* loaded engine to evict), never this watchdog, so Kokoro unloads on 900s of inactivity exactly like every other engine. See "GPU sharing" below for `gpu_mode`, the app-level control that's actually aware of Kokoro/coresident. |
+| `HF_HUB_OFFLINE` | `0` | Set to `1` after `just models` has pre-pulled everything, to stop Hugging Face Hub calls at load time. Forwarded to every engine container via `x-engine-common`'s `environment:` block. The `api` container is unaffected either way — its own `Dockerfile` hardcodes `HF_HUB_OFFLINE=1` at build time, after prefetching `textpipe`'s sentence-splitter weights, and never touches this var. |
 | `HF_TOKEN` | (empty) | Only needed for `engine-tada`: its LLM tokenizer defaults to the *gated* `meta-llama/Llama-3.2-1B` repo. See "Engines" → TADA below. Forwarded to every engine container (harmless empty default for the others, all of which use fully public weights). |
 
 ### GPU sharing
@@ -269,6 +269,15 @@ image rebuild.
 - `just contract [url]` — the engine HTTP contract test suite against any
   running `engines/*` container. Defaults to Kokoro on `:8101`; e.g. `just
   contract http://localhost:8102` for Chatterbox.
+- `just e2e` — the browser E2E suite (Playwright, headless Chromium), covers
+  upload, extraction, playback, highlighting, chapter navigation,
+  keyboard shortcuts, export to MP3, EPUB format, and skip toggles. Runs
+  against a stack already brought up at `BASE_URL` (default
+  `http://localhost:8000`); see below for CPU-host tuning. Defaults skip
+  the slow engine-switch tests (`E2E_ENGINES=1` to run them).
+  - **Browser E2E tests on CPU-only hosts**: timeouts were tuned on a GPU
+    (~45x realtime synthesis); a CPU-only host synthesizes ~2.5x realtime.
+    On a slow CPU, set `E2E_TIMEOUT_SCALE=8` to scale all waits up by 8x.
 - `just smoke` — end-to-end: brings up `api` + `engine-kokoro`, uploads
   `samples/outline.pdf`, polls extraction, synthesizes the first chunk,
   `ffprobe`-asserts it's valid Opus audio with a word-level sidecar, then
@@ -388,7 +397,7 @@ Design choices worth knowing about:
   consequences and controls. `group_add: ["983","987"]` becomes
   `securityContext.supplementalGroups`, `shm_size: 8g` becomes an
   `emptyDir{medium: Memory, sizeLimit: 8Gi}` at `/dev/shm`, and the rest of
-  `x-rocm`'s env vars are copied onto each engine container verbatim.
+  `x-engine-common`'s env vars are copied onto each engine container verbatim.
 - **`ENGINE_URL_<ID>` env overrides, not the baked-in `engines.yaml`.**
   `apps/api/app/config.py::load_engine_configs` already supports
   overriding each engine's URL via env var — the api Deployment sets all
@@ -639,11 +648,11 @@ Known limitations:
 - **First GPU synth is very slow (tens of seconds to minutes)**: MIOpen
   JIT-compiles and searches for the fastest GPU kernels the first time it
   sees a given op/shape. `MIOPEN_FIND_MODE=FAST` (already set by
-  `x-rocm`) plus the persisted `miopen_cache` Docker volume mean this only
-  really costs you once — subsequent `/load`s reuse the cached search
-  results and warm up in well under a minute. `POST /load` always runs a
-  warm-up synthesis for exactly this reason (so the cost lands there, not
-  on a user's first real chunk).
+  `compose.gpu.yml`'s GPU overlay) plus the persisted `miopen_cache` Docker
+  volume mean this only really costs you once — subsequent `/load`s reuse the
+  cached search results and warm up in well under a minute. `POST /load`
+  always runs a warm-up synthesis for exactly this reason (so the cost lands
+  there, not on a user's first real chunk).
 - **`miopenStatusUnknownError` on gfx1100**: seen (and fixed) during
   development — MIOpen JIT-compiles a dropout kernel for any `nn.LSTM`
   with `dropout>0`, and that kernel `#include`s rocrand headers the PyTorch

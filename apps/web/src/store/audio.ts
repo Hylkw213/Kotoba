@@ -71,13 +71,6 @@ export function getChunkDurationS(chunkId: string): number | undefined {
   return decodedChunks.get(chunkId)?.durationS;
 }
 
-/** Record the real duration of a chunk when it starts playing.
- * Called from PlayerContext when currentChunkId changes, to track the
- * previous chunk's actual duration for use in monotonic time calculation. */
-export function recordPlayedChunkDuration(chunkId: string, durationS: number): void {
-  playedDurationsS.set(chunkId, durationS);
-}
-
 /** A 48kHz mono float32 `AudioBuffer` costs 48000 * 4 = 192,000 bytes per
  * second of audio (~188 KiB/s). Budgeting by *duration* rather than a flat
  * entry count keeps memory bounded in a way that's actually meaningful
@@ -187,11 +180,6 @@ export class DecodedChunkCache {
  * implicitly scoped to "whatever's currently playing". */
 export const decodedChunks = new DecodedChunkCache();
 
-/** Map of chunk id -> real duration (seconds) when that chunk started playing.
- * Used by estimateClock to replace estimated durations with measured ones,
- * reducing jitter at chunk boundaries. Cleared on doc switch / settings switch. */
-export const playedDurationsS = new Map<string, number>();
-
 export interface AudioSettingsKey {
   e: string;
   v: string;
@@ -267,13 +255,11 @@ export const useAudioStore = create<AudioStoreState>((set) => ({
 
   initForDoc: (docId, settingsKey) => {
     decodedChunks.clear();
-    playedDurationsS.clear();
     set({ ...initialSlice, docId, settingsKey });
   },
 
   setSettingsKey: (settingsKey) => {
     decodedChunks.clear();
-    playedDurationsS.clear();
     set({
       settingsKey,
       readiness: {},
@@ -308,7 +294,6 @@ export const useAudioStore = create<AudioStoreState>((set) => ({
 
   reset: () => {
     decodedChunks.clear();
-    playedDurationsS.clear();
     set({ ...initialSlice });
   },
 }));

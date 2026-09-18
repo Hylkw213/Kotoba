@@ -4,7 +4,7 @@ help overlay."""
 
 from __future__ import annotations
 
-from helpers import current_sentence_id, playback_state, poll_until, wait_for_playback_state
+from helpers import current_sentence_id, playback_state, poll_until, wait_for_playback_state, scaled_ms
 
 
 def test_keyboard_shortcuts(page, uploaded_doc):
@@ -64,9 +64,9 @@ def test_keyboard_shortcuts(page, uploaded_doc):
 
     # "?" opens the help overlay, Escape closes it.
     page.keyboard.press("?")
-    page.wait_for_selector(".shortcuts-overlay", timeout=3000)
+    page.wait_for_selector(".shortcuts-overlay", timeout=scaled_ms(3000))
     page.keyboard.press("Escape")
-    page.wait_for_selector(".shortcuts-overlay", state="detached", timeout=3000)
+    page.wait_for_selector(".shortcuts-overlay", state="detached", timeout=scaled_ms(3000))
 
 
 def test_shift_arrow_after_sidebar_browse_navigates_from_playing_chapter(page, uploaded_doc, doc_text):

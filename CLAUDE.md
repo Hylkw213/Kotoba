@@ -92,10 +92,12 @@ and cancelling the app task once enough events have been seen — use it
 
 ## Compose / GPU
 
-- `x-rocm` anchor in `docker-compose.yml` carries every ROCm-specific
-  setting (`/dev/kfd`, `/dev/dri`, `group_add`, `MIOPEN_FIND_MODE=FAST`,
-  etc.) — mix it into any new GPU service with `<<: *x-rocm` rather than
-  repeating those keys.
+- `docker-compose.yml` is CPU-safe by default; `x-engine-common` anchor
+  carries GPU-neutral settings. ROCm-specific settings (`/dev/kfd`, `/dev/dri`,
+  `group_add`, `MIOPEN_FIND_MODE=FAST`, etc.) live in the opt-in overlay
+  `compose.gpu.yml`. `scripts/detect-gpu.sh` checks for `/dev/kfd` and
+  automatically includes the overlay (via `COMPOSE_FILE` in `.env`) on a ROCm
+  host, or omits it on CPU-only machines.
 - `engine-base` (compose profile `build`) builds the shared
   `audiobook-engine-base` image; `just build-base` runs it, and `just up`
   depends on that recipe (compose itself has no "build this other image
