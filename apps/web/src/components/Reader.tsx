@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   chapterSynthesisPercent,
   chapterSynthesisStatus,
@@ -12,6 +12,8 @@ import { PlayerBar } from "./PlayerBar";
 import { KeyboardShortcuts } from "./KeyboardShortcuts";
 import { PlayerProvider, usePlayer } from "../player/PlayerContext";
 import { ExportDialog } from "./ExportDialog";
+import { PanelDivider } from "./PanelDivider";
+import { CHAPTER_NAV_SIZE, CHAPTER_NAV_WIDTH_KEY, loadStoredWidth, storeWidth } from "../lib/panelResize";
 
 /** Human labels for `extract.progress`'s `stage` (see `textpipe.pipeline.
  * run`'s `report()` calls) — the raw values are internal pipeline-phase
@@ -157,6 +159,15 @@ export function Reader() {
 
   const [showExportDialog, setShowExportDialog] = useState(false);
 
+  // Resizable chapter-nav column — same localStorage persistence as the
+  // app sidebar (see lib/panelResize.ts and the App.tsx comment on the
+  // `flex: 0 1 <width>px` trick).
+  const readerRef = useRef<HTMLDivElement>(null);
+  const chapterRef = useRef<HTMLDivElement>(null);
+  const [chapterNavWidth, setChapterNavWidth] = useState(() =>
+    loadStoredWidth(CHAPTER_NAV_WIDTH_KEY, CHAPTER_NAV_SIZE),
+  );
+
   const docId = currentDoc?.id ?? null;
   const synthesisProgress = useReaderStore((s) => (docId ? s.synthesisProgress[docId] : undefined));
 
@@ -237,8 +248,16 @@ export function Reader() {
 
   return (
     <PlayerProvider>
-      <div className="reader">
-        <div style={{ display: "flex", flexDirection: "column" }}>
+      <div className="reader" ref={readerRef}>
+        <div
+          ref={chapterRef}
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            flex: `0 1 ${chapterNavWidth}px`,
+            minWidth: 0,
+          }}
+        >
           <div className="reader-header-row">
             <button
               className="reader-download-button"
@@ -250,6 +269,13 @@ export function Reader() {
           <SynthesisStrip progress={synthesisProgress} engines={engines} />
           <ChapterNav chapters={text.chapters} activeChapterId={chapterId} chapterProgress={chapterProgress} />
         </div>
+        <PanelDivider
+          panelRef={chapterRef}
+          containerRef={readerRef}
+          size={CHAPTER_NAV_SIZE}
+          onResize={setChapterNavWidth}
+          onDragEnd={(px) => storeWidth(CHAPTER_NAV_WIDTH_KEY, px)}
+        />
         <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
           <div className="reader-column-wrap">
             {chapterId && <TextView text={text} chapterId={chapterId} docId={docId ?? undefined} />}

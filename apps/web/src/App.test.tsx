@@ -2,6 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
+import { SIDEBAR_WIDTH_KEY } from "./lib/panelResize";
 
 /** `App.tsx` wires together a lot of real, store-backed components
  * (`Library`, `Upload`, `Reader`, `StatusBanner`, `SettingsDialog`) plus
@@ -125,5 +126,63 @@ describe("App sidebar tabs (My Books / Library)", () => {
     expect(container.querySelector('[data-testid="library"]')).toBeTruthy();
     expect(container.querySelector('[data-testid="library-folder"]')).toBeNull();
     expect(myBooksTab.classList.contains("active")).toBe(true);
+  });
+});
+
+describe("App sidebar divider (drag to resize)", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    window.location.hash = "";
+    window.localStorage.clear();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    window.localStorage.clear();
+    document.body.classList.remove("is-resizing");
+  });
+
+  it("renders a separator between the sidebar and main", async () => {
+    await act(async () => {
+      root.render(<App />);
+    });
+    const divider = container.querySelector(".app > .panel-divider");
+    expect(divider).toBeTruthy();
+    expect(divider?.getAttribute("role")).toBe("separator");
+  });
+
+  it("a drag resizes the sidebar live and persists the width to localStorage", async () => {
+    await act(async () => {
+      root.render(<App />);
+    });
+    const app = container.querySelector(".app")!;
+    const sidebar = container.querySelector<HTMLDivElement>(".sidebar")!;
+    const divider = container.querySelector(".panel-divider")!;
+
+    // jsdom computes no layout — fake the on-screen geometry the divider
+    // measures (panel's rendered width, container's width).
+    let w = 280;
+    sidebar.getBoundingClientRect = () =>
+      ({ width: w, height: 0, top: 0, left: 0, right: w, bottom: 0, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    Object.defineProperty(app, "clientWidth", { value: 1200, configurable: true });
+    const pointerAt = (el: Element, type: string, x: number) =>
+      act(() => {
+        el.dispatchEvent(
+          new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, pointerId: 1 }),
+        );
+      });
+
+    pointerAt(divider, "pointerdown", 100);
+    expect(window.localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBeNull(); // not persisted mid-drag
+    pointerAt(divider, "pointermove", 150); // +50 → 330
+    expect(sidebar.style.flex).toBe("0 1 330px");
+    pointerAt(divider, "pointerup", 150);
+    expect(window.localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBe("330");
   });
 });

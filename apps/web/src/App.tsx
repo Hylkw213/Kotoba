@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useReaderStore } from "./store/reader";
 import { docEventsUrl, globalEventsUrl, subscribeToEvents } from "./api/sse";
 import type {
@@ -13,6 +13,8 @@ import { Library } from "./components/Library";
 import { LibraryFolder } from "./components/LibraryFolder";
 import { Reader } from "./components/Reader";
 import { SettingsDialog } from "./components/SettingsDialog";
+import { PanelDivider } from "./components/PanelDivider";
+import { SIDEBAR_SIZE, SIDEBAR_WIDTH_KEY, loadStoredWidth, storeWidth } from "./lib/panelResize";
 import "./settings.css";
 
 type SidebarTab = "my-books" | "library";
@@ -33,6 +35,15 @@ export default function App() {
   // the default -- "Library" (browsing a configured folder of PDF/EPUB
   // files to import) is opt-in per session, not persisted.
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>("my-books");
+
+  // Resizable sidebar: display preference only, so the width persists to
+  // localStorage (see lib/panelResize.ts), not the backend. The inline
+  // `flex: 0 1 <width>px` makes the stored width the panel's PREFERRED
+  // size while still letting it shrink on a narrow window (see the
+  // `.sidebar` CSS comment) instead of overflowing the viewport.
+  const appRef = useRef<HTMLDivElement>(null);
+  const sidebarRef = useRef<HTMLElement>(null);
+  const [sidebarWidth, setSidebarWidth] = useState(() => loadStoredWidth(SIDEBAR_WIDTH_KEY, SIDEBAR_SIZE));
 
   const loadLibrary = useReaderStore((s) => s.loadLibrary);
   const openDocument = useReaderStore((s) => s.openDocument);
@@ -93,8 +104,12 @@ export default function App() {
   }, [currentDocId, onExtractProgress, onExtractDone, onExtractFailed]);
 
   return (
-    <div className="app">
-      <aside className="sidebar">
+    <div className="app" ref={appRef}>
+      <aside
+        className="sidebar"
+        ref={sidebarRef}
+        style={{ flex: `0 1 ${sidebarWidth}px`, minWidth: 0 }}
+      >
         <div className="sidebar-header">
           <div className="sidebar-header-row">
             <h1>Local Speechify</h1>
@@ -141,6 +156,13 @@ export default function App() {
           <LibraryFolder onOpenSettings={() => setSettingsOpen(true)} />
         )}
       </aside>
+      <PanelDivider
+        panelRef={sidebarRef}
+        containerRef={appRef}
+        size={SIDEBAR_SIZE}
+        onResize={setSidebarWidth}
+        onDragEnd={(px) => storeWidth(SIDEBAR_WIDTH_KEY, px)}
+      />
       <main className="main">
         {hashDocId ? (
           <Reader />

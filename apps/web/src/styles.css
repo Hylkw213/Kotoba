@@ -101,14 +101,51 @@ textarea {
   min-height: 0;
 }
 
+/* Width is set inline by App.tsx (`flex: 0 1 <stored-width>px`) so the
+ * user-dragged width is the panel's PREFERRED size: it renders exactly at
+ * that width on normal viewports but is free to shrink (`min-width: 0`) if
+ * the window gets narrower than sidebar-min + main-min, instead of
+ * overflowing the page. The border-right moved to `.panel-divider`, which
+ * now draws the line between the two panels. */
 .sidebar {
-  width: 280px;
-  flex-shrink: 0;
   background: var(--bg-sidebar);
-  border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   overflow-y: auto;
+}
+
+/* ---- resizable panel dividers (sidebar | main, chapter-nav | text) ----
+
+ A 5px drag strip with a 1px visible line in the middle, owned by
+ `components/PanelDivider.tsx` (pointer drag + arrow keys; all width math
+ in lib/panelResize.ts). */
+.panel-divider {
+  flex: 0 0 5px;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  cursor: col-resize;
+  /* Without this a touch drag would scroll the page instead of resizing. */
+  touch-action: none;
+}
+
+.panel-divider:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.panel-divider-line {
+  width: 1px;
+  background: var(--border);
+}
+
+/* While dragging, the whole page reports the resize cursor and suppresses
+ * text selection (otherwise the drag selects every word the cursor
+ * crosses). */
+body.is-resizing,
+body.is-resizing * {
+  cursor: col-resize !important;
+  user-select: none;
 }
 
 .sidebar-header {
@@ -652,10 +689,11 @@ textarea {
   display: flex;
 }
 
+/* The wrapping flex-column div in Reader.tsx owns the width (inline
+ * `flex: 0 1 <stored-width>px`, resizable via PanelDivider); the nav
+ * itself just fills it. The border-right moved to `.panel-divider`. */
 .chapter-nav {
-  width: 220px;
-  flex-shrink: 0;
-  border-right: 1px solid var(--border);
+  width: 100%;
   overflow-y: auto;
   padding: 1rem 0.5rem;
 }
