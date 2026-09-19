@@ -17,6 +17,8 @@ voice list, `app.state.engines` is swapped for an `EngineManager` wired to
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import aiosqlite
 import pytest
 
@@ -42,6 +44,7 @@ async def test_get_settings_defaults(client):
         "default_skip_front_matter": True,
         "gpu_mode": "full",
         "vram_reserve_mb": 4096,
+        "library_folder_path": None,
     }
 
 
@@ -191,7 +194,7 @@ async def test_settings_migration_adds_row_to_existing_db(tmp_path):
     try:
         cur = await conn.execute("PRAGMA user_version")
         (version,) = await cur.fetchone()
-        assert version == SCHEMA_VERSION == 6
+        assert version == SCHEMA_VERSION == 7
 
         cur = await conn.execute("SELECT * FROM settings WHERE id = 1")
         row = await cur.fetchone()
@@ -251,7 +254,7 @@ async def test_settings_migration_adds_gpu_mode_to_v4_db(tmp_path):
     try:
         cur = await conn.execute("PRAGMA user_version")
         (version,) = await cur.fetchone()
-        assert version == SCHEMA_VERSION == 6
+        assert version == SCHEMA_VERSION == 7
 
         cur = await conn.execute("SELECT default_voice_id, gpu_mode, vram_reserve_mb FROM settings WHERE id = 1")
         row = await cur.fetchone()
@@ -321,3 +324,75 @@ async def test_put_settings_gpu_mode_back_to_full_leaves_other_fields_untouched(
     body = r.json()
     assert body["gpu_mode"] == "full"
     assert body["default_speed"] == 1.4  # untouched by the gpu_mode-only write
+
+
+# ---- library_folder_path ---------------------------------------------
+
+
+def _make_minimal_library(tmp_path: Path) -> Path:
+    lib = tmp_path / "library"
+    lib.mkdir()
+    return lib
+
+
+async def test_put_settings_library_folder_path_accepted(client, monkeypatch, tmp_path):
+    lib = _make_minimal_library(tmp_path)
+    monkeypatch.setenv("HOST_HOME", str(tmp_path))
+
+    r = await client.put("/api/settings", json={"library_folder_path": str(lib)})
+    assert r.status_code == 200, r.text
+    assert r.json()["library_folder_path"] == str(lib)
+
+    r = await client.get("/api/settings")
+    assert r.json()["library_folder_path"] == str(lib)
+
+
+async def test_put_settings_library_folder_path_invalid_400(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("HOST_HOME", str(tmp_path))
+    not_a_folder = tmp_path / "does-not-exist"
+
+    r = await client.put("/api/settings", json={"library_folder_path": str(not_a_folder)})
+    assert r.status_code == 400
+
+    # Rejected write must not have partially applied.
+    r = await client.get("/api/settings")
+    assert r.json()["library_folder_path"] is None
+
+
+async def test_put_settings_library_folder_path_outside_mount_400(client, monkeypatch, tmp_path):
+    lib = _make_minimal_library(tmp_path)
+    other_mount = tmp_path.parent  # a real dir, but not `tmp_path`
+    monkeypatch.setenv("HOST_HOME", str(other_mount / "unrelated-subdir"))
+
+    r = await client.put("/api/settings", json={"library_folder_path": str(lib)})
+    assert r.status_code == 400
+    assert "home directory" in r.json()["detail"]
+
+
+async def test_put_settings_library_folder_path_clear_with_empty_string(client, monkeypatch, tmp_path):
+    lib = _make_minimal_library(tmp_path)
+    monkeypatch.setenv("HOST_HOME", str(tmp_path))
+
+    r = await client.put("/api/settings", json={"library_folder_path": str(lib)})
+    assert r.status_code == 200, r.text
+    assert r.json()["library_folder_path"] == str(lib)
+
+    r = await client.put("/api/settings", json={"library_folder_path": ""})
+    assert r.status_code == 200, r.text
+    assert r.json()["library_folder_path"] is None
+
+    r = await client.get("/api/settings")
+    assert r.json()["library_folder_path"] is None
+
+
+async def test_put_settings_library_folder_path_absent_leaves_unchanged(client, monkeypatch, tmp_path):
+    lib = _make_minimal_library(tmp_path)
+    monkeypatch.setenv("HOST_HOME", str(tmp_path))
+
+    r = await client.put("/api/settings", json={"library_folder_path": str(lib)})
+    assert r.status_code == 200, r.text
+
+    # A write that doesn't mention the field at all must not touch it.
+    r = await client.put("/api/settings", json={"default_speed": 1.1})
+    assert r.status_code == 200, r.text
+    assert r.json()["library_folder_path"] == str(lib)

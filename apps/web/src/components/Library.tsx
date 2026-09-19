@@ -1,7 +1,9 @@
 import { useEffect } from "react";
 import { useReaderStore } from "../store/reader";
+import * as api from "../api/client";
 import type { Document, Engine, SynthesisProgress } from "../api/types";
 import { formatRelativeDate } from "../lib/relativeDate";
+import { CoverThumb } from "./CoverThumb";
 
 const STATUS_LABEL: Record<Document["status"], string> = {
   uploaded: "queued",
@@ -121,42 +123,49 @@ export function Library({
           onClick={() => onSelect(doc.id)}
           title={doc.error ?? undefined}
         >
-          <div className="library-item-row">
-            <span className="library-item-title">{doc.title}</span>
-            <span className="library-item-format-badge">{doc.format === "epub" ? "EPUB" : "PDF"}</span>
+          <div className="library-item-cover-wrap">
+            <CoverThumb src={api.docCoverUrl(doc.id)} hasCover={doc.has_cover} />
             <span className={`badge ${doc.status}`}>{STATUS_LABEL[doc.status]}</span>
-            <button
-              className="library-item-reextract"
-              aria-label={`Re-extract ${doc.title}`}
-              disabled={doc.status === "extracting"}
-              onClick={(e) => {
-                e.stopPropagation();
-                if (
-                  confirm(
-                    "Re-run text extraction? Chapters and text will be rebuilt; audio for unchanged text is kept.",
-                  )
-                ) {
-                  void reextractDocument(doc.id);
-                }
-              }}
-            >
-              ↻
-            </button>
-            <button
-              className="library-item-delete"
-              aria-label={`Delete ${doc.title}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                if (confirm(`Delete "${doc.title}"? This can't be undone.`)) {
-                  void removeDocument(doc.id);
-                }
-              }}
-            >
-              ✕
-            </button>
+            <div className="library-item-actions">
+              <button
+                className="library-item-reextract"
+                aria-label={`Re-extract ${doc.title}`}
+                disabled={doc.status === "extracting"}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (
+                    confirm(
+                      "Re-run text extraction? Chapters and text will be rebuilt; audio for unchanged text is kept.",
+                    )
+                  ) {
+                    void reextractDocument(doc.id);
+                  }
+                }}
+              >
+                ↻
+              </button>
+              <button
+                className="library-item-delete"
+                aria-label={`Delete ${doc.title}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (confirm(`Delete "${doc.title}"? This can't be undone.`)) {
+                    void removeDocument(doc.id);
+                  }
+                }}
+              >
+                ✕
+              </button>
+            </div>
           </div>
-          <span className="library-item-meta">{libraryItemMeta(doc, engines)}</span>
-          {doc.status === "ready" && <SynthesisProgressBar progress={synthesisProgress[doc.id]} />}
+          <div className="library-item-info">
+            <div className="library-item-row">
+              <span className="library-item-title">{doc.title}</span>
+              <span className="library-item-format-badge">{doc.format === "epub" ? "EPUB" : "PDF"}</span>
+            </div>
+            <span className="library-item-meta">{libraryItemMeta(doc, engines)}</span>
+            {doc.status === "ready" && <SynthesisProgressBar progress={synthesisProgress[doc.id]} />}
+          </div>
         </div>
       ))}
     </div>

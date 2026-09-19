@@ -30,7 +30,15 @@ CREATE TABLE IF NOT EXISTS documents (
     skip_front_matter INTEGER NOT NULL DEFAULT 1,
     position_sentence_id TEXT,
     position_offset_s REAL NOT NULL DEFAULT 0,
-    total_words INTEGER
+    total_words INTEGER,
+    -- The imported file's path relative to the library folder root (e.g.
+    -- "Asimov/Foundation/Foundation.epub"), stored as TEXT like every
+    -- other id column here -- NULL for documents that weren't imported
+    -- from a library folder (every plain upload). Set once, at import
+    -- time, by `POST /api/library/books/{id}/import`; used to detect and
+    -- reject a duplicate re-import of the same file. See app/db.py's
+    -- SCHEMA_VERSION 7 migration and app/services/library_scan.py.
+    library_book_id TEXT
 );
 
 -- Per-(engine, voice, speed) synthesis status for each chunk. Unused until
@@ -71,6 +79,10 @@ CREATE TABLE IF NOT EXISTS jobs (
 
 CREATE INDEX IF NOT EXISTS idx_jobs_doc_id ON jobs (doc_id);
 CREATE INDEX IF NOT EXISTS idx_chunk_audio_doc_id ON chunk_audio (doc_id);
+-- Backs the "already_imported" lookup in `GET /api/library/books`, which
+-- checks many ids at once against a folder that can hold thousands of
+-- files -- see app/services/library_scan.py.
+CREATE INDEX IF NOT EXISTS idx_documents_library_book_id ON documents (library_book_id);
 
 -- App-level defaults applied to NEWLY uploaded documents (see
 -- `routers/documents.py::upload_document`) -- a single row (id=1),
@@ -98,7 +110,15 @@ CREATE TABLE IF NOT EXISTS settings (
     -- app/services/vram.py) -- a live switch like gpu_mode, not a
     -- per-document default; default mirrors GPU_VRAM_RESERVE_MB's own
     -- default (config.py), see db.py's SCHEMA_VERSION 6 migration.
-    vram_reserve_mb INTEGER NOT NULL DEFAULT 4096
+    vram_reserve_mb INTEGER NOT NULL DEFAULT 4096,
+    -- The actual, specific absolute host path to the folder to scan for
+    -- PDF/EPUB files -- live/user-editable via Settings. NULL (no default,
+    -- unlike every other column here) means "not configured yet"; must
+    -- resolve to a subpath of (or exactly) the host's home directory,
+    -- which is bind-mounted into the api container automatically, or
+    -- `app/services/library_scan.py::resolve_library_path` rejects it.
+    -- See db.py's SCHEMA_VERSION 7 migration.
+    library_folder_path TEXT
 );
 
 INSERT OR IGNORE INTO settings (id) VALUES (1);

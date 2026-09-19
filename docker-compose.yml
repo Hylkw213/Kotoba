@@ -70,9 +70,11 @@ services:
     volumes:
       - ./data:/data
       - ./models:/models
+      - ${HOME}:${HOME}:ro
     environment:
       DATA_DIR: /data
       MODELS_DIR: /models
+      HOST_HOME: ${HOME}
 
   engine-kokoro:
     <<: *x-engine-common

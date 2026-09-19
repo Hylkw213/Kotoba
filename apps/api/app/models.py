@@ -57,6 +57,18 @@ class Document(BaseModel):
     position_sentence_id: str | None = None
     position_offset_s: float = 0.0
     total_words: int | None = None
+    # The imported file's path relative to the library folder root, set
+    # only for documents created via `POST /api/library/books/{id}/import`
+    # (see app/services/library_scan.py), NULL/None for every plain
+    # upload. Read-only passthrough: not required by the UI, just exposed
+    # so the frontend can tell where a doc came from if useful.
+    library_book_id: str | None = None
+    # Whether `GET /api/docs/{id}/cover` has an image to serve. Derived at
+    # read time from `doc_dir.glob("cover.*")` (see `routers/documents.py::
+    # _row_to_document`), the same way `format` is derived from `filename`
+    # -- no DB column/migration needed, since this is purely a filesystem
+    # fact (see `app/services/extraction.py`'s cover-generation code).
+    has_cover: bool = False
 
 
 class DocumentSettingsUpdate(BaseModel):
@@ -96,6 +108,13 @@ class Settings(BaseModel):
     # just persisted for later. Default mirrors `GPU_VRAM_RESERVE_MB`'s own
     # default (see `config.get_gpu_vram_reserve_mb_default`).
     vram_reserve_mb: int = Field(default=4096, ge=0, le=24000)
+    # The actual, specific absolute host path to the folder to scan for
+    # PDF/EPUB files -- must resolve to a subpath of (or exactly) the
+    # host's home directory, which is bind-mounted into the api container
+    # automatically (see config.get_host_home_dir, docker-compose.yml).
+    # None means "not configured yet" -- see SettingsUpdate.library_folder_path
+    # below for the clear-vs-leave-unchanged write semantics.
+    library_folder_path: str | None = None
 
 
 class SettingsUpdate(BaseModel):
@@ -109,6 +128,17 @@ class SettingsUpdate(BaseModel):
     default_skip_front_matter: bool | None = None
     gpu_mode: GpuMode | None = None
     vram_reserve_mb: int | None = Field(default=None, ge=0, le=24000)
+    # Unlike every other field on this model, `None`/absent does NOT mean
+    # "leave unchanged" here -- it does for every field above, but a
+    # nullable field needs some way for the client to explicitly clear it
+    # back to "not configured", and `None` is already taken. So: an empty
+    # string `""` clears `library_folder_path` to NULL; `None`/absent
+    # leaves it unchanged; any other non-empty string is validated (must
+    # resolve under the host's home directory -- see
+    # app/services/library_scan.py::resolve_library_path) and, if valid,
+    # stored verbatim. See routers/settings.py::update_settings for the
+    # write.
+    library_folder_path: str | None = None
 
 
 class PositionUpdate(BaseModel):

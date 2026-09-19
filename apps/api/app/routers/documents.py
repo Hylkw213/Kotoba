@@ -61,6 +61,16 @@ def _is_valid_epub(path: Path) -> bool:
         return False
 
 
+def _find_cover_path(doc_id: str) -> Path | None:
+    """The doc's `cover.<ext>` file, if `app/services/extraction.py`'s
+    cover generation (or its `backfill_covers` migration) has produced one
+    -- purely a filesystem fact, no DB column (see `Document.has_cover`'s
+    docstring in app/models.py). At most one `cover.*` ever exists per doc
+    (`_generate_cover` removes any stale one before writing a new one), so
+    the first glob match is authoritative."""
+    return next(iter((get_docs_dir() / doc_id).glob("cover.*")), None)
+
+
 def _row_to_document(row: aiosqlite.Row) -> Document:
     return Document(
         id=row["id"],
@@ -81,6 +91,8 @@ def _row_to_document(row: aiosqlite.Row) -> Document:
         position_sentence_id=row["position_sentence_id"],
         position_offset_s=row["position_offset_s"],
         total_words=row["total_words"],
+        library_book_id=row["library_book_id"],
+        has_cover=_find_cover_path(row["id"]) is not None,
     )
 
 
@@ -151,6 +163,34 @@ async def upload_document(request: Request, file: UploadFile = File(...)) -> Doc
     finally:
         await file.close()
 
+    return await create_document_from_source(
+        request,
+        doc_id=doc_id,
+        doc_dir=doc_dir,
+        stored_source_path=stored_source_path,
+        filename=filename,
+    )
+
+
+async def create_document_from_source(
+    request: Request,
+    *,
+    doc_id: str,
+    doc_dir: Path,
+    stored_source_path: Path,
+    filename: str,
+    library_book_id: str | None = None,
+) -> Document:
+    """Shared tail of "I already have a source file written to disk at
+    `stored_source_path` (`doc_dir / 'source.<ext>'`), now make it a
+    `documents` row and kick off extraction" -- used by `upload_document`
+    above (after it finishes streaming+validating the uploaded file) and by
+    `routers/library.py`'s import endpoint (after it copies a file straight
+    off the scanned library folder; no need to re-validate a file that's
+    already sitting on disk there). Looks up the `settings` (id=1)
+    defaults, INSERTs the `documents` row, and fires `run_extraction` as a
+    background task -- exactly what `upload_document` always did.
+    """
     title = Path(filename).stem or "Untitled"
     now = _now_iso()
     db: aiosqlite.Connection = request.app.state.db
@@ -187,8 +227,8 @@ async def upload_document(request: Request, file: UploadFile = File(...)) -> Doc
         """
         INSERT INTO documents
             (id, title, filename, status, created_at, engine_id, voice_id, speed,
-             skip_captions, skip_footnotes, skip_tables, skip_front_matter)
-        VALUES (?, ?, ?, 'uploaded', ?, ?, ?, ?, ?, ?, ?, ?)
+             skip_captions, skip_footnotes, skip_tables, skip_front_matter, library_book_id)
+        VALUES (?, ?, ?, 'uploaded', ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             doc_id,
@@ -202,6 +242,7 @@ async def upload_document(request: Request, file: UploadFile = File(...)) -> Doc
             defaults["skip_footnotes"],
             defaults["skip_tables"],
             defaults["skip_front_matter"],
+            library_book_id,
         ),
     )
     await db.commit()
@@ -324,6 +365,35 @@ async def get_document(doc_id: str, request: Request) -> Document:
     db: aiosqlite.Connection = request.app.state.db
     row = await _fetch_doc_row(db, doc_id)
     return _row_to_document(row)
+
+
+_COVER_MEDIA_TYPES = {
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "gif": "image/gif",
+    "webp": "image/webp",
+}
+
+
+@router.get("/{doc_id}/cover")
+async def get_document_cover(doc_id: str, request: Request) -> FileResponse:
+    """Serves the library-grid cover thumbnail generated at extraction
+    time (see `app/services/extraction.py`'s cover-generation code) --
+    404 whether the document itself doesn't exist or it simply has no
+    cover file (a missing cover is not exceptional, see `Document.
+    has_cover`'s docstring in app/models.py)."""
+    db: aiosqlite.Connection = request.app.state.db
+    await _fetch_doc_row(db, doc_id)  # 404 if the document itself doesn't exist
+    cover_path = _find_cover_path(doc_id)
+    if cover_path is None:
+        raise HTTPException(404, f"document {doc_id!r} has no cover")
+    media_type = _COVER_MEDIA_TYPES.get(cover_path.suffix.lstrip(".").lower(), "application/octet-stream")
+    return FileResponse(
+        cover_path,
+        media_type=media_type,
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
 
 
 @router.delete("/{doc_id}", status_code=204)

@@ -11,6 +11,7 @@ routing (`#/doc/<id>`) works on a hard reload too.
 
 from __future__ import annotations
 
+import asyncio
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -22,7 +23,7 @@ from starlette.middleware.gzip import GZipMiddleware
 
 from app.config import get_db_path, get_docs_dir, load_engine_configs
 from app.db import open_db
-from app.routers import audio, documents, engines, events, exports, settings
+from app.routers import audio, documents, engines, events, exports, library, settings
 from app.services import extraction
 from app.services.engines import EngineManager
 from app.services.events import EventBus
@@ -42,6 +43,12 @@ async def lifespan(app: FastAPI):
     # get it applied retroactively from their already-written text.json.
     await extraction.backfill_titles(app.state.db, get_docs_dir())
 
+    # One-off idempotent backfill: docs whose directory predates the
+    # cover-thumbnail feature get a cover.<ext> generated from their
+    # already-stored source.pdf/source.epub -- see backfill_covers'
+    # docstring for why this runs synchronously, before init_pool() below.
+    await extraction.backfill_covers(app.state.db, get_docs_dir())
+
     # One-off idempotent repair for chunks the synthesis guard mislabeled
     # `degraded` while it bounded duration against the source `text`
     # instead of `normalized_text` (see scheduler.py's GUARD_* comment).
@@ -60,8 +67,28 @@ async def lifespan(app: FastAPI):
     finally:
         await app.state.scheduler.stop()
         await app.state.engines.stop()
-        for task in list(app.state.background_tasks):
+        pending = [t for t in app.state.background_tasks if not t.done()]
+        for task in pending:
             task.cancel()
+        if pending:
+            # Cancelling a task that's currently `await`ing an
+            # ALREADY-RUNNING `loop.run_in_executor(pool, ...)` future
+            # (e.g. `run_extraction`'s cover-generation tail, see
+            # extraction.py -- it deliberately runs *after* a document is
+            # already marked ready, so it's very often still in flight
+            # right here) does NOT stop the underlying worker process:
+            # `concurrent.futures.Future.cancel()` only succeeds for a
+            # future that hasn't started yet, so the coroutine's
+            # CancelledError is only actually delivered once that future
+            # completes. Without giving pending tasks a chance to reach
+            # that point first, `extraction.shutdown_pool()`'s
+            # `wait=False` below abandons the still-running worker
+            # process outright -- a leak that (harmlessly in production,
+            # but consequentially under a test suite creating/tearing
+            # down a pool per test) accumulates orphaned worker
+            # processes. Bounded so a genuinely abandoned, still-slow
+            # pipeline run can't hang shutdown indefinitely.
+            await asyncio.wait(pending, timeout=10.0)
         extraction.shutdown_pool()
         await app.state.db.close()
 
@@ -89,6 +116,7 @@ app.include_router(audio.router)
 app.include_router(events.router)
 app.include_router(exports.router)
 app.include_router(settings.router)
+app.include_router(library.router)
 
 
 if STATIC_DIR.exists():

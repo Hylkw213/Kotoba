@@ -31,6 +31,13 @@ export interface Document {
   position_sentence_id: string | null;
   position_offset_s: number;
   total_words: number | null;
+  /** Whether a cover-art thumbnail was extracted for this document (see
+   * `GET /api/docs/{id}/cover`, `docCoverUrl` in `api/client.ts`) --
+   * `Library.tsx`'s grid points an `<img>` straight at that URL when this
+   * is `true`, falling back to a placeholder tile otherwise (or if the
+   * image itself still 404s/fails despite this flag -- don't trust it
+   * blindly, see that component's `onError` handler). */
+  has_cover: boolean;
 }
 
 export interface DocumentSettingsUpdate {
@@ -379,6 +386,13 @@ export interface Settings {
    * the running governor immediately on `PUT /api/settings`, not just
    * persisted. Mirrors `apps/api/app/models.py::Settings.vram_reserve_mb`. */
   vram_reserve_mb: number;
+  /** Filesystem path to a folder of PDF/EPUB books to browse (recursively
+   * scanned, no database), or `null` when not configured -- see
+   * `LibraryFolder.tsx` and `SettingsDialog.tsx`'s Library section. Must
+   * resolve under the host directory bind-mounted as `LIBRARY_MOUNT_DIR`;
+   * `PUT /api/settings` 400s with an actionable `detail` message
+   * otherwise. */
+  library_folder_path?: string | null;
 }
 
 export interface SettingsUpdate {
@@ -391,6 +405,35 @@ export interface SettingsUpdate {
   default_skip_front_matter?: boolean | null;
   gpu_mode?: GpuMode | null;
   vram_reserve_mb?: number | null;
+  /** Omit (or `undefined`) to leave unchanged; `""` clears it to `null`;
+   * a non-empty string is validated server-side (see `Settings.
+   * library_folder_path` above). */
+  library_folder_path?: string | null;
+}
+
+// ---- Local library folder import ----
+// Mirrors `apps/api/app/routers/library.py` (`GET /api/library/books`,
+// `GET /api/library/books/{id}/cover`, `POST /api/library/books/{id}
+// /import`) -- a plain recursive folder scan, no database. `id` is a
+// relative file path (may contain "/") -- treat it as an opaque id; see
+// `encodeLibraryBookId` in `api/client.ts` for the slash-safe URL encoding
+// this requires.
+
+export interface LibraryBook {
+  id: string;
+  title: string;
+  /** "EPUB" or "PDF". */
+  format: string;
+  has_cover: boolean;
+  /** Whether this book has already been imported into the library --
+   * `LibraryFolder.tsx` shows a disabled "Imported" state instead of an
+   * active Import button for these. */
+  already_imported: boolean;
+}
+
+export interface LibraryBooksResponse {
+  books: LibraryBook[];
+  total: number;
 }
 
 // ---- VRAM governor (`GET /api/gpu`) ----

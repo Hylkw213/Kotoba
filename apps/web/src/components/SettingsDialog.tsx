@@ -79,6 +79,15 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const [reserveSaving, setReserveSaving] = useState(false);
   const [reserveError, setReserveError] = useState<string | null>(null);
 
+  // Library folder path -- another live switch, same shape/pattern as
+  // `reserveDraft` above (seed once, commit on blur, own saving/error
+  // state, independent of the per-document-default Save button): `null`
+  // sentinel means "not yet seeded from `settings`" (distinct from the
+  // valid, seeded value `""` for an unconfigured library).
+  const [libraryPathDraft, setLibraryPathDraft] = useState<string | null>(null);
+  const [librarySaving, setLibrarySaving] = useState(false);
+  const [libraryError, setLibraryError] = useState<string | null>(null);
+
   useEscapeToClose(onClose);
 
   useEffect(() => {
@@ -131,6 +140,27 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     if (settings && reserveDraft === null) setReserveDraft(settings.vram_reserve_mb);
   }, [settings, reserveDraft]);
+
+  useEffect(() => {
+    if (settings && libraryPathDraft === null) {
+      setLibraryPathDraft(settings.library_folder_path ?? "");
+    }
+  }, [settings, libraryPathDraft]);
+
+  async function handleLibraryPathCommit(value: string): Promise<void> {
+    if (!settings || librarySaving) return;
+    const current = settings.library_folder_path ?? "";
+    if (value === current) return;
+    setLibrarySaving(true);
+    setLibraryError(null);
+    try {
+      await saveSettings({ library_folder_path: value });
+    } catch (err) {
+      setLibraryError(String(err));
+    } finally {
+      setLibrarySaving(false);
+    }
+  }
 
   async function handleReserveCommit(mb: number): Promise<void> {
     if (!settings || reserveSaving || mb === settings.vram_reserve_mb) return;
@@ -324,6 +354,39 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                     </div>
                   </div>
                 )}
+              </>
+            )}
+          </fieldset>
+
+          <fieldset className="settings-library-section">
+            <legend>Library</legend>
+            {!settings ? (
+              <p className="settings-loading">Loading…</p>
+            ) : (
+              <>
+                <label className="settings-label" htmlFor="settings-library-path">
+                  Library folder path
+                </label>
+                <input
+                  id="settings-library-path"
+                  type="text"
+                  className="settings-library-path-input"
+                  placeholder="/home/you/Books"
+                  value={libraryPathDraft ?? ""}
+                  disabled={librarySaving}
+                  onChange={(e) => setLibraryPathDraft(e.target.value)}
+                  onBlur={() => {
+                    if (libraryPathDraft != null) void handleLibraryPathCommit(libraryPathDraft);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                  }}
+                />
+                <p className="settings-library-caption">
+                  A local folder to browse for PDF/EPUB books. Must be inside the directory set as
+                  LIBRARY_MOUNT_DIR in .env — see README.
+                </p>
+                {libraryError && <div className="settings-error">{libraryError}</div>}
               </>
             )}
           </fieldset>

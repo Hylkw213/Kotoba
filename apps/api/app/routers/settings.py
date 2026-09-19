@@ -22,7 +22,9 @@ from __future__ import annotations
 import aiosqlite
 from fastapi import APIRouter, HTTPException, Request
 
+from app import config
 from app.models import Settings, SettingsUpdate
+from app.services import library_scan
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -38,6 +40,7 @@ def _row_to_settings(row: aiosqlite.Row) -> Settings:
         default_skip_front_matter=bool(row["default_skip_front_matter"]),
         gpu_mode=row["gpu_mode"],
         vram_reserve_mb=row["vram_reserve_mb"],
+        library_folder_path=row["library_folder_path"],
     )
 
 
@@ -110,6 +113,22 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         # (422 outside it); quantized to 0.1 here -- same rounding
         # `update_document_settings` applies to a document's own speed.
         fields["default_speed"] = round(update.default_speed, 1)
+
+    if update.library_folder_path is not None:
+        # Unlike every other field above, `None` isn't "leave unchanged"
+        # for THIS field the way it is for the rest of SettingsUpdate --
+        # see SettingsUpdate.library_folder_path's docstring: `""` clears
+        # it to NULL, any other non-empty string is validated (rejected at
+        # save time with a clear message, not silently stored) before being
+        # written verbatim.
+        if update.library_folder_path == "":
+            fields["library_folder_path"] = None
+        else:
+            try:
+                library_scan.resolve_library_path(update.library_folder_path, config.get_host_home_dir())
+            except library_scan.LibraryScanError as exc:
+                raise HTTPException(400, exc.detail)
+            fields["library_folder_path"] = update.library_folder_path
 
     if fields:
         set_clause = ", ".join(f"{k} = ?" for k in fields)

@@ -304,3 +304,39 @@
   color: var(--badge-extracting);
   font-weight: 600;
 }
+
+/* -- Library (library_folder_path) --------------------------------------- */
+
+.settings-library-section {
+  border: none;
+  padding: 0;
+  margin: 0 0 1rem;
+}
+
+.settings-library-section legend {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+  padding: 0;
+  margin-bottom: 0.4rem;
+}
+
+.settings-library-path-input {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 0.35rem;
+  padding: 0.4rem 0.55rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.85rem;
+}
+
+.settings-library-caption {
+  margin: 0.35rem 0 0;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
