@@ -539,25 +539,23 @@ class EngineManager:
                 await self._publish_governor_action(victim.id, reason)
 
     async def stop(self) -> None:
-        if self._poll_task is not None:
-            self._poll_task.cancel()
+        # Bounded waits: cancelling a task blocked in a running getaddrinfo
+        # (engine hostnames don't resolve outside compose) only cancels the
+        # coroutine, not the executor thread, and aclose() can then wait on
+        # it; harmless for one real shutdown, but a per-test EngineManager
+        # makes it hang the suite.
+        for task in (self._poll_task, self._shared_idle_task, self._vram_governor_task):
+            if task is None:
+                continue
+            task.cancel()
             try:
-                await self._poll_task
-            except (asyncio.CancelledError, Exception):
+                await asyncio.wait_for(task, timeout=5.0)
+            except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
                 pass
-        if self._shared_idle_task is not None:
-            self._shared_idle_task.cancel()
-            try:
-                await self._shared_idle_task
-            except (asyncio.CancelledError, Exception):
-                pass
-        if self._vram_governor_task is not None:
-            self._vram_governor_task.cancel()
-            try:
-                await self._vram_governor_task
-            except (asyncio.CancelledError, Exception):
-                pass
-        await self._client.aclose()
+        try:
+            await asyncio.wait_for(self._client.aclose(), timeout=5.0)
+        except (asyncio.TimeoutError, Exception):
+            pass
 
     # -- GPU-sharing mode ------------------------------------------------
 

@@ -4,7 +4,18 @@ process, persists `text.json`/`chunks.json`/`extract.log`, and updates the
 
 Process pool: a single module-level `ProcessPoolExecutor(max_workers=4)`,
 created in the app lifespan (`app/main.py`) so it's shared across requests
-and shut down cleanly on exit.
+and shut down cleanly on exit. Both the pool and the `Manager()` below are
+built with an explicit `multiprocessing.get_context("spawn")` instead of
+the platform default (`"fork"` on Linux) -- this process is long-lived and
+multi-threaded (asyncio's default executor, the progress-drain thread,
+aiosqlite's connection thread, etc.), and forking a multi-threaded process
+risks the forked child deadlocking if another thread held a lock (malloc
+arena, logging, ...) at the exact moment of `fork()`. `"forkserver"` was
+tried first (fork from a single-threaded helper instead of this process
+directly), but that helper is a long-lived singleton reused for every
+worker/`Manager` this process ever spawns, and it was still observed to
+hang under the test suite's rapid pool-create/destroy churn -- `spawn`
+has no such reused fork source, so it's the one that's actually safe.
 
 Progress bridging: `textpipe.pipeline.run`'s `progress_cb` is a plain
 synchronous callback invoked *inside the worker process* — it can't touch
@@ -71,12 +82,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import multiprocessing
 import shutil
 import time
 import uuid
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
-from multiprocessing import Manager
 from multiprocessing.managers import SyncManager
 from pathlib import Path
 from typing import Any
@@ -95,10 +106,11 @@ _manager: SyncManager | None = None
 
 def init_pool() -> None:
     global _pool, _manager
+    ctx = multiprocessing.get_context("spawn")
     if _pool is None:
-        _pool = ProcessPoolExecutor(max_workers=MAX_WORKERS)
+        _pool = ProcessPoolExecutor(max_workers=MAX_WORKERS, mp_context=ctx)
     if _manager is None:
-        _manager = Manager()
+        _manager = ctx.Manager()
 
 
 def shutdown_pool() -> None:
