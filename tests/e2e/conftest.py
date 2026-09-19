@@ -27,6 +27,8 @@ from typing import Iterator
 
 import pytest
 
+from helpers import scaled, scaled_ms
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BASE_URL = os.environ.get("BASE_URL", "http://localhost:8000").rstrip("/")
 
@@ -233,11 +235,11 @@ def uploaded_doc(page, base_url):
         assert pdf_path.exists(), f"missing sample PDF: {pdf_path}"
 
         page.goto(base_url)
-        page.wait_for_selector("#upload-input", state="attached", timeout=15_000)
+        page.wait_for_selector("#upload-input", state="attached", timeout=scaled_ms(15_000))
         page.set_input_files("#upload-input", str(pdf_path))
 
         page.wait_for_function(
-            "() => window.location.hash.startsWith('#/doc/')", timeout=15_000
+            "() => window.location.hash.startsWith('#/doc/')", timeout=scaled_ms(15_000)
         )
         doc_id = page.evaluate("window.location.hash").replace("#/doc/", "")
         created.append(doc_id)
@@ -245,7 +247,7 @@ def uploaded_doc(page, base_url):
         page.wait_for_function(
             "() => !!document.querySelector('.player-bar-toggle') || "
             "!!document.querySelector('.reader-error')",
-            timeout=timeout_ms,
+            timeout=scaled_ms(timeout_ms),
         )
         error_el = page.query_selector(".reader-error")
         if error_el:
@@ -273,7 +275,7 @@ def doc_text(base_url):
 
 
 def wait_for_job_done(job_id: str, timeout_s: float = 300.0) -> dict:
-    deadline = time.monotonic() + timeout_s
+    deadline = time.monotonic() + scaled(timeout_s)
     job = None
     while time.monotonic() < deadline:
         job = _api_get(f"/api/jobs/{job_id}")

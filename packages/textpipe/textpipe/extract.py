@@ -282,9 +282,25 @@ def extract_document(
     PyMuPDF+Tesseract, so results agree either way).
     """
     pdf_path = str(pdf_path)
+    pdf_lang: str | None = None
     with pymupdf.open(pdf_path) as doc:
         toc_raw = doc.get_toc(simple=True)  # [[level, title, page], ...] 1-based page
         page_count = doc.page_count
+
+        # Try to extract /Lang from PDF catalog while doc is open
+        try:
+            lang_entry = doc.xref_get_key(doc.pdf_catalog(), "Lang")
+            if lang_entry:
+                typ, val = lang_entry
+                if typ == "string" and val:
+                    # Strip surrounding parens/quotes if present
+                    lang_str = str(val).strip("()")
+                    if lang_str:
+                        pdf_lang = lang_str
+        except Exception:
+            # If PDF is malformed or doesn't support xref_get_key, just skip
+            pass
+
         js = pymupdf4llm.to_json(
             doc,
             pages=pages,
@@ -319,6 +335,11 @@ def extract_document(
     toc = [(int(lvl), str(title), int(pg)) for lvl, title, pg in toc_raw]
     metadata = dict(data.get("metadata") or {})
     metadata["format"] = "pdf"
+
+    # Add PDF /Lang if we extracted it
+    if pdf_lang:
+        metadata["language"] = pdf_lang
+
     return RawDocument(
         page_count=page_count,
         pages=raw_pages,

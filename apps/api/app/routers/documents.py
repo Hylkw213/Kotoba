@@ -9,6 +9,7 @@ validates the upload, writes `source.pdf`/`source.epub` (see
 from __future__ import annotations
 
 import datetime
+import json
 import uuid
 import zipfile
 from pathlib import Path
@@ -19,7 +20,7 @@ from fastapi.responses import FileResponse, Response
 
 from app.config import get_docs_dir
 from app.models import ChunksResponse, Document, DocumentSettingsUpdate, PositionUpdate
-from app.services import audio_store
+from app.services import audio_store, koreader_format
 from app.services.background import track_acquire, track_background
 from app.services.extraction import delete_doc_dir, run_extraction, source_path
 
@@ -476,5 +477,70 @@ async def update_document_position(
         (update.position_sentence_id, update.position_offset_s, doc_id),
     )
     await db.commit()
+    row = await _fetch_doc_row(db, doc_id)
+    return _row_to_document(row)
+
+
+@router.get("/{doc_id}/koreader/export")
+async def export_document_koreader(doc_id: str, request: Request) -> Response:
+    """Export current document position as KOReader-compatible metadata.
+
+    Returns JSON in KOReader bookmark format that can be imported by
+    KOReader or used to resume reading in other audiobook apps.
+    """
+    db: aiosqlite.Connection = request.app.state.db
+    row = await _fetch_doc_row(db, doc_id)
+
+    metadata = await koreader_format.export_position_as_koreader(
+        db=db,
+        doc_id=doc_id,
+        doc_title=row["title"],
+        position_sentence_id=row["position_sentence_id"],
+        position_offset_s=row["position_offset_s"],
+    )
+
+    json_str = koreader_format.to_json(metadata)
+    return Response(
+        content=json_str,
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="koreader-{doc_id}.json"'},
+    )
+
+
+@router.post("/{doc_id}/koreader/import", response_model=Document)
+async def import_document_koreader(doc_id: str, request: Request) -> Document:
+    """Import position from KOReader-compatible metadata format.
+
+    Accepts JSON in KOReader bookmark format and updates the document's
+    current position to match the imported bookmark's position.
+    """
+    db: aiosqlite.Connection = request.app.state.db
+    await _fetch_doc_row(db, doc_id)
+
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(400, "invalid JSON in request body")
+
+    # Parse the KOReader metadata
+    metadata = koreader_format.from_json(json.dumps(body))
+    if metadata is None:
+        raise HTTPException(400, "invalid KOReader metadata format")
+
+    # Import the position
+    position_sentence_id, position_offset_s = await koreader_format.import_koreader_position(
+        db=db,
+        doc_id=doc_id,
+        koreader_data=body,
+    )
+
+    # Update the document position
+    if position_sentence_id is not None:
+        await db.execute(
+            "UPDATE documents SET position_sentence_id = ?, position_offset_s = ? WHERE id = ?",
+            (position_sentence_id, position_offset_s, doc_id),
+        )
+        await db.commit()
+
     row = await _fetch_doc_row(db, doc_id)
     return _row_to_document(row)

@@ -118,6 +118,10 @@ class DocumentText(BaseModel):
     page_count: int
     chapters: list[Chapter] = Field(default_factory=list)
     blocks: list[Block] = Field(default_factory=list)
+    # Canonical language tag (e.g., "en", "en-US", "es", "pt-BR") from
+    # normalize_language_tag, sourced from document metadata if available,
+    # otherwise detected from text content via heuristic stopword analysis.
+    language: str | None = None
 
 
 class PipelineOptions(BaseModel):

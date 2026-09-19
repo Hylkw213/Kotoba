@@ -34,6 +34,8 @@ from helpers import (
     voice_row,
     wait_for_engine_switch,
     wait_for_playback_state,
+    scaled,
+    scaled_ms,
 )
 
 pytestmark = pytest.mark.slow
@@ -172,13 +174,13 @@ def test_voice_upload_roundtrip(page, uploaded_doc, tmp_path):
         # upload name, which would never appear verbatim. The purge above
         # guarantees this is otherwise-unambiguous.
         row = None
-        deadline = time.monotonic() + 30.0
+        deadline = time.monotonic() + scaled(30.0)
         while time.monotonic() < deadline:
             try:
                 row = voice_row(card, "e2e")
                 break
             except AssertionError:
-                page.wait_for_timeout(300)
+                page.wait_for_timeout(scaled_ms(300))
         assert row is not None, "uploaded voice never appeared in the picker"
         badge = row.query_selector(".voice-badge")
         assert badge is not None and "uploaded" in badge.inner_text().lower(), "missing UPLOADED badge"
@@ -188,11 +190,11 @@ def test_voice_upload_roundtrip(page, uploaded_doc, tmp_path):
         delete_btn = row.query_selector(".voice-row-delete")
         assert delete_btn is not None
         delete_btn.click()
-        page.wait_for_timeout(200)
+        page.wait_for_timeout(scaled_ms(200))
         confirm_yes = card.query_selector('.voice-row-confirm button:has-text("Yes")')
         assert confirm_yes is not None, "delete confirmation not shown"
         confirm_yes.click()
-        page.wait_for_timeout(1500)
+        page.wait_for_timeout(scaled_ms(1500))
 
         with urllib.request.urlopen(f"{CHATTERBOX_URL}/voices", timeout=10) as resp:
             voices = json.loads(resp.read())
@@ -272,7 +274,7 @@ def test_engine_outage_recovers(page, uploaded_doc):
         stop = _docker_compose("stop engine-chatterbox")
         assert stop.returncode == 0, f"docker compose stop engine-chatterbox failed: {stop.stderr}"
 
-        deadline = time.monotonic() + 15.0
+        deadline = time.monotonic() + scaled(15.0)
         saw_friendly_reason = False
         last_banner: list[str] = []
         while time.monotonic() < deadline:
@@ -280,19 +282,19 @@ def test_engine_outage_recovers(page, uploaded_doc):
             if any("engine not reachable" in t for t in last_banner):
                 saw_friendly_reason = True
                 break
-            page.wait_for_timeout(500)
+            page.wait_for_timeout(scaled_ms(500))
         assert saw_friendly_reason, (
             f"StatusBanner never showed the friendly unreachable reason within 15s: {last_banner}"
         )
 
-        deadline = time.monotonic() + 40.0
+        deadline = time.monotonic() + scaled(40.0)
         left_plain_buffering = False
         last_state = (state_class(page), _state_text(page))
         while time.monotonic() < deadline:
             last_state = (state_class(page), _state_text(page))
             cls, text = last_state
             if "state-buffering" in cls and text.strip() == "Buffering — synthesizing…":
-                page.wait_for_timeout(1000)
+                page.wait_for_timeout(scaled_ms(1000))
                 continue
             left_plain_buffering = True
             break

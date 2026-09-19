@@ -12,6 +12,7 @@ import { PlayerBar } from "./PlayerBar";
 import { KeyboardShortcuts } from "./KeyboardShortcuts";
 import { PlayerProvider, usePlayer } from "../player/PlayerContext";
 import { ExportDialog } from "./ExportDialog";
+import { KOReaderSync } from "./KOReaderSync";
 
 /** Human labels for `extract.progress`'s `stage` (see `textpipe.pipeline.
  * run`'s `report()` calls) — the raw values are internal pipeline-phase
@@ -156,6 +157,7 @@ export function Reader() {
   const refreshSynthesisProgress = useReaderStore((s) => s.refreshSynthesisProgress);
 
   const [showExportDialog, setShowExportDialog] = useState(false);
+  const [showKOReaderSync, setShowKOReaderSync] = useState(false);
 
   const docId = currentDoc?.id ?? null;
   const synthesisProgress = useReaderStore((s) => (docId ? s.synthesisProgress[docId] : undefined));
@@ -246,7 +248,15 @@ export function Reader() {
             >
               Download audiobook
             </button>
+            <button
+              className="reader-download-button"
+              onClick={() => setShowKOReaderSync(!showKOReaderSync)}
+              title="Sync reading position with KOReader"
+            >
+              {showKOReaderSync ? "Hide" : "Show"} KOReader Sync
+            </button>
           </div>
+          {showKOReaderSync && <KOReaderSync />}
           <SynthesisStrip progress={synthesisProgress} engines={engines} />
           <ChapterNav chapters={text.chapters} activeChapterId={chapterId} chapterProgress={chapterProgress} />
         </div>

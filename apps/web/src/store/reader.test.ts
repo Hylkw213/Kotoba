@@ -44,6 +44,7 @@ function resetStore() {
     error: null,
     settings: null,
     synthesisProgress: {},
+    lastKOReaderSync: {},
   });
 }
 

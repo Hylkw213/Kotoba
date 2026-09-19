@@ -32,7 +32,7 @@ import urllib.request
 
 import pytest
 
-from helpers import ensure_engine_unloaded, engine_reachable, poll_until
+from helpers import ensure_engine_unloaded, engine_reachable, poll_until, scaled, scaled_ms
 
 KOKORO_URL = "http://localhost:8101"
 CHATTERBOX_URL = "http://localhost:8102"
@@ -84,15 +84,15 @@ def _run_test(page, base_url: str, console_errors: list[str], doc_id: str) -> No
     assert doc["engine_id"] == "kokoro" and doc["voice_id"] == "af_bella"
 
     page.goto(f"{base_url}/#/doc/{doc_id}")
-    page.wait_for_selector(".player-bar-toggle", timeout=15_000)
+    page.wait_for_selector(".player-bar-toggle", timeout=scaled_ms(15_000))
 
     page.click(".reader-download-button")
-    page.wait_for_selector(".export-dialog", timeout=5000)
+    page.wait_for_selector(".export-dialog", timeout=scaled_ms(5000))
     page.click('input[value="mp3"]')
     page.click(".export-start")
 
     # ProgressBar appears with a rate label once synthesis is under way.
-    page.wait_for_selector('[role="progressbar"]', timeout=10_000)
+    page.wait_for_selector('[role="progressbar"]', timeout=scaled_ms(10_000))
     rate_label_el = poll_until(
         lambda: page.query_selector(".progress-bar-rate"),
         lambda el: el is not None,
@@ -156,11 +156,11 @@ def _run_test(page, base_url: str, console_errors: list[str], doc_id: str) -> No
 
     # Wait for the resumed export to finish.
     done_row = None
-    for _ in range(300):
+    for _ in range(int(scaled(300))):
         done_row = page.query_selector(".exports-item-done")
         if done_row is not None:
             break
-        page.wait_for_timeout(1000)
+        page.wait_for_timeout(scaled_ms(1000))
     assert done_row is not None, "resumed export did not complete in time"
 
     download_link = done_row.query_selector(".exports-item-download")
@@ -185,7 +185,7 @@ def _run_test(page, base_url: str, console_errors: list[str], doc_id: str) -> No
 
     page.wait_for_function(
         "() => !document.querySelector('.exports-item-done')",
-        timeout=5000,
+        timeout=scaled_ms(5000),
     )
 
     # The cancelled row from earlier is still there; the finished one is gone.

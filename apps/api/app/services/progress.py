@@ -46,6 +46,7 @@ class ProgressTracker:
     def __init__(self, *, clock: Callable[[], float] | None = None) -> None:
         self._clock = clock or monotonic
         self.unit_label = "items"
+        self.weight_unit = "items"
         self._total_units = 0.0
         self._done_units = 0.0
         self._total_weight = 0.0
@@ -74,14 +75,19 @@ class ProgressTracker:
         unit_label: str = "items",
         *,
         total_weight: float | None = None,
+        weight_unit: str | None = None,
         stage: str = "running",
     ) -> None:
         """Begins (or restarts) tracking. `total_units` is the plain count
         (e.g. "12" chunks); `total_weight` is the weighted total
         `fraction`/`eta_s` are computed against (e.g. estimated total
         audio-seconds across all chunks) -- defaults to `total_units` when
-        omitted."""
+        omitted. `weight_unit` tracks what unit the weight is measured in
+        (e.g. "audio_s" for audio-seconds) -- used by `rate_label` to decide
+        whether to label "× realtime" or show a generic rate; defaults to
+        `unit_label` when omitted."""
         self.unit_label = unit_label
+        self.weight_unit = weight_unit if weight_unit is not None else unit_label
         self._total_units = total_units
         self._done_units = 0.0
         self._total_weight = total_weight if total_weight is not None else total_units
@@ -122,7 +128,9 @@ class ProgressTracker:
         message: str | None = None,
         *,
         total: float | None = None,
+        total_weight: float | None = None,
         unit: str | None = None,
+        weight_unit: str | None = None,
     ) -> None:
         """Switches to `stage` (and optional `message`).
 
@@ -142,7 +150,10 @@ class ProgressTracker:
         relabels `unit_label` to match (e.g. `"s"`) -- pass it whenever
         `total` is, since a leftover unit label from the prior stage would
         otherwise mislabel the new one; it can also be passed alone (no
-        `total`) to just relabel without resetting.
+        `total`) to just relabel without resetting. `total_weight` sets the
+        weighted total separately (defaults to `total` when omitted, so
+        e.g. tracking chunks but weighting by audio-seconds). `weight_unit`
+        tracks what unit the weight is measured in.
 
         `elapsed_s` is deliberately NOT reset here -- it stays anchored to
         the job's overall `start()`, so it keeps growing across stage
@@ -167,11 +178,13 @@ class ProgressTracker:
         if total is not None:
             self._total_units = total
             self._done_units = 0.0
-            self._total_weight = total
+            self._total_weight = total_weight if total_weight is not None else total
             self._done_weight = 0.0
             self._recent.clear()
         if unit is not None:
             self.unit_label = unit
+        if weight_unit is not None:
+            self.weight_unit = weight_unit
 
     # -- read-only state -----------------------------------------------
 
@@ -232,7 +245,9 @@ class ProgressTracker:
         r = self.rate
         if r is None:
             return None
-        if self.unit_label in ("audio_s", "s", "seconds"):
+        # Check weight_unit first (explicit indicator of weight semantics),
+        # then unit_label (backward compat for code that doesn't set weight_unit).
+        if self.weight_unit in ("audio_s", "s", "seconds") or self.unit_label in ("audio_s", "s", "seconds"):
             return f"{r:.1f}× realtime"
         return f"{r:.2f} {self.unit_label}/s"
 

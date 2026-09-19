@@ -14,12 +14,28 @@ automated testing purposes.
 from __future__ import annotations
 
 import json
+import os
 import time
 import urllib.error
 import urllib.request
 from typing import Callable, TypeVar
 
 T = TypeVar("T")
+
+# Multiplier for every wait in this suite. The defaults were tuned on a GPU
+# (~45x realtime); a CPU-only host synthesizes ~2.5x realtime, so e.g.
+# E2E_TIMEOUT_SCALE=8 there. Applies to seconds- and ms-based waits alike.
+TIMEOUT_SCALE = float(os.environ.get("E2E_TIMEOUT_SCALE", "1"))
+
+
+def scaled(seconds: float) -> float:
+    """Scale a timeout value in seconds by TIMEOUT_SCALE."""
+    return seconds * TIMEOUT_SCALE
+
+
+def scaled_ms(ms: int) -> int:
+    """Scale a timeout value in milliseconds by TIMEOUT_SCALE."""
+    return int(ms * TIMEOUT_SCALE)
 
 
 def state_class(page) -> str:
@@ -35,7 +51,7 @@ def playback_state(page) -> str:
 
 
 def wait_for_playback_state(page, expected: str, timeout_s: float = 10.0) -> None:
-    deadline = time.monotonic() + timeout_s
+    deadline = time.monotonic() + scaled(timeout_s)
     last = None
     while time.monotonic() < deadline:
         last = playback_state(page)
@@ -64,7 +80,7 @@ def poll_until(
     elapses. Returns the last-seen value either way -- callers assert on
     the return value so a timeout produces a useful failure message
     instead of a bare `TimeoutError`."""
-    deadline = time.monotonic() + timeout_s
+    deadline = time.monotonic() + scaled(timeout_s)
     value = get()
     while time.monotonic() < deadline:
         value = get()
@@ -80,7 +96,7 @@ def collect_distinct_words(page, seconds: float, limit: int | None = None) -> li
     highlighter only ever moves forward)."""
     words: list[str] = []
     last = None
-    deadline = time.monotonic() + seconds
+    deadline = time.monotonic() + scaled(seconds)
     while time.monotonic() < deadline:
         if limit is not None and len(words) >= limit:
             break
@@ -140,7 +156,7 @@ def wait_for_engine_switch(
         just that *some* engine (possibly still the old one) is
         `playing`.
     """
-    deadline = time.monotonic() + timeout_s
+    deadline = time.monotonic() + scaled(timeout_s)
     baseline_word = current_word_text(page)
 
     def remaining(min_s: float = 0.5) -> float:
@@ -185,7 +201,7 @@ def wait_for_engine_switch(
 
 def open_voice_picker(page) -> None:
     page.click(".player-bar-voice-picker")
-    page.wait_for_selector(".voice-picker", timeout=5000)
+    page.wait_for_selector(".voice-picker", timeout=scaled_ms(5000))
 
 
 def engine_card(page, name_substring: str):
@@ -200,7 +216,7 @@ def expand_engine_card(page, card) -> None:
     header = card.query_selector(".engine-card-header")
     if header.get_attribute("aria-expanded") != "true":
         header.click()
-        page.wait_for_timeout(300)
+        page.wait_for_timeout(scaled_ms(300))
 
 
 def voice_row(card, name_substring: str):
@@ -253,7 +269,7 @@ def unload_engine(url: str, timeout_s: float = 15.0) -> None:
         urllib.request.urlopen(req, timeout=timeout_s)
     except (urllib.error.URLError, OSError):
         return
-    deadline = time.monotonic() + timeout_s
+    deadline = time.monotonic() + scaled(timeout_s)
     while time.monotonic() < deadline:
         try:
             if not _engine_health(url).get("loaded"):

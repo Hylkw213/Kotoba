@@ -25,6 +25,15 @@ import type {
   SettingsUpdate,
   SynthesisProgress,
 } from "../api/types";
+import {
+  exportPositionAsJSON,
+  exportPositionAsLua,
+  importPositionFromJSON,
+  importPositionFromLua,
+  createPositionJsonBlob,
+  createPositionLuaBlob,
+  getPositionFilename,
+} from "../lib/koreaderFormat";
 
 export interface ExtractionProgress {
   stage: string;
@@ -90,6 +99,9 @@ export interface ReaderState {
    * convention `text`/`chunks` use. */
   synthesisProgress: Record<string, SynthesisProgress>;
 
+  /** KOReader sync: tracks last sync timestamp per document. */
+  lastKOReaderSync: Record<string, string>;
+
   loadLibrary: () => Promise<void>;
   uploadAndTrack: (file: File) => Promise<Document>;
   openDocument: (id: string) => Promise<void>;
@@ -115,6 +127,12 @@ export interface ReaderState {
    * means the next 10s interval / SSE-triggered refresh tries again) so
    * callers can fire this without their own try/catch. */
   refreshSynthesisProgress: (docId: string) => Promise<void>;
+
+  /** Export current position in KOReader JSON format and download it. */
+  exportToKOReader: (format: "json" | "lua") => Promise<void>;
+
+  /** Import a KOReader position from a JSON or Lua file and apply it. */
+  importFromKOReader: (file: File) => Promise<{ success: boolean; message: string }>;
 }
 
 export const useReaderStore = create<ReaderState>((set, get) => ({
@@ -132,6 +150,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   error: null,
   settings: null,
   synthesisProgress: {},
+  lastKOReaderSync: {},
 
   loadLibrary: async () => {
     set({ libraryLoading: true, error: null });
@@ -356,6 +375,105 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
       set((s) => ({ synthesisProgress: { ...s.synthesisProgress, [docId]: progress } }));
     } catch {
       // Transient poll failure -- next interval/SSE-triggered refresh retries.
+    }
+  },
+
+  exportToKOReader: async (format: "json" | "lua") => {
+    const state = get();
+    const doc = state.currentDoc;
+    const text = state.text;
+    if (!doc || !text) return;
+
+    try {
+      let blob: Blob;
+      let filename: string;
+
+      if (format === "json") {
+        const position = exportPositionAsJSON(
+          text,
+          state.chunks,
+          doc.title,
+          doc.position_sentence_id,
+          doc.position_offset_s,
+        );
+        blob = createPositionJsonBlob(position);
+        filename = getPositionFilename(doc.title, "json");
+      } else {
+        const luaText = exportPositionAsLua(
+          text,
+          state.chunks,
+          doc.title,
+          doc.position_sentence_id,
+          doc.position_offset_s,
+        );
+        blob = createPositionLuaBlob(luaText);
+        filename = getPositionFilename(doc.title, "lua");
+      }
+
+      // Trigger download
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      // Update last sync timestamp
+      set((s) => ({
+        lastKOReaderSync: { ...s.lastKOReaderSync, [doc.id]: new Date().toISOString() },
+      }));
+    } catch (err) {
+      set({ error: `Failed to export to KOReader: ${String(err)}` });
+    }
+  },
+
+  importFromKOReader: async (file: File) => {
+    const state = get();
+    const doc = state.currentDoc;
+    const text = state.text;
+    if (!doc || !text) {
+      return { success: false, message: "No document open" };
+    }
+
+    try {
+      const content = await file.text();
+      let importResult: { sentenceId: string | null; offsetS: number } | null = null;
+
+      if (file.name.endsWith(".json")) {
+        const data = JSON.parse(content);
+        importResult = importPositionFromJSON(text, state.chunks, data);
+      } else if (file.name.endsWith(".lua")) {
+        importResult = importPositionFromLua(text, content);
+      } else {
+        // Try JSON first, fall back to Lua
+        try {
+          const data = JSON.parse(content);
+          importResult = importPositionFromJSON(text, state.chunks, data);
+        } catch {
+          importResult = importPositionFromLua(text, content);
+        }
+      }
+
+      if (!importResult) {
+        return { success: false, message: "Could not parse position from file" };
+      }
+
+      // Apply the imported position
+      await get().updatePosition({
+        position_sentence_id: importResult.sentenceId,
+        position_offset_s: importResult.offsetS,
+      });
+
+      // Update last sync timestamp
+      set((s) => ({
+        lastKOReaderSync: { ...s.lastKOReaderSync, [doc.id]: new Date().toISOString() },
+      }));
+
+      return { success: true, message: "Position imported successfully" };
+    } catch (err) {
+      return { success: false, message: `Import failed: ${String(err)}` };
     }
   },
 }));

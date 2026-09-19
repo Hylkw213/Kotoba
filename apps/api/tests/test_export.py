@@ -609,6 +609,10 @@ async def test_export_publishes_encoding_and_decoding_progress_events(data_dir, 
         decoding = [e for e in progress_events if e["stage"] == "decoding"]
         assert decoding, "no 'decoding' stage export.progress events published"
         assert all(e["unit"] == "chunks" for e in decoding)
+        # Decoding events must report total matching the number of chunks (6 in this test)
+        assert all(e["total"] == 6 for e in decoding), [e["total"] for e in decoding]
+        # Final decoding event must show all chunks processed
+        assert decoding[-1]["done"] == decoding[-1]["total"]
 
         encoding = [e for e in progress_events if e["stage"] == "encoding"]
         assert encoding, "no 'encoding' stage export.progress events published"

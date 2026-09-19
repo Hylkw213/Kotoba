@@ -17,6 +17,7 @@ from . import clean, images, layout, ocr, sentences, structure
 from .chunk import chunk_block
 from .epub import extract_epub
 from .extract import Box, RawDocument, extract_document
+from .language import detect_language, normalize_language_tag
 from .types import Block, Chapter, Chunk, DocumentText, PipelineOptions, Sentence
 from .structure import ChapterSeed
 
@@ -390,11 +391,27 @@ def run(
 
     document_text_str = "\n\n".join(doc_text_parts)
 
+    # Detect or normalize language: prefer metadata, fallback to detection
+    detected_language = None
+    raw_language = (raw.metadata or {}).get("language")
+    if raw_language:
+        detected_language = normalize_language_tag(raw_language)
+    if not detected_language:
+        # Detect from content: use text from non-skippable blocks
+        content_parts = []
+        for block in blocks:
+            if not _should_skip_chunks(block.kind, opts):
+                content_parts.append(block.text)
+        if content_parts:
+            content_text = "\n\n".join(content_parts)
+            detected_language = detect_language(content_text)
+
     document_text = DocumentText(
         title=title,
         page_count=raw.page_count,
         chapters=chapters,
         blocks=blocks,
+        language=detected_language,
     )
 
     chunks: list[Chunk] = []
