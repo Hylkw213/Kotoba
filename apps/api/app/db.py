@@ -120,14 +120,17 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
         #   Foundation.epub"), stored as TEXT like every other id column in
         #   this schema. Nullable: NULL for every document that didn't come
         #   from a library import (every pre-existing document, and every
-        #   plain upload from here on); non-NULL only for documents created
-        #   via `POST /api/library/books/{id}/import`, which uses it to
-        #   detect and reject a duplicate re-import.
+        #   plain upload from here on); non-NULL for a document auto-
+        #   imported by a library sync (originally `POST /api/library/
+        #   books/{id}/import`'s manual per-book step at the time this
+        #   migration was written, since replaced by `POST /api/library/
+        #   sync` -- see app/services/library_sync.py), which uses it to
+        #   skip a book that's already been imported on a later sync.
         #
         # The accompanying index (idx_documents_library_book_id, see
-        # schema.sql) backs the "already_imported" lookup in
-        # `GET /api/library/books`, which checks many ids at once against
-        # a folder that can hold thousands of files.
+        # schema.sql) backs that "already imported?" lookup, which checks
+        # many ids at once against a folder that can hold thousands of
+        # files.
         await conn.execute("ALTER TABLE settings ADD COLUMN library_folder_path TEXT")
         await conn.execute("ALTER TABLE documents ADD COLUMN library_book_id TEXT")
         await conn.execute(

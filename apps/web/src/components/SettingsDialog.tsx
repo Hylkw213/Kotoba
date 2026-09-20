@@ -56,6 +56,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const engines = useReaderStore((s) => s.engines);
   const loadSettings = useReaderStore((s) => s.loadSettings);
   const saveSettings = useReaderStore((s) => s.saveSettings);
+  const loadLibrary = useReaderStore((s) => s.loadLibrary);
 
   const [draft, setDraft] = useState<SettingsDraft | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -155,6 +156,20 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     setLibraryError(null);
     try {
       await saveSettings({ library_folder_path: value });
+      if (value !== "") {
+        // A newly configured (or changed) folder is auto-imported right
+        // away rather than waiting for the user to find the "Rescan
+        // folder" button in the Library tab -- best-effort: a sync
+        // failure here (e.g. a transient fs error) doesn't fail the path
+        // save itself, since the Library tab's own Rescan button covers
+        // retrying.
+        try {
+          await api.syncLibrary();
+        } catch {
+          // ignore -- see comment above
+        }
+        await loadLibrary();
+      }
     } catch (err) {
       setLibraryError(String(err));
     } finally {
@@ -383,8 +398,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                   }}
                 />
                 <p className="settings-library-caption">
-                  A local folder to browse for PDF/EPUB books. Must be inside the directory set as
-                  LIBRARY_MOUNT_DIR in .env — see README.
+                  A local folder of PDF/EPUB books to auto-import into the Library tab. Must be
+                  inside the directory set as LIBRARY_MOUNT_DIR in .env — see README.
                 </p>
                 {libraryError && <div className="settings-error">{libraryError}</div>}
               </>

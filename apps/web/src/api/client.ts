@@ -11,7 +11,7 @@ import type {
   ExportRequest,
   GpuStatus,
   Job,
-  LibraryBooksResponse,
+  LibrarySyncResult,
   PositionUpdate,
   Settings,
   SettingsUpdate,
@@ -121,8 +121,8 @@ export function docImageUrl(docId: string, imagePath: string | null | undefined)
 }
 
 /** Just the URL -- point an `<img>` straight at it (same pattern as
- * `libraryCoverUrl`), don't fetch-and-blob it. 404s (no cover) are handled
- * by the `<img>`'s own `onError` in `Library.tsx`. */
+ * `enginePreviewUrl`/`exportDownloadUrl`), don't fetch-and-blob it. 404s
+ * (no cover) are handled by the `<img>`'s own `onError` in `Library.tsx`. */
 export function docCoverUrl(docId: string): string {
   return `/api/docs/${encodeURIComponent(docId)}/cover`;
 }
@@ -288,54 +288,16 @@ export function updateSettings(update: SettingsUpdate): Promise<Settings> {
   });
 }
 
-// ---- Local library folder import ----
+// ---- Library folder auto-import ("sync") ----
 
-/** `LibraryBook.id` is a relative file path and MAY contain `/` (e.g.
- * "Sub/Folder/Book.epub") -- encoding the whole id as one path segment
- * would turn those into literal `%2F`, which the backend's `:path` route
- * does NOT decode back to a slash, so the request 404s. Encode each
- * segment individually instead and rejoin with `/`, which both URL
- * builders below share so this can't drift between them. */
-export function encodeLibraryBookId(id: string): string {
-  return id.split("/").map(encodeURIComponent).join("/");
-}
-
-/** `GET /api/library/books` -- `q` is an optional search string; `limit`/
- * `offset` page through results (defaults 100/0, same as the API). A 400
+/** `POST /api/library/sync` -- scans the configured library folder and
+ * imports every not-yet-imported PDF/EPUB it finds (see `LibraryTab.tsx`'s
+ * "Rescan folder" button and `SettingsDialog.tsx`'s post-save sync). A 400
  * (library not configured/not resolvable) surfaces via the thrown
  * `ApiError`'s `.message` (the server's `detail`), same as every other
- * endpoint here -- `LibraryFolder.tsx` shows it with a link to Settings. */
-export function getLibraryBooks(params: {
-  q?: string;
-  limit?: number;
-  offset?: number;
-}): Promise<LibraryBooksResponse> {
-  const qs = new URLSearchParams();
-  if (params.q) qs.set("q", params.q);
-  if (params.limit != null) qs.set("limit", String(params.limit));
-  if (params.offset != null) qs.set("offset", String(params.offset));
-  const query = qs.toString();
-  return request<LibraryBooksResponse>(`/api/library/books${query ? `?${query}` : ""}`);
-}
-
-/** Just the URL -- point an `<img>` straight at it (same pattern as
- * `enginePreviewUrl`/`exportDownloadUrl`/`docCoverUrl`), don't
- * fetch-and-blob it. 404s (no cover) are handled by the `<img>`'s own
- * `onError` in `LibraryFolder.tsx`. */
-export function libraryCoverUrl(bookId: string): string {
-  return `/api/library/books/${encodeLibraryBookId(bookId)}/cover`;
-}
-
-/** `POST /api/library/books/{id}/import` -- returns the created `Document`
- * (identical shape to `uploadDocument`'s). A 409 ("already imported") and
- * a 400 both surface via the thrown `ApiError`, same convention as every
- * other mutating call here -- `LibraryFolder.tsx` treats a 409
- * specifically as success-ish (the doc already exists) by checking
- * `err.status === 409`. */
-export function importLibraryBook(bookId: string): Promise<Document> {
-  return request<Document>(`/api/library/books/${encodeLibraryBookId(bookId)}/import`, {
-    method: "POST",
-  });
+ * endpoint here. */
+export function syncLibrary(): Promise<LibrarySyncResult> {
+  return request<LibrarySyncResult>("/api/library/sync", { method: "POST" });
 }
 
 // ---- Synthesis coverage ----

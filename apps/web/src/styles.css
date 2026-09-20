@@ -345,14 +345,14 @@ body.is-resizing * {
 
 /* ---- library ---- */
 
-/* Wraps a sidebar tab's own fixed-height top bit (nothing for "My Books"
- * today; the search input for "Library", see `.libraryfolder-search-input`
- * below) plus the `.library`/`.library-empty`/`.libraryfolder-empty-*`
- * scrollable content below it -- a flex column (itself `flex: 1` inside
- * `.sidebar`'s own column layout, `min-height: 0` so the scrollable child's
- * own `overflow-y: auto` scrolls instead of the whole sidebar growing).
- * Shared by both `Library.tsx`'s wrapper in `App.tsx` and
- * `LibraryFolder.tsx`'s own root. */
+/* Wraps a sidebar tab's own fixed-height top bit (nothing for "Documents"
+ * today; the search+rescan toolbar for "Library", see
+ * `.library-tab-toolbar` below) plus the `.library`/`.library-empty`/
+ * `.library-tab-*` scrollable content below it -- a flex column (itself
+ * `flex: 1` inside `.sidebar`'s own column layout, `min-height: 0` so the
+ * scrollable child's own `overflow-y: auto` scrolls instead of the whole
+ * sidebar growing). Shared by both `Library.tsx`'s wrapper in `App.tsx`
+ * and `LibraryTab.tsx`'s own root. */
 .library-panel {
   flex: 1;
   min-height: 0;
@@ -417,10 +417,10 @@ body.is-resizing * {
   object-fit: cover;
 }
 
-/* Plain bordered-box placeholder for a book with no cover -- shared by
- * `Library.tsx` (already-uploaded documents) and `LibraryFolder.tsx`
- * (folder-browsed books) via `CoverThumb.tsx`, so "no cover" only has one
- * look anywhere in the app. */
+/* Plain bordered-box placeholder for a book with no cover -- rendered by
+ * every `Library.tsx` grid tile (both the "Documents" and "Library"
+ * sidebar tabs) via `CoverThumb.tsx`, so "no cover" only has one look
+ * anywhere in the app. */
 .library-item-cover-placeholder {
   background: var(--bg);
 }
@@ -543,7 +543,7 @@ body.is-resizing * {
   border-color: var(--danger);
 }
 
-/* ---- sidebar tabs ("My Books" / "Library") ---- */
+/* ---- sidebar tabs ("Documents" / "Library") ---- */
 
 .sidebar-tabs {
   flex-shrink: 0;
@@ -577,23 +577,62 @@ body.is-resizing * {
   font-weight: 600;
 }
 
-/* ---- "Library" tab (LibraryFolder.tsx -- folder-scanned books) ---- */
+/* ---- "Library" tab (LibraryTab.tsx -- the auto-imported library folder) ---- */
 
-.libraryfolder-search-input {
-  display: block;
+.library-tab-toolbar {
   flex-shrink: 0;
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
   box-sizing: border-box;
   width: calc(100% - 1.2rem);
   margin: 0 0.6rem 0.6rem;
 }
 
-.libraryfolder-empty-message {
+.library-tab-search-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.library-tab-rescan {
+  flex-shrink: 0;
+  padding: 0.35rem 0.6rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.library-tab-rescan:hover {
+  border-color: var(--text-muted);
+}
+
+.library-tab-rescan:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.library-tab-sync-message {
+  margin: 0 0.6rem 0.6rem;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.library-tab-sync-error {
+  margin: 0 0.6rem 0.6rem;
+  color: var(--danger);
+  font-size: 0.78rem;
+}
+
+.library-tab-message {
   margin: 0.5rem 0.75rem;
   color: var(--text-muted);
   font-size: 0.85rem;
 }
 
-.libraryfolder-empty-state {
+.library-tab-empty-state {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -601,7 +640,7 @@ body.is-resizing * {
   margin: 0.25rem 0.75rem;
 }
 
-.libraryfolder-open-settings {
+.library-tab-open-settings {
   padding: 0.35rem 0.65rem;
   border-radius: 6px;
   border: 1px solid var(--border);
@@ -610,75 +649,8 @@ body.is-resizing * {
   font-size: 0.82rem;
 }
 
-.libraryfolder-open-settings:hover {
+.library-tab-open-settings:hover {
   border-color: var(--text-muted);
-}
-
-/* A browsable (not-yet-imported) tile -- same box/cover/info layout as
- * `.library-item` (the "My Books" tile), but not clickable as a whole (no
- * "open this document" action here, just the explicit Import button below),
- * so it skips that class's pointer cursor and hover/active selection
- * highlight. */
-.libraryfolder-tile {
-  cursor: default;
-}
-
-.libraryfolder-tile:hover .library-item-cover-wrap {
-  box-shadow: none;
-}
-
-.libraryfolder-import-button {
-  align-self: flex-start;
-  margin-top: 0.15rem;
-  padding: 0.25rem 0.6rem;
-  border-radius: 6px;
-  border: none;
-  background: var(--accent);
-  color: var(--accent-contrast);
-  font-size: 0.72rem;
-  font-weight: 600;
-}
-
-.libraryfolder-import-button:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.libraryfolder-imported-badge {
-  align-self: flex-start;
-  margin-top: 0.15rem;
-  padding: 0.2rem 0.5rem;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  color: var(--text-muted);
-  font-size: 0.68rem;
-}
-
-.libraryfolder-row-error {
-  font-size: 0.68rem;
-  color: var(--danger);
-}
-
-.libraryfolder-load-more {
-  flex-shrink: 0;
-  display: block;
-  width: calc(100% - 1.2rem);
-  margin: 0 0.6rem 0.6rem;
-  padding: 0.5rem;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
-  font-size: 0.85rem;
-}
-
-.libraryfolder-load-more:hover {
-  border-color: var(--text-muted);
-}
-
-.libraryfolder-load-more:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
 }
 
 /* ---- reader ---- */

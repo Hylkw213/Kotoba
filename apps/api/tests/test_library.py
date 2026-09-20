@@ -1,12 +1,13 @@
-"""`app/services/library_scan.py` (plain-folder scan, no external catalog)
-and `/api/library` end to end.
+"""`app/services/library_scan.py` (plain-folder scan, no external catalog),
+`app/services/library_sync.py` (the actual auto-import), and `/api/library`
+end to end.
 
 `run_extraction` is monkeypatched to a trivial fake (same approach as
 `test_documents_epub.py::fake_extraction` / `test_covers.py`) for the
-import-endpoint tests, so they don't depend on the real textpipe pipeline
-or the extraction process pool -- these tests exercise the library-scan-
-specific code (folder resolution, filesystem walk, the import/duplicate/
-cover endpoints), not extraction itself.
+sync tests, so they don't depend on the real textpipe pipeline or the
+extraction process pool -- these tests exercise the library-scan/sync-
+specific code (folder resolution, filesystem walk, the sync endpoint and
+its idempotency/error handling), not extraction itself.
 """
 
 from __future__ import annotations
@@ -14,13 +15,15 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import shutil
 import zipfile
 from pathlib import Path
 
+import httpx
 import pytest
 
 from app.routers import documents as documents_router
-from app.services import library_scan
+from app.services import library_scan, library_sync
 
 
 def _build_epub_bytes() -> bytes:
@@ -72,6 +75,13 @@ def _make_library(root: Path) -> Path:
     return root
 
 
+LIBRARY_BOOK_IDS = {
+    "Fiction/Foundation.epub",
+    "Fiction/Series/Second Foundation.epub",
+    "Nonfiction/Report.PDF",
+}
+
+
 @pytest.fixture
 def library_root(tmp_path) -> Path:
     return _make_library(tmp_path / "my-library")
@@ -121,62 +131,24 @@ def test_resolve_library_path_not_a_directory(tmp_path):
 
 
 def test_scan_library_finds_nested_files_and_excludes_unsupported(library_root):
-    books = library_scan.scan_library(library_root, q=None, imported_ids=set())
-    ids = {b.id for b in books}
-    assert ids == {
-        "Fiction/Foundation.epub",
-        "Fiction/Series/Second Foundation.epub",
-        "Nonfiction/Report.PDF",
-    }
+    ids = set(library_scan.scan_library(library_root))
+    assert ids == LIBRARY_BOOK_IDS
     assert "notes.txt" not in ids
 
 
-def test_scan_library_format_and_title(library_root):
-    books = {b.id: b for b in library_scan.scan_library(library_root, q=None, imported_ids=set())}
-    assert books["Fiction/Foundation.epub"].format == "EPUB"
-    assert books["Fiction/Foundation.epub"].title == "Foundation"
-    assert books["Nonfiction/Report.PDF"].format == "PDF"
-    assert books["Nonfiction/Report.PDF"].title == "Report"
-
-
 def test_scan_library_case_insensitive_extension_match(library_root):
-    books = library_scan.scan_library(library_root, q=None, imported_ids=set())
-    assert any(b.id == "Nonfiction/Report.PDF" for b in books)
+    assert "Nonfiction/Report.PDF" in library_scan.scan_library(library_root)
 
 
-def test_scan_library_search_by_title_case_insensitive(library_root):
-    books = library_scan.scan_library(library_root, q="foundation", imported_ids=set())
-    ids = {b.id for b in books}
-    assert ids == {"Fiction/Foundation.epub", "Fiction/Series/Second Foundation.epub"}
+def test_scan_library_sorted_case_insensitively(library_root):
+    ids = library_scan.scan_library(library_root)
+    assert ids == sorted(ids, key=str.lower)
 
 
-def test_scan_library_search_no_match(library_root):
-    assert library_scan.scan_library(library_root, q="no such title anywhere", imported_ids=set()) == []
-
-
-def test_scan_library_already_imported(library_root):
-    books = {
-        b.id: b
-        for b in library_scan.scan_library(
-            library_root, q=None, imported_ids={"Fiction/Foundation.epub"}
-        )
-    }
-    assert books["Fiction/Foundation.epub"].already_imported is True
-    assert books["Nonfiction/Report.PDF"].already_imported is False
-
-
-def test_scan_library_sorted_by_title(library_root):
-    books = library_scan.scan_library(library_root, q=None, imported_ids=set())
-    titles = [b.title for b in books]
-    assert titles == sorted(titles, key=str.lower)
-
-
-def test_scan_library_has_cover_optimistically_true(library_root):
-    """See scan_library's docstring: has_cover is reported True without
-    actually rendering anything during a list scan -- the cover endpoint
-    is the source of truth and 404s gracefully if there's really none."""
-    books = library_scan.scan_library(library_root, q=None, imported_ids=set())
-    assert all(b.has_cover is True for b in books)
+def test_scan_library_empty_folder(tmp_path):
+    empty = tmp_path / "empty-library"
+    empty.mkdir()
+    assert library_scan.scan_library(empty) == []
 
 
 # ---- resolve_book_path (path-traversal defense) --------------------------
@@ -214,7 +186,7 @@ def test_resolve_book_path_rejects_empty_id(library_root):
         library_scan.resolve_book_path(library_root, "")
 
 
-# ---- router: fake extraction (import tests don't need the real pipeline) --
+# ---- fake extraction (sync tests don't need the real pipeline) -----------
 
 
 async def _fake_run_extraction(*, db, bus, doc_id, doc_dir, source_file_path, opts_dict):
@@ -247,139 +219,139 @@ async def _configure_library(client, monkeypatch, library_root, tmp_path) -> Non
     assert r.status_code == 200, r.text
 
 
-# ---- router: GET /api/library/books --------------------------------------
+async def _wait_until_all_ready(client) -> list[dict]:
+    docs: list[dict] = []
+    for _ in range(50):
+        r = await client.get("/api/docs")
+        docs = r.json()
+        if docs and all(d["status"] == "ready" for d in docs):
+            break
+        await asyncio.sleep(0.05)
+    return docs
 
 
-async def test_list_books_endpoint_not_configured_400(client):
-    r = await client.get("/api/library/books")
+# ---- router: POST /api/library/sync ---------------------------------------
+
+
+async def test_sync_library_not_configured_400(client):
+    r = await client.post("/api/library/sync")
     assert r.status_code == 400
     assert "not configured" in r.json()["detail"].lower()
 
 
-async def test_list_books_endpoint_unresolvable_400(client, monkeypatch, library_root, tmp_path):
+async def test_sync_library_unresolvable_400(client, monkeypatch, library_root, tmp_path):
     await _configure_library(client, monkeypatch, library_root, tmp_path)
     monkeypatch.delenv("HOST_HOME", raising=False)
-    r = await client.get("/api/library/books")
+    r = await client.post("/api/library/sync")
     assert r.status_code == 400
     assert "HOST_HOME" in r.json()["detail"]
 
 
-async def test_list_books_endpoint_happy(client, monkeypatch, library_root, tmp_path):
+async def test_sync_library_not_a_directory_400(client, monkeypatch, library_root, tmp_path):
     await _configure_library(client, monkeypatch, library_root, tmp_path)
-    r = await client.get("/api/library/books")
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["total"] == 3
-    ids = {b["id"] for b in body["books"]}
-    assert ids == {
-        "Fiction/Foundation.epub",
-        "Fiction/Series/Second Foundation.epub",
-        "Nonfiction/Report.PDF",
-    }
-
-
-async def test_list_books_endpoint_search_and_pagination(client, monkeypatch, library_root, tmp_path):
-    await _configure_library(client, monkeypatch, library_root, tmp_path)
-    r = await client.get("/api/library/books", params={"q": "foundation"})
-    assert r.status_code == 200
-    assert r.json()["total"] == 2
-
-    r = await client.get("/api/library/books", params={"limit": 1, "offset": 0})
-    assert r.status_code == 200
-    assert r.json()["total"] == 3
-    assert len(r.json()["books"]) == 1
-
-
-# ---- router: GET /api/library/books/{id:path}/cover -----------------------
-
-
-async def test_cover_endpoint_pdf_renders_real_bytes(client, monkeypatch, library_root, tmp_path):
-    await _configure_library(client, monkeypatch, library_root, tmp_path)
-    r = await client.get("/api/library/books/Nonfiction/Report.PDF/cover")
-    assert r.status_code == 200, r.text
-    assert r.headers["content-type"] == "image/png"
-    assert r.content[:8] == b"\x89PNG\r\n\x1a\n"
-
-
-async def test_cover_endpoint_epub_with_no_cover_404(client, monkeypatch, library_root, tmp_path):
-    """Our minimal fixture EPUB has no cover metadata/property/image at
-    all -- extract_epub_cover legitimately finds nothing."""
-    await _configure_library(client, monkeypatch, library_root, tmp_path)
-    r = await client.get("/api/library/books/Fiction/Foundation.epub/cover")
-    assert r.status_code == 404
-
-
-async def test_cover_endpoint_unknown_book_404(client, monkeypatch, library_root, tmp_path):
-    await _configure_library(client, monkeypatch, library_root, tmp_path)
-    r = await client.get("/api/library/books/Fiction/NoSuchBook.epub/cover")
-    assert r.status_code == 404
-
-
-async def test_cover_endpoint_not_configured_400(client):
-    r = await client.get("/api/library/books/Fiction/Foundation.epub/cover")
+    # The folder existed (and validated) when Settings saved it -- simulate
+    # it having since been replaced by a plain file.
+    shutil.rmtree(library_root)
+    library_root.write_text("no longer a folder")
+    r = await client.post("/api/library/sync")
     assert r.status_code == 400
 
 
-# ---- router: POST /api/library/books/{id:path}/import ---------------------
-
-
-async def test_import_book_creates_document_and_triggers_extraction(
+async def test_sync_library_imports_every_book_including_nested(
     client, monkeypatch, library_root, tmp_path, fake_extraction
 ):
     await _configure_library(client, monkeypatch, library_root, tmp_path)
 
-    r = await client.post("/api/library/books/Fiction/Foundation.epub/import")
-    assert r.status_code == 201, r.text
-    doc = r.json()
-    assert doc["library_book_id"] == "Fiction/Foundation.epub"
-    assert doc["filename"] == "Foundation.epub"
-    doc_id = doc["id"]
+    r = await client.post("/api/library/sync")
+    assert r.status_code == 200, r.text
+    assert r.json() == {"imported": 3, "skipped": 0, "total": 3, "errors": 0}
 
-    for _ in range(50):
-        r = await client.get(f"/api/docs/{doc_id}")
-        if r.json()["status"] == "ready":
-            break
-        await asyncio.sleep(0.05)
-    assert r.json()["status"] == "ready", r.json()
-
-    from app.config import get_docs_dir
-
-    assert (get_docs_dir() / doc_id / "source.epub").exists()
+    docs = await _wait_until_all_ready(client)
+    assert len(docs) == 3
+    assert {d["library_book_id"] for d in docs} == LIBRARY_BOOK_IDS
+    assert {d["filename"] for d in docs} == {"Foundation.epub", "Second Foundation.epub", "Report.PDF"}
 
 
-async def test_import_book_duplicate_returns_409(client, monkeypatch, library_root, tmp_path, fake_extraction):
+async def test_sync_library_idempotent(client, monkeypatch, library_root, tmp_path, fake_extraction):
     await _configure_library(client, monkeypatch, library_root, tmp_path)
 
-    r = await client.post("/api/library/books/Fiction/Foundation.epub/import")
-    assert r.status_code == 201, r.text
-    doc_id = r.json()["id"]
+    r1 = await client.post("/api/library/sync")
+    assert r1.json() == {"imported": 3, "skipped": 0, "total": 3, "errors": 0}
+    await _wait_until_all_ready(client)
 
-    r = await client.post("/api/library/books/Fiction/Foundation.epub/import")
-    assert r.status_code == 409, r.text
-    assert r.json() == {"detail": "already imported", "doc_id": doc_id}
+    r2 = await client.post("/api/library/sync")
+    assert r2.json() == {"imported": 0, "skipped": 3, "total": 3, "errors": 0}
 
-
-async def test_import_book_unknown_id_400(client, monkeypatch, library_root, tmp_path):
-    await _configure_library(client, monkeypatch, library_root, tmp_path)
-    r = await client.post("/api/library/books/Fiction/NoSuchBook.epub/import")
-    assert r.status_code == 400
+    r = await client.get("/api/docs")
+    assert len(r.json()) == 3  # no duplicates
 
 
-async def test_import_book_not_configured_400(client):
-    r = await client.post("/api/library/books/Fiction/Foundation.epub/import")
-    assert r.status_code == 400
-
-
-async def test_import_book_rejects_path_traversal(client, monkeypatch, library_root, tmp_path):
-    """A crafted id trying to escape the library root must never succeed
-    (never a 201) -- accept either a clean 400 (resolve_book_path's own
-    rejection) or a 404 (if URL/route normalization already mangled the
-    request before it reached the handler); the one outcome that must
-    never happen is a successful import."""
+async def test_sync_library_skips_unreadable_entry_without_failing(
+    client, monkeypatch, library_root, tmp_path, fake_extraction
+):
     await _configure_library(client, monkeypatch, library_root, tmp_path)
 
-    secret = tmp_path / "outside-secret.txt"
-    secret.write_text("do not serve me")
+    original_copyfile = shutil.copyfile
 
-    r = await client.post("/api/library/books/../outside-secret.txt/import")
-    assert r.status_code != 201, r.text
+    def flaky_copyfile(src, dst):
+        if Path(src).name == "Foundation.epub":
+            raise OSError("simulated unreadable file")
+        return original_copyfile(src, dst)
+
+    monkeypatch.setattr(library_sync.shutil, "copyfile", flaky_copyfile)
+
+    r = await client.post("/api/library/sync")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body == {"imported": 2, "skipped": 0, "total": 3, "errors": 1}
+
+    docs = await _wait_until_all_ready(client)
+    assert len(docs) == 2
+    assert "Fiction/Foundation.epub" not in {d["library_book_id"] for d in docs}
+
+
+# ---- startup auto-sync (app/main.py's lifespan) ---------------------------
+
+
+async def test_startup_sync_noop_when_not_configured(client):
+    """The default fixture DB has no `library_folder_path` configured --
+    the `client` fixture already ran the lifespan to get here, so this is
+    just asserting no task was ever created."""
+    assert client.app.state.library_sync_task is None
+
+
+async def test_startup_sync_imports_when_configured(data_dir, monkeypatch, library_root, tmp_path):
+    """Unlike every other test here, the library folder must be configured
+    in the DB *before* the app's lifespan runs (the startup sync only
+    fires once, at lifespan entry) -- so this doesn't use the `client`
+    fixture (which already drives the lifespan before the test body runs);
+    it seeds the DB directly first, then drives the lifespan itself."""
+    monkeypatch.setenv("HOST_HOME", str(tmp_path))
+    monkeypatch.setattr(documents_router, "run_extraction", _fake_run_extraction)
+
+    from app.config import get_db_path
+    from app.db import open_db
+
+    seed_db = await open_db(get_db_path())
+    await seed_db.execute(
+        "UPDATE settings SET library_folder_path = ? WHERE id = 1", (str(library_root),)
+    )
+    await seed_db.commit()
+    await seed_db.close()
+
+    from app.main import app
+
+    async with app.router.lifespan_context(app):
+        assert app.state.library_sync_task is not None
+        await asyncio.wait_for(app.state.library_sync_task, timeout=10.0)
+
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
+            docs: list[dict] = []
+            for _ in range(50):
+                r = await ac.get("/api/docs")
+                docs = r.json()
+                if docs and all(d["status"] == "ready" for d in docs):
+                    break
+                await asyncio.sleep(0.05)
+            assert {d["library_book_id"] for d in docs} == LIBRARY_BOOK_IDS

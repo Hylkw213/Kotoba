@@ -58,10 +58,11 @@ class Document(BaseModel):
     position_offset_s: float = 0.0
     total_words: int | None = None
     # The imported file's path relative to the library folder root, set
-    # only for documents created via `POST /api/library/books/{id}/import`
-    # (see app/services/library_scan.py), NULL/None for every plain
-    # upload. Read-only passthrough: not required by the UI, just exposed
-    # so the frontend can tell where a doc came from if useful.
+    # only for documents auto-imported from the configured library folder
+    # (see app/services/library_sync.py -- via `POST /api/library/sync` or
+    # the startup sync in app/main.py's lifespan), NULL/None for every
+    # plain upload. The frontend uses this to split the sidebar's
+    # "Documents" (NULL) and "Library" (non-NULL) tabs (see App.tsx).
     library_book_id: str | None = None
     # Whether `GET /api/docs/{id}/cover` has an image to serve. Derived at
     # read time from `doc_dir.glob("cover.*")` (see `routers/documents.py::

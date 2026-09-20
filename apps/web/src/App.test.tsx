@@ -3,30 +3,77 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { SIDEBAR_WIDTH_KEY } from "./lib/panelResize";
+import type { Document, Settings } from "./api/types";
 
 /** `App.tsx` wires together a lot of real, store-backed components
  * (`Library`, `Upload`, `Reader`, `StatusBanner`, `SettingsDialog`) plus
- * live SSE subscriptions -- none of which this file cares about testing
- * (each has its own test file). This test is only about the sidebar's
- * "My Books"/"Library" tab switcher App.tsx itself owns, so every child
- * component and the SSE/store modules are replaced with light stand-ins
- * that just render an identifiable marker -- same "isolate the thing this
- * file actually tests" reasoning as mocking `usePlayerOptional`/
+ * live SSE subscriptions -- most of which this file doesn't care about
+ * (each has its own test file), so those are replaced with light
+ * stand-ins that just render an identifiable marker -- same "isolate the
+ * thing this file actually tests" reasoning as mocking `usePlayerOptional`/
  * `useReaderStore` elsewhere in this repo, just at the component boundary
  * instead of the store boundary since `App` itself has no store logic of
- * its own to exercise. */
+ * its own to exercise.
+ *
+ * `Library` is mocked too, but its own props are CAPTURED (not just
+ * stubbed) so this file can assert on the `filter` predicate `App.tsx`
+ * passes it for each tab, without needing `Library.tsx`'s own rendering
+ * logic (that's `Library.test.tsx`'s job). `LibraryTab` is left real
+ * (only its own dependencies -- the store and `api.syncLibrary` -- are
+ * mocked) since the "Rescan"/empty-state behavior this file is asked to
+ * cover IS that component's own logic.
+ */
+
+let mockDocuments: Document[] = [];
+let mockSettings: Settings | null = { ...baseSettings(), library_folder_path: null };
+const mockLoadLibrary = vi.fn();
+const mockLoadSettings = vi.fn();
+const mockSyncLibrary = vi.fn();
+// Stable references (module-level, not re-created per selector call) --
+// same contract a real zustand store has (action identities don't change
+// across renders). Getting this wrong matters here specifically: App.tsx's
+// own `useEffect(() => { loadLibrary(); loadEngines(); }, [loadLibrary,
+// loadEngines])` would otherwise re-fire on every unrelated re-render
+// (e.g. switching sidebar tabs) if `loadEngines` were a fresh `vi.fn()`
+// each time, inflating `mockLoadLibrary`'s call count and making the
+// Rescan-button assertions below flaky.
+const mockOpenDocument = vi.fn();
+const mockCloseDocument = vi.fn();
+const mockOnExtractProgress = vi.fn();
+const mockOnExtractDone = vi.fn();
+const mockOnExtractFailed = vi.fn();
+const mockLoadEngines = vi.fn();
+const mockApplyEngineStatus = vi.fn();
+
+function baseSettings(): Settings {
+  return {
+    default_engine_id: "kokoro",
+    default_voice_id: "af_heart",
+    default_speed: 1.0,
+    default_skip_captions: false,
+    default_skip_footnotes: false,
+    default_skip_tables: false,
+    default_skip_front_matter: true,
+    gpu_mode: "full",
+    vram_reserve_mb: 4096,
+    library_folder_path: null,
+  };
+}
 
 vi.mock("./store/reader", () => ({
   useReaderStore: (selector: (s: Record<string, unknown>) => unknown) =>
     selector({
-      loadLibrary: vi.fn(),
-      openDocument: vi.fn(),
-      closeDocument: vi.fn(),
-      onExtractProgress: vi.fn(),
-      onExtractDone: vi.fn(),
-      onExtractFailed: vi.fn(),
-      loadEngines: vi.fn(),
-      applyEngineStatus: vi.fn(),
+      documents: mockDocuments,
+      settings: mockSettings,
+      loadLibrary: mockLoadLibrary,
+      loadSettings: mockLoadSettings,
+      openDocument: mockOpenDocument,
+      closeDocument: mockCloseDocument,
+      onExtractProgress: mockOnExtractProgress,
+      onExtractDone: mockOnExtractDone,
+      onExtractFailed: mockOnExtractFailed,
+      loadEngines: mockLoadEngines,
+      applyEngineStatus: mockApplyEngineStatus,
       engines: [],
       currentDocId: null,
       currentDoc: null,
@@ -39,17 +86,23 @@ vi.mock("./api/sse", () => ({
   globalEventsUrl: () => "/api/events",
 }));
 
+vi.mock("./api/client", () => ({
+  syncLibrary: (...args: unknown[]) => mockSyncLibrary(...args),
+}));
+
 vi.mock("./components/StatusBanner", () => ({
   StatusBanner: () => <div data-testid="status-banner" />,
 }));
 vi.mock("./components/Upload", () => ({
   Upload: () => <div data-testid="upload" />,
 }));
+
+let capturedLibraryProps: { filter?: (doc: Document) => boolean; emptyMessage?: string } | null = null;
 vi.mock("./components/Library", () => ({
-  Library: () => <div data-testid="library" />,
-}));
-vi.mock("./components/LibraryFolder", () => ({
-  LibraryFolder: () => <div data-testid="library-folder" />,
+  Library: (props: { filter?: (doc: Document) => boolean; emptyMessage?: string }) => {
+    capturedLibraryProps = props;
+    return <div data-testid="library" />;
+  },
 }));
 vi.mock("./components/Reader", () => ({
   Reader: () => <div data-testid="reader" />,
@@ -58,12 +111,45 @@ vi.mock("./components/SettingsDialog", () => ({
   SettingsDialog: () => <div data-testid="settings-dialog" />,
 }));
 
-describe("App sidebar tabs (My Books / Library)", () => {
+function testDoc(overrides: Partial<Document> = {}): Document {
+  return {
+    id: "doc-a",
+    title: "outline",
+    filename: "outline.pdf",
+    format: "pdf",
+    page_count: null,
+    status: "ready",
+    error: null,
+    created_at: "2026-09-08T12:00:00Z",
+    engine_id: null,
+    voice_id: null,
+    speed: 1,
+    skip_captions: false,
+    skip_footnotes: false,
+    skip_tables: false,
+    skip_front_matter: true,
+    position_sentence_id: null,
+    position_offset_s: 0,
+    total_words: null,
+    library_book_id: null,
+    has_cover: false,
+    ...overrides,
+  };
+}
+
+describe("App sidebar tabs (Documents / Library)", () => {
   let root: Root;
   let container: HTMLDivElement;
 
   beforeEach(() => {
     window.location.hash = "";
+    window.localStorage.clear();
+    mockDocuments = [];
+    mockSettings = baseSettings();
+    mockLoadLibrary.mockReset();
+    mockLoadSettings.mockReset();
+    mockSyncLibrary.mockReset();
+    capturedLibraryProps = null;
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -72,24 +158,24 @@ describe("App sidebar tabs (My Books / Library)", () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+    window.localStorage.clear();
   });
 
-  it('defaults to the "My Books" tab (upload + Library grid), with "Library" inactive', async () => {
+  it('defaults to the "Documents" tab (upload + Library grid), with "Library" inactive', async () => {
     await act(async () => {
       root.render(<App />);
     });
 
     expect(container.querySelector('[data-testid="upload"]')).toBeTruthy();
     expect(container.querySelector('[data-testid="library"]')).toBeTruthy();
-    expect(container.querySelector('[data-testid="library-folder"]')).toBeNull();
 
     const tabs = Array.from(container.querySelectorAll<HTMLButtonElement>(".sidebar-tab"));
-    expect(tabs.map((t) => t.textContent)).toEqual(["My Books", "Library"]);
+    expect(tabs.map((t) => t.textContent)).toEqual(["Documents", "Library"]);
     expect(tabs[0].classList.contains("active")).toBe(true);
     expect(tabs[1].classList.contains("active")).toBe(false);
   });
 
-  it('switching to the "Library" tab shows LibraryFolder and hides Upload/Library', async () => {
+  it('switching to the "Library" tab hides Upload and the Documents-tab Library grid', async () => {
     await act(async () => {
       root.render(<App />);
     });
@@ -101,31 +187,203 @@ describe("App sidebar tabs (My Books / Library)", () => {
       libraryTab.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     });
 
-    expect(container.querySelector('[data-testid="library-folder"]')).toBeTruthy();
     expect(container.querySelector('[data-testid="upload"]')).toBeNull();
-    expect(container.querySelector('[data-testid="library"]')).toBeNull();
     expect(libraryTab.classList.contains("active")).toBe(true);
+    // The unconfigured empty state (LibraryTab is real here) -- see the
+    // dedicated describe block below for its own assertions.
+    expect(container.querySelector(".library-tab-message")?.textContent).toBe(
+      "No library folder configured",
+    );
   });
 
-  it('switching back to "My Books" restores upload + Library and hides LibraryFolder', async () => {
+  it('switching back to "Documents" restores upload + the Library grid', async () => {
     await act(async () => {
       root.render(<App />);
     });
 
-    const [myBooksTab, libraryTab] = Array.from(
+    const [documentsTab, libraryTab] = Array.from(
       container.querySelectorAll<HTMLButtonElement>(".sidebar-tab"),
     );
     await act(async () => {
       libraryTab.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     });
     await act(async () => {
-      myBooksTab.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      documentsTab.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     });
 
     expect(container.querySelector('[data-testid="upload"]')).toBeTruthy();
     expect(container.querySelector('[data-testid="library"]')).toBeTruthy();
-    expect(container.querySelector('[data-testid="library-folder"]')).toBeNull();
-    expect(myBooksTab.classList.contains("active")).toBe(true);
+    expect(documentsTab.classList.contains("active")).toBe(true);
+  });
+
+  it("passes a filter to the Documents tab's Library grid that excludes library-imported documents", async () => {
+    await act(async () => {
+      root.render(<App />);
+    });
+
+    expect(capturedLibraryProps?.filter?.(testDoc({ library_book_id: null }))).toBe(true);
+    expect(capturedLibraryProps?.filter?.(testDoc({ library_book_id: "Fiction/Foundation.epub" }))).toBe(
+      false,
+    );
+  });
+
+  it("persists the selected tab to localStorage and restores it on remount", async () => {
+    expect(window.localStorage.getItem("panels.sidebarTab")).toBeNull();
+
+    await act(async () => {
+      root.render(<App />);
+    });
+    const libraryTab = Array.from(container.querySelectorAll<HTMLButtonElement>(".sidebar-tab")).find(
+      (t) => t.textContent === "Library",
+    )!;
+    await act(async () => {
+      libraryTab.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    });
+    expect(window.localStorage.getItem("panels.sidebarTab")).toBe("library");
+
+    // Fresh mount (simulates a reload) -- should come back on "Library".
+    act(() => root.unmount());
+    container.remove();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root.render(<App />);
+    });
+
+    const tabs = Array.from(container.querySelectorAll<HTMLButtonElement>(".sidebar-tab"));
+    const restoredLibraryTab = tabs.find((t) => t.textContent === "Library")!;
+    expect(restoredLibraryTab.classList.contains("active")).toBe(true);
+  });
+});
+
+describe("App Library tab (LibraryTab -- real component, store/api mocked)", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+
+  function switchToLibraryTab(): void {
+    const libraryTab = Array.from(container.querySelectorAll<HTMLButtonElement>(".sidebar-tab")).find(
+      (t) => t.textContent === "Library",
+    )!;
+    libraryTab.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  }
+
+  beforeEach(() => {
+    window.location.hash = "";
+    window.localStorage.clear();
+    mockDocuments = [];
+    mockSettings = baseSettings();
+    mockLoadLibrary.mockReset();
+    mockLoadSettings.mockReset();
+    mockSyncLibrary.mockReset();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    window.localStorage.clear();
+  });
+
+  it("shows the unconfigured empty state with an Open Settings button when no library_folder_path is set", async () => {
+    mockSettings = { ...baseSettings(), library_folder_path: null };
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      switchToLibraryTab();
+    });
+
+    expect(container.querySelector(".library-tab-message")?.textContent).toBe(
+      "No library folder configured",
+    );
+    const openSettingsButton = container.querySelector<HTMLButtonElement>(".library-tab-open-settings");
+    expect(openSettingsButton).toBeTruthy();
+
+    await act(async () => {
+      openSettingsButton?.click();
+    });
+    expect(container.querySelector('[data-testid="settings-dialog"]')).toBeTruthy();
+  });
+
+  it('clicking "Rescan folder" calls syncLibrary then loadLibrary', async () => {
+    mockSettings = { ...baseSettings(), library_folder_path: "/home/me/Books" };
+    const callOrder: string[] = [];
+    mockSyncLibrary.mockImplementation(async () => {
+      callOrder.push("sync");
+      return { imported: 3, skipped: 1, total: 4, errors: 0 };
+    });
+    mockLoadLibrary.mockImplementation(async () => {
+      callOrder.push("load");
+    });
+
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      switchToLibraryTab();
+    });
+
+    // `App.tsx`'s own mount effect (`loadLibrary()`/`loadEngines()`) also
+    // calls the same `loadLibrary` mock -- clear here so the assertions
+    // below are scoped to just the Rescan click.
+    mockSyncLibrary.mockClear();
+    mockLoadLibrary.mockClear();
+    callOrder.length = 0;
+
+    const rescanButton = container.querySelector<HTMLButtonElement>(".library-tab-rescan")!;
+    await act(async () => {
+      rescanButton.click();
+    });
+
+    expect(mockSyncLibrary).toHaveBeenCalledTimes(1);
+    expect(mockLoadLibrary).toHaveBeenCalledTimes(1);
+    expect(callOrder).toEqual(["sync", "load"]);
+    expect(container.querySelector(".library-tab-sync-message")?.textContent).toBe("Imported 3 new books");
+  });
+
+  it('shows an inline error when Rescan fails, without calling loadLibrary', async () => {
+    mockSettings = { ...baseSettings(), library_folder_path: "/home/me/Books" };
+    mockSyncLibrary.mockRejectedValue(new Error("disk error"));
+
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      switchToLibraryTab();
+    });
+    mockLoadLibrary.mockClear(); // scope the assertion below to the Rescan click, not App's mount effect
+
+    const rescanButton = container.querySelector<HTMLButtonElement>(".library-tab-rescan")!;
+    await act(async () => {
+      rescanButton.click();
+    });
+
+    expect(container.querySelector(".library-tab-sync-error")?.textContent).toBe("disk error");
+    expect(mockLoadLibrary).not.toHaveBeenCalled();
+  });
+
+  it("passes the no-books-found emptyMessage down to Library when configured but no search text", async () => {
+    // `Library` itself is mocked in this file (its own empty-state
+    // rendering is `Library.test.tsx`'s job) -- assert on the
+    // `emptyMessage` prop LibraryTab computed and passed down instead of
+    // on rendered DOM text.
+    mockSettings = { ...baseSettings(), library_folder_path: "/home/me/Books" };
+
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      switchToLibraryTab();
+    });
+
+    expect(capturedLibraryProps?.emptyMessage).toBe(
+      "No books found in /home/me/Books — add PDF/EPUB files there and Rescan.",
+    );
+    expect(capturedLibraryProps?.filter?.(testDoc({ library_book_id: "x.epub" }))).toBe(true);
+    expect(capturedLibraryProps?.filter?.(testDoc({ library_book_id: null }))).toBe(false);
   });
 });
 
@@ -136,6 +394,8 @@ describe("App sidebar divider (drag to resize)", () => {
   beforeEach(() => {
     window.location.hash = "";
     window.localStorage.clear();
+    mockDocuments = [];
+    mockSettings = baseSettings();
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);

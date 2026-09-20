@@ -27,7 +27,7 @@ export interface PanelSize {
   minOther: number;
 }
 
-/** The app sidebar ("My Books" / "Library" column). */
+/** The app sidebar ("Documents" / "Library" column). */
 export const SIDEBAR_SIZE: PanelSize = { initial: 280, min: 220, max: 480, minOther: 320 };
 /** The reader's chapter-nav column. */
 export const CHAPTER_NAV_SIZE: PanelSize = { initial: 220, min: 160, max: 480, minOther: 320 };

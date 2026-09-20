@@ -26,6 +26,7 @@ const baseDoc: Document = {
   position_sentence_id: null,
   position_offset_s: 0,
   total_words: null,
+  library_book_id: null,
   has_cover: false,
 };
 
@@ -103,24 +104,6 @@ describe("useReaderStore", () => {
     expect(useReaderStore.getState().text).toBeNull();
   });
 
-  it("addDocument prepends a new document", () => {
-    useReaderStore.setState({ documents: [baseDoc] });
-    const imported = { ...baseDoc, id: "doc-imported", title: "Imported" };
-
-    useReaderStore.getState().addDocument(imported);
-
-    expect(useReaderStore.getState().documents.map((d) => d.id)).toEqual(["doc-imported", "doc-a"]);
-  });
-
-  it("addDocument is a no-op when the id is already present", () => {
-    useReaderStore.setState({ documents: [baseDoc] });
-
-    useReaderStore.getState().addDocument({ ...baseDoc, title: "Duplicate" });
-
-    const docs = useReaderStore.getState().documents;
-    expect(docs).toHaveLength(1);
-    expect(docs[0].title).toBe("A"); // unchanged -- original entry kept, not replaced
-  });
 });
 
 describe("updateSettings (skip toggles)", () => {

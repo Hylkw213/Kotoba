@@ -15,13 +15,13 @@ import zipfile
 from pathlib import Path
 
 import aiosqlite
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 
 from app.config import get_docs_dir
 from app.models import ChunksResponse, Document, DocumentSettingsUpdate, PositionUpdate
 from app.services import audio_store, koreader_format
-from app.services.background import track_acquire, track_background
+from app.services.background import track_acquire, track_background, track_background_task
 from app.services.extraction import delete_doc_dir, run_extraction, source_path
 
 router = APIRouter(prefix="/api/docs", tags=["documents"])
@@ -164,7 +164,7 @@ async def upload_document(request: Request, file: UploadFile = File(...)) -> Doc
         await file.close()
 
     return await create_document_from_source(
-        request,
+        request.app,
         doc_id=doc_id,
         doc_dir=doc_dir,
         stored_source_path=stored_source_path,
@@ -173,7 +173,7 @@ async def upload_document(request: Request, file: UploadFile = File(...)) -> Doc
 
 
 async def create_document_from_source(
-    request: Request,
+    app: FastAPI,
     *,
     doc_id: str,
     doc_dir: Path,
@@ -185,15 +185,21 @@ async def create_document_from_source(
     `stored_source_path` (`doc_dir / 'source.<ext>'`), now make it a
     `documents` row and kick off extraction" -- used by `upload_document`
     above (after it finishes streaming+validating the uploaded file) and by
-    `routers/library.py`'s import endpoint (after it copies a file straight
-    off the scanned library folder; no need to re-validate a file that's
+    `services/library_sync.py`'s sync (after it copies a file straight off
+    the scanned library folder; no need to re-validate a file that's
     already sitting on disk there). Looks up the `settings` (id=1)
     defaults, INSERTs the `documents` row, and fires `run_extraction` as a
     background task -- exactly what `upload_document` always did.
+
+    Takes `app` rather than `Request` so a caller with no request of its
+    own (the library sync's startup background task, see `app/main.py`'s
+    lifespan) can call this too -- everything this function needs
+    (`app.state.db`/`bus`/`background_tasks`) is reachable the same way
+    either kind of caller reaches it (`request.app` for a request handler).
     """
     title = Path(filename).stem or "Untitled"
     now = _now_iso()
-    db: aiosqlite.Connection = request.app.state.db
+    db: aiosqlite.Connection = app.state.db
 
     # New documents start with the app-level defaults (`settings`, id=1 —
     # see `routers/settings.py`) instead of null engine_id/voice_id, so a
@@ -247,11 +253,11 @@ async def create_document_from_source(
     )
     await db.commit()
 
-    _track_background(
-        request,
+    track_background_task(
+        app,
         run_extraction(
             db=db,
-            bus=request.app.state.bus,
+            bus=app.state.bus,
             doc_id=doc_id,
             doc_dir=doc_dir,
             source_file_path=stored_source_path,

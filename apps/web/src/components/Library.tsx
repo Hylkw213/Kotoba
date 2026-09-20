@@ -65,11 +65,22 @@ function SynthesisProgressBar({ progress }: { progress: SynthesisProgress | unde
 export function Library({
   currentDocId,
   onSelect,
+  filter,
+  emptyMessage = "No documents yet — upload a PDF or EPUB to get started.",
 }: {
   currentDocId: string | null;
   onSelect: (docId: string) => void;
+  /** Restricts the grid to documents matching this predicate -- e.g. the
+   * "Documents" sidebar tab (`App.tsx`) passes `(d) => d.library_book_id
+   * == null` and the "Library" tab (`LibraryTab.tsx`) passes the inverse
+   * plus its own search filter. Omit to show every document. */
+  filter?: (doc: Document) => boolean;
+  /** Shown instead of the grid when there's nothing to display, after
+   * `filter`. Defaults to the "Documents" tab's own empty-state text. */
+  emptyMessage?: string;
 }) {
-  const documents = useReaderStore((s) => s.documents);
+  const allDocuments = useReaderStore((s) => s.documents);
+  const documents = filter ? allDocuments.filter(filter) : allDocuments;
   const engines = useReaderStore((s) => s.engines);
   const synthesisProgress = useReaderStore((s) => s.synthesisProgress);
   const refreshSynthesisProgress = useReaderStore((s) => s.refreshSynthesisProgress);
@@ -111,7 +122,7 @@ export function Library({
   }, []);
 
   if (documents.length === 0) {
-    return <div className="library-empty">No documents yet — upload a PDF or EPUB to get started.</div>;
+    return <div className="library-empty">{emptyMessage}</div>;
   }
 
   return (
@@ -144,18 +155,23 @@ export function Library({
               >
                 ↻
               </button>
-              <button
-                className="library-item-delete"
-                aria-label={`Delete ${doc.title}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (confirm(`Delete "${doc.title}"? This can't be undone.`)) {
-                    void removeDocument(doc.id);
-                  }
-                }}
-              >
-                ✕
-              </button>
+              {/* A library-imported doc's source of truth is the folder --
+                  deleting it here would just have the next sync re-import
+                  it, so only a plain upload gets a delete button. */}
+              {!doc.library_book_id && (
+                <button
+                  className="library-item-delete"
+                  aria-label={`Delete ${doc.title}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (confirm(`Delete "${doc.title}"? This can't be undone.`)) {
+                      void removeDocument(doc.id);
+                    }
+                  }}
+                >
+                  ✕
+                </button>
+              )}
             </div>
           </div>
           <div className="library-item-info">

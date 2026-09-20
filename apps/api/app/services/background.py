@@ -8,16 +8,25 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from fastapi import Request
+from fastapi import FastAPI, Request
 
 logger = logging.getLogger(__name__)
 
 
-def track_background(request: Request, coro) -> None:
+def track_background_task(app: FastAPI, coro) -> None:
+    """Same fire-and-forget tracking as `track_background` below, for a
+    call site that only has `app` (not a `Request`) -- e.g. `routers/
+    documents.py::create_document_from_source`, called both from a request
+    handler and from `services/library_sync.py`'s startup/on-demand sync,
+    which has no request of its own."""
     task = asyncio.create_task(coro)
-    tasks: set = request.app.state.background_tasks
+    tasks: set = app.state.background_tasks
     tasks.add(task)
     task.add_done_callback(tasks.discard)
+
+
+def track_background(request: Request, coro) -> None:
+    track_background_task(request.app, coro)
 
 
 async def _swallow(coro, what: str) -> None:

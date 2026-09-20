@@ -53,6 +53,7 @@ function testDoc(overrides: Partial<Document> = {}): Document {
     position_sentence_id: null,
     position_offset_s: 0,
     total_words: null,
+    library_book_id: null,
     has_cover: false,
     ...overrides,
   };
@@ -282,6 +283,88 @@ describe("Library re-extract action", () => {
 
     const button = container.querySelector<HTMLButtonElement>(".library-item-reextract");
     expect(button?.disabled).toBe(true);
+  });
+});
+
+describe("Library delete button (upload vs. library-imported)", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    documents = [];
+    engines = [];
+    synthesisProgress = {};
+  });
+
+  it("shows the delete button for a plain upload (no library_book_id)", () => {
+    documents = [testDoc({ library_book_id: null })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-item-delete")).toBeTruthy();
+  });
+
+  it("hides the delete button for a library-imported document", () => {
+    documents = [testDoc({ library_book_id: "Fiction/Foundation.epub" })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-item-delete")).toBeNull();
+    // The re-extract action stays available either way.
+    expect(container.querySelector(".library-item-reextract")).toBeTruthy();
+  });
+});
+
+describe("Library filter/emptyMessage props", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    documents = [];
+    engines = [];
+    synthesisProgress = {};
+  });
+
+  it("restricts the grid to documents matching filter", () => {
+    documents = [testDoc({ id: "doc-a", library_book_id: null }), testDoc({ id: "doc-b", library_book_id: "x.epub" })];
+    act(() => {
+      root.render(
+        <Library currentDocId={null} onSelect={() => {}} filter={(d) => d.library_book_id != null} />,
+      );
+    });
+    const titles = Array.from(container.querySelectorAll(".library-item-title")).map((el) => el.textContent);
+    expect(titles).toEqual(["outline"]);
+  });
+
+  it("shows a custom emptyMessage when the filtered set is empty", () => {
+    documents = [testDoc({ library_book_id: null })];
+    act(() => {
+      root.render(
+        <Library
+          currentDocId={null}
+          onSelect={() => {}}
+          filter={(d) => d.library_book_id != null}
+          emptyMessage="No library books yet."
+        />,
+      );
+    });
+    expect(container.querySelector(".library-empty")?.textContent).toBe("No library books yet.");
   });
 });
 

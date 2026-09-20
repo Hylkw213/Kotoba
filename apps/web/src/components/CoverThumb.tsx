@@ -2,10 +2,10 @@ import { useState } from "react";
 
 /** A book-cover thumbnail, or a plain bordered placeholder box (same
  * aspect ratio) when there's no cover -- shared visual language between
- * the "My Books" grid (`Library.tsx`, already-uploaded documents) and the
- * "Library" folder-browse tab (`LibraryFolder.tsx`, not-yet-imported
- * books), so "a book with/without a cover" only has one look anywhere in
- * this app. Sizing/aspect-ratio/border styling live on the shared
+ * the "Documents" tab and the "Library" tab (both render through the same
+ * `Library.tsx` grid, see `App.tsx`/`LibraryTab.tsx`), so "a book
+ * with/without a cover" only has one look anywhere in this app.
+ * Sizing/aspect-ratio/border styling live on the shared
  * `.library-item-cover`/`.library-item-cover-placeholder` classes in
  * `styles.css`.
  *

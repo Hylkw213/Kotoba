@@ -10,14 +10,13 @@ import type {
 import { StatusBanner } from "./components/StatusBanner";
 import { Upload } from "./components/Upload";
 import { Library } from "./components/Library";
-import { LibraryFolder } from "./components/LibraryFolder";
+import { LibraryTab } from "./components/LibraryTab";
 import { Reader } from "./components/Reader";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { PanelDivider } from "./components/PanelDivider";
 import { SIDEBAR_SIZE, SIDEBAR_WIDTH_KEY, loadStoredWidth, storeWidth } from "./lib/panelResize";
+import { loadStoredSidebarTab, storeSidebarTab, type SidebarTab } from "./lib/sidebarTab";
 import "./settings.css";
-
-type SidebarTab = "my-books" | "library";
 
 function parseDocIdFromHash(hash: string): string | null {
   const m = hash.match(/^#\/doc\/([^/]+)$/);
@@ -31,10 +30,16 @@ function navigateToDoc(docId: string) {
 export default function App() {
   const [hashDocId, setHashDocId] = useState(() => parseDocIdFromHash(window.location.hash));
   const [settingsOpen, setSettingsOpen] = useState(false);
-  // "My Books" (upload + the cover-grid of already-uploaded documents) is
-  // the default -- "Library" (browsing a configured folder of PDF/EPUB
-  // files to import) is opt-in per session, not persisted.
-  const [sidebarTab, setSidebarTab] = useState<SidebarTab>("my-books");
+  // "Documents" (upload + the cover-grid of ad-hoc uploads) is the
+  // default -- "Library" (the auto-imported contents of the folder
+  // configured in Settings) persists across sessions once chosen (see
+  // lib/sidebarTab.ts).
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>(() => loadStoredSidebarTab());
+
+  function selectSidebarTab(tab: SidebarTab): void {
+    setSidebarTab(tab);
+    storeSidebarTab(tab);
+  }
 
   // Resizable sidebar: display preference only, so the width persists to
   // localStorage (see lib/panelResize.ts), not the backend. The inline
@@ -130,30 +135,38 @@ export default function App() {
           <button
             type="button"
             role="tab"
-            aria-selected={sidebarTab === "my-books"}
-            className={`sidebar-tab${sidebarTab === "my-books" ? " active" : ""}`}
-            onClick={() => setSidebarTab("my-books")}
+            aria-selected={sidebarTab === "documents"}
+            className={`sidebar-tab${sidebarTab === "documents" ? " active" : ""}`}
+            onClick={() => selectSidebarTab("documents")}
           >
-            My Books
+            Documents
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={sidebarTab === "library"}
             className={`sidebar-tab${sidebarTab === "library" ? " active" : ""}`}
-            onClick={() => setSidebarTab("library")}
+            onClick={() => selectSidebarTab("library")}
           >
             Library
           </button>
         </div>
 
-        {sidebarTab === "my-books" ? (
+        {sidebarTab === "documents" ? (
           <div className="library-panel">
             <Upload onUploaded={(docId) => navigateToDoc(docId)} />
-            <Library currentDocId={hashDocId} onSelect={(docId) => navigateToDoc(docId)} />
+            <Library
+              currentDocId={hashDocId}
+              onSelect={(docId) => navigateToDoc(docId)}
+              filter={(d) => d.library_book_id == null}
+            />
           </div>
         ) : (
-          <LibraryFolder onOpenSettings={() => setSettingsOpen(true)} />
+          <LibraryTab
+            currentDocId={hashDocId}
+            onSelect={(docId) => navigateToDoc(docId)}
+            onOpenSettings={() => setSettingsOpen(true)}
+          />
         )}
       </aside>
       <PanelDivider

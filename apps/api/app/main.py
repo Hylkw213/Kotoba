@@ -12,6 +12,7 @@ routing (`#/doc/<id>`) works on a hard reload too.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -24,12 +25,34 @@ from starlette.middleware.gzip import GZipMiddleware
 from app.config import get_db_path, get_docs_dir, load_engine_configs
 from app.db import open_db
 from app.routers import audio, documents, engines, events, exports, library, settings
-from app.services import extraction
+from app.services import extraction, library_sync
 from app.services.engines import EngineManager
 from app.services.events import EventBus
 from app.services.scheduler import Scheduler, reclassify_stale_degraded_chunks
 
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", str(Path(__file__).parent.parent / "static")))
+
+_log = logging.getLogger(__name__)
+
+
+async def _run_startup_library_sync(app: FastAPI) -> None:
+    """Best-effort auto-import of the configured library folder at API
+    startup -- scheduled as a background task (see the lifespan below) so
+    a slow scan/import of a large folder never blocks the app from coming
+    up. Every failure (folder no longer resolvable, a per-file import
+    error, anything else) is logged, never raised -- this must not be able
+    to crash the app it's just trying to keep in sync."""
+    try:
+        result = await library_sync.sync_library(app)
+        _log.info(
+            "library startup sync: imported=%d skipped=%d errors=%d (total=%d)",
+            result.imported,
+            result.skipped,
+            result.errors,
+            result.total,
+        )
+    except Exception:
+        _log.warning("library startup sync failed", exc_info=True)
 
 
 @asynccontextmanager
@@ -62,9 +85,30 @@ async def lifespan(app: FastAPI):
     app.state.scheduler = Scheduler(app.state.db, app.state.bus, app.state.engines)
     await app.state.scheduler.start()
 
+    # Auto-import the configured library folder once at startup, in the
+    # background -- fired here (after the DB is open and the extraction
+    # pool is initialized) rather than blocking `yield` on it, since a
+    # large folder's first sync could otherwise noticeably delay the app
+    # coming up. Tracked on `app.state` (not the general `background_tasks`
+    # set) so it's specifically what gets cancelled/awaited on shutdown
+    # below -- important for the test suite, which starts/stops this
+    # lifespan once per test. `None` (the default: no folder configured
+    # yet) means no task is ever created.
+    app.state.library_sync_task = None
+    settings_cur = await app.state.db.execute("SELECT library_folder_path FROM settings WHERE id = 1")
+    settings_row = await settings_cur.fetchone()
+    if settings_row and settings_row["library_folder_path"]:
+        app.state.library_sync_task = asyncio.create_task(_run_startup_library_sync(app))
+
     try:
         yield
     finally:
+        if app.state.library_sync_task is not None:
+            app.state.library_sync_task.cancel()
+            try:
+                await app.state.library_sync_task
+            except (asyncio.CancelledError, Exception):
+                pass
         await app.state.scheduler.stop()
         await app.state.engines.stop()
         pending = [t for t in app.state.background_tasks if not t.done()]

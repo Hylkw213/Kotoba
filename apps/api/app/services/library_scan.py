@@ -1,7 +1,9 @@
-"""Library-folder import: scans a plain folder on the host filesystem for
-PDF/EPUB files so they can be imported straight into this app without
-re-uploading by hand -- no external catalog (no Calibre `metadata.db`, no
-database of any kind), just a recursive directory walk.
+"""Library-folder auto-import ("sync"): scans a plain folder on the host
+filesystem for PDF/EPUB files so they can be pulled straight into this
+app's document library with no manual per-book step -- no external
+catalog (no Calibre `metadata.db`, no database of any kind), just a
+recursive directory walk. See `app/services/library_sync.py` for what
+actually turns a scanned file into a `documents` row.
 
 Path model: `docker-compose.yml` bind-mounts the host's entire `$HOME`
 read-only into the `api` container at the identical path (`${HOME}:
@@ -12,12 +14,6 @@ live, user-editable Settings field) must resolve to somewhere under
 `HOST_HOME`. Because the bind mount is 1:1 (host path == container path,
 no prefix remapping), once `resolve_library_path` has validated a path it
 can be used directly with the filesystem -- no translation needed.
-
-Cover thumbnails are rendered on demand (`GET /api/library/books/{id}/
-cover`, via `routers/library.py`) straight from the resolved file using
-`textpipe.covers` -- the same machinery `app/services/extraction.py` uses
-at extraction time -- rather than during `scan_library`, which only lists
-files (see `scan_library`'s docstring for why).
 """
 
 from __future__ import annotations
@@ -25,37 +21,23 @@ from __future__ import annotations
 import logging
 from pathlib import Path, PurePosixPath
 
-from pydantic import BaseModel
-
 _log = logging.getLogger(__name__)
 
 # Only files with one of these extensions are importable -- this app can't
 # ingest anything else (see app/routers/documents.py). Matched case-
 # insensitively against a file's suffix.
-_IMPORTABLE_EXTENSIONS = {".pdf": "PDF", ".epub": "EPUB"}
+_IMPORTABLE_EXTENSIONS = {".pdf", ".epub"}
 
 
 class LibraryScanError(Exception):
     """Raised with a user-facing `.detail` message for every way library
-    resolution/scanning can fail -- callers (app/routers/library.py) turn
-    this straight into a 400 HTTPException."""
+    resolution/scanning can fail -- callers (app/services/library_sync.py,
+    app/routers/library.py, app/routers/settings.py) turn this straight
+    into a 400 HTTPException."""
 
     def __init__(self, detail: str) -> None:
         super().__init__(detail)
         self.detail = detail
-
-
-class LibraryBook(BaseModel):
-    id: str  # the file's path relative to the library folder root, e.g. "Asimov/Foundation/Foundation.epub"
-    title: str
-    format: str  # "PDF" or "EPUB", uppercase -- matches this app's own wire convention.
-    has_cover: bool
-    already_imported: bool
-
-
-class LibraryBooksResponse(BaseModel):
-    books: list[LibraryBook]
-    total: int  # Full match count before limit/offset.
 
 
 def resolve_library_path(configured_path: str, host_home: str | None) -> Path:
@@ -99,80 +81,46 @@ def resolve_library_path(configured_path: str, host_home: str | None) -> Path:
     return configured
 
 
-def scan_library(library_path: Path, *, q: str | None, imported_ids: set[str]) -> list[LibraryBook]:
+def scan_library(library_path: Path) -> list[str]:
     """Recursively walks `library_path` for `*.pdf`/`*.epub` files (case-
-    insensitive extension match), returning one `LibraryBook` per file,
-    sorted by title. `id` is the file's path relative to `library_path`,
-    as a forward-slash string (`PurePosixPath` via `.as_posix()` -- this
-    only ever runs on Linux in Docker, but explicit is safer than relying
-    on `Path.__str__`'s platform-dependent separator).
+    insensitive extension match), returning each file's path relative to
+    `library_path` as a forward-slash string (`PurePosixPath.as_posix()`
+    via `.relative_to()` -- this only ever runs on Linux in Docker, but
+    explicit is safer than relying on `Path.__str__`'s platform-dependent
+    separator), sorted case-insensitively.
 
-    `q`, if given, case-insensitively substring-matches the title.
-    `already_imported` is `id in imported_ids`.
-
-    A broken symlink, a permission error, or any other per-entry failure
-    is logged and skipped rather than failing the whole scan -- one bad
-    entry in a folder with thousands of files shouldn't make the library
-    unbrowsable.
-
-    `has_cover` is always reported `True` (optimistic) rather than
-    actually rendering a thumbnail for every file during a list scan --
-    that would mean opening/parsing every single PDF/EPUB just to answer
-    one boolean, which is far too expensive for a folder with thousands of
-    files (this function is meant to be a fast rglob + stat, not a batch
-    extraction run). The cover endpoint (`GET /api/library/books/{id}/
-    cover`, see routers/library.py) renders on demand and 404s gracefully
-    if a given file turns out to have no findable cover; the frontend
-    already has a graceful `onError` fallback to a placeholder for exactly
-    this case (the same shape `Document.has_cover` already uses for
-    imported docs), so an occasional false-positive `has_cover` here costs
-    nothing worse than one wasted request per grid tile that lacks a real
-    cover.
+    A broken symlink, a permission error, or any other per-entry failure is
+    logged and skipped rather than failing the whole scan -- one bad entry
+    in a folder with thousands of files shouldn't abort a sync
+    (`app/services/library_sync.py::sync_library`).
     """
-    books: list[LibraryBook] = []
-    ql = q.strip().lower() if q else None
+    ids: list[str] = []
 
     for path in library_path.rglob("*"):
         try:
             if not path.is_file():
                 continue
-            ext = path.suffix.lower()
-            fmt = _IMPORTABLE_EXTENSIONS.get(ext)
-            if fmt is None:
+            if path.suffix.lower() not in _IMPORTABLE_EXTENSIONS:
                 continue
-            title = path.stem or "Untitled"
-            if ql is not None and ql not in title.lower():
-                continue
-            rel_id = path.relative_to(library_path).as_posix()
+            ids.append(path.relative_to(library_path).as_posix())
         except OSError:
             # Broken symlink, permission error, or the entry vanished
-            # mid-scan -- skip it, don't fail the whole library listing.
+            # mid-scan -- skip it, don't fail the whole scan.
             _log.warning("skipping unreadable library entry under %s", library_path, exc_info=True)
             continue
 
-        books.append(
-            LibraryBook(
-                id=rel_id,
-                title=title,
-                format=fmt,
-                has_cover=True,
-                already_imported=rel_id in imported_ids,
-            )
-        )
-
-    books.sort(key=lambda b: b.title.lower())
-    return books
+    ids.sort(key=str.lower)
+    return ids
 
 
 def resolve_book_path(library_path: Path, book_id: str) -> Path:
-    """Turns a `LibraryBook.id` (a relative path string, exactly as
-    `scan_library` produced it) back into an absolute `Path` under
-    `library_path`, validated to still be a real file actually inside
-    `library_path`. Defense in depth against a crafted id containing `..`
-    segments or an absolute-looking string, even though in practice ids
-    only ever come from this module's own `scan_library` output. Raises
-    `LibraryScanError` if the id is unsafe or doesn't resolve to a real
-    file -- `routers/library.py` turns that into a 404/400."""
+    """Turns a relative-path id (exactly as `scan_library` produced it)
+    back into an absolute `Path` under `library_path`, validated to still
+    be a real file actually inside `library_path`. Defense in depth
+    against a crafted id containing `..` segments or an absolute-looking
+    string, even though in practice ids only ever come from this module's
+    own `scan_library` output. Raises `LibraryScanError` if the id is
+    unsafe or doesn't resolve to a real file."""
     if not book_id or PurePosixPath(book_id).is_absolute():
         raise LibraryScanError(f"invalid library book id {book_id!r}")
 
