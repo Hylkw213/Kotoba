@@ -186,16 +186,10 @@ async def get_synthesis_progress(
     engine_id = e or row["engine_id"] or ""
     voice_id = v or row["voice_id"] or ""
 
-    chunks_path = get_docs_dir() / doc_id / "chunks.json"
-    chunks: list[dict] = []
-    if chunks_path.exists():
-        chunks = json.loads(chunks_path.read_text(encoding="utf-8"))
-        chunks.sort(key=lambda c: c.get("index", 0))
-
     db = request.app.state.db
-    summary = await audio_store.synthesis_summary(db, doc_id, chunks, engine_id, voice_id)
+    summary = await audio_store.synthesis_summary(db, doc_id, engine_id, voice_id)
     counts = summary["counts"]
-    total = len(chunks)
+    total = summary["total"]
     # A doc with no chunks (nothing to synthesize) reports 100% -- both
     # because it's vacuously true and so the UI's "hide the bar at 100%"
     # rule kicks in instead of showing a permanent 0% for an empty book.

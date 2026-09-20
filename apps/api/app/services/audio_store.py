@@ -35,6 +35,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import os
 from pathlib import Path
 from typing import Any, Literal
 
@@ -208,6 +209,62 @@ async def write(
     return opath
 
 
+# `status()`'s sidecar-parse result, cached by `(json_path, mtime_ns, size)`
+# so a repeat check of an unchanged sidecar (the dominant case once a
+# document is mostly `ready` -- `synthesis_summary`/`readiness_map` re-check
+# every chunk on every poll) skips the open()+json.loads() and only pays for
+# the stat that produced the cache key. Holds only the two fields `status()`
+# actually needs (`text_hash`, `derived_from`), not the full sidecar (which
+# can carry a whole chunk's word-timing list) -- bounded by clearing outright
+# past `_SIDECAR_FIELD_CACHE_MAX` entries rather than tracking real LRU
+# order, since a document's ready-chunk count (the cache's natural size) is
+# itself bounded and a full clear just costs one cold pass after growth.
+_SIDECAR_FIELD_CACHE: dict[tuple[str, int, int], dict[str, Any]] = {}
+_SIDECAR_FIELD_CACHE_MAX = 200_000
+
+
+def _sidecar_fields(jpath: Path, jstat: os.stat_result) -> dict[str, Any] | None:
+    """Cached `{text_hash, derived_from}` for `jpath`, without re-opening or
+    re-parsing its JSON when `jstat` (already obtained by the caller --
+    `Path.stat()` or a `os.scandir` `DirEntry.stat()`) matches a previous
+    lookup. Returns None on a read/parse error; the caller must treat that
+    as "stale, delete the pair" the same way `status()` always has."""
+    key = (str(jpath), jstat.st_mtime_ns, jstat.st_size)
+    cached = _SIDECAR_FIELD_CACHE.get(key)
+    if cached is not None:
+        return cached
+    try:
+        sidecar = json.loads(jpath.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return None
+    fields = {"text_hash": sidecar.get("text_hash"), "derived_from": sidecar.get("derived_from")}
+    if len(_SIDECAR_FIELD_CACHE) >= _SIDECAR_FIELD_CACHE_MAX:
+        _SIDECAR_FIELD_CACHE.clear()
+    _SIDECAR_FIELD_CACHE[key] = fields
+    return fields
+
+
+def _chunk_ready(
+    chunk: dict[str, Any], speed: float, opath: Path, jpath: Path, jstat: os.stat_result
+) -> bool:
+    """Shared ready/stale decision behind both `status()` (single chunk)
+    and `_bulk_file_status()` (many chunks against one directory listing) --
+    factored out so the stale-pair-deletion rule lives in exactly one place.
+    See `status()`'s docstring for what "stale" means and why a non-base
+    speed needs the extra `derived_from` check."""
+    fields = _sidecar_fields(jpath, jstat)
+    if fields is None:
+        _remove_pair(opath, jpath)
+        return False
+    if fields["text_hash"] != chunk.get("text_hash"):
+        _remove_pair(opath, jpath)
+        return False
+    if speed_key(speed) != speed_key(BASE_SPEED) and fields["derived_from"] != speed_key(BASE_SPEED):
+        _remove_pair(opath, jpath)
+        return False
+    return True
+
+
 def status(chunk: dict[str, Any], doc_id: str, engine_id: str, voice_id: str, speed: float) -> FileStatus:
     """Ground-truth ready/pending check: the opus+json files must exist and
     the sidecar's `text_hash` must match the chunk's *current* hash (a
@@ -229,20 +286,63 @@ def status(chunk: dict[str, Any], doc_id: str, engine_id: str, voice_id: str, sp
     chunk_id = chunk["id"]
     opath = opus_path(doc_id, engine_id, voice_id, speed, chunk_id)
     jpath = json_path(doc_id, engine_id, voice_id, speed, chunk_id)
-    if not opath.exists() or not jpath.exists():
+    if not opath.exists():
         return "pending"
     try:
-        sidecar = json.loads(jpath.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        _remove_pair(opath, jpath)
+        jstat = jpath.stat()
+    except OSError:
         return "pending"
-    if sidecar.get("text_hash") != chunk.get("text_hash"):
-        _remove_pair(opath, jpath)
-        return "pending"
-    if speed_key(speed) != speed_key(BASE_SPEED) and sidecar.get("derived_from") != speed_key(BASE_SPEED):
-        _remove_pair(opath, jpath)
-        return "pending"
-    return "ready"
+    if _chunk_ready(chunk, speed, opath, jpath, jstat):
+        return "ready"
+    return "pending"
+
+
+def _list_ready_pairs(doc_id: str, engine_id: str, voice_id: str, speed: float) -> dict[str, os.stat_result]:
+    """`chunk_id -> that chunk's sidecar `os.stat_result``, for every chunk
+    in the (doc, engine, voice, speed) audio directory that currently has
+    BOTH a `.opus` and a `.json` file -- one `os.scandir` of the directory
+    instead of the 2 `Path.exists()` calls `status()` does per chunk. Used
+    by `_bulk_file_status` for the "check every chunk of a document" call
+    sites (`synthesis_summary`/`readiness_map`)."""
+    d = chunk_audio_dir(doc_id, engine_id, voice_id, speed)
+    try:
+        entries = list(os.scandir(d))
+    except OSError:
+        return {}
+    opus_stems: set[str] = set()
+    json_entries: dict[str, os.DirEntry] = {}
+    for entry in entries:
+        name = entry.name
+        if name.endswith(".opus"):
+            opus_stems.add(name[: -len(".opus")])
+        elif name.endswith(".json"):
+            json_entries[name[: -len(".json")]] = entry
+    return {stem: entry.stat() for stem, entry in json_entries.items() if stem in opus_stems}
+
+
+def _bulk_file_status(
+    chunks: list[dict[str, Any]], doc_id: str, engine_id: str, voice_id: str, speed: float
+) -> dict[str, FileStatus]:
+    """`status()`, batched over every chunk in `chunks` against one
+    directory listing (`_list_ready_pairs`) instead of a fresh `2 stats +
+    sidecar parse` per chunk -- semantics (stale-pair deletion included)
+    are identical to `status()`, via the shared `_chunk_ready` helper, so
+    the two paths can't drift apart. Synchronous and does real disk I/O for
+    every chunk missing from the sidecar cache -- callers with many chunks
+    (`synthesis_summary`/`readiness_map`) must run this off the event loop
+    (see their own `asyncio.to_thread` use)."""
+    ready_stats = _list_ready_pairs(doc_id, engine_id, voice_id, speed)
+    out: dict[str, FileStatus] = {}
+    for chunk in chunks:
+        chunk_id = chunk["id"]
+        jstat = ready_stats.get(chunk_id)
+        if jstat is None:
+            out[chunk_id] = "pending"
+            continue
+        opath = opus_path(doc_id, engine_id, voice_id, speed, chunk_id)
+        jpath = json_path(doc_id, engine_id, voice_id, speed, chunk_id)
+        out[chunk_id] = "ready" if _chunk_ready(chunk, speed, opath, jpath, jstat) else "pending"
+    return out
 
 
 def read_sidecar(doc_id: str, engine_id: str, voice_id: str, speed: float, chunk_id: str) -> dict[str, Any] | None:
@@ -407,7 +507,14 @@ async def readiness_map(
 ) -> dict[str, ChunkAudioStatus]:
     """The `readiness` map for `GET /docs/{id}/chunks`: file status (ground
     truth for "ready") layered with the `chunk_audio` table (for
-    synthesizing/failed/degraded when the file isn't ready yet)."""
+    synthesizing/failed/degraded when the file isn't ready yet).
+
+    The DB query stays on the event loop; the per-chunk file-status
+    resolution (a directory listing plus, for anything not already
+    sidecar-cached, real disk I/O -- see `_bulk_file_status`) runs in a
+    worker thread via `asyncio.to_thread` since a large document's chunk
+    count makes that a blocking-for-a-while operation, same reasoning as
+    `synthesis_summary` below."""
     if not engine_id or not voice_id or speed is None:
         return {c["id"]: "pending" for c in chunks}
 
@@ -417,19 +524,22 @@ async def readiness_map(
     )
     db_status = {r["chunk_id"]: r["status"] for r in await cur.fetchall()}
 
-    out: dict[str, ChunkAudioStatus] = {}
-    for c in chunks:
-        if status(c, doc_id, engine_id, voice_id, speed) == "ready":
-            out[c["id"]] = "degraded" if db_status.get(c["id"]) == "degraded" else "ready"
-        else:
-            out[c["id"]] = db_status.get(c["id"], "pending")  # type: ignore[assignment]
-    return out
+    def _compute() -> dict[str, ChunkAudioStatus]:
+        file_status = _bulk_file_status(chunks, doc_id, engine_id, voice_id, speed)
+        out: dict[str, ChunkAudioStatus] = {}
+        for c in chunks:
+            if file_status[c["id"]] == "ready":
+                out[c["id"]] = "degraded" if db_status.get(c["id"]) == "degraded" else "ready"
+            else:
+                out[c["id"]] = db_status.get(c["id"], "pending")  # type: ignore[assignment]
+        return out
+
+    return await asyncio.to_thread(_compute)
 
 
 async def synthesis_summary(
     db: aiosqlite.Connection,
     doc_id: str,
-    chunks: list[dict[str, Any]],
     engine_id: str | None,
     voice_id: str | None,
 ) -> dict[str, Any]:
@@ -444,7 +554,18 @@ async def synthesis_summary(
     "ready") layered with the `chunk_audio` table for the finer-grained
     states. `ready`/`degraded` are both counted as "generated" for a
     chapter's `ready` count (and for the caller's overall `fraction`) --
-    a degraded chunk has real audio, just from a fallback path."""
+    a degraded chunk has real audio, just from a fallback path.
+
+    This is the endpoint the web Library grid calls for every ready
+    document on load and every 10s for every document under 100% -- on a
+    large document (up to ~7k chunks) reading+parsing `chunks.json` and
+    resolving every chunk's file status used to take ~0.9s of blocking
+    event-loop time per call. Both the `chunks.json` read and the file-
+    status resolution now happen inside one `asyncio.to_thread` call (the
+    `chunk_audio` DB query stays awaited on the loop, and its result is
+    passed into the thread); returns `total` (the caller previously
+    derived this itself from a `chunks` list it read up front) since the
+    read now happens in here instead."""
     counts: dict[str, int] = {
         "ready": 0, "degraded": 0, "failed": 0, "pending": 0, "synthesizing": 0,
     }
@@ -457,24 +578,36 @@ async def synthesis_summary(
         if resolved in ("ready", "degraded"):
             chap["ready"] += 1
 
-    if not engine_id or not voice_id:
+    db_status: dict[str, str] = {}
+    if engine_id and voice_id:
+        cur = await db.execute(
+            "SELECT chunk_id, status FROM chunk_audio WHERE doc_id=? AND engine_id=? AND voice_id=? AND speed=?",
+            (doc_id, engine_id, voice_id, BASE_SPEED),
+        )
+        db_status = {r["chunk_id"]: r["status"] for r in await cur.fetchall()}
+
+    def _compute() -> dict[str, Any]:
+        chunks_path = get_docs_dir() / doc_id / "chunks.json"
+        chunks: list[dict[str, Any]] = []
+        if chunks_path.exists():
+            chunks = json.loads(chunks_path.read_text(encoding="utf-8"))
+            chunks.sort(key=lambda c: c.get("index", 0))
+
+        if not engine_id or not voice_id:
+            for c in chunks:
+                _record(c, "pending")
+            return {"counts": counts, "per_chapter": per_chapter, "total": len(chunks)}
+
+        file_status = _bulk_file_status(chunks, doc_id, engine_id, voice_id, BASE_SPEED)
         for c in chunks:
-            _record(c, "pending")
-        return {"counts": counts, "per_chapter": per_chapter}
+            if file_status[c["id"]] == "ready":
+                resolved = "degraded" if db_status.get(c["id"]) == "degraded" else "ready"
+            else:
+                resolved = db_status.get(c["id"], "pending")
+                if resolved not in counts:
+                    resolved = "pending"
+            _record(c, resolved)
 
-    cur = await db.execute(
-        "SELECT chunk_id, status FROM chunk_audio WHERE doc_id=? AND engine_id=? AND voice_id=? AND speed=?",
-        (doc_id, engine_id, voice_id, BASE_SPEED),
-    )
-    db_status = {r["chunk_id"]: r["status"] for r in await cur.fetchall()}
+        return {"counts": counts, "per_chapter": per_chapter, "total": len(chunks)}
 
-    for c in chunks:
-        if status(c, doc_id, engine_id, voice_id, BASE_SPEED) == "ready":
-            resolved = "degraded" if db_status.get(c["id"]) == "degraded" else "ready"
-        else:
-            resolved = db_status.get(c["id"], "pending")
-            if resolved not in counts:
-                resolved = "pending"
-        _record(c, resolved)
-
-    return {"counts": counts, "per_chapter": per_chapter}
+    return await asyncio.to_thread(_compute)

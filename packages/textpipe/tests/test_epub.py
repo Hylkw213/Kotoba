@@ -11,6 +11,8 @@ off for EPUB "pages" (separate spine documents).
 
 from __future__ import annotations
 
+import struct
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -182,6 +184,46 @@ def _write_epub_with_image(tmp_path: Path, body: str, *, image_href="images/pic.
     out = tmp_path / "book.epub"
     epub.write_epub(str(out), book)
     return out
+
+
+def _corrupt_zip_entry(path: Path, name: str) -> None:
+    """Flips one byte inside `name`'s *compressed data* (never its local
+    header) in the zip at `path`, so re-reading it raises
+    `zipfile.BadZipFile: Bad CRC-32 for file '<name>'` -- the exact
+    real-world failure mode of a truncated/corrupted embedded image in an
+    otherwise-valid EPUB. Sizes are untouched, so the zip's structure
+    stays intact; only that one entry's content decodes to garbage."""
+    data = bytearray(path.read_bytes())
+    with zipfile.ZipFile(path) as zf:
+        try:
+            info = zf.getinfo(name)
+        except KeyError:
+            # ebooklib's writer stores content under an "EPUB/" prefix.
+            info = zf.getinfo(f"EPUB/{name}")
+    header_offset = info.header_offset
+    fname_len, extra_len = struct.unpack_from("<HH", data, header_offset + 26)
+    data_start = header_offset + 30 + fname_len + extra_len
+    assert info.compress_size > 0
+    flip_at = data_start + info.compress_size // 2
+    data[flip_at] ^= 0xFF
+    path.write_bytes(bytes(data))
+
+
+def test_corrupt_image_crc_does_not_abort_extraction(tmp_path):
+    """A `Bad CRC-32` on one embedded image must not take down extraction
+    for the whole book -- the corrupt item becomes empty bytes (silently
+    skipped by `_try_make_image_box`), and the surrounding text is
+    unaffected."""
+    path = _write_epub_with_image(
+        tmp_path,
+        '<p>Before the image.</p><img src="images/pic.png" alt="broken"/><p>After the image.</p>',
+    )
+    _corrupt_zip_entry(path, "images/pic.png")
+
+    raw = extract_epub(path)
+    boxes = raw.pages[0].boxes
+    assert [b.boxclass for b in boxes] == ["text", "text"]
+    assert [b.raw_text for b in boxes] == ["Before the image.", "After the image."]
 
 
 def test_img_resolved_against_manifest_produces_image_box_before_caption(tmp_path):
@@ -396,3 +438,163 @@ def test_stitch_cross_page_noop_for_epub_even_when_boundary_looks_joinable():
     assert len(stitched_epub) == 2
     assert stitched_epub[0].text == "This trails off and"
     assert stitched_epub[1].text == "continues here."
+
+
+# --------------------------------------------------------------------------
+# Spine items declared as plain text/html (not application/xhtml+xml)
+# --------------------------------------------------------------------------
+
+
+def test_spine_item_declared_as_text_html_is_still_parsed(tmp_path):
+    """Some real EPUBs (e.g. Longitude.epub) declare every content
+    document's manifest media-type as plain 'text/html' -- ebooklib then
+    builds a bare `EpubItem`, not an `EpubHtml`, for it (see
+    `ebooklib.epub.EpubReader._load_manifest`'s final `else` branch). The
+    spine filter must still accept it (by media-type, since
+    `isinstance(item, EpubHtml)` is false), rather than silently dropping
+    the whole spine (page_count=0)."""
+    html_doc = (
+        "<html><body><h1>Only Chapter</h1><p>Body paragraph text.</p></body></html>"
+    )
+    item = epub.EpubItem(
+        uid="d1", file_name="d1.html", media_type="text/html", content=html_doc.encode("utf-8")
+    )
+    book = epub.EpubBook()
+    book.set_identifier("test-texthtml")
+    book.set_title("Text HTML Spine")
+    book.set_language("en")
+    book.add_item(item)
+    book.add_item(epub.EpubNcx())
+    book.add_item(epub.EpubNav())
+    book.spine = ["nav", item]
+    out = tmp_path / "book.epub"
+    epub.write_epub(str(out), book)
+
+    raw = extract_epub(out)
+    assert raw.page_count == 1
+    texts = [b.raw_text for b in raw.pages[0].boxes]
+    assert texts == ["Only Chapter", "Body paragraph text."]
+
+
+# --------------------------------------------------------------------------
+# Mixed content: bare text nodes under <body>, and inline-tag-only headings
+# --------------------------------------------------------------------------
+
+
+def test_bare_body_text_and_span_only_heading_are_captured(tmp_path):
+    """Calibre-generated markup (e.g. verne.epub) puts prose directly as
+    text nodes under <body> (no wrapping <p>), and writes headings as
+    ``<div class="bs1"><span>Chapter III</span><p class="calibre2"/></div>``
+    -- the `<span>` has no dedicated tag branch and the sibling `<p>` is
+    empty, so without mixed-content handling nothing is emitted for either.
+    All prose must come through, in document order.
+
+    Built as a raw `epub.EpubItem` (like the text/html spine test above)
+    rather than via `EpubHtml.content=` -- ebooklib's own `EpubHtml.
+    get_content()` re-templates the document and, in doing so, only ever
+    copies the body's *element children* across (never `body.text` itself,
+    see `ebooklib.epub.EpubHtml.get_content`), which would silently defeat
+    this specific test regardless of `epub.py`'s own handling. A plain
+    `EpubItem`'s `get_content()` returns its stored bytes verbatim, so the
+    real leading `body.text` genuinely reaches `extract_epub`."""
+    html_doc = (
+        "<html><body>"
+        "Introductory text before any heading."
+        '<div class="bs1"><span>Chapter III</span><p class="calibre2"/></div>'
+        "This is the first paragraph of prose, as a bare text node."
+        "<div>More prose in a second bare text run.</div>"
+        "</body></html>"
+    )
+    item = epub.EpubItem(
+        uid="d1", file_name="d1.xhtml", media_type="text/html", content=html_doc.encode("utf-8")
+    )
+    book = epub.EpubBook()
+    book.set_identifier("test-mixed")
+    book.set_title("Mixed Content")
+    book.set_language("en")
+    book.add_item(item)
+    book.add_item(epub.EpubNcx())
+    book.add_item(epub.EpubNav())
+    book.spine = ["nav", item]
+    out = tmp_path / "book.epub"
+    epub.write_epub(str(out), book)
+
+    raw = extract_epub(out)
+    texts = [b.raw_text for b in raw.pages[0].boxes]
+    assert texts == [
+        "Introductory text before any heading.",
+        "Chapter III",
+        "This is the first paragraph of prose, as a bare text node.",
+        "More prose in a second bare text run.",
+    ]
+
+
+def test_mixed_content_does_not_duplicate_block_childs_own_text(tmp_path):
+    """A recognized block child (e.g. <p>) inside a container must have its
+    text emitted only once, by its own recursion -- never also folded into
+    the surrounding inline buffer."""
+    doc = _html_doc(
+        "d1",
+        "d1.xhtml",
+        "<div>Lead-in text. <p>A real paragraph.</p> Trailing text.</div>",
+    )
+    path = _write_epub(tmp_path, [doc])
+    raw = extract_epub(path)
+    texts = [b.raw_text for b in raw.pages[0].boxes]
+    assert texts == ["Lead-in text.", "A real paragraph.", "Trailing text."]
+
+
+# --------------------------------------------------------------------------
+# DRM detection
+# --------------------------------------------------------------------------
+
+
+_ADEPT_ENCRYPTION_XML = b"""<?xml version="1.0" encoding="UTF-8"?>
+<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <EncryptedData xmlns="http://www.w3.org/2001/04/xmlenc#">
+    <EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes128-cbc"/>
+    <KeyInfo xmlns="http://www.w3.org/2000/09/xmldsig#">
+      <resource xmlns="http://ns.adobe.com/adept">d1.xhtml</resource>
+    </KeyInfo>
+    <CipherData>
+      <CipherReference URI="d1.xhtml"/>
+    </CipherData>
+  </EncryptedData>
+</encryption>
+"""
+
+_FONT_OBFUSCATION_ENCRYPTION_XML = b"""<?xml version="1.0" encoding="UTF-8"?>
+<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <EncryptedData xmlns="http://www.w3.org/2001/04/xmlenc#">
+    <EncryptionMethod Algorithm="http://www.idpf.org/2008/embedding"/>
+    <CipherData>
+      <CipherReference URI="fonts/font.ttf"/>
+    </CipherData>
+  </EncryptedData>
+</encryption>
+"""
+
+
+def _add_encryption_xml(path: Path, payload: bytes) -> None:
+    with zipfile.ZipFile(path, "a") as zf:
+        zf.writestr("META-INF/encryption.xml", payload)
+
+
+def test_adept_drm_encryption_raises_value_error(tmp_path):
+    doc = _html_doc("d1", "d1.xhtml", "<p>Some protected prose.</p>")
+    path = _write_epub(tmp_path, [doc])
+    _add_encryption_xml(path, _ADEPT_ENCRYPTION_XML)
+
+    with pytest.raises(ValueError, match="DRM-protected"):
+        extract_epub(path)
+
+
+def test_font_obfuscation_only_encryption_does_not_raise(tmp_path):
+    """A legitimate embedded-font obfuscation entry (IDPF's algorithm,
+    covering only a .ttf) must never be mistaken for DRM."""
+    doc = _html_doc("d1", "d1.xhtml", "<p>Ordinary unencrypted prose.</p>")
+    path = _write_epub(tmp_path, [doc])
+    _add_encryption_xml(path, _FONT_OBFUSCATION_ENCRYPTION_XML)
+
+    raw = extract_epub(path)
+    assert raw.pages[0].boxes[0].raw_text == "Ordinary unencrypted prose."

@@ -42,10 +42,12 @@ from __future__ import annotations
 import logging
 import posixpath
 import re
+import zipfile
 from pathlib import Path
 
 import ebooklib
 from ebooklib import epub
+from lxml import etree
 from lxml import html as lxml_html
 
 from . import images as _images
@@ -101,6 +103,17 @@ _HEADING_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 _BLOCK_TAGS = {
     "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li",
     "table", "figure", "section", "aside", "nav", "blockquote",
+}
+
+# Tags `_walk_element` has a dedicated branch for (produces its own box(es)
+# via recursion, or is deliberately dropped, e.g. nav/script/style/head) --
+# used by `_walk_mixed_content` to decide whether a container's child is a
+# recognized block (flush the pending inline buffer, then recurse) or
+# should instead be flattened into that buffer as inline content (any
+# other/unknown tag -- span, i, b, a, ... -- per `_walk_mixed_content`'s
+# own docstring).
+_RECOGNIZED_CONTAINER_CHILD_TAGS = _BLOCK_TAGS | {
+    "figcaption", "pre", "code", "script", "style", "head", "html", "svg",
 }
 
 _WS_RE = re.compile(r"\s+")
@@ -284,6 +297,64 @@ def _try_make_image_box(el, tag: str, state: _WalkState, book, base_href: str) -
     return state.next_image_box(image_data=data, image_ext=ext, alt=alt, width=width, height=height)
 
 
+def _flush_inline_buffer(buffer: list[str], boxes: list[Box], state: _WalkState) -> None:
+    if not buffer:
+        return
+    text = _WS_RE.sub(" ", "".join(buffer)).strip()
+    buffer.clear()
+    if text:
+        boxes.append(state.next_box("text", text))
+
+
+def _is_recognized_container_child(child) -> bool:
+    """True if `_walk_element` has a dedicated branch for `child` (so it
+    produces its own box(es), or is deliberately dropped, via recursion).
+    Anything else -- `span`, `i`, `b`, `a`, or any other inline/unknown
+    tag -- is treated as inline content by `_walk_mixed_content`."""
+    tag = _tagname(child)
+    if not tag:
+        return False  # comment/PI node, never a recognized block
+    if _local_tagname(child) in ("img", "image"):
+        return True
+    return tag in _RECOGNIZED_CONTAINER_CHILD_TAGS
+
+
+def _walk_mixed_content(el, boxes: list[Box], state: _WalkState, book, base_href: str) -> None:
+    """Walks a container element (`body`, a `<div>` with some block
+    descendant, `section`/`aside`/`blockquote`/`figure`/`html`/`ul`/`ol`/
+    `svg`) whose children can be a mix of recognized block-level tags and
+    bare/inline content -- e.g. Calibre-generated markup with prose
+    directly under `<body>` as bare text nodes, or a heading written as
+    ``<div class="bs1"><span>Chapter III</span><p class="calibre2"/></div>``
+    (the `<span>` has no dedicated tag branch, so without this it would
+    silently vanish instead of becoming the heading's actual text).
+
+    Accumulates `el.text`, flattened inline/unknown children, and tails
+    into a pending buffer; flushes it as one whitespace-collapsed "text"
+    box immediately before recursing into each recognized block child --
+    so that child's own text is only ever emitted by its own recursion,
+    never duplicated into the buffer -- and once more after the last
+    child."""
+    buffer: list[str] = []
+    if el.text:
+        buffer.append(el.text)
+    for child in el:
+        if _is_recognized_container_child(child):
+            _flush_inline_buffer(buffer, boxes, state)
+            _walk_element(child, boxes, state, book, base_href)
+        else:
+            tag = _tagname(child)
+            if tag == "br":
+                buffer.append(" ")
+            elif tag:
+                inline_text = _flatten_text(child)
+                if inline_text:
+                    buffer.append(inline_text)
+        if child.tail:
+            buffer.append(child.tail)
+    _flush_inline_buffer(buffer, boxes, state)
+
+
 def _walk_element(el, boxes: list[Box], state: _WalkState, book=None, base_href: str = "") -> None:
     tag = _tagname(el)
     if not tag or tag in ("script", "style", "head"):
@@ -374,8 +445,7 @@ def _walk_element(el, boxes: list[Box], state: _WalkState, book=None, base_href:
 
     if tag == "div":
         if any(_tagname(d) in _BLOCK_TAGS for d in el.iter() if d is not el):
-            for child in el:
-                _walk_element(child, boxes, state, book, base_href)
+            _walk_mixed_content(el, boxes, state, book, base_href)
         else:
             text = _flatten_text(el)
             if text:
@@ -383,8 +453,7 @@ def _walk_element(el, boxes: list[Box], state: _WalkState, book=None, base_href:
         return
 
     if tag in ("section", "aside", "ul", "ol", "figure", "body", "html", "blockquote", "svg"):
-        for child in el:
-            _walk_element(child, boxes, state, book, base_href)
+        _walk_mixed_content(el, boxes, state, book, base_href)
         return
 
     # Unrecognized block-level tag (or an inline tag that somehow appears
@@ -444,6 +513,133 @@ def _flatten_toc(nodes, file_to_page: dict[str, int], level: int = 1, toc_anchor
     return out
 
 
+class _TolerantEpubReader(epub.EpubReader):
+    """``ebooklib.epub.EpubReader`` with one behavior change: a corrupt
+    zip entry (``zipfile.BadZipFile``, e.g. ``Bad CRC-32 for file
+    'images/00074.gif'`` -- some real-world EPUBs ship one truncated/
+    corrupted image without the rest of the file being invalid) becomes an
+    empty-bytes manifest item instead of aborting the whole book.
+    ``EpubReader._load_manifest`` eagerly calls ``self.read_file(name)``
+    for *every* manifest item while loading, so without this override one
+    bad image would take down text extraction for the entire book.
+    Everything else (options, defaults, control flow) is exactly
+    ``epub.EpubReader`` -- only ``read_file`` is overridden."""
+
+    def read_file(self, name):
+        try:
+            return super().read_file(name)
+        except zipfile.BadZipFile:
+            _log.warning("corrupt zip entry %r in %s -- treating as empty", name, self.file_name)
+            return b""
+
+
+def read_epub_tolerant(path: str | Path) -> "epub.EpubBook":
+    """Drop-in replacement for ``ebooklib.epub.read_epub`` that survives a
+    corrupt image entry (see ``_TolerantEpubReader``) instead of raising
+    ``zipfile.BadZipFile`` and losing the whole book. Mirrors
+    ``epub.read_epub``'s own body exactly (construct the reader, ``load()``,
+    ``process()``) so behaviour is otherwise identical."""
+    reader = _TolerantEpubReader(str(path))
+    book = reader.load()
+    reader.process()
+    return book
+
+
+# Adobe ADEPT's own KeyInfo resource identifier for DRM'd content (as
+# opposed to the IDPF/Adobe font-obfuscation algorithms below, which are
+# not real DRM and must never trigger the check in `_check_not_drm`).
+_ADEPT_NAMESPACE = "http://ns.adobe.com/adept"
+# Legitimate font-obfuscation algorithms (IDPF's own, and Adobe's variant)
+# -- these show up in encryption.xml for embedded fonts on totally
+# ordinary, unencrypted EPUBs and must be ignored.
+_FONT_OBFUSCATION_ALGORITHMS = {
+    "http://www.idpf.org/2008/embedding",
+    "http://ns.adobe.com/pdf/enc#RC",
+}
+
+
+def _check_not_drm(path: str | Path) -> None:
+    """Raises ``ValueError`` if ``path`` (a zip/EPUB) has a
+    ``META-INF/encryption.xml`` declaring real content-document DRM
+    (Adobe ADEPT or any other whole-book encryption scheme) rather than
+    just font obfuscation. Font obfuscation (IDPF/Adobe's algorithms,
+    always applied only to embedded ``.ttf``/``.otf``/``.woff`` files) is
+    completely legitimate and must not raise -- only an
+    ``<EncryptedData>`` entry whose ``CipherReference URI`` names a
+    non-font resource (a spine/content document, most commonly) means the
+    book itself can't be read without removing DRM first."""
+    try:
+        with zipfile.ZipFile(str(path)) as zf:
+            if "META-INF/encryption.xml" not in zf.namelist():
+                return
+            raw = zf.read("META-INF/encryption.xml")
+    except (zipfile.BadZipFile, KeyError, OSError):
+        return
+
+    try:
+        root = etree.fromstring(raw)
+    except etree.XMLSyntaxError:
+        return
+
+    ns = {
+        "enc": "http://www.w3.org/2001/04/xmlenc#",
+        "ds": "http://www.w3.org/2000/09/xmldsig#",
+    }
+    is_adept = False
+    drm_hits: list[str] = []
+    for ed in root.findall(".//enc:EncryptedData", ns):
+        algo_el = ed.find("enc:EncryptionMethod", ns)
+        algorithm = algo_el.get("Algorithm", "") if algo_el is not None else ""
+        uri_el = ed.find("enc:CipherData/enc:CipherReference", ns)
+        uri = uri_el.get("URI", "") if uri_el is not None else ""
+
+        if algorithm in _FONT_OBFUSCATION_ALGORITHMS or uri.lower().endswith(
+            (".ttf", ".otf", ".woff", ".woff2")
+        ):
+            continue  # legitimate font obfuscation, not DRM
+
+        drm_hits.append(uri)
+        # Adobe ADEPT identifies itself via a KeyInfo/resource reference
+        # under the adept namespace somewhere in this EncryptedData entry.
+        if _ADEPT_NAMESPACE in etree.tostring(ed, encoding="unicode"):
+            is_adept = True
+
+    if drm_hits:
+        if is_adept:
+            raise ValueError(
+                "This EPUB is DRM-protected (Adobe ADEPT) and cannot be read "
+                "— remove the DRM or use a different copy"
+            )
+        raise ValueError(
+            "This EPUB is DRM-protected and cannot be read — remove the DRM "
+            "or use a different copy"
+        )
+
+
+# Some real-world EPUBs (e.g. produced by tools that don't bother with
+# EPUB3's `application/xhtml+xml` convention) declare every content
+# document's manifest `media-type` as plain `text/html` (or even
+# `application/xml`/`text/xml`). ebooklib's own `_load_manifest` only
+# builds an `EpubHtml` instance for `media-type="application/xhtml+xml"`
+# -- anything else lands as a bare `EpubItem` (see
+# `ebooklib/epub.py::EpubReader._load_manifest`'s final `else` branch), so
+# a spine filter that only accepts `EpubHtml` silently drops the entire
+# spine for such a book. Accept any spine item that's plausibly an HTML/
+# XML content document by type or by extension.
+_CONTENT_MEDIA_TYPES = {"application/xhtml+xml", "text/html", "application/xml", "text/xml"}
+_CONTENT_EXTENSIONS = (".xhtml", ".html", ".htm", ".xml")
+
+
+def _is_spine_content_item(item) -> bool:
+    if isinstance(item, epub.EpubHtml):
+        return True
+    media_type = (getattr(item, "media_type", "") or "").lower()
+    if media_type in _CONTENT_MEDIA_TYPES:
+        return True
+    file_name = (getattr(item, "file_name", "") or "").lower()
+    return file_name.endswith(_CONTENT_EXTENSIONS)
+
+
 def _first_metadata(book: epub.EpubBook, name: str) -> str:
     values = book.get_metadata("DC", name)
     return (values[0][0] or "").strip() if values else ""
@@ -462,14 +658,15 @@ def extract_epub(path: str | Path) -> RawDocument:
     ``language`` pulled from the OPF ``<dc:*>`` elements.
     """
     path = str(path)
-    book = epub.read_epub(path)
+    _check_not_drm(path)
+    book = read_epub_tolerant(path)
 
     spine_items = []
     for idref, _linear in book.spine:
         item = book.get_item_with_id(idref)
         if item is None or isinstance(item, epub.EpubNav):
             continue
-        if not isinstance(item, epub.EpubHtml):
+        if not _is_spine_content_item(item):
             continue
         spine_items.append(item)
 
@@ -485,8 +682,7 @@ def extract_epub(path: str | Path) -> RawDocument:
         state.box_index = 0
         state.y = 0.0
         if body is not None:
-            for child in body:
-                _walk_element(child, boxes, state, book, item.file_name)
+            _walk_element(body, boxes, state, book, item.file_name)
         pages.append(Page(page_number=i, width=1000.0, height=1000.0, boxes=boxes))
 
     toc_anchors: dict = {}

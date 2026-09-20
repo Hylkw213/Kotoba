@@ -175,6 +175,48 @@ def test_fraction_denies_denominator_below_2():
     assert "first" not in nt.text or "one" not in nt.text  # avoid false positives
 
 
+# --- number edge cases (NumOutOfRangeError guards) ----------------------
+
+
+def test_million_still_reads_as_one_number():
+    nt = normalize("The city has 1,000,000 residents.")
+    assert "one million" in nt.text
+    assert "," not in nt.text
+
+
+def test_comma_separated_list_reads_as_separate_numbers():
+    """A comma-separated list is not a single huge integer with digit-group
+    commas -- '13,42,55,32,88' has no run of commas that forms a proper
+    3-digit thousands group, so each entry is read as its own number and
+    the commas between them survive as ordinary punctuation."""
+    nt = normalize("The values were 13,42,55,32,88 in that order.")
+    assert nt.text == "The values were thirteen,forty-two,fifty-five,thirty-two,eighty-eight in that order."
+
+
+def test_comma_list_with_incidental_thousands_group_does_not_raise():
+    """'13,42,121,32,88' does contain one run ('42,121') that happens to
+    look like a valid thousands group (a 1-3 digit number followed by a
+    proper 3-digit group) -- the regex is a purely syntactic guard, not a
+    semantic list parser, so that run is legitimately read as 42121. The
+    important thing is this never raises and never balloons into a
+    single reading of the whole digit string."""
+    nt = normalize("The values were 13,42,121,32,88 in that order.")
+    assert "thirteen" in nt.text
+    assert "eighty-eight" in nt.text
+    assert "decillion" not in nt.text
+    assert "undecillion" not in nt.text
+
+
+def test_very_long_digit_string_does_not_raise():
+    """A ~200-digit binary string (e.g. copy-pasted binary data in a PDF)
+    must never raise NumOutOfRangeError/IndexError -- it falls back to
+    being read digit-by-digit."""
+    digits = "0100011001000001" * 13  # 208 digits
+    nt = normalize(f"The sequence is {digits} end.")
+    assert "zero one zero zero" in nt.text
+    assert digits not in nt.text
+
+
 # --- span-map invariants -----------------------------------------------
 
 SAMPLE_TEXTS = [

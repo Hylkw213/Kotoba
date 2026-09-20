@@ -41,6 +41,7 @@ import logging
 import math
 import shutil
 import time
+from bisect import bisect_left
 from typing import Any
 
 import aiosqlite
@@ -225,6 +226,10 @@ class Scheduler:
         self._paused: set[str] = set()
         self._active_order: list[str] = []  # doc_ids, most-recently-touched first
         self._doc_cache: dict[str, tuple[list[dict[str, Any]], dict[str, str]]] = {}
+        # id -> chunk lookup for `_priority_candidates` (only ever built for
+        # a doc that actually has a live priority list -- see
+        # `_chunk_by_id`), invalidated in lockstep with `_doc_cache`.
+        self._chunk_by_id_cache: dict[str, dict[str, dict[str, Any]]] = {}
         self._reserved: dict[str, set[tuple]] = {}  # engine_id -> in-flight job keys
         # Chunk keys (doc_id, chunk_id, engine_id, voice_id, speed) already
         # confirmed `"ready"` by `audio_store.status()` — memoizes the
@@ -323,6 +328,7 @@ class Scheduler:
 
     def invalidate_doc(self, doc_id: str) -> None:
         self._doc_cache.pop(doc_id, None)
+        self._chunk_by_id_cache.pop(doc_id, None)
         self._priority.pop(doc_id, None)
         self._paused.discard(doc_id)
         if doc_id in self._active_order:
@@ -656,6 +662,14 @@ class Scheduler:
         if not chunks_path.exists():
             return [], {}
         chunks = json.loads(chunks_path.read_text(encoding="utf-8"))
+        # `_next_job`'s tier-1 (position forward-fill) candidate generator
+        # binary-searches this list by `index` and relies on ascending
+        # order to know it can stop early -- textpipe always writes chunks
+        # index-ascending already, so this is normally a no-op scan, but
+        # guard against it anyway rather than silently misbehaving on a
+        # chunks.json that isn't.
+        if chunks and any(chunks[i]["index"] > chunks[i + 1]["index"] for i in range(len(chunks) - 1)):
+            chunks = sorted(chunks, key=lambda c: c["index"])
         block_kind: dict[str, str] = {}
         if text_path.exists():
             text_doc = json.loads(text_path.read_text(encoding="utf-8"))
@@ -663,6 +677,20 @@ class Scheduler:
                 block_kind[b["id"]] = b["kind"]
         result = (chunks, block_kind)
         self._doc_cache[doc_id] = result
+        return result
+
+    def _chunk_by_id(self, doc_id: str) -> dict[str, dict[str, Any]]:
+        """Memoized `chunk_id -> chunk` lookup for `_priority_candidates`,
+        which needs to resolve a handful of explicit chunk ids without
+        scanning the whole (potentially huge) chunks list -- built lazily
+        (only for a doc that actually has a live priority list) and cached
+        alongside `_doc_cache`/invalidated with it."""
+        cached = self._chunk_by_id_cache.get(doc_id)
+        if cached is not None:
+            return cached
+        chunks, _block_kind = self._load_doc_data(doc_id)
+        result = {c["id"]: c for c in chunks}
+        self._chunk_by_id_cache[doc_id] = result
         return result
 
     @staticmethod
@@ -705,6 +733,109 @@ class Scheduler:
         )
         return {r["chunk_id"] for r in await cur.fetchall()}
 
+    # -- tier candidate generators ----------------------------------------
+    #
+    # `_next_job` used to scan *every* chunk of *every* doc for the engine,
+    # compute a `tier` tuple per chunk (see the four tiers below), and keep
+    # the min -- with ~250k pending chunks that's ~500k `audio_store.status`
+    # stat syscalls (2 stats, +1 sidecar JSON parse for ready ones) per
+    # call, and `_engine_loop` calls this after every finished job.
+    #
+    # Since Python tuples compare lexicographically, generating candidates
+    # in exactly ascending tier order and returning the first *eligible*
+    # one (not reserved, not failed, not ready) yields the identical job
+    # the old min-scan picked -- without ever visiting a chunk ranked worse
+    # than the winner. The four generators below yield `(doc, chunk)` pairs
+    # already in ascending-tier order (chained tier0 -> tier1 -> tier999 ->
+    # tier3), mirroring the exact if/elif precedence the old per-chunk
+    # tier computation used:
+    #   tier (0, rank_doc, pri_index):   explicit priority, any doc/mode
+    #   tier (1, index - pos_index, 0):  rank_doc 0 forward-fill from position
+    #   tier (999, rank_doc, index):     skippable-and-skipped, non-priority
+    #   tier (3, rank_doc, index):       everything else (backlog)
+    # tier 999 and tier 3 are dead in `gpu_mode="shared"` (a non-priority
+    # chunk on a background doc is skipped entirely, and rank_doc 0's own
+    # tier-999/backlog chunks are speculative work "shared" doesn't do).
+
+    def _priority_candidates(self, docs: list[aiosqlite.Row]):
+        for doc in docs:
+            doc_id = doc["id"]
+            if doc_id in self._paused:
+                continue
+            pri_list = self._priority.get(doc_id, [])
+            if not pri_list:
+                continue
+            chunk_by_id = self._chunk_by_id(doc_id)
+            for chunk_id in pri_list:  # already most-recent-first == ascending pri_index
+                chunk = chunk_by_id.get(chunk_id)
+                if chunk is not None:
+                    yield doc, chunk
+
+    def _position_candidates(
+        self, docs: list[aiosqlite.Row], shared_lookahead: int | None, pos_index0: int | None
+    ):
+        """rank_doc 0 only -- forward-fill from the doc's reading position,
+        ascending index (capped in `gpu_mode="shared"`)."""
+        if not docs or pos_index0 is None:
+            return
+        doc = docs[0]
+        if doc["id"] in self._paused:
+            return
+        chunks, block_kind = self._load_doc_data(doc["id"])
+        if not chunks:
+            return
+        pri_list = self._priority.get(doc["id"], [])
+        limit = pos_index0 + shared_lookahead if shared_lookahead is not None else None
+        start = bisect_left(chunks, pos_index0, key=lambda c: c["index"])
+        for chunk in chunks[start:]:
+            if limit is not None and chunk["index"] >= limit:
+                break  # chunks is ascending by index -- nothing past here can qualify either
+            if chunk["id"] in pri_list:
+                continue  # already tier 0
+            if self._is_skipped(chunk, block_kind, doc):
+                continue  # tier 999 takes this one instead
+            yield doc, chunk
+
+    def _skipped_candidates(self, docs: list[aiosqlite.Row]):
+        """Skippable-and-currently-skipped chunks, deprioritized to the
+        very end of their doc's queue rather than excluded -- dead in
+        `gpu_mode="shared"` (caller doesn't invoke this there)."""
+        for doc in docs:
+            doc_id = doc["id"]
+            if doc_id in self._paused:
+                continue
+            chunks, block_kind = self._load_doc_data(doc_id)
+            if not chunks:
+                continue
+            pri_list = self._priority.get(doc_id, [])
+            for chunk in chunks:
+                if chunk["id"] in pri_list:
+                    continue  # already tier 0
+                if self._is_skipped(chunk, block_kind, doc):
+                    yield doc, chunk
+
+    def _backlog_candidates(self, docs: list[aiosqlite.Row], pos_index0: int | None):
+        """Everything else: for rank_doc 0, chunks behind the reading
+        position; for every other doc, all its non-priority, non-skipped
+        chunks. Dead in `gpu_mode="shared"` (caller doesn't invoke this
+        there)."""
+        for rank_doc, doc in enumerate(docs):
+            doc_id = doc["id"]
+            if doc_id in self._paused:
+                continue
+            chunks, block_kind = self._load_doc_data(doc_id)
+            if not chunks:
+                continue
+            pri_list = self._priority.get(doc_id, [])
+            for chunk in chunks:
+                if chunk["id"] in pri_list:
+                    continue  # already tier 0
+                if self._is_skipped(chunk, block_kind, doc):
+                    continue  # tier 999 takes this one instead
+                if rank_doc == 0 and (pos_index0 is None or chunk["index"] >= pos_index0):
+                    continue  # tier 1 takes this one instead
+                yield doc, chunk
+
     async def _next_job(self, engine_id: str, reserved: set[tuple]) -> dict[str, Any] | None:
         # gpu_mode="paused" (see `EngineManager.set_gpu_mode`): no synthesis
         # at all. `set_gpu_mode` already unloads every loaded engine right
@@ -739,65 +870,44 @@ class Scheduler:
         # gapless", not a full-document background render.
         shared_lookahead = min(SHARED_MODE_MAX_LOOKAHEAD, get_scheduler_lookahead()) if gpu_mode == "shared" else None
 
-        best: tuple | None = None
-        best_job: dict[str, Any] | None = None
-        for rank_doc, doc in enumerate(docs):
+        # Only rank_doc 0 (the actively-touched doc) ever needs its reading
+        # position -- computed once here, a single linear scan of one doc's
+        # chunks, instead of the old code's redundant per-doc computation
+        # for every doc on every call.
+        pos_index0: int | None = None
+        chunks0, _block_kind0 = self._load_doc_data(docs[0]["id"])
+        if chunks0:
+            pos_index0 = self._position_index(docs[0]["position_sentence_id"], chunks0)
+
+        def candidates():
+            yield from self._priority_candidates(docs)
+            yield from self._position_candidates(docs, shared_lookahead, pos_index0)
+            if gpu_mode != "shared":
+                yield from self._skipped_candidates(docs)
+                yield from self._backlog_candidates(docs, pos_index0)
+
+        # `_failed_chunk_ids` is a DB query -- loaded at most once per doc
+        # per call, and only for a doc a candidate actually comes from.
+        failed_ids_cache: dict[str, set[str]] = {}
+
+        for doc, chunk in candidates():
             doc_id = doc["id"]
-            if doc_id in self._paused:
-                continue
-            # gpu_mode="shared": no speculative synthesis for documents
-            # that aren't the actively-playing one (rank_doc 0 -- the most
-            # recently `touch()`ed doc). Explicit priority requests for a
-            # background doc are still honored below (tier 0) since those
-            # are a deliberate user action, not speculation.
-            if gpu_mode == "shared" and rank_doc != 0:
-                pri_list_bg = self._priority.get(doc_id, [])
-                if not pri_list_bg:
-                    continue
-            chunks, block_kind = self._load_doc_data(doc_id)
-            if not chunks:
-                continue
             voice_id, speed = doc["voice_id"], doc["speed"]
-            pos_index = self._position_index(doc["position_sentence_id"], chunks)
-            pri_list = self._priority.get(doc_id, [])
-            failed_ids = await self._failed_chunk_ids(doc_id, engine_id, voice_id, speed)
+            key = (doc_id, chunk["id"], engine_id, voice_id, speed)
+            if key in reserved:
+                continue
+            if doc_id not in failed_ids_cache:
+                failed_ids_cache[doc_id] = await self._failed_chunk_ids(doc_id, engine_id, voice_id, speed)
+            if chunk["id"] in failed_ids_cache[doc_id]:
+                continue
+            if key in self._ready_cache:
+                continue
+            if audio_store.status(chunk, doc_id, engine_id, voice_id, speed) == "ready":
+                self._ready_cache.add(key)
+                continue
+            return {"key": key, "doc": doc, "chunk": chunk, "voice_id": voice_id, "speed": speed}
 
-            for chunk in chunks:
-                key = (doc_id, chunk["id"], engine_id, voice_id, speed)
-                if key in reserved or chunk["id"] in failed_ids:
-                    continue
-                if key in self._ready_cache:
-                    continue
-                if audio_store.status(chunk, doc_id, engine_id, voice_id, speed) == "ready":
-                    self._ready_cache.add(key)
-                    continue
-
-                if chunk["id"] in pri_list:
-                    tier = (0, rank_doc, pri_list.index(chunk["id"]))
-                elif gpu_mode == "shared" and rank_doc != 0:
-                    # Only explicit priority chunks are eligible for a
-                    # non-active doc in shared mode (see the doc-level
-                    # check above) -- everything else on this doc is
-                    # speculative and must be skipped.
-                    continue
-                elif self._is_skipped(chunk, block_kind, doc):
-                    if gpu_mode == "shared":
-                        continue  # don't spend the capped shared-mode budget on skipped content
-                    tier = (999, rank_doc, chunk["index"])
-                elif rank_doc == 0 and chunk["index"] >= pos_index:
-                    if shared_lookahead is not None and chunk["index"] >= pos_index + shared_lookahead:
-                        continue  # beyond the shared-mode lookahead cap
-                    tier = (1, chunk["index"] - pos_index, 0)
-                else:
-                    if gpu_mode == "shared":
-                        continue  # behind the reading position: not needed for gapless playback
-                    tier = (3, rank_doc, chunk["index"])
-
-                if best is None or tier < best:
-                    best = tier
-                    best_job = {"key": key, "doc": doc, "chunk": chunk, "voice_id": voice_id, "speed": speed}
-
-        return best_job
+        return None
 
     # -- running one job --------------------------------------------------
 

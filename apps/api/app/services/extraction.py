@@ -395,10 +395,13 @@ async def run_extraction(
         # "succeeded" in the sense that pymupdf didn't raise, but there is
         # nothing to play; surface it as a failure rather than a `ready` doc
         # with 0 chunks (which used to hang the UI forever).
-        error = (
-            "No readable text found in this PDF (blank or image-only pages "
-            "that OCR could not read)"
-        )
+        if source_file_path.suffix.lower() == ".epub":
+            error = "No readable text found in this EPUB (empty or unsupported content)"
+        else:
+            error = (
+                "No readable text found in this PDF (blank or image-only pages "
+                "that OCR could not read)"
+            )
         result = None
 
     if error is None and result is not None:

@@ -55,7 +55,7 @@ _COMBINED_RE = re.compile(
     r"|(?P<year>\b(?:1[5-9]\d{2}|20\d{2})\b)"
     r"|(?P<fraction>(?<![\d/])\d{1,2}/\d{1,2}(?![\d/]))"
     r"|(?P<time>\b\d{1,2}:\d{2}(?:\s?[AaPp]\.?[Mm]\.?)?)"
-    r"|(?P<number>\d[\d,]*(?:\.\d+)?)"
+    r"|(?P<number>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
     r"|(?P<abbr>" + _ABBREV_ALT + r")"
     r"|(?P<dash>[—–])"
     r"|(?P<md>[*_#]+)"
@@ -66,10 +66,30 @@ def _strip_commas(s: str) -> str:
     return s.replace(",", "")
 
 
+_DIGIT_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
+
+# inflect's number_to_words raises NumOutOfRangeError above ~10**36 and
+# (worse) IndexError above ~10**100 -- there's no scale name for either.
+# Rather than propagate either exception and lose the whole document/chunk,
+# any digit string long enough to be at risk (or that trips inflect for any
+# other reason) is read out digit-by-digit instead ("one two three ...").
+_MAX_INFLECT_DIGITS = 15
+
+
+def _digits_one_by_one(numstr: str) -> str:
+    return " ".join(_DIGIT_WORDS[int(c)] for c in numstr if c.isdigit())
+
+
 def _number_to_words(numstr: str) -> str:
     numstr = _strip_commas(numstr)
+    digit_count = sum(1 for c in numstr if c.isdigit())
+    if digit_count > _MAX_INFLECT_DIGITS:
+        return _digits_one_by_one(numstr)
     value: int | float = float(numstr) if "." in numstr else int(numstr)
-    return _INFLECT.number_to_words(value, andword="and")
+    try:
+        return _INFLECT.number_to_words(value, andword="and")
+    except Exception:
+        return _digits_one_by_one(numstr)
 
 
 def _currency_to_words(text: str) -> str:

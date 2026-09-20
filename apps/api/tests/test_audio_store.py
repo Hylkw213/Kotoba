@@ -231,3 +231,84 @@ async def test_status_ready_for_legitimately_derived_variant(data_dir):
     assert audio_store.status(chunk, "doc-5", "kokoro", "af_heart", 1.5) == "ready"
     # the 1.0 base itself is never subject to the derived_from check.
     assert audio_store.status(chunk, "doc-5", "kokoro", "af_heart", 1.0) == "ready"
+
+
+# -- bulk status resolution (synthesis_summary/readiness_map perf fix) -----
+
+
+async def test_bulk_file_status_matches_per_chunk_status_for_ready_stale_and_pending(data_dir):
+    """`_bulk_file_status` (the batched resolver `synthesis_summary`/
+    `readiness_map` use to check a whole document's chunks against one
+    directory listing instead of 2 stats + a sidecar parse each) must
+    report exactly what individual `status()` calls would -- same
+    stale-pair-deletion behavior, via the shared `_chunk_ready` helper, not
+    a second implementation of the rule."""
+    from app.config import get_docs_dir
+    doc_dir = get_docs_dir() / "doc-bulk"
+    doc_dir.mkdir(parents=True, exist_ok=True)
+
+    ready_chunk = {"id": "c-ready", "text": "hi", "text_hash": "hash-ready"}
+    stale_chunk = {"id": "c-stale", "text": "hi", "text_hash": "hash-stale-new"}
+    pending_chunk = {"id": "c-pending", "text": "hi", "text_hash": "hash-pending"}
+
+    synth = _synth_response(1.0)
+    await audio_store.write(
+        doc_id="doc-bulk", chunk_id="c-ready", engine_id="kokoro", voice_id="v1", speed=1.0,
+        synth=synth, words=[], timing_source="native", text_hash="hash-ready",
+    )
+    await audio_store.write(
+        doc_id="doc-bulk", chunk_id="c-stale", engine_id="kokoro", voice_id="v1", speed=1.0,
+        synth=synth, words=[], timing_source="native", text_hash="hash-stale-old",
+    )
+    # c-pending: never synthesized.
+
+    chunks = [ready_chunk, stale_chunk, pending_chunk]
+    result = audio_store._bulk_file_status(chunks, "doc-bulk", "kokoro", "v1", 1.0)
+
+    assert result == {"c-ready": "ready", "c-stale": "pending", "c-pending": "pending"}
+    # the stale pair was deleted, exactly like a direct status() call would.
+    assert not audio_store.opus_path("doc-bulk", "kokoro", "v1", 1.0, "c-stale").exists()
+    assert not audio_store.json_path("doc-bulk", "kokoro", "v1", 1.0, "c-stale").exists()
+
+    for chunk in [ready_chunk, pending_chunk]:
+        assert audio_store.status(chunk, "doc-bulk", "kokoro", "v1", 1.0) == result[chunk["id"]]
+
+
+async def test_sidecar_field_cache_avoids_reparsing_unchanged_sidecar(data_dir, monkeypatch):
+    """A repeat `status()` check against an unchanged sidecar must not
+    re-open/re-parse its JSON -- `synthesis_summary`/`readiness_map`
+    re-resolve every chunk's status on every poll, so this cache (keyed by
+    `(path, mtime_ns, size)`) is what keeps a mostly-ready document's
+    repeat checks cheap instead of re-reading the whole ready prefix from
+    disk every time."""
+    from pathlib import Path
+
+    from app.config import get_docs_dir
+
+    doc_dir = get_docs_dir() / "doc-cache"
+    doc_dir.mkdir(parents=True, exist_ok=True)
+
+    chunk = {"id": "c0", "text": "hi", "text_hash": "hash-0"}
+    synth = _synth_response(1.0)
+    await audio_store.write(
+        doc_id="doc-cache", chunk_id="c0", engine_id="kokoro", voice_id="v1", speed=1.0,
+        synth=synth, words=[], timing_source="native", text_hash="hash-0",
+    )
+
+    # First call primes the cache.
+    assert audio_store.status(chunk, "doc-cache", "kokoro", "v1", 1.0) == "ready"
+
+    calls = {"n": 0}
+    real_read_text = Path.read_text
+
+    def counting_read_text(self, *args, **kwargs):
+        if self.suffix == ".json":
+            calls["n"] += 1
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", counting_read_text)
+
+    for _ in range(5):
+        assert audio_store.status(chunk, "doc-cache", "kokoro", "v1", 1.0) == "ready"
+
+    assert calls["n"] == 0

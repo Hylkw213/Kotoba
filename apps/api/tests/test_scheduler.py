@@ -1262,3 +1262,107 @@ async def test_gpu_mode_full_is_unaffected_unbounded_lookahead(data_dir, tmp_pat
         await sched.stop()
         await mgr.stop()
         await db.close()
+
+
+# ---- tier-candidate-generator rewrite of _next_job -----------------------
+
+
+async def test_tier_order_priority_position_skipped_and_backlog(data_dir, tmp_path):
+    """Comprehensive regression test for the tier-candidate-generator
+    rewrite of `_next_job`: explicit priority (tier 0, any doc, ahead of
+    everything) beats forward-fill from the reading position (tier 1,
+    rank_doc 0 only), which beats a currently-skipped chunk deprioritized
+    to the end of its doc's queue (tier 999, not excluded), which beats
+    everything else (tier 3) -- including a second, lower-ranked open
+    document's ordinary backlog."""
+    footnote_chunk = make_chunk(1, block_id="footnote-block")
+    active_chunks = [make_chunk(i) for i in range(5)]
+    active_chunks[1] = footnote_chunk
+    blocks_active = [{"id": "footnote-block", "kind": "footnote"}]
+    write_doc_files("doc-active", active_chunks, blocks=blocks_active)
+
+    bg_chunks = [make_chunk(i, block_id="bg") for i in range(3)]
+    write_doc_files("doc-bg", bg_chunks)
+
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(
+            db, "doc-active", "kokoro", "v1", position_sentence_id="b0:s2", skip_footnotes=True
+        )
+        await insert_doc(db, "doc-bg", "kokoro", "v1")
+        sched.touch("doc-bg")
+        sched.touch("doc-active")  # most recently touched -> rank_doc 0
+        sched._priority["doc-bg"] = ["chunk-00002"]
+
+        reserved: set = set()
+        order = []
+        for _ in range(8):
+            job = await sched._next_job("kokoro", reserved)
+            assert job is not None
+            order.append((job["doc"]["id"], job["chunk"]["id"]))
+            reserved.add(job["key"])
+
+        assert order[0] == ("doc-bg", "chunk-00002")  # tier 0: explicit priority
+        assert order[1:4] == [  # tier 1: forward-fill from position 2, ascending
+            ("doc-active", "chunk-00002"),
+            ("doc-active", "chunk-00003"),
+            ("doc-active", "chunk-00004"),
+        ]
+        assert order[4] == ("doc-active", "chunk-00001")  # tier 999: skipped, deprioritized not excluded
+        assert order[5:] == [  # tier 3: doc-active's behind-position chunk, then doc-bg's backlog
+            ("doc-active", "chunk-00000"),
+            ("doc-bg", "chunk-00000"),
+            ("doc-bg", "chunk-00001"),
+        ]
+
+        assert await sched._next_job("kokoro", reserved) is None
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_next_job_stops_at_first_eligible_no_status_calls_beyond_it(data_dir, tmp_path, monkeypatch):
+    """`_next_job` must return the first eligible candidate without ever
+    consulting `audio_store.status()` for a candidate ranked after it --
+    the whole point of generating candidates in ascending tier order and
+    returning early, instead of the old code's full scan-and-keep-the-min
+    (which called `status()`, with its stat syscalls, for every chunk on
+    every dispatch call)."""
+    chunks = [make_chunk(i) for i in range(5)]
+    write_doc_files("doc-1", chunks)
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+
+    calls: list[str] = []
+    real_status = audio_store.status
+
+    def counting_status(chunk, doc_id, engine_id, voice_id, speed):
+        calls.append(chunk["id"])
+        return real_status(chunk, doc_id, engine_id, voice_id, speed)
+
+    monkeypatch.setattr(audio_store, "status", counting_status)
+
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1")
+        sched.touch("doc-1")
+
+        # chunk-00000 and chunk-00001 are already "reserved" (in-flight),
+        # so they're skipped by the `key in reserved` check before ever
+        # reaching `audio_store.status()`.
+        reserved = {
+            ("doc-1", "chunk-00000", "kokoro", "v1", 1.0),
+            ("doc-1", "chunk-00001", "kokoro", "v1", 1.0),
+        }
+
+        job = await sched._next_job("kokoro", reserved)
+        assert job is not None
+        assert job["chunk"]["id"] == "chunk-00002"
+        # Only the winning candidate was ever checked on disk -- nothing
+        # ranked after it (chunk-00003, chunk-00004) was touched.
+        assert calls == ["chunk-00002"]
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()

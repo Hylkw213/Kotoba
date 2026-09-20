@@ -25,7 +25,13 @@ from ebooklib import ITEM_COVER, epub
 from lxml import html as lxml_html
 
 from . import images as _images
-from .epub import IMAGE_EXT_BY_MEDIA_TYPE, _get_href, _local_tagname, _resolve_manifest_item
+from .epub import (
+    IMAGE_EXT_BY_MEDIA_TYPE,
+    _get_href,
+    _local_tagname,
+    _resolve_manifest_item,
+    read_epub_tolerant,
+)
 
 _log = logging.getLogger(__name__)
 
@@ -155,7 +161,7 @@ def extract_epub_cover(path: Path) -> tuple[bytes, str] | None:
     media type, decode failure).
     """
     try:
-        book = epub.read_epub(str(path))
+        book = read_epub_tolerant(str(path))
 
         item = (
             _cover_item_from_opf_meta(book)
