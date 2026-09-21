@@ -161,15 +161,6 @@ export default function App() {
         <div className="sidebar-header">
           <div className="sidebar-header-row">
             <h1>Local Speechify</h1>
-            <button
-              type="button"
-              className="settings-trigger"
-              aria-label="Settings"
-              title="Settings"
-              onClick={() => setSettingsOpen(true)}
-            >
-              ⚙
-            </button>
             <div className="sidebar-overflow" ref={overflowRef}>
               <button
                 type="button"
@@ -187,16 +178,33 @@ export default function App() {
                   <button
                     type="button"
                     className="library-item-menu-item"
+                    data-action="settings"
+                    onClick={() => {
+                      setOverflowOpen(false);
+                      setSettingsOpen(true);
+                    }}
+                  >
+                    <span className="library-item-menu-item-icon" aria-hidden="true">
+                      ⚙
+                    </span>
+                    Settings
+                  </button>
+                  {/* No "close trash" counterpart here -- the panel's own
+                      ✕ is the way out, and two controls for one action
+                      just made the menu ambiguous. */}
+                  <button
+                    type="button"
+                    className="library-item-menu-item"
                     data-action="trash"
                     onClick={() => {
                       setOverflowOpen(false);
-                      selectSidebarTab(sidebarTab === "trash" ? lastRealTab.current : "trash");
+                      selectSidebarTab("trash");
                     }}
                   >
                     <span className="library-item-menu-item-icon" aria-hidden="true">
                       🗑
                     </span>
-                    {sidebarTab === "trash" ? "Close trash" : "Trash"}
+                    Trash
                   </button>
                 </div>
               )}

@@ -455,9 +455,15 @@ async def get_document_cover(doc_id: str, request: Request) -> FileResponse:
     time (see `app/services/extraction.py`'s cover-generation code) --
     404 whether the document itself doesn't exist or it simply has no
     cover file (a missing cover is not exceptional, see `Document.
-    has_cover`'s docstring in app/models.py)."""
+    has_cover`'s docstring in app/models.py).
+
+    `include_deleted` because the Trash view (`GET /api/docs/trash` ->
+    `Trash.tsx`) shows cover thumbnails for soft-deleted documents: their
+    `cover.*` is still on disk and their `has_cover` still reports True,
+    so without this every card in the trash rendered a broken image."""
     db: aiosqlite.Connection = request.app.state.db
-    await _fetch_doc_row(db, doc_id)  # 404 if the document itself doesn't exist
+    # 404 if the document itself doesn't exist (a trashed one still does)
+    await _fetch_doc_row(db, doc_id, include_deleted=True)
     cover_path = _find_cover_path(doc_id)
     if cover_path is None:
         raise HTTPException(404, f"document {doc_id!r} has no cover")

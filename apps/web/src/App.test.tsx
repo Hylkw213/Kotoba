@@ -240,6 +240,8 @@ describe("App sidebar tabs (Documents / Library)", () => {
 
     expect(container.querySelector('[data-testid="trash"]')).toBeTruthy();
     expect(container.querySelector(".sidebar-subheader h2")?.textContent).toBe("Trash");
+    // The panel's own ✕ is the only way out -- the menu has no "close" twin.
+    expect(container.querySelector(".sidebar-subheader-close")).toBeTruthy();
     // No tab is selected while Trash is open.
     const tabsInTrash = Array.from(container.querySelectorAll<HTMLButtonElement>(".sidebar-tab"));
     expect(tabsInTrash.some((t) => t.classList.contains("active"))).toBe(false);
@@ -255,6 +257,27 @@ describe("App sidebar tabs (Documents / Library)", () => {
         (t) => t.textContent === "Library",
       )!.classList.contains("active"),
     ).toBe(true);
+  });
+
+  it("opens Settings from the header overflow menu (no standalone gear button)", async () => {
+    await act(async () => {
+      root.render(<App />);
+    });
+    expect(container.querySelector('[aria-label="Settings"]')).toBeNull();
+    expect(container.querySelector('[data-testid="settings-dialog"]')).toBeNull();
+
+    await act(async () => {
+      openOverflow();
+    });
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('.sidebar-overflow-dropdown [data-action="settings"]')!
+        .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    });
+
+    expect(container.querySelector('[data-testid="settings-dialog"]')).toBeTruthy();
+    // Picking an item closes the menu.
+    expect(container.querySelector(".sidebar-overflow-dropdown")).toBeNull();
   });
 
   it("does not persist the trash view across reloads", async () => {

@@ -236,3 +236,33 @@ async def test_backfill_covers_skips_doc_with_no_source_file(client, data_dir):
     generated = await extraction.backfill_covers(db, data_dir / "docs")
     assert generated == 0
     assert list(doc_dir.glob("cover.*")) == []
+
+
+async def test_cover_is_served_for_a_document_in_the_trash(client, data_dir):
+    """A soft-deleted document still shows its cover in the Trash view --
+    every *other* endpoint treats a trashed doc as gone (404), but the
+    thumbnail is exactly what makes the trash readable, and its `cover.*`
+    is still on disk. Regression: `GET /api/docs/{id}/cover` went through
+    the plain `_fetch_doc_row`, so every card in the trash rendered a
+    broken image despite reporting `has_cover: true`."""
+    db = client.app.state.db
+    doc_dir = data_dir / "docs" / "doc-trashed-cover"
+    doc_dir.mkdir(parents=True)
+    (doc_dir / "cover.jpg").write_bytes(b"\xff\xd8\xff\xe0 not really a jpeg")
+    await db.execute(
+        "INSERT INTO documents (id, title, filename, status, created_at, deleted_at) "
+        "VALUES ('doc-trashed-cover', 'gone', 'gone.pdf', 'ready', "
+        "'2024-01-01T00:00:00Z', '2024-02-01T00:00:00Z')"
+    )
+    await db.commit()
+
+    trashed = (await client.get("/api/docs/trash")).json()
+    assert [d["id"] for d in trashed] == ["doc-trashed-cover"]
+    assert trashed[0]["has_cover"] is True
+
+    r = await client.get("/api/docs/doc-trashed-cover/cover")
+    assert r.status_code == 200, r.text
+    assert r.headers["content-type"].startswith("image/jpeg")
+
+    # The document itself is still hidden everywhere else.
+    assert (await client.get("/api/docs/doc-trashed-cover")).status_code == 404
