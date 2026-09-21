@@ -28,9 +28,15 @@ dev: build-base
 
 # Runs whichever of these test suites currently exist (packages/textpipe
 # lands in M1; apps/api tests grow milestone by milestone).
+#
+# On the laptop this hands itself to `just remote test` (the laptop is an
+# editor only -- no GPU, no ffmpeg, 10+ min suite); the body below only
+# runs on arch-server. `KOTOBA_FORCE_LOCAL=1 just test` overrides. Same
+# for `contract` and `e2e`; see scripts/on-server.sh.
 test:
     #!/usr/bin/env bash
     set -euo pipefail
+    ./scripts/on-server.sh || exec ./scripts/remote.sh test
     if [ -d packages/textpipe ]; then
         (cd packages/textpipe && uv run --python 3.12 pytest)
     else
@@ -54,14 +60,20 @@ smoke:
 # Engine HTTP contract test. `just contract` defaults to Kokoro on 8101;
 # `just contract http://localhost:8102` for another engine.
 contract url="http://localhost:8101":
-    ./scripts/contract-test.sh {{url}}
+    #!/usr/bin/env bash
+    set -euo pipefail
+    ./scripts/on-server.sh || exec ./scripts/remote.sh contract {{url}}
+    exec ./scripts/contract-test.sh {{url}}
 
 # Browser E2E suite (tests/e2e) against a running stack (BASE_URL, default
 # http://localhost:8000). Skips cleanly if the api isn't up or chromium
 # isn't installed. `E2E_ENGINES=1 just e2e` also runs the slow
 # Chatterbox/Qwen3-TTS + voice-upload tests.
 e2e *ARGS:
-    ./scripts/e2e.sh {{ARGS}}
+    #!/usr/bin/env bash
+    set -euo pipefail
+    ./scripts/on-server.sh || exec ./scripts/remote.sh e2e {{ARGS}}
+    exec ./scripts/e2e.sh {{ARGS}}
 
 logs:
     docker compose logs -f
@@ -85,6 +97,17 @@ deploy *ARGS:
 # this laptop (`just server-down -- --poweroff` also powers it off).
 server-down *ARGS:
     ./scripts/server-down.sh {{ARGS}}
+
+# Run any recipe on arch-server against a snapshot of this working tree
+# (uncommitted edits included) in the separate ~/aldea/Kotoba-dev checkout
+# there -- `just remote test`, `just remote contract`, `just remote e2e`.
+# The laptop is only an editor; see scripts/remote.sh and CLAUDE.md.
+remote *ARGS:
+    ./scripts/remote.sh {{ARGS}}
+
+# Interactive shell in the server's dev checkout (after syncing to it).
+remote-shell:
+    ./scripts/remote.sh --shell
 
 # Sync the ebook library folder laptop <-> server by hand (newer wins,
 # never deletes): `just library-sync push` or `just library-sync pull`.

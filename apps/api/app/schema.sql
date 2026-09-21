@@ -40,7 +40,28 @@ CREATE TABLE IF NOT EXISTS documents (
     -- later sync, and by the frontend to split the "Documents"/"Library"
     -- sidebar tabs. See app/db.py's SCHEMA_VERSION 7 migration and
     -- app/services/library_sync.py.
-    library_book_id TEXT
+    library_book_id TEXT,
+    -- 1 = the scheduler may synthesize this whole document in the
+    -- background ("Generate" on a library card / "Generate all"). 0 (the
+    -- default) = audio is only synthesized while the document is actually
+    -- being played -- opening a book, or merely having it in the library,
+    -- never starts the GPU. See app/services/scheduler.py::_docs_for_engine
+    -- and app/db.py's SCHEMA_VERSION 8 migration.
+    background_synthesis INTEGER NOT NULL DEFAULT 0,
+    -- How far through the document's text `position_sentence_id` is, as
+    -- a 0..1 fraction -- recomputed on every position write (see
+    -- app/services/reading_progress.py) so the library grid can show
+    -- "31% read" for every card without opening its chunks.json. NULL =
+    -- never computed (a doc that predates the column, or whose position
+    -- couldn't be located). See app/db.py's SCHEMA_VERSION 9 migration.
+    reading_progress REAL,
+    -- mtime of the KOReader `.sdr/metadata.<ext>.lua` sidecar last
+    -- imported for this library book (see app/services/koreader_sidecar.py)
+    -- -- a library sync re-applies a sidecar only when this differs, so a
+    -- position moved inside the app isn't clobbered by an unchanged
+    -- sidecar on the next sync. NULL for plain uploads / books with no
+    -- sidecar.
+    koreader_sidecar_mtime REAL
 );
 
 -- Per-(engine, voice, speed) synthesis status for each chunk. Unused until
@@ -85,6 +106,15 @@ CREATE INDEX IF NOT EXISTS idx_chunk_audio_doc_id ON chunk_audio (doc_id);
 -- id it scans (a folder can hold thousands of files) -- see
 -- app/services/library_sync.py::sync_library.
 CREATE INDEX IF NOT EXISTS idx_documents_library_book_id ON documents (library_book_id);
+
+-- Library books the user deleted from the app (the file itself stays in
+-- the read-only library folder) -- a later sync must not re-import them.
+-- `DELETE /api/docs/{id}` on a library-imported document adds its
+-- library_book_id here; see app/services/library_sync.py.
+CREATE TABLE IF NOT EXISTS library_ignored (
+    library_book_id TEXT PRIMARY KEY,
+    ignored_at TEXT NOT NULL
+);
 
 -- App-level defaults applied to NEWLY uploaded documents (see
 -- `routers/documents.py::upload_document`) -- a single row (id=1),

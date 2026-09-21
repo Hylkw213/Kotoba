@@ -450,6 +450,13 @@ def classify(raw: RawDocument) -> None:
         for box in page.boxes:
             if box.role == "drop":
                 continue
+            # An image box legitimately has no text of its own -- it must
+            # not be dropped as "empty". (With tesseract installed,
+            # pymupdf4llm happens to OCR the figure region and leave text
+            # lines in the box, which used to hide this; without tesseract
+            # every figure silently vanished from the document.)
+            if box.boxclass in IMAGE_CLASSES:
+                continue
             strip_page_number_lines(box)
             if not box.raw_text.strip():
                 box.role = "drop"

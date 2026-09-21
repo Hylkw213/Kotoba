@@ -62,6 +62,11 @@ export interface PrefetcherDeps {
   onDecoded: (chunkId: string, payload: DecodedPayload) => void;
   onFailed: (chunkId: string, error: string) => void;
   postPriority: (docId: string, chunkIds: string[]) => Promise<unknown>;
+  /** Start armed (fetching + requesting synthesis right away)? Defaults to
+   * true. `PlayerContext` passes the current "is playback active" state
+   * and then drives `arm()`/`disarm()` from playback transitions, so a
+   * merely-opened document never asks the server for audio. */
+  armed?: boolean;
   now?: () => number;
   setTimeoutImpl?: typeof setTimeout;
   clearTimeoutImpl?: typeof clearTimeout;
@@ -142,6 +147,11 @@ export class Prefetcher {
   private readonly getGeneration: () => number;
 
   private destroyed = false;
+  /** While disarmed, `setPlayhead`/`requestChunk`/`onChunkReadyEvent` only
+   * record what's wanted; nothing is fetched and no priority request goes
+   * to the server (so no synthesis is triggered). `arm()` replays the
+   * recorded playhead/explicit requests. */
+  private armed: boolean;
 
   constructor(private deps: PrefetcherDeps) {
     // Bound to `globalThis` — these are WHATWG "unforgeable" global methods
@@ -162,7 +172,35 @@ export class Prefetcher {
     this.failedRetryBaseS = deps.failedRetryBaseS ?? DEFAULT_FAILED_RETRY_BASE_S;
     this.failedRetryCapS = deps.failedRetryCapS ?? DEFAULT_FAILED_RETRY_CAP_S;
     this.getGeneration = deps.getGeneration ?? (() => 0);
+    this.armed = deps.armed ?? true;
     if (deps.startChunkId) this.resetDeliveryAnchor(deps.startChunkId);
+  }
+
+  isArmed(): boolean {
+    return this.armed;
+  }
+
+  /** Playback started: begin fetching around the last-known playhead and
+   * asking the server to synthesize ahead of it. Idempotent. */
+  arm(): void {
+    if (this.destroyed || this.armed) return;
+    this.armed = true;
+    if (this.lastPlayheadChunkId) this.setPlayhead(this.lastPlayheadChunkId);
+    for (const id of this.explicitlyRequested) {
+      this._ensureFetching(id);
+      this._maybeSendPriority([id]);
+    }
+  }
+
+  /** Playback stopped: stop asking for anything new. In-flight fetches
+   * finish (their audio stays cached), pending "not ready yet"/backoff
+   * timers are dropped so we don't keep polling a paused document; the
+   * failed set is kept so `retryFailed()` still knows what to revive. */
+  disarm(): void {
+    if (!this.armed) return;
+    this.armed = false;
+    for (const timer of this.retryTimers.values()) this.clearTimeoutImpl(timer);
+    this.retryTimers.clear();
   }
 
   /** Re-anchors in-order delivery at `chunkId` — call whenever the engine
@@ -212,6 +250,7 @@ export class Prefetcher {
   setPlayhead(chunkId: string): void {
     if (this.destroyed) return;
     this.lastPlayheadChunkId = chunkId;
+    if (!this.armed) return;
     const startIdx = this.indexOf(chunkId);
     if (startIdx === -1) return;
 
@@ -231,6 +270,7 @@ export class Prefetcher {
   requestChunk(chunkId: string): void {
     if (this.destroyed) return;
     this.explicitlyRequested.add(chunkId);
+    if (!this.armed) return;
     this._ensureFetching(chunkId);
     this._maybeSendPriority([chunkId]);
   }
@@ -241,7 +281,7 @@ export class Prefetcher {
    * server has since resynthesized it, so any prior failure no longer
    * applies). */
   onChunkReadyEvent(chunkId: string): void {
-    if (this.destroyed) return;
+    if (this.destroyed || !this.armed) return;
     const timer = this.retryTimers.get(chunkId);
     if (timer !== undefined) {
       this.clearTimeoutImpl(timer);
@@ -283,7 +323,7 @@ export class Prefetcher {
    * sign the engine is producing audio again, not just for that one
    * chunk). A no-op when nothing has failed. */
   retryFailed(): void {
-    if (this.destroyed || this.failed.size === 0) return;
+    if (this.destroyed || !this.armed || this.failed.size === 0) return;
     const ids = Array.from(this.failed);
     this.failed.clear();
     for (const id of ids) {
@@ -337,7 +377,7 @@ export class Prefetcher {
   }
 
   private _scheduleRetry(chunkId: string, delayS: number): void {
-    if (this.destroyed) return;
+    if (this.destroyed || !this.armed) return;
     const timer = this.setTimeoutImpl(() => {
       this.retryTimers.delete(chunkId);
       this._fetchAndDecode(chunkId);

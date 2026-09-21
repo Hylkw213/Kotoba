@@ -85,6 +85,42 @@ describe("Prefetcher", () => {
     expect(priorityCalls[0]).toEqual(["c0", "c1", "c2", "c3"]); // priorityCount default 6, capped at 4 chunks
   });
 
+  it("disarmed: records the playhead but fetches nothing and posts no priority until arm()", async () => {
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (url.includes(".opus")) return jsonResponse(200, {});
+      return jsonResponse(200, { words: [], timing_source: "native", duration_s: 1, degraded: false });
+    });
+    const p = makePrefetcher({ fetchImpl, armed: false, startChunkId: "c1" });
+    expect(p.isArmed()).toBe(false);
+    p.setPlayhead("c1");
+    p.requestChunk("c3");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(priorityCalls).toEqual([]);
+
+    // Playback starts: the recorded playhead window and the explicit
+    // request are replayed.
+    p.arm();
+    expect(p.isArmed()).toBe(true);
+    await vi.waitFor(() => expect(decodedPayloads.length).toBe(3)); // c1, c2, c3
+    expect(decodedPayloads.map(([id]) => id).sort()).toEqual(["c1", "c2", "c3"]);
+    expect(priorityCalls[0]).toEqual(["c1", "c2", "c3"]);
+  });
+
+  it("disarm() drops pending not-ready retries so a paused doc isn't polled", async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse(404, {}, { "retry-after": "0.05" }));
+    const p = makePrefetcher({ fetchImpl, aheadCount: 1, priorityCount: 1 });
+    p.setPlayhead("c0");
+    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalled());
+    const callsBefore = fetchImpl.mock.calls.length;
+    p.disarm();
+    await new Promise((r) => setTimeout(r, 150));
+    expect(fetchImpl.mock.calls.length).toBe(callsBefore);
+    // Re-arming resumes from the last playhead.
+    p.arm();
+    await vi.waitFor(() => expect(fetchImpl.mock.calls.length).toBeGreaterThan(callsBefore));
+  });
+
   it("delivers out-of-order decodes in document order", async () => {
     // c1 resolves before c0.
     const resolvers = new Map<string, () => void>();

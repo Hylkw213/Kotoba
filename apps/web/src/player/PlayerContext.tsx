@@ -355,6 +355,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       },
       postPriority: api.postSynthesisPriority,
       getGeneration: () => engineRef.current?.getGeneration() ?? 0,
+      // Only fetch/request synthesis while playback is active -- opening a
+      // document (or switching its voice while paused) must not start the
+      // GPU. The playbackState effect below arms/disarms from here on.
+      armed: isActivePlaybackState(useAudioStore.getState().playbackState),
     });
     prefetcherRef.current = prefetcher;
     // Re-point the shared cache's eviction callback at the Prefetcher that's
@@ -364,6 +368,37 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     decodedChunks.setOnEvict((chunkId) => prefetcherRef.current?.onEvicted(chunkId));
     prefetcher.setPlayhead(startChunkId);
   }
+
+  // --- Synthesis follows playback, not "document open". ---
+  // Active playback: arm the prefetcher (fetch + priority requests) and
+  // tell the scheduler this doc is playing so it forward-fills ahead of the
+  // playhead. Paused/idle/ended: disarm and tell the scheduler to stop --
+  // unless the user opted the doc into background generation, which the
+  // server keeps going regardless (see scheduler.py `pause()`).
+  const playbackState = useAudioStore((s) => s.playbackState);
+  useEffect(() => {
+    const d = docRef.current;
+    if (!d || d.status !== "ready") return;
+    if (isActivePlaybackState(playbackState)) {
+      prefetcherRef.current?.arm();
+      void api.postSynthesisResume(d.id).catch(() => {});
+    } else {
+      prefetcherRef.current?.disarm();
+      void api.postSynthesisPause(d.id).catch(() => {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playbackState, doc?.id]);
+
+  // Leaving a document (navigating to another one / closing it) counts as
+  // stopping: the scheduler's playing mark would otherwise linger for the
+  // TTL (~15 min) after the reader is gone.
+  useEffect(() => {
+    const id = doc?.id;
+    if (!id) return;
+    return () => {
+      void api.postSynthesisPause(id).catch(() => {});
+    };
+  }, [doc?.id]);
 
   // --- Set up engine/highlighter once per opened, ready document. ---
   useEffect(() => {

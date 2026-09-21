@@ -107,6 +107,13 @@ export interface ReaderState {
   openDocument: (id: string) => Promise<void>;
   closeDocument: () => void;
   removeDocument: (id: string) => Promise<void>;
+  /** PATCH one document's settings by id (the library grid's per-card
+   * "Generate" toggle) -- unlike `updateSettings` this doesn't require the
+   * doc to be the open one. Keeps `currentDoc` in step if it is. */
+  updateDocumentSettingsById: (id: string, update: DocumentSettingsUpdate) => Promise<void>;
+  /** "Generate all" / "Stop all" for the library: one API call, then a
+   * reload of the document list so every card reflects the new flag. */
+  setLibraryBackgroundSynthesis: (enabled: boolean) => Promise<number>;
   reextractDocument: (id: string) => Promise<void>;
   setCurrentChapter: (chapterId: string) => void;
   updateSettings: (update: DocumentSettingsUpdate) => Promise<void>;
@@ -275,6 +282,20 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
       currentDoc: doc,
       documents: s.documents.map((d) => (d.id === id ? doc : d)),
     }));
+  },
+
+  updateDocumentSettingsById: async (id: string, update: DocumentSettingsUpdate) => {
+    const doc = await api.updateDocumentSettings(id, update);
+    set((s) => ({
+      currentDoc: s.currentDocId === id ? doc : s.currentDoc,
+      documents: s.documents.map((d) => (d.id === id ? doc : d)),
+    }));
+  },
+
+  setLibraryBackgroundSynthesis: async (enabled: boolean) => {
+    const result = await api.postLibraryBackgroundSynthesis(enabled);
+    await get().loadLibrary();
+    return result.changed;
   },
 
   updatePosition: async (update: PositionUpdate) => {

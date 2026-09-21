@@ -64,17 +64,27 @@ class Document(BaseModel):
     # plain upload. The frontend uses this to split the sidebar's
     # "Documents" (NULL) and "Library" (non-NULL) tabs (see App.tsx).
     library_book_id: str | None = None
+    # True = the scheduler synthesizes the whole document in the background
+    # (a library card's "Generate" / the Library tab's "Generate all").
+    # False (default) = audio is only synthesized while the document is
+    # actually playing. See scheduler.py::_docs_for_engine.
+    background_synthesis: bool = False
     # Whether `GET /api/docs/{id}/cover` has an image to serve. Derived at
     # read time from `doc_dir.glob("cover.*")` (see `routers/documents.py::
     # _row_to_document`), the same way `format` is derived from `filename`
     # -- no DB column/migration needed, since this is purely a filesystem
     # fact (see `app/services/extraction.py`'s cover-generation code).
     has_cover: bool = False
+    # 0..1 fraction of the document's text the saved reading position is
+    # at (see app/services/reading_progress.py); None until a position has
+    # been written for this doc. The library grid's "N% read" bar.
+    reading_progress: float | None = None
 
 
 class DocumentSettingsUpdate(BaseModel):
     engine_id: str | None = None
     voice_id: str | None = None
+    background_synthesis: bool | None = None
     # UI's own range is 0.8-3.0; server allows a bit wider (0.5-3.0) and
     # rejects anything outside it with a 422 rather than silently clamping
     # (see routers/documents.py::update_settings, which rounds to 1 decimal).

@@ -156,17 +156,42 @@ automatically for `${VAR}` substitution in `docker-compose.yml`.
 | `HF_HUB_OFFLINE` | `0` | Set to `1` after `just models` has pre-pulled everything, to stop Hugging Face Hub calls at load time. Forwarded to every engine container via `x-engine-common`'s `environment:` block. The `api` container is unaffected either way — its own `Dockerfile` hardcodes `HF_HUB_OFFLINE=1` at build time, after prefetching `textpipe`'s sentence-splitter weights, and never touches this var. |
 | `HF_TOKEN` | (empty) | Only needed for `engine-tada`: its LLM tokenizer defaults to the *gated* `meta-llama/Llama-3.2-1B` repo. See "Engines" → TADA below. Forwarded to every engine container (harmless empty default for the others, all of which use fully public weights). |
 
+### When audio gets generated
+
+Nothing is synthesized just because a book exists or was opened. Audio is
+generated in exactly two situations:
+
+- **While a document is playing.** Press play and the scheduler
+  forward-fills ahead of the playhead (the reader posts priority
+  requests as it goes; pausing, closing the document or navigating away
+  stops it — the server also expires the "playing" mark on its own after
+  ~15 min without a request). What's already generated stays cached, so
+  the next play of the same passage is instant.
+- **Books you opt in.** Each library card has a ▶ *Generate* button
+  (■ *Stop* while active, with a "generating" badge) that sets the
+  document's `background_synthesis` flag (`PATCH /api/docs/{id}/settings`),
+  and the Library tab has **Generate all** / **Stop all** (`POST
+  /api/library/background-synthesis`) for every ready library book. The
+  scheduler then works through those books whether or not anyone is
+  reading, at the pace the GPU mode below allows. The card's "N%
+  generated" bar tracks progress; the button disappears at 100%.
+
+Generated audio lives with the document in `data/docs/<id>/audio/` (per
+engine/voice/speed) and is never regenerated unless the text changes (↻
+re-extract) or you `just prune` it.
+
 ### GPU sharing
 
 If the GPU is also used for other things (a game, most likely) while this
 app runs, `⚙ Settings` → **GPU** has a `gpu_mode` switch, `PUT
 /api/settings {"gpu_mode": ...}` under the hood (default `"full"`):
 
-- **`full`** — today's default: unbounded background synthesis for every
-  open document, engines unloaded only per `ENGINE_IDLE_UNLOAD_S` above.
-- **`shared`** — background prefetch is capped to a couple of chunks past
-  the reading position, only for the document actually playing (no
-  speculative synthesis for other open documents), and every engine —
+- **`full`** — the default: unbounded synthesis for the playing document
+  plus every book set to *Generate* (see above); engines unloaded only
+  per `ENGINE_IDLE_UNLOAD_S` above.
+- **`shared`** — prefetch is capped to a couple of chunks past the
+  reading position, only for the document actually playing (books set to
+  *Generate* wait until you switch back to `full`), and every engine —
   Kokoro included — unloads after ~60s with no synthesis activity. Use
   this while gaming: it keeps playback gapless but hands VRAM/compute back
   quickly whenever you're not actively listening.
@@ -323,6 +348,28 @@ Stopping is the mirror image:
 just server-down                 # `just down` on the server (stack off, box stays on)
 just server-down -- --poweroff   # ...and power the server off
 ```
+
+### Running tests and workloads on the server
+
+`just remote <recipe>` runs any recipe on `arch-server` against a snapshot
+of your current working tree (uncommitted changes included; `.gitignore`
+respected, so no `node_modules`/`.venv`/`data`), in a separate dev
+checkout `~/aldea/Kotoba-dev` there -- production in `~/aldea/Kotoba` is
+never touched. First run bootstraps `apps/web`'s `npm ci`; `uv` handles
+the Python side on demand.
+
+```sh
+just remote test        # full suite on the server (~3 min vs 10+ on the laptop)
+just remote contract    # engine contract test against the server's kokoro
+just remote-shell       # ssh into the dev checkout
+```
+
+The server needs `ffmpeg` (else the audio tests *skip*), `nodejs`+`npm`
+(web tests) and `rsync` (exact incremental mirror; without it a tar
+snapshot is used and stale files aren't removed):
+`sudo pacman -S --needed nodejs npm ffmpeg rsync`. Don't run
+`up`/`dev`/`smoke` through `just remote` while the production stack is up
+-- both bind `127.0.0.1:8000`/`:8101`.
 
 ### Library folder: where the books live and how they stay in sync
 

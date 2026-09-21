@@ -4,6 +4,35 @@ Repo conventions for `audiobook-generator` (local Speechify). See the
 implementation plan for architecture/milestones; this file is the quick
 reference for working in the codebase day to day.
 
+## Where things run (laptop vs. arch-server)
+
+The laptop is an **editor only**: it has no GPU and the api suite takes
+10+ min there. Everything that executes -- tests, contract/smoke/e2e runs,
+anything touching engines or the GPU -- runs on `arch-server`:
+
+- `just remote <recipe>` (`scripts/remote.sh`) mirrors the *working tree*
+  (uncommitted edits included, `.gitignore` respected) to the server's
+  separate dev checkout `~/aldea/Kotoba-dev` and runs the recipe there,
+  output streamed back. `just remote test` is the default "run the
+  tests" command; `just remote-shell` for poking around. Never run
+  `up`/`dev`/`smoke` this way while the production stack is up (same
+  ports) -- that's what `just deploy` is for.
+- The **production** instance is the other checkout, `~/aldea/Kotoba`,
+  updated only from committed `main` via `just deploy` (push over ssh +
+  `just up` + health check), stopped via `just server-down`. See README
+  "Deploying to the server".
+- This is enforced, not just advised: `just test` / `contract` / `e2e`
+  redirect themselves to `just remote <recipe>` when `uname -n` isn't
+  `arch-server` (`scripts/on-server.sh`), and a `PreToolUse` hook
+  (`.claude/settings.json` -> `scripts/claude-guard.sh`) blocks bare
+  `pytest` / `vitest` / `npm test` / `docker compose up` / `just smoke|up|dev`
+  on the laptop. Prefix a command with `KOTOBA_FORCE_LOCAL=1` to run a
+  single quick test file locally on purpose -- that's the only sanctioned
+  local execution.
+- ffmpeg-dependent api tests *skip* (not fail) when ffmpeg is missing --
+  a green run with a large skip count isn't a full run; the server needs
+  `ffmpeg`, `nodejs`/`npm` (web tests) and `rsync` installed.
+
 ## Python
 
 - **Python 3.12 inside every container** (`engines/*`, `apps/api`). All

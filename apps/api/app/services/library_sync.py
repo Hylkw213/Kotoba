@@ -12,6 +12,10 @@ Two call sites:
 - `app/main.py`'s lifespan -- runs one sync automatically at startup, as a
   background task, when a library folder is already configured.
 
+After importing, every already-`ready` library book's KOReader `.sdr`
+sidecar (if one sits next to it in the folder) is checked and applied
+when new/changed -- `services/koreader_sidecar.py`.
+
 Importing a book copies the file straight off the library folder into
 `data/docs/<new id>/source.<ext>` and hands off to `routers/documents.py::
 create_document_from_source` -- the exact same "make a documents row + kick
@@ -35,7 +39,7 @@ from pydantic import BaseModel
 from app import config
 from app.config import get_docs_dir
 from app.routers.documents import create_document_from_source
-from app.services import library_scan
+from app.services import koreader_sidecar, library_scan
 from app.services.extraction import delete_doc_dir
 
 _log = logging.getLogger(__name__)
@@ -49,6 +53,9 @@ class LibrarySyncResult(BaseModel):
     # Duplicate documents for one library_book_id removed by this sync (see
     # `_remove_duplicate_imports`). Normally 0.
     deduplicated: int = 0
+    # Reading positions moved by a new/changed KOReader `.sdr` sidecar next
+    # to an already-imported book (see `services/koreader_sidecar.py`).
+    positions_updated: int = 0
 
 
 def _sync_lock(app: FastAPI) -> asyncio.Lock:
@@ -177,6 +184,10 @@ async def _sync_library_locked(app: FastAPI) -> LibrarySyncResult:
         "SELECT library_book_id FROM documents WHERE library_book_id IS NOT NULL"
     )
     existing_ids = {row["library_book_id"] for row in await existing_cur.fetchall()}
+    # Books the user deleted from the app stay ignored (counted as skipped)
+    # -- see `DELETE /api/docs/{id}` in routers/documents.py.
+    ignored_cur = await db.execute("SELECT library_book_id FROM library_ignored")
+    existing_ids |= {row["library_book_id"] for row in await ignored_cur.fetchall()}
 
     imported = 0
     skipped = 0
@@ -193,10 +204,43 @@ async def _sync_library_locked(app: FastAPI) -> LibrarySyncResult:
             _log.warning("failed to auto-import library book %r", rel_id, exc_info=True)
             errors += 1
 
+    # Books imported on an earlier sync that have since gained/updated a
+    # KOReader sidecar (a fresh copy off the Kindle). Books imported just
+    # now aren't `ready` yet -- extraction applies their sidecar itself
+    # once text.json exists (see services/extraction.py).
+    positions_updated = await koreader_sidecar.apply_all_sidecars(db, library_path)
+
     return LibrarySyncResult(
         imported=imported,
         skipped=skipped,
         total=len(book_ids),
         errors=errors,
         deduplicated=deduplicated,
+        positions_updated=positions_updated,
     )
+
+
+async def set_background_synthesis_for_library(app: FastAPI, enabled: bool) -> int:
+    """`POST /api/library/background-synthesis`: turns whole-document
+    background synthesis on/off for every library-imported document that
+    has finished extracting ("Generate all" / "Stop all" in the Library
+    tab). Returns how many rows changed. Docs uploaded by hand
+    (library_book_id NULL) are untouched -- they have their own per-card
+    control. Wakes the scheduler so the change takes effect immediately."""
+    db: aiosqlite.Connection = app.state.db
+    cur = await db.execute(
+        "SELECT id FROM documents WHERE library_book_id IS NOT NULL AND status = 'ready' "
+        "AND background_synthesis != ?",
+        (int(enabled),),
+    )
+    doc_ids = [row["id"] for row in await cur.fetchall()]
+    if not doc_ids:
+        return 0
+    await db.execute(
+        f"UPDATE documents SET background_synthesis = ? WHERE id IN ({','.join('?' * len(doc_ids))})",
+        (int(enabled), *doc_ids),
+    )
+    await db.commit()
+    for doc_id in doc_ids:
+        app.state.scheduler.retarget(doc_id)
+    return len(doc_ids)

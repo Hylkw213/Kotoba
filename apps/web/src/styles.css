@@ -385,6 +385,23 @@ body.is-resizing * {
   align-content: start;
 }
 
+/* Per-card "Generate in background" toggle (▶ / ■ while active) -- sits in
+ * the same corner cluster as re-extract/delete. */
+.library-item-generate.active {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.badge.generating {
+  background: var(--accent);
+  color: #1a1512;
+}
+
+.library-tab-generate-all.active {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
 .library-empty {
   padding: 0.5rem 0.75rem;
   color: var(--text-muted);
@@ -499,6 +516,49 @@ body.is-resizing * {
   color: var(--text-muted);
 }
 
+/* The two thin bars under a card's meta line: reading position ("31%
+ * read", accent-colored -- the one a reader actually cares about) and
+ * synthesis coverage ("17% generated", muted). Track + fill + label on
+ * one row so several cards' bars line up in the grid. */
+.library-item-progress {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  font-size: 0.64rem;
+  color: var(--text-muted);
+}
+
+.library-item-progress-track {
+  flex: 1;
+  min-width: 0;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.library-item-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--text-muted);
+  transition: width 0.3s ease;
+}
+
+.library-item-progress-reading .library-item-progress-fill {
+  background: var(--accent);
+}
+
+.library-item-progress-reading .library-item-progress-label {
+  color: var(--text);
+}
+
+.library-item-progress-label {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 .badge {
   font-size: 0.6rem;
   text-transform: uppercase;
@@ -523,6 +583,7 @@ body.is-resizing * {
 }
 
 .library-item-reextract,
+.library-item-generate,
 .library-item-delete {
   width: 1.4rem;
   height: 1.4rem;
@@ -538,7 +599,8 @@ body.is-resizing * {
   padding: 0;
 }
 
-.library-item-reextract:hover {
+.library-item-reextract:hover,
+.library-item-generate:hover {
   color: var(--accent);
   border-color: var(--accent);
 }
@@ -604,7 +666,8 @@ body.is-resizing * {
   min-width: 0;
 }
 
-.library-tab-rescan {
+.library-tab-rescan,
+.library-tab-generate-all {
   flex-shrink: 0;
   padding: 0.35rem 0.6rem;
   border-radius: 6px;
@@ -615,7 +678,8 @@ body.is-resizing * {
   white-space: nowrap;
 }
 
-.library-tab-rescan:hover {
+.library-tab-rescan:hover,
+.library-tab-generate-all:hover {
   border-color: var(--text-muted);
 }
 

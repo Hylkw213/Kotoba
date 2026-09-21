@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, Response
 
 from app.config import get_docs_dir
 from app.models import ChunksResponse, Document, DocumentSettingsUpdate, PositionUpdate
-from app.services import audio_store, koreader_format
+from app.services import audio_store, koreader_format, reading_progress
 from app.services.background import track_acquire, track_background, track_background_task
 from app.services.extraction import delete_doc_dir, run_extraction, source_path
 
@@ -92,7 +92,9 @@ def _row_to_document(row: aiosqlite.Row) -> Document:
         position_offset_s=row["position_offset_s"],
         total_words=row["total_words"],
         library_book_id=row["library_book_id"],
+        background_synthesis=bool(row["background_synthesis"]),
         has_cover=_find_cover_path(row["id"]) is not None,
+        reading_progress=row["reading_progress"],
     )
 
 
@@ -451,10 +453,17 @@ async def get_document_cover(doc_id: str, request: Request) -> FileResponse:
 @router.delete("/{doc_id}", status_code=204)
 async def delete_document(doc_id: str, request: Request) -> Response:
     db: aiosqlite.Connection = request.app.state.db
-    await _fetch_doc_row(db, doc_id)  # 404 if missing
+    row = await _fetch_doc_row(db, doc_id)  # 404 if missing
     # Stop the document's synthesis work immediately so in-flight jobs will
     # discard their results instead of recreating the directory
     request.app.state.scheduler.stop_document(doc_id)
+    if row["library_book_id"]:
+        # The file stays in the (read-only) library folder; remember the
+        # user threw this book out so the next sync doesn't bring it back.
+        await db.execute(
+            "INSERT OR REPLACE INTO library_ignored (library_book_id, ignored_at) VALUES (?, ?)",
+            (row["library_book_id"], _now_iso()),
+        )
     await db.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
     await db.execute("DELETE FROM jobs WHERE doc_id = ?", (doc_id,))
     await db.execute("DELETE FROM chunk_audio WHERE doc_id = ?", (doc_id,))
@@ -555,6 +564,7 @@ async def update_document_settings(
         "skip_footnotes",
         "skip_tables",
         "skip_front_matter",
+        "background_synthesis",
     ):
         value = getattr(update, name)
         if value is not None:
@@ -594,13 +604,24 @@ async def update_document_position(
 ) -> Document:
     db: aiosqlite.Connection = request.app.state.db
     await _fetch_doc_row(db, doc_id)
-    await db.execute(
-        "UPDATE documents SET position_sentence_id = ?, position_offset_s = ? WHERE id = ?",
-        (update.position_sentence_id, update.position_offset_s, doc_id),
-    )
-    await db.commit()
+    await _write_position(db, doc_id, update.position_sentence_id, update.position_offset_s)
     row = await _fetch_doc_row(db, doc_id)
     return _row_to_document(row)
+
+
+async def _write_position(
+    db: aiosqlite.Connection, doc_id: str, sentence_id: str | None, offset_s: float
+) -> None:
+    """The one place a position is written from a request: keeps
+    `reading_progress` in step with `position_sentence_id` (see
+    `services/reading_progress.py`)."""
+    fraction = reading_progress.fraction_for_sentence(get_docs_dir() / doc_id, sentence_id)
+    await db.execute(
+        "UPDATE documents SET position_sentence_id = ?, position_offset_s = ?, "
+        "reading_progress = COALESCE(?, reading_progress) WHERE id = ?",
+        (sentence_id, offset_s, fraction, doc_id),
+    )
+    await db.commit()
 
 
 @router.get("/{doc_id}/koreader/export")
@@ -658,11 +679,7 @@ async def import_document_koreader(doc_id: str, request: Request) -> Document:
 
     # Update the document position
     if position_sentence_id is not None:
-        await db.execute(
-            "UPDATE documents SET position_sentence_id = ?, position_offset_s = ? WHERE id = ?",
-            (position_sentence_id, position_offset_s, doc_id),
-        )
-        await db.commit()
+        await _write_position(db, doc_id, position_sentence_id, position_offset_s)
 
     row = await _fetch_doc_row(db, doc_id)
     return _row_to_document(row)

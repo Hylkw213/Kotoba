@@ -272,7 +272,7 @@ async def test_sync_library_imports_every_book_including_nested(
 
     r = await client.post("/api/library/sync")
     assert r.status_code == 200, r.text
-    assert r.json() == {"imported": 3, "skipped": 0, "total": 3, "errors": 0, "deduplicated": 0}
+    assert r.json() == {"imported": 3, "skipped": 0, "total": 3, "errors": 0, "deduplicated": 0, "positions_updated": 0}
 
     docs = await _wait_until_all_ready(client)
     assert len(docs) == 3
@@ -284,11 +284,11 @@ async def test_sync_library_idempotent(client, monkeypatch, library_root, tmp_pa
     await _configure_library(client, monkeypatch, library_root, tmp_path)
 
     r1 = await client.post("/api/library/sync")
-    assert r1.json() == {"imported": 3, "skipped": 0, "total": 3, "errors": 0, "deduplicated": 0}
+    assert r1.json() == {"imported": 3, "skipped": 0, "total": 3, "errors": 0, "deduplicated": 0, "positions_updated": 0}
     await _wait_until_all_ready(client)
 
     r2 = await client.post("/api/library/sync")
-    assert r2.json() == {"imported": 0, "skipped": 3, "total": 3, "errors": 0, "deduplicated": 0}
+    assert r2.json() == {"imported": 0, "skipped": 3, "total": 3, "errors": 0, "deduplicated": 0, "positions_updated": 0}
 
     r = await client.get("/api/docs")
     assert len(r.json()) == 3  # no duplicates
@@ -336,7 +336,7 @@ async def test_sync_library_removes_duplicate_imports(
     assert len((await client.get("/api/docs")).json()) == 5
 
     r = await client.post("/api/library/sync")
-    assert r.json() == {"imported": 0, "skipped": 3, "total": 3, "errors": 0, "deduplicated": 2}
+    assert r.json() == {"imported": 0, "skipped": 3, "total": 3, "errors": 0, "deduplicated": 2, "positions_updated": 0}
     docs = (await client.get("/api/docs")).json()
     assert len(docs) == 3
     assert {d["id"] for d in docs} >= {keep["id"]}
@@ -361,7 +361,7 @@ async def test_sync_library_skips_unreadable_entry_without_failing(
     r = await client.post("/api/library/sync")
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body == {"imported": 2, "skipped": 0, "total": 3, "errors": 1, "deduplicated": 0}
+    assert body == {"imported": 2, "skipped": 0, "total": 3, "errors": 1, "deduplicated": 0, "positions_updated": 0}
 
     docs = await _wait_until_all_ready(client)
     assert len(docs) == 2

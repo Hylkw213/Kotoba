@@ -20,7 +20,8 @@ export const GPU_MODE_OPTIONS: GpuModeOption[] = [
   {
     value: "full",
     label: "Full",
-    description: "Uses the GPU freely — background synthesis stays ahead of every open document.",
+    description:
+      "Uses the GPU freely — synthesis runs ahead of whatever is playing, plus any book set to Generate in the background.",
   },
   {
     value: "shared",

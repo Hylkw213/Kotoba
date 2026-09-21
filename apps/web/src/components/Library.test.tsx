@@ -9,6 +9,7 @@ let engines: Engine[] = [];
 let synthesisProgress: Record<string, SynthesisProgress> = {};
 const removeDocument = vi.fn();
 const reextractDocument = vi.fn();
+const updateDocumentSettingsById = vi.fn(async () => {});
 const refreshSynthesisProgress = vi.fn();
 
 // A hand-rolled mock rather than the real zustand store: the selector
@@ -24,6 +25,7 @@ vi.mock("../store/reader", () => {
       removeDocument,
       reextractDocument,
       refreshSynthesisProgress,
+      updateDocumentSettingsById,
     };
   }
   function useReaderStore(selector: (s: ReturnType<typeof state>) => unknown) {
@@ -55,6 +57,8 @@ function testDoc(overrides: Partial<Document> = {}): Document {
     total_words: null,
     library_book_id: null,
     has_cover: false,
+    reading_progress: null,
+    background_synthesis: false,
     ...overrides,
   };
 }
@@ -312,14 +316,79 @@ describe("Library delete button (upload vs. library-imported)", () => {
     expect(container.querySelector(".library-item-delete")).toBeTruthy();
   });
 
-  it("hides the delete button for a library-imported document", () => {
+  it("shows the delete button for a library-imported document too (the API ignores the file on later rescans)", () => {
     documents = [testDoc({ library_book_id: "Fiction/Foundation.epub" })];
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector(".library-item-delete")).toBeNull();
+    expect(container.querySelector(".library-item-delete")).toBeTruthy();
     // The re-extract action stays available either way.
     expect(container.querySelector(".library-item-reextract")).toBeTruthy();
+  });
+});
+
+describe("Library status badge and background-generation toggle", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    updateDocumentSettingsById.mockClear();
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    documents = [];
+    engines = [];
+    synthesisProgress = {};
+  });
+
+  it("shows no status badge for a ready document, but does for queued/extracting/failed", () => {
+    documents = [
+      testDoc({ id: "r", status: "ready" }),
+      testDoc({ id: "q", status: "uploaded" }),
+      testDoc({ id: "e", status: "extracting" }),
+      testDoc({ id: "f", status: "failed" }),
+    ];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    const badges = Array.from(container.querySelectorAll(".badge:not(.generating)")).map((b) => b.textContent);
+    expect(badges).toEqual(["queued", "extracting", "failed"]);
+  });
+
+  it("▶ opts a ready, not-yet-generated book into background synthesis; ■ opts it out", () => {
+    documents = [testDoc({ id: "doc-a", status: "ready", background_synthesis: false })];
+    synthesisProgress = { "doc-a": { total: 10, ready: 2, degraded: 0, fraction: 0.2 } as never };
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    const btn = container.querySelector<HTMLButtonElement>(".library-item-generate")!;
+    expect(btn.textContent).toBe("▶");
+    expect(container.querySelector(".badge.generating")).toBeNull();
+    act(() => btn.click());
+    expect(updateDocumentSettingsById).toHaveBeenCalledWith("doc-a", { background_synthesis: true });
+
+    documents = [testDoc({ id: "doc-a", status: "ready", background_synthesis: true })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-item-generate")?.textContent).toBe("■");
+    expect(container.querySelector(".badge.generating")?.textContent).toBe("generating");
+    act(() => container.querySelector<HTMLButtonElement>(".library-item-generate")!.click());
+    expect(updateDocumentSettingsById).toHaveBeenLastCalledWith("doc-a", { background_synthesis: false });
+  });
+
+  it("hides the toggle once a book is fully generated, and for docs that aren't ready", () => {
+    documents = [testDoc({ id: "done", status: "ready" }), testDoc({ id: "x", status: "extracting" })];
+    synthesisProgress = { done: { total: 10, ready: 10, degraded: 0, fraction: 1 } as never };
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-item-generate")).toBeNull();
   });
 });
 
@@ -472,6 +541,49 @@ describe("Library synthesis progress bar", () => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
     expect(container.querySelector(".library-item-progress")).toBeNull();
+  });
+
+  it("shows a 'N% read' bar from reading_progress", () => {
+    documents = [testDoc({ reading_progress: 0.314 })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    const bar = container.querySelector(".library-item-progress-reading");
+    expect(bar?.querySelector(".library-item-progress-label")?.textContent).toBe("31% read");
+    expect(bar?.querySelector<HTMLDivElement>(".library-item-progress-fill")?.style.width).toBe("31%");
+    expect(bar?.getAttribute("title")).toBe("31% read");
+  });
+
+  it("reads 'finished' at 100% read", () => {
+    documents = [testDoc({ reading_progress: 1 })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-item-progress-reading .library-item-progress-label")?.textContent).toBe(
+      "finished",
+    );
+  });
+
+  it("hides the reading bar when there's no position (null or 0)", () => {
+    documents = [testDoc({ id: "doc-a", reading_progress: null }), testDoc({ id: "doc-b", reading_progress: 0 })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-item-progress-reading")).toBeNull();
+  });
+
+  it("shows the reading bar and the synthesis bar independently", () => {
+    documents = [testDoc({ reading_progress: 0.5 })];
+    synthesisProgress = { "doc-a": testProgress({ fraction: 0.17, ready: 17 }) };
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-item-progress-reading .library-item-progress-label")?.textContent).toBe(
+      "50% read",
+    );
+    expect(container.querySelector(".library-item-progress-synthesis .library-item-progress-label")?.textContent).toBe(
+      "17% generated",
+    );
   });
 
   it("refreshes synthesis progress for every ready document on mount", () => {

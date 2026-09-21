@@ -194,7 +194,7 @@ async def test_settings_migration_adds_row_to_existing_db(tmp_path):
     try:
         cur = await conn.execute("PRAGMA user_version")
         (version,) = await cur.fetchone()
-        assert version == SCHEMA_VERSION == 7
+        assert version == SCHEMA_VERSION == 9
 
         cur = await conn.execute("SELECT * FROM settings WHERE id = 1")
         row = await cur.fetchone()
@@ -207,9 +207,19 @@ async def test_settings_migration_adds_row_to_existing_db(tmp_path):
         assert row["gpu_mode"] == "full"
         assert row["vram_reserve_mb"] == 4096
 
-        # Pre-existing data untouched by the migration.
-        cur = await conn.execute("SELECT id FROM documents WHERE id = 'doc-1'")
-        assert await cur.fetchone() is not None
+        # Pre-existing data untouched by the migration; v8 defaults the new
+        # background_synthesis column to off and adds library_ignored.
+        cur = await conn.execute("SELECT id, background_synthesis FROM documents WHERE id = 'doc-1'")
+        doc = await cur.fetchone()
+        assert doc is not None and doc["background_synthesis"] == 0
+        cur = await conn.execute("SELECT COUNT(*) FROM library_ignored")
+        assert (await cur.fetchone())[0] == 0
+        # v9: reading_progress / koreader_sidecar_mtime, NULL for old rows.
+        cur = await conn.execute(
+            "SELECT reading_progress, koreader_sidecar_mtime FROM documents WHERE id = 'doc-1'"
+        )
+        doc = await cur.fetchone()
+        assert doc["reading_progress"] is None and doc["koreader_sidecar_mtime"] is None
     finally:
         await conn.close()
 
@@ -254,7 +264,7 @@ async def test_settings_migration_adds_gpu_mode_to_v4_db(tmp_path):
     try:
         cur = await conn.execute("PRAGMA user_version")
         (version,) = await cur.fetchone()
-        assert version == SCHEMA_VERSION == 7
+        assert version == SCHEMA_VERSION == 9
 
         cur = await conn.execute("SELECT default_voice_id, gpu_mode, vram_reserve_mb FROM settings WHERE id = 1")
         row = await cur.fetchone()

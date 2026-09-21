@@ -94,6 +94,7 @@ from typing import Any
 
 import aiosqlite
 
+from app.services import reading_progress
 from app.services.events import EventBus
 
 _log = logging.getLogger(__name__)
@@ -445,7 +446,7 @@ async def _run_extraction_admitted(
 
     if error is None and result is not None:
         row_cur = await db.execute(
-            "SELECT title, position_sentence_id FROM documents WHERE id = ?", (doc_id,)
+            "SELECT title, position_sentence_id, library_book_id FROM documents WHERE id = ?", (doc_id,)
         )
         doc_row = await row_cur.fetchone()
         current_title = doc_row["title"] if doc_row else ""
@@ -464,7 +465,15 @@ async def _run_extraction_admitted(
         set_clause = "status = 'ready', title = ?, page_count = ?, total_words = ?, error = NULL"
         params: list[Any] = [new_title, result["page_count"], result["total_words"]]
         if clear_position:
-            set_clause += ", position_sentence_id = NULL, position_offset_s = 0.0"
+            set_clause += ", position_sentence_id = NULL, position_offset_s = 0.0, reading_progress = 0.0"
+        elif old_position:
+            # Re-extraction can shift char offsets even when the id
+            # survives -- keep the stored fraction honest.
+            reading_progress.invalidate(doc_dir)
+            fraction = reading_progress.fraction_for_sentence(doc_dir, old_position)
+            if fraction is not None:
+                set_clause += ", reading_progress = ?"
+                params.append(fraction)
         await db.execute(f"UPDATE documents SET {set_clause} WHERE id = ?", (*params, doc_id))
         await db.execute(
             "UPDATE jobs SET status = 'done', progress = 100, message = ?, finished_at = ? WHERE id = ?",
@@ -483,6 +492,22 @@ async def _run_extraction_admitted(
                 "elapsed_s": round(elapsed, 2),
             },
         )
+
+        # A library book may have a KOReader `.sdr` sidecar next to it in
+        # the library folder: now that text.json/chunks.json exist its
+        # position can be mapped (the sync that imported this file
+        # couldn't -- see services/koreader_sidecar.py). Best-effort, like
+        # the cover below. Imported lazily: library_sync imports
+        # routers/documents.py, which imports this module.
+        if doc_row is not None and doc_row["library_book_id"]:
+            try:
+                from app.services import koreader_sidecar
+                from app.services.library_sync import resolve_configured_library
+
+                library_path = await resolve_configured_library(db)
+                await koreader_sidecar.apply_sidecar(db, doc_id, doc_row["library_book_id"], library_path)
+            except Exception:
+                _log.warning("KOReader sidecar import failed for document %s", doc_id, exc_info=True)
 
         # Best-effort cover thumbnail for the library grid -- never allowed
         # to fail extraction itself (already `ready`/committed above), so

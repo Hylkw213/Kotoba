@@ -18,7 +18,7 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 9
 
 
 async def open_db(db_path: Path) -> aiosqlite.Connection:
@@ -136,7 +136,42 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
         await conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_documents_library_book_id ON documents (library_book_id)"
         )
+        await conn.execute("PRAGMA user_version = 7")
+        await conn.commit()
+
+    if version < 8:
+        # - `documents.background_synthesis` -- opt-in whole-document
+        #   background synthesis (see schema.sql's comment on the column and
+        #   scheduler.py::_docs_for_engine). Defaults every existing row to
+        #   0: before this migration every doc with an engine set was
+        #   forward-filled in the background whether or not anyone was
+        #   reading it; from here on that only happens when asked for.
+        # - `library_ignored` -- library_book_ids the user deleted from the
+        #   app, so a later library sync doesn't re-import them (the file
+        #   is still in the read-only library folder).
+        await conn.execute(
+            "ALTER TABLE documents ADD COLUMN background_synthesis INTEGER NOT NULL DEFAULT 0"
+        )
+        await conn.execute(
+            "CREATE TABLE IF NOT EXISTS library_ignored ("
+            "library_book_id TEXT PRIMARY KEY, ignored_at TEXT NOT NULL)"
+        )
+        await conn.execute("PRAGMA user_version = 8")
+        await conn.commit()
+
+    if version < 9:
+        # - `documents.reading_progress` -- 0..1 fraction of the text the
+        #   saved position is at, stored so the library grid can show "31%
+        #   read" without opening every doc's chunks.json (see
+        #   services/reading_progress.py). NULL = not yet computed; the
+        #   next position write fills it in.
+        # - `documents.koreader_sidecar_mtime` -- mtime of the KOReader
+        #   `.sdr/metadata.*.lua` sidecar last imported for a library book,
+        #   so a sync only re-applies a sidecar that actually changed (see
+        #   services/koreader_sidecar.py).
+        await conn.execute("ALTER TABLE documents ADD COLUMN reading_progress REAL")
+        await conn.execute("ALTER TABLE documents ADD COLUMN koreader_sidecar_mtime REAL")
         await conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         await conn.commit()
 
-    # Future migrations: `if version < 8: ... ALTER TABLE ...`
+    # Future migrations: `if version < 10: ... ALTER TABLE ...`

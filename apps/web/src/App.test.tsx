@@ -133,6 +133,8 @@ function testDoc(overrides: Partial<Document> = {}): Document {
     total_words: null,
     library_book_id: null,
     has_cover: false,
+    reading_progress: null,
+    background_synthesis: false,
     ...overrides,
   };
 }

@@ -16,6 +16,7 @@ same way it always has.
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
 
 from app.services import library_scan, library_sync
 
@@ -28,3 +29,23 @@ async def sync_library(request: Request) -> library_sync.LibrarySyncResult:
         return await library_sync.sync_library(request.app)
     except library_scan.LibraryScanError as exc:
         raise HTTPException(400, exc.detail)
+
+
+class BackgroundSynthesisRequest(BaseModel):
+    enabled: bool
+
+
+class BackgroundSynthesisResult(BaseModel):
+    enabled: bool
+    changed: int
+
+
+@router.post("/background-synthesis", response_model=BackgroundSynthesisResult)
+async def set_background_synthesis(
+    body: BackgroundSynthesisRequest, request: Request
+) -> BackgroundSynthesisResult:
+    """"Generate all" / "Stop all": flips `documents.background_synthesis`
+    for every ready library book at once (per-book: `PATCH
+    /api/docs/{id}/settings`)."""
+    changed = await library_sync.set_background_synthesis_for_library(request.app, body.enabled)
+    return BackgroundSynthesisResult(enabled=body.enabled, changed=changed)

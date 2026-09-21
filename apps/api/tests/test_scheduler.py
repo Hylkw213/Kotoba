@@ -13,6 +13,7 @@ up and tear down a live `asyncio.Task` per case.
 from __future__ import annotations
 
 import asyncio
+import time
 import json
 
 from app.config import EngineConfig, get_docs_dir
@@ -63,10 +64,15 @@ async def insert_doc(
     position_sentence_id=None,
     skip_footnotes=False,
     skip_front_matter=False,
+    # These tests are about queue ordering, so docs default to "eligible"
+    # (opted into background synthesis). The play/pause gating itself is
+    # covered by the `test_gating_*` tests below.
+    background_synthesis=True,
 ):
     await db.execute(
         "INSERT INTO documents (id, title, filename, status, created_at, engine_id, voice_id, speed, "
-        "skip_footnotes, skip_front_matter, position_sentence_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        "skip_footnotes, skip_front_matter, position_sentence_id, background_synthesis) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
         (
             doc_id,
             "t",
@@ -79,6 +85,7 @@ async def insert_doc(
             int(skip_footnotes),
             int(skip_front_matter),
             position_sentence_id,
+            int(background_synthesis),
         ),
     )
     await db.commit()
@@ -230,14 +237,15 @@ async def test_paused_doc_is_skipped_until_resumed(data_dir, tmp_path):
     kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
     db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
     try:
-        await insert_doc(db, "doc-1", "kokoro", "v1")
+        await insert_doc(db, "doc-1", "kokoro", "v1", background_synthesis=False)
+        sched._playing["doc-1"] = time.monotonic()  # "playing", minus resume()'s retarget()
         sched.pause("doc-1")
         assert await sched._next_job("kokoro", set()) is None
 
-        # `sched._paused.discard(...)` directly rather than `resume()`,
-        # which also calls `retarget()` (spins up a real worker task) —
-        # see the comment in test_priority_then_forward_fill_then_rest.
-        sched._paused.discard("doc-1")
+        # Mark playing directly rather than via `resume()`, which also
+        # calls `retarget()` (spins up a real worker task) — see the
+        # comment in test_priority_then_forward_fill_then_rest.
+        sched._playing["doc-1"] = time.monotonic()
         job = await sched._next_job("kokoro", set())
         assert job is not None
         assert job["chunk"]["id"] == chunks[0]["id"]
@@ -504,14 +512,16 @@ async def test_priority_pause_resume_public_api_updates_state_and_retargets(data
         await insert_doc(db, "doc-1", "kokoro", "v1")
 
         sched.pause("doc-1")
-        assert "doc-1" in sched._paused
+        assert not sched.is_playing("doc-1")
 
         sched.priority("doc-1", ["chunk-00000"])
         assert sched._priority["doc-1"] == ["chunk-00000"]
         assert sched._active_order[0] == "doc-1"  # priority() also touch()es
+        assert sched.is_playing("doc-1")  # ...and marks it playing
 
+        sched.pause("doc-1")
         sched.resume("doc-1")
-        assert "doc-1" not in sched._paused
+        assert sched.is_playing("doc-1")
 
         # retarget() is fire-and-forget (asyncio.ensure_future) and does a
         # real DB round-trip before creating the engine's worker task, so
@@ -1365,4 +1375,77 @@ async def test_next_job_stops_at_first_eligible_no_status_calls_beyond_it(data_d
     finally:
         await sched.stop()
         await mgr.stop()
+        await db.close()
+
+
+# ---- eligibility gating: play/pause vs. background_synthesis -------------
+
+
+async def test_gating_idle_doc_gets_no_jobs(data_dir, tmp_path):
+    """A doc that's merely open (settings set, not playing, not opted into
+    background synthesis) must never be synthesized."""
+    chunks = [make_chunk(i) for i in range(3)]
+    write_doc_files("doc-1", chunks)
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1", background_synthesis=False)
+        sched.touch("doc-1")
+        assert await sched._next_job("kokoro", set()) is None
+    finally:
+        await db.close()
+
+
+async def test_gating_playing_doc_is_served_until_paused(data_dir, tmp_path, monkeypatch):
+    chunks = [make_chunk(i) for i in range(3)]
+    write_doc_files("doc-1", chunks)
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1", background_synthesis=False)
+        # Mark playing the way the routers do, minus retarget()'s worker task.
+        monkeypatch.setattr(sched, "retarget", lambda doc_id: None)
+        sched.resume("doc-1")
+        job = await sched._next_job("kokoro", set())
+        assert job is not None and job["doc"]["id"] == "doc-1"
+
+        sched.pause("doc-1")
+        assert await sched._next_job("kokoro", set()) is None
+
+        sched.priority("doc-1", ["chunk-00002"])
+        job = await sched._next_job("kokoro", set())
+        assert job is not None and job["chunk"]["id"] == "chunk-00002"
+    finally:
+        await db.close()
+
+
+async def test_gating_playing_mark_expires(data_dir, tmp_path, monkeypatch):
+    import app.services.scheduler as scheduler_mod
+
+    chunks = [make_chunk(i) for i in range(3)]
+    write_doc_files("doc-1", chunks)
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1", background_synthesis=False)
+        monkeypatch.setattr(sched, "retarget", lambda doc_id: None)
+        sched.resume("doc-1")
+        assert sched.is_playing("doc-1")
+        sched._playing["doc-1"] -= scheduler_mod.PLAYING_TTL_S + 1
+        assert not sched.is_playing("doc-1")
+        assert await sched._next_job("kokoro", set()) is None
+    finally:
+        await db.close()
+
+
+async def test_gating_background_synthesis_flag_serves_unplayed_doc(data_dir, tmp_path):
+    chunks = [make_chunk(i) for i in range(3)]
+    write_doc_files("doc-1", chunks)
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1", background_synthesis=True)
+        job = await sched._next_job("kokoro", set())
+        assert job is not None and job["doc"]["id"] == "doc-1"
+    finally:
         await db.close()

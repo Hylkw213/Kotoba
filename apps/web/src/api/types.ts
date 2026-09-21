@@ -44,11 +44,26 @@ export interface Document {
    * image itself still 404s/fails despite this flag -- don't trust it
    * blindly, see that component's `onError` handler). */
   has_cover: boolean;
+  /** How far through the document's text the saved reading position is,
+   * as a 0..1 fraction -- kept in step with `position_sentence_id` by the
+   * API on every position write, and filled from a KOReader `.sdr`
+   * sidecar next to a library book when one exists (see
+   * `apps/api/app/services/koreader_sidecar.py`). `null` = never
+   * positioned / not computable yet. Drives the "N% read" bar on
+   * `Library.tsx`'s cards. */
+  reading_progress: number | null;
+  /** True = the scheduler synthesizes this whole document in the
+   * background (a library card's "Generate" / the Library tab's
+   * "Generate all"). False (the default) = audio is only synthesized
+   * while the document is actually playing -- opening a book never
+   * starts the GPU. See `apps/api/app/services/scheduler.py`. */
+  background_synthesis: boolean;
 }
 
 export interface DocumentSettingsUpdate {
   engine_id?: string | null;
   voice_id?: string | null;
+  background_synthesis?: boolean | null;
   speed?: number | null;
   skip_captions?: boolean | null;
   skip_footnotes?: boolean | null;
@@ -484,4 +499,11 @@ export interface SynthesisProgress {
    * document with zero chunks (vacuously "nothing left to generate"). */
   fraction: number;
   per_chapter: ChapterSynthesisProgress[];
+}
+
+/** `POST /api/library/background-synthesis` -- "Generate all" / "Stop all"
+ * for every ready library book at once. */
+export interface LibraryBackgroundSynthesisResult {
+  enabled: boolean;
+  changed: number;
 }

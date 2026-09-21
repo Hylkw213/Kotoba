@@ -59,6 +59,15 @@ ENGINE_CONCURRENCY = {"kokoro": 2}
 MAX_ATTEMPTS = 3
 IDLE_POLL_S = 2.0
 
+# A document is *eligible* for synthesis only while it's being played
+# (`priority()`/`resume()` mark it playing, `pause()` un-marks it) or has
+# `documents.background_synthesis = 1` ("Generate" on its library card).
+# Merely opening a book, or having it in the library, never starts the
+# GPU. The playing mark expires on its own after this long without a
+# refresh (a playing client re-posts priority every chunk; a tab that
+# vanished without pausing shouldn't keep a forward-fill going forever).
+PLAYING_TTL_S = 15 * 60
+
 # `gpu_mode="shared"` (see `EngineManager.set_gpu_mode`) caps forward-fill
 # lookahead to "just enough chunks ahead to keep playback gapless" — the
 # smaller of this hard cap and the (previously unused) `SCHEDULER_LOOKAHEAD`
@@ -223,7 +232,9 @@ class Scheduler:
         self._tasks: dict[str, asyncio.Task] = {}
         self._wake: dict[str, asyncio.Event] = {}
         self._priority: dict[str, list[str]] = {}  # doc_id -> chunk_ids, most-recent-first
-        self._paused: set[str] = set()
+        # doc_id -> time.monotonic() of the last priority()/resume() -- the
+        # "currently playing" mark (see PLAYING_TTL_S / `_docs_for_engine`).
+        self._playing: dict[str, float] = {}
         self._active_order: list[str] = []  # doc_ids, most-recently-touched first
         self._doc_cache: dict[str, tuple[list[dict[str, Any]], dict[str, str]]] = {}
         # id -> chunk lookup for `_priority_candidates` (only ever built for
@@ -316,21 +327,37 @@ class Scheduler:
             if cid in lst:
                 lst.remove(cid)
             lst.insert(0, cid)
+        self._playing[doc_id] = time.monotonic()
         self.touch(doc_id)
         self.retarget(doc_id)
 
     def pause(self, doc_id: str) -> None:
-        self._paused.add(doc_id)
+        """The client stopped playing `doc_id`: drop its playing mark. A doc
+        opted into background synthesis keeps going regardless -- pausing
+        playback must not cancel a "Generate" the user asked for."""
+        self._playing.pop(doc_id, None)
 
     def resume(self, doc_id: str) -> None:
-        self._paused.discard(doc_id)
+        """The client started playing `doc_id`: mark it playing (see
+        `_docs_for_engine`) and wake its engine."""
+        self._playing[doc_id] = time.monotonic()
+        self.touch(doc_id)
         self.retarget(doc_id)
+
+    def is_playing(self, doc_id: str) -> bool:
+        """Whether `doc_id` currently holds an unexpired playing mark."""
+        at = self._playing.get(doc_id)
+        if at is None:
+            return False
+        if time.monotonic() - at > PLAYING_TTL_S:
+            self._playing.pop(doc_id, None)
+            return False
+        return True
 
     def invalidate_doc(self, doc_id: str) -> None:
         self._doc_cache.pop(doc_id, None)
         self._chunk_by_id_cache.pop(doc_id, None)
         self._priority.pop(doc_id, None)
-        self._paused.discard(doc_id)
         if doc_id in self._active_order:
             self._active_order.remove(doc_id)
         self._ready_cache = {k for k in self._ready_cache if k[0] != doc_id}
@@ -359,6 +386,7 @@ class Scheduler:
         """Marks a document as deleted so in-flight synthesis jobs will
         discard their results instead of writing to the deleted directory."""
         self._deleted_docs.add(doc_id)
+        self._playing.pop(doc_id, None)
         self._evict_deleted_docs()
         self.invalidate_doc(doc_id)
         # Clear any reserved jobs for this doc (so _next_job won't re-add them)
@@ -716,10 +744,15 @@ class Scheduler:
         return False
 
     async def _docs_for_engine(self, engine_id: str) -> list[aiosqlite.Row]:
+        """The docs this engine may synthesize for right now: those opted
+        into background synthesis, plus whichever are currently playing
+        (see PLAYING_TTL_S). Everything else -- every other book in the
+        library, a doc someone merely opened -- is left alone."""
         cur = await self.db.execute(
             "SELECT * FROM documents WHERE engine_id = ? AND voice_id IS NOT NULL", (engine_id,)
         )
-        return await cur.fetchall()
+        rows = await cur.fetchall()
+        return [r for r in rows if r["background_synthesis"] or self.is_playing(r["id"])]
 
     async def _failed_chunk_ids(self, doc_id: str, engine_id: str, voice_id: str, speed: float) -> set[str]:
         """Chunks that hit `MAX_ATTEMPTS` and gave up — `audio_store.status`
@@ -760,8 +793,6 @@ class Scheduler:
     def _priority_candidates(self, docs: list[aiosqlite.Row]):
         for doc in docs:
             doc_id = doc["id"]
-            if doc_id in self._paused:
-                continue
             pri_list = self._priority.get(doc_id, [])
             if not pri_list:
                 continue
@@ -779,8 +810,6 @@ class Scheduler:
         if not docs or pos_index0 is None:
             return
         doc = docs[0]
-        if doc["id"] in self._paused:
-            return
         chunks, block_kind = self._load_doc_data(doc["id"])
         if not chunks:
             return
@@ -802,8 +831,6 @@ class Scheduler:
         `gpu_mode="shared"` (caller doesn't invoke this there)."""
         for doc in docs:
             doc_id = doc["id"]
-            if doc_id in self._paused:
-                continue
             chunks, block_kind = self._load_doc_data(doc_id)
             if not chunks:
                 continue
@@ -821,8 +848,6 @@ class Scheduler:
         there)."""
         for rank_doc, doc in enumerate(docs):
             doc_id = doc["id"]
-            if doc_id in self._paused:
-                continue
             chunks, block_kind = self._load_doc_data(doc_id)
             if not chunks:
                 continue
