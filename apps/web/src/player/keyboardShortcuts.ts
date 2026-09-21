@@ -11,7 +11,9 @@
  *   Shift+Arrow(L/R)   previous/next chapter
  *   ArrowUp/Down       speed +/- 0.1 (clamped, see `constants.ts`)
  *   ?                  toggle the shortcuts help overlay
- *   Escape             close the help overlay (only; otherwise ignored)
+ *   f                  toggle focus mode (text + player only)
+ *   Escape             close the help overlay, else leave focus mode
+ *                      (otherwise ignored)
  *
  * Ignored: any event whose target is an input/textarea/select/
  * contenteditable element, or held with ctrl/meta/alt (shift is fine —
@@ -36,6 +38,9 @@ export interface KeyboardShortcutActions {
   toggleHelp: () => void;
   isHelpOpen: () => boolean;
   closeHelp: () => void;
+  toggleFocus: () => void;
+  isFocusMode: () => boolean;
+  exitFocus: () => void;
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -59,7 +64,16 @@ export function handleShortcutKeydown(e: KeyboardEvent, actions: KeyboardShortcu
       if (actions.isHelpOpen()) {
         e.preventDefault();
         actions.closeHelp();
+      } else if (actions.isFocusMode()) {
+        e.preventDefault();
+        actions.exitFocus();
       }
+      return;
+    case "f":
+    case "F":
+      if (e.shiftKey) return;
+      e.preventDefault();
+      actions.toggleFocus();
       return;
     case "?":
       e.preventDefault();

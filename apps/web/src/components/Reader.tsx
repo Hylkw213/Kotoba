@@ -155,6 +155,7 @@ export function Reader() {
   const docLoading = useReaderStore((s) => s.docLoading);
   const extraction = useReaderStore((s) => s.extraction);
   const currentChapterId = useReaderStore((s) => s.currentChapterId);
+  const focusMode = useReaderStore((s) => s.focusMode);
   const engines = useReaderStore((s) => s.engines);
   const refreshSynthesisProgress = useReaderStore((s) => s.refreshSynthesisProgress);
 
@@ -251,6 +252,9 @@ export function Reader() {
   return (
     <PlayerProvider>
       <div className="reader" ref={readerRef}>
+        {/* Focus mode (store.focusMode, `f`): no chapter column or
+            divider -- App.tsx drops the library sidebar likewise. */}
+        {!focusMode && (
         <div
           ref={chapterRef}
           style={{
@@ -279,13 +283,16 @@ export function Reader() {
           <SynthesisStrip progress={synthesisProgress} engines={engines} />
           <ChapterNav chapters={text.chapters} activeChapterId={chapterId} chapterProgress={chapterProgress} />
         </div>
-        <PanelDivider
-          panelRef={chapterRef}
-          containerRef={readerRef}
-          size={CHAPTER_NAV_SIZE}
-          onResize={setChapterNavWidth}
-          onDragEnd={(px) => storeWidth(CHAPTER_NAV_WIDTH_KEY, px)}
-        />
+        )}
+        {!focusMode && (
+          <PanelDivider
+            panelRef={chapterRef}
+            containerRef={readerRef}
+            size={CHAPTER_NAV_SIZE}
+            onResize={setChapterNavWidth}
+            onDragEnd={(px) => storeWidth(CHAPTER_NAV_WIDTH_KEY, px)}
+          />
+        )}
         <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
           <div className="reader-column-wrap">
             {chapterId && <TextView text={text} chapterId={chapterId} docId={docId ?? undefined} />}

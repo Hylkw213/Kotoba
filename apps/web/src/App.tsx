@@ -96,6 +96,8 @@ export default function App() {
   const applyEngineStatus = useReaderStore((s) => s.applyEngineStatus);
   const engines = useReaderStore((s) => s.engines);
   const currentDocId = useReaderStore((s) => s.currentDocId);
+  const focusMode = useReaderStore((s) => s.focusMode);
+  const setFocusMode = useReaderStore((s) => s.setFocusMode);
   const activeEngineId = useReaderStore((s) => s.currentDoc?.engine_id ?? null);
 
   useEffect(() => {
@@ -150,9 +152,14 @@ export default function App() {
   // rendered at all. The stored sidebar width only applies once a
   // document is open.
   const fullPage = !hashDocId;
+  // Focus mode (`f` / the ⤢ button, see store.focusMode): with a document
+  // open, drop the sidebar and its divider entirely so <main> is the
+  // whole page. Reader.tsx hides the chapter list for the same flag.
+  const focused = !fullPage && focusMode;
 
   return (
-    <div className="app" ref={appRef}>
+    <div className={`app${focused ? " app-focus" : ""}`} ref={appRef}>
+      {!focused && (
       <aside
         className={`sidebar${fullPage ? " sidebar-full" : ""}`}
         ref={sidebarRef}
@@ -266,16 +273,29 @@ export default function App() {
           </div>
         )}
       </aside>
+      )}
       {!fullPage && (
         <>
-          <PanelDivider
-            panelRef={sidebarRef}
-            containerRef={appRef}
-            size={SIDEBAR_SIZE}
-            onResize={setSidebarWidth}
-            onDragEnd={(px) => storeWidth(SIDEBAR_WIDTH_KEY, px)}
-          />
+          {!focused && (
+            <PanelDivider
+              panelRef={sidebarRef}
+              containerRef={appRef}
+              size={SIDEBAR_SIZE}
+              onResize={setSidebarWidth}
+              onDragEnd={(px) => storeWidth(SIDEBAR_WIDTH_KEY, px)}
+            />
+          )}
           <main className="main">
+            <button
+              type="button"
+              className="reader-focus-button"
+              aria-label={focusMode ? "Leave focus mode" : "Focus mode: hide sidebar and chapters"}
+              aria-pressed={focusMode}
+              title={focusMode ? "Leave focus mode (Esc)" : "Focus mode (f)"}
+              onClick={() => setFocusMode(!focusMode)}
+            >
+              {focusMode ? "⤡" : "⤢"}
+            </button>
             <button
               type="button"
               className="reader-close-button"

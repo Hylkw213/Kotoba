@@ -6,6 +6,7 @@
  */
 
 import { create } from "zustand";
+import { loadStoredFocusMode, storeFocusMode } from "../lib/focusMode";
 import * as api from "../api/client";
 import { docEventsUrl, subscribeToEvents } from "../api/sse";
 import type {
@@ -88,6 +89,10 @@ export interface ReaderState {
   chunks: Chunk[];
   readiness: Record<string, ChunkAudioStatus>;
   currentChapterId: string | null;
+  /** Reader focus mode: hide the library sidebar and the chapter list so
+   * only the text column + player bar remain (`f` / the ⛶ button, Esc to
+   * leave). A display preference persisted via `lib/focusMode.ts`. */
+  focusMode: boolean;
   extraction: ExtractionProgress | null;
   engines: Engine[];
   libraryLoading: boolean;
@@ -128,6 +133,7 @@ export interface ReaderState {
   setLibraryBackgroundSynthesis: (enabled: boolean) => Promise<number>;
   reextractDocument: (id: string) => Promise<void>;
   setCurrentChapter: (chapterId: string) => void;
+  setFocusMode: (on: boolean) => void;
   updateSettings: (update: DocumentSettingsUpdate) => Promise<void>;
   updatePosition: (update: PositionUpdate) => Promise<void>;
 
@@ -164,6 +170,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   chunks: [],
   readiness: {},
   currentChapterId: null,
+  focusMode: loadStoredFocusMode(),
   extraction: null,
   engines: [],
   libraryLoading: false,
@@ -306,6 +313,11 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   },
 
   setCurrentChapter: (chapterId: string) => set({ currentChapterId: chapterId }),
+
+  setFocusMode: (on: boolean) => {
+    storeFocusMode(on);
+    set({ focusMode: on });
+  },
 
   updateSettings: async (update: DocumentSettingsUpdate) => {
     const id = get().currentDocId;

@@ -14,6 +14,9 @@ function makeActions(overrides: Partial<KeyboardShortcutActions> = {}): Keyboard
     toggleHelp: vi.fn(),
     isHelpOpen: vi.fn(() => false),
     closeHelp: vi.fn(),
+    toggleFocus: vi.fn(),
+    isFocusMode: vi.fn(() => false),
+    exitFocus: vi.fn(),
     ...overrides,
   };
 }
@@ -95,6 +98,29 @@ describe("keyboardShortcuts", () => {
     detach = attachKeyboardShortcuts(document, actions);
     dispatch("Escape");
     expect(actions.closeHelp).toHaveBeenCalledTimes(1);
+  });
+
+  it("f toggles focus mode; Shift+F is left alone", () => {
+    const prevented = !dispatch("f");
+    expect(actions.toggleFocus).toHaveBeenCalledTimes(1);
+    expect(prevented).toBe(true);
+    dispatch("F", { shiftKey: true });
+    expect(actions.toggleFocus).toHaveBeenCalledTimes(1);
+  });
+
+  it("Escape leaves focus mode when the help overlay isn't open, and prefers closing help when it is", () => {
+    actions = makeActions({ isFocusMode: () => true });
+    detach();
+    detach = attachKeyboardShortcuts(document, actions);
+    dispatch("Escape");
+    expect(actions.exitFocus).toHaveBeenCalledTimes(1);
+
+    actions = makeActions({ isFocusMode: () => true, isHelpOpen: () => true });
+    detach();
+    detach = attachKeyboardShortcuts(document, actions);
+    dispatch("Escape");
+    expect(actions.closeHelp).toHaveBeenCalledTimes(1);
+    expect(actions.exitFocus).not.toHaveBeenCalled();
   });
 
   it("ignores events with ctrl, meta, or alt held", () => {

@@ -13,12 +13,15 @@ const SHORTCUT_ROWS: Array<[string, string]> = [
   ["← / →", "Previous / next sentence"],
   ["Shift + ← / →", "Previous / next chapter"],
   ["↑ / ↓", "Speed up / down"],
+  ["F", "Toggle focus mode (Esc leaves it)"],
   ["?", "Toggle this help"],
 ];
 
 export function KeyboardShortcuts() {
   const player = usePlayer();
   const doc = useReaderStore((s) => s.currentDoc);
+  const focusMode = useReaderStore((s) => s.focusMode);
+  const setFocusMode = useReaderStore((s) => s.setFocusMode);
   const [helpOpen, setHelpOpen] = useState(false);
 
   useKeyboardShortcuts(
@@ -32,6 +35,9 @@ export function KeyboardShortcuts() {
       toggleHelp: () => setHelpOpen((v) => !v),
       isHelpOpen: () => helpOpen,
       closeHelp: () => setHelpOpen(false),
+      toggleFocus: () => setFocusMode(!focusMode),
+      isFocusMode: () => focusMode,
+      exitFocus: () => setFocusMode(false),
     },
     !!doc && player.isReady,
   );
