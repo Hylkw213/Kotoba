@@ -29,6 +29,7 @@ let mockSettings: Settings | null = { ...baseSettings(), library_folder_path: nu
 const mockLoadLibrary = vi.fn();
 const mockLoadSettings = vi.fn();
 const mockSyncLibrary = vi.fn();
+const mockSetLibraryBackgroundSynthesis = vi.fn();
 // Stable references (module-level, not re-created per selector call) --
 // same contract a real zustand store has (action identities don't change
 // across renders). Getting this wrong matters here specifically: App.tsx's
@@ -67,6 +68,7 @@ vi.mock("./store/reader", () => ({
       settings: mockSettings,
       loadLibrary: mockLoadLibrary,
       loadSettings: mockLoadSettings,
+      setLibraryBackgroundSynthesis: mockSetLibraryBackgroundSynthesis,
       openDocument: mockOpenDocument,
       closeDocument: mockCloseDocument,
       onExtractProgress: mockOnExtractProgress,
@@ -388,6 +390,45 @@ describe("App Library tab (LibraryTab -- real component, store/api mocked)", () 
 
     expect(container.querySelector(".library-tab-sync-error")?.textContent).toBe("disk error");
     expect(mockLoadLibrary).not.toHaveBeenCalled();
+  });
+
+  it("generate-all is a quiet play/stop toggle over background synthesis", async () => {
+    mockSettings = { ...baseSettings(), library_folder_path: "/home/me/Books" };
+    mockDocuments = [
+      { ...testDoc(), id: "doc-a", status: "ready", library_book_id: "a.epub", background_synthesis: false },
+    ];
+    mockSetLibraryBackgroundSynthesis.mockReset().mockResolvedValue(1);
+
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      switchToLibraryTab();
+    });
+
+    const button = container.querySelector<HTMLButtonElement>(".library-tab-generate-all")!;
+    expect(button.getAttribute("aria-label")).toBe("Generate all books");
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+    expect(button.classList.contains("active")).toBe(false);
+    await act(async () => {
+      button.click();
+    });
+    expect(mockSetLibraryBackgroundSynthesis).toHaveBeenCalledWith(true);
+    // Quiet: no status line, the cards' own bars are the feedback.
+    expect(container.querySelector(".library-tab-sync-message")).toBeNull();
+
+    // Once any library book is opted in, the same button is "stop".
+    mockDocuments = [{ ...mockDocuments[0], background_synthesis: true }];
+    await act(async () => {
+      root.render(<App />);
+    });
+    const stop = container.querySelector<HTMLButtonElement>(".library-tab-generate-all")!;
+    expect(stop.getAttribute("aria-label")).toBe("Stop generating all books");
+    expect(stop.classList.contains("active")).toBe(true);
+    await act(async () => {
+      stop.click();
+    });
+    expect(mockSetLibraryBackgroundSynthesis).toHaveBeenLastCalledWith(false);
   });
 
   it("passes the no-books-found emptyMessage down to Library when configured but no search text", async () => {

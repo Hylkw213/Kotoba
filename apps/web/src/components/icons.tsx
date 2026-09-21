@@ -73,6 +73,24 @@ export function IconPause({ className }: IconProps): React.ReactElement {
   );
 }
 
+/** Solid stop square -- the "running" state of the library's generate-all
+ * toggle (`LibraryTab.tsx`), paired with `IconPlay` for its idle state. */
+export function IconStop({ className }: IconProps): React.ReactElement {
+  return (
+    <svg
+      className={className}
+      width={SIZE}
+      height={SIZE}
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <rect x="6" y="6" width="12" height="12" rx="1.5" />
+    </svg>
+  );
+}
+
 export function IconPrevChapter({ className }: IconProps): React.ReactElement {
   return (
     <StrokeSvg className={className}>

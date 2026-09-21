@@ -397,9 +397,41 @@ body.is-resizing * {
   color: #1a1512;
 }
 
-.library-tab-generate-all.active {
-  color: var(--accent);
+/* Generate-all: a round, accent-filled play button (same treatment as the
+ * player bar's toggle) that turns into a stop square while any library
+ * book is opted into background synthesis. Icon-only -- the per-card
+ * "% generated" bars are the feedback, not a status line. */
+.library-tab-toolbar .library-tab-generate-all {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--accent);
   border-color: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.library-tab-toolbar .library-tab-generate-all:hover {
+  border-color: var(--accent);
+  filter: brightness(1.08);
+}
+
+.library-tab-toolbar .library-tab-generate-all:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.library-tab-toolbar .library-tab-generate-all svg {
+  width: 16px;
+  height: 16px;
+}
+
+.library-tab-toolbar .library-tab-generate-all:not(.active) svg {
+  /* Optical centering: a play triangle reads left-heavy in a circle. */
+  transform: translateX(1px);
 }
 
 .library-empty {
