@@ -79,6 +79,15 @@ class Document(BaseModel):
     # at (see app/services/reading_progress.py); None until a position has
     # been written for this doc. The library grid's "N% read" bar.
     reading_progress: float | None = None
+    # Explicit "mark as finished" toggle (library card's hamburger menu) --
+    # independent of reading_progress/position_sentence_id, see schema.sql.
+    finished: bool = False
+    # Recycle-bin timestamp: None = active, otherwise when `DELETE
+    # /api/docs/{id}` soft-deleted this document (see schema.sql's
+    # comment on the column and app/services/trash.py). Only ever
+    # non-None on a row returned by `GET /api/docs/trash` -- every other
+    # document-fetching endpoint filters deleted rows out.
+    deleted_at: str | None = None
 
 
 class DocumentSettingsUpdate(BaseModel):
@@ -93,6 +102,7 @@ class DocumentSettingsUpdate(BaseModel):
     skip_footnotes: bool | None = None
     skip_tables: bool | None = None
     skip_front_matter: bool | None = None
+    finished: bool | None = None
 
 
 class Settings(BaseModel):

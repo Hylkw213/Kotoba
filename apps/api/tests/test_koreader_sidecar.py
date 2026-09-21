@@ -487,6 +487,41 @@ async def test_sync_applies_sidecar_then_respects_app_position(
     assert docs["Book.epub"]["reading_progress"] == pytest.approx(0.5)
 
 
+async def test_resolver_version_bump_reimports_unchanged_sidecar(
+    client, monkeypatch, fake_extraction, library_with_sidecar, tmp_path
+):
+    """A newer `RESOLVER_VERSION` re-applies sidecars that haven't moved --
+    the one case where an unchanged sidecar *does* override a position set
+    inside the app, so a fixed resolver corrects books imported by the old
+    one (see the constant's comment)."""
+    root, _ = library_with_sidecar
+    await _configure(client, monkeypatch, root, tmp_path)
+    await client.post("/api/library/sync")
+    docs = await _docs_by_book(client)
+    if docs["Book.epub"]["position_sentence_id"] is None:
+        await client.post("/api/library/sync")
+        docs = await _docs_by_book(client)
+    book = docs["Book.epub"]
+    assert book["position_sentence_id"] == "b1:s0"
+
+    # Move the position inside the app; an unchanged sidecar leaves it be.
+    await client.put(
+        f"/api/docs/{book['id']}/position",
+        json={"position_sentence_id": "b3:s0", "position_offset_s": 1.5},
+    )
+    r = await client.post("/api/library/sync")
+    assert r.json()["positions_updated"] == 0
+
+    # Same sidecar, newer resolver -> re-imported exactly once.
+    monkeypatch.setattr(ks, "RESOLVER_VERSION", ks.RESOLVER_VERSION + 1)
+    r = await client.post("/api/library/sync")
+    assert r.json()["positions_updated"] == 1
+    docs = await _docs_by_book(client)
+    assert docs["Book.epub"]["position_sentence_id"] == "b1:s0"
+    r = await client.post("/api/library/sync")
+    assert r.json()["positions_updated"] == 0
+
+
 async def test_put_position_clear_resets_progress(client, monkeypatch, fake_extraction, library_with_sidecar, tmp_path):
     root, _ = library_with_sidecar
     await _configure(client, monkeypatch, root, tmp_path)

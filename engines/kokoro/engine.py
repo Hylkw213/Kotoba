@@ -22,8 +22,15 @@ caveat.
 
 `KPipeline` instances are per-language (one G2P frontend per `lang_code`,
 picked at construction time); `self._pipelines` caches one per language
-actually used, all sharing the single loaded `KModel` — see
-`_get_pipeline()`.
+actually used — see `_get_pipeline()`. Only the "a" pipeline owns a
+`KModel`; the others are built `model=False`, since inference runs through
+`KPipeline.infer(self._model(), ...)` against that one model.
+
+Synthesis is split in two (`prepare` -> `synth_prepared`, see
+`common/backend.py`) so the server can run the CPU-bound G2P of one
+request while the GPU is busy with another's forward pass. Phonemizing a
+~300-char chunk costs about as much wall time as the forward pass itself,
+so with both under one lock the GPU idled roughly half of every request.
 """
 
 from __future__ import annotations
@@ -32,17 +39,23 @@ import json
 import logging
 import os
 import re
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 
-from common.backend import EngineBackend, ProgressCallback, SynthResult
+from common.backend import EngineBackend, PreparedSynth, ProgressCallback, SynthResult
 from common.schemas import InfoResponse, Voice, WordTiming
 
 logger = logging.getLogger("engine.kokoro")
 
 SAMPLE_RATE = 24000
 MAX_CHARS = 300
+REPO_ID = "hexgrad/Kokoro-82M"
+# `KModel`'s phoneme context window: `KPipeline.infer` indexes the voice
+# pack by `len(ps) - 1`, so a longer phoneme string would IndexError.
+# Upstream truncates at exactly this; so do we (see `prepare`).
+MAX_PHONEMES = 510
 VOICES_PATH = Path(__file__).parent / "voices.json"
 _WORDISH = re.compile(r"[A-Za-z0-9]")
 
@@ -125,6 +138,21 @@ def _fill_timestamps(tokens: list, chunk_duration: float) -> list[tuple[float, f
     return [x for x in out_]  # type: ignore[return-value]
 
 
+@dataclass
+class _KokoroPrepared(PreparedSynth):
+    """`prepare`'s output: the request's text already phonemized.
+
+    `segments` is one entry per phoneme string the model will be run on --
+    `(graphemes, phonemes, tokens)`, mirroring what `KPipeline.__call__`
+    iterates internally. For English `tokens` are `misaki` `MToken`s whose
+    `start_ts`/`end_ts` the GPU phase fills in from `pred_dur`; for every
+    other language it's empty (see this module's docstring).
+    """
+
+    lang_code: str = "a"
+    segments: list[tuple[str, str, list]] = field(default_factory=list)
+
+
 class Backend(EngineBackend):
     engine_id = "kokoro"
 
@@ -183,7 +211,7 @@ class Backend(EngineBackend):
         # KPipeline() downloads the base model + G2P assets from HF on first
         # use (HF_HOME points at the /models bind mount). No fine-grained
         # progress hook is exposed, so we report coarse before/after stages.
-        self.pipeline = KPipeline(lang_code="a", device=device)
+        self.pipeline = KPipeline(lang_code="a", repo_id=REPO_ID, device=device)
         self._pipelines = {"a": self.pipeline}
         self.device = device
         # ROCm workaround: MIOpen's RNN path JIT-compiles a dropout kernel
@@ -207,12 +235,15 @@ class Backend(EngineBackend):
 
     def _get_pipeline(self, lang_code: str):
         """Returns the cached `KPipeline` for `lang_code`, lazily creating
-        (and caching) it on first use. Every non-"a" pipeline is
-        constructed with `model=<the "a" pipeline's KModel>` (per
-        `KPipeline`'s own docstring: "you should reuse one KModel instance
-        across all of them") so switching languages mid-session doesn't
-        re-download or re-place a second copy of the ~80M-param model on
-        the GPU — only the (cheap, CPU-side) G2P frontend differs."""
+        (and caching) it on first use — used as a G2P frontend and voice-
+        pack loader, *not* to run the model.
+
+        Every non-"a" pipeline is constructed `model=False`: inference goes
+        through `KPipeline.infer(self._model(), ...)` in `synth_prepared`,
+        against the single `KModel` the "a" pipeline loaded, so the other
+        languages never need a model reference at all (they used to be
+        handed the shared one). Only the cheap, CPU-side G2P differs per
+        language, and there is exactly one of those per language."""
         pipeline = self._pipelines.get(lang_code)
         if pipeline is not None:
             return pipeline
@@ -220,9 +251,15 @@ class Backend(EngineBackend):
             raise RuntimeError("engine not loaded")
         from kokoro import KPipeline
 
-        pipeline = KPipeline(lang_code=lang_code, device=self.device, model=self.pipeline.model)
+        pipeline = KPipeline(lang_code=lang_code, repo_id=REPO_ID, model=False)
         self._pipelines[lang_code] = pipeline
         return pipeline
+
+    def _model(self):
+        """The one loaded `KModel` (owned by the "a" pipeline)."""
+        if self.pipeline is None or self.pipeline.model is None:
+            raise RuntimeError("engine not loaded")
+        return self.pipeline.model
 
     def unload(self) -> None:
         self.pipeline = None
@@ -235,31 +272,75 @@ class Backend(EngineBackend):
         except Exception:  # noqa: BLE001
             pass
 
-    def synth(
-        self, text: str, voice: str, speed: float = 1.0, seed: int | None = None
-    ) -> SynthResult:
-        import torch
+    def prepare(self, text: str, voice: str, speed: float = 1.0) -> _KokoroPrepared:
+        """CPU phase: grapheme-to-phoneme, no GPU touched.
 
-        if self.pipeline is None:
-            raise RuntimeError("engine not loaded")
+        This is roughly half of a short chunk's wall time (misaki's G2P is
+        pure Python), which is why it runs outside the server's GPU lock —
+        see `EngineBackend.prepare`. It mirrors what `KPipeline.__call__`
+        does before calling `KPipeline.infer`: for English the G2P emits
+        `MToken`s and `en_tokenize` groups them into model-sized phoneme
+        strings; every other language goes through espeak, which returns
+        phonemes with no tokens, and is chunked by `KPipeline` itself (run
+        here with a model-less pipeline, so it yields phonemes and
+        synthesizes nothing)."""
+        lang_code = _lang_code_for_voice(voice)
+        pipeline = self._get_pipeline(lang_code)
+        segments: list[tuple[str, str, list]] = []
+
+        if lang_code in "ab":
+            _, tokens = pipeline.g2p(text)
+            for graphemes, phonemes, tks in pipeline.en_tokenize(tokens):
+                if not phonemes:
+                    continue
+                if len(phonemes) > MAX_PHONEMES:
+                    logger.warning("truncating phonemes: %d > %d", len(phonemes), MAX_PHONEMES)
+                    phonemes = phonemes[:MAX_PHONEMES]
+                segments.append((graphemes, phonemes, tks))
+        else:
+            for result in pipeline(text, voice=voice, speed=speed):
+                if result.phonemes:
+                    segments.append((result.graphemes, result.phonemes, list(result.tokens or [])))
+
+        return _KokoroPrepared(
+            text=text, voice=voice, speed=speed, lang_code=lang_code, segments=segments
+        )
+
+    def synth_prepared(self, prepared: PreparedSynth, seed: int | None = None) -> SynthResult:
+        """GPU phase: one `KModel` forward per prepared phoneme segment.
+
+        Retried with a fresh seed by the hallucination guard, so it must
+        leave `prepared` reusable — `join_timestamps` only overwrites the
+        tokens' timestamps, which this recomputes from each run's own
+        `pred_dur` anyway."""
+        import torch
+        from kokoro import KPipeline
+
+        assert isinstance(prepared, _KokoroPrepared)
+        model = self._model()
         if seed is not None:
             torch.manual_seed(seed)
 
-        pipeline = self._get_pipeline(_lang_code_for_voice(voice))
+        pipeline = self._get_pipeline(prepared.lang_code)
+        pack = pipeline.load_voice(prepared.voice).to(model.device)
 
         audio_chunks: list[np.ndarray] = []
         words: list[WordTiming] = []
         cursor = 0
         time_offset = 0.0
+        text = prepared.text
 
-        for result in pipeline(text, voice=voice, speed=speed):
-            if result.audio is None:
+        for _graphemes, phonemes, tokens in prepared.segments:
+            output = KPipeline.infer(model, phonemes, pack, prepared.speed)
+            if output is None or output.audio is None:
                 continue
-            audio_f32 = result.audio.detach().to("cpu").numpy().astype(np.float32)
+            audio_f32 = output.audio.detach().to("cpu").numpy().astype(np.float32)
             chunk_duration = len(audio_f32) / SAMPLE_RATE
             audio_chunks.append(audio_f32)
 
-            tokens = result.tokens or []
+            if tokens and output.pred_dur is not None:
+                KPipeline.join_timestamps(tokens, output.pred_dur)
+
             spans = _fill_timestamps(tokens, chunk_duration)
             for token, (s, e) in zip(tokens, spans):
                 token_text = token.text or ""
@@ -299,3 +380,8 @@ class Backend(EngineBackend):
             seed=seed,
             retries=0,
         )
+
+    def synth(
+        self, text: str, voice: str, speed: float = 1.0, seed: int | None = None
+    ) -> SynthResult:
+        return self.synth_prepared(self.prepare(text, voice, speed), seed=seed)

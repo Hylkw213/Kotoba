@@ -95,13 +95,22 @@ def _row_to_document(row: aiosqlite.Row) -> Document:
         background_synthesis=bool(row["background_synthesis"]),
         has_cover=_find_cover_path(row["id"]) is not None,
         reading_progress=row["reading_progress"],
+        finished=bool(row["finished"]),
+        deleted_at=row["deleted_at"],
     )
 
 
-async def _fetch_doc_row(db: aiosqlite.Connection, doc_id: str) -> aiosqlite.Row:
+async def _fetch_doc_row(
+    db: aiosqlite.Connection, doc_id: str, *, include_deleted: bool = False
+) -> aiosqlite.Row:
+    """404s for a doc that doesn't exist -- and, unless `include_deleted`
+    (only the delete/restore endpoints below pass it), also 404s for one
+    that's currently in the trash (`deleted_at` set), so every other
+    endpoint treats a soft-deleted document as gone, same as before it
+    had a recycle bin at all."""
     cur = await db.execute("SELECT * FROM documents WHERE id = ?", (doc_id,))
     row = await cur.fetchone()
-    if row is None:
+    if row is None or (row["deleted_at"] is not None and not include_deleted):
         raise HTTPException(404, f"document {doc_id!r} not found")
     return row
 
@@ -409,7 +418,17 @@ async def reextract_document(doc_id: str, request: Request) -> Document:
 @router.get("", response_model=list[Document])
 async def list_documents(request: Request) -> list[Document]:
     db: aiosqlite.Connection = request.app.state.db
-    cur = await db.execute("SELECT * FROM documents ORDER BY created_at DESC")
+    cur = await db.execute("SELECT * FROM documents WHERE deleted_at IS NULL ORDER BY created_at DESC")
+    rows = await cur.fetchall()
+    return [_row_to_document(r) for r in rows]
+
+
+@router.get("/trash", response_model=list[Document])
+async def list_trash(request: Request) -> list[Document]:
+    """Registered ahead of `GET /{doc_id}` below -- a path-parameter route
+    would otherwise swallow this literal `/trash` segment."""
+    db: aiosqlite.Connection = request.app.state.db
+    cur = await db.execute("SELECT * FROM documents WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC")
     rows = await cur.fetchall()
     return [_row_to_document(r) for r in rows]
 
@@ -452,24 +471,45 @@ async def get_document_cover(doc_id: str, request: Request) -> FileResponse:
 
 @router.delete("/{doc_id}", status_code=204)
 async def delete_document(doc_id: str, request: Request) -> Response:
+    """Soft delete: moves the document to the trash (`deleted_at` set) --
+    it disappears from every normal listing/lookup but is recoverable via
+    `POST /{doc_id}/restore` until `app/services/trash.py`'s periodic
+    purge removes it for real, `TRASH_RETENTION_DAYS` later."""
     db: aiosqlite.Connection = request.app.state.db
-    row = await _fetch_doc_row(db, doc_id)  # 404 if missing
+    row = await _fetch_doc_row(db, doc_id)  # 404 if missing or already deleted
     # Stop the document's synthesis work immediately so in-flight jobs will
     # discard their results instead of recreating the directory
     request.app.state.scheduler.stop_document(doc_id)
     if row["library_book_id"]:
-        # The file stays in the (read-only) library folder; remember the
-        # user threw this book out so the next sync doesn't bring it back.
+        # Remember the user threw this book out so a sync doesn't
+        # re-import it while it's in the trash -- and, unlike the trashed
+        # document row itself, this is never cleaned up by the purge (see
+        # schema.sql's comment on library_ignored), so it stays ignored
+        # even after the source file is gone for good.
         await db.execute(
             "INSERT OR REPLACE INTO library_ignored (library_book_id, ignored_at) VALUES (?, ?)",
             (row["library_book_id"], _now_iso()),
         )
-    await db.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
-    await db.execute("DELETE FROM jobs WHERE doc_id = ?", (doc_id,))
-    await db.execute("DELETE FROM chunk_audio WHERE doc_id = ?", (doc_id,))
+    await db.execute("UPDATE documents SET deleted_at = ? WHERE id = ?", (_now_iso(), doc_id))
     await db.commit()
-    delete_doc_dir(get_docs_dir() / doc_id)
     return Response(status_code=204)
+
+
+@router.post("/{doc_id}/restore", response_model=Document)
+async def restore_document(doc_id: str, request: Request) -> Document:
+    """Undoes `DELETE /{doc_id}` -- only valid while the document is still
+    in the trash (not yet purged by `app/services/trash.py`)."""
+    db: aiosqlite.Connection = request.app.state.db
+    row = await _fetch_doc_row(db, doc_id, include_deleted=True)
+    if row["deleted_at"] is None:
+        raise HTTPException(400, f"document {doc_id!r} is not deleted")
+    await db.execute("UPDATE documents SET deleted_at = NULL WHERE id = ?", (doc_id,))
+    if row["library_book_id"]:
+        await db.execute(
+            "DELETE FROM library_ignored WHERE library_book_id = ?", (row["library_book_id"],)
+        )
+    await db.commit()
+    return _row_to_document(await _fetch_doc_row(db, doc_id))
 
 
 @router.get("/{doc_id}/text")
@@ -565,6 +605,7 @@ async def update_document_settings(
         "skip_tables",
         "skip_front_matter",
         "background_synthesis",
+        "finished",
     ):
         value = getattr(update, name)
         if value is not None:

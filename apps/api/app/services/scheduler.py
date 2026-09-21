@@ -55,7 +55,11 @@ from app.services.events import EventBus
 logger = logging.getLogger(__name__)
 
 DEFAULT_CONCURRENCY = 1
-ENGINE_CONCURRENCY = {"kokoro": 2}
+# Kokoro overlaps one request's CPU phase (G2P) with another's GPU phase --
+# see `engines/common/server.py`'s two locks -- so it wants one more
+# in-flight request than there are phases to keep the GPU fed while the
+# next chunk is being phonemized and the previous one encoded.
+ENGINE_CONCURRENCY = {"kokoro": 3}
 MAX_ATTEMPTS = 3
 IDLE_POLL_S = 2.0
 
@@ -747,9 +751,13 @@ class Scheduler:
         """The docs this engine may synthesize for right now: those opted
         into background synthesis, plus whichever are currently playing
         (see PLAYING_TTL_S). Everything else -- every other book in the
-        library, a doc someone merely opened -- is left alone."""
+        library, a doc someone merely opened -- is left alone. A
+        soft-deleted doc (`deleted_at` set, see routers/documents.py's
+        `delete_document`) is excluded outright -- it shouldn't keep
+        burning GPU time while it sits in the trash."""
         cur = await self.db.execute(
-            "SELECT * FROM documents WHERE engine_id = ? AND voice_id IS NOT NULL", (engine_id,)
+            "SELECT * FROM documents WHERE engine_id = ? AND voice_id IS NOT NULL AND deleted_at IS NULL",
+            (engine_id,),
         )
         rows = await cur.fetchall()
         return [r for r in rows if r["background_synthesis"] or self.is_playing(r["id"])]

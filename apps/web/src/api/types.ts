@@ -58,6 +58,17 @@ export interface Document {
    * while the document is actually playing -- opening a book never
    * starts the GPU. See `apps/api/app/services/scheduler.py`. */
   background_synthesis: boolean;
+  /** Explicit "mark as finished" toggle (library card's hamburger menu) --
+   * independent of `reading_progress`/`position_sentence_id`, so resuming
+   * playback doesn't silently clear it. See `apps/api/app/schema.sql`. */
+  finished: boolean;
+  /** Recycle-bin timestamp: `null` = active, otherwise when `DELETE
+   * /api/docs/{id}` moved this document to the trash -- only ever
+   * non-`null` on a document returned by `GET /api/docs/trash`
+   * (`listTrash` in `api/client.ts`); every other endpoint filters
+   * trashed documents out. See `Trash.tsx` and `apps/api/app/services/
+   * trash.py`. */
+  deleted_at: string | null;
 }
 
 export interface DocumentSettingsUpdate {
@@ -69,6 +80,7 @@ export interface DocumentSettingsUpdate {
   skip_footnotes?: boolean | null;
   skip_tables?: boolean | null;
   skip_front_matter?: boolean | null;
+  finished?: boolean | null;
 }
 
 export interface PositionUpdate {
@@ -411,7 +423,7 @@ export interface Settings {
    * "Library" sidebar tab (recursively scanned, no database), or `null`
    * when not configured -- see `LibraryTab.tsx` and `SettingsDialog.tsx`'s
    * Library section. Must resolve under the api host's `$HOME` (bind-
-   * mounted read-only into the container, see docker-compose.yml);
+   * mounted read-write into the container, see docker-compose.yml);
    * `PUT /api/settings` 400s with an actionable `detail` message
    * otherwise. */
   library_folder_path?: string | null;

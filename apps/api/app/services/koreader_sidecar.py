@@ -46,10 +46,12 @@ but no chunks, and the player can only resume from a chunk).
 When it runs: `services/library_sync.py` checks every ready library doc's
 sidecar on each sync (startup, "Rescan folder", Settings save) and
 re-applies it when its mtime changed since last applied
-(`documents.koreader_sidecar_mtime`) -- so re-copying a freshly-read
-Kindle folder over moves the position forward, while an *unchanged*
-sidecar never overwrites a position the user has since moved inside this
-app. `services/extraction.py` applies it once more the moment a newly
+(`documents.koreader_sidecar_mtime`), or when `RESOLVER_VERSION` is newer
+than the one that produced the stored position -- so re-copying a
+freshly-read Kindle folder over moves the position forward, and a fixed
+resolver corrects what the old one got wrong, while an *unchanged*
+sidecar never otherwise overwrites a position the user has since moved
+inside this app. `services/extraction.py` applies it once more the moment a newly
 imported book finishes extracting (a sync imports the file and returns
 long before `text.json` exists).
 """
@@ -69,6 +71,22 @@ from app.config import get_docs_dir
 from app.services import library_scan, reading_progress
 
 _log = logging.getLogger(__name__)
+
+# Bump whenever `resolve_position` (or anything it calls) starts mapping a
+# sidecar to a different -- better -- sentence than it used to.
+#
+# `apply_sidecar` normally re-reads a sidecar only when its *mtime* changed,
+# so a position moved inside the app isn't dragged back by a sidecar that
+# hasn't moved. The side effect is that a fix to the resolver is invisible
+# on every book already imported: the sidecar is unchanged, so the wrong
+# sentence recorded by the old code stays forever (this is exactly what
+# happened to `Steve Jobs`, stuck two chapters early at a block start while
+# the current resolver maps the same xpointer to the right sentence). A
+# version stamped alongside the mtime (`documents.koreader_resolver_version`)
+# makes a bump mean "re-resolve every sidecar once, even unchanged ones".
+#
+# 1: initial import (schema 9). 2: current.
+RESOLVER_VERSION = 2
 
 
 # --------------------------------------------------------------------------
@@ -617,14 +635,22 @@ async def apply_sidecar(
         return False
 
     cur = await db.execute(
-        "SELECT status, position_sentence_id, koreader_sidecar_mtime FROM documents WHERE id = ?",
+        "SELECT status, position_sentence_id, koreader_sidecar_mtime, koreader_resolver_version "
+        "FROM documents WHERE id = ?",
         (doc_id,),
     )
     row = await cur.fetchone()
     if row is None or row["status"] != "ready":
         return False
     applied = row["koreader_sidecar_mtime"]
-    if not force and applied is not None and abs(applied - mtime) < 1e-6 and row["position_sentence_id"]:
+    stale_resolver = (row["koreader_resolver_version"] or 1) < RESOLVER_VERSION
+    if (
+        not force
+        and not stale_resolver
+        and applied is not None
+        and abs(applied - mtime) < 1e-6
+        and row["position_sentence_id"]
+    ):
         return False
 
     loop = asyncio.get_running_loop()
@@ -635,7 +661,10 @@ async def apply_sidecar(
     if pos.last_xpointer is None and pos.percent_finished is None:
         # Sidecar exists but KOReader never recorded a position (book
         # opened once and closed, say) -- remember we looked, keep ours.
-        await db.execute("UPDATE documents SET koreader_sidecar_mtime = ? WHERE id = ?", (mtime, doc_id))
+        await db.execute(
+            "UPDATE documents SET koreader_sidecar_mtime = ?, koreader_resolver_version = ? WHERE id = ?",
+            (mtime, RESOLVER_VERSION, doc_id),
+        )
         await db.commit()
         return False
     sentence_id = await loop.run_in_executor(None, resolve_position, doc_dir, pos)
@@ -645,8 +674,9 @@ async def apply_sidecar(
     fraction = reading_progress.fraction_for_sentence(doc_dir, sentence_id)
     await db.execute(
         "UPDATE documents SET position_sentence_id = ?, position_offset_s = 0.0, "
-        "reading_progress = ?, koreader_sidecar_mtime = ? WHERE id = ?",
-        (sentence_id, fraction, mtime, doc_id),
+        "reading_progress = ?, koreader_sidecar_mtime = ?, koreader_resolver_version = ? "
+        "WHERE id = ?",
+        (sentence_id, fraction, mtime, RESOLVER_VERSION, doc_id),
     )
     await db.commit()
     _log.info(

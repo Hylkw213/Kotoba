@@ -159,11 +159,40 @@ body.is-resizing * {
 }
 
 .main {
+  position: relative;
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+/* Overlaid on the reader pane so it's reachable regardless of the
+ * document's load state (loading/extracting/failed/ready) -- closing
+ * just clears the `#/doc/<id>` hash (see App.tsx's closeDocumentView),
+ * which collapses back to the full-width library grid. */
+.reader-close-button {
+  position: absolute;
+  top: 0.6rem;
+  right: 0.8rem;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.8rem;
+  height: 1.8rem;
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  color: var(--text-muted);
+  font-size: 1.2rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.reader-close-button:hover {
+  color: var(--text);
+  border-color: var(--text-muted);
 }
 
 /* No document open: App.tsx renders only the sidebar (no divider, no
@@ -385,13 +414,6 @@ body.is-resizing * {
   align-content: start;
 }
 
-/* Per-card "Generate in background" toggle (▶ / ■ while active) -- sits in
- * the same corner cluster as re-extract/delete. */
-.library-item-generate.active {
-  color: var(--accent);
-  border-color: var(--accent);
-}
-
 .badge.generating {
   background: var(--accent);
   color: #1a1512;
@@ -441,6 +463,7 @@ body.is-resizing * {
 }
 
 .library-item {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
@@ -455,10 +478,10 @@ body.is-resizing * {
   box-shadow: 0 0 0 2px var(--accent);
 }
 
-/* Holds the cover image/placeholder plus the status badge and re-extract/
- * delete buttons, absolutely positioned over its corners -- always
- * visible (not hover-only), so every action stays reachable by keyboard
- * and touch, not just a mouse hover. */
+/* Holds the cover image/placeholder plus the status badge, absolutely
+ * positioned over its top-left corner -- always visible (not hover-only).
+ * The hamburger menu (`.library-item-menu`) is a sibling, not a child, so
+ * its dropdown isn't clipped by this element's `overflow: hidden`. */
 .library-item-cover-wrap {
   position: relative;
   width: 100%;
@@ -490,12 +513,15 @@ body.is-resizing * {
   left: 0.3rem;
 }
 
-.library-item-actions {
+/* Hamburger menu (generate/re-extract/mark finished/delete) -- positioned
+ * over the top-right corner of the card (a sibling of `.library-item-
+ * cover-wrap`, not a child of it, so the dropdown isn't clipped by that
+ * element's `overflow: hidden`). */
+.library-item-menu {
   position: absolute;
   top: 0.25rem;
   right: 0.25rem;
-  display: flex;
-  gap: 0.2rem;
+  z-index: 4;
 }
 
 .library-item-info {
@@ -614,9 +640,7 @@ body.is-resizing * {
   background: var(--badge-failed);
 }
 
-.library-item-reextract,
-.library-item-generate,
-.library-item-delete {
+.library-item-menu-button {
   width: 1.4rem;
   height: 1.4rem;
   display: inline-flex;
@@ -626,25 +650,80 @@ body.is-resizing * {
   border-radius: 4px;
   background: color-mix(in srgb, var(--bg-elevated) 85%, transparent);
   color: var(--text-muted);
-  font-size: 0.75rem;
-  line-height: 1;
   padding: 0;
 }
 
-.library-item-reextract:hover,
-.library-item-generate:hover {
+.library-item-menu-button:hover,
+.library-item-menu-button[aria-expanded="true"] {
   color: var(--accent);
   border-color: var(--accent);
 }
 
-.library-item-reextract:disabled {
-  opacity: 0.4;
+.library-item-menu-button svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Popover panel, anchored under the hamburger button. `stopPropagation` on
+ * both the button and this panel keeps clicking a menu item from also
+ * selecting the card underneath (see Library.tsx). */
+.library-item-menu-dropdown {
+  position: absolute;
+  top: calc(100% + 0.25rem);
+  right: 0;
+  min-width: 11rem;
+  display: flex;
+  flex-direction: column;
+  padding: 0.3rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
   cursor: default;
 }
 
-.library-item-delete:hover {
+.library-item-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.35rem 0.5rem;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  color: var(--text);
+  font-size: 0.78rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.library-item-menu-item:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.library-item-menu-item:disabled {
+  opacity: 0.4;
+  cursor: default;
+  background: none;
+}
+
+.library-item-menu-item.danger {
   color: var(--danger);
-  border-color: var(--danger);
+}
+
+.library-item-menu-item.danger:hover {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+}
+
+.library-item-menu-item-icon {
+  flex-shrink: 0;
+  width: 1.1rem;
+  text-align: center;
+}
+
+.library-item-menu-divider {
+  margin: 0.25rem 0.2rem;
+  border-top: 1px solid var(--border);
 }
 
 /* ---- sidebar tabs ("Documents" / "Library") ---- */

@@ -25,7 +25,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from app.config import get_db_path, get_docs_dir, load_engine_configs
 from app.db import open_db
 from app.routers import audio, documents, engines, events, exports, library, settings
-from app.services import extraction, library_sync
+from app.services import extraction, library_sync, trash
 from app.services.engines import EngineManager
 from app.services.events import EventBus
 from app.services.scheduler import Scheduler, reclassify_stale_degraded_chunks
@@ -33,6 +33,13 @@ from app.services.scheduler import Scheduler, reclassify_stale_degraded_chunks
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", str(Path(__file__).parent.parent / "static")))
 
 _log = logging.getLogger(__name__)
+
+# How often the recycle-bin purge loop below checks for documents past
+# `trash.TRASH_RETENTION_DAYS` -- hourly precision is plenty against a
+# 7-day window, and cheap enough to just always run (unlike the library
+# sync task, this isn't gated on a configured library folder: plain
+# uploads need purging too).
+TRASH_PURGE_INTERVAL_S = 3600
 
 
 async def _run_startup_library_sync(app: FastAPI) -> None:
@@ -53,6 +60,22 @@ async def _run_startup_library_sync(app: FastAPI) -> None:
         )
     except Exception:
         _log.warning("library startup sync failed", exc_info=True)
+
+
+async def _trash_purge_loop(app: FastAPI) -> None:
+    """Runs `trash.purge_expired` once immediately, then every
+    `TRASH_PURGE_INTERVAL_S` -- started unconditionally in the lifespan
+    below and cancelled on shutdown, same pattern as the library sync
+    task. A failed purge attempt is logged and retried on the next tick
+    rather than raised -- this must not be able to crash the app."""
+    while True:
+        try:
+            result = await trash.purge_expired(app)
+            if result.purged or result.errors:
+                _log.info("trash purge: purged=%d errors=%d", result.purged, result.errors)
+        except Exception:
+            _log.warning("trash purge failed", exc_info=True)
+        await asyncio.sleep(TRASH_PURGE_INTERVAL_S)
 
 
 @asynccontextmanager
@@ -107,6 +130,8 @@ async def lifespan(app: FastAPI):
     if settings_row and settings_row["library_folder_path"]:
         app.state.library_sync_task = asyncio.create_task(_run_startup_library_sync(app))
 
+    app.state.trash_purge_task = asyncio.create_task(_trash_purge_loop(app))
+
     try:
         yield
     finally:
@@ -116,6 +141,11 @@ async def lifespan(app: FastAPI):
                 await app.state.library_sync_task
             except (asyncio.CancelledError, Exception):
                 pass
+        app.state.trash_purge_task.cancel()
+        try:
+            await app.state.trash_purge_task
+        except (asyncio.CancelledError, Exception):
+            pass
         await app.state.scheduler.stop()
         await app.state.engines.stop()
         pending = [t for t in app.state.background_tasks if not t.done()]

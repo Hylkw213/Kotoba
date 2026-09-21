@@ -6,14 +6,19 @@ recursive directory walk. See `app/services/library_sync.py` for what
 actually turns a scanned file into a `documents` row.
 
 Path model: `docker-compose.yml` bind-mounts the host's entire `$HOME`
-read-only into the `api` container at the identical path (`${HOME}:
-${HOME}:ro`) and passes the host's `$HOME` value through as `HOST_HOME`
-(`config.get_host_home_dir`) -- zero user configuration, works the moment
-someone types a path into Settings. `settings.library_folder_path` (a
-live, user-editable Settings field) must resolve to somewhere under
-`HOST_HOME`. Because the bind mount is 1:1 (host path == container path,
-no prefix remapping), once `resolve_library_path` has validated a path it
-can be used directly with the filesystem -- no translation needed.
+read-write into the `api` container at the identical path (`${HOME}:
+${HOME}:rw` -- read-write since `app/services/trash.py`'s recycle-bin
+purge needs to actually delete a library book's source file) and passes
+the host's `$HOME` value through as `HOST_HOME` (`config.get_host_home_dir`)
+-- zero user configuration, works the moment someone types a path into
+Settings. `settings.library_folder_path` (a live, user-editable Settings
+field) must resolve to somewhere under `HOST_HOME`. Because the bind
+mount is 1:1 (host path == container path, no prefix remapping), once
+`resolve_library_path`/`resolve_book_path` have validated a path it can
+be used directly with the filesystem -- no translation needed. The mount
+being whole-`$HOME`-wide doesn't mean the app writes anywhere in it: every
+write/delete goes through `resolve_book_path`, which only ever returns a
+path already validated to sit under the *configured* library folder.
 """
 
 from __future__ import annotations
@@ -51,8 +56,8 @@ def resolve_library_path(configured_path: str, host_home: str | None) -> Path:
     library folder now."""
     not_mounted_msg = (
         "Library folder path must be inside your home directory (it's mounted "
-        "automatically, read-only) -- paths outside $HOME aren't reachable "
-        "from inside the container"
+        "automatically) -- paths outside $HOME aren't reachable from inside "
+        "the container"
     )
     if not host_home:
         # `HOST_HOME` is always set when running via `docker compose up`

@@ -18,7 +18,7 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 12
 
 
 async def open_db(db_path: Path) -> aiosqlite.Connection:
@@ -147,8 +147,9 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
         #   forward-filled in the background whether or not anyone was
         #   reading it; from here on that only happens when asked for.
         # - `library_ignored` -- library_book_ids the user deleted from the
-        #   app, so a later library sync doesn't re-import them (the file
-        #   is still in the read-only library folder).
+        #   app, so a later library sync doesn't re-import them. Outlives
+        #   the document row itself once the trash purge removes it (see
+        #   the SCHEMA_VERSION 11 migration below).
         await conn.execute(
             "ALTER TABLE documents ADD COLUMN background_synthesis INTEGER NOT NULL DEFAULT 0"
         )
@@ -171,7 +172,38 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
         #   services/koreader_sidecar.py).
         await conn.execute("ALTER TABLE documents ADD COLUMN reading_progress REAL")
         await conn.execute("ALTER TABLE documents ADD COLUMN koreader_sidecar_mtime REAL")
+        await conn.execute("PRAGMA user_version = 9")
+        await conn.commit()
+
+    if version < 10:
+        # - `documents.finished` -- explicit "mark as finished" toggle
+        #   (library card's hamburger menu), independent of
+        #   `reading_progress`/`position_sentence_id` -- see schema.sql's
+        #   comment on the column. Defaults every existing row to 0.
+        await conn.execute("ALTER TABLE documents ADD COLUMN finished INTEGER NOT NULL DEFAULT 0")
+        await conn.execute("PRAGMA user_version = 10")
+        await conn.commit()
+
+    if version < 11:
+        # `documents.deleted_at` -- soft-delete timestamp for the recycle
+        # bin (see schema.sql's comment on the column). NULL for every
+        # existing row: nothing already in the DB was "deleted" under the
+        # old hard-delete behavior, since a hard-deleted row no longer
+        # exists to migrate.
+        await conn.execute("ALTER TABLE documents ADD COLUMN deleted_at TEXT")
+        await conn.execute("PRAGMA user_version = 11")
+        await conn.commit()
+
+    if version < 12:
+        # `documents.koreader_resolver_version` -- which
+        # `koreader_sidecar.RESOLVER_VERSION` resolved the stored position
+        # (see schema.sql's comment on the column). Left NULL for existing
+        # rows on purpose: NULL reads as version 1, so the next library
+        # sync re-imports every already-applied sidecar once with the
+        # current resolver, correcting positions the first version placed
+        # in the wrong spot.
+        await conn.execute("ALTER TABLE documents ADD COLUMN koreader_resolver_version INTEGER")
         await conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         await conn.commit()
 
-    # Future migrations: `if version < 10: ... ALTER TABLE ...`
+    # Future migrations: `if version < 13: ... ALTER TABLE ...`

@@ -43,9 +43,11 @@ def get_scheduler_lookahead() -> int:
 
 
 # The host's $HOME, passed through by docker-compose.yml's `api` service
-# (`HOST_HOME: ${HOME}`) alongside the matching `${HOME}:${HOME}:ro` bind
-# mount -- the container always has read-only access to the whole host
-# home directory, at the identical path, with zero user configuration.
+# (`HOST_HOME: ${HOME}`) alongside the matching `${HOME}:${HOME}:rw` bind
+# mount -- the container has read-write access to the whole host home
+# directory, at the identical path, with zero user configuration (needed
+# so app/services/trash.py can actually delete a purged library book's
+# source file; see docker-compose.yml's comment on the mount).
 # The library-import feature's folder path (`settings.library_folder_path`,
 # live/user-editable via Settings) must resolve to somewhere under this
 # directory; see `app/services/library_scan.py::resolve_library_path`.

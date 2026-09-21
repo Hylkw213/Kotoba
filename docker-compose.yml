@@ -70,7 +70,17 @@ services:
     volumes:
       - ./data:/data
       - ./models:/models
-      - ${HOME}:${HOME}:ro
+      # Read-write (not read-only) so the trash purge (app/services/
+      # trash.py) can actually delete a library book's source file 7 days
+      # after it's soft-deleted -- necessarily whole-$HOME-wide, since the
+      # library folder path is a live, user-editable Settings value (see
+      # app/services/library_scan.py's module docstring) that can't be
+      # pinned as a narrower bind-mount source at compose time. The app
+      # itself still only ever writes/deletes a path that resolved
+      # through `library_scan.resolve_book_path` (validated to be under
+      # the configured library folder) or `get_docs_dir()` -- never an
+      # arbitrary path under $HOME.
+      - ${HOME}:${HOME}:rw
     environment:
       DATA_DIR: /data
       MODELS_DIR: /models

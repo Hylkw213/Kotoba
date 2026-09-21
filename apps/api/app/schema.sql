@@ -61,7 +61,31 @@ CREATE TABLE IF NOT EXISTS documents (
     -- position moved inside the app isn't clobbered by an unchanged
     -- sidecar on the next sync. NULL for plain uploads / books with no
     -- sidecar.
-    koreader_sidecar_mtime REAL
+    koreader_sidecar_mtime REAL,
+    -- `koreader_sidecar.RESOLVER_VERSION` that produced the stored
+    -- position, so improving the xpointer -> sentence resolution can
+    -- re-import sidecars that haven't changed (the mtime check above
+    -- would otherwise keep a wrong sentence forever). NULL = written
+    -- before this column existed, treated as version 1. See app/db.py's
+    -- SCHEMA_VERSION 12 migration.
+    koreader_resolver_version INTEGER,
+    -- 1 = the user explicitly marked this book finished (library card's
+    -- hamburger menu). Independent of `reading_progress` -- it doesn't
+    -- move `position_sentence_id`, so resuming playback later doesn't
+    -- silently clear it, and it isn't cleared by further reading either;
+    -- only another explicit toggle changes it. See app/db.py's
+    -- SCHEMA_VERSION 10 migration.
+    finished INTEGER NOT NULL DEFAULT 0,
+    -- NULL = active. Set to "now" (UTC isoformat, like every other
+    -- timestamp column here) by `DELETE /api/docs/{id}` instead of
+    -- actually removing the row -- the document disappears from every
+    -- normal listing/lookup (see routers/documents.py's `_fetch_doc_row`/
+    -- `list_documents`) but is recoverable via `POST
+    -- /api/docs/{id}/restore` until app/services/trash.py's periodic
+    -- purge (TRASH_RETENTION_DAYS after this timestamp) deletes it for
+    -- real -- DB rows, the docs/{id} dir, and, for a library import, the
+    -- source file itself. See db.py's SCHEMA_VERSION 11 migration.
+    deleted_at TEXT
 );
 
 -- Per-(engine, voice, speed) synthesis status for each chunk. Unused until
@@ -107,10 +131,13 @@ CREATE INDEX IF NOT EXISTS idx_chunk_audio_doc_id ON chunk_audio (doc_id);
 -- app/services/library_sync.py::sync_library.
 CREATE INDEX IF NOT EXISTS idx_documents_library_book_id ON documents (library_book_id);
 
--- Library books the user deleted from the app (the file itself stays in
--- the read-only library folder) -- a later sync must not re-import them.
--- `DELETE /api/docs/{id}` on a library-imported document adds its
--- library_book_id here; see app/services/library_sync.py.
+-- Library books the user deleted from the app -- a later sync must not
+-- re-import them, even once app/services/trash.py has purged the
+-- document row and (for a library import) the source file itself, so
+-- this is never cleaned up by the purge. `DELETE /api/docs/{id}` on a
+-- library-imported document adds its library_book_id here; `POST
+-- /api/docs/{id}/restore` removes it again. See app/services/
+-- library_sync.py.
 CREATE TABLE IF NOT EXISTS library_ignored (
     library_book_id TEXT PRIMARY KEY,
     ignored_at TEXT NOT NULL

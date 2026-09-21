@@ -59,8 +59,20 @@ function testDoc(overrides: Partial<Document> = {}): Document {
     has_cover: false,
     reading_progress: null,
     background_synthesis: false,
+    finished: false,
     ...overrides,
   };
+}
+
+/** Opens the hamburger menu for the given doc id and returns its dropdown
+ * panel (menu items are only in the DOM while open -- see Library.tsx). */
+function openMenu(container: HTMLDivElement, docId: string): HTMLDivElement {
+  const card = container.querySelector<HTMLElement>(`.library-item[data-doc-id="${docId}"]`);
+  const button = card?.querySelector<HTMLButtonElement>(".library-item-menu-button");
+  act(() => {
+    button?.click();
+  });
+  return card!.querySelector<HTMLDivElement>(".library-item-menu-dropdown")!;
 }
 
 function testEngine(): Engine {
@@ -254,8 +266,9 @@ describe("Library re-extract action", () => {
       root.render(<Library currentDocId={null} onSelect={onSelect} />);
     });
 
-    const button = container.querySelector<HTMLButtonElement>(".library-item-reextract");
-    expect(button?.getAttribute("aria-label")).toBe("Re-extract outline");
+    const menu = openMenu(container, "doc-a");
+    const button = menu.querySelector<HTMLButtonElement>('[data-action="reextract"]');
+    expect(button?.textContent).toContain("Re-extract text");
     act(() => {
       button?.click();
     });
@@ -272,8 +285,9 @@ describe("Library re-extract action", () => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
 
+    const menu = openMenu(container, "doc-a");
     act(() => {
-      container.querySelector<HTMLButtonElement>(".library-item-reextract")?.click();
+      menu.querySelector<HTMLButtonElement>('[data-action="reextract"]')?.click();
     });
 
     expect(reextractDocument).not.toHaveBeenCalled();
@@ -285,7 +299,8 @@ describe("Library re-extract action", () => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
 
-    const button = container.querySelector<HTMLButtonElement>(".library-item-reextract");
+    const menu = openMenu(container, "doc-a");
+    const button = menu.querySelector<HTMLButtonElement>('[data-action="reextract"]');
     expect(button?.disabled).toBe(true);
   });
 });
@@ -313,7 +328,8 @@ describe("Library delete button (upload vs. library-imported)", () => {
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector(".library-item-delete")).toBeTruthy();
+    const menu = openMenu(container, "doc-a");
+    expect(menu.querySelector('[data-action="delete"]')).toBeTruthy();
   });
 
   it("shows the delete button for a library-imported document too (the API ignores the file on later rescans)", () => {
@@ -321,9 +337,10 @@ describe("Library delete button (upload vs. library-imported)", () => {
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector(".library-item-delete")).toBeTruthy();
+    const menu = openMenu(container, "doc-a");
+    expect(menu.querySelector('[data-action="delete"]')).toBeTruthy();
     // The re-extract action stays available either way.
-    expect(container.querySelector(".library-item-reextract")).toBeTruthy();
+    expect(menu.querySelector('[data-action="reextract"]')).toBeTruthy();
   });
 });
 
@@ -360,14 +377,15 @@ describe("Library status badge and background-generation toggle", () => {
     expect(badges).toEqual(["queued", "extracting", "failed"]);
   });
 
-  it("▶ opts a ready, not-yet-generated book into background synthesis; ■ opts it out", () => {
+  it("opts a ready, not-yet-generated book into background synthesis, then back out", () => {
     documents = [testDoc({ id: "doc-a", status: "ready", background_synthesis: false })];
     synthesisProgress = { "doc-a": { total: 10, ready: 2, degraded: 0, fraction: 0.2 } as never };
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    const btn = container.querySelector<HTMLButtonElement>(".library-item-generate")!;
-    expect(btn.textContent).toBe("▶");
+    let menu = openMenu(container, "doc-a");
+    let btn = menu.querySelector<HTMLButtonElement>('[data-action="generate"]')!;
+    expect(btn.textContent).toContain("Generate in background");
     expect(container.querySelector(".badge.generating")).toBeNull();
     act(() => btn.click());
     expect(updateDocumentSettingsById).toHaveBeenCalledWith("doc-a", { background_synthesis: true });
@@ -376,9 +394,11 @@ describe("Library status badge and background-generation toggle", () => {
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector(".library-item-generate")?.textContent).toBe("■");
     expect(container.querySelector(".badge.generating")?.textContent).toBe("generating");
-    act(() => container.querySelector<HTMLButtonElement>(".library-item-generate")!.click());
+    menu = openMenu(container, "doc-a");
+    btn = menu.querySelector<HTMLButtonElement>('[data-action="generate"]')!;
+    expect(btn.textContent).toContain("Stop generating");
+    act(() => btn.click());
     expect(updateDocumentSettingsById).toHaveBeenLastCalledWith("doc-a", { background_synthesis: false });
   });
 
@@ -388,7 +408,123 @@ describe("Library status badge and background-generation toggle", () => {
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector(".library-item-generate")).toBeNull();
+    const menu = openMenu(container, "done");
+    expect(menu.querySelector('[data-action="generate"]')).toBeNull();
+  });
+});
+
+describe("Library mark-as-finished toggle", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    updateDocumentSettingsById.mockClear();
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    documents = [];
+    engines = [];
+    synthesisProgress = {};
+  });
+
+  it("marks a ready book finished, then back to unfinished", () => {
+    documents = [testDoc({ id: "doc-a", status: "ready", finished: false })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    let menu = openMenu(container, "doc-a");
+    let btn = menu.querySelector<HTMLButtonElement>('[data-action="finished"]')!;
+    expect(btn.textContent).toContain("Mark as finished");
+    act(() => btn.click());
+    expect(updateDocumentSettingsById).toHaveBeenCalledWith("doc-a", { finished: true });
+
+    documents = [testDoc({ id: "doc-a", status: "ready", finished: true })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    menu = openMenu(container, "doc-a");
+    btn = menu.querySelector<HTMLButtonElement>('[data-action="finished"]')!;
+    expect(btn.textContent).toContain("Mark as unfinished");
+    act(() => btn.click());
+    expect(updateDocumentSettingsById).toHaveBeenLastCalledWith("doc-a", { finished: false });
+  });
+
+  it("hides the finished toggle for a doc that isn't ready", () => {
+    documents = [testDoc({ id: "doc-a", status: "extracting" })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    const menu = openMenu(container, "doc-a");
+    expect(menu.querySelector('[data-action="finished"]')).toBeNull();
+  });
+
+  it("shows a full 'finished' progress bar independent of reading_progress", () => {
+    documents = [testDoc({ reading_progress: 0.1, finished: true })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    const bar = container.querySelector(".library-item-progress-reading");
+    expect(bar?.querySelector(".library-item-progress-label")?.textContent).toBe("finished");
+    expect(bar?.querySelector<HTMLDivElement>(".library-item-progress-fill")?.style.width).toBe("100%");
+  });
+});
+
+describe("Library hamburger menu open/close", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    documents = [];
+    engines = [];
+    synthesisProgress = {};
+  });
+
+  it("does not select the card when the hamburger button is clicked", () => {
+    const onSelect = vi.fn();
+    documents = [testDoc({ id: "doc-a" })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={onSelect} />);
+    });
+    openMenu(container, "doc-a");
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("closes on an outside click", () => {
+    documents = [testDoc({ id: "doc-a" })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    openMenu(container, "doc-a");
+    expect(container.querySelector(".library-item-menu-dropdown")).toBeTruthy();
+    act(() => {
+      document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    });
+    expect(container.querySelector(".library-item-menu-dropdown")).toBeNull();
+  });
+
+  it("closes on Escape", () => {
+    documents = [testDoc({ id: "doc-a" })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    openMenu(container, "doc-a");
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(container.querySelector(".library-item-menu-dropdown")).toBeNull();
   });
 });
 

@@ -137,6 +137,7 @@ function testDoc(overrides: Partial<Document> = {}): Document {
     has_cover: false,
     reading_progress: null,
     background_synthesis: false,
+    finished: false,
     ...overrides,
   };
 }

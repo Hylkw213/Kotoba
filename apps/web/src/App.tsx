@@ -41,6 +41,11 @@ export default function App() {
     storeSidebarTab(tab);
   }
 
+  function closeDocumentView(): void {
+    window.location.hash = "";
+    setHashDocId(null);
+  }
+
   // Resizable sidebar: display preference only, so the width persists to
   // localStorage (see lib/panelResize.ts), not the backend. The inline
   // `flex: 0 1 <width>px` makes the stored width the panel's PREFERRED
@@ -186,6 +191,15 @@ export default function App() {
             onDragEnd={(px) => storeWidth(SIDEBAR_WIDTH_KEY, px)}
           />
           <main className="main">
+            <button
+              type="button"
+              className="reader-close-button"
+              aria-label="Close document"
+              title="Close document"
+              onClick={closeDocumentView}
+            >
+              ×
+            </button>
             <Reader />
           </main>
         </>

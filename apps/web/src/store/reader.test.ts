@@ -30,6 +30,7 @@ const baseDoc: Document = {
   has_cover: false,
   reading_progress: null,
   background_synthesis: false,
+  finished: false,
 };
 
 function resetStore() {

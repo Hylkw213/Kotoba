@@ -77,6 +77,11 @@ export function chapterIdForSentence(text: DocumentText, sentenceId: string | nu
 
 export interface ReaderState {
   documents: Document[];
+  /** Soft-deleted documents (`deleted_at` set) -- the Trash tab's list,
+   * fetched on demand by `loadTrash` (see `Trash.tsx`). Not kept in sync
+   * automatically; `removeDocument`/`restoreDocument` both refresh it. */
+  trash: Document[];
+  trashLoading: boolean;
   currentDocId: string | null;
   currentDoc: Document | null;
   text: DocumentText | null;
@@ -103,10 +108,17 @@ export interface ReaderState {
   lastKOReaderSync: Record<string, string>;
 
   loadLibrary: () => Promise<void>;
+  /** Fetches the Trash tab's list (see `Trash.tsx`). */
+  loadTrash: () => Promise<void>;
   uploadAndTrack: (file: File) => Promise<Document>;
   openDocument: (id: string) => Promise<void>;
   closeDocument: () => void;
   removeDocument: (id: string) => Promise<void>;
+  /** Undoes a soft delete (`POST /api/docs/{id}/restore`) and refreshes
+   * both `documents` and `trash` -- the restored doc can land back in
+   * either the Documents or Library tab depending on `library_book_id`,
+   * so the simplest correct thing is to just reload both lists. */
+  restoreDocument: (id: string) => Promise<void>;
   /** PATCH one document's settings by id (the library grid's per-card
    * "Generate" toggle) -- unlike `updateSettings` this doesn't require the
    * doc to be the open one. Keeps `currentDoc` in step if it is. */
@@ -144,6 +156,8 @@ export interface ReaderState {
 
 export const useReaderStore = create<ReaderState>((set, get) => ({
   documents: [],
+  trash: [],
+  trashLoading: false,
   currentDocId: null,
   currentDoc: null,
   text: null,
@@ -166,6 +180,16 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
       set({ documents, libraryLoading: false });
     } catch (err) {
       set({ error: String(err), libraryLoading: false });
+    }
+  },
+
+  loadTrash: async () => {
+    set({ trashLoading: true, error: null });
+    try {
+      const trash = await api.listTrash();
+      set({ trash, trashLoading: false });
+    } catch (err) {
+      set({ error: String(err), trashLoading: false });
     }
   },
 
@@ -240,6 +264,15 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
           : {}),
       };
     });
+    // Keeps the Trash tab from showing stale data if it's opened right
+    // after this delete -- same cost as the loadLibrary() round trip
+    // elsewhere in this file.
+    void get().loadTrash();
+  },
+
+  restoreDocument: async (id: string) => {
+    await api.restoreDocument(id);
+    await Promise.all([get().loadLibrary(), get().loadTrash()]);
   },
 
   reextractDocument: async (id: string) => {

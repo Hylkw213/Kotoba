@@ -58,6 +58,14 @@ class _EngineState:
         self.progress: Progress | None = None
 
         self._state_lock = threading.Lock()
+        # Two locks, deliberately: `_prepare_lock` serializes the CPU phase
+        # (text -> phonemes, see `EngineBackend.prepare` -- G2P frontends
+        # are rarely reentrant) and `_synth_lock` the GPU phase. Because
+        # they're separate, request B's CPU work runs *while* request A
+        # holds the GPU, which is what keeps the accelerator busy under a
+        # batch workload ("Generate all"); with one lock the GPU sat idle
+        # for the whole of every request's phonemization.
+        self._prepare_lock = threading.Lock()
         self._synth_lock = threading.Lock()
         self._last_activity = time.monotonic()
 
@@ -175,12 +183,15 @@ class _EngineState:
         self._touch()
         self.ensure_loaded_blocking()
 
+        # CPU phase first, off the GPU lock (see `_prepare_lock`). Done
+        # once even when the guard retries -- it's seed-independent.
+        with self._prepare_lock:
+            prepared = self.backend.prepare(req.text, req.voice, req.speed)
+
         def attempt(seed: int | None):
             t0 = time.monotonic()
             with self._synth_lock:
-                result = self.backend.synth(
-                    text=req.text, voice=req.voice, speed=req.speed, seed=seed
-                )
+                result = self.backend.synth_prepared(prepared, seed=seed)
             gen_time_s = time.monotonic() - t0
             return (
                 result,

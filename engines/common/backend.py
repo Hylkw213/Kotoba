@@ -22,6 +22,16 @@ ProgressCallback = Callable[[str, float], None]
 
 
 @dataclass
+class PreparedSynth:
+    """Everything a synthesis request needs that can be computed *without*
+    the GPU — see `EngineBackend.prepare`."""
+
+    text: str
+    voice: str
+    speed: float = 1.0
+
+
+@dataclass
 class SynthResult:
     audio: np.ndarray  # int16, mono, shape (n_samples,)
     sample_rate: int
@@ -74,7 +84,38 @@ class EngineBackend(ABC):
         speed: float = 1.0,
         seed: int | None = None,
     ) -> SynthResult:
-        """Synthesize `text` in `voice`. Assumes the model is already loaded."""
+        """Synthesize `text` in `voice`. Assumes the model is already loaded.
+
+        Equivalent to `synth_prepared(prepare(...))`, and that is how
+        `server.py` actually runs a request — this stays the single-call
+        entry point for warm-up, tests and any caller that doesn't care
+        about the split.
+        """
+
+    # -- optional two-phase synthesis -------------------------------------
+    #
+    # Most engines spend a meaningful share of each request on the CPU
+    # (text -> phonemes/tokens) before the GPU does anything. `server.py`
+    # runs `prepare` under a *separate* lock from `synth_prepared`, so one
+    # request's CPU phase overlaps another's GPU phase instead of queueing
+    # behind it — with the default implementations below an engine behaves
+    # exactly as it always did (all the work under the GPU lock), so
+    # overriding these is purely an optimization.
+
+    def prepare(self, text: str, voice: str, speed: float = 1.0) -> PreparedSynth:
+        """CPU-only precomputation for one request. MUST NOT touch the GPU
+        or any model state `synth_prepared` mutates: several threads run
+        this while another request holds the GPU. Serialized against other
+        `prepare` calls by `server.py`, so it needn't be reentrant (an
+        engine's G2P frontend usually isn't)."""
+        return PreparedSynth(text=text, voice=voice, speed=speed)
+
+    def synth_prepared(self, prepared: PreparedSynth, seed: int | None = None) -> SynthResult:
+        """The GPU phase, given `prepare`'s output. Called under the
+        server's synth lock, possibly more than once per `prepare` (the
+        hallucination guard retries with a new seed), so it must not
+        consume/destroy `prepared`."""
+        return self.synth(prepared.text, prepared.voice, prepared.speed, seed)
 
     def prefetch(self) -> None:
         """Download model weights into HF_HOME without loading onto the GPU.

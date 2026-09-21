@@ -376,17 +376,29 @@ snapshot is used and stale files aren't removed):
 The Library tab (Settings → "Library folder path") scans a folder on the
 **machine running the api** — on the server that's the server's own disk,
 not your laptop's. The api container bind-mounts that machine's `$HOME`
-read-only at the same path (`docker-compose.yml`), so any path under the
-server's home works with no `.env` change; the scan walks it recursively
-for `*.pdf` / `*.epub` (other formats and the KOReader `.sdr` sidecar
-folders are ignored) and imports each as a Library document. It runs once
-at api startup and on the Library tab's **Rescan folder** button — there's
-no file watcher. Syncs are serialized and a book is imported exactly once
-per `library_book_id` (a sync also removes any duplicate imports it
-finds). Extraction results live in `data/docs/<id>/` and are never
-redone unless you press a book's ↻; at most 4 books extract at a time,
-the rest show as **queued**, and anything that was mid-extraction when
-the api stopped is re-queued automatically on the next start.
+read-write at the same path (`docker-compose.yml` — read-write so the
+recycle bin below can actually remove a purged book's file), so any path
+under the server's home works with no `.env` change; the scan walks it
+recursively for `*.pdf` / `*.epub` (other formats and the KOReader `.sdr`
+sidecar folders are ignored) and imports each as a Library document. It
+runs once at api startup and on the Library tab's **Rescan folder**
+button — there's no file watcher. Syncs are serialized and a book is
+imported exactly once per `library_book_id` (a sync also removes any
+duplicate imports it finds). Extraction results live in `data/docs/<id>/`
+and are never redone unless you press a book's ↻; at most 4 books extract
+at a time, the rest show as **queued**, and anything that was
+mid-extraction when the api stopped is re-queued automatically on the
+next start.
+
+Deleting a document (either tab) moves it to the **Trash** tab instead of
+removing it right away — a document's own ✕ button, and `DELETE
+/api/docs/{id}`, are both soft deletes now (`documents.deleted_at`, see
+`app/services/trash.py`). Restore it from Trash any time within 7 days;
+after that a background purge (checked hourly) removes it for good — the
+DB rows, `data/docs/<id>/`, and, for a Library book, the source file
+itself off disk. A deleted Library book stays out of future syncs
+(`library_ignored`) whether or not it's actually been purged yet, and
+Restore un-ignores it too.
 
 The books themselves (and their KOReader sidecars) are kept on the laptop
 at `~/aldea/library`, mirrored to `~/aldea/library` on the server, and the

@@ -69,6 +69,14 @@ export async function deleteDocument(id: string): Promise<void> {
   await request<void>(`/api/docs/${id}`, { method: "DELETE" });
 }
 
+export function listTrash(): Promise<Document[]> {
+  return request<Document[]>("/api/docs/trash");
+}
+
+export function restoreDocument(id: string): Promise<Document> {
+  return request<Document>(`/api/docs/${id}/restore`, { method: "POST" });
+}
+
 export function getDocumentText(id: string): Promise<DocumentText> {
   return request<DocumentText>(`/api/docs/${id}/text`);
 }
