@@ -71,6 +71,11 @@ def resolve_library_path(configured_path: str, host_home: str | None) -> Path:
     # filesystem access) compares like with like. It also covers
     # `configured == home` (a path is always relative to itself).
     home = Path(host_home).resolve()
+    # A leading `~` means the *host's* home (the one that's mounted), not
+    # the container's -- so expand it against HOST_HOME by hand rather
+    # than via `Path.expanduser()`, which would read the container's $HOME.
+    if configured_path == "~" or configured_path.startswith("~/"):
+        configured_path = str(Path(host_home) / configured_path[2:])
     configured = Path(configured_path).resolve()
     if not configured.is_relative_to(home):
         raise LibraryScanError(not_mounted_msg)

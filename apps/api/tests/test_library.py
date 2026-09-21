@@ -100,6 +100,14 @@ def test_resolve_library_path_exact_match_of_mount(library_root):
     assert resolved == library_root.resolve()
 
 
+def test_resolve_library_path_expands_tilde_against_host_home(library_root, tmp_path):
+    # `~/...` refers to the host's home (HOST_HOME), not the container's.
+    rel = library_root.relative_to(tmp_path).as_posix()
+    resolved = library_scan.resolve_library_path(f"~/{rel}", str(tmp_path))
+    assert resolved == library_root.resolve()
+    assert library_scan.resolve_library_path("~", str(tmp_path)) == tmp_path.resolve()
+
+
 def test_resolve_library_path_mount_unset(library_root):
     with pytest.raises(library_scan.LibraryScanError, match="HOST_HOME"):
         library_scan.resolve_library_path(str(library_root), None)
