@@ -398,8 +398,9 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                   }}
                 />
                 <p className="settings-library-caption">
-                  A local folder of PDF/EPUB books to auto-import into the Library tab. Must be
-                  inside the directory set as LIBRARY_MOUNT_DIR in .env — see README.
+                  A folder of PDF/EPUB books on the machine running Kotoba, auto-imported into
+                  the Library tab. Must be inside that machine&apos;s home directory (mounted
+                  read-only automatically) — see README.
                 </p>
                 {libraryError && <div className="settings-error">{libraryError}</div>}
               </>

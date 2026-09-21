@@ -395,9 +395,9 @@ export interface Settings {
   /** Filesystem path to a folder of PDF/EPUB books auto-imported into the
    * "Library" sidebar tab (recursively scanned, no database), or `null`
    * when not configured -- see `LibraryTab.tsx` and `SettingsDialog.tsx`'s
-   * Library section. Must resolve under the host directory bind-mounted
-   * as `LIBRARY_MOUNT_DIR`; `PUT /api/settings` 400s with an actionable
-   * `detail` message
+   * Library section. Must resolve under the api host's `$HOME` (bind-
+   * mounted read-only into the container, see docker-compose.yml);
+   * `PUT /api/settings` 400s with an actionable `detail` message
    * otherwise. */
   library_folder_path?: string | null;
 }

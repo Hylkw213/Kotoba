@@ -81,6 +81,17 @@ prune *ARGS:
 deploy *ARGS:
     ./scripts/deploy.sh {{ARGS}}
 
+# Stop the stack on the server after pulling the library folder back to
+# this laptop (`just server-down -- --poweroff` also powers it off).
+server-down *ARGS:
+    ./scripts/server-down.sh {{ARGS}}
+
+# Sync the ebook library folder laptop <-> server by hand (newer wins,
+# never deletes): `just library-sync push` or `just library-sync pull`.
+# deploy/server-down already do this for you.
+library-sync direction:
+    ./scripts/library-sync.sh {{direction}}
+
 # --- Kubernetes (minikube) -------------------------------------------
 # Run the whole stack on a local minikube cluster instead of compose —
 # see README.md's "Running on Kubernetes (minikube)" section. Stop the

@@ -317,6 +317,45 @@ and wake command are overridable via `KOTOBA_SERVER`, `KOTOBA_SERVER_DIR`,
 committed `main` is deployed — the script warns about uncommitted changes
 and refuses to run from another branch.
 
+Stopping is the mirror image:
+
+```sh
+just server-down                 # `just down` on the server (stack off, box stays on)
+just server-down -- --poweroff   # ...and power the server off
+```
+
+### Library folder: where the books live and how they stay in sync
+
+The Library tab (Settings → "Library folder path") scans a folder on the
+**machine running the api** — on the server that's the server's own disk,
+not your laptop's. The api container bind-mounts that machine's `$HOME`
+read-only at the same path (`docker-compose.yml`), so any path under the
+server's home works with no `.env` change; the scan walks it recursively
+for `*.pdf` / `*.epub` (other formats and the KOReader `.sdr` sidecar
+folders are ignored) and imports each as a Library document. It runs once
+at api startup and on the Library tab's **Rescan folder** button — there's
+no file watcher.
+
+The books themselves (and their KOReader sidecars) are kept on the laptop
+at `~/aldea/library`, mirrored to `~/aldea/library` on the server, and the
+Settings path on the server is `/home/you/aldea/library`. The
+deploy/shutdown scripts keep the two copies identical:
+
+- `just deploy` **pushes** laptop → server before `just up`, so new books
+  are there when the api's startup sync runs.
+- `just server-down` **pulls** server → laptop before stopping the stack,
+  so anything added on the server side comes back.
+- `just library-sync push|pull` runs either direction by hand.
+
+Rules: the newer copy of a file wins, and nothing is ever deleted on
+either side (delete on both if you really want a book gone). It uses
+`rsync -au` when the server has `rsync`, otherwise a `tar
+--keep-newer-files` pipe over ssh — same semantics, just re-streams the
+whole folder (~250 MB, a few seconds on the LAN). `sudo pacman -S rsync`
+on the server makes it incremental. Skip the sync with `--no-library` on
+either script; change folders with `KOTOBA_LIBRARY_DIR` (laptop) and
+`KOTOBA_SERVER_LIBRARY_DIR` (server, relative to its `$HOME`).
+
 The stack binds to `127.0.0.1` on the server as usual; it's reachable from
 the tailnet at **https://build-host.example.ts.net/** via a persistent
 Tailscale Serve (`tailscale serve --bg --https=443 http://127.0.0.1:8000`).

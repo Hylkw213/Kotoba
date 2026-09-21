@@ -406,7 +406,7 @@ describe("SettingsDialog", () => {
     expect(input.value).toBe("");
     expect(input.placeholder).toBe("/home/you/Books");
     expect(container.querySelector(".settings-library-caption")?.textContent).toContain(
-      "LIBRARY_MOUNT_DIR",
+      "home directory",
     );
   });
 

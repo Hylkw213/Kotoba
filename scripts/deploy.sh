@@ -10,7 +10,12 @@
 #   ./scripts/deploy.sh            # push main + `just up` on the server
 #   ./scripts/deploy.sh --wake     # wake the server first (WoL via arch-homelab)
 #   ./scripts/deploy.sh --no-up    # push only, don't restart the stack
+#   ./scripts/deploy.sh --no-library  # skip the library folder push
 #   ./scripts/deploy.sh --status   # just show what's running on the server
+#
+# Before `just up` the ebook library folder is pushed laptop -> server
+# (scripts/library-sync.sh push) so the Library tab sees the latest books
+# and KOReader sidecars. scripts/server-down.sh pulls it back the other way.
 #
 # Overridable via env:
 #   KOTOBA_SERVER       ssh host        (default you@build-host)
@@ -31,15 +36,17 @@ BRANCH=main
 
 WAKE=0
 UP=1
+LIBRARY=1
 STATUS_ONLY=0
 for arg in "$@"; do
     case "$arg" in
         --) ;;  # `just deploy -- --wake` passes the bare -- through
         --wake) WAKE=1 ;;
         --no-up) UP=0 ;;
+        --no-library) LIBRARY=0 ;;
         --status) STATUS_ONLY=1 ;;
         -h|--help)
-            sed -n '2,21p' "$0"
+            sed -n '2,25p' "$0"
             exit 0
             ;;
         *)
@@ -96,6 +103,10 @@ ssh_server "cd $SERVER_DIR && git log --oneline -1"
 if [ "$UP" -eq 0 ]; then
     echo "==> --no-up: pushed only, stack not restarted"
     exit 0
+fi
+
+if [ "$LIBRARY" -eq 1 ]; then
+    ./scripts/library-sync.sh push
 fi
 
 echo "==> running 'just up' on the server (first run builds the ~21 GB base image; be patient)"
