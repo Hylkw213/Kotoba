@@ -109,6 +109,9 @@ vi.mock("./components/Library", () => ({
 vi.mock("./components/Reader", () => ({
   Reader: () => <div data-testid="reader" />,
 }));
+vi.mock("./components/Trash", () => ({
+  Trash: () => <div data-testid="trash" />,
+}));
 vi.mock("./components/SettingsDialog", () => ({
   SettingsDialog: () => <div data-testid="settings-dialog" />,
 }));
@@ -199,9 +202,75 @@ describe("App sidebar tabs (Documents / Library)", () => {
     expect(container.querySelector('[data-testid="library"]')).toBeTruthy();
 
     const tabs = Array.from(container.querySelectorAll<HTMLButtonElement>(".sidebar-tab"));
+    // Trash is NOT a tab -- it moved to the header overflow menu.
     expect(tabs.map((t) => t.textContent)).toEqual(["Documents", "Library"]);
     expect(tabs[0].classList.contains("active")).toBe(true);
     expect(tabs[1].classList.contains("active")).toBe(false);
+    expect(container.querySelector('[data-testid="trash"]')).toBeNull();
+  });
+
+  function openOverflow(): void {
+    container
+      .querySelector<HTMLButtonElement>('.sidebar-overflow button[aria-label="More"]')!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  }
+
+  it("opens Trash from the header overflow menu and closes back to the previous tab", async () => {
+    await act(async () => {
+      root.render(<App />);
+    });
+
+    // Come from Library, so "close" has somewhere other than the default
+    // to return to.
+    const libraryTab = Array.from(container.querySelectorAll<HTMLButtonElement>(".sidebar-tab")).find(
+      (t) => t.textContent === "Library",
+    )!;
+    await act(async () => {
+      libraryTab.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    });
+
+    await act(async () => {
+      openOverflow();
+    });
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('.sidebar-overflow-dropdown [data-action="trash"]')!
+        .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    });
+
+    expect(container.querySelector('[data-testid="trash"]')).toBeTruthy();
+    expect(container.querySelector(".sidebar-subheader h2")?.textContent).toBe("Trash");
+    // No tab is selected while Trash is open.
+    const tabsInTrash = Array.from(container.querySelectorAll<HTMLButtonElement>(".sidebar-tab"));
+    expect(tabsInTrash.some((t) => t.classList.contains("active"))).toBe(false);
+
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>(".sidebar-subheader-close")!
+        .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    });
+    expect(container.querySelector('[data-testid="trash"]')).toBeNull();
+    expect(
+      Array.from(container.querySelectorAll<HTMLButtonElement>(".sidebar-tab")).find(
+        (t) => t.textContent === "Library",
+      )!.classList.contains("active"),
+    ).toBe(true);
+  });
+
+  it("does not persist the trash view across reloads", async () => {
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      openOverflow();
+    });
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('.sidebar-overflow-dropdown [data-action="trash"]')!
+        .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    });
+    expect(container.querySelector('[data-testid="trash"]')).toBeTruthy();
+    expect(window.localStorage.getItem("panels.sidebarTab")).not.toBe("trash");
   });
 
   it('switching to the "Library" tab hides Upload and the Documents-tab Library grid', async () => {

@@ -688,6 +688,71 @@ body.is-resizing * {
 /* Popover panel, anchored under the hamburger button. `stopPropagation` on
  * both the button and this panel keeps clicking a menu item from also
  * selecting the card underneath (see Library.tsx). */
+/* Header overflow menu ("More"): holds the rarely-used Trash view, which
+ * used to be a third sidebar tab. Anchored under its button, reusing
+ * `.library-item-menu-item` for the rows so both menus in the app look
+ * and behave the same. */
+.sidebar-overflow {
+  position: relative;
+}
+
+.sidebar-overflow-dropdown {
+  position: absolute;
+  top: calc(100% + 0.25rem);
+  right: 0;
+  z-index: 20;
+  min-width: 9rem;
+  display: flex;
+  flex-direction: column;
+  padding: 0.3rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+}
+
+.sidebar-overflow .settings-trigger svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* In-panel title for a view reached from the overflow menu rather than the
+ * tab strip -- without it nothing in the sidebar says which view you're in,
+ * since no tab is selected while Trash is open. */
+.sidebar-subheader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.35rem 0.6rem 0.1rem;
+}
+
+.sidebar-subheader h2 {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.sidebar-subheader-close {
+  flex-shrink: 0;
+  border: none;
+  background: none;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  line-height: 1;
+  padding: 0.15rem 0.3rem;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.sidebar-subheader-close:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text-muted) 15%, transparent);
+}
+
 .library-item-menu-dropdown {
   position: absolute;
   top: calc(100% + 0.25rem);

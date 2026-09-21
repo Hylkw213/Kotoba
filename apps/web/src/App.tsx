@@ -12,6 +12,7 @@ import { Upload } from "./components/Upload";
 import { Library } from "./components/Library";
 import { LibraryTab } from "./components/LibraryTab";
 import { Trash } from "./components/Trash";
+import { IconMenu } from "./components/icons";
 import { Reader } from "./components/Reader";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { PanelDivider } from "./components/PanelDivider";
@@ -41,6 +42,35 @@ export default function App() {
     setSidebarTab(tab);
     storeSidebarTab(tab);
   }
+
+  // Trash lives in the header's overflow menu rather than beside
+  // "Documents"/"Library": it's a recovery view you visit rarely, and a
+  // third permanent tab gave it more prominence than the two you actually
+  // read from. Closing it returns to whichever real tab you came from
+  // (`storeSidebarTab` deliberately never persists "trash" -- see
+  // lib/sidebarTab.ts -- so a reload can't strand you here either).
+  const [overflowOpen, setOverflowOpen] = useState(false);
+  const overflowRef = useRef<HTMLDivElement | null>(null);
+  const lastRealTab = useRef<SidebarTab>(sidebarTab === "trash" ? "documents" : sidebarTab);
+  if (sidebarTab !== "trash") lastRealTab.current = sidebarTab;
+
+  useEffect(() => {
+    if (!overflowOpen) return;
+    function onPointerDown(e: MouseEvent): void {
+      if (overflowRef.current && !overflowRef.current.contains(e.target as Node)) {
+        setOverflowOpen(false);
+      }
+    }
+    function onKeyDown(e: KeyboardEvent): void {
+      if (e.key === "Escape") setOverflowOpen(false);
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [overflowOpen]);
 
   function closeDocumentView(): void {
     window.location.hash = "";
@@ -140,6 +170,37 @@ export default function App() {
             >
               ⚙
             </button>
+            <div className="sidebar-overflow" ref={overflowRef}>
+              <button
+                type="button"
+                className="settings-trigger"
+                aria-label="More"
+                title="More"
+                aria-haspopup="true"
+                aria-expanded={overflowOpen}
+                onClick={() => setOverflowOpen((open) => !open)}
+              >
+                <IconMenu />
+              </button>
+              {overflowOpen && (
+                <div className="sidebar-overflow-dropdown" role="menu">
+                  <button
+                    type="button"
+                    className="library-item-menu-item"
+                    data-action="trash"
+                    onClick={() => {
+                      setOverflowOpen(false);
+                      selectSidebarTab(sidebarTab === "trash" ? lastRealTab.current : "trash");
+                    }}
+                  >
+                    <span className="library-item-menu-item-icon" aria-hidden="true">
+                      🗑
+                    </span>
+                    {sidebarTab === "trash" ? "Close trash" : "Trash"}
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
         <StatusBanner engines={engines} activeEngineId={activeEngineId} />
@@ -163,15 +224,6 @@ export default function App() {
           >
             Library
           </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={sidebarTab === "trash"}
-            className={`sidebar-tab${sidebarTab === "trash" ? " active" : ""}`}
-            onClick={() => selectSidebarTab("trash")}
-          >
-            Trash
-          </button>
         </div>
 
         {sidebarTab === "documents" ? (
@@ -191,6 +243,17 @@ export default function App() {
           />
         ) : (
           <div className="library-panel">
+            <div className="sidebar-subheader">
+              <h2>Trash</h2>
+              <button
+                type="button"
+                className="sidebar-subheader-close"
+                aria-label="Close trash"
+                onClick={() => selectSidebarTab(lastRealTab.current)}
+              >
+                ✕
+              </button>
+            </div>
             <Trash />
           </div>
         )}
