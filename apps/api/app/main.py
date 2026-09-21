@@ -94,6 +94,13 @@ async def lifespan(app: FastAPI):
     # below -- important for the test suite, which starts/stops this
     # lifespan once per test. `None` (the default: no folder configured
     # yet) means no task is ever created.
+    # Docs left mid-extraction by the previous process (see
+    # requeue_interrupted_extractions) go back through the normal
+    # extraction path before the library sync below adds more.
+    requeued = await documents.requeue_interrupted_extractions(app)
+    if requeued:
+        _log.info("re-queued %d interrupted extraction(s) from the previous run", requeued)
+
     app.state.library_sync_task = None
     settings_cur = await app.state.db.execute("SELECT library_folder_path FROM settings WHERE id = 1")
     settings_row = await settings_cur.fetchone()

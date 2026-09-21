@@ -161,6 +161,29 @@ describe("App sidebar tabs (Documents / Library)", () => {
     window.localStorage.clear();
   });
 
+  it("with no document open, the sidebar fills the page: no divider, no <main>", async () => {
+    await act(async () => {
+      root.render(<App />);
+    });
+    const sidebar = container.querySelector<HTMLElement>(".sidebar")!;
+    expect(sidebar.classList.contains("sidebar-full")).toBe(true);
+    expect(sidebar.style.flex).toBe("1 1 auto");
+    expect(container.querySelector(".panel-divider")).toBeNull();
+    expect(container.querySelector("main.main")).toBeNull();
+  });
+
+  it("with a document open, the sidebar is a fixed-width panel beside <main>", async () => {
+    window.location.hash = "#/doc/doc-1";
+    await act(async () => {
+      root.render(<App />);
+    });
+    const sidebar = container.querySelector<HTMLElement>(".sidebar")!;
+    expect(sidebar.classList.contains("sidebar-full")).toBe(false);
+    expect(sidebar.style.flex).toMatch(/^0 1 \d+px$/);
+    expect(container.querySelector(".panel-divider")).toBeTruthy();
+    expect(container.querySelector("main.main")).toBeTruthy();
+  });
+
   it('defaults to the "Documents" tab (upload + Library grid), with "Library" inactive', async () => {
     await act(async () => {
       root.render(<App />);
@@ -392,7 +415,9 @@ describe("App sidebar divider (drag to resize)", () => {
   let container: HTMLDivElement;
 
   beforeEach(() => {
-    window.location.hash = "";
+    // The divider (and <main>) only render with a document open -- with
+    // no doc the sidebar takes the whole page (see App.tsx `fullPage`).
+    window.location.hash = "#/doc/doc-1";
     window.localStorage.clear();
     mockDocuments = [];
     mockSettings = baseSettings();

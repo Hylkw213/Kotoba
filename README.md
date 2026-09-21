@@ -334,7 +334,12 @@ server's home works with no `.env` change; the scan walks it recursively
 for `*.pdf` / `*.epub` (other formats and the KOReader `.sdr` sidecar
 folders are ignored) and imports each as a Library document. It runs once
 at api startup and on the Library tab's **Rescan folder** button — there's
-no file watcher.
+no file watcher. Syncs are serialized and a book is imported exactly once
+per `library_book_id` (a sync also removes any duplicate imports it
+finds). Extraction results live in `data/docs/<id>/` and are never
+redone unless you press a book's ↻; at most 4 books extract at a time,
+the rest show as **queued**, and anything that was mid-extraction when
+the api stopped is re-queued automatically on the next start.
 
 The books themselves (and their KOReader sidecars) are kept on the laptop
 at `~/aldea/library`, mirrored to `~/aldea/library` on the server, and the

@@ -269,6 +269,52 @@ async def create_document_from_source(
     return _row_to_document(row)
 
 
+async def requeue_interrupted_extractions(app: FastAPI) -> int:
+    """Startup repair: every document still `uploaded`/`extracting` when
+    the api last stopped (a restart mid-way through a big library import,
+    say) would otherwise sit at "extracting" forever -- the in-flight
+    `run_extraction` tasks died with the old process and nothing recreated
+    them. Re-queues each one through the normal `run_extraction` path
+    (same admission gate as fresh uploads, so a restart with 50 queued
+    books doesn't start 50 extractions at once). A doc whose stored source
+    file is missing is marked `failed` instead. Returns how many were
+    re-queued."""
+    db: aiosqlite.Connection = app.state.db
+    cur = await db.execute(
+        "SELECT id, title FROM documents WHERE status IN ('uploaded', 'extracting') ORDER BY created_at, id"
+    )
+    rows = await cur.fetchall()
+    requeued = 0
+    for row in rows:
+        doc_id = row["id"]
+        doc_dir = get_docs_dir() / doc_id
+        try:
+            stored_source_path = source_path(doc_dir)
+        except FileNotFoundError:
+            await db.execute(
+                "UPDATE documents SET status = 'failed', error = ? WHERE id = ?",
+                ("Extraction was interrupted and the stored source file is missing", doc_id),
+            )
+            continue
+        # Back to `uploaded` ("queued" in the UI) until the gate admits it,
+        # so the badge reflects reality rather than a stale "extracting".
+        await db.execute("UPDATE documents SET status = 'uploaded' WHERE id = ?", (doc_id,))
+        track_background_task(
+            app,
+            run_extraction(
+                db=db,
+                bus=app.state.bus,
+                doc_id=doc_id,
+                doc_dir=doc_dir,
+                source_file_path=stored_source_path,
+                opts_dict={"fallback_title": row["title"]},
+            ),
+        )
+        requeued += 1
+    await db.commit()
+    return requeued
+
+
 async def _reextract_and_resume(
     *,
     db: aiosqlite.Connection,

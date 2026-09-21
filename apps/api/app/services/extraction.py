@@ -102,25 +102,45 @@ MAX_WORKERS = 4
 
 _pool: ProcessPoolExecutor | None = None
 _manager: SyncManager | None = None
+# Admission gate for `run_extraction`: only MAX_WORKERS extractions are
+# "in flight" (job row, `extracting` status, Manager queue, drain thread)
+# at once; the rest wait here still marked `uploaded` (the UI shows that as
+# "queued"). Without it a 60-book library sync started 60 extractions at
+# once, and each one parked a `_drain_progress` thread in the *default*
+# asyncio executor (20 threads on a 16-core box) for as long as it sat
+# behind the 4-worker process pool -- exhausting that executor and
+# stalling every other `run_in_executor(None, ...)` in the api, the
+# library sync's own file copies included. Created in `init_pool` (inside
+# the app's loop) rather than at import time, see `_sync_lock` in
+# services/library_sync.py for the same reasoning.
+_slots: asyncio.Semaphore | None = None
 
 
 def init_pool() -> None:
-    global _pool, _manager
+    global _pool, _manager, _slots
     ctx = multiprocessing.get_context("spawn")
     if _pool is None:
         _pool = ProcessPoolExecutor(max_workers=MAX_WORKERS, mp_context=ctx)
     if _manager is None:
         _manager = ctx.Manager()
+    _slots = asyncio.Semaphore(MAX_WORKERS)
 
 
 def shutdown_pool() -> None:
-    global _pool, _manager
+    global _pool, _manager, _slots
     if _pool is not None:
         _pool.shutdown(wait=False, cancel_futures=True)
         _pool = None
     if _manager is not None:
         _manager.shutdown()
         _manager = None
+    _slots = None
+
+
+def get_slots() -> asyncio.Semaphore:
+    if _slots is None:
+        raise RuntimeError("extraction process pool not initialized")
+    return _slots
 
 
 def get_pool() -> ProcessPoolExecutor:
@@ -343,7 +363,26 @@ async def run_extraction(
     upload endpoint (`asyncio.create_task`); updates `documents`/`jobs` and
     publishes `extract.progress` / `extract.done` / `extract.failed` on the
     doc's SSE topic as it goes.
+
+    Waits for one of the MAX_WORKERS admission slots first (see `_slots`);
+    the doc stays `uploaded` ("queued" in the UI) until then.
     """
+    async with get_slots():
+        await _run_extraction_admitted(
+            db=db, bus=bus, doc_id=doc_id, doc_dir=doc_dir,
+            source_file_path=source_file_path, opts_dict=opts_dict,
+        )
+
+
+async def _run_extraction_admitted(
+    *,
+    db: aiosqlite.Connection,
+    bus: EventBus,
+    doc_id: str,
+    doc_dir: Path,
+    source_file_path: Path,
+    opts_dict: dict[str, Any],
+) -> None:
     job_id = f"job-{uuid.uuid4().hex[:12]}"
     now = _now_iso()
     await db.execute(

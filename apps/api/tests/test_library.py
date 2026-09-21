@@ -272,7 +272,7 @@ async def test_sync_library_imports_every_book_including_nested(
 
     r = await client.post("/api/library/sync")
     assert r.status_code == 200, r.text
-    assert r.json() == {"imported": 3, "skipped": 0, "total": 3, "errors": 0}
+    assert r.json() == {"imported": 3, "skipped": 0, "total": 3, "errors": 0, "deduplicated": 0}
 
     docs = await _wait_until_all_ready(client)
     assert len(docs) == 3
@@ -284,14 +284,64 @@ async def test_sync_library_idempotent(client, monkeypatch, library_root, tmp_pa
     await _configure_library(client, monkeypatch, library_root, tmp_path)
 
     r1 = await client.post("/api/library/sync")
-    assert r1.json() == {"imported": 3, "skipped": 0, "total": 3, "errors": 0}
+    assert r1.json() == {"imported": 3, "skipped": 0, "total": 3, "errors": 0, "deduplicated": 0}
     await _wait_until_all_ready(client)
 
     r2 = await client.post("/api/library/sync")
-    assert r2.json() == {"imported": 0, "skipped": 3, "total": 3, "errors": 0}
+    assert r2.json() == {"imported": 0, "skipped": 3, "total": 3, "errors": 0, "deduplicated": 0}
 
     r = await client.get("/api/docs")
     assert len(r.json()) == 3  # no duplicates
+
+
+async def test_sync_library_concurrent_calls_import_each_book_once(
+    client, monkeypatch, library_root, tmp_path, fake_extraction
+):
+    # Settings save + "Rescan folder" + startup sync used to overlap and
+    # each import the same books; syncs are now serialized per app.
+    await _configure_library(client, monkeypatch, library_root, tmp_path)
+
+    results = await asyncio.gather(*(client.post("/api/library/sync") for _ in range(3)))
+    bodies = [r.json() for r in results]
+    assert sum(b["imported"] for b in bodies) == 3
+    assert all(b["total"] == 3 and b["errors"] == 0 for b in bodies)
+
+    docs = await _wait_until_all_ready(client)
+    assert sorted(d["library_book_id"] for d in docs) == sorted(LIBRARY_BOOK_IDS)
+
+
+async def test_sync_library_removes_duplicate_imports(
+    client, monkeypatch, library_root, tmp_path, fake_extraction
+):
+    from app.config import get_docs_dir
+
+    await _configure_library(client, monkeypatch, library_root, tmp_path)
+    r = await client.post("/api/library/sync")
+    assert r.json()["imported"] == 3
+    docs = await _wait_until_all_ready(client)
+    keep = next(d for d in docs if d["library_book_id"] == "Fiction/Foundation.epub")
+
+    # Fake the pre-lock bug: two extra rows for one book, one still
+    # extracting and one ready-but-newer. The original ready doc must win.
+    db = client.app.state.db
+    for dup_id, status in (("doc-dup-extracting", "extracting"), ("doc-dup-ready", "ready")):
+        (get_docs_dir() / dup_id).mkdir(parents=True, exist_ok=True)
+        await db.execute(
+            "INSERT INTO documents (id, filename, title, status, created_at, library_book_id) "
+            "SELECT ?, filename, title, ?, '2999-01-01T00:00:00Z', library_book_id "
+            "FROM documents WHERE id = ?",
+            (dup_id, status, keep["id"]),
+        )
+    await db.commit()
+    assert len((await client.get("/api/docs")).json()) == 5
+
+    r = await client.post("/api/library/sync")
+    assert r.json() == {"imported": 0, "skipped": 3, "total": 3, "errors": 0, "deduplicated": 2}
+    docs = (await client.get("/api/docs")).json()
+    assert len(docs) == 3
+    assert {d["id"] for d in docs} >= {keep["id"]}
+    assert not (get_docs_dir() / "doc-dup-extracting").exists()
+    assert not (get_docs_dir() / "doc-dup-ready").exists()
 
 
 async def test_sync_library_skips_unreadable_entry_without_failing(
@@ -311,7 +361,7 @@ async def test_sync_library_skips_unreadable_entry_without_failing(
     r = await client.post("/api/library/sync")
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body == {"imported": 2, "skipped": 0, "total": 3, "errors": 1}
+    assert body == {"imported": 2, "skipped": 0, "total": 3, "errors": 1, "deduplicated": 0}
 
     docs = await _wait_until_all_ready(client)
     assert len(docs) == 2

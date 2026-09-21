@@ -46,6 +46,23 @@ class LibrarySyncResult(BaseModel):
     skipped: int  # Already had a document with this library_book_id.
     total: int  # Total importable files found in the folder this sync.
     errors: int  # Per-file failures (logged, not raised) -- never aborts the sync.
+    # Duplicate documents for one library_book_id removed by this sync (see
+    # `_remove_duplicate_imports`). Normally 0.
+    deduplicated: int = 0
+
+
+def _sync_lock(app: FastAPI) -> asyncio.Lock:
+    """One lock per app so syncs run strictly one at a time. Two syncs
+    overlapping (Settings save + "Rescan folder" + the startup sync, say)
+    used to each snapshot "already imported" before the others had
+    inserted anything, and import the same books two or three times over.
+    Created lazily on `app.state` rather than at module level so it's
+    bound to the app's running loop (tests spin up a loop per test)."""
+    lock = getattr(app.state, "library_sync_lock", None)
+    if lock is None:
+        lock = asyncio.Lock()
+        app.state.library_sync_lock = lock
+    return lock
 
 
 async def resolve_configured_library(db: aiosqlite.Connection) -> Path:
@@ -93,6 +110,42 @@ async def _import_one(app: FastAPI, library_path: Path, rel_id: str) -> None:
     )
 
 
+async def _remove_duplicate_imports(app: FastAPI, db: aiosqlite.Connection) -> int:
+    """Repairs the fallout of the pre-lock overlapping-sync bug: for every
+    library_book_id with more than one document, keeps the best one (a
+    `ready` doc over one still extracting, then the oldest) and deletes the
+    rest the same way `DELETE /api/docs/{id}` does. Returns how many were
+    removed. Docs a user uploaded by hand (library_book_id NULL) are never
+    touched."""
+    cur = await db.execute(
+        "SELECT id, library_book_id, status FROM documents "
+        "WHERE library_book_id IS NOT NULL ORDER BY created_at, id"
+    )
+    by_book: dict[str, list[aiosqlite.Row]] = {}
+    for row in await cur.fetchall():
+        by_book.setdefault(row["library_book_id"], []).append(row)
+
+    removed = 0
+    for rel_id, rows in by_book.items():
+        if len(rows) < 2:
+            continue
+        keep = next((r for r in rows if r["status"] == "ready"), rows[0])
+        for row in rows:
+            if row["id"] == keep["id"]:
+                continue
+            doc_id = row["id"]
+            _log.info("removing duplicate library import %s of %r (keeping %s)", doc_id, rel_id, keep["id"])
+            app.state.scheduler.stop_document(doc_id)
+            await db.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
+            await db.execute("DELETE FROM jobs WHERE doc_id = ?", (doc_id,))
+            await db.execute("DELETE FROM chunk_audio WHERE doc_id = ?", (doc_id,))
+            delete_doc_dir(get_docs_dir() / doc_id)
+            removed += 1
+    if removed:
+        await db.commit()
+    return removed
+
+
 async def sync_library(app: FastAPI) -> LibrarySyncResult:
     """Scans the configured library folder and imports every file whose
     relative id isn't already a `documents.library_book_id` -- never
@@ -100,9 +153,20 @@ async def sync_library(app: FastAPI) -> LibrarySyncResult:
     folder (a doc keeps its cached audio/reading position regardless).
     Raises `LibraryScanError` if the folder itself isn't configured/
     resolvable; a per-file failure during the import loop is caught,
-    logged, and counted in the result's `errors` instead."""
+    logged, and counted in the result's `errors` instead.
+
+    Syncs are serialized per app (`_sync_lock`): a second caller waits for
+    the running one and then does its own (cheap -- everything just
+    imported is skipped), so a book is imported exactly once no matter
+    how many Rescan/Settings/startup syncs overlap."""
+    async with _sync_lock(app):
+        return await _sync_library_locked(app)
+
+
+async def _sync_library_locked(app: FastAPI) -> LibrarySyncResult:
     db: aiosqlite.Connection = app.state.db
     library_path = await resolve_configured_library(db)
+    deduplicated = await _remove_duplicate_imports(app, db)
 
     # A folder with many thousands of files is worth keeping off the event
     # loop even though this is just a rglob + stat, no parsing.
@@ -124,8 +188,15 @@ async def sync_library(app: FastAPI) -> LibrarySyncResult:
         try:
             await _import_one(app, library_path, rel_id)
             imported += 1
+            existing_ids.add(rel_id)
         except Exception:
             _log.warning("failed to auto-import library book %r", rel_id, exc_info=True)
             errors += 1
 
-    return LibrarySyncResult(imported=imported, skipped=skipped, total=len(book_ids), errors=errors)
+    return LibrarySyncResult(
+        imported=imported,
+        skipped=skipped,
+        total=len(book_ids),
+        errors=errors,
+        deduplicated=deduplicated,
+    )

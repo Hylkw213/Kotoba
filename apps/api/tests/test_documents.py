@@ -544,3 +544,38 @@ async def test_reextract_clears_stale_images_directory(client, data_dir):
     assert doc["status"] == "ready", doc
 
     assert not stray.exists()
+
+
+async def test_startup_requeues_interrupted_extractions(client, data_dir):
+    """A doc left `extracting` (or `uploaded`) by a previous process --
+    e.g. the api restarted mid-library-import -- is re-run through the
+    normal extraction path on the next startup instead of sitting at
+    "extracting" forever; one with no stored source becomes `failed`."""
+    from app.config import get_docs_dir
+    from app.routers.documents import requeue_interrupted_extractions
+
+    with OUTLINE_PDF.open("rb") as f:
+        r = await client.post("/api/docs", files={"file": ("outline.pdf", f, "application/pdf")})
+    doc_id = r.json()["id"]
+    doc = await _poll_status(client, doc_id)
+    assert doc["status"] == "ready"
+
+    # Simulate the previous process dying mid-way: status stuck, no task.
+    db = client.app.state.db
+    await db.execute("UPDATE documents SET status = 'extracting', page_count = NULL WHERE id = ?", (doc_id,))
+    (get_docs_dir() / "doc-orphan").mkdir()
+    await db.execute(
+        "INSERT INTO documents (id, title, filename, status, created_at) "
+        "VALUES ('doc-orphan', 'orphan', 'orphan.pdf', 'uploaded', '2026-01-01T00:00:00Z')"
+    )
+    await db.commit()
+
+    assert await requeue_interrupted_extractions(client.app) == 1
+
+    doc = await _poll_status(client, doc_id)
+    assert doc["status"] == "ready"
+    assert doc["page_count"] == 6
+
+    r = await client.get("/api/docs/doc-orphan")
+    assert r.json()["status"] == "failed"
+    assert "interrupted" in r.json()["error"]

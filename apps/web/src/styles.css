@@ -166,12 +166,22 @@ body.is-resizing * {
   overflow: hidden;
 }
 
-.main-empty {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-muted);
+/* No document open: App.tsx renders only the sidebar (no divider, no
+ * <main>) and it fills the page. Larger cover tiles, and the grid is
+ * capped/centred so a wide monitor doesn't become a 20-column wall. */
+.sidebar-full .sidebar-header,
+.sidebar-full .sidebar-tabs,
+.sidebar-full .library-panel {
+  width: 100%;
+  max-width: 1200px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.sidebar-full .library {
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 1rem 0.9rem;
+  padding: 0.5rem 1rem 1.5rem;
 }
 
 /* ---- status banner ---- */

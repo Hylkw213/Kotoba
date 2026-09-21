@@ -108,12 +108,19 @@ export default function App() {
     return () => sub.close();
   }, [currentDocId, onExtractProgress, onExtractDone, onExtractFailed]);
 
+  // With no document open there's nothing for the main panel to show, so
+  // the sidebar (Documents / Library grid) takes the whole page instead of
+  // leaving an empty reader beside it -- the divider and <main> aren't
+  // rendered at all. The stored sidebar width only applies once a
+  // document is open.
+  const fullPage = !hashDocId;
+
   return (
     <div className="app" ref={appRef}>
       <aside
-        className="sidebar"
+        className={`sidebar${fullPage ? " sidebar-full" : ""}`}
         ref={sidebarRef}
-        style={{ flex: `0 1 ${sidebarWidth}px`, minWidth: 0 }}
+        style={fullPage ? { flex: "1 1 auto", minWidth: 0 } : { flex: `0 1 ${sidebarWidth}px`, minWidth: 0 }}
       >
         <div className="sidebar-header">
           <div className="sidebar-header-row">
@@ -169,20 +176,20 @@ export default function App() {
           />
         )}
       </aside>
-      <PanelDivider
-        panelRef={sidebarRef}
-        containerRef={appRef}
-        size={SIDEBAR_SIZE}
-        onResize={setSidebarWidth}
-        onDragEnd={(px) => storeWidth(SIDEBAR_WIDTH_KEY, px)}
-      />
-      <main className="main">
-        {hashDocId ? (
-          <Reader />
-        ) : (
-          <div className="main-empty">Select a document, or upload a PDF or EPUB to get started.</div>
-        )}
-      </main>
+      {!fullPage && (
+        <>
+          <PanelDivider
+            panelRef={sidebarRef}
+            containerRef={appRef}
+            size={SIDEBAR_SIZE}
+            onResize={setSidebarWidth}
+            onDragEnd={(px) => storeWidth(SIDEBAR_WIDTH_KEY, px)}
+          />
+          <main className="main">
+            <Reader />
+          </main>
+        </>
+      )}
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
     </div>
   );
