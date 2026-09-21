@@ -129,7 +129,19 @@ def _attach_toc_box_refs(raw: RawDocument, seeds: list[ChapterSeed]) -> None:
     case of an off-by-one from front matter/rounding) by text match, so
     ``pipeline._assign_chapters`` can use exact box identity like it does
     for the heading-box/font-clustering tiers. Falls back to the page
-    threshold (box_ref left None) for any seed with no matching box."""
+    threshold (box_ref left None) for any seed with no matching box.
+
+    Two passes: every seed first gets a shot at its *own* page, and only
+    the seeds still unmatched then try the next page -- and a next-page
+    candidate is accepted only if it keeps the seeds in document order
+    (after the previous seed's box, before the next seed's). Otherwise a
+    front-matter entry with no literal heading on its page (a
+    "Dedication" whose page just reads "For X and Y") would latch onto
+    its own line in the book's printed table of contents on the following
+    page, *behind* the "Contents" heading -- which used to leave
+    ``_assign_chapters`` waiting for a "Contents" box it had already
+    walked past and filing the entire rest of the book under
+    "Dedication"."""
     flat: list[tuple[int, int, str]] = []
     for page in raw.pages:
         for bi, box in enumerate(page.boxes):
@@ -138,16 +150,35 @@ def _attach_toc_box_refs(raw: RawDocument, seeds: list[ChapterSeed]) -> None:
             flat.append((page.page_number, bi, box.raw_text))
 
     used: set[tuple[int, int]] = set()
-    for seed in seeds:
-        for page_number, bi, text in flat:
-            if (page_number, bi) in used:
-                continue
-            if not (seed.start_page <= page_number <= seed.start_page + 1):
+
+    def find(seed: ChapterSeed, page_number: int) -> tuple[int, int] | None:
+        for pn, bi, text in flat:
+            if pn != page_number or (pn, bi) in used:
                 continue
             if _title_matches_box(text, seed.title):
-                seed.box_ref = (page_number, bi)
-                used.add((page_number, bi))
-                break
+                return (pn, bi)
+        return None
+
+    for seed in seeds:
+        ref = find(seed, seed.start_page)
+        if ref is not None:
+            seed.box_ref = ref
+            used.add(ref)
+
+    for i, seed in enumerate(seeds):
+        if seed.box_ref is not None:
+            continue
+        ref = find(seed, seed.start_page + 1)
+        if ref is None:
+            continue
+        prev_ref = next((s.box_ref for s in reversed(seeds[:i]) if s.box_ref is not None), None)
+        next_ref = next((s.box_ref for s in seeds[i + 1 :] if s.box_ref is not None), None)
+        if prev_ref is not None and ref <= prev_ref:
+            continue
+        if next_ref is not None and ref >= next_ref:
+            continue
+        seed.box_ref = ref
+        used.add(ref)
 
 
 def from_heading_boxes(raw: RawDocument) -> list[ChapterSeed]:

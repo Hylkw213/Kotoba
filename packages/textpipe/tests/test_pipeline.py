@@ -86,3 +86,23 @@ def test_paper_pdf_title_comes_from_first_heading_box():
     rely on that path at all -- see the empty-fallback test above)."""
     document_text, _ = pipeline.run(SAMPLES_DIR / "paper.pdf")
     assert document_text.title == "Attention Is All You Need"
+
+
+def test_assign_chapters_does_not_stall_on_a_seed_whose_box_was_passed():
+    """A seed whose ``box_ref`` sits *before* the previous seed's box (or
+    was stitched away) must be skipped over in document order, not waited
+    on forever -- otherwise every later block inherits the current chapter."""
+    from textpipe.structure import ChapterSeed
+
+    def d(page: int, bi: int) -> pipeline.DraftBlock:
+        return pipeline.DraftBlock(kind="text", page=page, skippable=False, text="x", box_ref=(page, bi))
+
+    drafts = [d(0, 0), d(1, 0), d(1, 1), d(1, 2), d(2, 0), d(3, 0)]
+    seeds = [
+        ChapterSeed(title="A", level=1, start_page=1, box_ref=(1, 2)),  # out of order
+        ChapterSeed(title="B", level=1, start_page=1, box_ref=(1, 0)),
+        ChapterSeed(title="C", level=1, start_page=2, box_ref=(2, 0)),
+        ChapterSeed(title="D", level=1, start_page=3, box_ref=(3, 0)),
+    ]
+    pipeline._assign_chapters(drafts, seeds)
+    assert [x.chapter_index for x in drafts] == [-1, -1, -1, 1, 2, 3]

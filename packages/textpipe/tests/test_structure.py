@@ -146,3 +146,57 @@ def test_looks_like_chapter_heading():
     assert looks_like_chapter_heading("chapter one")
     assert looks_like_chapter_heading("Part IV")
     assert not looks_like_chapter_heading("This is just a sentence.")
+
+
+def test_from_toc_box_ref_lookahead_keeps_document_order():
+    """Regression: a front-matter TOC entry with no literal heading on its
+    own page (a Dedication page that just reads "For Arda") must NOT
+    latch onto its own line in the book's printed Contents on the next
+    page, since that box sits *behind* the "Contents" heading -- the
+    out-of-order box_ref used to stall ``pipeline._assign_chapters`` and
+    file the whole rest of the book under "Dedication"."""
+    ded = Page(page_number=0, width=600, height=800, boxes=[_box("text", "For Arda and Asu")])
+    contents = Page(
+        page_number=1,
+        width=600,
+        height=800,
+        boxes=[
+            _box("section-header", "CONTENTS", header_level=1),
+            _box("text", "Cover", index=1),
+            _box("text", "Dedication", index=2),
+            _box("text", "Preface", index=3),
+        ],
+    )
+    preface = Page(page_number=2, width=600, height=800, boxes=[_box("section-header", "PREFACE", header_level=1)])
+    raw = RawDocument(
+        page_count=3,
+        pages=[ded, contents, preface],
+        toc=[(1, "Dedication", 1), (1, "Contents", 2), (1, "Preface", 3)],
+        metadata={},
+    )
+    seeds = from_toc(raw)
+    assert [s.box_ref for s in seeds] == [None, (1, 0), (2, 0)]
+
+
+def test_from_toc_box_ref_lookahead_still_used_when_in_order():
+    """The +1 page lookahead (PDF outline off-by-one) keeps working when
+    the next-page box does come before the following seed's box."""
+    p0 = Page(page_number=0, width=600, height=800, boxes=[_box("text", "front matter")])
+    p1 = Page(
+        page_number=1,
+        width=600,
+        height=800,
+        boxes=[
+            _box("section-header", "Introduction", header_level=1),
+            _box("text", "body", index=1),
+            _box("section-header", "Methods", header_level=1, index=2),
+        ],
+    )
+    raw = RawDocument(
+        page_count=2,
+        pages=[p0, p1],
+        toc=[(1, "Introduction", 1), (1, "Methods", 2)],
+        metadata={},
+    )
+    seeds = from_toc(raw)
+    assert [s.box_ref for s in seeds] == [(1, 0), (1, 2)]

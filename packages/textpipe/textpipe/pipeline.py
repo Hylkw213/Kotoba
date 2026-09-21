@@ -237,7 +237,13 @@ def _assign_chapters(drafts: list[DraftBlock], seeds: list[ChapterSeed]) -> None
         while seed_idx < len(seeds):
             seed = seeds[seed_idx]
             if seed.box_ref is not None:
-                triggered = db.box_ref == seed.box_ref
+                # "At or past" in document order, not equality: a seed
+                # whose box was stitched into a neighbour, or that
+                # resolved behind an earlier seed's box, must not stall
+                # here forever -- every later block would inherit
+                # `current` and the rest of the book would collapse into
+                # one chapter.
+                triggered = db.box_ref >= seed.box_ref
             else:
                 triggered = db.page >= seed.start_page
             if triggered:
