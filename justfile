@@ -73,6 +73,14 @@ logs:
 prune *ARGS:
     ./scripts/prune.sh {{ARGS}}
 
+# Deploy committed `main` to the Kotoba server (push over ssh + `just up`
+# there + health check). `just deploy -- --wake` wakes arch-server first;
+# `just deploy -- --status` just shows what's running. See
+# scripts/deploy.sh for the env overrides and README "Deploying to the
+# server".
+deploy *ARGS:
+    ./scripts/deploy.sh {{ARGS}}
+
 # --- Kubernetes (minikube) -------------------------------------------
 # Run the whole stack on a local minikube cluster instead of compose —
 # see README.md's "Running on Kubernetes (minikube)" section. Stop the

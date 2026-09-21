@@ -295,6 +295,37 @@ image rebuild.
   containers is root-owned; if deletions fail due to permission errors,
   run `sudo just prune --yes` or `docker compose exec api sh -c 'rm -rf /data/docs/<id>'`.
 
+## Deploying to the server
+
+The "production" instance runs on `arch-server` (an always-off-when-idle
+box on the tailnet) from a clone at `~/aldea/Kotoba`. The GitHub repo is
+private and the server has no GitHub key, so deploys **push from your
+laptop clone straight to the server's clone** over ssh (its repo has
+`receive.denyCurrentBranch=updateInstead`, so the push also updates the
+checked-out worktree), then run `just up` there:
+
+```sh
+just deploy               # push committed main + `just up` on the server + health check
+just deploy -- --wake     # same, but Wake-on-LAN the server first (relayed via arch-homelab)
+just deploy -- --no-up    # push only
+just deploy -- --status   # last commit, `docker compose ps`, `tailscale serve status`
+```
+
+`scripts/deploy.sh` is what the recipe runs; host, repo path, tailnet URL
+and wake command are overridable via `KOTOBA_SERVER`, `KOTOBA_SERVER_DIR`,
+`KOTOBA_SERVER_URL` and `KOTOBA_WAKE_CMD` (see its header). Only the
+committed `main` is deployed — the script warns about uncommitted changes
+and refuses to run from another branch.
+
+The stack binds to `127.0.0.1` on the server as usual; it's reachable from
+the tailnet at **https://build-host.example.ts.net/** via a persistent
+Tailscale Serve (`tailscale serve --bg --https=443 http://127.0.0.1:8000`).
+Serve is tailnet-only — **Funnel is deliberately off** and should stay off
+(the app has no auth). The deploy script warns if the Serve mapping is
+missing. First-time server prerequisites (docker, compose, just, uv,
+`docker` group, ROCm device access, `updateInstead` on the repo) are
+documented in `~/aldea/tailscale/README.md`, "Kotoba on arch-server".
+
 ## Running on Kubernetes (minikube)
 
 Everything above runs on `docker compose`. The same stack also runs on a
