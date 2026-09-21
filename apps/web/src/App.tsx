@@ -11,6 +11,7 @@ import { StatusBanner } from "./components/StatusBanner";
 import { Upload } from "./components/Upload";
 import { Library } from "./components/Library";
 import { LibraryTab } from "./components/LibraryTab";
+import { Trash } from "./components/Trash";
 import { Reader } from "./components/Reader";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { PanelDivider } from "./components/PanelDivider";
@@ -162,6 +163,15 @@ export default function App() {
           >
             Library
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={sidebarTab === "trash"}
+            className={`sidebar-tab${sidebarTab === "trash" ? " active" : ""}`}
+            onClick={() => selectSidebarTab("trash")}
+          >
+            Trash
+          </button>
         </div>
 
         {sidebarTab === "documents" ? (
@@ -173,12 +183,16 @@ export default function App() {
               filter={(d) => d.library_book_id == null}
             />
           </div>
-        ) : (
+        ) : sidebarTab === "library" ? (
           <LibraryTab
             currentDocId={hashDocId}
             onSelect={(docId) => navigateToDoc(docId)}
             onOpenSettings={() => setSettingsOpen(true)}
           />
+        ) : (
+          <div className="library-panel">
+            <Trash />
+          </div>
         )}
       </aside>
       {!fullPage && (

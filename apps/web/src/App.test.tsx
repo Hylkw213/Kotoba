@@ -138,6 +138,7 @@ function testDoc(overrides: Partial<Document> = {}): Document {
     reading_progress: null,
     background_synthesis: false,
     finished: false,
+    deleted_at: null,
     ...overrides,
   };
 }

@@ -462,6 +462,27 @@ body.is-resizing * {
   font-size: 0.85rem;
 }
 
+/* Trash.tsx reuses `.library`/`.library-item`/`.library-item-*` for the
+ * cover/title/meta layout -- these are just the bits it adds on top. */
+.trash-item {
+  cursor: default;
+}
+
+.trash-item-restore {
+  align-self: flex-start;
+  margin-top: 0.15rem;
+  padding: 0.3rem 0.6rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.78rem;
+}
+
+.trash-item-restore:hover {
+  border-color: var(--accent);
+}
+
 .library-item {
   position: relative;
   display: flex;
