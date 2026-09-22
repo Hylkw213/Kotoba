@@ -486,3 +486,94 @@
   border-bottom: 1px solid var(--border);
   background: var(--bg);
 }
+
+/* ---- library grid at phone width ------------------------------------
+   `src/styles.css` sizes `.library` as `repeat(auto-fill, minmax(96px,
+   1fr))`, which lands on THREE columns at 390px -- about 120px each.
+   Titles are `-webkit-line-clamp: 2`, so at that width they clip
+   mid-word ("To Kill A Mockingbirc") instead of ellipsing, and the meta
+   line degrades to "26 sections . upload...". Two columns is the
+   readable density on a phone. Scoped under `.mobile-app` so the
+   desktop grid is untouched. */
+.mobile-app .library {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.1rem 0.8rem;
+  padding: 0.25rem 1rem 1.5rem;
+}
+
+/* With twice the width available, the card text can go back up to a
+   comfortable reading size rather than the desktop grid's dense one. */
+.mobile-app .library-item-title {
+  font-size: 0.95rem;
+  line-height: 1.3;
+}
+
+.mobile-app .library-item-meta {
+  font-size: 0.75rem;
+}
+
+/* ---- download bar: one compact row ----------------------------------
+   `DownloadButton` shipped with no styles of its own, so status and
+   actions stacked as plain blocks and ate two rows of vertical space
+   above the reader -- the axis a phone has least of. One row: status
+   takes the slack and ellipses, the buttons keep their intrinsic width,
+   and the progress bar (when there is one) wraps onto its own full-width
+   line underneath. */
+.mobile-app-download-bar {
+  padding: 6px 16px;
+}
+
+.mobile-app .mobile-download {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.6rem;
+}
+
+.mobile-app .mobile-download-status {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.mobile-app .mobile-download-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.mobile-app .mobile-download-button {
+  font-size: 0.8rem;
+  padding: 0.3rem 0.7rem;
+  white-space: nowrap;
+}
+
+/* Full-width own line, only when rendered. */
+.mobile-app .mobile-download-progress-track {
+  flex: 1 0 100%;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.mobile-app .mobile-download-progress-fill {
+  height: 100%;
+  background: var(--accent, var(--text));
+  transition: width 120ms linear;
+}
+
+.mobile-app .mobile-download-message,
+.mobile-app .mobile-download-error {
+  flex: 1 0 100%;
+  font-size: 0.75rem;
+}
+
+.mobile-app .mobile-download-error {
+  color: var(--danger, #b3261e);
+}
