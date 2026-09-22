@@ -23,6 +23,7 @@ const state = vi.hoisted(() => ({
   onExtractFailed: vi.fn(),
   applyEngineStatus: vi.fn(),
   currentDocId: null as string | null,
+  currentDoc: null as Document | null,
 }));
 
 vi.mock("../../src/store/reader", () => ({
@@ -46,6 +47,21 @@ vi.mock("./MobileLibrary", () => ({
   MobileLibrary: (props: { onSelect: (id: string) => void }) => {
     capturedLibraryOnSelect = props.onSelect;
     return <div data-testid="mobile-library" />;
+  },
+}));
+
+let capturedPreflightOnClose: (() => void) | null = null;
+
+vi.mock("./DownloadButton", () => ({
+  DownloadButton: (props: { doc: Document }) => (
+    <div data-testid="download-button" data-doc-id={props.doc.id} />
+  ),
+}));
+
+vi.mock("./Preflight", () => ({
+  Preflight: (props: { onClose: () => void }) => {
+    capturedPreflightOnClose = props.onClose;
+    return <div data-testid="preflight" />;
   },
 }));
 
@@ -89,6 +105,8 @@ describe("MobileApp", () => {
     window.localStorage.clear();
     state.documents = [];
     state.currentDocId = null;
+    state.currentDoc = null;
+    capturedPreflightOnClose = null;
     mockRegisterServiceWorker.mockReset();
     mockRegisterServiceWorker.mockResolvedValue({
       registration: {} as ServiceWorkerRegistration,
@@ -154,6 +172,52 @@ describe("MobileApp", () => {
       capturedLibraryOnSelect?.("doc-c");
     });
     expect(window.location.hash).toBe("#/doc/doc-c");
+  });
+
+  // These two exist because M7.4 originally shipped `DownloadButton` and
+  // `Preflight` as files that nothing rendered -- every unit test passed
+  // while the offline download was unreachable from the UI. Reachability
+  // is the property worth asserting, so that cannot recur silently.
+  it("renders the per-book download control only while a document is open", async () => {
+    await act(async () => {
+      root.render(<MobileApp />);
+    });
+    expect(container.querySelector('[data-testid="download-button"]')).toBeNull();
+
+    state.currentDoc = { id: "doc-a", title: "A book" } as Document;
+    window.location.hash = "#/doc/doc-a";
+    await act(async () => {
+      window.dispatchEvent(new Event("hashchange"));
+    });
+
+    const btn = container.querySelector('[data-testid="download-button"]');
+    expect(btn).not.toBeNull();
+    expect(btn?.getAttribute("data-doc-id")).toBe("doc-a");
+  });
+
+  it("opens the preflight check from the overflow menu, and closes it again", async () => {
+    await act(async () => {
+      root.render(<MobileApp />);
+    });
+    expect(container.querySelector('[data-testid="preflight"]')).toBeNull();
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>(".mobile-app-menu-trigger")!.click();
+    });
+    const item = [...container.querySelectorAll<HTMLButtonElement>(".mobile-app-menu-action")].find(
+      (b) => /ready to fly/i.test(b.textContent ?? ""),
+    );
+    expect(item, "the overflow menu must offer a way into the preflight check").not.toBeUndefined();
+
+    act(() => {
+      item!.click();
+    });
+    expect(container.querySelector('[data-testid="preflight"]')).not.toBeNull();
+
+    act(() => {
+      capturedPreflightOnClose?.();
+    });
+    expect(container.querySelector('[data-testid="preflight"]')).toBeNull();
   });
 
   it("registers the service worker exactly once on mount", async () => {

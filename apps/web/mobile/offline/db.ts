@@ -87,6 +87,23 @@ export interface ManifestRecord {
    * this value is what "stale -- re-download when online" (per the plan)
    * detects. */
   chunksHash: string | null;
+  /** True when a fresh `chunks.json` fetch (M7.4's `download.ts`) found a
+   * DIFFERENT `chunksHash` than the one already-downloaded audio was
+   * verified against, with at least one chunk already downloaded -- i.e.
+   * a re-extraction happened server-side since this book was (partly)
+   * downloaded. Per the plan's "Stale books prefer internal consistency
+   * over freshness": when this is true, `download.ts` deliberately did
+   * NOT overwrite the cached `text`/`chunks` JSON with the new content
+   * (that would desync the reader's highlighting/seeking against the
+   * OLD-boundary audio already on disk) -- it kept serving the cached
+   * pair that matches the audio on hand and set this flag instead, purely
+   * for the UI to surface ("stale -- re-download when online"). Added as
+   * a plain new field on an EXISTING store's row shape -- IndexedDB
+   * itself has no per-record schema to migrate; only a new STORE needs an
+   * `onupgradeneeded` version bump (see `DB_VERSION`'s comment). Absent
+   * (`undefined`) on a row written before this field existed, which every
+   * reader must treat the same as `false`. */
+  stale: boolean;
   /** epoch ms of the last successful verification pass, or null if never
    * verified. */
   verifiedAt: number | null;

@@ -473,3 +473,16 @@
   background: var(--bg);
   color: var(--text);
 }
+
+/* ---- offline download bar (M7.4) ------------------------------------ */
+
+/* Sits between the topbar and the reader/library body whenever a document
+   is open. It is its own row rather than a topbar button because
+   `DownloadButton` renders synthesis/caching progress and a verify state,
+   none of which fits in a 44px action slot. */
+.mobile-app-download-bar {
+  flex: 0 0 auto;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}

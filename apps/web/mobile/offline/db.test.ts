@@ -191,6 +191,7 @@ function makeRecord(overrides: Partial<ManifestRecord> = {}): ManifestRecord {
     bytesDownloaded: 0,
     downloadState: "idle",
     chunksHash: null,
+    stale: false,
     verifiedAt: null,
     updatedAt: Date.now(),
     ...overrides,

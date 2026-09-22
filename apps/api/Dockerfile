@@ -8,6 +8,16 @@ WORKDIR /web
 COPY apps/web/package.json apps/web/package-lock.json* ./
 RUN npm ci
 COPY apps/web/ ./
+# VITE_MOBILE=1 includes the mobile shell (src/main.tsx's guarded dynamic
+# import of mobile/entry.ts) in the built bundle -- without it here, the
+# deployed image dead-code-eliminates the whole mobile/offline machinery
+# and a phone gets the desktop-only app with no service worker, no
+# offline caching, nothing to install to the home screen. The flag only
+# widens what's INCLUDED in the bundle; entry.ts's decideShell() still
+# picks "desktop" at runtime for a normal desktop browser (coarse-pointer
+# + narrow-viewport / installed-PWA / explicit-choice gating happens at
+# runtime, not at build time), so desktop behavior is unchanged by this.
+ENV VITE_MOBILE=1
 RUN npm run build
 
 # ---- stage 2: the API + prebuilt SPA -----------------------------------

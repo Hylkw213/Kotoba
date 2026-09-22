@@ -37,6 +37,8 @@ import { MOBILE_SHELL_STORAGE_KEY, type ShellChoice } from "../offline/protocol"
 import { applyUpdate, registerServiceWorker, type RegisterResult } from "../offline/register";
 import { MobileLibrary } from "./MobileLibrary";
 import { MobileReader } from "./MobileReader";
+import { DownloadButton } from "./DownloadButton";
+import { Preflight } from "./Preflight";
 
 function parseDocIdFromHash(hash: string): string | null {
   const m = hash.match(/^#\/doc\/([^/]+)$/);
@@ -71,6 +73,7 @@ interface BeforeInstallPromptEvent extends Event {
 export function MobileApp() {
   const [hashDocId, setHashDocId] = useState(() => parseDocIdFromHash(window.location.hash));
   const [menuOpen, setMenuOpen] = useState(false);
+  const [preflightOpen, setPreflightOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   const loadLibrary = useReaderStore((s) => s.loadLibrary);
@@ -82,6 +85,9 @@ export function MobileApp() {
   const onExtractFailed = useReaderStore((s) => s.onExtractFailed);
   const applyEngineStatus = useReaderStore((s) => s.applyEngineStatus);
   const currentDocId = useReaderStore((s) => s.currentDocId);
+  // For `DownloadButton`, which needs the whole Document (engine/voice/speed
+  // triple + chunk count), not just its id.
+  const currentDoc = useReaderStore((s) => s.currentDoc);
 
   useEffect(() => {
     void loadLibrary();
@@ -256,6 +262,16 @@ export function MobileApp() {
                 <button
                   type="button"
                   className="mobile-app-menu-item mobile-app-menu-action"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setPreflightOpen(true);
+                  }}
+                >
+                  Ready to fly?
+                </button>
+                <button
+                  type="button"
+                  className="mobile-app-menu-item mobile-app-menu-action"
                   onClick={switchToDesktop}
                 >
                   Switch to desktop view
@@ -266,11 +282,24 @@ export function MobileApp() {
         </div>
       </header>
 
+      {/* Per-book offline download. Lives here rather than inside the
+          library grid because that grid is `src/components/Library.tsx` --
+          core, and off-limits to `mobile/` (see mobile/boundary.test.ts).
+          A slim bar under the topbar also gives the progress/verify states
+          somewhere to render that a topbar button could not. */}
+      {currentDoc && (
+        <div className="mobile-app-download-bar">
+          <DownloadButton doc={currentDoc} />
+        </div>
+      )}
+
       {hashDocId ? (
         <MobileReader onClose={closeDocumentView} />
       ) : (
         <MobileLibrary onSelect={(docId) => navigateToDoc(docId)} />
       )}
+
+      {preflightOpen && <Preflight onClose={() => setPreflightOpen(false)} />}
     </div>
   );
 }

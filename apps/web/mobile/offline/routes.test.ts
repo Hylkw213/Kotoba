@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  NETWORK_BYPASS_PARAM,
   NETWORK_TIMEOUT_MS,
   classifyRequest,
+  markForNetworkBypass,
   synthesizeAudioMiss,
   synthesizeBookJsonMiss,
   synthesizeDocMiss,
@@ -298,6 +300,61 @@ describe("classifyRequest", () => {
       "/api/library/background-synthesis",
     ])("bypasses GET %s as uncategorized", (path) => {
       expect(classify(get(path))).toEqual({ kind: "bypass", reason: "uncategorized" });
+    });
+  });
+
+  // --- M7.4's network-reach escape hatch. ---
+  describe("download bypass marker", () => {
+    it("routes a marked audio URL to bypass instead of cache-only 'audio'", () => {
+      const path = "/api/docs/doc-1/audio/c1.opus?e=kokoro&v=af_heart&s=1.0";
+      // Sanity: unmarked, this is "audio" (cache-only, never bypass).
+      expect(classify(get(path))).toEqual({ kind: "audio", docId: "doc-1", chunkId: "c1" });
+      expect(classify(get(markForNetworkBypass(path)))).toEqual({ kind: "bypass", reason: "download" });
+    });
+
+    it("routes a marked chunks/text URL to bypass instead of cache-only 'book-json'", () => {
+      expect(classify(get("/api/docs/doc-1/chunks"))).toEqual({
+        kind: "book-json",
+        docId: "doc-1",
+        resource: "chunks",
+      });
+      expect(classify(get(markForNetworkBypass("/api/docs/doc-1/chunks")))).toEqual({
+        kind: "bypass",
+        reason: "download",
+      });
+      expect(classify(get(markForNetworkBypass("/api/docs/doc-1/text")))).toEqual({
+        kind: "bypass",
+        reason: "download",
+      });
+    });
+
+    it("appends to an existing query string rather than clobbering it", () => {
+      const marked = markForNetworkBypass("/api/docs/doc-1/audio/c1.opus?e=kokoro&v=af_heart&s=1.0");
+      const url = new URL(`${ORIGIN}${marked}`);
+      expect(url.searchParams.get("e")).toBe("kokoro");
+      expect(url.searchParams.get("v")).toBe("af_heart");
+      expect(url.searchParams.get("s")).toBe("1.0");
+      expect(url.searchParams.get(NETWORK_BYPASS_PARAM)).toBe("1");
+    });
+
+    it("still bypasses cross-origin even if it happens to carry the marker", () => {
+      expect(
+        classify(
+          get("/api/docs/doc-1", { url: `https://evil.example/api/docs/doc-1?${NETWORK_BYPASS_PARAM}=1` }),
+        ),
+      ).toEqual({ kind: "bypass", reason: "cross-origin" });
+    });
+
+    it("takes priority over every other route, not just audio/book-json", () => {
+      expect(classify(get(markForNetworkBypass("/api/docs/doc-1")))).toEqual({
+        kind: "bypass",
+        reason: "download",
+      });
+      expect(classify(get(markForNetworkBypass("/assets/index.js")))).toEqual({
+        kind: "bypass",
+        reason: "download",
+      });
+      expect(classify(get(markForNetworkBypass("/api/gpu")))).toEqual({ kind: "bypass", reason: "download" });
     });
   });
 });

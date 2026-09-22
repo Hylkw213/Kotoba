@@ -44,7 +44,13 @@ export type BypassReason =
    * `PUT`/`DELETE` of any kind, `GET /api/docs` (the bare list),
    * `GET /api/docs/trash`, etc. -- "network-only, untouched, normal
    * rejection, exactly today's behavior" per the plan's table. */
-  | "uncategorized";
+  | "uncategorized"
+  /** M7.4's network-reach escape hatch -- see `NETWORK_BYPASS_PARAM`'s
+   * comment for why the download manager needs one at all. Checked
+   * before every other rule (same tier as cross-origin/SSE), so it works
+   * uniformly for "audio" and "book-json" too, even though those two are
+   * normally cache-ONLY with no network path at all. */
+  | "download";
 
 /**
  * The full decision space. Each variant maps 1:1 to a row in the plan's
@@ -124,6 +130,59 @@ export type Strategy =
 
 const SSE_ACCEPT = "text/event-stream";
 
+/**
+ * M7.4's network-reach escape hatch. Two of this table's routes --
+ * "audio" and "book-json" (`handleAudio`/`handleBookJson` in `sw.ts`) --
+ * are cache-ONLY by design (see their `Strategy` comments): a genuine
+ * cache miss synthesizes a 410/404 and NEVER falls through to the
+ * network, online or not. That's exactly right for playback (a
+ * not-yet-downloaded chunk must fail visibly, not silently succeed with
+ * nothing), but it means a naive page-initiated `fetch()` for one of
+ * those URLs from the download manager (`offline/download.ts`) would
+ * ALSO get the synthesized miss instead of ever reaching the server --
+ * the download would "succeed" at fetching nothing, forever.
+ *
+ * The fix: a request carrying this query parameter is classified
+ * `{ kind: "bypass", reason: "download" }` -- checked here, before ANY
+ * path-pattern matching below, so it works uniformly across every route
+ * in the table, not just the two that actually need it. "Bypass" means
+ * exactly what it always means in this file (see the `fetch` listener in
+ * `sw.ts`): this service worker does not call `respondWith` at all, so
+ * the request goes straight to the real network, completely unintercepted.
+ *
+ * The marker is a query PARAMETER, not a header, deliberately: this
+ * file's `RequestDescriptor` only carries a URL/method/mode/accept (no
+ * arbitrary headers), and a query param needs no change to that shape or
+ * to how `sw.ts` builds one from a real `Request` -- `new URL(req.url)`
+ * already parses it. It survives the round trip to a real FastAPI server
+ * unharmed too: every route this marker is ever used against declares
+ * its query params individually via `Query(...)` (see
+ * `apps/api/app/routers/audio.py`/`documents.py`), which silently ignores
+ * an extra, undeclared parameter rather than rejecting the request.
+ *
+ * `markForNetworkBypass` (below) is the ONLY place that adds this marker
+ * -- `download.ts` calls it when building a fetch URL, then (critically)
+ * caches the response under the ORIGINAL, unmarked URL, never the marked
+ * one. That's what keeps the cache key identical to what playback will
+ * later request (`handleAudio`/`handleBookJson` match on the exact,
+ * marker-free URL) -- see the plan's M7.4 section, "Whatever you choose,
+ * the cache entry must be keyed by the exact URL that playback will
+ * later request."
+ */
+export const NETWORK_BYPASS_PARAM = "kotoba_dl";
+
+/** Appends `NETWORK_BYPASS_PARAM` to `url` (relative or absolute, with or
+ * without an existing query string) -- pure string manipulation, no `URL`
+ * object needed (so this works identically on a relative path string in
+ * `download.ts`, with no base URL to supply). See `NETWORK_BYPASS_PARAM`'s
+ * comment for the full picture; this is the one function that adds the
+ * marker, so `classifyRequest`'s check below and every caller agree on
+ * its exact spelling by construction. */
+export function markForNetworkBypass(url: string): string {
+  const sep = url.includes("?") ? "&" : "?";
+  return `${url}${sep}${NETWORK_BYPASS_PARAM}=1`;
+}
+
 /** Matches `/api/docs/{docId}/audio/{chunkId}.opus` or `.json`. `chunkId`
  * itself is an opaque path segment as far as this router is concerned --
  * whatever characters textpipe/audio_store give it, `[^/]+` (up to the
@@ -162,6 +221,13 @@ export function classifyRequest(req: RequestDescriptor, selfOrigin: string): Str
   // request (a CDN, an analytics beacon, whatever) must never be caught by
   // a catch-all further down -- see the plan's routing-table header.
   if (url.origin !== selfOrigin) return { kind: "bypass", reason: "cross-origin" };
+
+  // M7.4's network-reach escape hatch -- see `NETWORK_BYPASS_PARAM`'s
+  // comment. Checked before any path-pattern matching (including SSE/
+  // navigate) so it works uniformly no matter what the URL would
+  // otherwise have classified as; `download.ts` only ever actually needs
+  // this for "audio"/"book-json" URLs, but nothing here assumes that.
+  if (url.searchParams.has(NETWORK_BYPASS_PARAM)) return { kind: "bypass", reason: "download" };
 
   // SSE is never intercepted, full stop -- `respondWith` on a streaming
   // `EventSource` request is risky across engines, and no component
