@@ -471,7 +471,29 @@ export async function handleAudio(request: Request, docId: string): Promise<Resp
   const cache = await caches.open(bookAudioCacheName(docId));
   const cached = await cache.match(request);
   if (cached) return cached;
-  return jsonResponse(synthesizeAudioMiss());
+
+  // Not downloaded. ONLINE, fall through to the real API: a phone with
+  // this shell installed must still be able to play a book the user
+  // hasn't taken offline, which is most of a 58-book library. An earlier
+  // revision answered every miss with the synthesized 410 below, which
+  // made the installed shell downloaded-books-only even on a perfect
+  // connection -- found by driving the deployed app in a real mobile
+  // browser, invisible to every unit test.
+  //
+  // The response is deliberately NOT written to the cache: the download
+  // manager owns every write to `book-*-audio`, so coverage stays
+  // honest (see `download.ts` -- coverage is derived from real cache
+  // keys, and opportunistic write-back here would inflate it with
+  // whatever happened to be played once).
+  try {
+    return await fetchWithTimeout(request, NETWORK_TIMEOUT_MS);
+  } catch {
+    // Genuinely unreachable -- now the 410 is the right answer. Never a
+    // network error and never a 404: `Prefetcher` treats an unexpected
+    // status as a silent 2s retry forever with nothing surfaced, while a
+    // 410 routes into `_markFailed` -> visible error + capped backoff.
+    return jsonResponse(synthesizeAudioMiss());
+  }
 }
 
 /** `GET /api/docs/{docId}/text` or `/chunks`. Cache-ONLY (no network
@@ -490,7 +512,17 @@ export async function handleBookJson(
   const cache = await caches.open(bookCacheName(docId));
   const cached = await cache.match(request);
   if (cached) return cached;
-  return jsonResponse(synthesizeBookJsonMiss(resource));
+
+  // Same reasoning as `handleAudio`: online, an undownloaded book must
+  // still open. Cache-only here meant `/text` and `/chunks` 404'd for
+  // every book the user hadn't downloaded, and the reader rendered a
+  // misleading "Extracting..." for a document that was actually `ready`.
+  // Not written back to the cache -- `download.ts` owns `book-*` writes.
+  try {
+    return await fetchWithTimeout(request, NETWORK_TIMEOUT_MS);
+  } catch {
+    return jsonResponse(synthesizeBookJsonMiss(resource));
+  }
 }
 
 /** `GET /api/docs/{docId}/cover` or `/images/{name}`. Cache-first from

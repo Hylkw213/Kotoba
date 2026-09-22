@@ -427,9 +427,31 @@ describe("handleAudio", () => {
     expect(await res.text()).toBe("opus-bytes");
   });
 
-  it("synthesizes a 410 with the offline-distinguishable body on a miss -- never a network error, never 404", async () => {
+  // A cache miss is NOT automatically "offline". The installed shell has
+  // to stay usable for the ~57 books of a library the user hasn't taken
+  // offline, so a miss tries the network first and only synthesizes the
+  // 410 when that genuinely fails. An earlier revision answered every
+  // miss with the 410, which made the installed shell
+  // downloaded-books-only even on a perfect connection -- caught by
+  // driving the deployed app in a real mobile browser, not by any test.
+  it("falls through to the network on a miss while online, and does not cache the result", async () => {
+    const url = `${ORIGIN}/api/docs/doc-1/audio/chunk-missing.opus?e=kokoro&v=af_heart&s=1.0`;
+    (globalThis as any).fetch = vi.fn(async () => new Response("live-opus", { status: 200 }));
+
+    const res = await sw.handleAudio(new Request(url), "doc-1");
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe("live-opus");
+    expect((globalThis as any).fetch).toHaveBeenCalled();
+
+    // download.ts owns every write to book-*-audio, so coverage stays
+    // honest -- a chunk merely played once must not count as downloaded.
+    const cache = await fakeCaches.open("book-doc-1-audio");
+    expect(await cache.match(url)).toBeUndefined();
+  });
+
+  it("synthesizes a 410 with the offline-distinguishable body when the network FAILS -- never a network error, never 404", async () => {
     (globalThis as any).fetch = vi.fn(async () => {
-      throw new Error("must not be called -- audio never falls through to network");
+      throw new Error("offline");
     });
     const url = `${ORIGIN}/api/docs/doc-1/audio/chunk-missing.opus?e=kokoro&v=af_heart&s=1.0`;
     const res = await sw.handleAudio(new Request(url), "doc-1");
@@ -437,7 +459,6 @@ describe("handleAudio", () => {
     const body = await res.json();
     expect(body.status).toBe("failed");
     expect(body.error).toContain("offline");
-    expect((globalThis as any).fetch).not.toHaveBeenCalled();
   });
 
   it("a different (e,v,s) query for the same chunk id is a separate cache entry", async () => {
@@ -445,6 +466,9 @@ describe("handleAudio", () => {
     await cache.put(`${ORIGIN}/api/docs/doc-1/audio/chunk-1.opus?e=kokoro&v=af_heart&s=1.0`, new Response("v1"));
     // A second voice was never downloaded -- must 410, not accidentally
     // hit the first voice's cache entry.
+    (globalThis as any).fetch = vi.fn(async () => {
+      throw new Error("offline");
+    });
     const res = await sw.handleAudio(
       new Request(`${ORIGIN}/api/docs/doc-1/audio/chunk-1.opus?e=kokoro&v=bf_other&s=1.0`),
       "doc-1",
@@ -462,15 +486,28 @@ describe("handleBookJson", () => {
     expect(res.status).toBe(200);
   });
 
-  it("synthesizes a 404 JSON body on a miss, never touching the network", async () => {
+  it("falls through to the network on a miss while online, so an undownloaded book still opens", async () => {
+    (globalThis as any).fetch = vi.fn(async () => new Response('{"blocks":[]}', { status: 200 }));
+    const res = await sw.handleBookJson(new Request(`${ORIGIN}/api/docs/doc-1/chunks`), "doc-1", "chunks");
+    expect(res.status).toBe(200);
+    expect((globalThis as any).fetch).toHaveBeenCalled();
+
+    // Verified against the deployed app in a real mobile browser: with
+    // this cache-only, /text and /chunks 404'd for every book the user
+    // had not downloaded, and the reader showed a misleading
+    // "Extracting..." for a document that was actually `ready`.
+    const cache = await fakeCaches.open("book-doc-1");
+    expect(await cache.match(`${ORIGIN}/api/docs/doc-1/chunks`)).toBeUndefined();
+  });
+
+  it("synthesizes a 404 JSON body when the network FAILS", async () => {
     (globalThis as any).fetch = vi.fn(async () => {
-      throw new Error("must not be called -- book-json is cache-only");
+      throw new Error("offline");
     });
     const res = await sw.handleBookJson(new Request(`${ORIGIN}/api/docs/doc-1/chunks`), "doc-1", "chunks");
     expect(res.status).toBe(404);
     const body = await res.json();
     expect(typeof body.detail).toBe("string");
-    expect((globalThis as any).fetch).not.toHaveBeenCalled();
   });
 });
 
