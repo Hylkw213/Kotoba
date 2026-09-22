@@ -2,10 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createAnchorObjectUrl,
   MediaSessionController,
+  needsMediaStreamRoute,
   toMediaSessionPlaybackState,
   type MediaSessionDeps,
   type MediaSessionPositionInput,
   type MinimalMediaSession,
+  type NavigatorForMediaRouting,
 } from "./mediaSession";
 
 /** Captures every `setActionHandler`/`setPositionState` call so tests can
@@ -41,6 +43,21 @@ class FakeMediaSession implements MinimalMediaSession {
 
 class FakeAudioElement {
   src = "";
+  /** Backing field for the `srcObject` accessor below -- a get/set pair
+   * (rather than a plain field) so a test can tell an actual reassignment
+   * apart from `setStream()`'s same-value no-op via `srcObjectAssignments`. */
+  private _srcObject: unknown = null;
+  /** Present (even when `null`) so `"srcObject" in el` -- the feature
+   * detection `setStream()`/`destroyAudioElement()` use -- is true, same
+   * as a real `HTMLMediaElement`. */
+  get srcObject(): unknown {
+    return this._srcObject;
+  }
+  set srcObject(v: unknown) {
+    this._srcObject = v;
+    this.srcObjectAssignments++;
+  }
+  srcObjectAssignments = 0;
   loop = false;
   preload = "";
   style: Record<string, string> = {};
@@ -478,6 +495,185 @@ describe("MediaSessionController", () => {
     expect(() => controller.attach()).not.toThrow();
     expect(() => controller.setPlaybackState("paused")).not.toThrow();
     expect(() => controller.detach()).not.toThrow();
+  });
+
+  describe("M9: the MediaStream route (Chrome-on-Android) vs. the inaudible-anchor route (everything else)", () => {
+    /** A Chromium-mobile-shaped `navigator` -- the one combination
+     * `needsMediaStreamRoute()` routes through MediaStream. */
+    function chromeAndroidNavigatorImpl(): NavigatorForMediaRouting {
+      return { mediaSession: ms, userAgentData: { mobile: true } };
+    }
+
+    function makeStreamRouteController(deps: MediaSessionDeps): MediaSessionController {
+      return new MediaSessionController(deps, {
+        navigatorImpl: chromeAndroidNavigatorImpl(),
+        documentImpl: doc as unknown as Document,
+        anchorUrlFactory: () => "blob:anchor",
+      });
+    }
+
+    it("usesMediaStreamRoute() is true only when both mediaSession is supported AND the platform signal says so", () => {
+      const { deps } = makeDeps();
+      expect(makeStreamRouteController(deps).usesMediaStreamRoute()).toBe(true);
+      // Same platform signal, but no navigator.mediaSession at all -- see
+      // needsMediaStreamRoute()'s docstring: no session to earn/keep means
+      // there is nothing to gain from the extra moving parts, so this
+      // always answers false regardless of the UA signal.
+      const noSessionController = new MediaSessionController(deps, {
+        navigatorImpl: { userAgentData: { mobile: true } },
+        documentImpl: doc as unknown as Document,
+      });
+      expect(noSessionController.usesMediaStreamRoute()).toBe(false);
+      // The existing (Firefox-shaped) fakes used throughout this file
+      // never set userAgentData/userAgent, so they stay on the anchor
+      // route -- the default this file's other tests all rely on.
+      expect(makeController(deps).usesMediaStreamRoute()).toBe(false);
+    });
+
+    it("on the MediaStream route, the anchor element gets NO src from anchorUrlFactory -- it waits for setStream()", () => {
+      const { deps } = makeDeps();
+      const controller = makeStreamRouteController(deps);
+      controller.attach();
+      const el = doc.appended[0];
+      expect(el.src).toBe("");
+    });
+
+    it("setStream() assigns the engine's real stream as srcObject, and setPlaybackState('playing') still plays the element", () => {
+      const { deps } = makeDeps();
+      const controller = makeStreamRouteController(deps);
+      controller.attach();
+      const el = doc.appended[0];
+      const stream = {} as MediaStream;
+
+      controller.setStream(stream);
+      expect(el.srcObject).toBe(stream);
+
+      controller.setPlaybackState("playing");
+      expect(el.playCalls).toBe(1);
+    });
+
+    it("setStream() is a no-op when handed the same stream twice -- avoids an audible reassignment hiccup", () => {
+      const { deps } = makeDeps();
+      const controller = makeStreamRouteController(deps);
+      controller.attach();
+      const el = doc.appended[0];
+      const stream = {} as MediaStream;
+
+      controller.setStream(stream);
+      const assignmentsAfterFirst = el.srcObjectAssignments;
+      controller.setStream(stream);
+      expect(el.srcObjectAssignments).toBe(assignmentsAfterFirst);
+
+      const otherStream = {} as MediaStream;
+      controller.setStream(otherStream);
+      expect(el.srcObjectAssignments).toBeGreaterThan(assignmentsAfterFirst);
+      expect(el.srcObject).toBe(otherStream);
+    });
+
+    it("setStream() is a no-op on the default (inaudible-anchor) route -- never disturbs the generated clip's src", () => {
+      const { deps } = makeDeps();
+      const controller = makeController(deps); // no userAgentData/userAgent -- anchor route
+      controller.attach();
+      const el = doc.appended[0];
+      expect(el.src).toBe("blob:anchor");
+
+      controller.setStream({} as MediaStream);
+
+      expect(el.src).toBe("blob:anchor");
+      expect(el.srcObjectAssignments).toBe(0);
+    });
+
+    it("detach() releases the stream reference (srcObject cleared) alongside the usual teardown", () => {
+      const { deps } = makeDeps();
+      const controller = makeStreamRouteController(deps);
+      controller.attach();
+      const el = doc.appended[0];
+      controller.setStream({} as MediaStream);
+
+      controller.detach();
+
+      expect(el.srcObject).toBeNull();
+      expect(el.removed).toBe(true);
+    });
+
+    it("still mounts and plays (audibly, if the stream is ever assigned) even before setStream() is ever called -- degraded, never broken", () => {
+      const { deps } = makeDeps();
+      const controller = makeStreamRouteController(deps);
+      controller.attach();
+
+      expect(() => controller.setPlaybackState("playing")).not.toThrow();
+      const el = doc.appended[0];
+      expect(el.playCalls).toBe(1);
+    });
+  });
+});
+
+describe("needsMediaStreamRoute (M9: which of the two routes above a browser gets)", () => {
+  const withSession: MinimalMediaSession = {
+    playbackState: "none",
+    metadata: null,
+    setActionHandler: () => {},
+  };
+
+  it("is false with no navigator.mediaSession at all, regardless of any platform signal -- nothing to earn/keep either way", () => {
+    expect(needsMediaStreamRoute(undefined)).toBe(false);
+    expect(needsMediaStreamRoute({ userAgentData: { mobile: true } })).toBe(false);
+    expect(
+      needsMediaStreamRoute({ userAgent: "Mozilla/5.0 (Linux; Android 14) Chrome/120.0 Mobile Safari" }),
+    ).toBe(false);
+  });
+
+  it("is true for a Chromium browser whose Client Hints report mobile: true", () => {
+    expect(needsMediaStreamRoute({ mediaSession: withSession, userAgentData: { mobile: true } })).toBe(true);
+  });
+
+  it("is false for a Chromium browser whose Client Hints report mobile: false (desktop Chrome)", () => {
+    expect(needsMediaStreamRoute({ mediaSession: withSession, userAgentData: { mobile: false } })).toBe(false);
+  });
+
+  it("Client Hints, where present, take priority over the UA string fallback", () => {
+    // A userAgent string that would otherwise match the Android+Chrome
+    // fallback, but userAgentData.mobile explicitly says false -- the
+    // browser's own structured assertion wins.
+    expect(
+      needsMediaStreamRoute({
+        mediaSession: withSession,
+        userAgentData: { mobile: false },
+        userAgent: "Mozilla/5.0 (Linux; Android 14) Chrome/120.0 Mobile Safari",
+      }),
+    ).toBe(false);
+  });
+
+  it("falls back to a narrow UA string check when Client Hints aren't available: Android AND Chrome/ both required", () => {
+    expect(
+      needsMediaStreamRoute({
+        mediaSession: withSession,
+        userAgent: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36",
+      }),
+    ).toBe(true);
+  });
+
+  it("the UA fallback does NOT match Firefox for Android -- a real browser this route isn't measured against, so it stays on the default path", () => {
+    expect(
+      needsMediaStreamRoute({
+        mediaSession: withSession,
+        userAgent: "Mozilla/5.0 (Android 14; Mobile; rv:130.0) Gecko/130.0 Firefox/130.0",
+      }),
+    ).toBe(false);
+  });
+
+  it("the UA fallback does NOT match desktop Chrome -- Android is required, not just the Chrome/ token", () => {
+    expect(
+      needsMediaStreamRoute({
+        mediaSession: withSession,
+        userAgent:
+          "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+      }),
+    ).toBe(false);
+  });
+
+  it("with no Client Hints and no userAgent string at all, falls back to false", () => {
+    expect(needsMediaStreamRoute({ mediaSession: withSession })).toBe(false);
   });
 });
 

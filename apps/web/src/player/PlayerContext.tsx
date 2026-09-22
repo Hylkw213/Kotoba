@@ -31,7 +31,7 @@ import { AudioEngine } from "./AudioEngine";
 import { Prefetcher } from "./Prefetcher";
 import { stretch as timeStretch } from "./timeStretch";
 import { Highlighter } from "./Highlighter";
-import { MediaSessionController, toMediaSessionPlaybackState } from "./mediaSession";
+import { MediaSessionController, needsMediaStreamRoute, toMediaSessionPlaybackState } from "./mediaSession";
 import { nextBrowsingState, nextChapterIdForNav, shouldSyncChapterOnPlayback } from "./chapterBrowsing";
 import {
   buildBlockMap,
@@ -47,7 +47,7 @@ import {
   sentenceRangesForChunk,
 } from "./textIndex";
 import { walkOnNeedChunk, type NeedChunkDeps } from "./needChunk";
-import { mediaPositionStateFor, rescaleSeekOffsetS, walkSeekOffset } from "./playbackMath";
+import { mediaPositionStateFor, rescaleSeekOffsetS, walkSeekOffset, wholeDocumentPositionState } from "./playbackMath";
 import { TabLock } from "../lib/tabLock";
 
 const POSITION_SAVE_INTERVAL_MS = 5000;
@@ -548,6 +548,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
     const engine = new AudioEngine({
       ctxFactory: () => new (getAudioContextCtor())(),
+      // M9: which of the two output routes to use for the running
+      // browser -- see `mediaSession.ts`'s `needsMediaStreamRoute()` and
+      // `AudioEngine.ts`'s `routeThroughMediaStream` docstrings for the
+      // full cross-browser reasoning. Read from the global `navigator`
+      // directly (not `mediaSessionRef.current`) so this doesn't depend on
+      // effect-ordering between this doc-dependent effect and the
+      // mount-once Media Session effect below -- both would normally have
+      // already run by the time a doc loads (it's fetched async), but this
+      // is pure and cheap enough not to lean on that.
+      routeThroughMediaStream: needsMediaStreamRoute(typeof navigator !== "undefined" ? navigator : undefined),
       hasMoreAfter: (chunkId) => {
         const d = docRef.current;
         if (!d) return false;
@@ -589,6 +599,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       // Tell other tabs to pause the instant playback actually starts (not
       // "loading"/"buffering"/"seeking") -- see `lib/tabLock.ts`.
       if (s === "playing") tabLockRef.current?.announcePlay(doc.id);
+      // M9: on the MediaStream route this points the anchor element at the
+      // engine's REAL output (a no-op on the inaudible-anchor route -- see
+      // `MediaSessionController.setStream()`); must run before
+      // `setPlaybackState()` below so the element has something real to
+      // play by the time that calls `play()` on it.
+      mediaSessionRef.current?.setStream(engine.getMediaStream());
       // Drives both `navigator.mediaSession.playbackState` and the anchor
       // <audio> element that earns this tab an OS media session in the
       // first place -- see `mediaSession.ts`'s module docstring.
@@ -607,17 +623,25 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     let lastPositionOffsetMs = 0;
     let lastSentenceId: string | null = null;
     let lastWordIndex: number | null = null;
-    // Feeds the Media Session's `setPositionState` -- modeled as "duration/
-    // position within the currently-playing CHUNK", not the whole document
-    // or chapter: `PlayerBar`'s `computeClock` (the whole-document elapsed/
-    // total estimate, with WPM fallbacks for undecoded chunks) lives in a
-    // component file and pulling it in here would be a component ->
-    // player-internals layering inversion, so this reuses only what's
-    // already tracked at this layer (`decodedChunks`' real per-chunk
-    // duration) rather than reimplementing that whole-document estimate.
-    // Coarser than a real scrub bar, but truthful -- and cleared (`null`)
-    // whenever the current chunk's real duration isn't known yet, rather
-    // than guessing.
+    // Feeds the Media Session's `setPositionState` -- WHOLE-DOCUMENT
+    // duration/position, not "duration/position within the currently-
+    // playing chunk" (M9 fix; see `wholeDocumentPositionState`'s docstring
+    // in `playbackMath.ts` for the full reasoning, including why this
+    // isn't a call into `PlayerBar`'s `computeClock` despite that being
+    // "the" whole-document estimate elsewhere in the app -- short version:
+    // that would be a real circular import AND the same component ->
+    // player-internals layering inversion the comment this replaces
+    // already called out, and `PlayerBar.tsx` is off limits to refactor
+    // under this change). Reporting a single ~10s chunk's duration here
+    // was the M9 bug: the OS believed it was playing a ~10s track that
+    // restarted every chunk, making the lock-screen scrubber meaningless.
+    // `chunkDurationsS` (`useAudioStore`) is the server-synthesized
+    // per-chunk duration array fetched/refreshed elsewhere in this file
+    // (`getChunkDurations`) -- real numbers for the WHOLE document, not
+    // just chunks this session has happened to decode, and the same array
+    // `PlayerBar`'s visible clock reads, so the two agree whenever both
+    // have the same data. Returns `null` (cleared, not a guessed number)
+    // when nothing real is known yet -- see that function's docstring.
     // Duration/position/playbackRate math extracted to `mediaPositionStateFor`
     // (`playbackMath.ts`) -- including the M8 fix that `playbackRate` is
     // ALWAYS 1 (the audio reaching the OS is already time-stretched to the
@@ -627,8 +651,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     // faster than it actually moves -- a pre-existing bug, fixed while
     // touching this).
     const updateMediaPositionState = (chunkId: string, offsetS: number) => {
-      const durationS = decodedChunks.get(chunkId)?.durationS;
-      mediaSessionRef.current?.setPositionState(mediaPositionStateFor(durationS, offsetS));
+      const chunkIndex = chunksRef.current.findIndex((c) => c.id === chunkId);
+      const whole = wholeDocumentPositionState(
+        useAudioStore.getState().chunkDurationsS,
+        chunkIndex,
+        offsetS,
+        docRef.current?.speed ?? 1,
+      );
+      mediaSessionRef.current?.setPositionState(mediaPositionStateFor(whole?.durationS, whole?.positionS ?? 0));
     };
     const throttledOnUpdate = (chunkId: string, result: any, offsetS: number) => {
       const now = Date.now();

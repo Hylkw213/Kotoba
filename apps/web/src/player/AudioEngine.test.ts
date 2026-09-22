@@ -29,12 +29,26 @@ class FakeGainNode {
   }
 }
 
+/** Fake `MediaStreamAudioDestinationNode` -- just enough surface
+ * (`connect()` target + a `.stream` the test/`AudioEngine.getMediaStream()`
+ * can read back) for the M9 routing tests below. */
+class FakeMediaStreamDest {
+  stream = { id: "fake-media-stream" } as unknown as MediaStream;
+}
+
 class FakeAudioContext {
   currentTime = 0;
   state: "running" | "suspended" | "closed" = "running";
   createdSources: FakeSourceNode[] = [];
   createdGains: FakeGainNode[] = [];
+  createdMediaStreamDests: FakeMediaStreamDest[] = [];
   destination = {};
+  /** M9: whether this fake context supports
+   * `createMediaStreamDestination` at all -- real browsers do, but
+   * `AudioEngine._ensureCtx()` feature-detects it (some non-standard/old
+   * `AudioContext` shim might not), so a test sets this `false` to
+   * exercise that fallback. */
+  supportsMediaStreamDestination = true;
 
   createBufferSource(): FakeSourceNode {
     const node = new FakeSourceNode();
@@ -58,6 +72,23 @@ class FakeAudioContext {
     this.currentTime += seconds;
   }
 }
+
+// `createMediaStreamDestination` is assigned conditionally (rather than
+// always present as a class method) so `typeof ctx.createMediaStreamDestination
+// === "function"` -- `AudioEngine`'s feature detection -- genuinely reflects
+// `supportsMediaStreamDestination`, matching a real shim that simply lacks
+// the method rather than one that has it and returns nothing.
+Object.defineProperty(FakeAudioContext.prototype, "createMediaStreamDestination", {
+  configurable: true,
+  get(this: FakeAudioContext) {
+    if (!this.supportsMediaStreamDestination) return undefined;
+    return () => {
+      const node = new FakeMediaStreamDest();
+      this.createdMediaStreamDests.push(node);
+      return node;
+    };
+  },
+});
 
 function fakeBuffer(duration: number) {
   return { duration } as unknown as AudioBuffer;
@@ -314,6 +345,72 @@ describe("AudioEngine", () => {
       engine.schedule({ id: "c2" }, fakeBuffer(1), 0);
       engine.play();
       expect(ctx.createdGains[1].connectedTo).toEqual([ctx.destination]);
+    });
+
+    it("getMediaStream() is null before the context exists, and stays null on the plain ctx.destination route", () => {
+      expect(engine.getMediaStream()).toBeNull();
+      engine.schedule({ id: "c1" }, fakeBuffer(2), 0);
+      engine.play();
+      // No routeThroughMediaStream option was passed -- default false.
+      expect(engine.getMediaStream()).toBeNull();
+    });
+
+    // M9: Chrome-on-Android suspends the whole AudioContext the instant
+    // the screen locks unless real audio flows through a media element --
+    // `player/mediaSession.ts`'s `needsMediaStreamRoute()` decides this is
+    // needed and `PlayerContext` passes it in as `routeThroughMediaStream`.
+    // This is the exact route that earns NO media session on Firefox (see
+    // the test above and `mediaSession.ts`'s module docstring) -- the two
+    // are mutually exclusive per context, never both at once.
+    describe("routeThroughMediaStream: true (M9 -- Chrome-on-Android)", () => {
+      it("connects the master gain to a MediaStreamAudioDestinationNode instead of ctx.destination, and getMediaStream() exposes its stream", () => {
+        const streamEngine = new AudioEngine({
+          ctxFactory: () => ctx as unknown as AudioContext,
+          hasMoreAfter: () => false,
+          routeThroughMediaStream: true,
+        });
+        streamEngine.schedule({ id: "c1" }, fakeBuffer(2), 0);
+        streamEngine.play();
+
+        expect(ctx.createdMediaStreamDests.length).toBe(1);
+        expect(ctx.createdGains[0].connectedTo).toEqual([ctx.createdMediaStreamDests[0]]);
+        // NOT also connected to ctx.destination -- a fan-out to both would
+        // double-play (audible echo) on any browser where the media
+        // element is ALSO genuinely audible.
+        expect(ctx.createdGains[0].connectedTo).not.toContain(ctx.destination);
+        expect(streamEngine.getMediaStream()).toBe(ctx.createdMediaStreamDests[0].stream);
+      });
+
+      it("getMediaStream() reverts to null once the engine is destroyed", () => {
+        const streamEngine = new AudioEngine({
+          ctxFactory: () => ctx as unknown as AudioContext,
+          hasMoreAfter: () => false,
+          routeThroughMediaStream: true,
+        });
+        streamEngine.schedule({ id: "c1" }, fakeBuffer(2), 0);
+        streamEngine.play();
+        expect(streamEngine.getMediaStream()).not.toBeNull();
+
+        streamEngine.destroy();
+        expect(streamEngine.getMediaStream()).toBeNull();
+      });
+
+      it("falls back to ctx.destination when the runtime doesn't support createMediaStreamDestination -- never throws", () => {
+        ctx.supportsMediaStreamDestination = false;
+        const streamEngine = new AudioEngine({
+          ctxFactory: () => ctx as unknown as AudioContext,
+          hasMoreAfter: () => false,
+          routeThroughMediaStream: true,
+        });
+        expect(() => {
+          streamEngine.schedule({ id: "c1" }, fakeBuffer(2), 0);
+          streamEngine.play();
+        }).not.toThrow();
+
+        expect(ctx.createdMediaStreamDests.length).toBe(0);
+        expect(ctx.createdGains[0].connectedTo).toEqual([ctx.destination]);
+        expect(streamEngine.getMediaStream()).toBeNull();
+      });
     });
   });
 

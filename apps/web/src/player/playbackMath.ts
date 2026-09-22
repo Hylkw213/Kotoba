@@ -73,6 +73,102 @@ export function walkSeekOffset(
   return { chunkId: ordered[idx], offsetS: Math.max(0, targetOffset) };
 }
 
+export interface WholeDocumentPosition {
+  /** Whole-document duration estimate, wall-clock (post-speed) seconds. */
+  durationS: number;
+  /** Elapsed wall-clock seconds from the start of the document to the
+   * current chunk + intra-chunk offset. */
+  positionS: number;
+}
+
+/**
+ * Whole-document duration + elapsed position (M9), for feeding
+ * `mediaPositionStateFor` below so the OS lock screen reports "where am I
+ * in the book" instead of "where am I in this ~10s chunk" (the M9 bug: the
+ * chunk restarting every few seconds made the scrubber meaningless, and on
+ * Android is suspected to have made Chrome treat playback as a rapid
+ * string of separate short tracks rather than one long one).
+ *
+ * `chunkDurationsBaseSpeedS` is `useAudioStore().chunkDurationsS` --
+ * per-chunk durations at 1.0x, fetched from `GET .../audio/durations` and
+ * indexed by position in the document's chunk list (`null` for a chunk not
+ * yet synthesized). This is the SAME array `PlayerBar.tsx`'s `computeClock`
+ * uses for the in-app "elapsed / total" clock, so whenever both have the
+ * same data, the lock-screen numbers this produces agree with the ones the
+ * user can already see on screen.
+ *
+ * This is deliberately a SEPARATE, simpler implementation from
+ * `computeClock`, not a shared call into it: `computeClock` lives in
+ * `components/PlayerBar.tsx`, which itself imports from this module's
+ * sibling `PlayerContext.tsx` (`usePlayer`/`PlayerApi`) -- importing
+ * `computeClock` back into `player/` would create a real circular module
+ * dependency AND invert the framework-agnostic player layer's dependency
+ * on a UI component, which is exactly the "component -> player-internals
+ * layering inversion" the comment this replaces already called out for
+ * exactly this reason. This task's file-ownership rules also keep
+ * `PlayerBar.tsx` off limits to extract a shared core out of. So: no WPM
+ * fallback here (unlike `computeClock`, which estimates unknown chunks at
+ * 155 WPM when fewer than 20 durations are known) -- if there is at least
+ * one known duration, every unknown chunk is estimated at the average of
+ * the known ones (the same idea as `computeClock`'s "plenty of known
+ * chunks" branch, just without its 20-chunk threshold); if NONE are known
+ * yet, this returns `null` rather than guess from word count alone --
+ * per the M9 brief, an absent number (the OS just shows no
+ * duration/scrubber) is better than a confidently wrong one. In practice a
+ * document a user is actively listening to has usually already been
+ * synthesized at least well ahead of the playhead (M7's offline flow
+ * downloads a FULLY synthesized book before it's ever played at all), so
+ * `chunkDurationsBaseSpeedS` usually has few or no gaps and this returns
+ * (close to) the exact real total -- the WPM fallback `computeClock` needs
+ * for a freshly-opened, still-synthesizing document matters far less here.
+ *
+ * If a future change needs these two to be pixel-identical, the right fix
+ * is extracting `computeClock`'s core into this file and having
+ * `PlayerBar.tsx` call it instead of defining its own -- not available
+ * under this change's file-ownership constraints.
+ */
+export function wholeDocumentPositionState(
+  chunkDurationsBaseSpeedS: readonly (number | null)[] | null | undefined,
+  chunkIndex: number,
+  offsetS: number,
+  speed: number,
+): WholeDocumentPosition | null {
+  if (!chunkDurationsBaseSpeedS || chunkDurationsBaseSpeedS.length === 0) return null;
+  if (!Number.isInteger(chunkIndex) || chunkIndex < 0 || chunkIndex >= chunkDurationsBaseSpeedS.length) return null;
+  const effectiveSpeed = speed > 0 && Number.isFinite(speed) ? speed : 1;
+
+  const isKnown = (d: number | null | undefined): d is number =>
+    d !== null && d !== undefined && Number.isFinite(d) && d >= 0;
+
+  let knownSum = 0;
+  let knownCount = 0;
+  for (const d of chunkDurationsBaseSpeedS) {
+    if (isKnown(d)) {
+      knownSum += d;
+      knownCount++;
+    }
+  }
+  if (knownCount === 0) return null; // nothing real to report yet -- see docstring
+
+  const avgKnownS = knownSum / knownCount;
+  let totalBaseS = 0;
+  let elapsedBaseS = 0;
+  for (let i = 0; i < chunkDurationsBaseSpeedS.length; i++) {
+    const d = chunkDurationsBaseSpeedS[i];
+    const durS = isKnown(d) ? d : avgKnownS;
+    totalBaseS += durS;
+    if (i < chunkIndex) elapsedBaseS += durS;
+  }
+
+  const totalS = totalBaseS / effectiveSpeed;
+  const currentD = chunkDurationsBaseSpeedS[chunkIndex];
+  const currentWallClockS = (isKnown(currentD) ? currentD : avgKnownS) / effectiveSpeed;
+  const clampedOffsetS = Math.min(Math.max(offsetS, 0), currentWallClockS);
+  const positionS = Math.min(elapsedBaseS / effectiveSpeed + clampedOffsetS, totalS);
+
+  return { durationS: totalS, positionS };
+}
+
 export interface MediaPositionState {
   duration: number;
   position: number;

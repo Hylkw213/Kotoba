@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { mediaPositionStateFor, rescaleSeekOffsetS, walkSeekOffset } from "./playbackMath";
+import {
+  mediaPositionStateFor,
+  rescaleSeekOffsetS,
+  walkSeekOffset,
+  wholeDocumentPositionState,
+} from "./playbackMath";
 
 describe("rescaleSeekOffsetS (M8.3: speed-only settings change resumes in place)", () => {
   it("scales an offset from the old rate's stretched-time units to the new rate's", () => {
@@ -101,5 +106,61 @@ describe("mediaPositionStateFor (Media Session position state)", () => {
     expect(mediaPositionStateFor(undefined, 2)).toBeNull();
     expect(mediaPositionStateFor(0, 2)).toBeNull();
     expect(mediaPositionStateFor(-1, 2)).toBeNull();
+  });
+});
+
+describe("wholeDocumentPositionState (M9: whole-document duration/position for Media Session)", () => {
+  it("sums real per-chunk durations for the elapsed prefix, current-chunk offset, and total", () => {
+    const durations = [10, 10, 10, 10];
+    const r = wholeDocumentPositionState(durations, 1, 3, 1);
+    // 1 full chunk (10s) elapsed before chunk index 1, plus 3s into it.
+    expect(r).toEqual({ durationS: 40, positionS: 13 });
+  });
+
+  it("divides both duration and position by speed -- audio reaching the OS is at base-speed durations, but offsetS is already wall-clock", () => {
+    const durations = [10, 10, 10, 10];
+    const r = wholeDocumentPositionState(durations, 1, 3, 2);
+    // Base-speed elapsed prefix (10s) becomes 5s wall-clock at 2x, plus the
+    // (already wall-clock) 3s offset into the current chunk = 8s. Total
+    // 40s of base audio becomes 20s wall-clock at 2x.
+    expect(r).toEqual({ durationS: 20, positionS: 8 });
+  });
+
+  it("fills unknown (null) chunks with the average of the known ones, both for the total and the elapsed prefix", () => {
+    const r = wholeDocumentPositionState([10, null, 10], 2, 1, 1);
+    // Unknown chunk (index 1) estimated at the known average (10s), so
+    // total = 10+10+10 = 30 and the elapsed prefix (chunks 0-1) = 10+10 = 20.
+    expect(r).toEqual({ durationS: 30, positionS: 21 });
+  });
+
+  it("returns null (not a guessed number) when NO chunk duration is known yet", () => {
+    expect(wholeDocumentPositionState([null, null], 0, 0, 1)).toBeNull();
+  });
+
+  it("returns null when durations are missing/empty entirely", () => {
+    expect(wholeDocumentPositionState(null, 0, 0, 1)).toBeNull();
+    expect(wholeDocumentPositionState(undefined, 0, 0, 1)).toBeNull();
+    expect(wholeDocumentPositionState([], 0, 0, 1)).toBeNull();
+  });
+
+  it("returns null for a chunk index outside the durations array, rather than guessing", () => {
+    expect(wholeDocumentPositionState([10], 5, 0, 1)).toBeNull();
+    expect(wholeDocumentPositionState([10], -1, 0, 1)).toBeNull();
+  });
+
+  it("clamps an over-large offset to the current chunk's own wall-clock duration", () => {
+    const r = wholeDocumentPositionState([5], 0, 100, 1);
+    expect(r).toEqual({ durationS: 5, positionS: 5 });
+  });
+
+  it("clamps a negative offset to 0 rather than reporting a position before the chunk started", () => {
+    const r = wholeDocumentPositionState([10], 0, -5, 1);
+    expect(r).toEqual({ durationS: 10, positionS: 0 });
+  });
+
+  it("treats a non-finite or non-positive speed as 1x, same tolerance as the rest of this module", () => {
+    const r = wholeDocumentPositionState([10], 0, 2, 0);
+    expect(r).toEqual({ durationS: 10, positionS: 2 });
+    expect(wholeDocumentPositionState([10], 0, 2, NaN)).toEqual({ durationS: 10, positionS: 2 });
   });
 });

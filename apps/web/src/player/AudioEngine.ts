@@ -123,6 +123,30 @@ export interface AudioEngineOptions {
    * caller (Prefetcher/controller) should prioritize decoding it and then
    * call `schedule()` once it's ready. */
   onNeedChunk?: (chunkId: string) => void;
+  /** M9: route the master gain into a `MediaStreamAudioDestinationNode`
+   * instead of straight to `ctx.destination`, so `player/mediaSession.ts`
+   * can play this engine's REAL output through its anchor `<audio>`
+   * element (via `getMediaStream()` + that module's `setStream()`) rather
+   * than a generated inaudible clip.
+   *
+   * This class has no platform opinion of its own — same as everywhere
+   * else it stays framework/DOM-free beyond the injected `AudioContext` —
+   * it just does whatever it's told. The decision of WHICH way to route
+   * belongs to `player/mediaSession.ts`'s `needsMediaStreamRoute()`, which
+   * `PlayerContext` reads once and passes in here as this flag. See that
+   * function's docstring, and `_ensureCtx()` below, for why this is a real
+   * per-browser decision and not a constant: Firefox earns no media
+   * session at all for a MediaStream-backed element (measured — this is
+   * why `dd4cd57` moved this class OFF the MediaStream route in the first
+   * place), while Chrome on Android suspends the whole `AudioContext` the
+   * instant the screen locks unless real audio is flowing through a media
+   * element — the exact route that buys nothing on Firefox is what Chrome
+   * needs to keep playing at all. Both are real, both are measured/
+   * reported against a real device, and neither is going away — this flag
+   * is the seam that lets both stay true. Defaults to `false` (the plain,
+   * maximally-compatible path) so every existing caller that doesn't pass
+   * it keeps today's behavior byte-for-byte. */
+  routeThroughMediaStream?: boolean;
 }
 
 const LEAD_S = 0.05;
@@ -131,6 +155,10 @@ const EPS = 1e-6;
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private gainNode: GainNode | null = null;
+  /** Only created when `opts.routeThroughMediaStream` is true AND the
+   * runtime supports `createMediaStreamDestination` — see `_ensureCtx()`.
+   * `null` otherwise, including on the plain `ctx.destination` route. */
+  private mediaStreamDest: MediaStreamAudioDestinationNode | null = null;
   private gainValue = 1;
   private entries: Entry[] = [];
   private timeline = new Map<string, ChunkTiming>();
@@ -168,18 +196,54 @@ export class AudioEngine {
       // been created so far.
       this.gainNode = this.ctx.createGain();
       this.gainNode.gain.value = this.gainValue;
-      // Straight to the speakers. An earlier revision routed this to a
-      // `MediaStreamAudioDestinationNode` instead, so `player/
-      // mediaSession.ts` could play the engine's real output through a
-      // hidden `<audio>` element and thereby earn an OS media session --
-      // but Firefox grants NO media session to a MediaStream-backed
-      // element (measured on this machine; see that file's docstring), so
-      // it cost the media session it was meant to buy. The anchor element
-      // over there is what earns it now, and this goes back to the plain,
-      // reliable output path.
-      this.gainNode.connect(this.ctx.destination);
+      // EXACTLY ONE of these two branches runs — never both, or the two
+      // outputs would double-play (an audible echo) whenever the
+      // MediaStream one is ALSO genuinely audible. See
+      // `AudioEngineOptions.routeThroughMediaStream`'s docstring for the
+      // full cross-browser reasoning; this is just the two branches it
+      // decides between:
+      if (this.opts.routeThroughMediaStream && typeof this.ctx.createMediaStreamDestination === "function") {
+        // M9 / Chrome-on-Android route: `player/mediaSession.ts` plays
+        // this stream through its anchor `<audio>` element, which is what
+        // keeps the underlying `AudioContext` alive once the screen locks
+        // (this class has no visibility/lock-state awareness of its own —
+        // routing the real output through a genuinely-playing media
+        // element is what earns that survival from the browser, not
+        // anything this class does directly). Feature-detected: a runtime
+        // without `createMediaStreamDestination` (some non-standard/old
+        // `AudioContext` shim used in tests) falls through to the plain
+        // path below instead of throwing.
+        this.mediaStreamDest = this.ctx.createMediaStreamDestination();
+        this.gainNode.connect(this.mediaStreamDest);
+      } else {
+        // Straight to the speakers — the plain, reliable, and (absent the
+        // M9 flag above) still the DEFAULT path. An earlier revision
+        // routed every engine through a `MediaStreamAudioDestinationNode`
+        // unconditionally, so `player/mediaSession.ts` could play the
+        // engine's real output through a hidden `<audio>` element and
+        // thereby earn an OS media session — but Firefox grants NO media
+        // session to a MediaStream-backed element (measured on this
+        // machine; see that file's docstring), so on Firefox it cost the
+        // media session it was meant to buy while adding a whole extra
+        // node in the audio graph for nothing. That revision (`dd4cd57`)
+        // moved everyone back to this path and the anchor element earned
+        // the session instead. M9 (Chrome suspending the whole
+        // `AudioContext` across a locked screen) restored the OTHER route
+        // above, but only for the browsers measured/reported to need it —
+        // this remains the default for everyone else, Firefox included.
+        this.gainNode.connect(this.ctx.destination);
+      }
     }
     return this.ctx;
+  }
+
+  /** The live `MediaStream` carrying this engine's actual audio output on
+   * the M9 MediaStream route, or `null` if that route isn't active (the
+   * plain `ctx.destination` route — the default — or no context created
+   * yet). `player/mediaSession.ts`'s `setStream()` plays this through its
+   * anchor `<audio>` element — see `_ensureCtx()`'s docstring for why. */
+  getMediaStream(): MediaStream | null {
+    return this.mediaStreamDest?.stream ?? null;
   }
 
   /** Master volume, 0-1 — applied to the current context's `GainNode`
@@ -474,6 +538,7 @@ export class AudioEngine {
     }
     this.ctx = null;
     this.gainNode = null;
+    this.mediaStreamDest = null;
     this._setState("idle");
   }
 }
