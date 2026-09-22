@@ -450,6 +450,65 @@ describe("AudioEngine", () => {
     expect(engine.currentPosition()?.chunkId).toBe("c2");
   });
 
+  describe("buffering underruns", () => {
+    /** Real Web Audio semantics: a source whose `when` is already behind
+     * `ctx.currentTime` starts as soon as possible and plays in full, so
+     * it finishes `currentTime - when` later than the schedule assumed. */
+    const realEnd = (src: FakeSourceNode, scheduledAtNow: number, duration: number) =>
+      Math.max(src.startCalls[0].when, scheduledAtNow) + duration;
+
+    it("re-anchors to the clock after a stall instead of chaining onto a start that has already gone by", () => {
+      engine = new AudioEngine({
+        ctxFactory: () => ctx as unknown as AudioContext,
+        hasMoreAfter: () => true,
+      });
+      engine.schedule({ id: "c1" }, fakeBuffer(10), 0);
+      engine.play();
+      expect(ctx.createdSources[0].startCalls).toEqual([{ when: 0.05, offset: 0 }]);
+
+      // c1 runs out and the next chunk takes 8s to arrive (slow synthesis).
+      ctx.advance(10.05);
+      ctx.createdSources[0].fireEnded();
+      expect(engine.getState()).toBe("buffering");
+      ctx.advance(8);
+
+      engine.schedule({ id: "c2" }, fakeBuffer(10), 0);
+      // c2 must be scheduled from *now*, not from the 10.05 the schedule
+      // cursor was still sitting on.
+      expect(ctx.createdSources[1].startCalls[0].when).toBeCloseTo(18.1, 6);
+      const c2End = realEnd(ctx.createdSources[1], 18.05, 10);
+
+      // The chunk after it arrives promptly -- it must land after c2 is
+      // really done, not 8s on top of it.
+      ctx.advance(1);
+      engine.schedule({ id: "c3" }, fakeBuffer(10), 0);
+      expect(ctx.createdSources[2].startCalls[0].when).toBeGreaterThanOrEqual(c2End);
+    });
+
+    it("keeps the timeline (and so currentPosition) honest about a late-started chunk", () => {
+      engine = new AudioEngine({
+        ctxFactory: () => ctx as unknown as AudioContext,
+        hasMoreAfter: () => true,
+      });
+      engine.schedule({ id: "c1" }, fakeBuffer(4), 0);
+      engine.play();
+      ctx.advance(4.05);
+      ctx.createdSources[0].fireEnded();
+      ctx.advance(6); // stall
+
+      engine.schedule({ id: "c2" }, fakeBuffer(4), 0);
+      ctx.advance(1.05); // 1s into c2's real audio
+      expect(engine.currentPosition()).toEqual({ chunkId: "c2", offsetS: 1 });
+    });
+
+    it("still applies gap_before_ms normally when the schedule is keeping up", () => {
+      engine.schedule({ id: "c1" }, fakeBuffer(10), 0);
+      engine.play();
+      engine.schedule({ id: "c2" }, fakeBuffer(10), 400);
+      expect(ctx.createdSources[1].startCalls[0].when).toBeCloseTo(0.05 + 10 + 0.4, 6);
+    });
+  });
+
   it("ignores a stale onended from a source stopped by an intervening seek", () => {
     const needed: string[] = [];
     engine = new AudioEngine({

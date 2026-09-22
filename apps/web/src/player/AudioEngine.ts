@@ -32,6 +32,21 @@
  * `entries` and asks the caller (via `onNeedChunk`) to fetch/decode that
  * chunk — playback actually restarts once `schedule()` delivers it.
  *
+ * Underruns
+ * ----------
+ * `nextStart` is a pure schedule-time cursor, and it can fall behind
+ * `ctx.currentTime` whenever the schedule runs dry: the tail chunk ends,
+ * `_handleEnded` goes to `buffering`, and the next chunk only arrives
+ * from the Prefetcher some seconds later (slow synthesis, a cold cache, a
+ * flaky network). Web Audio starts a source whose `when` is already in
+ * the past immediately and plays it whole, so that late chunk sounds
+ * `stall` seconds later than the schedule thinks it does -- and every
+ * chunk chained after it would be started `stall` seconds before the
+ * previous one actually finishes, i.e. permanently talking over itself
+ * at every boundary until the next seek. `_startEntry` therefore clamps
+ * every start to `ctx.currentTime + LEAD_S`, which re-anchors the cursor
+ * to the real clock as soon as playback catches up with it.
+ *
  * Seek generations
  * -----------------
  * A chunk requested via `onNeedChunk` (a seek/resume target, or an
@@ -265,7 +280,16 @@ export class AudioEngine {
   private _startEntry(entry: Entry, innerOffsetS: number, isAnchor: boolean): void {
     const ctx = this._ensureCtx();
     const gapS = isAnchor ? 0 : entry.gapBeforeMs / 1000;
-    const startAt = this.nextStart + gapS;
+    // Never schedule into the past -- see the module docstring's
+    // "Underruns" section. `nextStart` is where the schedule *believes*
+    // the previous chunk ended; after a buffering stall that moment has
+    // already gone by, and a source started with a `when` behind
+    // `ctx.currentTime` sounds immediately and in full, so chaining off
+    // the stale cursor would start this chunk on top of the one still
+    // playing. Clamping re-anchors the cursor to the real clock, which
+    // also keeps `timeline` (and so the Highlighter and
+    // `currentPosition()`) honest about when this chunk is audible.
+    const startAt = Math.max(this.nextStart + gapS, ctx.currentTime + LEAD_S);
     const source = ctx.createBufferSource();
     source.buffer = entry.buffer;
     source.connect(this.gainNode ?? ctx.destination);
