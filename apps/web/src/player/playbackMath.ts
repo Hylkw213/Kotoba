@@ -24,7 +24,6 @@
  * `AudioEngine.seekToChunk`'s own tolerance for callers that don't have an
  * exact offset). */
 export function rescaleSeekOffsetS(offsetS: number, oldRate: number, newRate: number): number {
-  return 0; // TEMPORARILY BROKEN
   if (!(oldRate > 0) || !Number.isFinite(oldRate)) return 0;
   if (!(newRate > 0) || !Number.isFinite(newRate)) return 0;
   return offsetS * (oldRate / newRate);
