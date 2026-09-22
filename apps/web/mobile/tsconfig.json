@@ -1,0 +1,41 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "useDefineForClassFields": true,
+    // "WebWorker" added alongside "DOM" (not swapped for it) specifically
+    // so `sw.test.ts` typechecks: it dynamically imports `./sw` to
+    // exercise the real service worker, and TypeScript follows that
+    // import into `sw.ts`'s types regardless of this config's
+    // `"exclude": ["sw.ts"]` -- `exclude` only stops a file from being
+    // auto-discovered by the `include` glob, not from being pulled in by
+    // another included file's import (see `sw.ts`'s ambient
+    // `ServiceWorkerGlobalScope`/`self` usage, which otherwise doesn't
+    // exist under a DOM-only `lib`). `skipLibCheck` (already on) is what
+    // keeps DOM's and WebWorker's own overlapping ambient declarations
+    // (both declare a global `self`, `fetch`, etc., with slightly
+    // different types) from erroring against EACH OTHER -- it does not
+    // weaken checking of this repo's own code. `sw.ts` itself still only
+    // needs to satisfy this config's rules through its `sw.test.ts`
+    // consumer; `mobile/tsconfig.sw.json` (WebWorker-only, no DOM) remains
+    // the authoritative, narrower gate for `sw.ts`'s own source.
+    "lib": ["ES2022", "DOM", "DOM.Iterable", "WebWorker"],
+    "module": "ESNext",
+    "skipLibCheck": true,
+
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "isolatedModules": true,
+    "moduleDetection": "force",
+    "noEmit": true,
+    "jsx": "react-jsx",
+
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+
+    "types": ["vitest/globals", "node"]
+  },
+  "include": ["**/*.ts", "**/*.tsx"],
+  "exclude": ["sw.ts"]
+}
