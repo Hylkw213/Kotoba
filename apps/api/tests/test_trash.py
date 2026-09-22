@@ -1,0 +1,152 @@
+"""`app/services/trash.py`'s purge job: removes a document once it's sat
+soft-deleted (`documents.deleted_at`, see `DELETE /api/docs/{id}` in
+routers/documents.py) past `TRASH_RETENTION_DAYS`, leaves one still within
+the window alone, and — for a library import — actually deletes the
+source file off the (temp, fixture) library folder while leaving
+`library_ignored` untouched so a later sync doesn't bring it back.
+"""
+
+from __future__ import annotations
+
+import datetime
+import shutil
+
+from app.config import get_docs_dir
+from app.services import trash
+from tests.conftest import OUTLINE_PDF
+from tests.test_documents import _poll_status
+from tests.test_library import fake_extraction  # noqa: F401 -- pytest fixture
+
+
+def _iso(delta: datetime.timedelta) -> str:
+    return (datetime.datetime.now(datetime.timezone.utc) + delta).isoformat()
+
+
+async def _upload_and_delete(client) -> str:
+    with OUTLINE_PDF.open("rb") as f:
+        r = await client.post("/api/docs", files={"file": ("outline.pdf", f, "application/pdf")})
+    doc_id = r.json()["id"]
+    await _poll_status(client, doc_id)
+    r = await client.delete(f"/api/docs/{doc_id}")
+    assert r.status_code == 204
+    return doc_id
+
+
+async def _backdate(client, doc_id: str, *, days_ago: float) -> None:
+    db = client.app.state.db
+    await db.execute(
+        "UPDATE documents SET deleted_at = ? WHERE id = ?",
+        (_iso(-datetime.timedelta(days=days_ago)), doc_id),
+    )
+    await db.commit()
+
+
+async def test_purge_expired_removes_only_documents_past_retention(client):
+    expired_id = await _upload_and_delete(client)
+    await _backdate(client, expired_id, days_ago=trash.TRASH_RETENTION_DAYS + 1)
+
+    recent_id = await _upload_and_delete(client)
+    # Left at "just now" (the default DELETE sets) -- well within the window.
+
+    result = await trash.purge_expired(client.app)
+    assert result.purged == 1
+    assert result.errors == 0
+
+    docs_dir = get_docs_dir()
+    assert not (docs_dir / expired_id).exists()
+    assert (docs_dir / recent_id).exists()
+
+    db = client.app.state.db
+    cur = await db.execute("SELECT id FROM documents WHERE id = ?", (expired_id,))
+    assert await cur.fetchone() is None
+    cur = await db.execute("SELECT id FROM documents WHERE id = ?", (recent_id,))
+    assert await cur.fetchone() is not None
+
+    r = await client.get("/api/docs/trash")
+    trashed_ids = {d["id"] for d in r.json()}
+    assert expired_id not in trashed_ids
+    assert recent_id in trashed_ids
+
+
+async def test_purge_expired_respects_exact_retention_boundary(client):
+    """A document that's exactly at the cutoff (not yet past it) survives
+    this purge tick -- `<=` in the query means "past or at the deadline",
+    so nudge just inside the window to prove the boundary isn't off by a
+    day in the wrong direction."""
+    doc_id = await _upload_and_delete(client)
+    await _backdate(client, doc_id, days_ago=trash.TRASH_RETENTION_DAYS - 0.01)
+
+    result = await trash.purge_expired(client.app)
+    assert result.purged == 0
+    assert (get_docs_dir() / doc_id).exists()
+
+
+async def test_purge_expired_removes_library_source_file(client, monkeypatch, tmp_path, fake_extraction):
+    library_root = tmp_path / "my-library"
+    library_root.mkdir()
+    shutil.copy(OUTLINE_PDF, library_root / "outline.pdf")
+
+    monkeypatch.setenv("HOST_HOME", str(tmp_path))
+    r = await client.put("/api/settings", json={"library_folder_path": str(library_root)})
+    assert r.status_code == 200, r.text
+
+    r = await client.post("/api/library/sync")
+    assert r.status_code == 200, r.text
+    assert r.json()["imported"] == 1
+
+    r = await client.get("/api/docs")
+    doc = next(d for d in r.json() if d["library_book_id"] == "outline.pdf")
+    doc_id = doc["id"]
+
+    r = await client.delete(f"/api/docs/{doc_id}")
+    assert r.status_code == 204
+    await _backdate(client, doc_id, days_ago=trash.TRASH_RETENTION_DAYS + 1)
+
+    source_path = library_root / "outline.pdf"
+    assert source_path.exists(), "sanity: source file still there right after soft delete"
+
+    result = await trash.purge_expired(client.app)
+    assert result.purged == 1
+    assert result.errors == 0
+
+    assert not source_path.exists(), "purge should remove the library source file"
+    assert not (get_docs_dir() / doc_id).exists()
+
+    db = client.app.state.db
+    cur = await db.execute("SELECT * FROM library_ignored WHERE library_book_id = ?", ("outline.pdf",))
+    assert await cur.fetchone() is not None, "library_ignored must outlive the purge"
+
+    # A resync must not bring the purged book back.
+    r = await client.post("/api/library/sync")
+    assert r.status_code == 200, r.text
+    r = await client.get("/api/docs")
+    assert all(d.get("library_book_id") != "outline.pdf" for d in r.json())
+
+
+async def test_purge_expired_tolerates_missing_library_source_file(client, monkeypatch, tmp_path, fake_extraction):
+    """The source file may already be gone by the time the purge gets to
+    it (removed by hand outside Kotoba) -- that must not stop the
+    document's own DB rows / dir from being cleaned up."""
+    library_root = tmp_path / "my-library"
+    library_root.mkdir()
+    shutil.copy(OUTLINE_PDF, library_root / "outline.pdf")
+
+    monkeypatch.setenv("HOST_HOME", str(tmp_path))
+    r = await client.put("/api/settings", json={"library_folder_path": str(library_root)})
+    assert r.status_code == 200, r.text
+    r = await client.post("/api/library/sync")
+    assert r.status_code == 200, r.text
+
+    r = await client.get("/api/docs")
+    doc_id = next(d for d in r.json() if d["library_book_id"] == "outline.pdf")["id"]
+
+    r = await client.delete(f"/api/docs/{doc_id}")
+    assert r.status_code == 204
+    await _backdate(client, doc_id, days_ago=trash.TRASH_RETENTION_DAYS + 1)
+
+    (library_root / "outline.pdf").unlink()
+
+    result = await trash.purge_expired(client.app)
+    assert result.purged == 1
+    assert result.errors == 0
+    assert not (get_docs_dir() / doc_id).exists()

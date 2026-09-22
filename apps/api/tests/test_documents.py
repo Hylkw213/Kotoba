@@ -85,9 +85,12 @@ async def test_upload_extract_text_chunks_delete(client):
     r = await client.get(f"/api/docs/{doc_id}")
     assert r.status_code == 404
 
+    # Soft delete: the doc disappears from every normal lookup, but its
+    # data isn't actually gone yet -- see test_delete_is_soft_and_
+    # restorable / test_trash.py for the full recycle-bin lifecycle.
     from app.config import get_docs_dir
 
-    assert not (get_docs_dir() / doc_id).exists()
+    assert (get_docs_dir() / doc_id).exists()
 
 
 async def test_upload_rejects_non_pdf(client):
@@ -112,8 +115,11 @@ async def test_text_and_chunks_409_before_ready(client):
     await _poll_status(client, doc_id)
 
 
-async def test_delete_document_returns_204_and_deletes_dir(client):
-    """Test that DELETE /api/docs/{id} returns 204 and removes the directory."""
+async def test_delete_is_soft_and_restorable(client):
+    """DELETE /api/docs/{id} is a soft delete: the directory and DB row
+    stick around (real removal is `app/services/trash.py`'s purge job's
+    job, see test_trash.py), the doc disappears from `GET /api/docs` but
+    shows up in `GET /api/docs/trash`, and `POST .../restore` undoes it."""
     from app.config import get_docs_dir
 
     with OUTLINE_PDF.open("rb") as f:
@@ -123,22 +129,50 @@ async def test_delete_document_returns_204_and_deletes_dir(client):
     assert r.status_code == 201
     doc_id = r.json()["id"]
 
-    # Wait for extraction to finish so the directory is fully set up
     await _poll_status(client, doc_id)
 
     doc_dir = get_docs_dir() / doc_id
     assert doc_dir.exists(), "document directory should exist before delete"
 
-    # Delete the document
     r = await client.delete(f"/api/docs/{doc_id}")
     assert r.status_code == 204
 
-    # Verify the directory is gone
-    assert not doc_dir.exists(), "document directory should be deleted"
+    assert doc_dir.exists(), "soft delete must not remove the directory"
 
-    # Verify the document is no longer in the DB
     r = await client.get(f"/api/docs/{doc_id}")
     assert r.status_code == 404
+
+    r = await client.get("/api/docs")
+    assert all(d["id"] != doc_id for d in r.json())
+
+    r = await client.get("/api/docs/trash")
+    assert r.status_code == 200
+    trashed = next(d for d in r.json() if d["id"] == doc_id)
+    assert trashed["deleted_at"] is not None
+
+    r = await client.post(f"/api/docs/{doc_id}/restore")
+    assert r.status_code == 200
+    assert r.json()["deleted_at"] is None
+
+    r = await client.get(f"/api/docs/{doc_id}")
+    assert r.status_code == 200
+
+    r = await client.get("/api/docs/trash")
+    assert all(d["id"] != doc_id for d in r.json())
+
+
+async def test_restore_404s_for_unknown_doc_and_400s_for_non_deleted(client):
+    r = await client.post("/api/docs/doc-does-not-exist/restore")
+    assert r.status_code == 404
+
+    with OUTLINE_PDF.open("rb") as f:
+        r = await client.post(
+            "/api/docs", files={"file": ("outline.pdf", f, "application/pdf")}
+        )
+    doc_id = r.json()["id"]
+
+    r = await client.post(f"/api/docs/{doc_id}/restore")
+    assert r.status_code == 400
 
 
 async def test_title_is_updated_from_pdf_metadata_after_extraction(client):

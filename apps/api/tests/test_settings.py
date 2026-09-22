@@ -194,7 +194,7 @@ async def test_settings_migration_adds_row_to_existing_db(tmp_path):
     try:
         cur = await conn.execute("PRAGMA user_version")
         (version,) = await cur.fetchone()
-        assert version == SCHEMA_VERSION == 9
+        assert version == SCHEMA_VERSION
 
         cur = await conn.execute("SELECT * FROM settings WHERE id = 1")
         row = await cur.fetchone()
@@ -264,7 +264,7 @@ async def test_settings_migration_adds_gpu_mode_to_v4_db(tmp_path):
     try:
         cur = await conn.execute("PRAGMA user_version")
         (version,) = await cur.fetchone()
-        assert version == SCHEMA_VERSION == 9
+        assert version == SCHEMA_VERSION
 
         cur = await conn.execute("SELECT default_voice_id, gpu_mode, vram_reserve_mb FROM settings WHERE id = 1")
         row = await cur.fetchone()

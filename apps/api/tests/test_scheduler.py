@@ -1449,3 +1449,25 @@ async def test_gating_background_synthesis_flag_serves_unplayed_doc(data_dir, tm
         assert job is not None and job["doc"]["id"] == "doc-1"
     finally:
         await db.close()
+
+
+async def test_gating_soft_deleted_doc_gets_no_jobs(data_dir, tmp_path, monkeypatch):
+    """A doc sitting in the trash (`deleted_at` set -- see `DELETE
+    /api/docs/{id}` in routers/documents.py) must not keep burning GPU
+    time, whether it's opted into background synthesis or was mid-play
+    when it got deleted."""
+    chunks = [make_chunk(i) for i in range(3)]
+    write_doc_files("doc-1", chunks)
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1", background_synthesis=True)
+        monkeypatch.setattr(sched, "retarget", lambda doc_id: None)
+        sched.resume("doc-1")
+
+        await db.execute("UPDATE documents SET deleted_at = ? WHERE id = ?", ("2020-01-01T00:00:00+00:00", "doc-1"))
+        await db.commit()
+
+        assert await sched._next_job("kokoro", set()) is None
+    finally:
+        await db.close()
