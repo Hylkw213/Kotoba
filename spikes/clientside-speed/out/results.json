@@ -1,0 +1,418 @@
+[
+  {
+    "chunk": "chunk-00003",
+    "rate": 1.25,
+    "sampleRate": 48000,
+    "srcDurationS": 3.593958,
+    "idealDurationS": 2.8751664000000003,
+    "ffDurationS": 2.892125,
+    "jsDurationS": 2.8699583333333334,
+    "ffErrMs": 16.958599999999713,
+    "jsErrMs": -5.208066666666955,
+    "drift": {
+      "start": {
+        "lagMs": 4.104166666666667,
+        "correlation": 0.6103383413725884
+      },
+      "middle": {
+        "lagMs": 3.625,
+        "correlation": 0.9513858148352425
+      },
+      "end": {
+        "lagMs": -6.395833333333333,
+        "correlation": 0.9101206213061429
+      }
+    },
+    "stretchMs": 23.236992000000043
+  },
+  {
+    "chunk": "chunk-00003",
+    "rate": 1.5,
+    "sampleRate": 48000,
+    "srcDurationS": 3.593958,
+    "idealDurationS": 2.395972,
+    "ffDurationS": 2.399458,
+    "jsDurationS": 2.3916458333333335,
+    "ffErrMs": 3.4860000000001,
+    "jsErrMs": -4.32616666666652,
+    "drift": {
+      "start": {
+        "lagMs": -23.020833333333336,
+        "correlation": 0.3389176363701156
+      },
+      "middle": {
+        "lagMs": -0.8958333333333334,
+        "correlation": 0.9151575796590306
+      },
+      "end": {
+        "lagMs": -4.020833333333334,
+        "correlation": 0.8589121000542672
+      }
+    },
+    "stretchMs": 18.38499200000001
+  },
+  {
+    "chunk": "chunk-00003",
+    "rate": 1.75,
+    "sampleRate": 48000,
+    "srcDurationS": 3.593958,
+    "idealDurationS": 2.053690285714286,
+    "ffDurationS": 2.053167,
+    "jsDurationS": 2.0499791666666667,
+    "ffErrMs": -0.5232857142858371,
+    "jsErrMs": -3.711119047619338,
+    "drift": {
+      "start": {
+        "lagMs": -1.25,
+        "correlation": 0.39291349944687537
+      },
+      "middle": {
+        "lagMs": 17.895833333333332,
+        "correlation": 0.7755305459569423
+      },
+      "end": {
+        "lagMs": 18.8125,
+        "correlation": 0.8021785830485881
+      }
+    },
+    "stretchMs": 14.268055000000004
+  },
+  {
+    "chunk": "chunk-00003",
+    "rate": 2,
+    "sampleRate": 48000,
+    "srcDurationS": 3.593958,
+    "idealDurationS": 1.796979,
+    "ffDurationS": 1.802375,
+    "jsDurationS": 1.7937291666666666,
+    "ffErrMs": 5.395999999999956,
+    "jsErrMs": -3.249833333333507,
+    "drift": {
+      "start": {
+        "lagMs": 8.416666666666666,
+        "correlation": 0.4672875003189015
+      },
+      "middle": {
+        "lagMs": 16.375,
+        "correlation": 0.8341313904047668
+      },
+      "end": {
+        "lagMs": 16.854166666666668,
+        "correlation": 0.5885492193665942
+      }
+    },
+    "stretchMs": 13.160005000000638
+  },
+  {
+    "chunk": "chunk-00008",
+    "rate": 1.25,
+    "sampleRate": 48000,
+    "srcDurationS": 7.2325,
+    "idealDurationS": 5.786,
+    "ffDurationS": 5.78475,
+    "jsDurationS": 5.7807916666666666,
+    "ffErrMs": -1.2499999999997513,
+    "jsErrMs": -5.208333333333037,
+    "drift": {
+      "start": {
+        "lagMs": 4.645833333333333,
+        "correlation": 0.8165138469938147
+      },
+      "middle": {
+        "lagMs": 6.875,
+        "correlation": 0.7479153929624216
+      },
+      "end": {
+        "lagMs": -5.625,
+        "correlation": 0.8395550943129996
+      }
+    },
+    "stretchMs": 27.517493000000286
+  },
+  {
+    "chunk": "chunk-00008",
+    "rate": 1.5,
+    "sampleRate": 48000,
+    "srcDurationS": 7.2325,
+    "idealDurationS": 4.821666666666666,
+    "ffDurationS": 4.826208,
+    "jsDurationS": 4.817333333333333,
+    "ffErrMs": 4.541333333333952,
+    "jsErrMs": -4.3333333333333,
+    "drift": {
+      "start": {
+        "lagMs": -11.354166666666666,
+        "correlation": 0.7382285599414325
+      },
+      "middle": {
+        "lagMs": 5.979166666666666,
+        "correlation": 0.8250242229221183
+      },
+      "end": {
+        "lagMs": -14.75,
+        "correlation": 0.7731651342129036
+      }
+    },
+    "stretchMs": 22.753044000000045
+  },
+  {
+    "chunk": "chunk-00008",
+    "rate": 1.75,
+    "sampleRate": 48000,
+    "srcDurationS": 7.2325,
+    "idealDurationS": 4.132857142857143,
+    "ffDurationS": 4.134917,
+    "jsDurationS": 4.129145833333333,
+    "ffErrMs": 2.059857142857169,
+    "jsErrMs": -3.7113095238092697,
+    "drift": {
+      "start": {
+        "lagMs": 9.395833333333334,
+        "correlation": 0.72500154181843
+      },
+      "middle": {
+        "lagMs": 7.395833333333333,
+        "correlation": 0.8390073445573544
+      },
+      "end": {
+        "lagMs": -1.8125,
+        "correlation": 0.7475501989291418
+      }
+    },
+    "stretchMs": 20.953048000001218
+  },
+  {
+    "chunk": "chunk-00008",
+    "rate": 2,
+    "sampleRate": 48000,
+    "srcDurationS": 7.2325,
+    "idealDurationS": 3.61625,
+    "ffDurationS": 3.627125,
+    "jsDurationS": 3.613,
+    "ffErrMs": 10.874999999999968,
+    "jsErrMs": -3.249999999999975,
+    "drift": {
+      "start": {
+        "lagMs": -8.895833333333334,
+        "correlation": 0.5919616796439241
+      },
+      "middle": {
+        "lagMs": 18.104166666666668,
+        "correlation": 0.6407412229883419
+      },
+      "end": {
+        "lagMs": 10.729166666666666,
+        "correlation": 0.7321612410749857
+      }
+    },
+    "stretchMs": 21.32684100000006
+  },
+  {
+    "chunk": "chunk-00009",
+    "rate": 1.25,
+    "sampleRate": 48000,
+    "srcDurationS": 11.947792,
+    "idealDurationS": 9.5582336,
+    "ffDurationS": 9.568917,
+    "jsDurationS": 9.553041666666667,
+    "ffErrMs": 10.683400000001342,
+    "jsErrMs": -5.191933333332344,
+    "drift": {
+      "start": {
+        "lagMs": -9.0625,
+        "correlation": 0.789476551253456
+      },
+      "middle": {
+        "lagMs": 5.9375,
+        "correlation": 0.8257191631746847
+      },
+      "end": {
+        "lagMs": 3.1875,
+        "correlation": 0.9490245749466419
+      }
+    },
+    "stretchMs": 39.39263000000028
+  },
+  {
+    "chunk": "chunk-00009",
+    "rate": 1.5,
+    "sampleRate": 48000,
+    "srcDurationS": 11.947792,
+    "idealDurationS": 7.965194666666666,
+    "ffDurationS": 7.961958,
+    "jsDurationS": 7.960854166666667,
+    "ffErrMs": -3.2366666666661104,
+    "jsErrMs": -4.340499999999636,
+    "drift": {
+      "start": {
+        "lagMs": 12.145833333333334,
+        "correlation": 0.528787991332301
+      },
+      "middle": {
+        "lagMs": 17.958333333333332,
+        "correlation": 0.8014399620202781
+      },
+      "end": {
+        "lagMs": 19.020833333333336,
+        "correlation": 0.7680749216399221
+      }
+    },
+    "stretchMs": 35.067328000001
+  },
+  {
+    "chunk": "chunk-00009",
+    "rate": 1.75,
+    "sampleRate": 48000,
+    "srcDurationS": 11.947792,
+    "idealDurationS": 6.827309714285714,
+    "ffDurationS": 6.827417,
+    "jsDurationS": 6.823604166666667,
+    "ffErrMs": 0.1072857142858652,
+    "jsErrMs": -3.705547619047067,
+    "drift": {
+      "start": {
+        "lagMs": 6.895833333333334,
+        "correlation": 0.5674749400251594
+      },
+      "middle": {
+        "lagMs": -5.666666666666667,
+        "correlation": 0.7537164916777958
+      },
+      "end": {
+        "lagMs": 227,
+        "correlation": 0.4230683456394813
+      }
+    },
+    "stretchMs": 40.52786299999934
+  },
+  {
+    "chunk": "chunk-00009",
+    "rate": 2,
+    "sampleRate": 48000,
+    "srcDurationS": 11.947792,
+    "idealDurationS": 5.973896,
+    "ffDurationS": 5.97,
+    "jsDurationS": 5.970645833333333,
+    "ffErrMs": -3.8960000000001216,
+    "jsErrMs": -3.250166666666665,
+    "drift": {
+      "start": {
+        "lagMs": 3.895833333333333,
+        "correlation": 0.7832473113704694
+      },
+      "middle": {
+        "lagMs": 5.041666666666666,
+        "correlation": 0.7320505757961117
+      },
+      "end": {
+        "lagMs": 20.729166666666668,
+        "correlation": 0.8600893235555441
+      }
+    },
+    "stretchMs": 29.785499999998137
+  },
+  {
+    "chunk": "chunk-00013",
+    "rate": 1.25,
+    "sampleRate": 48000,
+    "srcDurationS": 17.921625,
+    "idealDurationS": 14.337299999999999,
+    "ffDurationS": 14.337875,
+    "jsDurationS": 14.332104166666667,
+    "ffErrMs": 0.5750000000013245,
+    "jsErrMs": -5.195833333331734,
+    "drift": {
+      "start": {
+        "lagMs": 4.541666666666667,
+        "correlation": 0.871759494851905
+      },
+      "middle": {
+        "lagMs": -2.375,
+        "correlation": 0.6258919345863386
+      },
+      "end": {
+        "lagMs": -11.9375,
+        "correlation": 0.7421148528935142
+      }
+    },
+    "stretchMs": 47.20769400000063
+  },
+  {
+    "chunk": "chunk-00013",
+    "rate": 1.5,
+    "sampleRate": 48000,
+    "srcDurationS": 17.921625,
+    "idealDurationS": 11.94775,
+    "ffDurationS": 11.957042,
+    "jsDurationS": 11.943416666666666,
+    "ffErrMs": 9.2920000000003,
+    "jsErrMs": -4.3333333333333,
+    "drift": {
+      "start": {
+        "lagMs": 4.291666666666667,
+        "correlation": 0.8991430666193096
+      },
+      "middle": {
+        "lagMs": 0.5625,
+        "correlation": 0.6683115552959857
+      },
+      "end": {
+        "lagMs": 25.375,
+        "correlation": 0.6234711976743262
+      }
+    },
+    "stretchMs": 46.06177700000262
+  },
+  {
+    "chunk": "chunk-00013",
+    "rate": 1.75,
+    "sampleRate": 48000,
+    "srcDurationS": 17.921625,
+    "idealDurationS": 10.24092857142857,
+    "ffDurationS": 10.241542,
+    "jsDurationS": 10.237208333333333,
+    "ffErrMs": 0.6134285714303189,
+    "jsErrMs": -3.7202380952372494,
+    "drift": {
+      "start": {
+        "lagMs": 13.833333333333332,
+        "correlation": 0.7780151045502577
+      },
+      "middle": {
+        "lagMs": 31.104166666666664,
+        "correlation": 0.30720285604782327
+      },
+      "end": {
+        "lagMs": 24.083333333333336,
+        "correlation": 0.5949573650752056
+      }
+    },
+    "stretchMs": 42.440011999999115
+  },
+  {
+    "chunk": "chunk-00013",
+    "rate": 2,
+    "sampleRate": 48000,
+    "srcDurationS": 17.921625,
+    "idealDurationS": 8.9608125,
+    "ffDurationS": 8.95575,
+    "jsDurationS": 8.9575625,
+    "ffErrMs": -5.062499999999304,
+    "jsErrMs": -3.249999999999531,
+    "drift": {
+      "start": {
+        "lagMs": 15.270833333333334,
+        "correlation": 0.7489296549804859
+      },
+      "middle": {
+        "lagMs": 21.75,
+        "correlation": 0.28596010696120266
+      },
+      "end": {
+        "lagMs": 34.958333333333336,
+        "correlation": 0.5563187696693224
+      }
+    },
+    "stretchMs": 43.50217300000077
+  }
+]

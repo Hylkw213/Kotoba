@@ -1,0 +1,10 @@
+{
+  "name": "clientside-speed-spike",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "description": "Throwaway M7.0 spike -- not part of the shipped app.",
+  "dependencies": {
+    "soundtouchjs": "^0.3.0"
+  }
+}
