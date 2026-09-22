@@ -297,7 +297,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 // ---- Lifecycle: install / activate ----------------------------------------
 
 describe("install / activate", () => {
-  it("precaches index.html and its referenced /assets/* on install, then skipWaiting on first install", async () => {
+  it("precaches index.html and its referenced /assets/* on install, then skipWaiting unconditionally", async () => {
     const html = `<html><script type="module" src="/assets/index-abc.js"></script><link rel="stylesheet" href="/assets/index-abc.css"></html>`;
     (globalThis as any).fetch = vi.fn(async (url: string) => {
       if (url === "/index.html") return new Response(html, { status: 200 });
@@ -319,7 +319,7 @@ describe("install / activate", () => {
     expect((globalThis as any).self.skipWaiting).toHaveBeenCalled();
   });
 
-  it("does NOT call skipWaiting when a worker is already active (a later deploy, not the first install)", async () => {
+  it("still calls skipWaiting when a worker is already active -- every deploy activates immediately now, not just the first install", async () => {
     (globalThis as any).self.registration.active = {}; // some existing controller
     (globalThis as any).fetch = vi.fn(async () => new Response("<html></html>", { status: 200 }));
 
@@ -327,7 +327,7 @@ describe("install / activate", () => {
     listeners.install(event);
     await event.waitUntil.mock.calls[0][0];
 
-    expect((globalThis as any).self.skipWaiting).not.toHaveBeenCalled();
+    expect((globalThis as any).self.skipWaiting).toHaveBeenCalled();
   });
 
   it("activate deletes stale shell-* caches but leaves book-* caches (and the current shell cache) untouched", async () => {

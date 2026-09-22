@@ -77,17 +77,37 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     (async () => {
       await precacheShell();
-      // Only the very first install skips the wait: `registration.active`
-      // is null iff no version of this worker has EVER controlled this
-      // origin before, so there's no existing session to interrupt by
-      // activating immediately (see the plan's "Reachability" #7 -- the
-      // first visit that registers must also be the one controlling).
-      // Every later deploy finds `active` already set here and instead
-      // parks in "installed"/"waiting" until `offline/register.ts`'s
-      // `applyUpdate()` sends the message this file's "message" handler
-      // (below) is listening for -- i.e. until a person explicitly
-      // approves the reload prompt, never automatically.
-      if (!self.registration.active) await self.skipWaiting();
+      // Always skip the wait and activate -- first install or the
+      // hundredth deploy alike. An earlier revision only called
+      // `skipWaiting()` when `self.registration.active` was null (i.e.
+      // only ever the very first install this origin had seen); every
+      // later deploy instead parked the new worker in "installed"/
+      // "waiting" until a person noticed an update-available prompt and
+      // explicitly approved it.
+      //
+      // That conditional was the wrong trade-off here. This is a
+      // single-user app, deployed by the person who is also its only
+      // user, usually while actively iterating on it. "Wait for
+      // approval" meant every deploy after the first landed on the
+      // server but NOT on the phone -- old HTML, old JS, old service
+      // worker, no visible sign anything was stale -- until someone
+      // happened to notice a small "Update" button. In practice that
+      // meant testing a fix, seeing it not work, and not knowing whether
+      // the fix was wrong or simply hadn't reached the device; the only
+      // reliable escape was clearing site data. A fix that doesn't reach
+      // the device is worse than a reload it didn't ask permission for.
+      //
+      // Skipping the wait here only controls WHEN this worker becomes
+      // the active one -- it does not, by itself, interrupt anything
+      // already open. `clients.claim()` in `activate` below is what
+      // hands already-open tabs to the new worker, and that in turn only
+      // fires `controllerchange` on them -- whether THAT actually
+      // reloads a given tab (the part that could interrupt playback
+      // mid-chapter) is `offline/register.ts`'s call, via its
+      // `shouldDeferReload` predicate. This handler's job stays narrowly
+      // "get the new code installed and active as fast as possible";
+      // whether a human notices, and when, is decided one layer up.
+      await self.skipWaiting();
     })(),
   );
 });
@@ -96,12 +116,16 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     (async () => {
       await deleteStaleShellCaches();
-      // Safe to call on every activation, first or not: it only takes
-      // effect once THIS worker is the one active, which for an update
-      // only happens after `skipWaiting()` runs -- either the `install`
-      // branch above (first install) or the user-approved message
-      // handler below (later updates). It never yanks an existing,
-      // still-active old worker's clients out from under them.
+      // `install` (above) now calls `skipWaiting()` unconditionally, so
+      // this worker reaches "activating" immediately after installing --
+      // there is no more "parked in waiting" state for most deploys to
+      // sit in. `clients.claim()` is what makes that newly-active worker
+      // take over any ALREADY-OPEN tab's requests (a *fresh* navigation
+      // picks up the latest active worker on its own regardless); doing
+      // so is also what fires `controllerchange` on each of those tabs,
+      // which is `offline/register.ts`'s signal to decide -- per tab,
+      // via its injected predicate -- whether reloading right now is
+      // safe.
       await self.clients.claim();
     })(),
   );
@@ -141,9 +165,15 @@ self.addEventListener("message", (event) => {
   // "sync now" affordance a later unit can wire up without touching this
   // file again.
   const data = event.data as ClientToSwMessage | { type: "replayOutbox" } | undefined;
-  // Sent by `offline/register.ts`'s `applyUpdate()` once the user
-  // accepts the "new version" prompt -- see that file and the `install`
-  // handler above for why this must NOT happen automatically.
+  // Under the current auto-activate policy (see `install` above), a new
+  // worker already calls `skipWaiting()` on itself, unprompted -- this
+  // message is no longer what MAKES an update happen. It survives as a
+  // defensive fallback that `offline/register.ts`'s `applyUpdate()`
+  // still sends: if some future change (or a browser quirk this file's
+  // author didn't anticipate) ever DOES leave a worker genuinely parked
+  // in `registration.waiting`, this is still the way to nudge it
+  // forward. Otherwise it's a harmless no-op -- `self.skipWaiting()` on
+  // a worker that's already active does nothing.
   if (data?.type === "skipWaiting") void self.skipWaiting();
   if (data?.type === "replayOutbox") event.waitUntil(runOutboxReplay());
 });

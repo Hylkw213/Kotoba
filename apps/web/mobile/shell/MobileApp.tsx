@@ -26,6 +26,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useReaderStore } from "../../src/store/reader";
+import { useAudioStore } from "../../src/store/audio";
 import { docEventsUrl, globalEventsUrl, subscribeToEvents } from "../../src/api/sse";
 import type {
   EngineStatusEvent,
@@ -141,7 +142,23 @@ export function MobileApp() {
   const [updateAvailable, setUpdateAvailable] = useState(false);
 
   useEffect(() => {
-    registerServiceWorker({ onUpdateAvailable: () => setUpdateAvailable(true) })
+    registerServiceWorker({
+      onUpdateAvailable: () => setUpdateAvailable(true),
+      // Defer the auto-reload (see `offline/register.ts`) while audio is
+      // actually engaged -- "playing" | "buffering" | "seeking" |
+      // "loading" is the SAME set `PlayerContext.tsx`'s own
+      // `isActivePlaybackState` treats as "the user is listening right
+      // now" (it drives `toggle()`'s play/pause decision there); mirrored
+      // here rather than imported because it's a local, unexported
+      // helper, and duplicating four literal state names is cheaper than
+      // widening that file's exports for one caller. "paused"/"idle"/
+      // "ready"/"ended" are deliberately NOT included -- nothing audible
+      // is happening in any of those, so a reload can't interrupt it.
+      shouldDeferReload: () => {
+        const s = useAudioStore.getState().playbackState;
+        return s === "playing" || s === "buffering" || s === "seeking" || s === "loading";
+      },
+    })
       .then(setRegisterResult)
       .catch((err: unknown) => setRegisterError(err instanceof Error ? err.message : String(err)));
   }, []);
