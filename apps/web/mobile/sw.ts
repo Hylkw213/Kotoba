@@ -67,6 +67,12 @@ const SHELL_CACHE_NAME = shellCacheName(__BUILD_ID__);
 // document -- caching it once covers every book.
 const SHELL_DOCUMENT_URL = "/index.html";
 
+/** Deliberately shorter than `NETWORK_TIMEOUT_MS`: this one is on the
+ * critical path of the app opening at all, so a hung network must cost a
+ * moment, not a stall. Offline it is never reached -- see
+ * `handleNavigate`'s `navigator.onLine` short-circuit. */
+const NAVIGATE_TIMEOUT_MS = 2000;
+
 self.addEventListener("install", (event) => {
   event.waitUntil(
     (async () => {
@@ -383,8 +389,59 @@ async function deleteStaleShellCaches(): Promise<void> {
   );
 }
 
-async function handleNavigate(): Promise<Response> {
+/** The app shell for a navigation.
+ *
+ * NETWORK-FIRST while the device believes it is online, cache-first when
+ * it does not. An earlier revision was unconditionally cache-first, which
+ * broke real devices:
+ *
+ * Every build emits new hashed asset filenames and the old ones stop
+ * existing on the server. A client that had an older `index.html` in its
+ * shell cache kept being served that HTML, while its `<script>` pointed
+ * at `/assets/index-OLD.js` -- 404 once `activate` had swept the old
+ * shell cache that used to hold it. The result is a blank page, on a
+ * device that was working an hour earlier, with no way out but clearing
+ * site data. Observed twice on a real phone across a run of deploys.
+ *
+ * Going to the network first when online keeps the HTML and the asset
+ * hashes it names from ever coming from different generations. The
+ * `navigator.onLine === false` short-circuit is what preserves the
+ * instant-offline-boot this handler exists for: on a plane the device
+ * knows it is offline, so there is no request and no timeout to wait
+ * out. `onLine === true` is unreliable (it means "a network interface is
+ * up", not "the server is reachable" -- a Tailscale tunnel with no route
+ * reports true), which is exactly why the network attempt is bounded by
+ * a timeout and falls back to the cache rather than trusting the flag.
+ */
+export async function handleNavigate(): Promise<Response> {
   const cache = await caches.open(SHELL_CACHE_NAME);
+
+  const believesOnline = typeof navigator === "undefined" || navigator.onLine !== false;
+  if (believesOnline) {
+    try {
+      // Fetched by URL string, not `new Request(...)`: every other
+      // network call in this file already does the same, and a relative
+      // string is what both a real service worker (resolved against its
+      // scope) and the test environment accept.
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), NAVIGATE_TIMEOUT_MS);
+      let fresh: Response;
+      try {
+        fresh = await fetch(SHELL_DOCUMENT_URL, { signal: controller.signal });
+      } finally {
+        clearTimeout(timer);
+      }
+      if (fresh.ok) {
+        // Keep the cached shell in step with what we just served, so the
+        // offline copy is the same generation as the assets on disk.
+        await cache.put(SHELL_DOCUMENT_URL, fresh.clone());
+        return fresh;
+      }
+    } catch {
+      // Unreachable or too slow -- fall through to whatever we have.
+    }
+  }
+
   const cached = await cache.match(SHELL_DOCUMENT_URL);
   if (cached) return cached;
   // Nothing cached yet: the only way this happens is a navigation that

@@ -416,6 +416,55 @@ describe("fetch listener: bypass rows", () => {
 
 // ---- Exported strategy executors -------------------------------------------
 
+describe("handleNavigate", () => {
+  // This handler is why a device can open the app with the radio off, and
+  // it is also where a real phone got a BLANK PAGE twice: every build
+  // emits new hashed asset names and deletes the old ones, so an
+  // unconditionally cache-first navigation kept serving an older
+  // index.html whose <script> pointed at an asset that no longer existed.
+  // Network-first while online is what keeps the HTML and the asset
+  // hashes it names from coming from different generations.
+  const setOnline = (v: boolean) =>
+    Object.defineProperty(globalThis.navigator, "onLine", { value: v, configurable: true });
+
+  it("serves the network while online and refreshes the cached shell", async () => {
+    setOnline(true);
+    const cache = await fakeCaches.open(`shell-v${BUILD_ID}`);
+    await cache.put("/index.html", new Response("<html>stale</html>", { status: 200 }));
+    (globalThis as any).fetch = vi.fn(async () => new Response("<html>fresh</html>", { status: 200 }));
+
+    const res = await sw.handleNavigate();
+    expect(await res.text()).toContain("fresh");
+    // the cached copy is now the same generation as the live assets
+    expect(await (await cache.match("/index.html"))!.text()).toContain("fresh");
+  });
+
+  it("serves the cached shell WITHOUT touching the network when the device knows it is offline", async () => {
+    setOnline(false);
+    const cache = await fakeCaches.open(`shell-v${BUILD_ID}`);
+    await cache.put("/index.html", new Response("<html>cached</html>", { status: 200 }));
+    (globalThis as any).fetch = vi.fn(async () => {
+      throw new Error("must not be called -- offline must not wait on a timeout");
+    });
+
+    const res = await sw.handleNavigate();
+    expect(await res.text()).toContain("cached");
+    expect((globalThis as any).fetch).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the cached shell when online but the network fails or hangs", async () => {
+    setOnline(true);
+    const cache = await fakeCaches.open(`shell-v${BUILD_ID}`);
+    await cache.put("/index.html", new Response("<html>cached</html>", { status: 200 }));
+    (globalThis as any).fetch = vi.fn(async () => {
+      throw new Error("tailscale up, no route");
+    });
+
+    const res = await sw.handleNavigate();
+    expect(await res.text()).toContain("cached");
+  });
+});
+
 describe("handleAudio", () => {
   it("serves the cached response for a hit, keyed on the full URL including query", async () => {
     const url = `${ORIGIN}/api/docs/doc-1/audio/chunk-1.opus?e=kokoro&v=af_heart&s=1.0`;
