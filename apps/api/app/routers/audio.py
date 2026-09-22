@@ -1,5 +1,7 @@
-"""`GET .../audio/{chunk_id}.opus|.json` and the `synthesis/*` control
-endpoints, per the pinned M3 API contract.
+"""`GET .../audio/{chunk_id}.opus|.webm|.json` and the `synthesis/*` control
+endpoints, per the pinned M3 API contract (`.webm` added in M10.1 for
+MediaSource playback -- a lazy `-c:a copy` remux of `.opus`, same
+readiness contract, see `get_chunk_webm`).
 
 Readiness for a chunk is decided by `audio_store.status()` (the on-disk
 file + text_hash check — ground truth, robust to restarts) for the 200 vs
@@ -228,6 +230,28 @@ async def get_chunk_opus(
     if audio_store.status(chunk, doc_id, e, v, s) == "ready":
         path = audio_store.opus_path(doc_id, e, v, s, chunk_id)
         return FileResponse(path, media_type="audio/ogg", headers=_CACHE_HEADERS)
+    return await _not_ready_response(request, doc_id, chunk_id, e, v, s)
+
+
+@router.get("/audio/{chunk_id}.webm")
+async def get_chunk_webm(
+    doc_id: str,
+    chunk_id: str,
+    request: Request,
+    e: str = Query(...),
+    v: str = Query(...),
+    s: float = Query(...),
+) -> Response:
+    """WebM/Opus remux of the `.opus` route above, for MediaSource playback
+    (M10) -- MediaSource doesn't accept Ogg/Opus. Same readiness contract
+    (`_not_ready_response`) as `.opus`; the remux itself is `-c:a copy`
+    (lossless, container-only) and cached on disk by `audio_store.
+    ensure_webm` -- see its docstring."""
+    await _fetch_doc_row(request.app.state.db, doc_id)
+    chunk = _load_chunk(doc_id, chunk_id)
+    if audio_store.status(chunk, doc_id, e, v, s) == "ready":
+        path = await audio_store.ensure_webm(doc_id, e, v, s, chunk_id)
+        return FileResponse(path, media_type="audio/webm", headers=_CACHE_HEADERS)
     return await _not_ready_response(request, doc_id, chunk_id, e, v, s)
 
 

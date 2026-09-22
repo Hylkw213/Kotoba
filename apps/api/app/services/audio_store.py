@@ -6,8 +6,13 @@ Layout (per the plan's Storage section)::
 
     data/docs/<doc_id>/audio/<engine_id>/<voice_id>/<speed>/<chunk_id>.opus
     data/docs/<doc_id>/audio/<engine_id>/<voice_id>/<speed>/<chunk_id>.json
+    data/docs/<doc_id>/audio/<engine_id>/<voice_id>/<speed>/<chunk_id>.webm  (on demand)
 
 `speed` is the string produced by `speed_key()` (e.g. ``"1.0"``, ``"1.5"``).
+The `.webm` file is a lazy `-c:a copy` remux of `.opus`, produced by
+`ensure_webm()` the first time MediaSource playback (M10) requests a chunk
+and cached beside it from then on -- `.opus` remains the file every engine
+actually writes and what `export.py`/the desktop player read.
 The sidecar JSON is the exact shape `GET .../audio/{chunk_id}.json` returns
 (see the pinned M3 API contract) plus the internal `text_hash`, so a stale
 cache (source re-extracted, chunk text/hash changed) can be detected without
@@ -36,6 +41,7 @@ import asyncio
 import base64
 import json
 import os
+import uuid
 from pathlib import Path
 from typing import Any, Literal
 
@@ -79,6 +85,14 @@ def opus_path(doc_id: str, engine_id: str, voice_id: str, speed: float, chunk_id
 
 def json_path(doc_id: str, engine_id: str, voice_id: str, speed: float, chunk_id: str) -> Path:
     return chunk_audio_dir(doc_id, engine_id, voice_id, speed) / f"{chunk_id}.json"
+
+
+def webm_path(doc_id: str, engine_id: str, voice_id: str, speed: float, chunk_id: str) -> Path:
+    """The on-demand WebM/Opus remux of `opus_path(...)`, cached beside it
+    -- see `ensure_webm()`. Not written by `write()`/`derive_speed_variant()`
+    themselves; MediaSource playback (M10) is the only reader, `.opus`
+    remains what `export.py` and the desktop player use."""
+    return chunk_audio_dir(doc_id, engine_id, voice_id, speed) / f"{chunk_id}.webm"
 
 
 # -- ffmpeg helpers -------------------------------------------------------
@@ -145,6 +159,38 @@ async def apply_atempo_opus(opus_bytes: bytes, ratio: float, bitrate: str | None
         ],
         opus_bytes,
     )
+
+
+async def remux_opus_to_webm_file(opus_bytes: bytes, out_path: Path) -> None:
+    """Rewraps Ogg/Opus bytes into a WebM/Opus container at `out_path` --
+    `-c:a copy`, so the Opus packets themselves are untouched (a container
+    remux, not a re-encode: MediaSource (M10) accepts WebM but not Ogg).
+
+    Writes to a real (seekable) file rather than returning bytes through
+    `pipe:1` like the other ffmpeg helpers here: the Matroska/WebM muxer
+    only backpatches the Segment's Duration element -- what `ffprobe`
+    reports as `format.duration` -- by seeking back into output it has
+    already written, which a pipe can't do. Piped WebM output is a valid,
+    playable file, just one with no reported duration; writing straight to
+    `out_path` (`ensure_webm`'s already-unique `.tmp` path) keeps this a
+    true `-c:a copy` remux while also getting a correct duration for free."""
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-i", "pipe:0",
+        "-c:a", "copy",
+        "-f", "webm",
+        str(out_path),
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    _, stderr = await proc.communicate(input=opus_bytes)
+    if proc.returncode != 0:
+        raise RuntimeError(f"ffmpeg failed (exit {proc.returncode}): {stderr.decode(errors='replace')}")
 
 
 # -- write / status --------------------------------------------------------
@@ -358,6 +404,32 @@ def read_sidecar(doc_id: str, engine_id: str, voice_id: str, speed: float, chunk
 def _remove_pair(opath: Path, jpath: Path) -> None:
     opath.unlink(missing_ok=True)
     jpath.unlink(missing_ok=True)
+
+
+async def ensure_webm(doc_id: str, engine_id: str, voice_id: str, speed: float, chunk_id: str) -> Path:
+    """Returns the `.webm` remux of this chunk's already-`ready` `.opus`,
+    producing it on first request and serving the cached file thereafter.
+    Caller must have already confirmed `status(...) == "ready"` (i.e. the
+    `.opus`/`.json` pair exists and is current) -- this never (re)derives
+    base audio itself, it only rewraps it.
+
+    Written atomically via a per-call-unique `.tmp` name (unlike `write()`/
+    `derive_speed_variant()`'s fixed `.tmp` name, which is safe there
+    because those run serially per chunk off the scheduler -- this can be
+    hit by several concurrent GET requests for the same chunk, e.g. the
+    client's Prefetcher racing ahead, so two ffmpeg runs must not be able
+    to interleave writes into the same tmp file) so a concurrent reader can
+    never observe a half-written file, and two racing producers each
+    finish with a byte-identical, individually-valid rename."""
+    wpath = webm_path(doc_id, engine_id, voice_id, speed, chunk_id)
+    if wpath.exists():
+        return wpath
+    opath = opus_path(doc_id, engine_id, voice_id, speed, chunk_id)
+    opus_bytes = opath.read_bytes()
+    tmp_wpath = wpath.with_name(f"{wpath.name}.{uuid.uuid4().hex}.tmp")
+    await remux_opus_to_webm_file(opus_bytes, tmp_wpath)
+    tmp_wpath.replace(wpath)
+    return wpath
 
 
 # -- speed variants (non-native-speed engines) ------------------------------
