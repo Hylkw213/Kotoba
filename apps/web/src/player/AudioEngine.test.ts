@@ -29,16 +29,11 @@ class FakeGainNode {
   }
 }
 
-class FakeMediaStreamDestNode {
-  stream = { id: "fake-media-stream" } as unknown as MediaStream;
-}
-
 class FakeAudioContext {
   currentTime = 0;
   state: "running" | "suspended" | "closed" = "running";
   createdSources: FakeSourceNode[] = [];
   createdGains: FakeGainNode[] = [];
-  createdMediaStreamDests: FakeMediaStreamDestNode[] = [];
   destination = {};
 
   createBufferSource(): FakeSourceNode {
@@ -49,11 +44,6 @@ class FakeAudioContext {
   createGain(): FakeGainNode {
     const node = new FakeGainNode();
     this.createdGains.push(node);
-    return node;
-  }
-  createMediaStreamDestination(): FakeMediaStreamDestNode {
-    const node = new FakeMediaStreamDestNode();
-    this.createdMediaStreamDests.push(node);
     return node;
   }
   resume(): Promise<void> {
@@ -303,50 +293,27 @@ describe("AudioEngine", () => {
     expect(ctx.createdGains[1].gain.value).toBe(0.2);
   });
 
-  describe("media-stream routing (for player/mediaSession.ts)", () => {
-    it("getMediaStream() is null before the context exists", () => {
-      expect(engine.getMediaStream()).toBeNull();
-    });
-
-    it("play() routes the gain node to a MediaStreamAudioDestinationNode instead of ctx.destination", () => {
-      engine.schedule({ id: "c1" }, fakeBuffer(2), 0);
-      engine.play();
-      expect(ctx.createdMediaStreamDests.length).toBe(1);
-      expect(ctx.createdGains[0].connectedTo).toEqual([ctx.createdMediaStreamDests[0]]);
-      // Never also connected straight to ctx.destination -- that would
-      // double the audible output once mediaSession.ts plays the stream.
-      expect(ctx.createdGains[0].connectedTo).not.toContain(ctx.destination);
-    });
-
-    it("getMediaStream() returns the destination node's stream once the context exists", () => {
-      engine.schedule({ id: "c1" }, fakeBuffer(2), 0);
-      engine.play();
-      expect(engine.getMediaStream()).toBe(ctx.createdMediaStreamDests[0].stream);
-    });
-
-    it("getMediaStream() is null again after destroy(), and a fresh context gets a fresh stream", () => {
-      engine.schedule({ id: "c1" }, fakeBuffer(2), 0);
-      engine.play();
-      const firstStream = engine.getMediaStream();
-      engine.destroy();
-      expect(engine.getMediaStream()).toBeNull();
-
-      engine.schedule({ id: "c2" }, fakeBuffer(1), 0);
-      engine.play();
-      expect(engine.getMediaStream()).not.toBe(firstStream);
-      expect(engine.getMediaStream()).toBe(ctx.createdMediaStreamDests[1].stream);
-    });
-
-    it("falls back to connecting straight to ctx.destination when createMediaStreamDestination isn't supported", () => {
-      // `createMediaStreamDestination` is defined on the class prototype,
-      // not as an own property -- shadow it with `undefined` on the
-      // instance (a `delete` here would be a no-op) to simulate a runtime
-      // that doesn't implement it.
-      (ctx as unknown as { createMediaStreamDestination?: unknown }).createMediaStreamDestination = undefined;
+  describe("output routing", () => {
+    // Regression guard: an earlier revision routed the master gain into a
+    // `MediaStreamAudioDestinationNode` (for `player/mediaSession.ts` to
+    // play through a hidden <audio> element) instead of `ctx.destination`.
+    // Firefox grants no media session to a MediaStream-backed element, so
+    // that bought nothing and put the app's only audible path through a
+    // detour -- see `mediaSession.ts`'s module docstring.
+    it("play() connects the master gain straight to ctx.destination", () => {
       engine.schedule({ id: "c1" }, fakeBuffer(2), 0);
       engine.play();
       expect(ctx.createdGains[0].connectedTo).toEqual([ctx.destination]);
-      expect(engine.getMediaStream()).toBeNull();
+    });
+
+    it("a context recreated after destroy() is wired to its own destination", () => {
+      engine.schedule({ id: "c1" }, fakeBuffer(2), 0);
+      engine.play();
+      engine.destroy();
+
+      engine.schedule({ id: "c2" }, fakeBuffer(1), 0);
+      engine.play();
+      expect(ctx.createdGains[1].connectedTo).toEqual([ctx.destination]);
     });
   });
 

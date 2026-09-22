@@ -1,15 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  createAnchorObjectUrl,
   MediaSessionController,
   toMediaSessionPlaybackState,
   type MediaSessionDeps,
   type MediaSessionPositionInput,
   type MinimalMediaSession,
 } from "./mediaSession";
-
-function fakeStream(id: string): MediaStream {
-  return { id } as unknown as MediaStream;
-}
 
 /** Captures every `setActionHandler`/`setPositionState` call so tests can
  * both inspect what got registered and invoke a captured handler directly
@@ -43,7 +40,9 @@ class FakeMediaSession implements MinimalMediaSession {
 }
 
 class FakeAudioElement {
-  srcObject: MediaStream | null = null;
+  src = "";
+  loop = false;
+  preload = "";
   style: Record<string, string> = {};
   playCalls = 0;
   pauseCalls = 0;
@@ -56,6 +55,7 @@ class FakeAudioElement {
 
   removeAttribute(name: string): void {
     delete this.attributes[name];
+    if (name === "src") this.src = "";
   }
 
   load(): void {}
@@ -138,10 +138,11 @@ describe("MediaSessionController", () => {
     doc = new FakeDocument();
   });
 
-  function makeController(deps: MediaSessionDeps) {
+  function makeController(deps: MediaSessionDeps, anchorUrl: string | null = "blob:anchor") {
     return new MediaSessionController(deps, {
       navigatorImpl: { mediaSession: ms },
       documentImpl: doc as unknown as Document,
+      anchorUrlFactory: () => anchorUrl,
     });
   }
 
@@ -206,12 +207,16 @@ describe("MediaSessionController", () => {
     expect(calls.seekbackward).toEqual([15]);
   });
 
-  it("attach() mounts exactly one hidden <audio> element, with no source until setStream()", () => {
+  it("attach() mounts exactly one hidden <audio> element, looping the anchor clip", () => {
     const { deps } = makeDeps();
     makeController(deps).attach();
     expect(doc.appended.length).toBe(1);
     const el = doc.appended[0];
-    expect(el.srcObject).toBeNull();
+    expect(el.src).toBe("blob:anchor");
+    // `loop` is what keeps the session alive past the clip's 15s: a media
+    // element that runs to its end is no longer playing, and the OS drops
+    // the session with it.
+    expect(el.loop).toBe(true);
   });
 
   it("attach() is idempotent -- a second call doesn't re-register handlers or add a second <audio>", () => {
@@ -249,80 +254,102 @@ describe("MediaSessionController", () => {
     expect(el.pauseCalls).toBe(1);
   });
 
-  describe("setStream", () => {
-    it("assigns the stream to the hidden <audio> element's srcObject", () => {
-      const { deps } = makeDeps();
-      const controller = makeController(deps);
-      controller.attach();
-      const el = doc.appended[0];
-      const stream = fakeStream("s1");
-
-      controller.setStream(stream);
-
-      expect(el.srcObject).toBe(stream);
-    });
-
-    it("is idempotent for the same stream instance (no redundant reassignment)", () => {
-      const { deps } = makeDeps();
-      const controller = makeController(deps);
-      controller.attach();
-      const el = doc.appended[0];
-      const stream = fakeStream("s1");
-
-      controller.setStream(stream);
-      el.srcObject = null; // simulate the browser clearing it independently
-      controller.setStream(stream); // same instance -> controller thinks nothing changed
-
-      expect(el.srcObject).toBeNull();
-    });
-
-    it("swaps to a new stream instance and clears with null", () => {
+  describe("the anchor element", () => {
+    // What this element plays is the whole reason the OS integration
+    // works at all -- see `mediaSession.ts`'s module docstring for the
+    // measurements behind each of these.
+    it("is created with a source before the first setPlaybackState('playing')", () => {
       const { deps } = makeDeps();
       const controller = makeController(deps);
       controller.attach();
       const el = doc.appended[0];
 
-      controller.setStream(fakeStream("s1"));
-      const s2 = fakeStream("s2");
-      controller.setStream(s2);
-      expect(el.srcObject).toBe(s2);
+      controller.setPlaybackState("playing");
 
-      controller.setStream(null);
-      expect(el.srcObject).toBeNull();
+      expect(el.src).toBe("blob:anchor");
+      expect(el.playCalls).toBe(1);
     });
 
-    it("mounts the hidden element first if setStream() is called before attach() completes it", () => {
+    it("is paused, not torn down, when playback stops -- so a headset can still resume", () => {
       const { deps } = makeDeps();
       const controller = makeController(deps);
       controller.attach();
-      const stream = fakeStream("s1");
-      controller.setStream(stream);
-      expect(doc.appended[0].srcObject).toBe(stream);
+      const el = doc.appended[0];
+
+      controller.setPlaybackState("playing");
+      controller.setPlaybackState("paused");
+
+      expect(el.pauseCalls).toBe(1);
+      expect(el.removed).toBe(false);
+      expect(el.src).toBe("blob:anchor");
+      // Still mounted and still the page's media element, which is what
+      // keeps the OS session registered (as "paused") and delivers the
+      // next `play` action to our handler.
+      expect(doc.appended.length).toBe(1);
     });
 
-    it("never throws and does nothing when there's no mediaSession", () => {
+    it("replays the same element on resume rather than mounting a second one", () => {
+      const { deps } = makeDeps();
+      const controller = makeController(deps);
+      controller.attach();
+      const el = doc.appended[0];
+
+      controller.setPlaybackState("playing");
+      controller.setPlaybackState("paused");
+      controller.setPlaybackState("playing");
+
+      expect(doc.appended.length).toBe(1);
+      expect(el.playCalls).toBe(2);
+    });
+
+    it("still mounts and plays when the anchor clip can't be generated", () => {
+      const { deps } = makeDeps();
+      const controller = makeController(deps, null);
+      controller.attach();
+      const el = doc.appended[0];
+
+      expect(el.src).toBe("");
+      // No source means no media session, but nothing here may throw --
+      // the app's own playback must be unaffected either way.
+      expect(() => controller.setPlaybackState("playing")).not.toThrow();
+      expect(el.playCalls).toBe(1);
+    });
+
+    it("never mounts anything when there's no mediaSession", () => {
       const { deps } = makeDeps();
       const controller = new MediaSessionController(deps, {
         navigatorImpl: {},
         documentImpl: doc as unknown as Document,
+        anchorUrlFactory: () => "blob:anchor",
       });
       controller.attach();
-      expect(() => controller.setStream(fakeStream("s1"))).not.toThrow();
+      expect(() => controller.setPlaybackState("playing")).not.toThrow();
       expect(doc.appended.length).toBe(0);
     });
+  });
 
-    it("a real play() by setPlaybackState('playing') happens against whatever stream was last set", () => {
-      const { deps } = makeDeps();
-      const controller = makeController(deps);
-      controller.attach();
-      const el = doc.appended[0];
-      const stream = fakeStream("s1");
+  describe("createAnchorObjectUrl", () => {
+    it("builds a WAV blob and hands back an object URL", () => {
+      let blob: Blob | undefined;
+      vi.stubGlobal("URL", {
+        createObjectURL: (b: Blob) => {
+          blob = b;
+          return "blob:generated";
+        },
+        revokeObjectURL: () => {},
+      });
 
-      controller.setStream(stream);
-      controller.setPlaybackState("playing");
+      expect(createAnchorObjectUrl()).toBe("blob:generated");
+      expect(blob?.type).toBe("audio/wav");
+      // 15s of 8 kHz mono 16-bit PCM, plus a 44-byte WAV header. The
+      // clip has to be long enough to clear Chrome's ~5s minimum for
+      // media-session eligibility.
+      expect(blob?.size).toBe(44 + 15 * 8000 * 2);
+    });
 
-      expect(el.srcObject).toBe(stream);
-      expect(el.playCalls).toBe(1);
+    it("returns null rather than throwing where object URLs aren't available", () => {
+      vi.stubGlobal("URL", {});
+      expect(createAnchorObjectUrl()).toBeNull();
     });
   });
 
@@ -410,6 +437,8 @@ describe("MediaSessionController", () => {
 
   it("detach() clears every action handler, resets metadata/playbackState, and removes the hidden audio element", () => {
     const { deps } = makeDeps();
+    const revoked: string[] = [];
+    vi.stubGlobal("URL", { createObjectURL: () => "blob:anchor", revokeObjectURL: (u: string) => revoked.push(u) });
     const controller = makeController(deps);
     controller.attach();
     const el = doc.appended[0];
@@ -424,6 +453,7 @@ describe("MediaSessionController", () => {
     expect(ms.playbackState).toBe("none");
     expect(el.pauseCalls).toBeGreaterThanOrEqual(1);
     expect(el.removed).toBe(true);
+    expect(revoked).toEqual(["blob:anchor"]);
   });
 
   it("never throws and does nothing when the navigator has no mediaSession", () => {

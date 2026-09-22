@@ -5,38 +5,71 @@
  * `playerctl`/MPRIS on Linux) control this app's playback, and shows the
  * current chapter/document/voice in the OS's now-playing UI.
  *
- * The catch: **Chrome (and Firefox) will not expose a Media Session for a
- * page whose only audio comes from raw Web Audio API nodes**
- * (`AudioBufferSourceNode`s, as `player/AudioEngine.ts` schedules). A tab
- * is only treated as a "media session owner" once it actually calls
- * `play()` on a real `<audio>`/`<video>` element that's genuinely audible
- * -- `setActionHandler`/`metadata`/`playbackState` alone do nothing
- * without that, and (per the bug report this module's second revision
- * fixes) neither does a real element playing a few seconds of silence on
- * loop: Chrome ignores/deprioritizes media it can tell carries no actual
- * audio for owning MPRIS. So this module owns a hidden `<audio>` element
- * that plays `AudioEngine`'s ACTUAL output: `AudioEngine.getMediaStream()`
- * returns a `MediaStream` fed by a `MediaStreamAudioDestinationNode` the
- * engine's master gain node is routed to *instead of* `ctx.destination`
- * (see that file) -- `setStream()` below assigns it to this element's
- * `srcObject`. The tab is then playing real, audible content through a
- * real media element, which is what actually earns the OS media session;
- * volume/mute still work as before since they're applied upstream, in
- * `AudioEngine`'s gain node.
+ * The catch: **a browser will not expose a Media Session for a page whose
+ * only audio comes from raw Web Audio API nodes** (`AudioBufferSourceNode`s,
+ * as `player/AudioEngine.ts` schedules). `setActionHandler`/`metadata`/
+ * `playbackState` alone do nothing. A page only becomes a media session
+ * owner once a real `<audio>`/`<video>` element is genuinely playing
+ * genuinely non-silent media. So this module owns a hidden "anchor"
+ * `<audio>` element whose only job is to be that element, played and
+ * paused in lockstep with the real (Web Audio) playback.
+ *
+ * What the anchor plays is load-bearing, and each constraint below was
+ * measured against this app's actual browser (Firefox/Zen on Linux, via
+ * MPRIS on the session bus) rather than assumed:
+ *
+ * - **Not a `MediaStream`.** The previous revision routed `AudioEngine`'s
+ *   real output through a `MediaStreamAudioDestinationNode` and assigned
+ *   the stream to this element's `srcObject`, reasoning that real audio
+ *   through a real element must earn a real session. It does not: Firefox
+ *   registers NO media session for a MediaStream-backed element, so that
+ *   revision had the app audibly playing with no media session at all --
+ *   the bug this revision fixes. `AudioEngine` is back on `ctx.destination`.
+ * - **Not silence.** A real element looping true digital silence also gets
+ *   no media session -- browsers measure whether rendered audio is
+ *   actually audible. (This matches the note in the revision before last.)
+ * - **Long enough.** Firefox accepted a 3s clip, but Chrome documents a
+ *   ~5s minimum, so the generated clip is 15s, looped.
+ *
+ * What satisfies all three at once is a clip that is *digitally* loud but
+ * *perceptually* inaudible: a 20 Hz sine at ~-34 dBFS, below what
+ * headphones, laptop speakers and Bluetooth headsets meaningfully
+ * reproduce. It's generated in-process as a WAV blob (`createAnchorObjectUrl`)
+ * so there's no binary asset to ship, cache or keep in sync with the
+ * service worker.
+ *
+ * Two consequences worth knowing when changing this:
+ *
+ * - The OS's notion of playing/paused follows the **element**, not
+ *   `navigator.mediaSession.playbackState` (Firefox reports MPRIS
+ *   `PlaybackStatus` from the element and ignores the property). So
+ *   `setPlaybackState()` must keep driving the element's own play/pause,
+ *   or the OS's play/pause toggle sends the wrong action forever.
+ * - Once earned, the session **survives the element being paused**
+ *   (verified: MPRIS stays registered, `PlaybackStatus=Paused`, and a
+ *   headset double-tap then delivers `play`). That's what makes
+ *   resume-from-headset work, so the anchor is paused, never torn down,
+ *   whenever playback stops.
+ * - Known cosmetic wart, same root cause: Firefox also takes the track
+ *   LENGTH from the element, so an OS now-playing widget with a scrubber
+ *   shows the anchor clip's 15s looping rather than what
+ *   `setPositionState()` reports. Chrome honors `setPositionState`, so
+ *   this is Firefox-only, and it's display-only -- the transport controls
+ *   themselves are correct. Lengthening `ANCHOR_SECONDS` trades blob size
+ *   for a less obviously wrong scrubber if that ever matters.
  *
  * The element's own `play`/`pause` are driven one-way, from
  * `setPlaybackState()`; nothing here ever listens to *its* `play`/`pause`
  * DOM events, so it can never feed back into the app's state machine.
  *
  * Every entry point is feature-detected (`"mediaSession" in navigator`,
- * `typeof MediaMetadata`, `typeof ms.setPositionState`, `"srcObject" in
- * el`) and every browser call is wrapped in try/catch -- browsers throw
- * for a variety of benign reasons (an unsupported action name, an
- * out-of-range `setPositionState` argument, `play()` before a user
- * gesture has unlocked audio), none of which should ever be surfaced as
- * an app error. Constructing/using this class in a non-browser
- * environment (SSR, a test runner without `jsdom`) is always a safe
- * no-op.
+ * `typeof MediaMetadata`, `typeof ms.setPositionState`) and every browser
+ * call is wrapped in try/catch -- browsers throw for a variety of benign
+ * reasons (an unsupported action name, an out-of-range `setPositionState`
+ * argument, `play()` before a user gesture has unlocked audio), none of
+ * which should ever be surfaced as an app error. Constructing/using this
+ * class in a non-browser environment (SSR, a test runner without `jsdom`)
+ * is always a safe no-op.
  */
 
 export type MediaSessionPlaybackState = "playing" | "paused" | "none";
@@ -93,15 +126,73 @@ export interface MediaSessionControllerOptions {
    * `navigator` where one exists. */
   navigatorImpl?: NavigatorWithMediaSession;
   /** Injectable for tests. Defaults to the global `document` where one
-   * exists -- used only to create/mount the hidden `<audio>` element that
-   * plays `AudioEngine`'s real output (see the module docstring). */
+   * exists -- used only to create/mount the hidden anchor `<audio>`
+   * element (see the module docstring). */
   documentImpl?: Document;
+  /** Source for the anchor element's clip. Defaults to
+   * `createAnchorObjectUrl` (a generated WAV blob URL); tests inject a
+   * stub so they don't need `Blob`/`URL.createObjectURL`. Returning
+   * `null` leaves the element without a source, which simply means no
+   * media session -- never an error. */
+  anchorUrlFactory?: () => string | null;
   /** Default offset (seconds) for `seekbackward`/`seekforward` when the OS
    * doesn't supply `details.seekOffset` -- see the Media Session spec. */
   seekOffsetS?: number;
 }
 
 const DEFAULT_SEEK_OFFSET_S = 10;
+
+/** Looped, so this is just the decode/pipeline granularity -- but it has
+ * to clear Chrome's documented ~5s minimum for media-session eligibility
+ * (Firefox accepted 3s when measured). 15s at 8 kHz mono is ~240 KiB. */
+const ANCHOR_SECONDS = 15;
+const ANCHOR_SAMPLE_RATE = 8000;
+/** Below what headphones, laptop speakers and Bluetooth headsets
+ * meaningfully reproduce -- the clip is inaudible in practice. */
+const ANCHOR_FREQ_HZ = 20;
+/** ~-34 dBFS: far above the browsers' silence thresholds (true digital
+ * silence earns no media session), low enough to be harmless on the rare
+ * system that does reproduce 20 Hz. */
+const ANCHOR_AMPLITUDE = 0.02;
+
+/** Builds the anchor clip -- a mono 16-bit WAV of a 20 Hz sine -- and
+ * returns a blob URL for it, or `null` in an environment without
+ * `Blob`/`URL.createObjectURL`. Generated rather than shipped so there's
+ * no binary asset to add to the build, the service worker's precache or
+ * the repo. See the module docstring for why each property matters. */
+export function createAnchorObjectUrl(): string | null {
+  if (typeof Blob === "undefined" || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
+    return null;
+  }
+  try {
+    const frames = ANCHOR_SAMPLE_RATE * ANCHOR_SECONDS;
+    const bytes = new ArrayBuffer(44 + frames * 2);
+    const view = new DataView(bytes);
+    const ascii = (offset: number, text: string) => {
+      for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i));
+    };
+    ascii(0, "RIFF");
+    view.setUint32(4, 36 + frames * 2, true);
+    ascii(8, "WAVEfmt ");
+    view.setUint32(16, 16, true); // PCM fmt chunk size
+    view.setUint16(20, 1, true); // PCM
+    view.setUint16(22, 1, true); // mono
+    view.setUint32(24, ANCHOR_SAMPLE_RATE, true);
+    view.setUint32(28, ANCHOR_SAMPLE_RATE * 2, true); // byte rate
+    view.setUint16(32, 2, true); // block align
+    view.setUint16(34, 16, true); // bits per sample
+    ascii(36, "data");
+    view.setUint32(40, frames * 2, true);
+    for (let i = 0; i < frames; i++) {
+      const sample = Math.sin((2 * Math.PI * ANCHOR_FREQ_HZ * i) / ANCHOR_SAMPLE_RATE) * ANCHOR_AMPLITUDE;
+      view.setInt16(44 + i * 2, Math.round(sample * 32767), true);
+    }
+    return URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+  } catch {
+    // No anchor means no OS media session -- degraded, never broken.
+    return null;
+  }
+}
 
 /** Maps this app's richer `PlaybackState` (`store/audio.ts`) onto the
  * Media Session spec's three-value `playbackState` -- exported so
@@ -136,11 +227,9 @@ export class MediaSessionController {
   private doc: Document | undefined;
   private audioEl: HTMLAudioElement | null = null;
   private attached = false;
-  /** The stream last handed to `setStream()` -- lets it skip reassigning
-   * `audioEl.srcObject` (which can cause an audible hiccup/reload) when
-   * called repeatedly with the same stream, as `PlayerContext` does on
-   * every `AudioEngine` state transition. */
-  private currentStream: MediaStream | null = null;
+  /** Blob URL backing the anchor element, kept so `detach()` can revoke
+   * it. Created once, on the first `ensureAudioElement()`. */
+  private anchorUrl: string | null = null;
 
   constructor(
     private deps: MediaSessionDeps,
@@ -155,9 +244,8 @@ export class MediaSessionController {
     return this.nav?.mediaSession;
   }
 
-  /** Registers action handlers and mounts the hidden `<audio>` element
-   * that will play `AudioEngine`'s real output once `setStream()` gives it
-   * one. Idempotent -- a second call is a no-op. Safe to call in any
+  /** Registers action handlers and mounts the hidden anchor `<audio>`
+   * element. Idempotent -- a second call is a no-op. Safe to call in any
    * environment; no-ops entirely where `"mediaSession" in navigator` is
    * false (or there's no `navigator` at all). */
   attach(): void {
@@ -199,7 +287,7 @@ export class MediaSessionController {
     this.ensureAudioElement();
   }
 
-  /** Clears every action handler, tears down the hidden `<audio>`
+  /** Clears every action handler, tears down the anchor `<audio>`
    * element, and resets metadata/playbackState. Safe to call even if
    * `attach()` was never called (or `mediaSession` was never available). */
   detach(): void {
@@ -247,12 +335,12 @@ export class MediaSessionController {
   }
 
   /** Mirrors this app's playback state into `navigator.mediaSession.
-   * playbackState` AND drives the hidden `<audio>` element's own
-   * play/pause (see the module docstring for why the latter is required
-   * for Chrome to expose a media session at all for a Web-Audio-only
-   * page). Call on every `AudioEngine` state transition -- callers should
-   * call `setStream()` first if the stream may have changed, so the
-   * element has something real to play by the time this calls `play()`. */
+   * playbackState` AND drives the anchor `<audio>` element's own
+   * play/pause. The latter is not decoration: the OS reads playing-vs-
+   * paused off the element, not off the property (see the module
+   * docstring), so this is what keeps a headset's play/pause toggle
+   * sending the right action. Call on every `AudioEngine` state
+   * transition. */
   setPlaybackState(state: MediaSessionPlaybackState): void {
     const ms = this.mediaSession;
     if (!ms) return; // no Media Session support at all -- never mount/drive the audio element for nothing
@@ -265,30 +353,6 @@ export class MediaSessionController {
       this.playAudioElement();
     } else {
       this.pauseAudioElement();
-    }
-  }
-
-  /** Points the hidden `<audio>` element at `AudioEngine.getMediaStream()`
-   * -- this is what actually makes the element play real, audible content
-   * instead of nothing, which is what earns this tab the OS media session
-   * in the first place (see the module docstring). A no-op if `stream` is
-   * the same object already assigned (avoids an unnecessary
-   * reload/hiccup); pass `null` when the engine has no context yet (e.g.
-   * before the first `play()`, or after `destroy()`/a doc switch) to clear
-   * it. Safe in any environment -- feature-detects `"srcObject" in
-   * HTMLMediaElement` and swallows any assignment error. */
-  setStream(stream: MediaStream | null): void {
-    if (!this.mediaSession) return;
-    if (stream === this.currentStream) return;
-    this.currentStream = stream;
-    this.ensureAudioElement();
-    const el = this.audioEl;
-    if (!el || !("srcObject" in el)) return;
-    try {
-      (el as HTMLMediaElement & { srcObject: MediaStream | null }).srcObject = stream;
-    } catch {
-      // e.g. an environment whose <audio> element accepts the property but
-      // rejects this particular value -- not worth surfacing.
     }
   }
 
@@ -318,14 +382,18 @@ export class MediaSessionController {
     }
   }
 
-  /** Creates and mounts the hidden `<audio>` element if it doesn't exist
-   * yet. No `src`/`srcObject` is set here -- `setStream()` supplies that
-   * once `AudioEngine`'s context (and therefore its `MediaStream`) exists. */
+  /** Creates and mounts the anchor `<audio>` element if it doesn't exist
+   * yet, with its generated clip already assigned and looping -- see the
+   * module docstring for what that clip is and why. */
   private ensureAudioElement(): void {
     if (this.audioEl || !this.doc) return;
     try {
       const el = this.doc.createElement("audio");
       el.setAttribute("aria-hidden", "true");
+      el.loop = true;
+      el.preload = "auto";
+      this.anchorUrl = (this.opts.anchorUrlFactory ?? createAnchorObjectUrl)();
+      if (this.anchorUrl) el.src = this.anchorUrl;
       // Not `display: none` -- some engines pause/never-start playback on
       // display:none media elements. `position: fixed` + zero size + no
       // pointer events keeps it out of layout/visible/interactive without
@@ -347,23 +415,32 @@ export class MediaSessionController {
 
   private destroyAudioElement(): void {
     const el = this.audioEl;
-    if (!el) return;
+    const url = this.anchorUrl;
     this.audioEl = null;
-    this.currentStream = null;
-    try {
-      el.pause();
-    } catch {
-      // ignore
+    this.anchorUrl = null;
+    if (el) {
+      try {
+        el.pause();
+      } catch {
+        // ignore
+      }
+      try {
+        el.removeAttribute("src");
+      } catch {
+        // ignore -- not critical to release eagerly
+      }
+      try {
+        el.remove();
+      } catch {
+        // ignore
+      }
     }
-    try {
-      if ("srcObject" in el) (el as HTMLMediaElement & { srcObject: MediaStream | null }).srcObject = null;
-    } catch {
-      // ignore -- not critical to release eagerly
-    }
-    try {
-      el.remove();
-    } catch {
-      // ignore
+    if (url && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // ignore
+      }
     }
   }
 
@@ -374,9 +451,9 @@ export class MediaSessionController {
     try {
       const p = el.play();
       // `play()` returns a Promise in real browsers; swallow rejection
-      // (e.g. autoplay policy, no stream assigned yet, or jsdom's "not
-      // implemented") -- this element drives OS integration only, never
-      // load-bearing for the app's own state machine.
+      // (e.g. autoplay policy before the page's first user gesture, or
+      // jsdom's "not implemented") -- this element drives OS integration
+      // only, never load-bearing for the app's own state machine.
       if (p && typeof (p as Promise<void>).catch === "function") {
         (p as Promise<void>).catch(() => {});
       }

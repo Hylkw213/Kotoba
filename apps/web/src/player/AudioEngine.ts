@@ -116,14 +116,6 @@ const EPS = 1e-6;
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private gainNode: GainNode | null = null;
-  /** Where the master gain node's output actually goes -- see
-   * `_ensureCtx()`. Exposed via `getMediaStream()` for `player/
-   * mediaSession.ts`'s hidden `<audio>` element to play, which is what
-   * lets Chrome/Firefox grant this tab an OS Media Session (MPRIS,
-   * Bluetooth headset play/pause) at all: neither browser exposes one for
-   * a page whose only audio comes from raw Web Audio API nodes, only once
-   * a real `<audio>`/`<video>` element is genuinely playing. */
-  private mediaStreamDest: MediaStreamAudioDestinationNode | null = null;
   private gainValue = 1;
   private entries: Entry[] = [];
   private timeline = new Map<string, ChunkTiming>();
@@ -161,31 +153,18 @@ export class AudioEngine {
       // been created so far.
       this.gainNode = this.ctx.createGain();
       this.gainNode.gain.value = this.gainValue;
-      // Route to a MediaStreamAudioDestinationNode INSTEAD OF
-      // `ctx.destination` -- `player/mediaSession.ts` plays this stream
-      // through a real (audible) `<audio>` element, which is the only
-      // thing that actually makes this tab audible; connecting to
-      // `ctx.destination` as well would double the volume. Feature-detected
-      // for robustness (some nonstandard/very old AudioContext shims used
-      // in tests may not implement it), falling back to direct output --
-      // without OS media-session integration -- if it's missing.
-      if (typeof this.ctx.createMediaStreamDestination === "function") {
-        this.mediaStreamDest = this.ctx.createMediaStreamDestination();
-        this.gainNode.connect(this.mediaStreamDest);
-      } else {
-        this.gainNode.connect(this.ctx.destination);
-      }
+      // Straight to the speakers. An earlier revision routed this to a
+      // `MediaStreamAudioDestinationNode` instead, so `player/
+      // mediaSession.ts` could play the engine's real output through a
+      // hidden `<audio>` element and thereby earn an OS media session --
+      // but Firefox grants NO media session to a MediaStream-backed
+      // element (measured on this machine; see that file's docstring), so
+      // it cost the media session it was meant to buy. The anchor element
+      // over there is what earns it now, and this goes back to the plain,
+      // reliable output path.
+      this.gainNode.connect(this.ctx.destination);
     }
     return this.ctx;
-  }
-
-  /** The live `MediaStream` carrying this engine's actual audio output, or
-   * `null` before the context exists (nothing has played yet) or if the
-   * runtime doesn't support `createMediaStreamDestination`. `player/
-   * mediaSession.ts` plays this through a hidden real `<audio>` element --
-   * see `_ensureCtx()`'s docstring for why. */
-  getMediaStream(): MediaStream | null {
-    return this.mediaStreamDest?.stream ?? null;
   }
 
   /** Master volume, 0-1 — applied to the current context's `GainNode`
@@ -471,7 +450,6 @@ export class AudioEngine {
     }
     this.ctx = null;
     this.gainNode = null;
-    this.mediaStreamDest = null;
     this._setState("idle");
   }
 }
