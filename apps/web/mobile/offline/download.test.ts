@@ -648,6 +648,220 @@ describe("downloadBook", () => {
   });
 });
 
+// ---------------------------------------------------------------------
+// Concurrency, throttled bookkeeping, and the retry-gate fix (the "Why
+// Nations Fail" bug: strictly serial fetching plus a retry gate that only
+// ever ran once for an already-fully-synthesized book).
+// ---------------------------------------------------------------------
+
+function makeManyChunks(n: number, chapterId = "chBig"): Chunk[] {
+  return Array.from({ length: n }, (_, i) => makeChunk(`m${i}`, i, chapterId));
+}
+
+const BIG_CHAPTER: Chapter[] = [{ id: "chBig", index: 0, title: "Big Chapter", level: 1, start_page: 1, block_ids: [] }];
+
+const NO_WAIT = { sleep: async () => {} };
+
+describe("downloadBook -- concurrency, throttled bookkeeping, and the retry-gate fix", () => {
+  it("fetches chunks with real overlapping concurrency, capped at the pool size", async () => {
+    const chunks = makeManyChunks(24);
+    const server = makeFakeServer({ chunks, chapters: BIG_CHAPTER, readyChunkIds: chunks.map((c) => c.id) });
+    const deps = makeDeps(server);
+
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const tracked: DownloadDeps["fetchNetwork"] = async (url, init) => {
+      if (!url.includes("/audio/")) return server.fetchNetwork(url, init);
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      try {
+        return await server.fetchNetwork(url, init);
+      } finally {
+        inFlight--;
+      }
+    };
+
+    const outcome = await downloadBook(server.doc.id, { ...deps, fetchNetwork: tracked }, NO_WAIT);
+
+    expect(outcome.ok).toBe(true);
+    expect(outcome.chunksDownloaded).toBe(24);
+    // Real overlap happened (not accidentally still serial)...
+    expect(maxInFlight).toBeGreaterThan(1);
+    // ...but bounded at the pool's cap, not unbounded fan-out.
+    expect(maxInFlight).toBeLessThanOrEqual(6);
+  });
+
+  it("aborts promptly: does not wait for in-flight or queued work to run to completion", async () => {
+    const chunks = makeManyChunks(30);
+    const server = makeFakeServer({ chunks, chapters: BIG_CHAPTER, readyChunkIds: chunks.map((c) => c.id) });
+    const deps = makeDeps(server);
+    const controller = new AbortController();
+
+    // Every audio request (json or opus) takes 15ms and honors abort
+    // promptly, same as a real in-flight `fetch` would.
+    const delayed: DownloadDeps["fetchNetwork"] = (url, init) => {
+      if (!url.includes("/audio/")) return server.fetchNetwork(url, init);
+      return new Promise<Response>((resolve, reject) => {
+        const signal = init?.signal;
+        if (signal?.aborted) {
+          const err = new Error("aborted");
+          err.name = "AbortError";
+          reject(err);
+          return;
+        }
+        const timer = setTimeout(() => {
+          resolve(server.fetchNetwork(url, init));
+        }, 15);
+        signal?.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer);
+            const err = new Error("aborted");
+            err.name = "AbortError";
+            reject(err);
+          },
+          { once: true },
+        );
+      });
+    };
+
+    setTimeout(() => controller.abort(), 50);
+
+    // A full, un-aborted run of 30 chunks (2 audio requests each, 6-way
+    // concurrency, 15ms/request) would take roughly ceil(30/6) * 2 * 15ms
+    // = 150ms. Aborting at 50ms and asserting well under that shows the
+    // pool didn't keep grinding through the rest of the queue.
+    const started = Date.now();
+    const outcome = await downloadBook(server.doc.id, { ...deps, fetchNetwork: delayed }, {
+      signal: controller.signal,
+      sleep: async () => {},
+    });
+    const elapsed = Date.now() - started;
+
+    expect(outcome.ok).toBe(false);
+    expect(outcome.state).toBe("paused");
+    expect(outcome.chunksDownloaded).toBeGreaterThan(0); // some progress landed...
+    expect(outcome.chunksDownloaded).toBeLessThan(30); // ...but nowhere near everything.
+    expect(elapsed).toBeLessThan(120);
+  });
+
+  it("throttles manifest persistence and progress reports, but always ends at the exact final count", async () => {
+    const chunks = makeManyChunks(60);
+    const server = makeFakeServer({ chunks, chapters: BIG_CHAPTER, readyChunkIds: chunks.map((c) => c.id) });
+    const deps = makeDeps(server);
+
+    let putCount = 0;
+    const countingManifestStore: ManifestStore = {
+      get: (docId) => deps.manifestStore.get(docId),
+      put: async (record) => {
+        putCount++;
+        await deps.manifestStore.put(record);
+      },
+      delete: (docId) => deps.manifestStore.delete(docId),
+    };
+
+    let progressReports = 0;
+    const outcome = await downloadBook(
+      server.doc.id,
+      { ...deps, manifestStore: countingManifestStore },
+      { ...NO_WAIT, onProgress: () => { progressReports++; } },
+    );
+
+    expect(outcome.ok).toBe(true);
+    expect(outcome.chunksDownloaded).toBe(60);
+
+    // Throttled -- nowhere near one write/report per chunk for 60 chunks.
+    expect(putCount).toBeLessThan(30);
+    expect(progressReports).toBeLessThan(30);
+
+    // But the manifest ends at the exact true count -- the guaranteed
+    // final flush never drops the last update, even though most
+    // completions never triggered their own flush.
+    const row = deps.manifestStore.rows.get(server.doc.id);
+    expect(row?.chunkIdsDownloaded.length).toBe(60);
+    expect(row?.downloadState).toBe("complete");
+    expect(outcome.state).toBe("complete");
+  });
+
+  it("retries a chunk that failed verification on the first pass, and still reaches complete -- the 'Why Nations Fail' bug", async () => {
+    // A book that is ALREADY 100% synthesized when the download starts
+    // (readyChunkIds includes every chunk from the very first poll) --
+    // exactly the shape that made `readyNow` never change again after
+    // pass 1 under the old code, so the fetch block ran exactly once and
+    // a chunk that failed verification on that one pass was NEVER
+    // retried. c1's sidecar is served with a WRONG text_hash on its
+    // first-ever fetch only, then the correct one after that -- a
+    // transient verification failure, not a permanent one.
+    const localChunks = [makeChunk("c0", 0, "ch1"), makeChunk("c1", 1, "ch1"), makeChunk("c2", 2, "ch1")];
+    const chapters: Chapter[] = [{ id: "ch1", index: 0, title: "Chapter 1", level: 1, start_page: 1, block_ids: [] }];
+    const server = makeFakeServer({ chunks: localChunks, chapters, readyChunkIds: ["c0", "c1", "c2"] });
+    const deps = makeDeps(server);
+
+    let c1JsonAttempts = 0;
+    const flaky: DownloadDeps["fetchNetwork"] = async (url, init) => {
+      if (url.includes("/audio/c1.json")) {
+        c1JsonAttempts++;
+        if (c1JsonAttempts === 1) {
+          return fakeResponse(200, {
+            json: {
+              chunk_id: "c1",
+              engine_id: server.doc.engine_id,
+              voice_id: server.doc.voice_id,
+              speed: server.doc.speed,
+              duration_s: 1,
+              timing_source: "native",
+              words: [],
+              text_hash: "WRONG-HASH-FIRST-ATTEMPT-ONLY",
+              degraded: false,
+            },
+          });
+        }
+      }
+      return server.fetchNetwork(url, init);
+    };
+
+    const outcome = await downloadBook(server.doc.id, { ...deps, fetchNetwork: flaky }, NO_WAIT);
+
+    // This is the assertion that fails against the pre-fix code: with the
+    // old `readyNow !== lastReadyCount` gate, a fully-synthesized book
+    // gets exactly one fetch pass, c1 fails verification on it, and the
+    // loop then breaks (pending === 0 && synthesizing === 0) having never
+    // retried c1 -- stuck at 2/3 forever.
+    expect(outcome.ok).toBe(true);
+    expect(outcome.state).toBe("complete");
+    expect(outcome.chunksDownloaded).toBe(3);
+    expect(c1JsonAttempts).toBeGreaterThanOrEqual(2); // proves a retry pass actually happened
+
+    const { opus, json } = chunkAudioPaths(server.doc.id, "c1", { engineId: "kokoro", voiceId: "af_heart", speed: 1.0 });
+    expect(deps.audioCache.store.has(opus)).toBe(true);
+    expect(deps.audioCache.store.has(json)).toBe(true);
+  });
+
+  it("gives up honestly (partial, not stuck-looping) when a chunk permanently fails verification", async () => {
+    // c1's sidecar ALWAYS serves the wrong text_hash -- a permanent
+    // verification failure, not a transient one. The fix must still
+    // terminate (a full pass makes no progress on the remaining chunk)
+    // rather than looping forever, and report the true partial count.
+    const localChunks = [makeChunk("c0", 0, "ch1"), makeChunk("c1", 1, "ch1")];
+    const chapters: Chapter[] = [{ id: "ch1", index: 0, title: "Chapter 1", level: 1, start_page: 1, block_ids: [] }];
+    const server = makeFakeServer({
+      chunks: localChunks,
+      chapters,
+      readyChunkIds: ["c0", "c1"],
+      sidecarTextHashOverride: { c1: "PERMANENTLY-WRONG-HASH" },
+    });
+    const deps = makeDeps(server);
+
+    const outcome = await downloadBook(server.doc.id, deps, NO_WAIT);
+
+    expect(outcome.ok).toBe(true); // not a hard error -- a partial download is first-class
+    expect(outcome.state).toBe("downloading"); // not "complete" -- honest about the miss
+    expect(outcome.chunksDownloaded).toBe(1);
+    expect(outcome.chunksTotal).toBe(2);
+  });
+});
+
 describe("clearBookDownload", () => {
   it("removes the manifest row and every cache entry for the book", async () => {
     const server = makeFakeServer({ readyChunkIds: ["c0", "c1"], failedChunkIds: ["c2", "c3"] });

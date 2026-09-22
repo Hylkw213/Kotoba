@@ -441,6 +441,30 @@ export interface DownloadOptions {
 
 const DEFAULT_POLL_INTERVAL_MS = 7000;
 
+/** Small worker-pool cap for concurrent chunk downloads. Each chunk is TWO
+ * sequential requests (`.opus` + `.json` -- never reordered/batched within
+ * a chunk, see the file comment's ordering rules), so fetching strictly
+ * serially means 2x the round trips of the chunk count: a 5,000+ chunk
+ * book at a plausible ~200ms/request serially is ~20 minutes and reads as
+ * "stuck" to a phone user. 6 is a small, conservative pool -- enough to
+ * erase most of that wall-clock cost while staying comfortably under the
+ * per-origin concurrent-connection ceilings mobile browsers already
+ * impose (Safari/Chrome are both around 6), so this pool's cap is the one
+ * that actually governs concurrency rather than queuing invisibly behind
+ * the browser's own limit, and it's gentle on the engine/API on a modest
+ * connection. */
+const CHUNK_FETCH_CONCURRENCY = 6;
+
+/** Throttle for manifest persistence + progress reporting while the chunk
+ * pool is running: flush whichever of "N completions" or "~500ms elapsed"
+ * happens first, rather than doing one IndexedDB transaction and one
+ * React re-render per chunk (significant overhead over thousands of
+ * chunks on a phone). The pool's caller always does one more forced flush
+ * after the whole pass finishes, so the manifest and the UI never end
+ * short of the true count -- a throttle must never drop the LAST update. */
+const PERSIST_EVERY_N_CHUNKS = 25;
+const PERSIST_INTERVAL_MS = 500;
+
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -638,6 +662,76 @@ async function downloadAndVerifyChunk(
   return { ok: true, bytes: opusBytes.byteLength + jsonText.length };
 }
 
+/** Runs `downloadAndVerifyChunk` over `toFetch` with up to
+ * `CHUNK_FETCH_CONCURRENCY` chunks in flight at once, via a small
+ * cursor-based worker pool (each worker pulls the next index off a shared
+ * counter -- no external dependency needed for this). `onChunkResult` is
+ * called (and awaited) for every attempted chunk, in whatever order
+ * workers actually finish; it's the caller's job to fold that into
+ * `downloadedIds`/`bytesDownloaded` and to throttle persistence/reporting
+ * -- this function only owns the concurrency, not the bookkeeping.
+ *
+ * `signal?.aborted` is checked at the top of EVERY worker loop iteration
+ * (not just once up front), so an abort stops each worker from picking up
+ * a NEW chunk promptly; a chunk already in flight when the signal fires
+ * still runs `downloadAndVerifyChunk` to completion (that function itself
+ * passes `signal` through to both `fetch` calls, so a real abort still
+ * interrupts it there).
+ *
+ * Deliberately waits for ALL workers to settle before returning or
+ * throwing -- even after one worker hits an error -- rather than racing
+ * ahead the moment the first one fails. Racing ahead would let the other
+ * workers' `onChunkResult` calls (which persist to the manifest) fire
+ * AFTER this function's caller has already reacted to the failure (e.g.
+ * `downloadBook` persisting a final "paused" manifest row), a dangling
+ * write racing a return. A thrown error is only ever a single per-chunk
+ * failure re-thrown after everyone's done, not a signal to abandon
+ * in-flight sibling work early.
+ */
+async function fetchChunksPool(
+  docId: string,
+  toFetch: readonly string[],
+  triple: DownloadTriple,
+  textHashByChunkId: ReadonlyMap<string, string>,
+  deps: DownloadDeps,
+  signal: AbortSignal | undefined,
+  onChunkResult: (
+    chunkId: string,
+    result: Awaited<ReturnType<typeof downloadAndVerifyChunk>>,
+  ) => Promise<void> | void,
+): Promise<void> {
+  let cursor = 0;
+  let firstError: unknown;
+
+  async function worker(): Promise<void> {
+    for (;;) {
+      if (signal?.aborted) return;
+      const i = cursor++;
+      if (i >= toFetch.length) return;
+      const chunkId = toFetch[i];
+      const expectedHash = textHashByChunkId.get(chunkId);
+      if (!expectedHash) continue;
+      try {
+        const result = await downloadAndVerifyChunk(docId, chunkId, triple, expectedHash, deps, signal);
+        await onChunkResult(chunkId, result);
+      } catch (err) {
+        // Preserve the FIRST failure (matches the old serial loop, where
+        // an unexpected throw -- as opposed to a structured `{ok: false}`
+        // -- propagated out and ended the whole pass); this worker stops,
+        // but siblings keep going until they exhaust the queue or notice
+        // `signal.aborted` themselves.
+        if (firstError === undefined) firstError = err;
+        return;
+      }
+    }
+  }
+
+  const workerCount = Math.min(CHUNK_FETCH_CONCURRENCY, toFetch.length);
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+
+  if (firstError !== undefined) throw firstError;
+}
+
 /**
  * Downloads (or resumes downloading) one book: ensures synthesis is
  * running, polls it, fetches+caches text/chunks/cover/images, and
@@ -764,24 +858,60 @@ export async function downloadBook(docId: string, deps: DownloadDeps, options: D
           chunksHash = refreshed.chunksHash;
           stale = refreshed.stale;
           totalChunks = chunksResponse.chunks.length;
+        }
 
-          const downloadable = downloadableChunkIds(chunksResponse.chunks, chunksResponse.readiness);
-          const toFetch = pendingChunkIds(downloadable, downloadedIds);
+        // Recomputed every iteration, NOT only when `readyNow` just
+        // changed -- for a book that's already fully synthesized,
+        // `readyNow` never changes again after the first pass, but a
+        // chunk that failed verification/fetch on an earlier pass is
+        // still in here (it's never added to `downloadedIds`) and must
+        // keep being retried. This is the fix for the retry bug: the old
+        // code only ever ran the fetch block on a `readyNow` change, so a
+        // fully-synthesized book got exactly one pass and any
+        // first-pass failure was permanent.
+        const downloadable = downloadableChunkIds(chunksResponse.chunks, chunksResponse.readiness);
+        const toFetch = pendingChunkIds(downloadable, downloadedIds);
+
+        let progressMadeThisPass = false;
+        if (toFetch.length > 0) {
           const textHashByChunkId = new Map(chunksResponse.chunks.map((c) => [c.id, c.text_hash]));
+          const downloadedBeforePass = downloadedIds.size;
 
-          for (const chunkId of toFetch) {
-            if (signal?.aborted) break;
-            const expectedHash = textHashByChunkId.get(chunkId);
-            if (!expectedHash) continue;
-            const result = await downloadAndVerifyChunk(docId, chunkId, triple, expectedHash, deps, signal);
+          // Throttled persistence/reporting -- see `PERSIST_EVERY_N_CHUNKS`/
+          // `PERSIST_INTERVAL_MS`'s comment. `force` guarantees the final
+          // flush always happens, so the manifest/UI never end short of
+          // the true count no matter how the pool's completions happened
+          // to line up against the throttle windows.
+          let completedSincePersist = 0;
+          let lastPersistAt = Date.now();
+          const maybeFlush = async (force: boolean): Promise<void> => {
+            if (
+              !force &&
+              completedSincePersist < PERSIST_EVERY_N_CHUNKS &&
+              Date.now() - lastPersistAt < PERSIST_INTERVAL_MS
+            ) {
+              return;
+            }
+            completedSincePersist = 0;
+            lastPersistAt = Date.now();
+            await persistManifest("downloading");
+            report("downloading", downloadedIds.size, totalChunks, bytesDownloaded);
+          };
+
+          await fetchChunksPool(docId, toFetch, triple, textHashByChunkId, deps, signal, async (chunkId, result) => {
             if (result.ok) {
               downloadedIds.add(chunkId);
               bytesDownloaded += result.bytes;
-              await persistManifest("downloading");
-              report("downloading", downloadedIds.size, totalChunks, bytesDownloaded);
             }
-            // A failed verify/fetch just isn't added -- retried next pass.
-          }
+            // A failed verify/fetch just isn't added -- retried on a
+            // later pass (this chunk id stays in `toFetch` next time
+            // around, see the retry-gate fix above).
+            completedSincePersist++;
+            await maybeFlush(false);
+          });
+
+          await maybeFlush(true); // Guaranteed final flush.
+          progressMadeThisPass = downloadedIds.size > downloadedBeforePass;
         }
 
         if (signal?.aborted) {
@@ -789,9 +919,31 @@ export async function downloadBook(docId: string, deps: DownloadDeps, options: D
           return { ok: false, state: "paused", chunksDownloaded: downloadedIds.size, chunksTotal: totalChunks, error: "cancelled" };
         }
 
-        if (counts.pending === 0 && counts.synthesizing === 0) break;
+        const synthesisDone = counts.pending === 0 && counts.synthesizing === 0;
+        const stillToDownload = pendingChunkIds(downloadable, downloadedIds).length > 0;
 
-        report("waiting-for-synthesis", downloadedIds.size, totalChunks, bytesDownloaded);
+        if (synthesisDone && (!stillToDownload || !progressMadeThisPass)) {
+          // Either everything downloadable is downloaded, or synthesis is
+          // done and a full pass over the remaining chunks made no
+          // progress at all -- a permanently-failing chunk (e.g. a
+          // persistent verification mismatch) would otherwise spin this
+          // loop forever. Stop and report honestly: `downloadBook`'s
+          // caller below reports "complete" only when `stillToDownload`
+          // is actually false; otherwise this is a first-class partial
+          // download, not a lie about being stuck at 100%.
+          break;
+        }
+
+        // Still going: either synthesis itself isn't done yet, or it is
+        // but this pass made progress on a still-nonempty retry set (a
+        // transient failure, not a permanent one -- see the break above).
+        // Only the former is actually "waiting for synthesis".
+        report(
+          synthesisDone ? "downloading" : "waiting-for-synthesis",
+          downloadedIds.size,
+          totalChunks,
+          bytesDownloaded,
+        );
         await sleep(pollIntervalMs);
       } catch (err) {
         await persistManifest("paused");
