@@ -42,6 +42,36 @@ function coverageLabel(coverage: BookCoverageResult | null): string {
   return `${pct}% downloaded -- ${chapters}`;
 }
 
+/** What the status line says.
+ *
+ * There are deliberately TWO sources of truth for "how much of this book
+ * is on the device", and this picks the right one for the moment:
+ *
+ *  - At rest, `coverage` -- derived from real Cache Storage keys by
+ *    `getBookCoverage`, never from the manifest. That is the honest
+ *    answer, and the one that must survive Chrome silently evicting the
+ *    origin's storage.
+ *  - DURING a run, the live `progress` the download reports as it goes.
+ *    `coverage` is only recomputed on mount and once a run finishes, so
+ *    using it here left the percentage frozen at its starting value while
+ *    the bar beside it climbed -- reported from a phone as "the bar moves
+ *    but the number is stuck at 9%". Recomputing coverage per flush would
+ *    mean re-enumerating every cache key on a phone, repeatedly, to
+ *    restate something the run already knows.
+ */
+function statusLabel(
+  phase: ButtonPhase,
+  coverage: BookCoverageResult | null,
+  progress: DownloadProgress | null,
+): string {
+  if (phase === "loading-coverage") return "Checking offline status...";
+  if (progress && progress.chunksTotal > 0 && (phase === "downloading" || phase === "waiting-for-synthesis")) {
+    const pct = Math.round((progress.chunksDownloaded / progress.chunksTotal) * 100);
+    return `${pct}% downloaded -- ${progress.chunksDownloaded} of ${progress.chunksTotal} sections`;
+  }
+  return coverageLabel(coverage);
+}
+
 function actionLabel(phase: ButtonPhase, hasCoverage: boolean, complete: boolean): string {
   if (phase === "downloading" || phase === "starting") return "Cancel";
   if (phase === "waiting-for-synthesis") return "Cancel (waiting for synthesis)";
@@ -152,7 +182,7 @@ export function DownloadButton({ doc }: { doc: Document }) {
   return (
     <div className="mobile-download">
       <div className="mobile-download-status">
-        {phase === "loading-coverage" ? "Checking offline status..." : coverageLabel(coverage)}
+        {statusLabel(phase, coverage, progress)}
         {coverage?.stale && (
           <span className="mobile-download-stale" title="The book changed on the server since this was downloaded">
             {" "}

@@ -153,6 +153,43 @@ describe("DownloadButton", () => {
     expect(container.querySelector(".mobile-download-error")?.textContent).toMatch(/engine and voice/);
   });
 
+  // Reported from a phone: "the bar increases but the number is stuck at
+  // 9%". The bar reads live progress; the status line read `coverage`,
+  // which is only recomputed on mount and after a run finishes, so it
+  // stayed frozen at the value it had when the run started.
+  it("shows LIVE progress in the status line during a run, not the coverage it started from", async () => {
+    mocks.getBookCoverage.mockResolvedValue({
+      coverage: { fraction: 0.09, totalChunks: 100, downloadedChunks: 9, chapters: [] },
+      stale: false,
+    } as unknown as BookCoverageResult);
+
+    let capturedOnProgress: DownloadOptions["onProgress"];
+    mocks.downloadBook.mockImplementation(
+      (_docId: string, _deps: DownloadDeps, opts: DownloadOptions) =>
+        new Promise<DownloadOutcome>(() => {
+          capturedOnProgress = opts.onProgress;
+        }),
+    );
+
+    await render(testDoc());
+    // Before starting, the honest cache-derived number is what shows.
+    expect(container.querySelector(".mobile-download-status")?.textContent).toMatch(/9% downloaded/);
+
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>(".mobile-download-button")!
+        .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await act(async () => {
+      capturedOnProgress?.({ phase: "downloading", chunksDownloaded: 42, chunksTotal: 100, bytesDownloaded: 999 });
+    });
+
+    const status = container.querySelector(".mobile-download-status")?.textContent ?? "";
+    expect(status).toMatch(/42% downloaded/);
+    expect(status).toMatch(/42 of 100 sections/);
+    expect(status).not.toMatch(/9% downloaded/);
+  });
+
   it("starts downloadBook with an AbortController, and cancel aborts it", async () => {
     let capturedSignal: AbortSignal | undefined;
     let capturedOnProgress: DownloadOptions["onProgress"];
