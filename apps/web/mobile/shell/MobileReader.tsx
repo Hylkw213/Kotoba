@@ -368,11 +368,29 @@ function MobileCompactPlayer({ onOpenVoicePicker }: { onOpenVoicePicker: () => v
   );
 }
 
+/** What to say when a document simply is not available on this device.
+ * Offline, an undownloaded book's `/text` and `/chunks` are answered by
+ * the service worker with a synthesized 404, so this is the single most
+ * likely reason a load failed on a phone -- say that plainly instead of
+ * echoing a raw fetch error at someone standing in an aisle. */
+function offlineUnavailableMessage(error: string | null): string {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return "You're offline and this book hasn't been downloaded. Connect to the internet, or download it for offline use first.";
+  }
+  return error ? `Could not open this book: ${error}` : "Could not open this book.";
+}
+
 export function MobileReader({ onClose }: { onClose: () => void }) {
   const currentDoc = useReaderStore((s) => s.currentDoc);
   const text = useReaderStore((s) => s.text);
   const chunks = useReaderStore((s) => s.chunks);
   const docLoading = useReaderStore((s) => s.docLoading);
+  // `openDocument` sets this and clears `docLoading` when /text or /chunks
+  // fail -- which, with the service worker controlling and the radio off,
+  // is exactly what an undownloaded book does. Without checking it the
+  // reader sits on "Loading..." forever (observed offline in a real
+  // browser); a failed load must not be rendered as a pending one.
+  const loadError = useReaderStore((s) => s.error);
   const extraction = useReaderStore((s) => s.extraction);
   const currentChapterId = useReaderStore((s) => s.currentChapterId);
   const engines = useReaderStore((s) => s.engines);
@@ -420,8 +438,10 @@ export function MobileReader({ onClose }: { onClose: () => void }) {
   if (!currentDoc) {
     return (
       <div className="mobile-reader">
-        <MobileReaderHeader title="Loading…" onClose={onClose} />
-        <div className="reader-empty">Loading…</div>
+        <MobileReaderHeader title={docLoading ? "Loading…" : "Unavailable"} onClose={onClose} />
+        <div className={docLoading ? "reader-empty" : "reader-error"}>
+          {docLoading ? "Loading…" : offlineUnavailableMessage(loadError)}
+        </div>
       </div>
     );
   }
@@ -439,8 +459,14 @@ export function MobileReader({ onClose }: { onClose: () => void }) {
     return (
       <div className="mobile-reader">
         <MobileReaderHeader title={currentDoc.title} onClose={onClose} />
-        <div className="reader-empty">
-          <div>{docLoading ? "Loading…" : "Extracting…"}</div>
+        <div className={!docLoading && loadError ? "reader-error" : "reader-empty"}>
+          <div>
+            {docLoading
+              ? "Loading…"
+              : loadError
+                ? offlineUnavailableMessage(loadError)
+                : "Extracting…"}
+          </div>
           {extraction && <div className="extraction-banner">{extractionStageLabel(extraction)}</div>}
         </div>
       </div>

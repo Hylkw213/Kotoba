@@ -5,8 +5,8 @@
 // That was invisible until this unit made `mobile/` actually import
 // substantial parts of `src/` (composing `TextView`/`PlayerBar`/
 // `Reader.tsx`'s exported helpers, per the plan's "must respect" #3),
-// which transitively pulls in `ExportDialog.tsx`/`KOReaderSync.tsx`'s
-// plain CSS side-effect imports (`import "../exports.css"` etc.) --
+// which transitively pulls in `ExportDialog.tsx`'s plain CSS
+// side-effect import (`import "../exports.css"`) --
 // without `vite/client`'s ambient `declare module "*.css"`, `npx tsc -p
 // mobile/tsconfig.json --noEmit` fails on those with "cannot find module"
 // even though the files themselves are untouched and correct. This is

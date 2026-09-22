@@ -29,6 +29,14 @@ function classify(req: RequestDescriptor) {
   return classifyRequest(req, ORIGIN);
 }
 
+describe("docs-list", () => {
+  it("classifies GET /api/docs as docs-list, and leaves sub-paths alone", () => {
+    expect(classify(get("/api/docs")).kind).toBe("docs-list");
+    expect(classify(get("/api/docs/trash")).kind).not.toBe("docs-list");
+    expect(classify(get("/api/docs/doc-1")).kind).toBe("doc");
+  });
+});
+
 describe("classifyRequest", () => {
   // --- Same-origin only: the header rule that must never be beaten by a
   // catch-all further down the table. ---
@@ -186,7 +194,10 @@ describe("classifyRequest", () => {
     });
 
     it("does NOT treat the bare list as a single document", () => {
-      expect(classify(get("/api/docs"))).toEqual({ kind: "bypass", reason: "uncategorized" });
+      // It is its own strategy now (network-first + cached snapshot), not
+      // a document and not a bypass -- an offline library that claims you
+      // own no books is worse than a stale one.
+      expect(classify(get("/api/docs"))).toEqual({ kind: "docs-list" });
     });
 
     it("does NOT treat /api/docs/trash as docId='trash'", () => {

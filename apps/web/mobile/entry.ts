@@ -104,6 +104,38 @@ function ensureManifestLink(): void {
   document.head.appendChild(link);
 }
 
+/** The app's own light/dark background colours, kept in sync by hand with
+ * `--bg` in `src/styles.css` (`#faf9f6` light, `#1a1815` under
+ * `prefers-color-scheme: dark`). */
+const THEME_COLOR_LIGHT = "#faf9f6";
+const THEME_COLOR_DARK = "#1a1815";
+
+/** Makes Android's system bars follow the app's colour scheme.
+ *
+ * Without this the phone's navigation bar (back/home/recents) renders
+ * WHITE under a dark-mode app -- reported from a real device. A web app
+ * manifest can only carry ONE `theme_color`, with no media query, so the
+ * scheme-aware half has to be `<meta name="theme-color">`, which Chrome
+ * does honour per `prefers-color-scheme`. Injected at runtime from the
+ * mobile path only, for the same reason `ensureManifestLink` is: baking
+ * it into `index.html` would recolour the desktop session's browser UI
+ * too.
+ *
+ * Idempotent, like everything else on this path (StrictMode). */
+function ensureThemeColorMeta(): void {
+  if (document.head.querySelector('meta[name="theme-color"]')) return;
+  for (const [scheme, color] of [
+    ["light", THEME_COLOR_LIGHT],
+    ["dark", THEME_COLOR_DARK],
+  ] as const) {
+    const meta = document.createElement("meta");
+    meta.name = "theme-color";
+    meta.media = `(prefers-color-scheme: ${scheme})`;
+    meta.content = color;
+    document.head.appendChild(meta);
+  }
+}
+
 /**
  * Called once by `src/main.tsx`. Returns `true` if it took over
  * `rootEl` (the mobile shell), `false` if the caller should render the
@@ -137,6 +169,7 @@ export function selectShell(rootEl: HTMLElement): boolean {
   if (decision !== "mobile") return false;
 
   ensureManifestLink();
+  ensureThemeColorMeta();
   mountMobileShell(rootEl);
   return true;
 }

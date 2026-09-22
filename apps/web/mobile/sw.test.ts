@@ -511,6 +511,40 @@ describe("handleBookJson", () => {
   });
 });
 
+describe("handleDocsList", () => {
+  // Offline the library used to render "No documents yet. Upload from the
+  // desktop app to get started." -- wrong, and useless on a plane where
+  // books ARE downloaded. Observed by cutting the network in a real
+  // browser, not by any unit test.
+  it("serves the network and caches it while online", async () => {
+    (globalThis as any).fetch = vi.fn(async () => new Response('[{"id":"doc-1"}]', { status: 200 }));
+    const req = new Request(`${ORIGIN}/api/docs`);
+    const res = await sw.handleDocsList(req);
+    expect(res.status).toBe(200);
+    const cache = await fakeCaches.open("library-v1");
+    expect(await cache.match(req)).not.toBeUndefined();
+  });
+
+  it("falls back to the cached snapshot when the network fails", async () => {
+    const req = new Request(`${ORIGIN}/api/docs`);
+    const cache = await fakeCaches.open("library-v1");
+    await cache.put(req, new Response('[{"id":"doc-cached"}]', { status: 200 }));
+    (globalThis as any).fetch = vi.fn(async () => {
+      throw new Error("offline");
+    });
+    const res = await sw.handleDocsList(req);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain("doc-cached");
+  });
+
+  it("rejects when offline with nothing cached, rather than faking an empty library", async () => {
+    (globalThis as any).fetch = vi.fn(async () => {
+      throw new Error("offline");
+    });
+    await expect(sw.handleDocsList(new Request(`${ORIGIN}/api/docs`))).rejects.toThrow();
+  });
+});
+
 describe("handleBookAsset", () => {
   it("serves the cached cover/image on a hit", async () => {
     const cache = await fakeCaches.open("book-doc-1");

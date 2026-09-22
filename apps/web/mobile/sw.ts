@@ -34,7 +34,7 @@ declare const self: ServiceWorkerGlobalScope;
 
 import type { Document, PositionUpdate } from "../src/api/types";
 import type { ClientToSwMessage } from "./offline/protocol";
-import { bookAudioCacheName, bookCacheName, isStaleShellCacheName, shellCacheName } from "./offline/cacheKeys";
+import { bookAudioCacheName, bookCacheName, isStaleShellCacheName, LIBRARY_CACHE_NAME, shellCacheName } from "./offline/cacheKeys";
 import { deleteOutboxRow, getOutboxRow, listOutboxRows, openDb, putOutboxRow } from "./offline/db";
 import {
   dequeuePosition,
@@ -426,6 +426,8 @@ function executeStrategy(strategy: InterceptedStrategy, request: Request): Promi
       return handleBookJson(request, strategy.docId, strategy.resource);
     case "book-asset":
       return handleBookAsset(request, strategy.docId);
+    case "docs-list":
+      return handleDocsList(request);
     case "fail-fast":
       return handleFailFast(request);
     default: {
@@ -531,6 +533,26 @@ export async function handleBookJson(
  * `book-asset` variant comment for both of those calls. The app's
  * existing `<img onError>` already handles a failed/missing image; this
  * handler doesn't need to invent anything. */
+/** `GET /api/docs` -- the library list. Network-first so an online
+ * session is always current, with the last good response kept so the
+ * library still lists something offline. Unlike book content this IS
+ * written back on every success: it is one small JSON document, it has
+ * no bearing on download-coverage accounting, and a snapshot that is one
+ * session stale is far better than an empty library that claims you have
+ * no books at all. */
+export async function handleDocsList(request: Request): Promise<Response> {
+  const cache = await caches.open(LIBRARY_CACHE_NAME);
+  try {
+    const res = await fetchWithTimeout(request, NETWORK_TIMEOUT_MS);
+    if (res.ok) await cache.put(request, res.clone());
+    return res;
+  } catch {
+    const cached = await cache.match(request);
+    if (cached) return cached;
+    throw new Error("offline and no cached library list");
+  }
+}
+
 export async function handleBookAsset(request: Request, docId: string): Promise<Response> {
   const cache = await caches.open(bookCacheName(docId));
   const cached = await cache.match(request);

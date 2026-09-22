@@ -90,3 +90,10 @@ export function bookAudioCacheName(docId: string): string {
 export function isBookCacheName(name: string): boolean {
   return name.startsWith(BOOK_CACHE_PREFIX);
 }
+
+/** Cache holding the last successful `GET /api/docs` response, so the
+ * library still lists books with the radio off. Deliberately NOT a
+ * `book-` cache: it holds no book content, and the activate sweep's
+ * prefix allowlist must keep treating `book-*` as the only protected
+ * family. */
+export const LIBRARY_CACHE_NAME = "library-v1";

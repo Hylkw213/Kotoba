@@ -126,6 +126,12 @@ export type Strategy =
    * rejection, so the fix is bounding the wait, not the retry logic.
    * `sw.ts` races the real fetch against `NETWORK_TIMEOUT_MS` and
    * synthesizes an immediate error (`synthesizeFailFast`) if it loses. */
+  /** `GET /api/docs` exactly -- the library list. Network-first with a
+   * cached snapshot behind it: offline the library otherwise renders
+   * "No documents yet. Upload from the desktop app to get started.",
+   * which is both wrong and unhelpful on a plane where the user has
+   * books downloaded. Observed in a real browser with the network cut. */
+  | { kind: "docs-list" }
   | { kind: "fail-fast" };
 
 const SSE_ACCEPT = "text/event-stream";
@@ -266,6 +272,8 @@ export function classifyRequest(req: RequestDescriptor, selfOrigin: string): Str
   if (req.method !== "GET") return { kind: "bypass", reason: "uncategorized" };
 
   if (path.startsWith("/assets/")) return { kind: "shell-asset" };
+
+  if (path === "/api/docs") return { kind: "docs-list" };
 
   const audioMatch = AUDIO_RE.exec(path);
   if (audioMatch) return { kind: "audio", docId: audioMatch[1], chunkId: audioMatch[2] };
