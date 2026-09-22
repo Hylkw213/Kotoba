@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, type ReactNode } from "react";
 import type { Block, Chunk, DocumentText, Sentence, WordTiming } from "../api/types";
 import { useAudioStore } from "../store/audio";
 import { useReaderStore } from "../store/reader";
@@ -23,11 +23,25 @@ export const RESUME_FOLLOWING_IDLE_MS = 4000;
  * to `docImageUrl` to build the fetch URL).
  */
 export function TextView({ text, chapterId, docId }: { text: DocumentText; chapterId: string; docId?: string }) {
-  const blocks = text.blocks.filter((b) => b.chapter_id === chapterId);
+  const blocks = useMemo(
+    () => text.blocks.filter((b) => b.chapter_id === chapterId),
+    [text, chapterId],
+  );
   const chunks = useReaderStore((s) => s.chunks);
+  const focusMode = useReaderStore((s) => s.focusMode);
+  const recenterNonce = useReaderStore((s) => s.recenterNonce);
   const currentSentenceId = useAudioStore((s) => s.currentSentenceId);
   const currentWordIndex = useAudioStore((s) => s.currentWordIndex);
   const player = usePlayer();
+
+  // sentence id -> owning block id, so the render below can hand the
+  // highlight props to exactly one block (see the `blocks.map` comment).
+  const blockIdForSentence = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const b of blocks) for (const sentence of b.sentences) map.set(sentence.id, b.id);
+    return map;
+  }, [blocks]);
+  const activeBlockId = currentSentenceId ? blockIdForSentence.get(currentSentenceId) : undefined;
 
   // ---- auto-scroll-to-follow-playback (Spotify synced-lyrics style) ----
   // Keeps the active sentence roughly centered as playback advances.
@@ -93,25 +107,86 @@ export function TextView({ text, chapterId, docId }: { text: DocumentText; chapt
     didInitialScrollRef.current = chapterId;
   }, [chapterId, currentSentenceId]);
 
+  // Entering/leaving focus mode relays out the reader column (the chapter
+  // list and library sidebar appear/disappear, so the text reflows to a
+  // different width and the active sentence lands somewhere else on
+  // screen). Nothing else re-scrolls until the NEXT sentence change, which
+  // at reading speed can be several seconds of looking at the wrong part
+  // of the page -- so re-centre on the toggle itself, and resume following
+  // even if a manual scroll had paused it.
+  const lastFocusModeRef = useRef(focusMode);
+  useEffect(() => {
+    // Mount (and any re-run that isn't an actual toggle) is already covered
+    // by the initial-land effect above -- only react to a real change.
+    if (lastFocusModeRef.current === focusMode) return;
+    lastFocusModeRef.current = focusMode;
+    const id = currentSentenceIdRef.current;
+    if (!id) return;
+    followingRef.current = true;
+    if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
+    // One frame late: the layout change is applied by React in the same
+    // commit, but the column's new width/wrapping is only measurable after
+    // the browser has laid it out again.
+    const raf = requestAnimationFrame(() => {
+      document
+        .querySelector<HTMLElement>(`[data-sentence-id="${id}"]`)
+        ?.scrollIntoView({ block: "center", behavior: "auto" });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [focusMode]);
+
+  // ---- explicit "take me back to what's being read" (player-bar button) ----
+  // Same job the resume timer does, but on demand: the reader may have
+  // scrolled chapters away from the voice, and `player.recenter()` has
+  // already switched `chapterId` back if so. Following resumes, because
+  // pressing the button IS the user saying they're done reading elsewhere.
+  const lastRecenterNonceRef = useRef(recenterNonce);
+  useEffect(() => {
+    if (lastRecenterNonceRef.current === recenterNonce) return; // mount, not a press
+    lastRecenterNonceRef.current = recenterNonce;
+    const id = currentSentenceIdRef.current;
+    if (!id) return;
+    followingRef.current = true;
+    if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
+    // One frame late, for the same reason the focus-mode effect is: when
+    // the press also changed chapters, the new chapter's blocks are
+    // committed in this render but not yet laid out.
+    const raf = requestAnimationFrame(() => {
+      document
+        .querySelector<HTMLElement>(`[data-sentence-id="${id}"]`)
+        ?.scrollIntoView({ block: "center", behavior: "smooth" });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [recenterNonce]);
+
   if (blocks.length === 0) {
     return <div className="reader-empty">This chapter has no readable text.</div>;
   }
 
   return (
     <div className="reader-column">
-      {blocks.map((block) => (
-        <BlockView
-          block={block}
-          key={block.id}
-          chunks={chunks}
-          currentSentenceId={currentSentenceId}
-          currentWordIndex={currentWordIndex}
-          onSentenceClick={player.seekToSentence}
-          isSkipped={player.isBlockSkipped(block.id)}
-          wordsForChunk={player.wordsForChunk}
-          docId={docId}
-        />
-      ))}
+      {blocks.map((block) => {
+        // Only the block that OWNS the active sentence gets the highlight
+        // props; every other block sees `null`/`null` and so keeps
+        // referentially identical props from one word to the next, which
+        // is what lets `BlockView`'s `memo` skip it. Without this the
+        // whole chapter (600+ sentence spans in a real book) re-rendered
+        // on every spoken word.
+        const isActiveBlock = activeBlockId === block.id;
+        return (
+          <BlockView
+            block={block}
+            key={block.id}
+            chunks={chunks}
+            currentSentenceId={isActiveBlock ? currentSentenceId : null}
+            currentWordIndex={isActiveBlock ? currentWordIndex : null}
+            onSentenceClick={player.seekToSentence}
+            isSkipped={player.isBlockSkipped(block.id)}
+            wordsForChunk={player.wordsForChunk}
+            docId={docId}
+          />
+        );
+      })}
     </div>
   );
 }
@@ -278,7 +353,7 @@ interface BlockViewProps extends SentencesProps {
   docId?: string;
 }
 
-function BlockView({
+const BlockView = memo(function BlockView({
   block,
   chunks,
   currentSentenceId,
@@ -341,4 +416,4 @@ function BlockView({
       {content}
     </p>
   );
-}
+});

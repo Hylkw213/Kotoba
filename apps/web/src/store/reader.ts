@@ -93,6 +93,12 @@ export interface ReaderState {
    * only the text column + player bar remain (`f` / the ⛶ button, Esc to
    * leave). A display preference persisted via `lib/focusMode.ts`. */
   focusMode: boolean;
+  /** Bumped by `requestRecenter` — a "scroll me back to what's being
+   * read" signal for `TextView`, which owns the actual scrolling (and the
+   * follow/pause state a manual scroll toggles). A monotonic counter
+   * rather than a boolean flag so repeated presses each fire once and
+   * nothing has to be reset afterwards. */
+  recenterNonce: number;
   extraction: ExtractionProgress | null;
   engines: Engine[];
   libraryLoading: boolean;
@@ -134,8 +140,34 @@ export interface ReaderState {
   reextractDocument: (id: string) => Promise<void>;
   setCurrentChapter: (chapterId: string) => void;
   setFocusMode: (on: boolean) => void;
+  /** Ask `TextView` to scroll the sentence being read back into the
+   * middle of the reader (the player bar's re-centre button). Callers that also
+   * need the right chapter open go through `player.recenter()` instead
+   * (`PlayerContext`), which switches chapters first. */
+  requestRecenter: () => void;
   updateSettings: (update: DocumentSettingsUpdate) => Promise<void>;
+  /** PUT the *currently open* document's position. Only safe where the
+   * caller knows the position it measured belongs to whatever `currentDocId`
+   * is right now — the player does NOT (see `updateDocumentPositionById`). */
   updatePosition: (update: PositionUpdate) => Promise<void>;
+  /** PUT one document's position BY ID -- the form the player saves
+   * through, and the only safe one from a `useEffect` cleanup or an
+   * unmount.
+   *
+   * Those run *after* `openDocument` has already pointed `currentDocId`
+   * at the next document, so a save routed through `currentDocId` wrote
+   * the OLD document's sentence id onto the NEW one. Sentence ids are
+   * per-document (`b814:s0` is a real, entirely unrelated sentence in most
+   * books), so nothing rejected it: the incoming document's real reading
+   * position was silently replaced by a random spot in its own text, and
+   * `reading_progress` with it. Observed live on three books left holding
+   * the same `b814:s0` at `offset 0`, one of which has no KOReader sidecar
+   * and so could only have been written by the player. */
+  updateDocumentPositionById: (
+    id: string,
+    update: PositionUpdate,
+    opts?: { keepalive?: boolean },
+  ) => Promise<void>;
 
   onExtractProgress: (docId: string, stage: string, pct: number | null) => void;
   onExtractDone: (docId: string) => Promise<void>;
@@ -171,6 +203,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   readiness: {},
   currentChapterId: null,
   focusMode: loadStoredFocusMode(),
+  recenterNonce: 0,
   extraction: null,
   engines: [],
   libraryLoading: false,
@@ -319,6 +352,8 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     set({ focusMode: on });
   },
 
+  requestRecenter: () => set((s) => ({ recenterNonce: s.recenterNonce + 1 })),
+
   updateSettings: async (update: DocumentSettingsUpdate) => {
     const id = get().currentDocId;
     if (!id) return;
@@ -346,9 +381,20 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   updatePosition: async (update: PositionUpdate) => {
     const id = get().currentDocId;
     if (!id) return;
-    const doc = await api.updateDocumentPosition(id, update);
+    await get().updateDocumentPositionById(id, update);
+  },
+
+  updateDocumentPositionById: async (
+    id: string,
+    update: PositionUpdate,
+    opts?: { keepalive?: boolean },
+  ) => {
+    const doc = await api.updateDocumentPosition(id, update, opts);
     set((s) => ({
-      currentDoc: doc,
+      // Same guard `updateDocumentSettingsById` uses: a save for a document
+      // that is no longer the open one must update the library row without
+      // dragging `currentDoc` back to it.
+      currentDoc: s.currentDocId === id ? doc : s.currentDoc,
       documents: s.documents.map((d) => (d.id === id ? doc : d)),
     }));
   },

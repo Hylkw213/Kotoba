@@ -109,6 +109,22 @@ export function IconNextChapter({ className }: IconProps): React.ReactElement {
   );
 }
 
+/** Crosshair/locate target -- the player bar's "scroll me back to the
+ * sentence being read" button (`PlayerBar.tsx`), the same glyph maps use
+ * for "centre on me". */
+export function IconRecenter({ className }: IconProps): React.ReactElement {
+  return (
+    <StrokeSvg className={className}>
+      <circle cx="12" cy="12" r="6" />
+      <circle cx="12" cy="12" r="1.75" fill="currentColor" stroke="none" />
+      <line x1="12" y1="2" x2="12" y2="5" />
+      <line x1="12" y1="19" x2="12" y2="22" />
+      <line x1="2" y1="12" x2="5" y2="12" />
+      <line x1="19" y1="12" x2="22" y2="12" />
+    </StrokeSvg>
+  );
+}
+
 export function IconVolume({ className }: IconProps): React.ReactElement {
   return (
     <StrokeSvg className={className}>

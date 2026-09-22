@@ -611,3 +611,141 @@ describe("chapterSynthesisStatus / chapterSynthesisPercent", () => {
     expect(chapterSynthesisPercent(chapter)).toBe(100);
   });
 });
+
+describe("position saves are addressed by document id", () => {
+  const originalFetch = globalThis.fetch;
+  const docA: Document = { ...baseDoc, id: "doc-a", title: "A", status: "ready" };
+  const docB: Document = { ...baseDoc, id: "doc-b", title: "B", status: "ready" };
+
+  beforeEach(resetStore);
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it("PUTs to the named document even while a different one is open", async () => {
+    // The regression: the player's position save runs from an effect
+    // cleanup/unmount, which fires AFTER `openDocument` has already pointed
+    // `currentDocId` at the next document. A save routed through
+    // `currentDocId` therefore wrote the sentence id the player measured in
+    // doc-a onto doc-b -- and since sentence ids are per-document, `b814:s0`
+    // is a perfectly valid (but unrelated) sentence over there, so nothing
+    // rejected it and doc-b's real reading position was gone.
+    useReaderStore.setState({
+      documents: [docA, docB],
+      currentDocId: docB.id,
+      currentDoc: docB,
+    });
+    const savedA = { ...docA, position_sentence_id: "b814:s0", position_offset_s: 12.5 };
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      expect(url).toBe("/api/docs/doc-a/position");
+      expect(init?.method).toBe("PUT");
+      return new Response(JSON.stringify(savedA), { status: 200 });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await useReaderStore.getState().updateDocumentPositionById(docA.id, {
+      position_sentence_id: "b814:s0",
+      position_offset_s: 12.5,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const state = useReaderStore.getState();
+    expect(state.documents.find((d) => d.id === "doc-a")?.position_sentence_id).toBe("b814:s0");
+    // doc-b is untouched -- neither its stored position nor its "I am the
+    // open document" status.
+    expect(state.documents.find((d) => d.id === "doc-b")?.position_sentence_id).toBeNull();
+    expect(state.currentDoc?.id).toBe("doc-b");
+  });
+
+  it("keeps currentDoc in step when the save IS for the open document", async () => {
+    useReaderStore.setState({ documents: [docA], currentDocId: docA.id, currentDoc: docA });
+    const saved = { ...docA, position_sentence_id: "b7:s1", position_offset_s: 3 };
+    globalThis.fetch = vi.fn(
+      async () => new Response(JSON.stringify(saved), { status: 200 }),
+    ) as unknown as typeof fetch;
+
+    await useReaderStore.getState().updateDocumentPositionById(docA.id, {
+      position_sentence_id: "b7:s1",
+      position_offset_s: 3,
+    });
+
+    expect(useReaderStore.getState().currentDoc?.position_sentence_id).toBe("b7:s1");
+  });
+
+  it("updatePosition still targets whatever document is open", async () => {
+    useReaderStore.setState({ documents: [docA, docB], currentDocId: docB.id, currentDoc: docB });
+    const savedB = { ...docB, position_sentence_id: "b1:s0", position_offset_s: 0 };
+    const fetchMock = vi.fn(async (url: string) => {
+      expect(url).toBe("/api/docs/doc-b/position");
+      return new Response(JSON.stringify(savedB), { status: 200 });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await useReaderStore.getState().updatePosition({
+      position_sentence_id: "b1:s0",
+      position_offset_s: 0,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(useReaderStore.getState().currentDoc?.position_sentence_id).toBe("b1:s0");
+  });
+
+  it("does nothing when there's no open document", async () => {
+    const fetchMock = vi.fn();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await useReaderStore.getState().updatePosition({
+      position_sentence_id: "b1:s0",
+      position_offset_s: 0,
+    });
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("position saves on page unload", () => {
+  const originalFetch = globalThis.fetch;
+  const docA: Document = { ...baseDoc, id: "doc-a", status: "ready" };
+
+  beforeEach(resetStore);
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it("passes keepalive through so the browser finishes the PUT after unload", async () => {
+    // Without `keepalive` the browser is free to cancel a fetch started from
+    // `beforeunload` -- i.e. exactly the save that records where you were
+    // when you closed the tab.
+    useReaderStore.setState({ documents: [docA], currentDocId: docA.id, currentDoc: docA });
+    const inits: (RequestInit | undefined)[] = [];
+    globalThis.fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+      inits.push(init);
+      return new Response(JSON.stringify(docA), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    await useReaderStore.getState().updateDocumentPositionById(
+      docA.id,
+      { position_sentence_id: "b1:s0", position_offset_s: 4 },
+      { keepalive: true },
+    );
+    await useReaderStore.getState().updateDocumentPositionById(docA.id, {
+      position_sentence_id: "b1:s0",
+      position_offset_s: 4,
+    });
+
+    expect(inits[0]?.keepalive).toBe(true);
+    expect(inits[1]?.keepalive).toBeUndefined();
+  });
+});
+
+describe("requestRecenter", () => {
+  it("bumps recenterNonce once per call, so repeated presses each re-trigger TextView", () => {
+    useReaderStore.setState({ recenterNonce: 0 });
+    useReaderStore.getState().requestRecenter();
+    expect(useReaderStore.getState().recenterNonce).toBe(1);
+    useReaderStore.getState().requestRecenter();
+    expect(useReaderStore.getState().recenterNonce).toBe(2);
+  });
+});

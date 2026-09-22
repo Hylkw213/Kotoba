@@ -11,12 +11,13 @@ const state = vi.hoisted(() => ({
   currentSentenceId: null as string | null,
   currentWordIndex: null as number | null,
 }));
+const readerState = vi.hoisted(() => ({ chunks: [] as unknown[], focusMode: false, recenterNonce: 0 }));
 
 vi.mock("../store/audio", () => ({
   useAudioStore: (selector: (s: typeof state) => unknown) => selector(state),
 }));
 vi.mock("../store/reader", () => ({
-  useReaderStore: (selector: (s: { chunks: unknown[] }) => unknown) => selector({ chunks: [] }),
+  useReaderStore: (selector: (s: typeof readerState) => unknown) => selector(readerState),
 }));
 vi.mock("../player/PlayerContext", () => ({
   usePlayer: () => ({
@@ -70,6 +71,8 @@ describe("TextView auto-scroll-to-follow (Spotify synced-lyrics style)", () => {
     vi.useFakeTimers();
     state.currentSentenceId = null;
     state.currentWordIndex = null;
+    readerState.focusMode = false;
+    readerState.recenterNonce = 0;
     // TextView locates its scroll container via `document.querySelector(
     // ".reader-column-wrap")` (the real one is a Reader.tsx-owned parent
     // div it doesn't render itself) -- give it one here.
@@ -208,5 +211,70 @@ describe("TextView auto-scroll-to-follow (Spotify synced-lyrics style)", () => {
     });
 
     expect(scrollSpy).toHaveBeenCalledWith(expect.objectContaining({ block: "center", behavior: "auto" }));
+  });
+
+  it("re-centres on the focus-mode toggle, which reflows the column under the reader", async () => {
+    const rafSpy = vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((cb) => {
+      (cb as FrameRequestCallback)(0);
+      return 0;
+    });
+    try {
+      state.currentSentenceId = "s1";
+      await act(async () => {
+        root.render(<TextView text={makeText()} chapterId="c1" />);
+      });
+      scrollSpy.mockClear();
+
+      // The user reads ahead, so ordinary sentence-change follow is paused...
+      await act(async () => {
+        container.dispatchEvent(new Event("wheel"));
+      });
+      // ...but toggling focus mode moves the text out from under them, so
+      // it must re-centre anyway, and resume following.
+      readerState.focusMode = true;
+      await act(async () => {
+        root.render(<TextView text={makeText()} chapterId="c1" />);
+      });
+
+      expect(scrollSpy).toHaveBeenCalledWith(expect.objectContaining({ block: "center", behavior: "auto" }));
+    } finally {
+      rafSpy.mockRestore();
+    }
+  });
+
+  it("re-centres on a recenterNonce bump even while a manual scroll has paused following", async () => {
+    const rafSpy = vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((cb) => {
+      (cb as FrameRequestCallback)(0);
+      return 0;
+    });
+    try {
+      state.currentSentenceId = "s1";
+      await act(async () => {
+        root.render(<TextView text={makeText()} chapterId="c1" />);
+      });
+
+      // The user scrolls away, then presses the player bar's re-centre
+      // button (`player.recenter()` -> `requestRecenter()`).
+      act(() => {
+        container.dispatchEvent(new Event("wheel", { bubbles: true }));
+      });
+      scrollSpy.mockClear();
+      readerState.recenterNonce = 1;
+      await act(async () => {
+        root.render(<TextView text={makeText()} chapterId="c1" />);
+      });
+      expect(scrollSpy).toHaveBeenCalledWith(expect.objectContaining({ block: "center", behavior: "smooth" }));
+
+      // Following resumed, so ordinary playback follows again immediately
+      // -- without waiting out the rest of the manual-scroll pause.
+      scrollSpy.mockClear();
+      state.currentSentenceId = "s2";
+      await act(async () => {
+        root.render(<TextView text={makeText()} chapterId="c1" />);
+      });
+      expect(scrollSpy).toHaveBeenCalledWith(expect.objectContaining({ block: "center", behavior: "smooth" }));
+    } finally {
+      rafSpy.mockRestore();
+    }
   });
 });

@@ -7,7 +7,7 @@ import { SPEED_MIN, SPEED_MAX, SPEED_STEP } from "../player/constants";
 import { ExportDialog } from "./ExportDialog";
 import { EngineVoicePicker } from "./EngineVoicePicker";
 import { availabilityReason, shortReason } from "./engineAvailability";
-import { IconNextChapter, IconPause, IconPlay, IconPrevChapter, IconVolume, IconVolumeMuted } from "./icons";
+import { IconNextChapter, IconPause, IconPlay, IconPrevChapter, IconRecenter, IconVolume, IconVolumeMuted } from "./icons";
 import { GPU_MODE_OPTIONS } from "./gpuMode";
 import type { PlaybackState } from "../store/audio";
 import type { DocumentSettingsUpdate, GpuMode } from "../api/types";
@@ -444,6 +444,16 @@ export function PlayerBar() {
       </button>
       <button aria-label="Next chapter" onClick={() => player.nextChapter()}>
         <IconNextChapter />
+      </button>
+      {/* Reading ahead (or browsing another chapter) leaves the voice off
+          screen; this brings the view back to it without touching
+          playback -- see `PlayerContext.recenter`. */}
+      <button
+        aria-label="Scroll to the sentence being read"
+        title="Scroll to the sentence being read"
+        onClick={() => player.recenter()}
+      >
+        <IconRecenter />
       </button>
 
       <div className="player-bar-volume">

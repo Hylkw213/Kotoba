@@ -96,11 +96,19 @@ export function updateDocumentSettings(
   });
 }
 
-export function updateDocumentPosition(id: string, update: PositionUpdate): Promise<Document> {
+/** `keepalive` is for the save fired from `beforeunload` (see
+ * `PlayerContext.persistPositionNow`): without it the browser is free to
+ * cancel the request as the page unloads, losing the last position. */
+export function updateDocumentPosition(
+  id: string,
+  update: PositionUpdate,
+  opts?: { keepalive?: boolean },
+): Promise<Document> {
   return request<Document>(`/api/docs/${id}/position`, {
     method: "PUT",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(update),
+    keepalive: opts?.keepalive,
   });
 }
 
