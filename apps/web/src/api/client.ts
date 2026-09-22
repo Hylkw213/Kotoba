@@ -158,16 +158,33 @@ export interface AudioSettingsKey {
   s: number | string;
 }
 
+/** The speed every audio/timing fetch requests, regardless of what a
+ * document is actually configured to play at (M8). Client-side
+ * time-stretch (`player/timeStretch.ts`, applied in `Prefetcher`'s decode
+ * step) produces every other speed from this one cached copy, which is
+ * what collapses the `(engine, voice, speed)` cache key down to just
+ * `(engine, voice)` for every consumer -- `Prefetcher` here, and
+ * `mobile/offline/download.ts`'s `tripleFromDocument`/`chunkAudioPaths`,
+ * which read this constant directly (via `chunkAudioPaths` calling
+ * `audioUrl` below) so a download's cache key can never drift from what
+ * `audioUrl` itself requests. */
+export const PLAYBACK_AUDIO_SPEED = 1.0;
+
 /** Builds the (cacheable, query-param-addressed) URL for a chunk's audio or
- * timing sidecar. `e`/`v`/`s` are REQUIRED per the contract. */
+ * timing sidecar. `e`/`v` are REQUIRED per the contract; `s` is ALWAYS
+ * `PLAYBACK_AUDIO_SPEED` ("1.0") regardless of `settings.s` -- see that
+ * constant's docstring. `settings.s` is still accepted (kept on
+ * `AudioSettingsKey`/callers' settings keys for other purposes, e.g.
+ * `Prefetcher` using it to pick the client-side stretch rate, or the UI
+ * showing the document's configured speed) but deliberately unused here. */
 export function audioUrl(
   docId: string,
   chunkId: string,
   settings: AudioSettingsKey,
   ext: "opus" | "json",
 ): string {
-  const s = typeof settings.s === "number" ? formatSpeed(settings.s) : settings.s;
-  const params = new URLSearchParams({ e: settings.e, v: settings.v, s });
+  void settings.s;
+  const params = new URLSearchParams({ e: settings.e, v: settings.v, s: formatSpeed(PLAYBACK_AUDIO_SPEED) });
   return `/api/docs/${docId}/audio/${chunkId}.${ext}?${params.toString()}`;
 }
 

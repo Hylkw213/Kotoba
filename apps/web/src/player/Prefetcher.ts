@@ -20,6 +20,7 @@
  */
 
 import type { Chunk, ChunkAudioMeta, TimingSource, WordTiming } from "../api/types";
+import { scaleWordTimings } from "./timeStretch";
 
 export interface PrefetcherSettingsKey {
   e: string;
@@ -59,6 +60,16 @@ export interface PrefetcherDeps {
    * simple mock. `init` carries the `destroy()`-tied `AbortSignal`. */
   fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>;
   decodeAudioData: (data: ArrayBuffer) => Promise<AudioBuffer>;
+  /** Pitch-preserving time-stretch of a just-decoded buffer to `rate`x
+   * (M8.2) -- the DOM-touching "thin shell" around `timeStretch.ts`'s pure
+   * `stretch()` core (extracting/rebuilding real `AudioBuffer`s, which
+   * needs a browser and can't be faked cheaply in a unit test -- see
+   * `PlayerContext.tsx`'s `stretchAudioBuffer` for the real
+   * implementation). Injected exactly like `decodeAudioData` so tests can
+   * fake it. Never called for `rate === 1` -- `_fetchAndDecode` shortcuts
+   * around it entirely, so this is optional and undefined is a safe
+   * default for every existing (1.0x-only) test. */
+  stretchBuffer?: (buffer: AudioBuffer, rate: number) => AudioBuffer;
   onDecoded: (chunkId: string, payload: DecodedPayload) => void;
   onFailed: (chunkId: string, error: string) => void;
   postPriority: (docId: string, chunkIds: string[]) => Promise<unknown>;
@@ -479,16 +490,29 @@ export class Prefetcher {
       const meta = (await jsonRes.json()) as ChunkAudioMeta;
       if (this.destroyed) return;
 
-      const buffer = await this.deps.decodeAudioData(arrayBuffer);
+      const decoded = await this.deps.decodeAudioData(arrayBuffer);
       if (this.destroyed) return;
+
+      // Stretch to the active rate right here, at the decode step (M8.2) --
+      // scaling the buffer, word timings and duration together is what
+      // keeps everything downstream (`Highlighter`, `TextView`,
+      // `AudioEngine`'s duration-driven scheduling) working in stretched
+      // time with no knowledge stretching happened. `rate === 1` (the
+      // common case) is a zero-cost passthrough: `stretchBuffer` isn't even
+      // called, and `scaleWordTimings` returns `meta.words` unchanged (see
+      // its own docstring).
+      const rate = Number(this.deps.settings.s);
+      const buffer = rate === 1 || !this.deps.stretchBuffer ? decoded : this.deps.stretchBuffer(decoded, rate);
+      const words = scaleWordTimings(meta.words ?? [], rate);
+      const durationS = rate === 1 ? meta.duration_s : meta.duration_s / rate;
 
       this.inFlight.delete(chunkId);
       this.decoded.add(chunkId);
       this.pendingDelivery.set(chunkId, {
         buffer,
-        words: meta.words ?? [],
+        words,
         timingSource: meta.timing_source,
-        durationS: meta.duration_s,
+        durationS,
         degraded: meta.degraded,
         generation,
       });

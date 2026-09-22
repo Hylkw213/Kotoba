@@ -102,9 +102,9 @@ const CHUNKS: Chunk[] = [
 // ---------------------------------------------------------------------
 
 describe("tripleFromDocument / triplesEqual", () => {
-  it("reads the (engine, voice, speed) triple off the document -- never hardcodes 1.0", () => {
+  it("reads (engine, voice) off the document, but ALWAYS pins speed to PLAYBACK_AUDIO_SPEED (M8: client-side stretch, not doc.speed)", () => {
     const doc = testDoc({ engine_id: "kokoro", voice_id: "af_heart", speed: 1.5 });
-    expect(tripleFromDocument(doc)).toEqual({ engineId: "kokoro", voiceId: "af_heart", speed: 1.5 });
+    expect(tripleFromDocument(doc)).toEqual({ engineId: "kokoro", voiceId: "af_heart", speed: 1.0 });
   });
 
   it("is null when engine or voice isn't configured yet", () => {
@@ -631,7 +631,7 @@ describe("downloadBook", () => {
     expect(coverage!.stale).toBe(true);
   });
 
-  it("uses the document's ACTUAL configured triple, not a hardcoded 1.0 speed", async () => {
+  it("uses the document's ACTUAL engine/voice, but always downloads speed 1.0 -- client-side stretch (M8) produces every other speed from that one copy", async () => {
     const server = makeFakeServer({
       doc: { engine_id: "chatterbox", voice_id: "some-voice", speed: 1.5 },
       readyChunkIds: ["c0"],
@@ -640,11 +640,14 @@ describe("downloadBook", () => {
     const deps = makeDeps(server);
     await downloadBook(server.doc.id, deps);
 
-    const { opus } = chunkAudioPaths(server.doc.id, "c0", { engineId: "chatterbox", voiceId: "some-voice", speed: 1.5 });
+    const { opus } = chunkAudioPaths(server.doc.id, "c0", { engineId: "chatterbox", voiceId: "some-voice", speed: 1.0 });
     expect(deps.audioCache.store.has(opus)).toBe(true);
-    expect(server.calls.some((u) => u.includes("e=chatterbox") && u.includes("v=some-voice") && u.includes("s=1.5"))).toBe(
+    expect(server.calls.some((u) => u.includes("e=chatterbox") && u.includes("v=some-voice") && u.includes("s=1.0"))).toBe(
       true,
     );
+    // Never requests the document's configured 1.5x -- that speed doesn't
+    // exist server-side to download anymore; it's produced client-side.
+    expect(server.calls.some((u) => u.includes("s=1.5"))).toBe(false);
   });
 });
 

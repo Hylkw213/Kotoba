@@ -633,4 +633,72 @@ describe("Prefetcher", () => {
     expect(decodedPayloads.map(([id]) => id)).toEqual(["c0", "c2", "c3"]);
     expect(fetchImpl.mock.calls.some((c) => String(c[0]).includes("/c1."))).toBe(false);
   });
+
+  describe("M8.2: client-side speed stretch at the decode step", () => {
+    it("rate !== 1: stretches the buffer via the injected dep, and scales word s/e + durationS by 1/rate -- char offsets untouched", async () => {
+      const fetchImpl = vi.fn(async (url: string) => {
+        if (url.includes(".opus")) return jsonResponse(200, {});
+        return jsonResponse(200, {
+          words: [
+            { w: "hi", s: 1, e: 2, char_start: 0, char_end: 2 },
+            { w: "there", s: 2, e: 4, char_start: 3, char_end: 8 },
+          ],
+          timing_source: "native",
+          duration_s: 10,
+          degraded: false,
+        });
+      });
+      const stretchCalls: Array<[unknown, number]> = [];
+      const stretchBuffer = vi.fn((buffer: AudioBuffer, rate: number) => {
+        stretchCalls.push([buffer, rate]);
+        return { ...(buffer as unknown as Record<string, unknown>), stretched: true } as unknown as AudioBuffer;
+      });
+      const p = makePrefetcher({
+        fetchImpl,
+        aheadCount: 1,
+        settings: { e: "kokoro", v: "af_heart", s: "2.0" },
+        stretchBuffer,
+      });
+      p.setPlayhead("c0");
+      await vi.waitFor(() => expect(decodedPayloads.length).toBe(1));
+
+      const [, payload] = decodedPayloads[0];
+      expect(stretchCalls.length).toBe(1);
+      expect(stretchCalls[0][1]).toBe(2); // rate parsed from settings.s
+      expect((payload.buffer as unknown as { stretched: boolean }).stretched).toBe(true);
+      expect(payload.durationS).toBe(5); // 10 / 2
+      expect(payload.words).toEqual([
+        { w: "hi", s: 0.5, e: 1, char_start: 0, char_end: 2 }, // s/e halved
+        { w: "there", s: 1, e: 2, char_start: 3, char_end: 8 }, // char offsets untouched
+      ]);
+    });
+
+    it("rate === 1: stretchBuffer is never called -- zero-cost passthrough", async () => {
+      const fetchImpl = vi.fn(async (url: string) => {
+        if (url.includes(".opus")) return jsonResponse(200, {});
+        return jsonResponse(200, {
+          words: [{ w: "hi", s: 1, e: 2, char_start: 0, char_end: 2 }],
+          timing_source: "native",
+          duration_s: 10,
+          degraded: false,
+        });
+      });
+      const stretchBuffer = vi.fn(() => {
+        throw new Error("must not be called at rate 1");
+      });
+      const p = makePrefetcher({
+        fetchImpl,
+        aheadCount: 1,
+        settings: { e: "kokoro", v: "af_heart", s: "1.0" },
+        stretchBuffer,
+      });
+      p.setPlayhead("c0");
+      await vi.waitFor(() => expect(decodedPayloads.length).toBe(1));
+
+      expect(stretchBuffer).not.toHaveBeenCalled();
+      const [, payload] = decodedPayloads[0];
+      expect(payload.durationS).toBe(10);
+      expect(payload.words).toEqual([{ w: "hi", s: 1, e: 2, char_start: 0, char_end: 2 }]);
+    });
+  });
 });

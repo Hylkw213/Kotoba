@@ -36,6 +36,18 @@
 
     "types": ["vitest/globals", "node"]
   },
-  "include": ["**/*.ts", "**/*.tsx"],
+  // `../src/player/soundtouchjs.d.ts` is an explicit extra include, not
+  // auto-discovered by the `**/*.ts` glob (that's relative to THIS
+  // directory): `soundtouchjs` ships no types of its own, and this repo's
+  // ambient shim for it lives alongside `timeStretch.ts` in `src/player/`.
+  // As of M8.2, `PlayerContext.tsx` (which `mobile/shell/MobileApp.tsx`
+  // pulls in for playback) imports `timeStretch.ts`, so this program now
+  // reaches it via the import graph the same way it already reaches
+  // `sw.ts` despite the `exclude` below (see the comment above) -- but an
+  // ambient `declare module` file is picked up by `include`/`files`
+  // matching only, never by being imported, so without listing it here
+  // explicitly this program sees `timeStretch.ts`'s `import ... from
+  // "soundtouchjs"` with no types in scope at all.
+  "include": ["**/*.ts", "**/*.tsx", "../src/player/soundtouchjs.d.ts"],
   "exclude": ["sw.ts"]
 }

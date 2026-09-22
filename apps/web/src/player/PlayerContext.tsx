@@ -29,6 +29,7 @@ import type {
 } from "../api/types";
 import { AudioEngine } from "./AudioEngine";
 import { Prefetcher } from "./Prefetcher";
+import { stretch as timeStretch } from "./timeStretch";
 import { Highlighter } from "./Highlighter";
 import { MediaSessionController, toMediaSessionPlaybackState } from "./mediaSession";
 import { nextBrowsingState, nextChapterIdForNav, shouldSyncChapterOnPlayback } from "./chapterBrowsing";
@@ -46,6 +47,7 @@ import {
   sentenceRangesForChunk,
 } from "./textIndex";
 import { walkOnNeedChunk, type NeedChunkDeps } from "./needChunk";
+import { mediaPositionStateFor, rescaleSeekOffsetS, walkSeekOffset } from "./playbackMath";
 import { TabLock } from "../lib/tabLock";
 
 const POSITION_SAVE_INTERVAL_MS = 5000;
@@ -87,6 +89,39 @@ let sharedDecodeCtx: AudioContext | null = null;
 function decodeAudioData(buf: ArrayBuffer): Promise<AudioBuffer> {
   if (!sharedDecodeCtx) sharedDecodeCtx = new (getAudioContextCtor())();
   return sharedDecodeCtx.decodeAudioData(buf);
+}
+
+/** `Prefetcher`'s `stretchBuffer` dependency (M8.2): the DOM-touching thin
+ * shell around `timeStretch.ts`'s pure `stretch()` core. Pulls each
+ * channel out of the just-decoded `AudioBuffer` via `getChannelData()`,
+ * runs them through the pure WSOLA stretch, and rebuilds a fresh
+ * `AudioBuffer` at the tempo-ideal length via the browser's own
+ * `AudioBuffer` constructor (no `AudioContext` required for that --
+ * unlike `decodeAudioData`, construction doesn't need one). Never called
+ * for `rate === 1` (`Prefetcher` shortcuts around it), so this doesn't
+ * need its own passthrough, but keeps one anyway for safety if ever called
+ * directly. */
+function stretchAudioBuffer(buffer: AudioBuffer, rate: number): AudioBuffer {
+  if (rate === 1) return buffer;
+  const channels: Float32Array[] = [];
+  for (let i = 0; i < buffer.numberOfChannels; i++) {
+    channels.push(buffer.getChannelData(i));
+  }
+  const stretched = timeStretch(channels, buffer.sampleRate, rate);
+  const out = new AudioBuffer({
+    numberOfChannels: stretched.length,
+    length: stretched[0]?.length ?? 0,
+    sampleRate: buffer.sampleRate,
+  });
+  for (let i = 0; i < stretched.length; i++) {
+    // `stretched[i]` is always a freshly `new Float32Array(...)`-allocated,
+    // plain-`ArrayBuffer`-backed array (see `timeStretch.ts`'s `stretch`) --
+    // never a `SharedArrayBuffer` view -- so this narrows a type-checker
+    // technicality (`Float32Array[]`'s bare generic vs. `copyToChannel`'s
+    // `Float32Array<ArrayBuffer>` parameter), not a real runtime concern.
+    out.copyToChannel(stretched[i] as Float32Array<ArrayBuffer>, i);
+  }
+  return out;
 }
 
 export interface PlayerApi {
@@ -351,19 +386,36 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   /** (Re)creates the Prefetcher for `doc`'s current (engine, voice, speed)
    * settings. Idempotent — a no-op if that key hasn't actually changed.
-   * On an actual engine/voice/speed switch mid-doc, resumes at the same
-   * chunk (chunking is engine-independent) from its start — the exact
+   *
+   * On an actual engine/voice switch mid-doc, resumes at the same chunk
+   * (chunking is engine-independent) from its start — the exact
    * same-sentence offset isn't knowable until the new engine's word
    * timings are decoded, so this is a coarse (chunk-granularity, usually
-   * 1-3 sentences) approximation of "resume at the same sentence". */
+   * 1-3 sentences) approximation of "resume at the same sentence".
+   *
+   * A PURE speed change is different (M8.3): it's the same underlying
+   * audio, just re-stretched, so the exact offset IS knowable — scale it
+   * by `oldRate / newRate` (both settings' stretched-time offsets refer to
+   * the same point in the original 1.0x audio) instead of restarting the
+   * chunk from 0. */
   function ensurePrefetcherForSettings(d: Document): void {
     if (!d.engine_id || !d.voice_id) return;
     const key = `${d.engine_id}|${d.voice_id}|${api.formatSpeed(d.speed)}`;
     if (key === lastSettingsKeyRef.current) return;
     const isFirstForDoc = lastSettingsKeyRef.current === null;
+    const previousKey = lastSettingsKeyRef.current;
     lastSettingsKeyRef.current = key;
 
     const previousPosition = engineRef.current?.currentPosition() ?? null;
+    // Same engine+voice, only the speed part of the key differs -- see the
+    // docstring above. `previousKey`'s shape is guaranteed to be
+    // `${engine_id}|${voice_id}|${formatSpeed}` (built the same way `key`
+    // just was), so splitting it back apart is safe.
+    const previousKeyParts = previousKey ? previousKey.split("|") : null;
+    const isSpeedOnlyChange =
+      previousKeyParts !== null &&
+      previousKeyParts[0] === d.engine_id &&
+      previousKeyParts[1] === d.voice_id;
 
     prefetcherRef.current?.destroy();
     const settingsKey = { e: d.engine_id, v: d.voice_id, s: api.formatSpeed(d.speed) };
@@ -389,7 +441,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (!isFirstForDoc && previousPosition) {
       startChunkId = previousPosition.chunkId;
       lastPlayheadChunkRef.current = null;
-      engineRef.current?.seekToChunk(startChunkId, 0);
+      // Rescaled seek-in-place for a pure speed change (M8.3, via
+      // `rescaleSeekOffsetS`); coarse chunk-start restart (offset 0) for a
+      // genuine engine/voice switch, as before.
+      const resumeOffsetS = isSpeedOnlyChange
+        ? rescaleSeekOffsetS(previousPosition.offsetS, Number(previousKeyParts![2]), d.speed)
+        : 0;
+      engineRef.current?.seekToChunk(startChunkId, resumeOffsetS);
     }
 
     if (!startChunkId) return;
@@ -401,6 +459,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       isChunkSkipped: isChunkSkippedFn,
       audioUrl: api.audioUrl,
       decodeAudioData,
+      stretchBuffer: stretchAudioBuffer,
       startChunkId,
       onDecoded: (chunkId, payload) => {
         decodedChunks.set(chunkId, {
@@ -559,17 +618,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     // Coarser than a real scrub bar, but truthful -- and cleared (`null`)
     // whenever the current chunk's real duration isn't known yet, rather
     // than guessing.
+    // Duration/position/playbackRate math extracted to `mediaPositionStateFor`
+    // (`playbackMath.ts`) -- including the M8 fix that `playbackRate` is
+    // ALWAYS 1 (the audio reaching the OS is already time-stretched to the
+    // configured speed, client-side since M8 / ffmpeg-derived before it, so
+    // position genuinely advances 1:1 with the wall clock; reporting the
+    // document's speed here made the OS lock screen extrapolate position
+    // faster than it actually moves -- a pre-existing bug, fixed while
+    // touching this).
     const updateMediaPositionState = (chunkId: string, offsetS: number) => {
       const durationS = decodedChunks.get(chunkId)?.durationS;
-      if (durationS === undefined || durationS <= 0) {
-        mediaSessionRef.current?.setPositionState(null);
-        return;
-      }
-      mediaSessionRef.current?.setPositionState({
-        duration: durationS,
-        position: offsetS,
-        playbackRate: docRef.current?.speed || 1,
-      });
+      mediaSessionRef.current?.setPositionState(mediaPositionStateFor(durationS, offsetS));
     };
     const throttledOnUpdate = (chunkId: string, result: any, offsetS: number) => {
       const now = Date.now();
@@ -973,34 +1032,26 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (!engine) return;
     const pos = engine.currentPosition();
     if (!pos) return;
-    const ordered = [...chunksRef.current].sort((a, b) => a.index - b.index).filter((c) => !isChunkSkippedFn(c));
-    let idx = ordered.findIndex((c) => c.id === pos.chunkId);
-    if (idx === -1) return;
-    let targetOffset = pos.offsetS + deltaS;
-    while (targetOffset > 0 && idx < ordered.length - 1) {
-      const dur = decodedChunks.get(ordered[idx].id)?.durationS;
-      if (dur === undefined || targetOffset <= dur) break;
-      targetOffset -= dur;
-      idx++;
-    }
-    while (targetOffset < 0 && idx > 0) {
-      idx--;
-      const dur = decodedChunks.get(ordered[idx].id)?.durationS;
-      if (dur === undefined) {
-        targetOffset = 0;
-        break;
-      }
-      targetOffset += dur;
-    }
-    targetOffset = Math.max(0, targetOffset);
-    const targetChunk = ordered[idx];
+    // Walk math extracted to `walkSeekOffset` (`playbackMath.ts`) -- it
+    // just adds up whatever `durationS`s it's handed, which as of M8 are
+    // already in stretched (post-speed) seconds (`Prefetcher` scales them
+    // by `1/rate` at decode time), matching `pos.offsetS`'s own units
+    // (derived from the same pre-stretched buffers), so this needs no
+    // speed-awareness of its own.
+    const orderedIds = [...chunksRef.current]
+      .sort((a, b) => a.index - b.index)
+      .filter((c) => !isChunkSkippedFn(c))
+      .map((c) => c.id);
+    const result = walkSeekOffset(orderedIds, (id) => decodedChunks.get(id)?.durationS, pos.chunkId, pos.offsetS, deltaS);
+    if (!result) return;
+    const targetChunk = chunksRef.current.find((c) => c.id === result.chunkId);
     if (!targetChunk) return;
     browsingChapterRef.current = nextBrowsingState(browsingChapterRef.current, { type: "explicitNav" });
     syncChapterForChunk(targetChunk.id);
     const wasActive = isActivePlaybackState(engine.getState());
     prefetcherRef.current?.resetDeliveryAnchor(targetChunk.id);
     lastPlayheadChunkRef.current = targetChunk.id;
-    engine.seekToChunk(targetChunk.id, targetOffset);
+    engine.seekToChunk(targetChunk.id, result.offsetS);
     prefetcherRef.current?.setPlayhead(targetChunk.id);
     if (!wasActive) engine.play();
   }

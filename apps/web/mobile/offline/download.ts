@@ -61,7 +61,7 @@ import type {
   Document,
   DocumentText,
 } from "../../src/api/types";
-import { audioUrl, docCoverUrl, docImageUrl } from "../../src/api/client";
+import { audioUrl, docCoverUrl, docImageUrl, PLAYBACK_AUDIO_SPEED } from "../../src/api/client";
 import { markForNetworkBypass } from "./routes";
 import { bookAudioCacheName, bookCacheName } from "./cacheKeys";
 import { deleteManifest, getManifest, openDb, putManifest, type ManifestRecord } from "./db";
@@ -78,14 +78,21 @@ export interface DownloadTriple {
   speed: number;
 }
 
-/** The `(engine, voice, speed)` a document is actually configured for --
- * read off the `Document`, never hardcoded (the M7.4 brief is explicit:
- * do NOT assume 1.0). `null` when the document has no engine/voice chosen
- * yet (a freshly-uploaded doc before the user has picked one) -- nothing
- * to download in that case. */
+/** The `(engine, voice, speed)` a download's cache key is built for --
+ * `engine`/`voice` read off the `Document` (never hardcoded); `speed` is
+ * pinned to `PLAYBACK_AUDIO_SPEED`, NOT read from `doc.speed` (that was
+ * the M7.4 behavior, before M8's client-side time-stretch). `api/client.ts`'s
+ * `audioUrl()` -- what `chunkAudioPaths` below calls -- now always requests
+ * `PLAYBACK_AUDIO_SPEED` too, so pinning it here as well, from the SAME
+ * constant, is what keeps a download's cache key and a real playback
+ * request from ever drifting apart: one book downloaded once plays back at
+ * every speed via client-side stretch, so there is nothing left for
+ * `doc.speed` to select here. `null` when the document has no engine/voice
+ * chosen yet (a freshly-uploaded doc before the user has picked one) --
+ * nothing to download in that case. */
 export function tripleFromDocument(doc: Document): DownloadTriple | null {
   if (!doc.engine_id || !doc.voice_id) return null;
-  return { engineId: doc.engine_id, voiceId: doc.voice_id, speed: doc.speed };
+  return { engineId: doc.engine_id, voiceId: doc.voice_id, speed: PLAYBACK_AUDIO_SPEED };
 }
 
 export function triplesEqual(a: DownloadTriple | null, b: DownloadTriple | null): boolean {
