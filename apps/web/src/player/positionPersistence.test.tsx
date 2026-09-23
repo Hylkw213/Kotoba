@@ -123,28 +123,42 @@ class FakeEventSource {
   close(): void {}
 }
 
-class FakeAudioContext {
+/** Minimal `MediaSource`/`SourceBuffer`/`<audio>` fakes -- needed only by
+ * "saves the sentence you clicked" below, the one test in this file that
+ * calls `seekToSentence` (which calls `engine.play()` when the player
+ * wasn't already active). Every other test here only opens/primes/switches
+ * documents, which never touches `MediaElementEngine`'s element/MediaSource
+ * at all (`_ensureReady()` is lazy, triggered only by `appendChunk()`/
+ * `play()` -- see that class's docstring), so this file needs no
+ * `AudioContext`/decode fakes anymore at all (M10.3 dropped Web Audio
+ * scheduling entirely). Same spirit as `MediaElementEngine.test.ts`'s own
+ * fakes, trimmed to the bare minimum this integration test exercises. */
+class FakeSourceBuffer {
+  mode = "segments";
+  updating = false;
+  addEventListener(): void {}
+  removeEventListener(): void {}
+}
+class FakeMediaSource {
+  readyState: "open" = "open";
+  addEventListener(): void {}
+  removeEventListener(): void {}
+  addSourceBuffer(): FakeSourceBuffer {
+    return new FakeSourceBuffer();
+  }
+  endOfStream(): void {}
+}
+class FakeAudioElement {
   currentTime = 0;
-  state = "running" as const;
-  destination = {};
-  createBufferSource() {
-    return { buffer: null, onended: null, connect() {}, start() {}, stop() {} };
-  }
-  createGain() {
-    return { gain: { value: 1 }, connect() {} };
-  }
-  createMediaStreamDestination() {
-    return { stream: { id: "fake" } };
-  }
-  decodeAudioData() {
-    return Promise.resolve({ duration: 1 } as unknown as AudioBuffer);
-  }
-  resume() {
+  volume = 1;
+  playbackRate = 1;
+  src = "";
+  addEventListener(): void {}
+  removeEventListener(): void {}
+  play(): Promise<void> {
     return Promise.resolve();
   }
-  close() {
-    return Promise.resolve();
-  }
+  pause(): void {}
 }
 
 /** Hands the live `usePlayer()` API out to the test, the way `TextView`
@@ -172,11 +186,14 @@ function Harness() {
 describe("position persistence across document switches", () => {
   const originalFetch = globalThis.fetch;
   const originalES = (globalThis as { EventSource?: unknown }).EventSource;
-  const originalAC = (globalThis as { AudioContext?: unknown }).AudioContext;
+  const originalMS = (globalThis as { MediaSource?: unknown }).MediaSource;
+  const originalAudio = (globalThis as { Audio?: unknown }).Audio;
   let container: HTMLDivElement;
   let root: Root;
   let writes: PositionWrite[];
   let fixtures: Record<string, Fixture>;
+  let createObjectURLSpy: ReturnType<typeof vi.spyOn>;
+  let revokeObjectURLSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
     writes = [];
@@ -188,7 +205,10 @@ describe("position persistence across document switches", () => {
     };
 
     (globalThis as { EventSource?: unknown }).EventSource = FakeEventSource;
-    (globalThis as { AudioContext?: unknown }).AudioContext = FakeAudioContext;
+    (globalThis as { MediaSource?: unknown }).MediaSource = FakeMediaSource;
+    (globalThis as { Audio?: unknown }).Audio = FakeAudioElement;
+    createObjectURLSpy = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:fake");
+    revokeObjectURLSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
 
     globalThis.fetch = vi.fn(async (url: string, init?: RequestInit) => {
       const path = String(url).split("?")[0];
@@ -227,7 +247,10 @@ describe("position persistence across document switches", () => {
     container.remove();
     globalThis.fetch = originalFetch;
     (globalThis as { EventSource?: unknown }).EventSource = originalES;
-    (globalThis as { AudioContext?: unknown }).AudioContext = originalAC;
+    (globalThis as { MediaSource?: unknown }).MediaSource = originalMS;
+    (globalThis as { Audio?: unknown }).Audio = originalAudio;
+    createObjectURLSpy.mockRestore();
+    revokeObjectURLSpy.mockRestore();
     useAudioStore.getState().reset();
     useReaderStore.setState({ documents: [], currentDocId: null, currentDoc: null, text: null, chunks: [] });
   });

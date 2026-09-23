@@ -194,7 +194,16 @@ export function markForNetworkBypass(url: string): string {
  * whatever characters textpipe/audio_store give it, `[^/]+` (up to the
  * LAST dot, via the two capture groups below) covers it without this file
  * needing to know its exact grammar. */
-const AUDIO_RE = /^\/api\/docs\/([^/]+)\/audio\/([^/]+)\.(opus|json)$/;
+// `.webm` since M10.3: playback moved onto a media element fed by
+// MediaSource, which cannot accept Ogg/Opus, so `Prefetcher` now asks
+// for `.webm`. Matching it here is not cosmetic -- an unmatched audio
+// request is classified `bypass`, so offline it fails as an ordinary
+// network error, and `Prefetcher` treats THAT as a transient fault and
+// retries silently every ~2s forever with nothing surfaced to the UI.
+// Matched, it gets the synthesized 410 instead, which surfaces a real
+// error and backs off. `.opus` stays matched: exports still use it and
+// already-downloaded books hold it.
+const AUDIO_RE = /^\/api\/docs\/([^/]+)\/audio\/([^/]+)\.(opus|webm|json)$/;
 const DURATIONS_RE = /^\/api\/docs\/([^/]+)\/audio\/durations$/;
 const SYNTHESIS_PROGRESS_RE = /^\/api\/docs\/([^/]+)\/synthesis$/;
 const JOB_RE = /^\/api\/jobs\/([^/]+)$/;

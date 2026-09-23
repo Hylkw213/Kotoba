@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Prefetcher, type DecodedPayload } from "./Prefetcher";
 import type { Chunk } from "../api/types";
 
@@ -37,14 +37,12 @@ describe("Prefetcher", () => {
   let decodedPayloads: Array<[string, DecodedPayload]>;
   let failedChunks: Array<[string, string]>;
   let priorityCalls: string[][];
-  let decodeAudioData: Mock<(buf: ArrayBuffer) => Promise<AudioBuffer>>;
 
   beforeEach(() => {
     chunks = [makeChunk("c0", 0), makeChunk("c1", 1), makeChunk("c2", 2), makeChunk("c3", 3)];
     decodedPayloads = [];
     failedChunks = [];
     priorityCalls = [];
-    decodeAudioData = vi.fn(async (_buf: ArrayBuffer) => ({ duration: 1 }) as unknown as AudioBuffer);
   });
 
   function makePrefetcher(overrides: Partial<ConstructorParameters<typeof Prefetcher>[0]> = {}) {
@@ -55,7 +53,6 @@ describe("Prefetcher", () => {
       isChunkSkipped: () => false,
       audioUrl,
       fetchImpl: vi.fn(),
-      decodeAudioData,
       onDecoded: (id, payload) => decodedPayloads.push([id, payload]),
       onFailed: (id, error) => failedChunks.push([id, error]),
       postPriority: async (_docId, ids) => {
@@ -67,9 +64,9 @@ describe("Prefetcher", () => {
     });
   }
 
-  it("fetches opus+json for the ahead window and decodes+delivers in order", async () => {
+  it("fetches webm+json for the ahead window and delivers in order", async () => {
     const fetchImpl = vi.fn(async (url: string) => {
-      if (url.includes(".opus")) return jsonResponse(200, {});
+      if (url.includes(".webm")) return jsonResponse(200, {});
       return jsonResponse(200, {
         words: [],
         timing_source: "native",
@@ -87,7 +84,7 @@ describe("Prefetcher", () => {
 
   it("disarmed: records the playhead but fetches nothing and posts no priority until arm()", async () => {
     const fetchImpl = vi.fn(async (url: string) => {
-      if (url.includes(".opus")) return jsonResponse(200, {});
+      if (url.includes(".webm")) return jsonResponse(200, {});
       return jsonResponse(200, { words: [], timing_source: "native", duration_s: 1, degraded: false });
     });
     const p = makePrefetcher({ fetchImpl, armed: false, startChunkId: "c1" });
@@ -121,16 +118,16 @@ describe("Prefetcher", () => {
     await vi.waitFor(() => expect(fetchImpl.mock.calls.length).toBeGreaterThan(callsBefore));
   });
 
-  it("delivers out-of-order decodes in document order", async () => {
+  it("delivers out-of-order fetches in document order", async () => {
     // c1 resolves before c0.
     const resolvers = new Map<string, () => void>();
     const fetchImpl = vi.fn((url: string) => {
       return new Promise<Response>((resolve) => {
         const id = url.match(/audio\/(c\d)\./)![1];
-        const isOpus = url.includes(".opus");
-        resolvers.set(`${id}:${isOpus ? "opus" : "json"}`, () =>
+        const isWebm = url.includes(".webm");
+        resolvers.set(`${id}:${isWebm ? "webm" : "json"}`, () =>
           resolve(
-            isOpus
+            isWebm
               ? jsonResponse(200, {})
               : jsonResponse(200, { words: [], timing_source: "native", duration_s: 1, degraded: false }),
           ),
@@ -141,15 +138,14 @@ describe("Prefetcher", () => {
     p.setPlayhead("c0"); // fetches c0, c1
 
     // Resolve c1 fully first.
-    await vi.waitFor(() => expect(resolvers.has("c1:opus")).toBe(true));
-    resolvers.get("c1:opus")!();
+    await vi.waitFor(() => expect(resolvers.has("c1:webm")).toBe(true));
+    resolvers.get("c1:webm")!();
     await vi.waitFor(() => expect(resolvers.has("c1:json")).toBe(true));
     resolvers.get("c1:json")!();
-    await vi.waitFor(() => expect(decodeAudioData).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(resolvers.has("c0:webm")).toBe(true)); // c0's fetch already started too
     expect(decodedPayloads).toEqual([]); // c0 hasn't arrived yet -> withheld
 
-    await vi.waitFor(() => expect(resolvers.has("c0:opus")).toBe(true));
-    resolvers.get("c0:opus")!();
+    resolvers.get("c0:webm")!();
     await vi.waitFor(() => expect(resolvers.has("c0:json")).toBe(true));
     resolvers.get("c0:json")!();
     await vi.waitFor(() => expect(decodedPayloads.length).toBe(2));
@@ -160,7 +156,7 @@ describe("Prefetcher", () => {
     vi.useFakeTimers();
     let attempt = 0;
     const fetchImpl = vi.fn(async (url: string) => {
-      if (url.includes(".opus")) {
+      if (url.includes(".webm")) {
         attempt++;
         if (attempt === 1) return jsonResponse(404, { status: "pending" }, { "Retry-After": "3" });
         return jsonResponse(200, {});
@@ -184,7 +180,7 @@ describe("Prefetcher", () => {
     vi.useFakeTimers();
     let attempt = 0;
     const fetchImpl = vi.fn(async (url: string) => {
-      if (url.includes(".opus")) {
+      if (url.includes(".webm")) {
         attempt++;
         if (attempt === 1) return jsonResponse(404, { status: "synthesizing" }, { "Retry-After": "2" });
         return jsonResponse(200, {});
@@ -207,7 +203,7 @@ describe("Prefetcher", () => {
     vi.useFakeTimers();
     let attempt = 0;
     const fetchImpl = vi.fn(async (url: string) => {
-      if (url.includes(".opus")) {
+      if (url.includes(".webm")) {
         attempt++;
         if (attempt === 1) return jsonResponse(404, { status: "pending" }); // no header
         return jsonResponse(200, {});
@@ -226,7 +222,7 @@ describe("Prefetcher", () => {
 
   it("410 marks the chunk failed, notifies immediately, and does not refetch before its backoff elapses", async () => {
     const fetchImpl = vi.fn(async (url: string) => {
-      if (url.includes(".opus")) return jsonResponse(410, { status: "failed", error: "hallucination guard gave up" });
+      if (url.includes(".webm")) return jsonResponse(410, { status: "failed", error: "hallucination guard gave up" });
       return jsonResponse(200, {});
     });
     const p = makePrefetcher({ fetchImpl, aheadCount: 1 });
@@ -246,7 +242,7 @@ describe("Prefetcher", () => {
     vi.useFakeTimers();
     let attempt = 0;
     const fetchImpl = vi.fn(async (url: string) => {
-      if (url.includes(".opus")) {
+      if (url.includes(".webm")) {
         attempt++;
         if (attempt <= 2) return jsonResponse(410, { status: "failed", error: "boom" });
         return jsonResponse(200, {});
@@ -278,7 +274,7 @@ describe("Prefetcher", () => {
   it("retryFailed() clears failed chunks and re-fetches immediately, without waiting for the backoff", async () => {
     let attempt = 0;
     const fetchImpl = vi.fn(async (url: string) => {
-      if (url.includes(".opus")) {
+      if (url.includes(".webm")) {
         attempt++;
         if (attempt === 1) return jsonResponse(410, { status: "failed", error: "boom" });
         return jsonResponse(200, {});
@@ -306,7 +302,7 @@ describe("Prefetcher", () => {
     // player stuck even though the server has audio ready for it now.
     let attempt = 0;
     const fetchImpl = vi.fn(async (url: string) => {
-      if (url.includes(".opus")) {
+      if (url.includes(".webm")) {
         attempt++;
         if (attempt === 1) return jsonResponse(410, { status: "failed", error: "boom" });
         return jsonResponse(200, {});
@@ -334,17 +330,17 @@ describe("Prefetcher", () => {
     expect(priorityCalls.length).toBe(2);
   });
 
-  it("resetDeliveryAnchor on an already-decoded chunk doesn't stall later deliveries", async () => {
+  it("resetDeliveryAnchor on an already-fetched chunk doesn't stall later deliveries", async () => {
     // Reproduces a real seek/resume bug: an earlier prefetch pass (e.g. a
-    // chapter-nav jump) already fetched, decoded, and delivered "c0" --
-    // its `pendingDelivery` payload is gone. A later seek lands back on
-    // "c0" (already `decoded`, e.g. `AudioEngine.seekToChunk` cleared its
-    // own `entries` and asked for it again via `onNeedChunk`), which calls
-    // `resetDeliveryAnchor("c0")`. That must NOT leave the anchor waiting
-    // on "c0"'s (now-nonexistent) payload forever -- "c1", fetched fresh
-    // right after, must still flush normally.
+    // chapter-nav jump) already fetched and delivered "c0" -- its
+    // `pendingDelivery` payload is gone. A later seek lands back on "c0"
+    // (already `decoded`, e.g. `MediaElementEngine.seekToChunk` cleared its
+    // own bookkeeping and asked for it again via `onNeedChunk`), which
+    // calls `resetDeliveryAnchor("c0")`. That must NOT leave the anchor
+    // waiting on "c0"'s (now-nonexistent) payload forever -- "c1", fetched
+    // fresh right after, must still flush normally.
     const fetchImpl = vi.fn(async (url: string) => {
-      if (url.includes(".opus")) return jsonResponse(200, {});
+      if (url.includes(".webm")) return jsonResponse(200, {});
       return jsonResponse(200, { words: [], timing_source: "native", duration_s: 1, degraded: false });
     });
     const p = makePrefetcher({ fetchImpl, aheadCount: 1 });
@@ -352,20 +348,20 @@ describe("Prefetcher", () => {
     p.setPlayhead("c0");
     await vi.waitFor(() => expect(decodedPayloads.map(([id]) => id)).toEqual(["c0"]));
 
-    p.resetDeliveryAnchor("c0"); // re-seek into the already-decoded chunk
+    p.resetDeliveryAnchor("c0"); // re-seek into the already-fetched chunk
 
     p.setPlayhead("c1");
     await vi.waitFor(() => expect(decodedPayloads.map(([id]) => id)).toEqual(["c0", "c1"]));
   });
 
-  it("resetDeliveryAnchor on a chunk that decoded but is still stuck in pendingDelivery still delivers it", async () => {
+  it("resetDeliveryAnchor on a chunk that fetched but is still stuck in pendingDelivery still delivers it", async () => {
     // Reproduces the real bug: `decoded` is a permanent set, so a chunk can
     // be `decoded.has(id) === true` while its payload is STILL sitting in
-    // `pendingDelivery` (blocked behind an earlier, not-yet-decoded chunk)
+    // `pendingDelivery` (blocked behind an earlier, not-yet-fetched chunk)
     // rather than already having been flushed. Anchoring *at* such a chunk
     // (the old, buggy behavior) would make `_flushDeliverable` skip right
     // over it forever, losing its payload. Set up: "cPrev" (never
-    // resolves) blocks "c0" from flushing even after "c0" decodes; then
+    // resolves) blocks "c0" from flushing even after "c0" fetches; then
     // resetDeliveryAnchor("c0") must still result in "c0" being delivered.
     const localChunks = [
       makeChunk("cPrev", 0),
@@ -377,10 +373,10 @@ describe("Prefetcher", () => {
     const fetchImpl = vi.fn((url: string) => {
       return new Promise<Response>((resolve) => {
         const id = url.match(/audio\/([^./]+)\./)![1];
-        const isOpus = url.includes(".opus");
-        resolvers.set(`${id}:${isOpus ? "opus" : "json"}`, () =>
+        const isWebm = url.includes(".webm");
+        resolvers.set(`${id}:${isWebm ? "webm" : "json"}`, () =>
           resolve(
-            isOpus
+            isWebm
               ? jsonResponse(200, {})
               : jsonResponse(200, { words: [], timing_source: "native", duration_s: 1, degraded: false }),
           ),
@@ -390,15 +386,14 @@ describe("Prefetcher", () => {
     const p = makePrefetcher({ fetchImpl, chunks: localChunks, aheadCount: 2 });
     p.setPlayhead("cPrev"); // fetches cPrev, c0 -- cPrev deliberately never resolves
 
-    await vi.waitFor(() => expect(resolvers.has("c0:opus")).toBe(true));
-    resolvers.get("c0:opus")!();
+    await vi.waitFor(() => expect(resolvers.has("c0:webm")).toBe(true));
+    resolvers.get("c0:webm")!();
     await vi.waitFor(() => expect(resolvers.has("c0:json")).toBe(true));
     resolvers.get("c0:json")!();
-    await vi.waitFor(() => expect(decodeAudioData).toHaveBeenCalledTimes(1));
-    // c0 decoded but withheld -- cPrev (index 0) hasn't decoded yet.
-    expect(decodedPayloads).toEqual([]);
+    await new Promise((r) => setTimeout(r, 0)); // flush the fetch/json-parse microtask chain
+    expect(decodedPayloads).toEqual([]); // c0 fetched but withheld -- cPrev (index 0) hasn't yet
 
-    p.resetDeliveryAnchor("c0"); // re-seek straight into the already-decoded-but-pending chunk
+    p.resetDeliveryAnchor("c0"); // re-seek straight into the already-fetched-but-pending chunk
 
     expect(decodedPayloads.map(([id]) => id)).toEqual(["c0"]); // must not be skipped/lost
   });
@@ -421,12 +416,12 @@ describe("Prefetcher", () => {
     // Mirrors the real "toggle skip footnotes mid-play" flow: `isChunkSkipped`
     // is a plain callback (PlayerContext's actual one reads a mutable ref to
     // the current `Document`), so a toggle changes what it returns on its
-    // very next call -- no new Prefetcher, no re-fetch of already-decoded
+    // very next call -- no new Prefetcher, no re-fetch of already-fetched
     // chunks, just the next `setPlayhead()` (as the playhead advances during
     // normal playback) seeing the new value.
     const skipped = new Set<string>();
     const fetchImpl = vi.fn(async (url: string) => {
-      if (url.includes(".opus")) return jsonResponse(200, {});
+      if (url.includes(".webm")) return jsonResponse(200, {});
       return jsonResponse(200, { words: [], timing_source: "native", duration_s: 1, degraded: false });
     });
     const p = makePrefetcher({
@@ -446,18 +441,18 @@ describe("Prefetcher", () => {
     expect(decodedPayloads.map(([id]) => id)).toEqual(["c0", "c1", "c2"]);
   });
 
-  it("aborts in-flight decodes on destroy so they never reach onDecoded", async () => {
-    // Reproduces the stale-decode-after-settings-switch bug: a fetch that
+  it("aborts in-flight fetches on destroy so they never reach onDecoded", async () => {
+    // Reproduces the stale-fetch-after-settings-switch bug: a fetch that
     // was already in flight when `destroy()` is called (e.g. because the
-    // user switched engine/voice/speed) must not deliver into whatever
-    // replaced this Prefetcher, even if the fake fetch resolves *after*
-    // destroy() runs.
-    let resolveOpus: ((res: Response) => void) | null = null;
+    // user switched engine/voice) must not deliver into whatever replaced
+    // this Prefetcher, even if the fake fetch resolves *after* destroy()
+    // runs.
+    let resolveWebm: ((res: Response) => void) | null = null;
     const fetchImpl = vi.fn((url: string, init?: RequestInit) => {
       void init;
-      if (url.includes(".opus")) {
+      if (url.includes(".webm")) {
         return new Promise<Response>((resolve) => {
-          resolveOpus = resolve;
+          resolveWebm = resolve;
         });
       }
       return Promise.resolve(
@@ -466,20 +461,19 @@ describe("Prefetcher", () => {
     });
     const p = makePrefetcher({ fetchImpl, aheadCount: 1 });
     p.setPlayhead("c0");
-    await vi.waitFor(() => expect(resolveOpus).not.toBeNull());
+    await vi.waitFor(() => expect(resolveWebm).not.toBeNull());
 
     p.destroy();
 
     // The stale fetch resolves anyway (network doesn't know about destroy).
-    resolveOpus!(jsonResponse(200, {}));
+    resolveWebm!(jsonResponse(200, {}));
     await Promise.resolve();
     await Promise.resolve();
     await Promise.resolve();
 
-    // Re-checking `destroyed` right after the opus fetch resolves must stop
-    // the pipeline there -- the json fetch (and decode) never happen.
+    // Re-checking `destroyed` right after the webm fetch resolves must stop
+    // the pipeline there -- the json fetch never happens.
     expect(fetchImpl.mock.calls.some((c) => String(c[0]).includes(".json"))).toBe(false);
-    expect(decodeAudioData).not.toHaveBeenCalled();
     expect(decodedPayloads).toEqual([]);
 
     // The abort signal handed to fetchImpl is the one destroy() aborts.
@@ -491,10 +485,11 @@ describe("Prefetcher", () => {
     // Reproduces "seeking into a sentence inside a currently-skipped block
     // stalls playback forever": c1's block is skipped, so it's excluded
     // from the normal in-order playable walk (`_flushDeliverable` would
-    // never reach it) -- but an explicit `requestChunk` (as `AudioEngine`'s
-    // `onNeedChunk` issues on a seek) must still be delivered.
+    // never reach it) -- but an explicit `requestChunk` (as
+    // `MediaElementEngine`'s `onNeedChunk` issues on a seek) must still be
+    // delivered.
     const fetchImpl = vi.fn(async (url: string) => {
-      if (url.includes(".opus")) return jsonResponse(200, {});
+      if (url.includes(".webm")) return jsonResponse(200, {});
       return jsonResponse(200, { words: [], timing_source: "native", duration_s: 1, degraded: false });
     });
     const p = makePrefetcher({
@@ -507,16 +502,16 @@ describe("Prefetcher", () => {
 
   it("explicit request delivery doesn't disturb ordered delivery of non-skipped chunks", async () => {
     // c0 is still pending when c1 (explicitly requested, not skipped)
-    // decodes -- c1 must NOT jump the queue (it should wait its turn so
+    // fetches -- c1 must NOT jump the queue (it should wait its turn so
     // `deliveredThroughIndex` stays consistent for c2 after it).
     const resolvers = new Map<string, () => void>();
     const fetchImpl = vi.fn((url: string) => {
       return new Promise<Response>((resolve) => {
         const id = url.match(/audio\/(c\d)\./)![1];
-        const isOpus = url.includes(".opus");
-        resolvers.set(`${id}:${isOpus ? "opus" : "json"}`, () =>
+        const isWebm = url.includes(".webm");
+        resolvers.set(`${id}:${isWebm ? "webm" : "json"}`, () =>
           resolve(
-            isOpus
+            isWebm
               ? jsonResponse(200, {})
               : jsonResponse(200, { words: [], timing_source: "native", duration_s: 1, degraded: false }),
           ),
@@ -527,14 +522,14 @@ describe("Prefetcher", () => {
     p.setPlayhead("c0"); // fetches c0, c1
     p.requestChunk("c1"); // explicit request for c1 too (e.g. a seek onto it)
 
-    await vi.waitFor(() => expect(resolvers.has("c1:opus")).toBe(true));
-    resolvers.get("c1:opus")!();
+    await vi.waitFor(() => expect(resolvers.has("c1:webm")).toBe(true));
+    resolvers.get("c1:webm")!();
     await vi.waitFor(() => expect(resolvers.has("c1:json")).toBe(true));
     resolvers.get("c1:json")!();
-    await vi.waitFor(() => expect(decodeAudioData).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(resolvers.has("c0:webm")).toBe(true));
     expect(decodedPayloads).toEqual([]); // withheld -- c0 (not skipped) hasn't arrived yet
 
-    resolvers.get("c0:opus")!();
+    resolvers.get("c0:webm")!();
     await vi.waitFor(() => expect(resolvers.has("c0:json")).toBe(true));
     resolvers.get("c0:json")!();
     await vi.waitFor(() => expect(decodedPayloads.length).toBe(2));
@@ -549,13 +544,13 @@ describe("Prefetcher", () => {
     // say "yes" forever, and `requestChunk`/`_ensureFetching` would never
     // refetch it -- see the Prefetcher docstring.
     const fetchImpl = vi.fn(async (url: string) => {
-      if (url.includes(".opus")) return jsonResponse(200, {});
+      if (url.includes(".webm")) return jsonResponse(200, {});
       return jsonResponse(200, { words: [], timing_source: "native", duration_s: 1, degraded: false });
     });
     const p = makePrefetcher({ fetchImpl, aheadCount: 1 });
     p.setPlayhead("c0");
     await vi.waitFor(() => expect(decodedPayloads.map(([id]) => id)).toEqual(["c0"]));
-    expect(fetchImpl).toHaveBeenCalledTimes(2); // opus + json for c0
+    expect(fetchImpl).toHaveBeenCalledTimes(2); // webm + json for c0
 
     // Simulate the shared cache evicting "c0" (e.g. seeking through >N
     // chunks) and PlayerContext relaying that back to the Prefetcher.
@@ -565,7 +560,7 @@ describe("Prefetcher", () => {
     // (mirroring `onNeedChunk`), then re-requests it.
     p.resetDeliveryAnchor("c0");
     p.requestChunk("c0");
-    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(4)); // refetched opus + json
+    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(4)); // refetched webm + json
 
     await vi.waitFor(() => expect(decodedPayloads.map(([id]) => id)).toEqual(["c0", "c0"]));
   });
@@ -576,18 +571,18 @@ describe("Prefetcher", () => {
   });
 
   it("stamps DecodedPayload.generation with getGeneration() as read when the fetch attempt starts, not when it resolves", async () => {
-    // See `AudioEngine`'s "Seek generations" docstring / `DecodedPayload
+    // See `MediaElementEngine`'s "Seek generations" docstring / `DecodedPayload
     // .generation`: PlayerContext uses this to recognize (and drop) a
-    // decode that was requested under an abandoned seek target by the
+    // fetch that was requested under an abandoned seek target by the
     // time it actually arrives.
     let generation = 5;
     const resolvers = new Map<string, () => void>();
     const fetchImpl = vi.fn((url: string) => {
       return new Promise<Response>((resolve) => {
-        const isOpus = url.includes(".opus");
-        resolvers.set(isOpus ? "opus" : "json", () =>
+        const isWebm = url.includes(".webm");
+        resolvers.set(isWebm ? "webm" : "json", () =>
           resolve(
-            isOpus
+            isWebm
               ? jsonResponse(200, {})
               : jsonResponse(200, { words: [], timing_source: "native", duration_s: 1, degraded: false }),
           ),
@@ -597,9 +592,9 @@ describe("Prefetcher", () => {
     const p = makePrefetcher({ fetchImpl, aheadCount: 1, getGeneration: () => generation });
     p.setPlayhead("c0"); // fetch starts now, at generation 5
 
-    await vi.waitFor(() => expect(resolvers.has("opus")).toBe(true));
+    await vi.waitFor(() => expect(resolvers.has("webm")).toBe(true));
     generation = 9; // the "user seeked again" -- generation moves on before this fetch resolves
-    resolvers.get("opus")!();
+    resolvers.get("webm")!();
     await vi.waitFor(() => expect(resolvers.has("json")).toBe(true));
     resolvers.get("json")!();
 
@@ -609,7 +604,7 @@ describe("Prefetcher", () => {
 
   it("defaults DecodedPayload.generation to 0 when no getGeneration dep is supplied", async () => {
     const fetchImpl = vi.fn(async (url: string) => {
-      if (url.includes(".opus")) return jsonResponse(200, {});
+      if (url.includes(".webm")) return jsonResponse(200, {});
       return jsonResponse(200, { words: [], timing_source: "native", duration_s: 1, degraded: false });
     });
     const p = makePrefetcher({ fetchImpl, aheadCount: 1 });
@@ -620,7 +615,7 @@ describe("Prefetcher", () => {
 
   it("does not fetch skipped chunks", async () => {
     const fetchImpl = vi.fn(async (url: string) => {
-      if (url.includes(".opus")) return jsonResponse(200, {});
+      if (url.includes(".webm")) return jsonResponse(200, {});
       return jsonResponse(200, { words: [], timing_source: "native", duration_s: 1, degraded: false });
     });
     const p = makePrefetcher({
@@ -634,10 +629,10 @@ describe("Prefetcher", () => {
     expect(fetchImpl.mock.calls.some((c) => String(c[0]).includes("/c1."))).toBe(false);
   });
 
-  describe("M8.2: client-side speed stretch at the decode step", () => {
-    it("rate !== 1: stretches the buffer via the injected dep, and scales word s/e + durationS by 1/rate -- char offsets untouched", async () => {
+  describe("M10.3: no decode, no stretch -- the fetched payload passes through unmodified", () => {
+    it("buffer is the raw fetched ArrayBuffer, and words/durationS are the server's numbers verbatim, at any configured speed", async () => {
       const fetchImpl = vi.fn(async (url: string) => {
-        if (url.includes(".opus")) return jsonResponse(200, {});
+        if (url.includes(".webm")) return jsonResponse(200, {});
         return jsonResponse(200, {
           words: [
             { w: "hi", s: 1, e: 2, char_start: 0, char_end: 2 },
@@ -648,57 +643,20 @@ describe("Prefetcher", () => {
           degraded: false,
         });
       });
-      const stretchCalls: Array<[unknown, number]> = [];
-      const stretchBuffer = vi.fn((buffer: AudioBuffer, rate: number) => {
-        stretchCalls.push([buffer, rate]);
-        return { ...(buffer as unknown as Record<string, unknown>), stretched: true } as unknown as AudioBuffer;
-      });
-      const p = makePrefetcher({
-        fetchImpl,
-        aheadCount: 1,
-        settings: { e: "kokoro", v: "af_heart", s: "2.0" },
-        stretchBuffer,
-      });
+      // `settings.s` no longer has any effect on the fetched payload at all
+      // (speed is `element.playbackRate` now, applied entirely outside the
+      // Prefetcher) -- pick a non-1.0 value to prove that.
+      const p = makePrefetcher({ fetchImpl, aheadCount: 1, settings: { e: "kokoro", v: "af_heart", s: "2.0" } });
       p.setPlayhead("c0");
       await vi.waitFor(() => expect(decodedPayloads.length).toBe(1));
 
       const [, payload] = decodedPayloads[0];
-      expect(stretchCalls.length).toBe(1);
-      expect(stretchCalls[0][1]).toBe(2); // rate parsed from settings.s
-      expect((payload.buffer as unknown as { stretched: boolean }).stretched).toBe(true);
-      expect(payload.durationS).toBe(5); // 10 / 2
+      expect(payload.buffer).toBeInstanceOf(ArrayBuffer);
+      expect(payload.durationS).toBe(10); // NOT divided by rate
       expect(payload.words).toEqual([
-        { w: "hi", s: 0.5, e: 1, char_start: 0, char_end: 2 }, // s/e halved
-        { w: "there", s: 1, e: 2, char_start: 3, char_end: 8 }, // char offsets untouched
+        { w: "hi", s: 1, e: 2, char_start: 0, char_end: 2 }, // s/e untouched
+        { w: "there", s: 2, e: 4, char_start: 3, char_end: 8 },
       ]);
-    });
-
-    it("rate === 1: stretchBuffer is never called -- zero-cost passthrough", async () => {
-      const fetchImpl = vi.fn(async (url: string) => {
-        if (url.includes(".opus")) return jsonResponse(200, {});
-        return jsonResponse(200, {
-          words: [{ w: "hi", s: 1, e: 2, char_start: 0, char_end: 2 }],
-          timing_source: "native",
-          duration_s: 10,
-          degraded: false,
-        });
-      });
-      const stretchBuffer = vi.fn(() => {
-        throw new Error("must not be called at rate 1");
-      });
-      const p = makePrefetcher({
-        fetchImpl,
-        aheadCount: 1,
-        settings: { e: "kokoro", v: "af_heart", s: "1.0" },
-        stretchBuffer,
-      });
-      p.setPlayhead("c0");
-      await vi.waitFor(() => expect(decodedPayloads.length).toBe(1));
-
-      expect(stretchBuffer).not.toHaveBeenCalled();
-      const [, payload] = decodedPayloads[0];
-      expect(payload.durationS).toBe(10);
-      expect(payload.words).toEqual([{ w: "hi", s: 1, e: 2, char_start: 0, char_end: 2 }]);
     });
   });
 });

@@ -1,34 +1,31 @@
 /**
- * M8.3 integration test: a pure speed-only settings change resumes
- * PLAYBACK at the rescaled equivalent position, not a coarse chunk-start
- * restart -- `ensurePrefetcherForSettings` in `PlayerContext.tsx`, backed
- * by `rescaleSeekOffsetS` (`playbackMath.ts`, unit-tested directly in
- * `playbackMath.test.ts`).
+ * M10.3 regression test: a pure speed change sets `MediaElementEngine`'s
+ * `playbackRate` directly and does NOT rebuild the Prefetcher or reseek --
+ * see `PlayerContext.tsx`'s `ensurePrefetcherForSettings` docstring. Speed
+ * no longer touches audio fetching at all (`api.audioUrl` always requests
+ * `PLAYBACK_AUDIO_SPEED`, and nothing is stretched client-side since
+ * M10.3), so the settings key it's keyed on dropped `s` entirely -- a
+ * speed-only change never produces a different key and
+ * `ensurePrefetcherForSettings` returns before touching anything.
  *
- * Mounts a real `PlayerProvider` (same harness style as
- * `positionPersistence.test.tsx`) so the actual effect wiring --
- * `setSpeed` -> `updateSettings` -> the doc-speed effect ->
- * `ensurePrefetcherForSettings` -- is exercised end to end, but isolates
- * the assertion from real Web Audio scheduling/timing by spying on
- * `AudioEngine.prototype`: `currentPosition` is stubbed to a known offset
- * (standing in for "the engine is currently 4s into this chunk"), and
- * `seekToChunk` is spied (NOT replaced -- its real implementation still
- * runs) to capture the exact offset `PlayerContext` computed and passed.
+ * Neither test here ever calls `play()`, so `MediaElementEngine` never
+ * lazily creates its `<audio>`/`MediaSource` (that only happens on
+ * `appendChunk()`/`play()` -- see that class's docstring) -- no
+ * `MediaSource`/`Audio` fakes are needed in this file at all, unlike
+ * `positionPersistence.test.tsx`'s one test that does call `play()`.
  *
- * This also exercises the real M8.2 stretch pipeline for real: the fake
- * `decodeAudioData` returns a real, spec-shaped `AudioBuffer`-like object
- * (`FakeAudioBuffer`, with real `Float32Array` channel data), and a
- * polyfilled global `AudioBuffer` constructor lets `PlayerContext`'s
- * `stretchAudioBuffer` run the REAL `timeStretch.stretch()` (soundtouchjs)
- * on it when the speed change arms the new Prefetcher -- proving the
- * pipeline doesn't throw end to end, not just in isolation.
+ * Predecessor: pre-M10.3 this file tested the OLD "rescaled seek-in-place"
+ * behavior (`rescaleSeekOffsetS`) via a real WSOLA stretch pipeline, which
+ * M10.3 deletes outright -- see the plan. This is a full rewrite, not a
+ * port; it's also much smaller, which is the point.
  */
 
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PlayerProvider, usePlayer, type PlayerApi } from "./PlayerContext";
-import { AudioEngine } from "./AudioEngine";
+import { MediaElementEngine } from "./MediaElementEngine";
+import { Prefetcher } from "./Prefetcher";
 import { useReaderStore } from "../store/reader";
 import { useAudioStore } from "../store/audio";
 import type { Chunk, Document, DocumentText } from "../api/types";
@@ -39,60 +36,6 @@ class FakeEventSource {
   addEventListener(): void {}
   removeEventListener(): void {}
   close(): void {}
-}
-
-/** A real-enough `AudioBuffer`-alike: `stretchAudioBuffer`
- * (`PlayerContext.tsx`) reads `numberOfChannels`/`sampleRate`/
- * `getChannelData()` off the decoded buffer and constructs a new instance
- * of the global `AudioBuffer` (polyfilled below) via `copyToChannel`. */
-class FakeAudioBuffer {
-  numberOfChannels: number;
-  length: number;
-  sampleRate: number;
-  duration: number;
-  private channels: Float32Array[];
-  constructor(opts: { numberOfChannels: number; length: number; sampleRate: number }) {
-    this.numberOfChannels = opts.numberOfChannels;
-    this.length = opts.length;
-    this.sampleRate = opts.sampleRate;
-    this.duration = opts.length / opts.sampleRate;
-    this.channels = Array.from({ length: opts.numberOfChannels }, () => new Float32Array(opts.length));
-  }
-  getChannelData(i: number): Float32Array {
-    return this.channels[i];
-  }
-  copyToChannel(src: Float32Array, i: number): void {
-    this.channels[i].set(src);
-  }
-}
-
-const SAMPLE_RATE = 48000;
-const CHUNK_DURATION_S = 1; // short -- keeps the real WSOLA stretch fast
-
-class FakeAudioContext {
-  currentTime = 0;
-  state = "running" as const;
-  destination = {};
-  createBufferSource() {
-    return { buffer: null, onended: null, connect() {}, start() {}, stop() {} };
-  }
-  createGain() {
-    return { gain: { value: 1 }, connect() {} };
-  }
-  createMediaStreamDestination() {
-    return { stream: { id: "fake" } };
-  }
-  decodeAudioData() {
-    return Promise.resolve(
-      new FakeAudioBuffer({ numberOfChannels: 1, length: CHUNK_DURATION_S * SAMPLE_RATE, sampleRate: SAMPLE_RATE }),
-    );
-  }
-  resume() {
-    return Promise.resolve();
-  }
-  close() {
-    return Promise.resolve();
-  }
 }
 
 let playerApi: PlayerApi | null = null;
@@ -174,11 +117,9 @@ function makeFixture(): { doc: Document; text: DocumentText; chunks: Chunk[] } {
   return { doc, text, chunks };
 }
 
-describe("M8.3: a pure speed change resumes at the rescaled position, not the chunk start", () => {
+describe("M10.3: a pure speed change sets playbackRate without rebuilding the Prefetcher or reseeking", () => {
   const originalFetch = globalThis.fetch;
   const originalES = (globalThis as { EventSource?: unknown }).EventSource;
-  const originalAC = (globalThis as { AudioContext?: unknown }).AudioContext;
-  const originalAB = (globalThis as { AudioBuffer?: unknown }).AudioBuffer;
   let container: HTMLDivElement;
   let root: Root;
   let fx: ReturnType<typeof makeFixture>;
@@ -188,8 +129,6 @@ describe("M8.3: a pure speed change resumes at the rescaled position, not the ch
     playerApi = null;
 
     (globalThis as { EventSource?: unknown }).EventSource = FakeEventSource;
-    (globalThis as { AudioContext?: unknown }).AudioContext = FakeAudioContext;
-    (globalThis as { AudioBuffer?: unknown }).AudioBuffer = FakeAudioBuffer;
 
     globalThis.fetch = vi.fn(async (url: string, init?: RequestInit) => {
       const path = String(url).split("?")[0];
@@ -208,32 +147,11 @@ describe("M8.3: a pure speed change resumes at the rescaled position, not the ch
         return new Response(JSON.stringify({ chunks: fx.chunks, readiness }), { status: 200 });
       }
       if (rest === "/audio/durations") {
-        return new Response(JSON.stringify({ base_speed: 1, durations: fx.chunks.map(() => CHUNK_DURATION_S) }), {
-          status: 200,
-        });
+        return new Response(JSON.stringify({ base_speed: 1, durations: fx.chunks.map(() => 1) }), { status: 200 });
       }
-      const audioMatch = /^\/audio\/([^/]+)\.(opus|json)$/.exec(rest);
-      if (audioMatch) {
-        const [, chunkId, ext] = audioMatch;
-        if (ext === "json") {
-          return new Response(
-            JSON.stringify({
-              chunk_id: chunkId,
-              engine_id: fx.doc.engine_id,
-              voice_id: fx.doc.voice_id,
-              speed: fx.doc.speed,
-              duration_s: CHUNK_DURATION_S,
-              timing_source: "native",
-              words: [],
-              text_hash: fx.chunks.find((c) => c.id === chunkId)?.text_hash ?? "",
-              degraded: false,
-            }),
-            { status: 200 },
-          );
-        }
-        return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 });
-      }
-      // synthesis trigger/priority/etc -- benign default.
+      // synthesis trigger/priority/etc -- benign default. No audio chunk
+      // ever gets fetched in this test (playback never starts -- the
+      // Prefetcher stays disarmed), so no `.webm`/`.json` route is needed.
       return new Response("{}", { status: 200 });
     }) as unknown as typeof fetch;
 
@@ -251,13 +169,11 @@ describe("M8.3: a pure speed change resumes at the rescaled position, not the ch
     vi.restoreAllMocks();
     globalThis.fetch = originalFetch;
     (globalThis as { EventSource?: unknown }).EventSource = originalES;
-    (globalThis as { AudioContext?: unknown }).AudioContext = originalAC;
-    (globalThis as { AudioBuffer?: unknown }).AudioBuffer = originalAB;
     useAudioStore.getState().reset();
     useReaderStore.setState({ documents: [], currentDocId: null, currentDoc: null, text: null, chunks: [] });
   });
 
-  it("rescales the resume offset by oldRate/newRate instead of restarting the chunk at 0", async () => {
+  it("setSpeed sets element.playbackRate and touches neither seekToChunk nor the Prefetcher", async () => {
     await act(async () => {
       await useReaderStore.getState().openDocument(fx.doc.id);
     });
@@ -266,26 +182,22 @@ describe("M8.3: a pure speed change resumes at the rescaled position, not the ch
     });
     expect(playerApi).not.toBeNull();
 
-    // Stand in for "the engine is currently 4s into chunk-0" (at the 1.0x
-    // rate the doc opened at) without needing real Web Audio scheduling.
-    vi.spyOn(AudioEngine.prototype, "currentPosition").mockReturnValue({ chunkId: "chunk-0", offsetS: 4 });
-    const seekSpy = vi.spyOn(AudioEngine.prototype, "seekToChunk");
+    const rateSpy = vi.spyOn(MediaElementEngine.prototype, "setPlaybackRate");
+    const seekSpy = vi.spyOn(MediaElementEngine.prototype, "seekToChunk");
+    const destroySpy = vi.spyOn(Prefetcher.prototype, "destroy");
+    const seekCallsBefore = seekSpy.mock.calls.length;
+    const destroyCallsBefore = destroySpy.mock.calls.length;
 
     await act(async () => {
       await playerApi!.setSpeed(1.5);
     });
 
-    expect(seekSpy).toHaveBeenCalled();
-    const call = seekSpy.mock.calls.find((c) => c[0] === "chunk-0");
-    expect(call).toBeDefined();
-    // 4s at 1.0x is the same point in the original audio as
-    // 4 * (1.0 / 1.5) = 2.666...s once re-stretched to 1.5x -- NOT 0
-    // (the old chunk-start-restart behavior).
-    expect(call![1]).toBeCloseTo(4 * (1 / 1.5), 5);
-    expect(call![1]).not.toBe(0);
+    expect(rateSpy).toHaveBeenCalledWith(1.5);
+    expect(seekSpy.mock.calls.length).toBe(seekCallsBefore); // no reseek
+    expect(destroySpy.mock.calls.length).toBe(destroyCallsBefore); // Prefetcher untouched
   });
 
-  it("a genuine engine/voice switch still restarts the chunk at offset 0 (unchanged coarse behavior)", async () => {
+  it("a genuine engine/voice switch still restarts the chunk at offset 0 (coarse behavior, unchanged)", async () => {
     await act(async () => {
       await useReaderStore.getState().openDocument(fx.doc.id);
     });
@@ -294,8 +206,8 @@ describe("M8.3: a pure speed change resumes at the rescaled position, not the ch
     });
     expect(playerApi).not.toBeNull();
 
-    vi.spyOn(AudioEngine.prototype, "currentPosition").mockReturnValue({ chunkId: "chunk-0", offsetS: 4 });
-    const seekSpy = vi.spyOn(AudioEngine.prototype, "seekToChunk");
+    vi.spyOn(MediaElementEngine.prototype, "currentPosition").mockReturnValue({ chunkId: "chunk-0", offsetS: 4 });
+    const seekSpy = vi.spyOn(MediaElementEngine.prototype, "seekToChunk");
 
     await act(async () => {
       await playerApi!.setEngineVoice("kokoro", "af_bella");

@@ -174,14 +174,21 @@ export const PLAYBACK_AUDIO_SPEED = 1.0;
  * timing sidecar. `e`/`v` are REQUIRED per the contract; `s` is ALWAYS
  * `PLAYBACK_AUDIO_SPEED` ("1.0") regardless of `settings.s` -- see that
  * constant's docstring. `settings.s` is still accepted (kept on
- * `AudioSettingsKey`/callers' settings keys for other purposes, e.g.
- * `Prefetcher` using it to pick the client-side stretch rate, or the UI
- * showing the document's configured speed) but deliberately unused here. */
+ * `AudioSettingsKey`/callers' settings keys for other purposes, e.g. the UI
+ * showing the document's configured speed) but deliberately unused here.
+ *
+ * `ext: "webm"` is the M10.1 route (`GET .../audio/{chunk}.webm`) --
+ * MediaSource-compatible WebM/Opus, what `Prefetcher` fetches for playback
+ * since M10.3 (client-side speed is now `element.playbackRate`, not a
+ * re-encode, so there's exactly one cached copy either way). `"opus"` is
+ * kept for `services/export.py`'s desktop-download path and
+ * `mobile/offline/download.ts` (still caching `.opus` until M10.4 moves the
+ * download manager to `.webm` too -- see that file's `tripleFromDocument`). */
 export function audioUrl(
   docId: string,
   chunkId: string,
   settings: AudioSettingsKey,
-  ext: "opus" | "json",
+  ext: "opus" | "webm" | "json",
 ): string {
   void settings.s;
   const params = new URLSearchParams({ e: settings.e, v: settings.v, s: formatSpeed(PLAYBACK_AUDIO_SPEED) });

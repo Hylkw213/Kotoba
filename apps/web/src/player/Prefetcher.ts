@@ -1,15 +1,29 @@
-/** Keeps ~3 chunks decoded ahead of the playhead: fetches `.opus` + `.json`
- * for each, decodes the audio, and delivers them (in document order) to
- * the caller — normally `AudioEngine.schedule()`. Framework-free; network
- * access (`fetch`) and audio decoding (`decodeAudioData`) are both
- * injected so tests can run with a mocked `fetch` and a fake decoder.
+/** Keeps ~3 chunks buffered ahead of the playhead: fetches `.webm` + `.json`
+ * for each and delivers them (in document order) to the caller — normally
+ * `MediaElementEngine.appendChunk()`. Framework-free; network access
+ * (`fetch`) is injected so tests can run with a mocked `fetch`.
  *
- * Delivery ordering: chunks can finish fetching/decoding out of order (the
- * network doesn't respect our request order), but `AudioEngine.schedule()`
- * must be called in document order. So decoded chunks are buffered in
- * `pendingDelivery` and flushed via `_flushDeliverable()` whenever the
- * chunk immediately following the last-delivered one (skipping
- * skipped-block chunks) becomes available.
+ * M10.3: this used to also decode (`decodeAudioData`) and, at a non-1.0x
+ * rate, client-side time-stretch (`stretchBuffer`) each chunk before
+ * delivery -- both are GONE. `MediaElementEngine` wants raw bytes to hand
+ * `SourceBuffer.appendBuffer()`, not a decoded `AudioBuffer`, and speed is
+ * now `element.playbackRate` (the browser's own stretcher) rather than a
+ * hand-rolled WSOLA pass over the PCM -- see the M10 plan and
+ * `MediaElementEngine.ts`'s module docstring. So `DecodedPayload.buffer` is
+ * the fetched `ArrayBuffer` verbatim, `words` are the server's timings
+ * completely unscaled (a word at 4.2s in the source is at 4.2s in
+ * `currentTime` at every rate -- nothing to rescale), and `durationS` is
+ * `meta.duration_s` as-is. The name `DecodedPayload` is now a slight
+ * misnomer (nothing is decoded here anymore) but is kept to avoid
+ * threading a rename through every call site for a payload whose shape is
+ * otherwise unchanged.
+ *
+ * Delivery ordering: chunks can finish fetching out of order (the network
+ * doesn't respect our request order), but the caller needs them appended in
+ * document order. So fetched chunks are buffered in `pendingDelivery` and
+ * flushed via `_flushDeliverable()` whenever the chunk immediately
+ * following the last-delivered one (skipping skipped-block chunks) becomes
+ * available.
  *
  * Failure is not permanent: a 410 ("gave up", see `routers/audio.py`) can
  * mean the engine was transiently unreachable rather than a bad input —
@@ -20,7 +34,6 @@
  */
 
 import type { Chunk, ChunkAudioMeta, TimingSource, WordTiming } from "../api/types";
-import { scaleWordTimings } from "./timeStretch";
 
 export interface PrefetcherSettingsKey {
   e: string;
@@ -29,18 +42,21 @@ export interface PrefetcherSettingsKey {
 }
 
 export interface DecodedPayload {
-  buffer: AudioBuffer;
+  /** The chunk's raw `.webm` bytes, verbatim -- handed straight to
+   * `MediaElementEngine.appendChunk()`'s `SourceBuffer.appendBuffer()`, no
+   * decoding step in between (see the module docstring). */
+  buffer: ArrayBuffer;
   words: WordTiming[];
   timingSource: TimingSource;
   durationS: number;
   degraded: boolean;
-  /** The `AudioEngine` seek generation (`getGeneration()`) that was live
-   * when this chunk's decode was *requested* -- not when it finished. The
-   * caller threads this straight through to `AudioEngine.schedule()`'s
+  /** The engine's seek generation (`getGeneration()`) that was live when
+   * this chunk's fetch was *requested* -- not when it finished. The caller
+   * threads this straight through to `MediaElementEngine.appendChunk()`'s
    * `generation` param so a delivery that arrives after the user has since
    * seeked elsewhere can be recognized as stale and dropped there instead
-   * of getting chained onto whatever's actually playing now (see
-   * `AudioEngine`'s "Seek generations" docstring). `0` when no
+   * of getting appended into whatever's actually playing now (see
+   * `MediaElementEngine`'s "Seek generations" docstring). `0` when no
    * `getGeneration` dep was supplied (e.g. existing tests). */
   generation: number;
 }
@@ -54,22 +70,11 @@ export interface PrefetcherDeps {
    * matching skip_* toggle is on) — such chunks are neither fetched nor
    * counted toward the "3 ahead" window, and are skipped on delivery. */
   isChunkSkipped: (chunk: Chunk) => boolean;
-  audioUrl: (docId: string, chunkId: string, settings: PrefetcherSettingsKey, ext: "opus" | "json") => string;
+  audioUrl: (docId: string, chunkId: string, settings: PrefetcherSettingsKey, ext: "webm" | "json") => string;
   /** Narrowed to `(url: string, init?: RequestInit) => Promise<Response>`
    * (rather than the full `typeof fetch` overload set) so tests can pass a
    * simple mock. `init` carries the `destroy()`-tied `AbortSignal`. */
   fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>;
-  decodeAudioData: (data: ArrayBuffer) => Promise<AudioBuffer>;
-  /** Pitch-preserving time-stretch of a just-decoded buffer to `rate`x
-   * (M8.2) -- the DOM-touching "thin shell" around `timeStretch.ts`'s pure
-   * `stretch()` core (extracting/rebuilding real `AudioBuffer`s, which
-   * needs a browser and can't be faked cheaply in a unit test -- see
-   * `PlayerContext.tsx`'s `stretchAudioBuffer` for the real
-   * implementation). Injected exactly like `decodeAudioData` so tests can
-   * fake it. Never called for `rate === 1` -- `_fetchAndDecode` shortcuts
-   * around it entirely, so this is optional and undefined is a safe
-   * default for every existing (1.0x-only) test. */
-  stretchBuffer?: (buffer: AudioBuffer, rate: number) => AudioBuffer;
   onDecoded: (chunkId: string, payload: DecodedPayload) => void;
   onFailed: (chunkId: string, error: string) => void;
   postPriority: (docId: string, chunkIds: string[]) => Promise<unknown>;
@@ -424,20 +429,20 @@ export class Prefetcher {
     // starts (not when it resolves) -- see `DecodedPayload.generation`.
     const generation = this.getGeneration();
     try {
-      const opusUrl = this.deps.audioUrl(this.deps.docId, chunkId, this.deps.settings, "opus");
-      const opusRes = await this.fetchImpl(opusUrl, { signal: this.abortController.signal });
+      const webmUrl = this.deps.audioUrl(this.deps.docId, chunkId, this.deps.settings, "webm");
+      const webmRes = await this.fetchImpl(webmUrl, { signal: this.abortController.signal });
       // Re-check after every await: `destroy()` doesn't cancel this
       // in-flight `_fetchAndDecode` call (only aborts the underlying
       // fetch, which may still resolve/reject before the abort is
       // observed, e.g. a test's fake fetch, or a real fetch that raced
-      // the abort) — without re-checking, a chunk fetched/decoded for a
-      // since-destroyed Prefetcher (a stale engine/voice/speed) could
-      // still reach `onDecoded` and get scheduled into whatever new
-      // Prefetcher/AudioEngine replaced this one.
+      // the abort) — without re-checking, a chunk fetched for a
+      // since-destroyed Prefetcher (a stale engine/voice) could still
+      // reach `onDecoded` and get appended into whatever new
+      // Prefetcher/MediaElementEngine replaced this one.
       if (this.destroyed) return;
 
-      if (opusRes.status === 404) {
-        const retryAfterHeader = opusRes.headers.get("Retry-After");
+      if (webmRes.status === 404) {
+        const retryAfterHeader = webmRes.headers.get("Retry-After");
         const retryAfterS = retryAfterHeader ? Number(retryAfterHeader) : NaN;
         this.inFlight.delete(chunkId);
         this._scheduleRetry(
@@ -446,11 +451,11 @@ export class Prefetcher {
         );
         return;
       }
-      if (opusRes.status === 410) {
+      if (webmRes.status === 410) {
         this.inFlight.delete(chunkId);
         let error = "synthesis failed";
         try {
-          const body = await opusRes.json();
+          const body = await webmRes.json();
           if (this.destroyed) return;
           if (typeof body?.error === "string") error = body.error;
         } catch {
@@ -459,11 +464,11 @@ export class Prefetcher {
         this._markFailed(chunkId, error);
         return;
       }
-      if (!opusRes.ok) {
-        throw new Error(`audio fetch failed: ${opusRes.status}`);
+      if (!webmRes.ok) {
+        throw new Error(`audio fetch failed: ${webmRes.status}`);
       }
 
-      const arrayBuffer = await opusRes.arrayBuffer();
+      const arrayBuffer = await webmRes.arrayBuffer();
       if (this.destroyed) return;
 
       const jsonUrl = this.deps.audioUrl(this.deps.docId, chunkId, this.deps.settings, "json");
@@ -490,29 +495,16 @@ export class Prefetcher {
       const meta = (await jsonRes.json()) as ChunkAudioMeta;
       if (this.destroyed) return;
 
-      const decoded = await this.deps.decodeAudioData(arrayBuffer);
-      if (this.destroyed) return;
-
-      // Stretch to the active rate right here, at the decode step (M8.2) --
-      // scaling the buffer, word timings and duration together is what
-      // keeps everything downstream (`Highlighter`, `TextView`,
-      // `AudioEngine`'s duration-driven scheduling) working in stretched
-      // time with no knowledge stretching happened. `rate === 1` (the
-      // common case) is a zero-cost passthrough: `stretchBuffer` isn't even
-      // called, and `scaleWordTimings` returns `meta.words` unchanged (see
-      // its own docstring).
-      const rate = Number(this.deps.settings.s);
-      const buffer = rate === 1 || !this.deps.stretchBuffer ? decoded : this.deps.stretchBuffer(decoded, rate);
-      const words = scaleWordTimings(meta.words ?? [], rate);
-      const durationS = rate === 1 ? meta.duration_s : meta.duration_s / rate;
-
+      // No decode, no stretch (M10.3) -- `arrayBuffer`/`meta.words`/
+      // `meta.duration_s` are handed straight through, unmodified, to
+      // whatever appends/highlights them. See the module docstring.
       this.inFlight.delete(chunkId);
       this.decoded.add(chunkId);
       this.pendingDelivery.set(chunkId, {
-        buffer,
-        words,
+        buffer: arrayBuffer,
+        words: meta.words ?? [],
         timingSource: meta.timing_source,
-        durationS,
+        durationS: meta.duration_s,
         degraded: meta.degraded,
         generation,
       });

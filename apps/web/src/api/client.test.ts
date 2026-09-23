@@ -25,4 +25,13 @@ describe("audioUrl", () => {
     const url = audioUrl("doc-2", "c7", { e: "chatterbox", v: "some-voice", s: 1.75 }, "opus");
     expect(url).toBe("/api/docs/doc-2/audio/c7.opus?e=chatterbox&v=some-voice&s=1.0");
   });
+
+  it("emits .webm for the MediaSource-compatible route (M10.1/M10.3)", () => {
+    const url = audioUrl("doc-1", "c0", { e: "kokoro", v: "af_heart", s: 1.0 }, "webm");
+    expect(url).toBe("/api/docs/doc-1/audio/c0.webm?e=kokoro&v=af_heart&s=1.0");
+    // Same speed-collapsing behavior as .opus/.json -- the document's
+    // configured speed never reaches the URL.
+    const at1_5x = audioUrl("doc-1", "c0", { e: "kokoro", v: "af_heart", s: 1.5 }, "webm");
+    expect(at1_5x).toBe(url);
+  });
 });

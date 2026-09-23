@@ -1,33 +1,24 @@
 /** Pure playback-position arithmetic pulled out of `PlayerContext.tsx` so
  * it's directly unit-testable with no DOM/React/Web Audio at all -- same
  * "pure core, thin shell" split as `needChunk.ts`/`chapterBrowsing.ts`/
- * `textIndex.ts` in this folder. Every number here is in whatever time
- * units the caller's data is actually in; as of M8 that's STRETCHED
- * (post-speed) seconds for anything derived from `decodedChunks`/
- * `AudioEngine.currentPosition()`, since `Prefetcher` scales a chunk's
- * `durationS` by `1/rate` at decode time and `AudioEngine`'s scheduling
- * offsets come from the same pre-stretched buffers -- but none of the
- * functions below have an opinion on speed, they just do arithmetic on
- * whatever they're given. */
-
-/**
- * A pure speed-only settings change (same engine/voice, only the rate
- * differs) is the SAME underlying audio, just re-stretched -- so unlike an
- * engine/voice switch (where the exact same-sentence offset isn't knowable
- * until the new engine's word timings are decoded), the equivalent offset
- * at the new rate is exactly knowable: both `offsetS` (at `oldRate`) and
- * the result (at `newRate`) describe the same point in the original 1.0x
- * audio, related by `oldRate / newRate`. `0` (rather than throwing) for a
- * non-finite or non-positive rate -- callers pass real, already-validated
- * `Document.speed`/settings values, but a `0`/`NaN` here should degrade to
- * "start of chunk" rather than propagate a garbage offset (mirrors
- * `AudioEngine.seekToChunk`'s own tolerance for callers that don't have an
- * exact offset). */
-export function rescaleSeekOffsetS(offsetS: number, oldRate: number, newRate: number): number {
-  if (!(oldRate > 0) || !Number.isFinite(oldRate)) return 0;
-  if (!(newRate > 0) || !Number.isFinite(newRate)) return 0;
-  return offsetS * (oldRate / newRate);
-}
+ * `textIndex.ts` in this folder.
+ *
+ * M10.3: nothing is stretched client-side anymore (`MediaElementEngine`
+ * plays the source audio through `element.playbackRate` instead of a
+ * hand-rolled WSOLA pass over the PCM -- see that file's module
+ * docstring), so every `offsetS`/`durationS` a caller passes in here is in
+ * MEDIA time: the same units as the server's word timings and
+ * `chunkDurationsS`, unscaled by speed, at every rate. That is what let
+ * `rescaleSeekOffsetS` (M8.3's "a pure speed change is the same audio,
+ * just re-stretched, so the equivalent offset is exactly knowable by
+ * `oldRate/newRate`") disappear outright rather than move here: a speed
+ * change no longer touches position at all (see
+ * `PlayerContext.tsx`'s `ensurePrefetcherForSettings`), so there is no
+ * offset left to rescale. `wholeDocumentPositionState`/
+ * `mediaPositionStateFor` below are the two functions that DO still care
+ * about speed -- they convert this media-time position into WALL-CLOCK
+ * time for the Media Session, which is the one place that distinction
+ * still matters. */
 
 export interface SeekWalkResult {
   chunkId: string;
@@ -126,6 +117,15 @@ export interface WholeDocumentPosition {
  * is extracting `computeClock`'s core into this file and having
  * `PlayerBar.tsx` call it instead of defining its own -- not available
  * under this change's file-ownership constraints.
+ *
+ * M10.3: `offsetS` is now MEDIA time (unscaled -- see the module docstring),
+ * the same units `chunkDurationsBaseSpeedS` was always in, rather than
+ * already-wall-clock as it was pre-M10.3 (when `AudioEngine`'s scheduling
+ * offsets came from buffers `Prefetcher` had already stretched to the real
+ * target rate). So the current chunk's offset is now summed into
+ * `elapsedBaseS` BEFORE dividing by speed, not added to an
+ * already-divided `elapsedBaseS / effectiveSpeed` afterward -- and it's
+ * clamped against the chunk's own BASE duration, not a wall-clock one.
  */
 export function wholeDocumentPositionState(
   chunkDurationsBaseSpeedS: readonly (number | null)[] | null | undefined,
@@ -162,9 +162,9 @@ export function wholeDocumentPositionState(
 
   const totalS = totalBaseS / effectiveSpeed;
   const currentD = chunkDurationsBaseSpeedS[chunkIndex];
-  const currentWallClockS = (isKnown(currentD) ? currentD : avgKnownS) / effectiveSpeed;
-  const clampedOffsetS = Math.min(Math.max(offsetS, 0), currentWallClockS);
-  const positionS = Math.min(elapsedBaseS / effectiveSpeed + clampedOffsetS, totalS);
+  const currentBaseS = isKnown(currentD) ? currentD : avgKnownS;
+  const clampedOffsetBaseS = Math.min(Math.max(offsetS, 0), currentBaseS);
+  const positionS = Math.min((elapsedBaseS + clampedOffsetBaseS) / effectiveSpeed, totalS);
 
   return { durationS: totalS, positionS };
 }
@@ -177,15 +177,28 @@ export interface MediaPositionState {
 
 /**
  * The object `PlayerContext` feeds to `MediaSessionController.setPositionState`
- * for "duration/position within the currently-playing chunk". `playbackRate`
- * is ALWAYS `1`, never the document's configured speed: the audio reaching
- * the OS is already time-stretched to that speed (client-side since M8,
- * ffmpeg-derived before it), so position genuinely advances 1:1 with the
- * wall clock -- reporting the document's speed here made the OS lock
- * screen extrapolate position faster than it actually moves. Returns
- * `null` when there's nothing truthful to report yet (duration unknown),
- * matching the caller's existing "don't guess" contract. */
-export function mediaPositionStateFor(durationS: number | undefined, offsetS: number): MediaPositionState | null {
+ * for "duration/position within the currently-playing chunk".
+ *
+ * M10.3: `playbackRate` is now the REAL configured speed, not a hardcoded
+ * `1`. Pre-M10.3 the audio reaching the OS was already time-stretched
+ * client-side to the target rate, so position genuinely advanced 1:1 with
+ * the wall clock and reporting the document's speed here would have made
+ * the OS extrapolate position faster than it actually moved. Now the
+ * opposite is true: nothing is stretched, `element.playbackRate` is the
+ * real rate, and `duration`/`position` (from `wholeDocumentPositionState`
+ * above) are already-converted wall-clock numbers -- so the OS needs the
+ * real rate to extrapolate correctly BETWEEN `setPositionState` calls
+ * (which don't fire every frame). Falls back to `1x` for a non-finite or
+ * non-positive rate, same tolerance every other speed-aware function in
+ * this module gives a bad rate. Returns `null` when there's nothing
+ * truthful to report yet (duration unknown), matching the caller's
+ * existing "don't guess" contract. */
+export function mediaPositionStateFor(
+  durationS: number | undefined,
+  offsetS: number,
+  playbackRate: number,
+): MediaPositionState | null {
   if (durationS === undefined || durationS <= 0) return null;
-  return { duration: durationS, position: offsetS, playbackRate: 1 };
+  const rate = playbackRate > 0 && Number.isFinite(playbackRate) ? playbackRate : 1;
+  return { duration: durationS, position: offsetS, playbackRate: rate };
 }

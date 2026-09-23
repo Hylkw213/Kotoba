@@ -598,6 +598,24 @@ describe("MediaElementEngine", () => {
       element.currentTime = 7;
       expect(engine.now()).toBe(7);
     });
+
+    it("setPlaybackRate applies to element.playbackRate, before and after creation (M10.3)", () => {
+      const { engine, mediaSource, element } = setup();
+      engine.setPlaybackRate(1.5); // before the element exists
+      appendAndComplete(mediaSource, engine, CHUNK_A, 2);
+      expect(element.playbackRate).toBe(1.5); // applied on creation
+      engine.setPlaybackRate(0.8); // after the element exists
+      expect(element.playbackRate).toBeCloseTo(0.8);
+    });
+
+    it("setPlaybackRate falls back to 1x for a non-finite or non-positive rate", () => {
+      const { engine, mediaSource, element } = setup();
+      engine.setPlaybackRate(0);
+      appendAndComplete(mediaSource, engine, CHUNK_A, 2);
+      expect(element.playbackRate).toBe(1);
+      engine.setPlaybackRate(NaN);
+      expect(element.playbackRate).toBe(1);
+    });
   });
 
   describe("destroy", () => {

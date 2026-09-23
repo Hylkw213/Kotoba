@@ -1,71 +1,40 @@
 import { describe, expect, it } from "vitest";
-import {
-  mediaPositionStateFor,
-  rescaleSeekOffsetS,
-  walkSeekOffset,
-  wholeDocumentPositionState,
-} from "./playbackMath";
-
-describe("rescaleSeekOffsetS (M8.3: speed-only settings change resumes in place)", () => {
-  it("scales an offset from the old rate's stretched-time units to the new rate's", () => {
-    // 4s into a chunk at 1.0x is the same point in the original audio as
-    // 4 * (1.0 / 1.5) = 2.666...s into that chunk once it's re-stretched
-    // to 1.5x (faster playback -> the same underlying audio passes in
-    // less wall-clock time).
-    expect(rescaleSeekOffsetS(4, 1.0, 1.5)).toBeCloseTo(2.6666667, 5);
-  });
-
-  it("going from a faster to a slower rate scales the offset UP", () => {
-    // 3s into a chunk already stretched to 2.0x corresponds to 6s once
-    // re-stretched back down to 1.0x.
-    expect(rescaleSeekOffsetS(3, 2.0, 1.0)).toBeCloseTo(6, 5);
-  });
-
-  it("same rate is a no-op", () => {
-    expect(rescaleSeekOffsetS(5, 1.5, 1.5)).toBe(5);
-  });
-
-  it("degrades to 0 (chunk start) for a non-finite or non-positive rate, rather than propagating garbage", () => {
-    expect(rescaleSeekOffsetS(5, 0, 1.5)).toBe(0);
-    expect(rescaleSeekOffsetS(5, 1.5, 0)).toBe(0);
-    expect(rescaleSeekOffsetS(5, NaN, 1.5)).toBe(0);
-    expect(rescaleSeekOffsetS(5, 1.5, Infinity)).toBe(0);
-  });
-});
+import { mediaPositionStateFor, walkSeekOffset, wholeDocumentPositionState } from "./playbackMath";
 
 describe("walkSeekOffset (+/-N second seek, e.g. Media Session seekbackward/seekforward)", () => {
-  // Durations deliberately chosen to be the STRETCHED (post-1.5x) values a
-  // real doc would have after M8's Prefetcher scaling -- 10s of original
-  // audio per chunk becomes 6.666...s at 1.5x.
-  const STRETCHED_DURATIONS: Record<string, number> = {
+  // Purely illustrative durations -- `walkSeekOffset` has no opinion on
+  // what unit/rate its inputs are in, it just walks chunk boundaries by
+  // subtracting whatever `durationS` reports. (Pre-M10.3 the real caller's
+  // durations were client-stretched seconds; as of M10.3 they're plain
+  // media-time seconds -- see the module docstring. Either way, this
+  // function's own contract is unchanged.)
+  const DURATIONS: Record<string, number> = {
     c0: 20 / 3, // 6.666...
     c1: 20 / 3,
     c2: 20 / 3,
     c3: 20 / 3,
   };
   const ordered = ["c0", "c1", "c2", "c3"];
-  const durationS = (id: string) => STRETCHED_DURATIONS[id];
+  const durationS = (id: string) => DURATIONS[id];
 
-  it("a forward seek that stays within the current (stretched-duration) chunk", () => {
+  it("a forward seek that stays within the current chunk", () => {
     const r = walkSeekOffset(ordered, durationS, "c0", 1, 2);
     expect(r).toEqual({ chunkId: "c0", offsetS: 3 });
   });
 
-  it("a forward seek that crosses into the next chunk, using the STRETCHED duration to find the boundary", () => {
-    // At 1.0x this +8s from offset 2 in c0 (duration 10s at 1.0x) would
-    // stay inside c0 (2 + 8 = 10, right at the edge). At 1.5x, c0's real
-    // duration is only 6.666...s, so the same +8s must cross into c1 --
-    // proves the walk is using the ACTUAL (stretched) duration, not a
-    // stale 1.0x assumption.
+  it("a forward seek that crosses into the next chunk, using the real duration to find the boundary", () => {
+    // +8s from offset 2 in a 6.666...s chunk must cross into the next one
+    // (2 + 8 far exceeds 6.666...) -- proves the walk uses the ACTUAL
+    // duration, not some other assumption.
     const r = walkSeekOffset(ordered, durationS, "c0", 2, 8);
     expect(r?.chunkId).toBe("c1");
     expect(r?.offsetS).toBeCloseTo(2 + 8 - 20 / 3, 5);
   });
 
-  it("a backward seek that crosses a chunk boundary, using the STRETCHED duration of the chunk walked into", () => {
+  it("a backward seek that crosses a chunk boundary, using the duration of the chunk walked into", () => {
     const r = walkSeekOffset(ordered, durationS, "c1", 1, -3);
     // -3 from offset 1 in c1 needs 2 more seconds from the end of c0
-    // (stretched duration 6.666...s): lands at 6.666... - 2 = 4.666...s.
+    // (duration 6.666...s): lands at 6.666... - 2 = 4.666...s.
     expect(r?.chunkId).toBe("c0");
     expect(r?.offsetS).toBeCloseTo(20 / 3 - 2, 5);
   });
@@ -79,14 +48,14 @@ describe("walkSeekOffset (+/-N second seek, e.g. Media Session seekbackward/seek
     // c0's duration is known, so the walk correctly crosses out of it; c1's
     // duration is unknown, so the walk stops there (landing inside c1)
     // rather than guessing whether it should also cross into c2/c3.
-    const partial = (id: string) => (id === "c1" ? undefined : STRETCHED_DURATIONS[id]);
+    const partial = (id: string) => (id === "c1" ? undefined : DURATIONS[id]);
     const r = walkSeekOffset(ordered, partial, "c0", 2, 8);
     expect(r?.chunkId).toBe("c1");
     expect(r?.offsetS).toBeCloseTo(2 + 8 - 20 / 3, 5);
   });
 
   it("never even attempts to cross out of the CURRENT chunk when ITS OWN duration is unknown", () => {
-    const partial = (id: string) => (id === "c0" ? undefined : STRETCHED_DURATIONS[id]);
+    const partial = (id: string) => (id === "c0" ? undefined : DURATIONS[id]);
     const r = walkSeekOffset(ordered, partial, "c0", 2, 8);
     expect(r).toEqual({ chunkId: "c0", offsetS: 10 }); // 2 + 8, uncapped -- caller's problem, not a wrong-chunk guess
   });
@@ -97,15 +66,21 @@ describe("walkSeekOffset (+/-N second seek, e.g. Media Session seekbackward/seek
 });
 
 describe("mediaPositionStateFor (Media Session position state)", () => {
-  it("always reports playbackRate 1, regardless of the document's configured speed -- the audio is already stretched", () => {
-    const state = mediaPositionStateFor(20 / 3, 2);
-    expect(state).toEqual({ duration: 20 / 3, position: 2, playbackRate: 1 });
+  it("passes the real playbackRate through (M10.3: nothing is stretched client-side anymore)", () => {
+    const state = mediaPositionStateFor(20 / 3, 2, 1.5);
+    expect(state).toEqual({ duration: 20 / 3, position: 2, playbackRate: 1.5 });
+  });
+
+  it("falls back to 1x for a non-finite or non-positive rate", () => {
+    expect(mediaPositionStateFor(10, 2, 0)).toEqual({ duration: 10, position: 2, playbackRate: 1 });
+    expect(mediaPositionStateFor(10, 2, NaN)).toEqual({ duration: 10, position: 2, playbackRate: 1 });
+    expect(mediaPositionStateFor(10, 2, -1)).toEqual({ duration: 10, position: 2, playbackRate: 1 });
   });
 
   it("returns null (not a 0/garbage duration) when the chunk's real duration isn't known yet", () => {
-    expect(mediaPositionStateFor(undefined, 2)).toBeNull();
-    expect(mediaPositionStateFor(0, 2)).toBeNull();
-    expect(mediaPositionStateFor(-1, 2)).toBeNull();
+    expect(mediaPositionStateFor(undefined, 2, 1)).toBeNull();
+    expect(mediaPositionStateFor(0, 2, 1)).toBeNull();
+    expect(mediaPositionStateFor(-1, 2, 1)).toBeNull();
   });
 });
 
@@ -117,13 +92,16 @@ describe("wholeDocumentPositionState (M9: whole-document duration/position for M
     expect(r).toEqual({ durationS: 40, positionS: 13 });
   });
 
-  it("divides both duration and position by speed -- audio reaching the OS is at base-speed durations, but offsetS is already wall-clock", () => {
+  it("divides both duration and position by speed -- offsetS is base-speed (media time) too, as of M10.3", () => {
     const durations = [10, 10, 10, 10];
     const r = wholeDocumentPositionState(durations, 1, 3, 2);
-    // Base-speed elapsed prefix (10s) becomes 5s wall-clock at 2x, plus the
-    // (already wall-clock) 3s offset into the current chunk = 8s. Total
-    // 40s of base audio becomes 20s wall-clock at 2x.
-    expect(r).toEqual({ durationS: 20, positionS: 8 });
+    // Base-speed elapsed prefix (10s) + base-speed 3s offset into the
+    // current chunk = 13s of base audio, / 2x = 6.5s wall-clock. Total 40s
+    // of base audio becomes 20s wall-clock at 2x. (Pre-M10.3 `offsetS` was
+    // already wall-clock and added AFTER dividing the prefix -- that
+    // assumption no longer holds now that nothing is stretched
+    // client-side; see the module docstring.)
+    expect(r).toEqual({ durationS: 20, positionS: 6.5 });
   });
 
   it("fills unknown (null) chunks with the average of the known ones, both for the total and the elapsed prefix", () => {
@@ -148,7 +126,7 @@ describe("wholeDocumentPositionState (M9: whole-document duration/position for M
     expect(wholeDocumentPositionState([10], -1, 0, 1)).toBeNull();
   });
 
-  it("clamps an over-large offset to the current chunk's own wall-clock duration", () => {
+  it("clamps an over-large offset to the current chunk's own (base/media-time) duration", () => {
     const r = wholeDocumentPositionState([5], 0, 100, 1);
     expect(r).toEqual({ durationS: 5, positionS: 5 });
   });
@@ -162,5 +140,19 @@ describe("wholeDocumentPositionState (M9: whole-document duration/position for M
     const r = wholeDocumentPositionState([10], 0, 2, 0);
     expect(r).toEqual({ durationS: 10, positionS: 2 });
     expect(wholeDocumentPositionState([10], 0, 2, NaN)).toEqual({ durationS: 10, positionS: 2 });
+  });
+
+  it("clamps the offset against the chunk's BASE duration at 2x, not a wall-clock one (M10.3)", () => {
+    // Single chunk, 10s of base audio. An offset of 9 is well within the
+    // base duration (10), so at 2x it must NOT be clamped at all -- it
+    // simply becomes 4.5s of wall-clock position (9 / 2).
+    const notClamped = wholeDocumentPositionState([10], 0, 9, 2);
+    expect(notClamped).toEqual({ durationS: 5, positionS: 4.5 });
+
+    // An offset of 15 DOES exceed the 10s base duration, so it clamps to
+    // 10 (the whole chunk) -- 10 / 2 = 5s wall-clock, which is also the
+    // document's total, since this is its only chunk.
+    const clamped = wholeDocumentPositionState([10], 0, 15, 2);
+    expect(clamped).toEqual({ durationS: 5, positionS: 5 });
   });
 });

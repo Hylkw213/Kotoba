@@ -79,13 +79,15 @@ describe("computeClock", () => {
   it("applies positionOffsetS at different speeds", () => {
     const at1x = computeClock(totalWords, 1, 5, 10, 10);
     const at2x = computeClock(totalWords, 2, 5, 10, 10);
-    // The positionOffsetS is already wall-clock time, so it adds directly.
+    // positionOffsetS is base-speed (media-time) as of M10.3, so at 2x the
+    // same 10s offset is only 5s of wall-clock time once summed with the
+    // (also base-speed) elapsed prefix and divided by speed.
     expect(at1x.elapsedEstimateS).toBeCloseTo(
       (oneXTotalS / 2) + 10,
       5,
     );
     expect(at2x.elapsedEstimateS).toBeCloseTo(
-      (oneXTotalS / 4) + 10,
+      (oneXTotalS / 4) + 5,
       5,
     );
   });
@@ -195,32 +197,35 @@ describe("computeClock", () => {
     expect(at2x.elapsedEstimateS).toBeCloseTo(at1x.elapsedEstimateS / 2, 1);
   });
 
-  it("correctly handles offset at speed 2 with real durations", () => {
+  it("correctly handles offset at speed 2 with real durations (M10.3: offset is base-speed, summed before dividing)", () => {
     // Three chunks of 10s each (30s total at 1x, 15s at 2x)
     const durations = [10, 10, 10];
 
-    // At chunk index 1, with 3s offset at speed 2x
-    // Elapsed before chunk 1 = 10s base / 2 = 5s wall-clock
-    // Offset is 3s wall-clock
-    // Total elapsed = 5 + 3 = 8s
-    // Total at 2x = 30 / 2 = 15s
+    // At chunk index 1, with a 3s BASE-speed offset (well within chunk 1's
+    // own 10s base duration, so not clamped) at speed 2x:
+    // Elapsed before chunk 1 (base) = 10s, + 3s offset = 13s base,
+    // / 2x = 6.5s wall-clock. Total at 2x = 30 / 2 = 15s.
     const result = computeClock(20000, 2, 1, 3, 3, durations);
 
-    expect(result.elapsedEstimateS).toBeCloseTo(8, 1);
+    expect(result.elapsedEstimateS).toBeCloseTo(6.5, 1);
     expect(result.totalEstimateS).toBeCloseTo(15, 1);
   });
 
-  it("clamps offset to wall-clock chunk duration at speed 2", () => {
-    // Single chunk of 10s base duration
+  it("clamps offset to the chunk's BASE duration at speed 2, not a wall-clock one (M10.3)", () => {
+    // Single chunk of 10s base duration.
     const durations = [10];
 
-    // At speed 2x, the wall-clock duration of the chunk is 10 / 2 = 5s
-    // Offset is 9s, should clamp to 5s
-    const result = computeClock(20000, 2, 0, 1, 9, durations);
+    // An offset of 9 is within the 10s base duration -- NOT clamped -- so
+    // at 2x it's simply 9 / 2 = 4.5s wall-clock.
+    const notClamped = computeClock(20000, 2, 0, 1, 9, durations);
+    expect(notClamped.elapsedEstimateS).toBeCloseTo(4.5, 1);
+    expect(notClamped.totalEstimateS).toBeCloseTo(5, 1);
 
-    // Elapsed = min(9, 5) = 5s
-    // Total = 10 / 2 = 5s
-    expect(result.elapsedEstimateS).toBeCloseTo(5, 1);
-    expect(result.totalEstimateS).toBeCloseTo(5, 1);
+    // An offset of 15 DOES exceed the 10s base duration -- clamps to 10,
+    // i.e. the whole (only) chunk -- 10 / 2 = 5s wall-clock, equal to the
+    // document's total.
+    const clamped = computeClock(20000, 2, 0, 1, 15, durations);
+    expect(clamped.elapsedEstimateS).toBeCloseTo(5, 1);
+    expect(clamped.totalEstimateS).toBeCloseTo(5, 1);
   });
 });

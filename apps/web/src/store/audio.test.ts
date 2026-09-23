@@ -3,7 +3,7 @@ import { DecodedChunkCache, type DecodedChunk, useAudioStore } from "./audio";
 
 function makeChunk(durationS: number): DecodedChunk {
   return {
-    buffer: { duration: durationS } as unknown as AudioBuffer,
+    buffer: new ArrayBuffer(8),
     words: [],
     timingSource: "native",
     durationS,

@@ -1,8 +1,8 @@
-/** React glue that wires the framework-free `AudioEngine`/`Prefetcher`/
- * `Highlighter` classes to the reader/audio zustand stores and exposes a
- * small imperative API (`usePlayer()`) to `PlayerBar`/`TextView`. This
- * file is allowed to touch React — the player classes themselves never
- * do (see their module docstrings).
+/** React glue that wires the framework-free `MediaElementEngine`/
+ * `Prefetcher`/`Highlighter` classes to the reader/audio zustand stores and
+ * exposes a small imperative API (`usePlayer()`) to `PlayerBar`/`TextView`.
+ * This file is allowed to touch React — the player classes themselves
+ * never do (see their module docstrings).
  */
 
 import {
@@ -27,11 +27,10 @@ import type {
   TimingSource,
   WordTiming,
 } from "../api/types";
-import { AudioEngine } from "./AudioEngine";
+import { MediaElementEngine } from "./MediaElementEngine";
 import { Prefetcher } from "./Prefetcher";
-import { stretch as timeStretch } from "./timeStretch";
 import { Highlighter } from "./Highlighter";
-import { MediaSessionController, needsMediaStreamRoute, toMediaSessionPlaybackState } from "./mediaSession";
+import { MediaSessionController, toMediaSessionPlaybackState } from "./mediaSession";
 import { nextBrowsingState, nextChapterIdForNav, shouldSyncChapterOnPlayback } from "./chapterBrowsing";
 import {
   buildBlockMap,
@@ -47,16 +46,17 @@ import {
   sentenceRangesForChunk,
 } from "./textIndex";
 import { walkOnNeedChunk, type NeedChunkDeps } from "./needChunk";
-import { mediaPositionStateFor, rescaleSeekOffsetS, walkSeekOffset, wholeDocumentPositionState } from "./playbackMath";
+import { mediaPositionStateFor, walkSeekOffset, wholeDocumentPositionState } from "./playbackMath";
 import { TabLock } from "../lib/tabLock";
 
 const POSITION_SAVE_INTERVAL_MS = 5000;
 
 /** Same key `store/audio.ts`'s volume slice persists to — both read it
  * independently on their own mount (this module owns applying the value to
- * the `AudioEngine`'s `GainNode`; `store/audio.ts` owns the UI slider/mute
- * state and is the one that actually writes it back on change), so a
- * fresh load always converges on the same number either way. */
+ * `MediaElementEngine`'s `<audio>` element, via `setGain`/`element.volume`;
+ * `store/audio.ts` owns the UI slider/mute state and is the one that
+ * actually writes it back on change), so a fresh load always converges on
+ * the same number either way. */
 const VOLUME_STORAGE_KEY = "player.volume";
 
 function loadStoredVolume(): number {
@@ -72,56 +72,15 @@ function loadStoredVolume(): number {
   }
 }
 
-function getAudioContextCtor(): typeof AudioContext {
-  const w = window as unknown as {
-    AudioContext?: typeof AudioContext;
-    webkitAudioContext?: typeof AudioContext;
-  };
-  const ctor = w.AudioContext ?? w.webkitAudioContext;
-  if (!ctor) throw new Error("Web Audio API is not supported in this browser");
+/** `MediaElementEngine`'s `mediaSourceFactory` dependency -- mirrors the
+ * old `getAudioContextCtor()`'s pattern (a small ctor-lookup helper with a
+ * friendly error, reading the GLOBAL rather than an imported binding) so
+ * tests can stub `globalThis.MediaSource` exactly the way they used to
+ * stub `globalThis.AudioContext`. */
+function getMediaSourceCtor(): typeof MediaSource {
+  const ctor = (window as unknown as { MediaSource?: typeof MediaSource }).MediaSource;
+  if (!ctor) throw new Error("MediaSource is not supported in this browser");
   return ctor;
-}
-
-// A separate, dedicated context for decoding (Prefetcher can decode ahead
-// long before the user presses play, which is what creates the playback
-// AudioEngine's context — decoding doesn't require a running context).
-let sharedDecodeCtx: AudioContext | null = null;
-function decodeAudioData(buf: ArrayBuffer): Promise<AudioBuffer> {
-  if (!sharedDecodeCtx) sharedDecodeCtx = new (getAudioContextCtor())();
-  return sharedDecodeCtx.decodeAudioData(buf);
-}
-
-/** `Prefetcher`'s `stretchBuffer` dependency (M8.2): the DOM-touching thin
- * shell around `timeStretch.ts`'s pure `stretch()` core. Pulls each
- * channel out of the just-decoded `AudioBuffer` via `getChannelData()`,
- * runs them through the pure WSOLA stretch, and rebuilds a fresh
- * `AudioBuffer` at the tempo-ideal length via the browser's own
- * `AudioBuffer` constructor (no `AudioContext` required for that --
- * unlike `decodeAudioData`, construction doesn't need one). Never called
- * for `rate === 1` (`Prefetcher` shortcuts around it), so this doesn't
- * need its own passthrough, but keeps one anyway for safety if ever called
- * directly. */
-function stretchAudioBuffer(buffer: AudioBuffer, rate: number): AudioBuffer {
-  if (rate === 1) return buffer;
-  const channels: Float32Array[] = [];
-  for (let i = 0; i < buffer.numberOfChannels; i++) {
-    channels.push(buffer.getChannelData(i));
-  }
-  const stretched = timeStretch(channels, buffer.sampleRate, rate);
-  const out = new AudioBuffer({
-    numberOfChannels: stretched.length,
-    length: stretched[0]?.length ?? 0,
-    sampleRate: buffer.sampleRate,
-  });
-  for (let i = 0; i < stretched.length; i++) {
-    // `stretched[i]` is always a freshly `new Float32Array(...)`-allocated,
-    // plain-`ArrayBuffer`-backed array (see `timeStretch.ts`'s `stretch`) --
-    // never a `SharedArrayBuffer` view -- so this narrows a type-checker
-    // technicality (`Float32Array[]`'s bare generic vs. `copyToChannel`'s
-    // `Float32Array<ArrayBuffer>` parameter), not a real runtime concern.
-    out.copyToChannel(stretched[i] as Float32Array<ArrayBuffer>, i);
-  }
-  return out;
 }
 
 export interface PlayerApi {
@@ -156,10 +115,11 @@ export interface PlayerApi {
   isBlockSkipped: (blockId: string) => boolean;
   wordsForChunk: (chunkId: string) => WordTiming[] | undefined;
   timingSourceForChunk: (chunkId: string) => TimingSource | undefined;
-  /** Master volume, 0-1 — applied to the `AudioEngine`'s master `GainNode`.
-   * Read from `localStorage["player.volume"]` on mount (default 1) and
-   * applied to every context the engine (re)creates thereafter (a doc
-   * switch tears down and recreates the `AudioEngine`). */
+  /** Master volume, 0-1 — applied to `MediaElementEngine`'s `<audio>`
+   * element directly (`element.volume` IS the master gain here, no
+   * separate gain node needed). Read from `localStorage["player.volume"]`
+   * on mount (default 1) and applied to every engine (re)created
+   * thereafter (a doc switch tears down and recreates it). */
   volume: number;
   setVolume: (v: number) => void;
 }
@@ -200,7 +160,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // chunk (and therefore possibly the playing chapter) changes.
   const currentChunkId = useAudioStore((s) => s.currentChunkId);
 
-  const engineRef = useRef<AudioEngine | null>(null);
+  const engineRef = useRef<MediaElementEngine | null>(null);
   const prefetcherRef = useRef<Prefetcher | null>(null);
   const highlighterRef = useRef<Highlighter | null>(null);
   const tabLockRef = useRef<TabLock | null>(null);
@@ -384,45 +344,42 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     );
   }
 
-  /** (Re)creates the Prefetcher for `doc`'s current (engine, voice, speed)
+  /** (Re)creates the Prefetcher for `doc`'s current (engine, voice)
    * settings. Idempotent — a no-op if that key hasn't actually changed.
+   *
+   * M10.3: the key dropped `speed` entirely. `api.audioUrl` always
+   * requests `PLAYBACK_AUDIO_SPEED` regardless of the document's
+   * configured speed, and nothing is stretched client-side anymore
+   * (speed is `element.playbackRate`, applied directly -- see the
+   * `doc?.speed` effect below) -- so a pure speed change no longer
+   * produces a different key here at all, and this function returns
+   * before touching the Prefetcher or the engine. That's what makes a
+   * speed change "just a property set": no prefetcher rebuild, no reseek.
+   * (Pre-M10.3 this had a whole second branch, "a pure speed change
+   * resumes at the rescaled equivalent offset" via `rescaleSeekOffsetS` --
+   * deleted outright, not ported, since there's no longer a settings
+   * switch to resume across.)
    *
    * On an actual engine/voice switch mid-doc, resumes at the same chunk
    * (chunking is engine-independent) from its start — the exact
    * same-sentence offset isn't knowable until the new engine's word
-   * timings are decoded, so this is a coarse (chunk-granularity, usually
-   * 1-3 sentences) approximation of "resume at the same sentence".
-   *
-   * A PURE speed change is different (M8.3): it's the same underlying
-   * audio, just re-stretched, so the exact offset IS knowable — scale it
-   * by `oldRate / newRate` (both settings' stretched-time offsets refer to
-   * the same point in the original 1.0x audio) instead of restarting the
-   * chunk from 0. */
+   * timings arrive, so this is a coarse (chunk-granularity, usually 1-3
+   * sentences) approximation of "resume at the same sentence". */
   function ensurePrefetcherForSettings(d: Document): void {
     if (!d.engine_id || !d.voice_id) return;
-    const key = `${d.engine_id}|${d.voice_id}|${api.formatSpeed(d.speed)}`;
+    const key = `${d.engine_id}|${d.voice_id}`;
     if (key === lastSettingsKeyRef.current) return;
     const isFirstForDoc = lastSettingsKeyRef.current === null;
-    const previousKey = lastSettingsKeyRef.current;
     lastSettingsKeyRef.current = key;
 
     const previousPosition = engineRef.current?.currentPosition() ?? null;
-    // Same engine+voice, only the speed part of the key differs -- see the
-    // docstring above. `previousKey`'s shape is guaranteed to be
-    // `${engine_id}|${voice_id}|${formatSpeed}` (built the same way `key`
-    // just was), so splitting it back apart is safe.
-    const previousKeyParts = previousKey ? previousKey.split("|") : null;
-    const isSpeedOnlyChange =
-      previousKeyParts !== null &&
-      previousKeyParts[0] === d.engine_id &&
-      previousKeyParts[1] === d.voice_id;
 
     prefetcherRef.current?.destroy();
     const settingsKey = { e: d.engine_id, v: d.voice_id, s: api.formatSpeed(d.speed) };
     useAudioStore.getState().setSettingsKey(settingsKey);
     // `setSettingsKey` always forces `playbackState` to "buffering" — correct
-    // for a *live* engine/voice/speed switch (the plan's M5 "shows buffering
-    // + StatusBanner" behavior), but wrong for the very first settings
+    // for a *live* engine/voice switch (the plan's M5 "shows buffering +
+    // StatusBanner" behavior), but wrong for the very first settings
     // assignment on a freshly opened document: that's just priming, nothing
     // is playing or buffering yet, and a stray "buffering" here makes
     // `toggle()` treat the very first Play click as a *pause* (since
@@ -441,13 +398,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (!isFirstForDoc && previousPosition) {
       startChunkId = previousPosition.chunkId;
       lastPlayheadChunkRef.current = null;
-      // Rescaled seek-in-place for a pure speed change (M8.3, via
-      // `rescaleSeekOffsetS`); coarse chunk-start restart (offset 0) for a
-      // genuine engine/voice switch, as before.
-      const resumeOffsetS = isSpeedOnlyChange
-        ? rescaleSeekOffsetS(previousPosition.offsetS, Number(previousKeyParts![2]), d.speed)
-        : 0;
-      engineRef.current?.seekToChunk(startChunkId, resumeOffsetS);
+      // A genuine engine/voice switch always restarts this chunk from its
+      // beginning -- see the docstring above.
+      engineRef.current?.seekToChunk(startChunkId, 0);
     }
 
     if (!startChunkId) return;
@@ -458,8 +411,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       chunks: chunksRef.current,
       isChunkSkipped: isChunkSkippedFn,
       audioUrl: api.audioUrl,
-      decodeAudioData,
-      stretchBuffer: stretchAudioBuffer,
       startChunkId,
       onDecoded: (chunkId, payload) => {
         decodedChunks.set(chunkId, {
@@ -471,11 +422,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         useAudioStore.getState().markChunkStatus(chunkId, payload.degraded ? "degraded" : "ready");
         // Content is cached above regardless -- still useful on a future
         // seek back onto this chunk under whatever generation is current
-        // then. Only the *scheduling* is generation-gated: `schedule()`
+        // then. Only the *append* is generation-gated: `appendChunk()`
         // itself drops it if stale and it isn't what's currently wanted
-        // (see `AudioEngine`'s "Seek generations" docstring).
+        // (see `MediaElementEngine`'s "Seek generations" docstring).
         const chunk = chunksRef.current.find((c) => c.id === chunkId);
-        engineRef.current?.schedule({ id: chunkId }, payload.buffer, chunk?.gap_before_ms ?? 0, payload.generation);
+        engineRef.current?.appendChunk({ id: chunkId }, payload.buffer, chunk?.gap_before_ms ?? 0, payload.generation);
       },
       onFailed: (chunkId, error) => {
         useAudioStore.getState().markChunkStatus(chunkId, "failed", error);
@@ -546,18 +497,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     });
     useAudioStore.getState().setReadiness(readerReadiness);
 
-    const engine = new AudioEngine({
-      ctxFactory: () => new (getAudioContextCtor())(),
-      // M9: which of the two output routes to use for the running
-      // browser -- see `mediaSession.ts`'s `needsMediaStreamRoute()` and
-      // `AudioEngine.ts`'s `routeThroughMediaStream` docstrings for the
-      // full cross-browser reasoning. Read from the global `navigator`
-      // directly (not `mediaSessionRef.current`) so this doesn't depend on
-      // effect-ordering between this doc-dependent effect and the
-      // mount-once Media Session effect below -- both would normally have
-      // already run by the time a doc loads (it's fetched async), but this
-      // is pure and cheap enough not to lean on that.
-      routeThroughMediaStream: needsMediaStreamRoute(typeof navigator !== "undefined" ? navigator : undefined),
+    const engine = new MediaElementEngine({
+      elementFactory: () => new Audio(),
+      mediaSourceFactory: () => new (getMediaSourceCtor())(),
       hasMoreAfter: (chunkId) => {
         const d = docRef.current;
         if (!d) return false;
@@ -576,9 +518,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
               const chunk = chunksRef.current.find((c) => c.id === id);
               // Synchronous within the `seekToChunk()` call that triggered
               // this walk, so "current generation" here always matches
-              // what `AudioEngine` just set -- tagged explicitly anyway for
-              // clarity/symmetry with the async `onDecoded` path above.
-              engineRef.current?.schedule(
+              // what `MediaElementEngine` just set -- tagged explicitly
+              // anyway for clarity/symmetry with the async `onDecoded`
+              // path above.
+              engineRef.current?.appendChunk(
                 { id },
                 cached.buffer,
                 chunk?.gap_before_ms ?? 0,
@@ -599,19 +542,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       // Tell other tabs to pause the instant playback actually starts (not
       // "loading"/"buffering"/"seeking") -- see `lib/tabLock.ts`.
       if (s === "playing") tabLockRef.current?.announcePlay(doc.id);
-      // M9: on the MediaStream route this points the anchor element at the
-      // engine's REAL output (a no-op on the inaudible-anchor route -- see
-      // `MediaSessionController.setStream()`); must run before
-      // `setPlaybackState()` below so the element has something real to
-      // play by the time that calls `play()` on it.
-      mediaSessionRef.current?.setStream(engine.getMediaStream());
-      // Drives both `navigator.mediaSession.playbackState` and the anchor
-      // <audio> element that earns this tab an OS media session in the
-      // first place -- see `mediaSession.ts`'s module docstring.
+      // Mirrors this state into `navigator.mediaSession.playbackState` --
+      // see `mediaSession.ts`'s module docstring for why there's nothing
+      // else (no anchor element, no MediaStream routing) to do here as of
+      // M10.3: `engine`'s own real `<audio>` element already earns the OS
+      // media session on its own the moment it plays.
       mediaSessionRef.current?.setPlaybackState(toMediaSessionPlaybackState(s));
     });
     engineRef.current = engine;
     engine.setGain(volumeRef.current);
+    engine.setPlaybackRate(doc.speed || 1);
 
     // Prevent clock jitter at chunk boundaries by making playhead updates atomic:
     // - When chunkId changes (chunk boundary): call setPlayhead() IMMEDIATELY with
@@ -643,22 +583,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     // have the same data. Returns `null` (cleared, not a guessed number)
     // when nothing real is known yet -- see that function's docstring.
     // Duration/position/playbackRate math extracted to `mediaPositionStateFor`
-    // (`playbackMath.ts`) -- including the M8 fix that `playbackRate` is
-    // ALWAYS 1 (the audio reaching the OS is already time-stretched to the
-    // configured speed, client-side since M8 / ffmpeg-derived before it, so
-    // position genuinely advances 1:1 with the wall clock; reporting the
-    // document's speed here made the OS lock screen extrapolate position
-    // faster than it actually moves -- a pre-existing bug, fixed while
-    // touching this).
+    // (`playbackMath.ts`). M10.3: `offsetS` here is `MediaElementEngine`'s
+    // media-time offset (unscaled by `playbackRate`, per that class's
+    // module docstring), which is exactly the unit `wholeDocumentPositionState`
+    // now expects -- and `playbackRate` is the REAL configured speed, not a
+    // hardcoded `1`: the audio is no longer stretched before it reaches the
+    // OS, so `element.playbackRate` is what actually governs how fast
+    // position advances, and the OS needs that number to extrapolate
+    // correctly between `setPositionState` calls.
     const updateMediaPositionState = (chunkId: string, offsetS: number) => {
       const chunkIndex = chunksRef.current.findIndex((c) => c.id === chunkId);
-      const whole = wholeDocumentPositionState(
-        useAudioStore.getState().chunkDurationsS,
-        chunkIndex,
-        offsetS,
-        docRef.current?.speed ?? 1,
-      );
-      mediaSessionRef.current?.setPositionState(mediaPositionStateFor(whole?.durationS, whole?.positionS ?? 0));
+      const speed = docRef.current?.speed ?? 1;
+      const whole = wholeDocumentPositionState(useAudioStore.getState().chunkDurationsS, chunkIndex, offsetS, speed);
+      mediaSessionRef.current?.setPositionState(mediaPositionStateFor(whole?.durationS, whole?.positionS ?? 0, speed));
     };
     const throttledOnUpdate = (chunkId: string, result: any, offsetS: number) => {
       const now = Date.now();
@@ -722,8 +659,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (startChunk) {
       engine.primeAt(startChunk.id, doc.position_sentence_id ? doc.position_offset_s : 0);
       // Seed the store's highlight directly: the Highlighter's rAF loop is
-      // already running (started below) but nothing has been `schedule()`d
-      // yet, so `AudioEngine.getChunkTiming()` would return undefined and
+      // already running (started below) but nothing has been appended yet,
+      // so `MediaElementEngine.getChunkTiming()` would return undefined and
       // `computeHighlight`'s no-information fallback correctly reports
       // `null` now (see Highlighter.ts) rather than guessing the chunk's
       // first sentence — which used to visibly show the wrong sentence
@@ -752,9 +689,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [doc?.id, doc?.status, text, chunks.length]);
 
   // --- React to engine/voice/speed settings changes (cold-open with
-  // settings already set, or a live switch via setSpeed/setEngineVoice). ---
+  // settings already set, or a live switch via setSpeed/setEngineVoice).
+  // Speed is applied directly to the engine's `playbackRate` here -- M10.3:
+  // this is now the ENTIRE effect of a speed change on the engine.
+  // `ensurePrefetcherForSettings` no-ops for a speed-only change (its key
+  // dropped `speed` -- see that function's docstring), so this correctly
+  // does NOT rebuild the Prefetcher or reseek just because the speed
+  // moved. ---
   useEffect(() => {
     if (!doc || !engineRef.current) return;
+    engineRef.current.setPlaybackRate(doc.speed || 1);
     if (doc.engine_id && doc.voice_id) ensurePrefetcherForSettings(doc);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc?.engine_id, doc?.voice_id, doc?.speed]);
@@ -863,8 +807,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   // --- Cross-tab lock: pause THIS tab the instant another tab starts
   // playing (see `lib/tabLock.ts`) -- without it, opening the reader in a
-  // second tab and pressing play lets two `AudioEngine`s run at once, each
-  // wired straight to the speakers. Mount-once and doc-independent: a
+  // second tab and pressing play lets two `MediaElementEngine`s run at
+  // once, each wired straight to the speakers. Mount-once and doc-independent: a
   // single tab-wide lock covers every doc this tab opens, not just the one
   // open when the lock was created (`pause()` below is a hoisted function
   // declaration, so it's safe to reference here even though it's defined
@@ -1026,12 +970,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     engineRef.current.seekToChunk(chunk.id, offset);
     prefetcherRef.current?.setPlayhead(chunk.id);
     // Speechify behavior: clicking a sentence seeks AND starts playback if
-    // the player wasn't already active — but only when it wasn't, since if
-    // it WAS playing, `seekToChunk`'s synchronous `onNeedChunk` may have
-    // already redelivered a cached buffer and restarted playback (consuming
-    // `pendingStart`); calling `play()` again afterward would then fall
-    // into AudioEngine's "no pendingStart -> restart from entries[0]"
-    // branch and rewind playback.
+    // the player wasn't already active — but only when it wasn't. If it
+    // WAS playing, `seekToChunk` already leaves the engine trying to reach
+    // the new target on its own (`isPlaying` stays true across a seek), so
+    // calling `play()` again would be a no-op at best; the old `AudioEngine`
+    // had a sharper hazard here (a synchronous redelivery could rewind
+    // playback via its "no pendingStart -> restart from entries[0]"
+    // fallback) that `MediaElementEngine` has no equivalent of -- appending
+    // is always async (`SourceBuffer.appendBuffer`), so nothing here can
+    // synchronously consume `pendingStart` before this line runs. The guard
+    // is kept anyway: it's still the right semantics (don't call `play()`
+    // as a side effect of a seek that shouldn't itself start playback).
     if (!wasActive) engineRef.current.play();
   }
 
@@ -1062,17 +1011,34 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (!engine) return;
     const pos = engine.currentPosition();
     if (!pos) return;
+    // `deltaS` is real WALL-CLOCK seconds (the Media Session's
+    // `seekOffset`, or the default -- "skip 10 real seconds"). `pos.offsetS`
+    // and `decodedChunks`' `durationS` are MEDIA time, unscaled by
+    // `playbackRate` (M10.3 -- see `MediaElementEngine.ts`'s module
+    // docstring: at 2x, `currentTime` advances 2 media-seconds per real
+    // second). So a "skip 10 real seconds" seek must move `pos.offsetS` by
+    // `10 * rate` media-seconds, not 10 -- otherwise the hardware/lock-screen
+    // skip button would move half as far as intended at 2x (and twice as
+    // far at 0.5x). Pre-M10.3 this needed no conversion because `Prefetcher`
+    // had already stretched every buffer (and therefore `pos.offsetS`/
+    // `durationS`) to real wall-clock seconds; that assumption no longer
+    // holds now that nothing is stretched client-side.
+    const rate = docRef.current?.speed && docRef.current.speed > 0 ? docRef.current.speed : 1;
+    const deltaMediaS = deltaS * rate;
     // Walk math extracted to `walkSeekOffset` (`playbackMath.ts`) -- it
-    // just adds up whatever `durationS`s it's handed, which as of M8 are
-    // already in stretched (post-speed) seconds (`Prefetcher` scales them
-    // by `1/rate` at decode time), matching `pos.offsetS`'s own units
-    // (derived from the same pre-stretched buffers), so this needs no
-    // speed-awareness of its own.
+    // just adds up whatever `durationS`s it's handed; no speed-awareness of
+    // its own, which is why the conversion happens here instead.
     const orderedIds = [...chunksRef.current]
       .sort((a, b) => a.index - b.index)
       .filter((c) => !isChunkSkippedFn(c))
       .map((c) => c.id);
-    const result = walkSeekOffset(orderedIds, (id) => decodedChunks.get(id)?.durationS, pos.chunkId, pos.offsetS, deltaS);
+    const result = walkSeekOffset(
+      orderedIds,
+      (id) => decodedChunks.get(id)?.durationS,
+      pos.chunkId,
+      pos.offsetS,
+      deltaMediaS,
+    );
     if (!result) return;
     const targetChunk = chunksRef.current.find((c) => c.id === result.chunkId);
     if (!targetChunk) return;

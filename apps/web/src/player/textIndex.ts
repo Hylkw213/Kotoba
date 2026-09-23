@@ -93,7 +93,7 @@ export function isBlockSkipped(
  * belonging to `sentenceId` — per the plan's click-to-seek spec: "offset =
  * the word `s` of the first word whose sentence matches, else 0". Falls
  * back to 0 when word timings for the chunk aren't decoded yet (the seek
- * still works — `AudioEngine.seekToChunk` starts the chunk from 0 while
+ * still works — `MediaElementEngine.seekToChunk` starts the chunk from 0 while
  * the exact in-chunk offset is unknown). */
 export function offsetForSentenceInChunk(
   chunk: Chunk,
@@ -122,7 +122,7 @@ export function playableChunks(
 
 /** True if a playable chunk exists after `chunkId` in the full ordered chunk
  * list. Finds `chunkId` in the FULL list (not just playable chunks) and
- * checks if any chunk after it is playable. Used by `AudioEngine.hasMoreAfter`
+ * checks if any chunk after it is playable. Used by `MediaElementEngine.hasMoreAfter`
  * to handle the case where the currently-playing chunk is skipped (explicitly
  * sought into) but the next playable chunk still exists. Returns false if
  * `chunkId` isn't found or if only skipped chunks follow it. */

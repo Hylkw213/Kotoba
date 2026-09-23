@@ -1,5 +1,5 @@
 /** Pure keydown -> action mapping for the reader's global keyboard
- * shortcuts, kept framework-free (like `AudioEngine`/`Prefetcher`/
+ * shortcuts, kept framework-free (like `MediaElementEngine`/`Prefetcher`/
  * `Highlighter`) so it can be unit-tested by dispatching real
  * `KeyboardEvent`s against a plain `Document`/`EventTarget`, without
  * mounting React. `useKeyboardShortcuts.ts` is the thin React hook that

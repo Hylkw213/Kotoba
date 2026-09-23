@@ -3,12 +3,12 @@
  * classes — `PlayerContext` owns wiring it to the engine/doc.
  *
  * Without this, opening the reader in a second browser tab and pressing
- * play there lets both tabs' `AudioEngine`s run independently, each with
- * their own `AudioContext` connected straight to the speakers — i.e. the
- * exact same "talking over itself" symptom as the single-tab seek race
- * (see `AudioEngine`'s "Seek generations" docstring), just across tabs
- * instead of across seeks, and nothing in a single tab's own state can
- * detect or prevent it.
+ * play there lets both tabs' `MediaElementEngine`s run independently, each
+ * with their own real `<audio>` element connected straight to the
+ * speakers — i.e. the exact same "talking over itself" symptom as the
+ * single-tab seek race (see `MediaElementEngine`'s "Seek generations"
+ * docstring), just across tabs instead of across seeks, and nothing in a
+ * single tab's own state can detect or prevent it.
  *
  * Each tab gets a random `tabId` for this page's lifetime. Whenever a tab
  * actually starts playing, it calls `announcePlay(docId)`, which

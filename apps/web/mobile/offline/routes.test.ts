@@ -29,6 +29,18 @@ function classify(req: RequestDescriptor) {
   return classifyRequest(req, ORIGIN);
 }
 
+describe("audio: .webm (M10.3)", () => {
+  // An unmatched audio request is classified `bypass`, which offline means an
+  // ordinary failed fetch -- and Prefetcher treats that as transient and
+  // retries silently forever with nothing on screen. Matching .webm is what
+  // routes it to the synthesized 410 that surfaces a real error instead.
+  it("classifies a .webm chunk as audio, like .opus", () => {
+    const r = classify(get("/api/docs/doc-1/audio/chunk-00007.webm?e=kokoro&v=af_heart&s=1.0"));
+    expect(r.kind).toBe("audio");
+    expect(classify(get("/api/docs/doc-1/audio/chunk-00007.opus?e=kokoro&v=af_heart&s=1.0")).kind).toBe("audio");
+  });
+});
+
 describe("docs-list", () => {
   it("classifies GET /api/docs as docs-list, and leaves sub-paths alone", () => {
     expect(classify(get("/api/docs")).kind).toBe("docs-list");

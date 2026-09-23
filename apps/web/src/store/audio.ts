@@ -59,27 +59,38 @@ export type PlaybackState =
   | "ended";
 
 export interface DecodedChunk {
-  buffer: AudioBuffer;
+  /** M10.3: the chunk's raw `.webm` bytes, verbatim -- nothing is decoded
+   * to an `AudioBuffer` anymore (`MediaElementEngine` wants bytes for
+   * `SourceBuffer.appendBuffer()`, not PCM). The field name/cache name
+   * ("decoded") predates that cutover and is kept to avoid a rename
+   * ripple through `Prefetcher`/`PlayerContext`/tests for a cache whose
+   * job (hold the chunk's audio payload + timings until it's needed) is
+   * otherwise unchanged. */
+  buffer: ArrayBuffer;
   words: WordTiming[];
   timingSource: TimingSource;
   durationS: number;
 }
 
-/** Get the real wall-clock duration of a decoded chunk at the current speed.
- * Returns undefined if the chunk is not decoded yet. */
+/** Get the real duration of a fetched chunk, in media (unscaled) time --
+ * see `MediaElementEngine.ts`'s module docstring: `currentTime` advances at
+ * `playbackRate`x wall-clock, so this number is speed-independent. Returns
+ * undefined if the chunk hasn't been fetched yet. */
 export function getChunkDurationS(chunkId: string): number | undefined {
   return decodedChunks.get(chunkId)?.durationS;
 }
 
-/** A 48kHz mono float32 `AudioBuffer` costs 48000 * 4 = 192,000 bytes per
- * second of audio (~188 KiB/s). Budgeting by *duration* rather than a flat
- * entry count keeps memory bounded in a way that's actually meaningful
- * (chunks range from a couple seconds to maybe 30s each, so a fixed count
- * swings wildly in memory footprint) while giving the LRU something closer
- * to "keep the last N minutes of audio decoded" than "keep the last 30
- * chunks, whatever those add up to". 600s (10 minutes) of cached audio is
- * ~110 MiB peak, which comfortably covers a seek back across several
- * chapters without unbounded growth. */
+/** Budgeting by *duration* rather than a flat entry count keeps memory
+ * bounded in a way that's actually meaningful (chunks range from a couple
+ * seconds to maybe 30s each, so a fixed count swings wildly in memory
+ * footprint) while giving the LRU something closer to "keep the last N
+ * minutes of audio around" than "keep the last 30 chunks, whatever those
+ * add up to". M10.3: entries are now raw compressed WebM/Opus bytes, not
+ * decoded PCM `AudioBuffer`s -- a couple KiB/s rather than ~188 KiB/s -- so
+ * 600s (10 minutes) is a far more generous budget in byte terms than it
+ * used to be; kept at the same duration anyway, since the cache's actual
+ * purpose (bound how far back a seek can jump without a network re-fetch)
+ * didn't change. */
 const DEFAULT_MAX_DECODED_S = 600;
 /** Backstop against pathologically many tiny chunks (e.g. a document
  * chunked into many very short chunks) inflating the `Map`'s entry count

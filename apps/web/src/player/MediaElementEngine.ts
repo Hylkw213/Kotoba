@@ -34,9 +34,12 @@
  * advances in *media* time -- at 1.5x it simply advances faster -- so a
  * word at 4.2s in the source is at 4.2s in `currentTime` at every speed.
  * `AudioEngine`'s `1/rate` duration scaling has no equivalent to port; it
- * just doesn't exist here. (Speed itself -- `playbackRate`/
- * `preservesPitch` -- is M10.3's job, not this unit's; this class doesn't
- * touch `element.playbackRate` beyond pinning it to `1`.)
+ * just doesn't exist here. (Speed itself IS this class's job as of
+ * M10.3, but a thin one: `setPlaybackRate()` below just assigns
+ * `element.playbackRate` -- the browser's own native, pitch-preserving
+ * stretcher does the actual work, which is the whole point of this
+ * engine existing. `preservesPitch` is left at the element's default
+ * (`true` everywhere this app targets), so this class never touches it.)
  *
  * Every `AudioEngine.ts` docstring hazard, re-examined for MSE
  * --------------------------------------------------------------
@@ -260,6 +263,10 @@ export class MediaElementEngine {
   private objectUrl: string | null = null;
 
   private gainValue = 1;
+  /** M10.3: playback speed, applied straight to `element.playbackRate` --
+   * see `setPlaybackRate()`. Remembered (same pattern as `gainValue`) so an
+   * element created later, lazily, starts at the right rate. */
+  private playbackRateValue = 1;
   private entries: TimelineEntry[] = [];
   private queue: Task[] = [];
   private busy = false;
@@ -312,6 +319,23 @@ export class MediaElementEngine {
     if (this.element) this.element.volume = this.gainValue;
   }
 
+  /** Playback speed multiplier -- M10.3. Applied straight to
+   * `element.playbackRate` (`preservesPitch` is left at the element's own
+   * default, `true` everywhere this app targets, so this never touches
+   * it): a real `<audio>` element's `playbackRate` runs through the
+   * browser's native, pitch-preserving stretcher, which is the entire
+   * reason this engine replaces `AudioEngine`'s hand-scheduled Web Audio
+   * buffers -- see the module docstring. No word-timing or duration
+   * arithmetic needed anywhere else: `currentTime` already advances in
+   * media time regardless of rate. Falls back to `1` for a non-finite or
+   * non-positive value, same tolerance as `AudioEngine`/`playbackMath.ts`
+   * give a bad rate elsewhere in this app, rather than handing the
+   * browser a value it would reject. */
+  setPlaybackRate(rate: number): void {
+    this.playbackRateValue = rate > 0 && Number.isFinite(rate) ? rate : 1;
+    if (this.element) this.element.playbackRate = this.playbackRateValue;
+  }
+
   /** Prime the engine to start at `chunkId`/`offsetS` without playing --
    * used to restore a saved reading position on open. Pure bookkeeping,
    * same as `AudioEngine.primeAt`: it doesn't touch the element or ask
@@ -335,10 +359,9 @@ export class MediaElementEngine {
     this.objectUrl = createObjectURL(mediaSource);
     element.src = this.objectUrl;
     element.volume = this.gainValue;
-    // Speed is M10.3's job -- pinned to 1 here so this class never has an
-    // opinion on it (see the module docstring's "no rate arithmetic"
-    // section).
-    element.playbackRate = 1;
+    // Whatever `setPlaybackRate()` was last called with (or the default 1,
+    // if never) -- see that method's docstring.
+    element.playbackRate = this.playbackRateValue;
 
     element.addEventListener("ended", this._onEnded);
     element.addEventListener("waiting", this._onWaiting);

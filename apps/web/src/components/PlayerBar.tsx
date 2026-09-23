@@ -80,6 +80,18 @@ export interface ClockEstimate {
  * unknown chunks; otherwise uses the average known-chunk duration to infer
  * an appropriate pace for unknown chunks.
  *
+ * `offsetS` (M10.3): BASE-SPEED/media-time seconds into the current chunk
+ * -- the same units as `durations[]`, NOT already-wall-clock. This changed
+ * with the cutover to `MediaElementEngine`: `currentTime` (what
+ * `useAudioStore().positionOffsetS`, this function's real caller, is fed
+ * from) advances in *media* time, unscaled by `element.playbackRate` --
+ * see that file's module docstring. Pre-M10.3 the same field held
+ * already-client-stretched (wall-clock) seconds, because `Prefetcher` used
+ * to re-stretch each buffer to the real target rate before decode. So the
+ * offset is summed into the base-speed elapsed total BEFORE dividing by
+ * speed, and clamped against the current chunk's own BASE duration, not a
+ * wall-clock one.
+ *
  * Returns `hasUnknownDurations: true` if any chunk in the range [0, chunkIndex)
  * is unknown, or if there are chunks after the current one that are still
  * unknown — this signals the UI to show an "≈" indicator. */
@@ -107,12 +119,11 @@ export function computeClock(
         hasUnknownDurations: true,
       };
     }
-    // Estimate per chunk at base speed and at actual speed
+    // Estimate per chunk at base speed. `offsetS` is base-speed too (M10.3)
+    // -- sum it with the base-speed elapsed prefix, THEN divide by speed.
     const perChunkBase = wpmTotalS / chunkCount;
-    const perChunkAtSpeed = perChunkBase / effectiveSpeed;
-    // Sum up to current + offset (clamped to current chunk's actual duration)
-    const clampedOffset = Math.min(offsetS, perChunkAtSpeed);
-    const elapsedAtSpeed = (perChunkAtSpeed * chunkIndex) + clampedOffset;
+    const clampedOffsetBase = Math.min(Math.max(offsetS, 0), perChunkBase);
+    const elapsedAtSpeed = (perChunkBase * chunkIndex + clampedOffsetBase) / effectiveSpeed;
     return {
       elapsedEstimateS: Math.min(elapsedAtSpeed, totalAtSpeed),
       totalEstimateS: totalAtSpeed,
@@ -157,16 +168,16 @@ export function computeClock(
     }
   }
 
-  // Add offset within current chunk. offsetS is wall-clock seconds at the
-  // playing speed, so clamp it to the current chunk's wall-clock duration
-  // before adding.
+  // Add offset within current chunk. `offsetS` is base-speed (media-time)
+  // seconds (M10.3), the same units as `durations[]` -- clamp it to the
+  // current chunk's own BASE duration and sum it into the base-speed
+  // elapsed total before dividing by speed (see this function's docstring).
   let currentChunkDurationS = unknownChunkEstimateS;
   if (chunkIndex < durations.length && durations[chunkIndex] !== null) {
     currentChunkDurationS = durations[chunkIndex];
   }
-  const currentChunkWallClockS = currentChunkDurationS / effectiveSpeed;
-  const clampedOffset = Math.min(offsetS, currentChunkWallClockS);
-  const elapsedAtSpeed = Math.min(elapsedAtBaseSpeed / effectiveSpeed + clampedOffset, totalAtSpeed);
+  const clampedOffsetBase = Math.min(Math.max(offsetS, 0), currentChunkDurationS);
+  const elapsedAtSpeed = Math.min((elapsedAtBaseSpeed + clampedOffsetBase) / effectiveSpeed, totalAtSpeed);
 
   // Check if there are unknown durations in the relevant range
   const hasUnknownBefore = durations.slice(0, chunkIndex).some((d) => d === null);
@@ -294,8 +305,8 @@ export function PlayerBar() {
   // still holds the old one, so clearing the override *is* the revert —
   // see `toggleSkip` below). Deliberately does NOT feed into any effect
   // dependency array elsewhere (PlayerContext's prefetcher-rebuild effect
-  // keys only off engine/voice/speed) — toggling these must never rebuild
-  // the Prefetcher/AudioEngine or otherwise interrupt playback.
+  // keys only off engine/voice) — toggling these must never rebuild the
+  // Prefetcher/MediaElementEngine or otherwise interrupt playback.
   const [pendingSkip, setPendingSkip] = useState<Partial<Record<SkipField, boolean>>>({});
 
   const readiness = useAudioStore((s) => s.readiness);
