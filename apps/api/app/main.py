@@ -25,7 +25,8 @@ from starlette.middleware.gzip import GZipMiddleware
 from app.config import get_db_path, get_docs_dir, load_engine_configs
 from app.db import open_db
 from app.routers import audio, documents, engines, events, exports, library, settings
-from app.services import extraction, library_sync, trash
+from app.routers import generation as generation_router
+from app.services import extraction, generation, library_sync, trash
 from app.services.engines import EngineManager
 from app.services.events import EventBus
 from app.services.scheduler import Scheduler, reclassify_stale_degraded_chunks
@@ -107,6 +108,14 @@ async def lifespan(app: FastAPI):
 
     app.state.scheduler = Scheduler(app.state.db, app.state.bus, app.state.engines)
     await app.state.scheduler.start()
+    # A3.4: a queued document that finishes generating on its own leaves
+    # the generation queue on its own too -- see `services/generation.py::
+    # handle_doc_complete` and `Scheduler.add_completion_listener`'s
+    # docstring for why this is a callback rather than an import (the
+    # scheduler never needs to know `generation.py`, or `app`, exist).
+    app.state.scheduler.add_completion_listener(
+        lambda doc_id: generation.handle_doc_complete(app, doc_id)
+    )
 
     # Auto-import the configured library folder once at startup, in the
     # background -- fired here (after the DB is open and the extraction
@@ -198,6 +207,7 @@ app.include_router(events.router)
 app.include_router(exports.router)
 app.include_router(settings.router)
 app.include_router(library.router)
+app.include_router(generation_router.router)
 
 
 if STATIC_DIR.exists():

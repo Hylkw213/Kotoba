@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { SIDEBAR_WIDTH_KEY } from "./lib/panelResize";
-import type { Document, Settings } from "./api/types";
+import type { Document, GenerationState, Settings } from "./api/types";
 
 /** `App.tsx` wires together a lot of real, store-backed components
  * (`Library`, `Upload`, `Reader`, `StatusBanner`, `SettingsDialog`) plus
@@ -26,7 +26,10 @@ import type { Document, Settings } from "./api/types";
 
 let mockDocuments: Document[] = [];
 let mockSettings: Settings | null = { ...baseSettings(), library_folder_path: null };
+let mockGeneration: GenerationState | null = null;
 const mockLoadLibrary = vi.fn();
+const mockRefreshGeneration = vi.fn();
+const mockApplyGenerationState = vi.fn();
 const mockLoadSettings = vi.fn();
 const mockSyncLibrary = vi.fn();
 const mockSetLibraryBackgroundSynthesis = vi.fn();
@@ -79,6 +82,9 @@ vi.mock("./store/reader", () => ({
       engines: [],
       currentDocId: null,
       currentDoc: null,
+      generation: mockGeneration,
+      refreshGeneration: mockRefreshGeneration,
+      applyGenerationState: mockApplyGenerationState,
     }),
 }));
 
@@ -111,6 +117,9 @@ vi.mock("./components/Reader", () => ({
 }));
 vi.mock("./components/Trash", () => ({
   Trash: () => <div data-testid="trash" />,
+}));
+vi.mock("./components/GenerationPanel", () => ({
+  GenerationPanel: () => <div data-testid="generation-panel" />,
 }));
 vi.mock("./components/SettingsDialog", () => ({
   SettingsDialog: () => <div data-testid="settings-dialog" />,
@@ -155,9 +164,11 @@ describe("App sidebar tabs (Documents / Library)", () => {
     window.localStorage.clear();
     mockDocuments = [];
     mockSettings = baseSettings();
+    mockGeneration = null;
     mockLoadLibrary.mockReset();
     mockLoadSettings.mockReset();
     mockSyncLibrary.mockReset();
+    mockRefreshGeneration.mockReset();
     capturedLibraryProps = null;
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -278,6 +289,112 @@ describe("App sidebar tabs (Documents / Library)", () => {
     expect(container.querySelector('[data-testid="settings-dialog"]')).toBeTruthy();
     // Picking an item closes the menu.
     expect(container.querySelector(".sidebar-overflow-dropdown")).toBeNull();
+  });
+
+  it("opens Generation from the header overflow menu, above Settings, and closes back to the previous tab", async () => {
+    await act(async () => {
+      root.render(<App />);
+    });
+    const libraryTab = Array.from(container.querySelectorAll<HTMLButtonElement>(".sidebar-tab")).find(
+      (t) => t.textContent === "Library",
+    )!;
+    await act(async () => {
+      libraryTab.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    });
+
+    await act(async () => {
+      openOverflow();
+    });
+    const items = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(".sidebar-overflow-dropdown .library-item-menu-item"),
+    );
+    expect(items.map((b) => b.dataset.action)).toEqual(["generation", "settings", "trash"]);
+
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('.sidebar-overflow-dropdown [data-action="generation"]')!
+        .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    });
+
+    expect(container.querySelector('[data-testid="generation-panel"]')).toBeTruthy();
+    expect(container.querySelector(".sidebar-subheader h2")?.textContent).toBe("Generation");
+
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>(".sidebar-subheader-close")!
+        .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    });
+    expect(container.querySelector('[data-testid="generation-panel"]')).toBeNull();
+    expect(
+      Array.from(container.querySelectorAll<HTMLButtonElement>(".sidebar-tab")).find(
+        (t) => t.textContent === "Library",
+      )!.classList.contains("active"),
+    ).toBe(true);
+  });
+
+  it("shows a live percentage badge on the Generation menu item while a book is actively generating", async () => {
+    mockGeneration = {
+      gpu_mode: "full",
+      paused: false,
+      vram_pressure: false,
+      active_doc_id: "doc-a",
+      playing_doc_id: null,
+      items: [
+        {
+          doc_id: "doc-a",
+          title: "A",
+          position: 0,
+          state: "generating",
+          engine_id: "kokoro",
+          voice_id: "af_heart",
+          total: 100,
+          ready: 42,
+          failed: 0,
+          fraction: 0.42,
+          remaining: 58,
+          eta_s: null,
+        },
+      ],
+      playing_item: null,
+      rate_chunks_per_s: null,
+      remaining_total: 58,
+      eta_s: null,
+    };
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      openOverflow();
+    });
+    // textContent also includes the icon span (◉) -- assert on the visible
+    // label text, not full equality with it.
+    expect(
+      container.querySelector('.sidebar-overflow-dropdown [data-action="generation"]')?.textContent,
+    ).toContain("Generation · 42%");
+  });
+
+  it("shows no badge on the Generation menu item when nothing is actively generating", async () => {
+    mockGeneration = {
+      gpu_mode: "full",
+      paused: false,
+      vram_pressure: false,
+      active_doc_id: null,
+      playing_doc_id: null,
+      items: [],
+      playing_item: null,
+      rate_chunks_per_s: null,
+      remaining_total: 0,
+      eta_s: null,
+    };
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      openOverflow();
+    });
+    const label = container.querySelector('.sidebar-overflow-dropdown [data-action="generation"]')?.textContent;
+    expect(label).toContain("Generation");
+    expect(label).not.toContain("·"); // no active item -> no "· N%" suffix
   });
 
   it("does not persist the trash view across reloads", async () => {

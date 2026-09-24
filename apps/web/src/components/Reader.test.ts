@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Engine, SynthesisProgress } from "../api/types";
-import { extractionStageLabel, synthesisStripLabel } from "./Reader";
+import type { Engine, GenerationItem, SynthesisProgress } from "../api/types";
+import { extractionStageLabel, generationButtonState, synthesisStripLabel } from "./Reader";
 
 describe("extractionStageLabel", () => {
   it("maps a known stage to a human label and appends the percentage", () => {
@@ -78,5 +78,63 @@ describe("synthesisStripLabel", () => {
 
   it("returns null for a document with zero chunks", () => {
     expect(synthesisStripLabel(testProgress({ total: 0, ready: 0, fraction: 1 }), [testEngine()])).toBeNull();
+  });
+});
+
+function testGenerationItem(overrides: Partial<GenerationItem> = {}): GenerationItem {
+  return {
+    doc_id: "doc-a",
+    title: "outline",
+    position: 1,
+    state: "queued",
+    engine_id: "kokoro",
+    voice_id: "af_heart",
+    total: 100,
+    ready: 10,
+    failed: 0,
+    fraction: 0.1,
+    remaining: 90,
+    eta_s: 120,
+    ...overrides,
+  };
+}
+
+describe("generationButtonState", () => {
+  it("reads \"Generate this book\" when the doc isn't queued at all", () => {
+    expect(generationButtonState(undefined)).toEqual({ kind: "generate", label: "Generate this book" });
+  });
+
+  it('reads "Stop generating" when the doc\'s own state is OBSERVED as "generating"', () => {
+    expect(generationButtonState(testGenerationItem({ position: 0, state: "generating" }))).toEqual({
+      kind: "stop",
+      label: "Stop generating",
+    });
+  });
+
+  it("reads \"Generate next (#N in queue)\" -- 1-based -- for a book queued behind others", () => {
+    expect(generationButtonState(testGenerationItem({ position: 2, state: "queued" }))).toEqual({
+      kind: "generate-next",
+      label: "Generate next (#3 in queue)",
+    });
+  });
+
+  it('reads "Generate next", not "Stop generating", for a book at queue position 0 that ISN\'T actually dispatching (e.g. paused)', () => {
+    // The bug this fixed: the old code keyed off `position === 0` alone,
+    // which would have wrongly claimed "Stop generating" (implying real
+    // GPU work is happening) here.
+    expect(generationButtonState(testGenerationItem({ position: 0, state: "queued" }))).toEqual({
+      kind: "generate-next",
+      label: "Generate next (#1 in queue)",
+    });
+  });
+
+  it('reads "Stop generating" for a book queued BEHIND others whose own state is "generating" (a playing doc jumped the queue)', () => {
+    // The other half of the same bug: a queued doc at position > 0 CAN be
+    // the one actually generating, because a playing document outranks
+    // the queue regardless of its own queue_position (spec point 3).
+    expect(generationButtonState(testGenerationItem({ position: 3, state: "generating" }))).toEqual({
+      kind: "stop",
+      label: "Stop generating",
+    });
   });
 });

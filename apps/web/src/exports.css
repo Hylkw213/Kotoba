@@ -20,6 +20,41 @@
   text-align: center;
 }
 
+.export-existing-notice {
+  margin: 0.9rem 0 0;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  text-align: center;
+}
+
+.export-existing-notice p {
+  margin: 0 0 0.5rem;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.export-existing-notice p:last-child {
+  margin-bottom: 0;
+}
+
+.export-existing-notice .export-start {
+  display: inline-block;
+  width: auto;
+  padding: 0.4rem 1.2rem;
+  text-decoration: none;
+}
+
+.export-existing-override {
+  background: none;
+  border: none;
+  color: var(--accent);
+  font-size: 0.75rem;
+  padding: 0;
+  text-decoration: underline;
+}
+
 .exports-panel-divider {
   border: none;
   border-top: 1px solid var(--border);
@@ -190,28 +225,6 @@
   border-radius: 4px;
   padding: 0.15rem 0.5rem;
   font-size: 0.75rem;
-}
-
-/* ---- reader-header "Download audiobook" trigger (mounted in Reader.tsx) ---- */
-
-.reader-header-row {
-  display: flex;
-  justify-content: flex-end;
-  padding: 0.6rem 1.5rem 0;
-}
-
-.reader-download-button {
-  border: 1px solid var(--border);
-  background: var(--bg-elevated);
-  color: var(--text);
-  border-radius: 6px;
-  padding: 0.35rem 0.7rem;
-  font-size: 0.82rem;
-  font-weight: 600;
-}
-
-.reader-download-button:hover {
-  border-color: var(--accent);
 }
 
 /* ---- ProgressBar component ---- */

@@ -6,12 +6,14 @@ import type {
   ExtractDoneEvent,
   ExtractFailedEvent,
   ExtractProgressEvent,
+  GenerationQueueEvent,
 } from "./api/types";
 import { StatusBanner } from "./components/StatusBanner";
 import { Upload } from "./components/Upload";
 import { Library } from "./components/Library";
 import { LibraryTab } from "./components/LibraryTab";
 import { Trash } from "./components/Trash";
+import { GenerationPanel } from "./components/GenerationPanel";
 import { IconMenu } from "./components/icons";
 import { Reader } from "./components/Reader";
 import { SettingsDialog } from "./components/SettingsDialog";
@@ -19,6 +21,7 @@ import { PanelDivider } from "./components/PanelDivider";
 import { SIDEBAR_SIZE, SIDEBAR_WIDTH_KEY, loadStoredWidth, storeWidth } from "./lib/panelResize";
 import { loadStoredSidebarTab, storeSidebarTab, type SidebarTab } from "./lib/sidebarTab";
 import "./settings.css";
+import "./generation.css";
 
 function parseDocIdFromHash(hash: string): string | null {
   const m = hash.match(/^#\/doc\/([^/]+)$/);
@@ -51,8 +54,12 @@ export default function App() {
   // lib/sidebarTab.ts -- so a reload can't strand you here either).
   const [overflowOpen, setOverflowOpen] = useState(false);
   const overflowRef = useRef<HTMLDivElement | null>(null);
-  const lastRealTab = useRef<SidebarTab>(sidebarTab === "trash" ? "documents" : sidebarTab);
-  if (sidebarTab !== "trash") lastRealTab.current = sidebarTab;
+  // "Generation" (see below) is reached from the same overflow menu and
+  // must never become the remembered "real" tab either, for the same
+  // reason "trash" doesn't.
+  const isOverflowTab = (tab: SidebarTab) => tab === "trash" || tab === "generation";
+  const lastRealTab = useRef<SidebarTab>(isOverflowTab(sidebarTab) ? "documents" : sidebarTab);
+  if (!isOverflowTab(sidebarTab)) lastRealTab.current = sidebarTab;
 
   useEffect(() => {
     if (!overflowOpen) return;
@@ -95,15 +102,31 @@ export default function App() {
   const loadEngines = useReaderStore((s) => s.loadEngines);
   const applyEngineStatus = useReaderStore((s) => s.applyEngineStatus);
   const engines = useReaderStore((s) => s.engines);
+  const refreshGeneration = useReaderStore((s) => s.refreshGeneration);
+  const applyGenerationState = useReaderStore((s) => s.applyGenerationState);
+  const generation = useReaderStore((s) => s.generation);
   const currentDocId = useReaderStore((s) => s.currentDocId);
   const focusMode = useReaderStore((s) => s.focusMode);
   const setFocusMode = useReaderStore((s) => s.setFocusMode);
   const activeEngineId = useReaderStore((s) => s.currentDoc?.engine_id ?? null);
 
+  // The overflow menu's live "Generation · 17%" badge -- only shown while
+  // something is actually being worked on (the scheduler can be idle with a
+  // non-empty queue, e.g. paused, or busy with a playing doc that isn't
+  // queued at all -- see `GenerationItem.state`'s docstring in api/types.ts),
+  // so an absent active item means no badge rather than a stale "0%".
+  const activeGenerationItem = generation?.items.find((i) => i.state === "generating");
+  const generationBadge =
+    activeGenerationItem != null ? ` · ${Math.round(activeGenerationItem.fraction * 100)}%` : "";
+
   useEffect(() => {
     void loadLibrary();
     void loadEngines();
-  }, [loadLibrary, loadEngines]);
+    // Seeds the overflow menu's live "Generation · N%" badge before the
+    // user ever opens the panel itself -- the panel's own poll (see
+    // `GenerationPanel.tsx`) only starts once it's mounted.
+    void refreshGeneration();
+  }, [loadLibrary, loadEngines, refreshGeneration]);
 
   // Hash-based routing (`#/doc/<id>`) — no router library, per the plan.
   useEffect(() => {
@@ -129,9 +152,16 @@ export default function App() {
   useEffect(() => {
     const sub = subscribeToEvents(globalEventsUrl(), {
       "engine.status": (evt: EngineStatusEvent) => applyEngineStatus(evt),
+      // The payload IS the full `GenerationState` (see `routers/
+      // generation.py`), so this is a plain replace, same as
+      // `applyEngineStatus` above -- no follow-up GET. Keeps the overflow
+      // menu's badge (and, while it's open, `GenerationPanel`) live the
+      // instant a queue mutation happens anywhere (another tab, the
+      // library card's menu, the panel itself).
+      "generation.queue": (evt: GenerationQueueEvent) => applyGenerationState(evt),
     });
     return () => sub.close();
-  }, [applyEngineStatus]);
+  }, [applyEngineStatus, applyGenerationState]);
 
   // Per-doc SSE: extraction progress for whichever document is open.
   useEffect(() => {
@@ -182,6 +212,23 @@ export default function App() {
               </button>
               {overflowOpen && (
                 <div className="sidebar-overflow-dropdown" role="menu">
+                  {/* Above Settings, per the spec: it's the thing a user
+                      opting a book into generation actually wants to check
+                      on, more often than they want Settings itself. */}
+                  <button
+                    type="button"
+                    className="library-item-menu-item"
+                    data-action="generation"
+                    onClick={() => {
+                      setOverflowOpen(false);
+                      selectSidebarTab("generation");
+                    }}
+                  >
+                    <span className="library-item-menu-item-icon" aria-hidden="true">
+                      ◉
+                    </span>
+                    {`Generation${generationBadge}`}
+                  </button>
                   <button
                     type="button"
                     className="library-item-menu-item"
@@ -256,6 +303,21 @@ export default function App() {
             onSelect={(docId) => navigateToDoc(docId)}
             onOpenSettings={() => setSettingsOpen(true)}
           />
+        ) : sidebarTab === "generation" ? (
+          <div className="library-panel">
+            <div className="sidebar-subheader">
+              <h2>Generation</h2>
+              <button
+                type="button"
+                className="sidebar-subheader-close"
+                aria-label="Close generation"
+                onClick={() => selectSidebarTab(lastRealTab.current)}
+              >
+                ✕
+              </button>
+            </div>
+            <GenerationPanel onOpenSettings={() => setSettingsOpen(true)} />
+          </div>
         ) : (
           <div className="library-panel">
             <div className="sidebar-subheader">

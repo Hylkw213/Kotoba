@@ -18,7 +18,7 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 
 async def open_db(db_path: Path) -> aiosqlite.Connection:
@@ -203,7 +203,34 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
         # current resolver, correcting positions the first version placed
         # in the wrong spot.
         await conn.execute("ALTER TABLE documents ADD COLUMN koreader_resolver_version INTEGER")
+        await conn.execute("PRAGMA user_version = 12")
+        await conn.commit()
+
+    if version < 13:
+        # `documents.queue_position` -- explicit place in the generation
+        # queue (see schema.sql's comment on the column and
+        # app/services/generation.py, the one place that writes it from
+        # here on). NULL for every existing row by default (ALTER TABLE's
+        # usual column-with-no-DEFAULT behavior).
+        #
+        # Backfill: a document already `background_synthesis = 1` under
+        # the old boolean-only model was already being generated in the
+        # background -- give it a `queue_position` too (stable order:
+        # `created_at`, then `id`) so upgrading doesn't silently produce an
+        # all-NULL queue for books a user already had generating. Without
+        # this, `services/scheduler.py::_doc_rank_key`'s "queued docs
+        # without a position sort last" fallback would push every one of
+        # them to the back at once, behind any newly-queued book.
+        await conn.execute("ALTER TABLE documents ADD COLUMN queue_position INTEGER")
+        cur = await conn.execute(
+            "SELECT id FROM documents WHERE background_synthesis = 1 ORDER BY created_at, id"
+        )
+        rows = await cur.fetchall()
+        for position, row in enumerate(rows):
+            await conn.execute(
+                "UPDATE documents SET queue_position = ? WHERE id = ?", (position, row["id"])
+            )
         await conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         await conn.commit()
 
-    # Future migrations: `if version < 13: ... ALTER TABLE ...`
+    # Future migrations: `if version < 14: ... ALTER TABLE ...`

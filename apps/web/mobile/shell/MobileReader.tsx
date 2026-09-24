@@ -224,7 +224,8 @@ function MobileCompactPlayer({ onOpenVoicePicker }: { onOpenVoicePicker: () => v
 
   // Same split PlayerBar.tsx uses: `useAudioStore`'s volume slice is the
   // UI source of truth (the mute button below writes it), applied to the
-  // running AudioEngine's GainNode via `player.setVolume` on every change.
+  // running MediaElementEngine's <audio> element via `player.setVolume`
+  // on every change.
   useEffect(() => {
     player.setVolume(volume);
   }, [player, volume]);

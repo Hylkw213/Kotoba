@@ -21,21 +21,12 @@ import type {
   ExtractDoneEvent,
   ExtractFailedEvent,
   ExtractProgressEvent,
+  GenerationState,
   PositionUpdate,
   Settings,
   SettingsUpdate,
   SynthesisProgress,
 } from "../api/types";
-import {
-  exportPositionAsJSON,
-  exportPositionAsLua,
-  importPositionFromJSON,
-  importPositionFromLua,
-  createPositionJsonBlob,
-  createPositionLuaBlob,
-  getPositionFilename,
-} from "../lib/koreaderFormat";
-
 export interface ExtractionProgress {
   stage: string;
   pct: number | null;
@@ -114,9 +105,13 @@ export interface ReaderState {
    * until the first fetch resolves for that doc, same "not fetched yet"
    * convention `text`/`chunks` use. */
   synthesisProgress: Record<string, SynthesisProgress>;
-
-  /** KOReader sync: tracks last sync timestamp per document. */
-  lastKOReaderSync: Record<string, string>;
+  /** The explicit generation queue (M11) -- `null` until the first
+   * `refreshGeneration()` resolves, same "not fetched yet" convention as
+   * `settings`/`text`. Kept fresh app-wide by `App.tsx`'s global SSE
+   * subscription (`applyGenerationState`, below) regardless of whether
+   * `GenerationPanel` is even mounted -- see that action's docstring for
+   * why the panel itself doesn't need its own subscription. */
+  generation: GenerationState | null;
 
   loadLibrary: () => Promise<void>;
   /** Fetches the Trash tab's list (see `Trash.tsx`). */
@@ -175,6 +170,33 @@ export interface ReaderState {
   loadEngines: () => Promise<void>;
   applyEngineStatus: (evt: EngineStatusEvent) => void;
 
+  /** GET /api/generation -- see `generation` above. Swallows errors like
+   * `refreshSynthesisProgress` does (a missed poll tick just tries again). */
+  refreshGeneration: () => Promise<void>;
+  /** Merges a `generation.queue` SSE payload straight into the store. The
+   * event's payload IS the full `GenerationState` (the same shape `GET
+   * /api/generation`/every mutation endpoint returns -- see
+   * `apps/api/app/routers/generation.py`), so, like `applyEngineStatus`
+   * above, this is a plain replace rather than a fetch-and-merge. Subscribed
+   * globally in `App.tsx` (always live, independent of whether
+   * `GenerationPanel` is mounted) -- the panel's own 3s poll exists only to
+   * catch the numbers moving *within* the active item, which the backend
+   * deliberately does not publish a per-chunk event for. */
+  applyGenerationState: (state: GenerationState) => void;
+  /** POST /api/generation/queue -- "Generate this book" (`position`
+   * omitted, appends) / "Generate next" (`position: 0`). Takes the returned
+   * `GenerationState` straight into the store (no follow-up GET) and
+   * patches the affected document's `background_synthesis` so its library
+   * card / Reader button reflect "queued" immediately, without waiting on
+   * a `loadLibrary()` round trip. */
+  enqueueGeneration: (docId: string, position?: number | null) => Promise<void>;
+  /** DELETE /api/generation/queue/{docId} -- "Stop generating" / "Remove
+   * from queue" (the same call either way -- see `Library.tsx`'s menu).
+   * Same store-patching as `enqueueGeneration`. */
+  dequeueGeneration: (docId: string) => Promise<void>;
+  /** POST /api/generation/order -- the panel's ↑/↓ reorder controls. */
+  reorderGeneration: (docIds: string[]) => Promise<void>;
+
   loadSettings: () => Promise<void>;
   saveSettings: (update: SettingsUpdate) => Promise<void>;
 
@@ -184,12 +206,6 @@ export interface ReaderState {
    * means the next 10s interval / SSE-triggered refresh tries again) so
    * callers can fire this without their own try/catch. */
   refreshSynthesisProgress: (docId: string) => Promise<void>;
-
-  /** Export current position in KOReader JSON format and download it. */
-  exportToKOReader: (format: "json" | "lua") => Promise<void>;
-
-  /** Import a KOReader position from a JSON or Lua file and apply it. */
-  importFromKOReader: (file: File) => Promise<{ success: boolean; message: string }>;
 }
 
 export const useReaderStore = create<ReaderState>((set, get) => ({
@@ -211,7 +227,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   error: null,
   settings: null,
   synthesisProgress: {},
-  lastKOReaderSync: {},
+  generation: null,
 
   loadLibrary: async () => {
     set({ libraryLoading: true, error: null });
@@ -258,7 +274,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
           // this a saved position past chapter 1 has no matching
           // `[data-sentence-id]` element in the DOM at all: the highlighter
           // has nothing to highlight and the reader silently looks like it
-          // reset to the start, even though `AudioEngine.primeAt()` (see
+          // reset to the start, even though `MediaElementEngine.primeAt()` (see
           // `PlayerContext`) correctly primed the *audio* position.
           currentChapterId: chapterIdForSentence(text, doc.position_sentence_id) ?? text.chapters[0]?.id ?? null,
           docLoading: false,
@@ -467,6 +483,38 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
       return { engines: next };
     }),
 
+  refreshGeneration: async () => {
+    try {
+      const generation = await api.getGeneration();
+      set({ generation });
+    } catch {
+      // Transient poll failure -- next interval/SSE-triggered refresh retries.
+    }
+  },
+
+  applyGenerationState: (state: GenerationState) => set({ generation: state }),
+
+  enqueueGeneration: async (docId: string, position?: number | null) => {
+    const generation = await api.enqueueGeneration(docId, position);
+    set((s) => ({
+      generation,
+      documents: s.documents.map((d) => (d.id === docId ? { ...d, background_synthesis: true } : d)),
+    }));
+  },
+
+  dequeueGeneration: async (docId: string) => {
+    const generation = await api.dequeueGeneration(docId);
+    set((s) => ({
+      generation,
+      documents: s.documents.map((d) => (d.id === docId ? { ...d, background_synthesis: false } : d)),
+    }));
+  },
+
+  reorderGeneration: async (docIds: string[]) => {
+    const generation = await api.reorderGeneration(docIds);
+    set({ generation });
+  },
+
   loadSettings: async () => {
     try {
       const settings = await api.getSettings();
@@ -487,105 +535,6 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
       set((s) => ({ synthesisProgress: { ...s.synthesisProgress, [docId]: progress } }));
     } catch {
       // Transient poll failure -- next interval/SSE-triggered refresh retries.
-    }
-  },
-
-  exportToKOReader: async (format: "json" | "lua") => {
-    const state = get();
-    const doc = state.currentDoc;
-    const text = state.text;
-    if (!doc || !text) return;
-
-    try {
-      let blob: Blob;
-      let filename: string;
-
-      if (format === "json") {
-        const position = exportPositionAsJSON(
-          text,
-          state.chunks,
-          doc.title,
-          doc.position_sentence_id,
-          doc.position_offset_s,
-        );
-        blob = createPositionJsonBlob(position);
-        filename = getPositionFilename(doc.title, "json");
-      } else {
-        const luaText = exportPositionAsLua(
-          text,
-          state.chunks,
-          doc.title,
-          doc.position_sentence_id,
-          doc.position_offset_s,
-        );
-        blob = createPositionLuaBlob(luaText);
-        filename = getPositionFilename(doc.title, "lua");
-      }
-
-      // Trigger download
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-
-      // Update last sync timestamp
-      set((s) => ({
-        lastKOReaderSync: { ...s.lastKOReaderSync, [doc.id]: new Date().toISOString() },
-      }));
-    } catch (err) {
-      set({ error: `Failed to export to KOReader: ${String(err)}` });
-    }
-  },
-
-  importFromKOReader: async (file: File) => {
-    const state = get();
-    const doc = state.currentDoc;
-    const text = state.text;
-    if (!doc || !text) {
-      return { success: false, message: "No document open" };
-    }
-
-    try {
-      const content = await file.text();
-      let importResult: { sentenceId: string | null; offsetS: number } | null = null;
-
-      if (file.name.endsWith(".json")) {
-        const data = JSON.parse(content);
-        importResult = importPositionFromJSON(text, state.chunks, data);
-      } else if (file.name.endsWith(".lua")) {
-        importResult = importPositionFromLua(text, content);
-      } else {
-        // Try JSON first, fall back to Lua
-        try {
-          const data = JSON.parse(content);
-          importResult = importPositionFromJSON(text, state.chunks, data);
-        } catch {
-          importResult = importPositionFromLua(text, content);
-        }
-      }
-
-      if (!importResult) {
-        return { success: false, message: "Could not parse position from file" };
-      }
-
-      // Apply the imported position
-      await get().updatePosition({
-        position_sentence_id: importResult.sentenceId,
-        position_offset_s: importResult.offsetS,
-      });
-
-      // Update last sync timestamp
-      set((s) => ({
-        lastKOReaderSync: { ...s.lastKOReaderSync, [doc.id]: new Date().toISOString() },
-      }));
-
-      return { success: true, message: "Position imported successfully" };
-    } catch (err) {
-      return { success: false, message: `Import failed: ${String(err)}` };
     }
   },
 }));

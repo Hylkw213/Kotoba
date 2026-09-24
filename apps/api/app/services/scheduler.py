@@ -4,18 +4,32 @@
 recomputed from `documents` + `chunk_audio` + the on-disk cache every tick,
 never persisted as its own list.
 
-Priority, per the plan and the M3 brief, in order:
+Priority, per the plan, the M3 brief, and the M11 generation-queue spec,
+in order:
   1. explicit `POST .../synthesis/priority` requests (most recent first)
   2. forward fill from the doc's reading position, for the doc's own
      (engine, voice, speed)
   3. export jobs (stub: none exist yet)
-  4. other open docs with settings set
+  4. other open docs with settings set, ranked by `_doc_rank_key`: the doc
+     actually being *played* right now always outranks the queue (ties
+     among several simultaneously-playing docs break by `_active_order`,
+     most-recently-touched first -- the old ranking, kept as a tiebreak
+     only); every other eligible doc is a *queued* one (`documents.
+     background_synthesis = 1`), ordered by `documents.queue_position`
+     ascending -- explicit, user-controlled intent (see `app/services/
+     generation.py`), not touch recency.
 
-Chunks that are "skippable and currently skipped" (caption/footnote/
-metadata/table whose `skip_*` is on -- metadata keys off `skip_front_
-matter`, footnote off `skip_footnotes`) are deprioritized to the very end
-of the queue for their engine, not excluded — so they don't need to be
-resynthesized should skip settings later change.
+Within a single doc's own chunks, ones that are "skippable and currently
+skipped" (caption/footnote/metadata/table whose `skip_*` is on --
+metadata keys off `skip_front_matter`, footnote off `skip_footnotes`) are
+deprioritized to the very end of THAT doc's own queue, not excluded — so
+they don't need to be resynthesized should skip settings later change.
+And a queued doc is drained to 100% -- including its own skipped chunks --
+before the next queued doc's backlog starts at all: "generate this book"
+means the whole book, so a book the user explicitly queued must not sit
+at 90% forever while several other queued books' front matter/footnotes
+(skipped by default) trickle along beside it. See `_next_job`'s per-tier
+candidate generators below for exactly how.
 
 Re-evaluated after every completed chunk (or on an explicit wake) so a seek
 retargets within one in-flight chunk's synth time.
@@ -31,6 +45,14 @@ alone exceeds the VRAM budget, even with every engine unloaded" flag) gates
 `_next_job`/`_run_job` the same way "paused" does, independent of the
 user's stored `gpu_mode` — see `services/engines.py`'s module docstring for
 the governor's admission/shedding policy.
+
+`active_doc_ids()` (below) is the OBSERVED (not guessed) answer to "what is
+this scheduler actually synthesizing right now" -- ground truth from
+`_reserved` plus a short anti-flicker grace window (`ACTIVE_DOC_GRACE_S`).
+`app/services/generation.py::queue_state` uses it to set each queued item's
+`state` and the panel's `active_doc_id`/`playing_item`, so the generation
+panel reports what the GPU is doing rather than inferring it from queue
+position -- see that module for the bug this replaced.
 """
 
 from __future__ import annotations
@@ -42,7 +64,8 @@ import math
 import shutil
 import time
 from bisect import bisect_left
-from typing import Any
+from collections import deque
+from typing import Any, Awaitable, Callable
 
 import aiosqlite
 import httpx
@@ -117,6 +140,32 @@ MAX_REARM_ROUNDS = 3
 
 def _rearm_delay_s(rounds: int) -> float:
     return min(REARM_BASE_DELAY_S * (2**rounds), REARM_CAP_DELAY_S)
+
+
+# `recent_chunk_rate`'s honesty thresholds (see its docstring): fewer than
+# this many completions in the rolling window can't support an average at
+# all, and a window whose newest sample is older than this many seconds
+# describes a burst of synthesis that's already over, not "now" -- either
+# case reports None (the generation panel's ETA) rather than a stale or
+# statistically meaningless number.
+MIN_RATE_SAMPLES = 2
+RATE_STALE_S = 5 * 60.0
+
+# `active_doc_ids`' anti-flicker grace window (see its docstring): there is
+# a real, if brief, gap between one chunk's `_reserved` entry being
+# discarded (`_run_job`'s `finally`) and the next chunk for the SAME doc
+# being reserved by `_next_job`'s next call -- a dispatch tick, an
+# `IDLE_POLL_S` wait, engine concurrency limits all make that gap longer
+# than "instant". Without a grace window, the generation panel (which
+# polls `GET /api/generation` every few seconds, see `GenerationPanel.tsx`)
+# would see a book flicker "generating" -> "queued" -> "generating" every
+# few chunks, which is exactly the kind of "is it actually doing
+# something?" doubt this whole feature exists to remove. Sized to
+# comfortably outlast that gap (a few multiples of `IDLE_POLL_S`) while
+# still dropping a doc that's genuinely stopped -- finished, paused,
+# dequeued, or lost its engine slot to a higher-priority doc -- within a
+# handful of seconds, not indefinitely.
+ACTIVE_DOC_GRACE_S = 3 * IDLE_POLL_S
 
 # Guard bounds (plan "Risks -> Chatterbox hallucination", generalized): a
 # chunk whose audio is wildly too slow or too fast relative to its text
@@ -271,6 +320,26 @@ class Scheduler:
         # is harmless.
         self._rearm_rounds: dict[tuple, int] = {}
         self._rearm_next_at: dict[tuple, float] = {}
+        # Rolling window of `time.monotonic()` timestamps, one per chunk
+        # that landed ready/degraded, appended in `_run_job` -- backs
+        # `recent_chunk_rate`'s chunks/second estimate for the generation
+        # panel's ETA (`app/services/generation.py::queue_state`).
+        # In-memory only, like the backoff/rearm bookkeeping above: a
+        # restart just loses the estimate until enough new chunks land.
+        self._chunk_completions: deque[float] = deque(maxlen=64)
+        # doc_id -> time.monotonic() of the last chunk that landed
+        # ready/degraded for it -- `active_doc_ids`' anti-flicker grace
+        # window (see ACTIVE_DOC_GRACE_S and that method's docstring).
+        # Updated in `_run_job`, alongside `_chunk_completions` above.
+        # In-memory only, like everything else in this block: a restart
+        # just means every doc reads "not recently active" until its next
+        # chunk, which is harmless (a restart re-derives the whole queue
+        # from `documents`/`chunk_audio` anyway, see the module docstring).
+        self._last_active: dict[str, float] = {}
+        # Fired (from `_run_job`) when a *queued* document's own (engine,
+        # voice, speed) has no non-ready chunk left -- see
+        # `add_completion_listener`/`_notify_doc_complete` below.
+        self._completion_listeners: list[Callable[[str], Awaitable[None]]] = []
 
         # `EngineManager` calls this back the moment `engine_id`'s merged
         # availability recovers from unreachable/error — see `_refresh` in
@@ -358,6 +427,26 @@ class Scheduler:
             return False
         return True
 
+    def playing_doc_id(self) -> str | None:
+        """The doc being listened to right now, if any -- used by
+        `services/generation.py::queue_state` for the panel's
+        `playing_doc_id` field (a *global* notion, unlike `_docs_for_
+        engine`'s per-engine eligibility list: the panel is a single view
+        across every engine). Most-recently-touched first via
+        `_active_order`, same tiebreak as everywhere else a "which one, if
+        several" choice comes up; falls back to scanning `_playing`
+        directly in the (normally-impossible) case a playing doc somehow
+        isn't in `_active_order` -- `priority()`/`resume()` always call
+        `touch()`, but this must never silently report "nothing playing"
+        just because that invariant broke somewhere."""
+        for doc_id in self._active_order:
+            if self.is_playing(doc_id):
+                return doc_id
+        for doc_id in list(self._playing.keys()):
+            if self.is_playing(doc_id):
+                return doc_id
+        return None
+
     def invalidate_doc(self, doc_id: str) -> None:
         self._doc_cache.pop(doc_id, None)
         self._chunk_by_id_cache.pop(doc_id, None)
@@ -367,6 +456,7 @@ class Scheduler:
         self._ready_cache = {k for k in self._ready_cache if k[0] != doc_id}
         self._rearm_rounds = {k: v for k, v in self._rearm_rounds.items() if k[0] != doc_id}
         self._rearm_next_at = {k: v for k, v in self._rearm_next_at.items() if k[0] != doc_id}
+        self._last_active.pop(doc_id, None)
 
     def _evict_deleted_docs(self) -> None:
         """Evicts entries from `_deleted_docs` that have no in-flight jobs and
@@ -629,6 +719,20 @@ class Scheduler:
         for engine_id in list(self._wake.keys()):
             self._wake_engine(engine_id)
 
+    def add_completion_listener(self, cb: Callable[[str], Awaitable[None]]) -> None:
+        """Registers `cb` to be awaited (from `_run_job`, see
+        `_notify_doc_complete`) the moment a *queued* document's own
+        (engine, voice, speed) has no non-ready chunk left -- the
+        generation-queue spec's A3.4. Wired in `app/main.py`'s lifespan to
+        `services/generation.py::handle_doc_complete`, which dequeues the
+        finished document and publishes the panel's SSE event. A plain
+        callback list (same shape as `EngineManager.add_recovery_
+        listener` / `reset_failed_for_engine` above) rather than an import
+        so this module never needs to know `generation.py` exists --
+        `generation.py` is the one with an `app: FastAPI` to act on;
+        `Scheduler` only ever holds `db`/`bus`/`engines`."""
+        self._completion_listeners.append(cb)
+
     async def _engine_loop(self, engine_id: str) -> None:
         concurrency = ENGINE_CONCURRENCY.get(engine_id, DEFAULT_CONCURRENCY)
         wake = self._wake[engine_id]
@@ -747,6 +851,35 @@ class Scheduler:
             return bool(doc_row["skip_tables"])
         return False
 
+    def _doc_rank_key(self, doc: aiosqlite.Row) -> tuple[int, int]:
+        """Where `doc` sits in `_next_job`'s per-engine dispatch order
+        (spec A3.1) -- `_docs_for_engine` guarantees every doc reaching
+        here is either playing, queued, or both, so there's nothing to
+        rank beyond these two tiers:
+
+          (0, active_rank): currently *playing* (`is_playing`) -- never
+              let the queue starve what the user is actually listening to.
+              Ties among several simultaneously-playing docs break by
+              `_active_order` (most-recently-touched first), the same
+              tiebreak this used to be the ONLY ranking signal for.
+          (1, queue_position): everything else, i.e. queued
+              (`documents.background_synthesis = 1`) and not currently
+              playing -- ordered by `documents.queue_position` ascending,
+              explicit user intent (see `services/generation.py`), not
+              touch recency. A queued doc somehow missing its position
+              (shouldn't happen once that module's invariant holds, but
+              never worth crashing dispatch over) sorts last.
+        """
+        doc_id = doc["id"]
+        if self.is_playing(doc_id):
+            try:
+                active_rank = self._active_order.index(doc_id)
+            except ValueError:
+                active_rank = 10**9
+            return (0, active_rank)
+        queue_position = doc["queue_position"]
+        return (1, queue_position if queue_position is not None else 10**9)
+
     async def _docs_for_engine(self, engine_id: str) -> list[aiosqlite.Row]:
         """The docs this engine may synthesize for right now: those opted
         into background synthesis, plus whichever are currently playing
@@ -777,26 +910,49 @@ class Scheduler:
     # -- tier candidate generators ----------------------------------------
     #
     # `_next_job` used to scan *every* chunk of *every* doc for the engine,
-    # compute a `tier` tuple per chunk (see the four tiers below), and keep
-    # the min -- with ~250k pending chunks that's ~500k `audio_store.status`
-    # stat syscalls (2 stats, +1 sidecar JSON parse for ready ones) per
-    # call, and `_engine_loop` calls this after every finished job.
+    # compute a `tier` tuple per chunk, and keep the min -- with ~250k
+    # pending chunks that's ~500k `audio_store.status` stat syscalls (2
+    # stats, +1 sidecar JSON parse for ready ones) per call, and
+    # `_engine_loop` calls this after every finished job.
     #
     # Since Python tuples compare lexicographically, generating candidates
-    # in exactly ascending tier order and returning the first *eligible*
-    # one (not reserved, not failed, not ready) yields the identical job
-    # the old min-scan picked -- without ever visiting a chunk ranked worse
-    # than the winner. The four generators below yield `(doc, chunk)` pairs
-    # already in ascending-tier order (chained tier0 -> tier1 -> tier999 ->
-    # tier3), mirroring the exact if/elif precedence the old per-chunk
-    # tier computation used:
-    #   tier (0, rank_doc, pri_index):   explicit priority, any doc/mode
-    #   tier (1, index - pos_index, 0):  rank_doc 0 forward-fill from position
-    #   tier (999, rank_doc, index):     skippable-and-skipped, non-priority
-    #   tier (3, rank_doc, index):       everything else (backlog)
-    # tier 999 and tier 3 are dead in `gpu_mode="shared"` (a non-priority
-    # chunk on a background doc is skipped entirely, and rank_doc 0's own
-    # tier-999/backlog chunks are speculative work "shared" doesn't do).
+    # in exactly ascending priority order and returning the first
+    # *eligible* one (not reserved, not failed, not ready) yields the
+    # identical job the old min-scan picked -- without ever visiting a
+    # chunk ranked worse than the winner. The generators below yield
+    # `(doc, chunk)` pairs in ascending-priority order:
+    #
+    #   tier 0: explicit priority, any doc, in `_priority`'s own order
+    #   tier 1: `docs[0]` only (see `_doc_rank_key`) forward-fill from its
+    #           reading position, ascending index
+    #   then, for each doc in `_doc_rank_key` order in turn: that doc's own
+    #           backlog (docs[0]'s own backlog is only what's BEHIND its
+    #           reading position -- ahead of it is already tier 1; every
+    #           other doc's backlog is everything non-priority/non-skipped),
+    #           immediately followed by that SAME doc's own skippable-and-
+    #           currently-skipped chunks, before moving on to the next doc.
+    #
+    # That per-document drain -- finish one doc's backlog and skipped
+    # chunks completely before even looking at the next doc's backlog -- is
+    # a DELIBERATE change (spec A3.2) from the old global tier order (every
+    # doc's backlog first, THEN every doc's skipped chunks, i.e. the
+    # skipped-candidates loop below used to run once across every doc,
+    # after ALL of them had had their backlog drained). The generation
+    # queue (`documents.queue_position`, see `services/generation.py`) is
+    # explicit user intent -- "generate this book" means the WHOLE book --
+    # so a queued book should reach 100% before the scheduler even starts
+    # the next one, rather than every queued book's front matter/footnotes
+    # (skipped by default, and previously always deferred to the very end
+    # of the GLOBAL queue) grinding along together while none of them
+    # finish. This is the actual fix for "it doesn't really start
+    # generating" -- see the spec's "What's actually wrong today" #3.
+    #
+    # Tier 1, and every doc's backlog/skipped pass, are dead in
+    # `gpu_mode="shared"` (a non-priority chunk on a queued-but-not-playing
+    # doc is skipped entirely there, and docs[0]'s own backlog/skipped
+    # chunks are speculative work "shared" doesn't do -- only explicit
+    # priority and a capped forward-fill for the actively-played doc
+    # happen in that mode).
 
     def _priority_candidates(self, docs: list[aiosqlite.Row]):
         for doc in docs:
@@ -833,41 +989,48 @@ class Scheduler:
                 continue  # tier 999 takes this one instead
             yield doc, chunk
 
-    def _skipped_candidates(self, docs: list[aiosqlite.Row]):
-        """Skippable-and-currently-skipped chunks, deprioritized to the
-        very end of their doc's queue rather than excluded -- dead in
-        `gpu_mode="shared"` (caller doesn't invoke this there)."""
-        for doc in docs:
-            doc_id = doc["id"]
-            chunks, block_kind = self._load_doc_data(doc_id)
-            if not chunks:
-                continue
-            pri_list = self._priority.get(doc_id, [])
-            for chunk in chunks:
-                if chunk["id"] in pri_list:
-                    continue  # already tier 0
-                if self._is_skipped(chunk, block_kind, doc):
-                    yield doc, chunk
-
-    def _backlog_candidates(self, docs: list[aiosqlite.Row], pos_index0: int | None):
-        """Everything else: for rank_doc 0, chunks behind the reading
-        position; for every other doc, all its non-priority, non-skipped
-        chunks. Dead in `gpu_mode="shared"` (caller doesn't invoke this
+    def _skipped_candidates(self, doc: aiosqlite.Row):
+        """`doc`'s own skippable-and-currently-skipped chunks, deprioritized
+        to the very end of THIS doc's queue rather than excluded. Called
+        once per doc from `_next_job`'s per-document drain loop (see the
+        module-level comment above) -- always immediately after that same
+        doc's own `_backlog_candidates`, never interleaved with another
+        doc's. Dead in `gpu_mode="shared"` (caller doesn't invoke this
         there)."""
-        for rank_doc, doc in enumerate(docs):
-            doc_id = doc["id"]
-            chunks, block_kind = self._load_doc_data(doc_id)
-            if not chunks:
-                continue
-            pri_list = self._priority.get(doc_id, [])
-            for chunk in chunks:
-                if chunk["id"] in pri_list:
-                    continue  # already tier 0
-                if self._is_skipped(chunk, block_kind, doc):
-                    continue  # tier 999 takes this one instead
-                if rank_doc == 0 and (pos_index0 is None or chunk["index"] >= pos_index0):
-                    continue  # tier 1 takes this one instead
+        doc_id = doc["id"]
+        chunks, block_kind = self._load_doc_data(doc_id)
+        if not chunks:
+            return
+        pri_list = self._priority.get(doc_id, [])
+        for chunk in chunks:
+            if chunk["id"] in pri_list:
+                continue  # already tier 0
+            if self._is_skipped(chunk, block_kind, doc):
                 yield doc, chunk
+
+    def _backlog_candidates(self, doc: aiosqlite.Row, pos_index0: int | None):
+        """`doc`'s own non-priority, non-skipped chunks. `pos_index0` is
+        only ever passed (non-None) for `docs[0]` (see `_doc_rank_key`) --
+        the chunks at/after that position are tier 1's job
+        (`_position_candidates`), so they're excluded here to avoid
+        yielding them twice; every other doc has no reading position to be
+        "behind", so it gets its full backlog. Called once per doc from
+        `_next_job`'s per-document drain loop -- see the module-level
+        comment above `_priority_candidates`. Dead in `gpu_mode="shared"`
+        (caller doesn't invoke this there)."""
+        doc_id = doc["id"]
+        chunks, block_kind = self._load_doc_data(doc_id)
+        if not chunks:
+            return
+        pri_list = self._priority.get(doc_id, [])
+        for chunk in chunks:
+            if chunk["id"] in pri_list:
+                continue  # already tier 0
+            if self._is_skipped(chunk, block_kind, doc):
+                continue  # this doc's own _skipped_candidates pass takes it
+            if pos_index0 is not None and chunk["index"] >= pos_index0:
+                continue  # tier 1 takes this one instead
+            yield doc, chunk
 
     async def _next_job(self, engine_id: str, reserved: set[tuple]) -> dict[str, Any] | None:
         # gpu_mode="paused" (see `EngineManager.set_gpu_mode`): no synthesis
@@ -890,13 +1053,7 @@ class Scheduler:
         if not docs:
             return None
 
-        def doc_rank(doc_id: str) -> int:
-            try:
-                return self._active_order.index(doc_id)
-            except ValueError:
-                return 10**9
-
-        docs = sorted(docs, key=lambda d: doc_rank(d["id"]))
+        docs = sorted(docs, key=self._doc_rank_key)
 
         # gpu_mode="shared": cap how many chunks past the reading position
         # get speculatively synthesized -- "just enough to keep playback
@@ -916,8 +1073,14 @@ class Scheduler:
             yield from self._priority_candidates(docs)
             yield from self._position_candidates(docs, shared_lookahead, pos_index0)
             if gpu_mode != "shared":
-                yield from self._skipped_candidates(docs)
-                yield from self._backlog_candidates(docs, pos_index0)
+                # Per-document drain (spec A3.2): doc 0's own backlog+
+                # skipped, fully, before doc 1's even starts -- see the
+                # comment above `_priority_candidates` for why this
+                # deliberately replaced the old global backlog-then-
+                # skipped tier order.
+                for rank_doc, doc in enumerate(docs):
+                    yield from self._backlog_candidates(doc, pos_index0 if rank_doc == 0 else None)
+                    yield from self._skipped_candidates(doc)
 
         # `_failed_chunk_ids` is a DB query -- loaded at most once per doc
         # per call, and only for a doc a candidate actually comes from.
@@ -1048,6 +1211,15 @@ class Scheduler:
             rearm_key = (doc_id, chunk_id, engine_id, voice_id, speed)
             self._rearm_rounds.pop(rearm_key, None)
             self._rearm_next_at.pop(rearm_key, None)
+            # Feeds `recent_chunk_rate`'s ETA estimate -- appended for
+            # every chunk of every doc (queued or just playing), not only
+            # queued ones, since the panel's ETA cares about actual
+            # recent throughput regardless of what happened to earn it.
+            self._chunk_completions.append(time.monotonic())
+            # Feeds `active_doc_ids`' anti-flicker grace window -- see
+            # ACTIVE_DOC_GRACE_S. Also per-doc, also unconditional on
+            # queued-vs-playing, for the same reason as the line above.
+            self._last_active[doc_id] = time.monotonic()
             await self.bus.publish(
                 f"doc:{doc_id}", "chunk.ready",
                 {
@@ -1055,6 +1227,28 @@ class Scheduler:
                     "speed": speed, "duration_s": duration_s, "degraded": degraded,
                 },
             )
+            # A3.4: a *queued* document (`background_synthesis`, read from
+            # the `doc` row `_next_job` handed this job -- fine even if
+            # it's gone slightly stale mid-job) that just ran out of
+            # non-ready chunks for its own (engine, voice) leaves the
+            # queue on its own, via `_notify_doc_complete` below.
+            #
+            # Wrapped in its own try/except, deliberately OUTSIDE the
+            # chunk's own success path above: the chunk already landed
+            # ready/degraded and its status is already committed by this
+            # point, so a failure here must never fall through to this
+            # function's own `except Exception` below, which would
+            # wrongly re-record THIS chunk as a transient failure and
+            # clobber the status it just wrote.
+            try:
+                if doc["background_synthesis"] and await self._doc_fully_synthesized(
+                    doc_id, engine_id, voice_id
+                ):
+                    await self._notify_doc_complete(doc_id)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("generation-queue completion check failed for doc %s", doc_id)
         except asyncio.CancelledError:
             raise
         except audio_store.DocumentDeleted:
@@ -1091,6 +1285,110 @@ class Scheduler:
         finally:
             reserved.discard(job["key"])
             self._wake_engine(engine_id)
+
+    # -- throughput / ETA, and the generation-queue completion hook -------
+
+    def active_doc_ids(self) -> set[str]:
+        """The set of doc_ids the scheduler is ACTUALLY synthesizing for
+        right now (or was within the last `ACTIVE_DOC_GRACE_S` seconds) --
+        ground truth for `services/generation.py::queue_state`'s per-item
+        `state` field. This is the fix for the bug where `state`/
+        `active_doc_id` used to be GUESSED (playing-doc-in-queue-or-else-
+        queue-front) instead of observed: a playing-but-unqueued doc was
+        invisible while some other, un-dispatched queued doc falsely
+        claimed "generating", and a paused/vram-pressured scheduler still
+        labelled queue position 0 as "generating" even though nothing was
+        being dispatched at all.
+
+        `_reserved`'s in-flight job keys (key[0] is a doc_id, see
+        `__init__`) ARE that ground truth for "this exact instant" -- but
+        checking only that flickers, since there's a real gap between one
+        chunk's reserved entry being discarded and the next one for the
+        same doc being reserved (see `ACTIVE_DOC_GRACE_S`). `_last_active`
+        (updated in `_run_job` on every chunk that lands ready/degraded)
+        papers over exactly that gap.
+
+        Deliberately returns an empty set outright while paused/under
+        vram_pressure (the same condition `_next_job` itself gates
+        dispatch on) rather than letting the grace window keep reporting a
+        doc as "generating" after dispatch has actually stopped -- a
+        book's queue slot must read "generating" only while the GPU is
+        truly working on it, not for a few more seconds into a pause the
+        user just asked for."""
+        if self.engines.gpu_mode == "paused" or self.engines.vram_pressure:
+            return set()
+        now = time.monotonic()
+        active = {key[0] for reserved in self._reserved.values() for key in reserved}
+        active |= {doc_id for doc_id, at in self._last_active.items() if now - at <= ACTIVE_DOC_GRACE_S}
+        return active
+
+    def recent_chunk_rate(self) -> float | None:
+        """Chunks/second averaged over `_chunk_completions`' rolling
+        window (appended to in `_run_job` on every ready/degraded chunk,
+        across every doc, not just queued ones) -- feeds `services/
+        generation.py::queue_state`'s ETA. Returns None -- never a
+        fabricated number -- when there aren't at least `MIN_RATE_SAMPLES`
+        completions yet, or when the newest one is more than
+        `RATE_STALE_S` old (synthesis has been idle/paused/starved for a
+        while; whatever rate was seen minutes ago says nothing honest
+        about right now)."""
+        if len(self._chunk_completions) < MIN_RATE_SAMPLES:
+            return None
+        now = time.monotonic()
+        newest = self._chunk_completions[-1]
+        if now - newest > RATE_STALE_S:
+            return None
+        elapsed = newest - self._chunk_completions[0]
+        if elapsed <= 0:
+            # All samples landed at effectively the same instant (a burst
+            # of very fast/cached completions) -- can't derive a rate from
+            # zero elapsed time; not worth fabricating one either.
+            return None
+        return (len(self._chunk_completions) - 1) / elapsed
+
+    async def _doc_fully_synthesized(self, doc_id: str, engine_id: str, voice_id: str) -> bool:
+        """Whether every chunk of `doc_id` has landed `ready`/`degraded`
+        for `(engine_id, voice_id)` at `audio_store.BASE_SPEED` -- the
+        completion condition `_run_job` dequeues a queued document on
+        (A3.4). Base-speed readiness is the right check regardless of the
+        doc's own configured speed -- see `routers/audio.py::
+        get_synthesis_progress`'s docstring ("base-speed readiness IS has
+        this chunk been generated, independent of playback speed"): a
+        non-1.0 job always synthesizes the 1.0 base before deriving the
+        requested speed (the `speed != 1.0` branch above), so base-speed
+        completion implies the doc's own speed is done too.
+
+        Deliberately NOT `audio_store.synthesis_summary` (what `GET
+        /docs/{id}/synthesis` and `services/generation.py::queue_state`
+        use): that always re-reads and re-parses `chunks.json` from disk,
+        which is fine called occasionally per-document but not from here,
+        which runs after EVERY completed chunk of a queued doc -- on a
+        large book (~7k chunks) that would re-parse a multi-MB JSON file
+        thousands of times over one document's generation. Reuses
+        `_load_doc_data`'s already-cached chunk list instead (populated by
+        `_next_job`'s own candidate scan, no extra disk read) plus one
+        indexed `chunk_audio` query."""
+        chunks, _block_kind = self._load_doc_data(doc_id)
+        if not chunks:
+            return True
+        cur = await self.db.execute(
+            "SELECT chunk_id, status FROM chunk_audio WHERE doc_id=? AND engine_id=? AND voice_id=? AND speed=?",
+            (doc_id, engine_id, voice_id, audio_store.BASE_SPEED),
+        )
+        db_status = {row["chunk_id"]: row["status"] for row in await cur.fetchall()}
+        return all(db_status.get(c["id"], "pending") in ("ready", "degraded") for c in chunks)
+
+    async def _notify_doc_complete(self, doc_id: str) -> None:
+        """Awaits every `add_completion_listener` callback for `doc_id` --
+        see that method's docstring. A listener raising is logged, not
+        propagated: one broken listener must not stop `_run_job` from
+        finishing its own bookkeeping, and must not stop any OTHER
+        registered listener from running."""
+        for cb in self._completion_listeners:
+            try:
+                await cb(doc_id)
+            except Exception:
+                logger.exception("generation-queue completion listener failed for doc %s", doc_id)
 
     def _note_engine_unreachable(self, engine_id: str) -> None:
         """Advances `engine_id`'s dispatch backoff (capped exponential —

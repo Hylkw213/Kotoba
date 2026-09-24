@@ -165,6 +165,7 @@ export function ExportsPanel({
   docId,
   onStartedRetry,
   pendingJobId,
+  onItemsChange,
 }: {
   docId: string;
   /** Called right after a "Retry" successfully resubmits a job, so
@@ -179,6 +180,11 @@ export function ExportsPanel({
    * otherwise finish before that round trip ever lands, so the job would
    * skip straight from absent to `done` and never render as `running`. */
   pendingJobId?: string | null;
+  /** Fired whenever the fetched/refetched list changes, so `ExportDialog`
+   * can check the top form's settings against it (see
+   * `findMatchingExport`) and avoid starting a redundant duplicate export
+   * when a matching one already exists below. */
+  onItemsChange?: (items: ExportListItem[]) => void;
 }) {
   const engines = useReaderStore((s) => s.engines);
 
@@ -208,6 +214,11 @@ export function ExportsPanel({
     void refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [docId]);
+
+  useEffect(() => {
+    if (items) onItemsChange?.(items);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items]);
 
   useEffect(() => {
     if (pendingJobId) void refresh();

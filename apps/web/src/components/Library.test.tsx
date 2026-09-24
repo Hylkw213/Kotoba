@@ -1,16 +1,19 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Document, Engine, SynthesisProgress } from "../api/types";
+import type { Document, Engine, GenerationState, SynthesisProgress } from "../api/types";
 import { Library } from "./Library";
 
 let documents: Document[] = [];
 let engines: Engine[] = [];
 let synthesisProgress: Record<string, SynthesisProgress> = {};
+let generation: GenerationState | null = null;
 const removeDocument = vi.fn();
 const reextractDocument = vi.fn();
 const updateDocumentSettingsById = vi.fn(async () => {});
 const refreshSynthesisProgress = vi.fn();
+const enqueueGeneration = vi.fn();
+const dequeueGeneration = vi.fn();
 
 // A hand-rolled mock rather than the real zustand store: the selector
 // form (`useReaderStore((s) => ...)`) AND `useReaderStore.getState()` (used
@@ -22,10 +25,13 @@ vi.mock("../store/reader", () => {
       documents,
       engines,
       synthesisProgress,
+      generation,
       removeDocument,
       reextractDocument,
       refreshSynthesisProgress,
       updateDocumentSettingsById,
+      enqueueGeneration,
+      dequeueGeneration,
     };
   }
   function useReaderStore(selector: (s: ReturnType<typeof state>) => unknown) {
@@ -34,6 +40,49 @@ vi.mock("../store/reader", () => {
   useReaderStore.getState = state;
   return { useReaderStore };
 });
+
+/** Wraps a single doc's queue entry (or none) into a minimal `GenerationState`
+ * -- everything this component reads off `generation` is the `items` lookup
+ * by `doc_id` (see `generationQueueItem` in `Library.tsx`), so the rest of
+ * the shape doesn't matter for these tests. `state` defaults from `position`
+ * for the common case (position 0 = generating) but can be overridden
+ * explicitly -- see the "queued at position > 0 but actually generating"
+ * test below, which is exactly the bug this component's `state`-based (not
+ * `position`-based) badge/menu logic fixes: a playing document jumping the
+ * queue doesn't have to be at position 0 to be the one really generating. */
+function generationWith(
+  item: { doc_id: string; position: number; state?: "generating" | "queued" } | null,
+): GenerationState {
+  return {
+    gpu_mode: "full",
+    paused: false,
+    vram_pressure: false,
+    active_doc_id: item ? item.doc_id : null,
+    playing_doc_id: null,
+    items: item
+      ? [
+          {
+            doc_id: item.doc_id,
+            title: "t",
+            position: item.position,
+            state: item.state ?? (item.position === 0 ? "generating" : "queued"),
+            engine_id: "kokoro",
+            voice_id: "af_heart",
+            total: 10,
+            ready: 2,
+            failed: 0,
+            fraction: 0.2,
+            remaining: 8,
+            eta_s: null,
+          },
+        ]
+      : [],
+    playing_item: null,
+    rate_chunks_per_s: null,
+    remaining_total: item ? 8 : 0,
+    eta_s: null,
+  };
+}
 
 function testDoc(overrides: Partial<Document> = {}): Document {
   return {
@@ -345,7 +394,7 @@ describe("Library delete button (upload vs. library-imported)", () => {
   });
 });
 
-describe("Library status badge and background-generation toggle", () => {
+describe("Library status badge and the queue-aware generate menu (M11)", () => {
   let root: Root;
   let container: HTMLDivElement;
 
@@ -353,7 +402,8 @@ describe("Library status badge and background-generation toggle", () => {
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
-    updateDocumentSettingsById.mockClear();
+    enqueueGeneration.mockClear();
+    dequeueGeneration.mockClear();
   });
 
   afterEach(() => {
@@ -362,6 +412,7 @@ describe("Library status badge and background-generation toggle", () => {
     documents = [];
     engines = [];
     synthesisProgress = {};
+    generation = null;
   });
 
   it("shows no status badge for a ready document, but does for queued/extracting/failed", () => {
@@ -374,36 +425,123 @@ describe("Library status badge and background-generation toggle", () => {
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    const badges = Array.from(container.querySelectorAll(".badge:not(.generating)")).map((b) => b.textContent);
+    const badges = Array.from(container.querySelectorAll(".badge:not(.generating):not(.queued)")).map(
+      (b) => b.textContent,
+    );
     expect(badges).toEqual(["queued", "extracting", "failed"]);
   });
 
-  it("opts a ready, not-yet-generated book into background synthesis, then back out", () => {
-    documents = [testDoc({ id: "doc-a", status: "ready", background_synthesis: false })];
-    synthesisProgress = { "doc-a": { total: 10, ready: 2, degraded: 0, fraction: 0.2 } as never };
-    act(() => {
-      root.render(<Library currentDocId={null} onSelect={() => {}} />);
-    });
-    let menu = openMenu(container, "doc-a");
-    let btn = menu.querySelector<HTMLButtonElement>('[data-action="generate"]')!;
-    expect(btn.textContent).toContain("Generate in background");
-    expect(container.querySelector(".badge.generating")).toBeNull();
-    act(() => btn.click());
-    expect(updateDocumentSettingsById).toHaveBeenCalledWith("doc-a", { background_synthesis: true });
+  // Three states, per the M11 queue spec: not queued at all, queued behind
+  // others (position > 0), and the front of the queue (position 0) --
+  // replacing the old boolean `background_synthesis`-only toggle, which
+  // claimed "generating" for every opted-in book regardless of whether the
+  // scheduler had actually gotten to it yet.
 
-    documents = [testDoc({ id: "doc-a", status: "ready", background_synthesis: true })];
+  it('not queued: menu offers "Generate this book" and shows no badge', () => {
+    documents = [testDoc({ id: "doc-a", status: "ready" })];
+    synthesisProgress = { "doc-a": { total: 10, ready: 2, degraded: 0, fraction: 0.2 } as never };
+    generation = generationWith(null);
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector(".badge.generating")?.textContent).toBe("generating");
-    menu = openMenu(container, "doc-a");
-    btn = menu.querySelector<HTMLButtonElement>('[data-action="generate"]')!;
-    expect(btn.textContent).toContain("Stop generating");
+
+    expect(container.querySelector(".badge.generating")).toBeNull();
+    expect(container.querySelector(".badge.queued")).toBeNull();
+
+    const menu = openMenu(container, "doc-a");
+    expect(menu.querySelector('[data-action="generate-next"]')).toBeNull();
+    expect(menu.querySelector('[data-action="dequeue"]')).toBeNull();
+    const btn = menu.querySelector<HTMLButtonElement>('[data-action="generate"]')!;
+    expect(btn.textContent).toContain("Generate this book");
     act(() => btn.click());
-    expect(updateDocumentSettingsById).toHaveBeenLastCalledWith("doc-a", { background_synthesis: false });
+    expect(enqueueGeneration).toHaveBeenCalledWith("doc-a");
   });
 
-  it("hides the toggle once a book is fully generated, and for docs that aren't ready", () => {
+  it('queued behind others (position > 0): shows "#N queued" and offers "Generate next" + "Remove from queue"', () => {
+    documents = [testDoc({ id: "doc-a", status: "ready" })];
+    synthesisProgress = { "doc-a": { total: 10, ready: 2, degraded: 0, fraction: 0.2 } as never };
+    generation = generationWith({ doc_id: "doc-a", position: 1 });
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+
+    expect(container.querySelector(".badge.queued")?.textContent).toBe("#2 queued");
+    expect(container.querySelector(".badge.generating")).toBeNull();
+
+    let menu = openMenu(container, "doc-a");
+    expect(menu.querySelector('[data-action="generate"]')).toBeNull();
+    const next = menu.querySelector<HTMLButtonElement>('[data-action="generate-next"]')!;
+    expect(next.textContent).toContain("Generate next");
+    act(() => next.click());
+    expect(enqueueGeneration).toHaveBeenCalledWith("doc-a", 0);
+
+    // Picking a menu item closes the menu (see Library.tsx) -- reopen it
+    // for the second action.
+    menu = openMenu(container, "doc-a");
+    const remove = menu.querySelector<HTMLButtonElement>('[data-action="dequeue"]')!;
+    expect(remove.textContent).toContain("Remove from queue");
+    act(() => remove.click());
+    expect(dequeueGeneration).toHaveBeenCalledWith("doc-a");
+  });
+
+  it('at the front of the queue (position 0): shows "generating" and offers only "Stop generating"', () => {
+    documents = [testDoc({ id: "doc-a", status: "ready" })];
+    synthesisProgress = { "doc-a": { total: 10, ready: 2, degraded: 0, fraction: 0.2 } as never };
+    generation = generationWith({ doc_id: "doc-a", position: 0 });
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+
+    expect(container.querySelector(".badge.generating")?.textContent).toBe("generating");
+    expect(container.querySelector(".badge.queued")).toBeNull();
+
+    const menu = openMenu(container, "doc-a");
+    expect(menu.querySelector('[data-action="generate-next"]')).toBeNull();
+    expect(menu.querySelector('[data-action="dequeue"]')).toBeNull();
+    const btn = menu.querySelector<HTMLButtonElement>('[data-action="generate"]')!;
+    expect(btn.textContent).toContain("Stop generating");
+    act(() => btn.click());
+    expect(dequeueGeneration).toHaveBeenCalledWith("doc-a");
+  });
+
+  it('queued at position > 0 but ACTUALLY generating (a playing doc jumped the queue): badge/menu key off state, not position', () => {
+    // The real bug (spec point 3): a playing document outranks the queue
+    // regardless of its own queue_position, so it can be the doc the
+    // scheduler is truly dispatching for while sitting at position 2 in
+    // the queue. Before this fix, Library.tsx keyed off `position === 0`
+    // and would have wrongly shown "#3 queued" here and offered "Generate
+    // next" instead of "Stop generating".
+    documents = [testDoc({ id: "doc-a", status: "ready" })];
+    synthesisProgress = { "doc-a": { total: 10, ready: 2, degraded: 0, fraction: 0.2 } as never };
+    generation = generationWith({ doc_id: "doc-a", position: 2, state: "generating" });
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+
+    expect(container.querySelector(".badge.generating")?.textContent).toBe("generating");
+    expect(container.querySelector(".badge.queued")).toBeNull();
+
+    const menu = openMenu(container, "doc-a");
+    expect(menu.querySelector('[data-action="generate-next"]')).toBeNull();
+    const btn = menu.querySelector<HTMLButtonElement>('[data-action="generate"]')!;
+    expect(btn.textContent).toContain("Stop generating");
+  });
+
+  it('queued at position 0 but NOT actually dispatching (e.g. paused): still reads "#1 queued", not "generating"', () => {
+    // The other half of the same bug: position 0 alone never means
+    // "generating" now -- only an OBSERVED state="generating" does.
+    documents = [testDoc({ id: "doc-a", status: "ready" })];
+    synthesisProgress = { "doc-a": { total: 10, ready: 2, degraded: 0, fraction: 0.2 } as never };
+    generation = generationWith({ doc_id: "doc-a", position: 0, state: "queued" });
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+
+    expect(container.querySelector(".badge.generating")).toBeNull();
+    expect(container.querySelector(".badge.queued")?.textContent).toBe("#1 queued");
+  });
+
+  it("hides the generate menu entirely once a book is fully generated, and for docs that aren't ready", () => {
     documents = [testDoc({ id: "done", status: "ready" }), testDoc({ id: "x", status: "extracting" })];
     synthesisProgress = { done: { total: 10, ready: 10, degraded: 0, fraction: 1 } as never };
     act(() => {

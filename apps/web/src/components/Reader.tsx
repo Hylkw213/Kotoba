@@ -6,13 +6,17 @@ import {
   type ExtractionProgress,
 } from "../store/reader";
 import { docEventsUrl, subscribeToEvents } from "../api/sse";
-import type { ChapterSynthesisProgress, ChunkReadyEvent, Engine, SynthesisProgress } from "../api/types";
+import type {
+  ChapterSynthesisProgress,
+  ChunkReadyEvent,
+  Engine,
+  GenerationItem,
+  SynthesisProgress,
+} from "../api/types";
 import { TextView } from "./TextView";
 import { PlayerBar } from "./PlayerBar";
 import { KeyboardShortcuts } from "./KeyboardShortcuts";
 import { PlayerProvider, usePlayer } from "../player/PlayerContext";
-import { ExportDialog } from "./ExportDialog";
-import { KOReaderSync } from "./KOReaderSync";
 import { PanelDivider } from "./PanelDivider";
 import { CHAPTER_NAV_SIZE, CHAPTER_NAV_WIDTH_KEY, loadStoredWidth, storeWidth } from "../lib/panelResize";
 
@@ -72,21 +76,101 @@ export function synthesisStripLabel(
   return parts.join(" · ");
 }
 
+/** Which of the Reader's three generate-button states `item` (this doc's
+ * own entry in the queue, if any) maps to, and the label to show -- pure so
+ * it's testable without rendering the component tree (same reasoning as
+ * `synthesisStripLabel` above: this file's tests don't set up the
+ * `PlayerProvider`/`usePlayer` context a full render needs). Mirrors the
+ * library card's ⋯ menu three states (`Library.tsx`) exactly, just
+ * condensed to one button's label instead of a menu's worth of items --
+ * see `GenerationButton` below for why there's no fourth "remove from
+ * queue" state here. */
+export type GenerationButtonState =
+  | { kind: "generate"; label: "Generate this book" }
+  | { kind: "generate-next"; label: string }
+  | { kind: "stop"; label: "Stop generating" };
+
+export function generationButtonState(item: GenerationItem | undefined): GenerationButtonState {
+  if (!item) return { kind: "generate", label: "Generate this book" };
+  // `state`, not `position === 0` -- `state` is OBSERVED by the backend
+  // (`Scheduler.active_doc_ids()`, see `GenerationItem`'s docstring in
+  // api/types.ts), so a book queued at the front but not actually being
+  // dispatched (paused, or a playing book elsewhere is hogging the engine)
+  // correctly still offers "Generate next" rather than falsely claiming
+  // "Stop generating" for work that isn't happening.
+  if (item.state === "generating") return { kind: "stop", label: "Stop generating" };
+  return { kind: "generate-next", label: `Generate next (#${item.position + 1} in queue)` };
+}
+
+/** The Reader's own generation entry point -- the same three states as the
+ * library card's ⋯ menu action (`Library.tsx`), condensed to a single
+ * button since there's no room here for a whole menu: not queued at all
+ * ("Generate this book"), queued behind others ("Generate next (#N in
+ * queue)" -- bumps it to the front, same as the library card's "Generate
+ * next"), or the front of the queue ("Stop generating"). Deliberately no
+ * separate "remove from queue" action here -- the library card's menu
+ * covers that; this is the fast path for the book already open. */
+function GenerationButton({
+  item,
+  onGenerate,
+  onGenerateNext,
+  onStop,
+}: {
+  item: GenerationItem | undefined;
+  onGenerate: () => void;
+  onGenerateNext: () => void;
+  onStop: () => void;
+}) {
+  const state = generationButtonState(item);
+  const onClick = state.kind === "generate" ? onGenerate : state.kind === "stop" ? onStop : onGenerateNext;
+  return (
+    <button
+      type="button"
+      className={`reader-generate-button${state.kind === "stop" ? " reader-generate-button-active" : ""}`}
+      onClick={onClick}
+    >
+      {state.label}
+    </button>
+  );
+}
+
 /** Compact synthesis-coverage strip at the top of the chapter sidebar --
- * see `synthesisStripLabel` for when it renders nothing. */
+ * see `synthesisStripLabel` for when it renders nothing. The generate
+ * button sits beside its label rather than replacing it, so "how much is
+ * done" and "what happens if I click this" are both visible at once. */
 function SynthesisStrip({
   progress,
   engines,
+  generationItem,
+  onGenerate,
+  onGenerateNext,
+  onStopGenerating,
 }: {
   progress: SynthesisProgress | undefined;
   engines: Engine[];
+  generationItem: GenerationItem | undefined;
+  onGenerate: () => void;
+  onGenerateNext: () => void;
+  onStopGenerating: () => void;
 }) {
   const label = synthesisStripLabel(progress, engines);
   if (!label || !progress) return null;
   const pct = Math.min(Math.round(progress.fraction * 100), 100);
   return (
     <div className="reader-synthesis-strip">
-      <div className="reader-synthesis-strip-label">{label}</div>
+      <div className="reader-synthesis-strip-row">
+        <div className="reader-synthesis-strip-label">{label}</div>
+        {/* Nothing left to generate once it's fully covered -- same "hide
+            once 100%" rule the library card's own generate action follows. */}
+        {progress.fraction < 1 && (
+          <GenerationButton
+            item={generationItem}
+            onGenerate={onGenerate}
+            onGenerateNext={onGenerateNext}
+            onStop={onStopGenerating}
+          />
+        )}
+      </div>
       <div className="reader-synthesis-strip-track">
         <div className="reader-synthesis-strip-fill" style={{ width: `${pct}%` }} />
       </div>
@@ -158,9 +242,10 @@ export function Reader() {
   const focusMode = useReaderStore((s) => s.focusMode);
   const engines = useReaderStore((s) => s.engines);
   const refreshSynthesisProgress = useReaderStore((s) => s.refreshSynthesisProgress);
+  const generation = useReaderStore((s) => s.generation);
+  const enqueueGeneration = useReaderStore((s) => s.enqueueGeneration);
+  const dequeueGeneration = useReaderStore((s) => s.dequeueGeneration);
 
-  const [showExportDialog, setShowExportDialog] = useState(false);
-  const [showKOReaderSync, setShowKOReaderSync] = useState(false);
 
   // Resizable chapter-nav column — same localStorage persistence as the
   // app sidebar (see lib/panelResize.ts and the App.tsx comment on the
@@ -248,6 +333,7 @@ export function Reader() {
   }
 
   const chapterId = currentChapterId ?? text.chapters[0]?.id;
+  const generationItem = generation?.items.find((i) => i.doc_id === currentDoc.id);
 
   return (
     <PlayerProvider>
@@ -264,23 +350,14 @@ export function Reader() {
             minWidth: 0,
           }}
         >
-          <div className="reader-header-row">
-            <button
-              className="reader-download-button"
-              onClick={() => setShowExportDialog(true)}
-            >
-              Download audiobook
-            </button>
-            <button
-              className="reader-download-button"
-              onClick={() => setShowKOReaderSync(!showKOReaderSync)}
-              title="Sync reading position with KOReader"
-            >
-              {showKOReaderSync ? "Hide" : "Show"} KOReader Sync
-            </button>
-          </div>
-          {showKOReaderSync && <KOReaderSync />}
-          <SynthesisStrip progress={synthesisProgress} engines={engines} />
+          <SynthesisStrip
+            progress={synthesisProgress}
+            engines={engines}
+            generationItem={generationItem}
+            onGenerate={() => void enqueueGeneration(currentDoc.id)}
+            onGenerateNext={() => void enqueueGeneration(currentDoc.id, 0)}
+            onStopGenerating={() => void dequeueGeneration(currentDoc.id)}
+          />
           <ChapterNav chapters={text.chapters} activeChapterId={chapterId} chapterProgress={chapterProgress} />
         </div>
         )}
@@ -301,7 +378,6 @@ export function Reader() {
         </div>
       </div>
       <KeyboardShortcuts />
-      {showExportDialog && <ExportDialog onClose={() => setShowExportDialog(false)} />}
     </PlayerProvider>
   );
 }

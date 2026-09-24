@@ -519,3 +519,103 @@ export interface LibraryBackgroundSynthesisResult {
   enabled: boolean;
   changed: number;
 }
+
+// ---- M11: the explicit generation queue ----
+// Mirrors `apps/api/app/models.py::GenerationItem`/`GenerationState` (see
+// `apps/api/app/services/generation.py` and `apps/api/app/routers/
+// generation.py`) -- the panel's "Now generating"/"Queue" sections, the
+// library card's `#N queued` badge, and the Reader's inline generate
+// button all read off this same shape, so a book's position/percentage can
+// never disagree between them.
+
+/** One book in the queue (or, for `GenerationState.playing_item`, a book
+ * that ISN'T in the queue at all -- see that field). `position` is
+ * 0-based (`-1` sentinel for `playing_item`, meaningless there). `state`
+ * is OBSERVED by the backend (`Scheduler.active_doc_ids()`, ground truth
+ * from what's actually reserved/dispatching), never guessed from queue
+ * position -- several items can read `"generating"` at once (independent
+ * engines), and NONE do while `GenerationState.paused` is true. Note the
+ * scheduler can also be busy synthesizing a *playing* document that isn't
+ * queued at all -- see `GenerationState.playing_item` for that case,
+ * which is reported separately, not as an item here.
+ * `total`/`ready`/`failed`/`fraction` come from the same `synthesis_summary`
+ * helper `GET /api/docs/{id}/synthesis` uses, so this number and a library
+ * card's own bar can never disagree. */
+export interface GenerationItem {
+  doc_id: string;
+  title: string;
+  position: number;
+  state: "generating" | "queued";
+  engine_id: string | null;
+  voice_id: string | null;
+  total: number;
+  /** ready + degraded, i.e. "generated" -- same convention as
+   * `SynthesisProgress`, just pre-summed since this shape has no separate
+   * `degraded` count of its own. */
+  ready: number;
+  failed: number;
+  /** 0..1, same definition (and "a doc with no chunks is 100%" rule) as
+   * `SynthesisProgress.fraction` above. */
+  fraction: number;
+  /** `total - ready` -- how many chunks are left to generate. */
+  remaining: number;
+  /** `remaining / rate_chunks_per_s`, or `null` when the rate itself is
+   * `null` (see `GenerationState.rate_chunks_per_s`). */
+  eta_s: number | null;
+}
+
+/** `GET /api/generation`'s shape, and what every queue-mutation endpoint
+ * (`POST .../queue`, `DELETE .../queue/{id}`, `POST .../order`) returns
+ * too -- callers never need a follow-up GET after a mutation, they just
+ * take the response straight into the store (see `store/reader.ts`). */
+export interface GenerationState {
+  gpu_mode: GpuMode;
+  /** `gpu_mode === "paused"` (the user paused it in Settings) OR
+   * `vram_pressure` (another app is hogging the GPU) -- `GenerationPanel`
+   * distinguishes the two for its own wording, since only the first has a
+   * "go fix this in Settings" action. */
+  paused: boolean;
+  vram_pressure: boolean;
+  /** A SINGLE primary doc for a caller that doesn't want to walk
+   * `items`/`playing_item` itself -- the playing doc when it's genuinely
+   * active right now, else the lowest-position active queued item, else
+   * `null`. `GenerationPanel`/`Library`/`Reader` all use `items[*].state`
+   * (and `playing_item`) instead, since several docs can independently be
+   * `"generating"` (different engines) and this field can only ever name
+   * one of them. */
+  active_doc_id: string | null;
+  /** A doc being listened to right now, if any -- it outranks the queue
+   * (`services/scheduler.py`'s `_next_job` ranking), so the panel says so
+   * plainly rather than letting the queue's own numbers look stalled. */
+  playing_doc_id: string | null;
+  /** The queue itself, in order -- `items[i].position === i`, ALWAYS (a
+   * playing-but-unqueued doc is never smuggled in here, see
+   * `playing_item`). */
+  items: GenerationItem[];
+  /** The playing-but-UNQUEUED doc's own progress (title/cover/%), when the
+   * scheduler is actively synthesizing it purely because it's being
+   * listened to right now and it has no queue slot of its own. `null`
+   * whenever there's no playing doc, the playing doc IS queued (it
+   * already has an `items` entry, marked `"generating"` there when
+   * that's true), or the playing doc isn't actually being synthesized
+   * right now (paused, vram_pressure, or nothing left to generate for
+   * it). Render this as its own row ("generating because you're
+   * listening"), not folded into the queue list -- see
+   * `GenerationPanel.tsx`. */
+  playing_item: GenerationItem | null;
+  /** Chunks/second over a recent rolling window, or `null` when there
+   * isn't enough recent throughput to say anything honest (see
+   * `Scheduler.recent_chunk_rate`) -- never a fabricated number. */
+  rate_chunks_per_s: number | null;
+  remaining_total: number;
+  /** `remaining_total / rate_chunks_per_s`, or `null` when the rate is. */
+  eta_s: number | null;
+}
+
+/** `generation.queue` (global SSE topic, see `api/sse.ts`'s
+ * `globalEventsUrl`) publishes the FULL `GenerationState` on every queue
+ * mutation and on auto-dequeue at completion -- deliberately NOT on every
+ * finished chunk (the panel's own poll covers the moving numbers, see
+ * `GenerationPanel.tsx`). Aliased like `EngineStatusEvent` since the
+ * payload IS the resting shape, not a bespoke event body. */
+export type GenerationQueueEvent = GenerationState;

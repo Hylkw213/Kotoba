@@ -1,0 +1,257 @@
+/* Styles for the explicit generation queue (M11): `GenerationPanel.tsx`
+ * (the sidebar panel reached from the header overflow menu), the `#N
+ * queued` library-card badge (`Library.tsx`), and the Reader's inline
+ * generate button (`Reader.tsx`).
+ *
+ * Deliberately kept separate from `styles.css` (owned by another agent
+ * this session) -- reuses that file's CSS custom properties (--bg,
+ * --bg-elevated, --border, --text, --text-muted, --accent,
+ * --accent-contrast, --badge-uploaded) and its `.library-item-progress*`/
+ * `.library-item-menu-item`/`.sidebar-subheader`/`.badge` base classes,
+ * only adding what those don't cover (mirrors `settings.css`/`exports.css`'s
+ * approach).
+ */
+
+.generation-panel {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.4rem 0.75rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+/* -- Global state line --------------------------------------------------- */
+
+.generation-status {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.82rem;
+  color: var(--text);
+}
+
+.generation-status-summary {
+  color: var(--text-muted);
+}
+
+.generation-status-paused {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+}
+
+.generation-status-playing {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+/* -- Now generating -------------------------------------------------------
+ * A plain <button> (not a div with an onClick) so it's keyboard-reachable
+ * and gets its own aria-label -- see GenerationPanel.tsx's NowGenerating. */
+
+.generation-now {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  width: 100%;
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.generation-now:hover {
+  border-color: var(--accent);
+}
+
+.generation-now-cover {
+  flex-shrink: 0;
+  width: 2.75rem;
+}
+
+.generation-now-cover .library-item-cover,
+.generation-now-cover .library-item-cover-placeholder {
+  aspect-ratio: 2 / 3;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+}
+
+.generation-now-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.generation-now-title {
+  font-size: 0.85rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Only rendered for `playing_item` (see NowGenerating's `note` prop) -- a
+ * book generating purely because it's being listened to, not because it's
+ * queued, so its row explains itself instead of looking like a queued book
+ * that jumped to the front. */
+.generation-now-note {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+/* -- Empty state ----------------------------------------------------------- */
+
+.generation-empty {
+  margin: 0.25rem 0;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+/* -- Queue list ------------------------------------------------------------- */
+
+.generation-queue-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.generation-queue-item {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.4rem 0.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.generation-queue-open {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.generation-queue-position {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  width: 1.6rem;
+}
+
+.generation-queue-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.generation-queue-title {
+  font-size: 0.82rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.generation-queue-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.generation-queue-btn {
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 5px;
+  padding: 0.15rem 0.45rem;
+  font-size: 0.72rem;
+}
+
+.generation-queue-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.generation-queue-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.generation-queue-btn-next {
+  margin-left: auto;
+}
+
+.generation-queue-btn-remove:hover:not(:disabled) {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+/* -- Library card "#N queued" badge -----------------------------------------
+ * Sibling of `.badge.generating` in styles.css -- same pill shape/position,
+ * just a calmer color: this book hasn't started yet, unlike the actively-
+ * generating one. Reuses `--badge-uploaded` (the same muted tan the
+ * "queued" upload-status badge already uses) rather than inventing a new
+ * token for a very similar "waiting" meaning. */
+.badge.queued {
+  background: var(--badge-uploaded);
+  color: #1a1512;
+}
+
+/* -- Reader inline generate button ------------------------------------------
+ * Sits beside the "Generated: N / M chunks (X%)" line -- see
+ * Reader.tsx's SynthesisStrip, whose label + this button are now a row
+ * rather than the label alone. */
+.reader-synthesis-strip-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.reader-generate-button {
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 0.2rem 0.6rem;
+  font-size: 0.75rem;
+}
+
+.reader-generate-button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.reader-generate-button-active {
+  border-color: var(--accent);
+  color: var(--accent);
+}

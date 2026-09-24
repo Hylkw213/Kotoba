@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, Response
 
 from app.config import get_docs_dir
 from app.models import ChunksResponse, Document, DocumentSettingsUpdate, PositionUpdate
-from app.services import audio_store, koreader_format, reading_progress
+from app.services import audio_store, generation, reading_progress
 from app.services.background import track_acquire, track_background, track_background_task
 from app.services.extraction import delete_doc_dir, run_extraction, source_path
 
@@ -610,7 +610,6 @@ async def update_document_settings(
         "skip_footnotes",
         "skip_tables",
         "skip_front_matter",
-        "background_synthesis",
         "finished",
     ):
         value = getattr(update, name)
@@ -629,6 +628,17 @@ async def update_document_settings(
             f"UPDATE documents SET {set_clause} WHERE id = ?", (*fields.values(), doc_id)
         )
         await db.commit()
+
+    # `background_synthesis` is NOT a bare column write like the fields
+    # above -- it must also keep `queue_position` in step (the invariant
+    # `app/services/generation.py` owns) and its flip is a queue mutation,
+    # not just a document setting, so it publishes `generation.queue` too.
+    # Routed through the same service `/api/generation` uses instead of
+    # duplicating that bookkeeping here -- see that module's docstring for
+    # why this legacy per-document toggle still has to go through it.
+    if update.background_synthesis is not None:
+        await generation.set_enabled(request.app, doc_id, update.background_synthesis)
+        await generation.refresh_and_publish(request.app)
 
     row = await _fetch_doc_row(db, doc_id)
     doc = _row_to_document(row)
@@ -669,64 +679,3 @@ async def _write_position(
         (sentence_id, offset_s, fraction, doc_id),
     )
     await db.commit()
-
-
-@router.get("/{doc_id}/koreader/export")
-async def export_document_koreader(doc_id: str, request: Request) -> Response:
-    """Export current document position as KOReader-compatible metadata.
-
-    Returns JSON in KOReader bookmark format that can be imported by
-    KOReader or used to resume reading in other audiobook apps.
-    """
-    db: aiosqlite.Connection = request.app.state.db
-    row = await _fetch_doc_row(db, doc_id)
-
-    metadata = await koreader_format.export_position_as_koreader(
-        db=db,
-        doc_id=doc_id,
-        doc_title=row["title"],
-        position_sentence_id=row["position_sentence_id"],
-        position_offset_s=row["position_offset_s"],
-    )
-
-    json_str = koreader_format.to_json(metadata)
-    return Response(
-        content=json_str,
-        media_type="application/json",
-        headers={"Content-Disposition": f'attachment; filename="koreader-{doc_id}.json"'},
-    )
-
-
-@router.post("/{doc_id}/koreader/import", response_model=Document)
-async def import_document_koreader(doc_id: str, request: Request) -> Document:
-    """Import position from KOReader-compatible metadata format.
-
-    Accepts JSON in KOReader bookmark format and updates the document's
-    current position to match the imported bookmark's position.
-    """
-    db: aiosqlite.Connection = request.app.state.db
-    await _fetch_doc_row(db, doc_id)
-
-    try:
-        body = await request.json()
-    except Exception:
-        raise HTTPException(400, "invalid JSON in request body")
-
-    # Parse the KOReader metadata
-    metadata = koreader_format.from_json(json.dumps(body))
-    if metadata is None:
-        raise HTTPException(400, "invalid KOReader metadata format")
-
-    # Import the position
-    position_sentence_id, position_offset_s = await koreader_format.import_koreader_position(
-        db=db,
-        doc_id=doc_id,
-        koreader_data=body,
-    )
-
-    # Update the document position
-    if position_sentence_id is not None:
-        await _write_position(db, doc_id, position_sentence_id, position_offset_s)
-
-    row = await _fetch_doc_row(db, doc_id)
-    return _row_to_document(row)

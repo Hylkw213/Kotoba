@@ -68,11 +68,22 @@ async def insert_doc(
     # (opted into background synthesis). The play/pause gating itself is
     # covered by the `test_gating_*` tests below.
     background_synthesis=True,
+    # `queue_position` -- unlike every other kwarg here, `None` (the
+    # default) is written as-is (NULL), not resolved to some fallback --
+    # most single-doc tests never care about cross-doc ranking, so leaving
+    # it NULL matches what a raw `INSERT` (bypassing `services/
+    # generation.py`, the only code that normally maintains this column)
+    # would produce anyway. Tests that DO care about `Scheduler.
+    # _doc_rank_key`'s queue ordering set this explicitly per doc instead
+    # of relying on `touch()`, which (since the M11 generation-queue
+    # ranking change) only breaks ties among *playing* docs now -- see
+    # `test_queued_docs_ranked_by_queue_position_not_touch` below.
+    queue_position=None,
 ):
     await db.execute(
         "INSERT INTO documents (id, title, filename, status, created_at, engine_id, voice_id, speed, "
-        "skip_footnotes, skip_front_matter, position_sentence_id, background_synthesis) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        "skip_footnotes, skip_front_matter, position_sentence_id, background_synthesis, queue_position) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (
             doc_id,
             "t",
@@ -86,6 +97,7 @@ async def insert_doc(
             int(skip_front_matter),
             position_sentence_id,
             int(background_synthesis),
+            queue_position,
         ),
     )
     await db.commit()
@@ -193,7 +205,16 @@ async def test_metadata_chunk_gated_by_skip_front_matter_not_skip_footnotes(data
     body_chunk2 = make_chunk(1, block_id="body-block")
     write_doc_files("doc-2", [metadata_chunk2, body_chunk2], blocks=blocks)
     kokoro2 = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
-    db2, bus2, mgr2, sched2 = await make_scheduler(tmp_path, [kokoro2])
+    # A distinct subdirectory -- NOT `tmp_path` again -- for this second
+    # scheduler's own `test.sqlite`: reusing the same path here used to
+    # merely leave doc-1's already-`background_synthesis=1` row sitting
+    # unused alongside doc-2's in the same DB file, harmless back when
+    # `_active_order`/`touch()` alone decided doc rank (whichever doc was
+    # touched always won, leaked row or not). Now that queued docs rank by
+    # `queue_position` (both NULL here -> tied, broken by insertion order)
+    # instead, that leaked doc-1 row would silently win the tie and this
+    # test would end up asserting against the wrong document's chunks.
+    db2, bus2, mgr2, sched2 = await make_scheduler(tmp_path / "second", [kokoro2])
     try:
         await insert_doc(db2, "doc-2", "kokoro", "v1", skip_footnotes=False, skip_front_matter=True)
         sched2.touch("doc-2")
@@ -207,7 +228,14 @@ async def test_metadata_chunk_gated_by_skip_front_matter_not_skip_footnotes(data
         await db2.close()
 
 
-async def test_touch_ranks_the_recently_active_doc_above_others(data_dir, tmp_path):
+async def test_touch_ranks_the_recently_played_doc_above_others_among_playing_docs(data_dir, tmp_path):
+    """`_active_order`/`touch()` is now ONLY a tiebreak among *playing*
+    docs (spec A3.1) -- it used to be the sole ranking signal for every
+    eligible doc, playing or not. Mark both docs playing directly (not via
+    `resume()`, which also calls `retarget()` -- see the comment on
+    `test_priority_then_forward_fill_then_rest`) to exercise that tiebreak
+    in isolation; the "queued, not playing" case is
+    `test_queued_docs_ranked_by_queue_position_not_touch` below."""
     chunk_a = make_chunk(0, block_id="a")
     chunk_b = make_chunk(0, block_id="b")
     write_doc_files("doc-a", [chunk_a])
@@ -215,16 +243,134 @@ async def test_touch_ranks_the_recently_active_doc_above_others(data_dir, tmp_pa
     kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
     db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
     try:
-        await insert_doc(db, "doc-a", "kokoro", "v1")
-        await insert_doc(db, "doc-b", "kokoro", "v1")
+        await insert_doc(db, "doc-a", "kokoro", "v1", background_synthesis=False)
+        await insert_doc(db, "doc-b", "kokoro", "v1", background_synthesis=False)
+        sched._playing["doc-a"] = time.monotonic()
+        sched._playing["doc-b"] = time.monotonic()
 
         sched.touch("doc-b")
         job = await sched._next_job("kokoro", set())
         assert job["doc"]["id"] == "doc-b"
 
-        sched.touch("doc-a")  # simulates PATCH settings / priority on doc-a
+        sched.touch("doc-a")  # simulates priority()/resume() touching doc-a
         job = await sched._next_job("kokoro", set())
         assert job["doc"]["id"] == "doc-a"
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_queued_docs_ranked_by_queue_position_not_touch(data_dir, tmp_path):
+    """The actual A3.1 ranking fix: two docs that are QUEUED (`background_
+    synthesis=1`, neither playing) are ordered by `documents.
+    queue_position` -- explicit, user-controlled order -- not by
+    `_active_order`/`touch()`, even when `touch()` disagrees with it.
+    Before this change, `_active_order` (most-recently-*touched*) was the
+    only ranking signal for these two docs, so `touch("doc-b")` used to be
+    enough to promote it ahead of doc-a; it must have no effect now."""
+    chunk_a = make_chunk(0, block_id="a")
+    chunk_b = make_chunk(0, block_id="b")
+    write_doc_files("doc-a", [chunk_a])
+    write_doc_files("doc-b", [chunk_b])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-a", "kokoro", "v1", queue_position=0)
+        await insert_doc(db, "doc-b", "kokoro", "v1", queue_position=1)
+
+        # Touching doc-b (e.g. a settings change) must NOT reorder the
+        # queue -- only an explicit `services/generation.py::reorder` can.
+        sched.touch("doc-b")
+        job = await sched._next_job("kokoro", set())
+        assert job["doc"]["id"] == "doc-a"
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_playing_doc_outranks_queued_docs(data_dir, tmp_path):
+    """A3.1: the doc actually being listened to always outranks the
+    queue, however far back its own `queue_position` would otherwise put
+    it -- "never let a queue starve what the user is listening to"."""
+    chunk_queued = make_chunk(0, block_id="q")
+    chunk_playing = make_chunk(0, block_id="p")
+    write_doc_files("doc-queued", [chunk_queued])
+    write_doc_files("doc-playing", [chunk_playing])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-queued", "kokoro", "v1", queue_position=0)
+        # Not queued at all (background_synthesis=False) -- eligible only
+        # because it's playing, per `_docs_for_engine`.
+        await insert_doc(db, "doc-playing", "kokoro", "v1", background_synthesis=False)
+        sched._playing["doc-playing"] = time.monotonic()
+
+        job = await sched._next_job("kokoro", set())
+        assert job["doc"]["id"] == "doc-playing"
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_queue_drains_one_document_fully_before_the_next_even_its_own_skipped_chunks(
+    data_dir, tmp_path
+):
+    """A3.2's actual bug fix, and the spec's headline regression test:
+    with two queued docs, EVERY chunk of the first -- including its own
+    skippable-and-currently-skipped ones -- is dispatched before ANY chunk
+    of the second. Before this fix, the candidate chain yielded
+    `_skipped_candidates` (tier 999) before `_backlog_candidates` (tier
+    3) *globally* -- so with several queued docs, the scheduler ground
+    through every one of their skipped front matter/footnotes before
+    making real progress on any single one, and a doc's own skipped
+    chunks could even dispatch before that SAME doc's own plain backlog
+    (see doc-1 below: its skipped chunk is deliberately placed so a
+    global tier order would put it ahead of doc-2 entirely, which is
+    wrong -- "generate this book" means doc-1 finishes first, in full)."""
+    # index 0 is a "metadata" (front matter) block, skipped by default;
+    # indexes 1-3 are ordinary body chunks.
+    front_matter = make_chunk(0, block_id="meta-block")
+    doc1_chunks = [front_matter] + [make_chunk(i, block_id="body") for i in range(1, 4)]
+    blocks = [{"id": "meta-block", "kind": "metadata"}, {"id": "body", "kind": "text"}]
+    write_doc_files("doc-1", doc1_chunks, blocks=blocks)
+
+    doc2_chunks = [make_chunk(i, block_id="doc2-body") for i in range(3)]
+    write_doc_files("doc-2", doc2_chunks)
+
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1", skip_front_matter=True, queue_position=0)
+        await insert_doc(db, "doc-2", "kokoro", "v1", queue_position=1)
+
+        reserved: set = set()
+        order = []
+        for _ in range(7):
+            job = await sched._next_job("kokoro", reserved)
+            assert job is not None
+            order.append((job["doc"]["id"], job["chunk"]["id"]))
+            reserved.add(job["key"])
+
+        # doc-1's three non-skipped chunks, then doc-1's own skipped
+        # front-matter chunk (still deprioritized within doc-1's own
+        # queue, per the module docstring) -- all four BEFORE doc-2 even
+        # starts.
+        assert order[:4] == [
+            ("doc-1", "chunk-00001"),
+            ("doc-1", "chunk-00002"),
+            ("doc-1", "chunk-00003"),
+            ("doc-1", "chunk-00000"),
+        ]
+        assert order[4:] == [
+            ("doc-2", "chunk-00000"),
+            ("doc-2", "chunk-00001"),
+            ("doc-2", "chunk-00002"),
+        ]
+
+        assert await sched._next_job("kokoro", reserved) is None
     finally:
         await sched.stop()
         await mgr.stop()
@@ -1181,10 +1327,10 @@ async def test_gpu_mode_paused_dispatches_nothing(data_dir, tmp_path):
 
 
 async def test_gpu_mode_shared_caps_lookahead_to_active_doc_only(data_dir, tmp_path):
-    """In "shared" mode: only the actively-touched doc (rank_doc 0) gets
-    speculative synthesis, and only up to `SHARED_MODE_MAX_LOOKAHEAD`
-    chunks past the reading position -- a second, untouched open document
-    gets nothing at all."""
+    """In "shared" mode: only the actively-*playing* doc (rank_doc 0, per
+    `_doc_rank_key`) gets speculative synthesis, and only up to
+    `SHARED_MODE_MAX_LOOKAHEAD` chunks past the reading position -- a
+    second, merely-queued document gets nothing at all."""
     active_chunks = [make_chunk(i) for i in range(10)]
     bg_chunks = [make_chunk(i, block_id="bg") for i in range(5)]
     write_doc_files("doc-active", active_chunks)
@@ -1192,10 +1338,16 @@ async def test_gpu_mode_shared_caps_lookahead_to_active_doc_only(data_dir, tmp_p
     kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
     db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
     try:
-        await insert_doc(db, "doc-active", "kokoro", "v1", position_sentence_id="b0:s3")
+        await insert_doc(
+            db, "doc-active", "kokoro", "v1", position_sentence_id="b0:s3", background_synthesis=False
+        )
         await insert_doc(db, "doc-bg", "kokoro", "v1")
-        sched.touch("doc-bg")
-        sched.touch("doc-active")  # most recently touched -> rank_doc 0
+        # Mark playing directly (not via `resume()`, which also calls
+        # `retarget()` -- see the comment on
+        # `test_priority_then_forward_fill_then_rest`) -- "actively-
+        # playing" (per `_doc_rank_key`) is what ranks a doc first now,
+        # not merely having been `touch()`ed.
+        sched._playing["doc-active"] = time.monotonic()
 
         await mgr.set_gpu_mode("shared")
 
@@ -1281,10 +1433,12 @@ async def test_tier_order_priority_position_skipped_and_backlog(data_dir, tmp_pa
     """Comprehensive regression test for the tier-candidate-generator
     rewrite of `_next_job`: explicit priority (tier 0, any doc, ahead of
     everything) beats forward-fill from the reading position (tier 1,
-    rank_doc 0 only), which beats a currently-skipped chunk deprioritized
-    to the end of its doc's queue (tier 999, not excluded), which beats
-    everything else (tier 3) -- including a second, lower-ranked open
-    document's ordinary backlog."""
+    rank_doc 0 only), which beats rank_doc 0's own backlog-then-skipped
+    drain, which beats a second, lower-ranked queued document's own
+    backlog-then-skipped drain (spec A3.2's per-document drain -- see the
+    module docstring above `_priority_candidates`). Doc rank comes from
+    `queue_position` now (A3.1), not `touch()` -- see
+    `test_queued_docs_ranked_by_queue_position_not_touch`."""
     footnote_chunk = make_chunk(1, block_id="footnote-block")
     active_chunks = [make_chunk(i) for i in range(5)]
     active_chunks[1] = footnote_chunk
@@ -1298,11 +1452,10 @@ async def test_tier_order_priority_position_skipped_and_backlog(data_dir, tmp_pa
     db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
     try:
         await insert_doc(
-            db, "doc-active", "kokoro", "v1", position_sentence_id="b0:s2", skip_footnotes=True
+            db, "doc-active", "kokoro", "v1", position_sentence_id="b0:s2", skip_footnotes=True,
+            queue_position=0,
         )
-        await insert_doc(db, "doc-bg", "kokoro", "v1")
-        sched.touch("doc-bg")
-        sched.touch("doc-active")  # most recently touched -> rank_doc 0
+        await insert_doc(db, "doc-bg", "kokoro", "v1", queue_position=1)
         sched._priority["doc-bg"] = ["chunk-00002"]
 
         reserved: set = set()
@@ -1319,9 +1472,18 @@ async def test_tier_order_priority_position_skipped_and_backlog(data_dir, tmp_pa
             ("doc-active", "chunk-00003"),
             ("doc-active", "chunk-00004"),
         ]
-        assert order[4] == ("doc-active", "chunk-00001")  # tier 999: skipped, deprioritized not excluded
-        assert order[5:] == [  # tier 3: doc-active's behind-position chunk, then doc-bg's backlog
+        # doc-active's own drain: its plain backlog chunk BEFORE its own
+        # skipped (footnote) chunk -- deprioritized to the end of doc-
+        # active's queue, not to the end of the global queue (the old,
+        # buggy behavior this fixes would have put chunk-00001 here,
+        # ahead of chunk-00000).
+        assert order[4:6] == [
             ("doc-active", "chunk-00000"),
+            ("doc-active", "chunk-00001"),
+        ]
+        # doc-bg's own backlog only starts once doc-active is fully
+        # drained (spec A3.2's "one book at a time").
+        assert order[6:] == [
             ("doc-bg", "chunk-00000"),
             ("doc-bg", "chunk-00001"),
         ]
@@ -1372,6 +1534,310 @@ async def test_next_job_stops_at_first_eligible_no_status_calls_beyond_it(data_d
         # Only the winning candidate was ever checked on disk -- nothing
         # ranked after it (chunk-00003, chunk-00004) was touched.
         assert calls == ["chunk-00002"]
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+# ---- active_doc_ids: OBSERVED "generating" state, not guessed -------------
+#
+# The generation-queue bugfix this section covers: `services/generation.py::
+# queue_state` used to derive `GenerationItem.state`/`GenerationState.
+# active_doc_id` by GUESSING from queue position (`playing_doc_id if
+# playing_doc_id in queued_ids else rows[0]`), which was wrong in three
+# real, user-visible ways (see that module's `queue_state` docstring).
+# `active_doc_ids()` fixes this by reading `_reserved` (what the engine
+# loop is ACTUALLY dispatching for) plus a short anti-flicker grace window
+# (`_last_active`/`ACTIVE_DOC_GRACE_S`) -- these tests pin down that it's
+# ground truth, not another guess.
+
+
+async def test_active_doc_ids_reflects_currently_reserved_jobs(data_dir, tmp_path):
+    """A doc with an in-flight reserved job reads active even before that
+    job completes -- and stays active for a short grace window after it
+    completes (papering over the gap before the next chunk gets reserved,
+    see `test_active_doc_ids_grace_window_expires` below for the window
+    itself)."""
+    # Text with no digits -- `make_chunk`'s default "...number {index}" text
+    # fails `timings.compute_words`'s normalize() round-trip check once
+    # `_run_job` actually runs (its `normalized_text` is set equal to
+    # `text` verbatim here, not run through real number normalization);
+    # the other `_run_job`-driving tests in this file avoid it the same way.
+    chunk = make_chunk(0, text="Hello there friend")
+    write_doc_files("doc-1", [chunk])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1", queue_position=0)
+        assert sched.active_doc_ids() == set()  # nothing reserved yet
+
+        # `_engine_loop`'s real dispatch loop reserves into `sched._reserved`
+        # keyed by engine id (see `_ensure_engine_task`) -- use that dict
+        # directly (not a throwaway local set, as most of this file's other
+        # `_next_job` tests do) so `active_doc_ids()`, which reads
+        # `_reserved` directly, actually sees the reservation.
+        reserved = sched._reserved.setdefault("kokoro", set())
+        job = await sched._next_job("kokoro", reserved)
+        assert job is not None
+        reserved.add(job["key"])
+        assert sched.active_doc_ids() == {"doc-1"}
+
+        await sched._run_job("kokoro", job, reserved)
+        # `_run_job`'s `finally` already discarded the job from `reserved`
+        # -- but the chunk landed ready, so `_last_active` (set on that
+        # success path) keeps doc-1 "active" through the grace window.
+        assert reserved == set()
+        assert sched.active_doc_ids() == {"doc-1"}
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_active_doc_ids_grace_window_expires(data_dir, tmp_path, monkeypatch):
+    """The anti-flicker grace window (`ACTIVE_DOC_GRACE_S`) is deliberately
+    short-lived, not permanent -- a doc that's genuinely stopped (finished,
+    dequeued, lost its slot) must stop reading "active" a few seconds
+    later, not forever."""
+    import app.services.scheduler as scheduler_mod
+
+    monkeypatch.setattr(scheduler_mod, "ACTIVE_DOC_GRACE_S", 5.0)
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        now = time.monotonic()
+        sched._last_active["doc-1"] = now - 4.0
+        assert sched.active_doc_ids() == {"doc-1"}  # within the window
+
+        sched._last_active["doc-1"] = now - 6.0
+        assert sched.active_doc_ids() == set()  # past it
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_active_doc_ids_empty_while_paused_or_under_vram_pressure(data_dir, tmp_path):
+    """Spec bug #2: nothing reads "active" while dispatch itself is
+    halted, even with stale `_reserved`/`_last_active` entries from just
+    before the pause -- the grace window must never paper over a real
+    pause (a live "Now generating" bar next to a "Generation paused"
+    banner is exactly the bug report this fixes)."""
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        sched._reserved["kokoro"] = {("doc-1", "chunk-00000", "kokoro", "v1", 1.0)}
+        sched._last_active["doc-1"] = time.monotonic()
+        assert sched.active_doc_ids() == {"doc-1"}  # sanity: active before pause
+
+        await mgr.set_gpu_mode("paused")
+        assert sched.active_doc_ids() == set()
+
+        await mgr.set_gpu_mode("full")
+        assert sched.active_doc_ids() == {"doc-1"}  # back to normal
+        mgr.vram_pressure = True
+        assert sched.active_doc_ids() == set()  # the governor's pause, not the user's
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_active_doc_ids_includes_a_playing_unqueued_doc_actually_dispatching(data_dir, tmp_path):
+    """Spec bug #1: a playing-but-UNQUEUED doc genuinely occupying the
+    engine must read as active. It's the doc `_doc_rank_key` dispatches
+    for first (see `test_playing_doc_outranks_queued_docs` above), so it's
+    the one `_reserved` actually holds, regardless of having no
+    `queue_position` at all."""
+    chunk = make_chunk(0)
+    write_doc_files("doc-playing", [chunk])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-playing", "kokoro", "v1", background_synthesis=False)
+        sched._playing["doc-playing"] = time.monotonic()
+
+        reserved = sched._reserved.setdefault("kokoro", set())
+        job = await sched._next_job("kokoro", reserved)
+        assert job is not None and job["doc"]["id"] == "doc-playing"
+        reserved.add(job["key"])
+        assert sched.active_doc_ids() == {"doc-playing"}
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_active_doc_ids_includes_a_queued_doc_at_a_non_zero_position_that_is_playing(
+    data_dir, tmp_path
+):
+    """Spec bug #3: a queued doc's OWN `queue_position` says nothing about
+    whether it's the one actually generating -- a playing doc jumps the
+    queue regardless of its position (`_doc_rank_key`). doc-2 sits at
+    `queue_position=1` (behind doc-1) but is being listened to, so it's
+    the one the engine is actually dispatching for -- `active_doc_ids()`
+    must say so, not doc-1 just because it's at position 0."""
+    write_doc_files("doc-1", [make_chunk(0, block_id="d1")])
+    write_doc_files("doc-2", [make_chunk(0, block_id="d2")])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1", queue_position=0)
+        await insert_doc(db, "doc-2", "kokoro", "v1", queue_position=1)
+        sched._playing["doc-2"] = time.monotonic()
+
+        reserved = sched._reserved.setdefault("kokoro", set())
+        job = await sched._next_job("kokoro", reserved)
+        assert job is not None and job["doc"]["id"] == "doc-2"  # playing outranks queue_position
+        reserved.add(job["key"])
+        assert sched.active_doc_ids() == {"doc-2"}
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+# ---- generation-queue completion hook (A3.4) / throughput ETA (A3.3) -----
+
+
+async def test_recent_chunk_rate_none_until_enough_samples_then_reports_a_rate(data_dir, tmp_path):
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        assert sched.recent_chunk_rate() is None  # no samples at all
+
+        now = time.monotonic()
+        sched._chunk_completions.append(now - 4.0)
+        assert sched.recent_chunk_rate() is None  # only one sample -- no interval yet
+
+        sched._chunk_completions.append(now)
+        # One chunk-completion interval over 4s -> 0.25 chunks/s.
+        rate = sched.recent_chunk_rate()
+        assert rate is not None and abs(rate - 0.25) < 1e-6
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_recent_chunk_rate_none_when_stale(data_dir, tmp_path, monkeypatch):
+    """A rate from several minutes ago says nothing honest about right
+    now -- must report None rather than a stale number once nothing has
+    completed in a while (see RATE_STALE_S)."""
+    import app.services.scheduler as scheduler_mod
+
+    monkeypatch.setattr(scheduler_mod, "RATE_STALE_S", 1.0)
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        now = time.monotonic()
+        sched._chunk_completions.append(now - 10.0)
+        sched._chunk_completions.append(now - 9.0)
+        assert sched.recent_chunk_rate() is None
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_queued_doc_completion_notifies_listener_and_feeds_the_rate(data_dir, tmp_path):
+    """A3.4: once a queued document's last chunk lands ready, its
+    completion listener fires with the doc id. `services/generation.py::
+    handle_doc_complete` (wired to this in `app/main.py`'s lifespan) is
+    what actually dequeues it and publishes the SSE event -- this only
+    proves the scheduler-side hook fires at the right moment, decoupled
+    from that module (see `add_completion_listener`'s docstring). A3.3:
+    `_run_job` also feeds `recent_chunk_rate`'s window on the same
+    success path."""
+    chunk = make_chunk(0, text="Hello there friend")
+    write_doc_files("doc-1", [chunk])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1", queue_position=0)
+        sched.touch("doc-1")
+
+        completed: list[str] = []
+
+        async def on_complete(doc_id: str) -> None:
+            completed.append(doc_id)
+
+        sched.add_completion_listener(on_complete)
+
+        assert sched.recent_chunk_rate() is None
+        job = await sched._next_job("kokoro", set())
+        assert job is not None
+        await sched._run_job("kokoro", job, set())
+
+        assert completed == ["doc-1"]
+        assert len(sched._chunk_completions) == 1
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_playing_not_queued_doc_completion_does_not_notify(data_dir, tmp_path):
+    """A doc that's merely playing (`background_synthesis=False`) has no
+    queue to leave -- its last chunk landing ready must not fire the
+    completion listener at all."""
+    chunk = make_chunk(0, text="Hello there friend")
+    write_doc_files("doc-1", [chunk])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1", background_synthesis=False)
+        sched._playing["doc-1"] = time.monotonic()
+
+        completed: list[str] = []
+
+        async def on_complete(doc_id: str) -> None:
+            completed.append(doc_id)
+
+        sched.add_completion_listener(on_complete)
+
+        job = await sched._next_job("kokoro", set())
+        assert job is not None
+        await sched._run_job("kokoro", job, set())
+
+        assert completed == []
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_completion_listener_exception_is_logged_not_propagated(data_dir, tmp_path):
+    """One broken listener must not stop `_run_job` from finishing its own
+    bookkeeping, or stop any OTHER registered listener from running."""
+    chunk = make_chunk(0, text="Hello there friend")
+    write_doc_files("doc-1", [chunk])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1", queue_position=0)
+        sched.touch("doc-1")
+
+        async def broken(doc_id: str) -> None:
+            raise RuntimeError("boom")
+
+        completed: list[str] = []
+
+        async def fine(doc_id: str) -> None:
+            completed.append(doc_id)
+
+        sched.add_completion_listener(broken)
+        sched.add_completion_listener(fine)
+
+        job = await sched._next_job("kokoro", set())
+        assert job is not None
+        await sched._run_job("kokoro", job, set())  # must not raise
+
+        assert completed == ["doc-1"]
+
+        row = await audio_store.get_chunk_audio(db, "doc-1", chunk["id"], "kokoro", "v1", 1.0)
+        assert row["status"] == "ready"  # _run_job's own bookkeeping still completed
     finally:
         await sched.stop()
         await mgr.stop()

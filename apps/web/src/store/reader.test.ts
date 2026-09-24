@@ -5,7 +5,7 @@ import {
   chapterSynthesisStatus,
   useReaderStore,
 } from "./reader";
-import type { Document, DocumentText } from "../api/types";
+import type { Document, DocumentText, GenerationState } from "../api/types";
 
 const baseDoc: Document = {
   id: "doc-a",
@@ -50,7 +50,6 @@ function resetStore() {
     error: null,
     settings: null,
     synthesisProgress: {},
-    lastKOReaderSync: {},
   });
 }
 
@@ -737,6 +736,135 @@ describe("position saves on page unload", () => {
 
     expect(inits[0]?.keepalive).toBe(true);
     expect(inits[1]?.keepalive).toBeUndefined();
+  });
+});
+
+describe("generation queue (M11)", () => {
+  const originalFetch = globalThis.fetch;
+
+  function testGenerationState(overrides: Partial<GenerationState> = {}): GenerationState {
+    return {
+      gpu_mode: "full" as const,
+      paused: false,
+      vram_pressure: false,
+      active_doc_id: "doc-a",
+      playing_doc_id: null,
+      items: [
+        {
+          doc_id: "doc-a",
+          title: "A",
+          position: 0,
+          state: "generating" as const,
+          engine_id: "kokoro",
+          voice_id: "af_heart",
+          total: 10,
+          ready: 3,
+          failed: 0,
+          fraction: 0.3,
+          remaining: 7,
+          eta_s: 60,
+        },
+      ],
+      playing_item: null,
+      rate_chunks_per_s: 0.5,
+      remaining_total: 7,
+      eta_s: 60,
+      ...overrides,
+    };
+  }
+
+  beforeEach(resetStore);
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it("refreshGeneration GETs /api/generation and stores the result", async () => {
+    const state = testGenerationState();
+    globalThis.fetch = vi.fn(async (url: string) => {
+      expect(url).toBe("/api/generation");
+      return new Response(JSON.stringify(state), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    await useReaderStore.getState().refreshGeneration();
+
+    expect(useReaderStore.getState().generation).toEqual(state);
+  });
+
+  it("refreshGeneration swallows a failed fetch, leaving prior data in place", async () => {
+    const state = testGenerationState();
+    useReaderStore.setState({ generation: state });
+    globalThis.fetch = vi.fn(async () => new Response("boom", { status: 500 })) as unknown as typeof fetch;
+
+    await expect(useReaderStore.getState().refreshGeneration()).resolves.toBeUndefined();
+    expect(useReaderStore.getState().generation).toEqual(state);
+  });
+
+  it("applyGenerationState replaces generation wholesale (the SSE-payload path)", () => {
+    const state = testGenerationState();
+    useReaderStore.getState().applyGenerationState(state);
+    expect(useReaderStore.getState().generation).toEqual(state);
+  });
+
+  it("enqueueGeneration POSTs, folds the returned state in, and flips the doc's background_synthesis", async () => {
+    useReaderStore.setState({ documents: [{ ...baseDoc, id: "doc-a", background_synthesis: false }] });
+    const state = testGenerationState();
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      expect(url).toBe("/api/generation/queue");
+      expect(init?.method).toBe("POST");
+      expect(JSON.parse(String(init?.body))).toEqual({ doc_id: "doc-a" });
+      return new Response(JSON.stringify(state), { status: 200 });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await useReaderStore.getState().enqueueGeneration("doc-a");
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(useReaderStore.getState().generation).toEqual(state);
+    expect(useReaderStore.getState().documents[0].background_synthesis).toBe(true);
+  });
+
+  it("enqueueGeneration with position: 0 ('Generate next') sends it in the body", async () => {
+    useReaderStore.setState({ documents: [{ ...baseDoc, id: "doc-a" }] });
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      expect(JSON.parse(String(init?.body))).toEqual({ doc_id: "doc-a", position: 0 });
+      return new Response(JSON.stringify(testGenerationState()), { status: 200 });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await useReaderStore.getState().enqueueGeneration("doc-a", 0);
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("dequeueGeneration DELETEs, folds the returned state in, and flips background_synthesis off", async () => {
+    useReaderStore.setState({ documents: [{ ...baseDoc, id: "doc-a", background_synthesis: true }] });
+    const state = testGenerationState({ items: [] });
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      expect(url).toBe("/api/generation/queue/doc-a");
+      expect(init?.method).toBe("DELETE");
+      return new Response(JSON.stringify(state), { status: 200 });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await useReaderStore.getState().dequeueGeneration("doc-a");
+
+    expect(useReaderStore.getState().generation).toEqual(state);
+    expect(useReaderStore.getState().documents[0].background_synthesis).toBe(false);
+  });
+
+  it("reorderGeneration POSTs the full id order and folds the returned state in", async () => {
+    const state = testGenerationState();
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      expect(url).toBe("/api/generation/order");
+      expect(JSON.parse(String(init?.body))).toEqual({ doc_ids: ["doc-b", "doc-a"] });
+      return new Response(JSON.stringify(state), { status: 200 });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await useReaderStore.getState().reorderGeneration(["doc-b", "doc-a"]);
+
+    expect(useReaderStore.getState().generation).toEqual(state);
   });
 });
 

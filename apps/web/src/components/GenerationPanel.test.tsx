@@ -1,0 +1,369 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { GenerationItem, GenerationState } from "../api/types";
+import { GenerationPanel, formatDuration } from "./GenerationPanel";
+
+let generation: GenerationState | null = null;
+const refreshGeneration = vi.fn();
+const enqueueGeneration = vi.fn();
+const dequeueGeneration = vi.fn();
+const reorderGeneration = vi.fn();
+
+// Hand-rolled mock, same reasoning as `Library.test.tsx`'s: the selector
+// form (`useReaderStore((s) => ...)`) is all this component uses, so a
+// plain function standing in for the real zustand store is enough.
+vi.mock("../store/reader", () => {
+  function state() {
+    return { generation, refreshGeneration, enqueueGeneration, dequeueGeneration, reorderGeneration };
+  }
+  function useReaderStore(selector: (s: ReturnType<typeof state>) => unknown) {
+    return selector(state());
+  }
+  useReaderStore.getState = state;
+  return { useReaderStore };
+});
+
+function testItem(overrides: Partial<GenerationItem> = {}): GenerationItem {
+  return {
+    doc_id: "doc-a",
+    title: "Book A",
+    position: 0,
+    state: "generating",
+    engine_id: "kokoro",
+    voice_id: "af_heart",
+    total: 6941,
+    ready: 1203,
+    failed: 0,
+    fraction: 1203 / 6941,
+    remaining: 5738,
+    eta_s: 9600,
+    ...overrides,
+  };
+}
+
+function testState(overrides: Partial<GenerationState> = {}): GenerationState {
+  return {
+    gpu_mode: "full",
+    paused: false,
+    vram_pressure: false,
+    active_doc_id: null,
+    playing_doc_id: null,
+    items: [],
+    playing_item: null,
+    rate_chunks_per_s: null,
+    remaining_total: 0,
+    eta_s: null,
+    ...overrides,
+  };
+}
+
+describe("formatDuration", () => {
+  it("shows plain seconds under a minute", () => {
+    expect(formatDuration(30)).toBe("30s");
+  });
+
+  it("shows minutes only under an hour", () => {
+    expect(formatDuration(150)).toBe("3m"); // 150s -> 2.5min, rounds to 3
+  });
+
+  it("shows hours and minutes past an hour", () => {
+    expect(formatDuration(9600)).toBe("2h 40m"); // matches the spec's own example
+  });
+});
+
+describe("GenerationPanel", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    generation = null;
+    refreshGeneration.mockClear();
+    enqueueGeneration.mockClear();
+    dequeueGeneration.mockClear();
+    reorderGeneration.mockClear();
+    window.location.hash = "";
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    window.location.hash = "";
+  });
+
+  function render(onOpenSettings: () => void = () => {}): void {
+    act(() => {
+      root.render(<GenerationPanel onOpenSettings={onOpenSettings} />);
+    });
+  }
+
+  it('shows "Loading…" before the first refreshGeneration resolves', () => {
+    render();
+    expect(container.textContent).toContain("Loading…");
+  });
+
+  it("calls refreshGeneration once on mount", () => {
+    generation = testState();
+    render();
+    expect(refreshGeneration).toHaveBeenCalledTimes(1);
+  });
+
+  describe("paused state", () => {
+    it('an explicit pause (gpu_mode "paused") shows an Open Settings button', () => {
+      generation = testState({ paused: true, gpu_mode: "paused" });
+      const onOpenSettings = vi.fn();
+      render(onOpenSettings);
+
+      expect(container.textContent).toContain("Generation paused");
+      const button = container.querySelector<HTMLButtonElement>(".library-tab-open-settings");
+      expect(button).toBeTruthy();
+      act(() => button?.click());
+      expect(onOpenSettings).toHaveBeenCalledOnce();
+    });
+
+    it("VRAM pressure shows the auto-resume message with no action button", () => {
+      generation = testState({ paused: true, gpu_mode: "full", vram_pressure: true });
+      render();
+
+      expect(container.textContent).toContain("another app is using the GPU");
+      expect(container.querySelector(".library-tab-open-settings")).toBeNull();
+    });
+  });
+
+  describe("global summary line", () => {
+    it("summarizes book count, chunks left, and ETA when running with a queue", () => {
+      generation = testState({
+        items: [testItem(), testItem({ doc_id: "doc-b", position: 1, state: "queued", title: "Book B" })],
+        remaining_total: 5800,
+        eta_s: 9600,
+      });
+      render();
+      expect(container.querySelector(".generation-status-summary")?.textContent).toBe(
+        "2 books · 5,800 chunks left · ~2h 40m",
+      );
+    });
+
+    it("notes that a playing document jumps the queue", () => {
+      generation = testState({ playing_doc_id: "doc-x", items: [testItem()] });
+      render();
+      expect(container.querySelector(".generation-status-playing")?.textContent).toBe(
+        "The book you're listening to is generated first.",
+      );
+    });
+
+    it("omits the summary line entirely when the queue is empty", () => {
+      generation = testState({ items: [] });
+      render();
+      expect(container.querySelector(".generation-status-summary")).toBeNull();
+    });
+  });
+
+  describe("Now generating", () => {
+    it("shows the title and the exact spec-format progress label", () => {
+      generation = testState({ items: [testItem()] });
+      render();
+      expect(container.querySelector(".generation-now-title")?.textContent).toBe("Book A");
+      expect(container.querySelector(".progress-bar-label")?.textContent).toBe(
+        "1,203 / 6,941 chunks · 17% · ~2h 40m left",
+      );
+    });
+
+    it("navigates to the document when clicked", () => {
+      generation = testState({ items: [testItem()] });
+      render();
+      act(() => container.querySelector<HTMLButtonElement>(".generation-now")?.click());
+      expect(window.location.hash).toBe("#/doc/doc-a");
+    });
+
+    it("is absent when nothing in the queue is actively generating", () => {
+      // e.g. the scheduler is busy with a playing doc that isn't queued,
+      // and (for this test) that playing doc isn't reported via
+      // `playing_item` either -- see the dedicated `playing_item` describe
+      // block below for the case where it IS.
+      generation = testState({
+        playing_doc_id: "doc-x",
+        items: [testItem({ state: "queued" })],
+      });
+      render();
+      expect(container.querySelector(".generation-now")).toBeNull();
+    });
+  });
+
+  describe("playing-but-unqueued row (playing_item)", () => {
+    it("renders its own row, distinct from the queue, explaining itself", () => {
+      generation = testState({
+        playing_doc_id: "doc-x",
+        playing_item: testItem({ doc_id: "doc-x", title: "Book X", position: -1, remaining: 100 }),
+        items: [testItem({ state: "queued" })],
+      });
+      render();
+      // Exactly one "now generating"-style row -- the queued item in
+      // `items` is NOT itself generating, so only `playing_item` renders.
+      const rows = container.querySelectorAll(".generation-now");
+      expect(rows.length).toBe(1);
+      expect(rows[0].querySelector(".generation-now-title")?.textContent).toBe("Book X");
+      expect(rows[0].querySelector(".generation-now-note")?.textContent).toBe(
+        "Generating because you're listening",
+      );
+    });
+
+    it("can render alongside a genuinely-active queue item (different engines)", () => {
+      generation = testState({
+        playing_doc_id: "doc-x",
+        playing_item: testItem({ doc_id: "doc-x", title: "Book X", position: -1 }),
+        items: [testItem({ doc_id: "doc-a", title: "Book A", state: "generating" })],
+      });
+      render();
+      const rows = container.querySelectorAll(".generation-now");
+      expect(rows.length).toBe(2);
+      const titles = Array.from(rows).map((r) => r.querySelector(".generation-now-title")?.textContent);
+      expect(titles).toEqual(["Book A", "Book X"]);
+      // Only the playing_item row carries the explanatory note.
+      expect(rows[0].querySelector(".generation-now-note")).toBeNull();
+      expect(rows[1].querySelector(".generation-now-note")).not.toBeNull();
+    });
+
+    it("does not render when playing_item is null even if playing_doc_id is set", () => {
+      generation = testState({ playing_doc_id: "doc-x", playing_item: null, items: [] });
+      render();
+      expect(container.querySelector(".generation-now-note")).toBeNull();
+    });
+  });
+
+  describe("Queue list", () => {
+    function threeItemState(): GenerationState {
+      return testState({
+        items: [
+          testItem({ doc_id: "doc-a", position: 0, state: "generating", title: "Book A" }),
+          testItem({ doc_id: "doc-b", position: 1, state: "queued", title: "Book B", remaining: 42 }),
+          testItem({ doc_id: "doc-c", position: 2, state: "queued", title: "Book C", remaining: 7 }),
+        ],
+      });
+    }
+
+    it("renders only the queued (non-active) items, with their 1-based position", () => {
+      generation = threeItemState();
+      render();
+      const rows = container.querySelectorAll(".generation-queue-item");
+      expect(rows.length).toBe(2);
+      expect(rows[0].querySelector(".generation-queue-position")?.textContent).toBe("#2");
+      expect(rows[0].querySelector(".generation-queue-title")?.textContent).toBe("Book B");
+      expect(rows[0].querySelector(".library-item-progress-label")?.textContent).toBe("42 chunks left");
+      expect(rows[1].querySelector(".generation-queue-position")?.textContent).toBe("#3");
+    });
+
+    it("navigates to the document when a row is clicked", () => {
+      generation = threeItemState();
+      render();
+      const rows = container.querySelectorAll(".generation-queue-item");
+      act(() => rows[0].querySelector<HTMLButtonElement>(".generation-queue-open")?.click());
+      expect(window.location.hash).toBe("#/doc/doc-b");
+    });
+
+    it('"Generate next" enqueues the row\'s doc at position 0', () => {
+      generation = threeItemState();
+      render();
+      const rows = container.querySelectorAll(".generation-queue-item");
+      const button = rows[0].querySelector<HTMLButtonElement>(".generation-queue-btn-next");
+      act(() => button?.click());
+      expect(enqueueGeneration).toHaveBeenCalledWith("doc-b", 0);
+    });
+
+    it("✕ removes the row's doc from the queue", () => {
+      generation = threeItemState();
+      render();
+      const rows = container.querySelectorAll(".generation-queue-item");
+      const button = rows[0].querySelector<HTMLButtonElement>(".generation-queue-btn-remove");
+      act(() => button?.click());
+      expect(dequeueGeneration).toHaveBeenCalledWith("doc-b");
+    });
+
+    it("↑ swaps the row with its predecessor in the FULL queue order (including the active item)", () => {
+      generation = threeItemState();
+      render();
+      const rows = container.querySelectorAll(".generation-queue-item");
+      const upButton = rows[0].querySelector<HTMLButtonElement>(".generation-queue-btn:not(.generation-queue-btn-next):not(.generation-queue-btn-remove)");
+      act(() => upButton?.click());
+      expect(reorderGeneration).toHaveBeenCalledWith(["doc-b", "doc-a", "doc-c"]);
+    });
+
+    it("↓ swaps the row with its successor", () => {
+      generation = threeItemState();
+      render();
+      const rows = container.querySelectorAll(".generation-queue-item");
+      const buttons = rows[0].querySelectorAll<HTMLButtonElement>(".generation-queue-btn");
+      // Button order per QueueRow: ↑, ↓, Generate next, ✕.
+      act(() => buttons[1].click());
+      expect(reorderGeneration).toHaveBeenCalledWith(["doc-a", "doc-c", "doc-b"]);
+    });
+
+    it("disables ↑ for the first row and ↓ for the last row", () => {
+      generation = threeItemState();
+      render();
+      const rows = container.querySelectorAll(".generation-queue-item");
+      const firstButtons = rows[0].querySelectorAll<HTMLButtonElement>(".generation-queue-btn");
+      const lastButtons = rows[1].querySelectorAll<HTMLButtonElement>(".generation-queue-btn");
+      // "doc-b" (rows[0]) is NOT first in the full queue (the active
+      // "doc-a" is) -- its ↑ is enabled, swapping it into the front.
+      expect(firstButtons[0].disabled).toBe(false);
+      // "doc-c" (rows[1]) IS last in the full queue -- its ↓ is disabled.
+      expect(lastButtons[1].disabled).toBe(true);
+    });
+  });
+
+  describe("empty state", () => {
+    it('shows "Nothing queued" guidance when the queue is empty', () => {
+      generation = testState({ items: [] });
+      render();
+      expect(container.querySelector(".generation-empty")?.textContent).toContain("Nothing queued");
+      expect(container.querySelector(".generation-queue-list")).toBeNull();
+    });
+
+    it("does not show the empty state once something is queued", () => {
+      generation = testState({ items: [testItem()] });
+      render();
+      expect(container.querySelector(".generation-empty")).toBeNull();
+    });
+  });
+
+  describe("polling", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      generation = testState();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("polls every 3s while mounted and clears the interval on unmount", () => {
+      const clearIntervalSpy = vi.spyOn(window, "clearInterval");
+      render();
+      expect(refreshGeneration).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
+      expect(refreshGeneration).toHaveBeenCalledTimes(2);
+
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
+      expect(refreshGeneration).toHaveBeenCalledTimes(3);
+
+      act(() => root.unmount());
+      expect(clearIntervalSpy).toHaveBeenCalled();
+
+      // No further calls once unmounted, even if more time passes.
+      act(() => {
+        vi.advanceTimersByTime(9000);
+      });
+      expect(refreshGeneration).toHaveBeenCalledTimes(3);
+
+      clearIntervalSpy.mockRestore();
+    });
+  });
+});

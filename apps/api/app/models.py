@@ -179,6 +179,96 @@ class Job(BaseModel):
     finished_at: str | None = None
 
 
+class GenerationItem(BaseModel):
+    """One document's row in the generation-queue panel (`GET
+    /api/generation`, see `app/services/generation.py::queue_state`).
+    `total`/`ready`/`failed`/`fraction` are exactly `SynthesisProgress
+    Response`'s definitions (`routers/audio.py::get_synthesis_progress`),
+    sourced from the very same `audio_store.synthesis_summary` call, so
+    the panel's numbers and a library card's progress bar can never
+    disagree."""
+
+    doc_id: str
+    title: str
+    # 0-based place in the queue -- items[i].position == i, ALWAYS, for
+    # every entry in `GenerationState.items`. The one exception is
+    # `GenerationState.playing_item`, which reuses this same model for a
+    # doc that isn't in the queue at all -- see that field's docstring for
+    # why `position` there is a meaningless `-1` sentinel rather than a
+    # real slot.
+    position: int
+    # OBSERVED, not guessed: `services/generation.py::queue_state` sets
+    # this from `Scheduler.active_doc_ids()` -- ground truth from
+    # `Scheduler._reserved` (what the engine loops are ACTUALLY
+    # dispatching for right now), not "whatever's at queue position 0" or
+    # "whatever's playing". Multiple items can read "generating"
+    # simultaneously (different engines each working on their own doc);
+    # NOTHING reads "generating" while `GenerationState.paused` is true,
+    # since `active_doc_ids()` is empty outright in that case. See that
+    # method's docstring for the anti-flicker grace window and exactly why
+    # the old queue-position/playing guess was wrong (three real bugs).
+    state: Literal["generating", "queued"]
+    engine_id: str | None
+    voice_id: str | None
+    total: int  # chunks, at base speed 1.0 (see synthesis_summary's docstring)
+    ready: int  # ready + degraded, i.e. "generated"
+    failed: int
+    fraction: float  # 0..1 -- a doc with no chunks reads 1.0, see get_synthesis_progress
+    remaining: int  # total - ready
+    # remaining / Scheduler.recent_chunk_rate(); None when that rate is
+    # None (too few/stale samples to say anything honest -- see its
+    # docstring), never a fabricated number.
+    eta_s: float | None
+
+
+class GenerationState(BaseModel):
+    """`GET /api/generation`'s payload, and the body of every
+    `generation.queue` SSE event (published on the global topic, see
+    `app/services/events.py::GLOBAL_TOPIC` and `app/services/
+    generation.py`) -- on every queue mutation, and when a queued document
+    finishes generating on its own (`services/scheduler.py`'s completion
+    listener). Built fresh on every read, never cached -- the queue is a
+    handful of documents at most."""
+
+    gpu_mode: GpuMode
+    paused: bool  # gpu_mode == "paused" or vram_pressure
+    vram_pressure: bool
+    # A SINGLE primary doc, for a caller that only looks at one field
+    # (kept for backward compat / simple readers -- prefer `items[*].state`
+    # plus `playing_item` for the full, honest, possibly-multi-engine
+    # picture). Derived in `queue_state`: the playing doc when it's
+    # genuinely active right now (playing always outranks the queue, see
+    # `Scheduler._doc_rank_key`), else the lowest-position queued item
+    # that's active, else None when nothing is being synthesized at all.
+    # Like `items[*].state`, this is OBSERVED via `Scheduler.
+    # active_doc_ids()`, never guessed from queue position.
+    active_doc_id: str | None
+    # A doc being listened to right now, whether or not it's also queued --
+    # it outranks the queue (see Scheduler._doc_rank_key), so the panel
+    # says so explicitly rather than leaving the user to infer it.
+    playing_doc_id: str | None
+    items: list[GenerationItem]  # queue order; items[i].position == i
+    # The playing-but-UNQUEUED doc's own progress, when the scheduler is
+    # actively synthesizing it purely because the user is listening right
+    # now (`playing_doc_id in Scheduler.active_doc_ids()`) and it has no
+    # `queue_position` of its own. Without this field that doc was
+    # entirely invisible to the panel -- occupying the engine while some
+    # queued-but-undispatched book falsely showed "generating" instead
+    # (see the generation-queue bugfix notes in `services/generation.py::
+    # queue_state`). Deliberately a SEPARATE field rather than an entry in
+    # `items` -- `items` must stay exactly "the queue"
+    # (`items[i].position == i`, always), and this doc isn't queued at
+    # all. None whenever there's no playing doc, the playing doc IS
+    # queued (it already gets its own `items` entry, marked "generating"
+    # there when it's actually active), or the playing doc isn't actually
+    # being synthesized right now (paused, vram_pressure, or nothing left
+    # to generate for it).
+    playing_item: GenerationItem | None = None
+    rate_chunks_per_s: float | None
+    remaining_total: int
+    eta_s: float | None
+
+
 class ChunkReadiness(BaseModel):
     chunk_id: str
     status: ChunkAudioStatus = "pending"

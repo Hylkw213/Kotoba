@@ -1,0 +1,312 @@
+"""The explicit generation queue (M11): the one place that owns
+`documents.queue_position` (and, alongside it, `documents.background_
+synthesis`) -- and the one place `GET /api/generation`'s payload is
+assembled.
+
+Before this existed, whole-book background synthesis was a bare boolean
+(`documents.background_synthesis`) with no ordering between opted-in
+books at all -- the scheduler picked among them by `Scheduler.
+_active_order` (most-recently-*touched* first), an implicit, invisible,
+racy order (see the generation-queue spec's "What's actually wrong
+today"). `queue_position` (schema.sql's comment on the column, and
+app/db.py's SCHEMA_VERSION 13 migration) is the explicit, user-controlled
+order this module introduces; every function below maintains the
+invariant "`background_synthesis = 1` <=> `queue_position IS NOT NULL`" --
+no other code in the app writes either column directly.
+
+Callers:
+- `app/routers/generation.py` -- the `GET/POST/DELETE /api/generation*`
+  HTTP surface (spec section A4), a thin wrapper around the functions
+  here plus `refresh_and_publish` for the SSE side effect.
+- `app/routers/documents.py::update_document_settings` -- `PATCH
+  /api/docs/{id}/settings`'s `background_synthesis` field routes into
+  `set_enabled` so that long-standing per-document toggle keeps the
+  invariant too, unchanged from the caller's point of view.
+- `app/services/library_sync.py::set_background_synthesis_for_library` --
+  `POST /api/library/background-synthesis`'s "Generate all"/"Stop all"
+  loops over `set_enabled` per document, for the same reason.
+- `app/services/scheduler.py::Scheduler` -- `_doc_rank_key` reads
+  `queue_position` to rank queued documents against each other (spec
+  A3.1); `handle_doc_complete` below is wired (in `app/main.py`'s
+  lifespan) to `Scheduler.add_completion_listener`, firing when a queued
+  document's own synthesis finishes on its own (spec A3.4).
+  `queue_state` below reads `Scheduler.active_doc_ids()` for the OBSERVED
+  (not guessed) `state`/`active_doc_id`/`playing_item` fields -- see that
+  method's docstring and `queue_state`'s own for the bug this fixed.
+
+Every mutator wakes the scheduler (`retarget`/`wake_all_engines`) so a
+queue change takes effect within one dispatch tick rather than waiting out
+`IDLE_POLL_S`, the same way `routers/documents.py::update_document_
+settings` already does after any other settings change.
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+import aiosqlite
+from fastapi import FastAPI
+
+from app.models import GenerationItem, GenerationState
+from app.services import audio_store
+from app.services.events import GLOBAL_TOPIC
+
+
+async def _queued_doc_ids(db: aiosqlite.Connection) -> list[str]:
+    """Every currently-queued doc id, in queue order -- the base list
+    every mutator below starts from before recomputing the new order and
+    renormalizing."""
+    cur = await db.execute(
+        "SELECT id FROM documents WHERE queue_position IS NOT NULL ORDER BY queue_position, rowid"
+    )
+    return [row["id"] for row in await cur.fetchall()]
+
+
+async def _renormalize(db: aiosqlite.Connection, doc_ids_in_order: list[str]) -> None:
+    """Rewrites `queue_position` for exactly `doc_ids_in_order` to
+    0..n-1, in that order. Called at the tail of every mutator below so
+    `queue_position` never accumulates gaps large enough to matter --
+    `enqueue`'s append-at-the-end would otherwise let repeated
+    enqueue/dequeue cycles drift the numbers arbitrarily far apart over a
+    long-running app (still correct either way, since only relative order
+    matters, but unbounded drift is needless)."""
+    for position, doc_id in enumerate(doc_ids_in_order):
+        await db.execute("UPDATE documents SET queue_position = ? WHERE id = ?", (position, doc_id))
+
+
+async def enqueue(app: FastAPI, doc_id: str, position: int | None = None) -> None:
+    """Turns on background synthesis for `doc_id` and gives it a
+    `queue_position`. `position=None` (the default -- "Generate this
+    book") appends to the end; `position=0` ("Generate next") puts it
+    first, shifting everyone else down one. Idempotent for a doc that's
+    already queued and `position=None`: its place is left alone, so
+    re-clicking "Generate this book" on a book already in the queue can't
+    silently reorder it. An explicit `position` always moves it there,
+    queued or not."""
+    db: aiosqlite.Connection = app.state.db
+    queued = await _queued_doc_ids(db)
+
+    if doc_id in queued:
+        if position is None:
+            return  # already queued, no explicit reorder requested -- no-op
+        queued.remove(doc_id)
+
+    if position is None or position >= len(queued):
+        queued.append(doc_id)
+    else:
+        queued.insert(max(position, 0), doc_id)
+
+    await db.execute("UPDATE documents SET background_synthesis = 1 WHERE id = ?", (doc_id,))
+    await _renormalize(db, queued)
+    await db.commit()
+
+    app.state.scheduler.retarget(doc_id)
+
+
+async def dequeue(app: FastAPI, doc_id: str) -> None:
+    """Turns off background synthesis for `doc_id`, clears its
+    `queue_position`, and renormalizes everyone behind it. A no-op write
+    (still commits, harmlessly) if `doc_id` wasn't queued to begin with --
+    callers (the HTTP router, and `handle_doc_complete` below) don't need
+    to check first."""
+    db: aiosqlite.Connection = app.state.db
+    queued = await _queued_doc_ids(db)
+    if doc_id in queued:
+        queued.remove(doc_id)
+
+    await db.execute(
+        "UPDATE documents SET background_synthesis = 0, queue_position = NULL WHERE id = ?", (doc_id,)
+    )
+    await _renormalize(db, queued)
+    await db.commit()
+
+
+async def reorder(app: FastAPI, doc_ids: list[str]) -> None:
+    """Full reorder, from the panel's up/down controls: `doc_ids` entries
+    that aren't currently queued are ignored (reordering never queues a
+    document as a side effect); currently-queued ids missing from
+    `doc_ids` keep their existing relative order, appended after every id
+    that *was* named -- so a client reordering a slightly-stale snapshot
+    of the queue can't accidentally drop a book that got queued elsewhere
+    a moment ago."""
+    db: aiosqlite.Connection = app.state.db
+    currently_queued = await _queued_doc_ids(db)
+    currently_queued_set = set(currently_queued)
+
+    named = [d for d in doc_ids if d in currently_queued_set]
+    named_set = set(named)
+    unnamed = [d for d in currently_queued if d not in named_set]
+
+    await _renormalize(db, named + unnamed)
+    await db.commit()
+    app.state.scheduler.wake_all_engines()
+
+
+async def set_enabled(app: FastAPI, doc_id: str, enabled: bool) -> None:
+    """What `PATCH /api/docs/{id}/settings`'s `background_synthesis`
+    field (and `library_sync.set_background_synthesis_for_library`'s
+    per-doc loop) route into -- for a caller that only ever means "on or
+    off", with no opinion on where in the queue a newly-enabled doc lands
+    (it appends, via `enqueue`'s own `position=None` default)."""
+    if enabled:
+        await enqueue(app, doc_id)
+    else:
+        await dequeue(app, doc_id)
+
+
+async def _generation_item(
+    db: aiosqlite.Connection,
+    row: aiosqlite.Row,
+    position: int,
+    state: Literal["generating", "queued"],
+    rate: float | None,
+) -> GenerationItem:
+    """Shared per-doc row builder for both `items` entries and
+    `playing_item` below -- counts always come from `audio_store.
+    synthesis_summary` (exactly what `GET /docs/{id}/synthesis` uses, so
+    the panel's numbers and a library card's bar can never disagree, see
+    `routers/audio.py::get_synthesis_progress`)."""
+    summary = await audio_store.synthesis_summary(db, row["id"], row["engine_id"], row["voice_id"])
+    counts = summary["counts"]
+    total = summary["total"]
+    ready = counts["ready"] + counts["degraded"]
+    # Same "a doc with no chunks is 100%" rule as get_synthesis_progress.
+    fraction = 1.0 if total == 0 else ready / total
+    remaining = max(total - ready, 0)
+    return GenerationItem(
+        doc_id=row["id"],
+        title=row["title"],
+        position=position,
+        state=state,
+        engine_id=row["engine_id"],
+        voice_id=row["voice_id"],
+        total=total,
+        ready=ready,
+        failed=counts["failed"],
+        fraction=fraction,
+        remaining=remaining,
+        eta_s=(remaining / rate) if rate else None,
+    )
+
+
+async def queue_state(app: FastAPI) -> GenerationState:
+    """Builds the `GET /api/generation` payload -- gpu/vram state from
+    `EngineManager`, throughput from `Scheduler.recent_chunk_rate`, and
+    per-item counts from `audio_store.synthesis_summary` (see
+    `_generation_item` above). Called fresh on every read and by every
+    mutator's `refresh_and_publish` below -- the queue is small enough
+    (a handful of documents) that recomputing it in full is cheap.
+
+    `state`/`active_doc_id`/`playing_item` all come from `Scheduler.
+    active_doc_ids()` -- OBSERVED ground truth (what `_reserved` actually
+    holds, plus a short anti-flicker grace window), not a guess. The
+    original version of this function guessed instead (`playing_doc_id if
+    playing_doc_id in queued_ids else rows[0]`), which was wrong in three
+    real, user-visible ways: (1) a playing-but-UNQUEUED doc is genuinely
+    occupying the engine, but the guess fell back to the queue's front --
+    making zero progress -- and labelled THAT "generating"; (2) while
+    paused/under vram_pressure nothing is dispatched at all, yet the guess
+    still labelled queue position 0 "generating"; (3) a queued doc NOT at
+    position 0 that outranks the queue because it's playing was invisible
+    as "the" active one. `active_doc_ids()` fixes all three by construction
+    (see its own docstring) -- this function just reads it."""
+    db: aiosqlite.Connection = app.state.db
+    engines = app.state.engines
+    scheduler = app.state.scheduler
+
+    cur = await db.execute(
+        "SELECT id, title, engine_id, voice_id FROM documents "
+        "WHERE queue_position IS NOT NULL AND deleted_at IS NULL ORDER BY queue_position, rowid"
+    )
+    rows = await cur.fetchall()
+    queued_ids = {row["id"] for row in rows}
+
+    active_ids = scheduler.active_doc_ids()
+    playing_doc_id = scheduler.playing_doc_id()
+    rate = scheduler.recent_chunk_rate()
+
+    items: list[GenerationItem] = []
+    remaining_total = 0
+    for position, row in enumerate(rows):
+        state = "generating" if row["id"] in active_ids else "queued"
+        item = await _generation_item(db, row, position, state, rate)
+        remaining_total += item.remaining
+        items.append(item)
+
+    # `playing_item`: the playing doc's own row, built ONLY when it's
+    # genuinely occupying an engine (`active_ids`, not merely
+    # `playing_doc_id`) and has no `queue_position` of its own -- a doc
+    # that's BOTH playing and queued already got its `items` entry marked
+    # "generating" above (when it's actually active), so a second
+    # representation here would just be a duplicate of the same book. See
+    # `GenerationState.playing_item`'s docstring for why this is a
+    # dedicated field rather than an out-of-band entry in `items` (which
+    # must stay exactly "the queue", `items[i].position == i`, always).
+    # Deliberately NOT folded into `remaining_total`/`eta_s` below -- those
+    # describe the QUEUE ("N books · M chunks left"), and this doc isn't
+    # one of the N books; the panel's `GlobalStateLine` already says the
+    # playing book jumps ahead of the queue via `playing_doc_id`.
+    playing_item: GenerationItem | None = None
+    if playing_doc_id is not None and playing_doc_id not in queued_ids and playing_doc_id in active_ids:
+        cur = await db.execute(
+            "SELECT id, title, engine_id, voice_id FROM documents WHERE id = ? AND deleted_at IS NULL",
+            (playing_doc_id,),
+        )
+        prow = await cur.fetchone()
+        if prow is not None:
+            # position=-1: meaningless sentinel, this doc isn't in the
+            # queue at all -- see GenerationItem.position's docstring.
+            playing_item = await _generation_item(db, prow, -1, "generating", rate)
+
+    # `active_doc_id`: single primary for a caller that doesn't walk
+    # `items`/`playing_item` itself (see GenerationState's docstring) --
+    # the playing doc when it's genuinely active (playing always outranks
+    # the queue, `Scheduler._doc_rank_key`), else the lowest-position
+    # queued item that's active, else None when nothing is being
+    # synthesized right now at all.
+    if playing_doc_id is not None and playing_doc_id in active_ids:
+        active_doc_id: str | None = playing_doc_id
+    else:
+        active_doc_id = next((item.doc_id for item in items if item.state == "generating"), None)
+
+    gpu_mode = engines.gpu_mode
+    return GenerationState(
+        gpu_mode=gpu_mode,
+        paused=gpu_mode == "paused" or engines.vram_pressure,
+        vram_pressure=engines.vram_pressure,
+        active_doc_id=active_doc_id,
+        playing_doc_id=playing_doc_id,
+        items=items,
+        playing_item=playing_item,
+        rate_chunks_per_s=rate,
+        remaining_total=remaining_total,
+        eta_s=(remaining_total / rate) if rate else None,
+    )
+
+
+async def refresh_and_publish(app: FastAPI) -> GenerationState:
+    """Rebuilds `GenerationState` fresh and publishes it as `generation.
+    queue` on the global SSE topic (like `engine.status`, see
+    `services/events.py::GLOBAL_TOPIC`) -- the shared tail of every
+    mutating HTTP endpoint in `routers/generation.py`, and of
+    `handle_doc_complete` below, which has no `Request` to hand a router
+    function. Deliberately NOT published per finished chunk (see A3.4/A4
+    in the spec) -- the panel polls for the moving numbers; this event is
+    only for "the queue itself changed"."""
+    state = await queue_state(app)
+    await app.state.bus.publish(GLOBAL_TOPIC, "generation.queue", state.model_dump())
+    return state
+
+
+async def handle_doc_complete(app: FastAPI, doc_id: str) -> None:
+    """Wired to `Scheduler.add_completion_listener` in `app/main.py`'s
+    lifespan: fires when `doc_id`'s own (engine, voice, speed) has no
+    non-ready chunk left (see `scheduler.py::_run_job`'s completion
+    check). Dequeues it and publishes the fresh state so the panel drops
+    it from the queue immediately rather than waiting out its 3s poll --
+    a book that finishes generating leaves the queue on its own; the
+    panel then shows it as done via `audio_store.synthesis_summary`
+    (through the normal library-card/reader progress bar), not via this
+    queue at all."""
+    await dequeue(app, doc_id)
+    await refresh_and_publish(app)

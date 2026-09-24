@@ -48,6 +48,20 @@ CREATE TABLE IF NOT EXISTS documents (
     -- never starts the GPU. See app/services/scheduler.py::_docs_for_engine
     -- and app/db.py's SCHEMA_VERSION 8 migration.
     background_synthesis INTEGER NOT NULL DEFAULT 0,
+    -- Place in the explicit generation queue (M11): NULL = not queued,
+    -- otherwise a non-negative integer that orders this document against
+    -- every other queued one (ascending; gaps are fine, ties break by
+    -- rowid). Set whenever `background_synthesis` is turned on and
+    -- cleared when it's turned off -- `background_synthesis` stays the
+    -- single "is this book queued?" flag (`PATCH /api/docs/{id}/settings`
+    -- and `POST /api/library/background-synthesis` keep working
+    -- unchanged); this column only says *in what order*. The invariant
+    -- "background_synthesis=1 <=> queue_position IS NOT NULL" is
+    -- maintained entirely by app/services/generation.py -- no other code
+    -- writes this column. See app/db.py's SCHEMA_VERSION 13 migration and
+    -- app/services/scheduler.py::_doc_rank_key, which reads it to rank
+    -- queued documents against each other.
+    queue_position INTEGER,
     -- How far through the document's text `position_sentence_id` is, as
     -- a 0..1 fraction -- recomputed on every position write (see
     -- app/services/reading_progress.py) so the library grid can show

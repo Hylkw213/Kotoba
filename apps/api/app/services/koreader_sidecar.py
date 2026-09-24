@@ -14,11 +14,8 @@ inside it a plain Lua chunk it later `dofile()`s back:
 
 So copying the Kindle's books folder into the configured library folder
 (`scripts/library-sync.sh` does exactly this) brings every position
-along -- this module is what reads them. Nothing else in the app looked
-inside a `.sdr` folder before (the "KOReader sync" panel,
-`services/koreader_format.py`, speaks a JSON format of its own that a real
-KOReader install never writes), which is why Kindle positions never showed
-up in the library.
+along -- this module is what reads them, and is the only place in the app
+that looks inside a `.sdr` folder.
 
 Two fields matter:
 

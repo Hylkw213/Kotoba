@@ -4,6 +4,7 @@ import * as api from "../api/client";
 import { docEventsUrl, subscribeToEvents } from "../api/sse";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { ExportsPanel } from "./ExportsPanel";
+import type { ExportListItem } from "../api/exports";
 import type {
   ExportCancelledEvent,
   ExportDoneEvent,
@@ -12,6 +13,33 @@ import type {
   Job,
 } from "../api/types";
 import "../exports.css";
+
+/** Finds a past/running export among `items` (the doc's `ExportsPanel`
+ * list) that matches the top form's current settings -- so "Start a new
+ * export" can recognize a matching job already exists below instead of
+ * blindly starting a redundant duplicate (see `ExportDialog`'s render:
+ * a `done` match offers its download directly, a `running`/`pending` one
+ * says so, and a `cancelled` one points at "Resume" below). Prefers a
+ * `done` match over others -- a finished file already sitting there is
+ * the most useful thing to surface -- then whichever running/pending/
+ * cancelled row is newest (`items` is already ordered newest-first by
+ * `GET /api/docs/{id}/exports`). Ignores `failed`/`missing` rows: those
+ * aren't "already there" in any useful sense, so the normal Export button
+ * stays available. */
+export function findMatchingExport(
+  items: ExportListItem[],
+  settings: { format: ExportFormat; includeSkippable: boolean; engineId: string | null; voiceId: string | null },
+): ExportListItem | null {
+  const candidates = items.filter(
+    (i) =>
+      i.format === settings.format &&
+      i.include_skippable === settings.includeSkippable &&
+      i.engine_id === settings.engineId &&
+      i.voice_id === settings.voiceId &&
+      (i.status === "done" || i.status === "running" || i.status === "pending" || i.status === "cancelled"),
+  );
+  return candidates.find((i) => i.status === "done") ?? candidates[0] ?? null;
+}
 
 const WORDS_PER_MINUTE = 155;
 
@@ -57,12 +85,32 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const [job, setJob] = useState<Job | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const [existingItems, setExistingItems] = useState<ExportListItem[] | null>(null);
+  // Lets someone deliberately start a redundant export anyway (e.g. they
+  // want a second copy) once `findMatchingExport` below has flagged one --
+  // reset whenever the settings it was computed against change, so
+  // switching format/options re-checks instead of leaving the override
+  // stuck on.
+  const [forceNew, setForceNew] = useState(false);
 
   useEscapeToClose(onClose);
+
+  useEffect(() => {
+    setForceNew(false);
+  }, [format, includeSkippable]);
 
   const engine = engines.find((e) => e.id === doc?.engine_id);
   const voice = engine?.voices.find((v) => v.id === doc?.voice_id);
   const estimateMinutes = doc ? estimateExportMinutes(doc.total_words, doc.engine_id) : null;
+  const matchingExport =
+    doc && existingItems
+      ? findMatchingExport(existingItems, {
+          format,
+          includeSkippable,
+          engineId: doc.engine_id,
+          voiceId: doc.voice_id,
+        })
+      : null;
 
   useEffect(() => {
     if (!doc || !job || job.status === "done" || job.status === "failed" || job.status === "cancelled") {
@@ -173,7 +221,36 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           Include captions, footnotes, and tables
         </label>
 
-        {!job && (
+        {!job && matchingExport && !forceNew && (
+          <div className="export-existing-notice">
+            {matchingExport.status === "done" && (
+              <>
+                <p>You already have a matching {format.toUpperCase()} export ready below.</p>
+                {matchingExport.download_url && (
+                  <a className="export-start" href={matchingExport.download_url} download>
+                    Download
+                  </a>
+                )}
+              </>
+            )}
+            {(matchingExport.status === "running" || matchingExport.status === "pending") && (
+              <p>
+                An export with these settings is already {matchingExport.status === "running" ? "running" : "queued"}{" "}
+                below.
+              </p>
+            )}
+            {matchingExport.status === "cancelled" && (
+              <p>You have a cancelled export with these settings below — Resume it to pick up where it left off.</p>
+            )}
+            {matchingExport.status !== "running" && matchingExport.status !== "pending" && (
+              <button type="button" className="export-existing-override" onClick={() => setForceNew(true)}>
+                Start a new export anyway
+              </button>
+            )}
+          </div>
+        )}
+
+        {!job && (!matchingExport || forceNew) && (
           <>
             <button className="export-start" onClick={() => void startExport()} disabled={starting}>
               {starting ? "Starting…" : "Export"}
@@ -196,6 +273,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           docId={doc.id}
           onStartedRetry={() => setJob(null)}
           pendingJobId={job && !isSettled ? job.id : null}
+          onItemsChange={setExistingItems}
         />
       </div>
     </div>

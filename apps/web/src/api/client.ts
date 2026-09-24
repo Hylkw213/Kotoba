@@ -9,6 +9,7 @@ import type {
   Engine,
   EngineVoice,
   ExportRequest,
+  GenerationState,
   GpuStatus,
   Job,
   LibrarySyncResult,
@@ -370,4 +371,45 @@ export function getSynthesisProgress(
   if (voiceId) params.set("v", voiceId);
   const qs = params.toString();
   return request<SynthesisProgress>(`/api/docs/${docId}/synthesis${qs ? `?${qs}` : ""}`);
+}
+
+// ---- M11: the explicit generation queue ----
+// See `api/types.ts`'s `GenerationState`/`GenerationItem` docstrings and
+// `apps/api/app/routers/generation.py` -- every mutation below returns the
+// full fresh `GenerationState`, so callers (the store's `enqueueGeneration`/
+// `dequeueGeneration`/`reorderGeneration`) never issue a follow-up GET.
+
+export function getGeneration(): Promise<GenerationState> {
+  return request<GenerationState>("/api/generation");
+}
+
+/** `position` omitted appends to the end of the queue; `0` means "generate
+ * this next" (the API shifts everything else down). Re-enqueuing an
+ * already-queued doc with no `position` leaves its place alone -- see
+ * `services/generation.py::enqueue`'s idempotency note. */
+export function enqueueGeneration(docId: string, position?: number | null): Promise<GenerationState> {
+  const body: { doc_id: string; position?: number | null } = { doc_id: docId };
+  if (position !== undefined) body.position = position;
+  return request<GenerationState>("/api/generation/queue", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export function dequeueGeneration(docId: string): Promise<GenerationState> {
+  return request<GenerationState>(`/api/generation/queue/${encodeURIComponent(docId)}`, {
+    method: "DELETE",
+  });
+}
+
+/** Full reorder (the panel's ↑/↓ controls) -- ids not currently queued are
+ * ignored server-side, and currently-queued ids left out of `docIds` keep
+ * their relative order at the end (see `services/generation.py::reorder`). */
+export function reorderGeneration(docIds: string[]): Promise<GenerationState> {
+  return request<GenerationState>("/api/generation/order", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ doc_ids: docIds }),
+  });
 }

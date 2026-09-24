@@ -21,7 +21,7 @@ import { MobileReader } from "./MobileReader";
  * (via a mutable fixture object, the same pattern `TextView.autoScroll.
  * test.tsx` and `SettingsDialog.test.tsx` use), `player/PlayerContext`
  * (a fake `PlayerApi`; `PlayerProvider` becomes a plain passthrough so no
- * real `AudioEngine`/`AudioContext` is ever constructed under jsdom) and
+ * real `MediaElementEngine`/`MediaSource` is ever constructed under jsdom) and
  * `api/sse` (no real `EventSource`).
  */
 
