@@ -225,6 +225,29 @@
   color: #1a1512;
 }
 
+/* -- Generated books section -------------------------------------------------
+ * Every doc with any audio generated at all, independent of the active
+ * queue (see GenerationPanel.tsx's GeneratedBooksSection). Rows reuse
+ * `.generation-queue-item`/`.generation-queue-open`/`-info`/`-title`
+ * outright -- visually it's the same "book + thin progress bar" row, just
+ * without a queue position or reorder/remove controls -- so only the
+ * section wrapper and heading are new here. */
+.generation-generated-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.generation-generated-heading {
+  margin: 0;
+  padding: 0 0.1rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
 /* -- Reader inline generate button ------------------------------------------
  * Sits beside the "Generated: N / M chunks (X%)" line -- see
  * Reader.tsx's SynthesisStrip, whose label + this button are now a row

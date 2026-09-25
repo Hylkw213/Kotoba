@@ -1,21 +1,33 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { GenerationItem, GenerationState } from "../api/types";
+import type { Document, GenerationItem, GenerationState, SynthesisProgress } from "../api/types";
 import { GenerationPanel, formatDuration } from "./GenerationPanel";
 
 let generation: GenerationState | null = null;
+let documents: Document[] = [];
+let synthesisProgress: Record<string, SynthesisProgress> = {};
 const refreshGeneration = vi.fn();
 const enqueueGeneration = vi.fn();
 const dequeueGeneration = vi.fn();
 const reorderGeneration = vi.fn();
+const refreshSynthesisProgress = vi.fn();
 
 // Hand-rolled mock, same reasoning as `Library.test.tsx`'s: the selector
 // form (`useReaderStore((s) => ...)`) is all this component uses, so a
 // plain function standing in for the real zustand store is enough.
 vi.mock("../store/reader", () => {
   function state() {
-    return { generation, refreshGeneration, enqueueGeneration, dequeueGeneration, reorderGeneration };
+    return {
+      generation,
+      documents,
+      synthesisProgress,
+      refreshGeneration,
+      enqueueGeneration,
+      dequeueGeneration,
+      reorderGeneration,
+      refreshSynthesisProgress,
+    };
   }
   function useReaderStore(selector: (s: ReturnType<typeof state>) => unknown) {
     return selector(state());
@@ -23,6 +35,55 @@ vi.mock("../store/reader", () => {
   useReaderStore.getState = state;
   return { useReaderStore };
 });
+
+/** Minimal ready `Document`, same field set as `Library.test.tsx`'s
+ * `testDoc` -- only this suite's `GeneratedBooksSection` tests need it,
+ * everything else here drives off `GenerationItem`/`GenerationState`. */
+function testDoc(overrides: Partial<Document> = {}): Document {
+  return {
+    id: "doc-a",
+    title: "Book A",
+    filename: "book-a.pdf",
+    format: "pdf",
+    page_count: 42,
+    status: "ready",
+    error: null,
+    created_at: "2026-09-08T12:00:00Z",
+    engine_id: "kokoro",
+    voice_id: "af_heart",
+    speed: 1,
+    skip_captions: false,
+    skip_footnotes: false,
+    skip_tables: false,
+    skip_front_matter: true,
+    position_sentence_id: null,
+    position_offset_s: 0,
+    total_words: null,
+    library_book_id: null,
+    has_cover: false,
+    reading_progress: null,
+    background_synthesis: false,
+    finished: false,
+    deleted_at: null,
+    ...overrides,
+  };
+}
+
+function testProgress(overrides: Partial<SynthesisProgress> = {}): SynthesisProgress {
+  return {
+    engine_id: "kokoro",
+    voice_id: "af_heart",
+    total: 100,
+    ready: 100,
+    degraded: 0,
+    failed: 0,
+    pending: 0,
+    synthesizing: 0,
+    fraction: 1,
+    per_chapter: [],
+    ...overrides,
+  };
+}
 
 function testItem(overrides: Partial<GenerationItem> = {}): GenerationItem {
   return {
@@ -78,10 +139,13 @@ describe("GenerationPanel", () => {
 
   beforeEach(() => {
     generation = null;
+    documents = [];
+    synthesisProgress = {};
     refreshGeneration.mockClear();
     enqueueGeneration.mockClear();
     dequeueGeneration.mockClear();
     reorderGeneration.mockClear();
+    refreshSynthesisProgress.mockClear();
     window.location.hash = "";
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -326,6 +390,125 @@ describe("GenerationPanel", () => {
       generation = testState({ items: [testItem()] });
       render();
       expect(container.querySelector(".generation-empty")).toBeNull();
+    });
+  });
+
+  describe("Generated books section", () => {
+    it("lists a ready doc with generated audio, including one at 100%, with its percentage", () => {
+      generation = testState({ items: [] });
+      documents = [testDoc({ id: "doc-a", title: "Book A" })];
+      synthesisProgress = { "doc-a": testProgress({ ready: 5630, degraded: 0, total: 5630, fraction: 1 }) };
+      render();
+
+      const heading = container.querySelector(".generation-generated-heading");
+      expect(heading?.textContent).toBe("Generated books");
+      const rows = container.querySelectorAll(".generation-generated-section .generation-queue-item");
+      expect(rows.length).toBe(1);
+      expect(rows[0].querySelector(".generation-queue-title")?.textContent).toBe("Book A");
+      // 100% is exactly the case that motivated this section (a book whose
+      // generation finished and auto-dequeued) -- it must render, not hide
+      // the way `Library.tsx`'s `SynthesisProgressBar` does at 100%.
+      expect(rows[0].querySelector(".library-item-progress-label")?.textContent).toBe("100% generated");
+    });
+
+    it("renders even when the active queue is empty (independent sections)", () => {
+      generation = testState({ items: [] });
+      documents = [testDoc({ id: "doc-a", title: "Book A" })];
+      synthesisProgress = { "doc-a": testProgress({ ready: 40, degraded: 0, total: 100, fraction: 0.4 }) };
+      render();
+
+      // The queue's own empty-state message still shows...
+      expect(container.querySelector(".generation-empty")?.textContent).toContain("Nothing queued");
+      // ...alongside the generated-books section, not instead of it.
+      expect(container.querySelector(".generation-generated-heading")).not.toBeNull();
+      expect(container.querySelector(".generation-generated-section .generation-queue-title")?.textContent).toBe(
+        "Book A",
+      );
+    });
+
+    it("excludes a book that's simultaneously in the active queue (no duplicate row)", () => {
+      generation = testState({
+        items: [testItem({ doc_id: "doc-a", title: "Book A", state: "generating" })],
+      });
+      documents = [testDoc({ id: "doc-a", title: "Book A" }), testDoc({ id: "doc-b", title: "Book B" })];
+      synthesisProgress = {
+        "doc-a": testProgress({ ready: 50, total: 100, fraction: 0.5 }),
+        "doc-b": testProgress({ ready: 100, total: 100, fraction: 1 }),
+      };
+      render();
+
+      // "Book A" already has its own row via NowGenerating -- only "Book B"
+      // (not in `generation.items`) shows up in the generated-books list.
+      const titles = Array.from(
+        container.querySelectorAll(".generation-generated-section .generation-queue-title"),
+      ).map((el) => el.textContent);
+      expect(titles).toEqual(["Book B"]);
+    });
+
+    it("excludes the unqueued playing_item too", () => {
+      generation = testState({
+        playing_doc_id: "doc-x",
+        playing_item: testItem({ doc_id: "doc-x", title: "Book X", position: -1 }),
+        items: [],
+      });
+      documents = [testDoc({ id: "doc-x", title: "Book X" })];
+      synthesisProgress = { "doc-x": testProgress({ ready: 10, total: 100, fraction: 0.1 }) };
+      render();
+
+      expect(container.querySelector(".generation-generated-section")).toBeNull();
+    });
+
+    it("does not list a ready doc with zero generated chunks", () => {
+      generation = testState({ items: [] });
+      documents = [testDoc({ id: "doc-a", title: "Book A" })];
+      synthesisProgress = { "doc-a": testProgress({ ready: 0, degraded: 0, total: 100, fraction: 0 }) };
+      render();
+
+      expect(container.querySelector(".generation-generated-section")).toBeNull();
+    });
+
+    it("sorts most-complete-first", () => {
+      generation = testState({ items: [] });
+      documents = [
+        testDoc({ id: "doc-a", title: "Half Done" }),
+        testDoc({ id: "doc-b", title: "Fully Done" }),
+      ];
+      synthesisProgress = {
+        "doc-a": testProgress({ ready: 50, total: 100, fraction: 0.5 }),
+        "doc-b": testProgress({ ready: 100, total: 100, fraction: 1 }),
+      };
+      render();
+
+      const titles = Array.from(
+        container.querySelectorAll(".generation-generated-section .generation-queue-title"),
+      ).map((el) => el.textContent);
+      expect(titles).toEqual(["Fully Done", "Half Done"]);
+    });
+
+    it("navigates to the document when a row is clicked", () => {
+      generation = testState({ items: [] });
+      documents = [testDoc({ id: "doc-a", title: "Book A" })];
+      synthesisProgress = { "doc-a": testProgress({ ready: 100, total: 100, fraction: 1 }) };
+      render();
+
+      act(() =>
+        container
+          .querySelector<HTMLButtonElement>(".generation-generated-section .generation-queue-open")
+          ?.click(),
+      );
+      expect(window.location.hash).toBe("#/doc/doc-a");
+    });
+
+    it("calls refreshSynthesisProgress on mount for every ready document", () => {
+      documents = [
+        testDoc({ id: "doc-a", status: "ready" }),
+        testDoc({ id: "doc-b", status: "uploaded" }),
+      ];
+      generation = testState({ items: [] });
+      render();
+
+      expect(refreshSynthesisProgress).toHaveBeenCalledWith("doc-a");
+      expect(refreshSynthesisProgress).not.toHaveBeenCalledWith("doc-b");
     });
   });
 

@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useReaderStore } from "../store/reader";
 import * as api from "../api/client";
-import type { GenerationItem, GenerationState } from "../api/types";
+import type { Document, GenerationItem, GenerationState, SynthesisProgress } from "../api/types";
 import { CoverThumb } from "./CoverThumb";
 import { ProgressBar } from "./ProgressBar";
 
@@ -215,6 +215,103 @@ function QueueRow({
   );
 }
 
+/** Every ready document with SOME audio already generated for its current
+ * engine/voice (`ready + degraded > 0`), independent of the active queue --
+ * this is the gap that prompted this section: a book that finished
+ * generating (100%, auto-dequeued the moment it hit that) or one that only
+ * ever got partially generated from being played (never queued at all)
+ * used to show up nowhere in this panel. `synthesisProgress` is fetched by
+ * `GenerationPanel`'s own mount effect below, the same way `Library.tsx`'s
+ * `readyDocsKey` effect drives its `SynthesisProgressBar` -- this panel
+ * doesn't require the user to have visited the Library tab first.
+ *
+ * Sorted most-complete-first (ties broken alphabetically, for a stable
+ * order across polls): this section's whole point is "how done is X", and
+ * the case that motivated it -- a book that's actually FINISHED -- is
+ * exactly what should surface first, not get buried under a pile of
+ * half-generated books. (The alternative, most-recently-active-first,
+ * would need a "last synthesized at" timestamp this shape doesn't carry.)
+ *
+ * A book that's ALSO in the active queue, or is the unqueued
+ * `playing_item`, is excluded here rather than duplicated with a badge --
+ * it already has its own row above (`NowGenerating`/`QueueRow`), and this
+ * section exists only to cover what those two don't. Same principle
+ * `playing_item` itself already follows (its own row, never folded into
+ * the queue list). One consequence: because every row here is, by
+ * construction, NOT currently generating, nothing in this list changes
+ * while the panel sits open -- so unlike `Library.tsx`'s card grid this
+ * section doesn't need its own 10s poll on top of the mount-time fetch; a
+ * book that resumes generating simply moves itself into the queue section
+ * on the panel's existing 3s `refreshGeneration` poll instead. */
+function GeneratedBooksSection({
+  documents,
+  synthesisProgress,
+  generation,
+}: {
+  documents: Document[];
+  synthesisProgress: Record<string, SynthesisProgress>;
+  generation: GenerationState;
+}) {
+  const activeIds = new Set(generation.items.map((i) => i.doc_id));
+  if (generation.playing_item) activeIds.add(generation.playing_item.doc_id);
+
+  const rows = documents
+    .filter((doc) => doc.status === "ready" && !activeIds.has(doc.id))
+    .map((doc) => ({ doc, progress: synthesisProgress[doc.id] }))
+    .filter(
+      (row): row is { doc: Document; progress: SynthesisProgress } =>
+        row.progress != null && row.progress.ready + row.progress.degraded > 0,
+    )
+    .sort((a, b) => {
+      if (a.progress.fraction !== b.progress.fraction) return b.progress.fraction - a.progress.fraction;
+      return a.doc.title.localeCompare(b.doc.title);
+    });
+
+  if (rows.length === 0) return null;
+
+  return (
+    <div className="generation-generated-section">
+      <h3 className="generation-generated-heading">Generated books</h3>
+      <ul className="generation-queue-list">
+        {rows.map(({ doc, progress }) => {
+          const pct = Math.round(progress.fraction * 100);
+          const generated = progress.ready + progress.degraded;
+          return (
+            <li key={doc.id} className="generation-queue-item">
+              <button
+                type="button"
+                className="generation-queue-open"
+                onClick={() => openDoc(doc.id)}
+                aria-label={`Open ${doc.title}`}
+              >
+                <div className="generation-queue-info">
+                  <span className="generation-queue-title">{doc.title}</span>
+                  {/* Same thin-bar classes as `Library.tsx`'s
+                      `SynthesisProgressBar` and `QueueRow` above -- unlike
+                      that Library bar, this one does NOT hide at 100%: a
+                      finished book being prominently visible here is the
+                      entire reason this section exists. */}
+                  <div className="library-item-progress library-item-progress-synthesis">
+                    <div className="library-item-progress-track">
+                      <div className="library-item-progress-fill" style={{ width: `${pct}%` }} />
+                    </div>
+                    <span
+                      className="library-item-progress-label"
+                      title={`${formatCount(generated)} / ${formatCount(progress.total)} chunks generated`}
+                    >
+                      {pct}% generated
+                    </span>
+                  </div>
+                </div>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 /** Sidebar panel rendered from the header's overflow menu (see
  * `App.tsx`'s `sidebarTab === "generation"` branch, wired the same way
  * `Trash` is): the current generation queue end to end -- global GPU/pause
@@ -232,12 +329,32 @@ export function GenerationPanel({ onOpenSettings }: { onOpenSettings: () => void
   const enqueueGeneration = useReaderStore((s) => s.enqueueGeneration);
   const dequeueGeneration = useReaderStore((s) => s.dequeueGeneration);
   const reorderGeneration = useReaderStore((s) => s.reorderGeneration);
+  const documents = useReaderStore((s) => s.documents);
+  const synthesisProgress = useReaderStore((s) => s.synthesisProgress);
+  const refreshSynthesisProgress = useReaderStore((s) => s.refreshSynthesisProgress);
 
   useEffect(() => {
     void refreshGeneration();
     const interval = setInterval(() => void refreshGeneration(), GENERATION_POLL_INTERVAL_MS);
     return () => clearInterval(interval);
   }, [refreshGeneration]);
+
+  // Populates `synthesisProgress` for `GeneratedBooksSection` without
+  // depending on the user having visited the Library tab first -- same
+  // "fetch for every ready doc" approach as `Library.tsx`'s `readyDocsKey`
+  // effect (keyed on ids+statuses, not the `documents` array reference, so
+  // an unrelated store update doesn't re-issue a request per doc).
+  const readyDocsKey = documents
+    .filter((d) => d.status === "ready")
+    .map((d) => d.id)
+    .join(",");
+  useEffect(() => {
+    if (!readyDocsKey) return;
+    for (const id of readyDocsKey.split(",")) {
+      void refreshSynthesisProgress(id);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readyDocsKey]);
 
   if (!generation) {
     return <p className="library-tab-message">Loading…</p>;
@@ -298,6 +415,16 @@ export function GenerationPanel({ onOpenSettings }: { onOpenSettings: () => void
           </ul>
         )
       )}
+      {/* Independent of the queue's own empty state above -- this section
+          answers "what's been generated so far", not "what's in line",
+          and the two questions have different answers (a finished book has
+          nothing left to queue). See `GeneratedBooksSection`'s docstring
+          for the dedup-with-the-queue and sort-order reasoning. */}
+      <GeneratedBooksSection
+        documents={documents}
+        synthesisProgress={synthesisProgress}
+        generation={generation}
+      />
     </div>
   );
 }
