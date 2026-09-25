@@ -411,6 +411,85 @@ describe("GenerationPanel", () => {
       expect(rows[0].querySelector(".library-item-progress-label")?.textContent).toBe("100% generated");
     });
 
+    it("shows the cover thumbnail via the same CoverThumb/docCoverUrl pattern as Library.tsx", () => {
+      generation = testState({ items: [] });
+      documents = [testDoc({ id: "doc-a", title: "Book A", has_cover: true })];
+      synthesisProgress = { "doc-a": testProgress({ ready: 40, degraded: 0, total: 100, fraction: 0.4 }) };
+      render();
+
+      const row = container.querySelector(".generation-generated-section .generation-queue-item");
+      const img = row?.querySelector<HTMLImageElement>("img.library-item-cover");
+      expect(img).toBeTruthy();
+      expect(img?.getAttribute("src")).toBe("/api/docs/doc-a/cover");
+      expect(row?.querySelector(".library-item-cover-placeholder")).toBeNull();
+    });
+
+    it("falls back to the placeholder cover when has_cover is false", () => {
+      generation = testState({ items: [] });
+      documents = [testDoc({ id: "doc-a", title: "Book A", has_cover: false })];
+      synthesisProgress = { "doc-a": testProgress({ ready: 40, degraded: 0, total: 100, fraction: 0.4 }) };
+      render();
+
+      const row = container.querySelector(".generation-generated-section .generation-queue-item");
+      expect(row?.querySelector("img.library-item-cover")).toBeNull();
+      expect(row?.querySelector(".library-item-cover-placeholder")).toBeTruthy();
+    });
+
+    it("shows a Generate button on a partially-generated row and calls enqueueGeneration on click", () => {
+      generation = testState({ items: [] });
+      documents = [testDoc({ id: "doc-a", title: "Book A" })];
+      synthesisProgress = { "doc-a": testProgress({ ready: 45, degraded: 0, total: 100, fraction: 0.45 }) };
+      render();
+
+      const button = container.querySelector<HTMLButtonElement>(
+        ".generation-generated-section .generation-generated-generate-btn",
+      );
+      expect(button).toBeTruthy();
+      expect(button?.getAttribute("aria-label")).toBe("Generate Book A");
+      act(() => button?.click());
+      // Plain enqueue (appended to the queue), not the position-0 "next"
+      // variant -- same call `Library.tsx`'s "Generate this book" menu item
+      // makes, distinct from `QueueRow`'s "Generate next".
+      expect(enqueueGeneration).toHaveBeenCalledWith("doc-a");
+    });
+
+    it("hides the Generate button once a row is fully generated (nothing left to generate)", () => {
+      generation = testState({ items: [] });
+      documents = [testDoc({ id: "doc-a", title: "Book A" })];
+      synthesisProgress = { "doc-a": testProgress({ ready: 100, degraded: 0, total: 100, fraction: 1 }) };
+      render();
+
+      expect(
+        container.querySelector(".generation-generated-section .generation-generated-generate-btn"),
+      ).toBeNull();
+    });
+
+    it("drops a row out of the section once its doc is reflected in generation.items (post-enqueue)", () => {
+      // Simulates what happens right after a click on the Generate button
+      // above: `enqueueGeneration` (in the real store) synchronously
+      // replaces `generation` with the server's response before any poll
+      // fires -- see `store/reader.ts`'s `enqueueGeneration`. This checks
+      // that the section's existing `activeIds` dedup (built from
+      // `generation.items`/`playing_item`) picks that up on the very next
+      // render, with no separate removal logic needed.
+      documents = [testDoc({ id: "doc-a", title: "Book A" })];
+      synthesisProgress = { "doc-a": testProgress({ ready: 45, degraded: 0, total: 100, fraction: 0.45 }) };
+      generation = testState({ items: [] });
+      render();
+      expect(
+        container.querySelector(".generation-generated-section .generation-queue-title")?.textContent,
+      ).toBe("Book A");
+
+      generation = testState({
+        items: [testItem({ doc_id: "doc-a", title: "Book A", state: "queued", fraction: 0.45 })],
+      });
+      render();
+
+      expect(container.querySelector(".generation-generated-section")).toBeNull();
+      // It now has its own row in the queue list instead.
+      expect(container.querySelector(".generation-queue-title")?.textContent).toBe("Book A");
+    });
+
     it("renders even when the active queue is empty (independent sections)", () => {
       generation = testState({ items: [] });
       documents = [testDoc({ id: "doc-a", title: "Book A" })];

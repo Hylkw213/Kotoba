@@ -247,10 +247,17 @@ function GeneratedBooksSection({
   documents,
   synthesisProgress,
   generation,
+  enqueueGeneration,
 }: {
   documents: Document[];
   synthesisProgress: Record<string, SynthesisProgress>;
   generation: GenerationState;
+  /** Same store action `Library.tsx`'s ⋯ menu "Generate this book" and
+   * `Reader.tsx`'s inline generate button already call -- this section's
+   * whole second purpose (besides showing progress) is giving a book that
+   * was only ever generated incidentally, from being played, a way to
+   * actually get queued. */
+  enqueueGeneration: (docId: string, position?: number | null) => Promise<void>;
 }) {
   const activeIds = new Set(generation.items.map((i) => i.doc_id));
   if (generation.playing_item) activeIds.add(generation.playing_item.doc_id);
@@ -284,6 +291,14 @@ function GeneratedBooksSection({
                 onClick={() => openDoc(doc.id)}
                 aria-label={`Open ${doc.title}`}
               >
+                {/* Same `CoverThumb`/`docCoverUrl`/`has_cover` pattern
+                    `Library.tsx`'s grid uses -- unlike `NowGenerating`'s
+                    `GenerationItem` (which doesn't carry `has_cover`), this
+                    row has the full `Document`, so no `hasCover` fallback
+                    needed. */}
+                <div className="generation-generated-cover">
+                  <CoverThumb src={api.docCoverUrl(doc.id)} hasCover={doc.has_cover} />
+                </div>
                 <div className="generation-queue-info">
                   <span className="generation-queue-title">{doc.title}</span>
                   {/* Same thin-bar classes as `Library.tsx`'s
@@ -304,6 +319,33 @@ function GeneratedBooksSection({
                   </div>
                 </div>
               </button>
+              {/* Nothing left to generate once fully covered -- same
+                  "hide once 100%" rule `Library.tsx`'s ⋯ menu and
+                  `Reader.tsx`'s `SynthesisStrip` already apply. Plain
+                  `enqueueGeneration(doc.id)` with no position, same as
+                  Library's "Generate this book" (appends to the end of the
+                  queue) -- not the "Generate next"/position-0 variant
+                  `QueueRow` above uses, since this book isn't already
+                  queued and jumping straight to the front would be a
+                  bigger claim on the GPU than a single click here should
+                  make. Once enqueued, the next `refreshGeneration` (poll or
+                  SSE-triggered, but also the synchronous store update
+                  `enqueueGeneration` itself does -- see `store/reader.ts`)
+                  adds this doc to `generation.items`, which makes
+                  `activeIds` above exclude it here on the very next
+                  render -- no separate removal logic needed. */}
+              {progress.fraction < 1 && (
+                <div className="generation-queue-controls">
+                  <button
+                    type="button"
+                    className="generation-queue-btn generation-generated-generate-btn"
+                    aria-label={`Generate ${doc.title}`}
+                    onClick={() => void enqueueGeneration(doc.id)}
+                  >
+                    Generate
+                  </button>
+                </div>
+              )}
             </li>
           );
         })}
@@ -424,6 +466,7 @@ export function GenerationPanel({ onOpenSettings }: { onOpenSettings: () => void
         documents={documents}
         synthesisProgress={synthesisProgress}
         generation={generation}
+        enqueueGeneration={enqueueGeneration}
       />
     </div>
   );

@@ -248,6 +248,28 @@
   letter-spacing: 0.04em;
 }
 
+/* Same cover-box treatment as `.generation-now-cover`, just sized for this
+ * section's plain queue-list row instead of the larger "now generating"
+ * card. */
+.generation-generated-cover {
+  flex-shrink: 0;
+  width: 2.25rem;
+}
+
+.generation-generated-cover .library-item-cover,
+.generation-generated-cover .library-item-cover-placeholder {
+  aspect-ratio: 2 / 3;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+}
+
+/* The row's only control (no reorder/remove here, unlike `QueueRow`) --
+ * right-aligned in its `.generation-queue-controls` strip the same way
+ * `.generation-queue-btn-next` pushes itself there among several buttons. */
+.generation-generated-generate-btn {
+  margin-left: auto;
+}
+
 /* -- Reader inline generate button ------------------------------------------
  * Sits beside the "Generated: N / M chunks (X%)" line -- see
  * Reader.tsx's SynthesisStrip, whose label + this button are now a row
