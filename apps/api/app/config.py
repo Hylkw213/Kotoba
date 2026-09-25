@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 APP_DIR = Path(__file__).parent
 ENGINES_CONFIG_PATH = Path(os.environ.get("ENGINES_CONFIG", str(APP_DIR / "engines.yaml")))
@@ -109,21 +109,59 @@ class EngineConfig(BaseModel):
     # `load_engine_configs` below, which fills this in from the table for
     # any engine that doesn't set it explicitly in engines.yaml.
     expected_vram_mb: int | None = None
+    # Additional replica URLs for a pool-backed engine (M12: several
+    # independent Kokoro containers, each with its own process-local pair
+    # of prepare/synth locks -- see `engines/common/server.py` and the
+    # module docstring of `app/services/engines.py`'s "Replica pools"
+    # section for why one process can't just be told to do more work).
+    # `url` above is ALWAYS the pool's replica 0 -- deliberately kept
+    # separate from this list, not e.g. `replica_urls[0]`, so every caller
+    # that only ever reads `.url` (which is most of this codebase pre-M12)
+    # keeps seeing exactly the single URL it always has, with zero
+    # awareness that a pool exists. Empty for every engine that isn't
+    # replicated (everything except Kokoro today) -- `EngineManager` treats
+    # that identically to "a pool of size 1", not as a special case.
+    replica_urls: list[str] = Field(default_factory=list)
 
 
 def load_engine_configs(path: Path = ENGINES_CONFIG_PATH) -> list[EngineConfig]:
-    """Loads `engines.yaml`, applying `ENGINE_URL_<ID_UPPER>` env overrides on
-    top of the compose-hostname URLs baked into the catalog — lets the API
-    run on the host with uvicorn against a live engine container (e.g.
-    `ENGINE_URL_KOKORO=http://localhost:8101`) without editing the catalog.
-    Resolved on every call (not cached) so tests can set the env per run.
+    """Loads `engines.yaml`, applying env overrides on top of the
+    compose-hostname URLs baked into the catalog — lets the API run on the
+    host with uvicorn against live engine container(s) without editing the
+    catalog. Resolved on every call (not cached) so tests can set the env
+    per run. Two overrides, checked per engine id (`cfg.id.upper()`):
+
+    - `ENGINE_URL_<ID>` (e.g. `ENGINE_URL_KOKORO=http://localhost:8101`):
+      replaces just `cfg.url` (replica 0) -- unchanged from before pools
+      existed, and all a non-replicated engine ever needs. For a
+      pool-backed engine this points "the" single-instance API (`acquire`/
+      `synthesize` called with a bare engine id -- see `EngineManager`) at
+      a different replica 0 while leaving `replica_urls` (from the YAML)
+      alone; `just contract`'s default (hits :8101, no env override at
+      all) exercises exactly this replica-0-only path.
+    - `ENGINE_URLS_<ID>` (e.g.
+      `ENGINE_URLS_KOKORO=http://localhost:8101,http://localhost:8105`):
+      replaces the WHOLE pool -- first URL becomes `cfg.url`, the rest
+      become `cfg.replica_urls`, discarding whatever the YAML had. Wins
+      over `ENGINE_URL_<ID>` if both are set (checked first, below), since
+      it's the more specific request ("here is the entire pool") rather
+      than the narrower ("just move replica 0"). Comma-separated, blank
+      entries ignored, matching this file's existing one-var-per-value env
+      convention rather than inventing a nested/JSON shape for one field.
     """
     data = yaml.safe_load(path.read_text())
     configs = [EngineConfig(**e) for e in data.get("engines", [])]
     for cfg in configs:
-        override = os.environ.get(f"ENGINE_URL_{cfg.id.upper()}")
-        if override:
-            cfg.url = override
+        urls_override = os.environ.get(f"ENGINE_URLS_{cfg.id.upper()}")
+        if urls_override:
+            urls = [u.strip() for u in urls_override.split(",") if u.strip()]
+            if urls:
+                cfg.url = urls[0]
+                cfg.replica_urls = urls[1:]
+        else:
+            override = os.environ.get(f"ENGINE_URL_{cfg.id.upper()}")
+            if override:
+                cfg.url = override
         if cfg.expected_vram_mb is None:
             cfg.expected_vram_mb = DEFAULT_EXPECTED_VRAM_MB.get(cfg.id)
     return configs

@@ -41,6 +41,14 @@ services:
   engine-chatterbox: *gpu-engine
   engine-qwen3tts: *gpu-engine
   engine-tada: *gpu-engine
+  # M12 replica pool (see docker-compose.yml's header comment) -- each
+  # replica needs the exact same ROCm device passthrough as engine-kokoro
+  # itself, it's the same image running the same model.
+  engine-kokoro-2: *gpu-engine
+  engine-kokoro-3: *gpu-engine
+  engine-kokoro-4: *gpu-engine
+  engine-kokoro-5: *gpu-engine
+  engine-kokoro-6: *gpu-engine
 
 volumes:
   miopen_cache:

@@ -60,6 +60,62 @@ One instance lives on `app.state.engines`, created in the lifespan. It:
   (no sysfs, permissions, not Linux), the governor no-ops entirely —
   `vram_status()["available"]` is `False` and neither policy ever fires.
 
+Replica pools (M12)
+--------------------
+An engine id can back onto more than one running container — today only
+Kokoro does (`engines.yaml`'s `replica_urls`), because a single Kokoro
+process's own `_prepare_lock`/`_synth_lock` (`engines/common/server.py`)
+cap real GPU concurrency at ~2 in-flight chunks no matter how many HTTP
+requests `Scheduler` fires at the one URL; several independent Kokoro
+*processes*, each with its own pair of locks, is the actual fix (see the
+M12 spec). Internally, every `EngineConfig` resolves to a *pool* —
+`self._pool(cfg)`, a `list[EngineInstance]`, index 0 always being `cfg.url`
+— and a non-replicated engine (everything except Kokoro today) simply has
+a pool of size 1.
+
+This is Phase 1 of two: `EngineManager` is pool-AWARE (VRAM admission/
+eviction reasons per instance, not per engine — see `_lru_unloadable_
+instance`/`_vram_admit_instance`), but nothing yet DISPATCHES across a
+pool. `Scheduler` and every other existing caller only ever calls the
+single-instance-shaped API (`acquire(engine_id)`, `synthesize(engine_id,
+...)`, `unload(engine_id)`) — exactly as they did before pools existed —
+and that API always resolves to replica 0 (`EngineInstance.instance_id ==
+engine_id` for index 0 by construction; see that class). So today, Kokoro's
+5 extra replicas just sit unloaded, invisible to everything but this
+module, until Phase 2's scheduler redesign actually reaches for them
+through the pool-aware surface below.
+
+Pool-aware surface (for Phase 2, unused by anything in this phase):
+  - `list_instances(engine_id)` — one status dict per replica (this
+    replica's OWN loaded/warm/availability, not the merged view).
+  - `acquire_instance(instance_id)` / `unload_instance(instance_id)` —
+    `acquire`/`unload` restricted to one named replica instead of "the"
+    engine; `acquire(engine_id)` is exactly `acquire_instance(engine_id)`
+    (bare engine id == replica 0's instance id).
+  - `acquire_any(engine_id)` — picks a usable replica (an already-warm one
+    if any, else the first that VRAM admission allows loading) and returns
+    which `instance_id` it acquired, for a dispatcher that doesn't care
+    which replica it gets, only that it gets one.
+  - `synthesize_instance(instance_id, ...)` — `synthesize(engine_id, ...)`
+    restricted to one named replica.
+
+Same-engine replicas are mutually coresident with each other BY
+CONSTRUCTION, independent of the `coresident` flag in `engines.yaml`
+(which is only ever about competition between DIFFERENT engines): loading
+a second Kokoro replica never evicts the first (see `_acquire_instance`'s
+eviction loop, which skips `other_id == cfg.id` entirely — it only ever
+evicts OTHER engines' instances). Loading a different, non-coresident
+engine (e.g. Chatterbox) still evicts EVERY instance of Kokoro and every
+other non-coresident engine, same cross-engine rule as before pools
+existed, just now applied per instance instead of assuming one URL each.
+
+`catalog()`/`get_status()`/`voices()` still return exactly one merged
+entry per engine id — the wire shape `GET /api/engines` produces has not
+changed and must not (the frontend has zero notion of replicas). See
+`_merge_instances` for the merge rules across a pool, and note a pool of
+size 1 merges to byte-for-byte the same dict as before pools existed (the
+whole point — see that method's docstring).
+
 This module never imports `engines/**` (that pulls in torch); it only
 speaks HTTP, validated against `app/engine_schemas.py`.
 """
@@ -69,6 +125,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from dataclasses import dataclass
 from typing import Any, Callable
 
 import httpx
@@ -115,7 +172,7 @@ class EngineVoiceError(Exception):
     engine itself (e.g. 400 validation, 404 unknown voice) — the router
     turns this straight into an `HTTPException(status_code, detail)`.
     Connection-level failures raise `RuntimeError` instead (mirrors
-    `_load_and_wait`), which the router maps to 503."""
+    `_load_instance_and_wait`), which the router maps to 503."""
 
     def __init__(self, status_code: int, detail: str) -> None:
         super().__init__(detail)
@@ -164,6 +221,66 @@ class EngineVramWaitError(EngineUnreachableError):
     rather than teaching the scheduler a second transient-failure shape."""
 
 
+@dataclass
+class EngineInstance:
+    """One replica in a logical engine's pool (see the module docstring's
+    "Replica pools" section) — its own URL, independently loadable/
+    unloadable, with its own cached `/health` + `/info` + `/voices` result
+    (`cache`, kept fresh by `EngineManager._refresh_instance`). A
+    non-replicated engine (everything except Kokoro today) has exactly one
+    of these, `index=0`.
+
+    `instance_id` is what every pool-aware method (`list_instances`,
+    `acquire_instance`, `synthesize_instance`, `unload_instance`) takes or
+    returns. It's the bare engine id for `index == 0` — DELIBERATELY, not
+    just for readability: it's what makes `EngineManager`'s internal
+    per-instance dicts (`_last_activity`, `_inflight_synth`, `_vram_wait_
+    reason`, `_expected_vram_mb`) collapse to exactly the bare-engine-id-
+    keyed dicts every caller and test predating pools already assumes,
+    for any engine whose pool has only ever had one instance. Replica 1+
+    gets `f"{engine_id}#{index}"`."""
+
+    engine_id: str
+    index: int
+    url: str
+    # The last `_fetch_instance_status` result for THIS replica specifically
+    # (as opposed to `EngineManager._cache`, the MERGED per-engine view) —
+    # `None` until the first refresh, same "fill on demand" convention as
+    # the rest of this module.
+    cache: dict[str, Any] | None = None
+
+    @property
+    def instance_id(self) -> str:
+        return self.engine_id if self.index == 0 else f"{self.engine_id}#{self.index}"
+
+
+# Ranks `EngineInstance.cache["availability"]` for `_merge_instances` —
+# lower is "more useful to report for the pool as a whole". `ready` and
+# `loading` are self-explanatory positives; `idle` (reachable, nothing
+# loaded) beats `error` (reachable, but something actually went wrong)
+# which beats `unreachable` (the container isn't even answering) — an idle
+# replica is a perfectly fine one to route work to, an errored one needs
+# attention, and an unreachable one is the least actionable of all. Only
+# matters when a pool's replicas disagree, which in steady state (same
+# image, same model, started together) should be rare/transient.
+_AVAILABILITY_RANK = {"ready": 0, "loading": 1, "idle": 2, "error": 3, "unreachable": 4}
+
+
+def _merge_tristate(values: list[bool | None]) -> bool | None:
+    """Merges one tri-state field (`loaded`/`warm`, each `True`/`False`/
+    `None`-if-unreachable) across a pool's instances: `True` if ANY
+    instance reports `True`; `None` only if EVERY instance is unreachable
+    (mirrors a single unreachable instance's own `None` for that field);
+    otherwise `False` (at least one instance is reachable and answered,
+    none said `True`). For a pool of size 1 this is just that instance's
+    own value, unchanged — the identity `_merge_instances` depends on."""
+    if any(v is True for v in values):
+        return True
+    if all(v is None for v in values):
+        return None
+    return False
+
+
 class EngineManager:
     def __init__(
         self,
@@ -198,6 +315,28 @@ class EngineManager:
         self.configs: dict[str, EngineConfig] = {c.id: c for c in configs}
         self._client = httpx.AsyncClient(timeout=httpx.Timeout(10.0), transport=transport)
         self._lock = asyncio.Lock()  # arbitration lock (acquire/unload serialized)
+        # Best-known "VRAM this REPLICA will use once loaded" -- seeded (by
+        # `_pool()`, called just below) from its engine's `EngineConfig.
+        # expected_vram_mb` where one was set explicitly; otherwise left
+        # unseeded so `_expected_for`'s `DEFAULT_EXPECTED_VRAM_MB` fallback
+        # stays live rather than frozen in here at construction time (see
+        # `_pool`'s own comment on this). Refined after every successful
+        # `/load` from that replica's own observed `vram_used_mb` (see
+        # `_load_instance_and_wait`). Declared before `self._instances`
+        # below because building the very first pool already seeds this.
+        self._expected_vram_mb: dict[str, float] = {}
+        # engine_id -> its replica pool (see `EngineInstance` and the module
+        # docstring's "Replica pools" section). Built lazily/self-healingly
+        # by `_pool()`, not just once here, because several existing tests
+        # replace `self.configs` wholesale *after* construction with fresh
+        # `EngineConfig`s for different engine ids entirely (e.g.
+        # `tests/test_engines_router.py::_swap_engine`) — `_pool()`
+        # reconciles that on next use instead of this dict going stale.
+        # Still populated up front for every engine passed in here so the
+        # common (non-test-swap) case never pays a rebuild on first use.
+        self._instances: dict[str, list[EngineInstance]] = {}
+        for cfg in configs:
+            self._pool(cfg)
         self._cache: dict[str, dict[str, Any]] = {}
         self._cache_lock = asyncio.Lock()  # guards _cache + change-detection
         self._poll_task: asyncio.Task | None = None
@@ -213,6 +352,10 @@ class EngineManager:
         # below. Plain attribute, not behind a lock -- every reader/writer
         # already runs on the single asyncio event loop thread.
         self.gpu_mode: str = "full"
+        # Keyed by INSTANCE id (see `EngineInstance.instance_id`) -- for any
+        # engine that has never had more than one replica, instance id ==
+        # bare engine id, so this (and every other dict below keyed the
+        # same way) is unchanged from before pools existed.
         self._last_activity: dict[str, float] = {}
         self._shared_idle_unload_s = shared_idle_unload_s
         self._shared_idle_check_interval_s = shared_idle_check_interval_s
@@ -237,31 +380,94 @@ class EngineManager:
         # it) -- read by `Scheduler` to pause dispatch, same shape as
         # `gpu_mode == "paused"` but independent of the user's stored mode.
         self.vram_pressure: bool = False
-        # Per-engine "why acquire() last refused to load this" -- cleared
-        # the moment admission next succeeds; merged onto that engine's
-        # status by `catalog()`/`get_status()` (see `_merge_vram_wait`).
+        # Per-INSTANCE "why acquire() last refused to load this replica" --
+        # cleared the moment admission next succeeds for it; merged onto
+        # the owning engine's status by `catalog()`/`get_status()` (see
+        # `_merge_vram_wait`, which also checks every OTHER replica's
+        # reason if the bare engine id itself has none).
         self._vram_wait_reason: dict[str, str] = {}
-        # Best-known "VRAM this engine will use once loaded" -- seeded from
-        # `EngineConfig.expected_vram_mb` (itself defaulted from
-        # `DEFAULT_EXPECTED_VRAM_MB` in config.py), refined after every
-        # successful `/load` from the observed `vram_used_mb` (see
-        # `_load_and_wait`).
-        self._expected_vram_mb: dict[str, float] = {
-            c.id: float(c.expected_vram_mb) for c in configs if c.expected_vram_mb is not None
-        }
-        # Engines currently inside a `synthesize()` call -- the governor's
+        # (`_expected_vram_mb` itself is declared earlier, right before
+        # `self._instances` -- building the pools below already seeds it.)
+        # Instances currently inside a `synthesize()` call -- the governor's
         # LRU shedding/admission-freeing must never unload one of these
-        # (see `_lru_unloadable_engine`), matching the requirement that a
+        # (see `_lru_unloadable_instance`), matching the requirement that a
         # chunk actively being synthesized is never interrupted for VRAM
-        # bookkeeping.
+        # bookkeeping. Keyed by instance_id, same convention as above.
         self._inflight_synth: dict[str, int] = {}
+
+    # -- replica pools (see the module docstring) ---------------------------
+
+    def _pool(self, cfg: EngineConfig) -> list[EngineInstance]:
+        """Returns `cfg.id`'s replica pool — `[cfg.url, *cfg.replica_urls]`,
+        one `EngineInstance` per URL, index 0 first. Builds it on first use
+        and REBUILDS it (discarding any per-instance cache) whenever `cfg`'s
+        own URLs have since changed out from under a previously-built pool.
+
+        That rebuild-on-mismatch is deliberate, not defensive dead code:
+        several existing tests reach in and replace `EngineManager.configs`
+        wholesale, post-construction, with brand new `EngineConfig`s — for
+        an entirely different engine id (`tests/test_engines_router.py::
+        _swap_engine`) or the same id with a different URL pointed at a
+        `FakeEngine` (`tests/test_export.py`). Before pools existed there
+        was nothing to go stale; now there's `self._instances`, so this
+        method treats `self.configs` as the source of truth on every call
+        instead of assuming it's fixed for the manager's lifetime — the
+        same "reconcile, don't assume" spirit as `get_cached`/`catalog`
+        filling the status cache on demand rather than requiring `start()`
+        to have run first."""
+        urls = [cfg.url, *cfg.replica_urls]
+        pool = self._instances.get(cfg.id)
+        if pool is None or [inst.url for inst in pool] != urls:
+            pool = [EngineInstance(engine_id=cfg.id, index=i, url=u) for i, u in enumerate(urls)]
+            self._instances[cfg.id] = pool
+            # Only seed an explicit `expected_vram_mb` (mirrors the
+            # pre-pools `__init__`'s `{c.id: ... for c in configs if
+            # c.expected_vram_mb is not None}` comprehension exactly, just
+            # per instance) -- leaving it unseeded for a config that never
+            # set one is what lets `_expected_for`'s `DEFAULT_EXPECTED_
+            # VRAM_MB` fallback stay LIVE (read fresh on every call) rather
+            # than frozen into this dict at pool-build time, which matters
+            # for `_vram_tick`'s hysteresis `min(self._expected_vram_mb.
+            # values())` -- an engine with no explicit estimate anywhere
+            # must stay absent from that dict, not silently appear with a
+            # guessed number that was never asked for.
+            if cfg.expected_vram_mb is not None:
+                for inst in pool:
+                    self._expected_vram_mb.setdefault(inst.instance_id, float(cfg.expected_vram_mb))
+        return pool
+
+    def _primary(self, cfg: EngineConfig) -> EngineInstance:
+        """Replica 0 — what every single-instance-shaped method (`acquire`,
+        `synthesize`, `unload`) resolves a bare engine id to. See the
+        module docstring: this is what makes Kokoro's extra replicas
+        entirely invisible to `Scheduler` and everything else in Phase 1."""
+        return self._pool(cfg)[0]
+
+    def _resolve_instance(self, instance_id: str) -> tuple[EngineConfig, EngineInstance]:
+        """Parses a pool-aware `instance_id` (`"kokoro"` -> replica 0,
+        `"kokoro#2"` -> replica 2) back into its `(EngineConfig,
+        EngineInstance)` pair, for `acquire_instance`/`synthesize_instance`/
+        `unload_instance`. Raises `KeyError` for an unknown engine id or an
+        out-of-range/malformed instance id — same failure shape as every
+        other bare-`engine_id` lookup in this class."""
+        engine_id = instance_id.split("#", 1)[0]
+        cfg = self.configs.get(engine_id)
+        if cfg is None:
+            raise KeyError(f"unknown engine {engine_id!r} (from instance id {instance_id!r})")
+        for inst in self._pool(cfg):
+            if inst.instance_id == instance_id:
+                return cfg, inst
+        raise KeyError(f"unknown instance {instance_id!r} for engine {engine_id!r}")
 
     def note_activity(self, engine_id: str) -> None:
         """Resets `engine_id`'s idle clock for `_shared_idle_loop` — called
         on every `acquire()`/`synthesize()` so a freshly-loaded or actively
         synthesizing engine is never unloaded out from under an in-flight
         job just because dispatch happened to land right after the
-        previous activity aged out."""
+        previous activity aged out. Despite the parameter name, this is
+        really "instance id" (see `EngineInstance.instance_id`) — named
+        `engine_id` because every caller before pools existed passed one,
+        and for replica 0 the two are the same string."""
         self._last_activity[engine_id] = time.monotonic()
 
     def add_recovery_listener(self, callback: Callable[[str], Any]) -> None:
@@ -314,7 +520,16 @@ class EngineManager:
         A no-op outside "shared" mode ("full" leaves engines loaded per the
         container's own `ENGINE_IDLE_UNLOAD_S`; "paused" already unloaded
         everything via `set_gpu_mode` and `Scheduler` never dispatches a
-        job that would reload one)."""
+        job that would reload one).
+
+        Phase 1 scope note: this watches/unloads via the bare-engine-id
+        `self._cache`/`self.unload(cfg.id)` surface, i.e. replica 0 only
+        (see the module docstring). Nothing in this phase ever loads a
+        Kokoro replica other than 0, so that's a no-op limitation today,
+        not a bug -- but Phase 2's dispatch redesign, once it actually
+        loads other replicas, will need to widen this to iterate
+        `list_instances(cfg.id)` instead of assuming one instance per
+        engine."""
         while True:
             try:
                 await asyncio.sleep(self._shared_idle_check_interval_s)
@@ -366,13 +581,37 @@ class EngineManager:
         total = self._vram_last_usage.total_mb if self._vram_last_usage else 0.0
         return max(total - self.vram_reserve_mb, 0.0)
 
-    def _expected_for(self, engine_id: str) -> float:
-        if engine_id in self._expected_vram_mb:
-            return self._expected_vram_mb[engine_id]
+    def _expected_for(self, instance_id: str) -> float:
+        """Best current VRAM estimate for `instance_id` (a bare engine id
+        for replica 0, or `"{engine_id}#N"`) — the seeded/refined value if
+        this replica has one yet, else `DEFAULT_EXPECTED_VRAM_MB`'s
+        per-ENGINE fallback (that table only ever knows about engine ids,
+        never replica indices — every replica of the same engine starts
+        from the same table entry)."""
+        if instance_id in self._expected_vram_mb:
+            return self._expected_vram_mb[instance_id]
+        engine_id = instance_id.split("#", 1)[0]
         return float(DEFAULT_EXPECTED_VRAM_MB.get(engine_id, 1000))
 
     def _merge_vram_wait(self, status: dict[str, Any]) -> dict[str, Any]:
-        return {**status, "waiting_for_vram": self._vram_wait_reason.get(status["id"])}
+        """Adds `waiting_for_vram` to a merged per-engine status dict —
+        `status["id"]`'s own reason if it has one (true for replica 0,
+        which is what a bare engine id's admission failure is keyed under),
+        else the first reason found among its OTHER replicas, so a
+        pool-aware admission refusal (`acquire_instance`/`acquire_any` on a
+        non-primary replica) still surfaces on the bare-engine-id view
+        `catalog()`/`get_status()` return — "is ANYTHING in this engine's
+        pool VRAM-blocked" is the only thing that view can express. For a
+        pool of size 1 there is only ever one possible key (== `status["id"]`
+        itself), so this is exactly the pre-pools one-line lookup."""
+        engine_id = status["id"]
+        reason = self._vram_wait_reason.get(engine_id)
+        if reason is None:
+            for inst_id, r in self._vram_wait_reason.items():
+                if inst_id.startswith(f"{engine_id}#"):
+                    reason = r
+                    break
+        return {**status, "waiting_for_vram": reason}
 
     async def _publish_governor_action(self, engine_id: str, reason: str) -> None:
         """Publishes `engine.status` for a governor-triggered action (a
@@ -390,14 +629,31 @@ class EngineManager:
         """`GET /api/gpu`'s payload — see `routers/engines.py`. `available`
         is `False` (every numeric field `None`) when `VramReader` has never
         produced a reading (no sysfs, permissions, not Linux) — the
-        governor no-ops entirely in that case."""
+        governor no-ops entirely in that case.
+
+        `engines` stays keyed by bare engine id (unchanged wire shape,
+        `GET /api/gpu` consumers have no notion of replicas) but its VALUE
+        is now summed across that engine's LOADED instances specifically —
+        the logical engine's total current footprint, which is what this
+        payload and the budget math it feeds are actually for, rather than
+        per-instance detail (`list_instances()` is where Phase 2 gets that
+        instead). Sourced from each instance's OWN cache, not the merged
+        `catalog()` view, since the merged view's `vram_used_mb` (see
+        `_merge_instances`) sums every REACHABLE replica, loaded or not —
+        deliberately different roundings for deliberately different
+        questions ("what does this pool currently hold in VRAM" here vs.
+        "what does `GET /api/engines` report for this engine" there)."""
         usage = self._vram_last_usage
         available = self._vram_available and usage is not None
-        engines_mb: dict[str, float] = {
-            eid: status["vram_used_mb"]
-            for eid, status in self._cache.items()
-            if status.get("loaded") and status.get("vram_used_mb") is not None
-        }
+        engines_mb: dict[str, float] = {}
+        for cfg in self.configs.values():
+            loaded_mb = [
+                inst.cache["vram_used_mb"]
+                for inst in self._pool(cfg)
+                if inst.cache and inst.cache.get("loaded") and inst.cache.get("vram_used_mb") is not None
+            ]
+            if loaded_mb:
+                engines_mb[cfg.id] = sum(loaded_mb)
         others_mb = None
         if usage is not None:
             others_mb = max(usage.used_mb - sum(engines_mb.values()), 0.0)
@@ -412,72 +668,104 @@ class EngineManager:
             "pressure": self.vram_pressure,
         }
 
-    def _lru_unloadable_engine(self, *, exclude: str | None = None) -> EngineConfig | None:
-        """The loaded, not-currently-synthesizing engine with the oldest
-        `note_activity` timestamp — the governor's next eviction candidate
-        for both admission (`_vram_admit`) and pressure shedding
-        (`_shed_for_pressure`). `exclude` keeps admission from ever trying
-        to unload the very engine it's trying to load (irrelevant in
-        practice — a not-yet-loaded engine is never "loaded" — but cheap
-        insurance). Returns `None` when nothing is eligible (nothing
-        loaded, or every loaded engine is mid-`synthesize()`)."""
-        candidates: list[tuple[float, EngineConfig]] = []
+    def _lru_unloadable_instance(
+        self, *, exclude_instance_id: str | None = None, exclude_engine_id: str | None = None
+    ) -> tuple[EngineConfig, EngineInstance] | None:
+        """Instance-level counterpart of the pre-pools `_lru_unloadable_
+        engine`: the loaded, not-currently-synthesizing REPLICA with the
+        oldest `note_activity` timestamp, across every instance of every
+        engine — the governor's next eviction candidate for both admission
+        (`_vram_admit_instance`) and pressure shedding (`_shed_for_
+        pressure`). A pool of size 1 contributes exactly one candidate per
+        engine, same as before pools existed; a 6-replica Kokoro pool
+        contributes up to 6, so pressure shedding can free a SINGLE
+        replica's VRAM instead of only ever thinking in whole-engine terms.
+
+        `exclude_instance_id` keeps admission from ever trying to free room
+        by unloading the very replica it's trying to load (irrelevant in
+        practice — a not-yet-loaded instance is never "loaded" — but cheap
+        insurance, same as the pre-pools `exclude` parameter it replaces).
+
+        `exclude_engine_id` is the one that actually matters for pools:
+        `_vram_admit_instance` passes the TARGET's own engine id here, not
+        just its instance id, so admitting one Kokoro replica can NEVER
+        free room by unloading a SIBLING Kokoro replica — same-engine
+        replicas are mutually coresident with each other by construction
+        (see the module docstring), and that has to hold for the VRAM
+        governor's own internal LRU-freeing, not just for the separate
+        cross-engine eviction step in `_acquire_instance`. Pressure
+        shedding (`_shed_for_pressure`) passes neither — it isn't admitting
+        anything, it's freeing VRAM for some OTHER process, and any loaded
+        instance of any engine is fair game.
+
+        Returns `None` when nothing is eligible (nothing loaded anywhere,
+        or every loaded instance is mid-`synthesize()`)."""
+        candidates: list[tuple[float, EngineConfig, EngineInstance]] = []
         for cfg in self.configs.values():
-            if cfg.id == exclude:
+            if cfg.id == exclude_engine_id:
                 continue
-            status = self._cache.get(cfg.id)
-            if not status or not status.get("loaded"):
-                continue
-            if self._inflight_synth.get(cfg.id, 0) > 0:
-                continue
-            candidates.append((self._last_activity.get(cfg.id, 0.0), cfg))
+            for inst in self._pool(cfg):
+                if inst.instance_id == exclude_instance_id:
+                    continue
+                status = inst.cache
+                if not status or not status.get("loaded"):
+                    continue
+                if self._inflight_synth.get(inst.instance_id, 0) > 0:
+                    continue
+                candidates.append((self._last_activity.get(inst.instance_id, 0.0), cfg, inst))
         if not candidates:
             return None
         candidates.sort(key=lambda t: t[0])
-        return candidates[0][1]
+        _, cfg, inst = candidates[0]
+        return cfg, inst
 
-    async def _vram_admit(self, target: EngineConfig) -> bool:
-        """Called from `acquire()` right before a cold `/load` of `target`
-        — refuses admission (returning `False`) if loading it would push
-        the card's used VRAM over budget even after unloading idle engines
-        to make room. Must be called with `self._lock` already held (it
-        unloads via `_unload_and_wait` directly, not `unload()`, to avoid
-        re-entering the lock)."""
+    async def _vram_admit_instance(self, cfg: EngineConfig, instance: EngineInstance) -> bool:
+        """Called from `_acquire_instance` right before a cold `/load` of
+        `instance` — refuses admission (returning `False`) if loading it
+        would push the card's used VRAM over budget even after unloading
+        idle instances of OTHER engines (per `_lru_unloadable_instance`,
+        `exclude_engine_id=cfg.id` — see that method's docstring for why a
+        sibling replica of `cfg` itself is never a valid eviction target
+        here) to make room. Must be called with `self._lock` already held
+        (it unloads via `_unload_instance_and_wait` directly, not
+        `unload_instance()`, to avoid re-entering the lock) — same
+        contract as the pre-pools `_vram_admit` this replaces."""
         if self.vram_reader is None:
             return True
         usage = self._read_vram()
         if usage is None:
             return True  # governor disabled -- never block a load
         budget = self._budget_mb()
-        expected = self._expected_for(target.id)
+        expected = self._expected_for(instance.instance_id)
 
-        victim = self._lru_unloadable_engine(exclude=target.id)
+        victim = self._lru_unloadable_instance(exclude_instance_id=instance.instance_id, exclude_engine_id=cfg.id)
         while usage.used_mb + expected > budget and victim is not None:
+            victim_cfg, victim_inst = victim
             logger.info(
                 "VRAM admission for %r needs room (used=%.0f expected=%.0f budget=%.0f) "
                 "-- unloading idle %r first",
-                target.id, usage.used_mb, expected, budget, victim.id,
+                instance.instance_id, usage.used_mb, expected, budget, victim_inst.instance_id,
             )
-            await self._unload_and_wait(victim)
-            self._last_activity.pop(victim.id, None)
+            await self._unload_instance_and_wait(victim_inst, victim_cfg)
+            self._last_activity.pop(victim_inst.instance_id, None)
             await self._publish_governor_action(
-                victim.id, f"unloaded to make room for {target.display_name}"
+                victim_cfg.id, f"unloaded to make room for {cfg.display_name}"
             )
             usage = self._read_vram()
             if usage is None:
                 return True
             budget = self._budget_mb()
-            victim = self._lru_unloadable_engine(exclude=target.id)
+            victim = self._lru_unloadable_instance(exclude_instance_id=instance.instance_id, exclude_engine_id=cfg.id)
 
         if usage.used_mb + expected <= budget:
-            self._vram_wait_reason.pop(target.id, None)
+            self._vram_wait_reason.pop(instance.instance_id, None)
             return True
 
         free_mb = max(budget - usage.used_mb, 0.0)
         reason = f"waiting for VRAM (need {expected:.0f} MB, {free_mb:.0f} MB free)"
-        self._vram_wait_reason[target.id] = reason
-        logger.warning("VRAM admission refused for %r: %s", target.id, reason)
-        await self._publish_governor_action(target.id, reason)
+        self._vram_wait_reason[instance.instance_id] = reason
+        logger.warning("VRAM admission refused for %r: %s", instance.instance_id, reason)
+        await self._publish_governor_action(cfg.id, reason)
         return False
 
     async def _vram_governor_loop(self) -> None:
@@ -512,11 +800,13 @@ class EngineManager:
 
     async def _shed_for_pressure(self, budget: float) -> None:
         """`used_total > budget` right now (e.g. a game just started) --
-        unloads loaded engines LRU-first until back under budget or
-        nothing eligible is left. If even unloading everything isn't
-        enough, some OTHER process alone exceeds the budget: sets
-        `vram_pressure = True` (read by `Scheduler` to pause dispatch)
-        rather than looping forever."""
+        unloads loaded INSTANCES (any engine's, any replica) LRU-first
+        until back under budget or nothing eligible is left -- freeing a
+        single Kokoro replica's ~1.2GB is a real, useful partial step now,
+        not just an all-or-nothing per-engine unload. If even unloading
+        everything isn't enough, some OTHER process alone exceeds the
+        budget: sets `vram_pressure = True` (read by `Scheduler` to pause
+        dispatch) rather than looping forever."""
         async with self._lock:
             while True:
                 usage = self._read_vram()
@@ -524,7 +814,7 @@ class EngineManager:
                     return
                 if usage.used_mb <= budget:
                     return
-                victim = self._lru_unloadable_engine()
+                victim = self._lru_unloadable_instance()
                 if victim is None:
                     self.vram_pressure = True
                     logger.warning(
@@ -532,11 +822,12 @@ class EngineManager:
                         "-- pausing synthesis", usage.used_mb, budget,
                     )
                     return
+                victim_cfg, victim_inst = victim
                 reason = f"unloaded to keep {self.vram_reserve_mb / 1024:.1f} GB free for other apps"
-                logger.warning("VRAM pressure: unloading %r (%s)", victim.id, reason)
-                await self._unload_and_wait(victim)
-                self._last_activity.pop(victim.id, None)
-                await self._publish_governor_action(victim.id, reason)
+                logger.warning("VRAM pressure: unloading %r (%s)", victim_inst.instance_id, reason)
+                await self._unload_instance_and_wait(victim_inst, victim_cfg)
+                self._last_activity.pop(victim_inst.instance_id, None)
+                await self._publish_governor_action(victim_cfg.id, reason)
 
     async def stop(self) -> None:
         # Bounded waits: cancelling a task blocked in a running getaddrinfo
@@ -573,16 +864,21 @@ class EngineManager:
             await self.unload_all()
 
     async def unload_all(self) -> None:
-        """Unloads every currently-loaded engine, coresident included —
-        the "paused"/gaming-now switch, and available standalone for any
-        future caller that needs a hard "give the GPU back now"."""
+        """Unloads every currently-loaded engine, coresident included, EVERY
+        replica of it — the "paused"/gaming-now switch, and available
+        standalone for any future caller that needs a hard "give the GPU
+        back now". `_refresh(cfg)` (not a per-instance refresh) up front
+        when nothing's cached yet so every instance in the pool has a known
+        status before the loop below decides what to unload — matching the
+        pre-pools behavior of always having a real answer, not a guess,
+        the first time an engine is asked about."""
         async with self._lock:
             for cfg in self.configs.values():
-                status = self._cache.get(cfg.id)
-                if status is None:
-                    status = await self._refresh(cfg)
-                if status.get("loaded"):
-                    await self._unload_and_wait(cfg)
+                if self._cache.get(cfg.id) is None:
+                    await self._refresh(cfg)
+                for instance in self._pool(cfg):
+                    if instance.cache and instance.cache.get("loaded"):
+                        await self._unload_instance_and_wait(instance, cfg)
 
     async def _poll_once(self) -> None:
         for cfg in self.configs.values():
@@ -590,7 +886,15 @@ class EngineManager:
 
     # -- status --------------------------------------------------------
 
-    async def _fetch_status(self, cfg: EngineConfig) -> dict[str, Any]:
+    async def _fetch_instance_status(self, instance: EngineInstance, cfg: EngineConfig) -> dict[str, Any]:
+        """One replica's own `/health` + `/info` + `/voices`, merged into a
+        single dict — byte-for-byte the pre-pools `_fetch_status`, just
+        against `instance.url` instead of assuming `cfg.url` is the only
+        URL an engine id could mean. `id` in the returned dict is still the
+        bare ENGINE id (`cfg.id`), not `instance.instance_id` — this dict
+        is what `_merge_instances` folds into the per-engine merged cache
+        (`EngineManager._cache`), which has always been keyed and tagged by
+        engine id for `GET /api/engines`'s consumers."""
         base: dict[str, Any] = dict(
             id=cfg.id,
             display_name=cfg.display_name,
@@ -599,9 +903,9 @@ class EngineManager:
         )
         try:
             health_r, info_r, voices_r = await asyncio.gather(
-                self._client.get(f"{cfg.url}/health"),
-                self._client.get(f"{cfg.url}/info"),
-                self._client.get(f"{cfg.url}/voices"),
+                self._client.get(f"{instance.url}/health"),
+                self._client.get(f"{instance.url}/info"),
+                self._client.get(f"{instance.url}/voices"),
             )
             health_r.raise_for_status()
             info_r.raise_for_status()
@@ -657,8 +961,39 @@ class EngineManager:
             "voices": [v.model_dump() for v in voices],
         }
 
-    async def _refresh(self, cfg: EngineConfig) -> dict[str, Any]:
-        status = await self._fetch_status(cfg)
+    async def _refresh_instance(self, instance: EngineInstance, cfg: EngineConfig) -> dict[str, Any]:
+        """Fetches and caches ONE replica's own status (`instance.cache`),
+        with no effect on the per-engine merged cache — callers that need
+        the merged view refreshed too (i.e. almost everyone) want `_refresh`
+        or `_refresh_instance_and_remerge` instead. Split out so `_refresh`
+        can fan the HTTP round-trips for a whole pool out concurrently
+        (`asyncio.gather`) rather than serially."""
+        instance.cache = await self._fetch_instance_status(instance, cfg)
+        return instance.cache
+
+    async def _refresh_instance_and_remerge(self, instance: EngineInstance, cfg: EngineConfig) -> dict[str, Any]:
+        """`_refresh_instance` + `_recompute_merged` — used by the
+        acquire/load/unload paths that only need ONE specific replica's
+        status updated (they already know which one they care about) but
+        must still keep the bare-engine-id merged cache (`catalog()`/`GET
+        /api/engines`) truthful and publishing change events, exactly as
+        every acquire/load/unload round-trip did before pools existed.
+        Returns the ONE instance's own status (not the merged dict) since
+        callers here are checking things like "is THIS replica warm yet",
+        not "is the engine as a whole usable"."""
+        status = await self._refresh_instance(instance, cfg)
+        await self._recompute_merged(cfg)
+        return status
+
+    async def _recompute_merged(self, cfg: EngineConfig) -> dict[str, Any]:
+        """Recomputes `cfg.id`'s merged status from its instances' CURRENT
+        `.cache` values (no HTTP calls) and republishes `engine.status` if
+        it changed — the change-detection/recovery-listener logic that used
+        to live directly in `_refresh` before there was a merge step to
+        separate out. Called after any per-instance state change (a load,
+        an unload, a targeted refresh) so the merged view never lags behind
+        by more than that one instance's own update."""
+        status = self._merge_instances(cfg, self._pool(cfg))
         async with self._cache_lock:
             prev = self._cache.get(cfg.id)
             self._cache[cfg.id] = status
@@ -670,6 +1005,69 @@ class EngineManager:
             if prev_availability in ("unreachable", "error") and new_availability not in ("unreachable", "error"):
                 self._fire_recovery_listeners(cfg.id)
         return status
+
+    def _merge_instances(self, cfg: EngineConfig, instances: list[EngineInstance]) -> dict[str, Any]:
+        """Folds a pool's per-instance status dicts (`inst.cache` for each,
+        as produced by `_fetch_instance_status`) into the ONE merged dict
+        `GET /api/engines`/`catalog()`/`get_status()` have always returned
+        per engine id. For a pool of size 1 this reproduces that single
+        instance's dict EXACTLY (see the per-field reasoning below) — the
+        whole point of Phase 1 being behavior-preserving for every engine
+        that isn't Kokoro (and for Kokoro's own replica 0 against anything
+        that only ever looks at the merged view).
+
+        Field-by-field:
+          - Everything not listed below (`availability`, `error`,
+            `error_detail`, `device`, `progress`, `max_chars`,
+            `supports_speed`, `timing_source`, `voice_kind`,
+            `sample_rate`, `license`, `languages`, `voices`) comes from the
+            single "best" instance — the one with the lowest `_AVAILABILITY_
+            RANK` (ties broken by lowest index, since `min()` over a
+            list is stable) — on the theory that a caller asking "is this
+            engine usable" only needs ONE working replica's answer, and
+            reporting one replica's real voices/capabilities beats trying
+            to reconcile N sets that are the same model anyway.
+          - `loaded`/`warm`: `True` if ANY instance is (see
+            `_merge_tristate`) — the engine as a whole is "doing something"
+            the moment one replica is.
+          - `vram_used_mb`: summed across every REACHABLE instance's own
+            reading (unreachable ones contribute nothing, matching how a
+            single unreachable instance reports `None` rather than 0) --
+            this is the pool's total footprint, which is what `vram_
+            status()`'s budget math and `GET /api/gpu` want (see that
+            method's own docstring for why it recomputes this from
+            per-instance data directly rather than reusing this field)."""
+        statuses = [inst.cache for inst in instances if inst.cache is not None]
+        if not statuses:
+            # Nothing has ever been fetched for any instance in this pool
+            # yet -- shouldn't happen via `_refresh`/`_refresh_instance_and_
+            # remerge` (both fetch before merging) but keeps this total.
+            statuses = [
+                {
+                    "id": cfg.id, "display_name": cfg.display_name, "coresident": cfg.coresident,
+                    "default_voice": cfg.default_voice, "availability": "unreachable",
+                    "error": UNREACHABLE_ERROR, "error_detail": None, "loaded": None, "warm": None,
+                    "device": None, "vram_used_mb": None, "progress": None, "max_chars": None,
+                    "supports_speed": None, "timing_source": None, "voice_kind": None,
+                    "sample_rate": None, "license": None, "languages": [], "voices": [],
+                }
+            ]
+        best = min(statuses, key=lambda s: _AVAILABILITY_RANK.get(s["availability"], 99))
+        merged = dict(best)
+        merged["loaded"] = _merge_tristate([s.get("loaded") for s in statuses])
+        merged["warm"] = _merge_tristate([s.get("warm") for s in statuses])
+        reachable_vrams = [s.get("vram_used_mb") for s in statuses if s.get("availability") != "unreachable"]
+        merged["vram_used_mb"] = sum(v or 0.0 for v in reachable_vrams) if reachable_vrams else None
+        return merged
+
+    async def _refresh(self, cfg: EngineConfig) -> dict[str, Any]:
+        """Refreshes EVERY instance in `cfg.id`'s pool concurrently and
+        recomputes/republishes the merged status. For a pool of size 1 this
+        is exactly the pre-pools `_refresh`: one fetch, one merge (which is
+        just that fetch's own dict — see `_merge_instances`), one publish
+        if it changed."""
+        await asyncio.gather(*(self._refresh_instance(inst, cfg) for inst in self._pool(cfg)))
+        return await self._recompute_merged(cfg)
 
     def get_cached(self, engine_id: str) -> dict[str, Any] | None:
         return self._cache.get(engine_id)
@@ -755,74 +1153,200 @@ class EngineManager:
     # -- arbitration ---------------------------------------------------
 
     async def acquire(self, engine_id: str) -> None:
-        """Ensures `engine_id` is loaded and warm, unloading every other
-        loaded non-coresident engine first. Cheap (a status refresh + no
-        HTTP `/load`) if the target is already loaded and warm."""
+        """Ensures `engine_id`'s REPLICA 0 is loaded and warm, unloading
+        every other loaded non-coresident engine's ENTIRE pool first. Cheap
+        (a status refresh + no HTTP `/load`) if replica 0 is already loaded
+        and warm. This is exactly `acquire_instance(engine_id)` — a bare
+        engine id always names replica 0 (`EngineInstance.instance_id` for
+        index 0) — kept as its own method because it's what `Scheduler`
+        and every other pre-M12 caller already calls and must keep
+        compiling/behaving identically against; see the module docstring's
+        "Replica pools" section for why Kokoro's other 5 replicas are
+        entirely invisible through this call."""
         cfg = self.configs.get(engine_id)
         if cfg is None:
             raise KeyError(f"unknown engine {engine_id!r}")
+        await self._acquire_instance(cfg, self._primary(cfg))
 
+    async def acquire_instance(self, instance_id: str) -> None:
+        """Pool-aware counterpart of `acquire()` — ensures the SPECIFIC
+        replica `instance_id` (as named by `list_instances()`/`acquire_
+        any()`) is loaded and warm. Same cross-engine eviction rule as
+        `acquire()` (every OTHER non-coresident engine's whole pool gets
+        unloaded first) but — unlike those — this replica's OWN siblings in
+        the same engine's pool are never touched: they're mutually
+        coresident with each other by construction (same model, same
+        image), regardless of what `coresident` says in `engines.yaml`
+        (which is only ever about competition between DIFFERENT engines).
+        Not called by anything in Phase 1 — Phase 2's dispatch redesign is
+        the first real caller."""
+        cfg, instance = self._resolve_instance(instance_id)
+        await self._acquire_instance(cfg, instance)
+
+    async def acquire_any(self, engine_id: str) -> str:
+        """Pool-aware "give me A working instance, I don't care which"
+        entry point for Phase 2's dispatcher: prefers an already-warm
+        replica if the pool has one (no `/load` round trip, picking
+        whichever has been idle longest among the warm ones — a simple
+        least-recently-used default; Phase 2 owns real dispatch policy and
+        may prefer picking by current queue depth instead once it has one),
+        else tries loading each replica in index order until one is
+        admitted by the VRAM governor. Returns the acquired instance_id, to
+        pass straight to `synthesize_instance`. Raises `EngineVramWaitError`
+        (same as `acquire`/`acquire_instance`) only if EVERY replica was
+        refused admission."""
+        cfg = self.configs.get(engine_id)
+        if cfg is None:
+            raise KeyError(f"unknown engine {engine_id!r}")
+        instances = self._pool(cfg)
+
+        # Fast path under the SAME arbitration lock `_acquire_instance` uses
+        # -- without it, "pick a warm instance" and "some other coroutine's
+        # `unload_instance` on that very instance" could interleave, handing
+        # back an instance_id that's no longer actually warm by the time
+        # the caller uses it.
         async with self._lock:
-            status = await self._refresh(cfg)
+            for inst in instances:
+                if inst.cache is None:
+                    await self._refresh_instance(inst, cfg)
+            warm = [inst for inst in instances if inst.cache and inst.cache.get("warm")]
+            if warm:
+                warm.sort(key=lambda inst: self._last_activity.get(inst.instance_id, 0.0))
+                chosen = warm[0]
+                self.note_activity(chosen.instance_id)
+                return chosen.instance_id
+
+        last_exc: EngineVramWaitError | None = None
+        for inst in instances:
+            try:
+                await self._acquire_instance(cfg, inst)
+                return inst.instance_id
+            except EngineVramWaitError as exc:
+                last_exc = exc
+        assert last_exc is not None
+        raise last_exc
+
+    async def _acquire_instance(self, cfg: EngineConfig, instance: EngineInstance) -> None:
+        """Shared implementation behind `acquire()`/`acquire_instance()`/
+        `acquire_any()` — the only place that performs the cross-engine
+        eviction step, so every entry point gets the identical rule: unload
+        every OTHER non-coresident engine's whole pool (never THIS engine's
+        own other replicas — see `acquire_instance`'s docstring), then run
+        VRAM admission, then `/load` if admitted."""
+        async with self._lock:
+            status = await self._refresh_instance_and_remerge(instance, cfg)
             if status.get("warm") and status.get("availability") not in ("unreachable", "error"):
-                self.note_activity(engine_id)
+                self.note_activity(instance.instance_id)
                 return
 
             for other_id, other_cfg in self.configs.items():
-                if other_id == engine_id or other_cfg.coresident:
+                if other_id == cfg.id or other_cfg.coresident:
                     continue
-                other_status = self._cache.get(other_id) or await self._refresh(other_cfg)
-                if other_status.get("loaded"):
-                    await self._unload_and_wait(other_cfg)
+                for other_inst in self._pool(other_cfg):
+                    other_status = other_inst.cache
+                    if other_status is None:
+                        other_status = await self._refresh_instance(other_inst, other_cfg)
+                    if other_status.get("loaded"):
+                        await self._unload_instance_and_wait(other_inst, other_cfg)
+                await self._recompute_merged(other_cfg)
 
-            if not await self._vram_admit(cfg):
-                raise EngineVramWaitError(self._vram_wait_reason.get(engine_id, "waiting for VRAM"))
+            if not await self._vram_admit_instance(cfg, instance):
+                raise EngineVramWaitError(self._vram_wait_reason.get(instance.instance_id, "waiting for VRAM"))
 
-            await self._load_and_wait(cfg)
-            self.note_activity(engine_id)
+            await self._load_instance_and_wait(instance, cfg)
+            self.note_activity(instance.instance_id)
 
     async def unload(self, engine_id: str) -> None:
+        """Unloads `engine_id`'s replica 0 only — see `acquire()`'s
+        docstring for why that's "the" instance a bare engine id means.
+        Exactly `unload_instance(engine_id)`."""
         cfg = self.configs.get(engine_id)
         if cfg is None:
             raise KeyError(f"unknown engine {engine_id!r}")
         async with self._lock:
-            await self._unload_and_wait(cfg)
+            await self._unload_instance_and_wait(self._primary(cfg), cfg)
 
-    async def _unload_and_wait(self, cfg: EngineConfig, timeout: float = UNLOAD_TIMEOUT_S) -> None:
+    async def unload_instance(self, instance_id: str) -> None:
+        """Pool-aware counterpart of `unload()` — unloads exactly the named
+        replica, leaving every sibling in its pool untouched."""
+        cfg, instance = self._resolve_instance(instance_id)
+        async with self._lock:
+            await self._unload_instance_and_wait(instance, cfg)
+
+    async def _unload_instance_and_wait(
+        self, instance: EngineInstance, cfg: EngineConfig, timeout: float = UNLOAD_TIMEOUT_S
+    ) -> None:
         try:
-            await self._client.post(f"{cfg.url}/unload")
+            await self._client.post(f"{instance.url}/unload")
         except httpx.HTTPError as exc:
-            logger.warning("unload request to %s failed: %s", cfg.id, exc)
+            logger.warning("unload request to %s failed: %s", instance.instance_id, exc)
             return
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            status = await self._refresh(cfg)
+            status = await self._refresh_instance_and_remerge(instance, cfg)
             if not status.get("loaded"):
                 return
             await asyncio.sleep(LOAD_POLL_INTERVAL_S)
-        logger.warning("timed out waiting for %s to unload", cfg.id)
+        logger.warning("timed out waiting for %s to unload", instance.instance_id)
 
-    async def _load_and_wait(self, cfg: EngineConfig, timeout: float = LOAD_TIMEOUT_S) -> None:
+    async def _load_instance_and_wait(
+        self, instance: EngineInstance, cfg: EngineConfig, timeout: float = LOAD_TIMEOUT_S
+    ) -> None:
         try:
-            await self._client.post(f"{cfg.url}/load")
+            await self._client.post(f"{instance.url}/load")
         except httpx.HTTPError as exc:
-            raise EngineUnreachableError(f"could not reach engine {cfg.id!r} to load it: {exc}") from exc
+            raise EngineUnreachableError(
+                f"could not reach engine {cfg.id!r} ({instance.instance_id}) to load it: {exc}"
+            ) from exc
 
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            status = await self._refresh(cfg)
+            status = await self._refresh_instance_and_remerge(instance, cfg)
             if status.get("warm"):
                 # Refine the admission table's estimate for next time from
-                # what this engine actually reported using once loaded --
+                # what THIS REPLICA actually reported using once loaded --
                 # the static `DEFAULT_EXPECTED_VRAM_MB`/engines.yaml value
                 # is only ever a starting guess (see the module docstring).
                 if status.get("vram_used_mb") is not None:
-                    self._expected_vram_mb[cfg.id] = float(status["vram_used_mb"])
+                    self._expected_vram_mb[instance.instance_id] = float(status["vram_used_mb"])
                 return
             if status.get("availability") == "error":
                 raise EngineUnreachableError(f"engine {cfg.id!r} failed to load: {status.get('error')}")
             await asyncio.sleep(LOAD_POLL_INTERVAL_S)
         raise EngineUnreachableError(f"engine {cfg.id!r} did not warm up within {timeout}s")
+
+    # -- discovery (Phase 2 dispatch surface) -----------------------------
+
+    async def list_instances(self, engine_id: str) -> list[dict[str, Any]]:
+        """One entry per replica in `engine_id`'s pool (a non-replicated
+        engine returns a single-element list) — cached values, filled on
+        demand for any instance not polled yet, same convention as
+        `catalog()`/`get_status()`. Unlike those, each entry here is that
+        ONE replica's OWN `availability`/`loaded`/`warm`/`vram_used_mb`,
+        not a merged view — exactly what a Phase 2 dispatcher needs to
+        decide "is this specific one free right now", which the merged
+        per-engine view can't express once a pool has more than one
+        instance. `instance_id` here is what `acquire_instance`/
+        `synthesize_instance`/`unload_instance` take."""
+        cfg = self.configs.get(engine_id)
+        if cfg is None:
+            raise KeyError(f"unknown engine {engine_id!r}")
+        out = []
+        for inst in self._pool(cfg):
+            status = inst.cache
+            if status is None:
+                status = await self._refresh_instance(inst, cfg)
+            out.append(
+                {
+                    "instance_id": inst.instance_id,
+                    "url": inst.url,
+                    "availability": status.get("availability"),
+                    "loaded": status.get("loaded"),
+                    "warm": status.get("warm"),
+                    "vram_used_mb": status.get("vram_used_mb"),
+                }
+            )
+        return out
 
     # -- synthesis -------------------------------------------------------
 
@@ -834,29 +1358,59 @@ class EngineManager:
         speed: float = 1.0,
         seed: int | None = None,
     ) -> SynthesizeResponse:
+        """Synthesizes against `engine_id`'s replica 0 — see `acquire()`'s
+        docstring for why a bare engine id always means that instance.
+        Exactly `synthesize_instance(engine_id, ...)`."""
         cfg = self.configs.get(engine_id)
         if cfg is None:
             raise KeyError(f"unknown engine {engine_id!r}")
-        self.note_activity(engine_id)
-        # See the module docstring / `_lru_unloadable_engine` — the VRAM
-        # governor must never unload an engine while it's actually
+        return await self._synthesize_at(cfg.url, engine_id, text, voice, speed, seed)
+
+    async def synthesize_instance(
+        self,
+        instance_id: str,
+        text: str,
+        voice: str,
+        speed: float = 1.0,
+        seed: int | None = None,
+    ) -> SynthesizeResponse:
+        """Pool-aware counterpart of `synthesize()` — POSTs `/synthesize`
+        to the SPECIFIC replica `instance_id` names (from `list_instances()`
+        /`acquire_any()`/`acquire_instance()`), rather than resolving a bare
+        engine id to replica 0. Not called by anything in Phase 1."""
+        _cfg, instance = self._resolve_instance(instance_id)
+        return await self._synthesize_at(instance.url, instance_id, text, voice, speed, seed)
+
+    async def _synthesize_at(
+        self, url: str, instance_id: str, text: str, voice: str, speed: float, seed: int | None
+    ) -> SynthesizeResponse:
+        """Shared retry/in-flight-tracking body behind `synthesize()`/
+        `synthesize_instance()` — byte-for-byte the pre-pools `synthesize`,
+        parameterized over which URL to POST to and which instance_id's
+        bookkeeping (`_last_activity`/`_inflight_synth`) to update, so the
+        VRAM governor's "never unload something mid-synthesize" rule (see
+        `_lru_unloadable_instance`) applies to the right replica specifically,
+        not just the engine as a whole."""
+        self.note_activity(instance_id)
+        # See the module docstring / `_lru_unloadable_instance` — the VRAM
+        # governor must never unload an instance while it's actually
         # generating, so this window is tracked independent of
         # `_last_activity` (which only records the *timestamp* of last
         # activity, not whether one is in flight right now).
-        self._inflight_synth[engine_id] = self._inflight_synth.get(engine_id, 0) + 1
+        self._inflight_synth[instance_id] = self._inflight_synth.get(instance_id, 0) + 1
         try:
             payload = {"text": text, "voice": voice, "speed": speed, "seed": seed}
             last_exc: Exception | None = None
             for attempt in range(SYNTH_RETRIES):
                 try:
                     r = await self._client.post(
-                        f"{cfg.url}/synthesize", json=payload, timeout=httpx.Timeout(1800.0)
+                        f"{url}/synthesize", json=payload, timeout=httpx.Timeout(1800.0)
                     )
                     if r.status_code == 503:
-                        last_exc = EngineUnreachableError(f"engine {engine_id!r} busy/loading: {r.text}")
+                        last_exc = EngineUnreachableError(f"engine {instance_id!r} busy/loading: {r.text}")
                     else:
                         r.raise_for_status()
-                        self.note_activity(engine_id)
+                        self.note_activity(instance_id)
                         return SynthesizeResponse.model_validate(r.json())
                 except httpx.ConnectError as exc:
                     last_exc = exc
@@ -870,4 +1424,4 @@ class EngineManager:
             assert last_exc is not None
             raise last_exc
         finally:
-            self._inflight_synth[engine_id] -= 1
+            self._inflight_synth[instance_id] -= 1
