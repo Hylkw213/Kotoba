@@ -4,12 +4,28 @@
 # behind (see scripts/library-sync.sh). Counterpart of scripts/deploy.sh.
 #
 #   ./scripts/server-down.sh              # pull library, `just down` on the server
-#   ./scripts/server-down.sh --poweroff   # ...then power the server off
+#   ./scripts/server-down.sh --poweroff   # ...then suspend the server (see below)
 #   ./scripts/server-down.sh --no-library # skip the library pull
+#
+# --poweroff is a misnomer kept for backward compatibility (`just server-down
+# -- --poweroff` muscle memory) -- as of 2026-09-25 arch-server is
+# deliberately set up to SUSPEND (systemctl suspend, S3) rather than power
+# off on every path, including a literal `poweroff` typed on the box itself
+# (see ~/aldea/tailscale/README.md's "Sleeping arch-server instead of
+# shutting it down" / "Making poweroff itself suspend instead" sections for
+# the full story -- short version: a real power-off, after sitting off for
+# many hours, sometimes didn't come back with Wake-on-LAN; suspend keeps
+# standby power to the NIC the whole time, wakes in ~20-60s, and still cuts
+# draw to a few watts). This script no longer runs `systemctl poweroff`
+# itself -- it hands off to the tailscale repo's own `server-sleep.sh`,
+# which already solved a real race between the ssh connection and the
+# suspend freeze (see that repo's README) rather than re-solving it here.
 #
 # Overridable via env (see deploy.sh / library-sync.sh for the rest):
 #   KOTOBA_SERVER       ssh host        (default you@build-host)
 #   KOTOBA_SERVER_DIR   repo path there (default aldea/Kotoba)
+#   KOTOBA_SLEEP_CMD     command for --poweroff
+#                       (default ~/aldea/tailscale/scripts/server-sleep.sh)
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -17,6 +33,7 @@ cd "$REPO_ROOT"
 
 SERVER="${KOTOBA_SERVER:-you@build-host}"
 SERVER_DIR="${KOTOBA_SERVER_DIR:-aldea/Kotoba}"
+SLEEP_CMD="${KOTOBA_SLEEP_CMD:-$HOME/aldea/tailscale/scripts/server-sleep.sh}"
 
 POWEROFF=0
 LIBRARY=1
@@ -26,7 +43,7 @@ for arg in "$@"; do
         --poweroff) POWEROFF=1 ;;
         --no-library) LIBRARY=0 ;;
         -h|--help)
-            sed -n '2,12p' "$0"
+            sed -n '2,28p' "$0"
             exit 0
             ;;
         *)
@@ -56,16 +73,9 @@ if [ "$POWEROFF" -eq 0 ]; then
     exit 0
 fi
 
-# NOPASSWD sudo exists on the server for `systemctl poweroff` only (see
-# ~/aldea/tailscale/README.md); fall back to an interactive prompt if not.
-echo "==> powering off $SERVER"
-if ! ssh_server "sudo -n systemctl poweroff" 2>/dev/null; then
-    ssh -t "$SERVER" "sudo systemctl poweroff"
+if [ ! -x "$SLEEP_CMD" ]; then
+    echo "FAIL: sleep command not found/executable: $SLEEP_CMD (set KOTOBA_SLEEP_CMD)" >&2
+    exit 1
 fi
-printf 'waiting for it to go down'
-for _ in $(seq 1 12); do
-    ssh -o BatchMode=yes -o ConnectTimeout=2 "$SERVER" true 2>/dev/null || { echo; echo "==> server is down. Wake + redeploy with: just deploy -- --wake"; exit 0; }
-    printf '.'; sleep 3
-done
-echo; echo "still answering after 36s — check it manually" >&2
-exit 1
+echo "==> suspending $SERVER ($SLEEP_CMD) -- redeploy wakes it: just deploy -- --wake"
+"$SLEEP_CMD"

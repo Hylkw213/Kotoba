@@ -346,8 +346,23 @@ Stopping is the mirror image:
 
 ```sh
 just server-down                 # `just down` on the server (stack off, box stays on)
-just server-down -- --poweroff   # ...and power the server off
+just server-down -- --poweroff   # ...and suspend the server (see below)
 ```
+
+`--poweroff` is a misnomer kept for muscle memory: as of 2026-09-25
+`arch-server` is deliberately set up to **suspend** (`systemctl suspend`,
+S3) rather than actually power off, on every path — including a literal
+`poweroff` typed on the box itself, which now gets silently redirected. A
+real power-off, after sitting off for many hours, sometimes didn't come
+back with Wake-on-LAN; suspend keeps the NIC's standby power live the whole
+time, wakes in well under a minute, and still cuts draw to a few watts.
+`scripts/server-down.sh` hands off to the tailscale repo's own
+`server-sleep.sh` for this rather than calling `systemctl` itself — see
+`~/aldea/tailscale/README.md`'s "Sleeping arch-server instead of shutting
+it down" section for the full story (and why suspending needs its own
+care: `systemctl suspend` blocks until the machine *wakes back up*, so
+that script detaches it from the ssh connection rather than waiting on it).
+`just deploy -- --wake` wakes it from either state.
 
 ### Running tests and workloads on the server
 

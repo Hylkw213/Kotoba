@@ -99,7 +99,8 @@ deploy *ARGS:
     ./scripts/deploy.sh {{ARGS}}
 
 # Stop the stack on the server after pulling the library folder back to
-# this laptop (`just server-down -- --poweroff` also powers it off).
+# this laptop (`just server-down -- --poweroff` also suspends it -- see
+# scripts/server-down.sh's header for why "poweroff" means suspend here).
 server-down *ARGS:
     ./scripts/server-down.sh {{ARGS}}
 
