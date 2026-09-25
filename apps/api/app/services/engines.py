@@ -73,19 +73,19 @@ M12 spec). Internally, every `EngineConfig` resolves to a *pool* —
 — and a non-replicated engine (everything except Kokoro today) simply has
 a pool of size 1.
 
-This is Phase 1 of two: `EngineManager` is pool-AWARE (VRAM admission/
-eviction reasons per instance, not per engine — see `_lru_unloadable_
-instance`/`_vram_admit_instance`), but nothing yet DISPATCHES across a
-pool. `Scheduler` and every other existing caller only ever calls the
-single-instance-shaped API (`acquire(engine_id)`, `synthesize(engine_id,
-...)`, `unload(engine_id)`) — exactly as they did before pools existed —
-and that API always resolves to replica 0 (`EngineInstance.instance_id ==
-engine_id` for index 0 by construction; see that class). So today, Kokoro's
-5 extra replicas just sit unloaded, invisible to everything but this
-module, until Phase 2's scheduler redesign actually reaches for them
-through the pool-aware surface below.
+Phase 1 made `EngineManager` pool-AWARE (VRAM admission/eviction reasons
+per instance, not per engine — see `_lru_unloadable_instance`/`_vram_
+admit_instance`) without anything yet DISPATCHING across a pool -- every
+caller still only used the single-instance-shaped API (`acquire(engine_
+id)`, `synthesize(engine_id, ...)`, `unload(engine_id)`), which always
+resolves to replica 0 (`EngineInstance.instance_id == engine_id` for
+index 0 by construction; see that class). Phase 2 (`Scheduler`, see
+`services/scheduler.py`'s module docstring) is the actual dispatcher: one
+instance ("the reserved instance", always replica 0) handles priority/
+position work, every other instance claims and drains one queued document
+at a time, through the pool-aware surface below.
 
-Pool-aware surface (for Phase 2, unused by anything in this phase):
+Pool-aware surface (built in Phase 1, driven by `Scheduler` since Phase 2):
   - `list_instances(engine_id)` — one status dict per replica (this
     replica's OWN loaded/warm/availability, not the merged view).
   - `acquire_instance(instance_id)` / `unload_instance(instance_id)` —
@@ -94,8 +94,11 @@ Pool-aware surface (for Phase 2, unused by anything in this phase):
     (bare engine id == replica 0's instance id).
   - `acquire_any(engine_id)` — picks a usable replica (an already-warm one
     if any, else the first that VRAM admission allows loading) and returns
-    which `instance_id` it acquired, for a dispatcher that doesn't care
-    which replica it gets, only that it gets one.
+    which `instance_id` it acquired, for a caller that doesn't care which
+    replica it gets, only that it gets one (not `Scheduler`'s own dispatch
+    path today -- it always knows exactly which instance_id it's targeting
+    -- but kept as the simple entry point for anything else that just
+    wants a working replica).
   - `synthesize_instance(instance_id, ...)` — `synthesize(engine_id, ...)`
     restricted to one named replica.
 
@@ -514,7 +517,7 @@ class EngineManager:
 
     async def _shared_idle_loop(self) -> None:
         """Background watchdog for `gpu_mode="shared"`: every `_shared_
-        idle_check_interval_s`, unloads any loaded engine (coresident or
+        idle_check_interval_s`, unloads any loaded REPLICA (coresident or
         not — see the `SHARED_IDLE_UNLOAD_S` comment) that's had no
         `acquire()`/`synthesize()` activity for `_shared_idle_unload_s`.
         A no-op outside "shared" mode ("full" leaves engines loaded per the
@@ -522,14 +525,18 @@ class EngineManager:
         everything via `set_gpu_mode` and `Scheduler` never dispatches a
         job that would reload one).
 
-        Phase 1 scope note: this watches/unloads via the bare-engine-id
-        `self._cache`/`self.unload(cfg.id)` surface, i.e. replica 0 only
-        (see the module docstring). Nothing in this phase ever loads a
-        Kokoro replica other than 0, so that's a no-op limitation today,
-        not a bug -- but Phase 2's dispatch redesign, once it actually
-        loads other replicas, will need to widen this to iterate
-        `list_instances(cfg.id)` instead of assuming one instance per
-        engine."""
+        M12 Phase 2 update (Phase 1 left this exact note): now iterates
+        every instance in `self._pool(cfg)`, not just replica 0 -- Phase 2's
+        scheduler DOES now load other Kokoro replicas (as background
+        instances, in "full" mode), so this needs to actually reach them.
+        In practice a background instance never gets loaded in "shared"
+        mode to begin with (`Scheduler._instance_loop` never dispatches to
+        one there — see `services/scheduler.py`'s module docstring), so
+        this mostly matters for a replica that was loaded while in "full"
+        mode and is still warm when the user switches to "shared" --
+        exactly the case "shared" (minimal footprint) needs to claw back.
+        Keyed by INSTANCE id throughout (`_last_activity`/`unload_
+        instance`), same convention as everywhere else in this module."""
         while True:
             try:
                 await asyncio.sleep(self._shared_idle_check_interval_s)
@@ -537,23 +544,26 @@ class EngineManager:
                     continue
                 now = time.monotonic()
                 for cfg in list(self.configs.values()):
-                    status = self._cache.get(cfg.id)
-                    if not status or not status.get("loaded"):
-                        continue
-                    # `setdefault`, not `.get(..., now)`: an engine found
-                    # loaded with no recorded activity yet (e.g. it was
-                    # already warm from before this process started, or
-                    # from a container-level `/load` outside `acquire()`)
-                    # gets its idle clock seeded HERE, once — a plain
-                    # `.get(..., now)` would instead read as "just active"
-                    # on every single check forever, never idle-unloading.
-                    last = self._last_activity.setdefault(cfg.id, now)
-                    if now - last > self._shared_idle_unload_s:
-                        logger.info(
-                            "gpu_mode=shared: unloading %r after %.0fs idle", cfg.id, self._shared_idle_unload_s
-                        )
-                        await self.unload(cfg.id)
-                        self._last_activity.pop(cfg.id, None)
+                    for instance in self._pool(cfg):
+                        status = instance.cache
+                        if not status or not status.get("loaded"):
+                            continue
+                        # `setdefault`, not `.get(..., now)`: an instance
+                        # found loaded with no recorded activity yet (e.g.
+                        # it was already warm from before this process
+                        # started, or from a container-level `/load`
+                        # outside `acquire()`) gets its idle clock seeded
+                        # HERE, once — a plain `.get(..., now)` would
+                        # instead read as "just active" on every single
+                        # check forever, never idle-unloading.
+                        last = self._last_activity.setdefault(instance.instance_id, now)
+                        if now - last > self._shared_idle_unload_s:
+                            logger.info(
+                                "gpu_mode=shared: unloading %r after %.0fs idle",
+                                instance.instance_id, self._shared_idle_unload_s,
+                            )
+                            await self.unload_instance(instance.instance_id)
+                            self._last_activity.pop(instance.instance_id, None)
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -854,14 +864,46 @@ class EngineManager:
         """Applies a new `gpu_mode` immediately (see `GpuMode` in
         `app/models.py`) — called from `PUT /api/settings`. `"paused"`
         unloads every loaded engine right away rather than waiting for the
-        scheduler to notice; `Scheduler._next_job` reads `self.gpu_mode`
-        fresh on every dispatch tick, so "shared"'s capped lookahead and
-        "full"'s return to unbounded prefetch also need no extra wiring
-        here — only a wake-up (see `Scheduler.wake_all_engines`, called by
+        scheduler to notice; `"shared"` similarly unloads every non-
+        reserved (background) replica right away (see `_unload_
+        background_instances`) rather than leaving it loaded for
+        `_shared_idle_loop`'s watchdog to eventually notice. `Scheduler.
+        _next_job` reads `self.gpu_mode` fresh on every dispatch tick, so
+        "shared"'s capped lookahead for the reserved instance and "full"'s
+        return to unbounded prefetch need no extra wiring here beyond
+        that — only a wake-up (see `Scheduler.wake_all_engines`, called by
         the same router handler) so it doesn't wait out `IDLE_POLL_S`."""
         self.gpu_mode = mode
         if mode == "paused":
             await self.unload_all()
+        elif mode == "shared":
+            await self._unload_background_instances()
+
+    async def _unload_background_instances(self) -> None:
+        """`gpu_mode="shared"`'s own proactive unload, the background-
+        instance counterpart of `unload_all` above (which "paused" already
+        uses to free the GPU synchronously rather than waiting for the
+        scheduler to notice). Before this, switching to "shared" left every
+        already-loaded background replica loaded for up to `_shared_idle_
+        unload_s` (~65s), relying entirely on `_shared_idle_loop`'s
+        watchdog to eventually claw it back -- meanwhile doing nothing
+        useful with that VRAM, since `Scheduler._instance_loop` never
+        dispatches to a background instance in "shared" mode at all (see
+        `services/scheduler.py`'s module docstring, `gpu_mode` paragraph).
+        "shared"'s whole point is minimal footprint, so it should reclaim
+        that VRAM the moment the mode is actually chosen, exactly like
+        "paused" does -- just scoped to non-reserved replicas (index != 0)
+        only, since the reserved instance is precisely the one "shared"
+        keeps working."""
+        async with self._lock:
+            for cfg in self.configs.values():
+                if self._cache.get(cfg.id) is None:
+                    await self._refresh(cfg)
+                for instance in self._pool(cfg):
+                    if instance.index == 0:
+                        continue
+                    if instance.cache and instance.cache.get("loaded"):
+                        await self._unload_instance_and_wait(instance, cfg)
 
     async def unload_all(self) -> None:
         """Unloads every currently-loaded engine, coresident included, EVERY
@@ -1178,8 +1220,9 @@ class EngineManager:
         coresident with each other by construction (same model, same
         image), regardless of what `coresident` says in `engines.yaml`
         (which is only ever about competition between DIFFERENT engines).
-        Not called by anything in Phase 1 — Phase 2's dispatch redesign is
-        the first real caller."""
+        `Scheduler._run_job` (M12 Phase 2) is the first real caller — one
+        call per dispatched chunk, against whichever instance_id that
+        chunk's job was built for (`_next_job`'s `key`)."""
         cfg, instance = self._resolve_instance(instance_id)
         await self._acquire_instance(cfg, instance)
 
@@ -1377,7 +1420,8 @@ class EngineManager:
         """Pool-aware counterpart of `synthesize()` — POSTs `/synthesize`
         to the SPECIFIC replica `instance_id` names (from `list_instances()`
         /`acquire_any()`/`acquire_instance()`), rather than resolving a bare
-        engine id to replica 0. Not called by anything in Phase 1."""
+        engine id to replica 0. `Scheduler._run_job` (M12 Phase 2) is the
+        first real caller."""
         _cfg, instance = self._resolve_instance(instance_id)
         return await self._synthesize_at(instance.url, instance_id, text, voice, speed, seed)
 

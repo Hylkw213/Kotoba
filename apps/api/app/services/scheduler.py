@@ -1,8 +1,10 @@
-"""The synthesis scheduler: one `asyncio.Task` per engine id, pulling from a
-*derived* queue (chunks lacking ready audio for their doc's active
-`(engine, voice, speed)`) — nothing is lost on restart since the queue is
-recomputed from `documents` + `chunk_audio` + the on-disk cache every tick,
-never persisted as its own list.
+"""The synthesis scheduler: one `asyncio.Task` per engine-pool INSTANCE (see
+"M12 Phase 2" below -- a bare engine id for a non-replicated engine, same
+as before that phase), pulling from a *derived* queue (chunks lacking
+ready audio for their doc's active `(engine, voice, speed)`) — nothing is
+lost on restart since the queue is recomputed from `documents` +
+`chunk_audio` + the on-disk cache every tick, never persisted as its own
+list.
 
 Priority, per the plan, the M3 brief, and the M11 generation-queue spec,
 in order:
@@ -30,6 +32,67 @@ means the whole book, so a book the user explicitly queued must not sit
 at 90% forever while several other queued books' front matter/footnotes
 (skipped by default) trickle along beside it. See `_next_job`'s per-tier
 candidate generators below for exactly how.
+
+M12 Phase 2: pool-aware dispatch across a replica pool
+--------------------------------------------------------
+An engine id can back onto more than one running container (see
+`services/engines.py`'s "Replica pools" section) -- today only Kokoro
+does. Each instance in that pool (`EngineInstance.instance_id` -- the
+bare engine id for replica 0, `f"{engine_id}#N"` for the rest) now runs
+its OWN dispatch loop (`_instance_loop`, one `asyncio.Task` each, kept in
+`_tasks`/`_background_tasks`), with its own concurrency budget
+(`ENGINE_CONCURRENCY`, applied per instance -- each replica is an
+independent process with its own G2P/GPU locks), its own dispatch backoff
+(`_engine_backoff_until`/`_delay`, now keyed by INSTANCE id -- see
+`_note_engine_unreachable`), and its own `_reserved`/`_wake` entry -- one
+instance being backed off or mid-synthesize never blocks another.
+
+The pool splits into exactly two roles, per the user's own framing of the
+policy ("keep one container reserved for whatever's playing, and use
+however many are left to generate multiple queued books in parallel"):
+
+  - The RESERVED instance is always replica 0 -- the only one with a host
+    port, and the one every pre-M12 test/tool/caller already assumes
+    exists. It tries tier 0 (priority) and tier 1 (position forward-fill)
+    FIRST on every dispatch slot, falling back to background work only
+    once neither has anything to offer, and re-checking both ahead of
+    every new slot after that -- so priority/position work is never stuck
+    waiting behind an already-dispatched background chunk (it just
+    doesn't preempt one already in flight, which is fine -- picking it up
+    next dispatch tick, same as pre-M12-Phase-2's single-stream loop, is
+    all the spec asks for). See `_instance_loop`'s docstring for exactly
+    what its fallback does in a pool of 1 (today's unmodified whole-queue
+    drain, byte-for-byte) versus a real multi-replica pool (claims one
+    queued doc at a time, same as every background instance).
+  - Every OTHER instance is a pure BACKGROUND instance: it claims exactly
+    one queued (`background_synthesis=1`, not currently playing) document
+    at a time (`_claim_next_document`/`_claimed_docs`) and drains ONLY
+    that document's own backlog + skipped chunks (`_next_job`'s
+    `assigned_doc_id` path) to completion before claiming the next one --
+    never priority, never position, never a second document at once (the
+    spec: "strictly one queued document per background instance"; one
+    document split across several idle replicas is a possible future
+    enhancement, explicitly out of scope here).
+
+`_claimed_docs` (doc_id -> the instance_id currently draining it) is the
+only cross-instance coordination this needs: the reserved instance's own
+background fallback (once pool_size > 1) and every `_claim_next_document`
+call both skip a document already claimed by someone else, so two
+instances can never end up dispatching the very same chunk under two
+separate `reserved` sets that have no visibility into each other. A claim
+is released the moment its document is exhausted (or permanently stuck on
+a failed chunk `_next_job` will never re-offer), gets deleted/dequeued out
+from under it, starts being played (the reserved instance takes over
+immediately), or its owning instance gets backed off (VRAM-governor
+eviction, unreachable container) -- see `_instance_loop`'s eviction-
+release handling -- so a shrinking pool never leaves a queued book frozen
+behind a replica that can't currently do anything, only slower (the
+spec's degradation requirement: "must never stall the queue, only slow it
+down").
+
+`gpu_mode="shared"` never dispatches to a background instance at all (see
+the `gpu_mode` paragraph below) -- that mode's whole point is minimal GPU
+footprint, the opposite of running extra replicas.
 
 Re-evaluated after every completed chunk (or on an explicit wake) so a seek
 retargets within one in-flight chunk's synth time.
@@ -113,7 +176,7 @@ SHARED_MODE_MAX_LOOKAHEAD = 2
 # engine came back.
 TRANSIENT_ERROR_PREFIX = "[transient] "
 
-# Per-engine dispatch backoff (capped exponential) applied by `_engine_loop`
+# Per-instance dispatch backoff (capped exponential) applied by `_instance_loop`
 # after an unreachable/erroring engine failure — see `_note_engine_
 # unreachable`. Keeps a dead container from being hammered with a fresh
 # `/load` + `/synthesize` attempt every dispatch tick (the observed live
@@ -282,7 +345,20 @@ class Scheduler:
         self.bus = bus
         self.engines = engines
 
+        # Keyed by bare engine id -- the RESERVED instance's (replica 0's)
+        # dispatch task. Unchanged shape/key from before M12 Phase 2 on
+        # purpose: every existing caller/test that does `engine_id in
+        # sched._tasks` keeps working unmodified. Every OTHER instance's
+        # task (a pool-backed engine's background replicas) lives in
+        # `_background_tasks` instead, keyed by instance_id -- see
+        # `_ensure_engine_task`/`_instance_loop`.
         self._tasks: dict[str, asyncio.Task] = {}
+        self._background_tasks: dict[str, asyncio.Task] = {}
+        # `_wake`/`_reserved` below are keyed by INSTANCE id now (M12 Phase
+        # 2) -- for replica 0 (`EngineInstance.instance_id` == the bare
+        # engine id), that's exactly the same key every pre-Phase-2
+        # caller/test already uses, so nothing keyed off a bare "kokoro"
+        # id anywhere in this file or its tests needs to change.
         self._wake: dict[str, asyncio.Event] = {}
         self._priority: dict[str, list[str]] = {}  # doc_id -> chunk_ids, most-recent-first
         # doc_id -> time.monotonic() of the last priority()/resume() -- the
@@ -294,7 +370,18 @@ class Scheduler:
         # a doc that actually has a live priority list -- see
         # `_chunk_by_id`), invalidated in lockstep with `_doc_cache`.
         self._chunk_by_id_cache: dict[str, dict[str, dict[str, Any]]] = {}
-        self._reserved: dict[str, set[tuple]] = {}  # engine_id -> in-flight job keys
+        self._reserved: dict[str, set[tuple]] = {}  # instance_id -> in-flight job keys
+        # M12 Phase 2: doc_id -> the instance_id currently draining it as
+        # its background instance (or the reserved instance, once its own
+        # fallback claims one too -- see `_instance_loop`'s docstring).
+        # The ONLY cross-instance coordination `_claim_next_document`/
+        # `_next_job`'s whole-queue fallback path need to never dispatch
+        # the same chunk from two instances at once -- see the module
+        # docstring's "M12 Phase 2" section. Always empty for a pool of 1
+        # (nothing ever calls `_claim_next_document`), which is exactly
+        # what makes that case behave byte-identically to before this
+        # phase.
+        self._claimed_docs: dict[str, str] = {}
         # Chunk keys (doc_id, chunk_id, engine_id, voice_id, speed) already
         # confirmed `"ready"` by `audio_store.status()` — memoizes the
         # per-chunk disk stat+JSON-parse `_next_job` would otherwise redo
@@ -306,7 +393,7 @@ class Scheduler:
         self._deleted_docs: set[str] = set()
         self._stopping = False
         # Per-engine dispatch backoff — see `_note_engine_unreachable`/
-        # `reset_failed_for_engine` and `_engine_loop`'s use of these.
+        # `reset_failed_for_engine` and `_instance_loop`'s use of these.
         self._engine_backoff_until: dict[str, float] = {}
         self._engine_backoff_delay: dict[str, float] = {}
         # Per-chunk re-arm bookkeeping for `_maybe_rearm_transient_failures`
@@ -379,7 +466,7 @@ class Scheduler:
         self._stopping = True
         for ev in self._wake.values():
             ev.set()
-        tasks = list(self._tasks.values())
+        tasks = list(self._tasks.values()) + list(self._background_tasks.values())
         for t in tasks:
             t.cancel()
         if tasks:
@@ -483,10 +570,21 @@ class Scheduler:
         self._playing.pop(doc_id, None)
         self._evict_deleted_docs()
         self.invalidate_doc(doc_id)
-        # Clear any reserved jobs for this doc (so _next_job won't re-add them)
-        for engine_id, reserved in self._reserved.items():
+        # Clear any reserved jobs for this doc (so _next_job won't re-add
+        # them), across every instance (`_reserved` is keyed by instance_id
+        # since M12 Phase 2 -- iterating `.items()` and ignoring the key
+        # still reaches every one of them, same as before).
+        for _instance_id, reserved in self._reserved.items():
             to_remove = {k for k in reserved if k[0] == doc_id}
             reserved -= to_remove
+        # Also release any M12 Phase 2 background-instance claim on this
+        # doc -- `stop_document` can fire mid-drain (a delete while a
+        # background instance owns it), and a stale claim on a doc that's
+        # about to vanish from `_docs_for_engine` (soft-deleted) would
+        # otherwise sit in `_claimed_docs` until that instance's own next
+        # idle check notices `_next_job_for_claimed_doc` returns `None`
+        # (harmless, but no reason to wait for it).
+        self._claimed_docs.pop(doc_id, None)
 
     def resume_document(self, doc_id: str) -> None:
         """Reverses `stop_document`'s permanent-deletion mark for a document
@@ -529,9 +627,33 @@ class Scheduler:
         recovery and that idle-poll-based one are two paths to the same
         outcome (a transiently-failed chunk becoming pending again), and a
         chunk resurrected via this path should start its re-arm round
-        count fresh if it ever fails again."""
-        self._engine_backoff_delay.pop(engine_id, None)
-        self._engine_backoff_until.pop(engine_id, None)
+        count fresh if it ever fails again.
+
+        M12 Phase 2 / code-review finding #4: this recovery signal is a
+        MERGED, per-engine health transition (`EngineManager._recompute_
+        merged`/`add_recovery_listener` -- Phase 1 never grew a per-
+        INSTANCE recovery listener), so it can't say which specific
+        replica came back on its own. It USED to clear backoff for every
+        instance in the pool indiscriminately on that assumption -- but
+        that's a thundering herd (every replica retries at once even
+        though only one recovered) and, worse, resets a persistently-dead
+        replica's exponential backoff back to `ENGINE_BACKOFF_BASE_S`
+        instead of letting it keep climbing toward `ENGINE_BACKOFF_CAP_S`,
+        so a genuinely-still-down replica gets hammered with a fresh
+        `/load` every time some OTHER replica of the same engine recovers.
+        Fixed by checking each instance's own CURRENT status via
+        `list_instances` (the Phase 2 dispatch surface built for exactly
+        this -- "is this specific one free/usable right now") and only
+        clearing backoff for the ones that actually read reachable now --
+        a still-unreachable/error instance keeps whatever backoff it had
+        and simply backs off again (unchanged delay, not restarted) on its
+        very next failed attempt, exactly as if this recovery signal had
+        never fired for it at all."""
+        instances = await self.engines.list_instances(engine_id)
+        reachable_ids = {i["instance_id"] for i in instances if i["availability"] not in ("unreachable", "error")}
+        for instance_id in reachable_ids:
+            self._engine_backoff_delay.pop(instance_id, None)
+            self._engine_backoff_until.pop(instance_id, None)
 
         cur = await self.db.execute(
             "SELECT doc_id, chunk_id, voice_id, speed FROM chunk_audio "
@@ -578,7 +700,7 @@ class Scheduler:
         return max(1, math.ceil(_rearm_delay_s(rounds)))
 
     async def _maybe_rearm_transient_failures(self, engine_id: str) -> bool:
-        """Called from `_engine_loop`'s idle-wait branch: the companion to
+        """Called from `_instance_loop`'s idle-wait branch: the companion to
         `reset_failed_for_engine` for the case that method can never see —
         `/health` stays fine the whole time (so no unreachable/error ->
         reachable transition ever fires) while `/synthesize` keeps
@@ -668,8 +790,8 @@ class Scheduler:
                 engine_id, len(rearmed_doc_ids),
             )
             # No `retarget()`/`_wake_engine()` here, deliberately: this
-            # method only ever runs from inside `engine_id`'s own
-            # `_engine_loop` iteration (see its call site), which already
+            # method only ever runs from inside the reserved instance's
+            # own `_instance_loop` iteration (see its call site), which already
             # `continue`s straight back to the dispatch block when this
             # returns True — spinning up another task for the very loop
             # already running us would just race it (the same footgun
@@ -695,29 +817,83 @@ class Scheduler:
     # -- engine worker loop ----------------------------------------------
 
     def _ensure_engine_task(self, engine_id: str) -> None:
+        """Ensures the RESERVED instance's dispatch task exists (unchanged
+        key/shape from before M12 Phase 2 -- `engine_id in sched._tasks`
+        keeps meaning exactly what it always did), and, for a pool-backed
+        engine (Kokoro today), one background-instance task per additional
+        replica in `self.engines.configs[engine_id].replica_urls`. Pool
+        membership is read directly off the static config -- which
+        replicas EXIST doesn't change at runtime; which ones are currently
+        usable is an availability question each instance's own loop
+        handles itself (backoff + claim release), not a reason to tear
+        down or withhold its task."""
         if self._stopping:
             return
         task = self._tasks.get(engine_id)
         if task is None or task.done():
             self._wake.setdefault(engine_id, asyncio.Event())
             self._reserved.setdefault(engine_id, set())
-            self._tasks[engine_id] = asyncio.create_task(self._engine_loop(engine_id))
+            self._tasks[engine_id] = asyncio.create_task(self._instance_loop(engine_id, engine_id))
 
-    def _wake_engine(self, engine_id: str) -> None:
-        ev = self._wake.get(engine_id)
+        cfg = self.engines.configs.get(engine_id)
+        if cfg is None:
+            return
+        for i in range(1, 1 + len(cfg.replica_urls)):
+            instance_id = f"{engine_id}#{i}"
+            bg_task = self._background_tasks.get(instance_id)
+            if bg_task is None or bg_task.done():
+                self._wake.setdefault(instance_id, asyncio.Event())
+                self._reserved.setdefault(instance_id, set())
+                self._background_tasks[instance_id] = asyncio.create_task(
+                    self._instance_loop(engine_id, instance_id)
+                )
+
+    def _instance_ids_for_engine(self, engine_id: str) -> list[str]:
+        """Every instance id in `engine_id`'s pool (itself for replica 0,
+        `f"{engine_id}#i"` for each `replica_urls` entry) -- used wherever
+        per-engine bookkeeping that predates pools (dispatch backoff, the
+        wake signal) needs to reach every replica now that dispatch is
+        pool-aware. Reads the STATIC pool shape straight off `self.engines.
+        configs` rather than `list_instances()` (which does a live status
+        refresh) -- only "which instance ids exist" is needed here, not
+        any instance's current health."""
+        cfg = self.engines.configs.get(engine_id)
+        if cfg is None:
+            return [engine_id]
+        return [engine_id] + [f"{engine_id}#{i}" for i in range(1, 1 + len(cfg.replica_urls))]
+
+    def _wake_instance(self, instance_id: str) -> None:
+        ev = self._wake.get(instance_id)
         if ev is not None:
             ev.set()
 
+    def _wake_engine(self, engine_id: str) -> None:
+        """Wakes every instance loop belonging to `engine_id` -- at minimum
+        the reserved instance, which is the one priority/position work
+        needs to interrupt promptly (settings changes, `priority()`,
+        engine recovery). Waking the background instances too is a cheap
+        no-op `asyncio.Event.set()` when they have nothing new to do, and
+        it DOES matter for a `gpu_mode` flip (paused/shared <-> full): a
+        background instance needs to notice that and either release its
+        claim or start claiming again without waiting out `IDLE_POLL_S`."""
+        for instance_id in self._instance_ids_for_engine(engine_id):
+            self._wake_instance(instance_id)
+
     def wake_all_engines(self) -> None:
-        """Wakes every engine worker task that currently exists — called by
-        `PUT /api/settings` right after a `gpu_mode` change so the new mode
-        (capped lookahead, no dispatch at all, or a return to unbounded
-        prefetch) takes effect within one `IDLE_POLL_S` tick instead of
-        waiting it out. A no-op for an engine with no task yet (nothing
-        queued for it); `retarget()`/`_ensure_engine_task` create one on
-        demand the next time a document targets it."""
-        for engine_id in list(self._wake.keys()):
-            self._wake_engine(engine_id)
+        """Wakes every instance loop task that currently exists (reserved
+        AND background, for every engine) — called by `PUT /api/settings`
+        right after a `gpu_mode` change so the new mode (capped lookahead,
+        no dispatch at all, a return to unbounded prefetch, or background
+        instances starting/stopping claiming work) takes effect within one
+        `IDLE_POLL_S` tick instead of waiting it out. A no-op for an
+        instance with no task yet (nothing queued for its engine);
+        `retarget()`/`_ensure_engine_task` create one on demand the next
+        time a document targets it. Calls `_wake_instance` directly
+        (rather than `_wake_engine`, which re-derives "every instance of
+        THIS engine" from a single id) since `self._wake`'s keys already
+        ARE every instance of every engine."""
+        for instance_id in list(self._wake.keys()):
+            self._wake_instance(instance_id)
 
     def add_completion_listener(self, cb: Callable[[str], Awaitable[None]]) -> None:
         """Registers `cb` to be awaited (from `_run_job`, see
@@ -733,20 +909,102 @@ class Scheduler:
         `Scheduler` only ever holds `db`/`bus`/`engines`."""
         self._completion_listeners.append(cb)
 
-    async def _engine_loop(self, engine_id: str) -> None:
+    def _pool_size(self, engine_id: str) -> int:
+        """1 + the number of `replica_urls` configured for `engine_id` --
+        static config, not a live availability count (see
+        `_instance_ids_for_engine`'s docstring for why that distinction
+        matters here). Falls back to 1 for an unknown engine id rather than
+        raising -- `_instance_loop` reads this purely to decide which
+        fallback shape the reserved instance uses, and "behave like a pool
+        of 1" is the safe default if the config ever went missing out from
+        under a running task."""
+        cfg = self.engines.configs.get(engine_id)
+        return 1 + len(cfg.replica_urls) if cfg is not None else 1
+
+    def _release_claim(self, doc_id: str, instance_id: str) -> None:
+        """Releases `instance_id`'s claim on `doc_id` (see `_claimed_docs`)
+        so `_claim_next_document` can hand it to another free instance --
+        or back to this very one, next tick, if it's still the best-ranked
+        unclaimed document. Guarded on `instance_id` actually holding the
+        claim so a stale/duplicate release (e.g. two near-simultaneous
+        release paths for the same doc -- exhaustion and a mode/backoff
+        change landing on the same tick) can never steal back a claim some
+        OTHER instance has since legitimately taken."""
+        if self._claimed_docs.get(doc_id) == instance_id:
+            del self._claimed_docs[doc_id]
+
+    async def _claim_next_document(self, engine_id: str, instance_id: str) -> str | None:
+        """Assigns the next unclaimed queued document (`background_
+        synthesis=1`, NOT currently playing -- a playing doc's priority/
+        position handling belongs to the reserved instance alone, see the
+        module docstring's "M12 Phase 2" section, so it's never eligible
+        to be claimed here even if it also happens to be queued) to a free
+        `instance_id`, ranked by `_doc_rank_key`'s queue-position ordering
+        among queued docs (the same `_doc_rank_key` `_next_job`'s
+        whole-queue path uses -- reused rather than reinvented, per the
+        spec). Documents already claimed by ANOTHER instance are skipped
+        (spec: "strictly one queued document per background instance").
+        Returns `None`, leaving `instance_id` idle, when every eligible
+        document is already claimed or there simply aren't any -- the
+        "more instances than queued books" case (spec #3): extras stay
+        idle, no speculative work, no splitting one book across replicas."""
+        docs = await self._docs_for_engine(engine_id)
+        queued = [d for d in docs if d["background_synthesis"] and not self.is_playing(d["id"])]
+        queued.sort(key=self._doc_rank_key)
+        for doc in queued:
+            doc_id = doc["id"]
+            if doc_id in self._claimed_docs:
+                continue
+            self._claimed_docs[doc_id] = instance_id
+            logger.debug("instance %r claimed queued document %r", instance_id, doc_id)
+            return doc_id
+        return None
+
+    async def _instance_loop(self, engine_id: str, instance_id: str) -> None:
+        """One dispatch loop per pool INSTANCE (M12 Phase 2) -- see the
+        module docstring's "M12 Phase 2" section for the reserved-vs-
+        background role split this implements. `instance_id == engine_id`
+        is always the reserved instance (replica 0); this is the only
+        thing that distinguishes the two roles below -- everything else
+        (concurrency, backoff, `_next_job` itself) is identical machinery
+        reused by both.
+
+        Degradation (spec #4, "pool shrinking must never stall the
+        queue"): an instance backed off (`_note_engine_unreachable` --
+        unreachable, or a VRAM-governor eviction surfacing as a failed
+        `acquire_instance`/`synthesize_instance` call in `_run_job`)
+        releases any claim it holds IMMEDIATELY, before waiting out the
+        backoff -- not once the backoff expires -- so `_claim_next_
+        document` can hand that document to a live instance (or, if this
+        engine's whole pool has shrunk to one usable instance, back to the
+        reserved instance's own fallback below) right away instead of it
+        sitting frozen behind a dead replica's timer."""
+        is_reserved = instance_id == engine_id
+        pool_size = self._pool_size(engine_id)
         concurrency = ENGINE_CONCURRENCY.get(engine_id, DEFAULT_CONCURRENCY)
-        wake = self._wake[engine_id]
-        reserved = self._reserved[engine_id]
+        wake = self._wake[instance_id]
+        reserved = self._reserved[instance_id]
         inflight: set[asyncio.Task] = set()
+        # The document this instance currently owns via `_claimed_docs`.
+        # Background instances always go through this; the reserved
+        # instance only once `pool_size > 1` and it falls back to
+        # background work (see below) -- in a pool of 1 it never claims
+        # anything, since `_next_job`'s unmodified whole-queue path (no
+        # `assigned_doc_id`) already covers every queued doc on its own,
+        # exactly as it did before this phase.
+        assigned_doc_id: str | None = None
         try:
             while not self._stopping:
                 # While backed off (see `_note_engine_unreachable`), don't
-                # dispatch fresh jobs at this dead/erroring engine — just
+                # dispatch fresh jobs at this dead/erroring instance — just
                 # wait out the remaining delay (or an early wake, e.g. from
                 # `reset_failed_for_engine` clearing it). Already-inflight
                 # jobs are still awaited below as normal.
-                backoff_remaining = self._engine_backoff_until.get(engine_id, 0.0) - time.monotonic()
+                backoff_remaining = self._engine_backoff_until.get(instance_id, 0.0) - time.monotonic()
                 if backoff_remaining > 0 and not inflight:
+                    if assigned_doc_id is not None:
+                        self._release_claim(assigned_doc_id, instance_id)
+                        assigned_doc_id = None
                     wake.clear()
                     try:
                         await asyncio.wait_for(wake.wait(), timeout=min(IDLE_POLL_S, backoff_remaining))
@@ -754,18 +1012,204 @@ class Scheduler:
                         pass
                     continue
 
-                while len(inflight) < concurrency and self._engine_backoff_until.get(engine_id, 0.0) <= time.monotonic():
-                    job = await self._next_job(engine_id, reserved)
+                if not is_reserved:
+                    # Background instance: no work at all outside "full"
+                    # mode. gpu_mode="shared" caps the WHOLE app to just
+                    # the actively-playing doc's capped forward-fill (see
+                    # the module docstring's `gpu_mode` paragraph) -- a
+                    # background instance's entire purpose is speculative
+                    # queue-draining, which "shared" explicitly opts out
+                    # of; "paused"/`vram_pressure` mirror `_next_job`'s own
+                    # top-level gate.
+                    if self.engines.gpu_mode in ("paused", "shared") or self.engines.vram_pressure:
+                        if assigned_doc_id is not None:
+                            self._release_claim(assigned_doc_id, instance_id)
+                            assigned_doc_id = None
+                        wake.clear()
+                        try:
+                            await asyncio.wait_for(wake.wait(), timeout=IDLE_POLL_S)
+                        except asyncio.TimeoutError:
+                            pass
+                        continue
+                    if assigned_doc_id is not None and self.is_playing(assigned_doc_id):
+                        # The user started listening to this claimed doc --
+                        # hand it back to the reserved instance's priority/
+                        # position handling now instead of racing it (see
+                        # `_next_job`'s claimed-doc exclusion in its
+                        # whole-queue path).
+                        self._release_claim(assigned_doc_id, instance_id)
+                        assigned_doc_id = None
+                    if assigned_doc_id is None:
+                        assigned_doc_id = await self._claim_next_document(engine_id, instance_id)
+                elif pool_size > 1 and assigned_doc_id is not None:
+                    if self.is_playing(assigned_doc_id):
+                        # Same hand-back, for the reserved instance's OWN
+                        # claimed fallback work (only possible once
+                        # pool_size > 1 -- see below).
+                        self._release_claim(assigned_doc_id, instance_id)
+                        assigned_doc_id = None
+                    elif self.engines.gpu_mode in ("paused", "shared") or self.engines.vram_pressure:
+                        # A mode/pressure change landed while the reserved
+                        # instance's OWN fallback held a claim -- release
+                        # it rather than freeze it in a claimed-but-
+                        # untouched state (the dispatch loop below already
+                        # refuses to touch it either way once one of these
+                        # is true, so holding the claim would only ever
+                        # withhold the document from re-claiming once
+                        # things return to normal, for no benefit).
+                        self._release_claim(assigned_doc_id, instance_id)
+                        assigned_doc_id = None
+
+                while (
+                    len(inflight) < concurrency
+                    and self._engine_backoff_until.get(instance_id, 0.0) <= time.monotonic()
+                ):
+                    if is_reserved:
+                        # Priority + position FIRST, always -- see the
+                        # module docstring. In a pool of 1 (`pool_size ==
+                        # 1`), `priority_position_only=False` reproduces
+                        # `_next_job`'s original single-stream algorithm
+                        # byte-for-byte (whole eligible queue, one
+                        # generator chain) since nothing else could ever
+                        # contest a claim. Once `pool_size > 1`, the
+                        # reserved instance's own background help goes
+                        # through the SAME claim-one-doc protocol as every
+                        # other instance instead, so it can never dispatch
+                        # a chunk some background instance is already
+                        # draining (see `_claimed_docs`).
+                        job = await self._next_job(
+                            instance_id, reserved, priority_position_only=pool_size > 1
+                        )
+                        # The claim-based fallback itself must never run in
+                        # "paused"/"shared"/vram_pressure -- `_next_job`
+                        # already refuses an `assigned_doc_id` job in all
+                        # three (its own top-of-function gate, "shared"
+                        # checked again right where `assigned_doc_id` is
+                        # handled), but checking here too avoids wasting a
+                        # `_claim_next_document` DB round trip on a claim
+                        # attempt that could never be dispatched anyway --
+                        # and, for "shared" specifically, avoids ever
+                        # actually holding a claim on a queued document
+                        # that mode has no business touching at all (module
+                        # docstring's `gpu_mode` paragraph).
+                        if (
+                            job is None
+                            and pool_size > 1
+                            and self.engines.gpu_mode not in ("paused", "shared")
+                            and not self.engines.vram_pressure
+                        ):
+                            if assigned_doc_id is None:
+                                assigned_doc_id = await self._claim_next_document(engine_id, instance_id)
+                            if assigned_doc_id is not None:
+                                # Code-review finding #5: re-check `is_
+                                # playing` on EVERY dispatch slot here, not
+                                # just once before this inner while loop
+                                # started (see the outer-iteration hand-back
+                                # check above it, `elif pool_size > 1 and
+                                # assigned_doc_id is not None: if self.
+                                # is_playing(...)`) -- this inner loop can
+                                # fire up to `concurrency` dispatches per
+                                # outer iteration without otherwise ever
+                                # coming back here, so a `POST .../priority`
+                                # landing mid-batch (between two of those
+                                # dispatches) would otherwise let this
+                                # instance keep handing out a few more
+                                # position-UNAWARE backlog chunks for the
+                                # very document the reserved instance's own
+                                # tier-1 forward-fill is now independently
+                                # about to start serving from the reading
+                                # position -- two instances' `reserved` sets
+                                # have no visibility into each other, so
+                                # that's a real duplicate/overlapping-
+                                # synthesis risk right when playback
+                                # responsiveness matters most. Releasing and
+                                # stopping this batch the instant it's
+                                # noticed (rather than only at the next
+                                # outer iteration) closes that window down
+                                # to "at most one already-dispatched chunk",
+                                # which the module docstring already
+                                # accepts as fine (picked up next tick).
+                                if self.is_playing(assigned_doc_id):
+                                    self._release_claim(assigned_doc_id, instance_id)
+                                    assigned_doc_id = None
+                                else:
+                                    job = await self._next_job(
+                                        instance_id, reserved, assigned_doc_id=assigned_doc_id
+                                    )
+                    else:
+                        if assigned_doc_id is None:
+                            break  # nothing claimed -- nothing to dispatch this tick
+                        if self.is_playing(assigned_doc_id):
+                            # Finding #5, background-instance side of the
+                            # same fix -- see the comment in the `is_
+                            # reserved` branch above for the full race this
+                            # closes. `break` (not `continue`) rather than
+                            # looping straight to a re-claim: nothing else
+                            # in this inner loop can advance `assigned_
+                            # doc_id` mid-batch anyway (only the outer
+                            # loop's top-of-iteration checks claim/release),
+                            # so there's nothing further this batch can
+                            # usefully do once the doc it was dispatching
+                            # for just started playing.
+                            self._release_claim(assigned_doc_id, instance_id)
+                            assigned_doc_id = None
+                            break
+                        job = await self._next_job(instance_id, reserved, assigned_doc_id=assigned_doc_id)
                     if job is None:
                         break
                     reserved.add(job["key"])
-                    inflight.add(asyncio.create_task(self._run_job(engine_id, job, reserved)))
+                    inflight.add(asyncio.create_task(self._run_job(instance_id, job, reserved)))
 
                 if not inflight:
-                    if await self._maybe_rearm_transient_failures(engine_id):
+                    if assigned_doc_id is not None:
+                        # Nothing left to dispatch for the claimed doc
+                        # right now, with nothing of ours in flight for it
+                        # either -- it's done, or permanently stuck on a
+                        # chunk `_next_job_for_claimed_doc` will never
+                        # re-offer (see its docstring). Release the claim
+                        # so a genuinely-finished doc's slot frees up for
+                        # the next queued one right away (production always
+                        # dequeues a finished doc via `_notify_doc_complete`
+                        # before this is next reached, so the "done" case
+                        # never actually re-claims itself here).
+                        #
+                        # Code-review finding #2: a document stuck on a
+                        # permanently-failed chunk (still `background_
+                        # synthesis=1`, no completion listener ever fires
+                        # for it) is NOT done, though, and stays the
+                        # top-ranked candidate -- `_claim_next_document`
+                        # would just hand it straight back to this same
+                        # instance next iteration with nothing new to
+                        # dispatch. This used to `continue` immediately
+                        # with no wait at all here (unlike literally every
+                        # other "nothing to do" branch in this function,
+                        # all of which back off via `wake`/`IDLE_POLL_S`
+                        # first) -- an unthrottled tight loop re-claiming
+                        # and re-releasing the same stuck doc on every
+                        # single event-loop tick, hammering the DB. Back
+                        # off the same way those other branches do instead:
+                        # a real completion is still picked up within one
+                        # `IDLE_POLL_S`/wake (same latency the other
+                        # branches already accept), while a stuck doc no
+                        # longer spins.
+                        self._release_claim(assigned_doc_id, instance_id)
+                        assigned_doc_id = None
+                        wake.clear()
+                        try:
+                            await asyncio.wait_for(wake.wait(), timeout=IDLE_POLL_S)
+                        except asyncio.TimeoutError:
+                            pass
+                        continue
+                    if is_reserved and await self._maybe_rearm_transient_failures(engine_id):
                         # Something just came back to `pending` — loop
                         # straight back to the dispatch block above instead
-                        # of waiting out the rest of `IDLE_POLL_S`.
+                        # of waiting out the rest of `IDLE_POLL_S`. Only the
+                        # reserved instance ever runs this sweep (see that
+                        # method's callers) -- it operates on `chunk_audio`
+                        # rows keyed by the bare ENGINE id, not per
+                        # instance, so having every background instance
+                        # also poll it would just race the same rows for
+                        # no benefit.
                         continue
                     wake.clear()
                     try:
@@ -785,6 +1229,40 @@ class Scheduler:
         except asyncio.CancelledError:
             for t in inflight:
                 t.cancel()
+            if assigned_doc_id is not None:
+                self._release_claim(assigned_doc_id, instance_id)
+            raise
+        except Exception:
+            # Code-review finding #3: before this fix, ONLY `CancelledError`
+            # released a held claim on the way out -- any other exception
+            # (a locked DB, a corrupt `chunks.json` mid-read, anything
+            # `_next_job`/`_claim_next_document`/`_run_job`'s own dispatch
+            # bookkeeping didn't already catch) propagated straight out of
+            # this loop, killing the task and leaving `self._claimed_
+            # docs[doc_id]` pointing at a now-dead instance FOREVER -- that
+            # document becomes permanently unclaimable (nothing else will
+            # ever offer it to a live instance) until a full process
+            # restart, which directly contradicts this rewrite's own
+            # stated degradation goal ("a shrinking pool must never stall
+            # the queue, only slow it down"). Release the claim (if held)
+            # here too, so `_claim_next_document` can hand the document to
+            # a still-working instance the very next time anything asks --
+            # then re-raise so the crash is still visible exactly like it
+            # always was (this task simply ends with an exception; nothing
+            # currently awaits `_tasks`/`_background_tasks` outside `stop()`,
+            # which already tolerates a dead/exception-raising task via
+            # `return_exceptions=True`). Deliberately does NOT cancel
+            # `inflight` here (unlike the `CancelledError` branch above) --
+            # those jobs are independent tasks already past dispatch; letting
+            # them run to their own completion is strictly better than
+            # discarding in-progress synthesis work just because THIS loop
+            # iteration's bookkeeping crashed.
+            logger.exception(
+                "instance %r dispatch loop crashed; releasing its claim (if any) so the queue isn't stalled",
+                instance_id,
+            )
+            if assigned_doc_id is not None:
+                self._release_claim(assigned_doc_id, instance_id)
             raise
 
     # -- queue building --------------------------------------------------
@@ -913,7 +1391,7 @@ class Scheduler:
     # compute a `tier` tuple per chunk, and keep the min -- with ~250k
     # pending chunks that's ~500k `audio_store.status` stat syscalls (2
     # stats, +1 sidecar JSON parse for ready ones) per call, and
-    # `_engine_loop` calls this after every finished job.
+    # `_instance_loop` calls this after every finished job.
     #
     # Since Python tuples compare lexicographically, generating candidates
     # in exactly ascending priority order and returning the first
@@ -953,6 +1431,15 @@ class Scheduler:
     # chunks are speculative work "shared" doesn't do -- only explicit
     # priority and a capped forward-fill for the actively-played doc
     # happen in that mode).
+    #
+    # M12 Phase 2: `_backlog_candidates`/`_skipped_candidates` are also the
+    # exact building blocks `_next_job_for_claimed_doc` uses for a
+    # BACKGROUND instance's single claimed document (with `pos_index0`
+    # always `None` there -- a claimed doc is never `docs[0]`'s position-
+    # forward-fill target, see the module docstring's "M12 Phase 2"
+    # section) -- one doc's own drain rule is identical whether it's
+    # reached via this whole-queue chain or a background instance's
+    # narrower one.
 
     def _priority_candidates(self, docs: list[aiosqlite.Row]):
         for doc in docs:
@@ -1032,7 +1519,49 @@ class Scheduler:
                 continue  # tier 1 takes this one instead
             yield doc, chunk
 
-    async def _next_job(self, engine_id: str, reserved: set[tuple]) -> dict[str, Any] | None:
+    async def _next_job(
+        self,
+        instance_id: str,
+        reserved: set[tuple],
+        *,
+        assigned_doc_id: str | None = None,
+        priority_position_only: bool = False,
+    ) -> dict[str, Any] | None:
+        """`instance_id` is `EngineInstance.instance_id` -- a bare engine id
+        for replica 0 (every pre-M12-Phase-2 caller/test), `f"{engine_id}
+        #N"` for any other replica (M12 Phase 2's background instances,
+        and the reserved instance's own claimed-doc dispatch below). The
+        logical engine id (what every DB row/`audio_store` call actually
+        keys on -- replicas of the same engine produce interchangeable
+        output) is always recoverable by splitting on `#`.
+
+        Two mutually exclusive shapes, selected by `assigned_doc_id`:
+
+        - `assigned_doc_id` given (a background instance, or the reserved
+          instance's own claimed fallback -- see `_instance_loop`): drains
+          ONLY that one document's own priority (if any -- code-review
+          finding #1, see `_next_job_for_claimed_doc`'s docstring for why
+          this can't be skipped) + backlog + skipped chunks
+          (`_next_job_for_claimed_doc`). No POSITION forward-fill --
+          that's reserved-instance-only (module docstring), since it needs
+          the doc's live reading position.
+        - `assigned_doc_id=None` (every pre-M12-Phase-2 call site, and the
+          reserved instance's own primary dispatch): the original
+          whole-eligible-queue algorithm, byte-for-byte, with exactly one
+          M12 Phase 2 addition -- a queued document currently claimed by a
+          DIFFERENT instance is excluded before ranking (see the
+          `_claimed_docs` filter below). That filter is always a no-op
+          when nothing has ever been claimed (a pool of 1, or every
+          background instance currently idle/unclaimed), which is what
+          makes this path degrade to EXACTLY today's single-stream
+          behavior -- the spec's headline degradation requirement.
+          `priority_position_only=True` (the reserved instance, once
+          `pool_size > 1` -- see `_instance_loop`) stops after tiers 0/1,
+          never falling through to the per-document backlog/skipped
+          chain -- that fallback goes through `_claim_next_document`/
+          `assigned_doc_id` instead, so it can never dispatch a chunk some
+          background instance is already draining."""
+        engine_id = instance_id.split("#", 1)[0]
         # gpu_mode="paused" (see `EngineManager.set_gpu_mode`): no synthesis
         # at all. `set_gpu_mode` already unloads every loaded engine right
         # away; this is what keeps them unloaded (nothing ever calls
@@ -1049,7 +1578,31 @@ class Scheduler:
         if self.engines.vram_pressure:
             return None
 
+        if assigned_doc_id is not None:
+            # `gpu_mode="shared"` never does claimed/background work at all
+            # (module docstring's `gpu_mode` paragraph -- that mode's whole
+            # point is minimal footprint, the opposite of draining extra
+            # queued books) -- checked here too, not just by `_instance_
+            # loop`'s callers, so this path can never be reached under
+            # "shared" no matter what calls it.
+            if gpu_mode == "shared":
+                return None
+            return await self._next_job_for_claimed_doc(engine_id, assigned_doc_id, reserved)
+
         docs = await self._docs_for_engine(engine_id)
+        if not docs:
+            return None
+
+        # M12 Phase 2: a queued document currently claimed by a DIFFERENT
+        # instance (`_claim_next_document`/`_claimed_docs`) is off limits
+        # to this whole-queue path -- draining it is that instance's job
+        # alone, and duplicating the work here would double-dispatch the
+        # same chunk under two instances' own `reserved` sets, which have
+        # no visibility into each other. A claimed doc is, by construction,
+        # never `is_playing` (see `_claim_next_document`/`_instance_loop`'s
+        # hand-back), so this can never accidentally exclude the doc a user
+        # is actually listening to.
+        docs = [d for d in docs if self.is_playing(d["id"]) or self._claimed_docs.get(d["id"]) is None]
         if not docs:
             return None
 
@@ -1071,7 +1624,35 @@ class Scheduler:
 
         def candidates():
             yield from self._priority_candidates(docs)
-            yield from self._position_candidates(docs, shared_lookahead, pos_index0)
+            # `_position_candidates` operates on `docs[0]` UNCONDITIONALLY
+            # -- "whichever doc ranks first" (playing, or merely top-of-
+            # queue if nothing's playing), not "whichever doc is actually
+            # being listened to" -- see `_doc_rank_key`. That's exactly
+            # right for the ordinary (`priority_position_only=False`)
+            # path, where one dispatch stream handles everything anyway.
+            # But when `priority_position_only=True` (the reserved
+            # instance's fast pre-check once `pool_size > 1`), docs[0]
+            # could be a merely-queued, NOT-currently-playing document --
+            # exactly the kind `_claim_next_document` would ALSO hand to a
+            # free background instance, since claim eligibility uses the
+            # very same "queued, not playing" test. Serving its tier-1
+            # forward-fill here unconditionally would let this instance
+            # dispatch chunks from a document another instance is
+            # independently claiming and draining, unsupervised by
+            # `_claimed_docs` -- a real double-dispatch risk. Gating tier 1
+            # on `is_playing` ONLY in this mode closes that: a genuinely
+            # playing doc is never claimable by anyone else (see
+            # `_claim_next_document`'s own `is_playing` exclusion), so
+            # there's nothing to race, while a merely-queued docs[0] falls
+            # through to the claim-based path below instead, same as every
+            # other queued document.
+            if not priority_position_only or (docs and self.is_playing(docs[0]["id"])):
+                yield from self._position_candidates(docs, shared_lookahead, pos_index0)
+            if priority_position_only:
+                # The reserved instance's own background fallback (once
+                # `pool_size > 1`) goes through `_claim_next_document`/
+                # `assigned_doc_id` instead -- see this method's docstring.
+                return
             if gpu_mode != "shared":
                 # Per-document drain (spec A3.2): doc 0's own backlog+
                 # skipped, fully, before doc 1's even starts -- see the
@@ -1082,11 +1663,104 @@ class Scheduler:
                     yield from self._backlog_candidates(doc, pos_index0 if rank_doc == 0 else None)
                     yield from self._skipped_candidates(doc)
 
+        return await self._first_eligible(engine_id, reserved, candidates())
+
+    async def _next_job_for_claimed_doc(
+        self, engine_id: str, doc_id: str, reserved: set[tuple]
+    ) -> dict[str, Any] | None:
+        """Background-instance dispatch (M12 Phase 2): drains ONLY the
+        document this instance has claimed (`_claim_next_document`/
+        `_claimed_docs`) -- its own priority-tagged chunks (if any --
+        see below), then its own backlog, then its own skippable-and-
+        currently-skipped chunks (same per-document drain rule as the
+        whole-queue path's per-doc loop, `_backlog_candidates`/
+        `_skipped_candidates`), completely independent of every other
+        instance's dispatch. No POSITION forward-fill -- that's reserved-
+        instance-only (module docstring), since it needs the doc's live
+        reading position and only makes sense for a doc actually being
+        read; a background instance never needs to know anything about
+        playback.
+
+        Code-review finding #1 (livelock): this DOES need to serve the
+        claimed doc's own `_priority` list, even though ordinarily
+        priority is reserved-instance-only. `_priority` is populated by
+        `priority()`/`resume()` and only ever CLEARED by `invalidate_doc`
+        -- never by the "is this doc currently playing" mark expiring
+        (`PLAYING_TTL_S`). So a doc can carry a stale, non-empty
+        `_priority` list from an earlier seek/play long after its playing
+        mark has lapsed and it's become claimable again as an ordinary
+        queued (`background_synthesis=1`) document. `_backlog_candidates`/
+        `_skipped_candidates` both explicitly SKIP any chunk id present in
+        `_priority` ("tier 0, handled elsewhere") -- and the whole-queue
+        path's tier 0 (`_priority_candidates`, in `_next_job`'s
+        `candidates()`) never runs for a claimed, non-playing document at
+        all (`_next_job` excludes any doc claimed by another instance from
+        its whole-queue `docs` list before priority/position/backlog ever
+        see it). Without this, those priority-tagged chunk ids become
+        invisible to EVERY dispatch path simultaneously: never offered
+        here (excluded as "tier 0"), never offered by the whole-queue path
+        (doc excluded as claimed) -- the claim never releases (this method
+        never reports "nothing to do" while chunks it will never yield
+        still sit non-ready) and the document can never reach completion.
+        Serving it here -- by the very instance that already owns this
+        document's claim -- closes the gap: whichever instance drains a
+        claimed doc drains ALL of its non-ready chunks, priority-tagged or
+        not, exactly like the reserved instance would for an unclaimed
+        one. See `test_claimed_doc_with_stale_priority_list_still_
+        completes` below.
+
+        Fetches `doc_id`'s row fresh (one indexed lookup) rather than
+        reusing `_docs_for_engine`'s full per-engine scan, since this path
+        only ever cares about the ONE document it was told to drain.
+        Returns `None` -- telling `_instance_loop` to release the claim --
+        if the document is gone, no longer queued (`background_synthesis`
+        flipped off, or dequeued via A3.4 out from under the claim), or has
+        nothing left in its own priority+backlog+skipped (including the
+        case where every remaining chunk is permanently `failed`:
+        `_first_eligible` already filters those out via `_failed_chunk_
+        ids`, so a document stuck on a dead chunk reads as "nothing to do"
+        here too, and the claim is released rather than held forever
+        babysitting it)."""
+        cur = await self.db.execute(
+            "SELECT * FROM documents WHERE id = ? AND engine_id = ? AND voice_id IS NOT NULL AND deleted_at IS NULL",
+            (doc_id, engine_id),
+        )
+        doc = await cur.fetchone()
+        if doc is None or not doc["background_synthesis"]:
+            return None
+
+        def candidates():
+            # Finding #1: this doc's own (possibly stale) priority list
+            # first, reusing `_priority_candidates` exactly as the
+            # whole-queue path's tier 0 does -- it only ever looks at
+            # `self._priority.get(doc["id"])`, so handing it a one-doc
+            # list is equivalent to filtering the whole-queue version down
+            # to just this document. A no-op generator (yields nothing)
+            # for the common case of a claimed doc with no priority list
+            # at all.
+            yield from self._priority_candidates([doc])
+            yield from self._backlog_candidates(doc, None)
+            yield from self._skipped_candidates(doc)
+
+        return await self._first_eligible(engine_id, reserved, candidates())
+
+    async def _first_eligible(
+        self, engine_id: str, reserved: set[tuple], candidates: Any
+    ) -> dict[str, Any] | None:
+        """Shared tail of `_next_job`'s two paths (the whole-eligible-queue
+        chain, and a single claimed document's backlog+skipped chain) --
+        walks `candidates` (already yielded in ascending-priority order,
+        see the comment block above `_priority_candidates`) and returns
+        the first one that isn't already reserved (`reserved` is always
+        the CALLING instance's own in-flight set -- see `_instance_loop` --
+        which is all that's needed: two instances never draw candidates
+        for the same document at the same time, see `_claimed_docs`),
+        permanently failed, or already confirmed ready."""
         # `_failed_chunk_ids` is a DB query -- loaded at most once per doc
         # per call, and only for a doc a candidate actually comes from.
         failed_ids_cache: dict[str, set[str]] = {}
 
-        for doc, chunk in candidates():
+        for doc, chunk in candidates:
             doc_id = doc["id"]
             voice_id, speed = doc["voice_id"], doc["speed"]
             key = (doc_id, chunk["id"], engine_id, voice_id, speed)
@@ -1111,7 +1785,15 @@ class Scheduler:
     def _guard_degraded(text: str, duration_s: float) -> bool:
         return _duration_guard_degraded(text, duration_s)
 
-    async def _run_job(self, engine_id: str, job: dict[str, Any], reserved: set[tuple]) -> None:
+    async def _run_job(self, instance_id: str, job: dict[str, Any], reserved: set[tuple]) -> None:
+        """`instance_id` names the REPLICA this job dispatches to
+        (`EngineInstance.instance_id` -- a bare engine id for every
+        pre-M12-Phase-2 caller/test, which is exactly replica 0); `engine_
+        id` (derived below) is the LOGICAL engine every DB row/`audio_
+        store` call keys on -- replicas of the same engine are
+        interchangeable as far as the resulting audio is concerned, so the
+        DB never needs to know which one actually did the work."""
+        engine_id = instance_id.split("#", 1)[0]
         doc = job["doc"]
         chunk = job["chunk"]
         doc_id, chunk_id, voice_id, speed = doc["id"], chunk["id"], job["voice_id"], job["speed"]
@@ -1135,7 +1817,7 @@ class Scheduler:
                 return
 
             await audio_store.set_status(self.db, doc_id, chunk_id, engine_id, voice_id, speed, "synthesizing")
-            await self.engines.acquire(engine_id)
+            await self.engines.acquire_instance(instance_id)
 
             # Every engine synthesizes only at the 1.0 base speed; every
             # other requested speed is derived via ffmpeg atempo from that
@@ -1148,7 +1830,7 @@ class Scheduler:
             # it stays in the wire contract (`engine_schemas.py`) purely as
             # informational engine metadata, unused here.
             if speed != 1.0:
-                await self._ensure_base_speed(engine_id, doc, chunk)
+                await self._ensure_base_speed(instance_id, doc, chunk)
                 # Re-check if document was deleted while _ensure_base_speed was running
                 if doc_id in self._deleted_docs:
                     logger.debug("discarding speed-variant derivation result for deleted document %s", doc_id)
@@ -1167,7 +1849,7 @@ class Scheduler:
                 degraded = bool(sidecar.get("degraded"))
                 timing_source_out = sidecar.get("timing_source", "none")
             else:
-                synth = await self.engines.synthesize(engine_id, chunk["normalized_text"], voice_id, speed)
+                synth = await self.engines.synthesize_instance(instance_id, chunk["normalized_text"], voice_id, speed)
                 # Re-check if document was deleted while synthesize was running
                 if doc_id in self._deleted_docs:
                     logger.debug("discarding synthesis result for deleted document %s", doc_id)
@@ -1278,13 +1960,13 @@ class Scheduler:
                     {"chunk_id": chunk_id, "engine_id": engine_id, "voice_id": voice_id, "speed": speed, "error": str(exc)},
                 )
             else:
-                await self._record_transient_failure(doc_id, chunk_id, engine_id, voice_id, speed, exc)
+                await self._record_transient_failure(doc_id, chunk_id, instance_id, voice_id, speed, exc)
         except Exception as exc:  # noqa: BLE001
             logger.exception("synthesis failed for %s/%s", doc_id, chunk_id)
-            await self._record_transient_failure(doc_id, chunk_id, engine_id, voice_id, speed, exc)
+            await self._record_transient_failure(doc_id, chunk_id, instance_id, voice_id, speed, exc)
         finally:
             reserved.discard(job["key"])
-            self._wake_engine(engine_id)
+            self._wake_instance(instance_id)
 
     # -- throughput / ETA, and the generation-queue completion hook -------
 
@@ -1390,30 +2072,37 @@ class Scheduler:
             except Exception:
                 logger.exception("generation-queue completion listener failed for doc %s", doc_id)
 
-    def _note_engine_unreachable(self, engine_id: str) -> None:
-        """Advances `engine_id`'s dispatch backoff (capped exponential —
+    def _note_engine_unreachable(self, instance_id: str) -> None:
+        """Advances `instance_id`'s dispatch backoff (capped exponential —
         `ENGINE_BACKOFF_BASE_S` doubling up to `ENGINE_BACKOFF_CAP_S`) so
-        `_engine_loop` stops hammering a down/erroring engine with a fresh
-        `/load` + `/synthesize` attempt every dispatch tick. Cleared
-        immediately by `reset_failed_for_engine` once `EngineManager`
-        reports the engine reachable again."""
-        prev_delay = self._engine_backoff_delay.get(engine_id)
+        `_instance_loop` stops hammering a down/erroring/VRAM-evicted
+        replica with a fresh `/load` + `/synthesize` attempt every
+        dispatch tick. M12 Phase 2: keyed by INSTANCE id, not bare engine
+        id -- one replica backing off must never block a sibling replica
+        of the same engine (`_instance_loop`'s whole reason for existing
+        per instance). Cleared immediately by `reset_failed_for_engine`
+        once `EngineManager` reports the ENGINE reachable again (see that
+        method's docstring for why it clears every instance in the pool,
+        not just this one)."""
+        prev_delay = self._engine_backoff_delay.get(instance_id)
         delay = min(prev_delay * 2, ENGINE_BACKOFF_CAP_S) if prev_delay else ENGINE_BACKOFF_BASE_S
-        self._engine_backoff_delay[engine_id] = delay
-        self._engine_backoff_until[engine_id] = time.monotonic() + delay
+        self._engine_backoff_delay[instance_id] = delay
+        self._engine_backoff_until[instance_id] = time.monotonic() + delay
         logger.warning(
-            "engine %r unreachable/erroring; backing off its synthesis queue for %.1fs", engine_id, delay
+            "instance %r unreachable/erroring; backing off its synthesis queue for %.1fs", instance_id, delay
         )
 
     async def _record_transient_failure(
-        self, doc_id: str, chunk_id: str, engine_id: str, voice_id: str, speed: float, exc: Exception
+        self, doc_id: str, chunk_id: str, instance_id: str, voice_id: str, speed: float, exc: Exception
     ) -> None:
         """Shared attempts-counter path for failures that *might* succeed
         on a later try (repeated 5xx, connection errors, guard/derive
-        issues).
+        issues). `instance_id` is the replica the failing job ran on
+        (`_note_engine_unreachable` backs off just that one); `engine_id`
+        (derived below) is the logical engine every DB row keys on.
 
         Engine-side failures (`_is_engine_side_exc` — unreachable, or a
-        reachable engine erroring) back the whole engine's queue off (see
+        reachable engine erroring) back that INSTANCE's queue off (see
         `_note_engine_unreachable`) instead of retrying within seconds, and
         are tagged `TRANSIENT_ERROR_PREFIX` so `reset_failed_for_engine`
         (and `routers/audio.py`'s 404-vs-410 branch) can tell them apart
@@ -1426,9 +2115,10 @@ class Scheduler:
         original untagged, eventually-permanent behavior — those aren't
         about engine reachability, so they must NOT auto-resurrect just
         because the engine came back."""
+        engine_id = instance_id.split("#", 1)[0]
         engine_side = _is_engine_side_exc(exc)
         if engine_side:
-            self._note_engine_unreachable(engine_id)
+            self._note_engine_unreachable(instance_id)
 
         if _is_engine_unreachable_exc(exc):
             await audio_store.increment_attempts(self.db, doc_id, chunk_id, engine_id, voice_id, speed)
@@ -1453,11 +2143,15 @@ class Scheduler:
                 self.db, doc_id, chunk_id, engine_id, voice_id, speed, "pending", error=error_text
             )
 
-    async def _ensure_base_speed(self, engine_id: str, doc: aiosqlite.Row, chunk: dict[str, Any]) -> None:
+    async def _ensure_base_speed(self, instance_id: str, doc: aiosqlite.Row, chunk: dict[str, Any]) -> None:
+        """`instance_id` is the replica `_run_job` dispatched to (see its
+        docstring); `engine_id` (derived below) is the logical engine every
+        DB row keys on."""
+        engine_id = instance_id.split("#", 1)[0]
         doc_id, chunk_id, voice_id = doc["id"], chunk["id"], doc["voice_id"]
         if audio_store.status(chunk, doc_id, engine_id, voice_id, 1.0) == "ready":
             return
-        synth = await self.engines.synthesize(engine_id, chunk["normalized_text"], voice_id, 1.0)
+        synth = await self.engines.synthesize_instance(instance_id, chunk["normalized_text"], voice_id, 1.0)
         # Re-check if document was deleted while synthesize was running
         if doc_id in self._deleted_docs:
             logger.debug("discarding base-speed synthesis result for deleted document %s", doc_id)

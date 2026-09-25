@@ -21,7 +21,7 @@ from app.db import open_db
 from app.services import audio_store
 from app.services.engines import EngineManager
 from app.services.events import EventBus
-from app.services.scheduler import Scheduler, reclassify_stale_degraded_chunks
+from app.services.scheduler import MAX_ATTEMPTS, Scheduler, reclassify_stale_degraded_chunks
 from tests.fake_engine import FakeEngine, make_transport
 
 
@@ -1936,4 +1936,905 @@ async def test_gating_soft_deleted_doc_gets_no_jobs(data_dir, tmp_path, monkeypa
 
         assert await sched._next_job("kokoro", set()) is None
     finally:
+        await db.close()
+
+
+# ---- M12 Phase 2: pool-aware dispatch across a replica pool ---------------
+#
+# Same `FakeEngine`/`httpx.MockTransport` harness as every test above -- a
+# "replica" is just another `FakeEngine` at its own URL, folded into ONE
+# `EngineConfig` (`_pool_config` below), mirroring `tests/test_engine_pool.
+# py`'s `_kokoro_pool_config` convention. Every test above this point uses
+# `make_scheduler` (one `EngineConfig` per `FakeEngine`, i.e. always a pool
+# of 1) and is the actual regression coverage for the spec's degradation
+# requirement -- none of them touch `_claimed_docs` at all, which is
+# exactly what proves the pool-of-1 path is untouched by this phase.
+
+
+def _pool_config(replicas: list[FakeEngine], **kwargs) -> EngineConfig:
+    """Builds ONE `EngineConfig` (id=replicas[0].engine_id) whose pool is
+    every `FakeEngine` in `replicas`, in order -- `replicas[0]`'s URL is
+    `.url` (replica 0, the reserved instance), the rest go in
+    `.replica_urls` (background instances `f"{id}#1"`, `f"{id}#2"`, ...).
+    Mirrors `tests/test_engine_pool.py::_kokoro_pool_config`, Phase 1's own
+    test harness for the exact same pool shape."""
+    urls = [e.base_url for e in replicas]
+    return EngineConfig(
+        id=replicas[0].engine_id, display_name=replicas[0].engine_id, url=urls[0],
+        replica_urls=urls[1:], coresident=replicas[0].coresident, **kwargs,
+    )
+
+
+async def make_pool_scheduler(tmp_path, replicas: list[FakeEngine]):
+    """Same shape as `make_scheduler` above, but for a pool-backed engine:
+    ONE `EngineConfig` spanning every replica in `replicas` instead of one
+    config per `FakeEngine`."""
+    db = await open_db(tmp_path / "test.sqlite")
+    bus = EventBus()
+    mgr = EngineManager(bus, [_pool_config(replicas)], transport=make_transport(replicas))
+    sched = Scheduler(db, bus, mgr)
+    return db, bus, mgr, sched
+
+
+async def _wait_until(condition, timeout: float = 5.0, interval: float = 0.02) -> bool:
+    """Polls `condition()` (a plain sync callable) until it's true or
+    `timeout` elapses -- used below to observe the real `_instance_loop`
+    tasks (started via `sched.start()`/`_ensure_engine_task`) reach a
+    steady state, since (unlike every `_next_job`/`_run_job` test above)
+    these tests exercise the actual background dispatch loops rather than
+    calling the dispatch primitives directly."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        await asyncio.sleep(interval)
+    return condition()
+
+
+# -- _claim_next_document / _release_claim: the assignment mechanism -------
+
+
+async def test_claim_next_document_assigns_by_queue_position_and_skips_claimed(data_dir, tmp_path):
+    """Two queued docs, ranked by `queue_position` (the same `_doc_rank_
+    key` ordering `_next_job`'s whole-queue path already uses) -- a third
+    instance asking for work once both are claimed gets nothing (spec #3:
+    extra instances stay idle, no splitting one document across several
+    replicas)."""
+    write_doc_files("doc-a", [make_chunk(0, block_id="a")])
+    write_doc_files("doc-b", [make_chunk(0, block_id="b")])
+    r0 = FakeEngine("kokoro", "http://kokoro-0.test", coresident=True)
+    r1 = FakeEngine("kokoro", "http://kokoro-1.test", coresident=True)
+    r2 = FakeEngine("kokoro", "http://kokoro-2.test", coresident=True)
+    db, bus, mgr, sched = await make_pool_scheduler(tmp_path, [r0, r1, r2])
+    try:
+        await insert_doc(db, "doc-a", "kokoro", "v1", queue_position=0)
+        await insert_doc(db, "doc-b", "kokoro", "v1", queue_position=1)
+
+        assert await sched._claim_next_document("kokoro", "kokoro#1") == "doc-a"
+        assert sched._claimed_docs["doc-a"] == "kokoro#1"
+
+        assert await sched._claim_next_document("kokoro", "kokoro#2") == "doc-b"
+        assert sched._claimed_docs["doc-b"] == "kokoro#2"
+
+        assert await sched._claim_next_document("kokoro", "kokoro#3") is None
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_claim_next_document_never_claims_a_playing_doc(data_dir, tmp_path):
+    """A queued doc that's also currently PLAYING is never claimable --
+    its priority/position handling belongs to the reserved instance alone
+    (module docstring), even though it would otherwise be the top-ranked
+    queued candidate."""
+    write_doc_files("doc-a", [make_chunk(0)])
+    r0 = FakeEngine("kokoro", "http://kokoro-0.test", coresident=True)
+    r1 = FakeEngine("kokoro", "http://kokoro-1.test", coresident=True)
+    db, bus, mgr, sched = await make_pool_scheduler(tmp_path, [r0, r1])
+    try:
+        await insert_doc(db, "doc-a", "kokoro", "v1", queue_position=0)
+        sched._playing["doc-a"] = time.monotonic()
+
+        assert await sched._claim_next_document("kokoro", "kokoro#1") is None
+        assert sched._claimed_docs == {}
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_release_claim_ignores_a_stale_or_mismatched_owner(data_dir, tmp_path):
+    """`_release_claim` only releases a claim `instance_id` actually holds
+    -- a stale/duplicate release for a doc some OTHER instance has since
+    legitimately claimed must never steal it back."""
+    db, bus, mgr, sched = await make_pool_scheduler(
+        tmp_path, [FakeEngine("kokoro", "http://kokoro-0.test", coresident=True)]
+    )
+    try:
+        sched._claimed_docs["doc-a"] = "kokoro#1"
+        sched._release_claim("doc-a", "kokoro#2")  # not the real owner
+        assert sched._claimed_docs["doc-a"] == "kokoro#1"
+
+        sched._release_claim("doc-a", "kokoro#1")
+        assert "doc-a" not in sched._claimed_docs
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+# -- `_next_job`'s `assigned_doc_id` path: a background instance's single
+# -- claimed document, and the whole-queue path's claimed-doc exclusion ----
+
+
+async def test_next_job_assigned_doc_id_drains_only_the_claimed_document(data_dir, tmp_path):
+    """A background instance's `assigned_doc_id` dispatch drains ONLY that
+    document's own backlog-then-skipped chain (same per-document drain
+    rule as the whole-queue path) and NEVER falls through to a second,
+    lower-ranked queued document once the claimed one is exhausted --
+    that's `_claim_next_document`'s job, not `_next_job`'s."""
+    front_matter = make_chunk(0, block_id="meta-block")
+    doc1_chunks = [front_matter] + [make_chunk(i, block_id="body") for i in range(1, 3)]
+    blocks = [{"id": "meta-block", "kind": "metadata"}, {"id": "body", "kind": "text"}]
+    write_doc_files("doc-1", doc1_chunks, blocks=blocks)
+    write_doc_files("doc-2", [make_chunk(i, block_id="doc2") for i in range(2)])
+
+    r0 = FakeEngine("kokoro", "http://kokoro-0.test", coresident=True)
+    r1 = FakeEngine("kokoro", "http://kokoro-1.test", coresident=True)
+    db, bus, mgr, sched = await make_pool_scheduler(tmp_path, [r0, r1])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1", skip_front_matter=True, queue_position=0)
+        await insert_doc(db, "doc-2", "kokoro", "v1", queue_position=1)
+        sched._claimed_docs["doc-1"] = "kokoro#1"
+
+        reserved: set = set()
+        order = []
+        for _ in range(3):
+            job = await sched._next_job("kokoro#1", reserved, assigned_doc_id="doc-1")
+            assert job is not None
+            assert job["doc"]["id"] == "doc-1"
+            order.append(job["chunk"]["id"])
+            reserved.add(job["key"])
+
+        # backlog (ascending index) before the skipped front-matter chunk,
+        # same per-document drain rule as the whole-queue path.
+        assert order == ["chunk-00001", "chunk-00002", "chunk-00000"]
+        # doc-1 exhausted -- doc-2 (never claimed by kokoro#1) is NOT
+        # offered as a fallback; `_instance_loop` is what claims the next
+        # document, not `_next_job` itself.
+        assert await sched._next_job("kokoro#1", reserved, assigned_doc_id="doc-1") is None
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_claimed_doc_with_stale_priority_list_still_completes(data_dir, tmp_path):
+    """Code-review finding #1 (livelock) regression: a document can carry
+    a stale, non-empty `_priority` list from an earlier seek/play long
+    after its playing mark (`PLAYING_TTL_S`) has expired -- `_priority` is
+    only ever cleared by `invalidate_doc`, never by the playing mark
+    lapsing. Once such a doc is claimed by a background instance (it's
+    still an ordinary queued `background_synthesis=1` doc as far as
+    `_claim_next_document` is concerned), its priority-tagged chunk ids
+    used to become invisible to EVERY dispatch path at once:
+    `_backlog_candidates`/`_skipped_candidates` both explicitly skip any
+    chunk id in `_priority` ("tier 0, handled elsewhere"), but the
+    whole-queue path's own tier 0 (`_priority_candidates`) never even
+    looks at this doc -- `_next_job` excludes any doc claimed by another
+    instance from its whole-queue `docs` list before priority/position/
+    backlog ever run. So the claim could never be satisfied and never
+    released -- this doc, and anything queued behind it, would be stuck
+    forever. Fixed by having `_next_job_for_claimed_doc` serve the
+    claimed doc's own priority list itself, first, before its ordinary
+    backlog/skipped chain."""
+    chunks = [make_chunk(i) for i in range(3)]
+    write_doc_files("doc-1", chunks)
+    r0 = FakeEngine("kokoro", "http://kokoro-0.test", coresident=True)
+    r1 = FakeEngine("kokoro", "http://kokoro-1.test", coresident=True)
+    db, bus, mgr, sched = await make_pool_scheduler(tmp_path, [r0, r1])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1", queue_position=0)
+
+        # Simulate the stale-priority scenario directly: a priority list
+        # from an earlier seek (tagging chunk-00002, the LAST chunk, so it
+        # would otherwise be the very last thing a plain backlog drain
+        # reaches) that outlived the playing mark's expiry -- `_priority`
+        # is untouched by that expiry, only by `invalidate_doc`, so this is
+        # exactly the state a real expired-then-requeued doc would be in.
+        sched._priority["doc-1"] = ["chunk-00002"]
+        assert not sched.is_playing("doc-1")  # the playing mark already lapsed
+
+        assigned_doc_id = await sched._claim_next_document("kokoro", "kokoro#1")
+        assert assigned_doc_id == "doc-1"
+
+        reserved: set = set()
+        order = []
+        for _ in range(3):
+            job = await sched._next_job("kokoro#1", reserved, assigned_doc_id="doc-1")
+            assert job is not None, "priority-tagged chunk must still be reachable for a claimed doc"
+            order.append(job["chunk"]["id"])
+            reserved.add(job["key"])
+
+        # The priority-tagged chunk (chunk-00002) is served FIRST, ahead of
+        # the doc's own backlog -- same tier ordering a live-playing doc
+        # would get from the reserved instance, just served by whichever
+        # instance holds the claim instead.
+        assert order == ["chunk-00002", "chunk-00000", "chunk-00001"]
+        # And the doc is now fully drained -- nothing left invisible/stuck.
+        assert await sched._next_job("kokoro#1", reserved, assigned_doc_id="doc-1") is None
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_next_job_for_claimed_doc_releases_when_dequeued_or_deleted(data_dir, tmp_path):
+    """A claimed document that's gone (soft-deleted) or no longer queued
+    (`background_synthesis` flipped off from under the claim) reads as
+    "nothing to do" -- `_instance_loop` releases the claim on exactly this
+    signal."""
+    write_doc_files("doc-1", [make_chunk(0)])
+    r0 = FakeEngine("kokoro", "http://kokoro-0.test", coresident=True)
+    r1 = FakeEngine("kokoro", "http://kokoro-1.test", coresident=True)
+    db, bus, mgr, sched = await make_pool_scheduler(tmp_path, [r0, r1])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1", queue_position=0)
+
+        await db.execute("UPDATE documents SET background_synthesis = 0 WHERE id = ?", ("doc-1",))
+        await db.commit()
+        assert await sched._next_job("kokoro#1", set(), assigned_doc_id="doc-1") is None
+
+        await db.execute(
+            "UPDATE documents SET background_synthesis = 1, deleted_at = ? WHERE id = ?",
+            ("2020-01-01T00:00:00+00:00", "doc-1"),
+        )
+        await db.commit()
+        assert await sched._next_job("kokoro#1", set(), assigned_doc_id="doc-1") is None
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_next_job_whole_queue_path_skips_documents_claimed_by_other_instances(data_dir, tmp_path):
+    """The DEGRADATION baseline and the exclusion it degrades FROM, in one
+    test: with nothing claimed, the reserved instance's whole-queue path
+    is byte-for-byte the pre-M12-Phase-2 algorithm (doc-a, the lower
+    `queue_position`, first). The moment doc-a is claimed by a background
+    instance, that same path must skip it entirely -- never dispatching a
+    chunk the owning instance is already draining -- and fall through to
+    doc-b instead."""
+    write_doc_files("doc-a", [make_chunk(i, block_id="a") for i in range(2)])
+    write_doc_files("doc-b", [make_chunk(i, block_id="b") for i in range(2)])
+    r0 = FakeEngine("kokoro", "http://kokoro-0.test", coresident=True)
+    r1 = FakeEngine("kokoro", "http://kokoro-1.test", coresident=True)
+    db, bus, mgr, sched = await make_pool_scheduler(tmp_path, [r0, r1])
+    try:
+        await insert_doc(db, "doc-a", "kokoro", "v1", queue_position=0)
+        await insert_doc(db, "doc-b", "kokoro", "v1", queue_position=1)
+
+        job = await sched._next_job("kokoro", set())
+        assert job["doc"]["id"] == "doc-a"  # degradation baseline: unchanged ranking
+
+        sched._claimed_docs["doc-a"] = "kokoro#1"
+        job2 = await sched._next_job("kokoro", set())
+        assert job2["doc"]["id"] == "doc-b"
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_next_job_priority_position_only_holds_back_a_non_playing_docs0(data_dir, tmp_path):
+    """Regression for a race found while building this: `_position_
+    candidates` targets `docs[0]` unconditionally ("whichever doc ranks
+    first", not "whichever doc is actually playing" -- see
+    `_doc_rank_key`). `priority_position_only=True` (the reserved
+    instance's fast pre-check once `pool_size > 1`, before it falls back
+    to `_claim_next_document`) must NOT serve tier 1 for a docs[0] that's
+    merely top-of-queue and NOT playing -- that document is exactly what
+    `_claim_next_document` would hand to a free background instance too
+    (same "queued, not playing" test), so serving it here as well would
+    double-dispatch its chunks under two unrelated `reserved` sets."""
+    write_doc_files("doc-1", [make_chunk(i) for i in range(3)])
+    r0 = FakeEngine("kokoro", "http://kokoro-0.test", coresident=True)
+    r1 = FakeEngine("kokoro", "http://kokoro-1.test", coresident=True)
+    db, bus, mgr, sched = await make_pool_scheduler(tmp_path, [r0, r1])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1", queue_position=0)
+        sched.touch("doc-1")  # ranks first among queued docs; NOT playing
+
+        assert await sched._next_job("kokoro", set(), priority_position_only=True) is None
+        # Sanity: the ordinary (non-`priority_position_only`) path DOES
+        # still serve it -- this is specifically about the fast pre-check.
+        job = await sched._next_job("kokoro", set())
+        assert job is not None and job["doc"]["id"] == "doc-1"
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_next_job_priority_position_only_still_serves_the_playing_doc(data_dir, tmp_path):
+    """The other half of the regression above: a docs[0] that IS actually
+    playing must still get its tier-1 forward-fill through the fast
+    pre-check -- it can never be claimed by a background instance (`_claim_
+    next_document` excludes playing docs), so there's nothing to race."""
+    write_doc_files("doc-1", [make_chunk(i) for i in range(3)])
+    r0 = FakeEngine("kokoro", "http://kokoro-0.test", coresident=True)
+    r1 = FakeEngine("kokoro", "http://kokoro-1.test", coresident=True)
+    db, bus, mgr, sched = await make_pool_scheduler(tmp_path, [r0, r1])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1", background_synthesis=False)
+        sched._playing["doc-1"] = time.monotonic()
+
+        job = await sched._next_job("kokoro", set(), priority_position_only=True)
+        assert job is not None and job["doc"]["id"] == "doc-1"
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_reserved_instance_claim_cycle_reproduces_whole_queue_drain_order(data_dir, tmp_path):
+    """Consistency check for the degradation requirement: when the
+    reserved instance's own background fallback (`pool_size > 1`) claims
+    one queued document at a time via `_claim_next_document`/`assigned_
+    doc_id`, draining each to completion before claiming the next,
+    repeating that cycle across the whole queue visits every document in
+    the exact same order the OLD (pre-M12-Phase-2, pool-of-1) single
+    generator chain always did -- proving the new claim-cycle mechanism is
+    just a different implementation of the same "one book at a time, in
+    queue order" behavior, not a different one."""
+    doc_a_chunks = [make_chunk(i, block_id="a") for i in range(2)]
+    doc_b_chunks = [make_chunk(i, block_id="b") for i in range(2)]
+    write_doc_files("doc-a", doc_a_chunks)
+    write_doc_files("doc-b", doc_b_chunks)
+
+    r0 = FakeEngine("kokoro", "http://kokoro-0.test", coresident=True)
+    r1 = FakeEngine("kokoro", "http://kokoro-1.test", coresident=True)
+    db, bus, mgr, sched = await make_pool_scheduler(tmp_path, [r0, r1])
+    try:
+        await insert_doc(db, "doc-a", "kokoro", "v1", queue_position=0)
+        await insert_doc(db, "doc-b", "kokoro", "v1", queue_position=1)
+
+        # The OLD whole-chain order (pool-of-1 baseline), captured against
+        # an independent `reserved` set so it doesn't interfere with the
+        # claim-cycle drain below.
+        baseline_reserved: set = set()
+        baseline_order = []
+        for _ in range(4):
+            job = await sched._next_job("kokoro", baseline_reserved)
+            assert job is not None
+            baseline_order.append((job["doc"]["id"], job["chunk"]["id"]))
+            baseline_reserved.add(job["key"])
+
+        # The NEW claim-cycle drain, exactly as the reserved instance's own
+        # `_instance_loop` fallback performs it once `pool_size > 1`. This
+        # test never calls `_run_job` for real (it only inspects which
+        # candidate `_next_job` would hand out next, same as the baseline
+        # loop above), so nothing ever marks a chunk `ready` and nothing
+        # ever fires A3.4's completion listener to dequeue a drained
+        # document in production, `services/generation.py::handle_doc_
+        # complete` flips `background_synthesis` off the moment every
+        # chunk actually lands ready, which is what stops `_claim_next_
+        # document` from ever re-offering it. Simulate that ourselves
+        # right after a document's own candidates run out -- otherwise
+        # `_claim_next_document` would (correctly, for a document that
+        # LOOKS still-queued) keep handing this same fully-drained document
+        # right back out forever, since nothing else in this test ever
+        # marks it done.
+        reserved: set = set()
+        claim_order = []
+        assigned_doc_id = await sched._claim_next_document("kokoro", "kokoro")
+        while assigned_doc_id is not None:
+            job = await sched._next_job("kokoro", reserved, assigned_doc_id=assigned_doc_id)
+            if job is None:
+                sched._release_claim(assigned_doc_id, "kokoro")
+                await db.execute(
+                    "UPDATE documents SET background_synthesis = 0 WHERE id = ?", (assigned_doc_id,)
+                )
+                await db.commit()
+                assigned_doc_id = await sched._claim_next_document("kokoro", "kokoro")
+                continue
+            claim_order.append((job["doc"]["id"], job["chunk"]["id"]))
+            reserved.add(job["key"])
+
+        assert claim_order == baseline_order
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+# -- Real `_instance_loop` tasks: end-to-end pool dispatch ------------------
+
+
+async def test_two_background_instances_drain_two_different_queued_books_reserved_stays_idle(
+    data_dir, tmp_path
+):
+    """The spec's headline scenario, end to end with REAL dispatch loops
+    (`sched.start()`, not `_next_job` called by hand): with exactly as
+    many queued books as background instances and nothing playing, each
+    background instance claims and fully drains a DIFFERENT book, and the
+    reserved instance -- with no priority/position work and nothing left
+    unclaimed -- never touches either one."""
+    doc_a_chunks = [make_chunk(0, block_id="a", text="Doc A alpha"),
+                    make_chunk(1, block_id="a", text="Doc A bravo"),
+                    make_chunk(2, block_id="a", text="Doc A charlie")]
+    doc_b_chunks = [make_chunk(0, block_id="b", text="Doc B alpha"),
+                    make_chunk(1, block_id="b", text="Doc B bravo"),
+                    make_chunk(2, block_id="b", text="Doc B charlie")]
+    write_doc_files("doc-a", doc_a_chunks)
+    write_doc_files("doc-b", doc_b_chunks)
+
+    r0 = FakeEngine("kokoro", "http://kokoro-0.test", coresident=True)
+    r1 = FakeEngine("kokoro", "http://kokoro-1.test", coresident=True)
+    r2 = FakeEngine("kokoro", "http://kokoro-2.test", coresident=True)
+    db, bus, mgr, sched = await make_pool_scheduler(tmp_path, [r0, r1, r2])
+    try:
+        await insert_doc(db, "doc-a", "kokoro", "v1", queue_position=0)
+        await insert_doc(db, "doc-b", "kokoro", "v1", queue_position=1)
+
+        # See `test_third_queued_book_waits_then_claims_the_freed_instance`
+        # for why this matters even here: without it, a fully-drained
+        # document keeps reading as "still queued" and gets endlessly
+        # reclaimed/released once idle, instead of the A3.4 dequeue a real
+        # `services/generation.py::handle_doc_complete` would perform.
+        async def dequeue(doc_id: str) -> None:
+            await db.execute("UPDATE documents SET background_synthesis = 0 WHERE id = ?", (doc_id,))
+            await db.commit()
+
+        sched.add_completion_listener(dequeue)
+
+        await sched.start()  # spins up the reserved task + 2 background tasks
+
+        def all_ready() -> bool:
+            return all(
+                audio_store.status(c, doc_id, "kokoro", "v1", 1.0) == "ready"
+                for doc_id, chunks in (("doc-a", doc_a_chunks), ("doc-b", doc_b_chunks))
+                for c in chunks
+            )
+
+        assert await _wait_until(all_ready, timeout=10.0), "both books never finished generating"
+
+        # The reserved instance (r0) never touched either book -- with
+        # exactly 2 queued books and 2 background instances, there was
+        # nothing left unclaimed for its own fallback to pick up.
+        assert r0.synth_calls == []
+
+        # Every chunk of each book was synthesized by exactly ONE replica
+        # (no cross-talk, no double-dispatch): each background replica's
+        # own call log is a subset of exactly one book's chunk texts, and
+        # together they cover both books completely with no duplicates.
+        r1_texts = {t for t, _v, _s in r1.synth_calls}
+        r2_texts = {t for t, _v, _s in r2.synth_calls}
+        doc_a_texts = {c["text"] for c in doc_a_chunks}
+        doc_b_texts = {c["text"] for c in doc_b_chunks}
+        assert r1_texts in (doc_a_texts, doc_b_texts)
+        assert r2_texts in (doc_a_texts, doc_b_texts)
+        assert r1_texts != r2_texts
+        assert len(r1.synth_calls) + len(r2.synth_calls) == len(doc_a_chunks) + len(doc_b_chunks)
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_third_queued_book_waits_then_claims_the_freed_instance(data_dir, tmp_path):
+    """More queued books than background instances (spec #3): the third
+    book waits until an instance frees up from finishing its own, then
+    gets claimed -- never split across replicas, never skipped."""
+    chunks_by_doc = {
+        name: [make_chunk(0, block_id=name, text=f"{name} only chunk")]
+        for name in ("doc-a", "doc-b", "doc-c")
+    }
+    for name, chunks in chunks_by_doc.items():
+        write_doc_files(name, chunks)
+
+    r0 = FakeEngine("kokoro", "http://kokoro-0.test", coresident=True)
+    r1 = FakeEngine("kokoro", "http://kokoro-1.test", coresident=True)
+    db, bus, mgr, sched = await make_pool_scheduler(tmp_path, [r0, r1])
+    try:
+        await insert_doc(db, "doc-a", "kokoro", "v1", queue_position=0)
+        await insert_doc(db, "doc-b", "kokoro", "v1", queue_position=1)
+        await insert_doc(db, "doc-c", "kokoro", "v1", queue_position=2)
+
+        # `_claim_next_document` relies on a finished document promptly
+        # leaving the queue (in production, `services/generation.py::
+        # handle_doc_complete`, wired to `add_completion_listener`, flips
+        # `background_synthesis` off -- awaited synchronously inside
+        # `_run_job` before it ever returns, so a releasing instance's next
+        # claim attempt always sees the up-to-date row). Without that
+        # wiring here, a single-chunk doc-a/doc-b would keep reading as
+        # "still queued" forever once drained, and -- since `_claim_next_
+        # document` always offers the best-ranked UNCLAIMED document --
+        # get endlessly reclaimed ahead of doc-c the moment its instance
+        # releases it, starving doc-c completely. Register the same
+        # dequeue this test's production counterpart performs.
+        async def dequeue(doc_id: str) -> None:
+            await db.execute("UPDATE documents SET background_synthesis = 0 WHERE id = ?", (doc_id,))
+            await db.commit()
+
+        sched.add_completion_listener(dequeue)
+
+        await sched.start()
+
+        def all_ready() -> bool:
+            return all(
+                audio_store.status(chunks[0], name, "kokoro", "v1", 1.0) == "ready"
+                for name, chunks in chunks_by_doc.items()
+            )
+
+        # 1 background instance (kokoro#1) + the reserved instance's own
+        # fallback (pool_size=2 > 1, nothing playing) between them cover 3
+        # books one at a time -- must finish eventually, never stall.
+        assert await _wait_until(all_ready, timeout=10.0), "not every queued book finished"
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_gpu_mode_shared_never_dispatches_to_a_background_instance(data_dir, tmp_path):
+    """`gpu_mode="shared"` never uses background instances at all (module
+    docstring) -- even with a real multi-replica pool and queued books
+    sitting there, only the reserved instance (r0) ever gets a
+    `/synthesize` call, for the actively-playing doc's capped forward-fill,
+    exactly like `test_gpu_mode_shared_caps_lookahead_to_active_doc_only`
+    for a pool of 1."""
+    # `text="Hello there friend"` (no digits) on every chunk -- `make_
+    # chunk`'s default text embeds the chunk index ("...number 3"), which
+    # `_run_job`'s real `timings.compute_words` normalize() round-trip
+    # rejects once actually exercised (textpipe spells digits out, and
+    # `normalized_text` here is set equal to the raw, un-normalized
+    # `text`) -- same avoidance every other `_run_job`-driving test in this
+    # file uses, see `test_active_doc_ids_reflects_currently_reserved_jobs`.
+    active_chunks = [make_chunk(i, text="Hello there friend") for i in range(6)]
+    queued_chunks = [make_chunk(i, block_id="q", text="Hello there friend") for i in range(3)]
+    write_doc_files("doc-active", active_chunks)
+    write_doc_files("doc-queued", queued_chunks)
+
+    r0 = FakeEngine("kokoro", "http://kokoro-0.test", coresident=True)
+    r1 = FakeEngine("kokoro", "http://kokoro-1.test", coresident=True)
+    db, bus, mgr, sched = await make_pool_scheduler(tmp_path, [r0, r1])
+    try:
+        await insert_doc(
+            db, "doc-active", "kokoro", "v1", position_sentence_id="b0:s0", background_synthesis=False
+        )
+        await insert_doc(db, "doc-queued", "kokoro", "v1", queue_position=0)
+        sched._playing["doc-active"] = time.monotonic()
+
+        # `sched.start()` restores `gpu_mode` from the persisted `settings`
+        # row (defaulting to "full" -- see its own docstring), which would
+        # otherwise clobber a `set_gpu_mode` call made before it -- start
+        # first, THEN switch modes, exactly like a real "full" session
+        # later flipped to "shared" via `PUT /api/settings`.
+        await sched.start()
+        await mgr.set_gpu_mode("shared")
+
+        def active_doc_progressed() -> bool:
+            return audio_store.status(active_chunks[0], "doc-active", "kokoro", "v1", 1.0) == "ready"
+
+        assert await _wait_until(active_doc_progressed, timeout=10.0), "shared-mode forward-fill never ran"
+        # Give the background instance's own loop several idle ticks worth
+        # of real time to prove a negative (it never claims anything).
+        await asyncio.sleep(0.3)
+
+        assert r1.synth_calls == []
+        assert sched._claimed_docs == {}
+        assert audio_store.status(queued_chunks[0], "doc-queued", "kokoro", "v1", 1.0) != "ready"
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_background_instance_evicted_mid_drain_releases_its_claim(data_dir, tmp_path, monkeypatch):
+    """A background instance that can't actually reach its replica
+    (VRAM eviction surfaces the same way: `acquire_instance` failing in
+    `_run_job`) backs off and releases its claim immediately rather than
+    holding it frozen for the whole backoff window -- so the queue is
+    never stalled behind a dead replica, only slowed down (spec #4): the
+    one queued book still finishes, whether the healthy reserved instance
+    ends up claiming it directly or picks it up after the broken
+    background instance releases it.
+
+    Backoff constants are monkeypatched tiny (same idiom as `test_chunk_
+    rearmed_and_resynthesized_with_no_health_transition` etc.) purely so
+    this runs in well under a second instead of waiting out real
+    `ENGINE_BACKOFF_BASE_S` delays -- `set_unreachable` (not `fail_
+    synthesize`) is used deliberately so the failure happens at `acquire_
+    instance`'s single `/load` POST, with no `SYNTH_RETRIES` backoff loop
+    to also wait out."""
+    import app.services.scheduler as scheduler_mod
+
+    monkeypatch.setattr(scheduler_mod, "ENGINE_BACKOFF_BASE_S", 0.01)
+    monkeypatch.setattr(scheduler_mod, "ENGINE_BACKOFF_CAP_S", 0.02)
+
+    chunks = [make_chunk(i, text=f"Orphan chunk {chr(65 + i)}") for i in range(3)]
+    write_doc_files("doc-1", chunks)
+
+    r0 = FakeEngine("kokoro", "http://kokoro-0.test", coresident=True)
+    r1 = FakeEngine("kokoro", "http://kokoro-1.test", coresident=True)
+    r1.set_unreachable(True)
+    db, bus, mgr, sched = await make_pool_scheduler(tmp_path, [r0, r1])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1", queue_position=0)
+        await sched.start()
+
+        def all_ready() -> bool:
+            return all(audio_store.status(c, "doc-1", "kokoro", "v1", 1.0) == "ready" for c in chunks)
+
+        assert await _wait_until(all_ready, timeout=10.0), "the one queued book never finished"
+        # kokoro#1 never actually produced audio, whether or not it ever
+        # held (and released) the claim along the way -- confirms the
+        # reserved instance (the only OTHER instance in this 2-replica
+        # pool) did the real work, directly or after a release.
+        assert r1.synth_calls == []
+        assert r0.synth_calls
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_instance_loop_backs_off_when_claimed_doc_has_nothing_dispatchable(data_dir, tmp_path, monkeypatch):
+    """Code-review finding #2 regression: once a background instance's
+    claimed document has nothing left it will ever offer (every remaining
+    chunk permanently `failed`, so `_next_job_for_claimed_doc` keeps
+    returning `None` while the doc STAYS queued -- nothing here ever lands
+    ready, so the A3.4 completion listener never dequeues it either),
+    `_instance_loop` used to release the claim and `continue` straight
+    back to the top of its own `while` loop with NO wait at all -- unlike
+    every other "nothing to dispatch" branch in this same function, all of
+    which back off via `wake`/`IDLE_POLL_S` first. Since `_claim_next_
+    document` just hands the still-top-ranked, still-unclaimed doc right
+    back to the very same free instance, that was an unthrottled tight
+    loop re-claiming and re-releasing the same doc on every single
+    event-loop tick, hammering the DB.
+
+    The chunk is driven to `failed` via a direct `audio_store.set_status`
+    call (not by exhausting real `_run_job` attempts against a failing
+    engine, as `test_run_job_marks_failed_after_max_attempts` does) so
+    this doesn't ALSO trip `_note_engine_unreachable`'s own (already
+    correctly-throttled) dispatch backoff -- that would make `kokoro#1`
+    take the pre-existing `backoff_remaining` branch instead of the one
+    this test is targeting, and mask the very bug being checked for.
+
+    Proven by counting real `_claim_next_document` calls over a real
+    (short) wall-clock window with `IDLE_POLL_S` left at its normal 2s
+    value: a properly-throttled loop attempts this only a couple of times
+    in that window (once per instance, then it's waiting); a spinning one
+    (the bug) would attempt it many hundreds of times."""
+    chunk = make_chunk(0, text="Hello there friend")
+    write_doc_files("doc-1", [chunk])
+    r0 = FakeEngine("kokoro", "http://kokoro-0.test", coresident=True)
+    r1 = FakeEngine("kokoro", "http://kokoro-1.test", coresident=True)
+    db, bus, mgr, sched = await make_pool_scheduler(tmp_path, [r0, r1])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1", queue_position=0)
+        await audio_store.set_status(
+            db, "doc-1", chunk["id"], "kokoro", "v1", 1.0, "failed",
+            error="permanently broken (test fixture)", attempts=MAX_ATTEMPTS,
+        )
+
+        calls = 0
+        orig_claim = sched._claim_next_document
+
+        async def counting_claim(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            return await orig_claim(*args, **kwargs)
+
+        monkeypatch.setattr(sched, "_claim_next_document", counting_claim)
+
+        await sched.start()
+        await asyncio.sleep(0.3)  # many IDLE_POLL_S-scale ticks' worth, if it were spinning
+
+        assert 0 < calls <= 5, f"expected a throttled handful of claim attempts, got {calls}"
+        # The doc is genuinely un-dispatchable -- confirm nothing was ever
+        # (mis-)synthesized for it despite all that claiming/releasing.
+        assert r0.synth_calls == []
+        assert r1.synth_calls == []
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_instance_loop_exception_releases_claim_before_propagating(data_dir, tmp_path, monkeypatch):
+    """Code-review finding #3 regression: before this fix, ONLY
+    `asyncio.CancelledError` released a held claim on the way out of
+    `_instance_loop` -- any OTHER exception (a locked DB, a corrupt
+    `chunks.json` mid-read, ...) propagated straight out, killing the task
+    and leaving `self._claimed_docs[doc_id]` pointing at a now-dead
+    instance forever: that document becomes permanently unclaimable until
+    a full process restart, contradicting the whole point of this rewrite
+    ("a shrinking pool must never stall the queue, only slow it down").
+
+    Simulated here by letting the loop legitimately claim `doc-1` (a real
+    `_claim_next_document` call, so `assigned_doc_id`/`_claimed_docs` are
+    in the exact state a real mid-drain crash would find them in) and then
+    monkeypatching `_next_job` -- the very next thing the loop calls once
+    it holds that claim -- to raise a plain `RuntimeError`: the simplest
+    stand-in for "something in this loop's own dispatch bookkeeping blew
+    up" that doesn't require corrupting real files/DB state. The loop is
+    driven directly (not via `sched.start()`+a background task) so the
+    exception can be awaited and asserted on synchronously, and so the
+    claim's release can be checked at the exact moment the coroutine
+    raises rather than racing a real asyncio task."""
+    write_doc_files("doc-1", [make_chunk(0)])
+    r0 = FakeEngine("kokoro", "http://kokoro-0.test", coresident=True)
+    r1 = FakeEngine("kokoro", "http://kokoro-1.test", coresident=True)
+    db, bus, mgr, sched = await make_pool_scheduler(tmp_path, [r0, r1])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1", queue_position=0)
+
+        # Seed the per-instance `_wake`/`_reserved` entries `_ensure_
+        # engine_task` would normally create before ever spinning up this
+        # loop -- this test drives `_instance_loop` directly rather than
+        # via `sched.start()`.
+        sched._wake["kokoro#1"] = asyncio.Event()
+        sched._reserved["kokoro#1"] = set()
+
+        async def boom(*args, **kwargs):
+            raise RuntimeError("simulated corrupt chunks.json mid-read")
+
+        monkeypatch.setattr(sched, "_next_job", boom)
+
+        with __import__("pytest").raises(RuntimeError, match="simulated corrupt"):
+            await sched._instance_loop("kokoro", "kokoro#1")
+
+        # The fix: even though the loop legitimately held doc-1's claim
+        # (via the real, un-monkeypatched `_claim_next_document`) right up
+        # until `_next_job` blew up, that claim must be released rather
+        # than left dangling on a task that just died -- `_claim_next_
+        # document` can hand doc-1 to a live instance on the very next
+        # attempt instead of it being frozen forever.
+        assert "doc-1" not in sched._claimed_docs
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_reset_failed_for_engine_only_clears_backoff_for_instances_actually_reachable(
+    data_dir, tmp_path
+):
+    """Code-review finding #4 regression: `EngineManager`'s recovery
+    listener fires on a MERGED, per-engine availability transition -- it
+    can't say which specific replica came back. `reset_failed_for_engine`
+    used to clear dispatch backoff for EVERY instance in the pool on that
+    single signal, regardless of whether a given replica was actually
+    reachable again: a thundering herd (every replica retries its `/load`
+    at once even though only one recovered), and worse, it resets a
+    persistently-broken replica's exponential backoff back down to
+    `ENGINE_BACKOFF_BASE_S` instead of letting it keep climbing toward
+    `ENGINE_BACKOFF_CAP_S` -- so a replica that's still genuinely down gets
+    hammered again right away every time some OTHER replica of the same
+    engine recovers.
+
+    With 2 instances backed off and only ONE of them actually reachable
+    again (per a live `list_instances` check), only that one's backoff may
+    be cleared -- the still-broken one's backoff (delay AND deadline, so
+    its exponential climb isn't reset either) must survive the recovery
+    signal untouched."""
+    r0 = FakeEngine("kokoro", "http://kokoro-0.test", coresident=True)  # stays reachable throughout
+    r1 = FakeEngine("kokoro", "http://kokoro-1.test", coresident=True)
+    r1.set_unreachable(True)  # never recovers in this test
+    db, bus, mgr, sched = await make_pool_scheduler(tmp_path, [r0, r1])
+    try:
+        # Both instances currently backed off (as if both had just failed),
+        # kokoro#1 mid-way through its exponential climb -- a real recovery
+        # of kokoro#1 alone would double this again, never reset it.
+        sched._engine_backoff_delay["kokoro"] = 2.0
+        sched._engine_backoff_until["kokoro"] = time.monotonic() + 2.0
+        sched._engine_backoff_delay["kokoro#1"] = 16.0
+        sched._engine_backoff_until["kokoro#1"] = time.monotonic() + 16.0
+
+        # Nothing has been fetched for either instance yet in this test, so
+        # `list_instances` below does a live fetch reflecting each one's
+        # CURRENT reachability -- kokoro (r0) reachable, kokoro#1 (r1)
+        # still not (matching a real "one replica of the pool recovered"
+        # signal, which is all `add_recovery_listener` can ever tell us).
+        await sched.reset_failed_for_engine("kokoro")
+
+        assert "kokoro" not in sched._engine_backoff_delay
+        assert "kokoro" not in sched._engine_backoff_until
+        # The still-unreachable replica's backoff survives UNCHANGED --
+        # neither cleared nor reset back toward the base delay.
+        assert sched._engine_backoff_delay["kokoro#1"] == 16.0
+        assert sched._engine_backoff_until["kokoro#1"] > time.monotonic() + 15.0
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_background_instance_rechecks_is_playing_inside_dispatch_batch(data_dir, tmp_path, monkeypatch):
+    """Code-review finding #5: the real bug is a narrow timing race -- a
+    `POST .../priority` call landing in the exact window BETWEEN two of a
+    background instance's up-to-`concurrency` dispatches for its claimed
+    doc, before the NEXT outer loop iteration's once-per-iteration check
+    would otherwise notice. A test for the literal wall-clock race (two
+    independent real tasks interleaving at exactly the right instant)
+    isn't practical/reliable -- so instead this drives the REAL
+    `_instance_loop` and injects the "priority call landed mid-batch"
+    event deterministically, at the exact point between two dispatches
+    within a single inner-loop batch, by wrapping `_next_job` to flip the
+    playing mark itself right after the batch's 2nd dispatch decision is
+    made (before the 3rd would be) -- exercising the actual fixed code
+    path (the inner while loop's per-slot `is_playing` re-check, not just
+    a unit check that `is_playing()` returns the right boolean).
+
+    The reserved instance's own loop is parked in a (never-expiring)
+    backoff for this test so it can't independently claim/dispatch
+    doc-1 too and turn this into an unrelated cross-instance race --
+    isolating the ONE thing this test is actually about: whether
+    `kokoro#1`'s own inner batch stops dispatching MORE of doc-1 the
+    instant it notices doc-1 started playing, rather than only noticing
+    on its next outer-loop pass."""
+    import app.services.scheduler as scheduler_mod
+
+    chunks = [make_chunk(i) for i in range(5)]
+    write_doc_files("doc-1", chunks)
+    r0 = FakeEngine("kokoro", "http://kokoro-0.test", coresident=True)
+    r1 = FakeEngine("kokoro", "http://kokoro-1.test", coresident=True)
+    db, bus, mgr, sched = await make_pool_scheduler(tmp_path, [r0, r1])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1", queue_position=0)
+        # Park the reserved instance in backoff for the whole test so only
+        # kokoro#1 (the background instance) ever claims/dispatches
+        # anything -- isolates the per-slot re-check this test targets
+        # from the unrelated (and separately-covered) claim-arbitration
+        # race between two DIFFERENT instances both eligible to claim.
+        sched._engine_backoff_until["kokoro"] = time.monotonic() + 999
+
+        assigned_doc_id_calls: list[str | None] = []
+        orig_next_job = sched._next_job
+
+        async def spying_next_job(instance_id, reserved, **kwargs):
+            job = await orig_next_job(instance_id, reserved, **kwargs)
+            if kwargs.get("assigned_doc_id") == "doc-1":
+                assigned_doc_id_calls.append(job["chunk"]["id"] if job else None)
+                if len(assigned_doc_id_calls) == 2:
+                    # The `POST .../priority` call lands right here --
+                    # between this batch's 2nd and what-would-be-3rd
+                    # dispatch decision, well before `_instance_loop`'s
+                    # outer loop would next come around on its own.
+                    sched._playing["doc-1"] = time.monotonic()
+            return job
+
+        monkeypatch.setattr(sched, "_next_job", spying_next_job)
+        # ENGINE_CONCURRENCY["kokoro"] == 3, so a single outer-loop pass can
+        # fire up to 3 assigned_doc_id dispatches back to back with no
+        # await of a completed job in between -- exactly the batch window
+        # finding #5 is about. 5 chunks (> 3) so there's a real 3rd
+        # dispatch available to wrongly hand out if the fix regressed.
+        assert scheduler_mod.ENGINE_CONCURRENCY["kokoro"] == 3
+
+        await sched.start()
+        await _wait_until(lambda: len(assigned_doc_id_calls) >= 2, timeout=5.0)
+        # Give the instance loop a moment to run its next inner-loop
+        # iteration (if any) and its release/backoff branch.
+        await asyncio.sleep(0.2)
+
+        # The fix: no 3rd `assigned_doc_id="doc-1"` dispatch was ever
+        # attempted once doc-1 was observed playing after the 2nd -- the
+        # per-slot check inside the SAME batch caught it, rather than only
+        # the next outer iteration.
+        assert len(assigned_doc_id_calls) == 2, (
+            f"a background instance dispatched more of a claimed doc's backlog after it started "
+            f"playing, within the same batch: {assigned_doc_id_calls!r}"
+        )
+        # And the claim was actually released as part of that same
+        # per-slot check firing (not left held, waiting for a future
+        # outer-iteration check that would now never need to run).
+        assert "doc-1" not in sched._claimed_docs
+    finally:
+        await sched.stop()
+        await mgr.stop()
         await db.close()
