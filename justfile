@@ -14,9 +14,14 @@ build-base:
     ./scripts/detect-gpu.sh
     docker compose build engine-base
 
-# Bring up the api + Kokoro engine (the only two verified in M0).
+# Bring up the api + Kokoro engine (the only two verified in M0), plus the
+# M12 replica pool (engine-kokoro-2..6, see engines.yaml's `replica_urls`
+# and docker-compose.yml's header comment) -- EngineManager treats an
+# unreachable replica exactly like an unreachable engine (just unavailable,
+# never fatal), so this is safe on a host without the GPU headroom for all
+# 6, but `just deploy`'s production path wants the full pool up.
 up: build-base
-    docker compose up -d --build api engine-kokoro
+    docker compose up -d --build api engine-kokoro engine-kokoro-2 engine-kokoro-3 engine-kokoro-4 engine-kokoro-5 engine-kokoro-6
 
 down:
     docker compose down
