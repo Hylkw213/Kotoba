@@ -4,7 +4,6 @@ import { usePlayerOptional } from "../player/PlayerContext";
 import * as api from "../api/client";
 import type { Engine } from "../api/types";
 import { AVAILABILITY_LABEL, availabilityReason, gpuHint, isEngineSelectable, shortReason } from "./engineAvailability";
-import { VoiceUpload } from "./VoiceUpload";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
 
 /** The engine card's own status text — distinct from `AVAILABILITY_LABEL`
@@ -103,8 +102,7 @@ export function orderLanguageLabels(labels: string[], currentLabel: string | nul
  * only the section containing the current voice starts expanded. An
  * engine with a single language (or none) renders its voices directly, no
  * section header, as before. Each voice row still shows name, gender,
- * description, `user_uploaded` badge, ▶ preview, delete-if-uploaded;
- * `voice_kind === "reference"` engines also get a `VoiceUpload` panel.
+ * description and ▶ preview.
  *
  * By default, selecting a voice calls `PATCH .../settings` via
  * `usePlayer()` for the currently open document — the player itself
@@ -286,8 +284,6 @@ function EngineCard({
             onTogglePreview={onTogglePreview}
             onSelectVoice={onSelectVoice}
           />
-
-          {engine.voice_kind === "reference" && <VoiceUpload engineId={engine.id} />}
         </div>
       )}
     </div>
@@ -328,7 +324,6 @@ function VoiceList({
     return (
       <VoiceRow
         key={voice.id}
-        engineId={engine.id}
         voice={voice}
         selected={currentVoiceId === voice.id}
         previewing={previewKey === `${engine.id}:${voice.id}`}
@@ -372,39 +367,18 @@ function VoiceList({
 }
 
 function VoiceRow({
-  engineId,
   voice,
   selected,
   previewing,
   onPreview,
   onSelect,
 }: {
-  engineId: string;
   voice: Engine["voices"][number];
   selected: boolean;
   previewing: boolean;
   onPreview: () => void;
   onSelect: () => void;
 }) {
-  const loadEngines = useReaderStore((s) => s.loadEngines);
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [deleting, setDeleting] = useState(false);
-
-  async function doDelete(): Promise<void> {
-    setDeleting(true);
-    setDeleteError(null);
-    try {
-      await api.deleteVoice(engineId, voice.id);
-      await loadEngines();
-    } catch (err) {
-      setDeleteError(String(err));
-    } finally {
-      setDeleting(false);
-      setConfirmingDelete(false);
-    }
-  }
-
   return (
     <div className={`voice-row${selected ? " selected" : ""}`}>
       <button
@@ -423,35 +397,12 @@ function VoiceRow({
         )}
         <span className="voice-row-name">{voice.name}</span>
         {voice.gender && !isGenderRedundant(voice) && <span className="voice-row-gender">{voice.gender}</span>}
-        {voice.user_uploaded && <span className="voice-badge">uploaded</span>}
         {voice.description && (
           <span className="voice-row-description" title={voice.description}>
             {voice.description}
           </span>
         )}
       </button>
-      {voice.user_uploaded &&
-        (confirmingDelete ? (
-          <span className="voice-row-confirm">
-            Delete?
-            <button type="button" disabled={deleting} onClick={() => void doDelete()}>
-              Yes
-            </button>
-            <button type="button" disabled={deleting} onClick={() => setConfirmingDelete(false)}>
-              No
-            </button>
-          </span>
-        ) : (
-          <button
-            type="button"
-            className="voice-row-delete"
-            aria-label={`Delete ${voice.name}`}
-            onClick={() => setConfirmingDelete(true)}
-          >
-            🗑
-          </button>
-        ))}
-      {deleteError && <span className="voice-row-error">{deleteError}</span>}
     </div>
   );
 }

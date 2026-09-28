@@ -13,12 +13,6 @@ One instance lives on `app.state.engines`, created in the lifespan. It:
   wait for the target to report `warm=true`.
 - Wraps `/synthesize` with a small retry policy (503 "still loading" /
   connection errors -> retry with backoff).
-- Proxies the user-uploaded reference-voice endpoints (`add_voice`/
-  `delete_voice`, M5) to the target engine's `POST /voices` /
-  `DELETE /voices/{id}`, then force-refreshes that engine's cached status
-  (publishing `engine.status` with the updated `voices` list if it
-  changed) so the picker/upload UI don't have to wait for the next 10s
-  poll tick.
 - Owns `gpu_mode` (`GpuMode` in `app/models.py`; set via `set_gpu_mode`,
   called from `PUT /api/settings`) — "full" (default), "shared" (a
   background `_shared_idle_loop` unloads any engine, coresident included,
@@ -108,7 +102,7 @@ CONSTRUCTION, independent of the `coresident` flag in `engines.yaml`
 a second Kokoro replica never evicts the first (see `_acquire_instance`'s
 eviction loop, which skips `other_id == cfg.id` entirely — it only ever
 evicts OTHER engines' instances). Loading a different, non-coresident
-engine (e.g. Chatterbox) still evicts EVERY instance of Kokoro and every
+engine (e.g. Qwen3-TTS) still evicts EVERY instance of Kokoro and every
 other non-coresident engine, same cross-engine rule as before pools
 existed, just now applied per instance instead of assuming one URL each.
 
@@ -151,8 +145,6 @@ LOAD_POLL_INTERVAL_S = 1.0
 LOAD_TIMEOUT_S = 15 * 60.0  # first-run model downloads can be slow
 UNLOAD_TIMEOUT_S = 60.0
 SYNTH_RETRIES = 3
-VOICE_UPLOAD_TIMEOUT_S = 60.0
-VOICE_DELETE_TIMEOUT_S = 30.0
 
 # `gpu_mode="shared"` idle-unload window (see `set_gpu_mode`/`_shared_idle_
 # loop` below) -- deliberately much shorter than `ENGINE_IDLE_UNLOAD_S`
@@ -170,27 +162,6 @@ SHARED_IDLE_CHECK_INTERVAL_S = 5.0
 VRAM_GOVERNOR_INTERVAL_S = 3.0
 
 
-class EngineVoiceError(Exception):
-    """Raised by `add_voice`/`delete_voice` for a non-2xx response from the
-    engine itself (e.g. 400 validation, 404 unknown voice) — the router
-    turns this straight into an `HTTPException(status_code, detail)`.
-    Connection-level failures raise `RuntimeError` instead (mirrors
-    `_load_instance_and_wait`), which the router maps to 503."""
-
-    def __init__(self, status_code: int, detail: str) -> None:
-        super().__init__(detail)
-        self.status_code = status_code
-        self.detail = detail
-
-
-def _extract_detail(r: httpx.Response) -> str:
-    try:
-        body = r.json()
-        if isinstance(body, dict) and isinstance(body.get("detail"), str):
-            return body["detail"]
-    except ValueError:
-        pass
-    return r.text or f"HTTP {r.status_code}"
 SYNTH_BACKOFF_S = 0.5
 
 UNREACHABLE_ERROR = "engine not reachable — is the container running?"
@@ -201,8 +172,8 @@ class EngineUnreachableError(RuntimeError):
     connection refused/DNS failure trying to `/load` it, it reported
     `error` while trying to warm up, it never warmed up within
     `LOAD_TIMEOUT_S`, or `/synthesize` kept 503ing ("busy/loading") until
-    `SYNTH_RETRIES` ran out — as opposed to `EngineVoiceError` (a real
-    4xx/5xx HTTP response from a reachable engine) or a plain httpx
+    `SYNTH_RETRIES` ran out — as opposed to a real 4xx/5xx HTTP response
+    from a reachable engine, or a plain httpx
     exception for some other problem. `Scheduler` (see `services/
     scheduler.py`) treats this (plus `httpx.ConnectError`/
     `httpx.TimeoutException`) as "the engine is down", never the chunk's
@@ -1136,9 +1107,7 @@ class EngineManager:
 
     async def get_status(self, engine_id: str) -> dict[str, Any]:
         """Cached merged status for one engine (fetching it on demand if
-        this is the first time it's been asked about) — the `POST/DELETE
-        .../voices` routes use this for their pre-flight `voice_kind`/
-        reachability checks."""
+        this is the first time it's been asked about)."""
         cfg = self.configs.get(engine_id)
         if cfg is None:
             raise KeyError(f"unknown engine {engine_id!r}")
@@ -1146,51 +1115,6 @@ class EngineManager:
         if status is None:
             status = await self._refresh(cfg)
         return self._merge_vram_wait(status)
-
-    # -- voice upload/delete (reference-clip engines, M5) -----------------
-
-    async def add_voice(
-        self,
-        engine_id: str,
-        *,
-        filename: str,
-        content_type: str | None,
-        data: bytes,
-        name: str,
-    ) -> dict[str, Any]:
-        cfg = self.configs.get(engine_id)
-        if cfg is None:
-            raise KeyError(f"unknown engine {engine_id!r}")
-        files = {"file": (filename, data, content_type or "application/octet-stream")}
-        form = {"name": name}
-        try:
-            r = await self._client.post(
-                f"{cfg.url}/voices",
-                files=files,
-                data=form,
-                timeout=httpx.Timeout(VOICE_UPLOAD_TIMEOUT_S),
-            )
-        except httpx.HTTPError as exc:
-            raise RuntimeError(f"could not reach engine {engine_id!r} to upload a voice: {exc}") from exc
-        if r.status_code >= 400:
-            raise EngineVoiceError(r.status_code, _extract_detail(r))
-        voice = Voice.model_validate(r.json())
-        await self._refresh(cfg)  # updates the cache (+ publishes engine.status if voices changed)
-        return voice.model_dump()
-
-    async def delete_voice(self, engine_id: str, voice_id: str) -> None:
-        cfg = self.configs.get(engine_id)
-        if cfg is None:
-            raise KeyError(f"unknown engine {engine_id!r}")
-        try:
-            r = await self._client.delete(
-                f"{cfg.url}/voices/{voice_id}", timeout=httpx.Timeout(VOICE_DELETE_TIMEOUT_S)
-            )
-        except httpx.HTTPError as exc:
-            raise RuntimeError(f"could not reach engine {engine_id!r} to delete a voice: {exc}") from exc
-        if r.status_code >= 400:
-            raise EngineVoiceError(r.status_code, _extract_detail(r))
-        await self._refresh(cfg)
 
     # -- arbitration ---------------------------------------------------
 

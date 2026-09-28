@@ -1,7 +1,6 @@
-# Core stack: api + the three verified engines (kokoro, chatterbox,
-# qwen3tts). engine-tada and the model-download Jobs are deliberately NOT
-# listed here -- see k8s/overlays/minikube-tada and
-# k8s/base/jobs/download-models*.yaml for why.
+# Core stack: api + both engines (kokoro, qwen3tts). The model-download
+# Jobs are deliberately NOT listed here -- see
+# k8s/base/jobs/download-models.yaml for why.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
@@ -9,5 +8,4 @@ resources:
   - namespace.yaml
   - api.yaml
   - engines/kokoro.yaml
-  - engines/chatterbox.yaml
   - engines/qwen3tts.yaml

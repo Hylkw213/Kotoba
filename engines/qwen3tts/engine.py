@@ -6,7 +6,7 @@ a discrete multi-codebook LM (talker) + a 12Hz neural codec, loaded via a
 HuggingFace-style `Qwen3TTSModel.from_pretrained(...)` that does its own
 multi-GB `snapshot_download` (weights + `speech_tokenizer/` subfolder +
 `generation_config.json`) — same coarse before/after progress reporting as
-`engines/kokoro/engine.py` and `engines/chatterbox/engine.py`, no
+`engines/kokoro/engine.py`, no
 fine-grained hook exposed.
 
 Only the CustomVoice checkpoint is used: the plan's research found the
@@ -18,8 +18,8 @@ config (`model.get_supported_speakers()`, sourced from
 (English-only project, and only these two were vetted).
 
 No native word timings (`generate_custom_voice` returns raw audio only), so
-`common.align` (CTC forced alignment) supplies `words[]`, same as
-Chatterbox — `timing_source="aligned"`.
+`common.align` (CTC forced alignment) supplies `words[]` --
+`timing_source="aligned"`.
 
 `attn_implementation="sdpa"` per the plan: flash-attention wheels aren't
 built for ROCm in the base image, and `qwen-tts`'s own CLI demo defaults to
@@ -156,7 +156,7 @@ class Backend(EngineBackend):
         # from_pretrained() does its own multi-GB HF snapshot_download (talker
         # weights + speech_tokenizer/ subfolder + generation_config.json); no
         # fine-grained progress hook is exposed, so coarse before/after
-        # stages, same pattern as engines/kokoro + engines/chatterbox.
+        # stages, same pattern as engines/kokoro.
         self.model = Qwen3TTSModel.from_pretrained(
             repo_or_path,
             device_map=device,

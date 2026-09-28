@@ -99,7 +99,7 @@ def test_info_fields(engine_url: str) -> None:
     assert isinstance(info["supports_speed"], bool)
     assert isinstance(info["coresident"], bool)
     # `languages` is optional-with-default on the wire (an unrebuilt engine
-    # image predating this field, e.g. Chatterbox, simply won't send it —
+    # image that predates this field simply won't send it —
     # see CLAUDE.md's contract note) — assert its shape only when present.
     if "languages" in info:
         assert isinstance(info["languages"], list) and info["languages"], (

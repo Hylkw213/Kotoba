@@ -19,46 +19,12 @@ import json
 import math
 import re
 import struct
-import uuid
 import wave
 from typing import Any
 
 import httpx
 
 _WORD_RE = re.compile(r"[A-Za-z0-9]+(?:[-'][A-Za-z0-9]+)*")
-
-
-def _parse_multipart(content_type: str | None, body: bytes) -> tuple[bytes | None, str | None, str | None]:
-    """Minimal multipart/form-data parser — enough to recover the `file`
-    part's bytes/filename and the `name` field from a real httpx-encoded
-    multipart request (used by `EngineManager.add_voice`), without pulling
-    in a full parser for what's only ever a two-field test fixture."""
-    if not content_type:
-        return None, None, None
-    m = re.search(r'boundary=(?:"([^"]+)"|([^;]+))', content_type)
-    if not m:
-        return None, None, None
-    boundary = (m.group(1) or m.group(2)).strip().encode()
-    file_bytes: bytes | None = None
-    filename: str | None = None
-    name_field: str | None = None
-    for part in body.split(b"--" + boundary):
-        if not part or part.strip() in (b"", b"--"):
-            continue
-        if b"\r\n\r\n" not in part:
-            continue
-        header_blob, _, content = part.partition(b"\r\n\r\n")
-        headers = header_blob.decode("utf-8", "replace")
-        content = content
-        if content.endswith(b"\r\n"):
-            content = content[:-2]
-        if 'name="file"' in headers:
-            fn_m = re.search(r'filename="([^"]*)"', headers)
-            filename = fn_m.group(1) if fn_m else None
-            file_bytes = content
-        elif 'name="name"' in headers:
-            name_field = content.decode("utf-8", "replace")
-    return file_bytes, filename, name_field
 
 
 def make_wav_b64(duration_s: float, sample_rate: int = 24000, freq_hz: float = 220.0) -> str:
@@ -154,8 +120,6 @@ class FakeEngine:
         self.load_calls = 0
         self.unload_calls = 0
         self.synth_calls: list[tuple[str, str, float]] = []
-        self.add_voice_calls: list[tuple[str, str]] = []  # (name, filename)
-        self.delete_voice_calls: list[str] = []
         if initially_loaded:
             self.do_load()
 
@@ -176,27 +140,6 @@ class FakeEngine:
             "timing_source": self.timing_source, "coresident": self.coresident,
             "voice_kind": self.voice_kind, "sample_rate": self.sample_rate,
         }
-
-    def do_add_voice(self, name: str, filename: str | None) -> dict[str, Any]:
-        self.add_voice_calls.append((name, filename or ""))
-        voice = {
-            "id": f"user-{uuid.uuid4().hex[:8]}",
-            "name": name,
-            "gender": None,
-            "description": None,
-            "preview_url": None,
-            "user_uploaded": True,
-        }
-        self.voices.append(voice)
-        return voice
-
-    def do_delete_voice(self, voice_id: str) -> bool:
-        self.delete_voice_calls.append(voice_id)
-        for i, v in enumerate(self.voices):
-            if v["id"] == voice_id:
-                del self.voices[i]
-                return True
-        return False
 
     def do_load(self) -> None:
         self.load_calls += 1
@@ -257,29 +200,6 @@ class FakeEngine:
             return httpx.Response(200, json=self.info())
         if path == "/voices" and request.method == "GET":
             return httpx.Response(200, json=self.voices)
-        if path == "/voices" and request.method == "POST":
-            if self.voice_kind != "reference":
-                return httpx.Response(
-                    405, json={"detail": "this engine does not accept uploaded voices"}
-                )
-            content_type = request.headers.get("content-type")
-            file_bytes, filename, name_field = _parse_multipart(content_type, request.content)
-            if not file_bytes or not name_field:
-                return httpx.Response(400, json={"detail": "missing file or name"})
-            voice = self.do_add_voice(name_field, filename)
-            return httpx.Response(201, json=voice)
-        if path.startswith("/voices/") and request.method == "DELETE":
-            if self.voice_kind != "reference":
-                return httpx.Response(
-                    405, json={"detail": "this engine does not accept uploaded voices"}
-                )
-            voice_id = path.rsplit("/", 1)[-1]
-            deleted = self.do_delete_voice(voice_id)
-            if not deleted:
-                return httpx.Response(
-                    404, json={"detail": f"unknown user-uploaded voice {voice_id!r}"}
-                )
-            return httpx.Response(204)
         if path == "/load":
             self.do_load()
             return httpx.Response(202, json={"accepted": True})

@@ -5,8 +5,7 @@
 # already-built images in, and apply the k8s manifests.
 #
 # Idempotent -- safe to re-run. Usage:
-#   scripts/minikube-up.sh                  # core stack (api + kokoro/chatterbox/qwen3tts)
-#   scripts/minikube-up.sh --with-tada      # also deploys engine-tada (experimental)
+#   scripts/minikube-up.sh                  # core stack (api + kokoro/qwen3tts)
 #   scripts/minikube-up.sh --download-models  # also runs the model-prefetch Jobs
 #   scripts/minikube-up.sh --skip-images    # skip `minikube image load` (fast re-apply
 #                                            # after only editing manifests, not images)
@@ -24,12 +23,10 @@ KUBECTL_VERSION="v1.37.0"
 MINIKUBE_VERSION="v1.39.0"
 BIN_DIR="$HOME/.local/bin"
 
-WITH_TADA=0
 DOWNLOAD_MODELS=0
 SKIP_IMAGES=0
 for arg in "$@"; do
     case "$arg" in
-        --with-tada) WITH_TADA=1 ;;
         --download-models) DOWNLOAD_MODELS=1 ;;
         --skip-images) SKIP_IMAGES=1 ;;
         -h|--help)
@@ -192,10 +189,7 @@ fi
 if [ "$SKIP_IMAGES" -eq 1 ]; then
     echo "==> --skip-images: not loading images (assuming already loaded)"
 else
-    IMAGES=(audiobook-api audiobook-engine-kokoro audiobook-engine-chatterbox audiobook-engine-qwen3tts)
-    if [ "$WITH_TADA" -eq 1 ]; then
-        IMAGES+=(audiobook-engine-tada)
-    fi
+    IMAGES=(audiobook-api audiobook-engine-kokoro audiobook-engine-qwen3tts)
     LOADED="$(minikube image ls 2>/dev/null || true)"
     for img in "${IMAGES[@]}"; do
         if ! docker image inspect "${img}:latest" >/dev/null 2>&1; then
@@ -213,9 +207,6 @@ fi
 
 # ---- 4. apply manifests -----------------------------------------------
 OVERLAY="k8s/overlays/minikube"
-if [ "$WITH_TADA" -eq 1 ]; then
-    OVERLAY="k8s/overlays/minikube-tada"
-fi
 echo "==> applying $OVERLAY"
 kubectl apply -k "$OVERLAY"
 
@@ -223,25 +214,15 @@ echo "==> waiting for rollout (this can take several minutes on a cold cluster -
 echo "    engine containers import torch/ROCm on startup even before any model load)"
 kubectl -n audiobook rollout status deployment/api --timeout=600s
 kubectl -n audiobook rollout status deployment/engine-kokoro --timeout=600s
-kubectl -n audiobook rollout status deployment/engine-chatterbox --timeout=600s
 kubectl -n audiobook rollout status deployment/engine-qwen3tts --timeout=600s
-if [ "$WITH_TADA" -eq 1 ]; then
-    kubectl -n audiobook rollout status deployment/engine-tada --timeout=600s
-fi
 
 # ---- 5. optional model download ---------------------------------------
 if [ "$DOWNLOAD_MODELS" -eq 1 ]; then
     echo "==> running model-download Jobs (deleting any prior run first -- Jobs are immutable)"
-    kubectl -n audiobook delete job download-models-kokoro download-models-chatterbox download-models-qwen3tts --ignore-not-found
+    kubectl -n audiobook delete job download-models-kokoro download-models-qwen3tts --ignore-not-found
     kubectl apply -f k8s/base/jobs/download-models.yaml -n audiobook
     kubectl -n audiobook wait --for=condition=complete --timeout=1800s \
-        job/download-models-kokoro job/download-models-chatterbox job/download-models-qwen3tts
-    if [ "$WITH_TADA" -eq 1 ]; then
-        kubectl -n audiobook delete job download-models-tada --ignore-not-found
-        kubectl apply -f k8s/base/jobs/download-models-tada.yaml -n audiobook
-        kubectl -n audiobook wait --for=condition=complete --timeout=1800s job/download-models-tada || \
-            echo "==> WARNING: engine-tada prefetch failed -- continuing (see PROGRESS.md M6)"
-    fi
+        job/download-models-kokoro job/download-models-qwen3tts
 fi
 
 echo "==> pods:"

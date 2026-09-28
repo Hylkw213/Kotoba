@@ -24,7 +24,7 @@ echo "==> pods in namespace $NS"
 kubectl get pods -n "$NS" -o wide
 
 echo "==> waiting for all Deployments to be Available"
-for d in api engine-kokoro engine-chatterbox engine-qwen3tts; do
+for d in api engine-kokoro engine-qwen3tts; do
     kubectl -n "$NS" wait --for=condition=available "deployment/$d" --timeout=300s
 done
 

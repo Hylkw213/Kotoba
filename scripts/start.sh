@@ -4,8 +4,7 @@
 #
 #   ./scripts/start.sh                # build base image + up api & engine-kokoro
 #   ./scripts/start.sh --no-build     # skip the engine-base build, just up
-#   ./scripts/start.sh --all-engines  # also bring up chatterbox + qwen3tts
-#   ./scripts/start.sh --tada         # also bring up engine-tada (experimental)
+#   ./scripts/start.sh --all-engines  # also bring up qwen3tts
 #   ./scripts/start.sh --no-wait      # don't block on health checks
 set -euo pipefail
 
@@ -21,13 +20,10 @@ for arg in "$@"; do
         --no-build) NO_BUILD=1 ;;
         --no-wait) NO_WAIT=1 ;;
         --all-engines)
-            ENGINES+=(engine-chatterbox engine-qwen3tts)
-            ;;
-        --tada)
-            ENGINES+=(engine-tada)
+            ENGINES+=(engine-qwen3tts)
             ;;
         -h|--help)
-            sed -n '2,9p' "$0"
+            sed -n '2,8p' "$0"
             exit 0
             ;;
         *)
@@ -56,9 +52,7 @@ for eng in "${ENGINES[@]}"; do
     docker compose up -d --build "$eng"
     case "$eng" in
         engine-kokoro) URL=http://localhost:8101 ;;
-        engine-chatterbox) URL=http://localhost:8102 ;;
         engine-qwen3tts) URL=http://localhost:8103 ;;
-        engine-tada) URL=http://localhost:8104 ;;
     esac
     echo "==> waiting for $eng /health on $URL"
     for _ in $(seq 1 60); do

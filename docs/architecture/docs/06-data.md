@@ -9,7 +9,6 @@ data/docs/<id>/images/               deduplicated, size-capped
 data/docs/<id>/audio/<engine>/<voice>/<speed>/<chunk>.opus + .json [+ .webm]
 data/docs/<id>/exports/<export_id>.m4b|.mp3
 models/hf/                           shared Hugging Face cache
-models/voices/<engine>/<id>.wav      user-uploaded reference clips
 ```
 
 ### Which store answers which question

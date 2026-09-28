@@ -35,7 +35,6 @@ import pytest
 from helpers import ensure_engine_unloaded, engine_reachable, poll_until, scaled, scaled_ms
 
 KOKORO_URL = "http://localhost:8101"
-CHATTERBOX_URL = "http://localhost:8102"
 QWEN3TTS_URL = "http://localhost:8103"
 
 
@@ -44,8 +43,8 @@ def _clean_engine_state() -> None:
     """Asserts/enforces the engine state this test's 15s "rate label"
     timing assumption depends on, up front, rather than assuming whatever
     ran earlier in the session left things clean: Kokoro (the engine this
-    test actually synthesizes with) must be reachable, and Chatterbox/
-    Qwen3-TTS (real GPU engines `test_engines.py` loads) must NOT be
+    test actually synthesizes with) must be reachable, and Qwen3-TTS
+    (the real GPU engine `test_engines.py` loads) must NOT be
     loaded -- a loaded-but-idle GPU engine left over from an earlier
     module slows Kokoro's own synthesis enough to blow the rate-label
     wait. `test_engines.py` already unloads both at its own module
@@ -53,7 +52,6 @@ def _clean_engine_state() -> None:
     suspenders so this module doesn't silently depend on running after
     that one, or on that fixture, to get a clean start."""
     assert engine_reachable(KOKORO_URL), f"kokoro not reachable at {KOKORO_URL}"
-    ensure_engine_unloaded(CHATTERBOX_URL)
     ensure_engine_unloaded(QWEN3TTS_URL)
 
 
