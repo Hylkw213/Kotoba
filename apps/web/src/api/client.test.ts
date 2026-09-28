@@ -2,9 +2,7 @@
  * regardless of what `settings.s` (the document's configured speed) is --
  * see `PLAYBACK_AUDIO_SPEED`'s docstring in `client.ts`. This is what
  * collapses the `(engine, voice, speed)` cache key down to `(engine,
- * voice)` for both real playback (`Prefetcher`) and offline downloads
- * (`mobile/offline/download.ts`'s `chunkAudioPaths`, which calls this same
- * function). */
+ * voice)` for playback (`Prefetcher`). */
 import { describe, expect, it } from "vitest";
 import { audioUrl, PLAYBACK_AUDIO_SPEED } from "./client";
 

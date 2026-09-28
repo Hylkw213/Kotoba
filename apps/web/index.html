@@ -7,12 +7,10 @@
          declares `color-scheme` on :root (light, and dark inside its
          prefers-color-scheme block), but until that file has loaded AND
          parsed the browser does not know this page supports dark at all and
-         paints the default WHITE canvas. On a dark-mode phone that is a
+         paints the default WHITE canvas. In a dark-mode browser that is a
          white flash on first load, and only on first load -- opening a book
          afterwards is fine because the CSS is parsed by then. Declaring it
-         here makes the very first paint use the right canvas.
-         Applies to the desktop app too, which has the same flash; this is
-         not mobile-specific, which is why it belongs in the shared shell. -->
+         here makes the very first paint use the right canvas. -->
     <meta name="color-scheme" content="light dark" />
     <title>Local Speechify</title>
   </head>

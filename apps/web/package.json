@@ -5,9 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "typecheck:mobile": "tsc -p mobile/tsconfig.json --noEmit",
-    "typecheck:sw": "tsc -p mobile/tsconfig.sw.json --noEmit",
-    "build": "tsc --noEmit && npm run typecheck:mobile && npm run typecheck:sw && vite build && vite build --mode sw",
+    "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run"
   },

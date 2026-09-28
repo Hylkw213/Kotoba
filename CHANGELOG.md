@@ -2,6 +2,47 @@
 
 Notable changes, kept by hand. Newest entry first.
 
+## 2026-09-28 — web: drop the mobile PWA; this is a desktop app
+
+Kotoba targets computers. The offline phone app built as M7 was real and
+worked, but it doubled the surface every playback, caching and position
+change had to be reasoned about, for a target nobody was asking for.
+
+Removal cost three small edits, which is the whole point of how M7 was
+arranged: the dependency ran one way. `mobile/` imported 14 modules from
+`src/`; `src/` knew it existed in exactly one guarded line.
+
+- `apps/web/mobile/` — deleted, 39 files / 10,062 lines: the service
+  worker and its pure routing table, the IndexedDB store, the download
+  manager, the offline outbox, the mobile shell, the manifest and icons,
+  and their tests.
+- `apps/web/src/main.tsx` — the `VITE_MOBILE`-guarded dynamic import of
+  `mobile/entry.ts` is gone; the file just mounts `<App />`.
+- `apps/web/vite.config.ts` — drops the PWA asset-copy plugin and the
+  whole `mode === "sw"` build branch. One build again, not two.
+- `apps/web/package.json` — `typecheck:mobile` / `typecheck:sw` removed;
+  `build` is back to `tsc --noEmit && vite build`.
+- `apps/api/Dockerfile` — `ENV VITE_MOBILE=1` removed from the web-build
+  stage.
+- `apps/web/index.html`, `src/api/client.ts`, `src/api/client.test.ts` —
+  comments that pointed at deleted files rewritten. `client.ts` also still
+  described `player/timeStretch.ts`, itself deleted back in M10.3; fixed
+  in the same sentence.
+
+**Deliberately kept** — desktop features that only look mobile:
+`player/MediaElementEngine.ts` and `GET .../audio/{chunk}.webm`
+(MediaSource playback, M10) and `player/mediaSession.ts` (media keys,
+headsets, MPRIS).
+
+Verified: `npm run build` clean (69 modules; no `sw.js`, no
+`manifest.webmanifest`, no `icons/` in `dist/`), and 533 tests across 38
+files pass. The full suite has not been run on the server — it was
+suspended at the time.
+
+Architecture model updated to match (`docs/architecture/`): three
+containers, two component views and one dynamic view removed, ADR 16
+marked superseded, ADR 23 added recording this.
+
 ## 2026-09-22 — player: OS media controls (headset play/pause) actually work
 
 Playing a book never registered as playing audio with the OS, so a

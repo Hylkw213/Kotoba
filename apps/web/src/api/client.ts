@@ -160,15 +160,11 @@ export interface AudioSettingsKey {
 }
 
 /** The speed every audio/timing fetch requests, regardless of what a
- * document is actually configured to play at (M8). Client-side
- * time-stretch (`player/timeStretch.ts`, applied in `Prefetcher`'s decode
- * step) produces every other speed from this one cached copy, which is
- * what collapses the `(engine, voice, speed)` cache key down to just
- * `(engine, voice)` for every consumer -- `Prefetcher` here, and
- * `mobile/offline/download.ts`'s `tripleFromDocument`/`chunkAudioPaths`,
- * which read this constant directly (via `chunkAudioPaths` calling
- * `audioUrl` below) so a download's cache key can never drift from what
- * `audioUrl` itself requests. */
+ * document is actually configured to play at (M8). Playback speed is the
+ * media element's own `playbackRate` (M10.3 -- see
+ * `player/MediaElementEngine.ts`), so one cached copy serves every speed,
+ * which is what collapses the `(engine, voice, speed)` cache key down to
+ * just `(engine, voice)` for every consumer. */
 export const PLAYBACK_AUDIO_SPEED = 1.0;
 
 /** Builds the (cacheable, query-param-addressed) URL for a chunk's audio or
@@ -182,9 +178,7 @@ export const PLAYBACK_AUDIO_SPEED = 1.0;
  * MediaSource-compatible WebM/Opus, what `Prefetcher` fetches for playback
  * since M10.3 (client-side speed is now `element.playbackRate`, not a
  * re-encode, so there's exactly one cached copy either way). `"opus"` is
- * kept for `services/export.py`'s desktop-download path and
- * `mobile/offline/download.ts` (still caching `.opus` until M10.4 moves the
- * download manager to `.webm` too -- see that file's `tripleFromDocument`). */
+ * kept for `services/export.py`'s desktop-download path. */
 export function audioUrl(
   docId: string,
   chunkId: string,
