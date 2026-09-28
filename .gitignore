@@ -14,3 +14,7 @@ dist/
 .nltk_data/
 apps/web/playwright-report/
 apps/web/test-results/
+
+# Structurizr Lite writes these next to docs/architecture/workspace.dsl
+docs/architecture/workspace.json
+docs/architecture/.structurizr/

@@ -90,6 +90,29 @@ logs:
 prune *ARGS:
     ./scripts/prune.sh {{ARGS}}
 
+# The C4 architecture model in docs/architecture/, rendered by Structurizr
+# (the consolidated image, not the retired `structurizr/lite`): diagrams,
+# the prose sections and the decision records, all from
+# workspace.dsl. It writes its own workspace.json/.structurizr/ next to the
+# DSL (both gitignored) and REFUSES TO START if it can't -- hence `--user`,
+# which also keeps those files yours rather than root's. Port 8080 doesn't
+# collide with the app on 8000, and this needs no GPU and starts no engine
+# -- so unlike `up`/`dev`/`smoke`, this one belongs on the laptop.
+# Serve the architecture docs on http://localhost:8080 (Ctrl-C to stop).
+diagrams:
+    docker run --rm -p 8080:8080 --user "$(id -u):$(id -g)" \
+        -v {{justfile_directory()}}/docs/architecture:/usr/local/structurizr \
+        structurizr/structurizr local
+
+# The equivalent of `just contract` for the docs: a bad identifier or a
+# view referencing something that moved fails here, instead of silently
+# rendering an empty diagram.
+# Parse-check docs/architecture/workspace.dsl after editing the model.
+diagrams-check:
+    docker run --rm --user "$(id -u):$(id -g)" \
+        -v {{justfile_directory()}}/docs/architecture:/usr/local/structurizr \
+        structurizr/structurizr validate -w /usr/local/structurizr/workspace.dsl
+
 # Deploy committed `main` to the Kotoba server (push over ssh + `just up`
 # there + health check). `just deploy -- --wake` wakes arch-server first;
 # `just deploy -- --status` just shows what's running. See

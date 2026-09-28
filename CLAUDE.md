@@ -117,6 +117,7 @@ apps/api/             FastAPI: /api/health, /api/engines, /api/docs/* + SSE (M2)
 apps/web/             React+Vite+TS SPA: upload/library/reader (M2); playback is
                       a disabled placeholder until M3
 tests/contract/       engine contract test, run against any engines/* container
+docs/architecture/    Structurizr (C4) model + decision records (`just diagrams`)
 scripts/              justfile recipe bodies (contract-test.sh, smoke.sh, download-models.sh)
 samples/              public-domain PDFs used by textpipe/api tests
 ```

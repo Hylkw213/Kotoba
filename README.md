@@ -827,3 +827,10 @@ Known limitations:
 
 See `CLAUDE.md` for repo conventions and the implementation plan's
 "Repository layout" section for the full module map.
+
+For the architecture rather than the file list, `docs/architecture/` holds
+a Structurizr (C4) model of the whole system -- context, containers,
+components, the end-to-end flows, both deployment environments, and 23
+decision records covering why things are the way they are. `just
+diagrams` renders it on http://localhost:8080; `docs/architecture/README.md`
+says what each view answers.
