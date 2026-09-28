@@ -290,6 +290,15 @@ class FakeEngine:
             if self.fail_synthesize:
                 return httpx.Response(500, json={"detail": "synthesize failed (forced)"})
             body = json.loads(request.content)
+            # Mirrors the real engine's `engines/common/server.py` "text
+            # must not be empty" 400 -- a chunk whose normalized_text
+            # strips to nothing (e.g. a lone "*" scene-break marker) is a
+            # permanent, deterministic rejection, not something a real
+            # engine container would ever accept, so the fake needs to
+            # reject it too for export's permanent-4xx handling to have
+            # anything to be tested against.
+            if not body["text"].strip():
+                return httpx.Response(400, json={"detail": "text must not be empty"})
             result = self.do_synthesize(body["text"], body["voice"], body.get("speed", 1.0))
             return httpx.Response(200, json=result)
         return httpx.Response(404, json={"detail": f"no such route {path!r}"})

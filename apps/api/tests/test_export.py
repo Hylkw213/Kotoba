@@ -625,3 +625,85 @@ async def test_export_publishes_encoding_and_decoding_progress_events(data_dir, 
     finally:
         await mgr.stop()
         await db.close()
+
+
+async def test_export_skips_chunk_that_normalizes_to_empty_text(data_dir, tmp_path):
+    """Regression test for a real bug: a chunk whose raw text is just a
+    scene-break marker (e.g. a lone "*") normalizes to an empty string,
+    which the engine's `/synthesize` permanently rejects with 400 (see
+    `fake_engine.py`'s empty-text handling, mirroring `engines/common/
+    server.py`'s "text must not be empty" check). `services/scheduler.py`
+    already tolerates this per-chunk during background generation
+    (`_run_job`'s permanent-4xx handling); the export path used to have no
+    equivalent, so the *entire* export died on this one unsynthesizable
+    chunk, and every Retry died again on the same chunk. The fix: `_run_
+    export` catches a permanent 4xx per chunk, skips it, and `_assemble`
+    skips looking for its (nonexistent) cached audio -- the export must
+    still finish, keeping every OTHER chunk's audio and the skipped
+    chunk's own `gap_before_ms` silence."""
+    doc_id = "doc-export-empty-chunk"
+    chapters = [
+        {"id": "ch-0", "index": 0, "title": "Chapter One", "level": 1, "start_page": 1, "block_ids": ["b0"]},
+    ]
+    blocks = [
+        {"id": "b0", "chapter_id": "ch-0", "kind": "text", "page": 1, "skippable": False},
+    ]
+    chunks = [
+        _chunk(0, "ch-0", "b0", "The story begins here.", gap_before_ms=0),
+        {
+            **_chunk(1, "ch-0", "b0", "*", gap_before_ms=400),
+            "normalized_text": "",
+        },
+        _chunk(2, "ch-0", "b0", "It continues after the scene break.", gap_before_ms=400),
+    ]
+    doc_dir = get_docs_dir() / doc_id
+    doc_dir.mkdir(parents=True, exist_ok=True)
+    (doc_dir / "chunks.json").write_text(json.dumps(chunks))
+    (doc_dir / "text.json").write_text(
+        json.dumps({"title": "t", "page_count": 1, "chapters": chapters, "blocks": blocks})
+    )
+
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True, timing_source="native")
+    db, bus, mgr = await _make_ctx(tmp_path, [kokoro])
+    try:
+        await _insert_doc(db, doc_id)
+        job_id = await export.create_export(
+            db=db, bus=bus, engines=mgr, background_tasks=set(),
+            doc_id=doc_id, fmt="m4b", engine_id="kokoro", voice_id="v1", speed=1.0,
+            include_skippable=False,
+        )
+        job = await _wait_for_job(db, job_id)
+        assert job["status"] == "done", job
+
+        # The good chunks around it were still synthesized and never
+        # touched by the bad chunk's failure.
+        assert kokoro.synth_calls and all(text.strip() for text, _voice, _speed in kokoro.synth_calls)
+        assert audio_store.status(chunks[0], doc_id, "kokoro", "v1", 1.0) == "ready"
+        assert audio_store.status(chunks[2], doc_id, "kokoro", "v1", 1.0) == "ready"
+        assert audio_store.status(chunks[1], doc_id, "kokoro", "v1", 1.0) != "ready"
+
+        # Retrying the same export (as the UI's "Retry" button does) must
+        # also finish rather than dying on the same permanently-bad chunk
+        # again.
+        retry_job_id = await export.create_export(
+            db=db, bus=bus, engines=mgr, background_tasks=set(),
+            doc_id=doc_id, fmt="m4b", engine_id="kokoro", voice_id="v1", speed=1.0,
+            include_skippable=False,
+        )
+        retry_job = await _wait_for_job(db, retry_job_id)
+        assert retry_job["status"] == "done", retry_job
+
+        # Output still contains the two real chunks' audio plus every gap
+        # (including the skipped chunk's own 400ms), just not the skipped
+        # chunk's (nonexistent) own audio.
+        expected_s = (
+            max(0.05, len(chunks[0]["text"]) / kokoro.chars_per_second)
+            + (chunks[1]["gap_before_ms"] / 1000.0)
+            + (chunks[2]["gap_before_ms"] / 1000.0)
+            + max(0.05, len(chunks[2]["text"]) / kokoro.chars_per_second)
+        )
+        actual_s = _ffprobe_duration(job["result_path"])
+        assert abs(actual_s - expected_s) < 0.5, (actual_s, expected_s)
+    finally:
+        await mgr.stop()
+        await db.close()

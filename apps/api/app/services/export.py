@@ -66,6 +66,7 @@ from time import monotonic
 from typing import Any, Awaitable, Callable
 
 import aiosqlite
+import httpx
 
 from app.config import get_docs_dir
 from app.services import audio_store, timings
@@ -383,6 +384,19 @@ async def _run_export(
         tracker.set_stage("synthesizing", f"synthesizing {already_done}/{len(included)} chunks")
         await publish(force=True)
 
+        # Chunks a permanent (4xx) synthesis failure ruled out -- e.g. text
+        # that normalizes to nothing (a lone "*" scene-break marker) trips
+        # the engine's "text must not be empty" 400. `services/scheduler.py`
+        # already treats a permanent 4xx as "the input is the problem, can't
+        # succeed" and gives up on that one chunk without failing the rest
+        # of the document (see its `_run_job`/`httpx.HTTPStatusError`
+        # handling); an export has to be just as tolerant of the same dead
+        # chunk, or a single unsynthesizable chunk anywhere in the book
+        # permanently blocks every export (and every Retry) of it. Skipped
+        # chunks are passed to `_assemble` so it knows not to look for their
+        # (nonexistent) cached audio.
+        skipped_ids: set[str] = set()
+
         if pending:
             await engines.acquire(engine_id)
             # Export only ever runs at the base 1.0x speed (see the module
@@ -392,15 +406,30 @@ async def _run_export(
             # non-1.0 speeds via `audio_store.derive_speed_variant`.
 
             for chunk in pending:
-                await _synthesize_at_native_speed(
-                    db=db,
-                    engines=engines,
-                    doc_id=doc_id,
-                    chunk=chunk,
-                    engine_id=engine_id,
-                    voice_id=voice_id,
-                    speed=speed,
-                )
+                try:
+                    await _synthesize_at_native_speed(
+                        db=db,
+                        engines=engines,
+                        doc_id=doc_id,
+                        chunk=chunk,
+                        engine_id=engine_id,
+                        voice_id=voice_id,
+                        speed=speed,
+                    )
+                except httpx.HTTPStatusError as exc:
+                    permanent = exc.response is not None and exc.response.status_code < 500
+                    if not permanent:
+                        raise
+                    logger.warning(
+                        "export %s: chunk %s permanently failed synthesis (%s) -- "
+                        "skipping it, keeping the rest of the export",
+                        job_id, chunk["id"], exc,
+                    )
+                    skipped_ids.add(chunk["id"])
+                    tracker.advance(1, weight=_estimate_chunk_duration_s(chunk))
+                    tracker.set_stage("synthesizing", f"synthesizing {int(tracker.done)}/{int(tracker.total)} chunks")
+                    await publish(force=True)
+                    continue
                 sidecar = audio_store.read_sidecar(doc_id, engine_id, voice_id, speed, chunk["id"]) or {}
                 actual_duration_s = float(sidecar.get("duration_s") or _estimate_chunk_duration_s(chunk))
                 tracker.advance(1, weight=actual_duration_s)
@@ -432,6 +461,7 @@ async def _run_export(
             tracker=tracker,
             publish=publish,
             job_id=job_id,
+            skip_audio_ids=skipped_ids,
         )
 
         tracker.set_stage("done", "done")
@@ -739,6 +769,7 @@ async def _assemble(
     job_id: str,
     tracker: ProgressTracker | None = None,
     publish: Callable[..., Awaitable[None]] | None = None,
+    skip_audio_ids: frozenset[str] | set[str] = frozenset(),
 ) -> tuple[Path, float]:
     """Decodes each included chunk's cached `.opus` to WAV, generates
     silence WAVs for `gap_before_ms`, and encodes the concat-demuxer
@@ -841,11 +872,16 @@ async def _assemble(
                 list_lines.append(_concat_line(silence_path))
                 seq += 1
 
-            opus_path = audio_store.opus_path(doc_id, engine_id, voice_id, speed, chunk["id"])
-            wav_path = tmp_path / f"seg-{seq:05d}.wav"
-            await _decode_opus_to_wav(opus_path, wav_path)
-            list_lines.append(_concat_line(wav_path))
-            seq += 1
+            # `skip_audio_ids` chunks (e.g. a permanently-failed synthesis
+            # `_run_export` already logged and skipped) have no cached
+            # `.opus` to decode -- their gap silence above still plays, but
+            # they otherwise contribute nothing to the timeline.
+            if chunk["id"] not in skip_audio_ids:
+                opus_path = audio_store.opus_path(doc_id, engine_id, voice_id, speed, chunk["id"])
+                wav_path = tmp_path / f"seg-{seq:05d}.wav"
+                await _decode_opus_to_wav(opus_path, wav_path)
+                list_lines.append(_concat_line(wav_path))
+                seq += 1
 
             sidecar = audio_store.read_sidecar(doc_id, engine_id, voice_id, speed, chunk["id"]) or {}
             duration_s = float(sidecar.get("duration_s") or 0.0)
