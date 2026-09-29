@@ -41,6 +41,7 @@ def _row_to_settings(row: aiosqlite.Row) -> Settings:
         gpu_mode=row["gpu_mode"],
         vram_reserve_mb=row["vram_reserve_mb"],
         library_folder_path=row["library_folder_path"],
+        default_ephemeral=bool(row["default_ephemeral"]),
     )
 
 
@@ -104,6 +105,7 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         "default_skip_front_matter",
         "gpu_mode",
         "vram_reserve_mb",
+        "default_ephemeral",
     ):
         value = getattr(update, name)
         if value is not None:

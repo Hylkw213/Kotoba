@@ -223,7 +223,40 @@ body.is-resizing * {
 }
 
 /* Focus mode: a little more air and a wider measure for the lone column. */
-.app-focus .reader-column-wrap {
+.app-focus .listen-only-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-sidebar);
+  font-family: var(--font-ui);
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.listen-only-banner button {
+  padding: 0.2rem 0.7rem;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.listen-only-banner button:hover {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.listen-only-banner-error {
+  color: var(--danger);
+}
+
+.reader-column-wrap {
   padding-top: 3rem;
 }
 
@@ -396,6 +429,11 @@ body.is-resizing * {
   color: var(--accent);
   cursor: pointer;
   text-decoration: underline;
+}
+
+.upload-listen-only {
+  margin-top: 0.4rem;
+  font-size: 0.75rem;
 }
 
 .upload-progress {

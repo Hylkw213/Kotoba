@@ -17,6 +17,8 @@ export function uploadErrorMessage(err: unknown): string {
  */
 export function Upload({ onUploaded }: { onUploaded: (docId: string) => void }) {
   const uploadAndTrack = useReaderStore((s) => s.uploadAndTrack);
+  // Settings are loaded app-wide by `StatusBanner`, always mounted beside this.
+  const listenOnly = useReaderStore((s) => s.settings?.default_ephemeral ?? false);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -72,6 +74,9 @@ export function Upload({ onUploaded }: { onUploaded: (docId: string) => void }) 
             onChange={(e) => void handleFile(e.target.files?.[0])}
           />
         </>
+      )}
+      {listenOnly && !busy && (
+        <div className="upload-listen-only">Listen only: the book is deleted when you close it</div>
       )}
       {error && (
         <div className="upload-error" style={{ color: "var(--danger)", marginTop: "0.5rem" }}>

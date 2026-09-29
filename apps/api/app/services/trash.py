@@ -1,7 +1,10 @@
 """Recycle-bin purge: permanently removes documents that have sat in the
 trash (`documents.deleted_at` set by `DELETE /api/docs/{id}`, see
 `routers/documents.py`) for longer than `TRASH_RETENTION_DAYS`, unless
-`POST /api/docs/{id}/restore` cleared `deleted_at` first.
+`POST /api/docs/{id}/restore` cleared `deleted_at` first -- and "listen
+only" (`documents.ephemeral`) documents left behind idle for
+`EPHEMERAL_IDLE_HOURS` (the frontend deletes one the moment it's closed;
+this catches a tab closed mid-listen).
 
 Run on a periodic loop from `app/main.py`'s lifespan (`_trash_purge_loop`),
 not triggered by any request -- like `library_sync`'s startup sync, a
@@ -25,6 +28,9 @@ from app.services.extraction import delete_doc_dir
 _log = logging.getLogger(__name__)
 
 TRASH_RETENTION_DAYS = 7
+# An ephemeral document with no position write for this long is taken to
+# be abandoned. Long enough that pausing overnight doesn't lose the book.
+EPHEMERAL_IDLE_HOURS = 24
 
 
 @dataclass
@@ -33,14 +39,14 @@ class PurgeResult:
     errors: int = 0
 
 
-def _cutoff_iso() -> str:
-    cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=TRASH_RETENTION_DAYS)
-    return cutoff.isoformat()
+def _ago_iso(delta: datetime.timedelta) -> str:
+    return (datetime.datetime.now(datetime.timezone.utc) - delta).isoformat()
 
 
 async def purge_expired(app: FastAPI) -> PurgeResult:
     """Deletes every document whose `deleted_at` is more than
-    `TRASH_RETENTION_DAYS` in the past: the `documents`/`jobs`/
+    `TRASH_RETENTION_DAYS` in the past, and every ephemeral one idle for
+    `EPHEMERAL_IDLE_HOURS` (see `purge_document`): the `documents`/`jobs`/
     `chunk_audio` rows, the `docs/{id}` dir, and -- for a library import
     -- the source file itself, off the (now read-write, see
     docker-compose.yml) library folder.
@@ -51,26 +57,43 @@ async def purge_expired(app: FastAPI) -> PurgeResult:
     db: aiosqlite.Connection = app.state.db
     result = PurgeResult()
     cur = await db.execute(
-        "SELECT * FROM documents WHERE deleted_at IS NOT NULL AND deleted_at <= ?", (_cutoff_iso(),)
+        "SELECT * FROM documents WHERE (deleted_at IS NOT NULL AND deleted_at <= ?)"
+        " OR (ephemeral = 1 AND COALESCE(last_active_at, created_at) <= ?)",
+        (
+            _ago_iso(datetime.timedelta(days=TRASH_RETENTION_DAYS)),
+            _ago_iso(datetime.timedelta(hours=EPHEMERAL_IDLE_HOURS)),
+        ),
     )
     rows = await cur.fetchall()
 
+    scheduler = getattr(app.state, "scheduler", None)
     for row in rows:
-        doc_id = row["id"]
         try:
-            if row["library_book_id"]:
-                await _delete_library_source(db, row["library_book_id"])
-            delete_doc_dir(get_docs_dir() / doc_id)
-            await db.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
-            await db.execute("DELETE FROM jobs WHERE doc_id = ?", (doc_id,))
-            await db.execute("DELETE FROM chunk_audio WHERE doc_id = ?", (doc_id,))
-            await db.commit()
+            if row["ephemeral"] and row["deleted_at"] is None and scheduler is not None:
+                # Unlike a trashed one, an idle ephemeral document was never
+                # stopped -- it may still be queued for background synthesis.
+                scheduler.stop_document(row["id"])
+            await purge_document(db, row)
             result.purged += 1
         except Exception:
-            _log.warning("trash purge failed for document %r", doc_id, exc_info=True)
+            _log.warning("trash purge failed for document %r", row["id"], exc_info=True)
             result.errors += 1
 
     return result
+
+
+async def purge_document(db: aiosqlite.Connection, row: aiosqlite.Row) -> None:
+    """Permanently removes one document -- its rows, its `docs/{id}` dir
+    and, for a library import, its source file. The caller must already
+    have stopped its synthesis (`scheduler.stop_document`)."""
+    doc_id = row["id"]
+    if row["library_book_id"]:
+        await _delete_library_source(db, row["library_book_id"])
+    delete_doc_dir(get_docs_dir() / doc_id)
+    await db.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
+    await db.execute("DELETE FROM jobs WHERE doc_id = ?", (doc_id,))
+    await db.execute("DELETE FROM chunk_audio WHERE doc_id = ?", (doc_id,))
+    await db.commit()
 
 
 async def _delete_library_source(db: aiosqlite.Connection, library_book_id: str) -> None:

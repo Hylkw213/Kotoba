@@ -38,6 +38,7 @@ interface SettingsDraft {
   skip_footnotes: boolean;
   skip_tables: boolean;
   skip_front_matter: boolean;
+  ephemeral: boolean;
 }
 
 /** App-level "Settings" dialog (⚙ button in the sidebar header, see
@@ -131,6 +132,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         skip_footnotes: settings.default_skip_footnotes,
         skip_tables: settings.default_skip_tables,
         skip_front_matter: settings.default_skip_front_matter,
+        ephemeral: settings.default_ephemeral ?? false,
       });
     }
   }, [settings, draft]);
@@ -224,6 +226,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         default_skip_footnotes: draft.skip_footnotes,
         default_skip_tables: draft.skip_tables,
         default_skip_front_matter: draft.skip_front_matter,
+        default_ephemeral: draft.ephemeral,
       });
       onClose();
     } catch (err) {
@@ -474,6 +477,22 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                   />
                   Front matter (copyright page, bylines, dedication)
                 </label>
+              </fieldset>
+
+              <fieldset className="settings-skip-toggles">
+                <legend>New uploads</legend>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={draft.ephemeral}
+                    onChange={(e) => setDraft({ ...draft, ephemeral: e.target.checked })}
+                  />
+                  Listen only — don&apos;t keep the book
+                </label>
+                <p className="settings-library-caption">
+                  An uploaded book is deleted for good (not moved to Trash) as soon as you close
+                  it or open another one. Library books are always kept.
+                </p>
               </fieldset>
 
               {error && <div className="settings-error">{error}</div>}
