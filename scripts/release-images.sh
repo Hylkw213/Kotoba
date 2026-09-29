@@ -96,7 +96,9 @@ build_base() {  # build_base FLAVOR TORCH_INDEX_URL
 }
 
 build_kokoro() {  # build_kokoro FLAVOR
-    local flavor="$1" tag="$GHCR_REPO/kotoba-kokoro:$VERSION-$flavor"
+    # Two statements: `local a=1 b=$a` expands $a before assigning it.
+    local flavor="$1"
+    local tag="$GHCR_REPO/kotoba-kokoro:$VERSION-$flavor"
     echo "==> building $tag"
     local tags=(-t "$tag")
     [ "$LATEST" -eq 1 ] && tags+=(-t "$GHCR_REPO/kotoba-kokoro:latest-$flavor")

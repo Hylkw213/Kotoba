@@ -51,6 +51,10 @@ linux:
     - target: pacman
       arch: [x64]
   executableName: kotoba
+  # Wayland compositors match a window to its launcher entry by app_id,
+  # which Electron takes from package.json's desktopName (kotoba.desktop);
+  # this keeps the installed .desktop file's name in step with it.
+  syncDesktopName: true
   category: AudioVideo
   artifactName: "${productName}-${version}-x86_64.${ext}"
   desktop:

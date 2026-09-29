@@ -97,28 +97,6 @@ function installInstructions() {
   return "See https://docs.docker.com/engine/install/ for your distribution, then enable and start the docker service.";
 }
 
-// "First run or new version" is tracked with a marker file in the data
-// dir rather than `docker image inspect`, so a pull that partially failed
-// (image present but stale/corrupt) still gets retried on the next launch.
-function versionMarkerFile(paths) {
-  return path.join(paths.dataDir, ".pulled-version");
-}
-function needsPull(paths) {
-  try {
-    return fs.readFileSync(versionMarkerFile(paths), "utf8").trim() !== app.getVersion();
-  } catch {
-    return true; // no marker yet -- first run
-  }
-}
-function markPulled(paths) {
-  try {
-    fs.writeFileSync(versionMarkerFile(paths), app.getVersion());
-  } catch {
-    // best-effort; worst case we re-pull (a no-op past the registry cache)
-    // next launch instead of skipping it
-  }
-}
-
 function attachExternalLinkHandling(win) {
   // Anything that would open a new window (target=_blank, window.open)
   // goes to the system browser instead of a second Electron window.
@@ -261,9 +239,10 @@ async function start() {
     // fails.
     stackAttempted = true;
 
-    if (!DEV && needsPull(resolvedPaths)) {
-      await stack.pull((line) => progress(`Pulling images…\n${line}`));
-      markPulled(resolvedPaths);
+    // Images are versioned with the app, so they're only missing on the
+    // first run of a new version (or after someone pruned them).
+    if (!DEV && !(await stack.imagesPresent())) {
+      await stack.pull((line) => progress(`Downloading Kotoba (first run only)…\n${line}`));
     }
 
     progress("Starting Kotoba…");

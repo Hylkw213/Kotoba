@@ -140,6 +140,23 @@ function createStack({ docker, version, flavor, gpu = {}, paths, dev, repoDir, r
     }
   }
 
+  // True when every image the stack needs is already in the local Docker
+  // image store, so start-up can skip `pull`: an installed app then starts
+  // offline, and a release whose images were built on this machine (never
+  // pushed) still runs. A new app version names new tags, so it still
+  // pulls the first time.
+  async function imagesPresent() {
+    const listed = await runCompose(["config", "--images", ...SERVICES]);
+    if (listed.code !== 0) return false;
+    const images = listed.out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    if (images.length === 0) return false;
+    for (const image of images) {
+      const inspected = await run(docker, ["image", "inspect", image], {});
+      if (inspected.code !== 0) return false;
+    }
+    return true;
+  }
+
   // Last lines of every service's log, for the error screen's "Show
   // details" when the stack came up but never got healthy. Never throws:
   // it only ever runs on a path that's already failing.
@@ -161,7 +178,7 @@ function createStack({ docker, version, flavor, gpu = {}, paths, dev, repoDir, r
     return probePort(8000);
   }
 
-  return { pull, up, waitHealthy, down, portInUse, logs };
+  return { pull, up, waitHealthy, down, portInUse, logs, imagesPresent };
 }
 
 module.exports = { createStack };

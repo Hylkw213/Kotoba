@@ -228,3 +228,35 @@ test("stack: logs() returns the compose logs output, tail-limited, and never thr
   assert.match(out, /boom/);
   assert.deepEqual(calls[0].slice(-4), ["logs", "--no-color", "--tail", "20"]);
 });
+
+function prodStackWith(run) {
+  return createStack({
+    docker: "docker",
+    version: "0.1.0",
+    flavor: "cpu",
+    paths: { composeFile: "/r/compose.yml", rocmOverlay: "/r/compose.rocm.yml", dataDir: "/d", modelsDir: "/m" },
+    dev: false,
+    run,
+  });
+}
+
+test("stack: imagesPresent() is true only when every listed image inspects", async () => {
+  const have = new Set(["ghcr.io/hylkw213/kotoba-api:0.1.0", "ghcr.io/hylkw213/kotoba-kokoro:0.1.0-cpu"]);
+  const run = async (cmd, args) => {
+    if (args.includes("--images")) return { code: 0, out: [...have].join("\n") + "\n" };
+    if (args[0] === "image" && args[1] === "inspect") return { code: have.has(args[2]) ? 0 : 1, out: "" };
+    return { code: 1, out: "" };
+  };
+  assert.equal(await prodStackWith(run).imagesPresent(), true);
+
+  const missing = async (cmd, args) => {
+    if (args.includes("--images")) return { code: 0, out: "ghcr.io/hylkw213/kotoba-api:0.1.0\nghcr.io/hylkw213/kotoba-kokoro:0.1.0-cpu\n" };
+    if (args[0] === "image") return { code: args[2].includes("kokoro") ? 1 : 0, out: "" };
+    return { code: 1, out: "" };
+  };
+  assert.equal(await prodStackWith(missing).imagesPresent(), false);
+});
+
+test("stack: imagesPresent() is false when compose can't list images", async () => {
+  assert.equal(await prodStackWith(async () => ({ code: 1, out: "boom" })).imagesPresent(), false);
+});

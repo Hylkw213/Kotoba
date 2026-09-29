@@ -1,9 +1,11 @@
 {
   "name": "kotoba",
   "productName": "Kotoba",
+  "desktopName": "kotoba.desktop",
   "version": "0.1.0",
   "private": true,
-  "description": "Kotoba desktop launcher: starts the Docker stack, shows the app, stops it on close.",
+  "description": "Local, offline text-to-speech audiobooks",
+  "homepage": "https://github.com/Hylkw213/Kotoba",
   "author": "gurb <59799442+Hylkw213@users.noreply.github.com>",
   "license": "UNLICENSED",
   "main": "main.js",
