@@ -1,0 +1,46 @@
+# Image-based stack for the packaged desktop app -- no `build:` blocks (the
+# whole point of shipping prebuilt images is that a user never builds
+# anything). Project name "kotoba-app" so it never collides with a dev
+# checkout's own compose project ("kotoba", "kotoba-dev-app", ...) on the
+# same host. Env vars (KOTOBA_VERSION, KOTOBA_FLAVOR, KOTOBA_DATA_DIR,
+# KOTOBA_MODELS_DIR, KOTOBA_HOME, VIDEO_GID, RENDER_GID) are supplied by
+# src/stack.js, not a .env file next to this one.
+#
+# The ROCm device passthrough (devices, group_add, ipc, shm_size, the
+# ENGINE_DEVICE default, MIOpen tuning env) lives in the opt-in overlay
+# compose.rocm.yml, mirroring how the repo's own docker-compose.yml keeps
+# that out of the CPU-safe base and in compose.gpu.yml instead. See
+# src/gpu.js (picks rocm vs cpu) and src/stack.js (adds -f compose.rocm.yml
+# when it does).
+name: kotoba-app
+services:
+  api:
+    image: ghcr.io/hylkw213/kotoba-api:${KOTOBA_VERSION}
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ${KOTOBA_DATA_DIR}:/data
+      - ${KOTOBA_MODELS_DIR}:/models
+      # Library import needs read-write access to wherever under the
+      # user's home directory their ebook folder lives -- see
+      # docker-compose.yml's `api` service for why this has to be the
+      # whole home dir rather than a narrower, path-specific bind mount.
+      - ${KOTOBA_HOME}:${KOTOBA_HOME}:rw
+    environment:
+      DATA_DIR: /data
+      MODELS_DIR: /models
+      HOST_HOME: ${KOTOBA_HOME}
+      # Only this one Kokoro container, not engines.yaml's full replica
+      # pool -- see docker-compose.yml's comment on the same var.
+      ENGINE_URLS_KOKORO: http://engine-kokoro:8101
+  engine-kokoro:
+    image: ghcr.io/hylkw213/kotoba-kokoro:${KOTOBA_VERSION}-${KOTOBA_FLAVOR}
+    volumes:
+      - ${KOTOBA_MODELS_DIR}:/models
+    environment:
+      HF_HOME: /models/hf
+      # "cuda" (ROCm reports itself as the CUDA device API) or "cpu";
+      # compose.rocm.yml overrides the default to cuda. Either way
+      # engines/kokoro/engine.py double-checks torch.cuda.is_available()
+      # itself and falls back to cpu rather than failing outright.
+      ENGINE_DEVICE: ${KOTOBA_DEVICE:-cpu}

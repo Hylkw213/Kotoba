@@ -340,3 +340,41 @@
   font-size: 0.78rem;
   color: var(--text-muted);
 }
+
+/* Desktop app only (`window.kotobaDesktop` present) -- native folder
+   picker in place of the free-text input above. */
+.settings-library-path-desktop {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.35rem;
+}
+
+.settings-library-path-display {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0.4rem 0.55rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.85rem;
+}
+
+.settings-library-choose-button,
+.settings-library-clear-button {
+  flex-shrink: 0;
+  padding: 0.35rem 0.65rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.85rem;
+}
+
+.settings-library-choose-button:hover,
+.settings-library-clear-button:hover {
+  border-color: var(--text-muted);
+}

@@ -140,6 +140,13 @@ remote *ARGS:
 remote-shell:
     ./scripts/remote.sh --shell
 
+# Build (and push) the desktop app's GHCR images: kotoba-api, kotoba-kokoro
+# (-cpu/-rocm). Run on arch-server (the rocm image is ~21 GB). `just
+# release-images -- --no-push` to build/tag only; see
+# scripts/release-images.sh for --version/--only/--no-latest.
+release-images *ARGS:
+    ./scripts/release-images.sh {{ARGS}}
+
 # Sync the ebook library folder laptop <-> server by hand (newer wins,
 # never deletes): `just library-sync push` or `just library-sync pull`.
 # deploy/server-down already do this for you.

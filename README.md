@@ -17,7 +17,61 @@ real hardware, exact verification evidence, open items).
 
 ## Installation
 
-### Arch Linux
+### Desktop app (recommended)
+
+Kotoba ships as a Linux desktop app: install it, open it, close the
+window and everything stops — no terminal, no background processes, no
+tray icon.
+
+**Prerequisites**: Docker Engine, with your user in the `docker` group.
+The app checks for this and tells you what's missing, but you can also
+set it up first:
+
+```sh
+# Arch
+sudo pacman -S --needed docker && sudo systemctl enable --now docker
+
+# Debian / Ubuntu
+curl -fsSL https://get.docker.com | sudo sh
+
+# Fedora
+sudo dnf install docker && sudo systemctl enable --now docker
+```
+
+```sh
+sudo usermod -aG docker $USER
+newgrp docker          # or log out and back in
+```
+
+**Download**: the `.AppImage` (any distro), `.deb` (Debian/Ubuntu) or
+`.pacman` (Arch) package from
+[GitHub Releases](https://github.com/Hylkw213/Kotoba/releases) — *not
+published yet; the app is still being built (see
+`docs/architecture/decisions/0025-electron-desktop-app.md`)*.
+
+**Open Kotoba.** The first launch pulls the app's Docker images (a few GB
+on CPU, more with an AMD GPU) and can take a few minutes; after that it
+starts in seconds. **Close the window and the whole stack stops** —
+nothing keeps running and nothing starts at login.
+
+**Data** lives outside any app folder, at `~/.local/share/kotoba/data`
+and `~/.local/share/kotoba/models` (`$XDG_DATA_HOME/kotoba` if that's
+set), so it survives an app update or reinstall.
+
+**GPU**: an AMD card with ROCm support (`/dev/kfd`) is detected
+automatically, same as the source route below. With no AMD GPU, Kotoba
+runs on the CPU — the default voice, Kokoro, works that way but slowly.
+
+**Updating**: install the new AppImage/deb/pacman over the old one; your
+data isn't touched.
+
+### From source (developers / servers)
+
+For running Kotoba on a server, developing it, or using engines beyond
+Kokoro (Chatterbox, Qwen3-TTS), install it as a repo and run it with
+`just` instead.
+
+#### Arch Linux
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Hylkw213/Kotoba/main/install.sh | bash

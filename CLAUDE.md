@@ -117,11 +117,43 @@ apps/api/             FastAPI: /api/health, /api/engines, /api/docs/* + SSE (M2)
                       multi-stage Dockerfile builds apps/web into its static dir
 apps/web/             React+Vite+TS SPA: upload/library/reader (M2); playback is
                       a disabled placeholder until M3
+apps/desktop/         Electron app: pulls prebuilt GHCR images, starts the stack
+                      on open, stops it on close (see below)
 tests/contract/       engine contract test, run against any engines/* container
 docs/architecture/    Structurizr (C4) model + decision records (`just diagrams`)
 scripts/              justfile recipe bodies (contract-test.sh, smoke.sh, download-models.sh)
 samples/              public-domain PDFs used by textpipe/api tests
 ```
+
+## Desktop app (`apps/desktop`)
+
+The Electron app that packages Kotoba as a normal Linux app: install it,
+open it, a splash screen brings the Docker stack up, close the window and
+it goes back down — no terminal, no tray icon, nothing left running. It
+pulls prebuilt `linux/amd64` images from GHCR rather than building
+anything, versioned to its own `package.json`. See
+`docs/architecture/decisions/0025-electron-desktop-app.md` and
+`docs/desktop-app-plan.md` for the design, `apps/desktop/README.md` for
+day-to-day developer notes.
+
+- **This is the one thing in the repo meant to run on the laptop.**
+  Everything above ("Where things run") is about server-side execution —
+  tests, engines, the GPU. The desktop app itself is a thin Electron
+  shell with no GPU or heavy Python dependency of its own; it just drives
+  `docker compose` the way a person would. Run and develop it locally
+  (`cd apps/desktop && npm start`); it talks to whatever Docker stack is
+  configured (the repo's local images in dev mode, GHCR images in a
+  packaged build).
+- **Tests**: `cd apps/desktop && npm test` (`node --test`) — unit tests
+  against `src/*` with `docker`/filesystem calls mocked through an
+  injectable runner, no real Docker daemon needed. These are laptop-safe,
+  unlike the rest of the suite.
+- **Releases are still built on `arch-server`, not the laptop or CI**:
+  `scripts/release-images.sh` publishes the GHCR images (the ROCm one is
+  too large for GitHub Actions' free runners), and
+  `scripts/release-app.sh` / `npm run dist` builds the
+  AppImage/deb/pacman packages there too, since the laptop can't build or
+  test the ROCm image and can't reach GitHub.
 
 ## Extraction pipeline (M1 + M2)
 

@@ -1,4 +1,10 @@
-FROM audiobook-engine-base
+# BASE_IMAGE lets scripts/release-images.sh point this at one of two
+# locally-built engine-base tags (cpu vs. rocm6.4 torch wheel — see that
+# script and engines/base/Dockerfile) while leaving the dev/compose flow
+# (`just up`, docker-compose.yml, no build-arg passed) building from the
+# plain `audiobook-engine-base` it always has.
+ARG BASE_IMAGE=audiobook-engine-base
+FROM ${BASE_IMAGE}
 
 RUN pip install --no-cache-dir \
         kokoro==0.9.4 "misaki[en]==0.9.4" \
@@ -15,6 +21,14 @@ RUN pip install --no-cache-dir \
 
 COPY engines/common /app/common
 COPY engines/kokoro /app/engine_kokoro
+
+# KOTOBA_VERSION is unset (blank) for a plain dev/compose build; only
+# scripts/release-images.sh passes a real version. Links the GHCR package
+# back to the repo it was built from.
+ARG KOTOBA_VERSION=""
+LABEL org.opencontainers.image.source="https://github.com/Hylkw213/Kotoba" \
+      org.opencontainers.image.version="${KOTOBA_VERSION}" \
+      org.opencontainers.image.description="Kotoba Kokoro TTS engine"
 
 ENV ENGINE_MODULE=engine_kokoro.engine
 ENV ENGINE_PORT=8101

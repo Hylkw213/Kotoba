@@ -119,6 +119,7 @@ describe("SettingsDialog", () => {
     });
     container.remove();
     document.body.removeAttribute("data-modal-open");
+    delete window.kotobaDesktop; // desktop-mode tests stub this per-test
   });
 
   it("seeds the draft from store settings and shows the current voice summary", async () => {
@@ -480,6 +481,105 @@ describe("SettingsDialog", () => {
     // Convention (matching the VRAM-reserve field): the bad value stays in
     // the input rather than reverting, so the user can see/fix what they typed.
     expect(input.value).toBe("/etc/not-allowed");
+  });
+
+  it("renders the text input, not the folder-picker button, when window.kotobaDesktop is absent (browser mode)", async () => {
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+
+    expect(container.querySelector<HTMLInputElement>("#settings-library-path")).toBeTruthy();
+    expect(container.querySelector(".settings-library-choose-button")).toBeFalsy();
+  });
+
+  it("renders the folder-picker button, not the text input, when window.kotobaDesktop is present (desktop mode)", async () => {
+    window.kotobaDesktop = { pickFolder: vi.fn(async () => "/home/user/Books") };
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+
+    expect(container.querySelector("#settings-library-path")).toBeFalsy();
+    expect(container.querySelector(".settings-library-choose-button")).toBeTruthy();
+    expect(container.querySelector(".settings-library-path-display")?.textContent).toBe("Not set");
+    expect(container.querySelector(".settings-library-caption")?.textContent).toContain(
+      "home folder",
+    );
+    // Nothing to clear yet -- no path is set.
+    expect(container.querySelector(".settings-library-clear-button")).toBeFalsy();
+  });
+
+  it("picking a folder commits it through the same saveSettings call the text input uses", async () => {
+    const pickFolder = vi.fn(async () => "/home/user/Books");
+    window.kotobaDesktop = { pickFolder };
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+
+    const chooseButton = container.querySelector<HTMLButtonElement>(".settings-library-choose-button")!;
+    await act(async () => {
+      chooseButton.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(pickFolder).toHaveBeenCalledWith(undefined); // no path set yet -- no defaultPath
+    expect(state.saveSettings).toHaveBeenCalledWith({ library_folder_path: "/home/user/Books" });
+    expect(container.querySelector(".settings-library-path-display")?.textContent).toBe(
+      "/home/user/Books",
+    );
+  });
+
+  it("passes the current path as defaultPath to the picker", async () => {
+    state.settings = { ...baseSettings(), library_folder_path: "/home/user/Books" };
+    const pickFolder = vi.fn(async () => "/home/user/Books2");
+    window.kotobaDesktop = { pickFolder };
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+
+    const chooseButton = container.querySelector<HTMLButtonElement>(".settings-library-choose-button")!;
+    await act(async () => {
+      chooseButton.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+
+    expect(pickFolder).toHaveBeenCalledWith("/home/user/Books");
+  });
+
+  it("cancelling the picker (null) commits nothing", async () => {
+    const pickFolder = vi.fn(async () => null);
+    window.kotobaDesktop = { pickFolder };
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+
+    const chooseButton = container.querySelector<HTMLButtonElement>(".settings-library-choose-button")!;
+    await act(async () => {
+      chooseButton.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(state.saveSettings).not.toHaveBeenCalled();
+    expect(container.querySelector(".settings-library-path-display")?.textContent).toBe("Not set");
+  });
+
+  it("Clear commits an empty path", async () => {
+    state.settings = { ...baseSettings(), library_folder_path: "/home/user/Books" };
+    window.kotobaDesktop = { pickFolder: vi.fn(async () => null) };
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+
+    const clearButton = container.querySelector<HTMLButtonElement>(".settings-library-clear-button")!;
+    await act(async () => {
+      clearButton.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+
+    expect(state.saveSettings).toHaveBeenCalledWith({ library_folder_path: "" });
+    expect(container.querySelector(".settings-library-path-display")?.textContent).toBe("Not set");
+    expect(container.querySelector(".settings-library-clear-button")).toBeFalsy();
   });
 
   it("closes on Escape", async () => {

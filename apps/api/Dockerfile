@@ -48,6 +48,14 @@ ENV HF_HUB_OFFLINE=1
 COPY apps/api/app ./app
 COPY --from=web-build /web/dist ./static
 
+# KOTOBA_VERSION is unset (blank) for a plain dev/compose build; only
+# scripts/release-images.sh passes a real version. Links the GHCR package
+# back to the repo it was built from.
+ARG KOTOBA_VERSION=""
+LABEL org.opencontainers.image.source="https://github.com/Hylkw213/Kotoba" \
+      org.opencontainers.image.version="${KOTOBA_VERSION}" \
+      org.opencontainers.image.description="Kotoba API server (FastAPI + built SPA)"
+
 ENV PYTHONUNBUFFERED=1 \
     DATA_DIR=/data \
     MODELS_DIR=/models \

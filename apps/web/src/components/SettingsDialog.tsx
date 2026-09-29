@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import * as api from "../api/client";
 import { useReaderStore } from "../store/reader";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
+import { getDesktopBridge } from "../lib/desktop";
 import { EngineVoicePicker } from "./EngineVoicePicker";
 import { GPU_MODE_OPTIONS } from "./gpuMode";
 import type { GpuMode, GpuStatus } from "../api/types";
@@ -89,6 +90,11 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const [librarySaving, setLibrarySaving] = useState(false);
   const [libraryError, setLibraryError] = useState<string | null>(null);
 
+  // `undefined` in a plain browser -- swaps the free-text path input below
+  // for a native folder-picker button (browsers can't reveal absolute
+  // paths, so there's nothing to pick there).
+  const desktop = getDesktopBridge();
+
   useEscapeToClose(onClose);
 
   useEffect(() => {
@@ -175,6 +181,23 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     } finally {
       setLibrarySaving(false);
     }
+  }
+
+  // Desktop-only: native folder dialog in place of typing a path. Commits
+  // through the same `handleLibraryPathCommit` the text input uses, so
+  // saving/error/auto-sync behavior is identical either way.
+  async function handlePickLibraryFolder(): Promise<void> {
+    if (!desktop || librarySaving) return;
+    const chosen = await desktop.pickFolder(libraryPathDraft || undefined);
+    if (chosen === null) return; // cancelled -- leave the current path alone
+    setLibraryPathDraft(chosen);
+    await handleLibraryPathCommit(chosen);
+  }
+
+  function handleClearLibraryFolder(): void {
+    if (librarySaving) return;
+    setLibraryPathDraft("");
+    void handleLibraryPathCommit("");
   }
 
   async function handleReserveCommit(mb: number): Promise<void> {
@@ -379,29 +402,64 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
               <p className="settings-loading">Loading…</p>
             ) : (
               <>
-                <label className="settings-label" htmlFor="settings-library-path">
-                  Library folder path
-                </label>
-                <input
-                  id="settings-library-path"
-                  type="text"
-                  className="settings-library-path-input"
-                  placeholder="/home/you/Books"
-                  value={libraryPathDraft ?? ""}
-                  disabled={librarySaving}
-                  onChange={(e) => setLibraryPathDraft(e.target.value)}
-                  onBlur={() => {
-                    if (libraryPathDraft != null) void handleLibraryPathCommit(libraryPathDraft);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-                  }}
-                />
-                <p className="settings-library-caption">
-                  A folder of PDF/EPUB books on the machine running Kotoba, auto-imported into
-                  the Library tab. Must be inside that machine&apos;s home directory (mounted
-                  automatically; <code>~/</code> works) — see README.
-                </p>
+                {desktop ? (
+                  <>
+                    <span className="settings-label">Library folder path</span>
+                    <div className="settings-library-path-desktop">
+                      <span className="settings-library-path-display">
+                        {libraryPathDraft || "Not set"}
+                      </span>
+                      <button
+                        type="button"
+                        className="settings-library-choose-button"
+                        disabled={librarySaving}
+                        onClick={() => void handlePickLibraryFolder()}
+                      >
+                        Choose folder…
+                      </button>
+                      {libraryPathDraft && (
+                        <button
+                          type="button"
+                          className="settings-library-clear-button"
+                          disabled={librarySaving}
+                          onClick={handleClearLibraryFolder}
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                    <p className="settings-library-caption">
+                      A folder of PDF/EPUB books, auto-imported into the Library tab. Must be
+                      inside your home folder.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <label className="settings-label" htmlFor="settings-library-path">
+                      Library folder path
+                    </label>
+                    <input
+                      id="settings-library-path"
+                      type="text"
+                      className="settings-library-path-input"
+                      placeholder="/home/you/Books"
+                      value={libraryPathDraft ?? ""}
+                      disabled={librarySaving}
+                      onChange={(e) => setLibraryPathDraft(e.target.value)}
+                      onBlur={() => {
+                        if (libraryPathDraft != null) void handleLibraryPathCommit(libraryPathDraft);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                      }}
+                    />
+                    <p className="settings-library-caption">
+                      A folder of PDF/EPUB books on the machine running Kotoba, auto-imported into
+                      the Library tab. Must be inside that machine&apos;s home directory (mounted
+                      automatically; <code>~/</code> works) — see README.
+                    </p>
+                  </>
+                )}
                 {libraryError && <div className="settings-error">{libraryError}</div>}
               </>
             )}

@@ -1,0 +1,32 @@
+# ROCm overlay for the packaged app -- mirrors the repo's own
+# compose.gpu.yml `engine-kokoro` block (device passthrough, group_add,
+# MIOpen tuning env) for the one engine this app ships; see that file's
+# header for why each setting is here. src/gpu.js decides whether to
+# include this overlay at all (only when /dev/kfd exists on the host);
+# when it does, src/stack.js supplies VIDEO_GID/RENDER_GID from that same
+# detection.
+services:
+  engine-kokoro:
+    devices:
+      - /dev/kfd
+      - /dev/dri
+    # This host's video/render GIDs, from src/gpu.js; the fallbacks here
+    # match compose.gpu.yml's (arch-server's values), for a host where
+    # detection came up empty rather than leaving group_add broken.
+    group_add:
+      - "${VIDEO_GID:-983}"
+      - "${RENDER_GID:-987}"
+    security_opt:
+      - seccomp=unconfined
+    ipc: host
+    shm_size: "8g"
+    environment:
+      ENGINE_DEVICE: ${KOTOBA_DEVICE:-cuda}
+      MIOPEN_FIND_MODE: FAST
+      TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL: "1"
+      ROCBLAS_USE_HIPBLASLT: "0"
+    volumes:
+      - miopen_cache:/root/.cache/miopen
+
+volumes:
+  miopen_cache:

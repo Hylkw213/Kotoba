@@ -2,7 +2,13 @@
 <html>
   <head>
     <meta charset="utf-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'" />
+    <!-- Strict-ish CSP: this file never fetches or loads anything remote.
+         'unsafe-inline' only covers our own inline script/style below, not
+         anything the page loads from elsewhere (there is nothing else). -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; img-src 'self'"
+    />
     <title>Kotoba</title>
     <style>
       html, body { height: 100%; margin: 0; }
@@ -10,20 +16,122 @@
         display: flex; flex-direction: column; align-items: center; justify-content: center;
         background: #111418; color: #e8eaed;
         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+        padding: 24px; box-sizing: border-box;
       }
       h1 { font-weight: 600; font-size: 28px; margin: 0 0 20px; letter-spacing: 0.02em; }
+
       .spinner {
         width: 28px; height: 28px; border-radius: 50%;
         border: 3px solid #2c323a; border-top-color: #8ab4f8;
         animation: spin 0.9s linear infinite; margin-bottom: 16px;
       }
-      #status { color: #9aa0a6; }
+      #status { color: #9aa0a6; white-space: pre-line; text-align: center; }
       @keyframes spin { to { transform: rotate(360deg); } }
+
+      #error { display: flex; flex-direction: column; align-items: center; max-width: 560px; }
+      .error-icon {
+        width: 40px; height: 40px; border-radius: 50%; background: #3a2020; color: #f28b82;
+        display: flex; align-items: center; justify-content: center;
+        font-size: 22px; font-weight: 700; margin-bottom: 16px;
+      }
+      #error-text { text-align: center; margin-bottom: 16px; }
+
+      #command-box {
+        display: flex; align-items: center; gap: 8px; width: 100%;
+        background: #1a1e24; border: 1px solid #2c323a; border-radius: 6px;
+        padding: 10px 12px; margin-bottom: 16px;
+      }
+      #command { flex: 1; font: 13px/1.4 ui-monospace, "SF Mono", Consolas, monospace; color: #cbe4ff; word-break: break-all; }
+
+      button {
+        background: #2c323a; color: #e8eaed; border: 1px solid #3c434d; border-radius: 6px;
+        padding: 8px 16px; font-size: 14px; cursor: pointer;
+      }
+      button:hover { background: #363d47; }
+      #buttons { display: flex; gap: 10px; margin-bottom: 12px; }
+
+      details { width: 100%; color: #9aa0a6; }
+      summary { cursor: pointer; }
+      #detail-text {
+        max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+        background: #0c0e11; border: 1px solid #2c323a; border-radius: 6px;
+        padding: 10px; font: 12px/1.4 ui-monospace, "SF Mono", Consolas, monospace; margin-top: 8px;
+      }
     </style>
   </head>
   <body>
     <h1>Kotoba</h1>
-    <div class="spinner"></div>
-    <div id="status">Starting…</div>
+
+    <div id="progress">
+      <div class="spinner"></div>
+      <div id="status">Starting…</div>
+    </div>
+
+    <div id="error" hidden>
+      <div class="error-icon">!</div>
+      <div id="error-text"></div>
+      <div id="command-box" hidden>
+        <code id="command"></code>
+        <button id="copy-btn" type="button">Copy</button>
+      </div>
+      <div id="buttons"></div>
+      <details id="details" hidden>
+        <summary>Show details</summary>
+        <pre id="detail-text"></pre>
+      </details>
+    </div>
+
+    <script>
+      const progressEl = document.getElementById("progress");
+      const errorEl = document.getElementById("error");
+      const statusEl = document.getElementById("status");
+      const errorTextEl = document.getElementById("error-text");
+      const commandBox = document.getElementById("command-box");
+      const commandEl = document.getElementById("command");
+      const copyBtn = document.getElementById("copy-btn");
+      const buttonsEl = document.getElementById("buttons");
+      const detailsEl = document.getElementById("details");
+      const detailTextEl = document.getElementById("detail-text");
+
+      function render(payload) {
+        if (payload.phase === "error") {
+          progressEl.hidden = true;
+          errorEl.hidden = false;
+          errorTextEl.textContent = payload.text || "Something went wrong";
+
+          if (payload.command) {
+            commandBox.hidden = false;
+            commandEl.textContent = payload.command;
+          } else {
+            commandBox.hidden = true;
+          }
+
+          // Buttons are driven entirely by main.js so it stays the single
+          // source of truth for what's retryable in each failure state.
+          buttonsEl.innerHTML = "";
+          for (const b of payload.buttons || [{ id: "retry", label: "Retry" }]) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.textContent = b.label;
+            btn.addEventListener("click", () => window.kotoba.action(b.id));
+            buttonsEl.appendChild(btn);
+          }
+
+          if (payload.detail) {
+            detailsEl.hidden = false;
+            detailTextEl.textContent = payload.detail;
+          } else {
+            detailsEl.hidden = true;
+          }
+        } else {
+          errorEl.hidden = true;
+          progressEl.hidden = false;
+          statusEl.textContent = payload.text || "Starting…";
+        }
+      }
+
+      copyBtn.addEventListener("click", () => window.kotoba.action("copy", commandEl.textContent));
+      window.kotoba.onStatus(render);
+    </script>
   </body>
 </html>

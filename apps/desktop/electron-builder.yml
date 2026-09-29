@@ -1,0 +1,87 @@
+# electron-builder config -- Linux x86_64 only (see the desktop-app plan's
+# "Decisions": no Windows/macOS/ARM code paths or builds).
+#
+# Build with `npm run dist` (AppImage + deb + pacman) or `npm run pack`
+# (unpacked dir, faster, for local smoke-testing) -- both from apps/desktop.
+# electron-builder needs GitHub to fetch its own helper binaries
+# (electron, 7zip, etc.) on first run; on this laptop that's blocked by the
+# VPN, so real builds run on arch-server (scripts/release-app.sh).
+
+appId: io.kotoba.desktop
+productName: Kotoba
+copyright: Copyright (C) 2026 gurb
+
+directories:
+  # build/ already holds icon.png (build/generate-icon.sh); this is also
+  # electron-builder's default, spelled out for clarity.
+  buildResources: build
+  output: dist
+
+# The desktop app has no runtime npm dependencies -- src/*'s module
+# contract (see the plan) is plain Node + Electron, nothing from
+# node_modules to bundle. Everything listed here is the app's own source.
+files:
+  - main.js
+  - preload.js
+  - app-preload.js # WS2: second preload, native folder picker for the loaded web app
+  - splash.html
+  - src/**/*
+  - "!test/**"
+  - "!docs/**"
+  - "!**/*.md"
+  - "!resources/**" # shipped via extraResources below, not inside app.asar
+
+# WS1's resources/compose.yml + compose.rocm.yml land next to the app,
+# unpacked (compose needs real files, not an asar path) -- src/stack.js
+# reads them from `${process.resourcesPath}/resources`, matching `to`
+# here.
+extraResources:
+  - from: resources
+    to: resources
+
+linux:
+  # x64 only, per the plan -- spelled out per target rather than relying
+  # on electron-builder's "build for the host arch" default, so this
+  # config can't silently start producing arm64 output on a different box.
+  target:
+    - target: AppImage
+      arch: [x64]
+    - target: deb
+      arch: [x64]
+    - target: pacman
+      arch: [x64]
+  executableName: kotoba
+  category: AudioVideo
+  artifactName: "${productName}-${version}-x86_64.${ext}"
+  desktop:
+    entry:
+      Name: Kotoba
+      Comment: Local, offline text-to-speech audiobooks
+      Categories: AudioVideo;Audio;Office;
+      # Must match executableName above -- Electron derives the running
+      # window's WM_CLASS from the packaged app's name, and a mismatch
+      # here is why a taskbar/dock icon sometimes doesn't match the
+      # launcher entry.
+      StartupWMClass: kotoba
+
+# Docker Engine is a hard runtime requirement -- the app starts a compose
+# stack on open -- but it isn't declared as a package dependency here.
+# The package name for it differs by distro/repo (docker.io on Debian's
+# own repos, docker-ce from Docker's own repo, docker on Arch/pacman's
+# repos), and getting it wrong would make `apt install ./Kotoba.deb` or
+# `pacman -U Kotoba....pkg.tar.zst` refuse to install on any box where
+# Docker is already present under a different package name -- worse than
+# not declaring it. The AppImage can't declare package deps at all
+# either, so all three targets rely on the same fallback: main.js detects
+# Docker at startup (src/docker.js) and tells the user how to install it
+# if it's missing. `deb.depends` / `pacman.depends` are left at
+# electron-builder's defaults (Electron's own shared-library needs --
+# gtk3, nss, etc.), not overridden.
+deb:
+  synopsis: Local, offline text-to-speech audiobooks
+
+pacman: {}
+
+# No auto-update wiring (no publish target); artifacts are attached to
+# GitHub Releases by hand, see scripts/release-app.sh.
+publish: null

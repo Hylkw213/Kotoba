@@ -2,6 +2,44 @@
 
 Notable changes, kept by hand. Newest entry first.
 
+## 2026-09-29 — desktop: Kotoba becomes an Electron app (in progress)
+
+`install.sh` + `just up` is a fine route for a developer or a server, but
+it asks a normal user to run a shell script, own a git checkout, and keep
+a terminal concept in their head. The goal now is an app: install it,
+open it, close the window and everything stops.
+
+A proof of concept (`apps/desktop/main.js` + `splash.html`) confirmed the
+approach — ~10 s from click to a working app on a CPU-only laptop,
+`docker compose down` on close — and that became a full plan
+(`docs/desktop-app-plan.md`, branch `easy-install`), now being built in
+five parallel workstreams: the desktop runtime modules
+(`apps/desktop/src/*`), the main process and UI, packaging
+(electron-builder: AppImage/deb/pacman), prebuilt GHCR release images,
+and this documentation pass.
+
+- `docs/architecture/decisions/0025-electron-desktop-app.md` — the
+  decision record: Electron over Tauri (MediaSource/WebM playback vs.
+  WebKitGTK's GStreamer dependency), Docker kept, prebuilt
+  `linux/amd64` images from GHCR versioned to the app's own
+  `package.json`, Linux x86_64 only, per-user data under
+  `~/.local/share/kotoba`, the stack living only while the window is
+  open.
+- `README.md` — "Installation" now leads with the desktop app
+  (prerequisites, download, data location, GPU, updating); the previous
+  `install.sh` one-liner route moves down as "From source (developers /
+  servers)", unchanged.
+- `apps/desktop/README.md` — new: layout, dev mode (`npm start` against
+  the repo's local images), tests (`npm test`, `node --test`, docker
+  mocked), and how a release ties the app's version to the GHCR image
+  tags it pulls.
+- `CLAUDE.md` — new "Desktop app" section: what it is, that (unlike
+  everything else in this repo) it's meant to run on the laptop, and
+  that releases/images are still built on `arch-server`.
+
+Not yet true: no release has been published, so the README's download
+links point at GitHub Releases with a "coming" note, not real URLs.
+
 ## 2026-09-28 — install: one command on any Linux box with Docker
 
 Getting this running anywhere but arch-server meant editing hardcoded

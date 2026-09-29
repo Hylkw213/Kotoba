@@ -1,13 +1,20 @@
 {
-  "name": "kotoba-desktop",
+  "name": "kotoba",
+  "productName": "Kotoba",
   "version": "0.1.0",
   "private": true,
   "description": "Kotoba desktop launcher: starts the Docker stack, shows the app, stops it on close.",
+  "author": "gurb <59799442+Hylkw213@users.noreply.github.com>",
+  "license": "UNLICENSED",
   "main": "main.js",
   "scripts": {
-    "start": "electron ."
+    "start": "electron .",
+    "test": "node --test \"test/**/*.test.js\"",
+    "dist": "electron-builder --linux",
+    "pack": "electron-builder --linux --dir"
   },
   "devDependencies": {
-    "electron": "^44.4.5"
+    "electron": "44.4.5",
+    "electron-builder": "26.15.3"
   }
 }
