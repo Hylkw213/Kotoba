@@ -63,7 +63,7 @@ workspace "Kotoba" "A fully local Speechify: PDF/EPUB in, streamed audiobook wit
                 group "HTTP surface" {
                     documentsRouter = component "Documents API" "Upload, re-extract, text/chunks, per-document settings and skip toggles, reading position, cover, soft delete and restore." "FastAPI router"
                     audioRouter = component "Audio API" "Serves a chunk's .opus/.webm/.json, accepts priority synthesis requests, pauses/resumes the playing mark." "FastAPI router"
-                    enginesRouter = component "Engines & GPU API" "Engine catalog with live status, load/unload, voice upload and preview, GET /api/gpu (the governor's live numbers)." "FastAPI router"
+                    enginesRouter = component "Engines & GPU API" "Engine catalog with live status, load/unload, voice preview, GET /api/gpu (the governor's live numbers)." "FastAPI router"
                     exportsRouter = component "Exports API" "Starts, lists, cancels and deletes M4B/MP3 exports; job polling." "FastAPI router"
                     settingsRouter = component "Settings API" "App-level defaults for new documents, plus the live gpu_mode and VRAM reserve switches." "FastAPI router"
                     libraryRouter = component "Library API" "Folder sync and the Generate-all / Stop-all batch toggle." "FastAPI router"
@@ -86,7 +86,7 @@ workspace "Kotoba" "A fully local Speechify: PDF/EPUB in, streamed audiobook wit
                 }
 
                 group "Audio & export" {
-                    audioStore = component "Audio Store" "Owns the cache layout and its bookkeeping. status() is the scheduler's ground truth and trusts the on-disk sidecar's text_hash, NOT the chunk_audio table -- which can be stale after a crash mid-synthesis. Derives non-1.0 speeds with ffmpeg atempo and lazily remuxes .opus to .webm for MediaSource." "Python / ffmpeg"
+                    audioStore = component "Audio Store" "Owns the cache layout and its bookkeeping. status() is the scheduler's ground truth and trusts the on-disk sidecar's text_hash, NOT the chunk_audio table -- which can be stale after a crash mid-synthesis. Stores 1.0x audio only (the player applies speed itself) and lazily remuxes .opus to .webm for MediaSource." "Python / ffmpeg"
                     exportService = component "Export Service" "Assembles a whole document into an M4B or MP3 with chapter markers, always at native 1.0x -- cheaper, lossless, and every audiobook player has its own speed control." "Python / ffmpeg"
                     timings = component "Timings" "Maps engine word timings (offsets into the NORMALIZED text the engine saw) back to the chunk's source text through textpipe's normalization span map." "Python"
                     progress = component "Progress Tracker" "Reusable unit-count + ETA tracking for long jobs; deliberately free of any app.* import." "Python"
@@ -113,19 +113,10 @@ workspace "Kotoba" "A fully local Speechify: PDF/EPUB in, streamed audiobook wit
                 backend = component "Engine Backend" "The per-engine implementation: load, prepare (CPU), synth (GPU), voices. The only file that knows about torch or the model library." "Python (engines/kokoro/engine.py)"
                 guard = component "Hallucination Guard" "Rejects a synthesis attempt whose duration falls outside 1/60..1/6 s per character, or whose aligned words cover under 85% of the text, and retries with a fresh seed; returns the best attempt marked degraded rather than blocking the pipeline." "Python"
                 aligner = component "Forced Aligner" "CTC forced alignment against wav2vec2-base-960h for engines with no native timings. Unused by Kokoro." "Python / transformers"
-                voiceStore = component "Reference Voice Store" "Normalizes an uploaded clip to mono 24kHz WAV, validates 3-30s, stores it in the shared models volume. Cloning engines only." "Python / ffmpeg"
-            }
-
-            chatterbox = container "Chatterbox Engine" "Zero-shot voice cloning from a 5-10s reference clip. MIT, ~3.5GB VRAM, forced-aligned timings." "Python 3.12 / FastAPI / PyTorch (ROCm)" {
-                tags "Engine"
             }
 
             qwen = container "Qwen3-TTS Engine" "Two preset voices. Apache-2.0, ~4.5GB VRAM, forced-aligned timings." "Python 3.12 / FastAPI / PyTorch (ROCm)" {
                 tags "Engine"
-            }
-
-            tada = container "Hume TADA Engine" "Experimental, behind a Compose profile. As shipped it fails to load: its tokenizer defaults to a gated Llama repo. Confirmed not a ROCm issue." "Python 3.12 / FastAPI / PyTorch (ROCm)" {
-                tags "Engine,Experimental"
             }
 
             db = container "Metadata Database" "documents, chunk_audio, jobs, settings, library_ignored. Holds every state the filesystem cannot express: job status, attempt counts, queue order, soft-delete timestamps." "SQLite (WAL)" {
@@ -136,7 +127,7 @@ workspace "Kotoba" "A fully local Speechify: PDF/EPUB in, streamed audiobook wit
                 tags "Filesystem"
             }
 
-            models = container "Model & Voice Cache" "The shared Hugging Face cache every engine mounts, plus user-uploaded reference clips." "Filesystem (bind mount)" {
+            models = container "Model Cache" "The shared Hugging Face cache every engine mounts." "Filesystem (bind mount)" {
                 tags "Filesystem"
             }
 
@@ -158,9 +149,7 @@ workspace "Kotoba" "A fully local Speechify: PDF/EPUB in, streamed audiobook wit
         reader -> koreader "Reads the same books on a Kindle"
         koreader -> kotoba.library "Leaves .sdr position sidecars beside each book" "Filesystem"
         kotoba.kokoroPool -> huggingface "Downloads weights at build / prefetch time only" "HTTPS"
-        kotoba.chatterbox -> huggingface "Downloads weights at build / prefetch time only" "HTTPS"
         kotoba.qwen -> huggingface "Downloads weights at build / prefetch time only" "HTTPS"
-        kotoba.tada -> huggingface "Downloads weights at build / prefetch time only" "HTTPS"
 
         # -- Relationships: container level ------------------------------
 
@@ -170,14 +159,10 @@ workspace "Kotoba" "A fully local Speechify: PDF/EPUB in, streamed audiobook wit
         kotoba.api -> kotoba.docstore "Writes extraction output, cached audio and exports" "Filesystem"
         kotoba.api -> kotoba.library "Scans for books, imports them, reads KOReader sidecars, deletes purged sources" "Filesystem"
         kotoba.api -> kotoba.kokoroPool "Loads, unloads and synthesizes chunks -- dispatched per replica" "HTTP/JSON"
-        kotoba.api -> kotoba.chatterbox "Loads, unloads and synthesizes chunks" "HTTP/JSON"
         kotoba.api -> kotoba.qwen "Loads, unloads and synthesizes chunks" "HTTP/JSON"
-        kotoba.api -> kotoba.tada "Loads, unloads and synthesizes chunks" "HTTP/JSON"
 
         kotoba.kokoroPool -> kotoba.models "Reads model weights" "Filesystem"
-        kotoba.chatterbox -> kotoba.models "Reads weights; stores uploaded reference clips" "Filesystem"
         kotoba.qwen -> kotoba.models "Reads model weights" "Filesystem"
-        kotoba.tada -> kotoba.models "Reads weights; stores uploaded reference clips" "Filesystem"
 
         # -- Relationships: desktop reader components --------------------
 
@@ -203,7 +188,7 @@ workspace "Kotoba" "A fully local Speechify: PDF/EPUB in, streamed audiobook wit
 
         kotoba.spa -> kotoba.api.spaHost "Loads the bundle from" "HTTPS"
         kotoba.spa.apiClient -> kotoba.api.documentsRouter "Uploads and edits documents" "JSON/HTTPS"
-        kotoba.spa.apiClient -> kotoba.api.enginesRouter "Reads engine status, uploads voices" "JSON/HTTPS"
+        kotoba.spa.apiClient -> kotoba.api.enginesRouter "Reads engine status, previews voices" "JSON/HTTPS"
         kotoba.spa.apiClient -> kotoba.api.settingsRouter "Reads and writes defaults and gpu_mode" "JSON/HTTPS"
         kotoba.spa.apiClient -> kotoba.api.generationRouter "Enqueues and reorders books" "JSON/HTTPS"
         kotoba.spa.apiClient -> kotoba.api.exportsRouter "Starts and polls exports" "JSON/HTTPS"
@@ -222,7 +207,7 @@ workspace "Kotoba" "A fully local Speechify: PDF/EPUB in, streamed audiobook wit
         kotoba.api.audioRouter -> kotoba.api.scheduler "Files priority requests; sets and clears the playing mark"
         kotoba.api.audioRouter -> kotoba.api.timings "Returns source-text-relative word timings"
 
-        kotoba.api.enginesRouter -> kotoba.api.engineManager "Reads merged status; loads, unloads, proxies voice uploads"
+        kotoba.api.enginesRouter -> kotoba.api.engineManager "Reads merged status; loads and unloads"
         kotoba.api.settingsRouter -> kotoba.api.engineManager "Applies gpu_mode and the VRAM reserve immediately"
         kotoba.api.settingsRouter -> kotoba.api.dbLayer "Persists app-level defaults"
         kotoba.api.generationRouter -> kotoba.api.generationQueue "Reads and mutates the queue"
@@ -240,9 +225,7 @@ workspace "Kotoba" "A fully local Speechify: PDF/EPUB in, streamed audiobook wit
         kotoba.api.engineManager -> kotoba.api.config "Resolves each engine to a replica pool"
         kotoba.api.engineManager -> kotoba.api.eventBus "Publishes engine.status when the merged view changes"
         kotoba.api.engineManager -> kotoba.kokoroPool "GET /health /info /voices, POST /load /unload /synthesize" "HTTP/JSON"
-        kotoba.api.engineManager -> kotoba.chatterbox "GET /health /info /voices, POST /load /unload /synthesize" "HTTP/JSON"
         kotoba.api.engineManager -> kotoba.qwen "GET /health /info /voices, POST /load /unload /synthesize" "HTTP/JSON"
-        kotoba.api.engineManager -> kotoba.tada "GET /health /info /voices, POST /load /unload /synthesize" "HTTP/JSON"
 
         kotoba.api.extraction -> kotoba.api.textpipe "Runs the pipeline in a worker process"
         kotoba.api.extraction -> kotoba.docstore "Writes text.json, chunks.json, images, cover, extract.log" "Filesystem"
@@ -276,12 +259,10 @@ workspace "Kotoba" "A fully local Speechify: PDF/EPUB in, streamed audiobook wit
         kotoba.api.engineManager -> kotoba.kokoroPool.contractServer "Drives the engine contract" "HTTP/JSON"
         kotoba.kokoroPool.contractServer -> kotoba.kokoroPool.backend "Calls load / prepare / synth / voices"
         kotoba.kokoroPool.contractServer -> kotoba.kokoroPool.guard "Runs every attempt through the bounds check"
-        kotoba.kokoroPool.contractServer -> kotoba.kokoroPool.voiceStore "Stores and lists reference clips"
         kotoba.kokoroPool.guard -> kotoba.kokoroPool.backend "Retries with a fresh seed on a bad attempt"
         kotoba.kokoroPool.backend -> kotoba.kokoroPool.aligner "Forced-aligns words where the model has no native timings"
         kotoba.kokoroPool.backend -> kotoba.models "Loads weights" "Filesystem"
         kotoba.kokoroPool.aligner -> kotoba.models "Loads wav2vec2-base-960h" "Filesystem"
-        kotoba.kokoroPool.voiceStore -> kotoba.models "Writes normalized clips" "Filesystem"
 
         # -- Relationships: server push (SSE) ----------------------------
         # SSE is a push channel, so it is modelled as its own relationship
@@ -301,10 +282,10 @@ workspace "Kotoba" "A fully local Speechify: PDF/EPUB in, streamed audiobook wit
         # model; arch-server appears only as the build/test machine.
 
         development = deploymentEnvironment "Development" {
-            devLaptop = deploymentNode "Laptop" "EDITOR ONLY. This is enforced, not advised: `just test`/`contract`/`e2e` redirect themselves to the server, and a PreToolUse hook blocks bare pytest / vitest / docker compose up here." "Linux, no GPU" {
-                tree = infrastructureNode "Working tree" "~/aldea/Kotoba -- edited here, executed nowhere. The only sanctioned local run is a single test file behind KOTOBA_FORCE_LOCAL=1." "git"
+            devLaptop = deploymentNode "Laptop" "Edits and runs everything: tests (one file at a time while iterating), the stack via `just up`, and the desktop app. No GPU, so engines run on CPU." "Linux, no GPU" {
+                tree = infrastructureNode "Working tree" "~/aldea/Kotoba -- edited and run here." "git"
             }
-            devServer = deploymentNode "arch-server" "Build/test machine only -- every test, contract run and engine workload happens here because the laptop has no GPU, and release images/packages are built here too." "Arch Linux / ROCm" {
+            devServer = deploymentNode "arch-server" "Optional: a full test run on the GPU via `just remote <recipe>`, and where release images/packages are built." "Arch Linux / ROCm" {
                 devCheckout = deploymentNode "Dev checkout" "~/aldea/Kotoba-dev -- the working tree, uncommitted edits included, mirrored here by `just remote <recipe>`." "rsync + just" {
                     devApi = deploymentNode "api (dev)" "The dev checkout's api container." "Container" {
                         containerInstance kotoba.api
@@ -385,7 +366,7 @@ workspace "Kotoba" "A fully local Speechify: PDF/EPUB in, streamed audiobook wit
         }
 
         dynamic kotoba.api "SynthesisLoop" "One turn of the scheduler's loop, per engine-pool instance. The queue is recomputed here, not stored." {
-            kotoba.api.scheduler -> kotoba.api.audioStore "Derives this tick's queue: chunks with no ready cache for the doc's (engine, voice, speed)"
+            kotoba.api.scheduler -> kotoba.api.audioStore "Derives this tick's queue: chunks with no ready 1.0x cache for the doc's (engine, voice)"
             kotoba.api.scheduler -> kotoba.api.generationQueue "Ranks queued books by queue_position"
             kotoba.api.scheduler -> kotoba.api.engineManager "Acquires a named replica"
             kotoba.api.engineManager -> kotoba.api.vramReader "Checks whole-card VRAM before any cold load"
@@ -399,7 +380,7 @@ workspace "Kotoba" "A fully local Speechify: PDF/EPUB in, streamed audiobook wit
             autolayout lr
         }
 
-        deployment kotoba "Development" "DevelopmentDeployment" "The laptop edits; arch-server builds and tests. Enforced by scripts/on-server.sh and a PreToolUse hook, not by convention." {
+        deployment kotoba "Development" "DevelopmentDeployment" "The laptop edits and runs; arch-server is opt-in for full GPU test runs and release builds." {
             include *
             autolayout lr
         }
@@ -430,11 +411,6 @@ workspace "Kotoba" "A fully local Speechify: PDF/EPUB in, streamed audiobook wit
             element "Engine" {
                 background #86523f
                 color #ffffff
-            }
-            element "Experimental" {
-                background #a08060
-                color #ffffff
-                opacity 60
             }
             element "Database" {
                 shape Cylinder

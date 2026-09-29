@@ -7,7 +7,7 @@ MMS weights) gives us per-word start/end times in the synthesized audio.
 `align()` turns that into the uniform `{w, s, e, char_start, char_end}` shape
 from `common.schemas`.
 
-Used by Chatterbox, Qwen3-TTS, and TADA backends (`timing_source="aligned"`).
+Used by the Qwen3-TTS backend (`timing_source="aligned"`).
 Not implemented in M0 — Kokoro uses native timestamps instead.
 
 Implementation notes (read before touching this file):

@@ -8,10 +8,10 @@ segments are ready. Whole documents can also be exported as an M4B/MP3
 audiobook. No cloud calls at inference time; everything runs in Docker
 Compose on your own GPU.
 
-Status: **M0–M5 done, M6 engine half done** (Kokoro, Chatterbox, and
-Qwen3-TTS all verified end-to-end on a real ROCm GPU; Hume TADA is an
-`experimental`-profile engine with a documented, non-ROCm-specific failure
-— see "Engines" below). See `CLAUDE.md` for repo conventions and
+Status: **M0–M5 done, M6 engine half done** (Kokoro and Qwen3-TTS both
+verified end-to-end on a real ROCm GPU — see "Engines" below; the
+Chatterbox and Hume TADA engines, and with them voice cloning, were removed
+on 2026-09-28). See `CLAUDE.md` for repo conventions and
 `PROGRESS.md` for the full milestone-by-milestone handoff (bugs found on
 real hardware, exact verification evidence, open items).
 
@@ -67,8 +67,7 @@ data isn't touched.
 
 ### From source (developers)
 
-For developing Kotoba, or using engines beyond Kokoro (Chatterbox,
-Qwen3-TTS), clone the repo and run it with `just` instead — see
+For developing Kotoba, or using Qwen3-TTS (not in the app yet), clone the repo and run it with `just` instead — see
 `CLAUDE.md` for day-to-day conventions.
 
 ```sh
@@ -151,21 +150,10 @@ from Hugging Face and loads it, which takes under a minute.
 
 ### More engines and development
 
-To bring up the other engines (each is its own Compose service, not
-started by `just up`):
+To bring up Qwen3-TTS (its own Compose service, not started by `just up`):
 
 ```sh
-docker compose up -d --build engine-chatterbox   # :8102, MIT, 4-6 GB VRAM
 docker compose up -d --build engine-qwen3tts     # :8103, Apache-2.0, 4-8 GB VRAM
-```
-
-Hume TADA sits behind the `experimental` Compose profile (see "Engines"
-below for why) and needs an extra `--profile` flag on every compose
-invocation that should include it:
-
-```sh
-docker compose --profile experimental build engine-tada
-docker compose --profile experimental up -d engine-tada   # :8104
 ```
 
 Other `just` recipes: `just down`, `just dev` (api with source mounted +
@@ -248,7 +236,7 @@ automatically for `${VAR}` substitution in `docker-compose.yml`.
 | `ENGINE_DEVICE` | `cuda` | `"cuda"` (ROCm reports itself as the CUDA device API — this is correct, not a typo) or `"cpu"`. Forwarded to every engine container via `x-engine-common`'s `environment:` block (GPU overlay in `compose.gpu.yml` overrides to `cuda` on a detected ROCm host). |
 | `ENGINE_IDLE_UNLOAD_S` | `900` | Seconds of inactivity before an engine unloads its model (`0` = never). Read by each container's own watchdog (`engines/common/server.py::_EngineState._idle_watchdog`); forwarded to every engine container via `x-engine-common`'s `environment:` block. This is a *per-container* timer keyed off `/synthesize` calls, not a `coresident`-aware one — `coresident` (`apps/api/app/engines.yaml`) only affects the API's own arbitration (`EngineManager.acquire`: which *other* loaded engine to evict), never this watchdog, so Kokoro unloads on 900s of inactivity exactly like every other engine. See "GPU sharing" below for `gpu_mode`, the app-level control that's actually aware of Kokoro/coresident. |
 | `HF_HUB_OFFLINE` | `0` | Set to `1` after `just models` has pre-pulled everything, to stop Hugging Face Hub calls at load time. Forwarded to every engine container via `x-engine-common`'s `environment:` block. The `api` container is unaffected either way — its own `Dockerfile` hardcodes `HF_HUB_OFFLINE=1` at build time, after prefetching `textpipe`'s sentence-splitter weights, and never touches this var. |
-| `HF_TOKEN` | (empty) | Only needed for `engine-tada`: its LLM tokenizer defaults to the *gated* `meta-llama/Llama-3.2-1B` repo. See "Engines" → TADA below. Forwarded to every engine container (harmless empty default for the others, all of which use fully public weights). |
+| `HF_TOKEN` | (empty) | Optional; every engine uses fully public weights. Only raises Hugging Face's download rate limits. Forwarded to every engine container. |
 
 ### When audio gets generated
 
@@ -320,9 +308,7 @@ Approximate sizes:
 | Engine | Weights |
 |---|---|
 | Kokoro | ~0.3 GB |
-| Chatterbox | ~4 GB (Turbo checkpoint) + ~0.36 GB (`wav2vec2-base-960h`, shared forced-aligner used by every non-Kokoro engine) |
-| Qwen3-TTS | ~4–8 GB (`Qwen3-TTS-12Hz-1.7B-CustomVoice`) |
-| Hume TADA | **gated** — needs `HF_TOKEN` from an HF account that has accepted the Llama 3.2 Community License at https://huggingface.co/meta-llama/Llama-3.2-1B, *and* its image must be built first (`docker compose --profile experimental build engine-tada`); a prefetch failure here only logs a warning, it doesn't abort the script for the other engines. See PROGRESS.md's M6 section for the exact 401 and repo-id gotchas found getting this far. |
+| Qwen3-TTS | ~4–8 GB (`Qwen3-TTS-12Hz-1.7B-CustomVoice`) + ~0.36 GB (`wav2vec2-base-960h`, the forced aligner for its word timings) |
 
 Once everything you need is pulled, set `HF_HUB_OFFLINE=1` in `.env` (see
 "Configuration" above) to guarantee no engine container makes a network
@@ -341,26 +327,15 @@ share VRAM alongside it).
 | Engine | License | VRAM (loaded) | Voices | Max chunk | Word timings | Port |
 |---|---|---|---|---|---|---|
 | **Kokoro-82M** | Apache-2.0 | <1 GB | 54 presets (`af_heart`, `am_michael`, …) | 300 chars | native | 8101 |
-| **Chatterbox Turbo** | MIT | ~3.4–3.7 GB | zero-shot from a 5–10 s reference clip: 4 shipped CC0-provenance clips (see `engines/chatterbox/VOICES.md`) + user uploads | 300 chars | forced-aligned (CTC, `wav2vec2-base-960h`) | 8102 |
-| **Qwen3-TTS-12Hz-1.7B-CustomVoice** | Apache-2.0 | ~4.45–4.56 GB | 2 presets: `Ryan`, `Aiden` | 300 chars | forced-aligned | 8103 |
-| **Hume TADA-1B** | code MIT / weights under the Llama 3.2 Community License | ~2.5 GB (expected — never actually loaded, see below) | reference clip (2 shipped clips + user uploads) | 300 chars | forced-aligned | 8104, `experimental` profile |
+| **Qwen3-TTS-12Hz-1.7B-CustomVoice** | Apache-2.0 | ~4.45–4.56 GB | 2 presets: `Ryan`, `Aiden` | 300 chars | forced-aligned (CTC, `wav2vec2-base-960h`) | 8103 |
 
 VRAM figures are measured (`torch.cuda.memory_allocated` via `/health`) on
 the dev host's RX 7900 XT — see `PROGRESS.md`'s M5/M6 sections for the raw
 readings and RTF (realtime factor) numbers per engine.
 
-**Hume TADA is experimental and, as shipped, fails to load**: its LLM
-backbone's tokenizer defaults to the gated `meta-llama/Llama-3.2-1B` repo,
-which 401s without an `HF_TOKEN` from an account that has accepted that
-model's license. This was confirmed to *not* be a ROCm/AMD issue (identical
-401 on `ENGINE_DEVICE=cpu`, before any GPU code runs). To unblock: accept
-the license at https://huggingface.co/meta-llama/Llama-3.2-1B, generate a
-token, set `HF_TOKEN=hf_...` in `.env`, then
-`docker compose --profile experimental up -d --build engine-tada` and
-retry `POST :8104/load`. Until then, `scripts/contract-test.sh
-http://localhost:8104` passes the 6/9 tests that don't need a loaded model
-and fails the 3 that do — that's the expected, documented state, not a
-regression.
+Neither engine clones voices: both ship preset voices only. The two
+cloning engines (Chatterbox, Hume TADA) and the voice-upload UI were
+removed on 2026-09-28; they're in git history if ever wanted back.
 
 ## Where data lives
 
@@ -374,7 +349,6 @@ data/docs/<doc_id>/audio/<engine>/<voice>/<speed>/<chunk_id>.opus + .json
 data/docs/<doc_id>/exports/<export_id>.m4b|.mp3
 
 models/hf/                              # Hugging Face cache (HF_HOME), shared by every engine
-models/voices/<engine>/<voice_id>.wav   # user-uploaded reference-clip voices
 ```
 
 `data/` and `models/` are bind-mounted from the repo root (see
@@ -387,7 +361,7 @@ image rebuild.
   pytest, `apps/web` `npm run test`.
 - `just contract [url]` — the engine HTTP contract test suite against any
   running `engines/*` container. Defaults to Kokoro on `:8101`; e.g. `just
-  contract http://localhost:8102` for Chatterbox.
+  contract http://localhost:8103` for Qwen3-TTS.
 - `just e2e` — the browser E2E suite (Playwright, headless Chromium), covers
   upload, extraction, playback, highlighting, chapter navigation,
   keyboard shortcuts, export to MP3, EPUB format, and skip toggles. Runs
@@ -414,9 +388,10 @@ image rebuild.
   containers is root-owned; if deletions fail due to permission errors,
   run `sudo just prune --yes` or `docker compose exec api sh -c 'rm -rf /data/docs/<id>'`.
 
-## Running tests on arch-server
+## Running tests on arch-server (optional)
 
-`just remote <recipe>` runs any recipe on `arch-server` against a snapshot
+Tests run locally by default (`just test`, or better one file at a time
+while iterating). When you want the GPU box instead, `just remote <recipe>` runs any recipe on `arch-server` against a snapshot
 of your current working tree (uncommitted changes included; `.gitignore`
 respected, so no `node_modules`/`.venv`/`data`), in a dev checkout
 `~/aldea/Kotoba-dev` there. First run bootstraps `apps/web`'s `npm ci`;
@@ -492,8 +467,7 @@ Restore un-ignores it too.
   with `dropout>0`, and that kernel `#include`s rocrand headers the PyTorch
   ROCm wheel doesn't ship. The fix (zeroing any nonzero `LSTM.dropout`
   after `.eval()`, a no-op in eval mode) is already applied everywhere an
-  `nn.LSTM` shows up (`engines/kokoro`, `engines/chatterbox`'s voice
-  encoder) — if a *new* engine hits this, apply the same fix there.
+  `nn.LSTM` shows up (`engines/kokoro`) — if a *new* engine hits this, apply the same fix there.
 - **`OfflineModeIsEnabled` / a 401 talking to Hugging Face when you thought
   everything was cached**: double-check `HF_HUB_OFFLINE=1` is actually set
   in `.env` and the container was recreated (`docker compose up -d
@@ -505,8 +479,6 @@ Restore un-ignores it too.
   `load()` already resolves the repo id via `snapshot_download()` first to
   avoid this; if you're seeing it, check that fix is actually in the image
   you built (`docker compose build engine-qwen3tts`).
-- **TADA won't load**: see "Engines" → Hume TADA above — this is almost
-  certainly the gated `meta-llama/Llama-3.2-1B` tokenizer, not a bug.
 
 ## Layout
 

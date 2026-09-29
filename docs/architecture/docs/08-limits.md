@@ -17,10 +17,8 @@ to be filed.
 - **The library bind mount is whole-`$HOME`, read-write**, because the
   folder path is a live setting and the purge must delete real files. The
   app constrains itself to validated paths; the mount does not (ADR 19).
-- **Hume TADA does not load as shipped**, behind a gated model license.
-  Confirmed not to be a ROCm issue. The contract test passes the six checks
-  that do not need a loaded model and fails three — the documented state,
-  not a regression.
+- **No voice cloning.** Both engines ship preset voices only; the cloning
+  engines (Chatterbox, Hume TADA) were removed on 2026-09-28.
 - **Firefox reports the anchor clip's length** in a now-playing scrubber
   rather than the real track position, because it reads duration from the
   element. Display only; the transport controls are correct.

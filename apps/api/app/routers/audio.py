@@ -173,7 +173,7 @@ async def get_synthesis_progress(
     v: str | None = Query(None),
 ) -> SynthesisProgressResponse:
     """How much of this document has been synthesized, at base speed 1.0
-    (variants are derived from the base file -- see `audio_store`'s module
+    (the only speed audio is produced at -- see `audio_store`'s module
     docstring -- so base-speed readiness IS "has this chunk been
     generated", independent of the document's own playback speed).
 

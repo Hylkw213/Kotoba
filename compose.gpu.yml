@@ -40,9 +40,7 @@ services:
     volumes:
       - miopen_cache:/root/.cache/miopen
 
-  engine-chatterbox: *gpu-engine
   engine-qwen3tts: *gpu-engine
-  engine-tada: *gpu-engine
 
 volumes:
   miopen_cache:

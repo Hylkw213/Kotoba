@@ -137,12 +137,12 @@ async def test_list_instances_reports_each_replica_independently():
 
 
 async def test_list_instances_for_non_replicated_engine_is_a_single_element_list():
-    heavy = FakeEngine("chatterbox", "http://chatterbox.test", coresident=False)
+    heavy = FakeEngine("qwen3tts", "http://qwen3tts.test", coresident=False)
     cfg = _other_config(heavy)
     mgr = EngineManager(EventBus(), [cfg], transport=make_transport([heavy]))
     try:
-        instances = await mgr.list_instances("chatterbox")
-        assert [i["instance_id"] for i in instances] == ["chatterbox"]
+        instances = await mgr.list_instances("qwen3tts")
+        assert [i["instance_id"] for i in instances] == ["qwen3tts"]
     finally:
         await mgr.stop()
 
@@ -176,12 +176,12 @@ async def test_acquiring_a_different_engine_evicts_every_pooled_replica_of_a_non
     stand-in pool so the pre-emptive path actually triggers."""
     r0 = FakeEngine("kokoro", "http://kokoro-0.test", coresident=False, initially_loaded=True)
     r1 = FakeEngine("kokoro", "http://kokoro-1.test", coresident=False, initially_loaded=True)
-    heavy = FakeEngine("chatterbox", "http://chatterbox.test", coresident=False)
+    heavy = FakeEngine("qwen3tts", "http://qwen3tts.test", coresident=False)
     kokoro_cfg = _kokoro_pool_config(r0, r1, coresident=False)
     heavy_cfg = _other_config(heavy)
     mgr = EngineManager(EventBus(), [kokoro_cfg, heavy_cfg], transport=make_transport([r0, r1, heavy]))
     try:
-        await mgr.acquire("chatterbox")
+        await mgr.acquire("qwen3tts")
         assert r0.unload_calls == 1
         assert r0.loaded is False
         assert r1.unload_calls == 1
@@ -300,12 +300,12 @@ async def test_admitting_a_second_replica_never_evicts_the_first_for_room():
 
 async def test_admission_for_other_engine_unloads_lru_replica_first():
     """Two Kokoro replicas loaded, one more recently active than the other
-    -- admitting Chatterbox (non-coresident) must unload the OLDER replica
+    -- admitting Qwen3-TTS (non-coresident) must unload the OLDER replica
     first (LRU by instance, not by engine), not both at once, if freeing
     just one is enough."""
     r0 = FakeEngine("kokoro", "http://kokoro-0.test", coresident=True, initially_loaded=True, vram_used_mb=1000.0)
     r1 = FakeEngine("kokoro", "http://kokoro-1.test", coresident=True, initially_loaded=True, vram_used_mb=1000.0)
-    heavy = FakeEngine("chatterbox", "http://chatterbox.test", coresident=False)
+    heavy = FakeEngine("qwen3tts", "http://qwen3tts.test", coresident=False)
     kokoro_cfg = _kokoro_pool_config(r0, r1, expected_vram_mb=1000)
     heavy_cfg = _other_config(heavy, expected_vram_mb=3700)
     # 20000 total, 4096 reserve -> 15904 budget. 13000 used + 3700 expected
@@ -334,7 +334,7 @@ async def test_admission_for_other_engine_unloads_lru_replica_first():
 
         reader.read = read_with_unload_effect  # type: ignore[method-assign]
 
-        await mgr.acquire("chatterbox")
+        await mgr.acquire("qwen3tts")
 
         assert r1.unload_calls == 1
         assert r1.loaded is False
@@ -390,13 +390,13 @@ async def test_admission_never_unloads_an_instance_mid_synthesize():
     skip #1 and unload #0 instead, never the busy one."""
     r0 = FakeEngine("kokoro", "http://kokoro-0.test", coresident=True, initially_loaded=True, vram_used_mb=1000.0)
     r1 = FakeEngine("kokoro", "http://kokoro-1.test", coresident=True, initially_loaded=True, vram_used_mb=1000.0)
-    heavy = FakeEngine("chatterbox", "http://chatterbox.test", coresident=False)
+    heavy = FakeEngine("qwen3tts", "http://qwen3tts.test", coresident=False)
     kokoro_cfg = _kokoro_pool_config(r0, r1, expected_vram_mb=1000)
     heavy_cfg = _other_config(heavy, expected_vram_mb=3700)
     # See the budget arithmetic comment in
     # test_admission_for_other_engine_unloads_lru_replica_first -- same
     # numbers, same reasoning: freeing exactly one 1000MB replica is (just)
-    # enough to admit chatterbox's 3700MB.
+    # enough to admit qwen3tts's 3700MB.
     reader = FakeVramReader(VramUsage(used_mb=13000, total_mb=20000))
     mgr = EngineManager(
         EventBus(), [kokoro_cfg, heavy_cfg], transport=make_transport([r0, r1, heavy]),
@@ -415,7 +415,7 @@ async def test_admission_never_unloads_an_instance_mid_synthesize():
 
         reader.read = read_with_unload_effect  # type: ignore[method-assign]
 
-        await mgr.acquire("chatterbox")
+        await mgr.acquire("qwen3tts")
 
         assert r0.unload_calls == 1
         assert r1.unload_calls == 0

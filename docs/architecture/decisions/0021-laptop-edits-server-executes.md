@@ -4,14 +4,13 @@ Date: 2026-09-21
 
 ## Status
 
-Accepted. **Superseded 2026-09-29** for the "executes" half: Kotoba itself
-runs entirely on one machine now, via the Electron desktop app (ADR 25) or
-`just up` — there is no longer a production instance on `arch-server` to
-deploy to. `arch-server` remains optional infrastructure for the two
-things a laptop genuinely can't do: a full test run (`just remote
-<recipe>`, since the laptop has no GPU) and building release images/packages.
-The mechanism below (the redirect + `PreToolUse` hook) is otherwise
-unchanged.
+Superseded (2026-09-29). With the Electron desktop app (ADR 25) Kotoba
+runs entirely on one machine, so the forced redirect
+(`scripts/on-server.sh`) and the `PreToolUse` guard hook were removed:
+tests run locally, one file or test at a time while iterating. There is
+no longer a production instance on `arch-server` either (`just deploy`
+and friends are gone); `just remote <recipe>` remains as an opt-in way to
+run the full suite there, and release images/packages are built there.
 
 ## Context
 

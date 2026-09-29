@@ -1,13 +1,10 @@
-"""`POST/DELETE /api/engines/{id}/voices`: the M5 reference-clip voice
-upload/delete proxy (`app/routers/engines.py` + `EngineManager.add_voice`/
-`delete_voice`) against a `FakeEngine` with `voice_kind="reference"` — the
-400 (preset engine)/403 (not user-uploaded)/503 (unreachable) paths and the
-`engine.status` SSE refresh after a successful mutation.
+"""`app/routers/engines.py` and the audio route's engine-health handling,
+against a `FakeEngine`.
 
 Same "swap the real EngineManager's transport/configs for a FakeEngine"
 pattern as `test_export.py::test_get_job_and_download_endpoints`. Engine
 ids here are deliberately NOT any of the real `engines.yaml` ids (kokoro/
-chatterbox/qwen3tts/tada) — the app's background health poller (started in
+qwen3tts) — the app's background health poller (started in
 the lifespan, before the test swaps anything in) keeps iterating whatever
 `EngineConfig`s it captured for those real ids using the ORIGINAL (real,
 unreachable-from-tests) URLs, and would otherwise race the swap and clobber
@@ -20,19 +17,16 @@ import asyncio
 import json
 
 from app.config import EngineConfig
-from app.services.events import GLOBAL_TOPIC
-from tests.conftest import read_sse
 from tests.fake_engine import FakeEngine, make_transport
 
 REF_ENGINE_ID = "fake-ref-engine"
-PRESET_ENGINE_ID = "fake-preset-engine"
 
 
 def _stop_background_poller(mgr) -> None:
     """Cancels the manager's health-poll loop before it gets a chance to
     run (it's only ever scheduled, not awaited, by `EngineManager.start()`
     in the app lifespan) — otherwise its first pass over the REAL
-    `engines.yaml` catalog (kokoro/chatterbox/qwen3tts/tada, unreachable
+    `engines.yaml` catalog (kokoro/qwen3tts, unreachable
     from the test process) races these tests: it can publish an unrelated
     `engine.status` for one of those real ids, or clobber a swapped-in
     fake engine's cache entry if the ids happen to collide."""
@@ -70,194 +64,6 @@ def _swap_unreachable(client, engine_id: str) -> None:
         )
     }
     mgr._cache = {}
-
-
-def _clip_bytes() -> bytes:
-    return b"RIFF\x00\x00\x00\x00WAVEfmt fake-audio-bytes-for-testing"
-
-
-async def test_upload_voice_success_for_reference_engine(client):
-    engine = FakeEngine(REF_ENGINE_ID, f"http://{REF_ENGINE_ID}.test", voice_kind="reference")
-    _swap_engine(client, engine)
-
-    r = await client.post(
-        f"/api/engines/{REF_ENGINE_ID}/voices",
-        files={"file": ("clip.wav", _clip_bytes(), "audio/wav")},
-        data={"name": "My Voice"},
-    )
-    assert r.status_code == 201, r.text
-    body = r.json()
-    assert body["name"] == "My Voice"
-    assert body["user_uploaded"] is True
-    assert engine.add_voice_calls == [("My Voice", "clip.wav")]
-
-    r2 = await client.get("/api/engines")
-    entry = next(e for e in r2.json() if e["id"] == REF_ENGINE_ID)
-    assert any(v["id"] == body["id"] for v in entry["voices"])
-
-
-async def test_upload_voice_rejected_for_preset_engine(client):
-    engine = FakeEngine(
-        PRESET_ENGINE_ID, f"http://{PRESET_ENGINE_ID}.test", voice_kind="preset", coresident=True
-    )
-    _swap_engine(client, engine)
-
-    r = await client.post(
-        f"/api/engines/{PRESET_ENGINE_ID}/voices",
-        files={"file": ("clip.wav", _clip_bytes(), "audio/wav")},
-        data={"name": "My Voice"},
-    )
-    assert r.status_code == 400, r.text
-    assert "voice_kind" in r.json()["detail"]
-    assert engine.add_voice_calls == []
-
-
-async def test_upload_voice_unreachable_engine_returns_503(client):
-    _swap_unreachable(client, REF_ENGINE_ID)
-
-    r = await client.post(
-        f"/api/engines/{REF_ENGINE_ID}/voices",
-        files={"file": ("clip.wav", _clip_bytes(), "audio/wav")},
-        data={"name": "My Voice"},
-    )
-    assert r.status_code == 503, r.text
-
-
-async def test_upload_voice_unknown_engine_404(client):
-    r = await client.post(
-        "/api/engines/no-such-engine/voices",
-        files={"file": ("clip.wav", _clip_bytes(), "audio/wav")},
-        data={"name": "x"},
-    )
-    assert r.status_code == 404
-
-
-async def test_upload_voice_rejects_bad_content_type_before_proxying(client):
-    engine = FakeEngine(REF_ENGINE_ID, f"http://{REF_ENGINE_ID}.test", voice_kind="reference")
-    _swap_engine(client, engine)
-
-    r = await client.post(
-        f"/api/engines/{REF_ENGINE_ID}/voices",
-        files={"file": ("clip.exe", _clip_bytes(), "application/octet-stream")},
-        data={"name": "My Voice"},
-    )
-    assert r.status_code == 400, r.text
-    assert engine.add_voice_calls == []
-
-
-async def test_upload_voice_rejects_empty_name(client):
-    engine = FakeEngine(REF_ENGINE_ID, f"http://{REF_ENGINE_ID}.test", voice_kind="reference")
-    _swap_engine(client, engine)
-
-    r = await client.post(
-        f"/api/engines/{REF_ENGINE_ID}/voices",
-        files={"file": ("clip.wav", _clip_bytes(), "audio/wav")},
-        data={"name": "   "},
-    )
-    assert r.status_code == 400, r.text
-    assert engine.add_voice_calls == []
-
-
-async def test_upload_voice_rejects_oversized_clip(client, monkeypatch):
-    engine = FakeEngine(REF_ENGINE_ID, f"http://{REF_ENGINE_ID}.test", voice_kind="reference")
-    _swap_engine(client, engine)
-    import app.routers.engines as engines_router
-
-    monkeypatch.setattr(engines_router, "MAX_VOICE_UPLOAD_BYTES", 10)
-
-    r = await client.post(
-        f"/api/engines/{REF_ENGINE_ID}/voices",
-        files={"file": ("clip.wav", _clip_bytes(), "audio/wav")},
-        data={"name": "My Voice"},
-    )
-    assert r.status_code == 400, r.text
-    assert "too large" in r.json()["detail"]
-    assert engine.add_voice_calls == []
-
-
-async def test_upload_voice_rejects_body_just_over_cap_without_buffering(client, monkeypatch):
-    """A body whose size exceeds `MAX_VOICE_UPLOAD_BYTES` must be rejected
-    without the fake engine ever seeing a request — regression coverage for
-    the fix that stopped `upload_voice` from reading the whole body into
-    memory before checking the size cap."""
-    engine = FakeEngine(REF_ENGINE_ID, f"http://{REF_ENGINE_ID}.test", voice_kind="reference")
-    _swap_engine(client, engine)
-    import app.routers.engines as engines_router
-
-    cap = 1024
-    monkeypatch.setattr(engines_router, "MAX_VOICE_UPLOAD_BYTES", cap)
-
-    oversized = b"a" * (cap + 1)
-    r = await client.post(
-        f"/api/engines/{REF_ENGINE_ID}/voices",
-        files={"file": ("clip.wav", oversized, "audio/wav")},
-        data={"name": "My Voice"},
-    )
-    assert r.status_code == 400, r.text
-    assert "too large" in r.json()["detail"]
-    assert engine.add_voice_calls == []
-
-
-async def test_delete_voice_success(client):
-    engine = FakeEngine(
-        REF_ENGINE_ID,
-        f"http://{REF_ENGINE_ID}.test",
-        voice_kind="reference",
-        voices=[
-            {"id": "shipped-1", "name": "Shipped", "gender": None, "description": None,
-             "preview_url": None, "user_uploaded": False},
-            {"id": "user-1", "name": "Mine", "gender": None, "description": None,
-             "preview_url": None, "user_uploaded": True},
-        ],
-    )
-    _swap_engine(client, engine)
-
-    r = await client.delete(f"/api/engines/{REF_ENGINE_ID}/voices/user-1")
-    assert r.status_code == 204, r.text
-    assert engine.delete_voice_calls == ["user-1"]
-    assert all(v["id"] != "user-1" for v in engine.voices)
-
-
-async def test_delete_voice_refuses_non_user_uploaded(client):
-    engine = FakeEngine(
-        REF_ENGINE_ID,
-        f"http://{REF_ENGINE_ID}.test",
-        voice_kind="reference",
-        voices=[
-            {"id": "shipped-1", "name": "Shipped", "gender": None, "description": None,
-             "preview_url": None, "user_uploaded": False},
-        ],
-    )
-    _swap_engine(client, engine)
-
-    r = await client.delete(f"/api/engines/{REF_ENGINE_ID}/voices/shipped-1")
-    assert r.status_code == 403, r.text
-    assert engine.delete_voice_calls == []
-
-
-async def test_delete_voice_unknown_voice_404(client):
-    engine = FakeEngine(REF_ENGINE_ID, f"http://{REF_ENGINE_ID}.test", voice_kind="reference")
-    _swap_engine(client, engine)
-
-    r = await client.delete(f"/api/engines/{REF_ENGINE_ID}/voices/does-not-exist")
-    assert r.status_code == 404, r.text
-
-
-async def test_delete_voice_unreachable_engine_returns_503(client):
-    _swap_unreachable(client, REF_ENGINE_ID)
-
-    r = await client.delete(f"/api/engines/{REF_ENGINE_ID}/voices/whatever")
-    assert r.status_code == 503, r.text
-
-
-async def test_delete_voice_rejected_for_preset_engine(client):
-    engine = FakeEngine(
-        PRESET_ENGINE_ID, f"http://{PRESET_ENGINE_ID}.test", voice_kind="preset", coresident=True
-    )
-    _swap_engine(client, engine)
-
-    r = await client.delete(f"/api/engines/{PRESET_ENGINE_ID}/voices/v1")
-    assert r.status_code == 400, r.text
 
 
 async def test_audio_route_404s_transient_failed_chunk_once_engine_is_reachable(client):
@@ -464,59 +270,6 @@ async def test_audio_route_410s_after_max_rearm_rounds_without_recovery(client, 
     r = await client.get(url)
     assert r.status_code == 410, r.text
     assert r.json()["error"] == row_final["error"]
-
-
-async def test_upload_voice_publishes_engine_status_event_with_refreshed_voices(client):
-    engine = FakeEngine(REF_ENGINE_ID, f"http://{REF_ENGINE_ID}.test", voice_kind="reference")
-    _swap_engine(client, engine)
-    # Prime the cache so the post-upload refresh is a genuine, detectable
-    # change (voices list grew) rather than the poller's very first fetch.
-    await client.get("/api/engines")
-
-    # Baseline subscriber count on the global topic -- there can already be
-    # others (e.g. a leftover connection from an earlier test in a
-    # full-suite run), so we wait for OUR subscription specifically to show
-    # up rather than for the count to become exactly 1.
-    bus = client.app.state.bus
-    baseline_subscribers = len(bus._subscribers.get(GLOBAL_TOPIC, ()))
-
-    task = asyncio.create_task(
-        read_sse(client.app, "/api/events", stop_events={"engine.status"}, timeout=10.0)
-    )
-    # Wait deterministically for the SSE connection to actually register
-    # itself on the event bus (`EventBus.subscribe`, via `sse_stream`)
-    # before triggering the upload below, rather than a fixed sleep: a
-    # fixed `asyncio.sleep(0.05)` here was the usual cause of this test's
-    # intermittent full-suite failures -- under load from the rest of the
-    # suite, the `read_sse` task (and the ASGI connection task it spawns)
-    # can take longer than a short, fixed sleep to get its first turn on
-    # the event loop, so the upload below could fire -- and `publish()`
-    # could run -- before the subscription existed to receive it, leaving
-    # `read_sse` waiting the full 10s timeout for an event it already
-    # missed.
-    deadline = asyncio.get_event_loop().time() + 5.0
-    while len(bus._subscribers.get(GLOBAL_TOPIC, ())) <= baseline_subscribers:
-        if asyncio.get_event_loop().time() > deadline:
-            raise AssertionError(
-                "SSE subscription for /api/events never registered on the event bus"
-            )
-        await asyncio.sleep(0.01)
-
-    r = await client.post(
-        f"/api/engines/{REF_ENGINE_ID}/voices",
-        files={"file": ("clip.wav", _clip_bytes(), "audio/wav")},
-        data={"name": "My Voice"},
-    )
-    assert r.status_code == 201, r.text
-
-    status, events = await task
-    assert status == 200
-    payloads = [json.loads(d) for e, d in events if e == "engine.status"]
-    assert any(
-        p.get("id") == REF_ENGINE_ID
-        and any(v.get("user_uploaded") for v in p.get("voices", []))
-        for p in payloads
-    ), payloads
 
 
 async def test_voice_preview_uses_language_specific_text(client):

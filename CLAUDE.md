@@ -4,31 +4,29 @@ Repo conventions for `audiobook-generator` (local Speechify). See the
 implementation plan for architecture/milestones; this file is the quick
 reference for working in the codebase day to day.
 
-## Where things run (laptop vs. arch-server)
+## Running things: locally, in short segments
 
-The laptop is an **editor only**: it has no GPU and the api suite takes
-10+ min there. Everything that executes -- tests, contract/smoke/e2e runs,
-anything touching engines or the GPU -- runs on `arch-server`:
+Everything runs on the laptop now -- tests, the stack, the desktop app.
+Nothing redirects to `arch-server` any more (the old `scripts/on-server.sh`
+redirect and the `claude-guard.sh` hook are gone; ADR 21 is superseded).
 
-- `just remote <recipe>` (`scripts/remote.sh`) mirrors the *working tree*
-  (uncommitted edits included, `.gitignore` respected) to the server's
-  separate dev checkout `~/aldea/Kotoba-dev` and runs the recipe there,
-  output streamed back. `just remote test` is the default "run the
-  tests" command; `just remote-shell` for poking around. Don't run
-  `up`/`dev`/`smoke` this way while something else on the server already
-  holds those ports.
-- This is enforced, not just advised: `just test` / `contract` / `e2e`
-  redirect themselves to `just remote <recipe>` when `uname -n` isn't
-  `arch-server` but `arch-server` resolves (`scripts/on-server.sh`; on
-  anyone else's clone it doesn't, so they run locally), and a `PreToolUse` hook
-  (`.claude/settings.json` -> `scripts/claude-guard.sh`) blocks bare
-  `pytest` / `vitest` / `npm test` / `docker compose up` / `just smoke|up|dev`
-  on the laptop. Prefix a command with `KOTOBA_FORCE_LOCAL=1` to run a
-  single quick test file locally on purpose -- that's the only sanctioned
-  local execution.
+- **Test in short segments, not the whole suite.** The full `just test`
+  takes 10+ min on the laptop. While iterating, run only what you touched:
+  one file (`cd apps/api && uv run pytest tests/test_export.py`), one test
+  (`-k name`), `npx vitest run src/components/Foo.test.tsx` for the web.
+  Same for anything that synthesizes: use a sentence or two of text, not a
+  whole book.
+- The laptop has no GPU, so engines run on CPU (`scripts/detect-gpu.sh`
+  leaves out the ROCm overlay) -- slow but correct, another reason to keep
+  synthesis tests short.
 - ffmpeg-dependent api tests *skip* (not fail) when ffmpeg is missing --
-  a green run with a large skip count isn't a full run; the server needs
-  `ffmpeg`, `nodejs`/`npm` (web tests) and `rsync` installed.
+  a green run with a large skip count isn't a full run.
+- `arch-server` is still there when you actually want it, but only on
+  purpose: `just remote <recipe>` (`scripts/remote.sh`) mirrors the
+  working tree to its `~/aldea/Kotoba-dev` checkout and runs a recipe there
+  (e.g. the full suite on the GPU), and release images/packages are built
+  there (`scripts/release-images.sh`, `scripts/release-app.sh`). There is
+  no always-on server instance any more: users run the desktop app.
 
 ## Server power state: arch-server suspends, it doesn't power off
 
@@ -102,8 +100,8 @@ docker-compose.yml   compose.dev.yml   justfile
 engines/
   base/               shared ROCm+python3.12 image every engine builds FROM
   common/             the one contract implementation (server/backend/schemas/audio/...)
-  kokoro/             the only engine actually implemented in M0
-  chatterbox/ qwen3tts/ tada/   Dockerfiles staged for M5/M6, not yet built
+  kokoro/             the default engine (preset voices, native word timings)
+  qwen3tts/           the second engine (preset voices, forced-aligned timings)
 packages/textpipe/    PDF -> clean text -> chunks (pure Python, CPU-testable; M1)
 apps/api/             FastAPI: /api/health, /api/engines, /api/docs/* + SSE (M2);
                       multi-stage Dockerfile builds apps/web into its static dir

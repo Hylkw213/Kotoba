@@ -19,10 +19,9 @@
 # "build this other image first" dependency, so `just up` runs
 # `just build-base` before bringing up services — see justfile.
 #
-# Only `api` and `engine-kokoro` are built/verified in M0. `engine-chatterbox`,
-# `engine-qwen3tts`, and `engine-tada` have plausible Dockerfiles for later
-# milestones; `engine-tada` additionally sits behind the `experimental`
-# profile per the plan.
+# Two engines: `engine-kokoro` (the default, preset voices) and
+# `engine-qwen3tts`. Chatterbox and Hume TADA (the voice-cloning engines)
+# were removed on 2026-09-28 -- see git history if they're ever wanted back.
 
 x-engine-common: &x-engine-common
   environment:
@@ -34,11 +33,8 @@ x-engine-common: &x-engine-common
     # rather than failing, so an explicit ENGINE_DEVICE=cuda without a real
     # GPU still degrades gracefully.
     ENGINE_DEVICE: ${ENGINE_DEVICE:-cpu}
-    # Passed through empty by default (harmless). TADA's LLM (HumeAI/tada-1b)
-    # loads its tokenizer from the *gated* meta-llama/Llama-3.2-1B repo —
-    # `/load` 401s without a token from an HF account that has accepted
-    # Meta's Llama 3.2 license (see engines/tada/engine.py, PROGRESS.md M6).
-    # No other engine in this repo needs a token for anything public.
+    # Passed through empty by default (harmless). No engine in this repo
+    # needs a token for anything it downloads; it's here for rate limits.
     HF_TOKEN: ${HF_TOKEN:-}
     # Read by engines/common/server.py (idle self-unload) — see .env.example.
     ENGINE_IDLE_UNLOAD_S: ${ENGINE_IDLE_UNLOAD_S:-900}
@@ -95,14 +91,6 @@ services:
     ports:
       - "127.0.0.1:8101:8101"
 
-  engine-chatterbox:
-    <<: *x-engine-common
-    build:
-      context: .
-      dockerfile: engines/chatterbox/Dockerfile
-    image: audiobook-engine-chatterbox
-    ports:
-      - "127.0.0.1:8102:8102"
 
   engine-qwen3tts:
     <<: *x-engine-common
@@ -112,13 +100,3 @@ services:
     image: audiobook-engine-qwen3tts
     ports:
       - "127.0.0.1:8103:8103"
-
-  engine-tada:
-    <<: *x-engine-common
-    build:
-      context: .
-      dockerfile: engines/tada/Dockerfile
-    image: audiobook-engine-tada
-    ports:
-      - "127.0.0.1:8104:8104"
-    profiles: ["experimental"]

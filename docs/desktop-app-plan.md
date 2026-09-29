@@ -42,8 +42,7 @@ on a CPU-only laptop, and `docker compose down` on close.
 - **GPU:** ROCm when `/dev/kfd` exists, otherwise CPU. NVIDIA/CUDA is a later
   phase, out of scope here.
 - **Only Kokoro in the app** for now: one `engine-kokoro` container (no
-  replica pool, no Chatterbox/Qwen3-TTS/TADA). The big engines stay a
-  repo/server feature.
+  replica pool, no Qwen3-TTS). Qwen3-TTS stays a repo-only feature.
 - **Per-user data**, not in a repo: `~/.local/share/kotoba/data` and
   `~/.local/share/kotoba/models` (respecting `XDG_DATA_HOME`).
 - **Compose project name `kotoba-app`**, so it never collides with a dev

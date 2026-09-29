@@ -4,7 +4,10 @@ Date: 2026-09-12
 
 ## Status
 
-Accepted
+Superseded by ADR 24 (2026-09-28): nothing derives non-1.0 speeds any more.
+The first half still holds (engines are only ever asked for 1.0x); the
+atempo derivation described below was deleted once ADR 9 had made the
+player the only place speed is applied.
 
 ## Context
 
@@ -30,8 +33,8 @@ synthesize up to 1.5x natively).
   `POST .../exports` still accepts a `speed` field, which the router
   ignores, purely for older web clients.
 - This decision was later superseded for *live playback* by ADR 9, which
-  moved speed to the client entirely; the derivation path remains for
-  anything that needs a real file at a given rate.
+  moved speed to the client entirely, and the derivation path itself was
+  removed by ADR 24 once nothing needed a file at any other rate.
 
 ## Source
 

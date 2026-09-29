@@ -15,8 +15,8 @@ const GPU_POLL_INTERVAL_MS = 3000;
  * kept live by the global SSE stream's `engine.status` events (see
  * `App.tsx`). Scoped to the current document's own active engine
  * (`activeEngineId`, i.e. `doc.engine_id`) — an unrelated engine stuck
- * `loading`/`error`/`unreachable` (e.g. Hume TADA permanently failing on a
- * gated HF model) has nothing to do with a document happily playing on a
+ * `loading`/`error`/`unreachable` (e.g. an engine whose model failed to
+ * download) has nothing to do with a document happily playing on a
  * different engine, and its status already has a home in the
  * `EngineVoicePicker` cards; it must not also flood this banner on every
  * page view. `ready`/`idle` engines never show, so the banner disappears

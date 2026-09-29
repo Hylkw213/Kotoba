@@ -47,11 +47,10 @@ const WORDS_PER_MINUTE = 155;
 // per engine, used only to turn "N words" into a "≈ N min" export-time
 // hint below -- the API contract has no per-engine expected-duration
 // field, so this is a small hardcoded table rather than something
-// measured live. Kokoro runs on-GPU and fast; Chatterbox and Qwen3-TTS are
-// heavier autoregressive models.
+// measured live. Kokoro runs on-GPU and fast; Qwen3-TTS is a
+// heavier autoregressive model.
 const ENGINE_RTF: Record<string, number> = {
   kokoro: 0.02,
-  chatterbox: 0.22,
   qwen3tts: 0.76,
 };
 const DEFAULT_RTF = 0.3; // unknown/unlisted engine — rough middle-of-the-road guess

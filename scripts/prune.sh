@@ -22,8 +22,8 @@
 #           real served file — see scheduler.py/audio_store.py) -> the
 #           whole combo (every speed) is removed.
 #         - otherwise, for a kept combo, any speed subdir other than "1.0"
-#           (the base file every other speed is derived from via ffmpeg
-#           atempo — see `audio_store.py::derive_speed_variant`), that
+#           (the only speed audio is produced at now; other speed dirs
+#           hold older ffmpeg atempo derivations), that
 #           combo's OWN speeds referenced by its `ready`/`degraded`
 #           chunk_audio rows, and — only when this is the doc's current
 #           (engine, voice) setting — the doc's current `speed`, is

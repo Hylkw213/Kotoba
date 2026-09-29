@@ -48,8 +48,8 @@ Kotoba, documented first in the README. Key choices:
 - **GPU auto-detected, same rule as the repo path**: ROCm when `/dev/kfd`
   exists (ADR 22), else CPU. NVIDIA/CUDA is a later phase.
 - **Only Kokoro ships in the app.** One `engine-kokoro` container, no
-  replica pool, no Chatterbox/Qwen3-TTS/TADA — those stay a repo/server
-  feature for now.
+  replica pool, no Qwen3-TTS — that stays a repo-only feature for now
+  (Chatterbox and TADA were removed on 2026-09-28).
 - **The stack lives only while the window is open.** Close the window
   (or Ctrl-Q, or SIGTERM) and the app runs `docker compose down` before
   exiting. There's no tray icon and nothing survives the window closing,

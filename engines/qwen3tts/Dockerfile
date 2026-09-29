@@ -5,12 +5,11 @@
 # runtime side of this):
 # - `qwen-tts==0.1.1` pins `transformers==4.57.3` and `accelerate==1.12.0`
 #   exactly, and lists an *unpinned* `torchaudio` — installed `--no-deps`
-#   below and its non-torch dependencies added back by hand (same pattern
-#   as engines/chatterbox/Dockerfile) so pip never has a reason to touch
+#   below and its non-torch dependencies added back by hand so pip never has a reason to touch
 #   the ROCm `torch`/`torchaudio` wheels already baked into the base image.
 #   `gradio` (demo-UI only, `qwen_tts.cli.demo`, never imported by the
 #   `qwen_tts` package `__init__.py` that engine.py imports) is
-#   deliberately skipped, same rationale as chatterbox skipping it.
+#   deliberately skipped.
 # - Importing `qwen_tts` unconditionally pulls in its (unused, for the
 #   12Hz/CustomVoice path this engine uses) 25Hz-tokenizer module, which in
 #   turn imports `sox`/`onnxruntime`/`einops` at module scope — these are
@@ -18,8 +17,8 @@
 #   that code path, so they're installed too.
 # - `ctc-forced-aligner` (facebook/wav2vec2-base-960h, NOT the NC-licensed
 #   MMS weights, per `engines/common/align.py`) supplies word timings —
-#   Qwen3-TTS's `generate_custom_voice()` returns raw audio only. Same
-#   git-master + `--no-deps` install as chatterbox (needs `build-essential`
+#   Qwen3-TTS's `generate_custom_voice()` returns raw audio only. Installed
+#   from git master with `--no-deps` (needs `build-essential`
 #   below to build its pybind11 C++ extension).
 FROM audiobook-engine-base
 

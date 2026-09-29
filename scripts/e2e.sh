@@ -3,8 +3,8 @@
 #
 # Usage: scripts/e2e.sh [pytest args...]
 #   BASE_URL          stack to test against (default http://localhost:8000)
-#   E2E_ENGINES       set to 1 to also run the slow Chatterbox/Qwen3-TTS and
-#                     voice-upload tests (skipped by default)
+#   E2E_ENGINES       set to 1 to also run the slow Qwen3-TTS tests
+#                     (skipped by default)
 #   E2E_TIMEOUT_SCALE multiplier for all timeouts (default 1; set to 8 on
 #                     CPU-only hosts, ~2.5x realtime synthesis)
 #

@@ -468,9 +468,8 @@ async def test_reextract_preserves_cached_audio_for_unchanged_chunk_text(client)
 
     # Write the sidecar directly (bypassing ffmpeg/a real engine) -- only
     # `audio_store.status()`'s text_hash check matters for this test.
-    # Every non-1.0 speed is derived from the 1.0 base via ffmpeg atempo
-    # (see `audio_store.derive_speed_variant`), and `status()` treats a
-    # non-base-speed sidecar with no `derived_from == "1.0"` marker as a
+    # Non-1.0 speed files only exist as legacy ffmpeg atempo derivations
+    # now, and `status()` treats a non-base-speed sidecar with no `derived_from == "1.0"` marker as a
     # stale native-speed leftover -- so a hand-written sidecar at 1.3 must
     # carry that marker too, or it's (correctly) reported as not ready.
     d = audio_store.chunk_audio_dir(doc_id, "kokoro", "af_heart", 1.3)
@@ -508,6 +507,30 @@ async def test_reextract_preserves_cached_audio_for_unchanged_chunk_text(client)
     # cached opus/json pair is still reported ready (not evicted).
     assert new_chunk["text_hash"] == chunk["text_hash"]
     assert audio_store.status(new_chunk, doc_id, "kokoro", "af_heart", 1.3) == "ready"
+
+
+async def test_chunks_readiness_is_base_speed_whatever_the_doc_speed(client):
+    """The player fetches 1.0 audio and applies the doc's speed itself, and
+    the scheduler only produces 1.0 -- so `/chunks` readiness for a doc set
+    to 1.3x must report the 1.0 files, not a 1.3 variant nothing makes."""
+    import json
+
+    from app.services import audio_store
+
+    doc_id, _sentence_id = await _upload_and_configure(client)  # speed 1.3
+
+    r = await client.get(f"/api/docs/{doc_id}/chunks")
+    chunk = r.json()["chunks"][0]
+    d = audio_store.chunk_audio_dir(doc_id, "kokoro", "af_heart", 1.0)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{chunk['id']}.opus").write_bytes(b"fake-opus")
+    (d / f"{chunk['id']}.json").write_text(
+        json.dumps({"chunk_id": chunk["id"], "speed": 1.0, "text_hash": chunk["text_hash"]}),
+        encoding="utf-8",
+    )
+
+    r = await client.get(f"/api/docs/{doc_id}/chunks")
+    assert r.json()["readiness"][chunk["id"]] == "ready"
 
 
 async def test_pdf_figures_extracted_as_images_and_served(client, data_dir):
