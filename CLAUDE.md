@@ -23,7 +23,8 @@ anything touching engines or the GPU -- runs on `arch-server`:
   "Deploying to the server".
 - This is enforced, not just advised: `just test` / `contract` / `e2e`
   redirect themselves to `just remote <recipe>` when `uname -n` isn't
-  `arch-server` (`scripts/on-server.sh`), and a `PreToolUse` hook
+  `arch-server` but `arch-server` resolves (`scripts/on-server.sh`; on
+  anyone else's clone it doesn't, so they run locally), and a `PreToolUse` hook
   (`.claude/settings.json` -> `scripts/claude-guard.sh`) blocks bare
   `pytest` / `vitest` / `npm test` / `docker compose up` / `just smoke|up|dev`
   on the laptop. Prefix a command with `KOTOBA_FORCE_LOCAL=1` to run a
@@ -159,11 +160,14 @@ and cancelling the app task once enough events have been seen — use it
   `group_add`, `MIOPEN_FIND_MODE=FAST`, etc.) live in the opt-in overlay
   `compose.gpu.yml`. `scripts/detect-gpu.sh` checks for `/dev/kfd` and
   automatically includes the overlay (via `COMPOSE_FILE` in `.env`) on a ROCm
-  host, or omits it on CPU-only machines.
+  host, or omits it on CPU-only machines. It also writes the host's
+  `VIDEO_GID`/`RENDER_GID` (read by the overlay's `group_add`) and, if
+  absent, `KOKORO_REPLICAS` (6 on GPU, 1 on CPU) into `.env`.
 - `engine-base` (compose profile `build`) builds the shared
   `audiobook-engine-base` image; `just build-base` runs it, and `just up`
-  depends on that recipe (compose itself has no "build this other image
-  first" primitive).
+  (`scripts/up.sh`: `scripts/doctor.sh` preflight, base build, start
+  `KOKORO_REPLICAS` Kokoro containers, wait for `/api/health`) builds it
+  too -- compose itself has no "build this other image first" primitive.
 - All ports are bound to `127.0.0.1` — no auth, single-user assumption per
   the plan.
 

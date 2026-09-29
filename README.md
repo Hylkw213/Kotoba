@@ -15,47 +15,95 @@ Qwen3-TTS all verified end-to-end on a real ROCm GPU; Hume TADA is an
 `PROGRESS.md` for the full milestone-by-milestone handoff (bugs found on
 real hardware, exact verification evidence, open items).
 
-## Prerequisites
+## Installation
 
-- **Docker + Compose v2** (`docker compose version`). Your user needs to be
-  in the `docker` group (`sudo usermod -aG docker $USER`, then log out/in —
-  or `newgrp docker` for just the current shell, which is what's needed in
-  this project's dev sandbox since a `usermod` doesn't retroactively affect
-  already-running shells).
-- **An AMD GPU with ROCm support** (this project was built/verified against
-  gfx1100 — RX 7900 XT/XTX — on ROCm 7.2.4) exposing `/dev/kfd` and
-  `/dev/dri`. Your user needs read/write access to those devices — either
-  they're world-accessible (`ls -l /dev/kfd /dev/dri`; `crw-rw-rw-` means
-  you don't need anything further) or your user needs to be in whichever
-  groups own them (commonly `video` and `render`). The ROCm overlay
-  `compose.gpu.yml` hardcodes `group_add: ["983", "987"]` — those are this
-  project's dev host's `video`/`render` GIDs (`getent group video render`).
-  **If your host's GIDs differ, edit `group_add` in `compose.gpu.yml` to
-  match** (`getent group video` / `getent group render` on your machine).
-  CPU-only hosts are supported automatically — `scripts/detect-gpu.sh`
-  detects the absence of `/dev/kfd` and skips the GPU overlay, building a
-  CPU torch wheel instead.
-- Enough disk: the shared base image is ~21 GB, each engine image adds
-  ~1–3 GB on top (see "Images" below), and model weights land in `./models`
-  (see "Model downloads" for per-engine sizes).
-
-## Quickstart
+### Arch Linux
 
 ```sh
-just build-base   # builds the shared engines/base ROCm+python3.12 image
-just up           # api + engine-kokoro only (the default, lightweight pair)
-just models       # pre-pull model weights for kokoro/chatterbox/qwen3tts
-```
+# 1. Install Docker, Compose, Buildx, just and git
+sudo pacman -S --needed docker docker-compose docker-buildx just git
 
-`just up` runs `build-base` for you, so in practice just:
+# 2. Start Docker and let your user run it without sudo
+sudo systemctl enable --now docker
+sudo usermod -aG docker $USER
+newgrp docker          # or log out and back in
 
-```sh
+# 3. Get Kotoba and start it
+git clone https://github.com/Hylkw213/Kotoba.git
+cd Kotoba
 just up
 ```
 
-Then open **http://localhost:8000**, upload a PDF or EPUB, and once it's
-extracted press play. Kokoro is the default engine — it's small (<1 GB
-VRAM) and loads in well under a minute.
+Then open **http://localhost:8000**.
+
+The first `just up` takes 10-30 minutes because it builds the images:
+about 21 GB with an AMD GPU, a few GB without one. After that it starts
+in seconds. If anything is missing, it stops and tells you what to fix.
+Run `just doctor` to see that check on its own.
+
+**GPU:** an AMD card with ROCm support is detected automatically
+(verified on RX 7900 XT/XTX). The host only needs the `amdgpu` kernel
+driver, which Arch's kernel already includes. The ROCm libraries come
+inside the images, so don't install `rocm-*` packages for this. With no
+AMD GPU (Intel, NVIDIA or none), Kotoba runs on the CPU. The default
+voice, Kokoro, works that way but slowly, and the larger engines aren't
+worth it.
+
+### Using it
+
+| Command | What it does |
+|---|---|
+| `just up` | Start (builds whatever changed first) |
+| `just down` | Stop |
+| `just logs` | Follow the logs |
+| `just doctor` | Check this machine is set up right |
+| `git pull && just up` | Update |
+
+To uninstall, run `just down`, then `docker image rm $(docker images
+'audiobook-*' -q)`, then delete the folder. `data/` and `models/` are
+written by containers running as root, so delete those with `sudo rm -rf
+data models` first.
+
+### Other distros
+
+Not tested yet. Any Linux with Docker Engine, the Compose v2 plugin and
+[`just`](https://github.com/casey/just) should work the same way: install
+those, then do steps 2-3 above. On Debian/Ubuntu that means Docker from
+https://docs.docker.com/engine/install/ and `sudo apt install just`. No
+`just`? Then `./scripts/up.sh` does the same as `just up`.
+
+### What `just up` does
+
+In this order:
+
+- **Checks the host** (`just doctor`, which you can also run on its own) and
+  stops with a fix-it hint if Docker, Compose, permissions, disk or ports
+  aren't right.
+- **Configures `.env`**: GPU or CPU mode, your GPU device groups, and how
+  many Kokoro containers to run (6 on a GPU, 1 on CPU). All of this is
+  detected automatically.
+- **Builds the images.** The first build downloads torch: about 21 GB of
+  image with a GPU, a few GB on CPU. Allow 10-30 minutes, depending on
+  your connection. Later runs reuse the cache.
+- **Starts the app** and waits until it answers.
+
+Then drop a PDF or EPUB into http://localhost:8000 and press play once it's
+extracted. The first playback downloads the Kokoro voice model (~0.3 GB)
+from Hugging Face and loads it, which takes under a minute.
+
+### Notes
+
+- **Disk**: the shared base image is ~21 GB on ROCm (much smaller on CPU),
+  and each extra engine adds ~1-3 GB plus its weights in `./models`
+  (see "Model downloads").
+- **Privacy/network**: every port binds to `127.0.0.1` and there is no
+  auth; this is a single-user app. The api container bind-mounts your
+  home directory so the library-folder import can read ebooks from
+  anywhere under it (see `docker-compose.yml`).
+- **Pre-pulling weights** for offline use: `just models`, then set
+  `HF_HUB_OFFLINE=1` in `.env`.
+
+### More engines and development
 
 To bring up the other engines (each is its own Compose service, not
 started by `just up`):
@@ -790,10 +838,16 @@ Known limitations:
   doesn't affect shells opened before it. Either log out and back in, or
   run `newgrp docker` (drops you into a subshell with the new group active)
   before any `docker`/`just` commands.
+- **Anything install-related**: run `just doctor` first; it names the
+  problem and the fix.
 - **GPU not detected / `torch.cuda.is_available()` is `False` in a
-  container**: check `/dev/kfd` and `/dev/dri` exist and are accessible
-  (see "Prerequisites" above re: `group_add` GIDs); as a fallback, set
-  `ENGINE_DEVICE=cpu` in `.env`.
+  container**: check that `/dev/kfd` and `/dev/dri` exist. Then check that
+  `VIDEO_GID`/`RENDER_GID` in `.env` match `getent group video render`;
+  they're rewritten on every `just up`, and `compose.gpu.yml`'s
+  `group_add` reads them. As a fallback, set `ENGINE_DEVICE=cpu` in `.env`.
+- **Too slow or too much RAM on CPU**: `KOKORO_REPLICAS` in `.env` sets
+  how many Kokoro containers `just up` runs (1-6). It's only written when
+  missing, so your own value sticks.
 - **First GPU synth is very slow (tens of seconds to minutes)**: MIOpen
   JIT-compiles and searches for the fastest GPU kernels the first time it
   sees a given op/shape. `MIOPEN_FIND_MODE=FAST` (already set by

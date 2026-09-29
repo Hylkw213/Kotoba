@@ -51,6 +51,7 @@ MSG
 fi
 
 if grep -Eq "${at_cmd}just[[:space:]]+(smoke|up|dev|build-base|k8s-up|k8s-smoke)([[:space:]]|$)" <<<"$cmd" \
+|| grep -Eq "${at_cmd}(\./)?scripts/up\.sh" <<<"$cmd" \
 || grep -Eq "${at_cmd}docker([[:space:]]+compose|-compose)[[:space:]]+(-f[[:space:]]+[^[:space:]]+[[:space:]]+)*(up|build|run|start)([[:space:]]|$)" <<<"$cmd"; then
     cat >&2 <<MSG
 BLOCKED: that brings up engines/the stack on the laptop, which is an editor only (no GPU).

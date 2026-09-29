@@ -14,14 +14,16 @@ build-base:
     ./scripts/detect-gpu.sh
     docker compose build engine-base
 
-# Bring up the api + Kokoro engine (the only two verified in M0), plus the
-# M12 replica pool (engine-kokoro-2..6, see engines.yaml's `replica_urls`
-# and docker-compose.yml's header comment) -- EngineManager treats an
-# unreachable replica exactly like an unreachable engine (just unavailable,
-# never fatal), so this is safe on a host without the GPU headroom for all
-# 6, but `just deploy`'s production path wants the full pool up.
-up: build-base
-    docker compose up -d --build api engine-kokoro engine-kokoro-2 engine-kokoro-3 engine-kokoro-4 engine-kokoro-5 engine-kokoro-6
+# Check this host has what Kotoba needs (docker, compose, GPU, disk, ports).
+doctor:
+    ./scripts/doctor.sh
+
+# Bring up the api + Kokoro, then wait until http://localhost:8000 answers.
+# Runs `doctor` and the base-image build first. Kokoro runs as a pool of
+# KOKORO_REPLICAS containers (.env; 6 on a ROCm host -- the M12 pool
+# `just deploy` wants -- and 1 on CPU). See scripts/up.sh.
+up:
+    ./scripts/up.sh
 
 down:
     docker compose down

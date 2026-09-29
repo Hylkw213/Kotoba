@@ -108,6 +108,10 @@ services:
       DATA_DIR: /data
       MODELS_DIR: /models
       HOST_HOME: ${HOME}
+      # Set by scripts/up.sh when fewer than 6 Kokoro replicas are started
+      # (KOKORO_REPLICAS in .env), so the api only dispatches to containers
+      # that exist. Empty = engines.yaml's full pool.
+      ENGINE_URLS_KOKORO: ${ENGINE_URLS_KOKORO:-}
 
   engine-kokoro:
     <<: *x-engine-common

@@ -92,6 +92,13 @@ curl -sf -X PATCH "$API_URL/api/docs/$DOC_ID/settings" \
     -H 'content-type: application/json' \
     -d '{"engine_id":"kokoro","voice_id":"af_heart","speed":1.0}' >/dev/null
 
+# Nothing is synthesized until a player asks for it (README "When audio
+# gets generated"): do what the reader does on play.
+echo "==> requesting synthesis of $FIRST_CHUNK_ID"
+curl -sf -X POST "$API_URL/api/docs/$DOC_ID/synthesis/priority" \
+    -H 'content-type: application/json' \
+    -d "{\"chunk_ids\":[\"$FIRST_CHUNK_ID\"]}" >/dev/null
+
 AUDIO_QS="e=kokoro&v=af_heart&s=1.0"
 OPUS_URL="$API_URL/api/docs/$DOC_ID/audio/$FIRST_CHUNK_ID.opus?$AUDIO_QS"
 JSON_URL="$API_URL/api/docs/$DOC_ID/audio/$FIRST_CHUNK_ID.json?$AUDIO_QS"

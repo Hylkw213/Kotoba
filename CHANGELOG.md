@@ -2,6 +2,40 @@
 
 Notable changes, kept by hand. Newest entry first.
 
+## 2026-09-28 — install: one command on any Linux box with Docker
+
+Getting this running anywhere but arch-server meant editing hardcoded
+GPU group IDs, knowing to start fewer Kokoro replicas on CPU, and
+guessing when the app was up. `just test` also tried to ssh to
+arch-server from any clone.
+
+- `scripts/doctor.sh` (`just doctor`) — preflight: docker, daemon access,
+  compose v2, buildx, curl, GPU, disk, RAM, ports. Each problem comes with
+  a fix-it hint.
+- `scripts/up.sh` (`just up`, also usable without `just`) — doctor, then
+  the base image build, then start api + `KOKORO_REPLICAS` Kokoro
+  containers, then wait for `/api/health` and print the URL. Fewer than 6
+  replicas sets `ENGINE_URLS_KOKORO` so the api only uses containers that
+  exist.
+- `scripts/detect-gpu.sh` — writes `VIDEO_GID`/`RENDER_GID` (read by
+  `compose.gpu.yml`'s `group_add`, which used to hardcode 983/987) and a
+  default `KOKORO_REPLICAS` (6 GPU, 1 CPU) to `.env`.
+- `scripts/on-server.sh` — runs locally when `arch-server` doesn't
+  resolve, so `just test` works on other people's clones. On the
+  maintainer's laptop it still hands off to the server.
+- `engines/kokoro/Dockerfile` — spaCy's `en_core_web_sm` is installed at
+  build time. misaki used to download it from GitHub on the first
+  `/load`, once per fresh container, and a blocked GitHub meant a voice
+  that silently never loaded. Verified: the image synthesizes with
+  `--network none`.
+- `doctor` also checks that PyPI, GitHub downloads and Hugging Face's CDN
+  are reachable. A VPN (Proton, on the maintainer's laptop) resets
+  connections to the last two while the rest of the web works.
+- `scripts/smoke.sh` — posts `/synthesis/priority` for its chunk. Audio is
+  only made on request now, so the smoke test waited forever on a 404.
+- README: the Prerequisites + Quickstart sections are replaced by one
+  Install section.
+
 ## 2026-09-28 — web: drop the mobile PWA; this is a desktop app
 
 Kotoba targets computers. The offline phone app built as M7 was real and
