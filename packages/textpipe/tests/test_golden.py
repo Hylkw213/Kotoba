@@ -11,10 +11,7 @@ import json
 
 import pytest
 
-from textpipe import pipeline
-from textpipe.types import PipelineOptions
-
-from .conftest import GOLDEN_DIR, SAMPLES_DIR
+from .conftest import GOLDEN_DIR, run_sample, sample_group
 
 SAMPLES = [
     "outline.pdf",
@@ -26,19 +23,13 @@ SAMPLES = [
     "outline-calibre.epub",
     "outline-images.epub",
 ]
-
-
-def _run_sample(name: str):
-    pdf_path = SAMPLES_DIR / name
-    opts = PipelineOptions()
-    # No assets_dir: image bytes are never written to disk here, but
-    # every "image" block still gets its `image_path` set (see
-    # pipeline._finalize_images) -- image DETECTION is exercised by this
-    # golden run regardless; only the "does it actually reach disk" half
-    # needs a real assets_dir, which apps/api always supplies (see
-    # test_extraction.py-equivalent coverage on the API side).
-    document_text, chunks = pipeline.run(pdf_path, opts)
-    return document_text, chunks
+# No assets_dir in run_sample: image bytes are never written to disk here,
+# but every "image" block still gets its `image_path` set (see
+# pipeline._finalize_images) -- image DETECTION is exercised by this golden
+# run regardless; only the "does it actually reach disk" half needs a real
+# assets_dir, which apps/api always supplies. test_golden and
+# test_golden_invariants share one (cached) run per sample.
+SAMPLE_PARAMS = [pytest.param(s, marks=sample_group(s)) for s in SAMPLES]
 
 
 def _project_text(document_text) -> dict:
@@ -82,9 +73,9 @@ def _project_chunks(chunks) -> list[dict]:
     ]
 
 
-@pytest.mark.parametrize("sample", SAMPLES)
+@pytest.mark.parametrize("sample", SAMPLE_PARAMS)
 def test_golden(sample, update_golden):
-    document_text, chunks = _run_sample(sample)
+    document_text, chunks = run_sample(sample)
     projected_text = _project_text(document_text)
     projected_chunks = _project_chunks(chunks)
 
@@ -108,11 +99,11 @@ def test_golden(sample, update_golden):
     assert projected_chunks == expected_chunks
 
 
-@pytest.mark.parametrize("sample", SAMPLES)
+@pytest.mark.parametrize("sample", SAMPLE_PARAMS)
 def test_golden_invariants(sample):
     """Structural invariants that must hold regardless of the exact golden
     snapshot (guards against silent regressions even before golden review)."""
-    document_text, chunks = _run_sample(sample)
+    document_text, chunks = run_sample(sample)
 
     assert document_text.page_count > 0
     assert len(document_text.chapters) >= 1
