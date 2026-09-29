@@ -88,6 +88,8 @@ class Document(BaseModel):
     # non-None on a row returned by `GET /api/docs/trash` -- every other
     # document-fetching endpoint filters deleted rows out.
     deleted_at: str | None = None
+    # "Listen only": discarded (no trash) once closed -- see schema.sql.
+    ephemeral: bool = False
 
 
 class DocumentSettingsUpdate(BaseModel):
@@ -103,6 +105,9 @@ class DocumentSettingsUpdate(BaseModel):
     skip_tables: bool | None = None
     skip_front_matter: bool | None = None
     finished: bool | None = None
+    # Only `false` is accepted ("Keep this book") -- a kept document can't
+    # be turned back into a listen-only one (400, see update_settings).
+    ephemeral: bool | None = None
 
 
 class Settings(BaseModel):
@@ -136,6 +141,9 @@ class Settings(BaseModel):
     # None means "not configured yet" -- see SettingsUpdate.library_folder_path
     # below for the clear-vs-leave-unchanged write semantics.
     library_folder_path: str | None = None
+    # "Listen only": new uploads are created `ephemeral` (see
+    # `Document.ephemeral`) -- a per-upload default like the ones above.
+    default_ephemeral: bool = False
 
 
 class SettingsUpdate(BaseModel):
@@ -160,6 +168,7 @@ class SettingsUpdate(BaseModel):
     # stored verbatim. See routers/settings.py::update_settings for the
     # write.
     library_folder_path: str | None = None
+    default_ephemeral: bool | None = None
 
 
 class PositionUpdate(BaseModel):

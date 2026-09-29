@@ -1,0 +1,16 @@
+# Every image builds with the repo root as its context (see
+# docker-compose.yml), so without this each build ships models/ (GB of
+# weights), data/, .git, node_modules and the .venvs to the daemon -- once
+# per service on every `just up`. Allowlist: only what a Dockerfile COPYs.
+*
+!engines/
+!apps/api/app/
+!apps/web/
+!packages/textpipe/
+
+**/node_modules
+**/.venv
+**/__pycache__
+**/*.pyc
+apps/web/dist
+packages/textpipe/tests

@@ -173,6 +173,28 @@ Verified locally with `KOTOBA_FORCE_LOCAL=1`, one file at a time:
 audio_store 7, scheduler 67, export 13, audio_router 15, prune 4,
 generation 19, and the two affected documents tests, all passing. The
 full suite has not been run on the server — it was suspended at the time.
+## 2026-09-28 — "Listen only": uploads you don't want to keep
+
+A setting for books you only want to hear, not keep. With **Settings →
+New uploads → Listen only** on, a new upload is discarded as soon as
+you're done with it: closing the reader, or opening another book,
+deletes it for good. It skips the Trash, since not keeping it is the
+point. Library-folder books are never affected.
+
+- `documents.ephemeral` / `last_active_at` and
+  `settings.default_ephemeral` (SCHEMA_VERSION 14). An upload copies
+  the setting; library imports are always 0.
+- `DELETE /api/docs/{id}` on an ephemeral document hard-deletes it
+  (`trash.purge_document`, split out of the purge loop) instead of
+  soft-deleting.
+- The frontend sends that DELETE from `closeDocument`/`openDocument`
+  (`store/reader.ts::discardIfEphemeral`). A tab closed mid-listen never
+  sends it, so the hourly trash purge also sweeps any ephemeral document
+  with no position write for `EPHEMERAL_IDLE_HOURS` (24h). A reload
+  keeps the book.
+- The reader shows a banner on a listen-only book with **Keep this
+  book**, which PATCHes `ephemeral: false`. That's one-way: making a
+  kept book ephemeral would let a close bypass the Trash, so it 400s.
 
 ## 2026-09-28 — web: drop the mobile PWA; this is a desktop app
 

@@ -163,6 +163,7 @@ describe("SettingsDialog", () => {
       default_skip_footnotes: false,
       default_skip_tables: false,
       default_skip_front_matter: true,
+      default_ephemeral: false,
     });
     expect(onClose).toHaveBeenCalledTimes(1);
   });

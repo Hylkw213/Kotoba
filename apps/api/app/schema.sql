@@ -99,7 +99,21 @@ CREATE TABLE IF NOT EXISTS documents (
     -- purge (TRASH_RETENTION_DAYS after this timestamp) deletes it for
     -- real -- DB rows, the docs/{id} dir, and, for a library import, the
     -- source file itself. See db.py's SCHEMA_VERSION 11 migration.
-    deleted_at TEXT
+    deleted_at TEXT,
+    -- 1 = "listen only": the user doesn't want this book kept. Copied from
+    -- `settings.default_ephemeral` at upload time (plain uploads only --
+    -- library imports never are). `DELETE /api/docs/{id}` on one removes
+    -- it for good instead of moving it to the trash, and the frontend
+    -- issues that DELETE as soon as the book is closed; app/services/
+    -- trash.py's purge also sweeps any left behind (tab closed mid-listen)
+    -- once `last_active_at` is EPHEMERAL_IDLE_HOURS old. PATCH
+    -- `ephemeral: false` ("Keep this book") turns it into a normal
+    -- document. See db.py's SCHEMA_VERSION 14 migration.
+    ephemeral INTEGER NOT NULL DEFAULT 0,
+    -- Last time a reading position was written for this document (UTC
+    -- isoformat), NULL = never -- the purge above falls back to
+    -- `created_at`. Only read for ephemeral documents.
+    last_active_at TEXT
 );
 
 -- Per-(engine, voice, speed) synthesis status for each chunk. Unused until
@@ -191,7 +205,10 @@ CREATE TABLE IF NOT EXISTS settings (
     -- which is bind-mounted into the api container automatically, or
     -- `app/services/library_scan.py::resolve_library_path` rejects it.
     -- See db.py's SCHEMA_VERSION 7 migration.
-    library_folder_path TEXT
+    library_folder_path TEXT,
+    -- "Listen only": 1 = new uploads are created `ephemeral` (see the
+    -- documents column) -- discarded once closed rather than kept.
+    default_ephemeral INTEGER NOT NULL DEFAULT 0
 );
 
 INSERT OR IGNORE INTO settings (id) VALUES (1);

@@ -39,13 +39,18 @@ dev: build-base
 test:
     #!/usr/bin/env bash
     set -euo pipefail
+    # pytest-xdist: both suites are CPU-bound. `loadgroup` keeps tests
+    # sharing a sample_group on one worker, so they share that sample's
+    # cached pipeline run (textpipe's tests/conftest.py::run_sample).
+    # PYTEST_WORKERS=0 runs serially.
+    n="${PYTEST_WORKERS:-auto}"
     if [ -d packages/textpipe ]; then
-        (cd packages/textpipe && uv run --python 3.12 pytest)
+        (cd packages/textpipe && uv run --python 3.12 pytest -n "$n" --dist loadgroup)
     else
         echo "skip: packages/textpipe not present yet"
     fi
     if [ -d apps/api/tests ]; then
-        (cd apps/api && uv run pytest tests)
+        (cd apps/api && uv run pytest -n "$n" tests)
     fi
     if [ -f apps/web/package.json ]; then
         (cd apps/web && npm run test)

@@ -232,6 +232,29 @@ function ChapterNav({
   );
 }
 
+/** Shown on a "listen only" document (`Document.ephemeral`): says it will
+ * be deleted on close, and offers the way out -- "Keep this book" turns it
+ * into a normal document (one-way, see `DocumentSettingsUpdate.ephemeral`). */
+function ListenOnlyBanner() {
+  const updateSettings = useReaderStore((s) => s.updateSettings);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <div className="listen-only-banner" role="status">
+      <span>Listen only — this book is deleted when you close it.</span>
+      <button
+        type="button"
+        onClick={() => {
+          setError(null);
+          updateSettings({ ephemeral: false }).catch((err) => setError(String(err)));
+        }}
+      >
+        Keep this book
+      </button>
+      {error && <span className="listen-only-banner-error">{error}</span>}
+    </div>
+  );
+}
+
 export function Reader() {
   const currentDoc = useReaderStore((s) => s.currentDoc);
   const text = useReaderStore((s) => s.text);
@@ -371,6 +394,7 @@ export function Reader() {
           />
         )}
         <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+          {currentDoc.ephemeral && <ListenOnlyBanner />}
           <div className="reader-column-wrap">
             {chapterId && <TextView text={text} chapterId={chapterId} docId={docId ?? undefined} />}
           </div>

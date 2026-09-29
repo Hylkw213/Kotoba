@@ -69,6 +69,10 @@ export interface Document {
    * trashed documents out. See `Trash.tsx` and `apps/api/app/services/
    * trash.py`. */
   deleted_at: string | null;
+  /** "Listen only": the user doesn't want this book kept -- closing it
+   * deletes it for good, skipping the trash (see `store/reader.ts`'s
+   * `openDocument`/`closeDocument`). Absent = `false`. */
+  ephemeral?: boolean;
 }
 
 export interface DocumentSettingsUpdate {
@@ -81,6 +85,8 @@ export interface DocumentSettingsUpdate {
   skip_tables?: boolean | null;
   skip_front_matter?: boolean | null;
   finished?: boolean | null;
+  /** Only `false` ("Keep this book") is accepted -- 400 otherwise. */
+  ephemeral?: boolean | null;
 }
 
 export interface PositionUpdate {
@@ -427,6 +433,9 @@ export interface Settings {
    * `PUT /api/settings` 400s with an actionable `detail` message
    * otherwise. */
   library_folder_path?: string | null;
+  /** "Listen only": new uploads are created `ephemeral` (see `Document.
+   * ephemeral`) -- discarded once closed. Library imports never are. */
+  default_ephemeral?: boolean;
 }
 
 export interface SettingsUpdate {
@@ -443,6 +452,7 @@ export interface SettingsUpdate {
    * a non-empty string is validated server-side (see `Settings.
    * library_folder_path` above). */
   library_folder_path?: string | null;
+  default_ephemeral?: boolean | null;
 }
 
 // ---- Library folder auto-import ("sync") ----
