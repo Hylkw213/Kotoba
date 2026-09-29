@@ -109,10 +109,9 @@ export function notableEngines(engines: Engine[]): Engine[] {
  * engine (`doc.engine_id`) — other engines' loading/error/unreachable
  * state already has a home (the `EngineVoicePicker` cards), so it must not
  * also flood the global `StatusBanner` on every page view. This matters
- * concretely: an engine like Hume TADA can be permanently stuck `error`
- * (a gated HF model this install will never have access to) with a
- * traceback-sized `error` string, and that has nothing to do with a
- * document that's happily playing on Kokoro or Chatterbox. Returns `[]`
+ * concretely: an engine can be permanently stuck `error` (e.g. a model
+ * this install can't download) with a traceback-sized `error` string, and
+ * that has nothing to do with a document that's happily playing on Kokoro. Returns `[]`
  * when no document is open or its active engine isn't in a notable state. */
 export function bannerEngines(engines: Engine[], activeEngineId: string | null): Engine[] {
   if (!activeEngineId) return [];

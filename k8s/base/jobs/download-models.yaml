@@ -45,35 +45,6 @@ spec:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: download-models-chatterbox
-  namespace: audiobook
-spec:
-  backoffLimit: 1
-  template:
-    spec:
-      restartPolicy: Never
-      containers:
-        - name: prefetch
-          image: audiobook-engine-chatterbox:latest
-          imagePullPolicy: Never
-          command: ["python", "-m", "common.prefetch"]
-          env:
-            - name: ENGINE_MODULE
-              value: engine_chatterbox.engine
-            - name: HF_HOME
-              value: /models/hf
-          volumeMounts:
-            - name: models
-              mountPath: /models
-      volumes:
-        - name: models
-          hostPath:
-            path: /repo/models
-            type: DirectoryOrCreate
----
-apiVersion: batch/v1
-kind: Job
-metadata:
   name: download-models-qwen3tts
   namespace: audiobook
 spec:

@@ -1,6 +1,6 @@
 """Abstract engine backend that `common/server.py` drives.
 
-Each concrete engine (`engines/kokoro/engine.py`, `engines/chatterbox/engine.py`,
+Each concrete engine (`engines/kokoro/engine.py`, `engines/qwen3tts/engine.py`,
 ...) implements this interface. `server.py` never talks to torch/model
 libraries directly — it only calls these methods, so the FastAPI/contract
 layer is identical across engines.

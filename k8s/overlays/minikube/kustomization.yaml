@@ -15,5 +15,4 @@ resources:
 
 patches:
   - path: patches/idle-unload-kokoro.yaml
-  - path: patches/idle-unload-chatterbox.yaml
   - path: patches/idle-unload-qwen3tts.yaml

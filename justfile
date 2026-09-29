@@ -59,7 +59,7 @@ smoke:
     ./scripts/smoke.sh
 
 # Engine HTTP contract test. `just contract` defaults to Kokoro on 8101;
-# `just contract http://localhost:8102` for another engine.
+# `just contract http://localhost:8103` for Qwen3-TTS.
 contract url="http://localhost:8101":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -68,7 +68,7 @@ contract url="http://localhost:8101":
 # Browser E2E suite (tests/e2e) against a running stack (BASE_URL, default
 # http://localhost:8000). Skips cleanly if the api isn't up or chromium
 # isn't installed. `E2E_ENGINES=1 just e2e` also runs the slow
-# Chatterbox/Qwen3-TTS + voice-upload tests.
+# Qwen3-TTS engine tests.
 e2e *ARGS:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -141,7 +141,7 @@ library-sync direction:
 # Run the whole stack on a local minikube cluster instead of compose —
 # see README.md's "Running on Kubernetes (minikube)" section. Stop the
 # compose stack first (`docker compose stop`): both paths want the same
-# GPU and host ports. `just k8s-up -- --with-tada --download-models`
+# GPU and host ports. `just k8s-up -- --download-models`
 # passes flags through to scripts/minikube-up.sh.
 k8s-up *ARGS:
     ./scripts/minikube-up.sh {{ARGS}}
@@ -151,8 +151,8 @@ k8s-up *ARGS:
 k8s-down *ARGS:
     ./scripts/minikube-down.sh {{ARGS}}
 
-# Tail logs for one deployment (api, engine-kokoro, engine-chatterbox,
-# engine-qwen3tts, engine-tada). Defaults to api.
+# Tail logs for one deployment (api, engine-kokoro, engine-qwen3tts).
+# Defaults to api.
 k8s-logs svc="api":
     kubectl -n audiobook logs -f deployment/{{svc}}
 
@@ -170,16 +170,13 @@ k8s-url:
 # back" path for a shared/gaming machine (see README's "Sharing the GPU
 # with games" note). Frees VRAM immediately, no need to wait for
 # ENGINE_IDLE_UNLOAD_S. `api` stays up (it's CPU-only); only synthesis
-# stops working until `just k8s-gpu-resume`. engine-tada is scaled too if
-# it's deployed (`--with-tada`), ignored otherwise.
+# stops working until `just k8s-gpu-resume`.
 k8s-gpu-free:
-    kubectl -n audiobook scale deployment engine-kokoro engine-chatterbox engine-qwen3tts --replicas=0
-    -kubectl -n audiobook scale deployment engine-tada --replicas=0
+    kubectl -n audiobook scale deployment engine-kokoro engine-qwen3tts --replicas=0
 
 # Undo `just k8s-gpu-free` -- scales the engine Deployments back to 1
 # replica. Pods restart cold (MIOpen cache is an ephemeral emptyDir — see
 # README), so the next `/load` on each engine pays the JIT warm-up cost
 # again.
 k8s-gpu-resume:
-    kubectl -n audiobook scale deployment engine-kokoro engine-chatterbox engine-qwen3tts --replicas=1
-    -kubectl -n audiobook scale deployment engine-tada --replicas=1
+    kubectl -n audiobook scale deployment engine-kokoro engine-qwen3tts --replicas=1

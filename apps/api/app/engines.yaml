@@ -25,20 +25,8 @@ engines:
     coresident: true
     default_voice: af_heart
 
-  - id: chatterbox
-    display_name: Chatterbox
-    url: http://engine-chatterbox:8102
-    coresident: false
-    default_voice: null
-
   - id: qwen3tts
     display_name: Qwen3-TTS
     url: http://engine-qwen3tts:8103
     coresident: false
     default_voice: Ryan
-
-  - id: tada
-    display_name: Hume TADA (experimental)
-    url: http://engine-tada:8104
-    coresident: false
-    default_voice: null

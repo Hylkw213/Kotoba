@@ -5,8 +5,6 @@ Every `engines/*/run.py` calls `create_app(backend)` with a concrete
     GET  /health
     GET  /info
     GET  /voices
-    POST /voices        (reference-clip engines only; 405 otherwise)
-    DELETE /voices/{id} (reference-clip engines only; 405 otherwise)
     POST /load
     POST /unload
     POST /synthesize
@@ -22,10 +20,9 @@ import os
 import threading
 import time
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import Response
+from fastapi import FastAPI, HTTPException
 
-from common import guard, voices
+from common import guard
 from common.audio import pcm16_to_wav_b64, trim_trailing_silence
 from common.backend import EngineBackend
 from common.guard import SynthAttempt
@@ -228,10 +225,6 @@ def _idle_unload_s_from_env() -> float:
         return 900.0
 
 
-def _models_root() -> str:
-    return os.environ.get("MODELS_DIR", "/models")
-
-
 def create_app(backend: EngineBackend) -> FastAPI:
     app = FastAPI(title=f"engine-{backend.engine_id}")
     state = _EngineState(backend, idle_unload_s=_idle_unload_s_from_env())
@@ -248,32 +241,6 @@ def create_app(backend: EngineBackend) -> FastAPI:
     @app.get("/voices", response_model=list[Voice])
     def get_voices() -> list[Voice]:
         return backend.voices()
-
-    @app.post("/voices", response_model=Voice, status_code=201)
-    async def add_voice(file: UploadFile = File(...), name: str = Form(...)) -> Voice:
-        # Reference-clip voice upload (Chatterbox/TADA). Preset-voice
-        # engines (Kokoro, Qwen3-TTS) don't support it.
-        if info.voice_kind != "reference":
-            raise HTTPException(
-                status_code=405, detail="this engine does not accept uploaded voices"
-            )
-        data = await file.read()
-        try:
-            result = await voices.add_voice(backend.engine_id, name, data, models_root=_models_root())
-        except voices.VoiceValidationError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return result
-
-    @app.delete("/voices/{voice_id}", status_code=204)
-    async def delete_voice(voice_id: str) -> Response:
-        if info.voice_kind != "reference":
-            raise HTTPException(
-                status_code=405, detail="this engine does not accept uploaded voices"
-            )
-        deleted = voices.delete_voice(backend.engine_id, voice_id, models_root=_models_root())
-        if not deleted:
-            raise HTTPException(status_code=404, detail=f"unknown user-uploaded voice {voice_id!r}")
-        return Response(status_code=204)
 
     @app.post("/load", status_code=202, response_model=LoadAccepted)
     def load() -> LoadAccepted:

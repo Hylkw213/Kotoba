@@ -119,17 +119,17 @@ async def test_admission_refuses_a_load_that_would_exceed_budget():
     """20GB card, 4GB reserve -> 16GB budget. 15GB already used (e.g. by
     games/desktop) + a 3700MB engine would blow the budget, and there's
     nothing loaded to free -- acquire() must raise, never call /load."""
-    heavy = FakeEngine("chatterbox", "http://chatterbox.test", coresident=False)
+    heavy = FakeEngine("qwen3tts", "http://qwen3tts.test", coresident=False)
     reader = FakeVramReader(VramUsage(used_mb=15000, total_mb=20000))
     mgr = EngineManager(
-        EventBus(), _configs(heavy, expected_vram_mb={"chatterbox": 3700}),
+        EventBus(), _configs(heavy, expected_vram_mb={"qwen3tts": 3700}),
         transport=make_transport([heavy]), vram_reader=reader, vram_reserve_mb=4096,
     )
     try:
         with pytest.raises(EngineVramWaitError):
-            await mgr.acquire("chatterbox")
+            await mgr.acquire("qwen3tts")
         assert heavy.load_calls == 0
-        status = await mgr.get_status("chatterbox")
+        status = await mgr.get_status("qwen3tts")
         assert status["waiting_for_vram"] is not None
         assert "3700" in status["waiting_for_vram"]
     finally:
@@ -137,19 +137,19 @@ async def test_admission_refuses_a_load_that_would_exceed_budget():
 
 
 async def test_admission_unloads_idle_lru_engine_first_then_admits():
-    """kokoro (coresident, idle, loaded) is using VRAM; loading chatterbox
+    """kokoro (coresident, idle, loaded) is using VRAM; loading qwen3tts
     would exceed budget unless kokoro is freed first -- admission must
     unload it (LRU, since it's the only loaded engine) and then proceed."""
     kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True, initially_loaded=True, vram_used_mb=1000)
-    heavy = FakeEngine("chatterbox", "http://chatterbox.test", coresident=False)
+    heavy = FakeEngine("qwen3tts", "http://qwen3tts.test", coresident=False)
     reader = FakeVramReader(VramUsage(used_mb=15500, total_mb=20000))
     mgr = EngineManager(
-        EventBus(), _configs(kokoro, heavy, expected_vram_mb={"chatterbox": 3700}),
+        EventBus(), _configs(kokoro, heavy, expected_vram_mb={"qwen3tts": 3700}),
         transport=make_transport([kokoro, heavy]), vram_reader=reader, vram_reserve_mb=4096,
     )
     try:
         await mgr._refresh(mgr.configs["kokoro"])  # seed cache so the LRU scan sees it loaded
-        # used_mb (15500) + expected chatterbox (3700) = 19200 > budget
+        # used_mb (15500) + expected qwen3tts (3700) = 19200 > budget
         # (16000) -- kokoro must be unloaded first. Simulate the freed VRAM
         # landing on the next sysfs read the same way a real unload would.
         original_read = reader.read
@@ -161,12 +161,12 @@ async def test_admission_unloads_idle_lru_engine_first_then_admits():
 
         reader.read = read_with_kokoro_unload_effect  # type: ignore[method-assign]
 
-        await mgr.acquire("chatterbox")
+        await mgr.acquire("qwen3tts")
 
         assert kokoro.unload_calls == 1
         assert heavy.load_calls == 1
         assert heavy.loaded is True
-        status = await mgr.get_status("chatterbox")
+        status = await mgr.get_status("qwen3tts")
         assert status["waiting_for_vram"] is None
     finally:
         await mgr.stop()
@@ -174,21 +174,21 @@ async def test_admission_unloads_idle_lru_engine_first_then_admits():
 
 async def test_admission_never_unloads_the_engine_currently_synthesizing():
     """kokoro is mid-synthesize() (tracked via `_inflight_synth`) when
-    chatterbox tries to load -- the LRU scan must skip kokoro even though
+    qwen3tts tries to load -- the LRU scan must skip kokoro even though
     it's the only loaded engine, so admission fails rather than unloading
     an engine actively generating audio."""
     kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True, initially_loaded=True, vram_used_mb=1000)
-    heavy = FakeEngine("chatterbox", "http://chatterbox.test", coresident=False)
+    heavy = FakeEngine("qwen3tts", "http://qwen3tts.test", coresident=False)
     reader = FakeVramReader(VramUsage(used_mb=15500, total_mb=20000))
     mgr = EngineManager(
-        EventBus(), _configs(kokoro, heavy, expected_vram_mb={"chatterbox": 3700}),
+        EventBus(), _configs(kokoro, heavy, expected_vram_mb={"qwen3tts": 3700}),
         transport=make_transport([kokoro, heavy]), vram_reader=reader, vram_reserve_mb=4096,
     )
     try:
         await mgr._refresh(mgr.configs["kokoro"])
         mgr._inflight_synth["kokoro"] = 1  # simulate an in-flight synth
         with pytest.raises(EngineVramWaitError):
-            await mgr.acquire("chatterbox")
+            await mgr.acquire("qwen3tts")
         assert kokoro.unload_calls == 0
         assert heavy.load_calls == 0
     finally:
@@ -198,13 +198,13 @@ async def test_admission_never_unloads_the_engine_currently_synthesizing():
 async def test_admission_is_a_noop_when_governor_disabled():
     """`VramReader.read()` -> None (no host sysfs) disables the governor
     entirely -- acquire() must never refuse a load over it."""
-    heavy = FakeEngine("chatterbox", "http://chatterbox.test", coresident=False)
+    heavy = FakeEngine("qwen3tts", "http://qwen3tts.test", coresident=False)
     reader = FakeVramReader(None)
     mgr = EngineManager(
         EventBus(), _configs(heavy), transport=make_transport([heavy]), vram_reader=reader,
     )
     try:
-        await mgr.acquire("chatterbox")
+        await mgr.acquire("qwen3tts")
         assert heavy.loaded is True
         status = mgr.vram_status()
         assert status["available"] is False
@@ -218,16 +218,16 @@ async def test_expected_vram_refined_from_observed_usage_after_load():
     """The static/table `expected_vram_mb` is only ever a starting guess
     -- once an engine actually loads and reports its own `vram_used_mb`,
     the governor should use THAT for future admission math."""
-    heavy = FakeEngine("chatterbox", "http://chatterbox.test", coresident=False, vram_used_mb=3950.0)
+    heavy = FakeEngine("qwen3tts", "http://qwen3tts.test", coresident=False, vram_used_mb=3950.0)
     reader = FakeVramReader(VramUsage(used_mb=1000, total_mb=20000))
     mgr = EngineManager(
-        EventBus(), _configs(heavy, expected_vram_mb={"chatterbox": 3700}),
+        EventBus(), _configs(heavy, expected_vram_mb={"qwen3tts": 3700}),
         transport=make_transport([heavy]), vram_reader=reader,
     )
     try:
-        assert mgr._expected_for("chatterbox") == 3700
-        await mgr.acquire("chatterbox")
-        assert mgr._expected_for("chatterbox") == 3950.0
+        assert mgr._expected_for("qwen3tts") == 3700
+        await mgr.acquire("qwen3tts")
+        assert mgr._expected_for("qwen3tts") == 3950.0
     finally:
         await mgr.stop()
 

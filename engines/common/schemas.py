@@ -51,7 +51,7 @@ class InfoResponse(BaseModel):
     sample_rate: int
     # BCP-47-ish codes this engine's voices collectively speak, e.g.
     # ["en-US", "en-GB"]. Defaulted (not required) so an already-built
-    # engine image that predates this field (e.g. Chatterbox, unrebuilt —
+    # engine image that predates this field (unrebuilt —
     # see CLAUDE.md's contract note) still validates against this schema
     # without a rebuild.
     languages: list[str] = Field(default_factory=lambda: ["en-US"])

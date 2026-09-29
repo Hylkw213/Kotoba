@@ -38,12 +38,8 @@ spec:
               value: /models
             - name: ENGINE_URL_KOKORO
               value: http://engine-kokoro:8101
-            - name: ENGINE_URL_CHATTERBOX
-              value: http://engine-chatterbox:8102
             - name: ENGINE_URL_QWEN3TTS
               value: http://engine-qwen3tts:8103
-            - name: ENGINE_URL_TADA
-              value: http://engine-tada:8104
           volumeMounts:
             - name: data
               mountPath: /data

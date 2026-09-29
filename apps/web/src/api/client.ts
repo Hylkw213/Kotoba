@@ -7,7 +7,6 @@ import type {
   DocumentText,
   ChunksResponse,
   Engine,
-  EngineVoice,
   ExportRequest,
   GenerationState,
   GpuStatus,
@@ -266,24 +265,6 @@ export function getGpuStatus(): Promise<GpuStatus> {
 
 export function enginePreviewUrl(engineId: string, voiceId: string): string {
   return `/api/engines/${engineId}/voices/${encodeURIComponent(voiceId)}/preview.opus`;
-}
-
-/** Uploads a 5-15s reference clip as a new voice (reference-clip engines
- * only — Chatterbox/TADA; 400 for preset engines). Returns the created
- * `EngineVoice`; the engine list itself refreshes via the `engine.status`
- * SSE event the API publishes right after (see `applyEngineStatus`). */
-export function uploadVoice(engineId: string, file: File | Blob, name: string): Promise<EngineVoice> {
-  const form = new FormData();
-  const filename = file instanceof File ? file.name : "recording.webm";
-  form.append("file", file, filename);
-  form.append("name", name);
-  return request<EngineVoice>(`/api/engines/${engineId}/voices`, { method: "POST", body: form });
-}
-
-export async function deleteVoice(engineId: string, voiceId: string): Promise<void> {
-  await request<void>(`/api/engines/${engineId}/voices/${encodeURIComponent(voiceId)}`, {
-    method: "DELETE",
-  });
 }
 
 // ---- M4: export ----
