@@ -877,3 +877,61 @@ describe("requestRecenter", () => {
     expect(useReaderStore.getState().recenterNonce).toBe(2);
   });
 });
+
+describe('"listen only" (ephemeral) documents', () => {
+  const originalFetch = globalThis.fetch;
+  const listenOnly: Document = { ...baseDoc, id: "doc-once", status: "ready", ephemeral: true };
+  const kept: Document = { ...baseDoc, id: "doc-kept", status: "extracting" };
+  let calls: { url: string; method: string }[];
+
+  beforeEach(() => {
+    resetStore();
+    useReaderStore.setState({
+      documents: [listenOnly, kept],
+      currentDocId: listenOnly.id,
+      currentDoc: listenOnly,
+    });
+    calls = [];
+    globalThis.fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push({ url, method: init?.method ?? "GET" });
+      if (init?.method === "DELETE") return new Response(null, { status: 204 });
+      return new Response(JSON.stringify(kept), { status: 200 });
+    }) as unknown as typeof fetch;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const deletes = () => calls.filter((c) => c.method === "DELETE").map((c) => c.url);
+
+  it("closing one deletes it and drops it from the list", () => {
+    useReaderStore.getState().closeDocument();
+    expect(deletes()).toEqual([`/api/docs/${listenOnly.id}`]);
+    expect(useReaderStore.getState().documents.map((d) => d.id)).toEqual([kept.id]);
+  });
+
+  it("opening another document deletes it", async () => {
+    await useReaderStore.getState().openDocument(kept.id);
+    expect(deletes()).toEqual([`/api/docs/${listenOnly.id}`]);
+  });
+
+  it("re-opening the same document (a reload) does not delete it", async () => {
+    await useReaderStore.getState().openDocument(listenOnly.id);
+    expect(deletes()).toEqual([]);
+  });
+
+  it("closing a kept document deletes nothing", () => {
+    useReaderStore.setState({ currentDocId: kept.id, currentDoc: kept });
+    useReaderStore.getState().closeDocument();
+    expect(deletes()).toEqual([]);
+  });
+
+  it("the player's late position save for a discarded document is skipped, not 404'd", async () => {
+    useReaderStore.getState().closeDocument();
+    await useReaderStore
+      .getState()
+      .updateDocumentPositionById(listenOnly.id, { position_sentence_id: "b1:s0", position_offset_s: 0 });
+    expect(calls.filter((c) => c.method === "PUT")).toEqual([]);
+  });
+});

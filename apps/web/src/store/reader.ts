@@ -67,6 +67,12 @@ export function chapterIdForSentence(text: DocumentText, sentenceId: string | nu
   return block?.chapter_id ?? null;
 }
 
+/** Ids of "listen only" documents this tab has already discarded (see
+ * `discardIfEphemeral`) -- the player still saves the position of the book
+ * it's leaving *after* the store has moved on, which would 404 against a
+ * document that no longer exists. */
+const discardedIds = new Set<string>();
+
 export interface ReaderState {
   documents: Document[];
   /** Soft-deleted documents (`deleted_at` set) -- the Trash tab's list,
@@ -118,6 +124,9 @@ export interface ReaderState {
   loadTrash: () => Promise<void>;
   uploadAndTrack: (file: File) => Promise<Document>;
   openDocument: (id: string) => Promise<void>;
+  /** Also discards the document being closed if it's "listen only" (see
+   * `Document.ephemeral`) -- as does `openDocument` for the one it
+   * replaces. */
   closeDocument: () => void;
   removeDocument: (id: string) => Promise<void>;
   /** Undoes a soft delete (`POST /api/docs/{id}/restore`) and refreshes
@@ -256,6 +265,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   },
 
   openDocument: async (id: string) => {
+    discardIfEphemeral(id);
     set({ docLoading: true, error: null, currentDocId: id, currentDoc: null, text: null, chunks: [] });
     try {
       const doc = await api.getDocument(id);
@@ -288,6 +298,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   },
 
   closeDocument: () => {
+    discardIfEphemeral(null);
     set({
       currentDocId: null,
       currentDoc: null,
@@ -405,6 +416,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     update: PositionUpdate,
     opts?: { keepalive?: boolean },
   ) => {
+    if (discardedIds.has(id)) return;
     const doc = await api.updateDocumentPosition(id, update, opts);
     set((s) => ({
       // Same guard `updateDocumentSettingsById` uses: a save for a document
@@ -538,3 +550,24 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     }
   },
 }));
+
+/** Deletes the open document for good if it's "listen only" and the
+ * reader is moving off it (`nextId` = what's being opened instead, or
+ * `null` for none). Fire-and-forget: closing must not wait on, or fail
+ * because of, the network -- a DELETE that never lands is swept up
+ * server-side (`app/services/trash.py`'s EPHEMERAL_IDLE_HOURS). */
+function discardIfEphemeral(nextId: string | null): void {
+  const { currentDocId, currentDoc, documents } = useReaderStore.getState();
+  if (!currentDocId || currentDocId === nextId) return;
+  // `currentDoc` is still null while `openDocument` is fetching it.
+  const doc = currentDoc ?? documents.find((d) => d.id === currentDocId);
+  if (!doc?.ephemeral) return;
+  const id = doc.id;
+  discardedIds.add(id);
+  void api.deleteDocument(id).catch(() => {});
+  useReaderStore.setState((s) => {
+    const synthesisProgress = { ...s.synthesisProgress };
+    delete synthesisProgress[id];
+    return { documents: s.documents.filter((d) => d.id !== id), synthesisProgress };
+  });
+}

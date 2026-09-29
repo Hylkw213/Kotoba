@@ -18,7 +18,7 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 
 async def open_db(db_path: Path) -> aiosqlite.Connection:
@@ -230,7 +230,17 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
             await conn.execute(
                 "UPDATE documents SET queue_position = ? WHERE id = ?", (position, row["id"])
             )
+        await conn.execute("PRAGMA user_version = 13")
+        await conn.commit()
+
+    if version < 14:
+        # "Listen only" uploads: `documents.ephemeral`/`last_active_at` and
+        # `settings.default_ephemeral` (see schema.sql's comments). Every
+        # existing document is a kept one (0), and the setting starts off.
+        await conn.execute("ALTER TABLE documents ADD COLUMN ephemeral INTEGER NOT NULL DEFAULT 0")
+        await conn.execute("ALTER TABLE documents ADD COLUMN last_active_at TEXT")
+        await conn.execute("ALTER TABLE settings ADD COLUMN default_ephemeral INTEGER NOT NULL DEFAULT 0")
         await conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         await conn.commit()
 
-    # Future migrations: `if version < 14: ... ALTER TABLE ...`
+    # Future migrations: `if version < 15: ... ALTER TABLE ...`

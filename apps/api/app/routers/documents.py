@@ -97,6 +97,7 @@ def _row_to_document(row: aiosqlite.Row) -> Document:
         reading_progress=row["reading_progress"],
         finished=bool(row["finished"]),
         deleted_at=row["deleted_at"],
+        ephemeral=bool(row["ephemeral"]),
     )
 
 
@@ -228,6 +229,7 @@ async def create_document_from_source(
             "skip_footnotes": 0,
             "skip_tables": 0,
             "skip_front_matter": 1,
+            "ephemeral": 0,
         }
     else:
         defaults = {
@@ -238,14 +240,18 @@ async def create_document_from_source(
             "skip_footnotes": settings_row["default_skip_footnotes"],
             "skip_tables": settings_row["default_skip_tables"],
             "skip_front_matter": settings_row["default_skip_front_matter"],
+            # "Listen only" is for books you upload to hear once -- a
+            # library import is by definition one you keep on disk.
+            "ephemeral": 0 if library_book_id else settings_row["default_ephemeral"],
         }
 
     await db.execute(
         """
         INSERT INTO documents
             (id, title, filename, status, created_at, engine_id, voice_id, speed,
-             skip_captions, skip_footnotes, skip_tables, skip_front_matter, library_book_id)
-        VALUES (?, ?, ?, 'uploaded', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             skip_captions, skip_footnotes, skip_tables, skip_front_matter, library_book_id,
+             ephemeral)
+        VALUES (?, ?, ?, 'uploaded', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             doc_id,
@@ -260,6 +266,7 @@ async def create_document_from_source(
             defaults["skip_tables"],
             defaults["skip_front_matter"],
             library_book_id,
+            defaults["ephemeral"],
         ),
     )
     await db.commit()
@@ -480,12 +487,21 @@ async def delete_document(doc_id: str, request: Request) -> Response:
     """Soft delete: moves the document to the trash (`deleted_at` set) --
     it disappears from every normal listing/lookup but is recoverable via
     `POST /{doc_id}/restore` until `app/services/trash.py`'s periodic
-    purge removes it for real, `TRASH_RETENTION_DAYS` later."""
+    purge removes it for real, `TRASH_RETENTION_DAYS` later.
+
+    Except an ephemeral ("listen only") document, which is removed for
+    good right away -- not keeping it is the whole point."""
     db: aiosqlite.Connection = request.app.state.db
     row = await _fetch_doc_row(db, doc_id)  # 404 if missing or already deleted
     # Stop the document's synthesis work immediately so in-flight jobs will
     # discard their results instead of recreating the directory
     request.app.state.scheduler.stop_document(doc_id)
+    if row["ephemeral"]:
+        # Deferred: trash -> library_sync -> this module is an import cycle.
+        from app.services import trash
+
+        await trash.purge_document(db, row)
+        return Response(status_code=204)
     if row["library_book_id"]:
         # Remember the user threw this book out so a sync doesn't
         # re-import it while it's in the trash -- and, unlike the trashed
@@ -604,6 +620,11 @@ async def update_document_settings(
         if voices and not any(v["id"] == update.voice_id for v in voices):
             raise HTTPException(400, f"unknown voice {update.voice_id!r} for engine {target_engine_id!r}")
 
+    if update.ephemeral:
+        # One-way: "Keep this book" only. Marking a kept book listen-only
+        # would let the next close hard-delete it, bypassing the trash.
+        raise HTTPException(400, "a kept document can't be made listen-only")
+
     fields: dict[str, object] = {}
     for name in (
         "engine_id",
@@ -613,6 +634,7 @@ async def update_document_settings(
         "skip_tables",
         "skip_front_matter",
         "finished",
+        "ephemeral",
     ):
         value = getattr(update, name)
         if value is not None:
@@ -677,7 +699,7 @@ async def _write_position(
     fraction = reading_progress.fraction_for_sentence(get_docs_dir() / doc_id, sentence_id)
     await db.execute(
         "UPDATE documents SET position_sentence_id = ?, position_offset_s = ?, "
-        "reading_progress = COALESCE(?, reading_progress) WHERE id = ?",
-        (sentence_id, offset_s, fraction, doc_id),
+        "reading_progress = COALESCE(?, reading_progress), last_active_at = ? WHERE id = ?",
+        (sentence_id, offset_s, fraction, _now_iso(), doc_id),
     )
     await db.commit()

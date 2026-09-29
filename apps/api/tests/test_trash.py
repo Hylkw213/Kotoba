@@ -150,3 +150,92 @@ async def test_purge_expired_tolerates_missing_library_source_file(client, monke
     assert result.purged == 1
     assert result.errors == 0
     assert not (get_docs_dir() / doc_id).exists()
+
+
+# -- "Listen only" (ephemeral) documents ------------------------------------
+
+
+async def _upload_listen_only(client) -> str:
+    r = await client.put("/api/settings", json={"default_ephemeral": True})
+    assert r.status_code == 200 and r.json()["default_ephemeral"] is True
+    with OUTLINE_PDF.open("rb") as f:
+        r = await client.post("/api/docs", files={"file": ("outline.pdf", f, "application/pdf")})
+    assert r.json()["ephemeral"] is True
+    doc_id = r.json()["id"]
+    await _poll_status(client, doc_id)
+    return doc_id
+
+
+async def _row(client, doc_id: str):
+    cur = await client.app.state.db.execute("SELECT * FROM documents WHERE id = ?", (doc_id,))
+    return await cur.fetchone()
+
+
+async def test_uploads_are_kept_unless_listen_only_is_on(client):
+    with OUTLINE_PDF.open("rb") as f:
+        r = await client.post("/api/docs", files={"file": ("outline.pdf", f, "application/pdf")})
+    assert r.json()["ephemeral"] is False
+
+
+async def test_deleting_a_listen_only_document_skips_the_trash(client):
+    doc_id = await _upload_listen_only(client)
+    assert (get_docs_dir() / doc_id).exists()
+
+    r = await client.delete(f"/api/docs/{doc_id}")
+    assert r.status_code == 204
+
+    assert not (get_docs_dir() / doc_id).exists()
+    assert await _row(client, doc_id) is None
+    r = await client.get("/api/docs/trash")
+    assert all(d["id"] != doc_id for d in r.json())
+
+
+async def test_keep_this_book_turns_a_listen_only_document_into_a_normal_one(client):
+    doc_id = await _upload_listen_only(client)
+
+    r = await client.patch(f"/api/docs/{doc_id}/settings", json={"ephemeral": False})
+    assert r.status_code == 200 and r.json()["ephemeral"] is False
+
+    # ...so deleting it now goes to the trash like any other document.
+    r = await client.delete(f"/api/docs/{doc_id}")
+    assert r.status_code == 204
+    assert (get_docs_dir() / doc_id).exists()
+    r = await client.get("/api/docs/trash")
+    assert any(d["id"] == doc_id for d in r.json())
+
+
+async def test_a_kept_document_cannot_be_made_listen_only(client):
+    with OUTLINE_PDF.open("rb") as f:
+        r = await client.post("/api/docs", files={"file": ("outline.pdf", f, "application/pdf")})
+    doc_id = r.json()["id"]
+    r = await client.patch(f"/api/docs/{doc_id}/settings", json={"ephemeral": True})
+    assert r.status_code == 400
+    assert (await client.get(f"/api/docs/{doc_id}")).json()["ephemeral"] is False
+
+
+async def test_purge_sweeps_listen_only_documents_left_idle(client):
+    """A tab closed mid-listen never sends the DELETE -- the purge catches
+    it once no position has been written for EPHEMERAL_IDLE_HOURS."""
+    idle_id = await _upload_listen_only(client)
+    active_id = await _upload_listen_only(client)
+    await client.put("/api/settings", json={"default_ephemeral": False})
+    with OUTLINE_PDF.open("rb") as f:
+        r = await client.post("/api/docs", files={"file": ("outline.pdf", f, "application/pdf")})
+    kept_id = r.json()["id"]
+    await _poll_status(client, kept_id)
+
+    long_ago = _iso(-datetime.timedelta(hours=trash.EPHEMERAL_IDLE_HOURS + 1))
+    db = client.app.state.db
+    # Idle: created long ago, never played.
+    await db.execute("UPDATE documents SET created_at = ? WHERE id IN (?, ?, ?)", (long_ago, idle_id, active_id, kept_id))
+    await db.commit()
+    # Active: also created long ago, but a position was written just now.
+    r = await client.put(f"/api/docs/{active_id}/position", json={"position_sentence_id": None, "position_offset_s": 0})
+    assert r.status_code == 200
+
+    result = await trash.purge_expired(client.app)
+    assert result.purged == 1 and result.errors == 0
+    assert await _row(client, idle_id) is None
+    assert not (get_docs_dir() / idle_id).exists()
+    assert await _row(client, active_id) is not None
+    assert await _row(client, kept_id) is not None

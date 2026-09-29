@@ -17,6 +17,8 @@ queue, not extraction.
 
 from __future__ import annotations
 
+import re
+
 import asyncio
 import json
 
@@ -99,6 +101,12 @@ async def test_migration_backfills_queue_position_for_already_queued_docs(tmp_pa
     # shape by hand.
     schema_text = SCHEMA_PATH.read_text(encoding="utf-8")
     schema_v12 = schema_text.replace("    queue_position INTEGER,\n", "")
+    # ...and every column a later migration (14+) adds: each table's tail
+    # after its last v12 column, comments included.
+    for last_v12_column in ("    deleted_at TEXT", "    library_folder_path TEXT"):
+        schema_v12 = re.sub(
+            rf"({last_v12_column}),\n.*?\n\);", r"\1\n);", schema_v12, count=1, flags=re.S
+        )
     # Guard: the replace actually matched the column definition (not just
     # some other line that happens to mention "queue_position" in a
     # comment) -- if this ever fires, `ALTER TABLE ... ADD COLUMN
