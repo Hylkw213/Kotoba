@@ -364,9 +364,10 @@ care: `systemctl suspend` blocks until the machine *wakes back up*, so
 that script detaches it from the ssh connection rather than waiting on it).
 `just deploy -- --wake` wakes it from either state.
 
-### Running tests and workloads on the server
+### Running tests and workloads on the server (optional)
 
-`just remote <recipe>` runs any recipe on `arch-server` against a snapshot
+Tests run locally by default (`just test`, or better one file at a time
+while iterating). When you want the GPU box instead, `just remote <recipe>` runs any recipe on `arch-server` against a snapshot
 of your current working tree (uncommitted changes included; `.gitignore`
 respected, so no `node_modules`/`.venv`/`data`), in a separate dev
 checkout `~/aldea/Kotoba-dev` there -- production in `~/aldea/Kotoba` is

@@ -33,15 +33,11 @@ dev: build-base
 
 # Runs whichever of these test suites currently exist (packages/textpipe
 # lands in M1; apps/api tests grow milestone by milestone).
-#
-# On the laptop this hands itself to `just remote test` (the laptop is an
-# editor only -- no GPU, no ffmpeg, 10+ min suite); the body below only
-# runs on arch-server. `KOTOBA_FORCE_LOCAL=1 just test` overrides. Same
-# for `contract` and `e2e`; see scripts/on-server.sh.
+# The whole thing is slow (10+ min on the laptop); while iterating, run
+# just the file or test you touched instead (see CLAUDE.md "Running things").
 test:
     #!/usr/bin/env bash
     set -euo pipefail
-    ./scripts/on-server.sh || exec ./scripts/remote.sh test
     if [ -d packages/textpipe ]; then
         (cd packages/textpipe && uv run --python 3.12 pytest)
     else
@@ -67,7 +63,6 @@ smoke:
 contract url="http://localhost:8101":
     #!/usr/bin/env bash
     set -euo pipefail
-    ./scripts/on-server.sh || exec ./scripts/remote.sh contract {{url}}
     exec ./scripts/contract-test.sh {{url}}
 
 # Browser E2E suite (tests/e2e) against a running stack (BASE_URL, default
@@ -77,7 +72,6 @@ contract url="http://localhost:8101":
 e2e *ARGS:
     #!/usr/bin/env bash
     set -euo pipefail
-    ./scripts/on-server.sh || exec ./scripts/remote.sh e2e {{ARGS}}
     exec ./scripts/e2e.sh {{ARGS}}
 
 logs:
@@ -96,8 +90,7 @@ prune *ARGS:
 # workspace.dsl. It writes its own workspace.json/.structurizr/ next to the
 # DSL (both gitignored) and REFUSES TO START if it can't -- hence `--user`,
 # which also keeps those files yours rather than root's. Port 8080 doesn't
-# collide with the app on 8000, and this needs no GPU and starts no engine
-# -- so unlike `up`/`dev`/`smoke`, this one belongs on the laptop.
+# collide with the app on 8000, and this needs no GPU and starts no engine.
 # Serve the architecture docs on http://localhost:8080 (Ctrl-C to stop).
 diagrams:
     docker run --rm -p 8080:8080 --user "$(id -u):$(id -g)" \
@@ -127,10 +120,10 @@ deploy *ARGS:
 server-down *ARGS:
     ./scripts/server-down.sh {{ARGS}}
 
-# Run any recipe on arch-server against a snapshot of this working tree
-# (uncommitted edits included) in the separate ~/aldea/Kotoba-dev checkout
-# there -- `just remote test`, `just remote contract`, `just remote e2e`.
-# The laptop is only an editor; see scripts/remote.sh and CLAUDE.md.
+# Optional: run any recipe on arch-server against a snapshot of this working
+# tree (uncommitted edits included) in the separate ~/aldea/Kotoba-dev
+# checkout there -- e.g. `just remote test` for the full suite on the GPU
+# box. Nothing redirects here automatically any more; see scripts/remote.sh.
 remote *ARGS:
     ./scripts/remote.sh {{ARGS}}
 

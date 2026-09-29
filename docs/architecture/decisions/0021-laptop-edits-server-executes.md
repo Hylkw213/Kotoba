@@ -4,7 +4,11 @@ Date: 2026-09-21
 
 ## Status
 
-Accepted
+Superseded (2026-09-29). With the Electron desktop app (ADR 25) the
+stack runs on the laptop anyway, so the forced redirect
+(`scripts/on-server.sh`) and the `PreToolUse` guard hook were removed:
+tests run locally, one file or test at a time while iterating.
+`just remote` and `just deploy` remain as opt-in tools.
 
 ## Context
 

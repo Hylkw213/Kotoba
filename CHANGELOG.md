@@ -2,6 +2,19 @@
 
 Notable changes, kept by hand. Newest entry first.
 
+## 2026-09-29 — dev: tests run on the laptop; arch-server is opt-in
+
+With the Electron desktop app running the stack locally, forcing every
+test run onto `arch-server` stopped making sense.
+
+- Removed `scripts/on-server.sh` (the `just test`/`contract`/`e2e`
+  redirect to `just remote`) and the `claude-guard.sh` `PreToolUse` hook
+  plus `.claude/settings.json`.
+- CLAUDE.md "Running things": run tests locally in short segments (one
+  file or `-k` test, a sentence or two for synthesis), not the full suite.
+- `just remote`, `just deploy` and `just server-down` stay, used only on
+  purpose. ADR 21 marked superseded.
+
 ## 2026-09-28 — api: synthesize at 1.0x only; stop re-encoding for playback speed
 
 Playback speed has been the browser's `playbackRate` since M10.3, and the
