@@ -2,6 +2,40 @@
 
 Notable changes, kept by hand. Newest entry first.
 
+## 2026-09-28 — api: synthesize at 1.0x only; stop re-encoding for playback speed
+
+Playback speed has been the browser's `playbackRate` since M10.3, and the
+player only ever fetches 1.0x audio. The scheduler never caught up: it
+still queued work at each document's `speed`, so a book set to 1.5x got
+its 1.0x audio made **and** an ffmpeg `atempo` re-encode of every chunk
+that nothing played. That meant one extra ffmpeg run per chunk and double
+the disk space for any book not at 1.0x. See ADR 24.
+
+- `apps/api/app/services/scheduler.py` — jobs are keyed on
+  `audio_store.BASE_SPEED`, never `doc["speed"]`. The `speed != 1.0`
+  branch of `_run_job` and `_ensure_base_speed` are gone.
+- `apps/api/app/routers/documents.py` — `GET /docs/{id}/chunks` reports
+  readiness at 1.0x. It used the document's speed, so a 1.5x book showed
+  chunks as not ready while their 1.0x audio sat on disk.
+- `apps/api/app/services/audio_store.py` — `derive_speed_variant`,
+  `apply_atempo_opus` and `_atempo_factors` deleted. `status()` keeps its
+  `derived_from` check for non-1.0 files already on disk.
+- Tests: the derivation tests are removed; new ones check that a 3.0x
+  document is synthesized and stored at 1.0x only, and that `/chunks`
+  readiness uses 1.0x.
+- Docs: ADR 24 added, ADR 8 marked superseded, the Structurizr model and
+  `06-data.md` updated, stale comments in `export.py`, `routers/audio.py`
+  and `scripts/prune.sh` corrected.
+
+**Not done:** old non-1.0 speed directories stay on disk, and `just prune`
+keeps any that `chunk_audio` lists as ready, so it will not free that
+space yet.
+
+Verified locally with `KOTOBA_FORCE_LOCAL=1`, one file at a time:
+audio_store 7, scheduler 67, export 13, audio_router 15, prune 4,
+generation 19, and the two affected documents tests, all passing. The
+full suite has not been run on the server — it was suspended at the time.
+
 ## 2026-09-28 — web: drop the mobile PWA; this is a desktop app
 
 Kotoba targets computers. The offline phone app built as M7 was real and

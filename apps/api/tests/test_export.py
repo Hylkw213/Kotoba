@@ -390,19 +390,12 @@ async def _start_and_finish_export(
 
 
 async def test_export_always_uses_1x_speed_regardless_of_document_speed(
-    data_dir, tmp_path, client, monkeypatch
+    data_dir, tmp_path, client
 ):
     """Exports must always run at 1.0x, even when the document's live
     playback `speed` is something else (e.g. 1.5x, as in the reported
     screenshot) -- see `routers/exports.py::start_export`, which now
-    hardcodes `speed = 1.0` unconditionally. Also asserts the atempo
-    speed-derivation path (`audio_store.derive_speed_variant`) is never
-    invoked, since export no longer needs it at 1.0x."""
-
-    def _fail_if_called(*args, **kwargs):
-        raise AssertionError("derive_speed_variant must not be called for an export (always 1.0x)")
-
-    monkeypatch.setattr(audio_store, "derive_speed_variant", _fail_if_called)
+    hardcodes `speed = 1.0` unconditionally."""
 
     job_id = await _start_and_finish_export(client, "doc-export-speed-1", doc_speed=1.5)
 
@@ -414,17 +407,12 @@ async def test_export_always_uses_1x_speed_regardless_of_document_speed(
 
 
 async def test_export_ignores_explicit_deprecated_speed_in_request_body(
-    data_dir, tmp_path, client, monkeypatch
+    data_dir, tmp_path, client
 ):
     """Backward compatibility: an old web client that still sends `speed`
     explicitly in the POST body must not be rejected, and the value it
     sends must be ignored -- the resulting job still records `speed:
     1.0`."""
-
-    def _fail_if_called(*args, **kwargs):
-        raise AssertionError("derive_speed_variant must not be called for an export (always 1.0x)")
-
-    monkeypatch.setattr(audio_store, "derive_speed_variant", _fail_if_called)
 
     job_id = await _start_and_finish_export(
         client, "doc-export-speed-2", doc_speed=1.0, body={"format": "m4b", "speed": 1.5}

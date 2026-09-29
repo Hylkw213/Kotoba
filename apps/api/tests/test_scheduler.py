@@ -430,13 +430,11 @@ async def test_run_job_writes_audio_updates_db_and_publishes_chunk_ready(data_di
         await db.close()
 
 
-async def test_run_job_high_speed_synthesizes_at_base_and_derives_via_atempo_chain(data_dir, tmp_path):
-    """Regression test for the hybrid-native-speed-removal fix: every
-    engine (even one whose /info reports supports_speed=True, like this
-    FakeEngine's default) must only ever be asked to `/synthesize` at 1.0
-    -- a 3.0x request synthesizes the 1.0 base once and derives 3.0x via a
-    chained `ffmpeg atempo` (2.0 then 1.5, see `audio_store._atempo_
-    factors`), never a native 3.0x call to the engine."""
+async def test_run_job_synthesizes_only_at_base_speed_whatever_the_doc_speed(data_dir, tmp_path):
+    """The player applies a document's speed itself (`element.playbackRate`)
+    and only ever fetches 1.0 audio, so a doc set to 3.0x must be scheduled,
+    synthesized and stored at 1.0 only -- no per-speed variant (that used to
+    be an ffmpeg atempo re-encode per chunk that nothing played)."""
     chunk = make_chunk(0, text="Hello there friend")
     write_doc_files("doc-1", [chunk])
     kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True, timing_source="native")
@@ -447,10 +445,9 @@ async def test_run_job_high_speed_synthesizes_at_base_and_derives_via_atempo_cha
 
         job = await sched._next_job("kokoro", set())
         assert job is not None
-        assert job["speed"] == 3.0
+        assert job["speed"] == 1.0
         await sched._run_job("kokoro", job, set())
 
-        # The engine itself was only ever asked to synthesize at 1.0.
         assert kokoro.synth_calls
         for _text, _voice, called_speed in kokoro.synth_calls:
             assert called_speed == 1.0
@@ -459,16 +456,11 @@ async def test_run_job_high_speed_synthesizes_at_base_and_derives_via_atempo_cha
         assert base_row is not None and base_row["status"] == "ready"
         assert audio_store.status(chunk, "doc-1", "kokoro", "v1", 1.0) == "ready"
 
-        row = await audio_store.get_chunk_audio(db, "doc-1", chunk["id"], "kokoro", "v1", 3.0)
-        assert row["status"] == "ready"
-        assert audio_store.status(chunk, "doc-1", "kokoro", "v1", 3.0) == "ready"
+        assert await audio_store.get_chunk_audio(db, "doc-1", chunk["id"], "kokoro", "v1", 3.0) is None
+        assert not audio_store.chunk_audio_dir("doc-1", "kokoro", "v1", 3.0).exists()
 
-        sidecar = audio_store.read_sidecar("doc-1", "kokoro", "v1", 3.0, chunk["id"])
-        assert sidecar is not None
-        assert sidecar["derived_from"] == "1.0"
-
-        base_sidecar = audio_store.read_sidecar("doc-1", "kokoro", "v1", 1.0, chunk["id"])
-        assert abs(sidecar["duration_s"] - base_sidecar["duration_s"] / 3.0) < 1e-6
+        # Done: nothing left to schedule for this doc.
+        assert await sched._next_job("kokoro", set()) is None
     finally:
         await sched.stop()
         await mgr.stop()

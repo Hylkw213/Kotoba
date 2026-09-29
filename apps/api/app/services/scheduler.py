@@ -1762,7 +1762,11 @@ class Scheduler:
 
         for doc, chunk in candidates:
             doc_id = doc["id"]
-            voice_id, speed = doc["voice_id"], doc["speed"]
+            # Always the base speed, never the document's configured one: the
+            # player speeds audio up itself (`element.playbackRate`, M10.3)
+            # and only ever fetches 1.0, so a non-1.0 variant would be an
+            # ffmpeg re-encode per chunk that nothing plays.
+            voice_id, speed = doc["voice_id"], audio_store.BASE_SPEED
             key = (doc_id, chunk["id"], engine_id, voice_id, speed)
             if key in reserved:
                 continue
@@ -1819,62 +1823,32 @@ class Scheduler:
             await audio_store.set_status(self.db, doc_id, chunk_id, engine_id, voice_id, speed, "synthesizing")
             await self.engines.acquire_instance(instance_id)
 
-            # Every engine synthesizes only at the 1.0 base speed; every
-            # other requested speed is derived via ffmpeg atempo from that
-            # base (see `audio_store.derive_speed_variant`) — this used to
-            # be gated on the engine's own `supports_speed` (Kokoro
-            # synthesized non-1.0 speeds natively), but Kokoro's native
-            # speed control turned out to be inaccurate past ~1.5x (see
-            # CLAUDE.md/the hybrid-speed bug report), so the API now
-            # ignores `supports_speed` entirely for scheduling purposes —
-            # it stays in the wire contract (`engine_schemas.py`) purely as
-            # informational engine metadata, unused here.
-            if speed != 1.0:
-                await self._ensure_base_speed(instance_id, doc, chunk)
-                # Re-check if document was deleted while _ensure_base_speed was running
-                if doc_id in self._deleted_docs:
-                    logger.debug("discarding speed-variant derivation result for deleted document %s", doc_id)
-                    return
-                opath = await audio_store.derive_speed_variant(
-                    doc_id=doc_id, chunk_id=chunk_id, engine_id=engine_id, voice_id=voice_id,
-                    from_speed=1.0, to_speed=speed,
-                )
-                # Re-check if document was deleted while derive_speed_variant was running
-                if doc_id in self._deleted_docs:
-                    logger.debug("discarding derived speed audio for deleted document %s", doc_id)
-                    shutil.rmtree(get_docs_dir() / doc_id, ignore_errors=True)
-                    return
-                sidecar = audio_store.read_sidecar(doc_id, engine_id, voice_id, speed, chunk_id) or {}
-                duration_s = sidecar.get("duration_s", 0.0)
-                degraded = bool(sidecar.get("degraded"))
-                timing_source_out = sidecar.get("timing_source", "none")
-            else:
-                synth = await self.engines.synthesize_instance(instance_id, chunk["normalized_text"], voice_id, speed)
-                # Re-check if document was deleted while synthesize was running
-                if doc_id in self._deleted_docs:
-                    logger.debug("discarding synthesis result for deleted document %s", doc_id)
-                    return
-                words, timing_source_out = timings.compute_words(
-                    chunk_text=chunk["text"],
-                    chunk_normalized_text=chunk["normalized_text"],
-                    engine_words=[w.model_dump() for w in synth.words] if synth.words else None,
-                    engine_timing_source=synth.timing_source,
-                    duration_s=synth.duration_s,
-                )
-                degraded = synth.meta.degraded or self._guard_degraded(
-                    chunk["normalized_text"], synth.duration_s
-                )
-                opath = await audio_store.write(
-                    doc_id=doc_id, chunk_id=chunk_id, engine_id=engine_id, voice_id=voice_id, speed=speed,
-                    synth=synth, words=words, timing_source=timing_source_out,
-                    text_hash=chunk["text_hash"], degraded=degraded,
-                )
-                # Re-check if document was deleted while write was running
-                if doc_id in self._deleted_docs:
-                    logger.debug("discarding written audio for deleted document %s", doc_id)
-                    shutil.rmtree(get_docs_dir() / doc_id, ignore_errors=True)
-                    return
-                duration_s = synth.duration_s
+            synth = await self.engines.synthesize_instance(instance_id, chunk["normalized_text"], voice_id, speed)
+            # Re-check if document was deleted while synthesize was running
+            if doc_id in self._deleted_docs:
+                logger.debug("discarding synthesis result for deleted document %s", doc_id)
+                return
+            words, timing_source_out = timings.compute_words(
+                chunk_text=chunk["text"],
+                chunk_normalized_text=chunk["normalized_text"],
+                engine_words=[w.model_dump() for w in synth.words] if synth.words else None,
+                engine_timing_source=synth.timing_source,
+                duration_s=synth.duration_s,
+            )
+            degraded = synth.meta.degraded or self._guard_degraded(
+                chunk["normalized_text"], synth.duration_s
+            )
+            opath = await audio_store.write(
+                doc_id=doc_id, chunk_id=chunk_id, engine_id=engine_id, voice_id=voice_id, speed=speed,
+                synth=synth, words=words, timing_source=timing_source_out,
+                text_hash=chunk["text_hash"], degraded=degraded,
+            )
+            # Re-check if document was deleted while write was running
+            if doc_id in self._deleted_docs:
+                logger.debug("discarding written audio for deleted document %s", doc_id)
+                shutil.rmtree(get_docs_dir() / doc_id, ignore_errors=True)
+                return
+            duration_s = synth.duration_s
 
             final_status = "degraded" if degraded else "ready"
             # Re-check if document was deleted right before the final status update/publish
@@ -2035,10 +2009,8 @@ class Scheduler:
         (A3.4). Base-speed readiness is the right check regardless of the
         doc's own configured speed -- see `routers/audio.py::
         get_synthesis_progress`'s docstring ("base-speed readiness IS has
-        this chunk been generated, independent of playback speed"): a
-        non-1.0 job always synthesizes the 1.0 base before deriving the
-        requested speed (the `speed != 1.0` branch above), so base-speed
-        completion implies the doc's own speed is done too.
+        this chunk been generated, independent of playback speed"), and
+        `_first_eligible` only ever schedules jobs at that base speed.
 
         Deliberately NOT `audio_store.synthesis_summary` (what `GET
         /docs/{id}/synthesis` and `services/generation.py::queue_state`
@@ -2142,47 +2114,3 @@ class Scheduler:
             await audio_store.set_status(
                 self.db, doc_id, chunk_id, engine_id, voice_id, speed, "pending", error=error_text
             )
-
-    async def _ensure_base_speed(self, instance_id: str, doc: aiosqlite.Row, chunk: dict[str, Any]) -> None:
-        """`instance_id` is the replica `_run_job` dispatched to (see its
-        docstring); `engine_id` (derived below) is the logical engine every
-        DB row keys on."""
-        engine_id = instance_id.split("#", 1)[0]
-        doc_id, chunk_id, voice_id = doc["id"], chunk["id"], doc["voice_id"]
-        if audio_store.status(chunk, doc_id, engine_id, voice_id, 1.0) == "ready":
-            return
-        synth = await self.engines.synthesize_instance(instance_id, chunk["normalized_text"], voice_id, 1.0)
-        # Re-check if document was deleted while synthesize was running
-        if doc_id in self._deleted_docs:
-            logger.debug("discarding base-speed synthesis result for deleted document %s", doc_id)
-            return
-        words, timing_source_out = timings.compute_words(
-            chunk_text=chunk["text"],
-            chunk_normalized_text=chunk["normalized_text"],
-            engine_words=[w.model_dump() for w in synth.words] if synth.words else None,
-            engine_timing_source=synth.timing_source,
-            duration_s=synth.duration_s,
-        )
-        degraded = synth.meta.degraded or self._guard_degraded(
-            chunk["normalized_text"], synth.duration_s
-        )
-        opath = await audio_store.write(
-            doc_id=doc_id, chunk_id=chunk_id, engine_id=engine_id, voice_id=voice_id, speed=1.0,
-            synth=synth, words=words, timing_source=timing_source_out,
-            text_hash=chunk["text_hash"], degraded=degraded,
-        )
-        # Re-check if document was deleted while write was running
-        if doc_id in self._deleted_docs:
-            logger.debug("discarding base-speed written audio for deleted document %s", doc_id)
-            shutil.rmtree(get_docs_dir() / doc_id, ignore_errors=True)
-            return
-        # Re-check if document was deleted right before the final status update
-        if doc_id in self._deleted_docs:
-            logger.debug("discarding base-speed status update for deleted document %s", doc_id)
-            return
-        await audio_store.set_status(
-            self.db, doc_id, chunk_id, engine_id, voice_id, 1.0,
-            "degraded" if degraded else "ready",
-            duration_s=synth.duration_s, timing_source=timing_source_out, path=str(opath),
-        )
-        self._ready_cache.add((doc_id, chunk_id, engine_id, voice_id, 1.0))

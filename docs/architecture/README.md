@@ -7,7 +7,7 @@ every diagram, the prose sections and the decision records are rendered.
 ```
 workspace.dsl    the model (elements + relationships) and every view
 docs/            prose sections, ordered by filename
-decisions/       23 decision records -- the reasoning, including what failed
+decisions/       24 decision records -- the reasoning, including what failed
 ```
 
 ## Viewing it

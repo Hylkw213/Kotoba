@@ -86,7 +86,7 @@ workspace "Kotoba" "A fully local Speechify: PDF/EPUB in, streamed audiobook wit
                 }
 
                 group "Audio & export" {
-                    audioStore = component "Audio Store" "Owns the cache layout and its bookkeeping. status() is the scheduler's ground truth and trusts the on-disk sidecar's text_hash, NOT the chunk_audio table -- which can be stale after a crash mid-synthesis. Derives non-1.0 speeds with ffmpeg atempo and lazily remuxes .opus to .webm for MediaSource." "Python / ffmpeg"
+                    audioStore = component "Audio Store" "Owns the cache layout and its bookkeeping. status() is the scheduler's ground truth and trusts the on-disk sidecar's text_hash, NOT the chunk_audio table -- which can be stale after a crash mid-synthesis. Stores 1.0x audio only (the player applies speed itself) and lazily remuxes .opus to .webm for MediaSource." "Python / ffmpeg"
                     exportService = component "Export Service" "Assembles a whole document into an M4B or MP3 with chapter markers, always at native 1.0x -- cheaper, lossless, and every audiobook player has its own speed control." "Python / ffmpeg"
                     timings = component "Timings" "Maps engine word timings (offsets into the NORMALIZED text the engine saw) back to the chunk's source text through textpipe's normalization span map." "Python"
                     progress = component "Progress Tracker" "Reusable unit-count + ETA tracking for long jobs; deliberately free of any app.* import." "Python"
@@ -414,7 +414,7 @@ workspace "Kotoba" "A fully local Speechify: PDF/EPUB in, streamed audiobook wit
         }
 
         dynamic kotoba.api "SynthesisLoop" "One turn of the scheduler's loop, per engine-pool instance. The queue is recomputed here, not stored." {
-            kotoba.api.scheduler -> kotoba.api.audioStore "Derives this tick's queue: chunks with no ready cache for the doc's (engine, voice, speed)"
+            kotoba.api.scheduler -> kotoba.api.audioStore "Derives this tick's queue: chunks with no ready 1.0x cache for the doc's (engine, voice)"
             kotoba.api.scheduler -> kotoba.api.generationQueue "Ranks queued books by queue_position"
             kotoba.api.scheduler -> kotoba.api.engineManager "Acquires a named replica"
             kotoba.api.engineManager -> kotoba.api.vramReader "Checks whole-card VRAM before any cold load"

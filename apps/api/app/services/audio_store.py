@@ -1,4 +1,4 @@
-"""Cached-audio storage: paths, WAV -> Opus, atempo speed variants, and the
+"""Cached-audio storage: paths, WAV -> Opus, and the
 `chunk_audio` SQLite bookkeeping that backs the synthesis scheduler and the
 `/audio` router.
 
@@ -27,12 +27,12 @@ derived queue ("chunks whose status is not ready") — it only ever returns
 `failed`, `degraded`) the audio router and `/chunks` readiness endpoint need
 to report to clients, and for the scheduler's per-chunk attempt counter.
 
-Every engine synthesizes only at `BASE_SPEED` (1.0); every other speed is
-an `ffmpeg -af atempo` derivation of that base file, written by
-`derive_speed_variant` and tagged `derived_from` in its sidecar so
-`status()` can tell a genuine derived variant apart from stale audio a
-non-1.0 speed directory might hold from before this was the only path
-(e.g. Kokoro used to synthesize speeds up to 1.5x natively).
+Audio is only ever produced at `BASE_SPEED` (1.0): playback speed is the
+browser's own `element.playbackRate` (M10.3) and exports always run at
+1.0x, so nothing derives other speeds any more. Non-1.0 speed directories
+may still hold files from before that (ffmpeg `atempo` derivations tagged
+`derived_from` in their sidecar, or older native-speed Kokoro output);
+`status()` keeps telling those two apart.
 """
 
 from __future__ import annotations
@@ -64,14 +64,10 @@ def speed_key(speed: float) -> str:
     return f"{round(speed, 1):.1f}"
 
 
-# Every engine synthesizes only at this speed; every other speed is derived
-# via `derive_speed_variant`'s `ffmpeg -af atempo` from that base file (see
-# `Scheduler._run_job`, which hardcodes `from_speed=BASE_SPEED` for live
-# playback speed changes -- `export.py` no longer uses this derivation path
-# at all, since exports always run at `BASE_SPEED`/1.0). `status()` below
-# refuses to serve a non-base
-# speed file that isn't tagged `derived_from` this speed -- see its
-# docstring for why that check exists.
+# The only speed audio is produced at -- the scheduler and exports both
+# synthesize at it, and the player applies speed itself. `status()` below
+# refuses to serve a (legacy) non-base speed file that isn't tagged
+# `derived_from` this speed -- see its docstring for why that check exists.
 BASE_SPEED = 1.0
 
 
@@ -89,8 +85,7 @@ def json_path(doc_id: str, engine_id: str, voice_id: str, speed: float, chunk_id
 
 def webm_path(doc_id: str, engine_id: str, voice_id: str, speed: float, chunk_id: str) -> Path:
     """The on-demand WebM/Opus remux of `opus_path(...)`, cached beside it
-    -- see `ensure_webm()`. Not written by `write()`/`derive_speed_variant()`
-    themselves; MediaSource playback (M10) is the only reader, `.opus`
+    -- see `ensure_webm()`. Not written by `write()` itself; MediaSource playback (M10) is the only reader, `.opus`
     remains what `export.py` and the desktop player use."""
     return chunk_audio_dir(doc_id, engine_id, voice_id, speed) / f"{chunk_id}.webm"
 
@@ -129,35 +124,6 @@ async def encode_wav_to_opus(wav_bytes: bytes, bitrate: str | None = None) -> by
             "pipe:1",
         ],
         wav_bytes,
-    )
-
-
-def _atempo_factors(ratio: float) -> list[float]:
-    """`atempo` only accepts [0.5, 2.0] per instance; chain instances for a
-    ratio outside that range (two are enough for our 0.8-3.0 speed range,
-    but this recurses generally just in case)."""
-    if 0.5 <= ratio <= 2.0:
-        return [ratio]
-    if ratio > 2.0:
-        return [2.0] + _atempo_factors(ratio / 2.0)
-    return [0.5] + _atempo_factors(ratio / 0.5)
-
-
-async def apply_atempo_opus(opus_bytes: bytes, ratio: float, bitrate: str | None = None) -> bytes:
-    bitrate = bitrate or get_opus_bitrate()
-    filt = ",".join(f"atempo={f}" for f in _atempo_factors(ratio))
-    return await _run_ffmpeg(
-        [
-            "-i", "pipe:0",
-            "-af", filt,
-            "-c:a", "libopus",
-            "-b:a", bitrate,
-            "-ac", "1",
-            "-ar", "24000",
-            "-f", "ogg",
-            "pipe:1",
-        ],
-        opus_bytes,
     )
 
 
@@ -318,17 +284,16 @@ def status(chunk: dict[str, Any], doc_id: str, engine_id: str, voice_id: str, sp
     A stale pair is deleted so it isn't mistaken for ready audio again.
 
     A non-`BASE_SPEED` file must also carry a `derived_from == speed_key(
-    BASE_SPEED)` sidecar marker (written by `derive_speed_variant`) or it's
-    treated the same as a stale pair. This catches audio left over from
+    BASE_SPEED)` sidecar marker (written by the since-removed ffmpeg `atempo`
+    derivation) or it's treated the same as a stale pair. This catches audio left over from
     before every engine was forced through the derive-from-1.0 path
     (Kokoro used to synthesize non-1.0 speeds natively, e.g. a cached
     `kokoro/<voice>/1.5/` file that's real 1.5x-native audio, not an atempo
     derivation) -- such a file is real, playable audio, but no longer the
     file this speed is supposed to serve (native Kokoro speed turned out to
     smear words past ~1.5x -- see the hybrid-speed bug report), so it must
-    not be mistaken for a valid derived variant. Deleting it here forces a
-    one-time re-derivation from the base the next time this (doc, engine,
-    voice, speed) is requested."""
+    not be mistaken for a valid derived variant. Nothing produces non-1.0
+    audio any more, so deleting it just reports that speed as pending."""
     chunk_id = chunk["id"]
     opath = opus_path(doc_id, engine_id, voice_id, speed, chunk_id)
     jpath = json_path(doc_id, engine_id, voice_id, speed, chunk_id)
@@ -413,9 +378,9 @@ async def ensure_webm(doc_id: str, engine_id: str, voice_id: str, speed: float, 
     `.opus`/`.json` pair exists and is current) -- this never (re)derives
     base audio itself, it only rewraps it.
 
-    Written atomically via a per-call-unique `.tmp` name (unlike `write()`/
-    `derive_speed_variant()`'s fixed `.tmp` name, which is safe there
-    because those run serially per chunk off the scheduler -- this can be
+    Written atomically via a per-call-unique `.tmp` name (unlike `write()`'s
+    fixed `.tmp` name, which is safe there because it runs serially per
+    chunk off the scheduler -- this can be
     hit by several concurrent GET requests for the same chunk, e.g. the
     client's Prefetcher racing ahead, so two ffmpeg runs must not be able
     to interleave writes into the same tmp file) so a concurrent reader can
@@ -430,74 +395,6 @@ async def ensure_webm(doc_id: str, engine_id: str, voice_id: str, speed: float, 
     await remux_opus_to_webm_file(opus_bytes, tmp_wpath)
     tmp_wpath.replace(wpath)
     return wpath
-
-
-# -- speed variants (non-native-speed engines) ------------------------------
-
-
-async def derive_speed_variant(
-    *,
-    doc_id: str,
-    chunk_id: str,
-    engine_id: str,
-    voice_id: str,
-    from_speed: float,
-    to_speed: float,
-) -> Path:
-    """Derives the `to_speed` opus+sidecar from the already-synthesized
-    `from_speed` (always `BASE_SPEED`/1.0 — every caller hardcodes it) pair
-    via `ffmpeg -af atempo`, scaling word timings and duration by `1/ratio`.
-    Every engine goes through this for every non-1.0 speed (no engine
-    synthesizes a non-1.0 speed natively — see the module-level `BASE_SPEED`
-    comment and `Scheduler._run_job`). This is a live-playback-only path
-    now — `export.py` always exports at `BASE_SPEED`/1.0 and never calls
-    this function.
-
-    The written sidecar carries a `derived_from: speed_key(from_speed)`
-    marker `status()` checks for — see its docstring for why.
-
-    Raises `DocumentDeleted` if the document's base directory has been deleted."""
-    ratio = to_speed / from_speed
-    src_opus = opus_path(doc_id, engine_id, voice_id, from_speed, chunk_id)
-    src_json = json_path(doc_id, engine_id, voice_id, from_speed, chunk_id)
-    if not src_opus.exists() or not src_json.exists():
-        raise FileNotFoundError(f"base speed {from_speed} audio missing for {chunk_id!r}")
-
-    # Check if the document's base directory was deleted
-    doc_dir = get_docs_dir() / doc_id
-    if not doc_dir.exists():
-        raise DocumentDeleted(f"document {doc_id!r} has been deleted")
-
-    src_sidecar = json.loads(src_json.read_text(encoding="utf-8"))
-    opus_bytes = src_opus.read_bytes()
-    new_opus_bytes = await apply_atempo_opus(opus_bytes, ratio)
-
-    # Re-check immediately before mkdir to catch any delete that happened during atempo
-    if not doc_dir.exists():
-        raise DocumentDeleted(f"document {doc_id!r} has been deleted")
-
-    scaled_words = [
-        {**w, "s": w["s"] / ratio, "e": w["e"] / ratio} for w in src_sidecar.get("words") or []
-    ]
-    new_sidecar = {
-        **src_sidecar,
-        "speed": to_speed,
-        "duration_s": src_sidecar["duration_s"] / ratio,
-        "words": scaled_words,
-        "derived_from": speed_key(from_speed),
-    }
-
-    d = chunk_audio_dir(doc_id, engine_id, voice_id, to_speed)
-    d.mkdir(parents=True, exist_ok=True)
-    opath = d / f"{chunk_id}.opus"
-    jpath = d / f"{chunk_id}.json"
-    tmp_opath = opath.with_suffix(".opus.tmp")
-    tmp_jpath = jpath.with_suffix(".json.tmp")
-    tmp_opath.write_bytes(new_opus_bytes)
-    tmp_jpath.write_text(json.dumps(new_sidecar), encoding="utf-8")
-    tmp_opath.replace(opath)
-    tmp_jpath.replace(jpath)
-    return opath
 
 
 # -- chunk_audio table -------------------------------------------------
@@ -617,9 +514,8 @@ async def synthesis_summary(
 ) -> dict[str, Any]:
     """Synthesis coverage for `GET /docs/{id}/synthesis`: overall
     ready/degraded/failed/pending/synthesizing counts plus a per-chapter
-    ready/total breakdown, always at `BASE_SPEED` (every other speed is an
-    `atempo` derivation of the base file -- see the module docstring -- so
-    base-speed readiness IS "has this chunk been generated", independent
+    ready/total breakdown, always at `BASE_SPEED` (the only speed audio is
+    produced at -- see the module docstring -- so base-speed readiness IS "has this chunk been generated", independent
     of whatever playback speed the document happens to be set to).
 
     Resolution matches `readiness_map`: file status (ground truth for

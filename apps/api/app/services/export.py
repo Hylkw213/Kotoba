@@ -37,9 +37,7 @@ So export.py drives synthesis **directly through `EngineManager`**
 pieces — `timings.compute_words` (word-timing mapping), `audio_store.write`
 / `audio_store.status` (cache I/O) and the same hallucination-guard bounds
 the scheduler uses (`app.services.scheduler.GUARD_*`) — instead of
-duplicating them. `audio_store.derive_speed_variant` (ffmpeg atempo) is
-NOT used here — that's a live-playback-only path now, owned by
-`services/scheduler.py`. What's genuinely export-specific and NOT reused
+duplicating them. What's genuinely export-specific and NOT reused
 is the scheduler's queue/priority/retry-with-backoff machinery, which an
 export doesn't need: its chunk list is already fully known up front, and a
 single failed `/synthesize` call should fail the whole export job rather
@@ -400,10 +398,8 @@ async def _run_export(
         if pending:
             await engines.acquire(engine_id)
             # Export only ever runs at the base 1.0x speed (see the module
-            # docstring's "export always runs at 1.0x" note) -- there is no
-            # atempo-derivation branch here, unlike the live-playback path
-            # in `services/scheduler.py::_run_job`, which still derives
-            # non-1.0 speeds via `audio_store.derive_speed_variant`.
+            # docstring's "export always runs at 1.0x" note), as does the
+            # scheduler -- nothing derives non-1.0 speeds any more.
 
             for chunk in pending:
                 try:

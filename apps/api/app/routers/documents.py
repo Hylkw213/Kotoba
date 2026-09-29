@@ -573,8 +573,10 @@ async def get_document_chunks(doc_id: str, request: Request) -> ChunksResponse:
     import json
 
     chunks = json.loads(chunks_path.read_text(encoding="utf-8"))
+    # Base speed, not `row["speed"]`: that's the audio the player fetches
+    # (it applies the document's speed itself) and the scheduler produces.
     readiness = await audio_store.readiness_map(
-        db, doc_id, chunks, row["engine_id"], row["voice_id"], row["speed"]
+        db, doc_id, chunks, row["engine_id"], row["voice_id"], audio_store.BASE_SPEED
     )
     return ChunksResponse(chunks=chunks, readiness=readiness)
 

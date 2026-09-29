@@ -25,7 +25,10 @@ The practical consequences are worth stating plainly: re-extracting a
 document invalidates exactly the chunks whose text changed, with no
 invalidation pass; a crash mid-synthesis self-heals on the next tick; and
 audio is keyed by `(engine, voice, speed)`, so switching voice does not
-destroy the old voice's cache.
+destroy the old voice's cache. In practice the speed is always `1.0`: the
+server only produces base-speed audio and the player applies the
+document's speed itself (ADR 24). Other speed directories are leftovers
+from before that.
 
 ### The schema as documentation
 
