@@ -18,7 +18,7 @@ from dataclasses import replace
 from textpipe import pipeline
 from textpipe.extract import Box, Line, Page, RawDocument
 
-from .conftest import SAMPLES_DIR
+from .conftest import run_sample, sample_group
 
 
 def _box(boxclass: str, text: str, role: str = "speak") -> Box:
@@ -79,12 +79,13 @@ def test_guess_title_returns_empty_string_when_no_fallback_given():
     assert pipeline._guess_title(raw, "") == ""
 
 
+@sample_group("paper.pdf")
 def test_paper_pdf_title_comes_from_first_heading_box():
     """paper.pdf's PDF metadata carries no title at all; the fallback should
     land on the actual paper title, not any filename-derived stem (the pdf
     is opened here via its real samples/ path, but _guess_title must not
     rely on that path at all -- see the empty-fallback test above)."""
-    document_text, _ = pipeline.run(SAMPLES_DIR / "paper.pdf")
+    document_text, _ = run_sample("paper.pdf")
     assert document_text.title == "Attention Is All You Need"
 
 

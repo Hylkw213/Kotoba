@@ -4,7 +4,11 @@ process, persists `text.json`/`chunks.json`/`extract.log`, and updates the
 
 Process pool: a single module-level `ProcessPoolExecutor(max_workers=4)`,
 created in the app lifespan (`app/main.py`) so it's shared across requests
-and shut down cleanly on exit. Both the pool and the `Manager()` below are
+and shut down cleanly on exit. The `Manager()` below is created lazily, on
+the first extraction (`get_manager`): starting it spawns a whole server
+process, which every app start -- and so every api test using the `client`
+fixture -- used to pay even when nothing was ever extracted. The pool's own
+workers are already lazy. Both the pool and the `Manager()` are
 built with an explicit `multiprocessing.get_context("spawn")` instead of
 the platform default (`"fork"` on Linux) -- this process is long-lived and
 multi-threaded (asyncio's default executor, the progress-drain thread,
@@ -88,6 +92,7 @@ import time
 import uuid
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
+import threading
 from multiprocessing.managers import SyncManager
 from pathlib import Path
 from typing import Any
@@ -103,6 +108,9 @@ MAX_WORKERS = 4
 
 _pool: ProcessPoolExecutor | None = None
 _manager: SyncManager | None = None
+# Guards the lazy `Manager()` start in `get_manager`, which runs in executor
+# threads -- two extractions starting at once must not start two Managers.
+_manager_lock = threading.Lock()
 # Admission gate for `run_extraction`: only MAX_WORKERS extractions are
 # "in flight" (job row, `extracting` status, Manager queue, drain thread)
 # at once; the rest wait here still marked `uploaded` (the UI shows that as
@@ -118,12 +126,10 @@ _slots: asyncio.Semaphore | None = None
 
 
 def init_pool() -> None:
-    global _pool, _manager, _slots
+    global _pool, _slots
     ctx = multiprocessing.get_context("spawn")
     if _pool is None:
         _pool = ProcessPoolExecutor(max_workers=MAX_WORKERS, mp_context=ctx)
-    if _manager is None:
-        _manager = ctx.Manager()
     _slots = asyncio.Semaphore(MAX_WORKERS)
 
 
@@ -151,9 +157,15 @@ def get_pool() -> ProcessPoolExecutor:
 
 
 def get_manager() -> SyncManager:
-    if _manager is None:
-        raise RuntimeError("extraction manager not initialized")
-    return _manager
+    """The shared Manager, started on first use. Blocks while the Manager
+    process spawns, so call it from an executor thread, not the loop."""
+    global _manager
+    if _pool is None:
+        raise RuntimeError("extraction process pool not initialized")
+    with _manager_lock:
+        if _manager is None:
+            _manager = multiprocessing.get_context("spawn").Manager()
+        return _manager
 
 
 @dataclass
@@ -396,8 +408,8 @@ async def _run_extraction_admitted(
     await bus.publish(f"doc:{doc_id}", "extract.progress", {"stage": "starting", "pct": None})
 
     loop = asyncio.get_running_loop()
-    manager = get_manager()
     pool = get_pool()
+    manager = await loop.run_in_executor(None, get_manager)
     progress_queue = manager.Queue()
 
     def on_progress(item: tuple[str, int, int]) -> None:

@@ -22,28 +22,41 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-# textpipe first (its own deps: pymupdf4llm, wtpsplit-lite, nltk, ...),
-# then the api's own runtime deps (kept in sync with pyproject.toml's
-# [project.dependencies] — no [tool.uv] here since the image uses plain
-# pip, not uv, to keep the install straightforward and cacheable).
-COPY packages/textpipe /tmp/textpipe
-RUN pip install --no-cache-dir /tmp/textpipe && rm -rf /tmp/textpipe
-
-RUN pip install --no-cache-dir \
+# Layers run from least to most often changed, so editing textpipe's
+# source doesn't redo the dependency install and model downloads below.
+#
+# 1. Dependencies: textpipe's (read from its pyproject.toml, so the list
+#    isn't duplicated here) plus the api's own runtime deps (kept in sync
+#    with apps/api/pyproject.toml's [project.dependencies] -- plain pip,
+#    not uv, to keep the install straightforward and cacheable).
+COPY packages/textpipe/pyproject.toml /tmp/textpipe/pyproject.toml
+RUN python -c "import tomllib; print('\n'.join(tomllib.load(open('/tmp/textpipe/pyproject.toml', 'rb'))['project']['dependencies']))" \
+        > /tmp/textpipe-requirements.txt \
+    && pip install --no-cache-dir -r /tmp/textpipe-requirements.txt \
         "fastapi>=0.115" "uvicorn[standard]>=0.30" "aiosqlite>=0.20" \
-        "pydantic>=2.9" "httpx>=0.27" "pyyaml>=6.0" "python-multipart>=0.0.9"
+        "pydantic>=2.9" "httpx>=0.27" "pyyaml>=6.0" "python-multipart>=0.0.9" \
+    && rm -rf /tmp/textpipe /tmp/textpipe-requirements.txt
 
-# Pre-fetch model weights so the container runs fully offline (no cloud
+# 2. Pre-fetch model weights so the container runs fully offline (no cloud
 # calls at inference time, per the plan): wtpsplit-lite's `sat-3l-sm`
 # (textpipe/sentences.py's primary sentence-splitting backend, cached
-# under HF_HOME) and NLTK's `punkt_tab` (its offline fallback, cached by
-# textpipe under its own package directory — see
-# `textpipe/sentences.py::_NLTK_DATA_DIR`). HF_HUB_OFFLINE is set only
-# *after* the prefetch layer so this RUN can still reach the network.
-ENV HF_HOME=/opt/hf-cache
+# under HF_HOME) and NLTK's `punkt_tab` (its offline fallback). textpipe
+# would cache punkt inside its own package directory (see
+# `textpipe/sentences.py::_NLTK_DATA_DIR`), which would tie this download
+# to textpipe's source layer -- so it goes to $NLTK_DATA instead, which
+# nltk searches too. HF_HUB_OFFLINE is set only *after* this layer so the
+# RUN can still reach the network.
+ENV HF_HOME=/opt/hf-cache \
+    NLTK_DATA=/opt/nltk_data
 RUN python -c "from wtpsplit_lite import SaT; SaT('sat-3l-sm')" \
-    && python -c "from textpipe.sentences import _load_punkt; _load_punkt()"
+    && python -c "import nltk; nltk.download('punkt_tab', download_dir='/opt/nltk_data', quiet=True, raise_on_error=True)"
 ENV HF_HUB_OFFLINE=1
+
+# 3. textpipe itself (deps already present). The check fails the build if
+# textpipe can't find the prefetched punkt data.
+COPY packages/textpipe /tmp/textpipe
+RUN pip install --no-cache-dir --no-deps /tmp/textpipe && rm -rf /tmp/textpipe \
+    && python -c "import nltk, textpipe.sentences; nltk.data.find('tokenizers/punkt_tab')"
 
 COPY apps/api/app ./app
 COPY --from=web-build /web/dist ./static

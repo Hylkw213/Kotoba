@@ -119,8 +119,10 @@ services:
       - "127.0.0.1:8101:8101"
 
   # engine-kokoro-2..6 (M12 replica pool -- see the header comment above).
-  # Same image (already built once for engine-kokoro above -- compose
-  # reuses it, no separate build step), same shared env/volumes, no host
+  # Same image, built once by engine-kokoro above: the replicas have no
+  # `build:` of their own (with one, `up --build` rebuilt the same image
+  # six times), and `pull_policy: never` stops compose from trying to pull
+  # this local-only image from a registry. Same shared env/volumes, no host
   # port. Repeated as 5 near-identical blocks rather than a `deploy.
   # replicas: 5` scale directive on `engine-kokoro` itself because compose
   # DNS gives a *scaled* service one shared hostname load-balanced across
@@ -129,38 +131,28 @@ services:
   # each one so `EngineManager` can load/unload/query them independently.
   engine-kokoro-2:
     <<: *x-engine-common
-    build:
-      context: .
-      dockerfile: engines/kokoro/Dockerfile
     image: audiobook-engine-kokoro
+    pull_policy: never
 
   engine-kokoro-3:
     <<: *x-engine-common
-    build:
-      context: .
-      dockerfile: engines/kokoro/Dockerfile
     image: audiobook-engine-kokoro
+    pull_policy: never
 
   engine-kokoro-4:
     <<: *x-engine-common
-    build:
-      context: .
-      dockerfile: engines/kokoro/Dockerfile
     image: audiobook-engine-kokoro
+    pull_policy: never
 
   engine-kokoro-5:
     <<: *x-engine-common
-    build:
-      context: .
-      dockerfile: engines/kokoro/Dockerfile
     image: audiobook-engine-kokoro
+    pull_policy: never
 
   engine-kokoro-6:
     <<: *x-engine-common
-    build:
-      context: .
-      dockerfile: engines/kokoro/Dockerfile
     image: audiobook-engine-kokoro
+    pull_policy: never
 
   engine-chatterbox:
     <<: *x-engine-common
