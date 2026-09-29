@@ -20,6 +20,33 @@ real hardware, exact verification evidence, open items).
 ### Arch Linux
 
 ```sh
+curl -fsSL https://raw.githubusercontent.com/Hylkw213/Kotoba/main/install.sh | bash
+```
+
+Then open **http://localhost:8000**. Run the same command again to update.
+
+The installer ([`install.sh`](install.sh), short enough to read first)
+does the following:
+
+- installs whatever is missing of `docker`, `docker-compose`,
+  `docker-buildx`, `just` and `git` with pacman;
+- enables Docker and adds you to the `docker` group;
+- clones Kotoba into `~/Kotoba` (set `KOTOBA_DIR` for somewhere else);
+- builds and starts it.
+
+It asks for your sudo password only when it has something to install.
+
+While the repo is private, `curl` can't fetch the script. If you have
+access, clone over ssh and run the installer from the clone instead:
+
+```sh
+git clone git@github.com:Hylkw213/Kotoba.git ~/Kotoba && ~/Kotoba/install.sh
+```
+
+<details>
+<summary>Or step by step, by hand</summary>
+
+```sh
 # 1. Install Docker, Compose, Buildx, just and git
 sudo pacman -S --needed docker docker-compose docker-buildx just git
 
@@ -34,7 +61,7 @@ cd Kotoba
 just up
 ```
 
-Then open **http://localhost:8000**.
+</details>
 
 The first `just up` takes 10-30 minutes because it builds the images:
 about 21 GB with an AMD GPU, a few GB without one. After that it starts
@@ -67,8 +94,10 @@ data models` first.
 ### Other distros
 
 Not tested yet. Any Linux with Docker Engine, the Compose v2 plugin and
-[`just`](https://github.com/casey/just) should work the same way: install
-those, then do steps 2-3 above. On Debian/Ubuntu that means Docker from
+[`just`](https://github.com/casey/just) should work. Install those and git
+with your package manager, then run the same one-liner: it only uses
+pacman when something is missing, and otherwise does the rest the same
+way. On Debian/Ubuntu that means Docker from
 https://docs.docker.com/engine/install/ and `sudo apt install just`. No
 `just`? Then `./scripts/up.sh` does the same as `just up`.
 

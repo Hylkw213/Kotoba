@@ -9,6 +9,15 @@ GPU group IDs, knowing to start fewer Kokoro replicas on CPU, and
 guessing when the app was up. `just test` also tried to ssh to
 arch-server from any clone.
 
+- `install.sh` — the one-liner (`curl -fsSL …/install.sh | bash`), in the
+  style of Claude Code's installer. On Arch it pacman-installs whatever is
+  missing (docker, compose, buildx, just, git), enables Docker, adds the
+  docker group, clones or updates `~/Kotoba`, and runs `scripts/up.sh`
+  (through `sg docker` if the group is new). The body is in `main()`,
+  called last, so a cut-off download runs nothing. Re-running it is the
+  update. Also works as `./install.sh` from inside a clone, and falls back
+  to an ssh clone while the repo is private. Tested in a clean
+  `archlinux` container: packages, Docker and the group all set up.
 - `scripts/doctor.sh` (`just doctor`) — preflight: docker, daemon access,
   compose v2, buildx, curl, GPU, disk, RAM, ports. Each problem comes with
   a fix-it hint.
