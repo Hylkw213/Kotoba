@@ -4,11 +4,13 @@ Status: in progress, started 2026-09-29. Branch `easy-install`.
 
 ## Goal
 
-Someone relatively tech-savvy, on **Linux, macOS or Windows**, installs
-Kotoba like any other app and never touches a repo, a terminal or a build:
+The desktop app is **the main way to use Kotoba**. Someone relatively
+tech-savvy on **Linux (x86_64)** installs it like any other app and never
+touches a repo, a terminal or a build:
 
-1. Install Docker (Docker Desktop on Mac/Windows, Docker Engine on Linux).
-2. Download and run the installer: `.dmg`, `.exe` or `.AppImage`/`.deb`.
+1. Install Docker Engine (the app says how if it's missing).
+2. Download the `.AppImage` (any distro), or install the `.deb` / `.pacman`
+   package.
 3. Open **Kotoba**. A window shows "Starting…", then the app.
 4. **Close the window: everything stops.** No background processes, no
    tray icon, nothing started at login.
@@ -19,9 +21,11 @@ on a CPU-only laptop, and `docker compose down` on close.
 
 ## Decisions
 
+- **Scope: Linux x86_64 only.** No Windows, macOS or ARM builds, images
+  or code paths. Nothing should preclude them later, but don't write any.
 - **Electron, not Tauri.** Playback is MediaSource + WebM/Opus. Tauri
-  uses the OS webview (Safari's WebKit on macOS, WebKitGTK on Linux),
-  where that support is patchy or needs extra GStreamer plugins. Electron
+  uses the OS webview (WebKitGTK on Linux), where that support needs
+  extra GStreamer plugins the user may not have. Electron
   ships Chromium, so playback behaves exactly like in Chrome everywhere.
   The cost is ~100 MB, which is small next to the images.
 - **Docker stays.** The engines need torch (ROCm/CPU); bundling that
@@ -29,21 +33,19 @@ on a CPU-only laptop, and `docker compose down` on close.
   prerequisite, and the app detects it and says what to do if it's
   missing or stopped.
 - **Prebuilt images from GHCR.** Users pull and never build. Images:
-  - `ghcr.io/hylkw213/kotoba-api:<version>`: linux/amd64 + linux/arm64
-  - `ghcr.io/hylkw213/kotoba-kokoro:<version>-cpu`: linux/amd64 + linux/arm64
-  - `ghcr.io/hylkw213/kotoba-kokoro:<version>-rocm`: linux/amd64 only
+  - `ghcr.io/hylkw213/kotoba-api:<version>`
+  - `ghcr.io/hylkw213/kotoba-kokoro:<version>-cpu`
+  - `ghcr.io/hylkw213/kotoba-kokoro:<version>-rocm`
+  - all linux/amd64 only.
   - `<version>` = the desktop app's `package.json` version, so an app
     always runs the images it was released with.
-- **GPU:** ROCm on Linux when `/dev/kfd` exists; CPU everywhere else
-  (macOS, Windows, Linux without an AMD GPU). NVIDIA/CUDA is a later
+- **GPU:** ROCm when `/dev/kfd` exists, otherwise CPU. NVIDIA/CUDA is a later
   phase, out of scope here.
 - **Only Kokoro in the app** for now: one `engine-kokoro` container (no
   replica pool, no Chatterbox/Qwen3-TTS/TADA). The big engines stay a
   repo/server feature.
-- **Per-user data**, not in a repo: Electron's
-  `app.getPath("userData")`/`data` and `/models`. On Linux that's
-  `~/.config/Kotoba`, on macOS `~/Library/Application Support/Kotoba`, on
-  Windows `%APPDATA%\Kotoba`.
+- **Per-user data**, not in a repo: `~/.local/share/kotoba/data` and
+  `~/.local/share/kotoba/models` (respecting `XDG_DATA_HOME`).
 - **Compose project name `kotoba-app`**, so it never collides with a dev
   checkout's stack (`kotoba`, `kotoba-install`, ...). Port 8000 is still
   shared, so the app refuses to start (with a clear message) if 8000 is
@@ -56,12 +58,12 @@ on a CPU-only laptop, and `docker compose down` on close.
 ```
 apps/desktop/
   package.json            electron + electron-builder, scripts: start, test, dist
-  electron-builder.yml    packaging: AppImage+deb, dmg (x64+arm64), nsis
-  build/                  icons (icon.png 1024x1024, generated per-OS formats)
+  electron-builder.yml    packaging: AppImage, deb, pacman (x64)
+  build/                  icon (icon.png 512x512) + .desktop metadata
   main.js                 Electron main process: window, splash, lifecycle
   splash.html             "Starting…" screen, progress, error states
   preload.js              exposes a tiny status API to splash.html only
-  src/docker.js           find docker, check daemon, start Docker Desktop
+  src/docker.js           find docker, check daemon, offer to start it
   src/gpu.js              pick flavor (rocm|cpu), video/render GIDs on Linux
   src/paths.js            data/models dirs, bundled compose file paths
   src/stack.js            compose lifecycle: pull, up, health, down
@@ -80,20 +82,21 @@ run real docker.
 ```js
 // src/docker.js
 // run(cmd, args, {env, cwd, onLine}) -> Promise<{code, out}>   (spawn wrapper; onLine streams stdout+stderr lines)
-// findDocker() -> Promise<string|null>          path of the docker CLI; checks PATH plus the
-//                                                usual Docker Desktop locations on mac/windows
+// findDocker() -> Promise<string|null>          path of the docker CLI on PATH
 // daemonStatus(docker) -> Promise<"running"|"stopped"|"no-permission">
-// startDockerDesktop() -> Promise<boolean>       mac: `open -a Docker`; win: start "Docker Desktop.exe";
-//                                                linux: false (never sudo from the app)
+//                                                no-permission = socket exists but user isn't in the docker group
+// startDaemon() -> Promise<boolean>              `pkexec systemctl start docker` (graphical password
+//                                                prompt); false if pkexec is missing or the user cancels
 // waitForDaemon(docker, timeoutMs, onStatus) -> Promise<boolean>
 // composeAvailable(docker) -> Promise<boolean>   `docker compose version`
 
 // src/gpu.js
-// detect({platform, exists, statGid, getentGid}) -> {flavor: "rocm"|"cpu", videoGid?, renderGid?}
-//   rocm only when platform === "linux" and /dev/kfd exists
+// detect({exists, statGid, getentGid}) -> {flavor: "rocm"|"cpu", videoGid?, renderGid?}
+//   rocm when /dev/kfd exists
 
 // src/paths.js
-// resolvePaths({userDataDir, resourcesDir}) -> {dataDir, modelsDir, composeFile, rocmOverlay}
+// resolvePaths({env, homeDir, resourcesDir}) -> {dataDir, modelsDir, composeFile, rocmOverlay}
+//   base dir: $XDG_DATA_HOME/kotoba, else ~/.local/share/kotoba
 //   creates dataDir/modelsDir if missing
 
 // src/stack.js
@@ -139,14 +142,15 @@ services:
 ### Lifecycle in `main.js`
 
 1. Single-instance lock (a second launch focuses the window).
-2. Splash: find docker → daemon running? (else offer "Start Docker
-   Desktop" on mac/win, or show the Linux fix) → compose available? →
+2. Splash: find docker (else: how to install it) → daemon running? (else
+   a "Start Docker" button → `startDaemon`; not in the docker group → the
+   `usermod` fix and "log out and back in") → compose available? →
    port 8000 free? → first run or version change: `pull` with progress →
    `up` → `waitHealthy` → load `http://127.0.0.1:8000`.
 3. Every failure is a splash error state with a readable message, a
    "Retry" button and "Show details" (the last command output), never a
    silent hang.
-4. Close window / Cmd-Q / SIGINT / SIGTERM / SIGHUP: splash "Stopping…",
+4. Close window / Ctrl-Q / SIGINT / SIGTERM / SIGHUP: splash "Stopping…",
    `down`, exit. Runs once.
 5. Crash safety: on start, if our project's containers are already
    running (a previous kill -9), reuse them rather than failing.
@@ -158,8 +162,8 @@ services:
 |---|---|---|
 | 1 | Desktop runtime modules | `apps/desktop/src/*`, `apps/desktop/resources/*`, `apps/desktop/test/*` |
 | 2 | Desktop main process + UI | `apps/desktop/main.js`, `apps/desktop/splash.html`, `apps/desktop/preload.js` |
-| 3 | Packaging | `apps/desktop/package.json`, `apps/desktop/electron-builder.yml`, `apps/desktop/build/*`, `.github/workflows/desktop.yml` |
-| 4 | Release images | `engines/base/Dockerfile`, `engines/kokoro/Dockerfile`, `apps/api/Dockerfile`, `scripts/release-images.sh`, `justfile`, `.github/workflows/images.yml`, `docker-compose.yml` |
+| 3 | Packaging | `apps/desktop/package.json`, `apps/desktop/package-lock.json`, `apps/desktop/electron-builder.yml`, `apps/desktop/build/*`, `scripts/release-app.sh` |
+| 4 | Release images | `engines/base/Dockerfile`, `engines/kokoro/Dockerfile`, `apps/api/Dockerfile`, `scripts/release-images.sh`, `justfile`, `docker-compose.yml` |
 | 5 | Docs | `README.md`, `CHANGELOG.md`, `CLAUDE.md`, `docs/architecture/decisions/0025-electron-desktop-app.md`, `apps/desktop/README.md` |
 
 Workstream 2 builds against workstream 1's contracts above, not its
@@ -192,21 +196,21 @@ editing the other side.
 - The error paths by hand: Docker stopped, port 8000 taken.
 - On arch-server: `scripts/release-images.sh --no-push` builds all three
   images; the kokoro CPU image synthesizes with `--network none`.
-- `electron-builder --linux AppImage` on arch-server (the laptop can't
-  reach GitHub); start the AppImage against local images.
+- `scripts/release-app.sh` (or `npm run dist`) on arch-server builds the
+  AppImage/deb/pacman (the laptop can't reach GitHub); start the AppImage
+  against local images.
+- Releases are built on arch-server, not GitHub Actions: the ROCm image
+  (~21 GB) doesn't fit on Actions' free runners, and one build host keeps
+  it simple.
 
 ## Needs the owner (can't be done by agents)
 
 - A GitHub token with `write:packages` on arch-server, and the decision
   to make the images public (the repo can stay private).
-- A Mac and a Windows machine to test the installers.
-- Code signing (Apple Developer account / Windows certificate). Later:
-  unsigned installers work, with a warning at first launch.
+- Where to publish the AppImage/deb/pacman (GitHub Releases on the repo,
+  which then has to be public for others to download them).
 
 ## Known limits (documented, not fixed in this plan)
 
-- **Library import on Windows:** the api resolves library paths under the
-  host home, which in the container is a Linux path. Mac and Linux work
-  (same path inside and out); Windows needs a path translation. Later.
-- **Speed on Mac/Windows** is CPU-only.
 - **NVIDIA** support is a later phase (CUDA image + `--gpus all`).
+- **Windows, macOS, ARM**: not planned.
