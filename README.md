@@ -65,6 +65,20 @@ runs on the CPU — the default voice, Kokoro, works that way but slowly.
 **Updating**: install the new AppImage/deb/pacman over the old one; your
 data isn't touched.
 
+### Build and install the app from this repo (Arch)
+
+Until release packages are published, build the desktop app yourself.
+From a clone:
+
+```sh
+./scripts/install-app.sh      # or: just install-app
+```
+
+It builds the images and the `.pacman` package, then installs it with
+`sudo pacman -U`. Afterwards Kotoba is in your app launcher. Re-run it to
+update after pulling or changing code (`--skip-images` reuses the images,
+`--no-install` only builds). Needs Docker and npm.
+
 ### From source (developers)
 
 For developing Kotoba, or using Qwen3-TTS (not in the app yet), clone the repo and run it with `just` instead — see

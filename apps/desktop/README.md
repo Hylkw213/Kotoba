@@ -66,6 +66,11 @@ the laptop.
 Packaging (AppImage/deb/pacman) and the GHCR image releases are separate
 concerns tied together only by version number:
 
+- **`scripts/install-app.sh`** (`just install-app`) builds the images
+  locally (`release-images.sh --no-push`), the `.pacman` package, and
+  installs it: the way to run the real app on your own machine before
+  anything is published. The app skips `docker compose pull` when its
+  images are already in the local store, which is what makes that work.
 - **`npm run dist`** (or `scripts/release-app.sh`) runs
   `electron-builder` to produce the `.AppImage`, `.deb` and `.pacman`
   under `apps/desktop/dist/`, per `electron-builder.yml`.

@@ -118,6 +118,12 @@ remote *ARGS:
 remote-shell:
     ./scripts/remote.sh --shell
 
+# Build the images + the .pacman package from this checkout and install
+# the desktop app (sudo pacman -U). Re-run to update. See the script for
+# --skip-images / --no-install.
+install-app *ARGS:
+    ./scripts/install-app.sh {{ARGS}}
+
 # Build (and push) the desktop app's GHCR images: kotoba-api, kotoba-kokoro
 # (-cpu/-rocm). Run on arch-server (the rocm image is ~21 GB). `just
 # release-images -- --no-push` to build/tag only; see

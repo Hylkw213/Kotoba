@@ -107,7 +107,9 @@ build_kokoro() {  # build_kokoro FLAVOR
         --build-arg "KOTOBA_VERSION=$VERSION" \
         "${tags[@]}" .
     TO_PUSH+=("$tag")
-    [ "$LATEST" -eq 1 ] && TO_PUSH+=("$GHCR_REPO/kotoba-kokoro:latest-$flavor")
+    # An `if`, not `[ ... ] && ...`: as a function's last command a false
+    # test would be its return status, and set -e would stop the script.
+    if [ "$LATEST" -eq 1 ]; then TO_PUSH+=("$GHCR_REPO/kotoba-kokoro:latest-$flavor"); fi
 }
 
 if [ "$ONLY" = "all" ] || [ "$ONLY" = "api" ]; then
