@@ -113,7 +113,17 @@ CREATE TABLE IF NOT EXISTS documents (
     -- Last time a reading position was written for this document (UTC
     -- isoformat), NULL = never -- the purge above falls back to
     -- `created_at`. Only read for ephemeral documents.
-    last_active_at TEXT
+    last_active_at TEXT,
+    -- Latest extraction progress while `status = 'extracting'` -- mirrors
+    -- the `extract.progress` SSE payload (`{stage, pct}`, see
+    -- app/services/extraction.py's `on_progress`/textpipe.pipeline.run's
+    -- stages: extract|ocr|structure|blocks|chunk) so the library grid can
+    -- show a freshly-loaded page's current stage without waiting for the
+    -- next SSE tick. Both NULL once extraction finishes (ready or failed)
+    -- -- there's nothing to show once a doc leaves `extracting`. See
+    -- app/db.py's SCHEMA_VERSION 15 migration.
+    extract_stage TEXT,
+    extract_pct REAL
 );
 
 -- Per-(engine, voice, speed) synthesis status for each chunk. Unused until

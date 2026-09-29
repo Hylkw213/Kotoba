@@ -13,6 +13,13 @@ fetched (offline, etc).
 
 Set the ``TEXTPIPE_SENTENCE_BACKEND`` environment variable to ``wtpsplit``
 or ``punkt`` to force a backend (mainly for tests); default is ``auto``.
+
+``TEXTPIPE_ONNX_THREADS`` caps the SaT model's ONNX threads (and turns off
+spin-waiting). Set it when several processes split sentences at once --
+the api's extraction pool does: by default each ONNX session wants every
+core, and 4 workers x 8 spinning threads on 8 cores ran at 44 paragraphs/s
+where 4 x 2 non-spinning threads ran at 79. Unset = ONNX's defaults, which
+are right for a single process (the CLI, tests).
 """
 
 from __future__ import annotations
@@ -34,8 +41,21 @@ def _load_wtpsplit():
         return _sat_model
     from wtpsplit_lite import SaT
 
-    _sat_model = SaT("sat-3l-sm")
+    _sat_model = SaT("sat-3l-sm", ort_kwargs=_ort_kwargs())
     return _sat_model
+
+
+def _ort_kwargs() -> dict | None:
+    threads = os.environ.get("TEXTPIPE_ONNX_THREADS")
+    if not threads:
+        return None
+    import onnxruntime as ort
+
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = max(1, int(threads))
+    options.inter_op_num_threads = 1
+    options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    return {"sess_options": options}
 
 
 def _load_punkt():

@@ -18,7 +18,7 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 
 async def open_db(db_path: Path) -> aiosqlite.Connection:
@@ -240,7 +240,22 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
         await conn.execute("ALTER TABLE documents ADD COLUMN ephemeral INTEGER NOT NULL DEFAULT 0")
         await conn.execute("ALTER TABLE documents ADD COLUMN last_active_at TEXT")
         await conn.execute("ALTER TABLE settings ADD COLUMN default_ephemeral INTEGER NOT NULL DEFAULT 0")
+        await conn.execute("PRAGMA user_version = 14")
+        await conn.commit()
+
+    if version < 15:
+        # `documents.extract_stage`/`extract_pct` -- latest extraction
+        # progress, mirrored from the `extract.progress` SSE payload (see
+        # schema.sql's comment on the columns and app/services/
+        # extraction.py's `on_progress`) so a freshly-loaded library grid
+        # shows a document's current stage instead of nothing until the
+        # next SSE tick. NULL for every existing row -- none of them are
+        # mid-extraction right now (any that were got interrupted by the
+        # restart this migration runs on, and re-queued extraction starts
+        # fresh with `starting` anyway, see `_run_extraction_admitted`).
+        await conn.execute("ALTER TABLE documents ADD COLUMN extract_stage TEXT")
+        await conn.execute("ALTER TABLE documents ADD COLUMN extract_pct REAL")
         await conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         await conn.commit()
 
-    # Future migrations: `if version < 15: ... ALTER TABLE ...`
+    # Future migrations: `if version < 16: ... ALTER TABLE ...`

@@ -98,6 +98,8 @@ def _row_to_document(row: aiosqlite.Row) -> Document:
         finished=bool(row["finished"]),
         deleted_at=row["deleted_at"],
         ephemeral=bool(row["ephemeral"]),
+        extract_stage=row["extract_stage"],
+        extract_pct=row["extract_pct"],
     )
 
 
@@ -310,13 +312,23 @@ async def requeue_interrupted_extractions(app: FastAPI) -> int:
             stored_source_path = source_path(doc_dir)
         except FileNotFoundError:
             await db.execute(
-                "UPDATE documents SET status = 'failed', error = ? WHERE id = ?",
+                "UPDATE documents SET status = 'failed', error = ?, extract_stage = NULL, "
+                "extract_pct = NULL WHERE id = ?",
                 ("Extraction was interrupted and the stored source file is missing", doc_id),
             )
             continue
         # Back to `uploaded` ("queued" in the UI) until the gate admits it,
-        # so the badge reflects reality rather than a stale "extracting".
-        await db.execute("UPDATE documents SET status = 'uploaded' WHERE id = ?", (doc_id,))
+        # so the badge reflects reality rather than a stale "extracting" --
+        # and clear any extract_stage/pct left over from before the
+        # restart, so a doc sitting `uploaded` never carries a stale stage
+        # (harmless today, since the UI only reads these while `status ==
+        # "extracting"`, but `run_extraction` resets them to "starting"/
+        # NULL on admission anyway -- this just keeps the row honest in
+        # the meantime).
+        await db.execute(
+            "UPDATE documents SET status = 'uploaded', extract_stage = NULL, extract_pct = NULL WHERE id = ?",
+            (doc_id,),
+        )
         track_background_task(
             app,
             run_extraction(

@@ -425,10 +425,18 @@ describe("Library status badge and the queue-aware generate menu (M11)", () => {
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    const badges = Array.from(container.querySelectorAll(".badge:not(.generating):not(.queued)")).map(
-      (b) => b.textContent,
-    );
-    expect(badges).toEqual(["queued", "extracting", "failed"]);
+    // Scoped per-card (data-doc-id), not by grid position -- the grid
+    // reorders by status (see the "Library grid ordering" tests below), so
+    // asserting a fixed on-screen order here would couple this test to
+    // that ordering instead of to the badge-per-status mapping it's
+    // actually about.
+    const badgeFor = (id: string) =>
+      container.querySelector(`.library-item[data-doc-id="${id}"] .badge:not(.generating):not(.queued)`)
+        ?.textContent;
+    expect(badgeFor("r")).toBeUndefined();
+    expect(badgeFor("q")).toBe("queued");
+    expect(badgeFor("e")).toBe("extracting");
+    expect(badgeFor("f")).toBe("failed");
   });
 
   // Three states, per the M11 queue spec: not queued at all, queued behind
@@ -809,13 +817,19 @@ describe("Library synthesis progress bar", () => {
     expect(container.querySelector(".library-item-progress")).toBeNull();
   });
 
-  it("never shows the bar for a document that isn't ready yet, even with stale coverage data", () => {
+  it("never shows the synthesis bar for a document that isn't ready yet, even with stale coverage data", () => {
+    // The extraction status line (`ExtractionStatus`, see the "Library
+    // extraction status line" tests below) DOES render a `.library-item-
+    // progress` for an extracting doc -- this test is specifically about
+    // the *synthesis* bar (`.library-item-progress-synthesis`), which
+    // shouldn't, even with stale coverage data left over from a previous
+    // extraction of the same doc.
     documents = [testDoc({ status: "extracting" })];
     synthesisProgress = { "doc-a": testProgress({ fraction: 0.4 }) };
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector(".library-item-progress")).toBeNull();
+    expect(container.querySelector(".library-item-progress-synthesis")).toBeNull();
   });
 
   it("shows a 'N% read' bar from reading_progress", () => {
@@ -868,5 +882,175 @@ describe("Library synthesis progress bar", () => {
     });
     expect(refreshSynthesisProgress).toHaveBeenCalledWith("doc-a");
     expect(refreshSynthesisProgress).not.toHaveBeenCalledWith("doc-b");
+  });
+});
+
+function cardOrder(container: HTMLDivElement): string[] {
+  return Array.from(container.querySelectorAll(".library-item")).map(
+    (el) => el.getAttribute("data-doc-id") ?? "",
+  );
+}
+
+describe("Library grid ordering", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    documents = [];
+  });
+
+  it("groups ready first, then extracting, then waiting, then failed -- preserving order within each group", () => {
+    documents = [
+      testDoc({ id: "f1", status: "failed" }),
+      testDoc({ id: "r1", status: "ready" }),
+      testDoc({ id: "u1", status: "uploaded" }),
+      testDoc({ id: "e1", status: "extracting" }),
+      testDoc({ id: "r2", status: "ready" }),
+      testDoc({ id: "u2", status: "uploaded" }),
+    ];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(cardOrder(container)).toEqual(["r1", "r2", "e1", "u1", "u2", "f1"]);
+  });
+});
+
+describe("Library extraction status line", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    documents = [];
+  });
+
+  it("shows a stage label with a percent and a fill bar for 'blocks' (sentence-splitting)", () => {
+    documents = [testDoc({ id: "doc-a", status: "extracting", extract_stage: "blocks", extract_pct: 45.2 })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    const bar = container.querySelector(".library-item-progress-extraction");
+    expect(bar?.querySelector(".library-item-progress-label")?.textContent).toBe("Splitting sentences 45%");
+    expect(bar?.querySelector<HTMLDivElement>(".library-item-progress-fill")?.style.width).toBe("45.2%");
+  });
+
+  it("shows a plain label with no bar for a stage with no percent yet", () => {
+    documents = [testDoc({ id: "doc-a", status: "extracting", extract_stage: "extract", extract_pct: null })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    const bar = container.querySelector(".library-item-progress-extraction");
+    expect(bar?.querySelector(".library-item-progress-label")?.textContent).toBe("Reading file");
+    expect(bar?.querySelector(".library-item-progress-track")).toBeNull();
+  });
+
+  it("falls back to 'Starting' before the first progress tick arrives", () => {
+    documents = [testDoc({ id: "doc-a", status: "extracting", extract_stage: null, extract_pct: null })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(
+      container.querySelector(".library-item-progress-extraction .library-item-progress-label")?.textContent,
+    ).toBe("Starting");
+  });
+
+  it("shows no extraction status line for a ready/waiting/failed document", () => {
+    documents = [testDoc({ id: "doc-a", status: "ready" })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-item-progress-extraction")).toBeNull();
+  });
+});
+
+describe("Library waiting position", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    documents = [];
+  });
+
+  it("numbers waiting documents by upload order (oldest first), oldest-first even though the list is created_at DESC", () => {
+    // Mirrors `GET /api/docs`'s own ordering (`created_at DESC`, newest
+    // first) -- `Library.tsx` reverses the `uploaded` subset to recover
+    // FIFO admission order (see its own comment).
+    documents = [
+      testDoc({ id: "newest", status: "uploaded", created_at: "2026-09-10T00:00:00Z" }),
+      testDoc({ id: "middle", status: "uploaded", created_at: "2026-09-05T00:00:00Z" }),
+      testDoc({ id: "oldest", status: "uploaded", created_at: "2026-09-01T00:00:00Z" }),
+    ];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    const labelFor = (id: string) =>
+      container.querySelector(`.library-item[data-doc-id="${id}"] .library-item-progress-waiting .library-item-progress-label`)
+        ?.textContent;
+    expect(labelFor("oldest")).toBe("Waiting · 1 of 3");
+    expect(labelFor("middle")).toBe("Waiting · 2 of 3");
+    expect(labelFor("newest")).toBe("Waiting · 3 of 3");
+  });
+});
+
+describe("Library pending summary", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    documents = [];
+  });
+
+  it("summarizes extracting/waiting/ready counts while anything is pending", () => {
+    documents = [
+      testDoc({ id: "e1", status: "extracting" }),
+      testDoc({ id: "e2", status: "extracting" }),
+      testDoc({ id: "u1", status: "uploaded" }),
+      testDoc({ id: "u2", status: "uploaded" }),
+      testDoc({ id: "u3", status: "uploaded" }),
+      testDoc({ id: "r1", status: "ready" }),
+    ];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-summary")?.textContent).toBe("Extracting 2 · 3 waiting · 1 ready");
+  });
+
+  it("hides the summary once nothing is extracting or waiting", () => {
+    documents = [testDoc({ id: "r1", status: "ready" }), testDoc({ id: "f1", status: "failed" })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-summary")).toBeNull();
   });
 });

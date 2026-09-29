@@ -473,6 +473,18 @@ body.is-resizing * {
   flex-direction: column;
 }
 
+/* Top-of-grid pending summary ("Extracting 4 · 54 waiting · 2 ready") --
+ * only rendered while something's pending (see `Library.tsx`), same
+ * treatment as `.library-tab-sync-message` (muted, small, same margins) so
+ * it reads as a status line, not a heading. `flex-shrink: 0` keeps it out
+ * of `.library`'s own scroll area, like `.library-tab-toolbar`. */
+.library-summary {
+  flex-shrink: 0;
+  margin: 0 0.6rem 0.4rem;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
 /* Cover-art grid -- `auto-fill`/`minmax` reflows the tile count to
  * whatever width is actually available (the 280px sidebar today, but
  * doesn't assume that width, and never needs a horizontal scrollbar at any
@@ -700,6 +712,27 @@ body.is-resizing * {
 
 .library-item-progress-reading .library-item-progress-fill {
   background: var(--accent);
+}
+
+/* Extraction stage ("Splitting sentences 45%") -- the extracting-badge
+ * color, so the card's cover-badge pill and its detail line underneath
+ * read as the same status at a glance. No track/fill at all for a stage
+ * with no percent yet (`extract`/`ocr`/`structure`/`chunk`, all near-
+ * instant -- see `extractionStageLabel`) -- just the label, same as the
+ * "waiting" line below, so nothing flickers a bar to 100% for a fraction
+ * of a second. */
+.library-item-progress-extraction .library-item-progress-fill {
+  background: var(--badge-extracting);
+}
+
+.library-item-progress-extraction .library-item-progress-label {
+  color: var(--badge-extracting);
+}
+
+/* "Waiting · N of M" -- plain muted text, no bar (there's no fractional
+ * progress to show while a document hasn't started extracting yet). */
+.library-item-progress-waiting .library-item-progress-label {
+  color: var(--text-muted);
 }
 
 .library-item-progress-reading .library-item-progress-label {

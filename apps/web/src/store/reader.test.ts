@@ -230,6 +230,101 @@ describe("onExtractDone", () => {
   });
 });
 
+// The GLOBAL-topic counterparts of onExtractProgress/onExtractDone/
+// onExtractFailed above -- subscribed in App.tsx for EVERY document (not
+// just currentDocId), so the library grid gets live stage/pct and
+// ready/failed transitions for documents nobody has opened. See
+// `Library.tsx`'s `ExtractionStatus`/grid-ordering tests for how the
+// patched-in fields are actually rendered.
+describe("onLibraryExtractProgress / onLibraryExtractDone / onLibraryExtractFailed", () => {
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(resetStore);
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it("onLibraryExtractProgress patches extract_stage/extract_pct onto the matching document, for ANY document (not just the open one)", () => {
+    const other = { ...baseDoc, id: "doc-other" };
+    useReaderStore.setState({ documents: [baseDoc, other], currentDocId: "doc-a" });
+
+    useReaderStore.getState().onLibraryExtractProgress("doc-other", "blocks", 63);
+
+    const docs = useReaderStore.getState().documents;
+    const patched = docs.find((d) => d.id === "doc-other");
+    expect(patched?.extract_stage).toBe("blocks");
+    expect(patched?.extract_pct).toBe(63);
+    // The open document (doc-a) is untouched by this call -- only
+    // onExtractProgress (the per-doc-topic handler) updates `extraction`.
+    const untouched = docs.find((d) => d.id === "doc-a");
+    expect(untouched?.extract_stage).toBeUndefined();
+    expect(untouched?.extract_pct).toBeUndefined();
+    expect(useReaderStore.getState().extraction).toBeNull();
+  });
+
+  it("onLibraryExtractDone refetches the document and clears extraction fields via the refetched row", async () => {
+    const stem = {
+      ...baseDoc,
+      id: "doc-x",
+      status: "extracting" as const,
+      extract_stage: "chunk",
+      extract_pct: 90,
+    };
+    useReaderStore.setState({ documents: [stem] });
+    const refreshed = { ...baseDoc, id: "doc-x", status: "ready" as const, extract_stage: null, extract_pct: null };
+    globalThis.fetch = vi.fn(async (url: string) => {
+      expect(url).toBe("/api/docs/doc-x");
+      return new Response(JSON.stringify(refreshed), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    await useReaderStore.getState().onLibraryExtractDone("doc-x");
+
+    const doc = useReaderStore.getState().documents.find((d) => d.id === "doc-x");
+    expect(doc?.status).toBe("ready");
+    expect(doc?.extract_stage).toBeNull();
+    expect(doc?.extract_pct).toBeNull();
+  });
+
+  it("onLibraryExtractDone falls back to a local status flip (and clears progress fields) when the refetch fails", async () => {
+    const stem = {
+      ...baseDoc,
+      id: "doc-z",
+      status: "extracting" as const,
+      extract_stage: "blocks",
+      extract_pct: 50,
+    };
+    useReaderStore.setState({ documents: [stem] });
+    globalThis.fetch = vi.fn(async () => new Response("boom", { status: 500 })) as unknown as typeof fetch;
+
+    await useReaderStore.getState().onLibraryExtractDone("doc-z");
+
+    const doc = useReaderStore.getState().documents.find((d) => d.id === "doc-z");
+    expect(doc?.status).toBe("ready");
+    expect(doc?.extract_stage).toBeNull();
+    expect(doc?.extract_pct).toBeNull();
+  });
+
+  it("onLibraryExtractFailed marks the matching document failed and clears progress fields", () => {
+    const stem = {
+      ...baseDoc,
+      id: "doc-a",
+      status: "extracting" as const,
+      extract_stage: "blocks",
+      extract_pct: 20,
+    };
+    useReaderStore.setState({ documents: [stem] });
+
+    useReaderStore.getState().onLibraryExtractFailed("doc-a", "boom");
+
+    const doc = useReaderStore.getState().documents.find((d) => d.id === "doc-a");
+    expect(doc?.status).toBe("failed");
+    expect(doc?.error).toBe("boom");
+    expect(doc?.extract_stage).toBeNull();
+    expect(doc?.extract_pct).toBeNull();
+  });
+});
+
 describe("reextractDocument", () => {
   const originalFetch = globalThis.fetch;
 

@@ -73,6 +73,18 @@ export interface Document {
    * deletes it for good, skipping the trash (see `store/reader.ts`'s
    * `openDocument`/`closeDocument`). Absent = `false`. */
   ephemeral?: boolean;
+  /** Latest extraction progress while `status === "extracting"` -- one of
+   * textpipe's pipeline stages (`extract`/`ocr`/`structure`/`blocks`/
+   * `chunk`) or `"starting"`, mirrored from the `extract.progress` SSE
+   * payload so a freshly-loaded library grid shows the current stage
+   * immediately (see `apps/api/app/services/extraction.py`). `null`/absent
+   * once extraction finishes, whichever way. `Library.tsx` turns this (plus
+   * `extract_pct`) into a stage label -- see `extractionStageLabel`. */
+  extract_stage?: string | null;
+  /** 0..100 within `extract_stage`, or `null` when that stage doesn't
+   * report fine-grained progress (most of them just go 0 -> 100 almost
+   * instantly -- only `blocks`, sentence-splitting, ticks per paragraph). */
+  extract_pct?: number | null;
 }
 
 export interface DocumentSettingsUpdate {
@@ -187,6 +199,12 @@ export interface ChunkDurationsResponse {
 export interface ExtractProgressEvent {
   stage: string;
   pct: number | null;
+  /** Present only on the GLOBAL topic (`GET /api/events`) -- the per-doc
+   * topic (`GET /api/docs/{id}/events`) doesn't need it, the topic already
+   * says which document. `App.tsx`'s global subscription uses this to
+   * route the update to the right `documents` row for the library grid;
+   * see `onLibraryExtractProgress` in `store/reader.ts`. */
+  doc_id?: string;
 }
 
 export interface ExtractDoneEvent {

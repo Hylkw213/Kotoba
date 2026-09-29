@@ -27,9 +27,22 @@ this process's asyncio loop or EventBus directly. The simplest bridge that
 works: hand the worker a `multiprocessing.Manager().Queue()`; its callback
 puts `(stage, current, total)` tuples on it. Back in this process, a daemon
 thread (via `loop.run_in_executor`) blocks on `queue.get()` and forwards
-each item to the event loop with `loop.call_soon_threadsafe`, which
-schedules an `EventBus.publish(...)` task. A final `None` sentinel stops
-the drain thread once the worker is done.
+each item to the event loop with `loop.call_soon_threadsafe`, which calls
+`on_progress` (in `_run_extraction_admitted`). A final `None` sentinel
+stops the drain thread once the worker is done.
+
+`on_progress` itself is throttled (`_PROGRESS_MIN_PCT_DELTA`/
+`_PROGRESS_MIN_INTERVAL_S`) -- `blocks` (sentence-splitting) ticks once per
+paragraph, ~98% of a book's extraction time, so an untamed 1,600-paragraph
+book would publish 1,600 events and write the DB 1,600 times. A tick that
+passes the throttle is persisted onto `documents.extract_stage`/
+`extract_pct` (so a freshly-loaded library grid shows the current stage
+without waiting for the next SSE tick) and `jobs.progress`/`progress_json`,
+then published on BOTH the per-doc topic (`doc:{id}`, for whichever
+document is currently open) and the global topic (`doc_id` included in the
+payload -- for the library grid, which shows every extracting/waiting
+document at once and can't hold one SSE connection per document). See
+`_publish_extract_progress`.
 
 Title backfill: `documents.title` used to be set once, at upload, to the
 filename stem, and never touched again -- see `resolve_title` for the fix
@@ -87,6 +100,7 @@ import asyncio
 import json
 import logging
 import multiprocessing
+import os
 import shutil
 import time
 import uuid
@@ -100,11 +114,21 @@ from typing import Any
 import aiosqlite
 
 from app.services import reading_progress
-from app.services.events import EventBus
+from app.services.events import GLOBAL_TOPIC, EventBus
 
 _log = logging.getLogger(__name__)
 
 MAX_WORKERS = 4
+
+# Throttle for `on_progress` below: `blocks` (sentence-splitting) ticks once
+# per paragraph -- a 1,600-paragraph book would otherwise publish 1,600 SSE
+# events (now on TWO topics, see `_publish_extract_progress`) and write the
+# DB 1,600 times. A tick is let through when the stage changed, the percent
+# moved by at least this much, or this long has passed since the last one
+# -- whichever comes first -- so the UI still feels live without flooding
+# either the event bus or the shared sqlite connection.
+_PROGRESS_MIN_PCT_DELTA = 1.0
+_PROGRESS_MIN_INTERVAL_S = 0.5
 
 _pool: ProcessPoolExecutor | None = None
 _manager: SyncManager | None = None
@@ -127,6 +151,11 @@ _slots: asyncio.Semaphore | None = None
 
 def init_pool() -> None:
     global _pool, _slots
+    # MAX_WORKERS processes each run textpipe's ONNX sentence splitter;
+    # give each its share of the cores instead of all of them (see
+    # TEXTPIPE_ONNX_THREADS in textpipe/sentences.py: 1.8x throughput).
+    # Spawned workers inherit the environment.
+    os.environ.setdefault("TEXTPIPE_ONNX_THREADS", str(max(1, (os.cpu_count() or 1) // MAX_WORKERS)))
     ctx = multiprocessing.get_context("spawn")
     if _pool is None:
         _pool = ProcessPoolExecutor(max_workers=MAX_WORKERS, mp_context=ctx)
@@ -352,6 +381,35 @@ def _extract_cover_in_worker(source_file_path: str, doc_dir: str) -> str | None:
     return _generate_cover(Path(source_file_path), Path(doc_dir))
 
 
+async def _publish_extract_progress(
+    db: aiosqlite.Connection,
+    bus: EventBus,
+    doc_id: str,
+    job_id: str,
+    stage: str,
+    pct: float | None,
+) -> None:
+    """Persists `{stage, pct}` onto `documents`/`jobs` and publishes it on
+    both the per-doc topic (`Reader.tsx`'s own progress panel, already
+    subscribed while that doc is open) and the global topic (`doc_id`
+    included in the payload -- `Library.tsx`'s grid, which shows every
+    extracting/waiting card at once and can't practically hold one SSE
+    connection per document). Called at most every `_PROGRESS_MIN_INTERVAL_S`
+    / `_PROGRESS_MIN_PCT_DELTA` per document -- see `on_progress` in
+    `_run_extraction_admitted`."""
+    await db.execute(
+        "UPDATE documents SET extract_stage = ?, extract_pct = ? WHERE id = ?",
+        (stage, pct, doc_id),
+    )
+    await db.execute(
+        "UPDATE jobs SET progress = ?, progress_json = ? WHERE id = ?",
+        (pct or 0, json.dumps({"stage": stage, "pct": pct}), job_id),
+    )
+    await db.commit()
+    await bus.publish(f"doc:{doc_id}", "extract.progress", {"stage": stage, "pct": pct})
+    await bus.publish(GLOBAL_TOPIC, "extract.progress", {"doc_id": doc_id, "stage": stage, "pct": pct})
+
+
 def _drain_progress(queue: Any, loop: asyncio.AbstractEventLoop, on_progress) -> None:
     """Runs in a plain thread (via run_in_executor). Blocks on the
     Manager queue and hands each item to the event loop thread-safely.
@@ -403,21 +461,42 @@ async def _run_extraction_admitted(
         "VALUES (?, ?, 'extract', 'running', 0, 'starting', ?)",
         (job_id, doc_id, now),
     )
-    await db.execute("UPDATE documents SET status = 'extracting' WHERE id = ?", (doc_id,))
+    await db.execute(
+        "UPDATE documents SET status = 'extracting', extract_stage = 'starting', extract_pct = NULL "
+        "WHERE id = ?",
+        (doc_id,),
+    )
     await db.commit()
     await bus.publish(f"doc:{doc_id}", "extract.progress", {"stage": "starting", "pct": None})
+    await bus.publish(GLOBAL_TOPIC, "extract.progress", {"doc_id": doc_id, "stage": "starting", "pct": None})
 
     loop = asyncio.get_running_loop()
     pool = get_pool()
     manager = await loop.run_in_executor(None, get_manager)
     progress_queue = manager.Queue()
 
+    # Throttle state for `on_progress` -- see `_PROGRESS_MIN_*` above. Plain
+    # mutable locals rather than a class: `on_progress` is a one-off closure
+    # for this single extraction run, same as `progress_queue` etc.
+    last_stage: str | None = "starting"
+    last_pct: float | None = None
+    last_published_at = time.monotonic()
+
     def on_progress(item: tuple[str, int, int]) -> None:
+        nonlocal last_stage, last_pct, last_published_at
         stage, current, total = item
         pct = round(current / total * 100, 1) if total else None
-        asyncio.ensure_future(
-            bus.publish(f"doc:{doc_id}", "extract.progress", {"stage": stage, "pct": pct})
+        now_mono = time.monotonic()
+        stage_changed = stage != last_stage
+        pct_moved = (
+            pct is not None
+            and (last_pct is None or abs(pct - last_pct) >= _PROGRESS_MIN_PCT_DELTA)
         )
+        time_elapsed = now_mono - last_published_at >= _PROGRESS_MIN_INTERVAL_S
+        if not (stage_changed or pct_moved or time_elapsed):
+            return
+        last_stage, last_pct, last_published_at = stage, pct, now_mono
+        asyncio.ensure_future(_publish_extract_progress(db, bus, doc_id, job_id, stage, pct))
 
     drain_future = loop.run_in_executor(None, _drain_progress, progress_queue, loop, on_progress)
 
@@ -474,7 +553,10 @@ async def _run_extraction_admitted(
         if old_position and not _position_sentence_exists(old_position, doc_dir):
             clear_position = True
 
-        set_clause = "status = 'ready', title = ?, page_count = ?, total_words = ?, error = NULL"
+        set_clause = (
+            "status = 'ready', title = ?, page_count = ?, total_words = ?, error = NULL, "
+            "extract_stage = NULL, extract_pct = NULL"
+        )
         params: list[Any] = [new_title, result["page_count"], result["total_words"]]
         if clear_position:
             set_clause += ", position_sentence_id = NULL, position_offset_s = 0.0, reading_progress = 0.0"
@@ -492,18 +574,20 @@ async def _run_extraction_admitted(
             (f"extracted in {elapsed:.2f}s", finished_at, job_id),
         )
         await db.commit()
-        await bus.publish(
-            f"doc:{doc_id}",
-            "extract.done",
-            {
-                "doc_id": doc_id,
-                "title": new_title,
-                "page_count": result["page_count"],
-                "chapter_count": result["chapter_count"],
-                "chunk_count": result["chunk_count"],
-                "elapsed_s": round(elapsed, 2),
-            },
-        )
+        done_payload = {
+            "doc_id": doc_id,
+            "title": new_title,
+            "page_count": result["page_count"],
+            "chapter_count": result["chapter_count"],
+            "chunk_count": result["chunk_count"],
+            "elapsed_s": round(elapsed, 2),
+        }
+        await bus.publish(f"doc:{doc_id}", "extract.done", done_payload)
+        # Also on the global topic (payload already carries `doc_id`) --
+        # `Library.tsx`'s grid needs to flip a card from "extracting" to
+        # "ready" for every document, not just whichever one is currently
+        # open (the only one the per-doc topic above reaches).
+        await bus.publish(GLOBAL_TOPIC, "extract.done", done_payload)
 
         # A library book may have a KOReader `.sdr` sidecar next to it in
         # the library folder: now that text.json/chunks.json exist its
@@ -532,14 +616,19 @@ async def _run_extraction_admitted(
             _log.warning("cover generation failed for document %s", doc_id, exc_info=True)
     else:
         await db.execute(
-            "UPDATE documents SET status = 'failed', error = ? WHERE id = ?", (error, doc_id)
+            "UPDATE documents SET status = 'failed', error = ?, extract_stage = NULL, extract_pct = NULL "
+            "WHERE id = ?",
+            (error, doc_id),
         )
         await db.execute(
             "UPDATE jobs SET status = 'failed', message = ?, finished_at = ? WHERE id = ?",
             (error, finished_at, job_id),
         )
         await db.commit()
-        await bus.publish(f"doc:{doc_id}", "extract.failed", {"doc_id": doc_id, "error": error})
+        failed_payload = {"doc_id": doc_id, "error": error}
+        await bus.publish(f"doc:{doc_id}", "extract.failed", failed_payload)
+        # See the matching comment on `extract.done` above.
+        await bus.publish(GLOBAL_TOPIC, "extract.failed", failed_payload)
 
 
 async def backfill_titles(db: aiosqlite.Connection, docs_dir: Path) -> int:

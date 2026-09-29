@@ -90,6 +90,17 @@ class Document(BaseModel):
     deleted_at: str | None = None
     # "Listen only": discarded (no trash) once closed -- see schema.sql.
     ephemeral: bool = False
+    # Latest extraction progress while `status == "extracting"` -- mirrors
+    # the `extract.progress` SSE payload (`{stage, pct}`), persisted so a
+    # freshly-loaded library grid shows the current stage immediately
+    # rather than waiting for the next SSE tick. `stage` is one of
+    # textpipe's pipeline stages (extract|ocr|structure|blocks|chunk) or
+    # "starting"; `pct` is 0..100 within that stage, or None when the
+    # stage doesn't report fine-grained progress. Both None once
+    # extraction finishes, whether it succeeded or failed. See
+    # `app/services/extraction.py`.
+    extract_stage: str | None = None
+    extract_pct: float | None = None
 
 
 class DocumentSettingsUpdate(BaseModel):

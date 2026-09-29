@@ -176,6 +176,22 @@ export interface ReaderState {
   onExtractProgress: (docId: string, stage: string, pct: number | null) => void;
   onExtractDone: (docId: string) => Promise<void>;
   onExtractFailed: (docId: string, error: string | null) => void;
+  /** The GLOBAL-topic counterpart of `onExtractProgress` -- patches
+   * `extract_stage`/`extract_pct` straight onto the matching `documents`
+   * row (`Document` already carries both, see `api/types.ts`) for EVERY
+   * document, not just `currentDocId` (which `onExtractProgress`/
+   * `extraction` are for -- Reader.tsx's own panel). Subscribed in
+   * `App.tsx` alongside `engine.status`/`generation.queue`; harmless to
+   * also fire for the open document (idempotent, same as the two
+   * subscriptions `reextractDocument` already tolerates). */
+  onLibraryExtractProgress: (docId: string, stage: string, pct: number | null) => void;
+  /** The GLOBAL-topic counterpart of `onExtractDone`, for a document that
+   * isn't (necessarily) the open one -- refetches the full `Document` so
+   * the card picks up its real extracted title/page_count, same reasoning
+   * as `onExtractDone`. */
+  onLibraryExtractDone: (docId: string) => Promise<void>;
+  /** The GLOBAL-topic counterpart of `onExtractFailed`. */
+  onLibraryExtractFailed: (docId: string, error: string | null) => void;
   loadEngines: () => Promise<void>;
   applyEngineStatus: (evt: EngineStatusEvent) => void;
 
@@ -468,6 +484,38 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
       ...(s.currentDocId === docId
         ? { extraction: null, currentDoc: s.currentDoc ? { ...s.currentDoc, status: "failed", error } : s.currentDoc }
         : {}),
+    }));
+  },
+
+  onLibraryExtractProgress: (docId: string, stage: string, pct: number | null) => {
+    set((s) => ({
+      documents: s.documents.map((d) =>
+        d.id === docId ? { ...d, extract_stage: stage, extract_pct: pct } : d,
+      ),
+    }));
+  },
+
+  onLibraryExtractDone: async (docId: string) => {
+    try {
+      const doc = await api.getDocument(docId);
+      set((s) => ({ documents: s.documents.map((d) => (d.id === docId ? doc : d)) }));
+    } catch {
+      // Refetch failed (e.g. the doc was deleted in the meantime) -- at
+      // least flip status/clear progress locally, same fallback
+      // `onExtractDone` uses.
+      set((s) => ({
+        documents: s.documents.map((d) =>
+          d.id === docId ? { ...d, status: "ready", extract_stage: null, extract_pct: null } : d,
+        ),
+      }));
+    }
+  },
+
+  onLibraryExtractFailed: (docId: string, error: string | null) => {
+    set((s) => ({
+      documents: s.documents.map((d) =>
+        d.id === docId ? { ...d, status: "failed", error, extract_stage: null, extract_pct: null } : d,
+      ),
     }));
   },
 

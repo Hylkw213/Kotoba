@@ -99,6 +99,9 @@ export default function App() {
   const onExtractProgress = useReaderStore((s) => s.onExtractProgress);
   const onExtractDone = useReaderStore((s) => s.onExtractDone);
   const onExtractFailed = useReaderStore((s) => s.onExtractFailed);
+  const onLibraryExtractProgress = useReaderStore((s) => s.onLibraryExtractProgress);
+  const onLibraryExtractDone = useReaderStore((s) => s.onLibraryExtractDone);
+  const onLibraryExtractFailed = useReaderStore((s) => s.onLibraryExtractFailed);
   const loadEngines = useReaderStore((s) => s.loadEngines);
   const applyEngineStatus = useReaderStore((s) => s.applyEngineStatus);
   const engines = useReaderStore((s) => s.engines);
@@ -159,9 +162,26 @@ export default function App() {
       // instant a queue mutation happens anywhere (another tab, the
       // library card's menu, the panel itself).
       "generation.queue": (evt: GenerationQueueEvent) => applyGenerationState(evt),
+      // Extraction, for EVERY document (not just whichever one is open --
+      // see the per-doc subscription below for that) -- what lets
+      // `Library.tsx`'s grid show a live stage/pct for every extracting
+      // card, and flip a card to "ready"/"failed" on its own once the
+      // background job finishes, even for a document nobody ever opened
+      // (e.g. a 60-book library sync). `data.doc_id` is only present on
+      // this topic (see `ExtractProgressEvent` in `api/types.ts`).
+      "extract.progress": (data: ExtractProgressEvent) =>
+        data.doc_id && onLibraryExtractProgress(data.doc_id, data.stage, data.pct),
+      "extract.done": (data: ExtractDoneEvent) => void onLibraryExtractDone(data.doc_id),
+      "extract.failed": (data: ExtractFailedEvent) => onLibraryExtractFailed(data.doc_id, data.error),
     });
     return () => sub.close();
-  }, [applyEngineStatus, applyGenerationState]);
+  }, [
+    applyEngineStatus,
+    applyGenerationState,
+    onLibraryExtractProgress,
+    onLibraryExtractDone,
+    onLibraryExtractFailed,
+  ]);
 
   // Per-doc SSE: extraction progress for whichever document is open.
   useEffect(() => {

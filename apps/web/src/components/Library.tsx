@@ -30,6 +30,98 @@ const STATUS_LABEL: Record<Document["status"], string | null> = {
   failed: "failed",
 };
 
+/** Grid ordering: ready books first (what you're here for), then ones
+ * actively being extracted (making progress on their own), then ones still
+ * waiting for a slot (also resolve on their own, just not yet started),
+ * and failed ones last. Failed goes last rather than grouped with waiting
+ * -- despite both being "not ready" -- because it's the one status that
+ * does NOT resolve by itself: it needs the user to act (re-extract or
+ * delete), so burying it at the bottom keeps the top of a large library
+ * focused on books that are readable now or genuinely in progress, while
+ * still leaving it visible (not hidden) below the fold for cleanup. */
+const GRID_GROUP: Record<Document["status"], number> = {
+  ready: 0,
+  extracting: 1,
+  uploaded: 2,
+  failed: 3,
+};
+
+/** Reorders `docs` into the grid's group order (see `GRID_GROUP`),
+ * preserving each group's relative order (`Array.prototype.sort` is
+ * stable per spec) -- a within-group reshuffle would otherwise make
+ * "recently added" or "generation order" (whatever `documents`' own order
+ * already encodes) unpredictable every time a doc's status changes. */
+function sortForGrid(docs: Document[]): Document[] {
+  return [...docs].sort((a, b) => GRID_GROUP[a.status] - GRID_GROUP[b.status]);
+}
+
+/** One-line label for an extracting card's current stage, per the spec's
+ * examples ("Reading file", "Splitting sentences 45%", "Preparing
+ * chunks") -- a percent is only shown for `blocks` (sentence-splitting),
+ * the one stage that actually ticks fine-grained (~98% of a book's
+ * extraction time, see `textpipe.pipeline.run`); every other stage goes
+ * 0 -> 100 almost instantly, so a percent there would only flicker. */
+function extractionStageLabel(stage: string | null | undefined, pct: number | null | undefined): string {
+  switch (stage) {
+    case "extract":
+      return "Reading file";
+    case "ocr":
+      return "Running OCR";
+    case "structure":
+      return "Finding structure";
+    case "blocks":
+      return pct != null ? `Splitting sentences ${Math.round(pct)}%` : "Splitting sentences";
+    case "chunk":
+      return "Preparing chunks";
+    case "starting":
+    default:
+      return "Starting";
+  }
+}
+
+/** Third status line under a card's title/meta, for the two states that
+ * aren't just "ready": which stage extraction is at (with a progress bar
+ * once there's a percent to show), or this document's place in line
+ * behind the ones already extracting (see `MAX_WORKERS`/`_slots` in
+ * `apps/api/app/services/extraction.py`) -- `position`/`total` come from
+ * `Library`'s own pass over the (unsorted, `created_at`-descending)
+ * document list, since extraction admission is FIFO and the API doesn't
+ * compute this itself. `null` for every other status (nothing to add
+ * beyond the cover badge). */
+function ExtractionStatus({
+  doc,
+  waitingPosition,
+  waitingTotal,
+}: {
+  doc: Document;
+  waitingPosition: number | undefined;
+  waitingTotal: number;
+}) {
+  if (doc.status === "extracting") {
+    const label = extractionStageLabel(doc.extract_stage, doc.extract_pct);
+    return (
+      <div className="library-item-progress library-item-progress-extraction" title={label}>
+        {doc.extract_pct != null && (
+          <div className="library-item-progress-track">
+            <div className="library-item-progress-fill" style={{ width: `${doc.extract_pct}%` }} />
+          </div>
+        )}
+        <span className="library-item-progress-label">{label}</span>
+      </div>
+    );
+  }
+  if (doc.status === "uploaded") {
+    return (
+      <div className="library-item-progress library-item-progress-waiting">
+        <span className="library-item-progress-label">
+          {waitingPosition != null ? `Waiting · ${waitingPosition} of ${waitingTotal}` : "Waiting"}
+        </span>
+      </div>
+    );
+  }
+  return null;
+}
+
 /** How often (while at least one document is still <100% generated) the
  * library re-polls `GET /docs/{id}/synthesis` for every open/ready doc.
  * `Reader.tsx` covers the currently-open doc more promptly via a debounced
@@ -198,9 +290,34 @@ export function Library({
     return <div className="library-empty">{emptyMessage}</div>;
   }
 
+  // Waiting-queue position ("Waiting · 12 of 54"): `documents` is in
+  // `created_at` DESC order (see `GET /api/docs`), and extraction admission
+  // is FIFO (the `_slots` semaphore in `apps/api/app/services/
+  // extraction.py`) -- the OLDEST upload goes first, so reversing the
+  // `uploaded`-status subset gives queue order (index 0 = next up). This is
+  // an approximation (a semaphore's wake order isn't a hard guarantee, and
+  // nothing here tracks the live scheduler) but close enough to be useful,
+  // and self-corrects on every extraction start/finish.
+  const waitingQueueOrder = documents.filter((d) => d.status === "uploaded").slice().reverse();
+  const waitingPositionById = new Map(waitingQueueOrder.map((d, i) => [d.id, i + 1]));
+
+  // Top-of-grid summary ("Extracting 4 · 54 waiting · 2 ready") -- hidden
+  // once nothing is pending (extracting + waiting), so it isn't permanent
+  // grid furniture once a library has caught up.
+  const extractingCount = documents.filter((d) => d.status === "extracting").length;
+  const waitingCount = waitingQueueOrder.length;
+  const readyCount = documents.filter((d) => d.status === "ready").length;
+  const pendingCount = extractingCount + waitingCount;
+
   return (
-    <div className="library">
-      {documents.map((doc) => {
+    <>
+      {pendingCount > 0 && (
+        <div className="library-summary">
+          Extracting {extractingCount} · {waitingCount} waiting · {readyCount} ready
+        </div>
+      )}
+      <div className="library">
+      {sortForGrid(documents).map((doc) => {
         const queueItem = generationQueueItem(generation, doc.id);
         return (
         <div
@@ -402,12 +519,18 @@ export function Library({
               <span className="library-item-format-badge">{doc.format === "epub" ? "EPUB" : "PDF"}</span>
             </div>
             <span className="library-item-meta">{libraryItemMeta(doc, engines)}</span>
+            <ExtractionStatus
+              doc={doc}
+              waitingPosition={waitingPositionById.get(doc.id)}
+              waitingTotal={waitingCount}
+            />
             {doc.status === "ready" && <ReadingProgressBar fraction={doc.reading_progress} finished={doc.finished} />}
             {doc.status === "ready" && <SynthesisProgressBar progress={synthesisProgress[doc.id]} />}
           </div>
         </div>
         );
       })}
-    </div>
+      </div>
+    </>
   );
 }
