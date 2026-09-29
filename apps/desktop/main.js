@@ -254,6 +254,10 @@ async function start() {
     }
 
     const win = createAppWindow();
+    // The HTTP cache (not storage/localStorage) can hold an index.html
+    // from an older release -- the api only started sending no-cache for
+    // it later -- and that would run the old UI against the new api.
+    await win.webContents.session.clearCache();
     await win.loadURL(APP_URL);
     win.show();
     if (splashWin && !splashWin.isDestroyed()) splashWin.destroy();

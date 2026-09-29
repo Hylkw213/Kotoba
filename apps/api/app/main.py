@@ -224,4 +224,8 @@ if STATIC_DIR.exists():
         candidate = STATIC_DIR / full_path
         if full_path and candidate.is_file():
             return FileResponse(candidate)
-        return FileResponse(STATIC_DIR / "index.html")
+        # index.html names the content-hashed bundles, so it must be
+        # revalidated: without this header a browser (or the desktop app's
+        # Electron cache) heuristically keeps an old copy and runs the
+        # previous release's JS against the new api.
+        return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
