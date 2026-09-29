@@ -5,23 +5,8 @@ engines:
   - id: kokoro
     display_name: Kokoro
     url: http://engine-kokoro:8101
-    # M12: five more independent Kokoro containers (docker-compose.yml),
-    # each its own process with its own prepare/synth locks (see
-    # engines/common/server.py) -- the whole point being that several
-    # replicas can each have a chunk genuinely on the GPU at once, where
-    # one process's own locks cap real concurrency at ~2 regardless of how
-    # many HTTP requests are fired at it. Internal-only (no host port
-    # mapping -- see docker-compose.yml's comment on why), reached over
-    # compose DNS. `url` above stays replica 0 and is untouched by this
-    # list -- see `EngineConfig.replica_urls`'s docstring in config.py for
-    # exactly how `EngineManager` treats the two together, and the
-    # `ENGINE_URL_KOKORO` / `ENGINE_URLS_KOKORO` env overrides.
-    replica_urls:
-      - http://engine-kokoro-2:8101
-      - http://engine-kokoro-3:8101
-      - http://engine-kokoro-4:8101
-      - http://engine-kokoro-5:8101
-      - http://engine-kokoro-6:8101
+    # One container. `replica_urls` (M12, see config.py) would add more,
+    # but nothing deploys a pool any more -- see ADR 11.
     coresident: true
     default_voice: af_heart
 

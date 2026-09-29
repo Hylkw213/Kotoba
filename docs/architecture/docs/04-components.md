@@ -14,9 +14,11 @@ The two pieces worth understanding first are the **Synthesis Scheduler**
 and the **Engine Manager**. The scheduler decides *what* should be
 synthesized, from a queue it recomputes every tick rather than stores
 (ADR 3). The engine manager decides *whether and where* it may run, under
-the three stacked GPU policies (ADR 10) and across the replica pool
-(ADR 11). Everything else in the container is ingestion, caching, the
-library lifecycle, or the HTTP surface over those.
+the three stacked GPU policies (ADR 10) and across the engine pool
+(ADR 11) — currently a pool of one Kokoro container, since the
+multi-replica deployment was removed while the pool-aware code stays.
+Everything else in the container is ingestion, caching, the library
+lifecycle, or the HTTP surface over those.
 
 ### Inside the reader
 

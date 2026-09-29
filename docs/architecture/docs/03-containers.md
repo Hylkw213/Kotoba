@@ -23,10 +23,12 @@ is what makes that safe.
 ### The engines
 
 Four engine containers, each speaking one shared HTTP contract implemented
-once (ADR 1). Only Kokoro runs by default, as a pool of six replicas
-(ADR 11); the heavier engines are started on demand and only one of them is
-ever resident at a time. Hume TADA is experimental and, as shipped, fails
-to load behind a gated model license — documented rather than removed.
+once (ADR 1). Only Kokoro runs by default, as a single container — the
+pool-aware code behind it (ADR 11) supports several replicas and still
+runs, just dormant against a pool of one in the current deployment; the
+heavier engines are started on demand and only one of them is ever
+resident at a time. Hume TADA is experimental and, as shipped, fails to
+load behind a gated model license — documented rather than removed.
 
 ### The stores
 

@@ -62,7 +62,7 @@ with the reason stated there.
 | `EngineComponents` | Inside an engine container; all but the backend is shared |
 | `Ingestion`, `Playback`, `BackgroundGeneration` | The three flows worth tracing end to end |
 | `SynthesisLoop` | One turn of the scheduler's loop, at component level |
-| `ProductionDeployment`, `DevelopmentDeployment` | Where it runs, and why the laptop can't |
+| `DevelopmentDeployment` | The one deployment environment modelled: the laptop edits, arch-server builds and tests |
 
 The decision records are the part with the longest shelf life. Diagrams go
 stale; "we tried `forkserver` and it still hung" does not.

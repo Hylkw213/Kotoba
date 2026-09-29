@@ -72,7 +72,7 @@ test("stack: prod/rocm -- adds -f compose.rocm.yml and VIDEO_GID/RENDER_GID", as
   assert.equal(opts.env.RENDER_GID, "989");
 });
 
-test("stack: dev mode -- project kotoba-dev-app, no -f flags, cwd=repoDir, ENGINE_URLS_KOKORO set", async () => {
+test("stack: dev mode -- project kotoba-dev-app, no -f flags, cwd=repoDir, no extra env", async () => {
   const run = recordingRun();
   const stack = createStack({
     docker: "docker",
@@ -86,7 +86,7 @@ test("stack: dev mode -- project kotoba-dev-app, no -f flags, cwd=repoDir, ENGIN
   const { args, opts } = run.calls[0];
   assert.deepEqual(args, ["compose", "-p", "kotoba-dev-app", "up", "-d", "--no-build", "api", "engine-kokoro"]);
   assert.equal(opts.cwd, "/repo");
-  assert.equal(opts.env.ENGINE_URLS_KOKORO, "http://engine-kokoro:8101");
+  assert.deepEqual(opts.env, {});
   // Dev mode must not invent KOTOBA_* compose vars -- the repo's own .env
   // and docker-compose.yml own that.
   assert.equal(opts.env.KOTOBA_VERSION, undefined);

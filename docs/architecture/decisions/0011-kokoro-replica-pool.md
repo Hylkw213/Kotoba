@@ -4,7 +4,12 @@ Date: 2026-09-25
 
 ## Status
 
-Accepted
+Accepted. **Deployment removed 2026-09-29**: the desktop app and the repo
+route both now run a single `engine-kokoro` container
+(`engine-kokoro-2..6`, `engines.yaml`'s `replica_urls`, `KOKORO_REPLICAS`
+and `ENGINE_URLS_KOKORO` are gone). The pool-aware code described below
+(`scheduler.py`, `engines.py`) is untouched and still runs — it just
+iterates over a pool of one now. See the CHANGELOG's 2026-09-29 entry.
 
 ## Context
 

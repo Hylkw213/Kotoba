@@ -67,13 +67,8 @@ function createStack({ docker, version, flavor, gpu = {}, paths, dev, repoDir, r
   }
 
   function composeEnv() {
-    if (dev) {
-      // Only this one Kokoro container, not engines.yaml's full replica
-      // pool -- matches the POC and docker-compose.yml's own comment on
-      // this var. Everything else (GPU overlay, GIDs) comes from the
-      // repo's own .env, untouched.
-      return { ENGINE_URLS_KOKORO: "http://engine-kokoro:8101" };
-    }
+    // Dev: everything (GPU overlay, GIDs) comes from the repo's own .env.
+    if (dev) return {};
     const env = {
       KOTOBA_VERSION: version,
       KOTOBA_FLAVOR: flavor,

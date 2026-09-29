@@ -50,8 +50,11 @@ on a CPU-only laptop, and `docker compose down` on close.
   checkout's stack (`kotoba`, `kotoba-install`, ...). Port 8000 is still
   shared, so the app refuses to start (with a clear message) if 8000 is
   taken.
-- **The repo workflow is unchanged.** `just up`, tests and `just deploy`
-  keep working as before. `install.sh` stays as the Linux/dev route.
+- **The repo route (`just up`) is unchanged** for development and for
+  engines beyond Kokoro. `install.sh` and the always-on server instance
+  (`just deploy`) do not survive this — once the desktop app is the
+  supported way to use Kotoba, users get the app and developers clone +
+  `just up` (see the CHANGELOG's 2026-09-29 entry).
 
 ## Architecture of `apps/desktop`
 
@@ -130,7 +133,6 @@ services:
       DATA_DIR: /data
       MODELS_DIR: /models
       HOST_HOME: ${KOTOBA_HOME}
-      ENGINE_URLS_KOKORO: http://engine-kokoro:8101
   engine-kokoro:
     image: ghcr.io/hylkw213/kotoba-kokoro:${KOTOBA_VERSION}-${KOTOBA_FLAVOR}
     volumes: ["${KOTOBA_MODELS_DIR}:/models"]

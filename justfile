@@ -18,10 +18,9 @@ build-base:
 doctor:
     ./scripts/doctor.sh
 
-# Bring up the api + Kokoro, then wait until http://localhost:8000 answers.
-# Runs `doctor` and the base-image build first. Kokoro runs as a pool of
-# KOKORO_REPLICAS containers (.env; 6 on a ROCm host -- the M12 pool
-# `just deploy` wants -- and 1 on CPU). See scripts/up.sh.
+# Bring up the api + Kokoro from source, then wait until
+# http://localhost:8000 answers. Runs `doctor` and the base-image build
+# first. The developer route; users run the desktop app. See scripts/up.sh.
 up:
     ./scripts/up.sh
 
@@ -115,24 +114,10 @@ diagrams-check:
         -v {{justfile_directory()}}/docs/architecture:/usr/local/structurizr \
         structurizr/structurizr validate -w /usr/local/structurizr/workspace.dsl
 
-# Deploy committed `main` to the Kotoba server (push over ssh + `just up`
-# there + health check). `just deploy -- --wake` wakes arch-server first;
-# `just deploy -- --status` just shows what's running. See
-# scripts/deploy.sh for the env overrides and README "Deploying to the
-# server".
-deploy *ARGS:
-    ./scripts/deploy.sh {{ARGS}}
-
-# Stop the stack on the server after pulling the library folder back to
-# this laptop (`just server-down -- --poweroff` also suspends it -- see
-# scripts/server-down.sh's header for why "poweroff" means suspend here).
-server-down *ARGS:
-    ./scripts/server-down.sh {{ARGS}}
-
 # Run any recipe on arch-server against a snapshot of this working tree
 # (uncommitted edits included) in the separate ~/aldea/Kotoba-dev checkout
 # there -- `just remote test`, `just remote contract`, `just remote e2e`.
-# The laptop is only an editor; see scripts/remote.sh and CLAUDE.md.
+# For a full suite on real hardware; see scripts/remote.sh and CLAUDE.md.
 remote *ARGS:
     ./scripts/remote.sh {{ARGS}}
 
@@ -146,56 +131,3 @@ remote-shell:
 # scripts/release-images.sh for --version/--only/--no-latest.
 release-images *ARGS:
     ./scripts/release-images.sh {{ARGS}}
-
-# Sync the ebook library folder laptop <-> server by hand (newer wins,
-# never deletes): `just library-sync push` or `just library-sync pull`.
-# deploy/server-down already do this for you.
-library-sync direction:
-    ./scripts/library-sync.sh {{direction}}
-
-# --- Kubernetes (minikube) -------------------------------------------
-# Run the whole stack on a local minikube cluster instead of compose —
-# see README.md's "Running on Kubernetes (minikube)" section. Stop the
-# compose stack first (`docker compose stop`): both paths want the same
-# GPU and host ports. `just k8s-up -- --with-tada --download-models`
-# passes flags through to scripts/minikube-up.sh.
-k8s-up *ARGS:
-    ./scripts/minikube-up.sh {{ARGS}}
-
-# Deletes the `audiobook` namespace; add `-- --delete-cluster` to also
-# `minikube delete` the whole cluster.
-k8s-down *ARGS:
-    ./scripts/minikube-down.sh {{ARGS}}
-
-# Tail logs for one deployment (api, engine-kokoro, engine-chatterbox,
-# engine-qwen3tts, engine-tada). Defaults to api.
-k8s-logs svc="api":
-    kubectl -n audiobook logs -f deployment/{{svc}}
-
-# End-to-end smoke test against the running k8s deployment (pods
-# Ready, GPU reachable inside engine-kokoro's Pod, upload -> synth ->
-# delete, plus the contract test over a port-forward).
-k8s-smoke:
-    ./scripts/k8s-smoke.sh
-
-# Print the fixed NodePort URL for the api Service.
-k8s-url:
-    @echo "http://$(minikube ip):30080"
-
-# Scale every engine Deployment to 0 replicas -- the fast "give the GPU
-# back" path for a shared/gaming machine (see README's "Sharing the GPU
-# with games" note). Frees VRAM immediately, no need to wait for
-# ENGINE_IDLE_UNLOAD_S. `api` stays up (it's CPU-only); only synthesis
-# stops working until `just k8s-gpu-resume`. engine-tada is scaled too if
-# it's deployed (`--with-tada`), ignored otherwise.
-k8s-gpu-free:
-    kubectl -n audiobook scale deployment engine-kokoro engine-chatterbox engine-qwen3tts --replicas=0
-    -kubectl -n audiobook scale deployment engine-tada --replicas=0
-
-# Undo `just k8s-gpu-free` -- scales the engine Deployments back to 1
-# replica. Pods restart cold (MIOpen cache is an ephemeral emptyDir — see
-# README), so the next `/load` on each engine pays the JIT warm-up cost
-# again.
-k8s-gpu-resume:
-    kubectl -n audiobook scale deployment engine-kokoro engine-chatterbox engine-qwen3tts --replicas=1
-    -kubectl -n audiobook scale deployment engine-tada --replicas=1

@@ -30,9 +30,6 @@ services:
       DATA_DIR: /data
       MODELS_DIR: /models
       HOST_HOME: ${KOTOBA_HOME}
-      # Only this one Kokoro container, not engines.yaml's full replica
-      # pool -- see docker-compose.yml's comment on the same var.
-      ENGINE_URLS_KOKORO: http://engine-kokoro:8101
   engine-kokoro:
     image: ghcr.io/hylkw213/kotoba-kokoro:${KOTOBA_VERSION}-${KOTOBA_FLAVOR}
     volumes:

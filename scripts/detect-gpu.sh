@@ -59,12 +59,5 @@ if [ "$MODE" = "gpu" ]; then
     echo "==> GPU device groups: video=$VIDEO_GID render=$RENDER_GID (written to .env)." >&2
 fi
 
-# How many Kokoro containers `just up` starts (engine-kokoro plus
-# engine-kokoro-2..N, see docker-compose.yml). Only written when absent, so
-# a hand-edited value survives: 6 on a GPU host (the M12 replica pool), 1
-# on CPU, where every extra replica is another full model in RAM.
-if ! grep -q '^KOKORO_REPLICAS=' .env; then
-    if [ "$MODE" = "gpu" ]; then set_env KOKORO_REPLICAS 6; else set_env KOKORO_REPLICAS 1; fi
-fi
 
 echo "$MODE"

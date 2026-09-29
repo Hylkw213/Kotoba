@@ -1,28 +1,25 @@
 ## Deployment and operations
 
-![](embed:ProductionDeployment)
-
-Production is Docker Compose on `arch-server`, deployed by pushing
-committed `main` from the laptop clone straight into the server's clone
-over ssh — the repository is private and the server holds no GitHub key.
-The server **suspends** rather than powers off: a real power-off, after
-sitting off for hours, sometimes failed to come back over Wake-on-LAN,
-while suspend keeps the NIC's standby power live and wakes in well under a
-minute. This is configured deliberately, to the point that a literal
-`poweroff` typed on the box is redirected to suspend.
+Kotoba ships as an Electron desktop app (ADR 25): one machine, Docker
+Compose driven by the app itself rather than by hand. `apps/desktop` pulls
+prebuilt `linux/amd64` images from GHCR (an API image and a Kokoro image,
+CPU or ROCm depending on whether `/dev/kfd` is present) and brings the
+stack up when the window opens, down when it closes — no background
+process, no tray icon, nothing started at login. Data lives per user,
+outside any repo checkout, at `~/.local/share/kotoba/data` and
+`~/.local/share/kotoba/models`. The repo route (`just up`, building images
+locally) still works for development and for engines beyond Kokoro.
 
 ![](embed:DevelopmentDeployment)
 
-The laptop is an editor. The separation is enforced by tooling rather than
-discipline (ADR 21): test recipes redirect themselves to the server, and a
-`PreToolUse` hook blocks bare test and compose commands locally. The
-server's *dev* checkout receives the working tree, uncommitted edits
-included; the *production* checkout only ever receives committed `main`.
-
-There is also a Kubernetes path (`k8s/`, minikube overlays) for running the
-same images under kustomize, with a shorter idle-unload window because no
-`amd.com/gpu` resource is requested and ROCm offers no k8s-level VRAM
-partitioning.
+The laptop is an editor: no GPU, and the api suite takes 10+ minutes
+there. Test and contract/smoke/e2e runs happen on `arch-server` instead
+(ADR 21, now build/test only) — the separation is enforced by tooling
+rather than discipline: test recipes redirect themselves to the server,
+and a `PreToolUse` hook blocks bare test and compose commands locally.
+`arch-server` is also where release images and packages are built
+(`scripts/release-images.sh`, `scripts/release-app.sh`) — its ROCm image
+is too large for hosted CI runners.
 
 ### Tests
 

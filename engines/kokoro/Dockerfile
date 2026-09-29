@@ -12,7 +12,7 @@ RUN pip install --no-cache-dir \
 
 # misaki's English G2P needs spaCy's en_core_web_sm and otherwise
 # downloads it on the first /load, into the container's own filesystem:
-# once per fresh container (every replica, after every rebuild), and a
+# once per fresh container (after every rebuild), and a
 # silent first-play failure wherever GitHub is unreachable. Baked in
 # here, so the download happens once at build time and fails loudly.
 # 3.8.0 matches the spacy 3.8.x that misaki pulls in.

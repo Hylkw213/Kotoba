@@ -2,6 +2,50 @@
 
 Notable changes, kept by hand. Newest entry first.
 
+## 2026-09-29 — docs/repo: strip everything superseded by the desktop app
+
+The Electron app (previous entry) is now the only way to use Kotoba, so
+the install/deploy surface it replaced comes out rather than living on as
+a second, unused path:
+
+- **Kubernetes/minikube** — `k8s/`, `scripts/minikube-up.sh`,
+  `scripts/minikube-down.sh`, `scripts/k8s-smoke.sh`, every `just k8s-*`
+  recipe. Was a way to test the compose stack under kustomize; nobody
+  runs Kotoba that way and it doubled the deployment surface for every
+  change.
+- **`scripts/start.sh`** — superseded by `scripts/up.sh` / `just up`.
+- **`spikes/clientside-speed/`** — the finished M7.0 spike that led to
+  ADR 9 (MediaSource playback). Its findings live in the ADR; the spike
+  code was reference material, not something run again.
+- **`install.sh`** — the `curl | bash` one-liner. Users get the desktop
+  app now; developers clone and `just up`.
+- **The always-on server instance** — `scripts/deploy.sh`,
+  `scripts/server-down.sh`, `scripts/library-sync.sh`, `just
+  deploy`/`server-down`/`library-sync`, the persistent `tailscale serve`
+  mapping, and the laptop<->server library-folder sync. There is no
+  "production" checkout of Kotoba anymore.
+
+**Kept**: `arch-server` as a build/test machine — `scripts/remote.sh` /
+`just remote <recipe>` (still how tests run, since the laptop has no GPU)
+and `scripts/release-images.sh` / `scripts/release-app.sh` (release
+builds still happen there, for the same reason deploys used to). `just
+up` / `just dev` / `scripts/up.sh` / `scripts/doctor.sh` are unchanged as
+the developer route. Chatterbox, Qwen3-TTS and TADA are unchanged
+(repo-only, not in the desktop app).
+
+**Also not removed, despite looking related**: the Kokoro replica-pool
+*code* (`apps/api/app/services/engines.py`, `scheduler.py`,
+`engines.yaml`'s `replica_urls`). Only the pool as *deployed* — the
+`engine-kokoro-2..6` containers, `KOKORO_REPLICAS`, `ENGINE_URLS_KOKORO`
+— goes away; the deployment now runs a single Kokoro container, which the
+pool-aware code handles the same as it always handled a pool of one. The
+code stays dormant rather than deleted so it isn't rewritten from scratch
+if a multi-replica deployment ever comes back.
+
+Docs updated to match: `README.md`, `CLAUDE.md`, `PROGRESS.md`,
+`docs/architecture/` (`workspace.dsl`, the prose docs, ADR 11 and ADR 21
+status notes), `docs/desktop-app-plan.md`.
+
 ## 2026-09-29 — desktop: Kotoba becomes an Electron app (in progress)
 
 `install.sh` + `just up` is a fine route for a developer or a server, but

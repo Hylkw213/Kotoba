@@ -31,6 +31,10 @@ all need no recovery path.
 
 ![](embed:BackgroundGeneration)
 
-The other half of the replica pool. Replica 0 stays reserved for whatever
-is playing; every other replica claims exactly one queued book and drains
-only that book to completion (ADR 11), in the order the user set (ADR 18).
+The other consumer of the engine pool (ADR 11), which shares an instance
+with playback rather than getting a dedicated replica in the current
+single-Kokoro-container deployment: a queued book claims the instance
+between priority and forward-fill work and drains to completion, in the
+order the user set (ADR 18). The pool-aware code still supports a replica
+per queued book if the deployment ever runs more than one Kokoro
+container again.

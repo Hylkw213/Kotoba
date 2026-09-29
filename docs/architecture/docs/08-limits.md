@@ -26,3 +26,8 @@ to be filed.
   element. Display only; the transport controls are correct.
 - **One queued book is drained by one replica.** Splitting a single book
   across idle replicas is possible and explicitly out of scope.
+- **The Kokoro engine pool (ADR 11) is deployed as a single container.**
+  The pool-aware scheduler/engine-manager code that once ran six replicas
+  is untouched and still runs — it just iterates over a pool of one now,
+  so background generation and playback share the same instance instead
+  of getting a dedicated replica each.

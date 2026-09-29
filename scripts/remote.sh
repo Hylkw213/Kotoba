@@ -14,16 +14,11 @@
 #   1. The working tree (tracked + untracked files, .gitignore respected --
 #      so uncommitted edits ARE included, node_modules/.venv/data are NOT)
 #      is mirrored to a *separate* dev checkout on the server,
-#      ~/aldea/Kotoba-dev, never the deployed ~/aldea/Kotoba (that one is
-#      only ever updated by scripts/deploy.sh from committed main).
+#      ~/aldea/Kotoba-dev.
 #   2. First time: deps are bootstrapped there (uv handles python on demand;
 #      `npm ci` for apps/web).
 #   3. `just <recipe>` runs there over ssh, output streamed back, exit code
 #      preserved.
-#
-# Don't run `up`/`dev`/`smoke` this way while the production stack is up on
-# the same box: both bind 127.0.0.1:8000/8101. `just deploy` is the path
-# for the real stack.
 #
 # Overridable via env:
 #   KOTOBA_SERVER          ssh host                      (default you@build-host)
@@ -39,7 +34,7 @@ DEV_DIR="${KOTOBA_SERVER_DEV_DIR:-aldea/Kotoba-dev}"
 MODE=run
 case "${1:-}" in
     -h|--help|"")
-        sed -n '2,31p' "$0"
+        sed -n '2,25p' "$0"
         exit 0
         ;;
     --shell) MODE=shell; shift ;;
@@ -49,7 +44,7 @@ esac
 ssh_server() { ssh -o BatchMode=yes -o ConnectTimeout=5 "$SERVER" "$@"; }
 
 if ! ssh_server true; then
-    echo "FAIL: cannot reach $SERVER over ssh (off? \`just deploy -- --wake\` wakes it)" >&2
+    echo "FAIL: cannot reach $SERVER over ssh (suspended? ~/aldea/tailscale/scripts/server-session.sh wakes it)" >&2
     exit 1
 fi
 

@@ -4,9 +4,8 @@
 #
 #     ./scripts/up.sh
 #
-# Starts the api plus KOKORO_REPLICAS Kokoro containers (from .env; set by
-# scripts/detect-gpu.sh to 6 on a ROCm host, 1 on CPU -- edit it to
-# change). The other engines are started separately, see README.
+# Starts the api plus one Kokoro container. The other engines are started
+# separately, see README.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -18,29 +17,7 @@ cd "$REPO_ROOT"
 echo "==> Building the shared engine base image (first run downloads torch; this is the slow part)"
 docker compose build engine-base
 
-REPLICAS=$(grep -E '^KOKORO_REPLICAS=' .env | tail -n1 | cut -d= -f2)
-case "$REPLICAS" in
-    [1-6]) ;;
-    *) echo "==> KOKORO_REPLICAS='$REPLICAS' in .env is not 1-6; using 1" >&2; REPLICAS=1 ;;
-esac
-
 SERVICES=(api engine-kokoro)
-URLS="http://engine-kokoro:8101"
-for i in $(seq 2 "$REPLICAS"); do
-    SERVICES+=("engine-kokoro-$i")
-    URLS="$URLS,http://engine-kokoro-$i:8101"
-done
-# Point the api at exactly the replicas we start (empty = engines.yaml's
-# full pool of 6). Replicas above the count that are still running from
-# an earlier, larger setting get stopped.
-if [ "$REPLICAS" -lt 6 ]; then
-    export ENGINE_URLS_KOKORO="$URLS"
-    EXTRA=()
-    for i in $(seq $((REPLICAS + 1)) 6); do [ "$i" -ge 2 ] && EXTRA+=("engine-kokoro-$i"); done
-    [ "${#EXTRA[@]}" -gt 0 ] && docker compose rm -sf "${EXTRA[@]}" >/dev/null 2>&1 || true
-else
-    export ENGINE_URLS_KOKORO=""
-fi
 
 echo "==> Starting ${SERVICES[*]}"
 docker compose up -d --build "${SERVICES[@]}"

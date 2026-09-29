@@ -14,13 +14,9 @@ anything touching engines or the GPU -- runs on `arch-server`:
   (uncommitted edits included, `.gitignore` respected) to the server's
   separate dev checkout `~/aldea/Kotoba-dev` and runs the recipe there,
   output streamed back. `just remote test` is the default "run the
-  tests" command; `just remote-shell` for poking around. Never run
-  `up`/`dev`/`smoke` this way while the production stack is up (same
-  ports) -- that's what `just deploy` is for.
-- The **production** instance is the other checkout, `~/aldea/Kotoba`,
-  updated only from committed `main` via `just deploy` (push over ssh +
-  `just up` + health check), stopped via `just server-down`. See README
-  "Deploying to the server".
+  tests" command; `just remote-shell` for poking around. Don't run
+  `up`/`dev`/`smoke` this way while something else on the server already
+  holds those ports.
 - This is enforced, not just advised: `just test` / `contract` / `e2e`
   redirect themselves to `just remote <recipe>` when `uname -n` isn't
   `arch-server` but `arch-server` resolves (`scripts/on-server.sh`; on
@@ -37,31 +33,27 @@ anything touching engines or the GPU -- runs on `arch-server`:
 ## Server power state: arch-server suspends, it doesn't power off
 
 `arch-server` spends most of its time either fully off (rare) or **suspended**
-(`systemctl suspend`, S3) — expect `just deploy`/`just remote <recipe>` to
-sometimes need to wake it first, and don't be surprised if it's unreachable
-between sessions.
+(`systemctl suspend`, S3) — expect `just remote <recipe>` to sometimes need
+to wake it first, and don't be surprised if it's unreachable between
+sessions.
 
-- **Wake it**: `just deploy -- --wake` (Wake-on-LAN, relayed via
-  `arch-homelab`, then deploys) — or, for an interactive session, run
+- **Wake it**: for an interactive session, run
   `~/aldea/tailscale/scripts/server-session.sh` from the laptop: wakes it,
   `ssh`es in, and asks (`[Y/n]`, Enter = yes) whether to suspend it again the
   moment that ssh session ends, however it ends.
-- **Stop it**: `just server-down -- --poweroff` stops the Kotoba stack, pulls
-  the library folder back to the laptop, then **suspends** the server —
-  despite the flag's name. This isn't a shortcut or a bug: `arch-server` is
-  deliberately configured (2026-09-25) so that suspend is the *only* way it
-  goes down — a literal `poweroff`/`halt`/`shutdown` typed on the box itself
-  gets silently redirected to suspend too (wrapper scripts + masked systemd
-  units, see `~/aldea/tailscale/scripts/server-disable-poweroff.sh`), because
-  a real power-off, after sitting off for many hours, sometimes failed to
-  come back with Wake-on-LAN — suspend keeps the NIC's standby power live the
+- `arch-server` is deliberately configured (2026-09-25) so that suspend is
+  the *only* way it goes down — a literal `poweroff`/`halt`/`shutdown`
+  typed on the box itself gets silently redirected to suspend too (wrapper
+  scripts + masked systemd units, see
+  `~/aldea/tailscale/scripts/server-disable-poweroff.sh`), because a real
+  power-off, after sitting off for many hours, sometimes failed to come
+  back with Wake-on-LAN — suspend keeps the NIC's standby power live the
   whole time and wakes in well under a minute. `sudo systemctl poweroff`
   needs a password now (only `reboot`/`suspend` are passwordless); don't
   "fix" this by adding it back.
 - **Full story, troubleshooting, and every other tailnet/WoL detail**:
   `~/aldea/tailscale/README.md` (a separate repo/machine's docs, not
-  checked into this one) — read it before changing anything in
-  `scripts/server-down.sh`, `scripts/deploy.sh`, or any script under
+  checked into this one) — read it before changing anything under
   `~/aldea/tailscale/scripts/`. That repo may have its own uncommitted,
   in-flight edits from a concurrent session; check `git status` there before
   touching any file in it.
@@ -193,12 +185,11 @@ and cancelling the app task once enough events have been seen — use it
   `compose.gpu.yml`. `scripts/detect-gpu.sh` checks for `/dev/kfd` and
   automatically includes the overlay (via `COMPOSE_FILE` in `.env`) on a ROCm
   host, or omits it on CPU-only machines. It also writes the host's
-  `VIDEO_GID`/`RENDER_GID` (read by the overlay's `group_add`) and, if
-  absent, `KOKORO_REPLICAS` (6 on GPU, 1 on CPU) into `.env`.
+  `VIDEO_GID`/`RENDER_GID` (read by the overlay's `group_add`) into `.env`.
 - `engine-base` (compose profile `build`) builds the shared
   `audiobook-engine-base` image; `just build-base` runs it, and `just up`
-  (`scripts/up.sh`: `scripts/doctor.sh` preflight, base build, start
-  `KOKORO_REPLICAS` Kokoro containers, wait for `/api/health`) builds it
+  (`scripts/up.sh`: `scripts/doctor.sh` preflight, base build, start the
+  Kokoro container, wait for `/api/health`) builds it
   too -- compose itself has no "build this other image first" primitive.
 - All ports are bound to `127.0.0.1` — no auth, single-user assumption per
   the plan.

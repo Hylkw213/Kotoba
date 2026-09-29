@@ -13,10 +13,11 @@ Supersedes the Web Audio scheduling half of ADR 8 for live playback.
 The original player decoded each chunk to an `AudioBuffer` and scheduled an
 `AudioBufferSourceNode` per chunk by hand, chaining them end to end. That
 design forced playback speed to be done in JavaScript, and a spike
-(`spikes/clientside-speed/`) measured a WSOLA/soundtouch stretcher against
-ffmpeg's `atempo`: in a real A/B it sounded warbly and robotic. A media
-element's own `playbackRate` uses the browser's native stretcher — but only
-a media element gets that.
+(`spikes/clientside-speed/`, removed 2026-09-29 once its finding was
+folded in here) measured a WSOLA/soundtouch stretcher against ffmpeg's
+`atempo`: in a real A/B it sounded warbly and robotic. A media element's
+own `playbackRate` uses the browser's native stretcher — but only a media
+element gets that.
 
 ## Decision
 
@@ -43,5 +44,6 @@ player read.
 
 ## Source
 
-`apps/web/src/player/MediaElementEngine.ts`, `apps/web/src/player/Prefetcher.ts`,
-`spikes/clientside-speed/FINDINGS.md`
+`apps/web/src/player/MediaElementEngine.ts`, `apps/web/src/player/Prefetcher.ts`.
+The spike that informed this (`spikes/clientside-speed/FINDINGS.md`) was
+removed 2026-09-29; its finding is captured above.

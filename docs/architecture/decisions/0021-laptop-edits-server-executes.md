@@ -4,7 +4,14 @@ Date: 2026-09-21
 
 ## Status
 
-Accepted
+Accepted. **Superseded 2026-09-29** for the "executes" half: Kotoba itself
+runs entirely on one machine now, via the Electron desktop app (ADR 25) or
+`just up` — there is no longer a production instance on `arch-server` to
+deploy to. `arch-server` remains optional infrastructure for the two
+things a laptop genuinely can't do: a full test run (`just remote
+<recipe>`, since the laptop has no GPU) and building release images/packages.
+The mechanism below (the redirect + `PreToolUse` hook) is otherwise
+unchanged.
 
 ## Context
 
@@ -38,5 +45,6 @@ when the hostname is wrong, and a `PreToolUse` hook blocks bare `pytest`,
 
 ## Source
 
-`scripts/on-server.sh`, `scripts/remote.sh`, `scripts/deploy.sh`,
-`.claude/settings.json`, `CLAUDE.md`
+`scripts/on-server.sh`, `scripts/remote.sh`, `.claude/settings.json`,
+`CLAUDE.md` (`scripts/deploy.sh`, referenced when this was written, was
+removed 2026-09-29 along with the production instance it deployed to)

@@ -65,57 +65,22 @@ runs on the CPU — the default voice, Kokoro, works that way but slowly.
 **Updating**: install the new AppImage/deb/pacman over the old one; your
 data isn't touched.
 
-### From source (developers / servers)
+### From source (developers)
 
-For running Kotoba on a server, developing it, or using engines beyond
-Kokoro (Chatterbox, Qwen3-TTS), install it as a repo and run it with
-`just` instead.
-
-#### Arch Linux
+For developing Kotoba, or using engines beyond Kokoro (Chatterbox,
+Qwen3-TTS), clone the repo and run it with `just` instead — see
+`CLAUDE.md` for day-to-day conventions.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Hylkw213/Kotoba/main/install.sh | bash
-```
-
-Then open **http://localhost:8000**. Run the same command again to update.
-
-The installer ([`install.sh`](install.sh), short enough to read first)
-does the following:
-
-- installs whatever is missing of `docker`, `docker-compose`,
-  `docker-buildx`, `just` and `git` with pacman;
-- enables Docker and adds you to the `docker` group;
-- clones Kotoba into `~/Kotoba` (set `KOTOBA_DIR` for somewhere else);
-- builds and starts it.
-
-It asks for your sudo password only when it has something to install.
-
-While the repo is private, `curl` can't fetch the script. If you have
-access, clone over ssh and run the installer from the clone instead:
-
-```sh
-git clone git@github.com:Hylkw213/Kotoba.git ~/Kotoba && ~/Kotoba/install.sh
-```
-
-<details>
-<summary>Or step by step, by hand</summary>
-
-```sh
-# 1. Install Docker, Compose, Buildx, just and git
 sudo pacman -S --needed docker docker-compose docker-buildx just git
-
-# 2. Start Docker and let your user run it without sudo
 sudo systemctl enable --now docker
 sudo usermod -aG docker $USER
 newgrp docker          # or log out and back in
 
-# 3. Get Kotoba and start it
 git clone https://github.com/Hylkw213/Kotoba.git
 cd Kotoba
 just up
 ```
-
-</details>
 
 The first `just up` takes 10-30 minutes because it builds the images:
 about 21 GB with an AMD GPU, a few GB without one. After that it starts
@@ -149,9 +114,8 @@ data models` first.
 
 Not tested yet. Any Linux with Docker Engine, the Compose v2 plugin and
 [`just`](https://github.com/casey/just) should work. Install those and git
-with your package manager, then run the same one-liner: it only uses
-pacman when something is missing, and otherwise does the rest the same
-way. On Debian/Ubuntu that means Docker from
+with your package manager, then `git clone` + `just up` as above. On
+Debian/Ubuntu that means Docker from
 https://docs.docker.com/engine/install/ and `sudo apt install just`. No
 `just`? Then `./scripts/up.sh` does the same as `just up`.
 
@@ -162,9 +126,8 @@ In this order:
 - **Checks the host** (`just doctor`, which you can also run on its own) and
   stops with a fix-it hint if Docker, Compose, permissions, disk or ports
   aren't right.
-- **Configures `.env`**: GPU or CPU mode, your GPU device groups, and how
-  many Kokoro containers to run (6 on a GPU, 1 on CPU). All of this is
-  detected automatically.
+- **Configures `.env`**: GPU or CPU mode and your GPU device groups. All of
+  this is detected automatically.
 - **Builds the images.** The first build downloads torch: about 21 GB of
   image with a GPU, a few GB on CPU. Allow 10-30 minutes, depending on
   your connection. Later runs reuse the cache.
@@ -451,58 +414,13 @@ image rebuild.
   containers is root-owned; if deletions fail due to permission errors,
   run `sudo just prune --yes` or `docker compose exec api sh -c 'rm -rf /data/docs/<id>'`.
 
-## Deploying to the server
-
-The "production" instance runs on `arch-server` (an always-off-when-idle
-box on the tailnet) from a clone at `~/aldea/Kotoba`. The GitHub repo is
-private and the server has no GitHub key, so deploys **push from your
-laptop clone straight to the server's clone** over ssh (its repo has
-`receive.denyCurrentBranch=updateInstead`, so the push also updates the
-checked-out worktree), then run `just up` there:
-
-```sh
-just deploy               # push committed main + `just up` on the server + health check
-just deploy -- --wake     # same, but Wake-on-LAN the server first (relayed via arch-homelab)
-just deploy -- --no-up    # push only
-just deploy -- --status   # last commit, `docker compose ps`, `tailscale serve status`
-```
-
-`scripts/deploy.sh` is what the recipe runs; host, repo path, tailnet URL
-and wake command are overridable via `KOTOBA_SERVER`, `KOTOBA_SERVER_DIR`,
-`KOTOBA_SERVER_URL` and `KOTOBA_WAKE_CMD` (see its header). Only the
-committed `main` is deployed — the script warns about uncommitted changes
-and refuses to run from another branch.
-
-Stopping is the mirror image:
-
-```sh
-just server-down                 # `just down` on the server (stack off, box stays on)
-just server-down -- --poweroff   # ...and suspend the server (see below)
-```
-
-`--poweroff` is a misnomer kept for muscle memory: as of 2026-09-25
-`arch-server` is deliberately set up to **suspend** (`systemctl suspend`,
-S3) rather than actually power off, on every path — including a literal
-`poweroff` typed on the box itself, which now gets silently redirected. A
-real power-off, after sitting off for many hours, sometimes didn't come
-back with Wake-on-LAN; suspend keeps the NIC's standby power live the whole
-time, wakes in well under a minute, and still cuts draw to a few watts.
-`scripts/server-down.sh` hands off to the tailscale repo's own
-`server-sleep.sh` for this rather than calling `systemctl` itself — see
-`~/aldea/tailscale/README.md`'s "Sleeping arch-server instead of shutting
-it down" section for the full story (and why suspending needs its own
-care: `systemctl suspend` blocks until the machine *wakes back up*, so
-that script detaches it from the ssh connection rather than waiting on it).
-`just deploy -- --wake` wakes it from either state.
-
-### Running tests and workloads on the server
+## Running tests on arch-server
 
 `just remote <recipe>` runs any recipe on `arch-server` against a snapshot
 of your current working tree (uncommitted changes included; `.gitignore`
-respected, so no `node_modules`/`.venv`/`data`), in a separate dev
-checkout `~/aldea/Kotoba-dev` there -- production in `~/aldea/Kotoba` is
-never touched. First run bootstraps `apps/web`'s `npm ci`; `uv` handles
-the Python side on demand.
+respected, so no `node_modules`/`.venv`/`data`), in a dev checkout
+`~/aldea/Kotoba-dev` there. First run bootstraps `apps/web`'s `npm ci`;
+`uv` handles the Python side on demand.
 
 ```sh
 just remote test        # full suite on the server (~3 min vs 10+ on the laptop)
@@ -514,27 +432,28 @@ The server needs `ffmpeg` (else the audio tests *skip*), `nodejs`+`npm`
 (web tests) and `rsync` (exact incremental mirror; without it a tar
 snapshot is used and stale files aren't removed):
 `sudo pacman -S --needed nodejs npm ffmpeg rsync`. Don't run
-`up`/`dev`/`smoke` through `just remote` while the production stack is up
--- both bind `127.0.0.1:8000`/`:8101`.
+`up`/`dev`/`smoke` through `just remote` while something else already
+holds `127.0.0.1:8000`/`:8101` on the server.
 
-### Library folder: where the books live and how they stay in sync
+`arch-server` is also where release builds run
+(`scripts/release-images.sh`, `scripts/release-app.sh`) — see `CLAUDE.md`
+and `docs/desktop-app-plan.md`. See CLAUDE.md's "Server power state"
+section for waking it if it's suspended.
 
-The Library tab (Settings → "Library folder path") scans a folder on the
-**machine running the api** — on the server that's the server's own disk,
-not your laptop's. The api container bind-mounts that machine's `$HOME`
-read-write at the same path (`docker-compose.yml` — read-write so the
-recycle bin below can actually remove a purged book's file), so any path
-under the server's home works with no `.env` change; the scan walks it
-recursively for `*.pdf` / `*.epub` (other formats and the KOReader `.sdr`
-sidecar folders are ignored) and imports each as a Library document. It
-runs once at api startup and on the Library tab's **Rescan folder**
-button — there's no file watcher. Syncs are serialized and a book is
-imported exactly once per `library_book_id` (a sync also removes any
-duplicate imports it finds). Extraction results live in `data/docs/<id>/`
-and are never redone unless you press a book's ↻; at most 4 books extract
-at a time, the rest show as **queued**, and anything that was
-mid-extraction when the api stopped is re-queued automatically on the
-next start.
+## Library folder
+
+The Library tab (Settings → "Library folder path") scans a folder on your
+machine for `*.pdf`/`*.epub` (other formats and KOReader's `.sdr` sidecar
+folders are ignored) and imports each as a Library document — the api
+container bind-mounts your home directory read-write (`docker-compose.yml`),
+so any path under it works with no `.env` change. It runs once at api
+startup and on the Library tab's **Rescan folder** button — there's no
+file watcher. Syncs are serialized and a book is imported exactly once per
+`library_book_id` (a sync also removes any duplicate imports it finds).
+Extraction results live in `data/docs/<id>/` and are never redone unless
+you press a book's ↻; at most 4 books extract at a time, the rest show as
+**queued**, and anything that was mid-extraction when the api stopped is
+re-queued automatically on the next start.
 
 Deleting a document (either tab) moves it to the **Trash** tab instead of
 removing it right away — a document's own ✕ button, and `DELETE
@@ -545,374 +464,6 @@ DB rows, `data/docs/<id>/`, and, for a Library book, the source file
 itself off disk. A deleted Library book stays out of future syncs
 (`library_ignored`) whether or not it's actually been purged yet, and
 Restore un-ignores it too.
-
-The books themselves (and their KOReader sidecars) are kept on the laptop
-at `~/aldea/library`, mirrored to `~/aldea/library` on the server, and the
-Settings path on the server is `/home/you/aldea/library`. The
-deploy/shutdown scripts keep the two copies identical:
-
-- `just deploy` **pushes** laptop → server before `just up`, so new books
-  are there when the api's startup sync runs.
-- `just server-down` **pulls** server → laptop before stopping the stack,
-  so anything added on the server side comes back.
-- `just library-sync push|pull` runs either direction by hand.
-
-Rules: the newer copy of a file wins, and nothing is ever deleted on
-either side (delete on both if you really want a book gone). It uses
-`rsync -au` when the server has `rsync`, otherwise a `tar
---keep-newer-files` pipe over ssh — same semantics, just re-streams the
-whole folder (~250 MB, a few seconds on the LAN). `sudo pacman -S rsync`
-on the server makes it incremental. Skip the sync with `--no-library` on
-either script; change folders with `KOTOBA_LIBRARY_DIR` (laptop) and
-`KOTOBA_SERVER_LIBRARY_DIR` (server, relative to its `$HOME`).
-
-The stack binds to `127.0.0.1` on the server as usual; it's reachable from
-the tailnet at **https://build-host.example.ts.net/** via a persistent
-Tailscale Serve (`tailscale serve --bg --https=443 http://127.0.0.1:8000`).
-Serve is tailnet-only — **Funnel is deliberately off** and should stay off
-(the app has no auth). The deploy script warns if the Serve mapping is
-missing. First-time server prerequisites (docker, compose, just, uv,
-`docker` group, ROCm device access, `updateInstead` on the repo) are
-documented in `~/aldea/tailscale/README.md`, "Kotoba on arch-server".
-
-## Running on Kubernetes (minikube)
-
-Everything above runs on `docker compose`. The same stack also runs on a
-local single-node minikube cluster (`k8s/`) — useful for testing the app
-the way it'd run on a real cluster, without changing anything about the
-compose path (`just up` keeps working exactly as documented above).
-
-**Compose and k8s must not run the GPU engines at the same time** — both
-want the same `/dev/kfd`/`/dev/dri` and, for Kokoro specifically, the same
-host port. Before `just k8s-up`, stop compose: `docker compose stop` (or
-`just down`). Bring compose back with `docker compose up -d api
-engine-kokoro engine-chatterbox engine-qwen3tts` (or `just up`) when
-you're done with k8s.
-
-### Prerequisites
-
-- Docker images already built on the host (`just build-base && docker
-  compose build`, or however you normally build) — `just k8s-up` loads
-  *existing* images into the cluster, it doesn't build them.
-- `minikube` and `kubectl` — `just k8s-up` installs both as user binaries
-  into `~/.local/bin` (no sudo) the first time, pinned to specific
-  versions with checksum verification. `kubectl kustomize` is used for
-  manifest rendering, so no separate `kustomize` binary is needed.
-- The same ROCm-capable AMD GPU + kernel driver compose already needs.
-
-### Bring it up
-
-```sh
-docker compose stop                  # free the GPU + ports for k8s
-just k8s-up                          # core stack: api + kokoro/chatterbox/qwen3tts
-just k8s-up -- --with-tada           # also deploy engine-tada (experimental)
-just k8s-up -- --download-models     # also run the model-prefetch Jobs (fresh cluster, empty ./models)
-```
-
-`scripts/minikube-up.sh` is idempotent: `minikube start --driver=docker
---container-runtime=docker --cpus=12 --memory=24g --disk-size=120g --mount
---mount-string="<repo>:/repo"` brings the repo's `./data`, `./models`, and
-`./samples` into the node at `/repo/*` (one mount covers all three), then
-it verifies `/dev/kfd`/`/dev/dri` are visible inside the node and fails
-loudly if not, `minikube image load`s the already-built images (skipping
-any already present, ~30 GB the first time — it prints progress), and
-applies `k8s/overlays/minikube` (or `k8s/overlays/minikube-tada`) via
-`kubectl apply -k`.
-
-Reach the UI:
-
-```sh
-kubectl port-forward -n audiobook svc/api 8000:8000   # http://localhost:8000, same as compose
-# or, the fixed NodePort:
-just k8s-url                                          # prints http://$(minikube ip):30080
-```
-
-Other recipes: `just k8s-logs [deployment]` (default `api`), `just
-k8s-smoke` (see below), `just k8s-down` (deletes the `audiobook` namespace,
-leaves the cluster running — add `-- --delete-cluster` to `minikube
-delete` it entirely).
-
-### How manifests are laid out
-
-```
-k8s/base/                    namespace, api Deployment+Service, one
-                              Deployment+Service per verified engine
-                              (kokoro/chatterbox/qwen3tts)
-k8s/base/engines/tada/        engine-tada, its own kustomization — NOT in
-                              k8s/base/kustomization.yaml's resource list,
-                              mirrors compose's `experimental` profile
-k8s/base/jobs/                model-prefetch Jobs (one per engine, same
-                              split as scripts/download-models.sh) — not
-                              applied by default
-k8s/overlays/minikube/        = base, as-is (the default `just k8s-up` target)
-k8s/overlays/minikube-tada/   = minikube overlay + engine-tada
-```
-
-Design choices worth knowing about:
-
-- **hostPath volumes directly, no PV/PVC.** A single-node cluster with one
-  producer and one consumer per path gets nothing from the extra
-  indirection of a PersistentVolume/PersistentVolumeClaim pair — every
-  Deployment just mounts `hostPath: /repo/data` or `/repo/models`
-  (`DirectoryOrCreate`), the same directories compose bind-mounts.
-- **No AMD device plugin — `privileged: true` instead, deliberately, so
-  the GPU stays shared.** minikube's docker-driver node container itself
-  runs `--privileged`, and a `--privileged docker run` on this host sees
-  `/dev/kfd` and `/dev/dri` with no extra flags (verified directly:
-  `docker run --rm --privileged alpine ls -l /dev/kfd /dev/dri`). A
-  `privileged: true` engine Pod inherits that the same way, so no device
-  plugin, no explicit `/dev/kfd`/`/dev/dri` volume mount, and — this is
-  intentional, not just simplicity — **no `amd.com/gpu` resource request
-  or limit anywhere in `k8s/base/engines/*.yaml`.** ROCm has no
-  k8s-level GPU partitioning/isolation primitive the way Kubernetes'
-  device-plugin resource model implies; requesting a device resource
-  would only make the *scheduler* pretend it can allocate/exclude access
-  to the GPU, when in reality every process on the host (including a game
-  running directly on the host, outside k8s entirely) shares the one
-  physical device cooperatively regardless of what k8s thinks. Since this
-  machine's GPU is also used for gaming while the app runs, hostPath-style
-  shared access — no resource accounting, nothing that could look like an
-  exclusive claim — is the correct model here, not a limitation to fix
-  later. See "Sharing the GPU with games" below for the practical
-  consequences and controls. `group_add: ["983","987"]` becomes
-  `securityContext.supplementalGroups`, `shm_size: 8g` becomes an
-  `emptyDir{medium: Memory, sizeLimit: 8Gi}` at `/dev/shm`, and the rest of
-  `x-engine-common`'s env vars are copied onto each engine container verbatim.
-- **`ENGINE_URL_<ID>` env overrides, not the baked-in `engines.yaml`.**
-  `apps/api/app/config.py::load_engine_configs` already supports
-  overriding each engine's URL via env var — the api Deployment sets all
-  four, pointing at the in-namespace Service DNS names
-  (`http://engine-kokoro:8101`, etc.) — so nothing in `apps/api/app/**`
-  needed to change for k8s at all. (They happen to equal the hostnames
-  already in `engines.yaml`, since Service names mirror compose's service
-  names, but the override makes that coincidental, not load-bearing.)
-- **`strategy: Recreate`, not `RollingUpdate`, everywhere.** The api
-  Deployment owns a single hostPath-backed SQLite file two Pods must never
-  write concurrently; the engine Deployments own the GPU, which only one
-  Pod can hold at a time. Both cases want the old Pod fully gone before
-  the new one starts.
-- **`imagePullPolicy: Never` everywhere.** Images are preloaded via
-  `minikube image load` — there's no registry involved and no in-cluster
-  build step.
-- **`ENGINE_IDLE_UNLOAD_S=300` in this overlay, not compose's `900`
-  default.** `k8s/overlays/minikube/patches/idle-unload-*.yaml` turns it
-  down for all three core engines (and `minikube-tada`'s
-  `idle-unload-tada.yaml` for TADA) via a strategic-merge patch on each
-  engine Deployment's `env`. See "Sharing the GPU with games" below.
-- **MIOpen kernel-search cache is an ephemeral `emptyDir`, not persisted.**
-  Compose has a named `miopen_cache` volume that survives container
-  recreation; the k8s manifests don't carry an equivalent, so a Pod
-  restart re-pays the JIT kernel-search cost on next load (see the
-  Troubleshooting section's "first GPU synth is slow" note above — the
-  first `/load` after any engine Pod restart will be slow again).
-
-### Iterating
-
-Rebuilding an image on the host doesn't automatically reach the cluster —
-reload and restart it:
-
-```sh
-docker compose build api                     # or engine-kokoro, etc.
-minikube image load audiobook-api:latest
-kubectl -n audiobook rollout restart deployment/api
-```
-
-(`just k8s-up -- --skip-images` re-applies manifests without touching
-images at all, for quick YAML-only iteration.)
-
-### Model download as a Job
-
-For a cluster whose `./models` is genuinely empty (this host's `./models`
-already has everything, so this isn't needed here, but the whole point of
-"fully containerised from start to end" is that it doesn't have to be):
-`just k8s-up -- --download-models` runs `k8s/base/jobs/download-models.yaml`
-— one `batch/v1` Job per engine, each using that engine's own image so
-`python -m common.prefetch` (see `engines/common/prefetch.py`) sees the
-packages it actually needs, writing into the same `models` hostPath every
-Deployment mounts. `engine-tada`'s prefetch (`download-models-tada.yaml`)
-is opt-in via `--with-tada`, same as compose's script.
-
-### Sharing the GPU with games
-
-This deployment assumes the GPU is *not* dedicated to the app — the same
-machine games on it while `just k8s-up` is running. Nothing here reserves
-the device (see "No AMD device plugin" above); the controls available are
-cooperative, not exclusive:
-
-- **VRAM held per engine, once loaded:** Kokoro < 1 GB, Chatterbox
-  ~3.5 GB, Qwen3-TTS ~4.5 GB. Idle (nothing ever `/load`ed, or after an
-  idle-unload/scale-to-0), an engine Pod holds ~0 VRAM of its own — what
-  `/sys/class/drm/card1/device/mem_info_vram_used` reports at that point
-  is other processes' usage (desktop compositor, a game, etc.), not this
-  app's.
-- **Idle-unload reclaims VRAM automatically after 300s.** Every engine
-  container runs its own idle watchdog
-  (`engines/common/server.py::_EngineState._idle_watchdog`, reading
-  `ENGINE_IDLE_UNLOAD_S`) that calls the backend's `unload()` — which
-  frees the model and calls `torch.cuda.empty_cache()` — after that many
-  idle seconds since the last `/synthesize` call. This overlay sets it to
-  `300` (5 min) instead of compose's `900` default, so VRAM comes back
-  faster when you switch to a game. **Verified finding, worth flagging to
-  whoever owns `apps/api`/`engines`:** despite Kokoro being
-  `coresident: true` in `apps/api/app/engines.yaml` and a code comment
-  elsewhere describing coresident engines as unload-exempt, nothing in
-  `engines/common/server.py` actually special-cases `coresident` — that
-  flag is consulted only by the API's own arbitration logic
-  (`apps/api/app/services/engines.py`, deciding which *other* engine to
-  evict when switching), never inside the engine container's own idle
-  watchdog. In practice Kokoro unloads on idle exactly like every other
-  engine (confirmed: `_touch()` — the only thing that resets the idle
-  clock — is called from `/synthesize` and post-load, never from
-  `/health`, so periodic health polling does not keep it warm either).
-  This doc doesn't change that behavior (out of scope here — no
-  `apps/api/app/**` or `engines/**` edits); noted so it doesn't quietly
-  become "assumed exempt" when it isn't in the current code.
-- **Fast, immediate "give the GPU back":**
-  ```sh
-  just k8s-gpu-free      # scales engine-kokoro/chatterbox/qwen3tts (+tada) to 0 replicas
-  just k8s-gpu-resume    # scales them back to 1
-  ```
-  or by hand: `kubectl scale deploy/engine-kokoro --replicas=0 -n
-  audiobook` (and similarly per engine). This is immediate — no need to
-  wait out the 300s idle window — and drops VRAM back to baseline because
-  the Pod (and its ROCm context) is gone entirely, not just idled. `api`
-  stays up throughout (it's CPU-only); the reader UI keeps working, only
-  synthesis fails until you `k8s-gpu-resume`. **Verified on this host**:
-  see "Verification (this run)" below for the before/after
-  `mem_info_vram_used` numbers.
-- **What this does *not* solve: compute contention while synthesis is
-  actually running.** Idle-unload and scale-to-0 only help when nothing
-  is being synthesized. A chunk actively generating on the GPU competes
-  for the same shading/compute units a game is using and will cost frame
-  rate for as long as that one `/synthesize` call runs (seconds, not
-  idle-watchdog-scale minutes) — there's no k8s-level fix for that
-  (cooperative scheduling only, per the "No AMD device plugin" note
-  above). A "pause synthesis" control in the app itself would be the
-  right fix and is being added separately (another agent's scope, not
-  this k8s work) — until then, `just k8s-gpu-free` is the blunt
-  workaround if a game is about to start and you don't want any chance of
-  a background chunk generating mid-session.
-
-### Verification (this run)
-
-Verified end to end on this host — compose stopped first
-(`docker compose stop`), restored after
-(`docker compose up -d api engine-kokoro engine-chatterbox
-engine-qwen3tts`). Real output, not a rehearsed happy path — one real
-issue was hit and fixed along the way (see the CoreDNS note below).
-
-- **`just k8s-up` from a stopped cluster**: minikube started clean
-  (`--cpus=12 --memory=24g --disk-size=120g --mount
-  --mount-string=<repo>:/repo`), `/dev/kfd`+`/dev/dri` confirmed visible
-  in the node, all four images loaded (`audiobook-api` 21s,
-  `audiobook-engine-kokoro` 1m25s, `-chatterbox` 2m14s, `-qwen3tts`
-  4m08s — later ones faster per GB thanks to shared base layers already
-  present), manifests applied, and all four Deployments reached
-  `Running`/`1/1 Ready`:
-  ```
-  NAME                                 READY   STATUS    RESTARTS   AGE
-  api-795f578f55-nwhbt                 1/1     Running   0          41s
-  engine-chatterbox-7bf4b47865-69jxc   1/1     Running   0          41s
-  engine-kokoro-6df4997bf6-vgf9v       1/1     Running   0          41s
-  engine-qwen3tts-7fdd4bf558-zwhps     1/1     Running   0          41s
-  ```
-- **Found and fixed: broken external DNS inside the cluster.** The first
-  `scripts/k8s-smoke.sh` run failed at `POST /load` on Kokoro —
-  `misaki`'s load path hits `raw.githubusercontent.com` and that lookup
-  hard-failed (`NameResolutionError`). Root cause, confirmed by hand:
-  minikube's node `/etc/resolv.conf` points at the docker-embedded
-  resolver for the `minikube` network (`192.168.49.1`), which SERVFAILed
-  on *every* external hostname on this host (`google.com` included) even
-  though the host itself resolves fine and the same node can resolve
-  everything correctly by querying a public resolver directly
-  (`nslookup raw.githubusercontent.com 8.8.8.8` worked from `minikube
-  ssh`). Likely a docker-embedded-DNS-vs-systemd-resolved interaction
-  specific to this host's `resolv.conf` setup, not a minikube bug per
-  se. `scripts/minikube-up.sh` now detects this (`minikube ssh --
-  getent hosts raw.githubusercontent.com`) on every run and, only if it's
-  actually broken, patches `kube-system/coredns`'s Corefile to `forward .
-  1.1.1.1 1.0.0.1 8.8.8.8` instead of `/etc/resolv.conf` and restarts
-  CoreDNS — a no-op on a host where this isn't an issue. After the patch,
-  `kubectl exec` into the Kokoro pod confirmed
-  `socket.gethostbyname('raw.githubusercontent.com')` resolves, and the
-  smoke test's `/load` succeeded on the next run.
-- **`scripts/k8s-smoke.sh`, full run, real output:**
-  ```
-  ==> GET /api/health
-  {"status":"ok","engines":{"kokoro":"error","chatterbox":"ready","qwen3tts":"idle","tada":"unreachable"}}
-  kokoro reachable per /api/health: OK
-  ==> POST /load on engine-kokoro (via port-forward, direct engine URL)
-  ==> polling engine /health until status=ready
-  status=ready device=cuda
-  ==> proving the GPU is really in use inside the engine-kokoro Pod
-  pod=engine-kokoro-6df4997bf6-vgf9v
-  torch.cuda.is_available(): True
-  torch.cuda.get_device_name(0): AMD Radeon Graphics
-  ==> uploading samples/outline.pdf -> doc_id=doc-0150607a2d4d
-  ==> polling for extraction to finish -> status=ready
-  ==> reading first chunk id -> chunk-00000
-  ==> polling .../audio/chunk-00000.opus?e=kokoro&v=af_heart&s=1.0 until 200
-  opus ready (200), 10361 bytes
-  ==> deleting document doc-0150607a2d4d -> delete OK
-  ==> running contract test against in-cluster engine-kokoro (via port-forward)
-  9 passed in 1.84s
-  ==> k8s-smoke OK
-  ```
-  (`kokoro: "error"` in that first `/api/health` line is a stale cached
-  poll from the earlier failed `/load` attempt before the DNS fix — it
-  self-corrected to `ready` within the API's next 10s poll cycle, well
-  before the test needed it.)
-- **Playwright, standalone script (not part of `tests/e2e`) against the
-  port-forwarded UI** (`kubectl -n audiobook port-forward svc/api
-  18000:8000`): uploaded `samples/outline.pdf` through the real
-  `#upload-input`, clicked `.player-bar-toggle`, confirmed
-  `playback_state` reached `playing`, and watched `.current-word` advance
-  through 8 distinct words in reading order (`Chapter`, `The`,
-  `Discovery`, `1999`, `Dr.`, `Alvarez`, `cataloguing`, `old`) within the
-  poll window — same assertion as
-  `tests/e2e/test_playback.py::test_play_and_highlight`, reused without
-  modifying that suite.
-- **GPU-sharing verification — VRAM before/after `just k8s-gpu-free`**,
-  measured via `/sys/class/drm/card1/device/mem_info_vram_used` on the
-  host (Kokoro and Chatterbox loaded at the "before" snapshot):
-  ```
-  before (kokoro + chatterbox loaded): 10431053824 bytes  (~9.7 GiB)
-  after  (just k8s-gpu-free):           1403510784 bytes  (~1.3 GiB)
-  ```
-  ~8.4 GiB freed, and the "after" figure matches this host's baseline
-  VRAM use with no engine loaded at all (~1.3 GiB, measured separately —
-  desktop compositor etc., not this app). `just k8s-gpu-resume`
-  afterwards brought all three engine Pods back to `Running`/`1/1 Ready`
-  within ~20s. Both recipes' underlying `kubectl scale` commands were run
-  directly too, not just through `just`, with the same result.
-
-Known limitations:
-
-- **The CoreDNS forward-target patch above is host-specific and not
-  fully idempotent across `minikube delete` cycles** — it's reapplied by
-  `scripts/minikube-up.sh` every run (detected, not assumed), but it does
-  mean a brand-new cluster on a host with this same DNS quirk needs that
-  first `k8s-up` run to notice and fix it before any engine's `/load`
-  that touches the network (first real Kokoro/Chatterbox/Qwen3-TTS load
-  on a from-scratch `./models`) will succeed. Already-cached models
-  (`HF_HUB_OFFLINE=1`, or this host's pre-populated `./models`) are
-  largely unaffected since they don't need the network at load time
-  *except* for Kokoro's `misaki` GitHub lookup specifically, which isn't
-  a Hugging Face call and isn't skipped by `HF_HUB_OFFLINE`.
-- `--mount` (the `/repo` 9p-ish mount) adds real syscall overhead vs. a
-  native volume — fine for this workload (mostly large sequential reads:
-  model weights, audio writes), not benchmarked for anything more
-  demanding.
-- Only one GPU-resident engine at a time is realistic on this hardware —
-  same as compose. The k8s manifests don't add any cross-Pod GPU
-  arbitration beyond what `engines/common/server.py`'s idle-unload already
-  does; see "Sharing the GPU with games" above for what *is* provided
-  (idle-unload tuned to 300s, `just k8s-gpu-free`/`k8s-gpu-resume`) and
-  its limits (no help during an in-flight `/synthesize` call).
-- TADA (`--with-tada`) still needs `HF_TOKEN` from an HF account that
-  accepted the Llama 3.2 license for most setups, and remains unverified
-  on ROCm per `PROGRESS.md`'s M6 section regardless of k8s vs. compose.
-  Not deployed or exercised in this verification run.
 
 ## Troubleshooting
 
@@ -928,9 +479,6 @@ Known limitations:
   `VIDEO_GID`/`RENDER_GID` in `.env` match `getent group video render`;
   they're rewritten on every `just up`, and `compose.gpu.yml`'s
   `group_add` reads them. As a fallback, set `ENGINE_DEVICE=cpu` in `.env`.
-- **Too slow or too much RAM on CPU**: `KOKORO_REPLICAS` in `.env` sets
-  how many Kokoro containers `just up` runs (1-6). It's only written when
-  missing, so your own value sticks.
 - **First GPU synth is very slow (tens of seconds to minutes)**: MIOpen
   JIT-compiles and searches for the fastest GPU kernels the first time it
   sees a given op/shape. `MIOPEN_FIND_MODE=FAST` (already set by
@@ -967,7 +515,7 @@ See `CLAUDE.md` for repo conventions and the implementation plan's
 
 For the architecture rather than the file list, `docs/architecture/` holds
 a Structurizr (C4) model of the whole system -- context, containers,
-components, the end-to-end flows, both deployment environments, and 23
-decision records covering why things are the way they are. `just
+components, the end-to-end flows, the development deployment environment,
+and 24 decision records covering why things are the way they are. `just
 diagrams` renders it on http://localhost:8080; `docs/architecture/README.md`
 says what each view answers.

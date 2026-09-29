@@ -23,29 +23,6 @@
 # `engine-qwen3tts`, and `engine-tada` have plausible Dockerfiles for later
 # milestones; `engine-tada` additionally sits behind the `experimental`
 # profile per the plan.
-#
-# `engine-kokoro-2`..`engine-kokoro-6` (M12) are five MORE independent
-# Kokoro containers -- Kokoro is the only engine actually implemented, and
-# a single Kokoro process's own prepare/synth locks
-# (`engines/common/server.py`) cap real concurrency at ~2 in-flight chunks
-# no matter how many HTTP requests `Scheduler` fires at it (measured: 4%
-# GPU utilization, ~13% of the VRAM budget in use, 16 idle host cores).
-# Each replica is its own process with its own pair of locks, so several
-# chunks can genuinely be on the GPU at once -- see the M12 spec and
-# `app/services/engines.py`'s module docstring ("Replica pools") for the
-# arbitration/eviction rules this introduces. `engine-kokoro` above stays
-# exactly as it was (replica 0, the only one on a host port) so `just
-# contract` and anything else already pointed at :8101 needs zero changes.
-# The 5 new replicas are internal-only (no `127.0.0.1:PORT:PORT` mapping,
-# unlike every other engine service here): nothing outside `api` ever
-# needs to reach a SPECIFIC replica by hostname, only `api` does (over
-# compose DNS, from `engines.yaml`'s `replica_urls`), so publishing 5 more
-# host ports would just be sprawl with no debugging upside that `docker
-# compose exec engine-kokoro-2 curl localhost:8101/health` doesn't already
-# give you. Each container listens on its own default port 8101
-# internally -- that's fine even though 6 containers share the number,
-# since each is a separate network namespace; only host-port mappings
-# need to be host-unique, and these have none.
 
 x-engine-common: &x-engine-common
   environment:
@@ -108,10 +85,6 @@ services:
       DATA_DIR: /data
       MODELS_DIR: /models
       HOST_HOME: ${HOME}
-      # Set by scripts/up.sh when fewer than 6 Kokoro replicas are started
-      # (KOKORO_REPLICAS in .env), so the api only dispatches to containers
-      # that exist. Empty = engines.yaml's full pool.
-      ENGINE_URLS_KOKORO: ${ENGINE_URLS_KOKORO:-}
 
   engine-kokoro:
     <<: *x-engine-common
@@ -121,50 +94,6 @@ services:
     image: audiobook-engine-kokoro
     ports:
       - "127.0.0.1:8101:8101"
-
-  # engine-kokoro-2..6 (M12 replica pool -- see the header comment above).
-  # Same image (already built once for engine-kokoro above -- compose
-  # reuses it, no separate build step), same shared env/volumes, no host
-  # port. Repeated as 5 near-identical blocks rather than a `deploy.
-  # replicas: 5` scale directive on `engine-kokoro` itself because compose
-  # DNS gives a *scaled* service one shared hostname load-balanced across
-  # replicas (`engine-kokoro` -> any of N containers), not N individually
-  # addressable hostnames -- `engines.yaml`'s `replica_urls` needs to name
-  # each one so `EngineManager` can load/unload/query them independently.
-  engine-kokoro-2:
-    <<: *x-engine-common
-    build:
-      context: .
-      dockerfile: engines/kokoro/Dockerfile
-    image: audiobook-engine-kokoro
-
-  engine-kokoro-3:
-    <<: *x-engine-common
-    build:
-      context: .
-      dockerfile: engines/kokoro/Dockerfile
-    image: audiobook-engine-kokoro
-
-  engine-kokoro-4:
-    <<: *x-engine-common
-    build:
-      context: .
-      dockerfile: engines/kokoro/Dockerfile
-    image: audiobook-engine-kokoro
-
-  engine-kokoro-5:
-    <<: *x-engine-common
-    build:
-      context: .
-      dockerfile: engines/kokoro/Dockerfile
-    image: audiobook-engine-kokoro
-
-  engine-kokoro-6:
-    <<: *x-engine-common
-    build:
-      context: .
-      dockerfile: engines/kokoro/Dockerfile
-    image: audiobook-engine-kokoro
 
   engine-chatterbox:
     <<: *x-engine-common

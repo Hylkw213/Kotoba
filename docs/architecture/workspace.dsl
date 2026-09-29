@@ -106,7 +106,7 @@ workspace "Kotoba" "A fully local Speechify: PDF/EPUB in, streamed audiobook wit
                 }
             }
 
-            kokoroPool = container "Kokoro Engine Pool" "Six independent Kokoro-82M containers. Small (<1GB VRAM), coresident, native word timings -- the default engine. It is a POOL because one process's own prepare/synth locks cap real concurrency at ~2 in-flight chunks no matter how many requests are fired at it." "Python 3.12 / FastAPI / PyTorch (ROCm) x6" {
+            kokoroPool = container "Kokoro Engine Pool" "Independent Kokoro-82M containers -- POOL-capable because one process's own prepare/synth locks cap real concurrency at ~2 in-flight chunks no matter how many requests are fired at it (ADR 11), though the current deployment runs exactly one. Small (<1GB VRAM), coresident, native word timings -- the default engine." "Python 3.12 / FastAPI / PyTorch (ROCm)" {
                 tags "Engine"
 
                 contractServer = component "Contract Server" "The ONE implementation of /health /info /voices /load /unload /synthesize, shared by every engine. Owns load/unload lifecycle, the idle-unload watchdog, and concurrency: two locks, deliberately -- one for the CPU phase (G2P), one for the GPU phase -- so request B phonemizes while A holds the accelerator." "Python / FastAPI (engines/common/server.py)"
@@ -293,52 +293,23 @@ workspace "Kotoba" "A fully local Speechify: PDF/EPUB in, streamed audiobook wit
         kotoba.api.eventsRouter -> kotoba.spa "Streams chunk.ready, job progress and engine.status" "SSE"
         kotoba.api.textpipe -> kotoba.docstore "Reads an uploaded source file" "Filesystem"
 
-        # -- Deployment: production (arch-server) ------------------------
-
-        production = deploymentEnvironment "Production" {
-            laptop = deploymentNode "Laptop" "Editor and client only -- no GPU. Reaches the server over the tailnet." "Linux" {
-                browser = deploymentNode "Web Browser" "Reaches the server over the tailnet; the SPA is served by the API container itself." "Firefox / Chromium" {
-                    containerInstance kotoba.spa
-                }
-            }
-
-            server = deploymentNode "arch-server" "The GPU box. Suspends rather than powers off -- a real power-off sometimes failed to come back over Wake-on-LAN, so suspend is the only way it goes down." "Arch Linux / Radeon RX 7900 XT (ROCm 7.2.4)" {
-                compose = deploymentNode "Docker Compose" "Deployed from the laptop by pushing committed main straight into the server's clone over ssh -- the repo is private and the server has no GitHub key." "Docker Engine + Compose v2" {
-                    apiNode = deploymentNode "api" "All ports bound to 127.0.0.1; single-user, no auth." "Container" {
-                        containerInstance kotoba.api
-                    }
-                    kokoroNode = deploymentNode "engine-kokoro (x6)" "Replica 0 is the only one with a host port; the other five are reached over Compose DNS." "Container" {
-                        containerInstance kotoba.kokoroPool
-                    }
-                    heavyNode = deploymentNode "heavy engines" "Not started by `just up` -- brought up individually, and only one is ever resident at a time." "Container" {
-                        containerInstance kotoba.chatterbox
-                        containerInstance kotoba.qwen
-                        containerInstance kotoba.tada
-                    }
-                }
-                volumes = deploymentNode "Bind mounts" "Survive `docker compose down` and any image rebuild." "Host filesystem" {
-                    containerInstance kotoba.db
-                    containerInstance kotoba.docstore
-                    containerInstance kotoba.models
-                    containerInstance kotoba.library
-                }
-            }
-
-            laptop -> server "Deploys over ssh; syncs the library folder both ways" "Tailscale"
-        }
-
         # -- Deployment: development -------------------------------------
+        #
+        # The only deployment environment modelled here. Kotoba itself runs
+        # on one machine now -- the Electron desktop app or `just up` on a
+        # dev box -- so there is no separate "production" environment to
+        # model; arch-server appears only as the build/test machine.
 
         development = deploymentEnvironment "Development" {
             devLaptop = deploymentNode "Laptop" "EDITOR ONLY. This is enforced, not advised: `just test`/`contract`/`e2e` redirect themselves to the server, and a PreToolUse hook blocks bare pytest / vitest / docker compose up here." "Linux, no GPU" {
                 tree = infrastructureNode "Working tree" "~/aldea/Kotoba -- edited here, executed nowhere. The only sanctioned local run is a single test file behind KOTOBA_FORCE_LOCAL=1." "git"
             }
-            devServer = deploymentNode "arch-server" "Every test, contract run and engine workload happens here -- the laptop has no GPU and the API suite takes 10+ minutes on it." "Arch Linux / ROCm" {
-                devCheckout = deploymentNode "Dev checkout" "~/aldea/Kotoba-dev -- the working tree, uncommitted edits included, mirrored here by `just remote <recipe>` and run on a SEPARATE port set from production." "rsync + just" {
-                    devApi = deploymentNode "api (dev)" "Separate from the production stack on the same box -- different checkout, different ports." "Container" {
+            devServer = deploymentNode "arch-server" "Build/test machine only -- every test, contract run and engine workload happens here because the laptop has no GPU, and release images/packages are built here too." "Arch Linux / ROCm" {
+                devCheckout = deploymentNode "Dev checkout" "~/aldea/Kotoba-dev -- the working tree, uncommitted edits included, mirrored here by `just remote <recipe>`." "rsync + just" {
+                    devApi = deploymentNode "api (dev)" "The dev checkout's api container." "Container" {
                         containerInstance kotoba.api
                     }
-                    devEngine = deploymentNode "engine-kokoro (dev)" "One replica is enough for a test run; the full pool is a production concern." "Container" {
+                    devEngine = deploymentNode "engine-kokoro (dev)" "One container is enough for a test run." "Container" {
                         containerInstance kotoba.kokoroPool
                     }
                 }
@@ -428,12 +399,7 @@ workspace "Kotoba" "A fully local Speechify: PDF/EPUB in, streamed audiobook wit
             autolayout lr
         }
 
-        deployment kotoba "Production" "ProductionDeployment" "The GPU box on the tailnet, plus the two clients." {
-            include *
-            autolayout lr
-        }
-
-        deployment kotoba "Development" "DevelopmentDeployment" "The laptop edits; the server executes. Enforced by scripts/on-server.sh and a PreToolUse hook, not by convention." {
+        deployment kotoba "Development" "DevelopmentDeployment" "The laptop edits; arch-server builds and tests. Enforced by scripts/on-server.sh and a PreToolUse hook, not by convention." {
             include *
             autolayout lr
         }

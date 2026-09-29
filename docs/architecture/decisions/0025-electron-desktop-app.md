@@ -89,6 +89,20 @@ Kotoba, documented first in the README. Key choices:
 - Two parallel install routes now exist (desktop app vs. `install.sh` +
   `just up`) and both have to keep working — the README documents both,
   desktop first.
+- **2026-09-29**: once the desktop app was the only supported way to use
+  Kotoba, the install/deploy surface it replaced was removed rather than
+  kept as a second, unused path: `install.sh`, the always-on server
+  instance on `arch-server` (`scripts/deploy.sh`, `scripts/server-down.sh`,
+  `scripts/library-sync.sh`, `just deploy`/`server-down`/`library-sync`,
+  the persistent `tailscale serve` mapping), and the Kokoro replica pool
+  *as deployed* (`engine-kokoro-2..6`, `KOKORO_REPLICAS`,
+  `ENGINE_URLS_KOKORO` — the pool-aware code stays, see ADR 11's status
+  note). The Kubernetes/minikube path and the finished `spikes/` proof of
+  concept came out in the same change, unrelated to this decision but for
+  the same reason: nothing exercised them anymore. `just up` / `just dev`,
+  and `arch-server` as a build/test machine (`just remote`,
+  `scripts/release-images.sh`, `scripts/release-app.sh`), are unaffected.
+  See the CHANGELOG's 2026-09-29 entry.
 
 ## Source
 

@@ -13,7 +13,7 @@ inside it a plain Lua chunk it later `dofile()`s back:
                                               ["last_xpointer"] = "...", ... }
 
 So copying the Kindle's books folder into the configured library folder
-(`scripts/library-sync.sh` does exactly this) brings every position
+brings every position
 along -- this module is what reads them, and is the only place in the app
 that looks inside a `.sdr` folder.
 
