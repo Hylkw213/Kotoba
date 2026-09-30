@@ -1046,6 +1046,18 @@ describe("Library pending summary", () => {
     expect(container.querySelector(".library-summary")?.textContent).toBe("Extracting 2 · 3 waiting · 1 ready");
   });
 
+  it("leaves zero counts out of the summary", () => {
+    documents = [
+      testDoc({ id: "e1", status: "extracting" }),
+      testDoc({ id: "r1", status: "ready" }),
+      testDoc({ id: "r2", status: "ready" }),
+    ];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-summary")?.textContent).toBe("Extracting 1 · 2 ready");
+  });
+
   it("hides the summary once nothing is extracting or waiting", () => {
     documents = [testDoc({ id: "r1", status: "ready" }), testDoc({ id: "f1", status: "failed" })];
     act(() => {

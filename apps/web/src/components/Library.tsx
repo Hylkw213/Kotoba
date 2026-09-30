@@ -308,14 +308,16 @@ export function Library({
   const waitingCount = waitingQueueOrder.length;
   const readyCount = documents.filter((d) => d.status === "ready").length;
   const pendingCount = extractingCount + waitingCount;
+  // Zero counts are left out ("Extracting 3 · 3 ready", not "· 0 waiting").
+  const summaryParts = [
+    extractingCount > 0 && `Extracting ${extractingCount}`,
+    waitingCount > 0 && `${waitingCount} waiting`,
+    readyCount > 0 && `${readyCount} ready`,
+  ].filter(Boolean);
 
   return (
     <>
-      {pendingCount > 0 && (
-        <div className="library-summary">
-          Extracting {extractingCount} · {waitingCount} waiting · {readyCount} ready
-        </div>
-      )}
+      {pendingCount > 0 && <div className="library-summary">{summaryParts.join(" · ")}</div>}
       <div className="library">
       {sortForGrid(documents).map((doc) => {
         const queueItem = generationQueueItem(generation, doc.id);

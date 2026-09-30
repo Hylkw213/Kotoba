@@ -157,7 +157,7 @@ def test_book_chapters_exclude_misdetected_letter_lines():
     into three bogus ones. Assert those two never come back as chapter
     titles, and that all 11 real chapters (10 numbered + the title page)
     are still detected."""
-    document_text, _ = _run_sample("book.pdf")
+    document_text, _ = run_sample("book.pdf")
     titles = [c.title for c in document_text.chapters]
 
     assert "“Your friend," not in titles
