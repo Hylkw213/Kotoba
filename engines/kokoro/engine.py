@@ -31,6 +31,10 @@ Synthesis is split in two (`prepare` -> `synth_prepared`, see
 request while the GPU is busy with another's forward pass. Phonemizing a
 ~300-char chunk costs about as much wall time as the forward pass itself,
 so with both under one lock the GPU idled roughly half of every request.
+
+espeak-ng (English out-of-vocabulary words, and all of the non-English
+G2P) runs as a separate `espeak-ng` process, not in-process through the
+GPL `phonemizer`/`espeakng-loader` packages -- see `espeak_cli.py`.
 """
 
 from __future__ import annotations
@@ -46,6 +50,8 @@ import numpy as np
 
 from common.backend import EngineBackend, PreparedSynth, ProgressCallback, SynthResult
 from common.schemas import InfoResponse, Voice, WordTiming
+
+from . import espeak_cli
 
 logger = logging.getLogger("engine.kokoro")
 
@@ -68,6 +74,17 @@ _WORDISH = re.compile(r"[A-Za-z0-9]")
 # no separate "lang_code" field needed on the wire `Voice` model.
 _ALL_LANG_CODES = "abefhip"  # a=en-US b=en-GB e=es f=fr h=hi i=it p=pt-BR
 _LANGUAGES = ["en-US", "en-GB", "es", "fr", "hi", "it", "pt-BR"]
+
+
+def _kpipeline():
+    """`kokoro.KPipeline`, imported only after `misaki.espeak` has been
+    swapped for the espeak-ng-as-a-subprocess version (`espeak_cli`):
+    misaki is installed without its GPL `[en]` extra, so the stock
+    `misaki.espeak` (which kokoro imports at import time) can't load."""
+    espeak_cli.install()
+    from kokoro import KPipeline
+
+    return KPipeline
 
 
 def _lang_code_for_voice(voice_id: str) -> str:
@@ -195,7 +212,7 @@ class Backend(EngineBackend):
 
     def load(self, progress_cb: ProgressCallback) -> None:
         import torch
-        from kokoro import KPipeline
+        KPipeline = _kpipeline()
 
         progress_cb("downloading", 0)
 
@@ -249,7 +266,7 @@ class Backend(EngineBackend):
             return pipeline
         if self.pipeline is None:
             raise RuntimeError("engine not loaded")
-        from kokoro import KPipeline
+        KPipeline = _kpipeline()
 
         pipeline = KPipeline(lang_code=lang_code, repo_id=REPO_ID, model=False)
         self._pipelines[lang_code] = pipeline
@@ -314,7 +331,7 @@ class Backend(EngineBackend):
         tokens' timestamps, which this recomputes from each run's own
         `pred_dur` anyway."""
         import torch
-        from kokoro import KPipeline
+        KPipeline = _kpipeline()
 
         assert isinstance(prepared, _KokoroPrepared)
         model = self._model()
