@@ -45,6 +45,11 @@ extraResources:
     to: LICENSE
   - from: ../../THIRD_PARTY_NOTICES.md
     to: THIRD_PARTY_NOTICES.md
+  # The tar.gz target has no .desktop file or icon of its own (the other
+  # targets generate theirs); packaging/aur/PKGBUILD installs this one
+  # into the hicolor theme.
+  - from: build/icon.png
+    to: icon.png
 
 linux:
   # x64 only, per the plan -- spelled out per target rather than relying
