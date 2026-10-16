@@ -377,3 +377,19 @@ def test_bold_run_in_heading_is_a_paragraph_not_a_section_header(tmp_path):
     kinds = _kinds(raw)
     assert not any(k == "section-header" and t.startswith("Identity") for k, t in kinds), kinds
     assert ("section-header", "Deeper Bottleneck Architectures") in kinds
+
+
+def test_paragraph_first_line_in_bigger_type_is_not_a_heading(tmp_path):
+    """A drop-capped (or OCR-mismeasured) first line, with the paragraph
+    continuing in lower case right below it, isn't a section header."""
+
+    def draw(c, i):
+        _numbered_lines(c, 72, H - 80, n=6, size=10)
+        c.setFont("Helvetica", 13)
+        c.drawString(72, H - 170, "THROUGH these great doors in other days carriages rolled")
+        c.setFont("Helvetica", 10)
+        c.drawString(72, H - 184, "as motor-cars roll in ours, or as they did roll until the Germans came,")
+        c.drawString(72, H - 196, "and at the other end of the porte-cochere the garden opened.")
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    assert not any(k == "section-header" and t.startswith("THROUGH") for k, t in _kinds(raw)), _kinds(raw)

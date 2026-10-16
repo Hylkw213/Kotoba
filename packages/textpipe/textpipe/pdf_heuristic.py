@@ -1012,6 +1012,17 @@ def _classify(pages: list[_PageData], body: float) -> None:
                 # line ("Identity vs. Projection Shortcuts. We have shown") is
                 # the start of a paragraph
                 run_in = not b.lines[-1].tail_bold
+                # the first line of a paragraph, set apart by a drop cap or
+                # misread by OCR as bigger type: the paragraph continues in
+                # lower case right below it
+                nxt = pd.blocks[bi + 1] if bi + 1 < len(pd.blocks) else None
+                if (
+                    nxt is not None
+                    and not re.search(r"[.!?:]$", text)
+                    and nxt.text[:1].islower()
+                    and 0 <= nxt.bbox[1] - y1 <= 1.5 * size
+                ):
+                    continue
                 if ratio >= 1.15 or (b.bold and not run_in and ratio >= 0.95 and not ends_sentence and len(text) <= 100):
                     b.kind = "section-header"
                     heading_sizes[round(size * 2) / 2] += 1
