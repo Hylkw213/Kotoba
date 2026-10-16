@@ -93,7 +93,8 @@ def _detect_scanned_pages_pdfium(pdf_path: str | Path) -> list[int]:
     """pypdfium2 twin of the PyMuPDF detection above (same thresholds):
     native text-layer length and raster-image coverage per page."""
     import pypdfium2 as pdfium
-    import pypdfium2.raw as R
+
+    from .pdf_heuristic import page_image_coverage as _pdfium_image_coverage
 
     scanned: list[int] = []
     pdf = pdfium.PdfDocument(str(pdf_path))
@@ -103,13 +104,7 @@ def _detect_scanned_pages_pdfium(pdf_path: str | Path) -> list[int]:
             tp = page.get_textpage()
             text_len = len(tp.get_text_range().strip())
             tp.close()
-            w, h = page.get_size()
-            area = w * h
-            covered = 0.0
-            for obj in page.get_objects(filter=[R.FPDF_PAGEOBJ_IMAGE], max_depth=3):
-                x0, y0, x1, y1 = obj.get_bounds()
-                covered += max(0.0, x1 - x0) * max(0.0, y1 - y0)
-            coverage = min(covered / area, 1.0) if area > 0 else 0.0
+            coverage = _pdfium_image_coverage(page)
             if text_len < _SCAN_MIN_CHARS or coverage > _SCAN_IMAGE_COVERAGE:
                 scanned.append(pi)
     finally:

@@ -1,0 +1,175 @@
+"""Focused tests for the pypdfium2 heuristic PDF backend (pdf_heuristic.py),
+each on a tiny synthetic PDF built with reportlab. They pin down layouts
+found in the real-world regression corpus (see SPIKE-pdfium-heuristic.md,
+"Corpus regression run") without committing any corpus file."""
+
+from __future__ import annotations
+
+import io
+
+import pytest
+
+pytest.importorskip("pypdfium2")
+reportlab = pytest.importorskip("reportlab")
+
+from reportlab.lib.pagesizes import A4  # noqa: E402
+from reportlab.pdfgen import canvas as rl_canvas  # noqa: E402
+
+from textpipe import pdf_heuristic  # noqa: E402
+
+W, H = A4
+BODY = (
+    "The quick brown fox jumps over the lazy dog while the patient reader "
+    "listens to every word of this perfectly ordinary paragraph of prose."
+)
+
+
+def _paragraph(c, x: float, y: float, n: int = 6, size: float = 10, width: int = 80) -> float:
+    """Draw ``n`` lines of body text from (x, y) downwards; return next y."""
+    words = (BODY + " ") * 8
+    c.setFont("Helvetica", size)
+    for i in range(n):
+        start = (i * width) % (len(words) - width)
+        c.drawString(x, y, words[start : start + width].strip())
+        y -= size * 1.2
+    return y
+
+
+def _pdf(tmp_path, draw, name: str = "t.pdf", pages: int = 1, **kw) -> str:
+    path = tmp_path / name
+    c = rl_canvas.Canvas(str(path), pagesize=kw.get("pagesize", A4))
+    for i in range(pages):
+        draw(c, i)
+        c.showPage()
+    c.save()
+    return str(path)
+
+
+def _kinds(raw, page: int = 0) -> list[tuple[str, str]]:
+    return [(b.boxclass, " ".join(l.text for l in b.lines)) for b in raw.pages[page].boxes]
+
+
+def _spoken(raw, page: int = 0) -> str:
+    return " ".join(t for k, t in _kinds(raw, page) if k in ("text", "section-header", "list-item", "title"))
+
+
+# --- page geometry: /Rotate, CropBox ---------------------------------------
+
+
+def _numbered_lines(c, x: float, y: float, n: int = 8, size: float = 11) -> None:
+    c.setFont("Helvetica", size)
+    for i in range(n):
+        c.drawString(x, y - i * size * 1.2, f"Line number {i} of a paragraph that keeps going and going for a while.")
+
+
+def _assert_numbered_in_order(text: str, n: int = 8) -> None:
+    pos = [text.find(f"Line number {i} ") for i in range(n)]
+    assert all(p >= 0 for p in pos), text
+    assert pos == sorted(pos), text
+
+
+@pytest.mark.parametrize("rotate", [90, 180, 270])
+def test_sideways_page_reads_in_line_order(tmp_path, rotate):
+    """/Rotate on a page whose text is horizontal in user space: the page
+    is *shown* sideways or upside down. pdfium orders a text page's chars by
+    display lines, which interleaved the lines; the page is re-rotated in
+    memory so its text reads left-to-right again."""
+
+    def draw(c, i):
+        c.setPageRotation(rotate)  # reportlab swaps the MediaBox for 90/270
+        top = W if rotate in (90, 270) else H
+        _numbered_lines(c, 40, top - 60)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    _assert_numbered_in_order(_spoken(raw))
+
+
+def test_landscape_page_with_rotated_text_is_read(tmp_path):
+    """The common landscape case: content drawn rotated in user space and
+    /Rotate 90 so it shows upright. Its chars used to be dropped as
+    'rotated text'."""
+
+    def draw(c, i):
+        # MediaBox is H x W (landscape user space); /Rotate 90 shows it
+        # portrait. Text running up user space (+y) reads left-to-right
+        # on screen; successive lines step towards +x (down the screen).
+        c.setPageRotation(90)
+        c.saveState()
+        c.translate(60, 40)
+        c.rotate(90)
+        _numbered_lines(c, 0, 0)
+        c.restoreState()
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    _assert_numbered_in_order(_spoken(raw))
+
+
+def test_margin_stamp_still_dropped(tmp_path):
+    """A vertical arXiv-style stamp in the margin isn't the page's text
+    direction: still set aside."""
+
+    def draw(c, i):
+        _numbered_lines(c, 72, H - 100)
+        c.saveState()
+        c.translate(30, 200)
+        c.rotate(90)
+        c.setFont("Helvetica", 14)
+        c.drawString(0, 0, "arXiv:0000.00000v1 [cs.XX] 1 Jan 2026")
+        c.restoreState()
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    assert "arXiv" not in _spoken(raw)
+    _assert_numbered_in_order(_spoken(raw))
+
+
+def test_cropbox_hides_text_outside_it_and_sets_the_frame(tmp_path):
+    def draw(c, i):
+        c.setCropBox((40, 80, W - 40, H - 30))
+        c.setFont("Helvetica", 10)
+        c.drawString(72, 50, "PRINTER MARK outside the crop box")
+        _numbered_lines(c, 72, H - 100)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    page = raw.pages[0]
+    assert (round(page.width), round(page.height)) == (round(W - 80), round(H - 110))
+    assert "PRINTER MARK" not in " ".join(t for _, t in _kinds(raw))
+    first = next(b for b in page.boxes if b.lines)
+    # y measured from the crop box's top edge (30 pt below the media box's)
+    assert first.bbox[1] == pytest.approx(100 - 30 - 11 * 0.8, abs=4)
+
+
+# --- images and form XObjects ---------------------------------------------
+
+
+def _png(w: int = 40, h: int = 40):
+    from PIL import Image
+    from reportlab.lib.utils import ImageReader
+
+    buf = io.BytesIO()
+    Image.new("RGB", (w, h), (120, 30, 30)).save(buf, format="PNG")
+    buf.seek(0)
+    return ImageReader(buf)
+
+
+def test_clipped_oversized_image_does_not_make_a_text_page_scanned(tmp_path):
+    """An image placed far larger than the page but clipped to a small
+    window: its raw bounds (tens of thousands of points) must not count as
+    page coverage -- that sent a native-text page to OCR."""
+
+    def draw(c, i):
+        _numbered_lines(c, 72, H - 400)
+        c.saveState()
+        p = c.beginPath()
+        p.rect(150, H - 300, 250, 150)
+        c.clipPath(p, stroke=0)
+        c.drawImage(_png(), 150, -20000, 250, 40000)
+        c.restoreState()
+
+    path = _pdf(tmp_path, draw)
+    raw = pdf_heuristic.extract_document(path, use_ocr=True)
+    assert not raw.pages[0].full_ocred
+    _assert_numbered_in_order(_spoken(raw))
+
+    from textpipe import ocr
+
+    assert ocr._detect_scanned_pages_pdfium(path) == []

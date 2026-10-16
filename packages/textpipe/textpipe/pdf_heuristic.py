@@ -103,6 +103,7 @@ class _Char:
     sup: bool = False
     in_fig: bool = False  # drawn by a text object inside a figure form XObject
     sub: bool = False
+    obj: int = 0  # address of the pdfium text object that drew it
 
 
 @dataclass
@@ -211,6 +212,79 @@ class _PageData:
     native_chars: int = 0
     form_text: set = field(default_factory=set)  # text-object addresses inside figure forms
     form_figs: list = field(default_factory=list)  # bboxes of figure form XObjects
+    frame: tuple | None = None  # user space -> this page's reading frame (affine)
+    display_size: tuple = (0.0, 0.0)  # width, height as a viewer shows the page
+
+
+# --------------------------------------------------------------------------
+# page frame: user space -> top-left "reading" frame (PDF points)
+# --------------------------------------------------------------------------
+
+
+Affine = tuple[float, float, float, float, float, float]  # x' = a*x + c*y + e, y' = b*x + d*y + f
+
+
+def _compose(f: Affine, g: Affine) -> Affine:
+    """f after g."""
+    a1, b1, c1, d1, e1, f1 = f
+    a2, b2, c2, d2, e2, f2 = g
+    return (
+        a1 * a2 + c1 * b2,
+        b1 * a2 + d1 * b2,
+        a1 * c2 + c1 * d2,
+        b1 * c2 + d1 * d2,
+        a1 * e2 + c1 * f2 + e1,
+        b1 * e2 + d1 * f2 + f1,
+    )
+
+
+def _apply(m: Affine, x: float, y: float) -> tuple[float, float]:
+    return m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]
+
+
+def _map_box(m: Affine, l: float, b: float, r: float, t: float) -> tuple[float, float, float, float]:
+    pts = [_apply(m, x, y) for x in (l, r) for y in (b, t)]
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _display_affine(page) -> tuple[Affine, float, float]:
+    """User space -> display space as a viewer shows the page: top-left
+    origin, y down, /Rotate and the CropBox origin applied (pdfium's own
+    page-to-device mapping, sampled at three points). Returns (affine,
+    display width, display height)."""
+    w, h = page.get_size()
+    scale = 1000
+    dx, dy = ctypes.c_int(), ctypes.c_int()
+
+    def dev(x: float, y: float) -> tuple[float, float]:
+        R.FPDF_PageToDevice(page.raw, 0, 0, int(round(w * scale)), int(round(h * scale)), 0, ctypes.c_double(x), ctypes.c_double(y), ctypes.byref(dx), ctypes.byref(dy))
+        return dx.value / scale, dy.value / scale
+
+    try:
+        o = dev(0.0, 0.0)
+        px = dev(100.0, 0.0)
+        py = dev(0.0, 100.0)
+        m = ((px[0] - o[0]) / 100, (px[1] - o[1]) / 100, (py[0] - o[0]) / 100, (py[1] - o[1]) / 100, o[0], o[1])
+    except Exception:
+        m = (1.0, 0.0, 0.0, -1.0, 0.0, h)
+    return m, w, h
+
+
+def _direction(m: Affine, a: float, b: float) -> int | None:
+    """Quarter-turn (0/90/180/270) of a char whose user-space baseline
+    direction is (a, b), in frame ``m``; None for a diagonal char."""
+    x = m[0] * a + m[2] * b
+    y = m[1] * a + m[3] * b
+    n = math.hypot(x, y)
+    if n <= 0:
+        return None
+    if abs(y) <= 0.02 * n:
+        return 0 if x > 0 else 180
+    if abs(x) <= 0.02 * n:
+        return 90 if y > 0 else 270
+    return None
 
 
 # --------------------------------------------------------------------------
@@ -261,79 +335,145 @@ def _font_for(obj, tp_raw, i, cache: dict) -> _Font:
     return f
 
 
-def _page_lines(page, height: float, form_text: set | None = None) -> tuple[list[_Line], int]:
-    """Native text layer -> list of _Line in content-stream order."""
+def _read_chars(page):
+    """One pass over pdfium's text page: raw per-char data in user space,
+    each char's direction in display space."""
+    disp, dw, dh = _display_affine(page)
     tp = page.get_textpage()
+    items: list = []
     try:
         raw = tp.raw
         n = tp.count_chars()
-        cache: dict = {}
-        lines: list[_Line] = []
-        cur: list[_Char] = []
-        pending_space = False
         l, r, b, t = ctypes.c_double(), ctypes.c_double(), ctypes.c_double(), ctypes.c_double()
         ox, oy = ctypes.c_double(), ctypes.c_double()
         bl, br, bb, bt = ctypes.byref(l), ctypes.byref(r), ctypes.byref(b), ctypes.byref(t)
         bx, by = ctypes.byref(ox), ctypes.byref(oy)
         m = R.FS_MATRIX()
         bm = ctypes.byref(m)
-        native = 0
-
-        def flush():
-            nonlocal cur
-            if cur:
-                lines.append(_Line(cur).finish())
-            cur = []
-
+        font_cache: dict = {}
         for i in range(n):
             u = R.FPDFText_GetUnicode(raw, i)
             if u in (10, 13):
-                flush()
-                pending_space = False
+                items.append(("\n",))
                 continue
             if u in (32, 9, 0xA0) or u == 0:
-                pending_space = True
+                items.append((" ",))
                 continue
-            ch = "-" if u in (2, 0xFFFE) else chr(u)
             if 0xD800 <= u <= 0xDFFF:
                 continue
             R.FPDFText_GetMatrix(raw, i, bm)
-            if abs(m.b) > 0.01 or abs(m.c) > 0.01 or m.a < 0:
-                continue  # rotated/vertical text (margin stamps) -- never spoken
+            d = _direction(disp, m.a, m.b)
             R.FPDFText_GetCharBox(raw, i, bl, br, bb, bt)
             R.FPDFText_GetCharOrigin(raw, i, bx, by)
             obj = R.FPDFText_GetTextObject(raw, i)
-            font = _font_for(obj, raw, i, cache)
-            x0, x1 = l.value, r.value
-            y0, y1 = height - t.value, height - b.value
-            base = height - oy.value
-            if x1 - x0 <= 0:
-                x1 = x0 + font.size * 0.3
-            if y1 - y0 <= 0:
-                y0, y1 = base - font.size * 0.7, base
-            native += 1
-            c = _Char(ch, x0, y0, x1, y1, base, font)
-            if form_text and obj and ctypes.cast(obj, ctypes.c_void_p).value in form_text:
-                c.in_fig = True
-            if cur:
-                prev = cur[-1]
-                gap = x0 - prev.x1
-                size = max(prev.font.size, font.size)
-                jump = abs(base - prev.base)
-                size_change = abs(font.size - prev.font.size) > 0.15 * size
-                if gap > 1.5 * size or gap < -3 * size or (jump > 0.6 * size and not size_change) or jump > 1.2 * size:
-                    flush()
-                    c.space_before = pending_space
-                elif pending_space:
-                    # pdfium's own word segmentation (real + generated
-                    # spaces); glyph-box gaps are unreliable (side bearings)
-                    c.space_before = True
-            pending_space = False
-            cur.append(c)
-        flush()
-        return lines, native  # fragments; merged after figure absorption
+            font = _font_for(obj, raw, i, font_cache)
+            items.append((u, font, d, l.value, b.value, r.value, t.value, ox.value, oy.value, obj))
     finally:
         tp.close()
+    return items, disp, dw, dh
+
+
+def _sideways(items) -> int:
+    """The quarter turn (90/180/270) the page's *prose* runs in on screen,
+    or 0. Counts only chars on long pdfium lines (>= 25 chars, one
+    direction): rotated figure labels, table headers and margin stamps are
+    short runs and must not turn a portrait page."""
+    long_chars: Counter = Counter()
+    run: list = []
+    for it in items + [("\n",)]:
+        if it[0] == "\n":
+            ds = {r[2] for r in run}
+            if len(run) >= 25 and len(ds) == 1:
+                long_chars[ds.pop()] += len(run)
+            run = []
+        elif it[0] != " ":
+            run.append(it)
+    if not long_chars:
+        return 0
+    top, n = long_chars.most_common(1)[0]
+    if top and n >= 200 and n >= 2 * long_chars.get(0, 0):
+        return top
+    return 0
+
+
+def _page_lines(page, pd: "_PageData") -> tuple[list[_Line], int, Counter]:
+    """Native text layer -> list of _Line in content-stream order, in
+    display space (top-left origin, /Rotate and CropBox applied). Sets
+    ``pd.frame``/``pd.width``/``pd.height``.
+
+    When the page's prose doesn't run left-to-right on screen (a page
+    displayed sideways or upside down), the page's /Rotate is
+    adjusted *in memory* so that it does: pdfium orders a text page's
+    chars by display-space lines, which interleaves lines of sideways
+    text. Chars outside the visible (CropBox) area, or running in another
+    direction than the page's text (margin stamps, rotated table
+    headers), are set aside, never spoken. Also returns the number of
+    chars drawn by each text object (for telling a figure form apart from
+    a page-wrapping form)."""
+    items, disp, dw, dh = _read_chars(page)
+    top = _sideways(items)
+    if top:
+        page.set_rotation((page.get_rotation() - top) % 360)
+        items, disp, dw, dh = _read_chars(page)
+    frame, fw, fh = disp, dw, dh
+    pd.frame, pd.width, pd.height = frame, fw, fh
+    pd.display_size = (dw, dh)
+    q = 0
+
+    lines: list[_Line] = []
+    cur: list[_Char] = []
+    pending_space = False
+    native = 0
+    obj_chars: Counter = Counter()
+
+    def flush():
+        nonlocal cur
+        if cur:
+            lines.append(_Line(cur).finish())
+        cur = []
+
+    for it in items:
+        if it[0] == "\n":
+            flush()
+            pending_space = False
+            continue
+        if it[0] == " ":
+            pending_space = True
+            continue
+        u, font, d, ul, ub, ur, ut, uox, uoy, obj = it
+        if d != q:
+            continue  # rotated/vertical relative to the page's text -- never spoken
+        x0, y0, x1, y1 = _map_box(frame, ul, ub, ur, ut)
+        _, base = _apply(frame, uox, uoy)
+        if x1 < -1 or y1 < -1 or x0 > fw + 1 or y0 > fh + 1:
+            continue  # outside the CropBox: not visible
+        ch = "-" if u in (2, 0xFFFE) else chr(u)
+        if x1 - x0 <= 0:
+            x1 = x0 + font.size * 0.3
+        if y1 - y0 <= 0:
+            y0, y1 = base - font.size * 0.7, base
+        native += 1
+        c = _Char(ch, x0, y0, x1, y1, base, font)
+        if obj:
+            c.obj = ctypes.cast(obj, ctypes.c_void_p).value or 0
+            obj_chars[c.obj] += 1
+        if cur:
+            prev = cur[-1]
+            gap = x0 - prev.x1
+            size = max(prev.font.size, font.size)
+            jump = abs(base - prev.base)
+            size_change = abs(font.size - prev.font.size) > 0.15 * size
+            if gap > 1.5 * size or gap < -3 * size or (jump > 0.6 * size and not size_change) or jump > 1.2 * size:
+                flush()
+                c.space_before = pending_space
+            elif pending_space:
+                # pdfium's own word segmentation (real + generated
+                # spaces); glyph-box gaps are unreliable (side bearings)
+                c.space_before = True
+        pending_space = False
+        cur.append(c)
+    flush()
+    return lines, native, obj_chars  # fragments; merged after figure absorption
 
 
 def _merge_visual_lines(frags: list[_Line]) -> list[_Line]:
@@ -399,51 +539,125 @@ def _form_stats(raw_obj, depth: int = 0, texts: list | None = None) -> tuple[int
     return n_paths, has_img, n_text
 
 
-def _page_objects(page, width: float, height: float, pd: _PageData) -> None:
-    """Top-level page objects only: bounds of objects nested in a form
-    XObject are in the form's own space, so a form is judged as a whole."""
+def _obj_matrix(raw_obj) -> Affine:
+    m = R.FS_MATRIX()
+    if R.FPDFPageObj_GetMatrix(raw_obj, ctypes.byref(m)):
+        return (m.a, m.b, m.c, m.d, m.e, m.f)
+    return (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+
+
+def _obj_box(raw_obj, m: Affine) -> tuple[float, float, float, float] | None:
+    """Visible bounds of a page object (in its parent's space) mapped by
+    ``m``: its own bounds cut down to its clip path, if any. An image or
+    background placed far larger than the page and clipped to a small
+    window has raw bounds tens of thousands of points tall."""
+    l, b, r, t = ctypes.c_float(), ctypes.c_float(), ctypes.c_float(), ctypes.c_float()
+    if not R.FPDFPageObj_GetBounds(raw_obj, ctypes.byref(l), ctypes.byref(b), ctypes.byref(r), ctypes.byref(t)):
+        return None
+    box = [l.value, b.value, r.value, t.value]
+    try:
+        clip = R.FPDFPageObj_GetClipPath(raw_obj)
+        if clip:
+            x, y = ctypes.c_float(), ctypes.c_float()
+            for i in range(R.FPDFClipPath_CountPaths(clip)):
+                xs, ys = [], []
+                for j in range(R.FPDFClipPath_CountPathSegments(clip, i)):
+                    seg = R.FPDFClipPath_GetPathSegment(clip, i, j)
+                    if seg and R.FPDFPathSegment_GetPoint(seg, ctypes.byref(x), ctypes.byref(y)):
+                        xs.append(x.value)
+                        ys.append(y.value)
+                if xs:
+                    box = [max(box[0], min(xs)), max(box[1], min(ys)), min(box[2], max(xs)), min(box[3], max(ys))]
+    except Exception:
+        pass
+    if box[2] <= box[0] or box[3] <= box[1]:
+        return None
+    return _map_box(m, *box)
+
+
+def _clip(bb, w: float, h: float):
+    if bb is None:
+        return None
+    x0, y0, x1, y1 = max(0.0, bb[0]), max(0.0, bb[1]), min(w, bb[2]), min(h, bb[3])
+    if x1 <= x0 or y1 <= y0:
+        return None
+    return (x0, y0, x1, y1)
+
+
+def _coverage(boxes, w: float, h: float, n: int = 64) -> float:
+    """Share of the page covered by the union of ``boxes`` (grid sampled,
+    so overlapping images aren't counted twice)."""
+    if not boxes or w <= 0 or h <= 0:
+        return 0.0
+    hit = 0
+    for gy in range(n):
+        y = (gy + 0.5) * h / n
+        for gx in range(n):
+            x = (gx + 0.5) * w / n
+            for bb in boxes:
+                if bb[0] <= x <= bb[2] and bb[1] <= y <= bb[3]:
+                    hit += 1
+                    break
+    return hit / (n * n)
+
+
+def _page_objects(page, pd: _PageData) -> None:
+    """Images, vector figures and table rules, in the page frame (bounds
+    mapped from user space and clipped to the visible page). Form XObjects
+    are judged as a whole: bounds of objects nested in a form are in the
+    form's own space."""
+    width, height = pd.width, pd.height
     paths: list[tuple[tuple[float, float, float, float], int]] = []
+
+    def visit(raw_obj, typ: int, m: Affine, depth: int) -> None:
+        if typ not in (R.FPDF_PAGEOBJ_IMAGE, R.FPDF_PAGEOBJ_PATH, R.FPDF_PAGEOBJ_SHADING, R.FPDF_PAGEOBJ_FORM):
+            return
+        weight = 1
+        if typ == R.FPDF_PAGEOBJ_FORM:
+            texts: list = []
+            n_paths, has_img, n_text = _form_stats(raw_obj, 0, texts)
+            if n_paths == 0 and not has_img:
+                return  # text-only form: its text is in the text layer
+            bbox = _clip(_obj_box(raw_obj, m), width, height)
+            if bbox is None:
+                return
+            w, h = bbox[2] - bbox[0], bbox[3] - bbox[1]
+            if (has_img or n_paths >= 6) and w >= _MIN_PICTURE_DIM / 2 and h >= _MIN_PICTURE_DIM / 2 and w * h < 0.85 * width * height:
+                # an embedded graphic (e.g. LaTeX \includegraphics of a PDF):
+                # a figure as a whole, its text objects are figure labels
+                pd.form_figs.append(bbox)
+                pd.form_text.update(texts)
+                return
+            if has_img:
+                typ = R.FPDF_PAGEOBJ_IMAGE
+            else:
+                weight = n_paths
+        else:
+            bbox = _clip(_obj_box(raw_obj, m), width, height)
+            if bbox is None:
+                return
+            w, h = bbox[2] - bbox[0], bbox[3] - bbox[1]
+        if typ == R.FPDF_PAGEOBJ_IMAGE:
+            if w > 2 and h > 2:
+                pd.images.append(bbox)
+            return
+        # full-page backgrounds / frames never make a figure
+        if w > 0.9 * width and h > 0.9 * height:
+            return
+        if h <= 2.5 and w >= 30 and w > 8 * h:
+            pd.hrules.append(bbox)
+            return
+        paths.append((bbox, weight))
+
     try:
         objs = list(page.get_objects(max_depth=1))
     except Exception:
         objs = []
     for obj in objs:
         try:
-            typ = obj.type
-            if typ not in (R.FPDF_PAGEOBJ_IMAGE, R.FPDF_PAGEOBJ_PATH, R.FPDF_PAGEOBJ_SHADING, R.FPDF_PAGEOBJ_FORM):
-                continue
-            left, bottom, right, top = obj.get_bounds()
+            visit(obj.raw, obj.type, pd.frame, 0)
         except Exception:
             continue
-        bbox = (left, height - top, right, height - bottom)
-        w, h = right - left, top - bottom
-        weight = 1
-        if typ == R.FPDF_PAGEOBJ_FORM:
-            texts: list = []
-            n_paths, has_img, n_text = _form_stats(obj.raw, 0, texts)
-            if n_paths == 0 and not has_img:
-                continue  # text-only form: its text is in the text layer
-            if (has_img or n_paths >= 6) and w >= _MIN_PICTURE_DIM / 2 and h >= _MIN_PICTURE_DIM / 2 and w * h < 0.85 * width * height:
-                # an embedded graphic (e.g. LaTeX \includegraphics of a PDF):
-                # a figure as a whole, its text objects are figure labels
-                pd.form_figs.append(bbox)
-                pd.form_text.update(texts)
-                continue
-            if has_img:
-                typ = R.FPDF_PAGEOBJ_IMAGE
-            else:
-                weight = n_paths
-        if typ == R.FPDF_PAGEOBJ_IMAGE:
-            if w > 2 and h > 2:
-                pd.images.append(bbox)
-            continue
-        # full-page backgrounds / frames never make a figure
-        if w > 0.9 * width and h > 0.9 * height:
-            continue
-        if h <= 2.5 and w >= 30 and w > 8 * h:
-            pd.hrules.append(bbox)
-            continue
-        paths.append((bbox, weight))
 
     # cluster vector paths into figure regions
     clusters: list[list[float]] = []
@@ -768,7 +982,8 @@ def _attach_image(box: Box, page, pd: _PageData) -> None:
     ext = "png"
     try:
         scale = 110 / 72.0
-        crop = (max(0.0, x0), max(0.0, pd.height - y1), max(0.0, pd.width - x1), max(0.0, y0))
+        dw, dh = pd.display_size
+        crop = (max(0.0, x0), max(0.0, dh - y1), max(0.0, dw - x1), max(0.0, y0))
         pil = page.render(scale=scale, crop=crop).to_pil()
         buf = io.BytesIO()
         pil.save(buf, format="PNG")
@@ -932,6 +1147,15 @@ def _metadata(pdf) -> dict:
     return meta
 
 
+def page_image_coverage(page) -> float:
+    """Share of ``page`` covered by raster images (union, clipped to the
+    visible page; nested form images mapped into page space)."""
+    disp, w, h = _display_affine(page)
+    pd = _PageData(-1, w, h, [], frame=disp, display_size=(w, h))
+    _page_objects(page, pd)
+    return _coverage(pd.images, w, h)
+
+
 def get_toc(pdf_path: str | Path) -> list[tuple[int, str, int]]:
     pdf = pdfium.PdfDocument(str(pdf_path))
     try:
@@ -956,17 +1180,20 @@ def extract_document(
         for pi in indices:
             page = pdf[pi]
             handles[pi] = page
-            width, height = page.get_size()
-            pd = _PageData(pi, width, height, [])
-            _page_objects(page, width, height, pd)
-            pd.lines, pd.native_chars = _page_lines(page, height, pd.form_text)
+            pd = _PageData(pi, 0.0, 0.0, [])
+            pd.lines, pd.native_chars, _ = _page_lines(page, pd)
+            _page_objects(page, pd)
+            if pd.form_text:
+                for ln in pd.lines:
+                    for c in ln.chars:
+                        c.in_fig = c.obj in pd.form_text
             native = pd.native_chars
-            img_area = sum((b[2] - b[0]) * (b[3] - b[1]) for b in pd.images)
-            coverage = min(img_area / (width * height), 1.0) if width * height else 0.0
+            coverage = _coverage(pd.images, pd.width, pd.height)
             scanned = native < _SCAN_MIN_CHARS or coverage > _SCAN_IMAGE_COVERAGE
             if (use_ocr and scanned) or force_ocr:
                 try:
-                    pd.lines = _ocr_page_lines(page, width, height, ocr_language)
+                    pd.width, pd.height = pd.display_size
+                    pd.lines = _ocr_page_lines(page, pd.width, pd.height, ocr_language)
                     pd.ocred = True
                     pd.images, pd.figures, pd.tables = [], [], []
                 except Exception:
