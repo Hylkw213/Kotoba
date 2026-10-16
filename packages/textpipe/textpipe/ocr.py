@@ -63,6 +63,10 @@ def detect_scanned_pages_pdf(pdf_path: str | Path) -> list[int]:
     they typically already have text and ``is_scanned_page`` on them would
     (correctly, but unhelpfully for reporting) say "not scanned" anymore.
     """
+    from .extract import pdf_backend
+
+    if pdf_backend() == "pdfium":
+        return _detect_scanned_pages_pdfium(pdf_path)
     import pymupdf
 
     scanned: list[int] = []
@@ -85,8 +89,48 @@ def detect_scanned_pages_pdf(pdf_path: str | Path) -> list[int]:
     return scanned
 
 
+def _detect_scanned_pages_pdfium(pdf_path: str | Path) -> list[int]:
+    """pypdfium2 twin of the PyMuPDF detection above (same thresholds):
+    native text-layer length and raster-image coverage per page."""
+    import pypdfium2 as pdfium
+    import pypdfium2.raw as R
+
+    scanned: list[int] = []
+    pdf = pdfium.PdfDocument(str(pdf_path))
+    try:
+        for pi in range(len(pdf)):
+            page = pdf[pi]
+            tp = page.get_textpage()
+            text_len = len(tp.get_text_range().strip())
+            tp.close()
+            w, h = page.get_size()
+            area = w * h
+            covered = 0.0
+            for obj in page.get_objects(filter=[R.FPDF_PAGEOBJ_IMAGE], max_depth=3):
+                x0, y0, x1, y1 = obj.get_pos()
+                covered += max(0.0, x1 - x0) * max(0.0, y1 - y0)
+            coverage = min(covered / area, 1.0) if area > 0 else 0.0
+            if text_len < _SCAN_MIN_CHARS or coverage > _SCAN_IMAGE_COVERAGE:
+                scanned.append(pi)
+    finally:
+        pdf.close()
+    return scanned
+
+
 def _ocr_one_page(args: tuple[str, int, int, str]) -> tuple[int, str]:
     pdf_path, page_index, dpi, lang = args
+    from .extract import pdf_backend
+
+    if pdf_backend() == "pdfium":
+        import pypdfium2 as pdfium
+        import pytesseract
+
+        pdf = pdfium.PdfDocument(pdf_path)
+        try:
+            img = pdf[page_index].render(scale=dpi / 72.0, grayscale=True).to_pil()
+        finally:
+            pdf.close()
+        return page_index, pytesseract.image_to_string(img, lang=lang)
     import pymupdf
 
     with pymupdf.open(pdf_path) as doc:

@@ -1,0 +1,860 @@
+"""Permissive-license PDF layout extraction: pypdfium2 + our own heuristics.
+
+SPIKE (see ``packages/textpipe/SPIKE-pdfium-heuristic.md``). Produces the same
+``RawDocument`` tree ``extract.py``'s pymupdf4llm path does -- Page -> Box
+(``boxclass``/bbox/max_fontsize/header_level) -> Line -> Span (size/font/
+flags, bit 0 = superscript) -- without PyMuPDF (AGPL) or any ML layout model.
+
+Pipeline, per page:
+
+1. **Chars** (pdfium text page, one ctypes round-trip per char): unicode,
+   tight glyph box, baseline origin, effective font size (text-object size x
+   char-matrix scale), font name/weight (cached per text object). Rotated
+   (non-horizontal) chars -- margin stamps such as arXiv's vertical ID -- are
+   set aside, never spoken (the layout model dropped those as page-header).
+2. **Lines**: pdfium's own generated line breaks, plus a split on a large
+   horizontal gap (table cells / column gutters) or a baseline jump that
+   isn't a super/subscript. Superscript = clearly smaller than the line's
+   dominant size *and* a raised baseline.
+3. **Blocks**: consecutive lines merge while they stay in the same column,
+   keep a normal line pitch (adaptive: the document's modal body pitch),
+   keep size/weight, and don't start a new list item or an indented first
+   line.
+4. **Figures/tables** from page objects: raster images, clusters of vector
+   paths (figures), groups of horizontal rules (booktabs-style tables).
+   Text lines inside a figure are absorbed into the picture box (not spoken,
+   same as the layout model); tables become empty ``table`` boxes (the
+   layout model's table boxes had no text lines either -- their content was
+   never spoken by the old path, and still isn't).
+5. **Classification** with document-level statistics (modal body size):
+   page-header/footer (edge band + page number / repetition / small font /
+   all caps), caption (``Figure N:``/``Table N:``), footnote (small font in
+   the bottom part of the page, marker or rule above), formula (math-font
+   share), section-header + header_level (size ratio / bold / short /
+   isolated; levels by distinct heading size), list-item (bullet/enumerator).
+
+Scanned pages (too little native text) are OCR'd here with Tesseract via
+pytesseract on a pdfium rendering; Tesseract's own block/paragraph/line
+grouping becomes boxes, which then go through the same classification.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import math
+import re
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import pypdfium2 as pdfium
+import pypdfium2.raw as R
+
+from .extract import SUPERSCRIPT_END, SUPERSCRIPT_START, Box, Line, Page, RawDocument, Span
+
+# Span.flags bits, matching PyMuPDF's convention (what downstream expects).
+FLAG_SUPERSCRIPT = 1
+FLAG_ITALIC = 2
+FLAG_SERIF = 4
+FLAG_MONO = 8
+FLAG_BOLD = 16
+
+_SCAN_MIN_CHARS = 50
+_SCAN_IMAGE_COVERAGE = 0.8
+_MIN_PICTURE_DIM = 60.0
+
+_BULLET_RE = re.compile(r"^(?:[•●○◦▪▫■□‣⁃∙·–—-]\s|\(?[a-zA-Z]\)\s|\(?\d{1,3}[.)]\s|\[\d{1,4}\]\s)")
+_CAPTION_RE = re.compile(r"^(?:figure|fig\.|table|listing|algorithm|plate|chart)\s*[\dIVXivx]+[a-z]?\s*[:.|]", re.IGNORECASE)
+_FOOTNOTE_MARKER_RE = re.compile(r"^(?:[∗*†‡§¶‖#]|\d{1,3}(?=\s*[A-Za-z(“\"']))")
+_PAGE_NUM_RE = re.compile(r"^(?:page\s+)?(?:\d{1,4}|[ivxlcdm]{1,7})(?:\s*(?:of|/)\s*\d{1,4})?$|^-\s*\d+\s*-$", re.IGNORECASE)
+_MATH_FONT_RE = re.compile(r"^(?:CMMI|CMSY|CMEX|MSAM|MSBM|EUFM|EUSM|RSFS|STIXMath|CambriaMath|LatinModernMath|.*Math)", re.IGNORECASE)
+_EQ_NUMBER_RE = re.compile(r"\(\d{1,3}[a-z]?\)$")
+_BOLD_NAME_RE = re.compile(r"bold|black|heavy|semibold|demi|-medi|medium|-bd\b|,bold", re.IGNORECASE)
+_ITALIC_NAME_RE = re.compile(r"italic|oblique|-it\b|-ital", re.IGNORECASE)
+_MONO_NAME_RE = re.compile(r"mono|courier|consol|tt\d|sftt|cmtt", re.IGNORECASE)
+
+
+# --------------------------------------------------------------------------
+# intermediate geometry (top-left origin, PDF points -- PyMuPDF's convention)
+# --------------------------------------------------------------------------
+
+
+@dataclass
+class _Font:
+    name: str
+    size: float
+    bold: bool
+    italic: bool
+    serif: bool
+    mono: bool
+    math: bool
+
+
+@dataclass
+class _Char:
+    c: str
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+    base: float  # baseline y (top-left origin)
+    font: _Font
+    space_before: bool = False
+    sup: bool = False
+
+
+@dataclass
+class _Line:
+    chars: list[_Char]
+    x0: float = 0.0
+    y0: float = 0.0
+    x1: float = 0.0
+    y1: float = 0.0
+    base: float = 0.0
+    size: float = 0.0
+    bold: bool = False
+    text: str = ""
+    absorbed: bool = False
+
+    def finish(self) -> "_Line":
+        cs = self.chars
+        sizes = Counter(round(c.font.size, 1) for c in cs if c.c.strip())
+        self.size = sizes.most_common(1)[0][0] if sizes else (cs[0].font.size if cs else 0.0)
+        normal = [c for c in cs if c.font.size >= self.size * 0.85] or cs
+        bases = sorted(c.base for c in normal)
+        self.base = bases[len(bases) // 2]
+        for c in cs:
+            # superscript: clearly smaller than the line's dominant size AND
+            # its baseline raised by a meaningful fraction of that size
+            c.sup = c.font.size <= self.size * 0.82 and (self.base - c.base) >= self.size * 0.18
+        self.x0 = min(c.x0 for c in cs)
+        self.x1 = max(c.x1 for c in cs)
+        self.y0 = min(c.y0 for c in cs)
+        self.y1 = max(c.y1 for c in cs)
+        heavy = sum(len(c.c) for c in cs if c.font.bold and not c.sup)
+        total = sum(len(c.c) for c in cs if not c.sup and c.c.strip())
+        self.bold = total > 0 and heavy >= 0.6 * total
+        self.text = "".join((" " if c.space_before else "") + c.c for c in cs).strip()
+        return self
+
+    @property
+    def math_share(self) -> float:
+        n = sum(1 for c in self.chars if c.c.strip())
+        m = sum(1 for c in self.chars if c.c.strip() and c.font.math)
+        return m / n if n else 0.0
+
+
+@dataclass
+class _Block:
+    lines: list[_Line] = field(default_factory=list)
+    kind: str = "text"
+    level: int = 0
+    image_bbox: tuple[float, float, float, float] | None = None
+
+    @property
+    def bbox(self) -> tuple[float, float, float, float]:
+        if self.image_bbox is not None and not self.lines:
+            return self.image_bbox
+        bb = (
+            min(l.x0 for l in self.lines),
+            min(l.y0 for l in self.lines),
+            max(l.x1 for l in self.lines),
+            max(l.y1 for l in self.lines),
+        )
+        if self.image_bbox is not None:
+            ib = self.image_bbox
+            bb = (min(bb[0], ib[0]), min(bb[1], ib[1]), max(bb[2], ib[2]), max(bb[3], ib[3]))
+        return bb
+
+    @property
+    def text(self) -> str:
+        return "\n".join(l.text for l in self.lines)
+
+    @property
+    def size(self) -> float:
+        c: Counter[float] = Counter()
+        for l in self.lines:
+            c[l.size] += max(1, len(l.text))
+        return c.most_common(1)[0][0] if c else 0.0
+
+    @property
+    def bold(self) -> bool:
+        return bool(self.lines) and all(l.bold for l in self.lines)
+
+
+@dataclass
+class _PageData:
+    index: int
+    width: float
+    height: float
+    lines: list[_Line]
+    blocks: list[_Block] = field(default_factory=list)
+    images: list[tuple[float, float, float, float]] = field(default_factory=list)
+    figures: list[tuple[float, float, float, float]] = field(default_factory=list)
+    tables: list[tuple[float, float, float, float]] = field(default_factory=list)
+    hrules: list[tuple[float, float, float, float]] = field(default_factory=list)
+    ocred: bool = False
+    native_chars: int = 0
+
+
+# --------------------------------------------------------------------------
+# 1. chars + 2. lines
+# --------------------------------------------------------------------------
+
+
+def _font_for(obj, tp_raw, i, cache: dict) -> _Font:
+    key = ctypes.cast(obj, ctypes.c_void_p).value if obj else None
+    f = cache.get(key)
+    if f is not None:
+        return f
+    size = float(R.FPDFText_GetFontSize(tp_raw, i))
+    name = ""
+    weight = -1
+    pdf_flags = 0
+    if obj:
+        fs = ctypes.c_float()
+        if R.FPDFTextObj_GetFontSize(obj, ctypes.byref(fs)):
+            size = float(fs.value)
+        m = R.FS_MATRIX()
+        if R.FPDFPageObj_GetMatrix(obj, ctypes.byref(m)):
+            scale = math.sqrt(abs(m.a * m.d - m.b * m.c))
+            if scale > 0:
+                size *= scale
+        font = R.FPDFTextObj_GetFont(obj)
+        if font:
+            n = R.FPDFFont_GetBaseFontName(font, None, 0)
+            if n > 0:
+                buf = ctypes.create_string_buffer(n)
+                R.FPDFFont_GetBaseFontName(font, buf, n)
+                name = buf.value.decode("utf-8", "replace")
+            weight = R.FPDFFont_GetWeight(font)
+            pdf_flags = R.FPDFFont_GetFlags(font)
+    name = re.sub(r"^[A-Z]{6}\+", "", name)  # subset prefix
+    bold = (weight >= 600) or bool(_BOLD_NAME_RE.search(name)) or bool(pdf_flags & (1 << 18))
+    italic = bool(_ITALIC_NAME_RE.search(name)) or bool(pdf_flags & (1 << 6))
+    f = _Font(
+        name=name,
+        size=round(size, 2),
+        bold=bold,
+        italic=italic,
+        serif=bool(pdf_flags & 2),
+        mono=bool(pdf_flags & 1) or bool(_MONO_NAME_RE.search(name)),
+        math=bool(_MATH_FONT_RE.match(name)),
+    )
+    cache[key] = f
+    return f
+
+
+def _page_lines(page, height: float) -> tuple[list[_Line], int]:
+    """Native text layer -> list of _Line in content-stream order."""
+    tp = page.get_textpage()
+    try:
+        raw = tp.raw
+        n = tp.count_chars()
+        cache: dict = {}
+        lines: list[_Line] = []
+        cur: list[_Char] = []
+        pending_space = False
+        l, r, b, t = ctypes.c_double(), ctypes.c_double(), ctypes.c_double(), ctypes.c_double()
+        ox, oy = ctypes.c_double(), ctypes.c_double()
+        bl, br, bb, bt = ctypes.byref(l), ctypes.byref(r), ctypes.byref(b), ctypes.byref(t)
+        bx, by = ctypes.byref(ox), ctypes.byref(oy)
+        m = R.FS_MATRIX()
+        bm = ctypes.byref(m)
+        native = 0
+
+        def flush():
+            nonlocal cur
+            if cur:
+                lines.append(_Line(cur).finish())
+            cur = []
+
+        for i in range(n):
+            u = R.FPDFText_GetUnicode(raw, i)
+            if u in (10, 13):
+                flush()
+                pending_space = False
+                continue
+            if u in (32, 9, 0xA0) or u == 0:
+                pending_space = True
+                continue
+            ch = "-" if u in (2, 0xFFFE) else chr(u)
+            if 0xD800 <= u <= 0xDFFF:
+                continue
+            R.FPDFText_GetMatrix(raw, i, bm)
+            if abs(m.b) > 0.01 or abs(m.c) > 0.01 or m.a < 0:
+                continue  # rotated/vertical text (margin stamps) -- never spoken
+            R.FPDFText_GetCharBox(raw, i, bl, br, bb, bt)
+            R.FPDFText_GetCharOrigin(raw, i, bx, by)
+            obj = R.FPDFText_GetTextObject(raw, i)
+            font = _font_for(obj, raw, i, cache)
+            x0, x1 = l.value, r.value
+            y0, y1 = height - t.value, height - b.value
+            base = height - oy.value
+            if x1 - x0 <= 0:
+                x1 = x0 + font.size * 0.3
+            if y1 - y0 <= 0:
+                y0, y1 = base - font.size * 0.7, base
+            native += 1
+            c = _Char(ch, x0, y0, x1, y1, base, font)
+            if cur:
+                prev = cur[-1]
+                gap = x0 - prev.x1
+                size = max(prev.font.size, font.size)
+                jump = abs(base - prev.base)
+                size_change = abs(font.size - prev.font.size) > 0.15 * size
+                if gap > 1.5 * size or gap < -3 * size or (jump > 0.6 * size and not size_change) or jump > 1.2 * size:
+                    flush()
+                    pending_space = False
+                elif pending_space:
+                    # pdfium's own word segmentation (real + generated
+                    # spaces); glyph-box gaps are unreliable (side bearings)
+                    c.space_before = True
+            pending_space = False
+            cur.append(c)
+        flush()
+        return lines, native
+    finally:
+        tp.close()
+
+
+# --------------------------------------------------------------------------
+# page objects: images, vector figures, table rules
+# --------------------------------------------------------------------------
+
+
+def _page_objects(page, width: float, height: float, pd: _PageData) -> None:
+    paths: list[tuple[float, float, float, float]] = []
+    try:
+        objs = list(page.get_objects(max_depth=3))
+    except Exception:
+        objs = []
+    for obj in objs:
+        try:
+            typ = obj.type
+            if typ not in (R.FPDF_PAGEOBJ_IMAGE, R.FPDF_PAGEOBJ_PATH, R.FPDF_PAGEOBJ_SHADING):
+                continue
+            left, bottom, right, top = obj.get_pos()
+        except Exception:
+            continue
+        bbox = (left, height - top, right, height - bottom)
+        w, h = right - left, top - bottom
+        if typ == R.FPDF_PAGEOBJ_IMAGE:
+            if w > 2 and h > 2:
+                pd.images.append(bbox)
+            continue
+        # full-page backgrounds / frames never make a figure
+        if w > 0.9 * width and h > 0.9 * height:
+            continue
+        if h <= 1.5 and w >= 30:
+            pd.hrules.append(bbox)
+            continue
+        paths.append(bbox)
+
+    # cluster vector paths into figure regions
+    clusters: list[list[float]] = []
+    for bb in sorted(paths, key=lambda b: (b[1], b[0])):
+        merged = None
+        for cl in clusters:
+            if bb[0] <= cl[2] + 8 and bb[2] >= cl[0] - 8 and bb[1] <= cl[3] + 8 and bb[3] >= cl[1] - 8:
+                cl[0], cl[1], cl[2], cl[3] = min(cl[0], bb[0]), min(cl[1], bb[1]), max(cl[2], bb[2]), max(cl[3], bb[3])
+                cl[4] += 1
+                merged = cl
+                break
+        if merged is None:
+            clusters.append([bb[0], bb[1], bb[2], bb[3], 1])
+    # re-merge clusters that grew into each other
+    changed = True
+    while changed:
+        changed = False
+        for i in range(len(clusters)):
+            for j in range(i + 1, len(clusters)):
+                a, c = clusters[i], clusters[j]
+                if a[0] <= c[2] + 8 and a[2] >= c[0] - 8 and a[1] <= c[3] + 8 and a[3] >= c[1] - 8:
+                    a[0], a[1], a[2], a[3] = min(a[0], c[0]), min(a[1], c[1]), max(a[2], c[2]), max(a[3], c[3])
+                    a[4] += c[4]
+                    del clusters[j]
+                    changed = True
+                    break
+            if changed:
+                break
+    for x0, y0, x1, y1, count in clusters:
+        if count >= 6 and (x1 - x0) >= _MIN_PICTURE_DIM and (y1 - y0) >= _MIN_PICTURE_DIM / 2:
+            pd.figures.append((x0, y0, x1, y1))
+
+    # tables: >= 2 horizontal rules with (nearly) the same horizontal extent,
+    # stacked within a plausible table height, with text between them.
+    rules = sorted(pd.hrules, key=lambda b: b[1])
+    used = set()
+    for i, a in enumerate(rules):
+        if i in used:
+            continue
+        group = [a]
+        for j in range(i + 1, len(rules)):
+            b = rules[j]
+            if abs(b[0] - a[0]) < 6 and abs(b[2] - a[2]) < 6 and b[1] - group[-1][3] < 300:
+                group.append(b)
+                used.add(j)
+        if len(group) >= 2:
+            pd.tables.append((min(g[0] for g in group), group[0][1], max(g[2] for g in group), group[-1][3]))
+
+
+# --------------------------------------------------------------------------
+# OCR (scanned pages)
+# --------------------------------------------------------------------------
+
+
+def _ocr_page_lines(page, width: float, height: float, lang: str, dpi: int = 300) -> list[_Line]:
+    """Tesseract word boxes -> _Lines; returns lines grouped per Tesseract
+    paragraph via a ``par`` marker on the first line (see _ocr_blocks)."""
+    import pytesseract
+
+    scale = dpi / 72.0
+    img = page.render(scale=scale, grayscale=True).to_pil()
+    data = pytesseract.image_to_data(img, lang=lang, output_type=pytesseract.Output.DICT)
+    groups: dict[tuple[int, int, int], list[int]] = {}
+    order: list[tuple[int, int, int]] = []
+    for k in range(len(data["text"])):
+        txt = (data["text"][k] or "").strip()
+        if not txt or float(data["conf"][k]) < 0:
+            continue
+        key = (data["block_num"][k], data["par_num"][k], data["line_num"][k])
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(k)
+    lines: list[_Line] = []
+    for key in order:
+        chars: list[_Char] = []
+        idx = groups[key]
+        hs = sorted(data["height"][k] / scale for k in idx)
+        line_h = hs[len(hs) // 2]
+        # word box height ~ ascender-to-descender of the line's letters;
+        # ~0.75 of the font size is a usable proxy for relative comparisons
+        font = _Font("OCR", round(line_h / 0.75, 1), False, False, False, False, False)
+        for wi, k in enumerate(idx):
+            x0 = data["left"][k] / scale
+            y0 = data["top"][k] / scale
+            x1 = x0 + data["width"][k] / scale
+            y1 = y0 + data["height"][k] / scale
+            chars.append(_Char(data["text"][k].strip(), x0, y0, x1, y1, y1, font, space_before=wi > 0))
+        ln = _Line(chars).finish()
+        for c in chars:
+            c.sup = False
+        ln.text = " ".join(c.c for c in chars)
+        ln.par = key[:2]  # type: ignore[attr-defined]
+        lines.append(ln)
+    return lines
+
+
+# --------------------------------------------------------------------------
+# 3. blocks
+# --------------------------------------------------------------------------
+
+
+def _inside(line: _Line, bb, pad: float = 2.0) -> bool:
+    cx = (line.x0 + line.x1) / 2
+    cy = (line.y0 + line.y1) / 2
+    return bb[0] - pad <= cx <= bb[2] + pad and bb[1] - pad <= cy <= bb[3] + pad
+
+
+def _modal_pitch(pages: list[_PageData], body: float) -> float:
+    c: Counter[float] = Counter()
+    for pd in pages:
+        prev = None
+        for ln in pd.lines:
+            if prev is not None and abs(ln.size - body) < 0.6 and abs(prev.size - body) < 0.6:
+                d = ln.base - prev.base
+                if 0.8 * body < d < 2.5 * body:
+                    c[round(d * 2) / 2] += 1
+            prev = ln
+    return c.most_common(1)[0][0] if c else 1.2 * body
+
+
+def _build_blocks(lines: list[_Line], pitch: float, body: float) -> list[_Block]:
+    blocks: list[_Block] = []
+    cur: _Block | None = None
+    for ln in lines:
+        if ln.absorbed or not ln.text:
+            continue
+        if cur is not None and _continues(cur, ln, pitch, body):
+            cur.lines.append(ln)
+            continue
+        cur = _Block([ln])
+        blocks.append(cur)
+    return blocks
+
+
+def _continues(b: _Block, ln: _Line, pitch: float, body: float) -> bool:
+    p = b.lines[-1]
+    if hasattr(ln, "par") and hasattr(p, "par"):
+        return ln.par == p.par  # OCR: trust Tesseract's paragraphing
+    size = max(p.size, ln.size)
+    if abs(p.size - ln.size) > max(0.6, 0.08 * size):
+        return False
+    if p.bold != ln.bold and (len(p.text) < 120 or len(ln.text) < 120):
+        return False
+    bx0, _, bx1, _ = b.bbox
+    if ln.x0 > bx1 or ln.x1 < bx0:
+        return False
+    d = ln.base - p.base
+    expected = pitch if abs(size - body) < 0.6 else 1.2 * size
+    if d <= 0.3 * size or d > expected * 1.22 + 0.5:
+        return False
+    if _BULLET_RE.match(ln.text):
+        return False
+    # first-line indent: previous line sits at the block's left margin and
+    # this one starts clearly to its right
+    left = min(l.x0 for l in b.lines)
+    if ln.x0 - left > 0.9 * size and abs(p.x0 - left) < 0.5 * size and len(b.lines) >= 1:
+        # ...unless the previous line is itself the (indented) first line
+        return False
+    return True
+
+
+# --------------------------------------------------------------------------
+# 5. classification
+# --------------------------------------------------------------------------
+
+
+def _norm_rep(text: str) -> str:
+    t = re.sub(r"\d+", "#", text.strip().lower())
+    return re.sub(r"\b[ivxlcdm]+\b", "#", t)
+
+
+def _classify(pages: list[_PageData], body: float) -> None:
+    n_pages = len(pages)
+    # running header/footer candidates: short blocks in the page-edge bands
+    top_c: Counter[str] = Counter()
+    bot_c: Counter[str] = Counter()
+    for pd in pages:
+        for b in pd.blocks:
+            x0, y0, x1, y1 = b.bbox
+            if len(b.lines) > 2 or len(b.text) > 120:
+                continue
+            if y1 <= pd.height * 0.09:
+                top_c[_norm_rep(b.text)] += 1
+            elif y0 >= pd.height * 0.91:
+                bot_c[_norm_rep(b.text)] += 1
+
+    heading_sizes: Counter[float] = Counter()
+    for pd in pages:
+        footnote_zone_top: float | None = None
+        for bi, b in enumerate(pd.blocks):
+            if b.kind != "text":
+                continue
+            text = b.text.strip()
+            x0, y0, x1, y1 = b.bbox
+            short = len(b.lines) <= 2 and len(text) <= 120
+            size = b.size
+            # page header / footer
+            in_top = y1 <= pd.height * 0.09
+            in_bot = y0 >= pd.height * 0.91
+            if short and (in_top or in_bot):
+                rep = (top_c if in_top else bot_c)[_norm_rep(text)]
+                repeated = n_pages >= 3 and rep >= max(2, 0.3 * n_pages)
+                small = size < body * 0.9
+                caps = len(text) > 3 and text.upper() == text and any(ch.isalpha() for ch in text)
+                if _PAGE_NUM_RE.match(text) or repeated or small or caps:
+                    b.kind = "page-header" if in_top else "page-footer"
+                    continue
+            # caption
+            if _CAPTION_RE.match(text):
+                b.kind = "caption"
+                continue
+            # formula: math-font dominated, or an equation-numbered line with math
+            ms = sum(l.math_share * len(l.text) for l in b.lines) / max(1, len(text))
+            if len(b.lines) <= 4 and (ms >= 0.3 or (_EQ_NUMBER_RE.search(text) and ms >= 0.1)):
+                b.kind = "formula"
+                continue
+            # footnote: small type in the lower part of the page, starting
+            # with a marker (or following a footnote already found)
+            first = b.lines[0]
+            marker = bool(first.chars and first.chars[0].sup) or bool(_FOOTNOTE_MARKER_RE.match(text))
+            rule_above = any(
+                r[1] <= y0 and y0 - r[3] < 3 * body and r[2] - r[0] < pd.width * 0.5
+                for r in pd.hrules
+            )
+            if size <= body * 0.9 and y0 >= pd.height * 0.55 and (
+                marker or rule_above or (footnote_zone_top is not None and y0 >= footnote_zone_top)
+            ):
+                b.kind = "footnote"
+                footnote_zone_top = y0 if footnote_zone_top is None else min(footnote_zone_top, y0)
+                continue
+            # heading
+            if short and not text.endswith((",", ";")):
+                ratio = size / body if body else 1.0
+                ends_sentence = text.endswith(".") and not re.match(r"^[\dIVX]+(\.\d+)*\.?$", text.split(" ")[0] + "")
+                if ratio >= 1.15 or (b.bold and ratio >= 0.95 and not ends_sentence and len(text) <= 100):
+                    b.kind = "section-header"
+                    heading_sizes[round(size * 2) / 2] += 1
+                    continue
+            if _BULLET_RE.match(text):
+                b.kind = "list-item"
+                continue
+
+    # heading levels: rank distinct heading sizes, biggest first
+    ranks = {s: i + 1 for i, s in enumerate(sorted(heading_sizes, reverse=True))}
+    for pd in pages:
+        for b in pd.blocks:
+            if b.kind == "section-header":
+                b.level = min(6, ranks.get(round(b.size * 2) / 2, 1))
+
+
+# --------------------------------------------------------------------------
+# assembly
+# --------------------------------------------------------------------------
+
+
+def _line_to_line(ln: _Line) -> Line:
+    spans: list[Span] = []
+    text = ""
+    cur_chars: list[_Char] = []
+
+    def flush():
+        nonlocal text
+        if not cur_chars:
+            return
+        f = cur_chars[0].font
+        sup = cur_chars[0].sup
+        st = "".join((" " if (c.space_before and k) else "") + c.c for k, c in enumerate(cur_chars))
+        flags = (FLAG_SUPERSCRIPT if sup else 0) | (FLAG_ITALIC if f.italic else 0) | (FLAG_SERIF if f.serif else 0) | (FLAG_MONO if f.mono else 0) | (FLAG_BOLD if f.bold else 0)
+        bbox = (min(c.x0 for c in cur_chars), min(c.y0 for c in cur_chars), max(c.x1 for c in cur_chars), max(c.y1 for c in cur_chars))
+        spans.append(Span(text=st, size=f.size, font=f.name, flags=flags, bbox=bbox))
+        if sup:
+            text = text.rstrip() + SUPERSCRIPT_START + st.strip() + SUPERSCRIPT_END
+        else:
+            if text and cur_chars[0].space_before:
+                text += " "
+            text += st
+
+    for c in ln.chars:
+        if cur_chars and (c.font is not cur_chars[-1].font or c.sup != cur_chars[-1].sup):
+            flush()
+            cur_chars = []
+        cur_chars.append(c)
+    flush()
+    text = re.sub(r" {2,}", " ", text).strip()
+    return Line(text=text, bbox=(ln.x0, ln.y0, ln.x1, ln.y1), spans=spans, max_size=max((s.size for s in spans), default=0.0))
+
+
+def _ocr_line_to_line(ln: _Line) -> Line:
+    return Line(text=ln.text, bbox=(ln.x0, ln.y0, ln.x1, ln.y1), spans=[], max_size=0.0)
+
+
+def _attach_image(box: Box, page, pd: _PageData) -> None:
+    """pdfium twin of extract._try_attach_pdf_image: one unambiguous embedded
+    image -> its decoded bitmap (JPEG streams extracted verbatim); otherwise
+    render the box's clip at 110 dpi."""
+    x0, y0, x1, y1 = box.bbox
+    if x1 - x0 < _MIN_PICTURE_DIM or y1 - y0 < _MIN_PICTURE_DIM:
+        return
+    import io
+
+    from . import images as _images
+
+    data: bytes | None = None
+    ext = "png"
+    try:
+        scale = 110 / 72.0
+        crop = (max(0.0, x0), max(0.0, pd.height - y1), max(0.0, pd.width - x1), max(0.0, y0))
+        pil = page.render(scale=scale, crop=crop).to_pil()
+        buf = io.BytesIO()
+        pil.save(buf, format="PNG")
+        data = buf.getvalue()
+    except Exception:
+        return
+    if not data:
+        return
+    data, ext, w, h = _images.downscale_if_needed(data, ext)
+    if not data:
+        return
+    box.boxclass = "image"
+    box.image_data = data
+    box.image_ext = ext
+    box.img_width = w or None
+    box.img_height = h or None
+
+
+def _boxes_for_page(pd: _PageData, page, attach_images: bool) -> list[Box]:
+    items: list[tuple[float, int, _Block]] = []
+    for k, b in enumerate(pd.blocks):
+        items.append((b.bbox[1], k, b))
+    # region blocks (pictures/tables) are placed before the first text block
+    # that starts below their top edge, keeping text in stream order.
+    out_blocks: list[_Block] = [b for b in pd.blocks]
+    regions = [b for b in pd.region_blocks] if hasattr(pd, "region_blocks") else []
+    for rb in sorted(regions, key=lambda b: b.bbox[1]):
+        pos = len(out_blocks)
+        for k, b in enumerate(out_blocks):
+            if b.image_bbox is None and b.bbox[1] >= rb.bbox[1] - 1:
+                pos = k
+                break
+        out_blocks.insert(pos, rb)
+    boxes: list[Box] = []
+    for k, b in enumerate(out_blocks):
+        conv = _ocr_line_to_line if pd.ocred else _line_to_line
+        lines = [] if b.kind == "table" else [conv(l) for l in b.lines]
+        sizes = [l.max_size for l in lines if l.max_size]
+        box = Box(
+            index=k,
+            boxclass=b.kind,
+            bbox=tuple(round(v, 3) for v in b.bbox),
+            max_fontsize=(round(max(sizes)) if sizes else None),
+            header_level=b.level if b.kind == "section-header" else 0,
+            lines=lines,
+            has_table=b.kind == "table",
+        )
+        if box.boxclass == "picture" and attach_images and not pd.ocred:
+            _attach_image(box, page, pd)
+        boxes.append(box)
+    return boxes
+
+
+def _region_blocks(pd: _PageData) -> None:
+    regions: list[_Block] = []
+    page_area = pd.width * pd.height
+    pics = [bb for bb in pd.images if (bb[2] - bb[0]) * (bb[3] - bb[1]) < 0.85 * page_area]
+    pics += pd.figures
+    # merge overlapping picture regions
+    merged: list[list[float]] = []
+    for bb in sorted(pics, key=lambda b: b[1]):
+        for m in merged:
+            if bb[0] <= m[2] and bb[2] >= m[0] and bb[1] <= m[3] and bb[3] >= m[1]:
+                m[0], m[1], m[2], m[3] = min(m[0], bb[0]), min(m[1], bb[1]), max(m[2], bb[2]), max(m[3], bb[3])
+                break
+        else:
+            merged.append(list(bb))
+    for bb in merged:
+        if (bb[2] - bb[0]) < 20 or (bb[3] - bb[1]) < 20:
+            continue
+        absorbed = [ln for ln in pd.lines if not ln.absorbed and _inside(ln, bb) and not _CAPTION_RE.match(ln.text)]
+        # A "figure" that would swallow lots of body-size prose is a page
+        # decoration (frame, background box), not a figure.
+        if sum(len(l.text) for l in absorbed) > 1500:
+            continue
+        for ln in absorbed:
+            ln.absorbed = True
+        regions.append(_Block(lines=absorbed, kind="picture", image_bbox=tuple(bb)))
+    for bb in pd.tables:
+        inner = [ln for ln in pd.lines if not ln.absorbed and _inside(ln, bb, pad=1.0)]
+        if not inner:
+            continue
+        for ln in inner:
+            ln.absorbed = True
+        regions.append(_Block(lines=inner, kind="table", image_bbox=tuple(bb)))
+    pd.region_blocks = regions  # type: ignore[attr-defined]
+
+
+def _pdf_lang(pdf) -> str | None:
+    try:
+        n = R.FPDFCatalog_GetLanguage(pdf.raw, None, 0)
+        if n <= 2:
+            return None
+        buf = ctypes.create_string_buffer(n)
+        R.FPDFCatalog_GetLanguage(pdf.raw, ctypes.cast(buf, ctypes.POINTER(R.FPDF_WCHAR)), n)
+        val = buf.raw[: n - 2].decode("utf-16-le", "replace").strip()
+        return val or None
+    except Exception:
+        return None
+
+
+def _toc(pdf) -> list[tuple[int, str, int]]:
+    out: list[tuple[int, str, int]] = []
+    try:
+        for bm in pdf.get_toc():
+            dest = bm.get_dest()
+            idx = dest.get_index() if dest is not None else None
+            out.append((bm.level + 1, bm.get_title(), (idx + 1) if idx is not None else -1))
+    except Exception:
+        pass
+    return out
+
+
+def _metadata(pdf) -> dict:
+    meta: dict = {}
+    try:
+        for k, v in (pdf.get_metadata_dict(skip_empty=False) or {}).items():
+            key = {"CreationDate": "creationDate", "ModDate": "modDate"}.get(k, k.lower())
+            meta[key] = v
+    except Exception:
+        pass
+    return meta
+
+
+def get_toc(pdf_path: str | Path) -> list[tuple[int, str, int]]:
+    pdf = pdfium.PdfDocument(str(pdf_path))
+    try:
+        return _toc(pdf)
+    finally:
+        pdf.close()
+
+
+def extract_document(
+    pdf_path: str | Path,
+    pages: list[int] | None = None,
+    use_ocr: bool = True,
+    force_ocr: bool = False,
+    ocr_language: str = "eng",
+) -> RawDocument:
+    pdf = pdfium.PdfDocument(str(pdf_path))
+    try:
+        page_count = len(pdf)
+        indices = pages if pages is not None else list(range(page_count))
+        datas: list[_PageData] = []
+        handles = {}
+        for pi in indices:
+            page = pdf[pi]
+            handles[pi] = page
+            width, height = page.get_size()
+            lines, native = _page_lines(page, height)
+            pd = _PageData(pi, width, height, lines, native_chars=native)
+            _page_objects(page, width, height, pd)
+            img_area = sum((b[2] - b[0]) * (b[3] - b[1]) for b in pd.images)
+            coverage = min(img_area / (width * height), 1.0) if width * height else 0.0
+            scanned = native < _SCAN_MIN_CHARS or coverage > _SCAN_IMAGE_COVERAGE
+            if (use_ocr and scanned) or force_ocr:
+                try:
+                    pd.lines = _ocr_page_lines(page, width, height, ocr_language)
+                    pd.ocred = True
+                    pd.images, pd.figures, pd.tables = [], [], []
+                except Exception:
+                    pass  # tesseract missing -> keep (empty) native layer; ocr.py may retry
+            datas.append(pd)
+
+        # document statistics
+        sizes: Counter[float] = Counter()
+        for pd in datas:
+            if pd.ocred:
+                continue
+            for ln in pd.lines:
+                sizes[round(ln.size * 2) / 2] += len(ln.text)
+        if not sizes:
+            for pd in datas:
+                for ln in pd.lines:
+                    sizes[round(ln.size * 2) / 2] += len(ln.text)
+        body = sizes.most_common(1)[0][0] if sizes else 11.0
+        pitch = _modal_pitch([d for d in datas if not d.ocred], body)
+
+        for pd in datas:
+            if not pd.ocred:
+                _region_blocks(pd)
+            else:
+                pd.region_blocks = []  # type: ignore[attr-defined]
+            pd.blocks = _build_blocks(pd.lines, pitch, body)
+        _classify(datas, body)
+
+        raw_pages: list[Page] = []
+        for pd in datas:
+            boxes = _boxes_for_page(pd, handles[pd.index], attach_images=True)
+            raw_pages.append(Page(page_number=pd.index, width=pd.width, height=pd.height, boxes=boxes, full_ocred=pd.ocred))
+
+        metadata = _metadata(pdf)
+        metadata["format"] = "pdf"
+        lang = _pdf_lang(pdf)
+        if lang:
+            metadata["language"] = lang
+        toc = _toc(pdf)
+    finally:
+        pdf.close()
+    return RawDocument(page_count=page_count, pages=raw_pages, toc=toc, metadata=metadata)
