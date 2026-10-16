@@ -2,7 +2,7 @@
   "name": "kotoba-audiobooks",
   "productName": "Kotoba",
   "desktopName": "kotoba-audiobooks.desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Local, offline text-to-speech audiobooks",
   "homepage": "https://github.com/Hylkw213/Kotoba",
