@@ -102,6 +102,7 @@ class _Char:
     space_before: bool = False
     sup: bool = False
     in_fig: bool = False  # drawn by a text object inside a figure form XObject
+    sub: bool = False
 
 
 @dataclass
@@ -129,9 +130,17 @@ class _Line:
         bases = sorted(c.base for c in normal)
         self.base = bases[len(bases) // 2]
         for c in cs:
-            # superscript: clearly smaller than the line's dominant size AND
-            # its baseline raised by a meaningful fraction of that size
+            # superscript: clearly smaller than the line's dominant size, its
+            # baseline raised by a meaningful fraction of that size -- and
+            # not a stacked fraction's numerator (something sits below it)
             c.sup = c.font.size <= self.size * 0.82 and (self.base - c.base) >= self.size * 0.18
+            c.sub = c.font.size <= self.size * 0.82 and (c.base - self.base) >= self.size * 0.1
+            if c.sup:
+                w = max(0.1, c.x1 - c.x0)
+                for d in cs:
+                    if d is not c and d.base > c.base + 0.3 * self.size and min(c.x1, d.x1) - max(c.x0, d.x0) > 0.5 * w:
+                        c.sup = False
+                        break
         self.x0 = min(c.x0 for c in cs)
         self.x1 = max(c.x1 for c in cs)
         self.y0 = min(c.y0 for c in cs)
