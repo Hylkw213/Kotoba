@@ -56,7 +56,8 @@ dictionary, which installs `/usr/bin/kotoba`.
   (`docker.io`, `docker-ce`, ...) and a wrong guess blocks installation.
   The AUR package only ever installs on Arch, where the names are
   unambiguous, so that reason doesn't apply. Plus Electron's own runtime
-  libraries (the same list as `pacman.depends`).
+  libraries: the `pacman.depends` list, and every library namcap finds
+  the binaries linking directly.
 - **A post-install message** (`kotoba-audiobooks-bin.install`) says how
   to make Docker usable: `sudo systemctl enable --now docker`, then
   either `sudo usermod -aG docker $USER` (the simple path, listed first,

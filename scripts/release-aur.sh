@@ -62,6 +62,12 @@ TARBALL_NAME="Kotoba-$VERSION-x86_64.tar.gz"
 say() { echo "==> $*"; }
 die() { echo "FAIL: $*" >&2; exit 1; }
 
+# The publish guard first: if it fails, nothing else matters.
+if [ "$LOCAL" -eq 0 ]; then
+    say "$PKGNAME $VERSION-$PKGREL  (dry run: $DRY_RUN)"
+    "$REPO_ROOT/scripts/check-publishable.sh"
+fi
+
 for tool in makepkg git python3; do
     command -v "$tool" >/dev/null || die "$tool not found (this has to run on Arch: sudo pacman -S --needed base-devel git python)"
 done
@@ -76,9 +82,6 @@ if [ "$LOCAL" -eq 1 ]; then
     say "local test build of $PKGNAME $VERSION-$PKGREL (nothing is downloaded or published)"
     LOCAL_TARBALL="${LOCAL_TARBALL:-$REPO_ROOT/apps/desktop/dist/$TARBALL_NAME}"
     [ -f "$LOCAL_TARBALL" ] || die "$LOCAL_TARBALL not found (cd apps/desktop && npm run dist)"
-else
-    say "$PKGNAME $VERSION-$PKGREL  (dry run: $DRY_RUN)"
-    "$REPO_ROOT/scripts/check-publishable.sh"
 fi
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/kotoba-aur.XXXXXX")"
