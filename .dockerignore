@@ -7,6 +7,9 @@
 !apps/api/app/
 !apps/web/
 !packages/textpipe/
+# Copied into every published image at /licenses/ (see THIRD_PARTY_NOTICES.md).
+!LICENSE
+!THIRD_PARTY_NOTICES.md
 
 **/node_modules
 **/.venv

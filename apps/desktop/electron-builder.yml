@@ -38,6 +38,13 @@ files:
 extraResources:
   - from: resources
     to: resources
+  # Kotoba's license and the third-party notices (repo root), next to the
+  # compose files in every package: `${resourcesPath}/LICENSE` etc. The
+  # AUR PKGBUILD also installs LICENSE into /usr/share/licenses/.
+  - from: ../../LICENSE
+    to: LICENSE
+  - from: ../../THIRD_PARTY_NOTICES.md
+    to: THIRD_PARTY_NOTICES.md
 
 linux:
   # x64 only, per the plan -- spelled out per target rather than relying

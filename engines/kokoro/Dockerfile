@@ -19,6 +19,10 @@ RUN pip install --no-cache-dir \
 RUN pip install --no-cache-dir \
         https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
 
+# Kotoba's license and the third-party notices, at a fixed path in every
+# published image (THIRD_PARTY_NOTICES.md says where to find them).
+COPY LICENSE THIRD_PARTY_NOTICES.md /licenses/
+
 COPY engines/common /app/common
 COPY engines/kokoro /app/engine_kokoro
 

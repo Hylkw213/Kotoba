@@ -58,6 +58,10 @@ COPY packages/textpipe /tmp/textpipe
 RUN pip install --no-cache-dir --no-deps /tmp/textpipe && rm -rf /tmp/textpipe \
     && python -c "import nltk, textpipe.sentences; nltk.data.find('tokenizers/punkt_tab')"
 
+# Kotoba's license and the third-party notices, at a fixed path in every
+# published image (THIRD_PARTY_NOTICES.md says where to find them).
+COPY LICENSE THIRD_PARTY_NOTICES.md /licenses/
+
 COPY apps/api/app ./app
 COPY --from=web-build /web/dist ./static
 
