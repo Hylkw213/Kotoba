@@ -207,3 +207,34 @@ def test_figure_form_still_absorbs_its_labels(tmp_path):
     raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
     assert "axis label" not in _spoken(raw)
     assert any(k in ("picture", "image") for k, _ in _kinds(raw))
+
+
+def test_white_line_backgrounds_are_not_a_figure(tmp_path):
+    """Word draws a white filled rectangle behind every line of a shaded
+    paragraph; clustered, they looked like a vector figure that swallowed
+    the paragraph."""
+
+    def draw(c, i):
+        c.setFillColorRGB(1, 1, 1)
+        for k in range(8):
+            c.rect(70, H - 104 - k * 13.2, 460, 13.2, stroke=0, fill=1)
+        c.setFillColorRGB(0, 0, 0)
+        _numbered_lines(c, 72, H - 100)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    _assert_numbered_in_order(_spoken(raw))
+
+
+def test_prose_inside_a_vector_cluster_stays_text(tmp_path):
+    """A visible box/frame drawn around body paragraphs is decoration: a
+    figure's labels are short, never several lines of body-size prose."""
+
+    def draw(c, i):
+        c.setStrokeColorRGB(0.6, 0.6, 0.6)
+        for k in range(8):
+            c.line(66, H - 90 - k * 13.2, 70, H - 90 - k * 13.2)
+        c.rect(66, H - 210, 470, 125, stroke=1, fill=0)
+        _numbered_lines(c, 72, H - 100)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    _assert_numbered_in_order(_spoken(raw))

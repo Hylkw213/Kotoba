@@ -511,6 +511,26 @@ def _merge_visual_lines(frags: list[_Line]) -> list[_Line]:
 # --------------------------------------------------------------------------
 
 
+def _invisible_path(raw_obj) -> bool:
+    """A path that paints nothing visible: neither filled nor stroked (a
+    clip shape), or only filled in white -- Word draws a white rectangle
+    behind every line of a shaded/highlighted paragraph."""
+    try:
+        fill, stroke = ctypes.c_int(), ctypes.c_int()
+        if not R.FPDFPath_GetDrawMode(raw_obj, ctypes.byref(fill), ctypes.byref(stroke)):
+            return False
+        if stroke.value:
+            return False
+        if not fill.value:
+            return True
+        r, g, b, a = ctypes.c_uint(), ctypes.c_uint(), ctypes.c_uint(), ctypes.c_uint()
+        if not R.FPDFPageObj_GetFillColor(raw_obj, ctypes.byref(r), ctypes.byref(g), ctypes.byref(b), ctypes.byref(a)):
+            return False
+        return a.value == 0 or min(r.value, g.value, b.value) >= 250
+    except Exception:
+        return False
+
+
 def _form_stats(raw_obj, depth: int = 0, texts: list | None = None) -> tuple[int, bool, int]:
     """(vector object count, contains an image, text object count) of a form
     XObject, recursively (nested forms counted by their contents)."""
@@ -527,7 +547,7 @@ def _form_stats(raw_obj, depth: int = 0, texts: list | None = None) -> tuple[int
                 n_text += 1
                 if texts is not None:
                     texts.append(ctypes.cast(sub, ctypes.c_void_p).value)
-            elif t in (R.FPDF_PAGEOBJ_PATH, R.FPDF_PAGEOBJ_SHADING):
+            elif t == R.FPDF_PAGEOBJ_SHADING or (t == R.FPDF_PAGEOBJ_PATH and not _invisible_path(sub)):
                 n_paths += 1
             elif t == R.FPDF_PAGEOBJ_FORM:
                 a, b, c = _form_stats(sub, depth + 1, texts)
@@ -673,6 +693,8 @@ def _page_objects(page, pd: _PageData, obj_chars: Counter | None = None, native:
             else:
                 weight = n_paths
         else:
+            if typ == R.FPDF_PAGEOBJ_PATH and _invisible_path(raw_obj):
+                return
             bbox = _clip(_obj_box(raw_obj, m), width, height)
             if bbox is None:
                 return
@@ -1114,8 +1136,10 @@ def _region_blocks(pd: _PageData, body: float) -> None:
             and not (_heading_like(ln, body) and min(ln.y0 - bb[1], bb[3] - ln.y1) < 2 * ln.size)
         ]
         # A "figure" that would swallow lots of body-size prose is a page
-        # decoration (frame, background box), not a figure.
-        if sum(len(l.text) for l in absorbed) > 1500:
+        # decoration (frame, background box, shaded paragraph), not a
+        # figure; figure labels are short.
+        prose = sum(len(l.text) for l in absorbed if abs(l.size - body) < 0.6 and len(l.text) >= 50)
+        if sum(len(l.text) for l in absorbed) > 1500 or prose >= 300:
             continue
         for ln in absorbed:
             ln.absorbed = True
