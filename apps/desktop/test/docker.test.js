@@ -80,3 +80,36 @@ test("waitForDaemon: gives up and resolves false after the timeout", async () =>
   const ok = await docker.waitForDaemon("docker", 20, () => {}, async () => ({ code: 1, out: "" }), 5);
   assert.equal(ok, false);
 });
+
+test("parseOsRelease: reads KEY=value and KEY=\"quoted value\" lines", () => {
+  const fields = docker.parseOsRelease('NAME="Arch Linux"\nID=arch\n# comment\n\nID_LIKE="debian ubuntu"\n');
+  assert.equal(fields.NAME, "Arch Linux");
+  assert.equal(fields.ID, "arch");
+  assert.equal(fields.ID_LIKE, "debian ubuntu");
+  assert.deepEqual(docker.parseOsRelease(""), {});
+});
+
+test("installInstructions: Arch (and Arch-likes) get pacman + enable --now docker", () => {
+  const arch = docker.installInstructions({ ID: "arch" });
+  assert.match(arch, /pacman -S --needed docker docker-compose/);
+  assert.match(arch, /sudo systemctl enable --now docker/);
+  assert.equal(docker.installInstructions({ ID: "endeavouros", ID_LIKE: "arch" }), arch);
+});
+
+test("installInstructions: Debian/Ubuntu and Fedora get their own package manager", () => {
+  assert.match(docker.installInstructions({ ID: "ubuntu", ID_LIKE: "debian" }), /^sudo apt install/);
+  assert.match(docker.installInstructions({ ID: "fedora" }), /^sudo dnf install/);
+});
+
+test("installInstructions: an unknown distro gets a docs link, not a dead end", () => {
+  assert.match(docker.installInstructions({}), /https:\/\/docs\.docker\.com\/engine\/install\//);
+  assert.match(docker.installInstructions(), /https:\/\/docs\.docker\.com\/engine\/install\//);
+});
+
+test("permissionHelp: usermod first, says the docker group is root, links rootless Docker", () => {
+  const help = docker.permissionHelp();
+  assert.equal(help.command, "sudo usermod -aG docker $USER");
+  assert.match(help.detail, /effectively root/);
+  assert.ok(help.detail.includes(docker.ROOTLESS_DOCS_URL));
+  assert.equal(docker.ROOTLESS_DOCS_URL, "https://docs.docker.com/engine/security/rootless/");
+});
