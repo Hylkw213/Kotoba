@@ -9,8 +9,9 @@ tech-savvy on **Linux (x86_64)** installs it like any other app and never
 touches a repo, a terminal or a build:
 
 1. Install Docker Engine (the app says how if it's missing).
-2. Download the `.AppImage` (any distro), or install the `.deb` / `.pacman`
-   package.
+2. Download the `.AppImage` (any distro), or install the `.deb`
+   package, or on Arch `yay -S kotoba-audiobooks-bin` from the AUR
+   (ADR 27).
 3. Open **Kotoba**. A window shows "Starting…", then the app.
 4. **Close the window: everything stops.** No background processes, no
    tray icon, nothing started at login.
@@ -60,7 +61,7 @@ on a CPU-only laptop, and `docker compose down` on close.
 ```
 apps/desktop/
   package.json            electron + electron-builder, scripts: start, test, dist
-  electron-builder.yml    packaging: AppImage, deb, pacman (x64)
+  electron-builder.yml    packaging: AppImage, deb, pacman, tar.gz (x64)
   build/                  icon (icon.png 512x512) + .desktop metadata
   main.js                 Electron main process: window, splash, lifecycle
   splash.html             "Starting…" screen, progress, error states
@@ -206,10 +207,18 @@ editing the other side.
 
 ## Needs the owner (can't be done by agents)
 
-- A GitHub token with `write:packages` on arch-server, and the decision
-  to make the images public (the repo can stay private).
-- Where to publish the AppImage/deb/pacman (GitHub Releases on the repo,
-  which then has to be public for others to download them).
+Going public is decided (2026-10-16, ADRs 26 and 27): public GitHub
+releases, public GHCR images, and the AUR package
+`kotoba-audiobooks-bin`. The owner does it, once the PyMuPDF swap has
+landed (`scripts/check-publishable.sh` blocks every publish step until
+then; EbookLib, also AGPL, blocks it too, see ADR 26):
+
+- Make the GitHub repo and the three GHCR packages public, with a GitHub
+  token with `write:packages` on arch-server for `release-images.sh`.
+- Create the GitHub release `v<version>` and attach the AppImage, `.deb`,
+  `.pacman` and `.tar.gz` from `release-app.sh`.
+- Create an AUR account and add arch-server's SSH key to it, then run
+  `scripts/release-aur.sh` (it asks before pushing).
 
 ## Known limits (documented, not fixed in this plan)
 

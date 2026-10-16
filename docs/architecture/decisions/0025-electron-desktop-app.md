@@ -85,7 +85,9 @@ Kotoba, documented first in the README. Key choices:
   is too large for Actions' free-tier runners, and one build host keeps
   the process simple. `scripts/release-images.sh` publishes the GHCR
   images; `scripts/release-app.sh` (or `npm run dist`) builds the
-  AppImage/deb/pacman packages.
+  AppImage/deb/pacman packages, plus (since 2026-10-16) the tar.gz that
+  `scripts/release-aur.sh` publishes to the AUR as
+  `kotoba-audiobooks-bin` (ADR 27).
 - Two parallel install routes now exist (desktop app vs. `install.sh` +
   `just up`) and both have to keep working — the README documents both,
   desktop first.
@@ -103,6 +105,17 @@ Kotoba, documented first in the README. Key choices:
   and `arch-server` as a build/test machine (`just remote`,
   `scripts/release-images.sh`, `scripts/release-app.sh`), are unaffected.
   See the CHANGELOG's 2026-09-29 entry.
+
+- **2026-10-16**: distribution and licensing are decided in two
+  follow-ups. ADR 26: Kotoba is PolyForm Noncommercial, so the AGPL
+  PyMuPDF has to go, and nothing (images, releases, AUR) is published
+  until it has; 0.1.0 is never published, 0.2.0 is the first public
+  version. ADR 27: on Arch the app is the AUR package
+  `kotoba-audiobooks-bin`, and the executable, `.desktop` id and
+  WM_CLASS are renamed `kotoba-audiobooks` (the AUR's `kotoba` is an
+  unrelated dictionary). The AUR package declares Docker as a
+  dependency, unlike the deb/AppImage, where the "the app detects it
+  and tells the user" fallback above still applies.
 
 ## Source
 
