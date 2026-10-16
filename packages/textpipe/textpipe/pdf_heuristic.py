@@ -754,9 +754,10 @@ def _ocr_line_to_line(ln: _Line) -> Line:
 
 
 def _attach_image(box: Box, page, pd: _PageData) -> None:
-    """pdfium twin of extract._try_attach_pdf_image: one unambiguous embedded
-    image -> its decoded bitmap (JPEG streams extracted verbatim); otherwise
-    render the box's clip at 110 dpi."""
+    """pdfium twin of extract._try_attach_pdf_image, simplified for the
+    spike: always renders the box's clip at 110 dpi (the old path's
+    "extract the single matching XObject's original bytes" branch is not
+    ported yet -- PdfImage.extract() can do it)."""
     x0, y0, x1, y1 = box.bbox
     if x1 - x0 < _MIN_PICTURE_DIM or y1 - y0 < _MIN_PICTURE_DIM:
         return
@@ -764,7 +765,6 @@ def _attach_image(box: Box, page, pd: _PageData) -> None:
 
     from . import images as _images
 
-    data: bytes | None = None
     ext = "png"
     try:
         scale = 110 / 72.0
@@ -788,9 +788,6 @@ def _attach_image(box: Box, page, pd: _PageData) -> None:
 
 
 def _boxes_for_page(pd: _PageData, page, attach_images: bool) -> list[Box]:
-    items: list[tuple[float, int, _Block]] = []
-    for k, b in enumerate(pd.blocks):
-        items.append((b.bbox[1], k, b))
     # region blocks (pictures/tables) are placed before the first text block
     # that starts below their top edge, keeping text in stream order.
     out_blocks: list[_Block] = [b for b in pd.blocks]
@@ -910,6 +907,14 @@ def _toc(pdf) -> list[tuple[int, str, int]]:
         for bm in pdf.get_toc():
             dest = bm.get_dest()
             idx = dest.get_index() if dest is not None else None
+            if idx is None:
+                # /A << /S /GoTo /D ... >> bookmarks (no direct /Dest)
+                action = R.FPDFBookmark_GetAction(bm.raw)
+                if action and R.FPDFAction_GetType(action) == R.PDFACTION_GOTO:
+                    raw_dest = R.FPDFAction_GetDest(pdf.raw, action)
+                    if raw_dest:
+                        i = R.FPDFDest_GetDestPageIndex(pdf.raw, raw_dest)
+                        idx = i if i >= 0 else None
             out.append((bm.level + 1, bm.get_title(), (idx + 1) if idx is not None else -1))
     except Exception:
         pass
