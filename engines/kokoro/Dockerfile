@@ -13,10 +13,12 @@ FROM ${BASE_IMAGE}
 # num2words and spacy are needed (spacy-curated-transformers is for
 # misaki's trf=True model, which the engine doesn't use). kokoro itself
 # declares `misaki[en]`, so it goes in with --no-deps and its remaining
-# deps are listed here (torch comes from engines/base).
+# deps are listed here (torch comes from engines/base), plus attrs: kokoro's
+# custom_stft.py does `from attr import attr` without declaring it (misaki[en]
+# used to bring attrs in by accident).
 RUN pip install --no-cache-dir \
         "misaki==0.9.4" num2words spacy \
-        huggingface-hub loguru numpy transformers \
+        huggingface-hub loguru numpy transformers attrs \
         soundfile fastapi "uvicorn[standard]" python-multipart \
     && pip install --no-cache-dir --no-deps kokoro==0.9.4 \
     && python -c "import importlib.util as u, sys; bad = [m for m in ('phonemizer', 'espeakng_loader') if u.find_spec(m)]; sys.exit(f'GPL in-process espeak present: {bad}' if bad else 0)" \
