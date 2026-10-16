@@ -101,6 +101,7 @@ class _Char:
     font: _Font
     space_before: bool = False
     sup: bool = False
+    in_fig: bool = False  # drawn by a text object inside a figure form XObject
 
 
 @dataclass
@@ -115,6 +116,10 @@ class _Line:
     bold: bool = False
     text: str = ""
     absorbed: bool = False
+
+    @property
+    def in_fig(self) -> bool:
+        return sum(c.in_fig for c in self.chars) * 2 > len(self.chars)
 
     def finish(self) -> "_Line":
         cs = self.chars
@@ -195,6 +200,8 @@ class _PageData:
     hrules: list[tuple[float, float, float, float]] = field(default_factory=list)
     ocred: bool = False
     native_chars: int = 0
+    form_text: set = field(default_factory=set)  # text-object addresses inside figure forms
+    form_figs: list = field(default_factory=list)  # bboxes of figure form XObjects
 
 
 # --------------------------------------------------------------------------
@@ -245,7 +252,7 @@ def _font_for(obj, tp_raw, i, cache: dict) -> _Font:
     return f
 
 
-def _page_lines(page, height: float) -> tuple[list[_Line], int]:
+def _page_lines(page, height: float, form_text: set | None = None) -> tuple[list[_Line], int]:
     """Native text layer -> list of _Line in content-stream order."""
     tp = page.get_textpage()
     try:
@@ -297,6 +304,8 @@ def _page_lines(page, height: float) -> tuple[list[_Line], int]:
                 y0, y1 = base - font.size * 0.7, base
             native += 1
             c = _Char(ch, x0, y0, x1, y1, base, font)
+            if form_text and obj and ctypes.cast(obj, ctypes.c_void_p).value in form_text:
+                c.in_fig = True
             if cur:
                 prev = cur[-1]
                 gap = x0 - prev.x1
@@ -305,7 +314,7 @@ def _page_lines(page, height: float) -> tuple[list[_Line], int]:
                 size_change = abs(font.size - prev.font.size) > 0.15 * size
                 if gap > 1.5 * size or gap < -3 * size or (jump > 0.6 * size and not size_change) or jump > 1.2 * size:
                     flush()
-                    pending_space = False
+                    c.space_before = pending_space
                 elif pending_space:
                     # pdfium's own word segmentation (real + generated
                     # spaces); glyph-box gaps are unreliable (side bearings)
@@ -313,9 +322,39 @@ def _page_lines(page, height: float) -> tuple[list[_Line], int]:
             pending_space = False
             cur.append(c)
         flush()
-        return lines, native
+        return lines, native  # fragments; merged after figure absorption
     finally:
         tp.close()
+
+
+def _merge_visual_lines(frags: list[_Line]) -> list[_Line]:
+    """Re-join fragments that pdfium (or the gap/baseline split above)
+    broke off a single visual line: inline math (stacked fractions, radicals,
+    sub/superscripts on their own baseline), an equation number far to the
+    right of a display formula. A fragment joins the previous line when it
+    overlaps that line's core band (baseline-ascent .. baseline+descent),
+    doesn't start left of it, and isn't separated by a column-sized gap."""
+    out: list[_Line] = []
+    for f in frags:
+        if out:
+            p = out[-1]
+            core_top = p.base - 0.75 * p.size
+            core_bot = p.base + 0.2 * p.size
+            ov = min(f.y1, core_bot) - max(f.y0, core_top)
+            gap = f.x0 - p.x1
+            eqnum = bool(_EQ_NUMBER_RE.fullmatch(f.text)) and f.text.startswith("(")
+            if (
+                ov > max(0.8, 0.15 * (f.y1 - f.y0))
+                and f.x0 >= p.x0 - 1
+                and (gap <= 1.5 * p.size or eqnum)
+            ):
+                if f.chars and not f.chars[0].space_before and gap > 0.15 * p.size:
+                    f.chars[0].space_before = True
+                p.chars.extend(f.chars)
+                p.finish()
+                continue
+        out.append(f)
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -323,22 +362,68 @@ def _page_lines(page, height: float) -> tuple[list[_Line], int]:
 # --------------------------------------------------------------------------
 
 
-def _page_objects(page, width: float, height: float, pd: _PageData) -> None:
-    paths: list[tuple[float, float, float, float]] = []
+def _form_stats(raw_obj, depth: int = 0, texts: list | None = None) -> tuple[int, bool, int]:
+    """(vector object count, contains an image, text object count) of a form
+    XObject, recursively (nested forms counted by their contents)."""
+    n_paths, has_img, n_text = 0, False, 0
+    if depth > 6:
+        return n_paths, has_img, n_text
     try:
-        objs = list(page.get_objects(max_depth=3))
+        for i in range(R.FPDFFormObj_CountObjects(raw_obj)):
+            sub = R.FPDFFormObj_GetObject(raw_obj, i)
+            t = R.FPDFPageObj_GetType(sub)
+            if t == R.FPDF_PAGEOBJ_IMAGE:
+                has_img = True
+            elif t == R.FPDF_PAGEOBJ_TEXT:
+                n_text += 1
+                if texts is not None:
+                    texts.append(ctypes.cast(sub, ctypes.c_void_p).value)
+            elif t in (R.FPDF_PAGEOBJ_PATH, R.FPDF_PAGEOBJ_SHADING):
+                n_paths += 1
+            elif t == R.FPDF_PAGEOBJ_FORM:
+                a, b, c = _form_stats(sub, depth + 1, texts)
+                n_paths += a
+                has_img = has_img or b
+                n_text += c
+    except Exception:
+        pass
+    return n_paths, has_img, n_text
+
+
+def _page_objects(page, width: float, height: float, pd: _PageData) -> None:
+    """Top-level page objects only: bounds of objects nested in a form
+    XObject are in the form's own space, so a form is judged as a whole."""
+    paths: list[tuple[tuple[float, float, float, float], int]] = []
+    try:
+        objs = list(page.get_objects(max_depth=1))
     except Exception:
         objs = []
     for obj in objs:
         try:
             typ = obj.type
-            if typ not in (R.FPDF_PAGEOBJ_IMAGE, R.FPDF_PAGEOBJ_PATH, R.FPDF_PAGEOBJ_SHADING):
+            if typ not in (R.FPDF_PAGEOBJ_IMAGE, R.FPDF_PAGEOBJ_PATH, R.FPDF_PAGEOBJ_SHADING, R.FPDF_PAGEOBJ_FORM):
                 continue
-            left, bottom, right, top = obj.get_pos()
+            left, bottom, right, top = obj.get_bounds()
         except Exception:
             continue
         bbox = (left, height - top, right, height - bottom)
         w, h = right - left, top - bottom
+        weight = 1
+        if typ == R.FPDF_PAGEOBJ_FORM:
+            texts: list = []
+            n_paths, has_img, n_text = _form_stats(obj.raw, 0, texts)
+            if n_paths == 0 and not has_img:
+                continue  # text-only form: its text is in the text layer
+            if (has_img or n_paths >= 6) and w >= _MIN_PICTURE_DIM / 2 and h >= _MIN_PICTURE_DIM / 2 and w * h < 0.85 * width * height:
+                # an embedded graphic (e.g. LaTeX \includegraphics of a PDF):
+                # a figure as a whole, its text objects are figure labels
+                pd.form_figs.append(bbox)
+                pd.form_text.update(texts)
+                continue
+            if has_img:
+                typ = R.FPDF_PAGEOBJ_IMAGE
+            else:
+                weight = n_paths
         if typ == R.FPDF_PAGEOBJ_IMAGE:
             if w > 2 and h > 2:
                 pd.images.append(bbox)
@@ -346,23 +431,23 @@ def _page_objects(page, width: float, height: float, pd: _PageData) -> None:
         # full-page backgrounds / frames never make a figure
         if w > 0.9 * width and h > 0.9 * height:
             continue
-        if h <= 1.5 and w >= 30:
+        if h <= 2.5 and w >= 30 and w > 8 * h:
             pd.hrules.append(bbox)
             continue
-        paths.append(bbox)
+        paths.append((bbox, weight))
 
     # cluster vector paths into figure regions
     clusters: list[list[float]] = []
-    for bb in sorted(paths, key=lambda b: (b[1], b[0])):
+    for bb, wt in sorted(paths, key=lambda p: (p[0][1], p[0][0])):
         merged = None
         for cl in clusters:
             if bb[0] <= cl[2] + 8 and bb[2] >= cl[0] - 8 and bb[1] <= cl[3] + 8 and bb[3] >= cl[1] - 8:
                 cl[0], cl[1], cl[2], cl[3] = min(cl[0], bb[0]), min(cl[1], bb[1]), max(cl[2], bb[2]), max(cl[3], bb[3])
-                cl[4] += 1
+                cl[4] += wt
                 merged = cl
                 break
         if merged is None:
-            clusters.append([bb[0], bb[1], bb[2], bb[3], 1])
+            clusters.append([bb[0], bb[1], bb[2], bb[3], wt])
     # re-merge clusters that grew into each other
     changed = True
     while changed:
@@ -492,8 +577,13 @@ def _continues(b: _Block, ln: _Line, pitch: float, body: float) -> bool:
     size = max(p.size, ln.size)
     if abs(p.size - ln.size) > max(0.6, 0.08 * size):
         return False
+    centered = abs((ln.x0 + ln.x1) / 2 - (p.x0 + p.x1) / 2) < 0.8 * size
     if p.bold != ln.bold and (len(p.text) < 120 or len(ln.text) < 120):
-        return False
+        # a bold heading line followed by body text starts a new block --
+        # except in centered stacks of short lines (an author/affiliation
+        # cell on a title page: bold name over plain affiliation/email)
+        if not (centered and len(p.text) < 60 and len(ln.text) < 60):
+            return False
     bx0, _, bx1, _ = b.bbox
     if ln.x0 > bx1 or ln.x1 < bx0:
         return False
@@ -506,8 +596,10 @@ def _continues(b: _Block, ln: _Line, pitch: float, body: float) -> bool:
     # first-line indent: previous line sits at the block's left margin and
     # this one starts clearly to its right
     left = min(l.x0 for l in b.lines)
-    if ln.x0 - left > 0.9 * size and abs(p.x0 - left) < 0.5 * size and len(b.lines) >= 1:
-        # ...unless the previous line is itself the (indented) first line
+    # (needs >= 2 lines so far: a 1-line block followed by an indented line
+    # is a hanging indent -- list item, bibliography entry -- not a new
+    # paragraph)
+    if ln.x0 - left > 0.9 * size and abs(p.x0 - left) < 0.5 * size and not centered and len(b.lines) >= 2:
         return False
     return True
 
@@ -540,6 +632,8 @@ def _classify(pages: list[_PageData], body: float) -> None:
     heading_sizes: Counter[float] = Counter()
     for pd in pages:
         footnote_zone_top: float | None = None
+        xs = Counter(round(l.x0) for b in pd.blocks for l in b.lines if abs(l.size - body) < 0.6)
+        margin = xs.most_common(1)[0][0] if xs else 0.0
         for bi, b in enumerate(pd.blocks):
             if b.kind != "text":
                 continue
@@ -563,8 +657,16 @@ def _classify(pages: list[_PageData], body: float) -> None:
                 b.kind = "caption"
                 continue
             # formula: math-font dominated, or an equation-numbered line with math
+            # (display formulas are set off from the text margin; a block
+            # that starts at the margin is prose with inline math unless
+            # it is overwhelmingly math)
             ms = sum(l.math_share * len(l.text) for l in b.lines) / max(1, len(text))
-            if len(b.lines) <= 4 and (ms >= 0.3 or (_EQ_NUMBER_RE.search(text) and ms >= 0.1)):
+            off_margin = all(l.x0 > margin + 1.5 * body for l in b.lines)
+            if len(b.lines) <= 4 and (
+                ms >= 0.6
+                or (off_margin and (ms >= 0.25 or ("=" in text and ms >= 0.08)))
+                or (_EQ_NUMBER_RE.search(text) and ms >= 0.1)
+            ):
                 b.kind = "formula"
                 continue
             # footnote: small type in the lower part of the page, starting
@@ -711,9 +813,21 @@ def _boxes_for_page(pd: _PageData, page, attach_images: bool) -> list[Box]:
     return boxes
 
 
-def _region_blocks(pd: _PageData) -> None:
+def _heading_like(ln: _Line, body: float) -> bool:
+    return ln.size >= 1.15 * body or (ln.bold and ln.size >= 0.95 * body and len(ln.text) <= 100)
+
+
+def _region_blocks(pd: _PageData, body: float) -> None:
     regions: list[_Block] = []
     page_area = pd.width * pd.height
+    # figure form XObjects: their own text objects are the labels -- exact
+    # membership, no geometry guessing (their declared bounds are loose and
+    # often overlap the heading above / caption below)
+    for bb in pd.form_figs:
+        absorbed = [ln for ln in pd.lines if not ln.absorbed and ln.in_fig and _inside(ln, bb, pad=6.0)]
+        for ln in absorbed:
+            ln.absorbed = True
+        regions.append(_Block(lines=absorbed, kind="picture", image_bbox=tuple(bb)))
     pics = [bb for bb in pd.images if (bb[2] - bb[0]) * (bb[3] - bb[1]) < 0.85 * page_area]
     pics += pd.figures
     # merge overlapping picture regions
@@ -728,7 +842,16 @@ def _region_blocks(pd: _PageData) -> None:
     for bb in merged:
         if (bb[2] - bb[0]) < 20 or (bb[3] - bb[1]) < 20:
             continue
-        absorbed = [ln for ln in pd.lines if not ln.absorbed and _inside(ln, bb) and not _CAPTION_RE.match(ln.text)]
+        absorbed = [
+            ln
+            for ln in pd.lines
+            if not ln.absorbed
+            and _inside(ln, bb)
+            and not _CAPTION_RE.match(ln.text)
+            # a heading sitting on the (often loose) edge of a figure's
+            # bounds belongs to the text flow, not the figure
+            and not (_heading_like(ln, body) and min(ln.y0 - bb[1], bb[3] - ln.y1) < 2 * ln.size)
+        ]
         # A "figure" that would swallow lots of body-size prose is a page
         # decoration (frame, background box), not a figure.
         if sum(len(l.text) for l in absorbed) > 1500:
@@ -807,9 +930,10 @@ def extract_document(
             page = pdf[pi]
             handles[pi] = page
             width, height = page.get_size()
-            lines, native = _page_lines(page, height)
-            pd = _PageData(pi, width, height, lines, native_chars=native)
+            pd = _PageData(pi, width, height, [])
             _page_objects(page, width, height, pd)
+            pd.lines, pd.native_chars = _page_lines(page, height, pd.form_text)
+            native = pd.native_chars
             img_area = sum((b[2] - b[0]) * (b[3] - b[1]) for b in pd.images)
             coverage = min(img_area / (width * height), 1.0) if width * height else 0.0
             scanned = native < _SCAN_MIN_CHARS or coverage > _SCAN_IMAGE_COVERAGE
@@ -834,13 +958,15 @@ def extract_document(
                 for ln in pd.lines:
                     sizes[round(ln.size * 2) / 2] += len(ln.text)
         body = sizes.most_common(1)[0][0] if sizes else 11.0
-        pitch = _modal_pitch([d for d in datas if not d.ocred], body)
 
         for pd in datas:
             if not pd.ocred:
-                _region_blocks(pd)
+                _region_blocks(pd, body)
+                pd.lines = _merge_visual_lines([ln for ln in pd.lines if not ln.absorbed])
             else:
                 pd.region_blocks = []  # type: ignore[attr-defined]
+        pitch = _modal_pitch([d for d in datas if not d.ocred], body)
+        for pd in datas:
             pd.blocks = _build_blocks(pd.lines, pitch, body)
         _classify(datas, body)
 
