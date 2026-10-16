@@ -2,6 +2,29 @@
 
 Notable changes, kept by hand. Newest entry first.
 
+## 2026-10-16 — kokoro: espeak-ng as a separate program, no GPL Python deps
+
+`misaki[en]` pulled in `phonemizer-fork` and `espeakng-loader` (both
+GPL-3.0), which load `libespeak-ng.so` into the engine process for English
+out-of-vocabulary words and for all non-English Kokoro voices. The kokoro
+image now installs misaki without the `[en]` extra (kokoro itself
+`--no-deps`, its real deps listed), and `engines/kokoro/espeak_cli.py`
+runs misaki's own `misaki/espeak.py` against a backend that calls the
+`espeak-ng` CLI from `engines/base` via subprocess. The build fails if
+`phonemizer` or `espeakng_loader` is importable.
+
+- Pronunciation unchanged: same espeak-ng 1.52.0 and dictionaries as
+  espeakng-loader bundled; ~1,800 words/sentences (all six languages,
+  punctuation and clause-boundary edge cases) compared old vs new with no
+  differences. One subtlety handled: the CLI prints phonemes after
+  espeak's intonation pass, which adds a primary stress to clauses that
+  have none ("hmm" -> hˈəm); every clause is ended with an SSML
+  `<break/>`, the one clause type that pass skips.
+- Cost: ~15 ms per uncached espeak call (vs ~0.15 ms in-process); results
+  are cached per string. Typical English text calls it a handful of times
+  per chunk, small next to synthesis.
+- `attrs` is now an explicit dep: kokoro imports it without declaring it.
+
 ## 2026-09-29 — docs/repo: strip everything superseded by the desktop app
 
 The Electron app (previous entry) is now the only way to use Kotoba, so
