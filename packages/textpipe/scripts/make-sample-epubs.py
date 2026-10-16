@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
 """Generate the EPUB test fixtures under samples/.
 
-Deterministic (fixed identifier/dates, no random UUIDs) and dependency-light
--- ``ebooklib`` (same package textpipe depends on for parsing) and
-``Pillow`` (textpipe's own image-downscaling dependency, see images.py --
-used here to draw ``outline-images.epub``'s two generated PNGs). Run via::
+Deterministic (fixed identifier/dates/zip timestamps, no random UUIDs) and
+dependency-light -- the stdlib-only EPUB writer in
+``packages/textpipe/tests/epub_builder.py`` (the same one the unit tests
+use; EbookLib, which generated the checked-in samples originally, is AGPL
+and no longer used anywhere) and ``Pillow`` (textpipe's own
+image-downscaling dependency, see images.py -- used here to draw
+``outline-images.epub``'s two generated PNGs). Run from
+``packages/textpipe`` via::
 
-    uv run --python 3.12 python3 \\
-        packages/textpipe/scripts/make-sample-epubs.py
+    uv run --python 3.12 python3 scripts/make-sample-epubs.py [OUT_DIR]
+
+(``OUT_DIR`` defaults to ``samples/``; pass a scratch directory to check a
+regeneration against the checked-in files without overwriting them.)
 
 Produces:
 
@@ -44,21 +50,25 @@ Produces:
   image extraction end to end (`textpipe.pipeline._finalize_images`
   hashing/writing).
 
-Note on "deterministic": the zip container's per-entry mtimes are stamped
-by ebooklib's ``EpubWriter`` at write time (not something this script
-controls), so re-running this script will not necessarily reproduce the
-exact same bytes -- but every identifier, title, and piece of text content
-is fixed, so the *extracted* text is 100% stable across regenerations
-(which is what the golden tests actually pin).
+Note on "deterministic": the checked-in samples were written by EbookLib,
+whose file layout (``EPUB/`` prefix, ``nav.xhtml`` first in the spine, an
+NCX alongside) ``epub_builder`` mirrors but whose exact markup it does
+not, so regenerating changes the files' bytes -- every identifier, title,
+and piece of text content is fixed, so the *extracted* text stays the
+same (which is what the golden tests actually pin; check before
+committing regenerated samples).
 """
 
 from __future__ import annotations
 
 import io
+import sys
 from pathlib import Path
 
-from ebooklib import epub
 from PIL import Image, ImageDraw
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # packages/textpipe
+from tests.epub_builder import Doc, Res, Toc, write_epub  # noqa: E402
 
 SAMPLES_DIR = Path(__file__).resolve().parents[3] / "samples"
 
@@ -198,72 +208,83 @@ IMAGE1_FIGCAPTION = "Fig. 1. The annex reading room, photographed before the 199
 IMAGE2_CAPTION = "Fig. 2. Route of the 2005 mountain crossing, redrawn from the original letter."
 
 
-def _css() -> epub.EpubItem:
-    return epub.EpubItem(
-        uid="style",
-        file_name="style/main.css",
-        media_type="text/css",
-        content=b"body { font-family: serif; }",
+_STYLE_LINK = '<link href="style/main.css" rel="stylesheet" type="text/css"/>'
+_COMMON = dict(language="en", authors=("Aldea Samples",), date="2024-01-01")
+
+
+def _css() -> Res:
+    return Res("style", "style/main.css", "text/css", b"body { font-family: serif; }")
+
+
+def _doc(uid: str, title: str, file_name: str, body: str) -> Doc:
+    return Doc(uid, file_name, body, title=title, head=_STYLE_LINK)
+
+
+CHAPTER_TOC = [
+    Toc("chapter1.xhtml", "Chapter One: The Discovery"),
+    Toc("chapter2.xhtml", "Chapter Two: The Letter"),
+    Toc("chapter3.xhtml", "Chapter Three: The Return"),
+]
+
+
+def _plain_chapters(prefix: str = "chapter") -> list[Doc]:
+    return [
+        _doc(
+            "chapter1",
+            "Chapter One: The Discovery",
+            f"{prefix}1.xhtml",
+            "<h1>Chapter One: The Discovery</h1>\n" f"<p>{CHAPTER1_P1}</p>\n" f"<p>{CHAPTER1_P2}</p>\n",
+        ),
+        _doc(
+            "chapter2",
+            "Chapter Two: The Letter",
+            f"{prefix}2.xhtml",
+            "<h1>Chapter Two: The Letter</h1>\n" f"<p>{CHAPTER2_P1}</p>\n" f"<p>{CHAPTER2_P2}</p>\n",
+        ),
+        _doc(
+            "chapter3",
+            "Chapter Three: The Return",
+            f"{prefix}3.xhtml",
+            "<h1>Chapter Three: The Return</h1>\n" f"<p>{CHAPTER3_P1}</p>\n" f"<p>{CHAPTER3_P2}</p>\n",
+        ),
+    ]
+
+
+def _copyright_doc() -> Doc:
+    return _doc(
+        "copyright",
+        "Copyright",
+        "copyright.xhtml",
+        f'<section epub:type="copyright-page"><p>{COPYRIGHT_TEXT}</p></section>',
     )
 
 
-def _build_book(include_toc: bool) -> epub.EpubBook:
-    book = epub.EpubBook()
-    book.set_identifier("aldea-sample-outline-notoc" if not include_toc else "aldea-sample-outline")
-    book.set_title(TITLE)
-    book.set_language("en")
-    book.add_author("Aldea Samples")
-    book.add_metadata("DC", "date", "2024-01-01")
-
-    style = _css()
-    book.add_item(style)
-
-    copyright_doc = epub.EpubHtml(
-        uid="copyright", title="Copyright", file_name="copyright.xhtml", lang="en"
-    )
-    copyright_doc.content = (
-        f'<section epub:type="copyright-page"><p>{COPYRIGHT_TEXT}</p></section>'
-    )
-    copyright_doc.add_item(style)
-
-    chapter1 = epub.EpubHtml(
-        uid="chapter1",
-        title="Chapter One: The Discovery",
-        file_name="chapter1.xhtml",
-        lang="en",
-    )
-    chapter1.content = (
+def _write_book(out: Path, include_toc: bool) -> None:
+    chapter1 = _doc(
+        "chapter1",
+        "Chapter One: The Discovery",
+        "chapter1.xhtml",
         "<h1>Chapter One: The Discovery</h1>\n"
         f"<p>{CHAPTER1_P1}</p>\n"
         f"<p>{CHAPTER1_P2}</p>\n"
         "<figure>"
         '<img src="cover-placeholder.png" alt="A dusty reading room"/>'
         f"<figcaption>{FIGCAPTION_TEXT}</figcaption>"
-        "</figure>\n"
+        "</figure>\n",
     )
-    chapter1.add_item(style)
-
-    chapter2 = epub.EpubHtml(
-        uid="chapter2",
-        title="Chapter Two: The Letter",
-        file_name="chapter2.xhtml",
-        lang="en",
-    )
-    chapter2.content = (
+    chapter2 = _doc(
+        "chapter2",
+        "Chapter Two: The Letter",
+        "chapter2.xhtml",
         "<h1>Chapter Two: The Letter</h1>\n"
         f"<p>{CHAPTER2_P1}</p>\n"
         f'<aside epub:type="footnote"><p>{FOOTNOTE_TEXT}</p></aside>\n'
-        f"<p>{CHAPTER2_P2}</p>\n"
+        f"<p>{CHAPTER2_P2}</p>\n",
     )
-    chapter2.add_item(style)
-
-    chapter3 = epub.EpubHtml(
-        uid="chapter3",
-        title="Chapter Three: The Return",
-        file_name="chapter3.xhtml",
-        lang="en",
-    )
-    chapter3.content = (
+    chapter3 = _doc(
+        "chapter3",
+        "Chapter Three: The Return",
+        "chapter3.xhtml",
         "<h1>Chapter Three: The Return</h1>\n"
         f"<p>{CHAPTER3_P1}</p>\n"
         f"<p>{CHAPTER3_P2}</p>\n"
@@ -271,123 +292,50 @@ def _build_book(include_toc: bool) -> epub.EpubBook:
         "<tr><th>Year</th><th>Event</th></tr>\n"
         "<tr><td>1999</td><td>Cataloguing begins</td></tr>\n"
         "<tr><td>2012</td><td>Diary reassembled and returned</td></tr>\n"
-        "</table>\n"
+        "</table>\n",
     )
-    chapter3.add_item(style)
-
-    for doc in (copyright_doc, chapter1, chapter2, chapter3):
-        book.add_item(doc)
-
-    if include_toc:
-        book.toc = (
-            epub.Link("chapter1.xhtml", "Chapter One: The Discovery", "chapter1"),
-            epub.Link("chapter2.xhtml", "Chapter Two: The Letter", "chapter2"),
-            epub.Link("chapter3.xhtml", "Chapter Three: The Return", "chapter3"),
-        )
-    else:
-        book.toc = ()
-
-    book.add_item(epub.EpubNcx())
-    book.add_item(epub.EpubNav())
-
-    book.spine = ["nav", copyright_doc, chapter1, chapter2, chapter3]
-
-    return book
+    write_epub(
+        out,
+        [_copyright_doc(), chapter1, chapter2, chapter3],
+        resources=[_css()],
+        toc=CHAPTER_TOC if include_toc else [],
+        title=TITLE,
+        identifier="aldea-sample-outline" if include_toc else "aldea-sample-outline-notoc",
+        **_COMMON,
+    )
 
 
-def _build_plain_book() -> epub.EpubBook:
+def _write_plain_book(out: Path) -> None:
     """Same three chapters as outline.epub, but front matter is a single
     spine doc of plain ``<p>`` lines with no ``epub:type`` markup at all
     (PLAIN_FRONT_MATTER_LINES) -- exercises
     ``layout.mark_epub_front_matter``'s content heuristic rather than
     epub.py's ``_METADATA_EPUB_TYPES`` semantic path."""
-    book = epub.EpubBook()
-    book.set_identifier("aldea-sample-outline-plain")
-    book.set_title(PLAIN_TITLE)
-    book.set_language("en")
-    book.add_author("Aldea Samples")
-    book.add_metadata("DC", "date", "2024-01-01")
-
-    style = _css()
-    book.add_item(style)
-
-    front_matter_doc = epub.EpubHtml(
-        uid="frontmatter", title="Front Matter", file_name="frontmatter.xhtml", lang="en"
+    front_matter_doc = _doc(
+        "frontmatter",
+        "Front Matter",
+        "frontmatter.xhtml",
+        "\n".join(f"<p>{line}</p>" for line in PLAIN_FRONT_MATTER_LINES),
     )
-    front_matter_doc.content = "\n".join(
-        f"<p>{line}</p>" for line in PLAIN_FRONT_MATTER_LINES
-    )
-    front_matter_doc.add_item(style)
-
-    chapter1 = epub.EpubHtml(
-        uid="chapter1", title="Chapter One: The Discovery", file_name="chapter1.xhtml", lang="en"
-    )
-    chapter1.content = (
-        "<h1>Chapter One: The Discovery</h1>\n"
-        f"<p>{CHAPTER1_P1}</p>\n"
-        f"<p>{CHAPTER1_P2}</p>\n"
-    )
-    chapter1.add_item(style)
-
-    chapter2 = epub.EpubHtml(
-        uid="chapter2", title="Chapter Two: The Letter", file_name="chapter2.xhtml", lang="en"
-    )
-    chapter2.content = (
-        "<h1>Chapter Two: The Letter</h1>\n"
-        f"<p>{CHAPTER2_P1}</p>\n"
-        f"<p>{CHAPTER2_P2}</p>\n"
-    )
-    chapter2.add_item(style)
-
-    chapter3 = epub.EpubHtml(
-        uid="chapter3", title="Chapter Three: The Return", file_name="chapter3.xhtml", lang="en"
-    )
-    chapter3.content = (
-        "<h1>Chapter Three: The Return</h1>\n"
-        f"<p>{CHAPTER3_P1}</p>\n"
-        f"<p>{CHAPTER3_P2}</p>\n"
-    )
-    chapter3.add_item(style)
-
-    for doc in (front_matter_doc, chapter1, chapter2, chapter3):
-        book.add_item(doc)
-
-    book.toc = (
-        epub.Link("chapter1.xhtml", "Chapter One: The Discovery", "chapter1"),
-        epub.Link("chapter2.xhtml", "Chapter Two: The Letter", "chapter2"),
-        epub.Link("chapter3.xhtml", "Chapter Three: The Return", "chapter3"),
+    write_epub(
+        out,
+        [front_matter_doc, *_plain_chapters()],
+        resources=[_css()],
+        toc=CHAPTER_TOC,
+        title=PLAIN_TITLE,
+        identifier="aldea-sample-outline-plain",
+        **_COMMON,
     )
 
-    book.add_item(epub.EpubNcx())
-    book.add_item(epub.EpubNav())
 
-    book.spine = ["nav", front_matter_doc, chapter1, chapter2, chapter3]
-
-    return book
-
-
-def _build_calibre_book() -> epub.EpubBook:
+def _write_calibre_book(out: Path) -> None:
     """Calibre-style EPUB: front matter and an empty anchor at the END of the
     first content file; the chapter heading + text start the second file. The
-    nav TOC's first href is ``part0.xhtml#chapter_1`` (anchor at end of
-    front-matter file). This tests the boundary-by-title-match path in
-    layout._epub_front_matter_window."""
-    book = epub.EpubBook()
-    book.set_identifier("aldea-sample-outline-calibre")
-    book.set_title(PLAIN_TITLE)  # Match the text in the first box for promotion
-    book.set_language("en")
-    book.add_author("Aldea Samples")
-    book.add_metadata("DC", "date", "2024-01-01")
-
-    style = _css()
-    book.add_item(style)
-
-    # Front-matter file with anchor at the end
-    front_matter_doc = epub.EpubHtml(
-        uid="frontmatter", title="Front Matter", file_name="part0.xhtml", lang="en"
-    )
+    nav TOC's first href is ``part1.xhtml#chapter_1``. This tests the
+    boundary-by-title-match path in layout._epub_front_matter_window."""
     front_matter_lines = [
-        f"<p>{line}</p>" for line in [
+        f"<p>{line}</p>"
+        for line in [
             f"'{PLAIN_TITLE}'",  # title
             "by Aldea Samples",
             "Illustrations by Test Illustrator",
@@ -395,177 +343,79 @@ def _build_calibre_book() -> epub.EpubBook:
             "All rights reserved.",
         ]
     ]
-    front_matter_doc.content = "\n".join(front_matter_lines) + '\n<div id="chapter_1"></div>'
-    front_matter_doc.add_item(style)
-
-    # Chapter 1 file (starts with heading)
-    chapter1 = epub.EpubHtml(
-        uid="chapter1",
-        title="Chapter One: The Discovery",
-        file_name="part1.xhtml",
-        lang="en",
+    front_matter_doc = _doc(
+        "frontmatter",
+        "Front Matter",
+        "part0.xhtml",
+        "\n".join(front_matter_lines) + '\n<div id="chapter_1"></div>',
     )
-    chapter1.content = (
-        "<h1>Chapter One: The Discovery</h1>\n"
-        f"<p>{CHAPTER1_P1}</p>\n"
-        f"<p>{CHAPTER1_P2}</p>\n"
-    )
-    chapter1.add_item(style)
-
-    # Chapter 2
-    chapter2 = epub.EpubHtml(
-        uid="chapter2", title="Chapter Two: The Letter", file_name="part2.xhtml", lang="en"
-    )
-    chapter2.content = (
-        "<h1>Chapter Two: The Letter</h1>\n"
-        f"<p>{CHAPTER2_P1}</p>\n"
-        f"<p>{CHAPTER2_P2}</p>\n"
-    )
-    chapter2.add_item(style)
-
-    # Chapter 3
-    chapter3 = epub.EpubHtml(
-        uid="chapter3", title="Chapter Three: The Return", file_name="part3.xhtml", lang="en"
-    )
-    chapter3.content = (
-        "<h1>Chapter Three: The Return</h1>\n"
-        f"<p>{CHAPTER3_P1}</p>\n"
-        f"<p>{CHAPTER3_P2}</p>\n"
-    )
-    chapter3.add_item(style)
-
-    for doc in (front_matter_doc, chapter1, chapter2, chapter3):
-        book.add_item(doc)
-
-    # TOC with anchor href
-    book.toc = (
-        epub.Link("part1.xhtml#chapter_1", "Chapter One: The Discovery", "chapter1"),
-        epub.Link("part2.xhtml", "Chapter Two: The Letter", "chapter2"),
-        epub.Link("part3.xhtml", "Chapter Three: The Return", "chapter3"),
+    write_epub(
+        out,
+        [front_matter_doc, *_plain_chapters(prefix="part")],
+        resources=[_css()],
+        toc=[
+            Toc("part1.xhtml#chapter_1", "Chapter One: The Discovery"),
+            Toc("part2.xhtml", "Chapter Two: The Letter"),
+            Toc("part3.xhtml", "Chapter Three: The Return"),
+        ],
+        title=PLAIN_TITLE,  # Match the text in the first box for promotion
+        identifier="aldea-sample-outline-calibre",
+        **_COMMON,
     )
 
-    book.add_item(epub.EpubNcx())
-    book.add_item(epub.EpubNav())
 
-    book.spine = ["nav", front_matter_doc, chapter1, chapter2, chapter3]
-
-    return book
-
-
-def _build_images_book() -> epub.EpubBook:
+def _write_images_book(out: Path) -> None:
     """Same three chapters as ``outline.epub``, but with two real,
     manifest-registered images -- see the module docstring's
     ``outline-images.epub`` bullet."""
-    book = epub.EpubBook()
-    book.set_identifier("aldea-sample-outline-images")
-    book.set_title(TITLE)
-    book.set_language("en")
-    book.add_author("Aldea Samples")
-    book.add_metadata("DC", "date", "2024-01-01")
-
-    style = _css()
-    book.add_item(style)
-
-    img1 = epub.EpubItem(
-        uid="img1",
-        file_name="images/reading-room.png",
-        media_type="image/png",
-        content=_make_png((120, 90, 70)),
-    )
-    img2 = epub.EpubItem(
-        uid="img2",
-        file_name="images/mountain-map.png",
-        media_type="image/png",
-        content=_make_png((70, 100, 130), size=(240, 320)),
-    )
-    book.add_item(img1)
-    book.add_item(img2)
-
-    copyright_doc = epub.EpubHtml(
-        uid="copyright", title="Copyright", file_name="copyright.xhtml", lang="en"
-    )
-    copyright_doc.content = (
-        f'<section epub:type="copyright-page"><p>{COPYRIGHT_TEXT}</p></section>'
-    )
-    copyright_doc.add_item(style)
-
-    chapter1 = epub.EpubHtml(
-        uid="chapter1", title="Chapter One: The Discovery", file_name="chapter1.xhtml", lang="en"
-    )
-    chapter1.content = (
+    img1 = Res("img1", "images/reading-room.png", "image/png", _make_png((120, 90, 70)))
+    img2 = Res("img2", "images/mountain-map.png", "image/png", _make_png((70, 100, 130), size=(240, 320)))
+    chapter1 = _doc(
+        "chapter1",
+        "Chapter One: The Discovery",
+        "chapter1.xhtml",
         "<h1>Chapter One: The Discovery</h1>\n"
         f"<p>{CHAPTER1_P1}</p>\n"
         f"<p>{CHAPTER1_P2}</p>\n"
         "<figure>"
         f'<img src="images/reading-room.png" alt="{IMAGE1_ALT}"/>'
         f"<figcaption>{IMAGE1_FIGCAPTION}</figcaption>"
-        "</figure>\n"
+        "</figure>\n",
     )
-    chapter1.add_item(style)
-    chapter1.add_item(img1)
-
-    chapter2 = epub.EpubHtml(
-        uid="chapter2", title="Chapter Two: The Letter", file_name="chapter2.xhtml", lang="en"
-    )
-    chapter2.content = (
+    chapter2 = _doc(
+        "chapter2",
+        "Chapter Two: The Letter",
+        "chapter2.xhtml",
         "<h1>Chapter Two: The Letter</h1>\n"
         f"<p>{CHAPTER2_P1}</p>\n"
         f'<img src="images/mountain-map.png" alt="{IMAGE2_ALT}"/>\n'
         f'<p class="caption">{IMAGE2_CAPTION}</p>\n'
-        f"<p>{CHAPTER2_P2}</p>\n"
+        f"<p>{CHAPTER2_P2}</p>\n",
     )
-    chapter2.add_item(style)
-    chapter2.add_item(img2)
-
-    chapter3 = epub.EpubHtml(
-        uid="chapter3", title="Chapter Three: The Return", file_name="chapter3.xhtml", lang="en"
+    chapter3 = _plain_chapters()[2]
+    write_epub(
+        out,
+        [_copyright_doc(), chapter1, chapter2, chapter3],
+        resources=[_css(), img1, img2],
+        toc=CHAPTER_TOC,
+        title=TITLE,
+        identifier="aldea-sample-outline-images",
+        **_COMMON,
     )
-    chapter3.content = (
-        "<h1>Chapter Three: The Return</h1>\n"
-        f"<p>{CHAPTER3_P1}</p>\n"
-        f"<p>{CHAPTER3_P2}</p>\n"
-    )
-    chapter3.add_item(style)
-
-    for doc in (copyright_doc, chapter1, chapter2, chapter3):
-        book.add_item(doc)
-
-    book.toc = (
-        epub.Link("chapter1.xhtml", "Chapter One: The Discovery", "chapter1"),
-        epub.Link("chapter2.xhtml", "Chapter Two: The Letter", "chapter2"),
-        epub.Link("chapter3.xhtml", "Chapter Three: The Return", "chapter3"),
-    )
-
-    book.add_item(epub.EpubNcx())
-    book.add_item(epub.EpubNav())
-
-    book.spine = ["nav", copyright_doc, chapter1, chapter2, chapter3]
-
-    return book
 
 
 def main() -> None:
-    SAMPLES_DIR.mkdir(parents=True, exist_ok=True)
-
-    with_toc = _build_book(include_toc=True)
-    epub.write_epub(str(SAMPLES_DIR / "outline.epub"), with_toc)
-    print(f"wrote {SAMPLES_DIR / 'outline.epub'}")
-
-    without_toc = _build_book(include_toc=False)
-    epub.write_epub(str(SAMPLES_DIR / "outline-notoc.epub"), without_toc)
-    print(f"wrote {SAMPLES_DIR / 'outline-notoc.epub'}")
-
-    plain = _build_plain_book()
-    epub.write_epub(str(SAMPLES_DIR / "outline-plain.epub"), plain)
-    print(f"wrote {SAMPLES_DIR / 'outline-plain.epub'}")
-
-    calibre = _build_calibre_book()
-    epub.write_epub(str(SAMPLES_DIR / "outline-calibre.epub"), calibre)
-    print(f"wrote {SAMPLES_DIR / 'outline-calibre.epub'}")
-
-    images_book = _build_images_book()
-    epub.write_epub(str(SAMPLES_DIR / "outline-images.epub"), images_book)
-    print(f"wrote {SAMPLES_DIR / 'outline-images.epub'}")
+    out_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else SAMPLES_DIR
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for name, write in (
+        ("outline.epub", lambda p: _write_book(p, include_toc=True)),
+        ("outline-notoc.epub", lambda p: _write_book(p, include_toc=False)),
+        ("outline-plain.epub", _write_plain_book),
+        ("outline-calibre.epub", _write_calibre_book),
+        ("outline-images.epub", _write_images_book),
+    ):
+        write(out_dir / name)
+        print(f"wrote {out_dir / name}")
 
 
 if __name__ == "__main__":

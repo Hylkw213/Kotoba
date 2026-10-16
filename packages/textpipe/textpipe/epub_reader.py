@@ -26,9 +26,11 @@ a URL scheme (``http:``, ``data:``, ...) or climb out of the archive root
 (``../../etc/passwd``) resolve to ``None`` rather than to a member name;
 every member read is capped (``MAX_ENTRY_BYTES``, plus a smaller
 ``MAX_XML_BYTES`` for container/OPF/NCX/nav documents, plus a cumulative
-``MAX_TOTAL_BYTES`` per book) by streaming the decompressed data rather
-than trusting the zip header's declared size, so a zip bomb fails fast
-with ``EpubError`` instead of exhausting memory. XML is parsed with lxml
+``MAX_TOTAL_BYTES`` per book): the declared size is checked before
+decompressing anything, and the decompressed stream is read with a hard
+cap as well (``zipfile`` already refuses to yield more than the declared
+size, so this is belt and braces), so a zip bomb fails fast with
+``EpubError`` instead of exhausting memory. XML is parsed with lxml
 with entity resolution and network access disabled (no XXE, no
 billion-laughs expansion) but in ``recover`` mode, matching the
 tolerance real-world OPFs need.
@@ -218,19 +220,23 @@ class EpubBook:
     def has_member(self, name: str) -> bool:
         return name in self._members
 
-    def read_member(self, name: str, *, limit: int = MAX_ENTRY_BYTES, strict: bool = False) -> bytes | None:
+    def read_member(self, name: str, *, limit: int | None = None, strict: bool = False) -> bytes | None:
         """Decompressed bytes of archive member ``name``, or ``None`` if
         there is no such member. A member over ``limit`` (measured while
         streaming, not from the header) raises ``EpubError``. A CRC/
         decompression failure raises ``EpubError`` when ``strict`` (the
         package documents we can't do without), else logs and returns
         ``b""``."""
+        if limit is None:
+            limit = MAX_ENTRY_BYTES
         info = self._members.get(name)
         if info is None:
             return None
         if info.file_size > limit:
             raise EpubError(f"EPUB member {name!r} is too large ({info.file_size} bytes)")
         budget = min(limit, MAX_TOTAL_BYTES - self._bytes_read)
+        if info.file_size > budget:
+            raise EpubError(f"This EPUB decompresses to more than {MAX_TOTAL_BYTES} bytes in total")
         try:
             with self._zf.open(info) as fh:
                 data = fh.read(budget + 1)
@@ -392,11 +398,13 @@ class EpubBook:
             root = parse_html_document(data)
         except (etree.ParserError, ValueError):
             return None
-        nav = None
-        for el in root.iter("nav"):
-            if any("toc" in (v or "").split() for v in el.attrib.values()):
-                nav = el
-                break
+        navs = list(root.iter("nav"))
+        # Prefer the spec's epub:type="toc"; fall back to any attribute
+        # whose value is exactly "toc" (EbookLib's `//nav[@*='toc']`, which
+        # sloppy nav documents with only `id="toc"` rely on).
+        nav = next((el for el in navs if "toc" in (el.get("epub:type") or "").split()), None)
+        if nav is None:
+            nav = next((el for el in navs if "toc" in el.attrib.values()), None)
         if nav is None:
             return None
         ol = nav.find("ol")
