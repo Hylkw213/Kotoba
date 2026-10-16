@@ -29,6 +29,18 @@ const stackMod = require("./src/stack");
 // on Wayland otherwise falls back to XWayland with blurry scaling.
 app.commandLine.appendSwitch("ozone-platform-hint", "auto");
 
+// Window identity, so the taskbar/dock matches a window to the installed
+// launcher entry. On Wayland Electron takes the app_id from package.json's
+// desktopName (kotoba-audiobooks.desktop); on X11 it derives WM_CLASS from
+// app.name, which is the productName "Kotoba" unless set here. Both use
+// kotoba-audiobooks, matching electron-builder.yml's executableName and
+// StartupWMClass (the AUR already has an unrelated "kotoba", see ADR 0027).
+// userData is pinned first because its default path is also derived from
+// app.name: it stays ~/.config/Kotoba, where it has always been.
+const userDataDir = app.getPath("userData");
+app.setName("kotoba-audiobooks");
+app.setPath("userData", userDataDir);
+
 const REPO_DIR = path.resolve(__dirname, "..", "..");
 const APP_URL = "http://127.0.0.1:8000";
 // Unpackaged (npm start from the checkout) or KOTOBA_DEV=1 means "run

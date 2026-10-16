@@ -1,7 +1,7 @@
 {
-  "name": "kotoba",
+  "name": "kotoba-audiobooks",
   "productName": "Kotoba",
-  "desktopName": "kotoba.desktop",
+  "desktopName": "kotoba-audiobooks.desktop",
   "version": "0.1.0",
   "private": true,
   "description": "Local, offline text-to-speech audiobooks",

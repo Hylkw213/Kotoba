@@ -57,10 +57,17 @@ linux:
       arch: [x64]
     - target: pacman
       arch: [x64]
-  executableName: kotoba
+  # Not "kotoba": the AUR already has an unrelated package by that name (a
+  # GNOME Japanese dictionary) that installs /usr/bin/kotoba, so everything
+  # that identifies the app to the system is kotoba-audiobooks instead
+  # (ADR 0027): this executable, package.json's name (the deb/pacman
+  # package name) and desktopName, StartupWMClass below, and the AUR
+  # package kotoba-audiobooks-bin. The user-visible name stays "Kotoba".
+  executableName: kotoba-audiobooks
   # Wayland compositors match a window to its launcher entry by app_id,
-  # which Electron takes from package.json's desktopName (kotoba.desktop);
-  # this keeps the installed .desktop file's name in step with it.
+  # which Electron takes from package.json's desktopName
+  # (kotoba-audiobooks.desktop); this keeps the installed .desktop file's
+  # name in step with it.
   syncDesktopName: true
   category: AudioVideo
   artifactName: "${productName}-${version}-x86_64.${ext}"
@@ -69,11 +76,12 @@ linux:
       Name: Kotoba
       Comment: Local, offline text-to-speech audiobooks
       Categories: AudioVideo;Audio;Office;
-      # Must match executableName above -- Electron derives the running
-      # window's WM_CLASS from the packaged app's name, and a mismatch
-      # here is why a taskbar/dock icon sometimes doesn't match the
-      # launcher entry.
-      StartupWMClass: kotoba
+      # Must match the window's identity: the Wayland app_id (from
+      # desktopName, above) and the X11 WM_CLASS, which Electron derives
+      # from app.name -- main.js sets that to kotoba-audiobooks, since the
+      # productName alone would give "kotoba". A mismatch here is why a
+      # taskbar/dock icon sometimes doesn't match the launcher entry.
+      StartupWMClass: kotoba-audiobooks
 
 # Docker Engine is a hard runtime requirement -- the app starts a compose
 # stack on open -- but it isn't declared as a package dependency here.
