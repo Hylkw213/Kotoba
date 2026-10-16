@@ -261,3 +261,35 @@ def test_link_underlines_do_not_make_a_table(tmp_path):
     raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
     assert not any(k == "table" for k, _ in _kinds(raw))
     assert all(f"Reference {k}:" in _spoken(raw) for k in range(6))
+
+
+def _booktabs(c, y_top: float, rows: int = 3) -> float:
+    c.setLineWidth(0.8)
+    c.line(150, y_top, 450, y_top)
+    c.setFont("Helvetica", 9)
+    c.drawString(160, y_top - 11, "model")
+    c.drawString(380, y_top - 11, "error")
+    c.line(150, y_top - 15, 450, y_top - 15)
+    y = y_top - 27
+    for r in range(rows):
+        c.drawString(160, y, f"net-{r}")
+        c.drawString(380, y, f"{20 + r}.5")
+        y -= 12
+    c.line(150, y + 7, 450, y + 7)
+    return y
+
+
+def test_caption_between_two_stacked_tables_is_spoken(tmp_path):
+    def draw(c, i):
+        _numbered_lines(c, 72, H - 80, n=4)
+        y = _booktabs(c, H - 150)
+        c.setFont("Helvetica", 9)
+        c.drawString(150, y - 6, "Table 4. Error rates of single models on the validation set.")
+        y = _booktabs(c, y - 24)
+        c.drawString(150, y - 6, "Table 5. Error rates of ensembles.")
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    caps = [t for k, t in _kinds(raw) if k == "caption"]
+    assert any(t.startswith("Table 4.") for t in caps), _kinds(raw)
+    assert any(t.startswith("Table 5.") for t in caps), _kinds(raw)
+    assert not any("net-1" in t for k, t in _kinds(raw) if k != "table")

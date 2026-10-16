@@ -1169,7 +1169,8 @@ def _region_blocks(pd: _PageData, body: float) -> None:
                 ln.absorbed = True
                 rb.lines.append(ln)
     for bb in pd.tables:
-        inner = [ln for ln in pd.lines if not ln.absorbed and _inside(ln, bb, pad=1.0)]
+        # a caption between two stacked tables' rules is still a caption
+        inner = [ln for ln in pd.lines if not ln.absorbed and _inside(ln, bb, pad=1.0) and not _CAPTION_RE.match(ln.text)]
         if not inner:
             continue
         for ln in inner:
