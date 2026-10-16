@@ -238,3 +238,26 @@ def test_prose_inside_a_vector_cluster_stays_text(tmp_path):
 
     raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
     _assert_numbered_in_order(_spoken(raw))
+
+
+# --- tables, captions, contents pages -----------------------------------------
+
+
+def test_link_underlines_do_not_make_a_table(tmp_path):
+    """Underlined hyperlinks on consecutive lines have the same x extent --
+    they used to be grouped like booktabs rules and the lines between them
+    became a silent table."""
+
+    def draw(c, i):
+        c.setFont("Helvetica", 10)
+        y = H - 100
+        for k in range(6):
+            s = f"Reference {k}: https://example.org/a/very/long/link/number/{k}"
+            c.drawString(72, y, s)
+            c.line(72, y - 1.5, 72 + c.stringWidth(s, "Helvetica", 10) - 50, y - 1.5)
+            y -= 14
+        _numbered_lines(c, 72, y - 20)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    assert not any(k == "table" for k, _ in _kinds(raw))
+    assert all(f"Reference {k}:" in _spoken(raw) for k in range(6))

@@ -650,6 +650,17 @@ def _coverage(boxes, w: float, h: float, n: int = 64) -> float:
     return hit / (n * n)
 
 
+def _underline(rule, lines: list[_Line]) -> bool:
+    """A rule hugging the baseline of a text line and no wider than it: a
+    hyperlink or emphasis underline, not a table rule (table rules sit
+    clearly below a row and span the whole table, not one cell)."""
+    ry = (rule[1] + rule[3]) / 2
+    for ln in lines:
+        if ln.x0 - 2 <= rule[0] and rule[2] <= ln.x1 + 2 and -0.1 * ln.size <= ry - ln.base <= 0.3 * ln.size:
+            return True
+    return False
+
+
 def _page_objects(page, pd: _PageData, obj_chars: Counter | None = None, native: int = 0) -> None:
     """Images, vector figures and table rules, in the page frame (bounds
     mapped from user space and clipped to the visible page). Form XObjects
@@ -754,7 +765,7 @@ def _page_objects(page, pd: _PageData, obj_chars: Counter | None = None, native:
 
     # tables: >= 2 horizontal rules with (nearly) the same horizontal extent,
     # stacked within a plausible table height, with text between them.
-    rules = sorted(pd.hrules, key=lambda b: b[1])
+    rules = sorted((r for r in pd.hrules if not _underline(r, pd.lines)), key=lambda b: b[1])
     used = set()
     for i, a in enumerate(rules):
         if i in used:
