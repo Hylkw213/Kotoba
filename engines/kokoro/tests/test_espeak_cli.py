@@ -198,7 +198,7 @@ G2P = {
         "Bonjour, comment ça va ? « Très bien », merci !",
         "bɔ̃ʒˈuʁ, kɔmˌɑ̃ sa vˈa ? “ tʁɛ bjˈɛ̃ ”, mɛʁsˈi !",
     ),
-    "hi": ("नमस्ते, आप कैसे हैं? मैं ठीक हूँ।", "nəmˈʌsteː, ˌaːp kˈɛːseː hɛ̃? mɛ̃ ʈʰˈiːk hũ"),
+    "hi": ("नमस्ते, आप कैसे हैं? मैं ठीक हूँ।", "nəmˈʌsteː, ˌaːp kˈɛːseː hɛ̃? mɛ̃ ʈʰˈiːk hu\u0303"),  # u + combining tilde, not NFC ũ
     "it": ("Ciao, come stai? Sto bene, grazie!", "ʧˈao, kˌome stˈaj? stˈɔ bˈɛne, ɡrˈaʦje!"),
     "pt-br": (
         "O computador (notebook) é rápido; não é?",
