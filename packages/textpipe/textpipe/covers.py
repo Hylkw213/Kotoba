@@ -10,9 +10,9 @@ services/extraction.py`) already treat `None` as "no cover, that's fine".
 
 Reuses this package's existing image-handling conventions rather than
 reinventing them: `extract.py::_try_attach_pdf_image`'s pymupdf pixmap-
-rendering pattern for PDFs, and `epub.py`'s ebooklib manifest-resolution
-helpers (`_resolve_manifest_item`, `_get_href`, `_local_tagname`,
-`IMAGE_EXT_BY_MEDIA_TYPE`) for EPUBs.
+rendering pattern for PDFs, and `epub.py`'s manifest-resolution helpers
+(`_resolve_manifest_item`, `_get_href`, `_local_tagname`,
+`IMAGE_EXT_BY_MEDIA_TYPE`) over `epub_reader` for EPUBs.
 """
 
 from __future__ import annotations
@@ -21,8 +21,6 @@ import logging
 from pathlib import Path
 
 import pymupdf
-from ebooklib import ITEM_COVER, epub
-from lxml import html as lxml_html
 
 from . import images as _images
 from .epub import (
@@ -30,8 +28,9 @@ from .epub import (
     _get_href,
     _local_tagname,
     _resolve_manifest_item,
-    read_epub_tolerant,
+    spine_content_items,
 )
+from .epub_reader import EpubBook, ManifestItem, open_epub, parse_html_document
 
 _log = logging.getLogger(__name__)
 
@@ -74,50 +73,29 @@ def extract_pdf_cover(path: Path) -> tuple[bytes, str] | None:
         return None
 
 
-def _cover_item_from_opf_meta(book: "epub.EpubBook"):
+def _cover_item_from_opf_meta(book: EpubBook) -> ManifestItem | None:
     """EPUB2-style cover declaration: `<meta name="cover"
-    content="<item-id>"/>` in the OPF `<metadata>` block.
-
-    Deliberately does NOT use `book.get_metadata("OPF", "cover")`: ebooklib
-    only buckets a `<meta name="...">` element under its `name` attribute
-    (`"cover"`) when the `<metadata>` element has NO default XML namespace
-    in scope (`epub.EpubReader._load_metadata`'s `t.tag == default_ns +
-    "meta"` check compares an un-braced string against `t.tag`, which is
-    `"{ns}meta"` whenever a default namespace *is* in scope -- so it never
-    matches, and the entry silently falls into a generic `"meta"` bucket
-    instead). Real EPUBs commonly declare `<package xmlns="...opf...">`
-    (a default namespace) at the package level, which every `<metadata>`
-    child inherits -- so relying on ebooklib's own name-bucketing would
-    silently miss the cover meta for a large fraction of real files.
-    Instead, this scans every `(value, others)` entry ebooklib recorded
-    (regardless of which bucket it landed in) for one whose raw XML
-    attributes (`others`, always the full `dict(t.items())` either way)
-    carry `name="cover"`, and reads `others["content"]` as the item id."""
-    for tag_entries in book.metadata.values():
-        for entries in tag_entries.values():
-            for _value, others in entries:
-                if (others or {}).get("name") != "cover":
-                    continue
-                item_id = others.get("content")
-                if not item_id:
-                    continue
-                item = book.get_item_with_id(item_id)
-                if item is not None:
-                    return item
-    return None
-
-
-def _cover_item_from_manifest_property(book: "epub.EpubBook"):
-    """EPUB3-style cover declaration: a manifest item with
-    `properties="cover-image"` -- `ebooklib` parses that into an
-    `EpubCover` item whose `get_type()` is `ebooklib.ITEM_COVER`."""
-    for item in book.get_items():
-        if item.get_type() == ITEM_COVER:
+    content="<item-id>"/>` in the OPF `<metadata>` block (matched by
+    local name, whatever namespace prefix -- or default namespace -- the
+    OPF uses; see `epub_reader.EpubBook._load_metadata`). The first
+    declaration naming a real manifest item wins."""
+    for item_id in book.cover_meta_ids:
+        item = book.get_item_with_id(item_id)
+        if item is not None:
             return item
     return None
 
 
-def _cover_item_from_first_spine_image(book: "epub.EpubBook"):
+def _cover_item_from_manifest_property(book: EpubBook) -> ManifestItem | None:
+    """EPUB3-style cover declaration: a manifest item with
+    `properties="cover-image"`."""
+    for item in book.items:
+        if item.is_cover_image:
+            return item
+    return None
+
+
+def _cover_item_from_first_spine_image(book: EpubBook) -> ManifestItem | None:
     """Last-resort fallback: the first raster image referenced (`<img
     src>` or an inline SVG's `<image xlink:href>`) by the EPUB's first
     spine CONTENT document -- covers EPUBs with no `<meta name="cover">`
@@ -126,57 +104,57 @@ def _cover_item_from_first_spine_image(book: "epub.EpubBook"):
     page, no formal metadata).
 
     "First spine document" here means the same thing it means to
-    `extract_epub`'s own `spine_items` (the EPUB nav document, and any
-    non-`EpubHtml` spine entry, is never a real content page) -- NOT
-    literally `book.spine[0]`, which is very often the nav document
-    itself. Only that one document is consulted; if it has no image, this
-    returns `None` rather than scanning forward into later chapters
-    (a "cover" pulled from page 3 would be a much worse guess than no
-    cover at all)."""
-    for idref, _linear in book.spine:
-        item = book.get_item_with_id(idref)
-        if item is None or isinstance(item, epub.EpubNav) or not isinstance(item, epub.EpubHtml):
+    `extract_epub`'s own `spine_items` (`epub.spine_content_items`: the
+    EPUB nav document is never a real content page) -- NOT literally
+    `book.spine[0]`, which is very often the nav document itself. Only
+    that one document is consulted; if it has no image, this returns
+    `None` rather than scanning forward into later chapters (a "cover"
+    pulled from page 3 would be a much worse guess than no cover at
+    all)."""
+    items = spine_content_items(book)
+    if not items:
+        return None
+    item = items[0]
+    data = book.read(item)
+    if not data.strip():
+        return None
+    root = parse_html_document(data)
+    for el in root.iter():
+        tag = _local_tagname(el)
+        if tag not in ("img", "image"):
             continue
-        root = lxml_html.fromstring(item.get_content())
-        for el in root.iter():
-            tag = _local_tagname(el)
-            if tag not in ("img", "image"):
-                continue
-            href = _get_href(el, tag)
-            candidate = _resolve_manifest_item(book, item.file_name, href)
-            if candidate is not None:
-                return candidate
-        break  # only the first spine CONTENT document is consulted
+        href = _get_href(el, tag)
+        candidate = _resolve_manifest_item(book, item.path, href)
+        if candidate is not None:
+            return candidate
     return None
 
 
 def extract_epub_cover(path: Path) -> tuple[bytes, str] | None:
-    """Finds the EPUB's designated cover image via `ebooklib`, trying
-    three resolution strategies in order (see the helpers above): the OPF
-    `<meta name="cover">` declaration, the EPUB3 `cover-image` manifest
-    property, and finally the first raster image referenced by the first
-    spine document. Returns `(item.get_content(), ext)` (downscaled via
+    """Finds the EPUB's designated cover image, trying three resolution
+    strategies in order (see the helpers above): the OPF `<meta
+    name="cover">` declaration, the EPUB3 `cover-image` manifest property,
+    and finally the first raster image referenced by the first spine
+    document. Returns `(bytes, ext)` (downscaled via
     `images.downscale_if_needed`), or `None` if no cover can be found at
     all, or anything goes wrong (corrupt/unreadable EPUB, unresolvable
     media type, decode failure).
     """
     try:
-        book = read_epub_tolerant(str(path))
+        with open_epub(path) as book:
+            item = (
+                _cover_item_from_opf_meta(book)
+                or _cover_item_from_manifest_property(book)
+                or _cover_item_from_first_spine_image(book)
+            )
+            if item is None:
+                return None
 
-        item = (
-            _cover_item_from_opf_meta(book)
-            or _cover_item_from_manifest_property(book)
-            or _cover_item_from_first_spine_image(book)
-        )
-        if item is None:
-            return None
+            ext = IMAGE_EXT_BY_MEDIA_TYPE.get(item.media_type)
+            if ext is None:
+                return None  # unresolvable extension (e.g. SVG -- see epub.py's module docstring)
 
-        media_type = getattr(item, "media_type", "") or ""
-        ext = IMAGE_EXT_BY_MEDIA_TYPE.get(media_type.lower())
-        if ext is None:
-            return None  # unresolvable extension (e.g. SVG -- see epub.py's module docstring)
-
-        data = item.get_content()
+            data = book.read(item)
         if not data:
             return None
         data, ext, _w, _h = _images.downscale_if_needed(bytes(data), ext, max_dimension=COVER_MAX_DIMENSION)

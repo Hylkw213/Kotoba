@@ -3,14 +3,15 @@ builds from a PDF, so every downstream stage (``layout.classify``,
 ``structure.detect_chapters``, ``pipeline._build_draft_blocks``, cleaning,
 normalization, sentence split, chunking) runs unchanged.
 
-Parsing is via ``ebooklib`` (``read_epub``) for the container/OPF/spine/
-manifest/TOC and ``lxml.html`` for each content document's markup (chosen
+Parsing is via our own ``epub_reader`` (stdlib ``zipfile`` + lxml; it
+replaced EbookLib, whose AGPL license is incompatible with Kotoba's) for
+the container/OPF/spine/manifest/TOC and ``lxml.html`` for each content
+document's markup (chosen
 over ``lxml.etree`` because ``lxml.html.fromstring`` resolves the XHTML
 default namespace away, so tags come back as plain ``"h1"``/``"p"``/...
 and ``epub:type`` comes back as the literal attribute key ``"epub:type"``
 -- no namespace-URI bookkeeping needed for what is otherwise a very
-straightforward tree walk). ``ebooklib`` pulls in only ``lxml`` and
-``six``, so no other heavy dependency is added.
+straightforward tree walk).
 
 Coordinate-space fiction: EPUB has no page geometry at all, but every
 downstream module (``layout.py``'s band heuristics, ``structure.py``'s
@@ -40,22 +41,26 @@ on a document where the modal body size happens to be unusually large.
 from __future__ import annotations
 
 import logging
-import posixpath
 import re
-import zipfile
 from pathlib import Path
 
-import ebooklib
-from ebooklib import epub
 from lxml import etree
-from lxml import html as lxml_html
 
 from . import images as _images
+from .epub_reader import (
+    MAX_XML_BYTES,
+    EpubBook,
+    ManifestItem,
+    TocEntry,
+    open_epub,
+    parse_html_document,
+    resolve_href,
+)
 from .extract import Box, Line, Page, RawDocument, Span
 
 _log = logging.getLogger(__name__)
 
-# ebooklib media_type -> file extension for a manifest ITEM_IMAGE item.
+# Manifest media-type -> file extension for an embeddable raster image.
 # "image/svg+xml" is deliberately absent -- SVG is detected separately
 # (_is_svg_tag/_is_svg_media_type below) and always skipped: converting it
 # would need `cairosvg`, which isn't a dependency here (see module
@@ -144,29 +149,37 @@ def _get_href(el, tag: str) -> str:
     return ""
 
 
-def _resolve_manifest_item(book: "epub.EpubBook", base_href: str, href: str):
+def _is_embeddable_image(item: ManifestItem) -> bool:
+    """A raster image we know how to embed. The EPUB3 ``cover-image`` item
+    is deliberately excluded: it is the library-grid thumbnail (see
+    ``covers.py``), and EbookLib -- which this reader replaced -- never
+    typed it as a plain image either, so excluding it keeps extraction
+    output unchanged for books whose cover page is an ``<img>`` of it."""
+    return item.media_type in IMAGE_EXT_BY_MEDIA_TYPE and not item.is_cover_image
+
+
+def _resolve_manifest_item(book: EpubBook, base_href: str, href: str) -> ManifestItem | None:
     """Resolves `href` (as it appears in an `<img src>`/SVG `<image
-    xlink:href>` inside the spine document at `base_href`) against the EPUB
-    manifest, returning the matching `ebooklib` item, or `None` if it can't
-    be resolved to a real `ITEM_IMAGE` manifest entry (a dangling
-    reference, an absolute/external URL, or a non-image item)."""
-    if not href or href.startswith(("http://", "https://", "data:")):
+    xlink:href>` inside the spine document at zip path `base_href`)
+    against the EPUB manifest, returning the matching item, or `None` if
+    it can't be resolved to a real raster-image manifest entry (a dangling
+    reference, an absolute/external/`data:` URL, a path escaping the
+    archive, or a non-image item)."""
+    resolved = resolve_href(base_href, href)
+    if resolved is None:
         return None
-    href = href.split("#", 1)[0]
-    if not href:
-        return None
-    resolved = posixpath.normpath(posixpath.join(posixpath.dirname(base_href), href))
-    item = book.get_item_with_href(resolved)
+    path = resolved[0]
+    item = book.get_item_with_path(path)
     if item is None:
         # Fall back to a basename match, mirroring `_resolve_href_page`
         # below -- some EPUBs use hrefs that don't normalize cleanly
         # against the manifest's own stored paths.
-        base = resolved.rsplit("/", 1)[-1]
-        for candidate in book.get_items():
-            if candidate.file_name.rsplit("/", 1)[-1] == base:
+        base = path.rsplit("/", 1)[-1]
+        for candidate in book.items:
+            if candidate.path.rsplit("/", 1)[-1] == base:
                 item = candidate
                 break
-    if item is None or item.get_type() != ebooklib.ITEM_IMAGE:
+    if item is None or not _is_embeddable_image(item):
         return None
     return item
 
@@ -270,8 +283,8 @@ def _walk_table(el) -> str:
 
 def _try_make_image_box(el, tag: str, state: _WalkState, book, base_href: str) -> Box | None:
     """Handles `<img src>` and an inline SVG's `<image xlink:href>` --
-    resolves the href against the EPUB manifest (`ebooklib.ITEM_IMAGE`
-    items only), downscales oversized bytes, and returns a ready "image"
+    resolves the href against the EPUB manifest (raster image items only,
+    see `_is_embeddable_image`), downscales oversized bytes, and returns a ready "image"
     Box, or `None` if the image can't/shouldn't be embedded (dangling
     manifest reference, unresolvable/external href, decode failure, or a
     decoration smaller than `_MIN_IMAGE_DIM` either side). Never raises --
@@ -280,12 +293,11 @@ def _try_make_image_box(el, tag: str, state: _WalkState, book, base_href: str) -
     item = _resolve_manifest_item(book, base_href, href)
     if item is None:
         return None
-    media_type = getattr(item, "media_type", "") or ""
-    ext = IMAGE_EXT_BY_MEDIA_TYPE.get(media_type.lower())
+    ext = IMAGE_EXT_BY_MEDIA_TYPE.get(item.media_type)
     if ext is None:
         return None  # unresolvable extension (includes SVG -- see module docstring)
     try:
-        data = item.get_content()
+        data = book.read(item)
     except Exception:
         return None
     if not data:
@@ -480,69 +492,30 @@ def _resolve_href_page(href: str, file_to_page: dict[str, int]) -> tuple[int, st
     return None
 
 
-def _flatten_toc(nodes, file_to_page: dict[str, int], level: int = 1, toc_anchors: dict | None = None) -> list[tuple[int, str, int]]:
-    """Flatten ebooklib's ``book.toc`` (a mixed list of ``epub.Link`` leaves
-    and ``(epub.Section, children)`` tuples -- the same shape regardless of
-    whether it was sourced from the EPUB3 nav document or an EPUB2 NCX, see
-    ebooklib's own ``_parse_nav``/``_parse_ncx``) into ``(level, title,
-    1-based page)`` triples, matching the PDF-outline tuple shape
-    ``extract.get_toc`` already produces. Also records anchors in toc_anchors
-    dict as {title: (page_1based, fragment)} when hrefs contain fragments."""
+def _flatten_toc(nodes: list[TocEntry], file_to_page: dict[str, int], level: int = 1, toc_anchors: dict | None = None) -> list[tuple[int, str, int]]:
+    """Flatten the reader's ``book.toc`` (nested ``TocEntry`` nodes -- the
+    same shape whether it was sourced from the EPUB3 nav document or an
+    EPUB2 NCX, see ``epub_reader``) into ``(level, title, 1-based page)``
+    triples, matching the PDF-outline tuple shape ``extract.get_toc``
+    already produces. A node whose href doesn't resolve to a spine page
+    (or a heading-only node with no href) is skipped, but its children
+    are still emitted one level deeper. Also records anchors in
+    toc_anchors dict as {title: (page_1based, fragment)} when hrefs
+    contain fragments."""
     if toc_anchors is None:
         toc_anchors = {}
     out: list[tuple[int, str, int]] = []
     for node in nodes or []:
-        if isinstance(node, tuple):
-            section, children = node
-            href = getattr(section, "href", "") or ""
-            if href:
-                result = _resolve_href_page(href, file_to_page)
-                if result is not None:
-                    page, fragment = result
-                    out.append((level, section.title, page))
-                    if fragment:
-                        toc_anchors[section.title] = (page, fragment)
-            out.extend(_flatten_toc(children, file_to_page, level + 1, toc_anchors))
-        else:
+        if node.href:
             result = _resolve_href_page(node.href, file_to_page)
             if result is not None:
                 page, fragment = result
                 out.append((level, node.title, page))
                 if fragment:
                     toc_anchors[node.title] = (page, fragment)
+        if node.children:
+            out.extend(_flatten_toc(node.children, file_to_page, level + 1, toc_anchors))
     return out
-
-
-class _TolerantEpubReader(epub.EpubReader):
-    """``ebooklib.epub.EpubReader`` with one behavior change: a corrupt
-    zip entry (``zipfile.BadZipFile``, e.g. ``Bad CRC-32 for file
-    'images/00074.gif'`` -- some real-world EPUBs ship one truncated/
-    corrupted image without the rest of the file being invalid) becomes an
-    empty-bytes manifest item instead of aborting the whole book.
-    ``EpubReader._load_manifest`` eagerly calls ``self.read_file(name)``
-    for *every* manifest item while loading, so without this override one
-    bad image would take down text extraction for the entire book.
-    Everything else (options, defaults, control flow) is exactly
-    ``epub.EpubReader`` -- only ``read_file`` is overridden."""
-
-    def read_file(self, name):
-        try:
-            return super().read_file(name)
-        except zipfile.BadZipFile:
-            _log.warning("corrupt zip entry %r in %s -- treating as empty", name, self.file_name)
-            return b""
-
-
-def read_epub_tolerant(path: str | Path) -> "epub.EpubBook":
-    """Drop-in replacement for ``ebooklib.epub.read_epub`` that survives a
-    corrupt image entry (see ``_TolerantEpubReader``) instead of raising
-    ``zipfile.BadZipFile`` and losing the whole book. Mirrors
-    ``epub.read_epub``'s own body exactly (construct the reader, ``load()``,
-    ``process()``) so behaviour is otherwise identical."""
-    reader = _TolerantEpubReader(str(path))
-    book = reader.load()
-    reader.process()
-    return book
 
 
 # Adobe ADEPT's own KeyInfo resource identifier for DRM'd content (as
@@ -558,8 +531,8 @@ _FONT_OBFUSCATION_ALGORITHMS = {
 }
 
 
-def _check_not_drm(path: str | Path) -> None:
-    """Raises ``ValueError`` if ``path`` (a zip/EPUB) has a
+def _check_not_drm(book: EpubBook) -> None:
+    """Raises ``ValueError`` if ``book`` has a
     ``META-INF/encryption.xml`` declaring real content-document DRM
     (Adobe ADEPT or any other whole-book encryption scheme) rather than
     just font obfuscation. Font obfuscation (IDPF/Adobe's algorithms,
@@ -569,16 +542,17 @@ def _check_not_drm(path: str | Path) -> None:
     non-font resource (a spine/content document, most commonly) means the
     book itself can't be read without removing DRM first."""
     try:
-        with zipfile.ZipFile(str(path)) as zf:
-            if "META-INF/encryption.xml" not in zf.namelist():
-                return
-            raw = zf.read("META-INF/encryption.xml")
-    except (zipfile.BadZipFile, KeyError, OSError):
+        raw = book.read_member("META-INF/encryption.xml", limit=MAX_XML_BYTES)
+    except ValueError:
+        return
+    if not raw:
         return
 
     try:
-        root = etree.fromstring(raw)
+        root = etree.fromstring(raw, etree.XMLParser(resolve_entities=False, no_network=True))
     except etree.XMLSyntaxError:
+        return
+    if root is None:
         return
 
     ns = {
@@ -619,30 +593,34 @@ def _check_not_drm(path: str | Path) -> None:
 # Some real-world EPUBs (e.g. produced by tools that don't bother with
 # EPUB3's `application/xhtml+xml` convention) declare every content
 # document's manifest `media-type` as plain `text/html` (or even
-# `application/xml`/`text/xml`). ebooklib's own `_load_manifest` only
-# builds an `EpubHtml` instance for `media-type="application/xhtml+xml"`
-# -- anything else lands as a bare `EpubItem` (see
-# `ebooklib/epub.py::EpubReader._load_manifest`'s final `else` branch), so
-# a spine filter that only accepts `EpubHtml` silently drops the entire
-# spine for such a book. Accept any spine item that's plausibly an HTML/
-# XML content document by type or by extension.
+# `application/xml`/`text/xml`). Accept any spine item that's plausibly an
+# HTML/XML content document by type or by extension -- a filter on
+# `application/xhtml+xml` alone would silently drop the entire spine for
+# such a book.
 _CONTENT_MEDIA_TYPES = {"application/xhtml+xml", "text/html", "application/xml", "text/xml"}
 _CONTENT_EXTENSIONS = (".xhtml", ".html", ".htm", ".xml")
 
 
-def _is_spine_content_item(item) -> bool:
-    if isinstance(item, epub.EpubHtml):
+def _is_spine_content_item(item: ManifestItem) -> bool:
+    if item.media_type in _CONTENT_MEDIA_TYPES:
         return True
-    media_type = (getattr(item, "media_type", "") or "").lower()
-    if media_type in _CONTENT_MEDIA_TYPES:
-        return True
-    file_name = (getattr(item, "file_name", "") or "").lower()
-    return file_name.endswith(_CONTENT_EXTENSIONS)
+    return item.path.lower().endswith(_CONTENT_EXTENSIONS)
 
 
-def _first_metadata(book: epub.EpubBook, name: str) -> str:
-    values = book.get_metadata("DC", name)
-    return (values[0][0] or "").strip() if values else ""
+def spine_content_items(book: EpubBook, *, include_nav: bool = False) -> list[ManifestItem]:
+    """The spine's content documents in reading order (linear or not),
+    without the EPUB3 nav document unless ``include_nav`` -- the list
+    ``extract_epub`` numbers its pages by."""
+    return [
+        item
+        for item, _linear in book.spine
+        if _is_spine_content_item(item) and (include_nav or not item.is_nav)
+    ]
+
+
+def _first_metadata(book: EpubBook, name: str) -> str:
+    values = book.metadata_values(name)
+    return (values[0] or "").strip() if values else ""
 
 
 def extract_epub(path: str | Path) -> RawDocument:
@@ -656,45 +634,44 @@ def extract_epub(path: str | Path) -> RawDocument:
     is good enough for locating chapter starts but not finer than that --
     and ``metadata`` carrying ``format="epub"`` plus ``title``/``authors``/
     ``language`` pulled from the OPF ``<dc:*>`` elements.
+
+    Raises ``ValueError`` (``epub_reader.EpubError``) for a file that
+    isn't a readable EPUB, or one that is DRM-protected.
     """
-    path = str(path)
-    _check_not_drm(path)
-    book = read_epub_tolerant(path)
+    with open_epub(path) as book:
+        _check_not_drm(book)
 
-    spine_items = []
-    for idref, _linear in book.spine:
-        item = book.get_item_with_id(idref)
-        if item is None or isinstance(item, epub.EpubNav):
-            continue
-        if not _is_spine_content_item(item):
-            continue
-        spine_items.append(item)
+        spine_items = spine_content_items(book)
+        file_to_page = {item.path: i + 1 for i, item in enumerate(spine_items)}
 
-    file_to_page = {item.file_name: i + 1 for i, item in enumerate(spine_items)}
+        state = _WalkState()
+        pages: list[Page] = []
+        for i, item in enumerate(spine_items):
+            content = book.read(item)
+            boxes: list[Box] = []
+            body = None
+            if content.strip():
+                try:
+                    root = parse_html_document(content)
+                    body = root.find("body")
+                except (etree.ParserError, ValueError):
+                    _log.warning("unparseable content document %s in %s", item.path, path)
+            state.box_index = 0
+            state.y = 0.0
+            if body is not None:
+                _walk_element(body, boxes, state, book, item.path)
+            pages.append(Page(page_number=i, width=1000.0, height=1000.0, boxes=boxes))
 
-    state = _WalkState()
-    pages: list[Page] = []
-    for i, item in enumerate(spine_items):
-        content = item.get_content()
-        root = lxml_html.fromstring(content)
-        body = root.find("body")
-        boxes: list[Box] = []
-        state.box_index = 0
-        state.y = 0.0
-        if body is not None:
-            _walk_element(body, boxes, state, book, item.file_name)
-        pages.append(Page(page_number=i, width=1000.0, height=1000.0, boxes=boxes))
+        toc_anchors: dict = {}
+        toc = _flatten_toc(book.toc, file_to_page, toc_anchors=toc_anchors)
 
-    toc_anchors: dict = {}
-    toc = _flatten_toc(book.toc, file_to_page, toc_anchors=toc_anchors)
-
-    authors = [v[0].strip() for v in book.get_metadata("DC", "creator") if v[0]]
-    metadata = {
-        "format": "epub",
-        "title": _first_metadata(book, "title"),
-        "authors": authors,
-        "language": _first_metadata(book, "language"),
-    }
+        authors = [v.strip() for v in book.metadata_values("creator") if v]
+        metadata = {
+            "format": "epub",
+            "title": _first_metadata(book, "title"),
+            "authors": authors,
+            "language": _first_metadata(book, "language"),
+        }
     if toc_anchors:
         metadata["toc_anchors"] = toc_anchors
 
