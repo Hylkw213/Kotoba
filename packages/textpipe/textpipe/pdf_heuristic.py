@@ -155,6 +155,14 @@ class _Line:
         return self
 
     @property
+    def tail_bold(self) -> bool:
+        """Is the line's last word set in a bold font?"""
+        for c in reversed(self.chars):
+            if c.c.isalnum() and not c.sup:
+                return c.font.bold
+        return self.bold
+
+    @property
     def math_share(self) -> float:
         n = sum(1 for c in self.chars if c.c.strip())
         m = sum(1 for c in self.chars if c.c.strip() and c.font.math)
@@ -868,6 +876,17 @@ def _build_blocks(lines: list[_Line], pitch: float, body: float) -> list[_Block]
     return blocks
 
 
+def _wraps_into(p: _Line, ln: _Line, block_right: float, size: float) -> bool:
+    """A line that merely *looks* like a new list item ("34. Right: ...",
+    "(b) ...") but continues a paragraph: the previous line runs to the
+    block's right edge and breaks mid-sentence (hyphen, lowercase letter,
+    comma). Bullet glyphs always start a new item."""
+    if ln.text[:1] in "•●○◦▪▫■□‣⁃∙·":
+        return False
+    long_line = p.x1 - p.x0 >= 15 * size  # a wrapped prose line, not "1. Apples"
+    return long_line and p.x1 >= max(block_right, ln.x1) - 1.5 * size and bool(re.search(r"[-a-z,]$", p.text))
+
+
 def _continues(b: _Block, ln: _Line, pitch: float, body: float) -> bool:
     p = b.lines[-1]
     if hasattr(ln, "par") and hasattr(p, "par"):
@@ -889,7 +908,7 @@ def _continues(b: _Block, ln: _Line, pitch: float, body: float) -> bool:
     expected = pitch if abs(size - body) < 0.6 else 1.2 * size
     if d <= 0.3 * size or d > expected * 1.22 + 0.5:
         return False
-    if _BULLET_RE.match(ln.text):
+    if _BULLET_RE.match(ln.text) and not _wraps_into(p, ln, bx1, size):
         return False
     # first-line indent: previous line sits at the block's left margin and
     # this one starts clearly to its right
@@ -989,7 +1008,11 @@ def _classify(pages: list[_PageData], body: float) -> None:
             if short and not text.endswith((",", ";")):
                 ratio = size / body if body else 1.0
                 ends_sentence = text.endswith(".") and not re.match(r"^[\dIVX]+(\.\d+)*\.?$", text.split(" ")[0] + "")
-                if ratio >= 1.15 or (b.bold and ratio >= 0.95 and not ends_sentence and len(text) <= 100):
+                # a bold run-in heading followed by regular text on the same
+                # line ("Identity vs. Projection Shortcuts. We have shown") is
+                # the start of a paragraph
+                run_in = not b.lines[-1].tail_bold
+                if ratio >= 1.15 or (b.bold and not run_in and ratio >= 0.95 and not ends_sentence and len(text) <= 100):
                     b.kind = "section-header"
                     heading_sizes[round(size * 2) / 2] += 1
                     continue

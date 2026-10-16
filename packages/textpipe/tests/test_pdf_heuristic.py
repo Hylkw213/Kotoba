@@ -339,3 +339,41 @@ def test_section_running_head_at_body_size_is_a_page_header(tmp_path):
     raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw, pages=14), use_ocr=False)
     for p in range(4):
         assert ("page-header", "introduction.") in _kinds(raw, p)
+
+
+def test_wrapped_line_starting_with_a_number_continues_the_paragraph(tmp_path):
+    def draw(c, i):
+        c.setFont("Helvetica", 10)
+        lines = [
+            "Figure 5. A deeper residual function for ImageNet. Left: a building block as in Fig. 3 for ResNet-",
+            "34. Right: a bottleneck building block for ResNet-50/101/152, which we use for all deep models",
+            "in the rest of this paper.",
+        ]
+        for k, s in enumerate(lines):
+            c.drawString(60, H - 100 - 12 * k, s)
+        c.drawString(60, H - 160, "1. Apples")
+        c.drawString(60, H - 172, "2. Oranges")
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    kinds = _kinds(raw)
+    assert any("Left: a building block" in t and "34. Right" in t for _, t in kinds), kinds
+    assert ("list-item", "1. Apples") in kinds and ("list-item", "2. Oranges") in kinds
+
+
+def test_bold_run_in_heading_is_a_paragraph_not_a_section_header(tmp_path):
+    def draw(c, i):
+        _numbered_lines(c, 72, H - 80, n=6, size=10)
+        t = c.beginText(72, H - 170)
+        t.setFont("Helvetica-Bold", 10)
+        t.textOut("Identity vs. Projection Shortcuts. ")
+        t.setFont("Helvetica", 10)
+        t.textOut("We have shown that")
+        c.drawText(t)
+        c.setFont("Helvetica-Bold", 10)
+        c.drawString(72, H - 200, "Deeper Bottleneck Architectures")
+        _numbered_lines(c, 72, H - 220, n=4, size=10)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    kinds = _kinds(raw)
+    assert not any(k == "section-header" and t.startswith("Identity") for k, t in kinds), kinds
+    assert ("section-header", "Deeper Bottleneck Architectures") in kinds
