@@ -944,7 +944,11 @@ def _classify(pages: list[_PageData], body: float) -> None:
             in_bot = y0 >= pd.height * 0.91
             if short and (in_top or in_bot):
                 rep = (top_c if in_top else bot_c)[_norm_rep(text)]
-                repeated = n_pages >= 3 and rep >= max(2, 0.3 * n_pages)
+                # a running head that changes per section (the chapter or
+                # section title in small caps) repeats on fewer pages than
+                # the book's title does; at body size or smaller, three
+                # pages are enough (real headings are bigger)
+                repeated = n_pages >= 3 and (rep >= max(2, 0.3 * n_pages) or (rep >= 3 and size <= body * 1.05))
                 small = size < body * 0.9
                 caps = len(text) > 3 and text.upper() == text and any(ch.isalpha() for ch in text)
                 if _PAGE_NUM_RE.match(text) or repeated or small or caps:

@@ -319,3 +319,23 @@ def test_contents_page_leader_rows_are_silent(tmp_path):
     assert ". ." not in spoken and "Preface" not in spoken and "Archimedes" not in spoken, spoken
     assert any(k == "table" for k, _ in _kinds(raw))
     _assert_numbered_in_order(spoken)
+
+
+# --- headers, headings, paragraphs ------------------------------------------
+
+
+def test_section_running_head_at_body_size_is_a_page_header(tmp_path):
+    """A running head that names the current section (here in lower case,
+    as small-caps fonts encode it) repeats on a handful of pages only --
+    fewer than the 30%-of-pages rule needs in a long book."""
+
+    def draw(c, i):
+        c.setFont("Helvetica", 10)
+        if i < 4:
+            c.drawCentredString(W / 2, H - 30, "introduction.")
+        c.drawRightString(W - 40, H - 30, str(i + 1))
+        _numbered_lines(c, 72, H - 100, size=10)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw, pages=14), use_ocr=False)
+    for p in range(4):
+        assert ("page-header", "introduction.") in _kinds(raw, p)
