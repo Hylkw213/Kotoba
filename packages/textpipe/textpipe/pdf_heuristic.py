@@ -584,6 +584,35 @@ def _clip(bb, w: float, h: float):
     return (x0, y0, x1, y1)
 
 
+def _form_extent(raw_obj, m: Affine, w: float, h: float, depth: int = 0):
+    """Visible extent of a form XObject's drawing in the page frame: the
+    union of its children's (clipped) boxes. The form's own bounds are
+    unreliable -- an oversized, clipped background path or image can make
+    them tens of thousands of points tall."""
+    out = None
+    if depth > 6:
+        return out
+    try:
+        cm = _compose(m, _obj_matrix(raw_obj))
+        for i in range(R.FPDFFormObj_CountObjects(raw_obj)):
+            sub = R.FPDFFormObj_GetObject(raw_obj, i)
+            t = R.FPDFPageObj_GetType(sub)
+            if t == R.FPDF_PAGEOBJ_FORM:
+                bb = _form_extent(sub, cm, w, h, depth + 1)
+            else:
+                bb = _clip(_obj_box(sub, cm), w, h)
+                # a page-sized background/clip rectangle says nothing
+                # about where the figure is
+                if bb is not None and t != R.FPDF_PAGEOBJ_TEXT and (bb[2] - bb[0]) > 0.9 * w and (bb[3] - bb[1]) > 0.9 * h:
+                    continue
+            if bb is None:
+                continue
+            out = bb if out is None else (min(out[0], bb[0]), min(out[1], bb[1]), max(out[2], bb[2]), max(out[3], bb[3]))
+    except Exception:
+        pass
+    return out
+
+
 def _coverage(boxes, w: float, h: float, n: int = 64) -> float:
     """Share of the page covered by the union of ``boxes`` (grid sampled,
     so overlapping images aren't counted twice)."""
@@ -601,12 +630,16 @@ def _coverage(boxes, w: float, h: float, n: int = 64) -> float:
     return hit / (n * n)
 
 
-def _page_objects(page, pd: _PageData) -> None:
+def _page_objects(page, pd: _PageData, obj_chars: Counter | None = None, native: int = 0) -> None:
     """Images, vector figures and table rules, in the page frame (bounds
     mapped from user space and clipped to the visible page). Form XObjects
-    are judged as a whole: bounds of objects nested in a form are in the
-    form's own space."""
+    are judged as a whole (a figure, e.g. LaTeX's ``\\includegraphics`` of a
+    PDF) unless most of the page's text is drawn inside them -- then they
+    merely wrap the page content (re-stamped arXiv PDFs, pdfpages, some
+    print-to-PDF drivers) and their children are examined instead, as if
+    they were top-level objects (mapped through the form's matrix)."""
     width, height = pd.width, pd.height
+    obj_chars = obj_chars or Counter()
     paths: list[tuple[tuple[float, float, float, float], int]] = []
 
     def visit(raw_obj, typ: int, m: Affine, depth: int) -> None:
@@ -616,9 +649,16 @@ def _page_objects(page, pd: _PageData) -> None:
         if typ == R.FPDF_PAGEOBJ_FORM:
             texts: list = []
             n_paths, has_img, n_text = _form_stats(raw_obj, 0, texts)
+            form_chars = sum(obj_chars.get(t, 0) for t in texts)
+            if depth < 6 and form_chars >= 200 and form_chars >= 0.5 * max(1, native):
+                cm = _compose(m, _obj_matrix(raw_obj))
+                for i in range(R.FPDFFormObj_CountObjects(raw_obj)):
+                    sub = R.FPDFFormObj_GetObject(raw_obj, i)
+                    visit(sub, R.FPDFPageObj_GetType(sub), cm, depth + 1)
+                return
             if n_paths == 0 and not has_img:
                 return  # text-only form: its text is in the text layer
-            bbox = _clip(_obj_box(raw_obj, m), width, height)
+            bbox = _form_extent(raw_obj, m, width, height)
             if bbox is None:
                 return
             w, h = bbox[2] - bbox[0], bbox[3] - bbox[1]
@@ -1181,8 +1221,8 @@ def extract_document(
             page = pdf[pi]
             handles[pi] = page
             pd = _PageData(pi, 0.0, 0.0, [])
-            pd.lines, pd.native_chars, _ = _page_lines(page, pd)
-            _page_objects(page, pd)
+            pd.lines, pd.native_chars, obj_chars = _page_lines(page, pd)
+            _page_objects(page, pd, obj_chars, pd.native_chars)
             if pd.form_text:
                 for ln in pd.lines:
                     for c in ln.chars:

@@ -173,3 +173,37 @@ def test_clipped_oversized_image_does_not_make_a_text_page_scanned(tmp_path):
     from textpipe import ocr
 
     assert ocr._detect_scanned_pages_pdfium(path) == []
+
+
+def test_page_wrapped_in_a_form_xobject_is_text_not_a_figure(tmp_path):
+    """Some producers (re-stamped arXiv PDFs, pdfpages) draw a whole page
+    as one form XObject. With a few rules inside it looked like an embedded
+    graphic, and every line on the page was absorbed into a 'picture'."""
+
+    def draw(c, i):
+        c.beginForm("wrapped")
+        _numbered_lines(c, 72, H - 100, n=20)
+        for k in range(8):  # a small diagram's worth of vector paths
+            c.line(100 + 10 * k, 200, 110 + 10 * k, 260)
+        c.endForm()
+        c.doForm("wrapped")
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    assert not any(k in ("picture", "image") and "Line number" in t for k, t in _kinds(raw))
+    _assert_numbered_in_order(_spoken(raw), 20)
+
+
+def test_figure_form_still_absorbs_its_labels(tmp_path):
+    def draw(c, i):
+        _numbered_lines(c, 72, H - 100, n=12)
+        c.beginForm("fig")
+        c.setFont("Helvetica", 8)
+        c.drawString(160, 250, "axis label")
+        for k in range(10):
+            c.line(150 + 20 * k, 260, 160 + 20 * k, 400)
+        c.endForm()
+        c.doForm("fig")
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    assert "axis label" not in _spoken(raw)
+    assert any(k in ("picture", "image") for k, _ in _kinds(raw))
