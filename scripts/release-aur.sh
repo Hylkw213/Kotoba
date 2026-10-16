@@ -105,16 +105,26 @@ sed -i -e "s/^pkgver=.*/pkgver=$VERSION/" -e "s/^pkgrel=.*/pkgrel=$PKGREL/" "$PK
 
 cd "$PKGDIR_GIT"
 say "computing sha256sums (downloads the release tar.gz unless it's already in $SRCDEST)"
-SUMS="$(makepkg -g --sha256 2>/dev/null)" || die "makepkg -g failed; is $TARBALL_NAME attached to the GitHub release v$VERSION?"
+# makepkg -g picks the algorithm from the PKGBUILD's existing sha256sums array.
+SUMS="$(makepkg -g 2>"$WORK/makepkg-g.log")" || {
+    cat "$WORK/makepkg-g.log" >&2
+    die "makepkg -g failed; is $TARBALL_NAME attached to the GitHub release v$VERSION?"
+}
 SUMS="$SUMS" python3 - PKGBUILD <<'EOF'
 import os, re, sys
 path = sys.argv[1]
 text = open(path).read()
-# Replace the whole sha256sums=(...) array, comments above it kept.
-new, n = re.subn(r"^sha256sums=\([^)]*\)", os.environ["SUMS"].strip(), text, count=1, flags=re.M)
-if n != 1:
-    sys.exit("FAIL: no sha256sums=(...) array in the PKGBUILD to fill in")
-open(path, "w").write(new)
+# makepkg -g prints one array per source array (sha256sums=(...),
+# sha256sums_x86_64=(...)); replace each same-named array in the PKGBUILD,
+# comments around them kept.
+blocks = {m.group(1): m.group(0) for m in re.finditer(r"^(sha256sums\w*)=\([^)]*\)", os.environ["SUMS"], flags=re.M)}
+if not blocks:
+    sys.exit("FAIL: makepkg -g printed no sha256sums arrays")
+for name, block in blocks.items():
+    text, n = re.subn(rf"^{name}=\([^)]*\)", lambda _m: block, text, count=1, flags=re.M)
+    if n != 1:
+        sys.exit(f"FAIL: no {name}=(...) array in the PKGBUILD to fill in")
+open(path, "w").write(text)
 EOF
 if grep -qE "SKIP|RENDERED-BY" PKGBUILD; then
     die "rendered PKGBUILD still has a SKIP/placeholder checksum"
@@ -122,7 +132,7 @@ fi
 makepkg --verifysource >/dev/null || die "the rendered PKGBUILD's checksums don't verify"
 makepkg --printsrcinfo > .SRCINFO
 say "rendered PKGBUILD:"
-grep -E "^(pkgver|pkgrel|source|sha256sums)=|^ +'[0-9a-f]{64}'" PKGBUILD | sed 's/^/    /'
+grep -E "^(pkgver|pkgrel|source\w*|sha256sums\w*)=|^ +'[0-9a-f]{64}'" PKGBUILD | sed 's/^/    /'
 
 # --- lint + test build ---------------------------------------------------------
 if [ "$HAVE_NAMCAP" -eq 1 ]; then

@@ -5,5 +5,5 @@ Comment=Local, offline text-to-speech audiobooks
 Exec=/usr/bin/kotoba-audiobooks %U
 Icon=kotoba-audiobooks
 Terminal=false
-Categories=AudioVideo;Audio;Office;
+Categories=AudioVideo;Audio;Player;
 StartupWMClass=kotoba-audiobooks
