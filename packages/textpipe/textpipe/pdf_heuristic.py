@@ -868,6 +868,19 @@ def _region_blocks(pd: _PageData, body: float) -> None:
         for ln in absorbed:
             ln.absorbed = True
         regions.append(_Block(lines=absorbed, kind="picture", image_bbox=tuple(bb)))
+    # short labels set just above/below a picture and within its width
+    # ("Scaled Dot-Product Attention" over a diagram) are part of the figure
+    for rb in regions:
+        bb = rb.image_bbox
+        for ln in pd.lines:
+            if ln.absorbed or len(ln.text) > 60 or _CAPTION_RE.match(ln.text) or _heading_like(ln, body):
+                continue
+            if ln.x0 < bb[0] - ln.size or ln.x1 > bb[2] + ln.size:
+                continue
+            gap = max(bb[1] - ln.y1, ln.y0 - bb[3])
+            if -1 <= gap <= 2 * ln.size:
+                ln.absorbed = True
+                rb.lines.append(ln)
     for bb in pd.tables:
         inner = [ln for ln in pd.lines if not ln.absorbed and _inside(ln, bb, pad=1.0)]
         if not inner:
