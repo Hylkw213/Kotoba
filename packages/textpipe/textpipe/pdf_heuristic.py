@@ -68,6 +68,8 @@ _CAPTION_RE = re.compile(r"^(?:figure|fig\.|table|listing|algorithm|plate|chart)
 _FOOTNOTE_MARKER_RE = re.compile(r"^(?:[∗*†‡§¶‖#]|\d{1,3}(?=\s*[A-Za-z(“\"']))")
 _PAGE_NUM_RE = re.compile(r"^(?:page\s+)?(?:\d{1,4}|[ivxlcdm]{1,7})(?:\s*(?:of|/)\s*\d{1,4})?$|^-\s*\d+\s*-$", re.IGNORECASE)
 _MATH_FONT_RE = re.compile(r"^(?:CMMI|CMSY|CMEX|MSAM|MSBM|EUFM|EUSM|RSFS|STIXMath|CambriaMath|LatinModernMath|.*Math)", re.IGNORECASE)
+_LEADER_ONLY_RE = re.compile(r"^[.·…‧∙_ ]+$")
+_TRAILING_LEADER_RE = re.compile(r"(?:[.·…‧∙_]\s?){3,}\s*(?:\d{1,4}|[ivxlcdm]{1,7})?\s*$|^\s*(?:\d{1,4}|[ivxlcdm]{1,7})\s*(?:[.·…‧∙_]\s?){3,}$", re.IGNORECASE)
 _EQ_NUMBER_RE = re.compile(r"\(\d{1,3}[a-z]?\)$")
 _BOLD_NAME_RE = re.compile(r"bold|black|heavy|semibold|demi|-medi|medium|-bd\b|,bold", re.IGNORECASE)
 _ITALIC_NAME_RE = re.compile(r"italic|oblique|-it\b|-ital", re.IGNORECASE)
@@ -1111,6 +1113,52 @@ def _heading_like(ln: _Line, body: float) -> bool:
     return ln.size >= 1.15 * body or (ln.bold and ln.size >= 0.95 * body and len(ln.text) <= 100)
 
 
+def _leader_rows(pd: _PageData) -> None:
+    """Table-of-contents style rows -- an entry, a run of leader dots, a
+    page number -- become silent ``table`` regions (as the layout model's
+    table boxes were): a listener never wants "Preface dot dot dot 12".
+    A row is a set of lines sharing a baseline; it counts when its leader
+    fragments hold >= 3 dots (or it has two separate leader dots, widely
+    spaced), or one of its lines ends (or, as pdfium
+    sometimes orders them, starts with a number and ends) in a leader."""
+    lines = [ln for ln in pd.lines if not ln.absorbed and ln.text]
+    if not lines:
+        return
+    rows: list[list[_Line]] = []
+    for ln in sorted(lines, key=lambda l: l.base):
+        if rows and abs(rows[-1][0].base - ln.base) <= 0.4 * max(ln.size, rows[-1][0].size):
+            rows[-1].append(ln)
+        else:
+            rows.append([ln])
+    toc: set[int] = set()
+    for row in rows:
+        leaders = [l for l in row if _LEADER_ONLY_RE.match(l.text)]
+        dots = sum(l.text.count(".") + l.text.count("·") + 3 * l.text.count("…") for l in leaders)
+        if dots >= 3 or len(leaders) >= 2 or any(_TRAILING_LEADER_RE.search(l.text) for l in row):
+            toc.update(id(l) for l in row)
+    if not toc:
+        return
+    run: list[_Line] = []
+    regions = getattr(pd, "region_blocks", [])
+
+    def close():
+        if run:
+            bb = (min(l.x0 for l in run), min(l.y0 for l in run), max(l.x1 for l in run), max(l.y1 for l in run))
+            for l in run:
+                l.absorbed = True
+            regions.append(_Block(lines=list(run), kind="table", image_bbox=bb))
+            run.clear()
+
+    for ln in lines:  # stream order: an interleaved heading ends a run
+        if id(ln) in toc:
+            run.append(ln)
+        else:
+            close()
+    close()
+    pd.region_blocks = regions  # type: ignore[attr-defined]
+    pd.lines = [ln for ln in pd.lines if not ln.absorbed]
+
+
 def _region_blocks(pd: _PageData, body: float) -> None:
     regions: list[_Block] = []
     page_area = pd.width * pd.height
@@ -1293,6 +1341,7 @@ def extract_document(
             if not pd.ocred:
                 _region_blocks(pd, body)
                 pd.lines = _merge_visual_lines([ln for ln in pd.lines if not ln.absorbed])
+                _leader_rows(pd)
             else:
                 pd.region_blocks = []  # type: ignore[attr-defined]
         pitch = _modal_pitch([d for d in datas if not d.ocred], body)

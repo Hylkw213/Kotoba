@@ -293,3 +293,29 @@ def test_caption_between_two_stacked_tables_is_spoken(tmp_path):
     assert any(t.startswith("Table 4.") for t in caps), _kinds(raw)
     assert any(t.startswith("Table 5.") for t in caps), _kinds(raw)
     assert not any("net-1" in t for k, t in _kinds(raw) if k != "table")
+
+
+def test_contents_page_leader_rows_are_silent(tmp_path):
+    def draw(c, i):
+        c.setFont("Helvetica-Bold", 14)
+        c.drawString(72, H - 80, "Contents")
+        c.setFont("Helvetica", 10)
+        y = H - 110
+        for k, title in enumerate(["Preface", "The Ionian School", "The Pythagoreans"]):
+            c.drawString(72, y, title)
+            c.drawString(250, y, ". " * 40)  # one run of leader dots
+            c.drawRightString(520, y, str(3 + 7 * k))
+            y -= 14
+        for k, title in enumerate(["Euclid", "Archimedes"]):
+            c.drawString(72, y, title)
+            for x in range(300, 500, 30):  # widely spaced single dots
+                c.drawString(x, y, ".")
+            c.drawRightString(520, y, str(40 + k))
+            y -= 14
+        _numbered_lines(c, 72, y - 30)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    spoken = _spoken(raw)
+    assert ". ." not in spoken and "Preface" not in spoken and "Archimedes" not in spoken, spoken
+    assert any(k == "table" for k, _ in _kinds(raw))
+    _assert_numbered_in_order(spoken)
