@@ -254,6 +254,7 @@ class _PageData:
     hrules: list[tuple[float, float, float, float]] = field(default_factory=list)
     ocred: bool = False
     native_chars: int = 0
+    any_chars: int = 0  # native chars in any direction (vertical CJK included)
     form_text: set = field(default_factory=set)  # text-object addresses inside figure forms
     form_figs: list = field(default_factory=list)  # bboxes of figure form XObjects
     frame: tuple | None = None  # user space -> this page's reading frame (affine)
@@ -466,6 +467,7 @@ def _page_lines(page, pd: "_PageData") -> tuple[list[_Line], int, Counter]:
         items, disp, dw, dh = _read_chars(page)
     frame, fw, fh = disp, dw, dh
     pd.frame, pd.width, pd.height = frame, fw, fh
+    pd.any_chars = sum(1 for it in items if len(it) > 1)
     pd.display_size = (dw, dh)
     q = 0
 
@@ -1557,9 +1559,11 @@ def extract_document(
                 for ln in pd.lines:
                     for c in ln.chars:
                         c.in_fig = c.obj in pd.form_text
-            native = pd.native_chars
             coverage = _coverage(pd.images, pd.width, pd.height)
-            scanned = native < _SCAN_MIN_CHARS or coverage > _SCAN_IMAGE_COVERAGE
+            # a page of vertical (tategaki) CJK text has a full text layer
+            # that this backend can't read in order yet; OCR'ing it with
+            # the Latin model only makes noise, so it isn't "scanned"
+            scanned = pd.any_chars < _SCAN_MIN_CHARS or coverage > _SCAN_IMAGE_COVERAGE
             if (use_ocr and scanned) or force_ocr:
                 try:
                     pd.width, pd.height = pd.display_size

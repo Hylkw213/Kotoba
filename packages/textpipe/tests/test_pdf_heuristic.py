@@ -842,3 +842,36 @@ def test_small_caps_run_in_heading_keeps_its_paragraph_together(tmp_path):
     raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
     texts = [t for _, t in _kinds(raw)]
     assert any("following pas- sage of the joint" in t for t in texts), texts
+
+
+def test_vertical_cjk_page_is_not_treated_as_a_scan(tmp_path):
+    """A tategaki (vertical Japanese) page has a full native text layer,
+    but every char runs sideways relative to the page. It used to count
+    as "no text", so the page was OCR'd with the Latin model into noise
+    that became chapters. Reading vertical text in order is still an
+    open item; at least it must not be OCR'd."""
+    pytest.importorskip("pytesseract")
+    import shutil
+
+    if not shutil.which("tesseract"):
+        pytest.skip("tesseract not installed")
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+
+    # Word-style tategaki: a horizontal font's glyphs set rotated a
+    # quarter turn ("@" fonts), short columns broken up by ruby and
+    # punctuation, so no single run is long
+    pdfmetrics.registerFont(UnicodeCIDFont("HeiseiMin-W3"))
+    col = "一九二五年に梅鉢工場という所でこしらえられた機関車は同じ工場で同じころ製作された"
+
+    def draw(c, i):
+        c.saveState()
+        c.translate(500, H - 80)
+        c.rotate(-90)
+        c.setFont("HeiseiMin-W3", 12)
+        for k in range(16):
+            c.drawString(0, -22 * k, col[k % 7 :][:18])
+        c.restoreState()
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=True)
+    assert not raw.pages[0].full_ocred
