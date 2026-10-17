@@ -2,8 +2,8 @@
   {
     "chapter_id": "ch-0",
     "block_id": "b0",
-    "text": "was the man in the middle, with a kind of black sneering coolness—frightened too, I could see that—but carrying it off, sir, really like Satan. ‘If you choose to make capital out of this accident,” said he, ‘T am naturally helpless. No gentleman but wishes to avoid a scene,” says he.",
-    "normalized_text": "was the man in the middle, with a kind of black sneering coolness, frightened too, I could see that, but carrying it off, sir, really like Satan. ‘If you choose to make capital out of this accident,” said he, ‘T am naturally helpless. No gentleman but wishes to avoid a scene,” says he.",
+    "text": "was the man in the middle, with a kind of black sneering coolness—frightened too, I could see that—but carrying it off, sir, really like Satan. ‘If you choose to make capital out of this accident,’ said he, ‘I am naturally helpless. No gentleman but wishes to avoid a scene,” says he.",
+    "normalized_text": "was the man in the middle, with a kind of black sneering coolness, frightened too, I could see that, but carrying it off, sir, really like Satan. ‘If you choose to make capital out of this accident,’ said he, ‘I am naturally helpless. No gentleman but wishes to avoid a scene,” says he.",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -18,8 +18,8 @@
   {
     "chapter_id": "ch-0",
     "block_id": "b0",
-    "text": "The next thing was to get the money: and where do you think he carried us but to that place with the door?—",
-    "normalized_text": "The next thing was to get the money: and where do you think he carried us but to that place with the door?, ",
+    "text": "The next thing was to get the money; and where do you think he carried us but to that place with the door?—",
+    "normalized_text": "The next thing was to get the money; and where do you think he carried us but to that place with the door?, ",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -58,8 +58,8 @@
   {
     "chapter_id": "ch-0",
     "block_id": "b0",
-    "text": "‘Set your mind at rest,” says he, ‘T will stay with you till the banks open and cash the cheque myself.”",
-    "normalized_text": "‘Set your mind at rest,” says he, ‘T will stay with you till the banks open and cash the cheque myself.”",
+    "text": "‘Set your mind at rest,” says he, ‘I will stay with you till the banks open and cash the cheque myself.”",
+    "normalized_text": "‘Set your mind at rest,” says he, ‘I will stay with you till the banks open and cash the cheque myself.”",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -90,8 +90,8 @@
   {
     "chapter_id": "ch-0",
     "block_id": "b2",
-    "text": "“I'see you feel as I do,” said Mr. Enfield. “Yes, it’s a bad story.",
-    "normalized_text": "“I'see you feel as I do,” said Mister Enfield. “Yes, it’s a bad story.",
+    "text": "“I see you feel as I do,” said Mr. Enfield. “Yes, it’s a bad story.",
+    "normalized_text": "“I see you feel as I do,” said Mister Enfield. “Yes, it’s a bad story.",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -114,8 +114,8 @@
   {
     "chapter_id": "ch-0",
     "block_id": "b3",
-    "text": "From this he was recalled by Mr. Utterson asking rather suddenly: “And you don’t knowif the drawer of the cheque lives there?”",
-    "normalized_text": "From this he was recalled by Mister Utterson asking rather suddenly: “And you don’t knowif the drawer of the cheque lives there?”",
+    "text": "From this he was recalled by Mr. Utterson asking rather suddenly: “And you don’t know if the drawer of the cheque lives there?”",
+    "normalized_text": "From this he was recalled by Mister Utterson asking rather suddenly: “And you don’t know if the drawer of the cheque lives there?”",
     "gap_before_ms": 400,
     "is_heading": false
   },

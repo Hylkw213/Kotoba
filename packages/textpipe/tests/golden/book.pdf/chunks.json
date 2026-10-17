@@ -4260,16 +4260,16 @@
     "block_id": "b295",
     "text": "“Your friend,",
     "normalized_text": "“Your friend,",
-    "gap_before_ms": 1000,
-    "is_heading": true
+    "gap_before_ms": 400,
+    "is_heading": false
   },
   {
     "chapter_id": "ch-9",
     "block_id": "b296",
     "text": "“H.J.",
     "normalized_text": "“H.J.",
-    "gap_before_ms": 1000,
-    "is_heading": true
+    "gap_before_ms": 400,
+    "is_heading": false
   },
   {
     "chapter_id": "ch-9",

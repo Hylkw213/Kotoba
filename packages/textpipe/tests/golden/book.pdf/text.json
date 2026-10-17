@@ -1320,7 +1320,7 @@
     },
     {
       "chapter_title": "Chapter: Incident Of The Letter",
-      "kind": "list-item",
+      "kind": "text",
       "page": 19,
       "skippable": false,
       "text": "“I wouldn’t speak of this note, you know,” said the master.",
@@ -2432,7 +2432,7 @@
     },
     {
       "chapter_title": "Chapter: Dr. Lanyon’S Narrative",
-      "kind": "section-header",
+      "kind": "text",
       "page": 35,
       "skippable": false,
       "text": "“Your friend,",
@@ -2440,7 +2440,7 @@
     },
     {
       "chapter_title": "Chapter: Dr. Lanyon’S Narrative",
-      "kind": "section-header",
+      "kind": "text",
       "page": 35,
       "skippable": false,
       "text": "“H.J.",
