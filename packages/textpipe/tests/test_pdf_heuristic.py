@@ -724,3 +724,26 @@ def test_rules_of_separate_boxes_do_not_make_one_table_over_the_prose_between(tm
 
     raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
     _assert_numbered_in_order(_spoken(raw), 4)
+
+
+def test_ruled_box_of_cjk_prose_is_read(tmp_path):
+    """The prose test behind "a ruled box of paragraphs is read, not a
+    table" counted characters; a full line of Chinese is ~35 characters, so
+    CJK prose never counted. Wide (CJK) characters count double."""
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+
+    pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+    sentence = "表格中每行的单元格数目不能多于列格式里的总数，否则出错。格式可在单元格前后插入任意的文本。"
+
+    def draw(c, i):
+        _numbered_lines(c, 72, H - 60, n=4, size=10)
+        c.line(70, H - 130, 530, H - 130)
+        c.setFont("STSong-Light", 10)
+        for k in range(8):
+            c.drawString(74, H - 146 - 13 * k, sentence[k % 5 :] [:40])
+        c.line(70, H - 260, 530, H - 260)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    spoken = _spoken(raw)
+    assert "单元格" in spoken, _kinds(raw)

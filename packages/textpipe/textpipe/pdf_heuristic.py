@@ -46,6 +46,7 @@ from __future__ import annotations
 import ctypes
 import math
 import re
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1304,12 +1305,19 @@ def _leader_rows(pd: _PageData) -> None:
     pd.lines = [ln for ln in pd.lines if not ln.absorbed]
 
 
+def _wlen(text: str) -> int:
+    """Length in half-width units: a CJK (East Asian wide/fullwidth)
+    character takes the room of two Latin letters, so a full line of
+    Chinese is as "long" as a full line of English."""
+    return len(text) + sum(1 for ch in text if ord(ch) >= 0x1100 and unicodedata.east_asian_width(ch) in ("W", "F"))
+
+
 def _prose_line(ln: _Line, body: float) -> bool:
     """A full line of running text (not a figure label or a table row):
     >= 50 chars, mostly letters (a wide numeric table's rows are long
     too), at least 0.7x body size (boxed notes are often set a point or
     two smaller than the body)."""
-    if len(ln.text) < 50 or ln.size < 0.7 * body:
+    if _wlen(ln.text) < 50 or ln.size < 0.7 * body:
         return False
     ink = [ch for ch in ln.text if not ch.isspace()]
     return sum(ch.isalpha() for ch in ink) >= 0.7 * len(ink)
@@ -1353,7 +1361,7 @@ def _region_blocks(pd: _PageData, body: float) -> None:
         # A "figure" that would swallow lots of body-size prose is a page
         # decoration (frame, background box, shaded paragraph), not a
         # figure; figure labels are short.
-        prose = sum(len(l.text) for l in absorbed if _prose_line(l, body))
+        prose = sum(_wlen(l.text) for l in absorbed if _prose_line(l, body))
         if sum(len(l.text) for l in absorbed) > 1500 or prose >= 300:
             continue
         for ln in absorbed:
@@ -1380,8 +1388,8 @@ def _region_blocks(pd: _PageData, body: float) -> None:
         # ruled boxes around paragraphs (a Word layout table, a boxed
         # step-by-step guide) hold prose, which is read; real table cells
         # are short
-        prose = sum(len(l.text) for l in inner if _prose_line(l, body))
-        if prose >= 300 and prose >= 0.5 * sum(len(l.text) for l in inner):
+        prose = sum(_wlen(l.text) for l in inner if _prose_line(l, body))
+        if prose >= 300 and prose >= 0.5 * sum(_wlen(l.text) for l in inner):
             continue
         for ln in inner:
             ln.absorbed = True
