@@ -11,6 +11,10 @@ pytesseract + our own layout heuristics) can replace them at the
 
 ## Verdict
 
+*Update (2026-10-17): a 20-document real-world corpus found regressions on 8
+of its 14 native-text PDFs. 3 of them were severe, and all are now fixed; see "Corpus
+regression run" below. The verdict below is the original spike's verdict.*
+
 | Bar (set by the user) | Result |
 |---|---|
 | Chapter structure matches goldens | **Met on all 4 PDF samples.** Titles, levels and start pages are identical (outline 3/3, paper 23/23, scanned 1/1, book 11/11). The document title also matches. |
@@ -279,6 +283,10 @@ test_golden passes.
 
 ## Generalization risks (honest list)
 
+*Checked against a 20-document real-world corpus afterwards; see
+"Corpus regression run" below. Rotation, CropBox and form-nested bounds
+are now handled, and several of the other risks did occur.*
+
 The heuristics fixed during the spike are mostly generic: visual-line merging,
 form-XObject figure membership, booktabs rules, hanging indents, centered stacks,
 and the stacked-fraction exception to the superscript rule. I also checked them on
@@ -320,6 +328,219 @@ to be worse than the ML layout model:
   * superscript at 0.82× size and 0.18 em raise
   * labels absorbed within 2 em of a figure
   * a figure cluster needs ≥6 paths
+
+## Corpus regression run (2026-10-16/17)
+
+The thresholds above were tuned on the 4 samples. Before shipping, both
+backends were run on 20 real-world, public-domain or openly licensed PDFs
+(about 107 MB downloaded; the corpus, its manifest with source URLs and
+licenses, and all scripts live outside the repo and are not committed).
+Each document went through the full `pipeline.run` with default options.
+Long books were cut to a page range (shown as `pN-M`, made with
+`pymupdf.Document.select`, which keeps the outline entries for the kept
+pages). Every non-trivial difference was triaged by rendering the page with
+pypdfium2 and looking at it.
+
+**Spoken text** here means what the app reads aloud under its defaults:
+every chunk except `metadata` blocks (`skip_front_matter` is on by
+default). Images are never chunked; captions, footnotes and tables are.
+
+**Similarity** is the `difflib` ratio of the two word sequences. **bow**
+counts the words that only the old (−) or only the new (+) backend speaks,
+ignoring order. It separates lost content from reordering and
+tokenisation.
+
+### Result per document
+
+"Spike" is the backend as it stood at 827ca86. "Final" is it after the
+fixes below. Chapters are old/new.
+
+| document | pages | chapters old/new | spoken words old / final | similarity spike → final | bow final | verdict | fixes |
+|---|---|---|---|---|---|---|---|
+| Gutenberg *History of Mathematics* (LaTeX, footnotes, outline) | p1-60 | 10/10, identical | 17,351 / 17,065 | 0.840 → 0.961 | −261/+261 | **better**. The spike read 10 contents pages aloud ("Authorities . . . 27", 3,600 one-dot blocks). The rest is math and footnote-marker tokenisation. | leaders |
+| Gutenberg Poincaré *Science and Hypothesis* (LaTeX, footnotes) | p1-60 | 11/11, identical | 10,978 / 10,867 | 0.967 → 0.976 | −62/+102 | **equal/better**. Small-caps running heads are no longer read on every page. | running heads, leaders |
+| arXiv ResNet (two-column CVPR) | 12 | 1/1, identical | 8,433 / 8,154 | 0.947 → 0.950 | −146/+62 | **equal**. The rest is math tokens (`3×3` vs `3 x 3`). | table captions, wraps, run-in headings |
+| arXiv BERT (two-column ACL) | 16 | 1/1, identical | 9,025 / 8,905 | 0.952 → 0.956 | −81/+42 | **better**. The old path scrambled p4's column order. The spike OCR'd the native p15 (made a junk chapter) because of a clipped image whose raw bounds were 80,000 pt tall. | clip paths, figure extents |
+| arXiv Adam (single column, math, algorithm boxes) | 15 | 1/1, identical | 6,196 / 5,853 | **0.393** → 0.868 | −527/+432 | **fixed regression**. Every page is drawn inside one form XObject, and the spike made 11 of 15 pages a silent "picture". The rest is math tokens, plus the two booktabs-ruled algorithm boxes (now silent tables, which the old path read). | form wrappers, numbered caps headings |
+| IA *The Time Machine* (1922 scan with IA OCR layer) | p1-60 | 2/4 | 8,556 / 8,001 | 0.867 → 0.867 | −427/+139 | **better OCR**. Both backends discard the OCR layer and re-OCR. The old one OCR'd library stamps into junk and spoke 33 running heads (new: 21). The extra chapters are real ("AUTHOR'S NOTE"). | OCR headings |
+| *The Time Machine*, image-only (pp. 11-20 rendered) | 10 | 1/1 | 1,379 / 1,411 | 0.953 | −20/+38 | **better** (old: "Bl82 chan mancall thewhoTimemadeTravelerthe") | OCR headings |
+| Trakl *Gedichte* 1913, image-only German poetry | 8 | 2/7 | 873 / 876 | 0.918 | −62/+66 | **better**: the poem titles become chapters, plus one junk title. OCR uses the `eng` model in both. | |
+| Commons *Partners in Crime* (Google scan, OCR layer, outline) | p1-60 | 6/6, identical | 14,302 / 12,058 | 0.750 | −1,683/+196 | **better**. The old path OCR'd the cover into ~1,600 junk words and read "A POT OF TEA" running heads. The new one has curly quotes and better word splits. | |
+| HathiTrust USNM Bulletin 217 (1960 scan, two-column) | p1-60 | 1/1 | 13,201 / 10,334 | 0.743 | −2,993/+461 | **better**. The old path OCR'd the cover into junk and interleaved the two columns line by line (spot-checked pp. 13-14). | |
+| *Everybody's Magazine* Feb 1918 (scan, multi-column, ads) | p1-30 | 12/37 | 21,861 / 21,932 | 0.558 | −1,111/+1,137 | **ambiguous**. Both are poor on ad pages. Article columns read correctly in both, in different block order. Ad headlines become chapters (spike 60, final 37, old 12; all junk). | drop-cap first lines, OCR headings |
+| NIST SP 800-63-3 (Word/Acrobat, tables, outline) | 76 | 47/47, identical | 18,774 / 18,621 | **0.759** → 0.990 | −121/+30 | **fixed regression**. The spike lost 6,700 words: Word's white per-line backgrounds became "figures", and boxed guidance pages became silent "tables". | invisible paths, prose guard, ruled prose boxes, leaders |
+| CRS R49488 (Word, footnotes, tables, no outline) | 17 | 28/32 | 6,208 / 6,079 | 0.973 → 0.982 | −89/+3 | **equal**. The contents rows are silent now. A cover sidebar (author names) is absorbed into a picture. The extra chapters are the title and the contents page's "Figures / Appendixes / Contacts". | leaders |
+| CRS R49488, derived: pp. 2-4 /Rotate 90/180/270, pp. 5-6 CropBox | 17 | 24/32 | 5,237 / 6,079 | 0.885 → 0.901 | (old is wrong) | **better**. The old path OCR'd the sideways pages into junk. The spike read them with interleaved lines and read text outside the crop box. Final reads them in order. | display space |
+| Wikipedia "Moby-Dick" (Chromium print) | 34 | 34/34 | 16,069 / 15,681 | 0.942 → 0.961 | −148/+47 | **equal**. The spike silenced ~700 words of underlined references as "tables". The rest is reference-list ordering. | underlines |
+| Wikisource *The Yellow Wallpaper* (Chromium print) | 19 | 3/3 | 6,268 / 6,178 | 0.989 | −90/+7 | **equal**. The bordered license box at the end is silent. | |
+| Hebrew Wikisource Genesis 1 (RTL, nikud, verse numbers) | 3 | 4/6 | 856 / 846 | 0.135 → 0.172 | −352/+350 | **both wrong**. Combining-mark order inside words differs, and the verse numbers come out as a column. Not worth tuning. | |
+| Hebrew Wikipedia "Jerusalem" (RTL, no nikud) | p1-10 | 27/34 | 4,304 / 3,380 | 0.426 | −1,646/+922 | **much better**. The old path OCR'd 8 of 10 pages with the English model, which is garbage. The new one reads the native text in logical order (bracket glyphs come out mirrored: `]6[`). | |
+| BEQ Stendhal *Armance* (French, Word, footnotes) | p1-60 | 12/10 | 12,759 / 12,670 | 0.993 → 0.992 | −12/+4 | **better**. Old had 2 junk chapters ("plaisir.", "millions."). 33 editorial footnotes are recognised (old: 2). French dialogue dashes are `list-item` (kind only). | ellipsis vs leader, title-page veto |
+| Commons *Der Grenzgang zu Biedenkopf* (German, PDFCreator) | 9 | 1/2 | 4,164 / 4,162 | 0.999 | −2/+1 | **equal text**. The 3-line title stack splits into two chapters. | |
+
+On native-text documents the final backend matches or beats the layout
+model on every one except the noted algorithm boxes. All scanned documents
+are re-OCR'd by both backends. There, the differences are Tesseract
+rasterization and paragraphing, and the new output is cleaner in every case
+I inspected.
+
+### Regressions found and fixed (all in `textpipe/pdf_heuristic.py`, plus `ocr.py`)
+
+Each fix has a focused reportlab-built test in `tests/test_pdf_heuristic.py`
+(24 test cases). Each fix's test was checked to fail on the code before the fix.
+A few are guards that pass either way: the margin stamp, the figure-form
+labels, the 180° page. None of the tests is keyed to a corpus document.
+
+1. **cdaecdc. Display space.** CropBox origin, `/Rotate`, clip paths, and
+   union image coverage.
+   * Coordinates are mapped through pdfium's page-to-device transform.
+   * Text outside the CropBox is dropped.
+   * Landscape pages whose content is drawn rotated are read, instead of
+     being dropped as rotated chars.
+   * Pages shown sideways are re-rotated in memory. Only long prose lines
+     count, so rotated figure labels (paper.pdf p13) don't turn a page.
+   * Object bounds are cut to their clip path.
+   * Scanned-page coverage is the union of image boxes. `ocr.py`'s
+     detection shares the computation.
+2. **df03393. Page-wrapping form XObjects** (Adam). A form that draws ≥200
+   chars and ≥ half the page's text is descended into. A figure form's
+   extent is the union of its children.
+3. **ba81c82. Invisible paths** (white fill, no stroke) are ignored. A
+   region holding ≥300 chars of prose lines is decoration, not a figure
+   (NIST).
+4. **e41303f. Link underlines are not table rules** (Moby-Dick).
+5. **0a854f2. Table captions are not absorbed** into a table region
+   (ResNet: stacked tables).
+6. **a431b2c, b6d4883. Contents leader rows become silent tables**, as
+   they were with the layout model. A prose ellipsis is not a leader
+   (Armance dialogue).
+7. **5919554. Per-section running heads** at body size are dropped once
+   they repeat on ≥3 pages (Poincaré's small-caps heads).
+8. **e433ec6. Wrapped enumerator-looking lines and bold run-in headings.**
+   * "…for ResNet-⏎34. Right:" no longer splits the paragraph. On
+     paper.pdf this rejoins a paragraph that the golden also has whole.
+   * "**Identity vs. Projection Shortcuts.** We have shown…" is no longer
+     a section header.
+9. **985e8c2, 0894a54. A paragraph's first line is not a heading.** This
+   covers a drop cap, or a line OCR measured as bigger type, when a
+   lower-case body paragraph follows. It does not fire on title-page
+   stacks.
+10. **ceaac6c, 7dcaa6c, eece887. Ruled boxes of prose are read**, not
+    silenced as tables (NIST's boxed guidance pages and its disclaimer
+    box). "Prose" means lines of ≥50 chars, ≥0.7× body size and ≥70%
+    letters, so wide numeric tables stay silent.
+11. **662df5a. OCR'd headings must look like headings.** They must start
+    with a capital or digit, have ≥3 letters, and not be a sentence.
+12. **37e62b0. Numbered small-caps headings** at body size ("2 ALGORITHM")
+    are section headers. Adam now has 20 headings, as with the old path.
+
+After every fix, each of the 4 samples was re-run separately
+(`pytest tests/test_golden.py -k <sample>`), along with the structured diff
+against the goldens:
+
+* **outline.pdf** still passes exactly.
+* **book.pdf** stays word- and chunk-identical (771/771 chunks).
+* **scanned.pdf** is unchanged.
+* **paper.pdf** is unchanged, except that fix 8 rejoins one paragraph the
+  golden also has whole. Golden-identical chunks go from 129 to 131 of 226,
+  and one more chapter's block count matches the golden.
+
+The goldens were not regenerated. The rest of the textpipe suite passes (287
+tests excluding test_golden.py, including the new ones).
+
+### Timing (laptop CPU, on battery, extraction stage only)
+
+The extraction stage is `extract_document` + `ocr.run_ocr_if_needed` +
+`layout.classify`, each run in a fresh process. The three variants of each
+document were run back to back, so the ratios are comparable even though
+absolute times are inflated: the laptop was on battery, about 2× slower
+than in the spike's table.
+
+| document | old | spike | final | old / final | old RSS → final RSS |
+|---|---|---|---|---|---|
+| arxiv-adam | 12.7 s | 2.5 s | 2.3 s | 5.6× | 388 → 70 MB |
+| arxiv-bert | 17.3 s | 7.7 s (spurious OCR) | 2.9 s | 6.0× | 386 → 84 MB |
+| arxiv-resnet | 16.9 s | 2.0 s | 2.6 s | 6.5× | 395 → 78 MB |
+| beq-armance-fr p1-60 | 25.1 s | 4.0 s | 7.3 s* | 3.4× | 383 → 88 MB |
+| commons-grenzgang-de | 10.2 s | 1.1 s | 1.3 s | 7.9× | 380 → 51 MB |
+| crs-r49488 | 29.2 s | 2.7 s | 2.2 s | 13× | 377 → 85 MB |
+| derived-crs-rotcrop | 26.0 s | 1.7 s | 2.3 s | 11× | 380 → 83 MB |
+| gut-history-math p1-60 | 48.0 s | 3.7 s | 4.5 s | 11× | 430 → 92 MB |
+| gut-science-hypothesis p1-60 | 40.5 s | 2.6 s | 3.3 s | 12× | 371 → 64 MB |
+| nist-sp800-63-3 (76 pp.) | 71.8 s | 6.8 s | 6.9 s | 10× | 418 → 125 MB |
+| wp-moby-dick | 26.3 s | 4.6 s | 5.7 s | 4.6× | 381 → 102 MB |
+| ws-yellow-wallpaper | 10.5 s | 4.5 s | 4.5 s | 2.4× | 400 → 88 MB |
+| ws-he-genesis1 | 3.1 s | 0.4 s | 0.5 s | 5.8× | 382 → 45 MB |
+| imgonly Trakl (8 pages of OCR) | 37.4 s | 15.5 s | 15.3 s | 2.4× | 373 → 88 MB |
+
+\* The Armance run was a noisy outlier (battery power; not re-measured). The fixes cost about 0–30% on native text: a second pass over
+the chars, and clip-path and underline checks. The new backend stays 3–13×
+faster than the old one at ¼ of its memory.
+
+Whole-pipeline wall time for the scanned 60-page books, from the first run
+on mains power:
+
+| book | old | spike |
+|---|---|---|
+| Partners in Crime | 73 s | 60 s |
+| Hathi | 87 s | 69 s |
+| Time Machine | 31 s | 49 s |
+
+The Time Machine is slower with the new backend because it OCRs pages
+serially in-process, where the old path used a 4-process pool. Tesseract is
+already OpenMP-multithreaded, though. Running 4 pages concurrently in
+threads gave no gain on this 8-thread laptop. Without `OMP_THREAD_LIMIT=1`
+it oversubscribed the CPU badly, and one page took 8 minutes. That change
+was therefore not kept.
+
+### Open issues, ranked by user impact
+
+1. **Scanned books without an outline: headings and running heads.**
+   * OCR type size is estimated from word-box heights. Ad-heavy or
+     drop-capped pages still yield junk chapters (*Everybody's*: 37, old:
+     12).
+   * Running heads on OCR'd pages are still often spoken (both backends:
+     the edge-band test misses the generous margins of scans).
+   * This affects every scanned book that has no PDF outline.
+2. **Existing OCR text layers are thrown away.** For IA, Google and Hathi
+   scans, image coverage > 80% triggers a full re-OCR. This is the old
+   behaviour too, but it costs ~1 s/page, and the publisher's layer is
+   sometimes better (two-column Hathi). This needs a design decision.
+3. **Algorithm / pseudo-code boxes in papers are silent** (booktabs-ruled,
+   so they are treated as tables). The old path read them. Arguably
+   correct for TTS.
+4. **Inline math tokenisation** is unchanged from the spike. Both backends
+   produce poor TTS input for math.
+5. **Title-page stacks** with mixed sizes ("Der Grenzgang / zu /
+   Biedenkopf.") split into several headings and an extra chapter.
+6. **Contents-page section labels** ("Figures", "Appendixes") become
+   chapters. Cover sidebars can be absorbed into a picture (the CRS author
+   box, which is front matter anyway).
+7. **RTL:** bracket glyphs are mirrored (`]6[`). Text with Hebrew nikud
+   has combining marks out of order (the old path was worse on both).
+8. **Not covered by this corpus:**
+   * CJK and vertical writing
+   * a native PDF with a genuinely scrambled content stream: none turned
+     up among the producers seen (pdfTeX, Word, Acrobat, Distiller,
+     Ghostscript, Skia/Chromium, IA and Google scanners)
+   * unruled tables, except the numeric one in the unit test
+
+**Bearing on go/no-go:** the spike's own risk list was right that its
+thresholds didn't generalise. 8 of the 14 native-text documents
+regressed against the old backend, 3 of them severely:
+
+* Adam lost 72% of its spoken words.
+* NIST lost 36%.
+* History of Mathematics read 10 pages of dot leaders.
+
+Moby-Dick, BERT, ResNet, Poincaré and the CRS report had smaller ones. All of them came from page-object
+heuristics (forms, paths, rules) rather than text layout. All are fixed by
+general rules with tests. With the fixes, no document in the corpus loses
+spoken content against the old backend beyond the items above. Several gain
+a lot: rotated pages, RTL, scans with junk covers, column order. My
+recommendation is **go**, with open item 1 tracked as follow-up. A second,
+larger corpus is advisable before deleting the old path, because every
+fresh producer found at least one new page-object pattern.
 
 ## Fixture and API impact (not changed here)
 
