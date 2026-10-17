@@ -118,10 +118,20 @@ both are resolved:
   separate process, exchanging text and phonemes over arguments and
   stdout. Nothing GPL is linked into or loaded by a Kotoba process.
 
+- **lxml's binary wheel statically links GNU libiconv (LGPL-2.1).** The
+  api image therefore builds lxml from source (`pip install --no-binary
+  lxml`) against Debian's shared libxml2/libxslt (MIT), so it uses
+  glibc's dynamically linked iconv; the build fails if a libiconv symbol
+  shows up in lxml again. Debian's libxml2 is older (2.9.14 vs the
+  wheel's 2.14.6); extraction of all 60 EPUBs in the owner's library and
+  the 5 sample EPUBs was byte-identical between the two builds. Local
+  `uv` environments (tests only, never distributed) still use the wheel.
+
 What remains in-process under a weak copyleft license is LGPL-2.1
-`num2words` (an unmodified, replaceable Python package) and GNU libiconv
-statically linked into lxml's binary wheel; MPL-2.0 `certifi`/`tqdm` are
-unmodified. All are listed in `THIRD_PARTY_NOTICES.md`.
+`num2words` (an unmodified, replaceable Python package) and glibc
+(dynamically linked, as for every Linux program); MPL-2.0
+`certifi`/`tqdm` are unmodified. All are listed in
+`THIRD_PARTY_NOTICES.md`.
 
 ### Known gaps (follow-up)
 

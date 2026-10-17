@@ -29,13 +29,28 @@ WORKDIR /app
 #    isn't duplicated here) plus the api's own runtime deps (kept in sync
 #    with apps/api/pyproject.toml's [project.dependencies] -- plain pip,
 #    not uv, to keep the install straightforward and cacheable).
+#
+#    lxml is built from source against Debian's shared libxml2/libxslt
+#    (MIT) instead of installed as a binary wheel: the manylinux wheel
+#    statically links GNU libiconv (LGPL-2.1), which doesn't sit well with
+#    Kotoba's noncommercial license (ADR 26). Built this way it uses
+#    glibc's iconv, dynamically linked like any other program's. The
+#    build tools are purged in the same layer (the shared libs are marked
+#    manual first so they survive), and the check fails the build if a
+#    libiconv symbol ever creeps back into lxml.
 COPY packages/textpipe/pyproject.toml /tmp/textpipe/pyproject.toml
-RUN python -c "import tomllib; print('\n'.join(tomllib.load(open('/tmp/textpipe/pyproject.toml', 'rb'))['project']['dependencies']))" \
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        gcc libc6-dev pkg-config libxml2-dev libxslt1-dev zlib1g-dev binutils \
+    && apt-mark manual $(dpkg-query -W -f '${Package}\n' 'libxml2*' 'libxslt1*' | grep -v -- '-dev$') \
+    && python -c "import tomllib; print('\n'.join(tomllib.load(open('/tmp/textpipe/pyproject.toml', 'rb'))['project']['dependencies']))" \
         > /tmp/textpipe-requirements.txt \
-    && pip install --no-cache-dir -r /tmp/textpipe-requirements.txt \
+    && pip install --no-cache-dir --no-binary lxml -r /tmp/textpipe-requirements.txt \
         "fastapi>=0.115" "uvicorn[standard]>=0.30" "aiosqlite>=0.20" \
         "pydantic>=2.9" "httpx>=0.27" "pyyaml>=6.0" "python-multipart>=0.0.9" \
-    && rm -rf /tmp/textpipe /tmp/textpipe-requirements.txt
+    && ! nm -D --defined-only "$(python -c 'import lxml.etree as e; print(e.__file__)')" | grep -qi libiconv \
+    && apt-get purge -y --auto-remove gcc libc6-dev pkg-config libxml2-dev libxslt1-dev zlib1g-dev binutils \
+    && rm -rf /var/lib/apt/lists/* /tmp/textpipe /tmp/textpipe-requirements.txt \
+    && python -c "import lxml.etree"
 
 # 2. Pre-fetch model weights so the container runs fully offline (no cloud
 # calls at inference time, per the plan): wtpsplit-lite's `sat-3l-sm`

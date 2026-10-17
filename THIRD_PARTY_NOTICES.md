@@ -81,7 +81,7 @@ The launcher has no runtime npm dependencies (see `apps/desktop/electron-builder
 | [num2words](https://github.com/savoirfairelinux/num2words) 0.5.14 | LGPL-2.1 | Number normalization. Unmodified upstream release, imported in-process as a separate Python package; you can replace it with your own build (`pip install` over it in the image). Its dependency `docopt` is MIT. |
 | [inflect](https://github.com/jaraco/inflect) | MIT | |
 | [Pillow](https://python-pillow.github.io/) | MIT-CMU | Image decoding. |
-| [lxml](https://lxml.de/) 6.1 | BSD-3-Clause | EPUB parsing (textpipe's own `epub_reader.py`; EbookLib, AGPL, is no longer used). The binary wheel statically bundles libxml2, libxslt and libexslt (MIT), zlib (zlib) and GNU libiconv (LGPL-2.1); texts in `lxml-*.dist-info/licenses/LICENSES.txt`. |
+| [lxml](https://lxml.de/) 6.1 | BSD-3-Clause | EPUB parsing (textpipe's own `epub_reader.py`; EbookLib, AGPL, is no longer used). Built from source in the api image and dynamically linked against Debian's libxml2, libxslt and libexslt (MIT) and zlib (zlib); no GNU libiconv is bundled (the PyPI binary wheel, which does bundle it, is not used in published images). |
 | [Pydantic](https://github.com/pydantic/pydantic), [FastAPI](https://github.com/fastapi/fastapi), [Starlette](https://github.com/encode/starlette), [aiosqlite](https://github.com/omnilib/aiosqlite), [PyYAML](https://github.com/yaml/pyyaml) | MIT, MIT, BSD-3-Clause, MIT, MIT | |
 | [Uvicorn](https://github.com/encode/uvicorn), [HTTPX](https://github.com/encode/httpx) | BSD-3-Clause | |
 | [certifi](https://github.com/certifi/python-certifi), [tqdm](https://github.com/tqdm/tqdm) | MPL-2.0, MPL-2.0 AND MIT | Unmodified; pulled in by huggingface_hub / nltk. |
