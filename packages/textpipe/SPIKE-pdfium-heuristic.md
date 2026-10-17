@@ -3,6 +3,14 @@
 Date: 2026-10-16. Branch `worktree-agent-ae2e70a58d9fd4a7f`. This was time-boxed; the
 code is spike quality.
 
+> **Historical note (2026-10-17).** This backend was chosen (ADR 0026) and is now
+> the only PDF backend. The pymupdf4llm path, the `TEXTPIPE_PDF_BACKEND` switch
+> and the `backend=` argument described below no longer exist, PyMuPDF is no
+> longer a dependency, the goldens *were* regenerated from this backend's output,
+> and the apps/api fixtures and `_friendly_error` were ported. Commands below
+> that select a backend are kept as a record of how the comparison was run; they
+> no longer work. Open follow-ups are tracked in `docs/known-gaps-pdf.md`.
+
 **Why:** Kotoba is moving to PolyForm Noncommercial. PyMuPDF, pymupdf4llm and
 pymupdf-layout are all "AGPL-3.0 or Artifex commercial", which that license can't
 include. This spike asks whether a lightweight permissive stack (pypdfium2 +
@@ -224,9 +232,14 @@ test_golden passes.
   * Front matter has 15 blocks instead of 11 (the byline is split per author).
   * "Attention" / "Scaled Dot-Product Attention" have 3/9 blocks instead of 2/11.
     The golden started the "Scaled Dot-Product Attention" chapter at a *figure
-    label* with the same text; the new backend absorbs that label into the
-    figure, so the chapter starts at the real "3.2.1" heading. I consider this a
-    correctness improvement.
+    label* with the same text; the new backend absorbs the *other* label
+    ("Multi-Head Attention") into its figure and moves one figure into the
+    "Attention" chapter.
+    *Correction (2026-10-17, golden review):* the "Scaled Dot-Product Attention"
+    figure label is **not** absorbed. It stays a spoken block (kind
+    `section-header` → `text`), and the chapter still starts at it, not at the
+    real "3.2.1" heading. The block counts above are what the regenerated
+    golden shows.
   * "Why Self-Attention" (8 vs 7), "English Constituency Parsing" (8 vs 9) and
     "Conclusion" (56 vs 52, which includes the references and the appendix) also
     differ, from paragraph and reference segmentation.
@@ -542,7 +555,7 @@ recommendation is **go**, with open item 1 tracked as follow-up. A second,
 larger corpus is advisable before deleting the old path, because every
 fresh producer found at least one new page-object pattern.
 
-## Fixture and API impact (not changed here)
+## Fixture and API impact (done since: reportlab/pypdf fixtures, `_friendly_error`)
 
 * **textpipe tests:**
   * `tests/test_language.py` builds /Lang PDFs with `pymupdf`. I verified that
@@ -564,7 +577,7 @@ fresh producer found at least one new page-object pattern.
   instead, so the mapping needs `"password"` added, or the test will show the raw
   message.
 
-## What's left for production
+## What's left for production (as of the spike; items 1, 4, 5 and 7 are done)
 
 1. Delete the pymupdf4llm path: drop `pymupdf`/`pymupdf4llm` from
    `pyproject.toml`, refresh `uv.lock`, and remove `_extract_document_pymupdf4llm`,
@@ -585,7 +598,7 @@ fresh producer found at least one new page-object pattern.
    calls (`FPDFText_GetText` once per page, plus boxes) could make it faster
    still, but that isn't needed.
 
-## How to reproduce
+## How to reproduce (historical: the backend switch no longer exists)
 
 ```
 cd packages/textpipe

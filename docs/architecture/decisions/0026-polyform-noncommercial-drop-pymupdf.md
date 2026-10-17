@@ -6,8 +6,8 @@ Date: 2026-10-16
 
 Proposed. The license choice and the "nothing published until PyMuPDF
 is gone" rule were decided by the owner in a design interview on
-2026-10-16; which library replaces PyMuPDF is still open, pending the
-spike below. Accept once the spike's outcome is recorded here.
+2026-10-16. The spike's outcome is recorded below (2026-10-17); the
+owner accepts or rejects this ADR.
 
 ## Context
 
@@ -55,7 +55,96 @@ Kotoba, or no PyMuPDF.
   0.1.0 artifacts that exist contain PyMuPDF and must never be published;
   the first public version is 0.2.0.
 
-**Outcome of the spike**: TBD.
+## Outcome (2026-10-17)
+
+**Spike B, pypdfium2 + Kotoba's own heuristics + pytesseract, was chosen**
+and is now the only PDF backend (`packages/textpipe/textpipe/pdf_heuristic.py`
+behind `extract.extract_document`). pdfplumber turned out not to be
+needed. PyMuPDF, pymupdf4llm and pymupdf-layout are gone from
+`pyproject.toml` and both `uv.lock` files; the publish guard still blocks
+them so they can't come back. Details, per-sample diffs and the corpus
+run: `packages/textpipe/SPIKE-pdfium-heuristic.md`.
+
+- On the four samples, chapter structure is identical. outline.pdf is
+  byte-identical; book.pdf is word- and chunk-identical (three block
+  kinds change); scanned.pdf differs in five OCR words, most of them
+  corrections; paper.pdf differs in inline math, whitespace inside math,
+  and some front-matter/footnote/caption reclassifications. The owner
+  reviewed those diffs and the goldens were regenerated from the new
+  output.
+- Extraction is 3-13x faster than pymupdf4llm at about a quarter of the
+  memory, and the image loses ~115 MB of site-packages.
+
+**Docling (Spike A) was rejected.** Its licenses were clean (MIT /
+Apache-2.0 / BSD / CDLA-Permissive, nothing AGPL) and its chapters
+matched, but:
+
+- it was 1.4-3.9x slower over the full pipeline and 4-7.5x slower per
+  page in layout inference, failing the "at most ~2x slower" bar;
+- it added ~1 GB to the install (CPU torch) and 0.8-1.5 GB of peak RAM;
+- it needed about six layers of Kotoba glue around it (pdfium for fonts,
+  TOC and images; our own Tesseract pass; text re-joining) to reach parity;
+- it read tables aloud, and swallowed a heading on one sample.
+
+**The corpus regression run.** Before going further, both backends ran
+over 20 real-world PDFs (LaTeX books and papers, Word/Acrobat reports,
+Chromium prints, scanned books with and without OCR layers, French,
+German, Hebrew RTL, rotated and cropped pages). The spike's
+sample-tuned thresholds didn't generalize: 8 of the 14 native-text PDFs
+regressed against the old backend, 3 of them severely (one paper lost
+72% of its spoken words, a NIST report 36%, a book read 10 pages of
+contents leader dots). All were page-object heuristics (form XObjects,
+invisible paths, rules), and all were fixed with general rules, each
+with a reportlab-built test. After the fixes the new backend matches or
+beats the old one on every corpus document except the items in "Known
+gaps" below. It is 3-13x faster at ~1/4 of the memory. Because every
+fresh PDF producer turned up at least one new page-object pattern, **a
+second, larger corpus run (~50 PDFs) is required before the first public
+release.**
+
+### The other two in-process license problems
+
+Writing `THIRD_PARTY_NOTICES.md` turned up two more (see Consequences);
+both are resolved:
+
+- **EbookLib (AGPL-3.0)** is replaced by textpipe's own EPUB container
+  reader, `textpipe/epub_reader.py` (stdlib `zipfile` + lxml, BSD). It
+  produced identical output to the EbookLib path on 60 real EPUBs.
+- **espeak-ng (GPL-3.0) in the Kokoro engine process** via
+  `phonemizer-fork` and the `espeakng-loader` wheel: the engine image now
+  installs `misaki` without its `[en]` extra, so neither GPL package is
+  present (a build-time check fails the image if they are), and
+  `engines/kokoro/espeak_cli.py` runs the Debian `espeak-ng` program as a
+  separate process, exchanging text and phonemes over arguments and
+  stdout. Nothing GPL is linked into or loaded by a Kotoba process.
+
+What remains in-process under a weak copyleft license is LGPL-2.1
+`num2words` (an unmodified, replaceable Python package) and GNU libiconv
+statically linked into lxml's binary wheel; MPL-2.0 `certifi`/`tqdm` are
+unmodified. All are listed in `THIRD_PARTY_NOTICES.md`.
+
+### Known gaps (follow-up)
+
+Tracked as a checklist in `docs/known-gaps-pdf.md`:
+
+- Scanned books without an outline: OCR'd text yields noisy headings
+  (junk chapters on ad-heavy or drop-capped pages), and running heads on
+  OCR'd pages are still often read aloud.
+- Existing OCR text layers (Internet Archive, Google, HathiTrust scans)
+  are discarded and the page is re-OCR'd, ~1 s/page; whether to trust
+  the publisher's layer is a design decision still pending.
+- Pseudo-code / algorithm boxes ruled like booktabs tables are silenced
+  as tables; the old backend read them (a regression).
+- Inline math is poor TTS input in both the old and new backends.
+- Title-page stacks and contents-page labels ("Figures", "Appendixes")
+  can become chapters.
+- RTL: bracket glyphs come out mirrored, and Hebrew niqqud (combining
+  marks) are out of order.
+- Untested: CJK and vertical writing, a native PDF with a scrambled
+  content stream (no geometric reading-order fallback yet), unruled
+  tables.
+- Page-at-a-time OCR is slower on long scans than the old 4-process pool
+  (49 s vs 31 s on a 60-page scan).
 
 ## Consequences
 
@@ -66,8 +155,8 @@ Kotoba, or no PyMuPDF.
 - Every future dependency has to be checked for license compatibility:
   AGPL and GPL libraries that end up in the same process as Kotoba's own
   code raise the same question as PyMuPDF. When writing
-  `THIRD_PARTY_NOTICES.md` (2026-10-16) two more turned up that this ADR
-  doesn't resolve:
+  `THIRD_PARTY_NOTICES.md` (2026-10-16) two more turned up (both since
+  resolved, see "The other two in-process license problems" above):
   - **EbookLib** (EPUB import, in `kotoba-api`) is **AGPL-3.0** too, so
     it has exactly PyMuPDF's problem. The publish guard blocks it as well,
     which means the PyMuPDF swap alone doesn't unblock a release.
@@ -88,4 +177,6 @@ Kotoba, or no PyMuPDF.
 ## Source
 
 `LICENSE`, `THIRD_PARTY_NOTICES.md`, `scripts/check-publishable.sh`,
-`packages/textpipe/pyproject.toml`
+`packages/textpipe/pyproject.toml`, `packages/textpipe/SPIKE-pdfium-heuristic.md`,
+`packages/textpipe/textpipe/pdf_heuristic.py`, `packages/textpipe/textpipe/epub_reader.py`,
+`engines/kokoro/espeak_cli.py`, `docs/known-gaps-pdf.md`
