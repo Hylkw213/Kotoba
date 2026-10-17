@@ -81,6 +81,12 @@ _TRAILING_LEADER_RE = re.compile(
     r"(?:[.·…‧∙_]\s?){4,}\s*(?:\d{1,4}|[ivxlcdm]{1,7})\s*$|(?:[.·…‧∙_]\s?){8,}$|^\s*(?:\d{1,4}|[ivxlcdm]{1,7})\s*(?:[.·…‧∙_]\s?){3,}$",
     re.IGNORECASE,
 )
+# a row label run into leader dots, then figures ("2022. . . . . 330,100")
+_LEADER_FIGURES_RE = re.compile(r"(?:[.·…‧∙_]\s?){4,}\s*[-–−(]?\$?\d")
+# a table cell holding a figure: 330,100  11.5  (4.2)  -3%  $12  N  (X)  --
+_FIGURE_RE = re.compile(
+    r"^[(\[]?[-–−+±]?[$€£¥]?\d[\d,.]*%?[)\]]?[*†‡¹²³⁴⁵]?$|^[-–—]$|^\(?(?:N|NA|X|Z|B|S|D)\)?$"
+)
 _EQ_NUMBER_RE = re.compile(r"\(\d{1,3}[a-z]?\)$")
 _BOLD_NAME_RE = re.compile(r"bold|black|heavy|semibold|demi|-medi|medium|-bd\b|,bold", re.IGNORECASE)
 _ITALIC_NAME_RE = re.compile(r"italic|oblique|-it\b|-ital", re.IGNORECASE)
@@ -1227,17 +1233,28 @@ def _leader_rows(pd: _PageData) -> None:
         else:
             rows.append([ln])
     toc: set[int] = set()
+    numeric: set[int] = set()
     for row in rows:
         leaders = [l for l in row if _LEADER_ONLY_RE.match(l.text)]
         dots = sum(l.text.count(".") + l.text.count("·") + 3 * l.text.count("…") for l in leaders)
-        if dots >= 3 or len(leaders) >= 2 or any(_TRAILING_LEADER_RE.search(l.text) for l in row):
+        if dots >= 3 or len(leaders) >= 2 or any(_TRAILING_LEADER_RE.search(l.text) or _LEADER_FIGURES_RE.search(l.text) for l in row):
             toc.update(id(l) for l in row)
-    if not toc:
+            continue
+        tokens = " ".join(l.text for l in row).split()
+        figures = sum(1 for t in tokens if _FIGURE_RE.match(t))
+        if figures >= 3 and figures >= 0.6 * len(tokens):
+            numeric.update(id(l) for l in row)
+            continue
+    if not toc and not numeric:
         return
     run: list[_Line] = []
     regions = getattr(pd, "region_blocks", [])
 
     def close():
+        # rows of figures alone (no leaders) need company: one numeric
+        # line in prose ("1, 2, 3 and 4") is not a table
+        if run and not any(id(l) in toc for l in run) and len({round(l.base) for l in run}) < 2:
+            run.clear()
         if run:
             bb = (min(l.x0 for l in run), min(l.y0 for l in run), max(l.x1 for l in run), max(l.y1 for l in run))
             for l in run:
@@ -1246,7 +1263,7 @@ def _leader_rows(pd: _PageData) -> None:
             run.clear()
 
     for ln in lines:  # stream order: an interleaved heading ends a run
-        if id(ln) in toc:
+        if id(ln) in toc or id(ln) in numeric:
             run.append(ln)
         else:
             close()

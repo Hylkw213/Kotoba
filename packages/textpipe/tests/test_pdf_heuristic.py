@@ -648,3 +648,37 @@ def test_indented_list_item_with_inline_math_is_read(tmp_path):
     assert any(k == "list-item" and t.startswith("1. Sample values") for k, t in kinds), kinds
     # a real display formula is still a formula
     assert any(k == "formula" and t.startswith("q(z)") for k, t in kinds), kinds
+
+
+def test_unruled_statistical_table_is_silent(tmp_path):
+    """A statistical table without rules: a row label with leader dots,
+    then columns of figures (census-style), and a plain grid of numbers.
+    Read aloud it is minutes of "330,100 37,920 11.5 ..."; the layout model
+    silenced it as a table. Prose with numbers in it stays."""
+
+    def draw(c, i):
+        _numbered_lines(c, 72, H - 60, n=4, size=10)
+        c.setFont("Helvetica-Bold", 8)
+        c.drawString(60, H - 130, "ALL RACES")
+        c.setFont("Helvetica", 8)
+        y = H - 142
+        for k in range(8):
+            c.drawString(60, y, f"{2022 - k}. . . . . . . . . . 330,{100 + k} 37,920")
+            for x, v in ((220, "11.5 71,950 10,780"), (330, "15.0 200,200 21,240"), (440, "10.6 57,880"), (520, "5,897")):
+                c.drawString(x, y, v)
+            y -= 10
+        y -= 20
+        for k in range(6):  # no leaders, no rules: just a grid of figures
+            for j, x in enumerate(range(100, 500, 60)):
+                c.drawRightString(x, y, f"{(k + 1) * (j + 3) * 1.7:.1f}")
+            y -= 10
+        c.setFont("Helvetica", 10)
+        c.drawString(72, y - 20, "In 2022 the official poverty rate was 11.5 percent, up 3.7 percentage points.")
+        _numbered_lines(c, 72, y - 40, n=4, size=10)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    spoken = _spoken(raw)
+    assert "37,920" not in spoken and "71,950" not in spoken and "10.2" not in spoken, spoken
+    assert "poverty rate was 11.5 percent" in spoken, spoken
+    _assert_numbered_in_order(spoken, 4)
+
