@@ -407,3 +407,21 @@ def test_title_page_stack_keeps_its_heading(tmp_path):
 
     raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
     assert ("section-header", "Armance") in _kinds(raw), _kinds(raw)
+
+
+def test_ruled_box_around_paragraphs_is_read_not_a_table(tmp_path):
+    """NIST SP 800-63-3 lays out a whole page of guidance as a one-column
+    Word table: rules between boxed paragraphs. That's prose, not a
+    table (whose cells are short)."""
+
+    def draw(c, i):
+        y = H - 90
+        for box in range(3):
+            c.line(70, y, 530, y)
+            _numbered_lines(c, 72, y - 16, n=5, size=10)
+            y -= 16 + 5 * 12 + 10
+        c.line(70, y, 530, y)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    assert not any(k == "table" for k, _ in _kinds(raw)), _kinds(raw)
+    assert _spoken(raw).count("Line number 4 ") == 3

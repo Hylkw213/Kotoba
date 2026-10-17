@@ -1261,6 +1261,12 @@ def _region_blocks(pd: _PageData, body: float) -> None:
         inner = [ln for ln in pd.lines if not ln.absorbed and _inside(ln, bb, pad=1.0) and not _CAPTION_RE.match(ln.text)]
         if not inner:
             continue
+        # ruled boxes around paragraphs (a Word layout table, a boxed
+        # step-by-step guide) hold prose, which is read; real table cells
+        # are short
+        prose = sum(len(l.text) for l in inner if abs(l.size - body) < 0.6 and len(l.text) >= 50)
+        if prose >= 300 and prose >= 0.5 * sum(len(l.text) for l in inner):
+            continue
         for ln in inner:
             ln.absorbed = True
         regions.append(_Block(lines=inner, kind="table", image_bbox=tuple(bb)))
