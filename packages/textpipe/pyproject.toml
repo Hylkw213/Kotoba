@@ -20,6 +20,8 @@ dependencies = [
     # this works identically under `uv run` and in the apps/api Docker
     # image (plain `pip install` of this package -- see apps/api/Dockerfile).
     "pillow>=10",
+    "pypdfium2>=5.14.0",
+    "pytesseract>=0.3.13",
 ]
 
 [dependency-groups]

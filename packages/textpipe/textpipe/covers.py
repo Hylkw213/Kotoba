@@ -20,8 +20,6 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-import pymupdf
-
 from . import images as _images
 from .epub import (
     IMAGE_EXT_BY_MEDIA_TYPE,
@@ -55,6 +53,16 @@ def extract_pdf_cover(path: Path) -> tuple[bytes, str] | None:
     at most.
     """
     try:
+        from .extract import pdf_backend
+
+        if pdf_backend() == "pdfium":
+            data = _render_pdf_page0_pdfium(path)
+            if not data:
+                return None
+            data, ext, _w, _h = _images.downscale_if_needed(data, "png", max_dimension=COVER_MAX_DIMENSION)
+            return data, ext
+        import pymupdf
+
         doc = pymupdf.open(str(path))
         try:
             if doc.page_count < 1:
@@ -71,6 +79,24 @@ def extract_pdf_cover(path: Path) -> tuple[bytes, str] | None:
     except Exception:
         _log.warning("failed to extract PDF cover from %s", path, exc_info=True)
         return None
+
+
+def _render_pdf_page0_pdfium(path: Path) -> bytes | None:
+    """Page 0 at 110 dpi as PNG bytes via pypdfium2 (None if no pages)."""
+    import io
+
+    import pypdfium2 as pdfium
+
+    pdf = pdfium.PdfDocument(str(path))
+    try:
+        if len(pdf) < 1:
+            return None
+        pil = pdf[0].render(scale=110 / 72.0).to_pil()
+    finally:
+        pdf.close()
+    buf = io.BytesIO()
+    pil.save(buf, format="PNG")
+    return buf.getvalue()
 
 
 def _cover_item_from_opf_meta(book: EpubBook) -> ManifestItem | None:

@@ -1,0 +1,536 @@
+"""Focused tests for the pypdfium2 heuristic PDF backend (pdf_heuristic.py),
+each on a tiny synthetic PDF built with reportlab. They pin down layouts
+found in the real-world regression corpus (see SPIKE-pdfium-heuristic.md,
+"Corpus regression run") without committing any corpus file."""
+
+from __future__ import annotations
+
+import io
+
+import pytest
+
+pytest.importorskip("pypdfium2")
+reportlab = pytest.importorskip("reportlab")
+
+from reportlab.lib.pagesizes import A4  # noqa: E402
+from reportlab.pdfgen import canvas as rl_canvas  # noqa: E402
+
+from textpipe import pdf_heuristic  # noqa: E402
+
+W, H = A4
+BODY = (
+    "The quick brown fox jumps over the lazy dog while the patient reader "
+    "listens to every word of this perfectly ordinary paragraph of prose."
+)
+
+
+def _paragraph(c, x: float, y: float, n: int = 6, size: float = 10, width: int = 80) -> float:
+    """Draw ``n`` lines of body text from (x, y) downwards; return next y."""
+    words = (BODY + " ") * 8
+    c.setFont("Helvetica", size)
+    for i in range(n):
+        start = (i * width) % (len(words) - width)
+        c.drawString(x, y, words[start : start + width].strip())
+        y -= size * 1.2
+    return y
+
+
+def _pdf(tmp_path, draw, name: str = "t.pdf", pages: int = 1, **kw) -> str:
+    path = tmp_path / name
+    c = rl_canvas.Canvas(str(path), pagesize=kw.get("pagesize", A4))
+    for i in range(pages):
+        draw(c, i)
+        c.showPage()
+    c.save()
+    return str(path)
+
+
+def _kinds(raw, page: int = 0) -> list[tuple[str, str]]:
+    return [(b.boxclass, " ".join(l.text for l in b.lines)) for b in raw.pages[page].boxes]
+
+
+def _spoken(raw, page: int = 0) -> str:
+    return " ".join(t for k, t in _kinds(raw, page) if k in ("text", "section-header", "list-item", "title"))
+
+
+# --- page geometry: /Rotate, CropBox ---------------------------------------
+
+
+def _numbered_lines(c, x: float, y: float, n: int = 8, size: float = 11) -> None:
+    c.setFont("Helvetica", size)
+    for i in range(n):
+        c.drawString(x, y - i * size * 1.2, f"Line number {i} of a paragraph that keeps going and going for a while.")
+
+
+def _assert_numbered_in_order(text: str, n: int = 8) -> None:
+    pos = [text.find(f"Line number {i} ") for i in range(n)]
+    assert all(p >= 0 for p in pos), text
+    assert pos == sorted(pos), text
+
+
+@pytest.mark.parametrize("rotate", [90, 180, 270])
+def test_sideways_page_reads_in_line_order(tmp_path, rotate):
+    """/Rotate on a page whose text is horizontal in user space: the page
+    is *shown* sideways or upside down. pdfium orders a text page's chars by
+    display lines, which interleaved the lines; the page is re-rotated in
+    memory so its text reads left-to-right again."""
+
+    def draw(c, i):
+        c.setPageRotation(rotate)  # reportlab swaps the MediaBox for 90/270
+        top = W if rotate in (90, 270) else H
+        _numbered_lines(c, 40, top - 60)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    _assert_numbered_in_order(_spoken(raw))
+
+
+def test_landscape_page_with_rotated_text_is_read(tmp_path):
+    """The common landscape case: content drawn rotated in user space and
+    /Rotate 90 so it shows upright. Its chars used to be dropped as
+    'rotated text'."""
+
+    def draw(c, i):
+        # MediaBox is H x W (landscape user space); /Rotate 90 shows it
+        # portrait. Text running up user space (+y) reads left-to-right
+        # on screen; successive lines step towards +x (down the screen).
+        c.setPageRotation(90)
+        c.saveState()
+        c.translate(60, 40)
+        c.rotate(90)
+        _numbered_lines(c, 0, 0)
+        c.restoreState()
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    _assert_numbered_in_order(_spoken(raw))
+
+
+def test_margin_stamp_still_dropped(tmp_path):
+    """A vertical arXiv-style stamp in the margin isn't the page's text
+    direction: still set aside."""
+
+    def draw(c, i):
+        _numbered_lines(c, 72, H - 100)
+        c.saveState()
+        c.translate(30, 200)
+        c.rotate(90)
+        c.setFont("Helvetica", 14)
+        c.drawString(0, 0, "arXiv:0000.00000v1 [cs.XX] 1 Jan 2026")
+        c.restoreState()
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    assert "arXiv" not in _spoken(raw)
+    _assert_numbered_in_order(_spoken(raw))
+
+
+def test_cropbox_hides_text_outside_it_and_sets_the_frame(tmp_path):
+    def draw(c, i):
+        c.setCropBox((40, 80, W - 40, H - 30))
+        c.setFont("Helvetica", 10)
+        c.drawString(72, 50, "PRINTER MARK outside the crop box")
+        _numbered_lines(c, 72, H - 100)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    page = raw.pages[0]
+    assert (round(page.width), round(page.height)) == (round(W - 80), round(H - 110))
+    assert "PRINTER MARK" not in " ".join(t for _, t in _kinds(raw))
+    first = next(b for b in page.boxes if b.lines)
+    # y measured from the crop box's top edge (30 pt below the media box's)
+    assert first.bbox[1] == pytest.approx(100 - 30 - 11 * 0.8, abs=4)
+
+
+# --- images and form XObjects ---------------------------------------------
+
+
+def _png(w: int = 40, h: int = 40):
+    from PIL import Image
+    from reportlab.lib.utils import ImageReader
+
+    buf = io.BytesIO()
+    Image.new("RGB", (w, h), (120, 30, 30)).save(buf, format="PNG")
+    buf.seek(0)
+    return ImageReader(buf)
+
+
+def test_clipped_oversized_image_does_not_make_a_text_page_scanned(tmp_path):
+    """An image placed far larger than the page but clipped to a small
+    window: its raw bounds (tens of thousands of points) must not count as
+    page coverage -- that sent a native-text page to OCR."""
+
+    def draw(c, i):
+        _numbered_lines(c, 72, H - 400)
+        c.saveState()
+        p = c.beginPath()
+        p.rect(150, H - 300, 250, 150)
+        c.clipPath(p, stroke=0)
+        c.drawImage(_png(), 150, -20000, 250, 40000)
+        c.restoreState()
+
+    path = _pdf(tmp_path, draw)
+    raw = pdf_heuristic.extract_document(path, use_ocr=True)
+    assert not raw.pages[0].full_ocred
+    _assert_numbered_in_order(_spoken(raw))
+
+    from textpipe import ocr
+
+    assert ocr._detect_scanned_pages_pdfium(path) == []
+
+
+def test_page_wrapped_in_a_form_xobject_is_text_not_a_figure(tmp_path):
+    """Some producers (re-stamped arXiv PDFs, pdfpages) draw a whole page
+    as one form XObject. With a few rules inside it looked like an embedded
+    graphic, and every line on the page was absorbed into a 'picture'."""
+
+    def draw(c, i):
+        c.beginForm("wrapped")
+        _numbered_lines(c, 72, H - 100, n=20)
+        for k in range(8):  # a small diagram's worth of vector paths
+            c.line(100 + 10 * k, 200, 110 + 10 * k, 260)
+        c.endForm()
+        c.doForm("wrapped")
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    assert not any(k in ("picture", "image") and "Line number" in t for k, t in _kinds(raw))
+    _assert_numbered_in_order(_spoken(raw), 20)
+
+
+def test_figure_form_still_absorbs_its_labels(tmp_path):
+    def draw(c, i):
+        _numbered_lines(c, 72, H - 100, n=12)
+        c.beginForm("fig")
+        c.setFont("Helvetica", 8)
+        c.drawString(160, 250, "axis label")
+        for k in range(10):
+            c.line(150 + 20 * k, 260, 160 + 20 * k, 400)
+        c.endForm()
+        c.doForm("fig")
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    assert "axis label" not in _spoken(raw)
+    assert any(k in ("picture", "image") for k, _ in _kinds(raw))
+
+
+def test_white_line_backgrounds_are_not_a_figure(tmp_path):
+    """Word draws a white filled rectangle behind every line of a shaded
+    paragraph; clustered, they looked like a vector figure that swallowed
+    the paragraph."""
+
+    def draw(c, i):
+        c.setFillColorRGB(1, 1, 1)
+        for k in range(8):
+            c.rect(70, H - 104 - k * 13.2, 460, 13.2, stroke=0, fill=1)
+        c.setFillColorRGB(0, 0, 0)
+        _numbered_lines(c, 72, H - 100)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    _assert_numbered_in_order(_spoken(raw))
+
+
+def test_prose_inside_a_vector_cluster_stays_text(tmp_path):
+    """A visible box/frame drawn around body paragraphs is decoration: a
+    figure's labels are short, never several lines of body-size prose."""
+
+    def draw(c, i):
+        c.setStrokeColorRGB(0.6, 0.6, 0.6)
+        for k in range(8):
+            c.line(66, H - 90 - k * 13.2, 70, H - 90 - k * 13.2)
+        c.rect(66, H - 210, 470, 125, stroke=1, fill=0)
+        _numbered_lines(c, 72, H - 100)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    _assert_numbered_in_order(_spoken(raw))
+
+
+# --- tables, captions, contents pages -----------------------------------------
+
+
+def test_link_underlines_do_not_make_a_table(tmp_path):
+    """Underlined hyperlinks on consecutive lines have the same x extent --
+    they used to be grouped like booktabs rules and the lines between them
+    became a silent table."""
+
+    def draw(c, i):
+        c.setFont("Helvetica", 10)
+        y = H - 100
+        for k in range(6):
+            s = f"Reference {k}: https://example.org/a/very/long/link/number/{k}"
+            c.drawString(72, y, s)
+            c.line(72, y - 1.5, 72 + c.stringWidth(s, "Helvetica", 10) - 50, y - 1.5)
+            y -= 14
+        _numbered_lines(c, 72, y - 20)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    assert not any(k == "table" for k, _ in _kinds(raw))
+    assert all(f"Reference {k}:" in _spoken(raw) for k in range(6))
+
+
+def _booktabs(c, y_top: float, rows: int = 3) -> float:
+    c.setLineWidth(0.8)
+    c.line(150, y_top, 450, y_top)
+    c.setFont("Helvetica", 9)
+    c.drawString(160, y_top - 11, "model")
+    c.drawString(380, y_top - 11, "error")
+    c.line(150, y_top - 15, 450, y_top - 15)
+    y = y_top - 27
+    for r in range(rows):
+        c.drawString(160, y, f"net-{r}")
+        c.drawString(380, y, f"{20 + r}.5")
+        y -= 12
+    c.line(150, y + 7, 450, y + 7)
+    return y
+
+
+def test_caption_between_two_stacked_tables_is_spoken(tmp_path):
+    def draw(c, i):
+        _numbered_lines(c, 72, H - 80, n=4)
+        y = _booktabs(c, H - 150)
+        c.setFont("Helvetica", 9)
+        c.drawString(150, y - 6, "Table 4. Error rates of single models on the validation set.")
+        y = _booktabs(c, y - 24)
+        c.drawString(150, y - 6, "Table 5. Error rates of ensembles.")
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    caps = [t for k, t in _kinds(raw) if k == "caption"]
+    assert any(t.startswith("Table 4.") for t in caps), _kinds(raw)
+    assert any(t.startswith("Table 5.") for t in caps), _kinds(raw)
+    assert not any("net-1" in t for k, t in _kinds(raw) if k != "table")
+
+
+def test_contents_page_leader_rows_are_silent(tmp_path):
+    def draw(c, i):
+        c.setFont("Helvetica-Bold", 14)
+        c.drawString(72, H - 80, "Contents")
+        c.setFont("Helvetica", 10)
+        y = H - 110
+        for k, title in enumerate(["Preface", "The Ionian School", "The Pythagoreans"]):
+            c.drawString(72, y, title)
+            c.drawString(250, y, ". " * 40)  # one run of leader dots
+            c.drawRightString(520, y, str(3 + 7 * k))
+            y -= 14
+        for k, title in enumerate(["Euclid", "Archimedes"]):
+            c.drawString(72, y, title)
+            for x in range(300, 500, 30):  # widely spaced single dots
+                c.drawString(x, y, ".")
+            c.drawRightString(520, y, str(40 + k))
+            y -= 14
+        _numbered_lines(c, 72, y - 30)
+        c.setFont("Helvetica", 10)
+        c.drawString(72, y - 160, "- Je n'aime que toi au monde...")
+        c.drawString(72, y - 174, "He turned to the window. . .")
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    spoken = _spoken(raw)
+    assert ". . . ." not in spoken and "Preface" not in spoken and "Archimedes" not in spoken, spoken
+    # a prose ellipsis is not a leader
+    assert "que toi au monde" in spoken and "turned to the window" in spoken, spoken
+    assert any(k == "table" for k, _ in _kinds(raw))
+    _assert_numbered_in_order(spoken)
+
+
+# --- headers, headings, paragraphs ------------------------------------------
+
+
+def test_section_running_head_at_body_size_is_a_page_header(tmp_path):
+    """A running head that names the current section (here in lower case,
+    as small-caps fonts encode it) repeats on a handful of pages only --
+    fewer than the 30%-of-pages rule needs in a long book."""
+
+    def draw(c, i):
+        c.setFont("Helvetica", 10)
+        if i < 4:
+            c.drawCentredString(W / 2, H - 30, "introduction.")
+        c.drawRightString(W - 40, H - 30, str(i + 1))
+        _numbered_lines(c, 72, H - 100, size=10)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw, pages=14), use_ocr=False)
+    for p in range(4):
+        assert ("page-header", "introduction.") in _kinds(raw, p)
+
+
+def test_wrapped_line_starting_with_a_number_continues_the_paragraph(tmp_path):
+    def draw(c, i):
+        c.setFont("Helvetica", 10)
+        lines = [
+            "Figure 5. A deeper residual function for ImageNet. Left: a building block as in Fig. 3 for ResNet-",
+            "34. Right: a bottleneck building block for ResNet-50/101/152, which we use for all deep models",
+            "in the rest of this paper.",
+        ]
+        for k, s in enumerate(lines):
+            c.drawString(60, H - 100 - 12 * k, s)
+        c.drawString(60, H - 160, "1. Apples")
+        c.drawString(60, H - 172, "2. Oranges")
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    kinds = _kinds(raw)
+    assert any("Left: a building block" in t and "34. Right" in t for _, t in kinds), kinds
+    assert ("list-item", "1. Apples") in kinds and ("list-item", "2. Oranges") in kinds
+
+
+def test_bold_run_in_heading_is_a_paragraph_not_a_section_header(tmp_path):
+    def draw(c, i):
+        _numbered_lines(c, 72, H - 80, n=6, size=10)
+        t = c.beginText(72, H - 170)
+        t.setFont("Helvetica-Bold", 10)
+        t.textOut("Identity vs. Projection Shortcuts. ")
+        t.setFont("Helvetica", 10)
+        t.textOut("We have shown that")
+        c.drawText(t)
+        c.setFont("Helvetica-Bold", 10)
+        c.drawString(72, H - 200, "Deeper Bottleneck Architectures")
+        _numbered_lines(c, 72, H - 220, n=4, size=10)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    kinds = _kinds(raw)
+    assert not any(k == "section-header" and t.startswith("Identity") for k, t in kinds), kinds
+    assert ("section-header", "Deeper Bottleneck Architectures") in kinds
+
+
+def test_paragraph_first_line_in_bigger_type_is_not_a_heading(tmp_path):
+    """A drop-capped (or OCR-mismeasured) first line, with the paragraph
+    continuing in lower case right below it, isn't a section header."""
+
+    def draw(c, i):
+        _numbered_lines(c, 72, H - 80, n=6, size=10)
+        c.setFont("Helvetica", 13)
+        c.drawString(72, H - 170, "THROUGH these great doors in other days carriages rolled")
+        c.setFont("Helvetica", 10)
+        c.drawString(72, H - 184, "as motor-cars roll in ours, or as they did roll until the Germans came,")
+        c.drawString(72, H - 196, "and at the other end of the porte-cochere the garden opened.")
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    assert not any(k == "section-header" and t.startswith("THROUGH") for k, t in _kinds(raw)), _kinds(raw)
+
+
+def test_title_page_stack_keeps_its_heading(tmp_path):
+    def draw(c, i):
+        c.setFont("Helvetica", 24)
+        c.drawCentredString(W / 2, H - 200, "Armance")
+        c.setFont("Helvetica", 9)
+        c.drawCentredString(W / 2, H - 222, "ou")
+        c.setFont("Helvetica", 14)
+        c.drawCentredString(W / 2, H - 246, "Quelques scenes d'un salon de Paris")
+        _numbered_lines(c, 72, H - 400, n=10, size=10)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    assert ("section-header", "Armance") in _kinds(raw), _kinds(raw)
+
+
+def test_ruled_box_around_paragraphs_is_read_not_a_table(tmp_path):
+    """NIST SP 800-63-3 lays out a whole page of guidance as a one-column
+    Word table: rules between boxed paragraphs. That's prose, not a
+    table (whose cells are short)."""
+
+    def draw(c, i):
+        y = H - 90
+        for box in range(3):
+            c.line(70, y, 530, y)
+            _numbered_lines(c, 72, y - 16, n=5, size=10)
+            y -= 16 + 5 * 12 + 10
+        c.line(70, y, 530, y)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    assert not any(k == "table" for k, _ in _kinds(raw)), _kinds(raw)
+    assert _spoken(raw).count("Line number 4 ") == 3
+
+
+def test_ocr_headings_must_look_like_headings(tmp_path):
+    """OCR type size is estimated from word boxes; a short sentence in
+    slightly bigger-looking type ("Filby became pensive.") became a heading
+    -- and a chapter -- while real headings ("CHAPTER II.") must survive."""
+    pytest.importorskip("pytesseract")
+    import shutil
+
+    if not shutil.which("tesseract"):
+        pytest.skip("tesseract not installed")
+    import pypdfium2 as pdfium
+
+    def draw(c, i):
+        c.setFont("Times-Roman", 22)
+        c.drawCentredString(W / 2, H - 100, "CHAPTER II.")
+        y = H - 150
+        c.setFont("Times-Roman", 12)
+        for k in range(6):
+            c.drawString(72, y, "The Time Traveller paused, and the fire flickered in the grate behind him.")
+            y -= 15
+        c.setFont("Times-Roman", 17)
+        c.drawString(72, y - 10, "Filby became pensive.")
+        c.setFont("Times-Roman", 12)
+        y -= 45
+        for k in range(6):
+            c.drawString(72, y, "Then the Psychologist looked at the clock and we all looked at the lamp.")
+            y -= 15
+
+    text_pdf = _pdf(tmp_path, draw, name="text.pdf")
+    doc = pdfium.PdfDocument(text_pdf)
+    img = doc[0].render(scale=200 / 72, grayscale=True).to_pil()
+    doc.close()
+    scan = tmp_path / "scan.pdf"
+    img.save(scan, resolution=200.0)
+
+    raw = pdf_heuristic.extract_document(str(scan), use_ocr=True)
+    assert raw.pages[0].full_ocred
+    kinds = _kinds(raw)
+    assert ("section-header", "CHAPTER II.") in kinds, kinds
+    assert not any(k == "section-header" and "pensive" in t for k, t in kinds), kinds
+
+
+def test_numbered_small_caps_heading_at_body_size(tmp_path):
+    """ICLR-style headings: regular weight, capitals, no bigger than body
+    text ("2 ALGORITHM", "2.1 ADAM'S UPDATE RULE")."""
+
+    def draw(c, i):
+        _numbered_lines(c, 72, H - 80, n=5, size=10)
+        c.setFont("Times-Roman", 9.6)
+        c.drawString(72, H - 160, "2 ALGORITHM")
+        _numbered_lines(c, 72, H - 180, n=5, size=10)
+        c.setFont("Times-Roman", 8)
+        c.drawString(72, H - 260, "2.1 ADAM'S UPDATE RULE")
+        _numbered_lines(c, 72, H - 280, n=5, size=10)
+        c.setFont("Times-Roman", 10)
+        c.drawString(72, H - 360, "3 In this short line the 3 is a number")
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    kinds = _kinds(raw)
+    assert ("section-header", "2 ALGORITHM") in kinds, kinds
+    assert ("section-header", "2.1 ADAM'S UPDATE RULE") in kinds, kinds
+    assert not any(k == "section-header" and t.startswith("3 In") for k, t in kinds), kinds
+
+
+def test_boxed_note_in_smaller_type_is_read(tmp_path):
+    """A disclaimer box: a frame of path segments and rules around
+    paragraphs set smaller than the body (NIST SP 800-63-3 p. iii)."""
+
+    def draw(c, i):
+        _numbered_lines(c, 72, H - 80, n=20, size=12)
+        for k in range(4):  # a frame drawn as separate segments
+            c.line(62, H - 350 - 42.5 * k, 62, H - 392.5 - 42.5 * k)
+            c.line(542, H - 350 - 42.5 * k, 542, H - 392.5 - 42.5 * k)
+        c.line(62, H - 350, 542, H - 350)
+        c.line(62, H - 520, 542, H - 520)
+        c.setFont("Helvetica", 10)
+        for k in range(8):
+            c.drawString(72, H - 370 - 14 * k, f"Note {k}: certain commercial entities may be identified in this document.")
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    spoken = _spoken(raw)
+    assert all(f"Note {k}:" in spoken for k in range(8)), _kinds(raw)
+
+
+def test_wide_numeric_table_stays_silent(tmp_path):
+    """Rows of a wide results table are long lines too, but numbers, not
+    prose: the region is still a silent table."""
+
+    def draw(c, i):
+        _numbered_lines(c, 72, H - 80, n=10, size=10)
+        y = H - 250
+        c.setFont("Helvetica", 8)
+        c.line(60, y + 10, 540, y + 10)
+        c.drawString(62, y, "system net data mAP aero bike bird boat bottle bus car cat chair cow")
+        c.line(60, y - 4, 540, y - 4)
+        for r in range(8):
+            y -= 11
+            c.drawString(62, y, f"baseline VGG-{r} 07+12 73.2 76.5 79.0 70.9 65.5 52.1 83.1 84.7 86.4 52.0 81.9 65.7 84.8")
+        c.line(60, y - 5, 540, y - 5)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    assert any(k == "table" for k, _ in _kinds(raw)), _kinds(raw)
+    assert "73.2" not in _spoken(raw)

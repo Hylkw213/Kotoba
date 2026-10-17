@@ -31,12 +31,20 @@ outline API and is exposed here as ``get_toc``.
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import pymupdf
-import pymupdf4llm
+# SPIKE: PyMuPDF/pymupdf4llm are AGPL-3.0 and are being replaced by the
+# permissive pypdfium2 + heuristics backend in ``pdf_heuristic.py``. The old
+# path stays selectable for diffing: TEXTPIPE_PDF_BACKEND=pymupdf4llm. Its
+# imports are lazy so the package works with PyMuPDF uninstalled.
+PDF_BACKEND_ENV = "TEXTPIPE_PDF_BACKEND"
+
+
+def pdf_backend() -> str:
+    return (os.environ.get(PDF_BACKEND_ENV) or "pdfium").strip().lower()
 
 # Private-use sentinels wrapped around superscript span text so clean.py can
 # reliably find and strip citation/footnote markers (e.g. "text.<sup>12</sup>")
@@ -121,7 +129,7 @@ class RawDocument:
 _MIN_PICTURE_DIM = 60.0
 
 
-def _try_attach_pdf_image(box: "Box", doc: "pymupdf.Document", page: "pymupdf.Page") -> None:
+def _try_attach_pdf_image(box: "Box", doc, page) -> None:
     """Mutates `box` in place: if a real, embeddable image can be found for
     this "picture" box's bbox, sets boxclass="image" plus image_data/
     image_ext/img_width/img_height. Otherwise leaves the box untouched (it
@@ -137,6 +145,8 @@ def _try_attach_pdf_image(box: "Box", doc: "pymupdf.Document", page: "pymupdf.Pa
        vector art, multi-image composites, and anything else that isn't a
        clean single-XObject match.
     """
+    import pymupdf
+
     x0, y0, x1, y1 = box.bbox
     width, height = x1 - x0, y1 - y0
     if width < _MIN_PICTURE_DIM or height < _MIN_PICTURE_DIM:
@@ -239,8 +249,8 @@ def _box_from_dict(
     index: int,
     b: dict,
     *,
-    doc: "pymupdf.Document | None" = None,
-    page: "pymupdf.Page | None" = None,
+    doc=None,
+    page=None,
     full_ocred: bool = False,
 ) -> Box:
     lines = [_line_from_dict(l) for l in (b.get("textlines") or [])]
@@ -268,6 +278,26 @@ def extract_document(
     use_ocr: bool = True,
     force_ocr: bool = False,
     ocr_language: str = "eng",
+    backend: str | None = None,
+) -> RawDocument:
+    """Dispatch to the selected PDF backend (``backend`` argument, else
+    $TEXTPIPE_PDF_BACKEND, else "pdfium")."""
+    backend = (backend or pdf_backend()).lower()
+    if backend == "pymupdf4llm":
+        return _extract_document_pymupdf4llm(pdf_path, pages, use_ocr, force_ocr, ocr_language)
+    if backend == "pdfium":
+        from . import pdf_heuristic
+
+        return pdf_heuristic.extract_document(pdf_path, pages, use_ocr, force_ocr, ocr_language)
+    raise ValueError(f"unknown PDF backend: {backend!r}")
+
+
+def _extract_document_pymupdf4llm(
+    pdf_path: str | Path,
+    pages: list[int] | None = None,
+    use_ocr: bool = True,
+    force_ocr: bool = False,
+    ocr_language: str = "eng",
 ) -> RawDocument:
     """Run the pymupdf4llm layout model over a PDF and return a simplified tree.
 
@@ -281,6 +311,9 @@ def extract_document(
     anything still under-texted (its OCR happens to also go through
     PyMuPDF+Tesseract, so results agree either way).
     """
+    import pymupdf
+    import pymupdf4llm
+
     pdf_path = str(pdf_path)
     pdf_lang: str | None = None
     with pymupdf.open(pdf_path) as doc:
@@ -349,6 +382,12 @@ def extract_document(
 
 
 def get_toc(pdf_path: str | Path) -> list[tuple[int, str, int]]:
+    if pdf_backend() == "pdfium":
+        from . import pdf_heuristic
+
+        return pdf_heuristic.get_toc(pdf_path)
+    import pymupdf
+
     with pymupdf.open(str(pdf_path)) as doc:
         return [(int(l), str(t), int(p)) for l, t, p in doc.get_toc(simple=True)]
 
