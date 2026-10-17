@@ -181,6 +181,22 @@ class _Line:
         return self.bold
 
     @property
+    def tail_size(self) -> float:
+        """Type size at the line's end (a line opening with a run-in
+        heading in small capitals ends in body type)."""
+        for c in reversed(self.chars):
+            if c.c.isalnum() and not c.sup and not c.sub:
+                return c.font.size
+        return self.size
+
+    @property
+    def head_size(self) -> float:
+        for c in self.chars:
+            if c.c.isalnum() and not c.sup and not c.sub:
+                return c.font.size
+        return self.size
+
+    @property
     def math_share(self) -> float:
         n = sum(1 for c in self.chars if c.c.strip())
         m = sum(1 for c in self.chars if c.c.strip() and c.font.math)
@@ -929,7 +945,7 @@ def _continues(b: _Block, ln: _Line, pitch: float, body: float) -> bool:
     if hasattr(ln, "par") and hasattr(p, "par"):
         return ln.par == p.par  # OCR: trust Tesseract's paragraphing
     size = max(p.size, ln.size)
-    if abs(p.size - ln.size) > max(0.6, 0.08 * size):
+    if abs(p.size - ln.size) > max(0.6, 0.08 * size) and abs(p.tail_size - ln.head_size) > max(0.6, 0.08 * size):
         return False
     centered = abs((ln.x0 + ln.x1) / 2 - (p.x0 + p.x1) / 2) < 0.8 * size
     if p.bold != ln.bold and (len(p.text) < 120 or len(ln.text) < 120):

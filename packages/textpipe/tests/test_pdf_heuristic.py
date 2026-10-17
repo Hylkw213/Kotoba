@@ -815,3 +815,30 @@ def test_single_column_ruled_box_of_short_lines_is_read(tmp_path):
     raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
     spoken = _spoken(raw)
     assert "Etiqueta digital" in spoken and "Literacidad digital" in spoken, _kinds(raw)
+
+
+def test_small_caps_run_in_heading_keeps_its_paragraph_together(tmp_path):
+    """A legal paragraph opening with a run-in heading in small capitals
+    ("(3) TREATMENT OF COMPANION MEASURES.--If, following pas-") measures
+    as small type on its first line; it must still continue into the
+    next line, or the paragraph splits mid-word ("pas- sage")."""
+
+    def draw(c, i):
+        _numbered_lines(c, 72, H - 60, n=4, size=10)
+        y = H - 130
+        t = c.beginText(90, y)
+        t.setFont("Times-Roman", 10)
+        t.textOut("(3) ")
+        t.setFont("Times-Roman", 7.8)
+        t.textOut("TREATMENT OF COMPANION MEASURES AND RELATED MATTERS.")
+        t.setFont("Times-Roman", 10)
+        t.textOut("—If, following pas-")
+        c.drawText(t)
+        c.setFont("Times-Roman", 10)
+        for k, s in enumerate(["sage of the joint resolution in the Senate, the Senate then receives", "the companion measure from the House of Representatives, the", "companion measure shall not be debatable at all."]):
+            c.drawString(72, y - 10.4 * (k + 1), s)
+        _numbered_lines(c, 72, y - 80, n=4, size=10)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    texts = [t for _, t in _kinds(raw)]
+    assert any("following pas- sage of the joint" in t for t in texts), texts
