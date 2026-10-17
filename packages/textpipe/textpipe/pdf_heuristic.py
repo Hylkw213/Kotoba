@@ -1326,6 +1326,23 @@ def _prose_line(ln: _Line, body: float, min_len: int = 50) -> bool:
     return sum(ch.isalpha() for ch in ink) >= 0.7 * len(ink)
 
 
+def _text_box(inner: list[_Line]) -> bool:
+    """Ruled lines around a single column of words (a Word layout table
+    used as a frame, a boxed outline, pseudo-code between rules): no row
+    has a second cell beside the first, and the content is words, not
+    figures. A data table has columns -- cells sharing a baseline."""
+    rows: list[list[_Line]] = []
+    for ln in sorted(inner, key=lambda l: l.base):
+        if rows and abs(rows[-1][0].base - ln.base) <= 0.4 * max(ln.size, rows[-1][0].size):
+            rows[-1].append(ln)
+        else:
+            rows.append([ln])
+    if len(rows) < 3 or sum(1 for r in rows if len(r) > 1) > 0.15 * len(rows):
+        return False
+    ink = [ch for l in inner for ch in l.text if not ch.isspace()]
+    return bool(ink) and sum(ch.isalpha() for ch in ink) >= 0.7 * len(ink)
+
+
 def _region_blocks(pd: _PageData, body: float) -> None:
     regions: list[_Block] = []
     page_area = pd.width * pd.height
@@ -1395,6 +1412,8 @@ def _region_blocks(pd: _PageData, body: float) -> None:
         # are short
         prose = sum(_wlen(l.text) for l in inner if _prose_line(l, body))
         if prose >= 300 and prose >= 0.5 * sum(_wlen(l.text) for l in inner):
+            continue
+        if _text_box(inner):
             continue
         for ln in inner:
             ln.absorbed = True

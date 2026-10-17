@@ -781,3 +781,37 @@ def test_narrow_magazine_column_inside_a_vector_cluster_is_read(tmp_path):
     raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
     spoken = _spoken(raw)
     assert "dictionary data sets" in spoken and "stay safe" in spoken, _kinds(raw)
+
+
+def test_single_column_ruled_box_of_short_lines_is_read(tmp_path):
+    """A Word layout table used as a frame -- one cell per row, holding a
+    course outline of short list lines -- is a box of text, not a data
+    table: no row has a second cell beside the first."""
+    items = [
+        "UNIDAD DE COMPETENCIA 3",
+        "Ciudadania digital",
+        "1.- Que es la ciudadania digital?",
+        "2.- Legalidad y etica en el mundo digital:",
+        "a) Derechos y responsabilidades",
+        "b) Etiqueta digital",
+        "c) Huella digital",
+        "3.- Educacion digital y conexion con otros:",
+        "a) Literacidad digital",
+        "b) Comunicacion digital",
+    ]
+
+    def draw(c, i):
+        _numbered_lines(c, 72, H - 60, n=4, size=10)
+        c.setFont("Helvetica", 10)
+        y = H - 130
+        c.line(70, y + 12, 530, y + 12)
+        for k, t in enumerate(items):
+            c.drawString(80 if t[0].isupper() or t[0].isdigit() else 95, y, t)
+            y -= 13
+            if k == 1:
+                c.line(70, y + 9, 530, y + 9)
+        c.line(70, y + 5, 530, y + 5)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    spoken = _spoken(raw)
+    assert "Etiqueta digital" in spoken and "Literacidad digital" in spoken, _kinds(raw)
