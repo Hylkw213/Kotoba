@@ -1004,8 +1004,16 @@ def _classify(pages: list[_PageData], body: float) -> None:
                 b.kind = "footnote"
                 footnote_zone_top = y0 if footnote_zone_top is None else min(footnote_zone_top, y0)
                 continue
-            # heading
-            if short and not text.endswith((",", ";")):
+            # heading (OCR'd type size is only an estimate from word-box
+            # heights: there a heading must also look like one -- start
+            # with a capital or digit, have real letters, and not be a
+            # sentence ("Filby became pensive.", "and immortalize them")
+            ocr_ok = not pd.ocred or (
+                bool(re.match(r"^[\W_]*[A-Z0-9]", text))
+                and sum(ch.isalpha() for ch in text) >= 3
+                and not (re.search(r"[.!?]$", text) and re.search(r"\b[a-z]{2,}\b", text))
+            )
+            if short and ocr_ok and not text.endswith((",", ";")):
                 ratio = size / body if body else 1.0
                 ends_sentence = text.endswith(".") and not re.match(r"^[\dIVX]+(\.\d+)*\.?$", text.split(" ")[0] + "")
                 # a bold run-in heading followed by regular text on the same

@@ -425,3 +425,44 @@ def test_ruled_box_around_paragraphs_is_read_not_a_table(tmp_path):
     raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
     assert not any(k == "table" for k, _ in _kinds(raw)), _kinds(raw)
     assert _spoken(raw).count("Line number 4 ") == 3
+
+
+def test_ocr_headings_must_look_like_headings(tmp_path):
+    """OCR type size is estimated from word boxes; a short sentence in
+    slightly bigger-looking type ("Filby became pensive.") became a heading
+    -- and a chapter -- while real headings ("CHAPTER II.") must survive."""
+    pytest.importorskip("pytesseract")
+    import shutil
+
+    if not shutil.which("tesseract"):
+        pytest.skip("tesseract not installed")
+    import pypdfium2 as pdfium
+
+    def draw(c, i):
+        c.setFont("Times-Roman", 22)
+        c.drawCentredString(W / 2, H - 100, "CHAPTER II.")
+        y = H - 150
+        c.setFont("Times-Roman", 12)
+        for k in range(6):
+            c.drawString(72, y, "The Time Traveller paused, and the fire flickered in the grate behind him.")
+            y -= 15
+        c.setFont("Times-Roman", 17)
+        c.drawString(72, y - 10, "Filby became pensive.")
+        c.setFont("Times-Roman", 12)
+        y -= 45
+        for k in range(6):
+            c.drawString(72, y, "Then the Psychologist looked at the clock and we all looked at the lamp.")
+            y -= 15
+
+    text_pdf = _pdf(tmp_path, draw, name="text.pdf")
+    doc = pdfium.PdfDocument(text_pdf)
+    img = doc[0].render(scale=200 / 72, grayscale=True).to_pil()
+    doc.close()
+    scan = tmp_path / "scan.pdf"
+    img.save(scan, resolution=200.0)
+
+    raw = pdf_heuristic.extract_document(str(scan), use_ocr=True)
+    assert raw.pages[0].full_ocred
+    kinds = _kinds(raw)
+    assert ("section-header", "CHAPTER II.") in kinds, kinds
+    assert not any(k == "section-header" and "pensive" in t for k, t in kinds), kinds
