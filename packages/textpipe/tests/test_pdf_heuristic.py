@@ -466,3 +466,25 @@ def test_ocr_headings_must_look_like_headings(tmp_path):
     kinds = _kinds(raw)
     assert ("section-header", "CHAPTER II.") in kinds, kinds
     assert not any(k == "section-header" and "pensive" in t for k, t in kinds), kinds
+
+
+def test_numbered_small_caps_heading_at_body_size(tmp_path):
+    """ICLR-style headings: regular weight, capitals, no bigger than body
+    text ("2 ALGORITHM", "2.1 ADAM'S UPDATE RULE")."""
+
+    def draw(c, i):
+        _numbered_lines(c, 72, H - 80, n=5, size=10)
+        c.setFont("Times-Roman", 9.6)
+        c.drawString(72, H - 160, "2 ALGORITHM")
+        _numbered_lines(c, 72, H - 180, n=5, size=10)
+        c.setFont("Times-Roman", 8)
+        c.drawString(72, H - 260, "2.1 ADAM'S UPDATE RULE")
+        _numbered_lines(c, 72, H - 280, n=5, size=10)
+        c.setFont("Times-Roman", 10)
+        c.drawString(72, H - 360, "3 In this short line the 3 is a number")
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    kinds = _kinds(raw)
+    assert ("section-header", "2 ALGORITHM") in kinds, kinds
+    assert ("section-header", "2.1 ADAM'S UPDATE RULE") in kinds, kinds
+    assert not any(k == "section-header" and t.startswith("3 In") for k, t in kinds), kinds

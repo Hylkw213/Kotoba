@@ -68,6 +68,7 @@ _CAPTION_RE = re.compile(r"^(?:figure|fig\.|table|listing|algorithm|plate|chart)
 _FOOTNOTE_MARKER_RE = re.compile(r"^(?:[∗*†‡§¶‖#]|\d{1,3}(?=\s*[A-Za-z(“\"']))")
 _PAGE_NUM_RE = re.compile(r"^(?:page\s+)?(?:\d{1,4}|[ivxlcdm]{1,7})(?:\s*(?:of|/)\s*\d{1,4})?$|^-\s*\d+\s*-$", re.IGNORECASE)
 _MATH_FONT_RE = re.compile(r"^(?:CMMI|CMSY|CMEX|MSAM|MSBM|EUFM|EUSM|RSFS|STIXMath|CambriaMath|LatinModernMath|.*Math)", re.IGNORECASE)
+_NUMBERED_CAPS_RE = re.compile(r"^(?:\d{1,2}(?:\.\d{1,2}){0,3}\.?|[IVXL]{1,5}\.|[A-Z]\.)\s+(\S.*)$")
 _LEADER_ONLY_RE = re.compile(r"^[.·…‧∙_ ]+$")
 _TRAILING_LEADER_RE = re.compile(r"(?:[.·…‧∙_]\s?){3,}\s*(?:\d{1,4}|[ivxlcdm]{1,7})?\s*$|^\s*(?:\d{1,4}|[ivxlcdm]{1,7})\s*(?:[.·…‧∙_]\s?){3,}$", re.IGNORECASE)
 _EQ_NUMBER_RE = re.compile(r"\(\d{1,3}[a-z]?\)$")
@@ -1033,7 +1034,20 @@ def _classify(pages: list[_PageData], body: float) -> None:
                     and 0 <= nxt.bbox[1] - y1 <= 1.5 * size
                 ):
                     continue
-                if ratio >= 1.15 or (b.bold and not run_in and ratio >= 0.95 and not ends_sentence and len(text) <= 100):
+                # a numbered heading in (small) capitals, not bold and at or
+                # below body size: "2 ALGORITHM", "2.1 ADAM'S UPDATE RULE"
+                # (ICLR, many report styles)
+                m = _NUMBERED_CAPS_RE.match(text)
+                numbered_caps = (
+                    m is not None
+                    and len(b.lines) == 1
+                    and len(text) <= 80
+                    and not pd.ocred
+                    and ratio >= 0.7
+                    and sum(ch.isalpha() for ch in m.group(1)) >= 4
+                    and m.group(1).upper() == m.group(1)
+                )
+                if ratio >= 1.15 or numbered_caps or (b.bold and not run_in and ratio >= 0.95 and not ends_sentence and len(text) <= 100):
                     b.kind = "section-header"
                     heading_sizes[round(size * 2) / 2] += 1
                     continue
