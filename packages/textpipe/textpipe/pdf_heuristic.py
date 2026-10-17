@@ -1234,6 +1234,7 @@ def _leader_rows(pd: _PageData) -> None:
             rows.append([ln])
     toc: set[int] = set()
     numeric: set[int] = set()
+    page_num_rows: list[list[_Line]] = []
     for row in rows:
         leaders = [l for l in row if _LEADER_ONLY_RE.match(l.text)]
         dots = sum(l.text.count(".") + l.text.count("·") + 3 * l.text.count("…") for l in leaders)
@@ -1245,6 +1246,23 @@ def _leader_rows(pd: _PageData) -> None:
         if figures >= 3 and figures >= 0.6 * len(tokens):
             numeric.update(id(l) for l in row)
             continue
+        # a contents entry without leaders: the page number alone, far
+        # to the right of the entry
+        if len(row) >= 2:
+            row_sorted = sorted(row, key=lambda l: l.x0)
+            last, prev = row_sorted[-1], row_sorted[-2]
+            if _PAGE_NUM_RE.match(last.text) and last.x0 - prev.x1 >= 3 * last.size:
+                page_num_rows.append(row)
+    # leaderless contents rows count when >= 4 of them share the page
+    # numbers' right edge
+    by_edge: dict[int, list[list[_Line]]] = {}
+    for row in page_num_rows:
+        right = max(row, key=lambda l: l.x0)
+        by_edge.setdefault(round(right.x1 / 3), []).append(row)
+    for edge_rows in by_edge.values():
+        if len(edge_rows) >= 4:
+            for row in edge_rows:
+                toc.update(id(l) for l in row)
     if not toc and not numeric:
         return
     run: list[_Line] = []

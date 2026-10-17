@@ -682,3 +682,24 @@ def test_unruled_statistical_table_is_silent(tmp_path):
     assert "poverty rate was 11.5 percent" in spoken, spoken
     _assert_numbered_in_order(spoken, 4)
 
+
+def test_contents_page_without_leaders_is_silent(tmp_path):
+    """A thesis-style contents page: entries, no leader dots, page numbers
+    right-aligned in one column."""
+
+    def draw(c, i):
+        c.setFont("Helvetica-Bold", 14)
+        c.drawString(250, H - 80, "Contents")
+        c.setFont("Helvetica", 10)
+        y = H - 120
+        entries = ["Declaration", "Acknowledgments", "Summary", "Chapter 1. Introduction", "1.1. Background", "1.2. Earlier results", "Chapter 2. Methods"]
+        for k, title in enumerate(entries):
+            c.drawString(90 if title[0].isdigit() else 72, y, title)
+            c.drawRightString(520, y, str(3 + 4 * k))
+            y -= 14
+        _numbered_lines(c, 72, y - 40, n=4, size=10)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    spoken = _spoken(raw)
+    assert "Acknowledgments" not in spoken and "Earlier results" not in spoken, spoken
+    _assert_numbered_in_order(spoken, 4)
