@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Builds the Linux desktop-app artifacts (AppImage, .deb, .pacman) with
-# electron-builder and prints where they landed.
+# Builds the Linux desktop-app artifacts (AppImage, .deb, .pacman, and the
+# .tar.gz the AUR package repackages) with electron-builder and prints
+# where they landed. Attach them to the GitHub release v<version>, then run
+# scripts/release-aur.sh.
 #
 # Meant to run on arch-server, not the laptop: electron-builder needs to
 # fetch its own helper binaries (electron, 7za, the AppImage runtime, ...)
@@ -21,7 +23,7 @@ DESKTOP_DIR="$REPO_ROOT/apps/desktop"
 TARGET=dist
 case "${1:-}" in
     -h|--help)
-        sed -n '2,15p' "$0"
+        sed -n '2,17p' "$0"
         exit 0
         ;;
     --pack) TARGET=pack ;;
@@ -41,5 +43,5 @@ echo "==> npm run $TARGET"
 npm run "$TARGET"
 
 echo "==> artifacts:"
-find dist -maxdepth 1 -type f \( -name '*.AppImage' -o -name '*.deb' -o -name '*.pacman' \) -print 2>/dev/null \
+find dist -maxdepth 1 -type f \( -name '*.AppImage' -o -name '*.deb' -o -name '*.pacman' -o -name '*.tar.gz' \) -print 2>/dev/null \
     || echo "  (none matched -- check dist/linux-unpacked for a --pack build, or the electron-builder output above for errors)"

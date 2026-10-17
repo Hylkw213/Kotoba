@@ -1,0 +1,76 @@
+# Maintainer: gurb <59799442+Hylkw213@users.noreply.github.com>
+#
+# Source of truth for the AUR package kotoba-audiobooks-bin; the AUR git
+# repo is a copy that scripts/release-aur.sh renders from this file (it sets
+# pkgver/pkgrel and fills in sha256sums, then writes .SRCINFO). Don't edit
+# the AUR copy by hand. See docs/architecture/decisions/0027-*.md.
+#
+# Repackages the desktop app's prebuilt tar.gz from the GitHub release (the
+# app with its own bundled Electron, built by scripts/release-app.sh); the
+# app then pulls its Docker images from GHCR on first launch.
+#
+# Named kotoba-audiobooks, not kotoba: the AUR's "kotoba" is an unrelated
+# GNOME Japanese dictionary, and this package can be installed beside it.
+#
+# Expected namcap output for the built package (prebuilt Electron in /opt,
+# accepted): "E: ELF files outside of a valid path ('opt/')", "W: ... is
+# unstripped" (options=!strip), "W: Unused shared library" (upstream
+# binaries), and "W: Dependency included, but may not be needed" for
+# docker/docker-compose/libxss/libxtst/xdg-utils/libnotify (used at
+# runtime, not linked). Anything else is new and worth a look.
+#
+# chrome-sandbox is deliberately not setuid: Arch's kernels allow
+# unprivileged user namespaces, which Electron's sandbox uses instead.
+
+pkgname=kotoba-audiobooks-bin
+_appname=kotoba-audiobooks
+pkgver=0.2.0
+pkgrel=1
+pkgdesc="Local, offline text-to-speech audiobooks from PDF and EPUB (runs its engines in Docker)"
+arch=('x86_64')
+url="https://github.com/Hylkw213/Kotoba"
+license=('LicenseRef-PolyForm-Noncommercial-1.0.0')
+# docker + docker-compose: the app starts a Docker Compose stack when it
+# opens (it runs the CLI, so namcap can't see that dependency). Then what
+# the bundled Electron needs from the system: apps/desktop/electron-builder.yml's
+# pacman.depends list (xdg-utils, libnotify, libxss and libxtst are used at
+# runtime, not linked), plus every library namcap finds the binaries
+# linking directly.
+depends=('docker' 'docker-compose'
+         'gtk3' 'nss' 'alsa-lib' 'libxss' 'libxtst' 'xdg-utils' 'at-spi2-core' 'libnotify'
+         'glibc' 'cairo' 'dbus' 'expat' 'glib2' 'hicolor-icon-theme' 'libcups' 'libgcc'
+         'libx11' 'libxcb' 'libxcomposite' 'libxdamage' 'libxext' 'libxfixes'
+         'libxkbcommon' 'libxrandr' 'mesa' 'nspr' 'pango' 'systemd-libs')
+# The same app as built by scripts/install-app.sh (package kotoba-audiobooks).
+provides=("$_appname")
+conflicts=("$_appname")
+# Prebuilt Electron: stripping it gains nothing and a debug package would
+# be empty.
+options=('!strip' '!debug')
+install="$pkgname.install"
+# The app tarball is per-architecture (x86_64 only, see arch above); the
+# .desktop file isn't.
+source=("$_appname.desktop")
+source_x86_64=("Kotoba-$pkgver-$CARCH.tar.gz::$url/releases/download/v$pkgver/Kotoba-$pkgver-$CARCH.tar.gz")
+# Filled in by scripts/release-aur.sh (makepkg -g) for every release; never
+# published as-is.
+sha256sums=('RENDERED-BY-release-aur.sh')
+sha256sums_x86_64=('RENDERED-BY-release-aur.sh')
+
+package() {
+    cd "$srcdir/Kotoba-$pkgver-$CARCH"
+
+    install -dm755 "$pkgdir/opt/$_appname"
+    cp -a --no-preserve=ownership . "$pkgdir/opt/$_appname/"
+
+    install -dm755 "$pkgdir/usr/bin"
+    ln -s "/opt/$_appname/$_appname" "$pkgdir/usr/bin/$_appname"
+
+    install -Dm644 "$srcdir/$_appname.desktop" "$pkgdir/usr/share/applications/$_appname.desktop"
+    install -Dm644 resources/icon.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/$_appname.png"
+
+    install -dm755 "$pkgdir/usr/share/licenses/$pkgname"
+    install -m644 resources/LICENSE resources/THIRD_PARTY_NOTICES.md "$pkgdir/usr/share/licenses/$pkgname/"
+    ln -s "/opt/$_appname/LICENSE.electron.txt" "$pkgdir/usr/share/licenses/$pkgname/LICENSE.electron.txt"
+    ln -s "/opt/$_appname/LICENSES.chromium.html" "$pkgdir/usr/share/licenses/$pkgname/LICENSES.chromium.html"
+}

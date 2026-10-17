@@ -29,6 +29,18 @@ const stackMod = require("./src/stack");
 // on Wayland otherwise falls back to XWayland with blurry scaling.
 app.commandLine.appendSwitch("ozone-platform-hint", "auto");
 
+// Window identity, so the taskbar/dock matches a window to the installed
+// launcher entry. On Wayland Electron takes the app_id from package.json's
+// desktopName (kotoba-audiobooks.desktop); on X11 it derives WM_CLASS from
+// app.name, which is the productName "Kotoba" unless set here. Both use
+// kotoba-audiobooks, matching electron-builder.yml's executableName and
+// StartupWMClass (the AUR already has an unrelated "kotoba", see ADR 0027).
+// userData is pinned first because its default path is also derived from
+// app.name: it stays ~/.config/Kotoba, where it has always been.
+const userDataDir = app.getPath("userData");
+app.setName("kotoba-audiobooks");
+app.setPath("userData", userDataDir);
+
 const REPO_DIR = path.resolve(__dirname, "..", "..");
 const APP_URL = "http://127.0.0.1:8000";
 // Unpackaged (npm start from the checkout) or KOTOBA_DEV=1 means "run
@@ -67,34 +79,16 @@ function fail(text, detail, opts = {}) {
   sendStatus({ phase: "error", text, detail: detail || "", command: opts.command, buttons });
 }
 
-// Best-effort distro detection for the "Docker isn't installed" screen --
-// wrong or unknown distro just falls back to a docs link, never a dead end.
-function readOsRelease() {
-  try {
-    const text = fs.readFileSync("/etc/os-release", "utf8");
-    const fields = {};
-    for (const line of text.split("\n")) {
-      const m = line.match(/^([A-Z_]+)=(.*)$/);
-      if (m) fields[m[1]] = m[2].replace(/^"|"$/g, "");
-    }
-    return fields;
-  } catch {
-    return {};
-  }
-}
+// Best-effort distro detection for the "Docker isn't installed" screen
+// (wording in src/docker.js) -- an unreadable file is just an unknown distro.
 function installInstructions() {
-  const { ID = "", ID_LIKE = "" } = readOsRelease();
-  const id = `${ID} ${ID_LIKE}`.toLowerCase();
-  if (id.includes("arch")) {
-    return "sudo pacman -S --needed docker docker-compose && sudo systemctl enable --now docker";
+  let text = "";
+  try {
+    text = fs.readFileSync("/etc/os-release", "utf8");
+  } catch {
+    // unknown distro: docker.installInstructions falls back to a docs link
   }
-  if (id.includes("fedora") || id.includes("rhel")) {
-    return "sudo dnf install -y moby-engine docker-compose-plugin && sudo systemctl enable --now docker";
-  }
-  if (id.includes("debian") || id.includes("ubuntu")) {
-    return "sudo apt install -y docker.io docker-compose-v2 && sudo systemctl enable --now docker";
-  }
-  return "See https://docs.docker.com/engine/install/ for your distribution, then enable and start the docker service.";
+  return dockerMod.installInstructions(dockerMod.parseOsRelease(text));
 }
 
 function attachExternalLinkHandling(win) {
@@ -180,16 +174,21 @@ async function start() {
 
     const daemon = await dockerMod.daemonStatus(dockerPath);
     if (daemon === "stopped") {
-      return fail("Docker isn't running", "The Docker daemon is installed but not currently running.", {
-        buttons: [
-          { id: "start-docker", label: "Start Docker" },
-          { id: "retry", label: "Retry" },
-        ],
-      });
+      return fail(
+        "Docker isn't running",
+        "The Docker daemon is installed but not currently running. To start it now and at every boot: sudo systemctl enable --now docker",
+        {
+          buttons: [
+            { id: "start-docker", label: "Start Docker" },
+            { id: "retry", label: "Retry" },
+          ],
+        },
+      );
     }
     if (daemon === "no-permission") {
-      return fail("No permission to use Docker", "Your user account isn't in the `docker` group yet.", {
-        command: "sudo usermod -aG docker $USER",
+      const help = dockerMod.permissionHelp();
+      return fail("No permission to use Docker", help.detail, {
+        command: help.command,
         buttons: [{ id: "retry", label: "Retry (after logging out and back in)" }],
       });
     }

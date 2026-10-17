@@ -23,14 +23,26 @@ Kotoba ships as a Linux desktop app: install it, open it, close the
 window and everything stops — no terminal, no background processes, no
 tray icon.
 
-**Prerequisites**: Docker Engine, with your user in the `docker` group.
-The app checks for this and tells you what's missing, but you can also
-set it up first:
+**Arch Linux**: install from the AUR (*not published yet*, see below):
 
 ```sh
-# Arch
-sudo pacman -S --needed docker && sudo systemctl enable --now docker
+yay -S kotoba-audiobooks-bin    # or any other AUR helper
+```
 
+It pulls in Docker and prints the two remaining setup steps when it
+installs: `sudo systemctl enable --now docker`, then either
+`sudo usermod -aG docker $USER` (log out and back in) or
+[rootless Docker](https://docs.docker.com/engine/security/rootless/).
+Note that being in the `docker` group is effectively root access on
+your machine; rootless Docker avoids that. The command is
+`kotoba-audiobooks` (the AUR's `kotoba` is an unrelated dictionary app);
+in your app launcher it's just **Kotoba**.
+
+**Other distros — prerequisites**: Docker Engine, with your user in the
+`docker` group (or rootless Docker). The app checks for this and tells
+you what's missing, but you can also set it up first:
+
+```sh
 # Debian / Ubuntu
 curl -fsSL https://get.docker.com | sudo sh
 
@@ -39,15 +51,16 @@ sudo dnf install docker && sudo systemctl enable --now docker
 ```
 
 ```sh
-sudo usermod -aG docker $USER
+sudo usermod -aG docker $USER   # effectively root access; see above
 newgrp docker          # or log out and back in
 ```
 
-**Download**: the `.AppImage` (any distro), `.deb` (Debian/Ubuntu) or
-`.pacman` (Arch) package from
-[GitHub Releases](https://github.com/Hylkw213/Kotoba/releases) — *not
-published yet; the app is still being built (see
-`docs/architecture/decisions/0025-electron-desktop-app.md`)*.
+**Download**: the `.AppImage` (any distro) or `.deb` (Debian/Ubuntu)
+from [GitHub Releases](https://github.com/Hylkw213/Kotoba/releases) —
+*not published yet: nothing is released until the PDF extractor no
+longer uses AGPL PyMuPDF (see
+`docs/architecture/decisions/0026-polyform-noncommercial-drop-pymupdf.md`
+and `0027-distribute-via-the-aur.md`)*.
 
 **Open Kotoba.** The first launch pulls the app's Docker images (a few GB
 on CPU, more with an AMD GPU) and can take a few minutes; after that it
@@ -62,7 +75,8 @@ set), so it survives an app update or reinstall.
 automatically, same as the source route below. With no AMD GPU, Kotoba
 runs on the CPU — the default voice, Kokoro, works that way but slowly.
 
-**Updating**: install the new AppImage/deb/pacman over the old one; your
+**Updating**: the AUR package updates with the rest of your system
+(`yay`); otherwise install the new AppImage/deb over the old one. Your
 data isn't touched.
 
 ### Build and install the app from this repo (Arch)
@@ -502,6 +516,17 @@ See `CLAUDE.md` for repo conventions and the implementation plan's
 For the architecture rather than the file list, `docs/architecture/` holds
 a Structurizr (C4) model of the whole system -- context, containers,
 components, the end-to-end flows, the development deployment environment,
-and 24 decision records covering why things are the way they are. `just
+and the decision records covering why things are the way they are. `just
 diagrams` renders it on http://localhost:8080; `docs/architecture/README.md`
 says what each view answers.
+
+## License
+
+Kotoba is licensed under the [PolyForm Noncommercial License
+1.0.0](LICENSE): free to use, change and share for any noncommercial
+purpose; commercial use needs a separate license from the author. It's
+not an OSI open-source license. The third-party components it bundles
+keep their own licenses, listed in
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). See
+`docs/architecture/decisions/0026-polyform-noncommercial-drop-pymupdf.md`
+for why.

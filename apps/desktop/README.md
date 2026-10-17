@@ -12,7 +12,7 @@ full design this was built against.
 ```
 apps/desktop/
   package.json            electron + electron-builder, scripts: start, test, dist
-  electron-builder.yml    packaging: AppImage, deb, pacman (x64)
+  electron-builder.yml    packaging: AppImage, deb, pacman, tar.gz (x64)
   build/                  icon (icon.png 512x512) + .desktop metadata
   main.js                 Electron main process: window, splash, lifecycle
   splash.html             "Starting…" screen, progress, error states
@@ -72,8 +72,24 @@ concerns tied together only by version number:
   anything is published. The app skips `docker compose pull` when its
   images are already in the local store, which is what makes that work.
 - **`npm run dist`** (or `scripts/release-app.sh`) runs
-  `electron-builder` to produce the `.AppImage`, `.deb` and `.pacman`
-  under `apps/desktop/dist/`, per `electron-builder.yml`.
+  `electron-builder` to produce the `.AppImage`, `.deb`, `.pacman` and
+  `.tar.gz` under `apps/desktop/dist/`, per `electron-builder.yml`.
+- **`scripts/release-aur.sh`** (`just release-aur`) publishes the AUR
+  package `kotoba-audiobooks-bin` from `packaging/aur/`, repackaging the
+  `.tar.gz` attached to the GitHub release `v<version>` (ADR 27); Arch
+  users then install with `yay -S kotoba-audiobooks-bin`.
+  `./scripts/release-aur.sh --local` test-builds that package from your
+  own `dist/` tar.gz (namcap included when installed) without publishing
+  anything.
+
+Every publishing step (`release-images.sh` without `--no-push`,
+`release-aur.sh`) first runs `scripts/check-publishable.sh`, which refuses
+while AGPL dependencies (PyMuPDF, EbookLib) are in the tree (ADR 26).
+
+The executable, `.desktop` id and window class are `kotoba-audiobooks`,
+not `kotoba` (an unrelated AUR package has that name); the name users see
+is still "Kotoba". `main.js` sets `app.name` for the X11 window class and
+keeps the userData directory at `~/.config/Kotoba`.
 - **`scripts/release-images.sh`** builds and pushes the
   `kotoba-api`/`kotoba-kokoro:*-cpu`/`kotoba-kokoro:*-rocm` images to
   GHCR.
@@ -95,5 +111,6 @@ app therefore always runs the exact images it was released with — never
 `latest`, never a drifted mix. Cutting a release means: bump
 `package.json`'s version, run `scripts/release-images.sh` to publish
 images at that version tag, then `scripts/release-app.sh` (`npm run
-dist`) to build the app that points at them. Dev mode sidesteps this
+dist`) to build the app that points at them, attach its artifacts to the
+GitHub release `v<version>`, and finally `scripts/release-aur.sh`. Dev mode sidesteps this
 entirely by using the repo's local images instead of a version tag.

@@ -19,6 +19,10 @@
 #   ./scripts/release-images.sh --only rocm      # just the kokoro rocm image
 #   ./scripts/release-images.sh --no-latest      # skip the floating latest* tags
 #
+# Pushing refuses to start while a dependency that can't ship under
+# Kotoba's license is still in the tree (scripts/check-publishable.sh:
+# PyMuPDF, EbookLib -- ADR 0026); --no-push builds aren't affected.
+#
 # Version defaults to apps/desktop/package.json's "version", so a released
 # app build always pulls the images it shipped with (see the plan).
 #
@@ -41,7 +45,7 @@ ONLY="all"
 LATEST=1
 VERSION=""
 
-usage() { sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -67,8 +71,12 @@ fi
 echo "==> version: $VERSION  only: $ONLY  push: $PUSH  latest tags: $LATEST"
 
 # Fail fast, before spending 20+ minutes building, if we're about to push
-# without being logged in — rather than a cryptic denied-at-the-end error.
+# something that can't be published under Kotoba's license (AGPL PyMuPDF
+# etc., see scripts/check-publishable.sh and ADR 0026), or without being
+# logged in — rather than a cryptic denied-at-the-end error. --no-push
+# builds stay local, so they skip the license guard.
 if [ "$PUSH" -eq 1 ]; then
+    ./scripts/check-publishable.sh
     CFG="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
     if [ ! -f "$CFG" ] || ! grep -q '"ghcr.io"' "$CFG" 2>/dev/null; then
         echo "FAIL: not logged in to ghcr.io. Run:" >&2

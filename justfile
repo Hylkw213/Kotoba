@@ -135,3 +135,10 @@ install-app *ARGS:
 # scripts/release-images.sh for --version/--only/--no-latest.
 release-images *ARGS:
     ./scripts/release-images.sh {{ARGS}}
+
+# Publish the AUR package kotoba-audiobooks-bin from packaging/aur/ (last
+# release step, on arch-server; asks before pushing). `just release-aur
+# --dry-run` stops before the push; `just release-aur --local` only test-
+# builds the package from apps/desktop/dist's tar.gz. See the script.
+release-aur *ARGS:
+    ./scripts/release-aur.sh {{ARGS}}

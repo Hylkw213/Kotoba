@@ -1,7 +1,7 @@
 # electron-builder config -- Linux x86_64 only (see the desktop-app plan's
 # "Decisions": no Windows/macOS/ARM code paths or builds).
 #
-# Build with `npm run dist` (AppImage + deb + pacman) or `npm run pack`
+# Build with `npm run dist` (AppImage + deb + pacman + tar.gz) or `npm run pack`
 # (unpacked dir, faster, for local smoke-testing) -- both from apps/desktop.
 # electron-builder needs GitHub to fetch its own helper binaries
 # (electron, 7zip, etc.) on first run; on this laptop that's blocked by the
@@ -38,6 +38,18 @@ files:
 extraResources:
   - from: resources
     to: resources
+  # Kotoba's license and the third-party notices (repo root), next to the
+  # compose files in every package: `${resourcesPath}/LICENSE` etc. The
+  # AUR PKGBUILD also installs LICENSE into /usr/share/licenses/.
+  - from: ../../LICENSE
+    to: LICENSE
+  - from: ../../THIRD_PARTY_NOTICES.md
+    to: THIRD_PARTY_NOTICES.md
+  # The tar.gz target has no .desktop file or icon of its own (the other
+  # targets generate theirs); packaging/aur/PKGBUILD installs this one
+  # into the hicolor theme.
+  - from: build/icon.png
+    to: icon.png
 
 linux:
   # x64 only, per the plan -- spelled out per target rather than relying
@@ -50,10 +62,23 @@ linux:
       arch: [x64]
     - target: pacman
       arch: [x64]
-  executableName: kotoba
+    # The plain app directory, for the AUR's kotoba-audiobooks-bin
+    # (packaging/aur/PKGBUILD repackages it; it's not meant to be
+    # installed by hand). artifactName below makes it
+    # Kotoba-<version>-x86_64.tar.gz, the name the PKGBUILD downloads.
+    - target: tar.gz
+      arch: [x64]
+  # Not "kotoba": the AUR already has an unrelated package by that name (a
+  # GNOME Japanese dictionary) that installs /usr/bin/kotoba, so everything
+  # that identifies the app to the system is kotoba-audiobooks instead
+  # (ADR 0027): this executable, package.json's name (the deb/pacman
+  # package name) and desktopName, StartupWMClass below, and the AUR
+  # package kotoba-audiobooks-bin. The user-visible name stays "Kotoba".
+  executableName: kotoba-audiobooks
   # Wayland compositors match a window to its launcher entry by app_id,
-  # which Electron takes from package.json's desktopName (kotoba.desktop);
-  # this keeps the installed .desktop file's name in step with it.
+  # which Electron takes from package.json's desktopName
+  # (kotoba-audiobooks.desktop); this keeps the installed .desktop file's
+  # name in step with it.
   syncDesktopName: true
   category: AudioVideo
   artifactName: "${productName}-${version}-x86_64.${ext}"
@@ -62,25 +87,34 @@ linux:
       Name: Kotoba
       Comment: Local, offline text-to-speech audiobooks
       Categories: AudioVideo;Audio;Office;
-      # Must match executableName above -- Electron derives the running
-      # window's WM_CLASS from the packaged app's name, and a mismatch
-      # here is why a taskbar/dock icon sometimes doesn't match the
-      # launcher entry.
-      StartupWMClass: kotoba
+      # Must match the window's identity: the Wayland app_id (from
+      # desktopName, above) and the X11 WM_CLASS, which Electron derives
+      # from app.name -- main.js sets that to kotoba-audiobooks, since the
+      # productName alone would give "kotoba". A mismatch here is why a
+      # taskbar/dock icon sometimes doesn't match the launcher entry.
+      StartupWMClass: kotoba-audiobooks
 
 # Docker Engine is a hard runtime requirement -- the app starts a compose
 # stack on open -- but it isn't declared as a package dependency here.
 # The package name for it differs by distro/repo (docker.io on Debian's
 # own repos, docker-ce from Docker's own repo, docker on Arch/pacman's
 # repos), and getting it wrong would make `apt install ./Kotoba.deb` or
-# `pacman -U Kotoba....pkg.tar.zst` refuse to install on any box where
+# `pacman -U Kotoba....pacman` refuse to install on any box where
 # Docker is already present under a different package name -- worse than
 # not declaring it. The AppImage can't declare package deps at all
-# either, so all three targets rely on the same fallback: main.js detects
+# either, so these targets rely on the same fallback: main.js detects
 # Docker at startup (src/docker.js) and tells the user how to install it
-# if it's missing. `deb.depends` / `pacman.depends` are left at
-# electron-builder's defaults (Electron's own shared-library needs --
-# gtk3, nss, etc.), not overridden.
+# if it's missing. `deb.depends` stays at electron-builder's default
+# (Electron's own shared-library needs -- gtk3, nss, etc.); `pacman.depends`
+# below lists the same thing in Arch's package names.
+#
+# The AUR package is the exception: packaging/aur/PKGBUILD *does* depend
+# on docker and docker-compose. It only ever installs on Arch, where those
+# names are unambiguous (alternative builds such as docker-git declare
+# provides=docker), so the cross-distro problem above doesn't arise. The
+# .pacman here could do the same, but the AUR package is what Arch users
+# get; the .pacman is for scripts/install-app.sh, which needs Docker
+# before it gets that far anyway. See ADR 0027.
 deb:
   synopsis: Local, offline text-to-speech audiobooks
 

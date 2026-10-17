@@ -111,7 +111,60 @@ async function composeAvailable(docker, runFn = run) {
   return code === 0;
 }
 
+// --- What to tell the user when Docker isn't usable -------------------
+// Pure functions (no fs, no spawn) so the wording is unit-tested; main.js
+// reads /etc/os-release and shows these on the splash screen. The Arch
+// wording matches the AUR package's post-install message
+// (packaging/aur/kotoba-audiobooks-bin.install).
+
+const ROOTLESS_DOCS_URL = "https://docs.docker.com/engine/security/rootless/";
+
+// /etc/os-release text -> { ID: "arch", ID_LIKE: "...", ... }.
+function parseOsRelease(text) {
+  const fields = {};
+  for (const line of String(text || "").split("\n")) {
+    const m = line.match(/^([A-Z_]+)=(.*)$/);
+    if (m) fields[m[1]] = m[2].replace(/^"|"$/g, "");
+  }
+  return fields;
+}
+
+// The command that installs Docker Engine + the Compose plugin and starts
+// the daemon (now and at boot) on this distro. Best effort: an unknown
+// distro gets a docs link, never a dead end.
+function installInstructions(osRelease = {}) {
+  const { ID = "", ID_LIKE = "" } = osRelease;
+  const id = `${ID} ${ID_LIKE}`.toLowerCase();
+  if (id.includes("arch")) {
+    return "sudo pacman -S --needed docker docker-compose && sudo systemctl enable --now docker";
+  }
+  if (id.includes("fedora") || id.includes("rhel")) {
+    return "sudo dnf install -y moby-engine docker-compose-plugin && sudo systemctl enable --now docker";
+  }
+  if (id.includes("debian") || id.includes("ubuntu")) {
+    return "sudo apt install -y docker.io docker-compose-v2 && sudo systemctl enable --now docker";
+  }
+  return "See https://docs.docker.com/engine/install/ for your distribution, then enable and start the docker service.";
+}
+
+// For daemonStatus() === "no-permission". The simple fix comes first, but
+// the detail says plainly what it costs, and names the alternative.
+function permissionHelp() {
+  return {
+    command: "sudo usermod -aG docker $USER",
+    detail:
+      "Your user account isn't in the `docker` group yet. Adding it (the command below, then log out " +
+      "and back in) is the simple fix, but be aware that membership in the docker group is effectively " +
+      "root access on this computer: anything you run can use Docker to take over the system. " +
+      `If you'd rather not, set up rootless Docker instead: ${ROOTLESS_DOCS_URL}`,
+  };
+}
+
 module.exports = {
+  ROOTLESS_DOCS_URL,
+  parseOsRelease,
+  installInstructions,
+  permissionHelp,
   run,
   findDocker,
   daemonStatus,

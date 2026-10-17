@@ -285,7 +285,7 @@ workspace "Kotoba" "A fully local Speechify: PDF/EPUB in, streamed audiobook wit
             devLaptop = deploymentNode "Laptop" "Edits and runs everything: tests (one file at a time while iterating), the stack via `just up`, and the desktop app. No GPU, so engines run on CPU." "Linux, no GPU" {
                 tree = infrastructureNode "Working tree" "~/aldea/Kotoba -- edited and run here." "git"
             }
-            devServer = deploymentNode "arch-server" "Optional: a full test run on the GPU via `just remote <recipe>`, and where release images/packages are built." "Arch Linux / ROCm" {
+            devServer = deploymentNode "arch-server" "Optional: a full test run on the GPU via `just remote <recipe>`, and where releases are built and published: GHCR images, the desktop app packages, and the AUR package kotoba-audiobooks-bin (ADR 27)." "Arch Linux / ROCm" {
                 devCheckout = deploymentNode "Dev checkout" "~/aldea/Kotoba-dev -- the working tree, uncommitted edits included, mirrored here by `just remote <recipe>`." "rsync + just" {
                     devApi = deploymentNode "api (dev)" "The dev checkout's api container." "Container" {
                         containerInstance kotoba.api
