@@ -382,6 +382,11 @@ def _read_chars(page):
                 continue
             if 0xD800 <= u <= 0xDFFF:
                 continue
+            if (u < 32 and u != 2) or u == 0xFFFD:
+                # a glyph with no Unicode mapping (pdfium hands back its
+                # code or U+FFFD): nothing a voice can say. 2 is pdfium's
+                # own marker for a soft hyphen (handled below).
+                continue
             R.FPDFText_GetMatrix(raw, i, bm)
             d = _direction(disp, m.a, m.b)
             R.FPDFText_GetCharBox(raw, i, bl, br, bb, bt)

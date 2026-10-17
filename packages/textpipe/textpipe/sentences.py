@@ -139,5 +139,16 @@ def split_sentences(text: str) -> list[tuple[int, int]]:
         return []
     backend = get_backend()
     if backend == "wtpsplit":
-        return _split_wtpsplit(text)
+        try:
+            return _split_wtpsplit(text)
+        except Exception:
+            # wtpsplit asserts on text its tokenizer reduces to nothing
+            # (lone U+FFFD, control or zero-width characters from a PDF):
+            # one sentence rather than a failed import
+            s, e = 0, len(text)
+            while s < e and text[s].isspace():
+                s += 1
+            while e > s and text[e - 1].isspace():
+                e -= 1
+            return [(s, e)]
     return _split_punkt(text)

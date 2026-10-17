@@ -53,3 +53,11 @@ def test_does_split_between_real_sentences_after_abbreviation():
 
 def test_backend_is_one_of_expected():
     assert get_backend() in ("wtpsplit", "punkt")
+
+
+@pytest.mark.parametrize("text", ["�", "\x01", "​", "\x01 \x01"])
+def test_text_without_any_token_does_not_crash(text):
+    """Blocks made only of characters the model's tokenizer drops (unmapped
+    PDF glyphs, zero-width spaces) must not fail the whole import."""
+    for s, e in split_sentences(text):
+        assert 0 <= s < e <= len(text)

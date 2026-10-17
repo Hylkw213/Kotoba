@@ -534,3 +534,51 @@ def test_wide_numeric_table_stays_silent(tmp_path):
     raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
     assert any(k == "table" for k, _ in _kinds(raw)), _kinds(raw)
     assert "73.2" not in _spoken(raw)
+
+
+# --- second corpus run -------------------------------------------------------
+
+
+def _raw_pdf(tmp_path, content: bytes, fonts: dict[bytes, bytes], name: str = "raw.pdf") -> str:
+    """A one-page PDF written by hand, for font setups reportlab can't make
+    (e.g. a CID font without a ToUnicode map). ``fonts`` maps resource
+    names to font dictionaries; extra objects can be referenced from
+    them as ``7 0 R`` onwards, passed in order after the fonts."""
+    names = list(fonts)
+    font_refs = b" ".join(b"/%s %d 0 R" % (n, 5 + i) for i, n in enumerate(names))
+    objs = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << " + font_refs + b" >> >> /Contents 4 0 R >>",
+        b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
+    ] + [fonts[n] for n in names]
+    out = b"%PDF-1.4\n"
+    offs = []
+    for i, o in enumerate(objs, 1):
+        offs.append(len(out))
+        out += b"%d 0 obj\n" % i + o + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1) + b"".join(b"%010d 00000 n \n" % o for o in offs)
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)
+    path = tmp_path / name
+    path.write_bytes(out)
+    return str(path)
+
+
+def test_unmapped_glyphs_are_not_text(tmp_path):
+    """Glyphs with no Unicode mapping (a CID font without ToUnicode) come
+    out of pdfium as control characters or U+FFFD. They can't be spoken,
+    and a block made only of them used to crash the sentence splitter."""
+    content = (
+        b"BT /F1 11 Tf 72 700 Td (A short line of ordinary prose.) Tj ET\n"
+        b"BT /F2 11 Tf 72 600 Td <000100030004> Tj ET"
+    )
+    fonts = {
+        b"F1": b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"F2": b"<< /Type /Font /Subtype /Type0 /BaseFont /Foo /Encoding /Identity-H /DescendantFonts [7 0 R] >>",
+        b"X1": b"<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Foo /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 8 0 R /CIDToGIDMap /Identity >>",
+        b"X2": b"<< /Type /FontDescriptor /FontName /Foo /Flags 4 /FontBBox [0 0 1000 1000] /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 >>",
+    }
+    raw = pdf_heuristic.extract_document(_raw_pdf(tmp_path, content, fonts), use_ocr=False)
+    texts = [t for _, t in _kinds(raw)]
+    assert texts == ["A short line of ordinary prose."], texts
