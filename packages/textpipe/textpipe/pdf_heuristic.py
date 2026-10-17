@@ -1228,10 +1228,14 @@ def _leader_rows(pd: _PageData) -> None:
 
 
 def _prose_line(ln: _Line, body: float) -> bool:
-    """A full line of running text (not a figure label or table cell):
-    >= 50 chars, at least 0.7x body size (boxed notes are often set a
-    point or two smaller than the body)."""
-    return len(ln.text) >= 50 and ln.size >= 0.7 * body
+    """A full line of running text (not a figure label or a table row):
+    >= 50 chars, mostly letters (a wide numeric table's rows are long
+    too), at least 0.7x body size (boxed notes are often set a point or
+    two smaller than the body)."""
+    if len(ln.text) < 50 or ln.size < 0.7 * body:
+        return False
+    ink = [ch for ch in ln.text if not ch.isspace()]
+    return sum(ch.isalpha() for ch in ink) >= 0.7 * len(ink)
 
 
 def _region_blocks(pd: _PageData, body: float) -> None:

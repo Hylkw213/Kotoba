@@ -513,3 +513,24 @@ def test_boxed_note_in_smaller_type_is_read(tmp_path):
     raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
     spoken = _spoken(raw)
     assert all(f"Note {k}:" in spoken for k in range(8)), _kinds(raw)
+
+
+def test_wide_numeric_table_stays_silent(tmp_path):
+    """Rows of a wide results table are long lines too, but numbers, not
+    prose: the region is still a silent table."""
+
+    def draw(c, i):
+        _numbered_lines(c, 72, H - 80, n=10, size=10)
+        y = H - 250
+        c.setFont("Helvetica", 8)
+        c.line(60, y + 10, 540, y + 10)
+        c.drawString(62, y, "system net data mAP aero bike bird boat bottle bus car cat chair cow")
+        c.line(60, y - 4, 540, y - 4)
+        for r in range(8):
+            y -= 11
+            c.drawString(62, y, f"baseline VGG-{r} 07+12 73.2 76.5 79.0 70.9 65.5 52.1 83.1 84.7 86.4 52.0 81.9 65.7 84.8")
+        c.line(60, y - 5, 540, y - 5)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    assert any(k == "table" for k, _ in _kinds(raw)), _kinds(raw)
+    assert "73.2" not in _spoken(raw)
