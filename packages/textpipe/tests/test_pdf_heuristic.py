@@ -313,10 +313,15 @@ def test_contents_page_leader_rows_are_silent(tmp_path):
             c.drawRightString(520, y, str(40 + k))
             y -= 14
         _numbered_lines(c, 72, y - 30)
+        c.setFont("Helvetica", 10)
+        c.drawString(72, y - 160, "- Je n'aime que toi au monde...")
+        c.drawString(72, y - 174, "He turned to the window. . .")
 
     raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
     spoken = _spoken(raw)
-    assert ". ." not in spoken and "Preface" not in spoken and "Archimedes" not in spoken, spoken
+    assert ". . . ." not in spoken and "Preface" not in spoken and "Archimedes" not in spoken, spoken
+    # a prose ellipsis is not a leader
+    assert "que toi au monde" in spoken and "turned to the window" in spoken, spoken
     assert any(k == "table" for k, _ in _kinds(raw))
     _assert_numbered_in_order(spoken)
 

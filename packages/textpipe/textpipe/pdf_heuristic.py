@@ -70,7 +70,13 @@ _PAGE_NUM_RE = re.compile(r"^(?:page\s+)?(?:\d{1,4}|[ivxlcdm]{1,7})(?:\s*(?:of|/
 _MATH_FONT_RE = re.compile(r"^(?:CMMI|CMSY|CMEX|MSAM|MSBM|EUFM|EUSM|RSFS|STIXMath|CambriaMath|LatinModernMath|.*Math)", re.IGNORECASE)
 _NUMBERED_CAPS_RE = re.compile(r"^(?:\d{1,2}(?:\.\d{1,2}){0,3}\.?|[IVXL]{1,5}\.|[A-Z]\.)\s+(\S.*)$")
 _LEADER_ONLY_RE = re.compile(r"^[.·…‧∙_ ]+$")
-_TRAILING_LEADER_RE = re.compile(r"(?:[.·…‧∙_]\s?){3,}\s*(?:\d{1,4}|[ivxlcdm]{1,7})?\s*$|^\s*(?:\d{1,4}|[ivxlcdm]{1,7})\s*(?:[.·…‧∙_]\s?){3,}$", re.IGNORECASE)
+_TRAILING_LEADER_RE = re.compile(
+    # a dot run then a page number; a long dot run alone; or (pdfium's
+    # order for some Word TOCs) a page number then dots. A prose ellipsis
+    # ("... que toi au monde...") is not a leader.
+    r"(?:[.·…‧∙_]\s?){4,}\s*(?:\d{1,4}|[ivxlcdm]{1,7})\s*$|(?:[.·…‧∙_]\s?){8,}$|^\s*(?:\d{1,4}|[ivxlcdm]{1,7})\s*(?:[.·…‧∙_]\s?){3,}$",
+    re.IGNORECASE,
+)
 _EQ_NUMBER_RE = re.compile(r"\(\d{1,3}[a-z]?\)$")
 _BOLD_NAME_RE = re.compile(r"bold|black|heavy|semibold|demi|-medi|medium|-bd\b|,bold", re.IGNORECASE)
 _ITALIC_NAME_RE = re.compile(r"italic|oblique|-it\b|-ital", re.IGNORECASE)
