@@ -703,3 +703,24 @@ def test_contents_page_without_leaders_is_silent(tmp_path):
     spoken = _spoken(raw)
     assert "Acknowledgments" not in spoken and "Earlier results" not in spoken, spoken
     _assert_numbered_in_order(spoken, 4)
+
+
+def test_rules_of_separate_boxes_do_not_make_one_table_over_the_prose_between(tmp_path):
+    """Two ruled example boxes with the same width, one above the other,
+    with a full-width paragraph between them: the paragraph is wider than
+    the "table", so the rules belong to two tables, and the prose is read."""
+
+    def box(c, y):
+        c.line(72, y, 300, y)
+        c.setFont("Courier", 9)
+        for k in range(3):
+            c.drawString(78, y - 14 - 11 * k, f"\\\\item example {k}")
+        c.line(72, y - 50, 300, y - 50)
+
+    def draw(c, i):
+        box(c, H - 80)
+        _numbered_lines(c, 72, H - 160, n=4, size=10)
+        box(c, H - 230)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    _assert_numbered_in_order(_spoken(raw), 4)

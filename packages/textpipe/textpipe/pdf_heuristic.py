@@ -693,6 +693,18 @@ def _underline(rule, lines: list[_Line]) -> bool:
     return False
 
 
+def _wider_line_between(lines: list[_Line], x0: float, x1: float, top: float, bottom: float) -> bool:
+    """Is there a text line between ``top`` and ``bottom`` that overlaps
+    the column x0..x1 but sticks out of it by more than an em? Table cells
+    stay inside their table; running text that crosses it means the rules
+    above and below belong to two separate boxes."""
+    for ln in lines:
+        if ln.y0 >= top - 1 and ln.y1 <= bottom + 1 and ln.x1 > x0 and ln.x0 < x1:
+            if ln.x0 < x0 - ln.size or ln.x1 > x1 + ln.size:
+                return True
+    return False
+
+
 def _page_objects(page, pd: _PageData, obj_chars: Counter | None = None, native: int = 0) -> None:
     """Images, vector figures and table rules, in the page frame (bounds
     mapped from user space and clipped to the visible page). Form XObjects
@@ -806,6 +818,8 @@ def _page_objects(page, pd: _PageData, obj_chars: Counter | None = None, native:
         for j in range(i + 1, len(rules)):
             b = rules[j]
             if abs(b[0] - a[0]) < 6 and abs(b[2] - a[2]) < 6 and b[1] - group[-1][3] < 300:
+                if _wider_line_between(pd.lines, a[0], a[2], group[-1][3], b[1]):
+                    break  # a paragraph wider than the "table" runs between: two boxes
                 group.append(b)
                 used.add(j)
         if len(group) >= 2:
