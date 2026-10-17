@@ -7,23 +7,23 @@ None of `samples/*.epub` happen to declare a real cover image (checked
 against `outline.epub`/`outline-images.epub`/etc. -- none set an OPF
 `<meta name="cover">`, an EPUB3 `cover-image` manifest property, or embed
 an image in their very first spine document), so the three EPUB
-resolution-path tests build small purpose-built fixtures with `ebooklib`,
-the same way `test_epub.py` already does for its own fixtures.
+resolution-path tests build small purpose-built fixtures with
+`tests/epub_builder.py`, the same way `test_epub.py` does for its own.
 """
 
 from __future__ import annotations
 
 import io
-from collections import OrderedDict
 from pathlib import Path
 
 import pytest
-from ebooklib import epub
 from PIL import Image
 
 from textpipe import covers
+from textpipe.epub_reader import open_epub
 
 from .conftest import SAMPLES_DIR
+from .epub_builder import Doc, Res, write_epub
 
 
 def _png_bytes(size: tuple[int, int] = (300, 200), color=(200, 30, 30)) -> bytes:
@@ -64,38 +64,16 @@ def test_pdf_cover_corrupt_file_returns_none(tmp_path):
 # --------------------------------------------------------------------------
 
 
-def _base_book(uid: str, title: str) -> epub.EpubBook:
-    book = epub.EpubBook()
-    book.set_identifier(uid)
-    book.set_title(title)
-    book.set_language("en")
-    return book
-
-
-def _html_doc(uid: str, file_name: str, body: str) -> epub.EpubHtml:
-    doc = epub.EpubHtml(uid=uid, file_name=file_name, lang="en")
-    doc.content = body
-    return doc
-
-
 def test_epub_cover_via_opf_meta_declaration(tmp_path):
     """Path 1: `<meta name="cover" content="<item-id>"/>` in the OPF
     metadata, pointing at a plain (not `cover-image`-flagged) manifest
     image item."""
-    book = _base_book("t-meta", "Meta Cover Book")
-    doc = _html_doc("d1", "d1.xhtml", "<p>Hello.</p>")
-    cover_img = epub.EpubItem(
-        uid="coverimg", file_name="images/cover.png", media_type="image/png", content=_png_bytes()
+    out = write_epub(
+        tmp_path / "meta.epub",
+        [Doc("d1", "d1.xhtml", "<p>Hello.</p>")],
+        resources=[Res("coverimg", "images/cover.png", "image/png", _png_bytes())],
+        cover_meta_id="coverimg",
     )
-    book.add_item(cover_img)
-    book.add_item(doc)
-    book.add_item(epub.EpubNcx())
-    book.add_item(epub.EpubNav())
-    book.spine = ["nav", doc]
-    book.add_metadata(None, "meta", "", OrderedDict([("name", "cover"), ("content", "coverimg")]))
-
-    out = tmp_path / "meta.epub"
-    epub.write_epub(str(out), book)
 
     result = covers.extract_epub_cover(out)
     assert result is not None
@@ -106,31 +84,17 @@ def test_epub_cover_via_opf_meta_declaration(tmp_path):
 
 def test_epub_cover_via_manifest_cover_image_property(tmp_path):
     """Path 2: EPUB3-style `properties="cover-image"` on the manifest
-    item -- no `<meta name="cover">` declared at all. Round-tripping
-    through `write_epub`/`read_epub` turns this into an `EpubCover` item
-    (`get_type() == ebooklib.ITEM_COVER`) on read."""
-    book = _base_book("t-prop", "Property Cover Book")
-    doc = _html_doc("d1", "d1.xhtml", "<p>Hello.</p>")
-    cover_img = epub.EpubItem(
-        uid="coverimg", file_name="images/cover.png", media_type="image/png", content=_png_bytes()
+    item -- no `<meta name="cover">` declared at all."""
+    out = write_epub(
+        tmp_path / "prop.epub",
+        [Doc("d1", "d1.xhtml", "<p>Hello.</p>")],
+        resources=[Res("coverimg", "images/cover.png", "image/png", _png_bytes(), properties="cover-image")],
     )
-    cover_img.properties = ["cover-image"]
-    book.add_item(cover_img)
-    book.add_item(doc)
-    book.add_item(epub.EpubNcx())
-    book.add_item(epub.EpubNav())
-    book.spine = ["nav", doc]
 
-    out = tmp_path / "prop.epub"
-    epub.write_epub(str(out), book)
-
-    # Confirm the fixture actually round-trips to ITEM_COVER (i.e. this
-    # test exercises path 2, not path 1 or 3) before checking our result.
-    import ebooklib
-
-    reread = epub.read_epub(str(out))
-    assert any(item.get_type() == ebooklib.ITEM_COVER for item in reread.get_items())
-    assert not reread.get_metadata("OPF", "cover")
+    # Confirm the fixture really exercises path 2 (not path 1 or 3).
+    with open_epub(out) as book:
+        assert not book.cover_meta_ids
+        assert [i.id for i in book.items if i.is_cover_image] == ["coverimg"]
 
     result = covers.extract_epub_cover(out)
     assert result is not None
@@ -143,17 +107,11 @@ def test_epub_cover_via_first_spine_document_image_fallback(tmp_path):
     """Path 3: no cover metadata/property at all -- falls back to the
     first raster image referenced by the first spine CONTENT document
     (not the nav document, which is always spine[0])."""
-    book = _base_book("t-spine", "Spine Fallback Book")
-    doc = _html_doc("d1", "d1.xhtml", '<p><img src="images/pic.png" alt="a pic"/></p>')
-    pic = epub.EpubItem(uid="pic", file_name="images/pic.png", media_type="image/png", content=_png_bytes())
-    book.add_item(pic)
-    book.add_item(doc)
-    book.add_item(epub.EpubNcx())
-    book.add_item(epub.EpubNav())
-    book.spine = ["nav", doc]
-
-    out = tmp_path / "spine.epub"
-    epub.write_epub(str(out), book)
+    out = write_epub(
+        tmp_path / "spine.epub",
+        [Doc("d1", "d1.xhtml", '<p><img src="images/pic.png" alt="a pic"/></p>')],
+        resources=[Res("pic", "images/pic.png", "image/png", _png_bytes())],
+    )
 
     result = covers.extract_epub_cover(out)
     assert result is not None
@@ -166,33 +124,20 @@ def test_epub_cover_only_consults_first_spine_document_not_later_ones(tmp_path):
     """A cover must not be pulled from chapter 2 just because chapter 1
     (the actual first spine content document) has no image -- that would
     be a much worse guess than no cover at all."""
-    book = _base_book("t-spine2", "No Cover In First Doc")
-    doc1 = _html_doc("d1", "d1.xhtml", "<p>No image here.</p>")
-    doc2 = _html_doc("d2", "d2.xhtml", '<p><img src="images/pic.png"/></p>')
-    pic = epub.EpubItem(uid="pic", file_name="images/pic.png", media_type="image/png", content=_png_bytes())
-    book.add_item(pic)
-    book.add_item(doc1)
-    book.add_item(doc2)
-    book.add_item(epub.EpubNcx())
-    book.add_item(epub.EpubNav())
-    book.spine = ["nav", doc1, doc2]
-
-    out = tmp_path / "spine2.epub"
-    epub.write_epub(str(out), book)
+    out = write_epub(
+        tmp_path / "spine2.epub",
+        [
+            Doc("d1", "d1.xhtml", "<p>No image here.</p>"),
+            Doc("d2", "d2.xhtml", '<p><img src="images/pic.png"/></p>'),
+        ],
+        resources=[Res("pic", "images/pic.png", "image/png", _png_bytes())],
+    )
 
     assert covers.extract_epub_cover(out) is None
 
 
 def test_epub_no_cover_anywhere_returns_none(tmp_path):
-    book = _base_book("t-none", "No Cover Book")
-    doc = _html_doc("d1", "d1.xhtml", "<p>Just text, no images anywhere.</p>")
-    book.add_item(doc)
-    book.add_item(epub.EpubNcx())
-    book.add_item(epub.EpubNav())
-    book.spine = ["nav", doc]
-
-    out = tmp_path / "none.epub"
-    epub.write_epub(str(out), book)
+    out = write_epub(tmp_path / "none.epub", [Doc("d1", "d1.xhtml", "<p>Just text, no images anywhere.</p>")])
 
     assert covers.extract_epub_cover(out) is None
 

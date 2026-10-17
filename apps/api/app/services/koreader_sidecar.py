@@ -395,22 +395,14 @@ def _needle_from_xpointer(body: Any, xp: _XPointer) -> _Needle | None:
     return _Needle(after=text[off : off + 120], before=text[max(0, off - 120) : off])
 
 
-def _spine_documents(epub_path: Path) -> list[tuple[Any, bool]]:
-    """`(item, counted_by_textpipe)` per spine content document, in
-    crengine's `DocFragment` order. textpipe skips the EPUB3 nav document
-    when numbering `Block.page`; crengine doesn't, so both numberings are
-    derived from this one list."""
-    from ebooklib import epub
-    from textpipe.epub import _is_spine_content_item, read_epub_tolerant
+def _spine_documents(book: Any) -> list[tuple[Any, bool]]:
+    """`(item, counted_by_textpipe)` per spine content document of an open
+    `textpipe.epub_reader.EpubBook`, in crengine's `DocFragment` order.
+    textpipe skips the EPUB3 nav document when numbering `Block.page`;
+    crengine doesn't, so both numberings are derived from this one list."""
+    from textpipe.epub import spine_content_items
 
-    book = read_epub_tolerant(epub_path)
-    out: list[tuple[Any, bool]] = []
-    for idref, _linear in book.spine:
-        item = book.get_item_with_id(idref)
-        if item is None or not _is_spine_content_item(item):
-            continue
-        out.append((item, not isinstance(item, epub.EpubNav)))
-    return out
+    return [(item, not item.is_nav) for item in spine_content_items(book, include_nav=True)]
 
 
 def _find_in_blocks(blocks: list[dict[str, Any]], needle: _Needle) -> tuple[dict[str, Any], int] | None:
@@ -531,7 +523,7 @@ def resolve_position(doc_dir: Path, pos: SidecarPosition) -> str | None:
 
 
 def _resolve_xpointer(doc_dir: Path, xpointer: str, blocks: list[dict[str, Any]]) -> str | None:
-    from lxml import html as lxml_html
+    from textpipe.epub_reader import open_epub, parse_html_document
 
     xp = _parse_xpointer(xpointer)
     if xp is None:
@@ -539,14 +531,16 @@ def _resolve_xpointer(doc_dir: Path, xpointer: str, blocks: list[dict[str, Any]]
     epub_path = doc_dir / "source.epub"
     if not epub_path.is_file():
         return None
-    spine = _spine_documents(epub_path)
-    if xp.fragment - 1 >= len(spine):
-        return None
-    item, _ = spine[xp.fragment - 1]
+    with open_epub(epub_path) as book:
+        spine = _spine_documents(book)
+        if xp.fragment - 1 >= len(spine):
+            return None
+        item, _ = spine[xp.fragment - 1]
+        content = book.read(item)
     # textpipe's 0-based `Block.page` for this same document.
     page = sum(1 for it, counted in spine[: xp.fragment - 1] if counted)
 
-    root = lxml_html.fromstring(item.get_content())
+    root = parse_html_document(content)
     body = root.find("body") if _local_tag(root) != "body" else root
     if body is None:
         body = root.find(".//body")

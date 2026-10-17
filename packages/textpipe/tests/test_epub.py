@@ -3,7 +3,7 @@ pipeline.py's format dispatch/stitching gate for EPUB input.
 
 samples/outline.epub / samples/outline-notoc.epub are covered end-to-end
 by tests/test_golden.py; these tests exercise smaller, purpose-built EPUBs
-(built in-memory with ebooklib) against narrower behavior: per-element
+(built with tests/epub_builder.py) against narrower behavior: per-element
 kind mapping, href->page TOC resolution, the no-TOC heading fallback, OPF
 metadata, the unsupported-suffix error, and cross-page stitching staying
 off for EPUB "pages" (separate spine documents).
@@ -16,36 +16,21 @@ import zipfile
 from pathlib import Path
 
 import pytest
-from ebooklib import epub
 
 from textpipe import pipeline
 from textpipe.epub import extract_epub
 from textpipe.types import PipelineOptions
 
 from .conftest import SAMPLES_DIR
+from .epub_builder import Doc, Res, Toc, write_epub
 
 
-def _write_epub(tmp_path: Path, docs: list[epub.EpubHtml], *, toc=(), name: str = "book.epub") -> Path:
-    book = epub.EpubBook()
-    book.set_identifier(f"test-{name}")
-    book.set_title("Test Book")
-    book.set_language("en")
-    book.add_author("Test Author")
-    for d in docs:
-        book.add_item(d)
-    book.toc = tuple(toc)
-    book.add_item(epub.EpubNcx())
-    book.add_item(epub.EpubNav())
-    book.spine = ["nav", *docs]
-    out = tmp_path / name
-    epub.write_epub(str(out), book)
-    return out
+def _write_epub(tmp_path: Path, docs: list[Doc], *, toc=(), name: str = "book.epub") -> Path:
+    return write_epub(tmp_path / name, docs, toc=list(toc), identifier=f"test-{name}")
 
 
-def _html_doc(uid: str, file_name: str, body: str) -> epub.EpubHtml:
-    doc = epub.EpubHtml(uid=uid, title=uid, file_name=file_name, lang="en")
-    doc.content = body
-    return doc
+def _html_doc(uid: str, file_name: str, body: str) -> Doc:
+    return Doc(uid, file_name, body)
 
 
 # --------------------------------------------------------------------------
@@ -169,21 +154,8 @@ def _png_bytes(color=(200, 50, 50), size=(300, 200)) -> bytes:
 
 def _write_epub_with_image(tmp_path: Path, body: str, *, image_href="images/pic.png", image_bytes=None, media_type="image/png"):
     doc = _html_doc("d1", "d1.xhtml", body)
-    img_item = epub.EpubItem(
-        uid="img1", file_name=image_href, media_type=media_type, content=image_bytes or _png_bytes()
-    )
-    book = epub.EpubBook()
-    book.set_identifier("test-images")
-    book.set_title("Test Images")
-    book.set_language("en")
-    book.add_item(img_item)
-    book.add_item(doc)
-    book.add_item(epub.EpubNcx())
-    book.add_item(epub.EpubNav())
-    book.spine = ["nav", doc]
-    out = tmp_path / "book.epub"
-    epub.write_epub(str(out), book)
-    return out
+    img_item = Res("img1", image_href, media_type, image_bytes or _png_bytes())
+    return write_epub(tmp_path / "book.epub", [doc], resources=[img_item], title="Test Images", authors=())
 
 
 def _corrupt_zip_entry(path: Path, name: str) -> None:
@@ -198,7 +170,7 @@ def _corrupt_zip_entry(path: Path, name: str) -> None:
         try:
             info = zf.getinfo(name)
         except KeyError:
-            # ebooklib's writer stores content under an "EPUB/" prefix.
+            # epub_builder (like most writers) stores content under "EPUB/".
             info = zf.getinfo(f"EPUB/{name}")
     header_offset = info.header_offset
     fname_len, extra_len = struct.unpack_from("<HH", data, header_offset + 26)
@@ -289,18 +261,11 @@ def test_duplicate_image_bytes_dedupe_to_same_path(tmp_path):
         "d1.xhtml",
         '<img src="images/a.png" alt="one"/><img src="images/b.png" alt="two"/>',
     )
-    book = epub.EpubBook()
-    book.set_identifier("test-dedupe")
-    book.set_title("Test Dedupe")
-    book.set_language("en")
-    book.add_item(epub.EpubItem(uid="imgA", file_name="images/a.png", media_type="image/png", content=data))
-    book.add_item(epub.EpubItem(uid="imgB", file_name="images/b.png", media_type="image/png", content=data))
-    book.add_item(doc)
-    book.add_item(epub.EpubNcx())
-    book.add_item(epub.EpubNav())
-    book.spine = ["nav", doc]
-    out = tmp_path / "book.epub"
-    epub.write_epub(str(out), book)
+    out = write_epub(
+        tmp_path / "book.epub",
+        [doc],
+        resources=[Res("imgA", "images/a.png", "image/png", data), Res("imgB", "images/b.png", "image/png", data)],
+    )
 
     assets_dir = tmp_path / "images-out"
     document_text, _ = pipeline.run(out, PipelineOptions(), assets_dir=assets_dir)
@@ -329,8 +294,8 @@ def test_toc_maps_href_to_1_based_spine_page(tmp_path):
     doc1 = _html_doc("d1", "d1.xhtml", "<h1>One</h1><p>Text.</p>")
     doc2 = _html_doc("d2", "d2.xhtml", "<h1>Two</h1><p>Text.</p>")
     toc = (
-        epub.Link("d1.xhtml", "One", "d1"),
-        epub.Link("d2.xhtml", "Two", "d2"),
+        Toc("d1.xhtml", "One"),
+        Toc("d2.xhtml", "Two"),
     )
     path = _write_epub(tmp_path, [doc1, doc2], toc=toc)
     raw = extract_epub(path)
@@ -340,7 +305,7 @@ def test_toc_maps_href_to_1_based_spine_page(tmp_path):
 def test_toc_anchor_within_document_maps_to_that_documents_page(tmp_path):
     doc1 = _html_doc("d1", "d1.xhtml", "<h1>One</h1><p>Text.</p>")
     doc2 = _html_doc("d2", "d2.xhtml", '<h1 id="mid">Two</h1><p>Text.</p>')
-    toc = (epub.Link("d2.xhtml#mid", "Two (anchor)", "d2"),)
+    toc = (Toc("d2.xhtml#mid", "Two (anchor)"),)
     path = _write_epub(tmp_path, [doc1, doc2], toc=toc)
     raw = extract_epub(path)
     assert raw.toc == [(1, "Two (anchor)", 2)]
@@ -373,19 +338,13 @@ def test_notoc_epub_has_empty_raw_toc(tmp_path):
 
 def test_metadata_title_authors_language(tmp_path):
     doc = _html_doc("d1", "d1.xhtml", "<p>Body.</p>")
-    book = epub.EpubBook()
-    book.set_identifier("meta-test")
-    book.set_title("A Custom Title")
-    book.set_language("fr")
-    book.add_author("Ada Lovelace")
-    book.add_author("Alan Turing")
-    book.add_item(doc)
-    book.toc = ()
-    book.add_item(epub.EpubNcx())
-    book.add_item(epub.EpubNav())
-    book.spine = ["nav", doc]
-    out = tmp_path / "meta.epub"
-    epub.write_epub(str(out), book)
+    out = write_epub(
+        tmp_path / "meta.epub",
+        [doc],
+        title="A Custom Title",
+        language="fr",
+        authors=("Ada Lovelace", "Alan Turing"),
+    )
 
     raw = extract_epub(out)
     assert raw.metadata["format"] == "epub"
@@ -447,28 +406,14 @@ def test_stitch_cross_page_noop_for_epub_even_when_boundary_looks_joinable():
 
 def test_spine_item_declared_as_text_html_is_still_parsed(tmp_path):
     """Some real EPUBs (e.g. Longitude.epub) declare every content
-    document's manifest media-type as plain 'text/html' -- ebooklib then
-    builds a bare `EpubItem`, not an `EpubHtml`, for it (see
-    `ebooklib.epub.EpubReader._load_manifest`'s final `else` branch). The
-    spine filter must still accept it (by media-type, since
-    `isinstance(item, EpubHtml)` is false), rather than silently dropping
+    document's manifest media-type as plain 'text/html'. The spine filter
+    must still accept it (by media-type), rather than silently dropping
     the whole spine (page_count=0)."""
     html_doc = (
         "<html><body><h1>Only Chapter</h1><p>Body paragraph text.</p></body></html>"
     )
-    item = epub.EpubItem(
-        uid="d1", file_name="d1.html", media_type="text/html", content=html_doc.encode("utf-8")
-    )
-    book = epub.EpubBook()
-    book.set_identifier("test-texthtml")
-    book.set_title("Text HTML Spine")
-    book.set_language("en")
-    book.add_item(item)
-    book.add_item(epub.EpubNcx())
-    book.add_item(epub.EpubNav())
-    book.spine = ["nav", item]
-    out = tmp_path / "book.epub"
-    epub.write_epub(str(out), book)
+    item = Doc("d1", "d1.html", raw=html_doc, media_type="text/html")
+    out = write_epub(tmp_path / "book.epub", [item], title="Text HTML Spine")
 
     raw = extract_epub(out)
     assert raw.page_count == 1
@@ -487,16 +432,7 @@ def test_bare_body_text_and_span_only_heading_are_captured(tmp_path):
     ``<div class="bs1"><span>Chapter III</span><p class="calibre2"/></div>``
     -- the `<span>` has no dedicated tag branch and the sibling `<p>` is
     empty, so without mixed-content handling nothing is emitted for either.
-    All prose must come through, in document order.
-
-    Built as a raw `epub.EpubItem` (like the text/html spine test above)
-    rather than via `EpubHtml.content=` -- ebooklib's own `EpubHtml.
-    get_content()` re-templates the document and, in doing so, only ever
-    copies the body's *element children* across (never `body.text` itself,
-    see `ebooklib.epub.EpubHtml.get_content`), which would silently defeat
-    this specific test regardless of `epub.py`'s own handling. A plain
-    `EpubItem`'s `get_content()` returns its stored bytes verbatim, so the
-    real leading `body.text` genuinely reaches `extract_epub`."""
+    All prose must come through, in document order."""
     html_doc = (
         "<html><body>"
         "Introductory text before any heading."
@@ -505,19 +441,8 @@ def test_bare_body_text_and_span_only_heading_are_captured(tmp_path):
         "<div>More prose in a second bare text run.</div>"
         "</body></html>"
     )
-    item = epub.EpubItem(
-        uid="d1", file_name="d1.xhtml", media_type="text/html", content=html_doc.encode("utf-8")
-    )
-    book = epub.EpubBook()
-    book.set_identifier("test-mixed")
-    book.set_title("Mixed Content")
-    book.set_language("en")
-    book.add_item(item)
-    book.add_item(epub.EpubNcx())
-    book.add_item(epub.EpubNav())
-    book.spine = ["nav", item]
-    out = tmp_path / "book.epub"
-    epub.write_epub(str(out), book)
+    item = Doc("d1", "d1.xhtml", raw=html_doc, media_type="text/html")
+    out = write_epub(tmp_path / "book.epub", [item], title="Mixed Content")
 
     raw = extract_epub(out)
     texts = [b.raw_text for b in raw.pages[0].boxes]
