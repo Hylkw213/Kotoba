@@ -1020,6 +1020,8 @@ def _classify(pages: list[_PageData], body: float) -> None:
                     nxt is not None
                     and not re.search(r"[.!?:]$", text)
                     and nxt.text[:1].islower()
+                    and len(nxt.text) >= 40  # a paragraph, not a title page's "ou" / "roman"
+                    and abs(nxt.size - body) <= 0.15 * body
                     and 0 <= nxt.bbox[1] - y1 <= 1.5 * size
                 ):
                     continue

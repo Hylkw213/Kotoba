@@ -393,3 +393,17 @@ def test_paragraph_first_line_in_bigger_type_is_not_a_heading(tmp_path):
 
     raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
     assert not any(k == "section-header" and t.startswith("THROUGH") for k, t in _kinds(raw)), _kinds(raw)
+
+
+def test_title_page_stack_keeps_its_heading(tmp_path):
+    def draw(c, i):
+        c.setFont("Helvetica", 24)
+        c.drawCentredString(W / 2, H - 200, "Armance")
+        c.setFont("Helvetica", 9)
+        c.drawCentredString(W / 2, H - 222, "ou")
+        c.setFont("Helvetica", 14)
+        c.drawCentredString(W / 2, H - 246, "Quelques scenes d'un salon de Paris")
+        _numbered_lines(c, 72, H - 400, n=10, size=10)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    assert ("section-header", "Armance") in _kinds(raw), _kinds(raw)
