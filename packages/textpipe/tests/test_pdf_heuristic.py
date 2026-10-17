@@ -493,3 +493,23 @@ def test_numbered_small_caps_heading_at_body_size(tmp_path):
     assert ("section-header", "2 ALGORITHM") in kinds, kinds
     assert ("section-header", "2.1 ADAM'S UPDATE RULE") in kinds, kinds
     assert not any(k == "section-header" and t.startswith("3 In") for k, t in kinds), kinds
+
+
+def test_boxed_note_in_smaller_type_is_read(tmp_path):
+    """A disclaimer box: a frame of path segments and rules around
+    paragraphs set smaller than the body (NIST SP 800-63-3 p. iii)."""
+
+    def draw(c, i):
+        _numbered_lines(c, 72, H - 80, n=20, size=12)
+        for k in range(4):  # a frame drawn as separate segments
+            c.line(62, H - 350 - 42.5 * k, 62, H - 392.5 - 42.5 * k)
+            c.line(542, H - 350 - 42.5 * k, 542, H - 392.5 - 42.5 * k)
+        c.line(62, H - 350, 542, H - 350)
+        c.line(62, H - 520, 542, H - 520)
+        c.setFont("Helvetica", 10)
+        for k in range(8):
+            c.drawString(72, H - 370 - 14 * k, f"Note {k}: certain commercial entities may be identified in this document.")
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    spoken = _spoken(raw)
+    assert all(f"Note {k}:" in spoken for k in range(8)), _kinds(raw)

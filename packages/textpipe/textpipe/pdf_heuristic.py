@@ -1227,6 +1227,13 @@ def _leader_rows(pd: _PageData) -> None:
     pd.lines = [ln for ln in pd.lines if not ln.absorbed]
 
 
+def _prose_line(ln: _Line, body: float) -> bool:
+    """A full line of running text (not a figure label or table cell):
+    >= 50 chars, at least 0.7x body size (boxed notes are often set a
+    point or two smaller than the body)."""
+    return len(ln.text) >= 50 and ln.size >= 0.7 * body
+
+
 def _region_blocks(pd: _PageData, body: float) -> None:
     regions: list[_Block] = []
     page_area = pd.width * pd.height
@@ -1265,7 +1272,7 @@ def _region_blocks(pd: _PageData, body: float) -> None:
         # A "figure" that would swallow lots of body-size prose is a page
         # decoration (frame, background box, shaded paragraph), not a
         # figure; figure labels are short.
-        prose = sum(len(l.text) for l in absorbed if abs(l.size - body) < 0.6 and len(l.text) >= 50)
+        prose = sum(len(l.text) for l in absorbed if _prose_line(l, body))
         if sum(len(l.text) for l in absorbed) > 1500 or prose >= 300:
             continue
         for ln in absorbed:
@@ -1292,7 +1299,7 @@ def _region_blocks(pd: _PageData, body: float) -> None:
         # ruled boxes around paragraphs (a Word layout table, a boxed
         # step-by-step guide) hold prose, which is read; real table cells
         # are short
-        prose = sum(len(l.text) for l in inner if abs(l.size - body) < 0.6 and len(l.text) >= 50)
+        prose = sum(len(l.text) for l in inner if _prose_line(l, body))
         if prose >= 300 and prose >= 0.5 * sum(len(l.text) for l in inner):
             continue
         for ln in inner:
