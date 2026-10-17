@@ -10,12 +10,12 @@
 #
 # Checks packages/textpipe/pyproject.toml's dependencies and the resolved
 # dependency trees in apps/api/uv.lock and packages/textpipe/uv.lock for:
-#   pymupdf, pymupdf4llm, pymupdf-layout  AGPL-3.0 / proprietary; being
-#                                         replaced (ADR 0026)
-#   ebooklib                              AGPL-3.0 too (EPUB import) --
-#                                         found while writing
-#                                         THIRD_PARTY_NOTICES.md; same
-#                                         incompatibility, not yet resolved
+#   pymupdf, pymupdf4llm, pymupdf-layout  AGPL-3.0 / proprietary; replaced
+#                                         by pypdfium2 (ADR 0026)
+#   ebooklib                              AGPL-3.0 too (EPUB import);
+#                                         replaced by textpipe's own
+#                                         epub_reader.py (ADR 0026)
+# Both are gone from the tree; they stay blocked so they can't creep back.
 # AGPL forbids adding restrictions such as "noncommercial only", so none of
 # these may ship in a published image. Remove a name from BLOCKED below only
 # once it's gone from both files, never to get a release out.

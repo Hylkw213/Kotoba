@@ -19,6 +19,10 @@ dev = [
   "pytest>=8.0",
   "pytest-asyncio>=0.24",
   "pytest-xdist>=3.6",
+  # Test-only PDF fixtures (blank / encrypted / one-line PDFs). Both BSD;
+  # pypdf's [crypto] extra (cryptography) is what writes AES-256.
+  "reportlab>=4",
+  "pypdf[crypto]>=5",
 ]
 
 # This project isn't published as a library — `app/` is run in place (via

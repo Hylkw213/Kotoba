@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import pytest
-import pymupdf
 from pathlib import Path
+
+from reportlab.pdfgen import canvas
 
 from textpipe.language import detect_language, normalize_language_tag
 from textpipe.extract import extract_document
@@ -324,13 +325,11 @@ class TestPDFLanguageExtraction:
         """PDF with /Lang in catalog should have language extracted."""
         # Create a minimal PDF with /Lang set to fr-FR
         pdf_path = tmp_path / "test_lang.pdf"
-        doc = pymupdf.open()
-        page = doc.new_page()
-        page.insert_text((72, 72), "Bonjour le monde")
-        # Set the /Lang key in the document catalog
-        doc.xref_set_key(doc.pdf_catalog(), "Lang", "(fr-FR)")
-        doc.save(pdf_path)
-        doc.close()
+        # reportlab writes `lang` as the catalog's /Lang entry
+        c = canvas.Canvas(str(pdf_path), lang="fr-FR")
+        c.drawString(72, 720, "Bonjour le monde")
+        c.showPage()
+        c.save()
 
         # Extract and verify language is detected from PDF metadata
         raw = extract_document(pdf_path)
@@ -340,12 +339,10 @@ class TestPDFLanguageExtraction:
         """PDF /Lang should be stored as-is and normalized during pipeline."""
         # Create a PDF with /Lang set to "en"
         pdf_path = tmp_path / "test_lang_en.pdf"
-        doc = pymupdf.open()
-        page = doc.new_page()
-        page.insert_text((72, 72), "Hello world")
-        doc.xref_set_key(doc.pdf_catalog(), "Lang", "(en)")
-        doc.save(pdf_path)
-        doc.close()
+        c = canvas.Canvas(str(pdf_path), lang="en")
+        c.drawString(72, 720, "Hello world")
+        c.showPage()
+        c.save()
 
         # Extract and verify
         raw = extract_document(pdf_path)

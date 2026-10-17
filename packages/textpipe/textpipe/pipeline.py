@@ -275,8 +275,8 @@ def run(
     extract_log_path: str | Path | None = None,
     assets_dir: str | Path | None = None,
 ) -> tuple[DocumentText, list[Chunk]]:
-    """Dispatches on ``source_path``'s suffix: ``.pdf`` -> the pymupdf4llm
-    layout-model extraction path, ``.epub`` -> ``epub.extract_epub`` (same
+    """Dispatches on ``source_path``'s suffix: ``.pdf`` -> the pypdfium2 +
+    heuristics extraction path (``extract.extract_document``), ``.epub`` -> ``epub.extract_epub`` (same
     ``RawDocument`` shape, so every stage below runs unchanged). Any other
     suffix is a hard error (``ValueError``) -- a closed set rather than a
     "try to sniff the format" fallback, so callers get a clear failure for

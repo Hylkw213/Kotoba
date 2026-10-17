@@ -28,8 +28,8 @@ DROP_CLASSES = {"page-header", "page-footer", "picture", "formula"}
 # than relying on this set -- included here mainly so EPUB metadata boxes,
 # which get no such follow-up pass, land skippable via base_role alone).
 SKIPPABLE_CLASSES = {"caption", "footnote", "table", "metadata"}
-# "image" boxes (set at extraction time by epub.py/extract.py -- see
-# extract.py's `_try_attach_pdf_image`/epub.py's `_walk_element` -- only
+# "image" boxes (set at extraction time by epub.py/pdf_heuristic.py -- see
+# pdf_heuristic.py's `_attach_image`/epub.py's `_walk_element` -- only
 # when real image bytes were actually resolved) are always skippable
 # (role="skippable" via base_role below), but pipeline._should_skip_chunks
 # additionally excludes them from chunk-building UNCONDITIONALLY -- unlike
@@ -53,7 +53,7 @@ _PAGE_NUM_RES = [
 # Page-0 front-matter heuristics (see mark_page0_front_matter below): an
 # academic-paper title page typically carries an author/affiliation/email
 # block and sometimes a copyright/permission boilerplate footnote, both of
-# which pymupdf4llm classifies as plain "text" boxes (not "footnote") --
+# which the PDF backend classifies as plain "text" boxes (not "footnote") --
 # see packages/textpipe's PROGRESS notes / CLAUDE.md front-matter
 # investigation. Scoped tightly to page 0, before an actual "Abstract"
 # heading, so it can't misfire on documents that don't have one (novels,
@@ -451,8 +451,8 @@ def classify(raw: RawDocument) -> None:
             if box.role == "drop":
                 continue
             # An image box legitimately has no text of its own -- it must
-            # not be dropped as "empty". (With tesseract installed,
-            # pymupdf4llm happens to OCR the figure region and leave text
+            # not be dropped as "empty". (The old PyMuPDF backend, with
+            # tesseract installed, OCR'd the figure region and left text
             # lines in the box, which used to hide this; without tesseract
             # every figure silently vanished from the document.)
             if box.boxclass in IMAGE_CLASSES:

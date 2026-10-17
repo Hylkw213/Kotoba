@@ -250,12 +250,15 @@ async def test_upload_blank_pdf_fails_with_friendly_message(client):
     """A PDF with no readable text (blank pages, or image-only pages OCR
     couldn't read) used to land `status=ready` with 0 chunks, hanging the
     UI forever. It must instead fail with a clear, actionable message."""
-    import pymupdf
+    import io
 
-    doc = pymupdf.open()
-    doc.new_page()
-    blank_pdf_bytes = doc.tobytes()
-    doc.close()
+    from reportlab.pdfgen import canvas
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf)
+    c.showPage()  # one empty page
+    c.save()
+    blank_pdf_bytes = buf.getvalue()
 
     r = await client.post(
         "/api/docs", files={"file": ("blank.pdf", blank_pdf_bytes, "application/pdf")}
@@ -269,22 +272,24 @@ async def test_upload_blank_pdf_fails_with_friendly_message(client):
 
 
 async def test_upload_encrypted_pdf_fails_with_friendly_message(client, tmp_path):
-    """An encrypted/password-protected PDF fails deep inside pymupdf with
-    the raw message "cannot initialize - document still encrypted"; that
-    must be mapped to something a user can act on."""
-    import pymupdf
+    """An encrypted/password-protected PDF fails deep inside pdfium with
+    the raw message "Failed to load document (PDFium: Incorrect password
+    error)."; that must be mapped to something a user can act on."""
+    import io
 
-    doc = pymupdf.open()
-    page = doc.new_page()
-    page.insert_text((72, 72), "Secret content")
+    from pypdf import PdfReader, PdfWriter
+    from reportlab.pdfgen import canvas
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf)
+    c.drawString(72, 720, "Secret content")
+    c.showPage()
+    c.save()
+    writer = PdfWriter(clone_from=PdfReader(io.BytesIO(buf.getvalue())))
+    writer.encrypt(user_password="secret", owner_password="secret", algorithm="AES-256")
     encrypted_path = tmp_path / "encrypted.pdf"
-    doc.save(
-        str(encrypted_path),
-        encryption=pymupdf.PDF_ENCRYPT_AES_256,
-        user_pw="secret",
-        owner_pw="secret",
-    )
-    doc.close()
+    with encrypted_path.open("wb") as f:
+        writer.write(f)
 
     with encrypted_path.open("rb") as f:
         r = await client.post(
@@ -296,6 +301,20 @@ async def test_upload_encrypted_pdf_fails_with_friendly_message(client, tmp_path
     result = await _poll_status(client, doc_id)
     assert result["status"] == "failed", result
     assert "password-protected" in result["error"].lower()
+
+
+def test_friendly_error_maps_password_errors_and_passes_others_through():
+    from app.services.extraction import _friendly_error
+
+    friendly = "This PDF is password-protected — remove the password and upload again"
+    # pypdfium2 (the current PDF backend)
+    assert (
+        _friendly_error("PdfiumError: Failed to load document (PDFium: Incorrect password error).")
+        == friendly
+    )
+    # PyMuPDF's wording, from before the switch
+    assert _friendly_error("RuntimeError: cannot initialize - document still encrypted") == friendly
+    assert _friendly_error("ValueError: something else") == "ValueError: something else"
 
 
 async def test_skip_front_matter_defaults_true_and_is_patchable(client):
@@ -535,9 +554,9 @@ async def test_chunks_readiness_is_base_speed_whatever_the_doc_speed(client):
 
 async def test_pdf_figures_extracted_as_images_and_served(client, data_dir):
     """samples/paper.pdf ("Attention Is All You Need") has several figures
-    -- pymupdf4llm's "picture" boxes, extracted as real `kind: "image"`
-    blocks (see textpipe.pipeline._finalize_images / extract.py's
-    `_try_attach_pdf_image`) since M... this feature. Covers the whole
+    -- the PDF backend's "picture" boxes, extracted as real `kind: "image"`
+    blocks (see textpipe.pipeline._finalize_images / pdf_heuristic.py's
+    `_attach_image`). Covers the whole
     chain: extraction writes `data/docs/<id>/images/*`, `/text` carries
     `image_path` pointing at those files, and `GET .../images/<name>`
     actually serves the bytes with long-cache headers."""

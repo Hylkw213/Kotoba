@@ -9,8 +9,8 @@ a genuinely missing/unreadable source file would. Callers (`apps/api/app/
 services/extraction.py`) already treat `None` as "no cover, that's fine".
 
 Reuses this package's existing image-handling conventions rather than
-reinventing them: `extract.py::_try_attach_pdf_image`'s pymupdf pixmap-
-rendering pattern for PDFs, and `epub.py`'s manifest-resolution helpers
+reinventing them: a pypdfium2 page render at 110 dpi for PDFs (the same
+resolution `pdf_heuristic._attach_image` renders figures at), and `epub.py`'s manifest-resolution helpers
 (`_resolve_manifest_item`, `_get_href`, `_local_tagname`,
 `IMAGE_EXT_BY_MEDIA_TYPE`) over `epub_reader` for EPUBs.
 """
@@ -46,32 +46,14 @@ def extract_pdf_cover(path: Path) -> tuple[bytes, str] | None:
     or `None` if the PDF can't be opened, has no pages, or anything else
     goes wrong (encrypted/corrupt file, render failure).
 
-    Opens its own `pymupdf.Document` independently of extraction's main
-    pipeline (which may already have closed its own `Document` by the
+    Opens its own `pypdfium2.PdfDocument` independently of extraction's
+    main pipeline (which may already have closed its own document by the
     time this runs, or never opened one at all for a re-extraction from a
     cached source file) -- cheap, a single-page render is a few hundred ms
     at most.
     """
     try:
-        from .extract import pdf_backend
-
-        if pdf_backend() == "pdfium":
-            data = _render_pdf_page0_pdfium(path)
-            if not data:
-                return None
-            data, ext, _w, _h = _images.downscale_if_needed(data, "png", max_dimension=COVER_MAX_DIMENSION)
-            return data, ext
-        import pymupdf
-
-        doc = pymupdf.open(str(path))
-        try:
-            if doc.page_count < 1:
-                return None
-            page = doc.load_page(0)
-            pix = page.get_pixmap(dpi=110)
-            data = pix.tobytes("png")
-        finally:
-            doc.close()
+        data = _render_pdf_page0(path)
         if not data:
             return None
         data, ext, _w, _h = _images.downscale_if_needed(data, "png", max_dimension=COVER_MAX_DIMENSION)
@@ -81,7 +63,7 @@ def extract_pdf_cover(path: Path) -> tuple[bytes, str] | None:
         return None
 
 
-def _render_pdf_page0_pdfium(path: Path) -> bytes | None:
+def _render_pdf_page0(path: Path) -> bytes | None:
     """Page 0 at 110 dpi as PNG bytes via pypdfium2 (None if no pages)."""
     import io
 

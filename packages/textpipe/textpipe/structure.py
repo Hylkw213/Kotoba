@@ -2,14 +2,15 @@
 
 Three tiers, tried in order, first non-empty result wins:
 
-1. The PDF's own outline (``doc.get_toc()``).
-2. ``title``/``section-header`` boxes as classified by the pymupdf4llm
-   layout model (already includes a computed ``header_level``), excluding
+1. The PDF's own outline (``extract.get_toc``, carried on ``RawDocument.toc``).
+2. ``title``/``section-header`` boxes as classified by the PDF backend's
+   layout heuristics (``pdf_heuristic.py``; already includes a computed
+   ``header_level``) or by ``epub.py``, excluding
    candidates that read like a fragment quoted out of running prose
    (``_looks_like_body_fragment``: opens with a quotation mark, or ends in a
    comma/semicolon) or that carry font-size/weight info indistinguishable
    from body text (``_indistinguishable_from_body``: not bold and under
-   1.3x the modal body font size) -- pymupdf4llm's layout model sometimes
+   1.3x the modal body font size) -- layout classification sometimes
    misfiles a short, isolated line from the body (e.g. a letter's
    salutation or sign-off) as a section-header.
 3. Font-size clustering: "text" boxes whose max font size is >= 1.3x the
@@ -40,7 +41,7 @@ _CHAPTER_HEADING_RE = re.compile(
 
 # Opening quotation marks (straight and curly). A "heading" that starts with
 # one of these is almost always a quoted line from the body (dialogue, a
-# letter's salutation/sign-off) that pymupdf4llm's layout model misfiled as
+# letter's salutation/sign-off) that layout classification misfiled as
 # title/section-header -- e.g. a short, isolated, indented sign-off line like
 # `"Your friend,` or `"H.J.` at the end of an in-text letter. Real chapter
 # headings don't open with a quote mark.

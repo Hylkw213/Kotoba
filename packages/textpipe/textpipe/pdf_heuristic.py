@@ -1,9 +1,12 @@
 """Permissive-license PDF layout extraction: pypdfium2 + our own heuristics.
 
-SPIKE (see ``packages/textpipe/SPIKE-pdfium-heuristic.md``). Produces the same
-``RawDocument`` tree ``extract.py``'s pymupdf4llm path does -- Page -> Box
-(``boxclass``/bbox/max_fontsize/header_level) -> Line -> Span (size/font/
-flags, bit 0 = superscript) -- without PyMuPDF (AGPL) or any ML layout model.
+The PDF backend behind ``extract.extract_document`` (ADR 0026; design notes
+and corpus results in ``packages/textpipe/SPIKE-pdfium-heuristic.md``). Produces the
+``RawDocument`` tree -- Page -> Box (``boxclass``/bbox/max_fontsize/
+header_level) -> Line -> Span (size/font/flags, bit 0 = superscript) --
+without any ML layout model. It replaced PyMuPDF/pymupdf4llm (AGPL), whose
+layout-model output the comments below still compare against where the
+behaviour was matched deliberately.
 
 Pipeline, per page:
 
@@ -52,7 +55,8 @@ import pypdfium2.raw as R
 
 from .extract import SUPERSCRIPT_END, SUPERSCRIPT_START, Box, Line, Page, RawDocument, Span
 
-# Span.flags bits, matching PyMuPDF's convention (what downstream expects).
+# Span.flags bits (the convention downstream code expects; originally
+# PyMuPDF's).
 FLAG_SUPERSCRIPT = 1
 FLAG_ITALIC = 2
 FLAG_SERIF = 4
@@ -84,7 +88,7 @@ _MONO_NAME_RE = re.compile(r"mono|courier|consol|tt\d|sftt|cmtt", re.IGNORECASE)
 
 
 # --------------------------------------------------------------------------
-# intermediate geometry (top-left origin, PDF points -- PyMuPDF's convention)
+# intermediate geometry (top-left origin, PDF points)
 # --------------------------------------------------------------------------
 
 
@@ -1111,8 +1115,8 @@ def _ocr_line_to_line(ln: _Line) -> Line:
 
 
 def _attach_image(box: Box, page, pd: _PageData) -> None:
-    """pdfium twin of extract._try_attach_pdf_image, simplified for the
-    spike: always renders the box's clip at 110 dpi (the old path's
+    """Embeds a "picture" box as an image: always renders the box's clip
+    at 110 dpi (the old PyMuPDF path's
     "extract the single matching XObject's original bytes" branch is not
     ported yet -- PdfImage.extract() can do it)."""
     x0, y0, x1, y1 = box.bbox

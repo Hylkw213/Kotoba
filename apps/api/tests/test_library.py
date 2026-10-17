@@ -42,14 +42,16 @@ def _build_epub_bytes() -> bytes:
 
 
 def _build_pdf_bytes() -> bytes:
-    import pymupdf
+    import io
 
-    doc = pymupdf.open()
-    page = doc.new_page()
-    page.insert_text((72, 72), "Hello Library PDF")
-    data = doc.tobytes()
-    doc.close()
-    return data
+    from reportlab.pdfgen import canvas
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf)
+    c.drawString(72, 720, "Hello Library PDF")
+    c.showPage()
+    c.save()
+    return buf.getvalue()
 
 
 def _make_library(root: Path) -> Path:

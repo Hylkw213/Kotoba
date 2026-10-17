@@ -1,15 +1,14 @@
-"""Scanned-page detection and Tesseract OCR via PyMuPDF.
+"""Scanned-page detection and Tesseract OCR (pypdfium2 render + pytesseract).
 
 Detection: a page is "scanned" if its layout-extracted text (excluding
 picture/formula boxes) is under 50 characters, or its "picture" boxes cover
 more than 80% of the page area.
 
-OCR: ``page.get_textpage_ocr(full=True, dpi=300, language="eng")`` (PyMuPDF's
-Tesseract integration) run per page in a ``ProcessPoolExecutor`` — this is
-the approach that reliably works here (pymupdf4llm's own hybrid OCR path
-also runs Tesseract under the hood via the same PyMuPDF binding, so calling
-it directly gives us the identical text with a simpler, page-parallel
-control surface for the "auto/force/off" toggle).
+OCR: the page rendered by pypdfium2 at 300 dpi (grayscale) and passed to
+Tesseract via ``pytesseract.image_to_string``, one page per task in a
+``ProcessPoolExecutor``. This is a top-up pass: ``pdf_heuristic`` already
+OCRs scanned pages during extraction when Tesseract is available, so this
+only fills in pages that are still under-texted afterwards.
 
 OCR'd pages have their box list replaced with a single synthetic "text" box
 spanning the page, one line per non-empty OCR'd text line; the regular
@@ -53,45 +52,17 @@ def detect_scanned_pages(raw: RawDocument) -> list[int]:
 
 
 def detect_scanned_pages_pdf(pdf_path: str | Path) -> list[int]:
-    """Cheap, pre-extraction scanned-page detection directly against the
-    PDF's native text/image layers (plain PyMuPDF, no layout ML inference).
+    """Cheap scanned-page detection directly against the PDF's native
+    text/image layers (no layout pass): a page is scanned if its native
+    text layer is under ``_SCAN_MIN_CHARS`` characters or raster images
+    cover more than ``_SCAN_IMAGE_COVERAGE`` of it.
 
-    Used for the "scanned pages" report and as the fallback-OCR trigger
-    list — since pymupdf4llm's own layout pass runs with ``use_ocr=True``
-    by default and already fills in OCR'd text internally for such pages
-    (see extract.py's docstring), by the time ``RawDocument`` boxes exist
-    they typically already have text and ``is_scanned_page`` on them would
+    Used for the "scanned pages" report and as the top-up OCR trigger
+    list -- since ``extract_document`` already OCRs such pages itself
+    (``use_ocr=True``), by the time ``RawDocument`` boxes exist they
+    typically already have text and ``is_scanned_page`` on them would
     (correctly, but unhelpfully for reporting) say "not scanned" anymore.
     """
-    from .extract import pdf_backend
-
-    if pdf_backend() == "pdfium":
-        return _detect_scanned_pages_pdfium(pdf_path)
-    import pymupdf
-
-    scanned: list[int] = []
-    with pymupdf.open(str(pdf_path)) as doc:
-        for page in doc:
-            text_len = len(page.get_text().strip())
-            rect = page.rect
-            area = rect.width * rect.height
-            covered = 0.0
-            if area > 0:
-                for img in page.get_image_info():
-                    bbox = img.get("bbox")
-                    if not bbox:
-                        continue
-                    x0, y0, x1, y1 = bbox
-                    covered += max(0.0, x1 - x0) * max(0.0, y1 - y0)
-            coverage = min(covered / area, 1.0) if area > 0 else 0.0
-            if text_len < _SCAN_MIN_CHARS or coverage > _SCAN_IMAGE_COVERAGE:
-                scanned.append(page.number)
-    return scanned
-
-
-def _detect_scanned_pages_pdfium(pdf_path: str | Path) -> list[int]:
-    """pypdfium2 twin of the PyMuPDF detection above (same thresholds):
-    native text-layer length and raster-image coverage per page."""
     import pypdfium2 as pdfium
 
     from .pdf_heuristic import page_image_coverage as _pdfium_image_coverage
@@ -114,25 +85,15 @@ def _detect_scanned_pages_pdfium(pdf_path: str | Path) -> list[int]:
 
 def _ocr_one_page(args: tuple[str, int, int, str]) -> tuple[int, str]:
     pdf_path, page_index, dpi, lang = args
-    from .extract import pdf_backend
+    import pypdfium2 as pdfium
+    import pytesseract
 
-    if pdf_backend() == "pdfium":
-        import pypdfium2 as pdfium
-        import pytesseract
-
-        pdf = pdfium.PdfDocument(pdf_path)
-        try:
-            img = pdf[page_index].render(scale=dpi / 72.0, grayscale=True).to_pil()
-        finally:
-            pdf.close()
-        return page_index, pytesseract.image_to_string(img, lang=lang)
-    import pymupdf
-
-    with pymupdf.open(pdf_path) as doc:
-        page = doc[page_index]
-        tp = page.get_textpage_ocr(flags=0, full=True, dpi=dpi, language=lang)
-        text = page.get_text(textpage=tp)
-    return page_index, text
+    pdf = pdfium.PdfDocument(pdf_path)
+    try:
+        img = pdf[page_index].render(scale=dpi / 72.0, grayscale=True).to_pil()
+    finally:
+        pdf.close()
+    return page_index, pytesseract.image_to_string(img, lang=lang)
 
 
 def ocr_pages(
@@ -183,8 +144,8 @@ def apply_ocr_results(raw: RawDocument, ocr_texts: dict[int, str]) -> None:
 
 def run_ocr_if_needed(pdf_path: str | Path, raw: RawDocument, opts: PipelineOptions) -> list[int]:
     """Reports which pages are scanned and tops up OCR for any that
-    ``extract_document``'s own ``use_ocr``/``force_ocr`` pass (pymupdf4llm's
-    internal hybrid OCR) didn't already fill in. Mutates raw in place.
+    ``extract_document``'s own ``use_ocr``/``force_ocr`` pass didn't
+    already fill in (e.g. its OCR attempt failed for a page). Mutates raw in place.
     Returns the list of page indices considered scanned (for reporting),
     regardless of whether a top-up OCR pass was needed."""
     if opts.ocr == "off":

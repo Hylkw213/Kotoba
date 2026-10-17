@@ -149,8 +149,9 @@ def test_golden_invariants(sample):
 
 def test_book_chapters_exclude_misdetected_letter_lines():
     """Regression test: book.pdf has no PDF outline, so its chapters come
-    from ``structure.from_heading_boxes``, which trusts pymupdf4llm's
-    boxclass classification. pymupdf4llm used to misclassify two short,
+    from ``structure.from_heading_boxes``, which trusts the PDF
+    backend's boxclass classification. The old pymupdf4llm backend used to
+    misclassify two short,
     isolated lines from an in-text letter -- its salutation/sign-off,
     quoted in the body ("“Your friend," / "“H.J.") -- as
     section-headers, splitting one real chapter ("Dr. Lanyon's Narrative")

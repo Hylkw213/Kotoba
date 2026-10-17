@@ -117,8 +117,8 @@ def test_from_heading_boxes_rejects_quoted_letter_sign_off():
     the same font size as body text, which used to split a real chapter
     into three bogus ones. A candidate heading that opens with a quotation
     mark, or one with font-size/weight info indistinguishable from body
-    text, must be rejected -- even though pymupdf4llm itself calls it a
-    section-header."""
+    text, must be rejected -- even though the layout classification itself calls
+    it a section-header."""
     p0 = Page(
         page_number=0,
         width=600,

@@ -172,7 +172,7 @@ def test_clipped_oversized_image_does_not_make_a_text_page_scanned(tmp_path):
 
     from textpipe import ocr
 
-    assert ocr._detect_scanned_pages_pdfium(path) == []
+    assert ocr.detect_scanned_pages_pdf(path) == []
 
 
 def test_page_wrapped_in_a_form_xobject_is_text_not_a_figure(tmp_path):

@@ -251,11 +251,13 @@ def _position_sentence_exists(position_sentence_id: str, doc_dir: Path) -> bool:
 
 def _friendly_error(raw_error: str) -> str:
     """Map known-ugly exception text from the extraction worker to a
-    message fit for `documents.error` / the UI. pymupdf raises a bare
-    RuntimeError("cannot initialize - document still encrypted") for a
-    password-protected PDF opened without a password; everything else
-    passes through unchanged."""
-    if "still encrypted" in raw_error.lower():
+    message fit for `documents.error` / the UI. pypdfium2 raises
+    PdfiumError("Failed to load document (PDFium: Incorrect password
+    error).") for a password-protected PDF opened without a password
+    (PyMuPDF's "document still encrypted", from before the switch to
+    pdfium, is matched too); everything else passes through unchanged."""
+    lowered = raw_error.lower()
+    if "incorrect password" in lowered or "still encrypted" in lowered:
         return "This PDF is password-protected — remove the password and upload again"
     return raw_error
 
@@ -523,7 +525,7 @@ async def _run_extraction_admitted(
 
     if error is None and result is not None and result["chunk_count"] == 0:
         # Blank pages, image-only pages OCR couldn't read, etc. -- extraction
-        # "succeeded" in the sense that pymupdf didn't raise, but there is
+        # "succeeded" in the sense that the PDF backend didn't raise, but there is
         # nothing to play; surface it as a failure rather than a `ready` doc
         # with 0 chunks (which used to hang the UI forever).
         if source_file_path.suffix.lower() == ".epub":
