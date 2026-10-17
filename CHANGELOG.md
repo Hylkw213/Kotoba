@@ -2,6 +2,23 @@
 
 Notable changes, kept by hand. Newest entry first.
 
+## 2026-10-17 — textpipe: PyMuPDF and EbookLib replaced (no AGPL left)
+
+- PDF extraction now runs on pypdfium2 + Kotoba's own layout heuristics
+  (`textpipe/pdf_heuristic.py`) with Tesseract via pytesseract for
+  scanned pages; PyMuPDF/pymupdf4llm/pymupdf-layout are gone. 3-13x
+  faster at about a quarter of the memory on a 20-PDF corpus, same
+  chapters on the samples. The PDF goldens were regenerated after review
+  (paper.pdf inline math/whitespace and front-matter/footnote
+  reclassifications, scanned.pdf OCR words, three block kinds in
+  book.pdf). Known gaps: `docs/known-gaps-pdf.md`.
+- EPUB import reads the container with textpipe's own
+  `epub_reader.py` (zipfile + lxml) instead of EbookLib; identical output
+  on 60 real EPUBs.
+- A password-protected PDF still gets the friendly "password-protected"
+  error (pdfium's "Incorrect password" is now recognised).
+- ADR 26 records the outcome (still Proposed).
+
 ## 2026-10-16 — kokoro: espeak-ng as a separate program, no GPL Python deps
 
 `misaki[en]` pulled in `phonemizer-fork` and `espeakng-loader` (both

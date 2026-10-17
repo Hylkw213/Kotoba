@@ -57,8 +57,8 @@ newgrp docker          # or log out and back in
 
 **Download**: the `.AppImage` (any distro) or `.deb` (Debian/Ubuntu)
 from [GitHub Releases](https://github.com/Hylkw213/Kotoba/releases) —
-*not published yet: nothing is released until the PDF extractor no
-longer uses AGPL PyMuPDF (see
+*not published yet: the AGPL dependencies are gone, but a second PDF
+regression corpus has to pass before the first release (see
 `docs/architecture/decisions/0026-polyform-noncommercial-drop-pymupdf.md`
 and `0027-distribute-via-the-aur.md`)*.
 

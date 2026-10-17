@@ -84,7 +84,8 @@ concerns tied together only by version number:
 
 Every publishing step (`release-images.sh` without `--no-push`,
 `release-aur.sh`) first runs `scripts/check-publishable.sh`, which refuses
-while AGPL dependencies (PyMuPDF, EbookLib) are in the tree (ADR 26).
+if AGPL dependencies (PyMuPDF, EbookLib; both removed) ever come back
+into the tree (ADR 26).
 
 The executable, `.desktop` id and window class are `kotoba-audiobooks`,
 not `kotoba` (an unrelated AUR package has that name); the name users see

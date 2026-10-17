@@ -209,9 +209,10 @@ editing the other side.
 
 Going public is decided (2026-10-16, ADRs 26 and 27): public GitHub
 releases, public GHCR images, and the AUR package
-`kotoba-audiobooks-bin`. The owner does it, once the PyMuPDF swap has
-landed (`scripts/check-publishable.sh` blocks every publish step until
-then; EbookLib, also AGPL, blocks it too, see ADR 26):
+`kotoba-audiobooks-bin`. The owner does it. The PyMuPDF and EbookLib swaps have landed
+(2026-10-17; `scripts/check-publishable.sh` passes and keeps blocking
+them), but ADR 26 also requires a second, ~50-PDF regression corpus run
+before the first release:
 
 - Make the GitHub repo and the three GHCR packages public, with a GitHub
   token with `write:packages` on arch-server for `release-images.sh`.
