@@ -1312,12 +1312,15 @@ def _wlen(text: str) -> int:
     return len(text) + sum(1 for ch in text if ord(ch) >= 0x1100 and unicodedata.east_asian_width(ch) in ("W", "F"))
 
 
-def _prose_line(ln: _Line, body: float) -> bool:
+def _prose_line(ln: _Line, body: float, min_len: int = 50) -> bool:
     """A full line of running text (not a figure label or a table row):
     >= 50 chars, mostly letters (a wide numeric table's rows are long
     too), at least 0.7x body size (boxed notes are often set a point or
-    two smaller than the body)."""
-    if _wlen(ln.text) < 50 or ln.size < 0.7 * body:
+    two smaller than the body). With a lower ``min_len`` (a narrow
+    magazine column), the line must also hold >= 5 words."""
+    if _wlen(ln.text) < min_len or ln.size < 0.7 * body:
+        return False
+    if min_len < 50 and len(ln.text.split()) < 5:
         return False
     ink = [ch for ch in ln.text if not ch.isspace()]
     return sum(ch.isalpha() for ch in ink) >= 0.7 * len(ink)
@@ -1361,7 +1364,9 @@ def _region_blocks(pd: _PageData, body: float) -> None:
         # A "figure" that would swallow lots of body-size prose is a page
         # decoration (frame, background box, shaded paragraph), not a
         # figure; figure labels are short.
-        prose = sum(_wlen(l.text) for l in absorbed if _prose_line(l, body))
+        # (column-width lines count: a dotted column rule or a page frame
+        # can cluster around a whole magazine column)
+        prose = sum(_wlen(l.text) for l in absorbed if _prose_line(l, body, min_len=25))
         if sum(len(l.text) for l in absorbed) > 1500 or prose >= 300:
             continue
         for ln in absorbed:

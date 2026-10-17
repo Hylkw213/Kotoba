@@ -747,3 +747,37 @@ def test_ruled_box_of_cjk_prose_is_read(tmp_path):
     raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
     spoken = _spoken(raw)
     assert "单元格" in spoken, _kinds(raw)
+
+
+def test_narrow_magazine_column_inside_a_vector_cluster_is_read(tmp_path):
+    """A magazine column framed by a dotted column rule (dozens of tiny
+    paths) clusters into a column-sized "figure". Its lines are short
+    (~35 characters), so the >= 50-character prose test never fired and
+    the whole column was silenced."""
+    col = [
+        "So, here is what the data looks like.",
+        "I will only show a couple of the user",
+        "dictionary data sets instead of the",
+        "thirty that we created for this month.",
+        "You can find the distribution home",
+        "page on the web and the very nice",
+        "documentation that comes along with it.",
+        "That is it for this month. I hope your",
+        "December has been nice and happy and",
+        "your New Year will bring happiness.",
+        "Until next time, as always, stay safe,",
+        "healthy, positive and creative today.",
+    ]
+
+    def draw(c, i):
+        c.setFont("Helvetica", 9)
+        for k, t in enumerate(col):
+            c.drawString(80, H - 100 - 11 * k, t)
+        for x in (72, 250):  # dotted column rules either side
+            for y in range(int(H - 90), int(H - 260), -4):
+                c.circle(x, y, 0.6, stroke=0, fill=1)
+        c.rect(70, H - 88, 182, 3, stroke=0, fill=1)  # header bar
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    spoken = _spoken(raw)
+    assert "dictionary data sets" in spoken and "stay safe" in spoken, _kinds(raw)
