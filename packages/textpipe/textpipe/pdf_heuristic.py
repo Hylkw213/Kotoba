@@ -947,6 +947,21 @@ def _norm_rep(text: str) -> str:
     return re.sub(r"\b[ivxlcdm]+\b", "#", t)
 
 
+def _text_words(b: _Block) -> int:
+    """Words of >= 3 letters set entirely in a text (non-math) font."""
+    n = 0
+    for ln in b.lines:
+        word: list[_Char] = []
+        for c in ln.chars + [None]:  # type: ignore[list-item]
+            if c is not None and c.c.isalpha() and not (word and c.space_before):
+                word.append(c)
+                continue
+            if len(word) >= 3 and not any(w.font.math for w in word):
+                n += 1
+            word = [c] if c is not None and c.c.isalpha() else []
+    return n
+
+
 def _classify(pages: list[_PageData], body: float) -> None:
     n_pages = len(pages)
     # running header/footer candidates: short blocks in the page-edge bands
@@ -999,10 +1014,14 @@ def _classify(pages: list[_PageData], body: float) -> None:
             # it is overwhelmingly math)
             ms = sum(l.math_share * len(l.text) for l in b.lines) / max(1, len(text))
             off_margin = all(l.x0 > margin + 1.5 * body for l in b.lines)
+            # an indented sentence with an equation in it (a numbered step,
+            # "1. Sample ... using p(z|x) = ...") is prose: display formulas
+            # carry only a few words in the text font
+            wordy = _text_words(b) >= 6
             if len(b.lines) <= 4 and (
                 ms >= 0.6
-                or (off_margin and (ms >= 0.25 or ("=" in text and ms >= 0.08)))
-                or (_EQ_NUMBER_RE.search(text) and ms >= 0.1)
+                or (not wordy and off_margin and (ms >= 0.25 or ("=" in text and ms >= 0.08)))
+                or (not wordy and _EQ_NUMBER_RE.search(text) and ms >= 0.1)
             ):
                 b.kind = "formula"
                 continue

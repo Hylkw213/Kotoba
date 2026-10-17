@@ -615,3 +615,36 @@ def test_bold_weight_on_every_body_font_is_not_a_heading_signal(tmp_path):
     raw = pdf_heuristic.extract_document(_raw_pdf(tmp_path, b"\n".join(ops), fonts), use_ocr=False)
     heads = [t for k, t in _kinds(raw) if k == "section-header"]
     assert heads == ["A Real Heading"], _kinds(raw)
+
+
+def test_indented_list_item_with_inline_math_is_read(tmp_path):
+    """An enumerated item (indented off the text margin) that contains an
+    equation in a math font is still a sentence of prose, not a display
+    formula -- the formula rule silenced whole numbered steps."""
+    ops = []
+    y = 760
+    for _ in range(6):
+        ops.append(b"BT /F1 10 Tf 72 %d Td (The quick brown fox jumps over the lazy dog while the reader listens to it.) Tj ET" % y)
+        y -= 12
+    y -= 8
+    ops.append(
+        b"BT /F1 10 Tf 90 %d Td (1. Sample values from the posterior using gradient-based sampling, using ) Tj "
+        b"/F2 10 Tf (p\\(z|x\\) = p\\(z\\) + p\\(x|z\\)) Tj /F1 10 Tf (.) Tj ET" % y
+    )
+    y -= 12
+    ops.append(b"BT /F1 10 Tf 90 %d Td (2. Fit a density estimator to these samples.) Tj ET" % y)
+    y -= 20
+    ops.append(b"BT /F2 10 Tf 200 %d Td (q\\(z\\) = p\\(z|x\\) + r) Tj ET" % y)
+    y -= 20
+    for _ in range(4):
+        ops.append(b"BT /F1 10 Tf 72 %d Td (The quick brown fox jumps over the lazy dog while the reader listens to it.) Tj ET" % y)
+        y -= 12
+    fonts = {
+        b"F1": b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"F2": b"<< /Type /Font /Subtype /Type1 /BaseFont /CMMI10 >>",
+    }
+    raw = pdf_heuristic.extract_document(_raw_pdf(tmp_path, b"\n".join(ops), fonts), use_ocr=False)
+    kinds = _kinds(raw)
+    assert any(k == "list-item" and t.startswith("1. Sample values") for k, t in kinds), kinds
+    # a real display formula is still a formula
+    assert any(k == "formula" and t.startswith("q(z)") for k, t in kinds), kinds
