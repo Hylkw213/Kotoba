@@ -1321,6 +1321,42 @@ def _region_blocks(pd: _PageData, body: float) -> None:
     pd.region_blocks = regions  # type: ignore[attr-defined]
 
 
+def _bold_share(pages: list[_PageData], body: float) -> float:
+    bold = total = 0
+    for pd in pages:
+        if pd.ocred:
+            continue
+        for ln in pd.lines:
+            if abs(ln.size - body) < 0.6:
+                total += len(ln.text)
+                bold += len(ln.text) if ln.bold else 0
+    return bold / total if total else 0.0
+
+
+def _unbold_body(pages: list[_PageData], body: float) -> None:
+    """When most body-size text reads as bold, bold carries no heading
+    signal. Ghostscript-converted TeX fonts (old arXiv PS->PDF) declare a
+    huge StemV, from which pdfium derives a bold weight for every font.
+    Trust only the font *name* then; if the body still comes out bold
+    (a book set in a font called "...Bold"), drop bold altogether."""
+    if _bold_share(pages, body) < 0.6:
+        return
+    fonts = {id(c.font): c.font for pd in pages if not pd.ocred for ln in pd.lines for c in ln.chars}
+    for f in fonts.values():
+        f.bold = bool(_BOLD_NAME_RE.search(f.name))
+    for pd in pages:
+        if not pd.ocred:
+            for ln in pd.lines:
+                ln.finish()
+    if _bold_share(pages, body) >= 0.6:
+        for f in fonts.values():
+            f.bold = False
+        for pd in pages:
+            if not pd.ocred:
+                for ln in pd.lines:
+                    ln.finish()
+
+
 def _pdf_lang(pdf) -> str | None:
     try:
         n = R.FPDFCatalog_GetLanguage(pdf.raw, None, 0)
@@ -1430,6 +1466,7 @@ def extract_document(
                 for ln in pd.lines:
                     sizes[round(ln.size * 2) / 2] += len(ln.text)
         body = sizes.most_common(1)[0][0] if sizes else 11.0
+        _unbold_body(datas, body)
 
         for pd in datas:
             if not pd.ocred:

@@ -582,3 +582,36 @@ def test_unmapped_glyphs_are_not_text(tmp_path):
     raw = pdf_heuristic.extract_document(_raw_pdf(tmp_path, content, fonts), use_ocr=False)
     texts = [t for _, t in _kinds(raw)]
     assert texts == ["A short line of ordinary prose."], texts
+
+
+def test_bold_weight_on_every_body_font_is_not_a_heading_signal(tmp_path):
+    """Ghostscript-converted TeX fonts (old arXiv PS->PDF) declare a StemV
+    so large that pdfium reports every font, body included, as bold. Bold
+    then says nothing: a short line between paragraphs, or an equation
+    number on its own line, is not a section header."""
+    ops = []
+    y = 760
+
+    def para(n):
+        nonlocal y
+        for _ in range(n):
+            ops.append(b"BT /F1 11 Tf 72 %d Td (The quick brown fox jumps over the lazy dog while the reader listens on.) Tj ET" % y)
+            y -= 13.5
+        y -= 6
+
+    para(5)
+    ops.append(b"BT /F1 11 Tf 72 %d Td (where f is an arbitrary function. Now consider the transformations) Tj ET" % y)
+    y -= 19.5
+    ops.append(b"BT /F1 11 Tf 500 %d Td (\\(2.8\\)) Tj ET" % y)
+    y -= 19.5
+    para(4)
+    ops.append(b"BT /F1 16 Tf 72 %d Td (A Real Heading) Tj ET" % (y - 10))
+    y -= 40
+    para(4)
+    fonts = {
+        b"F1": b"<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /FontDescriptor 6 0 R >>",
+        b"FD": b"<< /Type /FontDescriptor /FontName /Times-Roman /Flags 34 /FontBBox [0 -250 1000 750] /ItalicAngle 0 /Ascent 750 /Descent -250 /CapHeight 683 /StemV 190 >>",
+    }
+    raw = pdf_heuristic.extract_document(_raw_pdf(tmp_path, b"\n".join(ops), fonts), use_ocr=False)
+    heads = [t for k, t in _kinds(raw) if k == "section-header"]
+    assert heads == ["A Real Heading"], _kinds(raw)
