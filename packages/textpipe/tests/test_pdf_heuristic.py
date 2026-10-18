@@ -672,6 +672,11 @@ def test_unruled_statistical_table_is_silent(tmp_path):
             for x, v in ((220, "11.5 71,950 10,780"), (330, "15.0 200,200 21,240"), (440, "10.6 57,880"), (520, "5,897")):
                 c.drawString(x, y, v)
             y -= 10
+        for k, label in enumerate(["Refundable Child Tax Credit for families", "SNAP and school lunch programs"]):
+            c.drawString(60, y, label + " . . . . . .")  # short leader, figures in their own cells
+            for j, x in enumerate(range(240, 540, 40)):
+                c.drawString(x, y, f"\u2013{1 + k + j / 10:.2f}")
+            y -= 10
         y -= 20
         for k in range(6):  # no leaders, no rules: just a grid of figures
             for j, x in enumerate(range(100, 500, 60)):
@@ -684,6 +689,7 @@ def test_unruled_statistical_table_is_silent(tmp_path):
     raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
     spoken = _spoken(raw)
     assert "37,920" not in spoken and "71,950" not in spoken and "10.2" not in spoken, spoken
+    assert "school lunch" not in spoken and "1.30" not in spoken, spoken
     assert "poverty rate was 11.5 percent" in spoken, spoken
     _assert_numbered_in_order(spoken, 4)
 

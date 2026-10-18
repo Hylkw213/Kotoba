@@ -1335,9 +1335,12 @@ def _leader_rows(pd: _PageData) -> None:
         if dots >= 3 or len(leaders) >= 2 or any(_TRAILING_LEADER_RE.search(l.text) or _LEADER_FIGURES_RE.search(l.text) for l in row):
             toc.update(id(l) for l in row)
             continue
-        tokens = " ".join(l.text for l in row).split()
+        # (leader dots aren't words: a label run into a short leader
+        # "Refundable tax credits . . . . . ." then cells of figures)
+        tokens = [t for t in " ".join(l.text for l in row).split() if not _LEADER_ONLY_RE.match(t)]
         figures = sum(1 for t in tokens if _FIGURE_RE.match(t))
-        if figures >= 3 and figures >= 0.6 * len(tokens):
+        short_leader = any(re.search(r"(?:\s[.·…]){2,}\s*$", l.text) for l in row)
+        if figures >= 3 and (figures >= 0.6 * len(tokens) or short_leader):
             numeric.update(id(l) for l in row)
             continue
         # a contents entry without leaders: the page number alone, far
