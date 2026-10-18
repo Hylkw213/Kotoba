@@ -719,12 +719,17 @@ def _underline(rule, lines: list[_Line]) -> bool:
 
 def _wider_line_between(lines: list[_Line], x0: float, x1: float, top: float, bottom: float) -> bool:
     """Is there a text line between ``top`` and ``bottom`` that overlaps
-    the column x0..x1 but sticks out of it by more than an em? Table cells
-    stay inside their table; running text that crosses it means the rules
-    above and below belong to two separate boxes."""
+    the column x0..x1 but sticks out of it by more than an em, or spans
+    it as a line of prose? Table cells stay inside their table and are
+    short; running text means the rules above and below belong to two
+    separate boxes."""
     for ln in lines:
         if ln.y0 >= top - 1 and ln.y1 <= bottom + 1 and ln.x1 > x0 and ln.x0 < x1:
             if ln.x0 < x0 - ln.size or ln.x1 > x1 + ln.size:
+                return True
+            # a full-width line of prose (tables as wide as the text
+            # column, the paragraph between them just as wide)
+            if ln.x1 - ln.x0 >= 0.9 * (x1 - x0) and _prose_line(ln, ln.size):
                 return True
     return False
 

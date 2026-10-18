@@ -1059,3 +1059,35 @@ def test_japanese_ruby_is_not_read(tmp_path):
     kinds = _kinds(raw)
     texts = [t for k, t in kinds if k == "text"]
     assert len(texts) == 1 and "とたん" not in texts[0] and "こわ" not in texts[0], kinds
+
+
+def test_full_width_prose_between_full_width_tables_is_read(tmp_path):
+    """Full-text-width tables and boxes above and below a paragraph that
+    is exactly as wide as they are: the paragraph is not wider than the
+    "table", but a full-width prose line between two rules still means
+    two separate tables."""
+
+    def draw(c, i):
+        y = _booktabs_wide(c, H - 80)
+        c.setFont("Helvetica", 9.5)
+        for k in range(4):  # as wide as the tables
+            c.drawString(60, y - 30 - 12 * k, f"Line number {k} of a paragraph that keeps going and going for a while, and then it goes on further.")
+        _booktabs_wide(c, y - 100)
+
+    def _booktabs_wide(c, y_top):
+        c.line(60, y_top, 470, y_top)
+        c.setFont("Helvetica", 9)
+        c.drawString(64, y_top - 11, "level")
+        c.drawString(300, y_top - 11, "name")
+        c.line(60, y_top - 15, 470, y_top - 15)
+        y = y_top - 27
+        for r in range(3):
+            c.drawString(64, y, str(r))
+            c.drawString(300, y, f"section-{r}")
+            y -= 12
+        c.line(60, y + 7, 470, y + 7)
+        return y
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    _assert_numbered_in_order(_spoken(raw), 4)
+    assert sum(k == "table" for k, _ in _kinds(raw)) == 2, _kinds(raw)
