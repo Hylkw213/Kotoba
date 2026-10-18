@@ -1088,7 +1088,9 @@ def _classify(pages: list[_PageData], body: float) -> None:
                 # pages are enough (real headings are bigger)
                 repeated = n_pages >= 3 and (rep >= max(2, 0.3 * n_pages) or (rep >= 3 and size <= body * 1.05))
                 small = size < body * 0.9
-                caps = len(text) > 3 and text.upper() == text and any(ch.isalpha() for ch in text)
+                # (a caseless script -- CJK -- is its own upper case: caps
+                # needs real capitals)
+                caps = len(text) > 3 and text.upper() == text and any(ch.isupper() for ch in text)
                 if _PAGE_NUM_RE.match(text) or repeated or small or caps:
                     b.kind = "page-header" if in_top else "page-footer"
                     continue

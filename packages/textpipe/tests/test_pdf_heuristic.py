@@ -1005,3 +1005,28 @@ def test_cjk_line_just_below_a_picture_is_not_a_figure_label(tmp_path):
     raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
     spoken = _spoken(raw)
     assert spoken.startswith("魯鎭的酒店"), _kinds(raw)
+
+
+def test_caseless_script_line_at_the_page_top_is_not_an_all_caps_header(tmp_path):
+    """The running-head test treats a short ALL-CAPS block in the top
+    band as a header. Text in a script without case (Japanese, Chinese)
+    is its own upper case, so a paragraph's first line at the top of a
+    page was dropped as a page header on every page."""
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+
+    pdfmetrics.registerFont(UnicodeCIDFont("HeiseiMin-W3"))
+    first = ["自分は我子ながら少し怖くなった。", "こんなものを背負っていては先が案じられる。", "土塀の続いている屋敷町を西へ下った。"]
+
+    def draw(c, i):
+        c.setFont("HeiseiMin-W3", 12)
+        c.drawString(58, H - 52, first[i])
+        c.setFont("HeiseiMin-W3", 6)  # ruby over the next line breaks the block
+        c.drawString(106, H - 64, "うっち")
+        c.setFont("HeiseiMin-W3", 12)
+        for k in range(10):
+            c.drawString(45, H - 74 - 18 * k, "どこか打遣る所はなかろうかと向うを見ると闇の中に大きな森が見えた。")
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw, pages=3), use_ocr=False)
+    for p in range(3):
+        assert first[p] in _spoken(raw, p), _kinds(raw, p)
