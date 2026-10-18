@@ -1036,11 +1036,20 @@ def _ocr_heading_text(text: str, ratio: float) -> bool:
     return caps or ratio >= 1.5
 
 
+def _place_key(b: _Block, pd: _PageData) -> tuple:
+    x0, y0, x1, y1 = b.bbox
+    return (_norm_rep(b.text), round(y0 / (0.015 * pd.height)), round(x0 / (0.03 * pd.width)))
+
+
 def _classify(pages: list[_PageData], body: float) -> None:
     n_pages = len(pages)
     # running header/footer candidates: short blocks in the page-edge bands
     top_c: Counter[str] = Counter()
     bot_c: Counter[str] = Counter()
+    # designed running heads can sit below the edge band (a banner at
+    # 11% of the page): the same short text in the same place on at
+    # least half the pages
+    place_c: Counter[tuple] = Counter()
     for pd in pages:
         for b in pd.blocks:
             x0, y0, x1, y1 = b.bbox
@@ -1050,6 +1059,8 @@ def _classify(pages: list[_PageData], body: float) -> None:
                 top_c[_norm_rep(b.text)] += 1
             elif y0 >= pd.height * 0.91:
                 bot_c[_norm_rep(b.text)] += 1
+            if y0 <= pd.height * 0.2 or y1 >= pd.height * 0.8:
+                place_c[_place_key(b, pd)] += 1
 
     heading_sizes: Counter[float] = Counter()
     for pd in pages:
@@ -1066,6 +1077,9 @@ def _classify(pages: list[_PageData], body: float) -> None:
             # page header / footer
             in_top = y1 <= pd.height * 0.09
             in_bot = y0 >= pd.height * 0.91
+            if short and n_pages >= 3 and (y0 <= pd.height * 0.2 or y1 >= pd.height * 0.8) and place_c[_place_key(b, pd)] >= max(3, 0.5 * n_pages):
+                b.kind = "page-header" if y0 <= pd.height * 0.2 else "page-footer"
+                continue
             if short and (in_top or in_bot):
                 rep = (top_c if in_top else bot_c)[_norm_rep(text)]
                 # a running head that changes per section (the chapter or

@@ -959,3 +959,26 @@ def test_ocr_heading_noise(tmp_path):
     raw = pdf_heuristic.extract_document(str(scan), use_ocr=True)
     heads = [t for k, t in _kinds(raw) if k == "section-header"]
     assert len(heads) == 2 and heads[0] == "AUTHOR'S NOTE" and heads[1].startswith("CHAPTER"), _kinds(raw)
+
+
+def test_running_head_below_the_edge_band_is_a_page_header(tmp_path):
+    """A designed running head (a big bold banner title and page number)
+    sitting at 11% of the page height -- below the 9% edge band -- that
+    repeats in the same place on every page is a page header, not a
+    heading and a chapter on every page."""
+
+    def draw(c, i):
+        c.setFont("Helvetica-Bold", 18)
+        c.drawString(55, H - 88, "How do users interact on Wikipedia?")
+        c.drawRightString(W - 40, H - 88, f"{i + 1:02d}")
+        _numbered_lines(c, 55, H - 130, size=10)
+        if i == 2:
+            c.setFont("Helvetica-Bold", 14)
+            c.drawString(55, H - 260, "Sites of Interaction")
+            _numbered_lines(c, 55, H - 290, size=10)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw, pages=6), use_ocr=False)
+    for p in range(6):
+        kinds = _kinds(raw, p)
+        assert ("page-header", "How do users interact on Wikipedia?") in kinds, kinds
+    assert ("section-header", "Sites of Interaction") in _kinds(raw, 2)
