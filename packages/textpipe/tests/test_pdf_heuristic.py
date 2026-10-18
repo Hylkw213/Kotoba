@@ -1109,3 +1109,27 @@ def test_blank_page_placeholder_in_a_citation_is_not_a_leader(tmp_path):
     raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
     spoken = _spoken(raw)
     assert "595 U. S." in spoken and "600 U. S." in spoken, _kinds(raw)
+
+
+def test_word_table_ruled_per_column_stays_a_table(tmp_path):
+    """Word draws cell borders per cell, so a two-column table's rules
+    group into one "table" per column, each holding a single column of
+    words. Those columns are a table, not boxes of text."""
+
+    def draw(c, i):
+        _numbered_lines(c, 72, H - 60, n=4, size=10)
+        c.setFont("Helvetica", 10)
+        names = ["Jose Armando Rosas", "Luis Alberto Gonzalez", "Julio Cesar Muniz", "Antonia Mascorro", "Juana Garcia Zavala"]
+        schools = ["Preparatoria de San Jose", "Preparatoria Numero Ocho", "Escuela Preparatoria Jalisco", "Preparatoria de Zapotlanejo", "Preparatoria de Tonala"]
+        y = H - 150
+        for k in range(6):
+            c.line(85, y + 12, 258, y + 12)
+            c.line(262, y + 12, 526, y + 12)
+            if k < 5:
+                c.drawString(90, y, names[k])
+                c.drawString(266, y, schools[k])
+            y -= 20
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    spoken = _spoken(raw)
+    assert "Mascorro" not in spoken and "Zapotlanejo" not in spoken, _kinds(raw)

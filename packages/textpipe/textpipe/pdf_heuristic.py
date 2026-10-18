@@ -1405,6 +1405,20 @@ def _prose_line(ln: _Line, body: float, min_len: int = 50) -> bool:
     return sum(ch.isalpha() for ch in ink) >= 0.7 * len(ink)
 
 
+def _beside_another_table(bb, tables) -> bool:
+    """Word draws cell borders per cell, so a multi-column table's rules
+    group into one region per column: such a column sits right beside
+    another ruled region covering the same rows."""
+    for o in tables:
+        if o is bb:
+            continue
+        overlap = min(bb[3], o[3]) - max(bb[1], o[1])
+        gap = max(o[0] - bb[2], bb[0] - o[2])
+        if overlap >= 0.5 * min(bb[3] - bb[1], o[3] - o[1]) and gap <= 12:
+            return True
+    return False
+
+
 def _text_box(inner: list[_Line]) -> bool:
     """Ruled lines around a single column of words (a Word layout table
     used as a frame, a boxed outline, pseudo-code between rules): no row
@@ -1498,7 +1512,7 @@ def _region_blocks(pd: _PageData, body: float) -> None:
         prose = sum(_wlen(l.text) for l in inner if _prose_line(l, body))
         if prose >= 300 and prose >= 0.5 * sum(_wlen(l.text) for l in inner):
             continue
-        if _text_box(inner):
+        if _text_box(inner) and not _beside_another_table(bb, pd.tables):
             continue
         for ln in inner:
             ln.absorbed = True
