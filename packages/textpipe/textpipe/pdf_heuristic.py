@@ -1498,6 +1498,32 @@ def _region_blocks(pd: _PageData, body: float) -> None:
     pd.region_blocks = regions  # type: ignore[attr-defined]
 
 
+_KANA_RE = re.compile(r"^[\u3040-\u30ff\u31f0-\u31ffー・\s]+$")
+
+
+def _drop_ruby(lines: list[_Line]) -> list[_Line]:
+    """Japanese ruby (furigana): a run of small kana set just above a line
+    of text, within its extent, glossing the kanji below. It repeats the
+    reading, and read aloud it is stray syllables between the lines."""
+    out = []
+    for ln in lines:
+        if _KANA_RE.match(ln.text):
+            for m in lines:
+                if (
+                    m is not ln
+                    and m.size >= 1.5 * ln.size
+                    and -0.5 * ln.size <= m.y0 - ln.y1 <= 0.8 * ln.size
+                    and ln.x0 >= m.x0 - 2
+                    and ln.x1 <= m.x1 + 2
+                ):
+                    break
+            else:
+                out.append(ln)
+            continue
+        out.append(ln)
+    return out
+
+
 def _bold_share(pages: list[_PageData], body: float) -> float:
     bold = total = 0
     for pd in pages:
@@ -1651,6 +1677,7 @@ def extract_document(
             if not pd.ocred:
                 _region_blocks(pd, body)
                 pd.lines = _merge_visual_lines([ln for ln in pd.lines if not ln.absorbed])
+                pd.lines = _drop_ruby(pd.lines)
                 _leader_rows(pd)
             else:
                 pd.region_blocks = []  # type: ignore[attr-defined]

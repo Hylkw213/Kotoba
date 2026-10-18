@@ -1030,3 +1030,32 @@ def test_caseless_script_line_at_the_page_top_is_not_an_all_caps_header(tmp_path
     raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw, pages=3), use_ocr=False)
     for p in range(3):
         assert first[p] in _spoken(raw, p), _kinds(raw, p)
+
+
+def test_japanese_ruby_is_not_read(tmp_path):
+    """Furigana (ruby): small kana set just above the kanji they gloss.
+    They repeat the reading of the line below; read aloud they came out as
+    stray syllables between the lines ("to ta n") and split paragraphs."""
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+
+    pdfmetrics.registerFont(UnicodeCIDFont("HeiseiMin-W3"))
+    lines = [
+        "自分は我子ながら少し怖くなった。こんなものを背負っていては、",
+        "この先どうなるか分らない。と考え出す途端に、背中で声がした。",
+        "子供は返事をしなかった。ただ御父さん、重いかいと聞いた。",
+    ]
+
+    def draw(c, i):
+        y = H - 80
+        for k, t in enumerate(lines):
+            c.setFont("HeiseiMin-W3", 12)
+            c.drawString(50, y, t)
+            c.setFont("HeiseiMin-W3", 6)
+            c.drawString(50 + 12 * (5 + k), y + 11, "こわ" if k == 0 else "とたん" if k == 1 else "おとっ")
+            y -= 18
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    kinds = _kinds(raw)
+    texts = [t for k, t in kinds if k == "text"]
+    assert len(texts) == 1 and "とたん" not in texts[0] and "こわ" not in texts[0], kinds
