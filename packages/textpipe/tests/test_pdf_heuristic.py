@@ -1139,3 +1139,33 @@ def test_word_table_ruled_per_column_stays_a_table(tmp_path):
     raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
     spoken = _spoken(raw)
     assert "Mascorro" not in spoken and "Zapotlanejo" not in spoken, _kinds(raw)
+
+
+def test_ruled_pseudo_code_box_with_inline_math_is_read(tmp_path):
+    """An algorithm box (ruled like booktabs) holds one column of steps;
+    inline sub/superscripts split some steps into fragments on the same
+    row, which aren't table cells -- the steps are read."""
+
+    def draw(c, i):
+        _numbered_lines(c, 72, H - 60, n=4, size=10)
+        y = H - 150
+        c.line(100, y + 14, 490, y + 14)
+        c.setFont("Helvetica", 10)
+        c.drawString(104, y + 2, "Algorithm 1: Adam, our proposed algorithm for stochastic optimization.")
+        c.line(100, y - 3, 490, y - 3)
+        steps = ["Require: a stepsize for the update", "Require: exponential decay rates for the moment estimates", "m", "v", "while the parameters have not converged do", "update the biased first moment estimate", "end while"]
+        y -= 16
+        for k, t in enumerate(steps):
+            c.setFont("Helvetica", 10)
+            c.drawString(110, y, t)
+            if t in ("m", "v"):
+                c.setFont("Helvetica", 7)
+                c.drawString(117, y - 3, "0")
+                c.setFont("Helvetica", 10)
+                c.drawString(124, y, "<- 0 (Initialize the moment vector)")
+            y -= 13
+        c.line(100, y + 6, 490, y + 6)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    spoken = _spoken(raw)
+    assert "exponential decay rates" in spoken and "biased first moment" in spoken, _kinds(raw)

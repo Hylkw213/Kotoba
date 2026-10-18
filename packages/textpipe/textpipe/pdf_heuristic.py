@@ -1433,7 +1433,13 @@ def _text_box(inner: list[_Line]) -> bool:
             rows[-1].append(ln)
         else:
             rows.append([ln])
-    if len(rows) < 3 or sum(1 for r in rows if len(r) > 1) > 0.15 * len(rows):
+    def cells(r: list[_Line]) -> bool:
+        # two cells: separated by a gutter (sub/superscript fragments of
+        # inline math sit right next to each other)
+        r = sorted(r, key=lambda l: l.x0)
+        return any(b.x0 - a.x1 >= 2 * max(a.size, b.size) for a, b in zip(r, r[1:]))
+
+    if len(rows) < 3 or sum(1 for r in rows if cells(r)) > 0.15 * len(rows):
         return False
     ink = [ch for l in inner for ch in l.text if not ch.isspace()]
     return bool(ink) and sum(ch.isalpha() for ch in ink) >= 0.7 * len(ink)
