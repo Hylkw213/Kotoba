@@ -898,3 +898,59 @@ def test_page_frame_around_narrow_columns_is_not_a_figure(tmp_path):
     raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
     spoken = _spoken(raw)
     assert len(spoken.split()) >= 200, _kinds(raw)
+
+
+def test_ocr_heading_noise(tmp_path):
+    """OCR type size is a word-box estimate that swings +-20% with
+    capitals and descenders, so on scans a short dialogue line, a table
+    label or a place name a little bigger than the body became a heading
+    (a 1967 NASA scan: 44 chapters, the old backend 2), as did OCR
+    garbage. Slightly bigger OCR lines need capitals to be headings, and
+    any OCR heading must be made of word-like tokens. Clear headings stay."""
+    pytest.importorskip("pytesseract")
+    import shutil
+
+    if not shutil.which("tesseract"):
+        pytest.skip("tesseract not installed")
+    import pypdfium2 as pdfium
+
+    def draw(c, i):
+        y = H - 90
+
+        def para(n):
+            nonlocal y
+            c.setFont("Times-Roman", 11)
+            for _ in range(n):
+                c.drawString(72, y, "The Time Traveller paused, and the fire flickered in the grate behind him.")
+                y -= 14
+            y -= 14
+
+        def line(t, size, x=72):
+            nonlocal y
+            c.setFont("Times-Roman", size)
+            c.drawString(x, y, t)
+            y -= size * 1.6
+
+        line("AUTHOR'S NOTE", 14, 230)
+        para(4)
+        line("“But why, Tuppence?”", 13.5)
+        para(3)
+        line("Group 1", 12)
+        para(3)
+        line("West Virginia", 12)
+        para(3)
+        line("2N BT N VR A", 20)
+        para(3)
+        line("CHAPTER II", 20, 240)
+        para(3)
+
+    text_pdf = _pdf(tmp_path, draw, name="text.pdf")
+    doc = pdfium.PdfDocument(text_pdf)
+    img = doc[0].render(scale=200 / 72, grayscale=True).to_pil()
+    doc.close()
+    scan = tmp_path / "scan.pdf"
+    img.save(scan, resolution=200.0)
+
+    raw = pdf_heuristic.extract_document(str(scan), use_ocr=True)
+    heads = [t for k, t in _kinds(raw) if k == "section-header"]
+    assert len(heads) == 2 and heads[0] == "AUTHOR'S NOTE" and heads[1].startswith("CHAPTER"), _kinds(raw)

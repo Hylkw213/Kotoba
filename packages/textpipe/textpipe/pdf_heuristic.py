@@ -1001,6 +1001,36 @@ def _text_words(b: _Block) -> int:
     return n
 
 
+_WORDLIKE_RE = re.compile(r"^(?:\d{1,4}[.)]?|[IVXLC]{1,6}\.?|[A-ZÀ-Þ]?[a-zß-ÿ]+(?:['’][a-z]{1,2})?|[A-ZÀ-Þ]+(?:['’][A-Z]{1,2})?)$")
+_VOWEL_RE = re.compile(r"[aeiouyäöüéèêàâîôûáíóúAEIOUYÄÖÜÉÈÊÀÂÎÔÛÁÍÓÚ]")
+
+
+def _ocr_heading_text(text: str, ratio: float) -> bool:
+    """Can this OCR'd line be a heading? OCR type size is estimated from
+    word boxes and swings +-20% with capitals and descenders: a line only
+    a little bigger than the body must be in capitals ("AUTHOR'S NOTE",
+    a poem title), and every OCR heading must be made of word-like tokens
+    (not "2N BT N VR A" or "WwwhNdNoNoN" read off a smudge or a stamp)."""
+    if text[:1] in "\"“”„«»‘'":
+        return False  # a line of dialogue
+    tokens = [t.strip(".,;:!?'’\"“”()[]-–—*") for t in text.split()]
+    tokens = [t for t in tokens if t]
+    if not tokens:
+        return False
+
+    def wordlike(t: str) -> bool:
+        if not _WORDLIKE_RE.match(t):
+            return False
+        t = re.sub(r"['’]", "", t)
+        return not t.isalpha() or len(t) == 1 and t in "AaIiOo" or (len(t) > 1 and bool(_VOWEL_RE.search(t)))
+
+    if sum(wordlike(t) for t in tokens) < 0.8 * len(tokens):
+        return False
+    letters = [ch for ch in text if ch.isalpha()]
+    caps = bool(letters) and sum(ch.isupper() for ch in letters) >= 0.8 * len(letters)
+    return caps or ratio >= 1.5
+
+
 def _classify(pages: list[_PageData], body: float) -> None:
     n_pages = len(pages)
     # running header/footer candidates: short blocks in the page-edge bands
@@ -1120,7 +1150,9 @@ def _classify(pages: list[_PageData], body: float) -> None:
                     and sum(ch.isalpha() for ch in m.group(1)) >= 4
                     and m.group(1).upper() == m.group(1)
                 )
-                if ratio >= 1.15 or numbered_caps or (b.bold and not run_in and ratio >= 0.95 and not ends_sentence and len(text) <= 100):
+                if pd.ocred and not _ocr_heading_text(text, ratio):
+                    pass
+                elif ratio >= 1.15 or numbered_caps or (b.bold and not run_in and ratio >= 0.95 and not ends_sentence and len(text) <= 100):
                     b.kind = "section-header"
                     heading_sizes[round(size * 2) / 2] += 1
                     continue
