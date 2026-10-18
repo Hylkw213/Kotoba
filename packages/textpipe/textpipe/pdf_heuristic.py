@@ -1523,7 +1523,7 @@ def _region_blocks(pd: _PageData, body: float) -> None:
             continue
         # a ruled cell holding a paragraph (one row of a one-column table
         # of prose cells, split off by its full-width neighbours)
-        if prose >= 100 and prose >= 0.8 * sum(_wlen(l.text) for l in inner):
+        if prose >= 50 and prose >= 0.75 * sum(_wlen(l.text) for l in inner):
             continue
         if _text_box(inner) and not _beside_another_table(bb, pd.tables):
             continue

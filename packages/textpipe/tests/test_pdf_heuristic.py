@@ -1193,6 +1193,15 @@ def test_single_column_table_of_prose_cells_is_read(tmp_path):
             c.line(72, y + 8, 500, y + 8)
             y -= 8
 
+        # a one-line cell under a header cell (IAL1 row)
+        c.setFont("Helvetica", 9)
+        c.drawString(230, y - 6, "Identity Assurance Level")
+        c.line(72, y - 10, 500, y - 10)
+        c.setFont("Times-Roman", 11)
+        c.drawString(76, y - 24, "IAL1: At IAL1, attributes, if any, are self-asserted or treated as self-asserted.")
+        c.line(72, y - 30, 500, y - 30)
+
     raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
     spoken = _spoken(raw)
     assert all(f"FAL{k}:" in spoken for k in (1, 2, 3)), _kinds(raw)
+    assert "IAL1: At IAL1" in spoken, _kinds(raw)
