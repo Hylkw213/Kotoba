@@ -1044,8 +1044,9 @@ def _ocr_heading_text(text: str, ratio: float) -> bool:
 
 
 def _place_key(b: _Block, pd: _PageData) -> tuple:
+    # (no x: verso and recto pages mirror the running head left/right)
     x0, y0, x1, y1 = b.bbox
-    return (_norm_rep(b.text), round(y0 / (0.015 * pd.height)), round(x0 / (0.03 * pd.width)))
+    return (_norm_rep(b.text), round(y0 / (0.015 * pd.height)))
 
 
 def _classify(pages: list[_PageData], body: float) -> None:

@@ -969,7 +969,8 @@ def test_running_head_below_the_edge_band_is_a_page_header(tmp_path):
 
     def draw(c, i):
         c.setFont("Helvetica-Bold", 18)
-        c.drawString(55, H - 88, "How do users interact on Wikipedia?")
+        x = (55, 120, 160)[i % 3]  # shifted from page to page
+        c.drawString(x, H - 88, "How do users interact on Wikipedia?")
         c.drawRightString(W - 40, H - 88, f"{i + 1:02d}")
         _numbered_lines(c, 55, H - 130, size=10)
         if i == 2:
@@ -977,8 +978,8 @@ def test_running_head_below_the_edge_band_is_a_page_header(tmp_path):
             c.drawString(55, H - 260, "Sites of Interaction")
             _numbered_lines(c, 55, H - 290, size=10)
 
-    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw, pages=6), use_ocr=False)
-    for p in range(6):
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw, pages=8), use_ocr=False)
+    for p in range(8):
         kinds = _kinds(raw, p)
         assert ("page-header", "How do users interact on Wikipedia?") in kinds, kinds
     assert ("section-header", "Sites of Interaction") in _kinds(raw, 2)
