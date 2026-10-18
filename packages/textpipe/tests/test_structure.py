@@ -200,3 +200,25 @@ def test_from_toc_box_ref_lookahead_still_used_when_in_order():
     )
     seeds = from_toc(raw)
     assert [s.box_ref for s in seeds] == [(1, 0), (1, 2)]
+
+
+def test_heading_title_drops_superscript_markers():
+    """A footnote marker on a heading is wrapped in superscript sentinels
+    by extraction; it must not reach the chapter title (it showed as
+    private-use glyphs: "XIII.\\ue000[~ 2]\\ue001")."""
+    from textpipe.extract import SUPERSCRIPT_END, SUPERSCRIPT_START
+
+    raw = RawDocument(
+        page_count=1,
+        pages=[
+            Page(
+                page_number=0,
+                width=600,
+                height=800,
+                boxes=[_box("section-header", f"XIII.{SUPERSCRIPT_START}[~ 2]{SUPERSCRIPT_END}", max_fontsize=16, header_level=1)],
+            )
+        ],
+        toc=[],
+        metadata={},
+    )
+    assert [s.title for s in from_heading_boxes(raw)] == ["XIII."]

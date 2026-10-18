@@ -26,6 +26,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from .clean import strip_superscript_markers
 from .extract import Box, RawDocument, modal_font_size
 
 _NUMBER_WORDS = (
@@ -191,7 +192,7 @@ def from_heading_boxes(raw: RawDocument) -> list[ChapterSeed]:
                 continue
             if box.boxclass not in ("title", "section-header"):
                 continue
-            text = box.raw_text.strip()
+            text = strip_superscript_markers(box.raw_text).strip()
             if not text:
                 continue
             if _looks_like_body_fragment(text):
@@ -218,7 +219,7 @@ def from_font_clustering(raw: RawDocument) -> list[ChapterSeed]:
         for bi, box in enumerate(page.boxes):
             if box.role != "speak" or box.boxclass != "text":
                 continue
-            text = box.raw_text.strip()
+            text = strip_superscript_markers(box.raw_text).strip()
             if not text or len(text) > 80 or len(box.lines) > 2:
                 continue
             big_font = bool(box.max_fontsize and box.max_fontsize >= threshold)
