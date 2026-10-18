@@ -608,13 +608,18 @@ def test_bold_weight_on_every_body_font_is_not_a_heading_signal(tmp_path):
     ops.append(b"BT /F1 16 Tf 72 %d Td (A Real Heading) Tj ET" % (y - 10))
     y -= 40
     para(4)
+    # a TeX bold font (CMBX) at body size is still a bold heading
+    ops.append(b"BT /F2 11 Tf 72 %d Td (2. General idea) Tj ET" % (y - 6))
+    y -= 26
+    para(4)
     fonts = {
-        b"F1": b"<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /FontDescriptor 6 0 R >>",
+        b"F1": b"<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /FontDescriptor 7 0 R >>",
+        b"F2": b"<< /Type /Font /Subtype /Type1 /BaseFont /CMBX10 /FontDescriptor 7 0 R >>",
         b"FD": b"<< /Type /FontDescriptor /FontName /Times-Roman /Flags 34 /FontBBox [0 -250 1000 750] /ItalicAngle 0 /Ascent 750 /Descent -250 /CapHeight 683 /StemV 190 >>",
     }
     raw = pdf_heuristic.extract_document(_raw_pdf(tmp_path, b"\n".join(ops), fonts), use_ocr=False)
     heads = [t for k, t in _kinds(raw) if k == "section-header"]
-    assert heads == ["A Real Heading"], _kinds(raw)
+    assert heads == ["A Real Heading", "2. General idea"], _kinds(raw)
 
 
 def test_indented_list_item_with_inline_math_is_read(tmp_path):

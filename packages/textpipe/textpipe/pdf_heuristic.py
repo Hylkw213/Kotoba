@@ -89,7 +89,12 @@ _FIGURE_RE = re.compile(
     r"^[(\[]?[-–−+±]?[$€£¥]?\d[\d,.]*%?[)\]]?[*†‡¹²³⁴⁵]?$|^[-–—]$|^\(?(?:N|NA|X|Z|B|S|D)\)?$"
 )
 _EQ_NUMBER_RE = re.compile(r"\(\d{1,3}[a-z]?\)$")
-_BOLD_NAME_RE = re.compile(r"bold|black|heavy|semibold|demi|-medi|medium|-bd\b|,bold", re.IGNORECASE)
+_BOLD_NAME_RE = re.compile(
+    # TeX's bold fonts are named by Berry codes: CMBX10, CMB10, CMSSBX10,
+    # EC "SFBX1200", "SFSX1440"
+    r"bold|black|heavy|semibold|demi|-medi|medium|-bd\b|,bold|^(?:cmbx|cmb\d|cmssbx|cmbxsl|cmbxti|sfbx|sfsx|sfbi|eubx)",
+    re.IGNORECASE,
+)
 _ITALIC_NAME_RE = re.compile(r"italic|oblique|-it\b|-ital", re.IGNORECASE)
 _MONO_NAME_RE = re.compile(r"mono|courier|consol|tt\d|sftt|cmtt", re.IGNORECASE)
 
