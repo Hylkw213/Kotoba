@@ -4,9 +4,9 @@ Date: 2026-10-16
 
 ## Status
 
-Proposed. Decided by the owner in a design interview on 2026-10-16;
-nothing is published yet (ADR 26's publish guard). Accept when the first
-release goes out.
+Accepted (2026-10-18). Decided by the owner in a design interview on
+2026-10-16 and accepted with the release go on 2026-10-18 (ADR 26's
+publish guard passes). The owner performs the publishing steps.
 
 ## Context
 

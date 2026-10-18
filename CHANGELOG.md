@@ -2,6 +2,19 @@
 
 Notable changes, kept by hand. Newest entry first.
 
+## 2026-10-18 — second PDF corpus run; ADRs 26 and 27 accepted
+
+- 51 more real-world PDFs (about 30 producers, nine languages incl.
+  Chinese and Japanese) through old vs new PDF extraction; the 16
+  native-text regressions and one crash it found are fixed with tested,
+  general rules (running heads, unruled statistical tables, contents
+  pages, magazine columns and frames, pseudo-code boxes, CJK prose,
+  Ghostscript all-bold fonts, ruby). The four PDF goldens are unchanged.
+- The api image builds lxml from source against Debian's libxml2, so no
+  statically linked GNU libiconv (LGPL) ships; EPUB output is identical.
+- ADRs 26 and 27 accepted: the release can go out once the owner makes
+  the repo and images public and creates the AUR account.
+
 ## 2026-10-17 — textpipe: PyMuPDF and EbookLib replaced (no AGPL left)
 
 - PDF extraction now runs on pypdfium2 + Kotoba's own layout heuristics

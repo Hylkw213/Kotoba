@@ -4,10 +4,11 @@ Date: 2026-10-16
 
 ## Status
 
-Proposed. The license choice and the "nothing published until PyMuPDF
-is gone" rule were decided by the owner in a design interview on
-2026-10-16. The spike's outcome is recorded below (2026-10-17); the
-owner accepts or rejects this ADR.
+Accepted (2026-10-18). The license choice and the "nothing published
+until PyMuPDF is gone" rule were decided by the owner in a design
+interview on 2026-10-16; the spike's outcome (2026-10-17) and the second
+corpus run (2026-10-18) are recorded below, and the owner accepted the
+release go on 2026-10-18.
 
 ## Context
 
@@ -101,6 +102,21 @@ gaps" below. It is 3-13x faster at ~1/4 of the memory. Because every
 fresh PDF producer turned up at least one new page-object pattern, **a
 second, larger corpus run (~50 PDFs) is required before the first public
 release.**
+
+**The second corpus run (2026-10-18)** covered 51 new PDFs from about 30
+producer families (pdfTeX/XeLaTeX/LuaTeX, Ghostscript, Distiller,
+InDesign, Word, LibreOffice, Google Docs, Chromium, Prince, Scribus,
+Publisher, Quartz, Paper Capture, scans) in nine languages including
+Chinese and Japanese. Before fixes, 16 of the 44 native-text PDFs read
+worse than the old backend (6 severely) and one crashed (the old backend
+crashes on it too); all were fixed with general, tested rules (27
+commits), and the four PDF goldens stayed unchanged. After the fixes no
+native-text document in either corpus speaks less than the old backend
+except the judgement calls in `docs/known-gaps-pdf.md`; extraction is
+3-25x faster at a quarter to half the memory. The owner accepted this as
+the release go. New producers will still surface new patterns, so
+user-reported PDFs should keep feeding a regression set; that is not a
+release blocker.
 
 ### The other two in-process license problems
 

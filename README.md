@@ -57,10 +57,8 @@ newgrp docker          # or log out and back in
 
 **Download**: the `.AppImage` (any distro) or `.deb` (Debian/Ubuntu)
 from [GitHub Releases](https://github.com/Hylkw213/Kotoba/releases) —
-*not published yet: the AGPL dependencies are gone, but a second PDF
-regression corpus has to pass before the first release (see
-`docs/architecture/decisions/0026-polyform-noncommercial-drop-pymupdf.md`
-and `0027-distribute-via-the-aur.md`)*.
+*the first release (0.2.0) is being prepared; see
+`docs/architecture/decisions/0027-distribute-via-the-aur.md`*.
 
 **Open Kotoba.** The first launch pulls the app's Docker images (a few GB
 on CPU, more with an AMD GPU) and can take a few minutes; after that it
