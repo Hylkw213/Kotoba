@@ -1169,3 +1169,30 @@ def test_ruled_pseudo_code_box_with_inline_math_is_read(tmp_path):
     raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
     spoken = _spoken(raw)
     assert "exponential decay rates" in spoken and "biased first moment" in spoken, _kinds(raw)
+
+
+def test_single_column_table_of_prose_cells_is_read(tmp_path):
+    """A Word table of one column whose cells are short paragraphs
+    (NIST's "Federation Assurance Level" table), each cell ruled off: the
+    paragraphs are read."""
+
+    def draw(c, i):
+        _numbered_lines(c, 72, H - 60, n=4, size=10)
+        y = H - 150
+        c.setFont("Times-Roman", 11)
+        cells = [
+            ["FAL1: FAL1 permits the relying party to receive a bearer assertion from an identity provider.", "The provider must sign the assertion."],
+            ["FAL2: FAL2 adds the requirement that the assertion be encrypted", "so that the relying party is the only party that can decrypt it."],
+            ["FAL3: FAL3 requires the subscriber to present proof of possession of a cryptographic key", "referenced in the assertion."],
+        ]
+        c.line(72, y + 14, 500, y + 14)
+        for cell in cells:
+            for t in cell:
+                c.drawString(76, y, t)
+                y -= 13
+            c.line(72, y + 8, 500, y + 8)
+            y -= 8
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    spoken = _spoken(raw)
+    assert all(f"FAL{k}:" in spoken for k in (1, 2, 3)), _kinds(raw)
