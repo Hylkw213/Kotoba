@@ -74,16 +74,18 @@ _FOOTNOTE_MARKER_RE = re.compile(r"^(?:[∗*†‡§¶‖#]|\d{1,3}(?=\s*[A-Za-z
 _PAGE_NUM_RE = re.compile(r"^(?:page\s+)?(?:\d{1,4}|[ivxlcdm]{1,7})(?:\s*(?:of|/)\s*\d{1,4})?$|^-\s*\d+\s*-$", re.IGNORECASE)
 _MATH_FONT_RE = re.compile(r"^(?:CMMI|CMSY|CMEX|MSAM|MSBM|EUFM|EUSM|RSFS|STIXMath|CambriaMath|LatinModernMath|.*Math)", re.IGNORECASE)
 _NUMBERED_CAPS_RE = re.compile(r"^(?:\d{1,2}(?:\.\d{1,2}){0,3}\.?|[IVXL]{1,5}\.|[A-Z]\.)\s+(\S.*)$")
-_LEADER_ONLY_RE = re.compile(r"^[.·…‧∙_ ]+$")
+# leaders are dots; a short run of underscores is a blank to fill in
+# ("595 U. S. ___ (2022)"), only a long one is a leader
+_LEADER_ONLY_RE = re.compile(r"^(?:[.·…‧∙ _]*[.·…‧∙][.·…‧∙ _]*|[_ ]*_{6,}[_ ]*)$")
 _TRAILING_LEADER_RE = re.compile(
     # a dot run then a page number; a long dot run alone; or (pdfium's
     # order for some Word TOCs) a page number then dots. A prose ellipsis
     # ("... que toi au monde...") is not a leader.
-    r"(?:[.·…‧∙_]\s?){4,}\s*(?:\d{1,4}|[ivxlcdm]{1,7})\s*$|(?:[.·…‧∙_]\s?){8,}$|^\s*(?:\d{1,4}|[ivxlcdm]{1,7})\s*(?:[.·…‧∙_]\s?){3,}$",
+    r"(?:[.·…‧∙]\s?){4,}\s*(?:\d{1,4}|[ivxlcdm]{1,7})\s*$|_{6,}\s*(?:\d{1,4}|[ivxlcdm]{1,7})\s*$|(?:[.·…‧∙_]\s?){8,}$|^\s*(?:\d{1,4}|[ivxlcdm]{1,7})\s*(?:[.·…‧∙]\s?){3,}$",
     re.IGNORECASE,
 )
 # a row label run into leader dots, then figures ("2022. . . . . 330,100")
-_LEADER_FIGURES_RE = re.compile(r"(?:[.·…‧∙_]\s?){4,}\s*[-–−(]?\$?\d")
+_LEADER_FIGURES_RE = re.compile(r"(?:[.·…‧∙]\s?){4,}\s*[-–−(]?\$?\d")
 # a table cell holding a figure: 330,100  11.5  (4.2)  -3%  $12  N  (X)  --
 _FIGURE_RE = re.compile(
     r"^[(\[]?[-–−+±]?[$€£¥]?\d[\d,.]*%?[)\]]?[*†‡¹²³⁴⁵]?$|^[-–—]$|^\(?(?:N|NA|X|Z|B|S|D)\)?$"

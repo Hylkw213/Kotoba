@@ -1091,3 +1091,20 @@ def test_full_width_prose_between_full_width_tables_is_read(tmp_path):
     raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
     _assert_numbered_in_order(_spoken(raw), 4)
     assert sum(k == "table" for k, _ in _kinds(raw)) == 2, _kinds(raw)
+
+
+def test_blank_page_placeholder_in_a_citation_is_not_a_leader(tmp_path):
+    """US reports cite forthcoming volumes with a blank page number:
+    "595 U. S. ___ (2022)". Three underscores then a figure looked like a
+    leader row ("Chapter ____ 12") and the line was silenced."""
+
+    def draw(c, i):
+        c.setFont("Times-Roman", 11)
+        c.drawString(72, H - 80, "We granted certiorari to review the Tenth Circuit's dispo-")
+        c.drawString(72, H - 93, "sition. 595 U. S. ___ (2022).")
+        c.drawString(72, H - 115, "Cite as: 600 U. S. ____ (2023)")
+        _numbered_lines(c, 72, H - 140, n=4, size=11)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    spoken = _spoken(raw)
+    assert "595 U. S." in spoken and "600 U. S." in spoken, _kinds(raw)
