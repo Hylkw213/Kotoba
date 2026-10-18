@@ -21,7 +21,9 @@ pytesseract + our own layout heuristics) can replace them at the
 
 *Update (2026-10-17): a 20-document real-world corpus found regressions on 8
 of its 14 native-text PDFs. 3 of them were severe, and all are now fixed; see "Corpus
-regression run" below. The verdict below is the original spike's verdict.*
+regression run" below. A second, 51-document corpus with ~30 new producers
+found 17 more (6 severe, one an import crash shared with the old backend); all fixed, see "Second corpus
+run". The verdict below is the original spike's verdict.*
 
 | Bar (set by the user) | Result |
 |---|---|
@@ -554,6 +556,235 @@ a lot: rotated pages, RTL, scans with junk covers, column order. My
 recommendation is **go**, with open item 1 tracked as follow-up. A second,
 larger corpus is advisable before deleting the old path, because every
 fresh producer found at least one new page-object pattern.
+
+## Second corpus run (2026-10-17)
+
+The first run found a new page-object pattern with every producer, so a
+second, larger corpus was run before release: **51 PDFs, none from the
+first corpus**, picked for producer diversity (~30 distinct /Producer
+and /Creator families) and content. Same method as the first run: both
+backends (the old one from a frozen checkout of `main`, still on
+pymupdf4llm) through the full `pipeline.run` with default options,
+spoken text compared word by word (character by character for Chinese
+and Japanese, which have no spaces), every non-trivial difference
+triaged by rendering the page. Native books were cut to their first 60
+pages, scans to 15. The corpus, its manifest (source URL and license per
+file) and the scripts live outside the repo and are not committed.
+
+**Coverage.** Producers: pdfTeX (NIPS, ACM, IEEEtran, acmart, amsart,
+a thesis via arXiv's GenPDF), XeLaTeX/xdvipdfmx, LuaTeX, Ghostscript
+(1990s arXiv dvips), Acrobat Distiller (from PScript5, FrameMaker,
+Arbortext), PDFlib (EU Official Journal), iText (US Federal Register),
+Antenna House (IRS), GPO, InDesign (CS and 18), Acrobat Pro, Word 2013 /
+2016 / 365, LibreOffice 7, OpenOffice 2, Google Docs, Skia/Chromium
+(Wikisource), Prince (Pressbooks), Scribus, Microsoft Publisher, Bullzip,
+PStill (text as outlines), Quartz, Adobe Paper Capture, Pdf.Capture, an
+Internet Archive scan and an image-only scan. Content: novels and stories,
+a play, verse, US/UK/EU legal and government texts with unruled tables,
+a three-column Federal Register rule, manuals with callouts, magazines
+and a newsletter, an OER textbook, theses, non-fiction with endnotes,
+and Spanish, Italian, Dutch, German, Russian, Greek, Chinese and
+Japanese, including vertical Japanese (tategaki) with ruby. No
+Calibre, Pages or WeasyPrint PDF with clear rights turned up, and no
+native PDF with a scrambled content stream.
+
+### Result per document
+
+"Sim" is the similarity of old vs new spoken text, before (backend as of
+768730e) → after this run's fixes. Chapters are old/new; "ch" marks
+character counts (CJK).
+
+| document | producer | pages | chapters | spoken old / new | sim before → after | verdict |
+|---|---|---|---|---|---|---|
+| arxiv-gan-nips | pdfTeX (NIPS) | 9 | 1/1 | 4301 / 4224 | 0.897 → 0.913 | equal; math tokens. Algorithm box read again |
+| arxiv-ligo-revtex | Distiller (Arbortext, PRL) | 16 | 1/1 | 10795 / 10805 | 0.928 → 0.928 | equal; math tokens, author list order |
+| arxiv-lime-acm | pdfTeX (ACM) | 10 | 23/23 | 9243 / 9057 | 0.952 → 0.951 | equal; algorithm box and a small word table read |
+| arxiv-maldacena-1997 | Ghostscript (dvips) | 22 | 1/2 | 8192 / 8202 | 0.974 → 0.975 | fixed regression: every font bold, 43 junk headings |
+| arxiv-perelman-math | Ghostscript (dvips) | 39 | 16/16 | 14082 / 15130 | 0.901 → 0.901 | better: old garbled inline math |
+| arxiv-segnet-ieee | pdfTeX (IEEEtran) | 14 | 17/17 | 12109 / 11989 | 0.977 → 0.982 | equal |
+| arxiv-thesis-cqt-2610.16267.p1-60 | arXiv GenPDF (pdfTeX) | 60 | 26/26 | 20605 / 20251 | 0.806 → 0.812 | fixed: leaderless contents read; bullets with math silenced. Rest math |
+| arxiv-vae-single | pdfTeX (single col) | 14 | 21/21 | 6713 / 5842 | 0.853 → 0.861 | fixed: numbered steps with math silenced as formulas; display math silent (by design) |
+| bills-118hr815.p1-60 | Distiller/iText (GPO) | 60 | 51/28 | 25122 / 24919 | 0.995 → 0.993 | better: running head dropped, small-caps paragraphs rejoined; fewer SEC. chapters |
+| bullzip-bou-unit04 | Bullzip (Ghostscript) | 18 | 5/6 | 4727 / 4703 | 0.971 → 0.971 | equal |
+| census-p60-280.p1-60 | InDesign 18 | 60 | 2/2 | 15721 / 17539 | 0.658 → 0.878 | fixed regression: ~10k spoken table figures; some header rows still read |
+| ctan-ctex-zh.p1-60 | xdvipdfmx (XeLaTeX) | 60 | 64/64 | 69041 / 66333 ch | 0.849 → 0.942 | fixed: prose between full-width tables; code boxes silent (ambiguous) |
+| ctan-lshort-zh.p1-60 | xdvipdfmx (XeLaTeX) | 60 | 91/91 | 42650 / 41199 ch | 0.833 → 0.912 | fixed: CJK prose between code boxes; code boxes silent (ambiguous) |
+| ctan-luatexja-ja.p1-60 | LuaTeX | 60 | ERR/57 | ERR / 69728 ch | – → – | fixed crash (old crashes too) |
+| de-wikipress-dtp-indesign.p1-60 | InDesign CS | 60 | 63/63 | 26152 / 26268 | 0.828 → 0.828 | equal; Unicode block tables read (ambiguous) |
+| es-programa-tecnologias-word | Word 2016 (es) | 28 | 31/22 | 6452 / 6391 | 0.980 → 0.990 | fixed: Word frame tables silenced outline |
+| es-sainete-pintor-ciego-scan | IA scan (es play) | 12 | 7/5 | 6233 / 3735 | 0.417 → 0.417 | better OCR (old: cover junk); running head chapters |
+| eu-gdpr-el.p1-60 | PDFlib (Arbortext, el) | 60 | 1/1 | 42679 / 42587 | 0.997 → 0.997 | equal |
+| fedreg-2025-rule | iText (govinfo, 3-col) | 28 | 31/25 | 29408 / 29108 | 0.956 → 0.957 | equal text; 25 vs 31 chapters |
+| fullcircle-200.p1-60 | Scribus | 60 | 92/138 | 24172 / 23881 | 0.751 → 0.783 | fixed regression (columns silenced as figures); open: per-glyph page, split headings |
+| gut-calculus-easy.p1-60 | pdfTeX | 60 | 17/17 | 8591 / 8782 | 0.861 → 0.864 | equal; math |
+| imgonly-ntrs-19670030316.p16-25 | image-only (typescript) | 10 | 1/5 | 3080 / 2732 | 0.671 → 0.671 | equal OCR; junk chapters 24 → 5 (old 1) |
+| irs-p17.p1-60 | Antenna House | 60 | 44/44 | 67693 / 67993 | 0.913 → 0.918 | equal; sidebar order differs, IF/THEN tables read |
+| it-giardino-giusti-thesis-lo.p1-60 | LibreOffice 7.3 (it) | 60 | 296/296 | 23517 / 24713 | 0.894 → 0.894 | better: running footer dropped; photo lists read |
+| ja-dazai-ressha-vertical | (Aozora, vertical ja) | 16 | 1/1 | 3 / 7 | 0.000 → 0.000 | both wrong: nothing read (was OCR noise) |
+| lo-writer-guide.p1-60 | LibreOffice 7.6 | 60 | 99/99 | 15943 / 15852 | 0.964 → 0.975 | equal (20x faster) |
+| nasa-sls-planners-guide.p1-60 | Word 2013 | 60 | 80/100 | 9979 / 9463 | 0.931 → 0.931 | better: repeated disclaimer dropped; figure labels read |
+| nl-gdocs-charter-qa | Google Docs (nl) | 10 | 7/11 | 570 / 569 | 0.982 → 0.982 | equal text; more chapters |
+| nl-utrecht-lorie-quartz.p1-15 | Quartz (scan, nl) | 15 | 1/1 | 3345 / 2806 | 0.781 → 0.781 | better: old OCR'd stamps into junk |
+| ntrs-19670030316.p1-15 | Pdf.Capture (scan) | 15 | 2/9 | 3838 / 3519 | 0.737 → 0.737 | better OCR; junk chapters 44 → 9 (old 2) |
+| obp-0001.p1-60 | Acrobat Pro (InDesign) | 60 | 11/11 | 19087 / 19850 | 0.961 → 0.969 | equal; list of illustrations read |
+| oo2-basic-book-design.p1-60 | OpenOffice 2.0 | 60 | 49/55 | 12929 / 12671 | 0.959 → 0.960 | equal |
+| papercapture-dem-keynote-1926.p1-15 | Paper Capture (scan) | 15 | 15/15 | 4850 / 4141 | 0.456 → 0.456 | better: old used the junk OCR layer |
+| pressbooks-psych.p1-60 | Prince 12.5 | 60 | 20/20 | 16910 / 17561 | 0.948 → 0.962 | equal |
+| pstill-loghouse.p1-15 | PStill (outlined text → OCR) | 15 | 15/15 | 3323 / 2455 | 0.785 → 0.785 | better: old OCR'd illustrations to junk |
+| publisher-nurse-corps-news | MS Publisher 2013 | 17 | 21/24 | 8186 / 7763 | 0.689 → 0.702 | fixed regression (page frame); old interleaved columns |
+| scotus-21-476.p1-60 | Distiller (PScript5) | 60 | 3/3 | 20632 / 20224 | 0.973 → 0.973 | fixed: 'U. S. ___ (2022)' lines silenced |
+| uk-act-2023-56.p1-60 | Distiller (FrameMaker) | 60 | 130/130 | 19151 / 19607 | 0.967 → 0.983 | fixed: mirrored running head read on every page |
+| un-a-res-79-154-ru | Word 365 (ru) | 18 | 3/5 | 7161 / 7087 | 0.989 → 0.989 | equal |
+| un-a-res-79-154-zh | Word 365 (zh) | 13 | 2/2 | 13235 / 13162 ch | 0.995 → 0.995 | equal |
+| wm-cscw-conflict-bots | pdfTeX (acmart) | 33 | 44/44 | 19312 / 19216 | 0.992 → 0.993 | equal |
+| wm-interpersonal-skia | Skia (Google Docs) | 21 | 24/35 | 8724 / 8603 | 0.904 → 0.911 | fixed: running head as chapter on every page |
+| wm-keynote-critical-librarianship | Word 2016 (image text) | 11 | 1/2 | 654 / 742 | 0.663 → 0.663 | equal: both OCR slide images |
+| ws-el-cavafy-ithaca | Chromium (el poem) | 2 | 1/1 | 277 / 241 | 0.931 → 0.931 | equal |
+| ws-en-earnest-act1 | Chromium (play) | 16 | 3/3 | 7375 / 7330 | 0.992 → 0.992 | equal |
+| ws-es-rayo-de-luna | Chromium (es) | 7 | 1/1 | 3558 / 3558 | 0.999 → 0.999 | equal |
+| ws-it-rosso-malpelo | Chromium (it) | 11 | 2/3 | 5615 / 5592 | 0.997 → 0.997 | equal |
+| ws-ja-yume-juya | Chromium (ja) | 17 | 11/10 | 17979 / 15871 ch | 0.865 → 0.934 | fixed: paragraph first lines dropped; ruby dropped (old spliced it in) |
+| ws-nl-havelaar-11 | Chromium (nl) | 9 | 1/1 | 3707 / 3620 | 0.974 → 0.974 | equal |
+| ws-ru-onegin-ch1 | Chromium (ru verse) | 23 | 11/60 | 4475 / 4307 | 0.942 → 0.948 | equal text; stanza numbers become chapters |
+| ws-zh-kongyiji | Chromium (zh) | 5 | 1/1 | 3339 / 3009 ch | 0.867 → 0.944 | fixed: first paragraph absorbed as figure label |
+
+Summary: of the 44 native-text documents, the backend as it stood
+regressed on 16 against the old one (plus the vertical Japanese page,
+OCR'd into noise), 6 of them badly (Census tables
+read aloud: +10,000 figures; Full Circle and the Navy newsletter: whole
+columns silenced; lshort-zh-cn: over a third of its Chinese prose
+silenced; Maldacena: 43 junk headings; LuaTeX-ja: the import crashed --
+the old backend crashed too). All are fixed. On the 7 OCR'd documents
+the new output is equal or cleaner (the old backend OCR'd stamps,
+covers and illustrations into junk); OCR-heading noise, which the first
+run had flagged, is now much lower.
+
+### Regressions found and fixed
+
+All in `textpipe/pdf_heuristic.py` unless noted; each with a focused,
+corpus-independent test in `tests/test_pdf_heuristic.py` (or
+`test_sentences.py` / `test_structure.py`) that was checked to fail
+before the fix. After every fix the four PDF goldens were re-run one at
+a time and stayed passing; no golden needed regenerating.
+
+1. **cb997b5** Unmapped glyphs (control codes / U+FFFD from a CID font
+   without ToUnicode) are dropped; `sentences.split_sentences` no longer
+   lets wtpsplit's assertion on token-less text fail the whole import
+   (LuaTeX-ja manual; pre-existing in the old backend too).
+2. **65b1471, 279d438** Bold is no heading signal when the body itself
+   reads bold (Ghostscript-converted TeX declares a huge StemV, so pdfium
+   reports every font bold); TeX bold font names (CMBX, SFBX) count.
+3. **9140457** An indented sentence with an equation is not a display
+   formula (numbered steps, bullets with math).
+4. **c6d2d6f, 1476c83** Unruled statistical tables (leader rows into
+   figures, grids of figures, short leaders) are silent.
+5. **97fdff8** A contents page without leader dots is silent.
+6. **b2133cf, ff7108f** Rules of separate boxes don't chain into one
+   table over the prose between them (prose wider than the rules, or a
+   full-width prose line).
+7. **a5128c5, 623a5cb** CJK prose counts as prose (wide characters count
+   double) in the prose guards and the figure-label rule.
+8. **45f6a93, cf29d14** Magazine columns inside dotted column rules, and
+   a page frame around columns, are not figures.
+9. **cff549f, 261efb0, 9c2130c, 05fe819, f0d3375** A ruled box around one
+   column of words (Word frame tables, pseudo-code boxes) or a ruled
+   prose cell is read; a column beside another ruled region over the
+   same rows stays a table; a table cell needs a gutter. This also
+   closes the first run's "algorithm boxes are silent" gap.
+10. **16db2ee** A run-in small-caps heading doesn't split its paragraph.
+11. **52bf31d** A vertical (tategaki) Japanese page is not OCR'd as a scan.
+12. **3bb62f7** OCR headings need capitals or >= 1.5x body size, word-like
+    tokens and no opening quote (NASA scan: 44 junk chapters → 9; first
+    corpus *Everybody's*: 37 → 24).
+13. **5460e69, 2d0eb43** A running head repeating in the same vertical
+    place on half the pages is a page header, even below the 9% band or
+    mirrored on facing pages.
+14. **295d2b2** CJK text is not ALL CAPS (first lines of Japanese pages
+    were dropped as headers).
+15. **ed4cc16** Japanese ruby (furigana) is dropped.
+16. **e12565d** A short underscore blank ("595 U. S. ___ (2022)") is not a
+    leader.
+17. **aef101b** (`structure.py`) Chapter titles drop superscript markers.
+
+The first corpus was re-run after the fixes (and at the starting
+commit, for a clean baseline): no document moved further from the old
+backend except NIST SP 800-63-3 (0.990 → 0.989: its "withdrawn"
+notice page is now read, two table header cells are silent), and Adam,
+GAN and LIME now read their algorithm boxes. *Everybody's* and Trakl
+lost junk OCR chapters.
+
+### Timing and RAM (extraction stage, sequential, laptop CPU, mains)
+
+`extract_document` + `ocr.run_ocr_if_needed` + `layout.classify`, one
+fresh process each, old and new back to back:
+
+| document | old | new | old / new | peak RSS old → new |
+|---|---|---|---|---|
+| arxiv-gan-nips (9 pp.) | 2.6 s | 0.5 s | 5.5× | 377 → 63 MB |
+| arxiv-ligo-revtex | 6.1 s | 1.1 s | 5.3× | 397 → 86 MB |
+| arxiv-perelman-math | 7.6 s | 1.3 s | 6.0× | 388 → 78 MB |
+| arxiv thesis p1-60 | 19.8 s | 5.2 s | 3.8× | 607 → 228 MB |
+| ctan-ctex-zh p1-60 | 13.2 s | 1.9 s | 6.8× | 400 → 88 MB |
+| census p1-60 | 36.9 s | 5.0 s | 7.4× | 593 → 199 MB |
+| irs-p17 p1-60 | 34.5 s | 6.1 s | 5.7× | 450 → 216 MB |
+| lo-writer-guide p1-60 | 111.1 s | 4.4 s | 25× | 616 → 210 MB |
+| fullcircle p1-60 | 57.9 s | 10.8 s | 5.4× | 530 → 305 MB |
+| uk-act p1-60 | 8.7 s | 2.5 s | 3.4× | 432 → 126 MB |
+| eu-gdpr-el p1-60 | 13.0 s | 4.6 s | 2.8× | 382 → 192 MB |
+| pressbooks-psych p1-60 | 11.2 s | 2.8 s | 4.0× | 383 → 127 MB |
+| publisher-nurse-corps (17 pp.) | 10.4 s | 1.5 s | 7.1× | 451 → 136 MB |
+| ws-en-earnest (16 pp.) | 2.0 s | 0.5 s | 3.7× | 384 → 61 MB |
+| un-res-ru (18 pp.) | 3.3 s | 0.8 s | 4.2× | 364 → 69 MB |
+| ntrs scan p1-15 (re-OCR) | 16.8 s | 18.5 s | 0.9× | 537 → 113 MB |
+| image-only scan (10 pp.) | 59.4 s | 12.8 s | 4.6× | 542 → 179 MB |
+| Paper Capture scan p1-15 | 3.9 s | 20.8 s | 0.2× | 386 → 207 MB |
+
+Native text: 3–25× faster at a quarter to a half of the memory. The
+fixes cost no measurable time. Scans with an existing OCR layer are
+slower when the new backend re-OCRs a page the old one took from the
+layer (Paper Capture: the old backend kept a junk layer, the new one
+reads it properly). The whole pipeline's peak RSS (~1.2–1.6 GB) is
+dominated by wtpsplit for both backends.
+
+### Open issues, ranked by user impact
+
+1. **Vertical Japanese (tategaki) is not read at all** (old: same).
+   Needs a column-geometric reading order; pdfium's char order is
+   scrambled by ruby and punctuation in vertical text.
+2. **Scans without an outline**: leftover OCR-heading noise ("Page",
+   "Figure" column labels on contents pages, ad headlines), running
+   heads often read, and OCR'd contents pages read as junk leaders
+   (both backends). Existing OCR layers are always discarded (design
+   decision pending; Paper Capture shows it can cost 5× time).
+3. **Tables made of words are read** (IF/THEN tables, photo lists, the
+   Unicode block table, lists of illustrations); the old layout model
+   silenced them. Code-listing frames are silent (old: read). Both are
+   judgement calls for TTS, not clear regressions.
+4. **Extra chapters**: bold stanza numbers in verse (Onegin: 60 vs 11),
+   pull quotes in a designed report, a magazine's two-line headings whose
+   lines report different sizes (Scribus), one-letter chapters on two
+   magazine pages where pdfium breaks a line after every glyph.
+5. Fewer fine-grained chapters where sections are bold run-in sentences
+   ending in a period (US bill "SEC. 3001. SHORT TITLES."), and a few
+   table header rows still read (Census).
+6. Inline math, title-page stacks and RTL items from the first run are
+   unchanged.
+
+### Bearing on go/no-go
+
+Before this run the backend would have shipped a crash on one PDF in 51
+(shared with the old backend), and severe regressions on six producers
+the first corpus never saw -- every new producer still brought a new
+page-object or classification pattern (Scribus column rules, Publisher
+frames, InDesign statistical tables, Ghostscript bold weights, CJK
+widths). After the fixes no native-text document in either corpus loses
+spoken content against the old backend beyond the judgement-call items
+above, many gain (running heads dropped, columns in order, junk OCR
+gone), and extraction is 3–25× faster at a fraction of the memory. The
+recommendation is **go**, with open item 1 documented as unsupported
+and item 2 tracked. The pattern of "a new producer, a new rule" will
+continue; a third corpus is not a release blocker, but user-reported
+PDFs should be added to a regression set as they come in.
 
 ## Fixture and API impact (done since: reportlab/pypdf fixtures, `_friendly_error`)
 
