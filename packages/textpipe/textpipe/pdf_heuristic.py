@@ -1404,6 +1404,12 @@ def _region_blocks(pd: _PageData, body: float) -> None:
         prose = sum(_wlen(l.text) for l in absorbed if _prose_line(l, body, min_len=25))
         if sum(len(l.text) for l in absorbed) > 1500 or prose >= 300:
             continue
+        # a region covering most of the page with plenty of words in it is
+        # a page frame (newsletter borders sit just inside the 90% cut
+        # for backgrounds), not a figure
+        area = (bb[2] - bb[0]) * (bb[3] - bb[1])
+        if area >= 0.5 * page_area and sum(len(l.text) for l in absorbed if len(l.text.split()) >= 3) >= 500:
+            continue
         for ln in absorbed:
             ln.absorbed = True
         regions.append(_Block(lines=absorbed, kind="picture", image_bbox=tuple(bb)))

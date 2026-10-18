@@ -875,3 +875,26 @@ def test_vertical_cjk_page_is_not_treated_as_a_scan(tmp_path):
 
     raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=True)
     assert not raw.pages[0].full_ocred
+
+
+def test_page_frame_around_narrow_columns_is_not_a_figure(tmp_path):
+    """A newsletter page framed by a border just inside the page edge,
+    with three narrow columns of short lines: the frame clusters into a
+    page-sized "figure" that swallowed every column."""
+    words = "think she joined the military twice for similar reasons such a great asset to the corps".split()
+
+    def draw(c, i):
+        c.setLineWidth(2)
+        c.rect(40, 40, W - 85, H - 90, stroke=1, fill=0)
+        c.rect(44, 44, W - 93, H - 98, stroke=1, fill=0)
+        for k in range(6):
+            c.line(50 + k * 80, H - 70, 120 + k * 80, H - 70)
+        c.setFont("Helvetica", 9)
+        for col in range(3):
+            for r in range(20):
+                t = " ".join(words[(r + col) % 8 : (r + col) % 8 + 4])
+                c.drawString(60 + col * 170, H - 100 - 11 * r, t)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    spoken = _spoken(raw)
+    assert len(spoken.split()) >= 200, _kinds(raw)
