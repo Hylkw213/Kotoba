@@ -453,6 +453,43 @@ def _sideways(items) -> int:
     return 0
 
 
+def _unlisted_text_ems(page, seen: set) -> int:
+    """Roughly how many chars the page's text objects draw that pdfium's
+    text page leaves out: it drops a text object whose bounds have no
+    width, which is what a run set sideways (tategaki, a rotated label) in
+    a font that isn't embedded becomes when no installed font has its
+    glyphs (CJK in a slim container) -- every glyph box is empty. Counted
+    as the run's length in ems, so that whether a page has a text layer
+    doesn't depend on the fonts installed."""
+    total = 0.0
+
+    def visit(raw_obj, depth: int) -> None:
+        nonlocal total
+        typ = R.FPDFPageObj_GetType(raw_obj)
+        if typ == R.FPDF_PAGEOBJ_FORM and depth < 6:
+            for i in range(R.FPDFFormObj_CountObjects(raw_obj)):
+                visit(R.FPDFFormObj_GetObject(raw_obj, i), depth + 1)
+            return
+        if typ != R.FPDF_PAGEOBJ_TEXT or ctypes.cast(raw_obj, ctypes.c_void_p).value in seen:
+            return
+        fs = ctypes.c_float()
+        if not R.FPDFTextObj_GetFontSize(raw_obj, ctypes.byref(fs)):
+            return
+        a, b, c, d, _, _ = _obj_matrix(raw_obj)
+        size = fs.value * math.sqrt(abs(a * d - b * c))
+        l, bt, r, t = ctypes.c_float(), ctypes.c_float(), ctypes.c_float(), ctypes.c_float()
+        if size <= 0 or not R.FPDFPageObj_GetBounds(raw_obj, ctypes.byref(l), ctypes.byref(bt), ctypes.byref(r), ctypes.byref(t)):
+            return
+        total += max(r.value - l.value, t.value - bt.value) / size
+
+    try:
+        for i in range(R.FPDFPage_CountObjects(page.raw)):
+            visit(R.FPDFPage_GetObject(page.raw, i), 0)
+    except Exception:
+        pass
+    return int(total)
+
+
 def _page_lines(page, pd: "_PageData") -> tuple[list[_Line], int, Counter]:
     """Native text layer -> list of _Line in content-stream order, in
     display space (top-left origin, /Rotate and CropBox applied). Sets
@@ -474,7 +511,8 @@ def _page_lines(page, pd: "_PageData") -> tuple[list[_Line], int, Counter]:
         items, disp, dw, dh = _read_chars(page)
     frame, fw, fh = disp, dw, dh
     pd.frame, pd.width, pd.height = frame, fw, fh
-    pd.any_chars = sum(1 for it in items if len(it) > 1)
+    seen = {ctypes.cast(it[9], ctypes.c_void_p).value for it in items if len(it) > 1 and it[9]}
+    pd.any_chars = sum(1 for it in items if len(it) > 1) + _unlisted_text_ems(page, seen)
     pd.display_size = (dw, dh)
     q = 0
 
@@ -506,9 +544,14 @@ def _page_lines(page, pd: "_PageData") -> tuple[list[_Line], int, Counter]:
         if x1 < -1 or y1 < -1 or x0 > fw + 1 or y0 > fh + 1:
             continue  # outside the CropBox: not visible
         ch = "-" if u in (2, 0xFFFE) else chr(u)
-        if x1 - x0 <= 0:
+        # an inkless glyph box (pdfium's minimum is 0.001 em): a space-like
+        # glyph, or a font that isn't embedded and has no installed
+        # substitute with that glyph (CJK in a slim container) -- size it
+        # from the font instead, so layout doesn't depend on system fonts
+        eps = 0.01 * font.size
+        if x1 - x0 <= eps:
             x1 = x0 + font.size * 0.3
-        if y1 - y0 <= 0:
+        if y1 - y0 <= eps:
             y0, y1 = base - font.size * 0.7, base
         native += 1
         c = _Char(ch, x0, y0, x1, y1, base, font)

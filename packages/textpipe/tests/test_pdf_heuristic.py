@@ -1068,6 +1068,77 @@ def test_japanese_ruby_is_not_read(tmp_path):
     assert len(texts) == 1 and "とたん" not in texts[0] and "こわ" not in texts[0], kinds
 
 
+def _inkless_font(chars: str) -> tuple[dict[bytes, bytes], dict[str, str]]:
+    """A Type 3 font (resource /F1) whose glyphs, one per char of
+    ``chars``, are a full em wide and draw nothing: every glyph box is
+    empty, the way pdfium sees a font that isn't embedded when no
+    installed font has its glyphs (reportlab's CID fonts, e.g.
+    HeiseiMin-W3, on a machine without CJK fonts -- the slim api image).
+    Unlike those, it behaves the same whatever fonts are installed.
+    Returns the fonts for ``_raw_pdf`` and a char -> hex code map."""
+    codes = {ch: "%02X" % (0x21 + i) for i, ch in enumerate(chars)}
+    names = " ".join(f"/g{i}" for i in range(len(chars)))
+    procs = " ".join(f"/g{i} 7 0 R" for i in range(len(chars)))
+    bfchar = " ".join(f"<{codes[ch]}> <{ord(ch):04X}>" for ch in chars)
+    cmap = (
+        "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Inkless def "
+        f"1 begincodespacerange <00> <FF> endcodespacerange {len(chars)} beginbfchar {bfchar} endbfchar "
+        "endcmap CMapName currentdict /CMap defineresource pop end end"
+    ).encode()
+    glyph = b"1000 0 0 0 0 0 d1"
+    fonts = {
+        b"F1": (
+            f"<< /Type /Font /Subtype /Type3 /FontBBox [0 0 0 0] /FontMatrix [0.001 0 0 0.001 0 0] "
+            f"/CharProcs << {procs} >> /Encoding << /Type /Encoding /Differences [33 {names}] >> "
+            f"/FirstChar 33 /LastChar {0x20 + len(chars)} /Widths [{' '.join(['1000'] * len(chars))}] /ToUnicode 6 0 R >>"
+        ).encode(),
+        b"X1": b"<< /Length %d >>\nstream\n%s\nendstream" % (len(cmap), cmap),
+        b"X2": b"<< /Length %d >>\nstream\n%s\nendstream" % (len(glyph), glyph),
+    }
+    return fonts, codes
+
+
+def _inkless_run(codes: dict[str, str], size: float, matrix: str, text: str) -> bytes:
+    hexs = "".join(codes[ch] for ch in text)
+    return f"BT /F1 {size} Tf {matrix} Tm <{hexs}> Tj ET".encode()
+
+
+def test_ruby_in_a_font_without_glyphs_is_not_read(tmp_path):
+    """test_japanese_ruby_is_not_read where no installed font has the
+    glyphs: pdfium's char boxes are empty (a hair high, at the baseline),
+    so lines had no height, the ruby wasn't "just above" its line, and it
+    was read as stray syllables that split the paragraph."""
+    lines = ["自分は我子ながら少し怖くなった。", "この先どうなるか分らない。", "子供は返事をしなかった。"]
+    ruby = ["こわ", "とたん", "おとっ"]
+    fonts, codes = _inkless_font("".join(sorted(set("".join(lines + ruby)))))
+    ops, y = [], 760
+    for k, t in enumerate(lines):
+        ops.append(_inkless_run(codes, 12, f"1 0 0 1 50 {y}", t))
+        ops.append(_inkless_run(codes, 6, f"1 0 0 1 {50 + 12 * (5 + k)} {y + 11}", ruby[k]))
+        y -= 18
+    raw = pdf_heuristic.extract_document(_raw_pdf(tmp_path, b"\n".join(ops), fonts), use_ocr=False)
+    kinds = _kinds(raw)
+    texts = [t for k, t in kinds if k == "text"]
+    assert len(texts) == 1 and not any(r in texts[0] for r in ruby), kinds
+
+
+def test_vertical_text_in_a_font_without_glyphs_is_not_treated_as_a_scan(tmp_path):
+    """test_vertical_cjk_page_is_not_treated_as_a_scan where no installed
+    font has the glyphs: pdfium's text page leaves out a text object with
+    no width, which every sideways run in such a font is, so the page had
+    no text at all and was OCR'd."""
+    pytest.importorskip("pytesseract")
+    import shutil
+
+    if not shutil.which("tesseract"):
+        pytest.skip("tesseract not installed")
+    col = "一九二五年に梅鉢工場という所でこしらえられた機関車は同じ工場で同じころ製作された"
+    fonts, codes = _inkless_font("".join(sorted(set(col))))
+    ops = [_inkless_run(codes, 12, f"0 -1 1 0 {500 - 22 * k} 760", col[k % 7 :][:18]) for k in range(16)]
+    raw = pdf_heuristic.extract_document(_raw_pdf(tmp_path, b"\n".join(ops), fonts), use_ocr=True)
+    assert not raw.pages[0].full_ocred
+
+
 def test_full_width_prose_between_full_width_tables_is_read(tmp_path):
     """Full-text-width tables and boxes above and below a paragraph that
     is exactly as wide as they are: the paragraph is not wider than the
