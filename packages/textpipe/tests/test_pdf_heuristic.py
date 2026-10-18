@@ -982,3 +982,26 @@ def test_running_head_below_the_edge_band_is_a_page_header(tmp_path):
         kinds = _kinds(raw, p)
         assert ("page-header", "How do users interact on Wikipedia?") in kinds, kinds
     assert ("section-header", "Sites of Interaction") in _kinds(raw, 2)
+
+
+def test_cjk_line_just_below_a_picture_is_not_a_figure_label(tmp_path):
+    """Short lines right above/below a picture are absorbed as its labels
+    (<= 60 characters). A full line of Chinese is ~40 characters, so the
+    first lines of a paragraph starting under a boxed header vanished.
+    Wide characters count double here too."""
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+
+    pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+    line = "魯鎭的酒店的格局是和別處不同的都是當街一個曲尺形的大櫃臺櫃裏面豫備着熱水可以"
+
+    def draw(c, i):
+        for k in range(8):  # a boxed header: a vector cluster
+            c.rect(44 + k * 60, H - 150, 50, 60, stroke=1, fill=0)
+        c.setFont("STSong-Light", 12)
+        for k in range(6):
+            c.drawString(44, H - 166 - 18 * k, line[k % 4 :][:38])
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    spoken = _spoken(raw)
+    assert spoken.startswith("魯鎭的酒店"), _kinds(raw)

@@ -1469,7 +1469,7 @@ def _region_blocks(pd: _PageData, body: float) -> None:
     for rb in regions:
         bb = rb.image_bbox
         for ln in pd.lines:
-            if ln.absorbed or len(ln.text) > 60 or _CAPTION_RE.match(ln.text) or _heading_like(ln, body):
+            if ln.absorbed or _wlen(ln.text) > 60 or _CAPTION_RE.match(ln.text) or _heading_like(ln, body):
                 continue
             if ln.x0 < bb[0] - ln.size or ln.x1 > bb[2] + ln.size:
                 continue
