@@ -57,7 +57,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # (textpipe/sentences.py's primary sentence-splitting backend, cached
 # under HF_HOME) and NLTK's `punkt_tab` (its offline fallback). textpipe
 # would cache punkt inside its own package directory (see
-# `textpipe/sentences.py::_NLTK_DATA_DIR`), which would tie this download
+# `textpipe/sentences.py::_nltk_data_dir`), which would tie this download
 # to textpipe's source layer -- so it goes to $NLTK_DATA instead, which
 # nltk searches too. HF_HUB_OFFLINE is set only *after* this layer so the
 # RUN can still reach the network.

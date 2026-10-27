@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Regenerates the pinned, hashed Python requirement files the desktop app
+# installs into its native runtime on first run (ADR 0028,
+# apps/desktop/src/runtime.js):
+#
+#   apps/desktop/runtime/requirements-cpu.txt   torch from the cpu index
+#   apps/desktop/runtime/requirements-rocm.txt  torch from the rocm6.4 index
+#   apps/desktop/runtime/requirements-nodeps.txt  kokoro, installed --no-deps
+#
+# Both flavors resolve the same inputs (requirements.in, written here from
+# packages/textpipe/pyproject.toml, apps/api/pyproject.toml and the Kokoro
+# list below); only the torch wheel index differs.
+#
+#   ./scripts/lock-desktop-runtime.sh          # rewrite the files
+#   ./scripts/lock-desktop-runtime.sh --check  # exit 1 if they're stale
+#
+# --check re-resolves into a temp dir and diffs, so it needs network.
+# scripts/release-app.sh runs it before building.
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OUT_DIR="$REPO_ROOT/apps/desktop/runtime"
+
+CHECK=0
+case "${1:-}" in
+    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --check) CHECK=1 ;;
+    "") ;;
+    *) echo "FAIL: unknown argument $1 (--help for usage)" >&2; exit 1 ;;
+esac
+
+# Kokoro's runtime deps, mirroring engines/kokoro/Dockerfile: misaki WITHOUT
+# its [en] extra (GPL phonemizer-fork / espeakng-loader), plus the [en]
+# deps that are actually used, kokoro's own deps minus misaki[en], attrs
+# (kokoro imports it without declaring it), and spaCy's English model.
+# kokoro itself goes in requirements-nodeps.txt. Keep this in step with the
+# Dockerfile.
+KOKORO_DEPS='torch==2.9.1
+torchaudio==2.9.1
+misaki==0.9.4
+num2words
+spacy
+huggingface-hub
+loguru
+numpy
+transformers
+attrs
+soundfile
+en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl'
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+python3 - "$REPO_ROOT" > "$work/requirements.in" <<'EOF'
+import sys, tomllib
+root = sys.argv[1]
+def deps(path):
+    with open(f"{root}/{path}", "rb") as f:
+        return tomllib.load(f)["project"]["dependencies"]
+print("# textpipe (packages/textpipe/pyproject.toml)")
+print("\n".join(deps("packages/textpipe/pyproject.toml")))
+print("# api (apps/api/pyproject.toml); textpipe itself is installed from source")
+print("\n".join(d for d in deps("apps/api/pyproject.toml") if d != "textpipe"))
+EOF
+{ echo "# kokoro engine (engines/kokoro/Dockerfile)"; echo "$KOKORO_DEPS"; } >> "$work/requirements.in"
+echo "kokoro==0.9.4" > "$work/nodeps.in"
+
+compile() {  # compile IN OUT TORCH_BACKEND
+    # --no-header keeps the output independent of the temp path, so --check
+    # can diff it; --custom-compile-command says how to regenerate.
+    uv pip compile "$1" -o "$2" --quiet --python-version 3.12 \
+        --python-platform x86_64-manylinux_2_28 --generate-hashes \
+        --torch-backend "$3" --no-header
+}
+
+echo "==> resolving cpu"
+compile "$work/requirements.in" "$work/requirements-cpu.txt" cpu
+echo "==> resolving rocm6.4"
+compile "$work/requirements.in" "$work/requirements-rocm.txt" rocm6.4
+echo "==> resolving kokoro (no deps)"
+uv pip compile "$work/nodeps.in" -o "$work/requirements-nodeps.txt" --quiet --python-version 3.12 \
+    --python-platform x86_64-manylinux_2_28 --generate-hashes --no-deps --no-header
+
+FILES=(requirements-cpu.txt requirements-rocm.txt requirements-nodeps.txt)
+if [ "$CHECK" -eq 1 ]; then
+    stale=0
+    for f in "${FILES[@]}"; do
+        if ! diff -q "$work/$f" "$OUT_DIR/$f" >/dev/null 2>&1; then
+            echo "STALE: apps/desktop/runtime/$f" >&2
+            stale=1
+        fi
+    done
+    [ "$stale" -eq 0 ] && echo "==> up to date" || { echo "FAIL: run ./scripts/lock-desktop-runtime.sh and commit" >&2; exit 1; }
+    exit 0
+fi
+
+mkdir -p "$OUT_DIR"
+for f in "${FILES[@]}"; do
+    cp "$work/$f" "$OUT_DIR/$f"
+done
+echo "==> wrote ${FILES[*]} to apps/desktop/runtime/"

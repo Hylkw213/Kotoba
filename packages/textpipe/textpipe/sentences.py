@@ -28,7 +28,17 @@ import os
 from pathlib import Path
 
 _PACKAGE_DIR = Path(__file__).resolve().parent
-_NLTK_DATA_DIR = _PACKAGE_DIR / ".nltk_data"
+
+
+def _nltk_data_dir() -> Path:
+    """Where punkt_tab is looked up and downloaded to: the first entry of
+    $NLTK_DATA when it's set (the api image and the desktop app both set
+    it; in the desktop app this package sits in a read-only AppImage), else
+    a `.nltk_data` dir inside this package."""
+    env = os.environ.get("NLTK_DATA")
+    if env:
+        return Path(env.split(os.pathsep)[0])
+    return _PACKAGE_DIR / ".nltk_data"
 
 _sat_model = None
 _punkt_tokenizer = None
@@ -64,8 +74,9 @@ def _load_punkt():
         return _punkt_tokenizer
     import nltk
 
-    _NLTK_DATA_DIR.mkdir(parents=True, exist_ok=True)
-    nltk_path = str(_NLTK_DATA_DIR)
+    data_dir = _nltk_data_dir()
+    data_dir.mkdir(parents=True, exist_ok=True)
+    nltk_path = str(data_dir)
     if nltk_path not in nltk.data.path:
         nltk.data.path.insert(0, nltk_path)
     try:
