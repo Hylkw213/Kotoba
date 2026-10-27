@@ -86,8 +86,19 @@ From a clone:
 ```
 
 It builds the `.pacman` package, then installs it with `sudo pacman -U`.
-Afterwards Kotoba is in your app launcher. Re-run it to update after
-pulling or changing code (`--no-install` only builds). Needs npm.
+Afterwards Kotoba is in your app launcher. Re-run it after changing code
+(`--no-install` only builds). Needs npm.
+
+To update to a newer version later:
+
+```sh
+./scripts/update-app.sh       # or: just update-app
+```
+
+It builds the latest `origin/main` (or a branch/commit you name) in a
+separate clean checkout, so uncommitted work in your clone doesn't end up
+in the app. It closes Kotoba if it's open, installs, and reopens it, and
+does nothing when that version is already installed.
 
 ### From source (developers)
 

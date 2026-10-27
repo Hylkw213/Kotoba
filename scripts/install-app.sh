@@ -5,7 +5,9 @@
 #     ./scripts/install-app.sh                  # build the package, install it
 #     ./scripts/install-app.sh --no-install     # build only, print the package path
 #
-# Also the update command: re-run it after pulling or changing code.
+# Re-run it after changing code. To update to the latest *committed*
+# version instead (clean build, closes and reopens the app):
+# scripts/update-app.sh.
 #
 # Steps:
 #   1. Resources: scripts/assemble-desktop-resources.sh (Python source,
@@ -22,7 +24,7 @@ INSTALL=1
 while [ $# -gt 0 ]; do
     case "$1" in
         --no-install) INSTALL=0 ;;
-        -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
         *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
     esac
     shift
@@ -70,11 +72,14 @@ if pacman -Qi kotoba 2>/dev/null | grep -q 'Hylkw213/Kotoba'; then
     sudo pacman -R --noconfirm kotoba
 fi
 sudo pacman -U --noconfirm "$PACKAGE"
+# What's installed is now this working tree, not the commit
+# scripts/update-app.sh last installed.
+rm -f "${XDG_CACHE_HOME:-$HOME/.cache}/kotoba-build/installed"
 
 cat <<EOF
 
   Kotoba $VERSION is installed. Open it from your app launcher.
   Closing its window stops everything; your data is in ~/.local/share/kotoba.
-  To update after changing code: ./scripts/install-app.sh
+  To update: ./scripts/update-app.sh (latest main) or re-run this script
 
 EOF

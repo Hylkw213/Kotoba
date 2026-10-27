@@ -85,6 +85,11 @@ npm test
 - **`scripts/install-app.sh`** (`just install-app`) builds the `.pacman`
   package and installs it, so you can run the real app on your own
   machine before anything is published.
+- **`scripts/update-app.sh`** (`just update-app [ref]`) updates that
+  installed app to the latest committed `origin/main`, or any ref: it
+  builds in a clean worktree at `~/.cache/kotoba-build/checkout` with that
+  version's own `install-app.sh`, closes and reopens a running Kotoba, and
+  skips the build when that commit is already installed.
 - **`scripts/release-app.sh`** checks that the lock files are current and
   publishable, assembles `resources/`, and runs `electron-builder` to
   produce the `.AppImage`, `.deb`, `.pacman` and `.tar.gz` under

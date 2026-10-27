@@ -128,6 +128,12 @@ remote-shell:
 install-app *ARGS:
     ./scripts/install-app.sh {{ARGS}}
 
+# Update the installed desktop app to the latest committed origin/main (or
+# `just update-app <ref>`): clean build in ~/.cache/kotoba-build, closes and
+# reopens a running Kotoba, no-op when that commit is already installed.
+update-app *ARGS:
+    ./scripts/update-app.sh {{ARGS}}
+
 # Publish the AUR package kotoba-audiobooks-bin from packaging/aur/ (last
 # release step, on arch-server; asks before pushing). `just release-aur
 # --dry-run` stops before the push; `just release-aur --local` only test-
