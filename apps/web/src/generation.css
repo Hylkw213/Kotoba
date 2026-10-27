@@ -269,34 +269,3 @@
 .generation-generated-generate-btn {
   margin-left: auto;
 }
-
-/* -- Reader inline generate button ------------------------------------------
- * Sits beside the "Generated: N / M chunks (X%)" line -- see
- * Reader.tsx's SynthesisStrip, whose label + this button are now a row
- * rather than the label alone. */
-.reader-synthesis-strip-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-}
-
-.reader-generate-button {
-  flex-shrink: 0;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
-  border-radius: 6px;
-  padding: 0.2rem 0.6rem;
-  font-size: 0.75rem;
-}
-
-.reader-generate-button:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.reader-generate-button-active {
-  border-color: var(--accent);
-  color: var(--accent);
-}

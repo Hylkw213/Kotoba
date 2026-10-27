@@ -122,6 +122,7 @@ def write_epub(
     identifier: str = "test-book",
     date: str | None = None,
     cover_meta_id: str | None = None,
+    guide: tuple[tuple[str, str], ...] | list[tuple[str, str]] = (),
     nav: bool = True,
     ncx: bool = True,
     opf_dir: str = "EPUB",
@@ -129,7 +130,9 @@ def write_epub(
 ) -> Path:
     """Write an EPUB3 (or, with ``nav=False``, an EPUB2-shaped) book to
     ``out``. ``toc`` feeds both the nav document and the NCX unless
-    ``ncx_toc`` gives the NCX its own entries."""
+    ``ncx_toc`` gives the NCX its own entries. ``guide`` is a list of
+    ``(type, href)`` pairs written as the OPF's EPUB2 ``<guide>`` block
+    (``href`` relative to the OPF directory, same as any manifest item's)."""
     prefix = f"{opf_dir}/" if opf_dir else ""
     manifest: list[str] = []
     spine: list[str] = []
@@ -163,6 +166,11 @@ def write_epub(
     if cover_meta_id:
         meta.append(f'<meta name="cover" content="{cover_meta_id}"/>')
     spine_attr = ' toc="ncx"' if ncx else ""
+    guide_xml = (
+        "<guide>" + "".join(f'<reference type="{escape(t)}" href="{escape(h)}"/>' for t, h in guide) + "</guide>"
+        if guide
+        else ""
+    )
     opf = (
         "<?xml version='1.0' encoding='utf-8'?>\n"
         '<package xmlns="http://www.idpf.org/2007/opf" unique-identifier="id" version="3.0">'
@@ -172,7 +180,9 @@ def write_epub(
         + "".join(manifest)
         + f"</manifest><spine{spine_attr}>"
         + "".join(spine)
-        + "</spine></package>"
+        + "</spine>"
+        + guide_xml
+        + "</package>"
     )
     files[prefix + "content.opf"] = opf
     files.update(extra_files or {})

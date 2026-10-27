@@ -192,6 +192,15 @@ export interface ReaderState {
   onLibraryExtractDone: (docId: string) => Promise<void>;
   /** The GLOBAL-topic counterpart of `onExtractFailed`. */
   onLibraryExtractFailed: (docId: string, error: string | null) => void;
+  /** `cover.ready` -- the cover thumbnail lands on disk sometime AFTER
+   * `extract.done` (cover extraction is its own step, past the point the
+   * document's text/chunks are already ready), so the refetch triggered by
+   * `onLibraryExtractDone`/`onExtractDone` reliably sees `has_cover: false`
+   * and the library grid is stuck on the placeholder until a full page
+   * reload. A one-field patch (no refetch -- everything else about the
+   * document is already correct) fixes that the moment the real event
+   * arrives. */
+  onCoverReady: (docId: string) => void;
   loadEngines: () => Promise<void>;
   applyEngineStatus: (evt: EngineStatusEvent) => void;
 
@@ -516,6 +525,12 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
       documents: s.documents.map((d) =>
         d.id === docId ? { ...d, status: "failed", error, extract_stage: null, extract_pct: null } : d,
       ),
+    }));
+  },
+
+  onCoverReady: (docId: string) => {
+    set((s) => ({
+      documents: s.documents.map((d) => (d.id === docId ? { ...d, has_cover: true } : d)),
     }));
   },
 

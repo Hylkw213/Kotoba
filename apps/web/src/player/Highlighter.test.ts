@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   binarySearchWord,
   computeHighlight,
@@ -120,6 +120,10 @@ describe("computeHighlight", () => {
   });
 });
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe("Highlighter", () => {
   it("throttles onUpdate to when (sentenceId, wordIndex) actually changes", () => {
     const updates: Array<[string, string | null, number | null]> = [];
@@ -164,5 +168,39 @@ describe("Highlighter", () => {
     });
     highlighter.tick();
     expect(updates).toEqual([]);
+  });
+
+  it("keeps ticking when requestAnimationFrame never fires (hidden/occluded window)", () => {
+    // Chromium stops rAF entirely for a hidden or occluded window, but the
+    // audio keeps playing. The playhead updates that drive the Prefetcher's
+    // priority requests and the saved reading position ride on this tick,
+    // so it must not depend on rAF alone -- otherwise gpu_mode="balanced"
+    // never hears about the playhead moving and never refills.
+    vi.useFakeTimers();
+    const updates: string[] = [];
+    let chunkId = "c1";
+    const highlighter = new Highlighter({
+      engine: {
+        currentPosition: () => ({ chunkId, offsetS: 0.5 }),
+        getChunkTiming: () => ({ ctxStart: 0, duration: 2 }),
+      },
+      getChunkInfo: (id) => ({ id, charStart: 0 }),
+      getWordTimings: () => [word("Hi", 0, 1, 0, 2)],
+      getTimingSource: () => "native",
+      getSentenceRanges: () => [{ id: "s1", charStart: 0, charEnd: 20 }],
+      onUpdate: (id) => updates.push(id),
+      raf: () => 1, // a rAF that never calls back
+      caf: () => {},
+    });
+    highlighter.start();
+    vi.advanceTimersByTime(1500);
+    chunkId = "c2";
+    vi.advanceTimersByTime(1500);
+    highlighter.stop();
+    expect(updates).toContain("c1");
+    expect(updates).toContain("c2");
+    const n = updates.length;
+    vi.advanceTimersByTime(5000);
+    expect(updates.length).toBe(n); // stop() also stops the fallback timer
   });
 });

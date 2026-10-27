@@ -38,10 +38,6 @@ def get_opus_bitrate() -> str:
     return os.environ.get("OPUS_BITRATE", "48k")
 
 
-def get_scheduler_lookahead() -> int:
-    return int(os.environ.get("SCHEDULER_LOOKAHEAD", "6"))
-
-
 # The host's $HOME, passed through by docker-compose.yml's `api` service
 # (`HOST_HOME: ${HOME}`) alongside the matching `${HOME}:${HOME}:rw` bind
 # mount -- the container has read-write access to the whole host home

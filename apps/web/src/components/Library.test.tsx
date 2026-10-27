@@ -283,6 +283,27 @@ describe("Library cover art", () => {
     expect(container.querySelector("img.library-item-cover")).toBeNull();
     expect(container.querySelector(".library-item-cover-placeholder")).toBeTruthy();
   });
+
+  it("swaps the placeholder for an <img> once has_cover flips true (e.g. via onCoverReady)", () => {
+    documents = [testDoc({ id: "doc-a", has_cover: false })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector("img.library-item-cover")).toBeNull();
+    expect(container.querySelector(".library-item-cover-placeholder")).toBeTruthy();
+
+    // Simulates what `onCoverReady` does to the store: patch just this
+    // document's `has_cover`, no refetch.
+    documents = [testDoc({ id: "doc-a", has_cover: true })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+
+    const img = container.querySelector<HTMLImageElement>("img.library-item-cover");
+    expect(img).toBeTruthy();
+    expect(img?.getAttribute("src")).toBe("/api/docs/doc-a/cover");
+    expect(container.querySelector(".library-item-cover-placeholder")).toBeNull();
+  });
 });
 
 describe("Library re-extract action", () => {

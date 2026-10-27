@@ -28,6 +28,7 @@ import pytest
 
 from app.routers import documents as documents_router
 from app.services import extraction
+from app.services.events import GLOBAL_TOPIC
 from tests.conftest import OUTLINE_PDF
 
 
@@ -266,3 +267,120 @@ async def test_cover_is_served_for_a_document_in_the_trash(client, data_dir):
 
     # The document itself is still hidden everywhere else.
     assert (await client.get("/api/docs/doc-trashed-cover")).status_code == 404
+
+
+# ---- `cover.ready` SSE event -------------------------------------------
+#
+# These exercise `run_extraction`'s real cover-publishing branch (not the
+# `no_cover_extraction` bypass above, which replaces `run_extraction`
+# entirely and so never reaches it) without paying for a real PDF render:
+# `extraction.get_pool` is monkeypatched to return `None`, which makes
+# `loop.run_in_executor(pool, ...)` fall back to the default in-process
+# thread pool instead of submitting to the real (spawned, separate-
+# process) `ProcessPoolExecutor` -- the same reason `_fake_run_extraction_
+# no_cover` above exists: a `monkeypatch.setattr` in THIS process can't
+# reach code already re-imported fresh inside a spawned worker process,
+# but it *can* reach a plain function call made from a thread in this
+# same process. That lets `_run_pipeline_in_worker`/
+# `_extract_cover_in_worker` -- both looked up by bare (module-global)
+# name at call time in `extraction.py` -- be swapped for deterministic
+# stubs, isolating the publish-ordering/payload logic under test from
+# textpipe's real PDF/EPUB pipeline.
+
+
+async def _insert_stub_document(db, doc_id: str) -> None:
+    await db.execute(
+        "INSERT INTO documents (id, title, filename, status, created_at) "
+        "VALUES (?, 'stub', 'stub.pdf', 'uploaded', '2024-01-01T00:00:00Z')",
+        (doc_id,),
+    )
+    await db.commit()
+
+
+def _fake_pipeline_success(source_file_path, opts_dict, doc_dir, progress_queue):
+    """Stand-in for `_run_pipeline_in_worker`: a successful extraction
+    with a few chunks (so `run_extraction` doesn't treat it as the
+    "no readable text" failure case), writing no files -- nothing after
+    it in the success branch needs them for these tests."""
+    return {"title": "Stub Title", "page_count": 1, "chapter_count": 1, "chunk_count": 3, "total_words": 10}
+
+
+def _drain(sub) -> list[tuple[str, dict]]:
+    events = []
+    while not sub.queue.empty():
+        events.append(sub.queue.get_nowait())
+    return events
+
+
+async def test_cover_ready_published_after_extract_done(client, data_dir, monkeypatch):
+    """A successful extraction whose cover IS generated publishes
+    `cover.ready` with `{"doc_id": ...}` on both the per-doc and global
+    topics, strictly after `extract.done` -- see extraction.py's updated
+    comment above the cover block for why the ordering matters (the web
+    frontend refetches the doc on `extract.done`, which lands before the
+    cover file does)."""
+    db = client.app.state.db
+    bus = client.app.state.bus
+    doc_id = "doc-cover-ready-ok"
+    doc_dir = data_dir / "docs" / doc_id
+
+    await _insert_stub_document(db, doc_id)
+
+    monkeypatch.setattr(extraction, "get_pool", lambda: None)
+    monkeypatch.setattr(extraction, "_run_pipeline_in_worker", _fake_pipeline_success)
+    monkeypatch.setattr(extraction, "_extract_cover_in_worker", lambda src, d: "png")
+
+    global_sub = await bus.subscribe(GLOBAL_TOPIC)
+    doc_sub = await bus.subscribe(f"doc:{doc_id}")
+
+    await extraction.run_extraction(
+        db=db,
+        bus=bus,
+        doc_id=doc_id,
+        doc_dir=doc_dir,
+        source_file_path=doc_dir / "source.pdf",
+        opts_dict={},
+    )
+
+    global_events = _drain(global_sub)
+    global_names = [name for name, _ in global_events]
+    assert "extract.done" in global_names, global_events
+    assert "cover.ready" in global_names, global_events
+    assert global_names.index("extract.done") < global_names.index("cover.ready")
+    cover_payload = next(data for name, data in global_events if name == "cover.ready")
+    assert cover_payload == {"doc_id": doc_id}
+
+    doc_names = [name for name, _ in _drain(doc_sub)]
+    assert "cover.ready" in doc_names
+
+
+async def test_cover_ready_not_published_when_no_cover_found(client, data_dir, monkeypatch):
+    """When cover generation yields nothing (`_extract_cover_in_worker`
+    returns `None` -- unsupported source, no embedded image, render
+    failure, etc.), no `cover.ready` is published, even though the
+    extraction itself still succeeds and publishes `extract.done`."""
+    db = client.app.state.db
+    bus = client.app.state.bus
+    doc_id = "doc-cover-ready-none"
+    doc_dir = data_dir / "docs" / doc_id
+
+    await _insert_stub_document(db, doc_id)
+
+    monkeypatch.setattr(extraction, "get_pool", lambda: None)
+    monkeypatch.setattr(extraction, "_run_pipeline_in_worker", _fake_pipeline_success)
+    monkeypatch.setattr(extraction, "_extract_cover_in_worker", lambda src, d: None)
+
+    global_sub = await bus.subscribe(GLOBAL_TOPIC)
+
+    await extraction.run_extraction(
+        db=db,
+        bus=bus,
+        doc_id=doc_id,
+        doc_dir=doc_dir,
+        source_file_path=doc_dir / "source.pdf",
+        opts_dict={},
+    )
+
+    names = [name for name, _ in _drain(global_sub)]
+    assert "extract.done" in names, names
+    assert "cover.ready" not in names, names

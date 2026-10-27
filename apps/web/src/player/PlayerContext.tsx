@@ -122,6 +122,10 @@ export interface PlayerApi {
    * thereafter (a doc switch tears down and recreates it). */
   volume: number;
   setVolume: (v: number) => void;
+  /** Ids of the chunks currently appended to the media element (playable
+   * right now, no fetch needed). A cheap snapshot -- not reactive; callers
+   * poll it (the player bar does, at 2 Hz). */
+  getBufferedChunkIds: () => string[];
 }
 
 const PlayerCtx = createContext<PlayerApi | null>(null);
@@ -1143,6 +1147,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     wordsForChunk: (chunkId: string) => decodedChunks.get(chunkId)?.words,
     timingSourceForChunk: (chunkId: string) => decodedChunks.get(chunkId)?.timingSource,
     volume,
+    getBufferedChunkIds: () => engineRef.current?.getBufferedChunkIds() ?? [],
     setVolume: (v: number) => {
       const clamped = Math.min(1, Math.max(0, v));
       setVolumeState(clamped);

@@ -59,7 +59,7 @@ if command -v rsync >/dev/null && ssh_server "command -v rsync >/dev/null"; then
 else
     # No rsync on one side: tar the same file set over ssh. Can't delete
     # stale files on the server this way -- install rsync there
-    # (`sudo pacman -S rsync`) for an exact mirror.
+    # (`yay -S rsync`) for an exact mirror.
     echo "    (no rsync -- tar snapshot, stale files on the server are not removed)"
     git ls-files -co --exclude-standard -z | tar --null -T - -cf - .git \
         | ssh_server "tar xf - -C '$DEV_DIR'"
@@ -73,10 +73,10 @@ fi
 # demand (`uv run` in the recipes), so only the npm side needs a step.
 # shellcheck disable=SC2016
 ssh_server "cd '$DEV_DIR' && if [ -f apps/web/package.json ] && [ ! -d apps/web/node_modules ]; then
-    command -v npm >/dev/null || { echo 'FAIL: npm missing on the server -- sudo pacman -S nodejs npm' >&2; exit 1; }
+    command -v npm >/dev/null || { echo 'FAIL: npm missing on the server -- yay -S nodejs npm' >&2; exit 1; }
     echo '==> bootstrapping apps/web (npm ci)'; (cd apps/web && npm ci --no-audit --no-fund >/dev/null)
 fi
-for tool in ffmpeg node; do command -v \$tool >/dev/null || echo \"WARN: \$tool missing on the server -- tests needing it will skip/fail (sudo pacman -S ffmpeg nodejs npm)\" >&2; done"
+for tool in ffmpeg node; do command -v \$tool >/dev/null || echo \"WARN: \$tool missing on the server -- tests needing it will skip/fail (yay -S ffmpeg nodejs npm)\" >&2; done"
 
 if [ "$MODE" = shell ]; then
     exec ssh -t "$SERVER" "cd '$DEV_DIR' && exec \$SHELL -l"

@@ -42,7 +42,7 @@ async def test_get_settings_defaults(client):
         "default_skip_footnotes": False,
         "default_skip_tables": False,
         "default_skip_front_matter": True,
-        "gpu_mode": "full",
+        "gpu_mode": "balanced",
         "vram_reserve_mb": 4096,
         "library_folder_path": None,
         "default_ephemeral": False,
@@ -205,7 +205,7 @@ async def test_settings_migration_adds_row_to_existing_db(tmp_path):
         assert row["default_speed"] == 1.0
         assert row["default_skip_captions"] == 0
         assert row["default_skip_front_matter"] == 1
-        assert row["gpu_mode"] == "full"
+        assert row["gpu_mode"] == "balanced"
         assert row["vram_reserve_mb"] == 4096
 
         # Pre-existing data untouched by the migration; v8 defaults the new
@@ -227,8 +227,9 @@ async def test_settings_migration_adds_row_to_existing_db(tmp_path):
 
 async def test_settings_migration_adds_gpu_mode_to_v4_db(tmp_path):
     """A DB already at SCHEMA_VERSION 4 (has the `settings` table, but not
-    yet `gpu_mode`) picks up the new column defaulted to `'full'` without
-    disturbing whatever the row already held."""
+    yet `gpu_mode`) picks up the new column without disturbing whatever the
+    row already held -- defaulted to `'full'` by v5, which v16 then moves
+    to `'balanced'`."""
     db_path = tmp_path / "v4.sqlite"
     conn = await aiosqlite.connect(db_path)
     try:
@@ -270,8 +271,30 @@ async def test_settings_migration_adds_gpu_mode_to_v4_db(tmp_path):
         cur = await conn.execute("SELECT default_voice_id, gpu_mode, vram_reserve_mb FROM settings WHERE id = 1")
         row = await cur.fetchone()
         assert row["default_voice_id"] == "af_bella"  # untouched by this migration
-        assert row["gpu_mode"] == "full"
+        assert row["gpu_mode"] == "balanced"
         assert row["vram_reserve_mb"] == 4096
+    finally:
+        await conn.close()
+
+
+@pytest.mark.parametrize(("stored", "expected"), [("shared", "balanced"), ("full", "balanced"), ("paused", "paused")])
+async def test_settings_migration_v16_moves_gpu_mode_to_balanced(tmp_path, stored, expected):
+    """v16 replaced "shared" with "balanced" and made it the default: a
+    stored "shared" or (column-default) "full" moves to "balanced", while
+    an explicit "paused" is kept."""
+    db_path = tmp_path / "v15.sqlite"
+    conn = await open_db(db_path)
+    try:
+        await conn.execute("UPDATE settings SET gpu_mode = ? WHERE id = 1", (stored,))
+        await conn.execute("PRAGMA user_version = 15")
+        await conn.commit()
+    finally:
+        await conn.close()
+
+    conn = await open_db(db_path)
+    try:
+        cur = await conn.execute("SELECT gpu_mode FROM settings WHERE id = 1")
+        assert (await cur.fetchone())["gpu_mode"] == expected
     finally:
         await conn.close()
 
@@ -307,8 +330,8 @@ async def test_put_settings_gpu_mode_paused_unloads_loaded_engine(client):
         await mgr.stop()
 
 
-async def test_put_settings_gpu_mode_shared_does_not_unload_immediately(client):
-    """"shared" only caps future dispatch/idle-unloads over time (see
+async def test_put_settings_gpu_mode_balanced_does_not_unload_immediately(client):
+    """"balanced" only caps future dispatch/idle-unloads over time (see
     services/scheduler.py, services/engines.py) -- it must not itself
     unload an already-loaded engine synchronously the way "paused" does."""
     kokoro = FakeEngine("kokoro", KOKORO_URL, coresident=True, initially_loaded=True)
@@ -316,12 +339,12 @@ async def test_put_settings_gpu_mode_shared_does_not_unload_immediately(client):
     original_mgr = client.app.state.engines
     client.app.state.engines = mgr
     try:
-        r = await client.put("/api/settings", json={"gpu_mode": "shared"})
+        r = await client.put("/api/settings", json={"gpu_mode": "balanced"})
         assert r.status_code == 200, r.text
-        assert r.json()["gpu_mode"] == "shared"
+        assert r.json()["gpu_mode"] == "balanced"
         assert kokoro.unload_calls == 0
         assert kokoro.loaded is True
-        assert mgr.gpu_mode == "shared"
+        assert mgr.gpu_mode == "balanced"
     finally:
         client.app.state.engines = original_mgr
         await mgr.stop()

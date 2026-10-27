@@ -156,3 +156,60 @@ export function IconVolumeMuted({ className }: IconProps): React.ReactElement {
     </StrokeSvg>
   );
 }
+
+/** Counter-clockwise arrow -- the player bar's "back one sentence"
+ * button, standing in for the usual "rewind 15s" glyph (playback seeks by
+ * sentence, not by time -- see `PlayerApi.seekRelativeSentence`). */
+export function IconSentenceBack({ className }: IconProps): React.ReactElement {
+  return (
+    <StrokeSvg className={className}>
+      <path d="M4 12a8 8 0 1 0 2.5-5.8" />
+      <polyline points="4 4 4 9 9 9" />
+    </StrokeSvg>
+  );
+}
+
+/** Mirror of `IconSentenceBack` -- "forward one sentence". */
+export function IconSentenceForward({ className }: IconProps): React.ReactElement {
+  return (
+    <StrokeSvg className={className}>
+      <path d="M20 12a8 8 0 1 1-2.5-5.8" />
+      <polyline points="20 4 20 9 15 9" />
+    </StrokeSvg>
+  );
+}
+
+/** Three sliders -- opens the player bar's playback-settings popover
+ * (skip toggles, GPU mode). */
+export function IconSliders({ className }: IconProps): React.ReactElement {
+  return (
+    <StrokeSvg className={className}>
+      <line x1="4" y1="7" x2="20" y2="7" />
+      <line x1="4" y1="12" x2="20" y2="12" />
+      <line x1="4" y1="17" x2="20" y2="17" />
+      <circle cx="9" cy="7" r="2" fill="currentColor" />
+      <circle cx="15" cy="12" r="2" fill="currentColor" />
+      <circle cx="8" cy="17" r="2" fill="currentColor" />
+    </StrokeSvg>
+  );
+}
+
+/** Tray with a down arrow -- the player bar's "Export audiobook" button. */
+export function IconExport({ className }: IconProps): React.ReactElement {
+  return (
+    <StrokeSvg className={className}>
+      <path d="M12 4v11" />
+      <polyline points="7 10 12 15 17 10" />
+      <path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2" />
+    </StrokeSvg>
+  );
+}
+
+/** Small check mark -- the chapter list's "fully generated" marker. */
+export function IconCheck({ className }: IconProps): React.ReactElement {
+  return (
+    <StrokeSvg className={className}>
+      <polyline points="5 12.5 10 17.5 19 7.5" />
+    </StrokeSvg>
+  );
+}

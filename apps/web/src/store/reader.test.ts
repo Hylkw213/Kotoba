@@ -325,6 +325,39 @@ describe("onLibraryExtractProgress / onLibraryExtractDone / onLibraryExtractFail
   });
 });
 
+// `cover.ready` -- fires after `extract.done`, once the cover thumbnail
+// file actually exists, so the grid can flip off the placeholder without
+// the stale `has_cover: false` a same-moment `extract.done` refetch would
+// have seen.
+describe("onCoverReady", () => {
+  beforeEach(resetStore);
+
+  it("patches has_cover to true on the matching document only, without touching anything else", () => {
+    const a = { ...baseDoc, id: "doc-a", status: "ready" as const, has_cover: false };
+    const b = { ...baseDoc, id: "doc-b", status: "ready" as const, has_cover: false };
+    useReaderStore.setState({ documents: [a, b] });
+
+    useReaderStore.getState().onCoverReady("doc-a");
+
+    const docs = useReaderStore.getState().documents;
+    expect(docs.find((d) => d.id === "doc-a")?.has_cover).toBe(true);
+    // Every other field on doc-a is untouched -- this is a one-field patch,
+    // not a refetch.
+    expect(docs.find((d) => d.id === "doc-a")).toEqual({ ...a, has_cover: true });
+    // doc-b is left alone entirely.
+    expect(docs.find((d) => d.id === "doc-b")).toEqual(b);
+  });
+
+  it("is a no-op when no document matches the id", () => {
+    const a = { ...baseDoc, id: "doc-a", has_cover: false };
+    useReaderStore.setState({ documents: [a] });
+
+    useReaderStore.getState().onCoverReady("doc-does-not-exist");
+
+    expect(useReaderStore.getState().documents).toEqual([a]);
+  });
+});
+
 describe("reextractDocument", () => {
   const originalFetch = globalThis.fetch;
 

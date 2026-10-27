@@ -277,7 +277,7 @@ async def test_get_generation_shape_ordering_and_counts(client):
     assert r.status_code == 200
     body = r.json()
 
-    assert body["gpu_mode"] == "full"
+    assert body["gpu_mode"] == "balanced"
     assert body["paused"] is False
     assert body["vram_pressure"] is False
     assert body["active_doc_id"] == "doc-1"

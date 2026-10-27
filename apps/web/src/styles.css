@@ -93,6 +93,15 @@ textarea {
   font-size: inherit;
 }
 
+/* Native option lists: the open popup takes its colors from the option
+ * itself, not the (possibly transparent / muted) select. Explicit tokens
+ * keep it readable in both themes. */
+select option,
+select optgroup {
+  background: var(--bg-elevated);
+  color: var(--text);
+}
+
 /* ---- app shell ---- */
 
 .app {
@@ -1050,29 +1059,1738 @@ body.is-resizing * {
 .chapter-nav {
   width: 100%;
   overflow-y: auto;
-  padding: 1rem 0.5rem;
+  padding: 0;
 }
 
+.chapter-nav-header {
+  padding: 0.9rem 1rem 0.5rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+/* Audible-style rows: full width, divider between, title left, status
+ * (check / "94%") right in a muted tabular-nums column. */
 .chapter-nav-item {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
   width: 100%;
   text-align: left;
-  padding: 0.4rem 0.6rem;
-  border-radius: 6px;
+  padding: 0.9rem 1rem;
+  border-radius: 0;
   background: none;
   border: none;
+  border-top: 1px solid var(--border);
+  color: var(--text);
+  font-size: 0.88rem;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.chapter-nav-item:last-child {
+  border-bottom: 1px solid var(--border);
+}
+
+.chapter-nav-item-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+
+.chapter-nav-badge {
+  flex-shrink: 0;
+  min-width: 2.2rem;
+  text-align: right;
+  font-size: 0.78rem;
+  font-weight: 400;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.chapter-nav-badge svg {
+  width: 16px;
+  height: 16px;
+  vertical-align: middle;
+}
+
+.chapter-nav-item:hover {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.chapter-nav-item.active {
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg));
+  font-weight: 700;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.chapter-nav-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.reader-column-wrap {
+  padding-top: 3rem;
+}
+
+.app-focus .reader-column {
+  max-width: 78ch;
+}
+
+/* No document open: App.tsx renders only the sidebar (no divider, no
+ * <main>) and it fills the page. Larger cover tiles, and the grid is
+ * capped/centred so a wide monitor doesn't become a 20-column wall. */
+.sidebar-full .sidebar-header,
+.sidebar-full .sidebar-tabs,
+.sidebar-full .library-panel {
+  width: 100%;
+  max-width: 1200px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.sidebar-full .library {
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 1rem 0.9rem;
+  padding: 0.5rem 1rem 1.5rem;
+}
+
+/* ---- status banner ---- */
+
+.status-banner {
+  padding: 0.4rem 1rem;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.status-banner .engine {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  max-width: 100%;
+}
+
+.status-banner-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 32rem;
+}
+
+.status-banner-dismiss {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  line-height: 1;
+  padding: 0 0.15rem;
+  font-size: 0.9rem;
+}
+
+.status-banner-dismiss:hover {
+  color: var(--text);
+}
+
+.status-dot {
+  flex-shrink: 0;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  display: inline-block;
+  background: var(--text-muted);
+}
+
+.status-dot.ready {
+  background: var(--badge-ready);
+}
+.status-dot.loading,
+.status-dot.idle {
+  background: var(--badge-extracting);
+}
+.status-dot.error,
+.status-dot.unreachable {
+  background: var(--badge-failed);
+}
+
+/* gpu_mode="paused" notice (StatusBanner.tsx) — "dismissible-but-sticky":
+ * distinguished from the plain engine-status entries above with an accent
+ * left border so it reads as an active user choice, not a transient
+ * error. */
+.gpu-paused-notice {
+  padding-left: 0.5rem;
+  border-left: 2px solid var(--accent);
+  /* Text below can span multiple lines (see .gpu-paused-text) — align the
+   * Resume/dismiss buttons to the top of it rather than the vertical
+   * center of the whole (potentially multi-line) notice. */
+  align-items: flex-start;
+}
+
+/* Unlike the per-engine .status-banner-text (deliberately truncated to one
+ * line — full text lives in that span's `title`), this is a short,
+ * important sentence next to the Resume button with no `title` fallback:
+ * it must always be fully readable, so let it wrap instead of ellipsizing. */
+.gpu-paused-text {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  max-width: none;
+}
+
+.gpu-paused-resume {
+  flex-shrink: 0;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  background: none;
+  color: var(--accent);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.gpu-paused-resume:hover {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.gpu-paused-resume:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* VRAM-pressure notice (StatusBanner.tsx, `GET /api/gpu`'s `pressure`
+ * flag) — same "dismissible-but-sticky" shape as .gpu-paused-notice, but
+ * an amber accent (not the calm --accent brown, not full --danger red):
+ * it's the governor reacting to something outside the app (another
+ * process grabbing VRAM), self-clearing once that resolves, not a user
+ * choice or a hard failure. */
+.gpu-pressure-notice {
+  padding-left: 0.5rem;
+  border-left: 2px solid var(--badge-extracting);
+  align-items: flex-start;
+}
+.gpu-pressure-notice .gpu-paused-text {
+  color: var(--badge-extracting);
+}
+
+/* ---- upload ---- */
+
+.upload-drop {
+  margin: 0.5rem 1rem 1rem;
+  padding: 1.25rem 0.75rem;
+  border: 1.5px dashed var(--border);
+  border-radius: 8px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  transition: border-color 0.15s, color 0.15s;
+}
+
+.upload-drop.dragging {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.upload-drop input {
+  display: none;
+}
+
+.upload-drop label {
+  color: var(--accent);
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.upload-listen-only {
+  margin-top: 0.4rem;
+  font-size: 0.75rem;
+}
+
+.upload-progress {
+  margin: 0 1rem 1rem;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.upload-progress-bar {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border);
+  overflow: hidden;
+  margin-top: 0.35rem;
+}
+
+.upload-progress-bar-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
+/* ---- library ---- */
+
+/* Wraps a sidebar tab's own fixed-height top bit (nothing for "Documents"
+ * today; the search+rescan toolbar for "Library", see
+ * `.library-tab-toolbar` below) plus the `.library`/`.library-empty`/
+ * `.library-tab-*` scrollable content below it -- a flex column (itself
+ * `flex: 1` inside `.sidebar`'s own column layout, `min-height: 0` so the
+ * scrollable child's own `overflow-y: auto` scrolls instead of the whole
+ * sidebar growing). Shared by both `Library.tsx`'s wrapper in `App.tsx`
+ * and `LibraryTab.tsx`'s own root. */
+.library-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Top-of-grid pending summary ("Extracting 4 · 54 waiting · 2 ready") --
+ * only rendered while something's pending (see `Library.tsx`), same
+ * treatment as `.library-tab-sync-message` (muted, small, same margins) so
+ * it reads as a status line, not a heading. `flex-shrink: 0` keeps it out
+ * of `.library`'s own scroll area, like `.library-tab-toolbar`. */
+.library-summary {
+  flex-shrink: 0;
+  margin: 0 0.6rem 0.4rem;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+/* Cover-art grid -- `auto-fill`/`minmax` reflows the tile count to
+ * whatever width is actually available (the 280px sidebar today, but
+ * doesn't assume that width, and never needs a horizontal scrollbar at any
+ * width down to a single column). */
+.library {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 0.25rem 0.6rem 1rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 0.7rem 0.6rem;
+  align-content: start;
+}
+
+.badge.generating {
+  background: var(--accent);
+  color: #1a1512;
+}
+
+/* Generate-all: a round, accent-filled play button (same treatment as the
+ * player bar's toggle) that turns into a stop square while any library
+ * book is opted into background synthesis. Icon-only -- the per-card
+ * "% generated" bars are the feedback, not a status line. */
+.library-tab-toolbar .library-tab-generate-all {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.library-tab-toolbar .library-tab-generate-all:hover {
+  border-color: var(--accent);
+  filter: brightness(1.08);
+}
+
+.library-tab-toolbar .library-tab-generate-all:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.library-tab-toolbar .library-tab-generate-all svg {
+  width: 16px;
+  height: 16px;
+}
+
+.library-tab-toolbar .library-tab-generate-all:not(.active) svg {
+  /* Optical centering: a play triangle reads left-heavy in a circle. */
+  transform: translateX(1px);
+}
+
+.library-empty {
+  padding: 0.5rem 0.75rem;
   color: var(--text-muted);
   font-size: 0.85rem;
 }
 
+/* Trash.tsx reuses `.library`/`.library-item`/`.library-item-*` for the
+ * cover/title/meta layout -- these are just the bits it adds on top. */
+.trash-item {
+  cursor: default;
+}
+
+.trash-item-restore {
+  align-self: flex-start;
+  margin-top: 0.15rem;
+  padding: 0.3rem 0.6rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.78rem;
+}
+
+.trash-item-restore:hover {
+  border-color: var(--accent);
+}
+
+.library-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+  border-radius: 8px;
+  cursor: pointer;
+  color: var(--text);
+}
+
+.library-item:hover .library-item-cover-wrap,
+.library-item.active .library-item-cover-wrap {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+/* Holds the cover image/placeholder plus the status badge, absolutely
+ * positioned over its top-left corner -- always visible (not hover-only).
+ * The hamburger menu (`.library-item-menu`) is a sibling, not a child, so
+ * its dropdown isn't clipped by this element's `overflow: hidden`. */
+.library-item-cover-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.library-item-cover {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Plain bordered-box placeholder for a book with no cover -- rendered by
+ * every `Library.tsx` grid tile (both the "Documents" and "Library"
+ * sidebar tabs) via `CoverThumb.tsx`, so "no cover" only has one look
+ * anywhere in the app. */
+.library-item-cover-placeholder {
+  background: var(--bg);
+}
+
+.library-item-cover-wrap .badge {
+  position: absolute;
+  top: 0.3rem;
+  left: 0.3rem;
+}
+
+/* Hamburger menu (generate/re-extract/mark finished/delete) -- positioned
+ * over the top-right corner of the card (a sibling of `.library-item-
+ * cover-wrap`, not a child of it, so the dropdown isn't clipped by that
+ * element's `overflow: hidden`). */
+.library-item-menu {
+  position: absolute;
+  top: 0.25rem;
+  right: 0.25rem;
+  z-index: 4;
+}
+
+.library-item-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0 0.1rem;
+}
+
+.library-item-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.35rem;
+}
+
+/* Clamped to 2 lines (rather than the old single-line ellipsis) -- a tile
+ * has vertical room a sidebar row didn't, and a long title cut off after a
+ * few words reads worse in a grid where titles are the primary label. */
+.library-item-title {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 0.82rem;
+  line-height: 1.25;
+}
+
+.library-item-format-badge {
+  font-size: 0.6rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 0.08rem 0.3rem;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+/* Secondary line (page count, relative upload date, current engine/voice)
+ * — without it, documents with the same filename stem (e.g. three PDFs
+ * all named "outline") are indistinguishable in the grid. */
+.library-item-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.68rem;
+  color: var(--text-muted);
+}
+
+/* The two thin bars under a card's meta line: reading position ("31%
+ * read", accent-colored -- the one a reader actually cares about) and
+ * synthesis coverage ("17% generated", muted). Track + fill + label on
+ * one row so several cards' bars line up in the grid. */
+.library-item-progress {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  font-size: 0.64rem;
+  color: var(--text-muted);
+}
+
+.library-item-progress-track {
+  flex: 1;
+  min-width: 0;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.library-item-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--text-muted);
+  transition: width 0.3s ease;
+}
+
+.library-item-progress-reading .library-item-progress-fill {
+  background: var(--accent);
+}
+
+/* Extraction stage ("Splitting sentences 45%") -- the extracting-badge
+ * color, so the card's cover-badge pill and its detail line underneath
+ * read as the same status at a glance. No track/fill at all for a stage
+ * with no percent yet (`extract`/`ocr`/`structure`/`chunk`, all near-
+ * instant -- see `extractionStageLabel`) -- just the label, same as the
+ * "waiting" line below, so nothing flickers a bar to 100% for a fraction
+ * of a second. */
+.library-item-progress-extraction .library-item-progress-fill {
+  background: var(--badge-extracting);
+}
+
+.library-item-progress-extraction .library-item-progress-label {
+  color: var(--badge-extracting);
+}
+
+/* "Waiting · N of M" -- plain muted text, no bar (there's no fractional
+ * progress to show while a document hasn't started extracting yet). */
+.library-item-progress-waiting .library-item-progress-label {
+  color: var(--text-muted);
+}
+
+.library-item-progress-reading .library-item-progress-label {
+  color: var(--text);
+}
+
+.library-item-progress-label {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.badge {
+  font-size: 0.6rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 0.1rem 0.35rem;
+  border-radius: 999px;
+  color: var(--accent-contrast);
+  flex-shrink: 0;
+}
+
+.badge.uploaded {
+  background: var(--badge-uploaded);
+}
+.badge.extracting {
+  background: var(--badge-extracting);
+}
+.badge.ready {
+  background: var(--badge-ready);
+}
+.badge.failed {
+  background: var(--badge-failed);
+}
+
+.library-item-menu-button {
+  width: 1.4rem;
+  height: 1.4rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--bg-elevated) 85%, transparent);
+  color: var(--text-muted);
+  padding: 0;
+}
+
+.library-item-menu-button:hover,
+.library-item-menu-button[aria-expanded="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.library-item-menu-button svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Popover panel, anchored under the hamburger button. `stopPropagation` on
+ * both the button and this panel keeps clicking a menu item from also
+ * selecting the card underneath (see Library.tsx). */
+/* Header overflow menu ("More"): holds the rarely-used Trash view, which
+ * used to be a third sidebar tab. Anchored under its button, reusing
+ * `.library-item-menu-item` for the rows so both menus in the app look
+ * and behave the same. */
+.sidebar-overflow {
+  position: relative;
+}
+
+.sidebar-overflow-dropdown {
+  position: absolute;
+  top: calc(100% + 0.25rem);
+  right: 0;
+  z-index: 20;
+  min-width: 9rem;
+  display: flex;
+  flex-direction: column;
+  padding: 0.3rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+}
+
+.sidebar-overflow .settings-trigger svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* In-panel title for a view reached from the overflow menu rather than the
+ * tab strip -- without it nothing in the sidebar says which view you're in,
+ * since no tab is selected while Trash is open. */
+.sidebar-subheader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.35rem 0.6rem 0.1rem;
+}
+
+.sidebar-subheader h2 {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.sidebar-subheader-close {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border: none;
+  background: none;
+  color: var(--text-muted);
+  font-size: 1.15rem;
+  line-height: 1;
+  padding: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.sidebar-subheader-close:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text-muted) 15%, transparent);
+}
+
+.library-item-menu-dropdown {
+  position: absolute;
+  top: calc(100% + 0.25rem);
+  right: 0;
+  min-width: 11rem;
+  display: flex;
+  flex-direction: column;
+  padding: 0.3rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+  cursor: default;
+}
+
+.library-item-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.35rem 0.5rem;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  color: var(--text);
+  font-size: 0.78rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.library-item-menu-item:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.library-item-menu-item:disabled {
+  opacity: 0.4;
+  cursor: default;
+  background: none;
+}
+
+.library-item-menu-item.danger {
+  color: var(--danger);
+}
+
+.library-item-menu-item.danger:hover {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+}
+
+.library-item-menu-item-icon {
+  flex-shrink: 0;
+  width: 1.1rem;
+  text-align: center;
+}
+
+.library-item-menu-divider {
+  margin: 0.25rem 0.2rem;
+  border-top: 1px solid var(--border);
+}
+
+/* ---- sidebar tabs ("Documents" / "Library") ---- */
+
+.sidebar-tabs {
+  flex-shrink: 0;
+  display: flex;
+  margin: 0 0.75rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.sidebar-tab {
+  flex: 1;
+  border: none;
+  padding: 0.4rem 0.5rem;
+  font-size: 0.8rem;
+  background: var(--bg);
+  color: var(--text-muted);
+}
+
+.sidebar-tab:not(:last-child) {
+  border-right: 1px solid var(--border);
+}
+
+.sidebar-tab:hover {
+  color: var(--text);
+}
+
+.sidebar-tab.active {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-weight: 600;
+}
+
+/* ---- "Library" tab (LibraryTab.tsx -- the auto-imported library folder) ---- */
+
+.library-tab-toolbar {
+  flex-shrink: 0;
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+  box-sizing: border-box;
+  width: calc(100% - 1.2rem);
+  margin: 0 0.6rem 0.6rem;
+}
+
+.library-tab-search-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.library-tab-rescan,
+.library-tab-generate-all {
+  flex-shrink: 0;
+  padding: 0.35rem 0.6rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.library-tab-rescan:hover,
+.library-tab-generate-all:hover {
+  border-color: var(--text-muted);
+}
+
+.library-tab-rescan:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.library-tab-sync-message {
+  margin: 0 0.6rem 0.6rem;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.library-tab-sync-error {
+  margin: 0 0.6rem 0.6rem;
+  color: var(--danger);
+  font-size: 0.78rem;
+}
+
+.library-tab-message {
+  margin: 0.5rem 0.75rem;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.library-tab-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.6rem;
+  margin: 0.25rem 0.75rem;
+}
+
+.library-tab-open-settings {
+  padding: 0.35rem 0.65rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.82rem;
+}
+
+.library-tab-open-settings:hover {
+  border-color: var(--text-muted);
+}
+
+/* ---- reader ---- */
+
+.reader {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+/* The wrapping flex-column div in Reader.tsx owns the width (inline
+ * `flex: 0 1 <stored-width>px`, resizable via PanelDivider); the nav
+ * itself just fills it. The border-right moved to `.panel-divider`. */
+.chapter-nav {
+  width: 100%;
+  overflow-y: auto;
+  padding: 0;
+}
+
+.chapter-nav-header {
+  padding: 0.9rem 1rem 0.5rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+/* Audible-style rows: full width, divider between, title left, status
+ * (check / "94%") right in a muted tabular-nums column. */
+.chapter-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  text-align: left;
+  padding: 0.9rem 1rem;
+  border-radius: 0;
+  background: none;
+  border: none;
+  border-top: 1px solid var(--border);
+  color: var(--text);
+  font-size: 0.88rem;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.chapter-nav-item:last-child {
+  border-bottom: 1px solid var(--border);
+}
+
+.chapter-nav-item-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+
+.chapter-nav-badge {
+  flex-shrink: 0;
+  min-width: 2.2rem;
+  text-align: right;
+  font-size: 0.78rem;
+  font-weight: 400;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.chapter-nav-badge svg {
+  width: 16px;
+  height: 16px;
+  vertical-align: middle;
+}
+
 .chapter-nav-item:hover {
-  background: var(--bg-sidebar);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
 }
 
 .chapter-nav-item.active {
-  background: var(--bg-sidebar);
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg));
+  font-weight: 700;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.chapter-nav-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.reader-column-wrap {
+  padding-top: 3rem;
+}
+
+.app-focus .reader-column {
+  max-width: 78ch;
+}
+
+/* No document open: App.tsx renders only the sidebar (no divider, no
+ * <main>) and it fills the page. Larger cover tiles, and the grid is
+ * capped/centred so a wide monitor doesn't become a 20-column wall. */
+.sidebar-full .sidebar-header,
+.sidebar-full .sidebar-tabs,
+.sidebar-full .library-panel {
+  width: 100%;
+  max-width: 1200px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.sidebar-full .library {
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 1rem 0.9rem;
+  padding: 0.5rem 1rem 1.5rem;
+}
+
+/* ---- status banner ---- */
+
+.status-banner {
+  padding: 0.4rem 1rem;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.status-banner .engine {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  max-width: 100%;
+}
+
+.status-banner-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 32rem;
+}
+
+.status-banner-dismiss {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  line-height: 1;
+  padding: 0 0.15rem;
+  font-size: 0.9rem;
+}
+
+.status-banner-dismiss:hover {
   color: var(--text);
+}
+
+.status-dot {
+  flex-shrink: 0;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  display: inline-block;
+  background: var(--text-muted);
+}
+
+.status-dot.ready {
+  background: var(--badge-ready);
+}
+.status-dot.loading,
+.status-dot.idle {
+  background: var(--badge-extracting);
+}
+.status-dot.error,
+.status-dot.unreachable {
+  background: var(--badge-failed);
+}
+
+/* gpu_mode="paused" notice (StatusBanner.tsx) — "dismissible-but-sticky":
+ * distinguished from the plain engine-status entries above with an accent
+ * left border so it reads as an active user choice, not a transient
+ * error. */
+.gpu-paused-notice {
+  padding-left: 0.5rem;
+  border-left: 2px solid var(--accent);
+  /* Text below can span multiple lines (see .gpu-paused-text) — align the
+   * Resume/dismiss buttons to the top of it rather than the vertical
+   * center of the whole (potentially multi-line) notice. */
+  align-items: flex-start;
+}
+
+/* Unlike the per-engine .status-banner-text (deliberately truncated to one
+ * line — full text lives in that span's `title`), this is a short,
+ * important sentence next to the Resume button with no `title` fallback:
+ * it must always be fully readable, so let it wrap instead of ellipsizing. */
+.gpu-paused-text {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  max-width: none;
+}
+
+.gpu-paused-resume {
+  flex-shrink: 0;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  background: none;
+  color: var(--accent);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.gpu-paused-resume:hover {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.gpu-paused-resume:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* VRAM-pressure notice (StatusBanner.tsx, `GET /api/gpu`'s `pressure`
+ * flag) — same "dismissible-but-sticky" shape as .gpu-paused-notice, but
+ * an amber accent (not the calm --accent brown, not full --danger red):
+ * it's the governor reacting to something outside the app (another
+ * process grabbing VRAM), self-clearing once that resolves, not a user
+ * choice or a hard failure. */
+.gpu-pressure-notice {
+  padding-left: 0.5rem;
+  border-left: 2px solid var(--badge-extracting);
+  align-items: flex-start;
+}
+.gpu-pressure-notice .gpu-paused-text {
+  color: var(--badge-extracting);
+}
+
+/* ---- upload ---- */
+
+.upload-drop {
+  margin: 0.5rem 1rem 1rem;
+  padding: 1.25rem 0.75rem;
+  border: 1.5px dashed var(--border);
+  border-radius: 8px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  transition: border-color 0.15s, color 0.15s;
+}
+
+.upload-drop.dragging {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.upload-drop input {
+  display: none;
+}
+
+.upload-drop label {
+  color: var(--accent);
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.upload-listen-only {
+  margin-top: 0.4rem;
+  font-size: 0.75rem;
+}
+
+.upload-progress {
+  margin: 0 1rem 1rem;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.upload-progress-bar {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border);
+  overflow: hidden;
+  margin-top: 0.35rem;
+}
+
+.upload-progress-bar-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
+/* ---- library ---- */
+
+/* Wraps a sidebar tab's own fixed-height top bit (nothing for "Documents"
+ * today; the search+rescan toolbar for "Library", see
+ * `.library-tab-toolbar` below) plus the `.library`/`.library-empty`/
+ * `.library-tab-*` scrollable content below it -- a flex column (itself
+ * `flex: 1` inside `.sidebar`'s own column layout, `min-height: 0` so the
+ * scrollable child's own `overflow-y: auto` scrolls instead of the whole
+ * sidebar growing). Shared by both `Library.tsx`'s wrapper in `App.tsx`
+ * and `LibraryTab.tsx`'s own root. */
+.library-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Top-of-grid pending summary ("Extracting 4 · 54 waiting · 2 ready") --
+ * only rendered while something's pending (see `Library.tsx`), same
+ * treatment as `.library-tab-sync-message` (muted, small, same margins) so
+ * it reads as a status line, not a heading. `flex-shrink: 0` keeps it out
+ * of `.library`'s own scroll area, like `.library-tab-toolbar`. */
+.library-summary {
+  flex-shrink: 0;
+  margin: 0 0.6rem 0.4rem;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+/* Cover-art grid -- `auto-fill`/`minmax` reflows the tile count to
+ * whatever width is actually available (the 280px sidebar today, but
+ * doesn't assume that width, and never needs a horizontal scrollbar at any
+ * width down to a single column). */
+.library {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 0.25rem 0.6rem 1rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 0.7rem 0.6rem;
+  align-content: start;
+}
+
+.badge.generating {
+  background: var(--accent);
+  color: #1a1512;
+}
+
+/* Generate-all: a round, accent-filled play button (same treatment as the
+ * player bar's toggle) that turns into a stop square while any library
+ * book is opted into background synthesis. Icon-only -- the per-card
+ * "% generated" bars are the feedback, not a status line. */
+.library-tab-toolbar .library-tab-generate-all {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.library-tab-toolbar .library-tab-generate-all:hover {
+  border-color: var(--accent);
+  filter: brightness(1.08);
+}
+
+.library-tab-toolbar .library-tab-generate-all:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.library-tab-toolbar .library-tab-generate-all svg {
+  width: 16px;
+  height: 16px;
+}
+
+.library-tab-toolbar .library-tab-generate-all:not(.active) svg {
+  /* Optical centering: a play triangle reads left-heavy in a circle. */
+  transform: translateX(1px);
+}
+
+.library-empty {
+  padding: 0.5rem 0.75rem;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+/* Trash.tsx reuses `.library`/`.library-item`/`.library-item-*` for the
+ * cover/title/meta layout -- these are just the bits it adds on top. */
+.trash-item {
+  cursor: default;
+}
+
+.trash-item-restore {
+  align-self: flex-start;
+  margin-top: 0.15rem;
+  padding: 0.3rem 0.6rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.78rem;
+}
+
+.trash-item-restore:hover {
+  border-color: var(--accent);
+}
+
+.library-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+  border-radius: 8px;
+  cursor: pointer;
+  color: var(--text);
+}
+
+.library-item:hover .library-item-cover-wrap,
+.library-item.active .library-item-cover-wrap {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+/* Holds the cover image/placeholder plus the status badge, absolutely
+ * positioned over its top-left corner -- always visible (not hover-only).
+ * The hamburger menu (`.library-item-menu`) is a sibling, not a child, so
+ * its dropdown isn't clipped by this element's `overflow: hidden`. */
+.library-item-cover-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.library-item-cover {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Plain bordered-box placeholder for a book with no cover -- rendered by
+ * every `Library.tsx` grid tile (both the "Documents" and "Library"
+ * sidebar tabs) via `CoverThumb.tsx`, so "no cover" only has one look
+ * anywhere in the app. */
+.library-item-cover-placeholder {
+  background: var(--bg);
+}
+
+.library-item-cover-wrap .badge {
+  position: absolute;
+  top: 0.3rem;
+  left: 0.3rem;
+}
+
+/* Hamburger menu (generate/re-extract/mark finished/delete) -- positioned
+ * over the top-right corner of the card (a sibling of `.library-item-
+ * cover-wrap`, not a child of it, so the dropdown isn't clipped by that
+ * element's `overflow: hidden`). */
+.library-item-menu {
+  position: absolute;
+  top: 0.25rem;
+  right: 0.25rem;
+  z-index: 4;
+}
+
+.library-item-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0 0.1rem;
+}
+
+.library-item-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.35rem;
+}
+
+/* Clamped to 2 lines (rather than the old single-line ellipsis) -- a tile
+ * has vertical room a sidebar row didn't, and a long title cut off after a
+ * few words reads worse in a grid where titles are the primary label. */
+.library-item-title {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 0.82rem;
+  line-height: 1.25;
+}
+
+.library-item-format-badge {
+  font-size: 0.6rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 0.08rem 0.3rem;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+/* Secondary line (page count, relative upload date, current engine/voice)
+ * — without it, documents with the same filename stem (e.g. three PDFs
+ * all named "outline") are indistinguishable in the grid. */
+.library-item-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.68rem;
+  color: var(--text-muted);
+}
+
+/* The two thin bars under a card's meta line: reading position ("31%
+ * read", accent-colored -- the one a reader actually cares about) and
+ * synthesis coverage ("17% generated", muted). Track + fill + label on
+ * one row so several cards' bars line up in the grid. */
+.library-item-progress {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  font-size: 0.64rem;
+  color: var(--text-muted);
+}
+
+.library-item-progress-track {
+  flex: 1;
+  min-width: 0;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.library-item-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--text-muted);
+  transition: width 0.3s ease;
+}
+
+.library-item-progress-reading .library-item-progress-fill {
+  background: var(--accent);
+}
+
+/* Extraction stage ("Splitting sentences 45%") -- the extracting-badge
+ * color, so the card's cover-badge pill and its detail line underneath
+ * read as the same status at a glance. No track/fill at all for a stage
+ * with no percent yet (`extract`/`ocr`/`structure`/`chunk`, all near-
+ * instant -- see `extractionStageLabel`) -- just the label, same as the
+ * "waiting" line below, so nothing flickers a bar to 100% for a fraction
+ * of a second. */
+.library-item-progress-extraction .library-item-progress-fill {
+  background: var(--badge-extracting);
+}
+
+.library-item-progress-extraction .library-item-progress-label {
+  color: var(--badge-extracting);
+}
+
+/* "Waiting · N of M" -- plain muted text, no bar (there's no fractional
+ * progress to show while a document hasn't started extracting yet). */
+.library-item-progress-waiting .library-item-progress-label {
+  color: var(--text-muted);
+}
+
+.library-item-progress-reading .library-item-progress-label {
+  color: var(--text);
+}
+
+.library-item-progress-label {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.badge {
+  font-size: 0.6rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 0.1rem 0.35rem;
+  border-radius: 999px;
+  color: var(--accent-contrast);
+  flex-shrink: 0;
+}
+
+.badge.uploaded {
+  background: var(--badge-uploaded);
+}
+.badge.extracting {
+  background: var(--badge-extracting);
+}
+.badge.ready {
+  background: var(--badge-ready);
+}
+.badge.failed {
+  background: var(--badge-failed);
+}
+
+.library-item-menu-button {
+  width: 1.4rem;
+  height: 1.4rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--bg-elevated) 85%, transparent);
+  color: var(--text-muted);
+  padding: 0;
+}
+
+.library-item-menu-button:hover,
+.library-item-menu-button[aria-expanded="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.library-item-menu-button svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Popover panel, anchored under the hamburger button. `stopPropagation` on
+ * both the button and this panel keeps clicking a menu item from also
+ * selecting the card underneath (see Library.tsx). */
+/* Header overflow menu ("More"): holds the rarely-used Trash view, which
+ * used to be a third sidebar tab. Anchored under its button, reusing
+ * `.library-item-menu-item` for the rows so both menus in the app look
+ * and behave the same. */
+.sidebar-overflow {
+  position: relative;
+}
+
+.sidebar-overflow-dropdown {
+  position: absolute;
+  top: calc(100% + 0.25rem);
+  right: 0;
+  z-index: 20;
+  min-width: 9rem;
+  display: flex;
+  flex-direction: column;
+  padding: 0.3rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+}
+
+.sidebar-overflow .settings-trigger svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* In-panel title for a view reached from the overflow menu rather than the
+ * tab strip -- without it nothing in the sidebar says which view you're in,
+ * since no tab is selected while Trash is open. */
+.sidebar-subheader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.35rem 0.6rem 0.1rem;
+}
+
+.sidebar-subheader h2 {
+  margin: 0;
+  font-size: 0.82rem;
   font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.sidebar-subheader-close {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border: none;
+  background: none;
+  color: var(--text-muted);
+  font-size: 1.15rem;
+  line-height: 1;
+  padding: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.sidebar-subheader-close:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text-muted) 15%, transparent);
+}
+
+.library-item-menu-dropdown {
+  position: absolute;
+  top: calc(100% + 0.25rem);
+  right: 0;
+  min-width: 11rem;
+  display: flex;
+  flex-direction: column;
+  padding: 0.3rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+  cursor: default;
+}
+
+.library-item-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.35rem 0.5rem;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  color: var(--text);
+  font-size: 0.78rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.library-item-menu-item:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.library-item-menu-item:disabled {
+  opacity: 0.4;
+  cursor: default;
+  background: none;
+}
+
+.library-item-menu-item.danger {
+  color: var(--danger);
+}
+
+.library-item-menu-item.danger:hover {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+}
+
+.library-item-menu-item-icon {
+  flex-shrink: 0;
+  width: 1.1rem;
+  text-align: center;
+}
+
+.library-item-menu-divider {
+  margin: 0.25rem 0.2rem;
+  border-top: 1px solid var(--border);
+}
+
+/* ---- sidebar tabs ("Documents" / "Library") ---- */
+
+.sidebar-tabs {
+  flex-shrink: 0;
+  display: flex;
+  margin: 0 0.75rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.sidebar-tab {
+  flex: 1;
+  border: none;
+  padding: 0.4rem 0.5rem;
+  font-size: 0.8rem;
+  background: var(--bg);
+  color: var(--text-muted);
+}
+
+.sidebar-tab:not(:last-child) {
+  border-right: 1px solid var(--border);
+}
+
+.sidebar-tab:hover {
+  color: var(--text);
+}
+
+.sidebar-tab.active {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-weight: 600;
+}
+
+/* ---- "Library" tab (LibraryTab.tsx -- the auto-imported library folder) ---- */
+
+.library-tab-toolbar {
+  flex-shrink: 0;
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+  box-sizing: border-box;
+  width: calc(100% - 1.2rem);
+  margin: 0 0.6rem 0.6rem;
+}
+
+.library-tab-search-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.library-tab-rescan,
+.library-tab-generate-all {
+  flex-shrink: 0;
+  padding: 0.35rem 0.6rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.library-tab-rescan:hover,
+.library-tab-generate-all:hover {
+  border-color: var(--text-muted);
+}
+
+.library-tab-rescan:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.library-tab-sync-message {
+  margin: 0 0.6rem 0.6rem;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.library-tab-sync-error {
+  margin: 0 0.6rem 0.6rem;
+  color: var(--danger);
+  font-size: 0.78rem;
+}
+
+.library-tab-message {
+  margin: 0.5rem 0.75rem;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.library-tab-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.6rem;
+  margin: 0.25rem 0.75rem;
+}
+
+.library-tab-open-settings {
+  padding: 0.35rem 0.65rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.82rem;
+}
+
+.library-tab-open-settings:hover {
+  border-color: var(--text-muted);
+}
+
+/* ---- reader ---- */
+
+.reader {
+  flex: 1;
+  min-height: 0;
+  display: flex;
 }
 
 .reader-column-wrap {
@@ -1206,108 +2924,74 @@ body.is-resizing * {
 }
 
 /* ---- player bar ---- */
+/* Music-player layout (Spotify-style): now-playing on the left, transport
+ * + scrubber centred, a row of quiet icon buttons on the right. Skip
+ * toggles and GPU mode live in the settings popover
+ * (`PlaybackSettings` in `PlayerBar.tsx`). */
 
 .player-bar {
   position: sticky;
   bottom: 0;
   border-top: 1px solid var(--border);
   background: var(--bg-elevated);
-  padding: 0.6rem 1.5rem;
-  display: flex;
-  flex-wrap: wrap;
+  padding: 0.55rem 1.25rem 0.65rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(16rem, 36rem) minmax(max-content, 1fr);
   align-items: center;
-  gap: 0.6rem 0.75rem;
+  gap: 0.5rem 1.25rem;
   font-family: var(--font-ui);
   font-size: 0.85rem;
   color: var(--text-muted);
 }
 
-/* Direct-child combinator, deliberately NOT a plain descendant selector:
- * `ExportDialog`/`EngineVoicePicker` render as modal overlays that are DOM
- * children of this `.player-bar` div (see `PlayerBar.tsx`), even though
- * they visually float above everything via `position: fixed`. A bare
- * `.player-bar button` selector matches every button inside those modals
- * too — `.engine-card-header` and `.voice-row-select` in particular — and
- * forces them to this rule's fixed 2.2rem/50%-radius circle regardless of
- * their own CSS (its class-only selectors lose the specificity fight
- * against this class+tag one), squashing them into a tiny circle with
- * overflowing text or, once flexbox stretches a wide/short flex item to
- * fill the row, a stretched ellipse. Scoping to `>` keeps this rule to the
- * player bar's own transport controls (its only direct-child `<button>`s).
- */
-.player-bar > button {
-  flex-shrink: 0;
-  width: 2.2rem;
-  height: 2.2rem;
-  border-radius: 50%;
+/* Not-ready / no-text state: just a disabled play button and a label. */
+.player-bar.player-bar-placeholder {
+  display: flex;
+  justify-content: center;
+  gap: 0.75rem;
+}
+
+.player-bar button {
+  font: inherit;
+}
+
+.player-bar-now {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-width: 0;
+}
+
+.player-bar-cover {
+  flex: 0 0 auto;
+  width: 2.6rem;
+  aspect-ratio: 2 / 3;
+  border-radius: 4px;
+  overflow: hidden;
   border: 1px solid var(--border);
   background: var(--bg);
-  color: var(--text-muted);
 }
 
-.player-bar > button:disabled {
-  cursor: not-allowed;
-  opacity: 0.6;
-}
-
-/* The idle/enabled play button previously inherited the same muted style
- * as every other transport control, which read as disabled even when it
- * was the one thing on the bar you could always click. Give it a filled,
- * high-contrast look whenever it's actually clickable, and let :disabled
- * (rendered without this class at all — see the `!player.isReady` branch
- * in `PlayerBar.tsx`) keep the plain muted look. */
-/* `.player-bar > button` above (one class + one type = same specificity
- * as a bare `.player-bar-toggle` class rule) would otherwise win any
- * specificity tie that goes to source order — pin this down with the
- * extra class so it isn't fragile to reordering the file. */
-.player-bar > button.player-bar-toggle {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-contrast);
-  font-size: 1.05rem;
-}
-
-.player-bar > button.player-bar-toggle:hover {
-  filter: brightness(1.08);
-}
-
-.player-bar > button.player-bar-toggle:disabled {
-  background: var(--bg);
-  border-color: var(--border);
-  color: var(--text-muted);
-}
-
-/* Chapter title + clock: the only part allowed to shrink/truncate — every
- * other control (state, speed, skip toggles, engine button, export) stays
- * fixed-size so it never gets squeezed into an unreadable sliver (see the
- * "The Discovery0:08 / 1:44" / "K…" bugs at 1280x720 this fixes). */
-.player-bar-info {
+.player-bar-meta {
   display: flex;
-  align-items: baseline;
-  gap: 0.6rem;
-  flex: 1 1 9rem;
-  min-width: 4rem;
-  overflow: hidden;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
 }
 
 .player-bar-chapter {
-  flex: 1 1 auto;
-  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text);
-}
-
-.player-bar-time {
-  flex: 0 0 auto;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
+  font-weight: 600;
 }
 
 .player-bar-state {
-  flex-shrink: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 0.75rem;
 }
 
 .player-bar-state.state-failed {
@@ -1315,16 +2999,14 @@ body.is-resizing * {
 }
 
 .player-bar-retry {
-  flex-shrink: 0;
   border: 1px solid var(--accent);
   border-radius: 999px;
   background: transparent;
   color: var(--accent);
-  font: inherit;
-  font-size: 0.75rem;
+  font-size: 0.72rem;
   font-weight: 600;
   line-height: 1;
-  padding: 0.2rem 0.6rem;
+  padding: 0.15rem 0.55rem;
   cursor: pointer;
 }
 
@@ -1332,53 +3014,313 @@ body.is-resizing * {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
-.player-bar-export {
+.player-bar-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.player-bar-transport {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+/* Borderless icon button: muted until hovered, like Spotify's controls. */
+.player-bar-icon {
   flex-shrink: 0;
-  width: auto !important;
-  height: auto !important;
-  border-radius: 6px !important;
-  padding: 0.35rem 0.8rem;
-  font-size: 0.8rem;
-  margin-left: auto;
+  width: 2rem;
+  height: 2rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color 120ms ease, transform 120ms ease;
+}
+
+.player-bar-icon:hover {
+  color: var(--text);
+}
+
+.player-bar-icon:active {
+  transform: scale(0.94);
+}
+
+.player-bar-icon.active {
+  color: var(--accent);
+}
+
+/* The one solid control: a filled circle in the text colour. */
+.player-bar-toggle {
+  flex-shrink: 0;
+  width: 2.5rem;
+  height: 2.5rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 50%;
+  background: var(--text);
+  color: var(--bg-elevated);
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+
+.player-bar-toggle:hover:not(:disabled) {
+  transform: scale(1.06);
+}
+
+.player-bar-toggle:disabled {
+  cursor: not-allowed;
+  background: var(--border);
+  color: var(--text-muted);
+}
+
+.player-bar-progress {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+  max-width: 38rem;
+}
+
+.player-bar-time {
+  flex: 0 0 3.4rem;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.player-bar-progress .player-bar-time:first-child {
+  text-align: right;
+}
+
+/* Thin track, filled to `--pct` (set inline), thumb only on hover/focus --
+ * shared by the scrubber and the volume slider. */
+.player-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--text) 0,
+    var(--text) var(--pct, 0%),
+    var(--border) var(--pct, 0%),
+    var(--border) 100%
+  );
+  cursor: pointer;
+  margin: 0;
+}
+
+.player-range:hover,
+.player-range:focus-visible {
+  background: linear-gradient(
+    to right,
+    var(--accent) 0,
+    var(--accent) var(--pct, 0%),
+    var(--border) var(--pct, 0%),
+    var(--border) 100%
+  );
+}
+
+.player-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--text);
+  border: none;
+  opacity: 0;
+}
+
+.player-range::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--text);
+  border: none;
+  opacity: 0;
+}
+
+.player-range:hover::-webkit-slider-thumb,
+.player-range:focus-visible::-webkit-slider-thumb {
+  opacity: 1;
+}
+
+.player-range:hover::-moz-range-thumb,
+.player-range:focus-visible::-moz-range-thumb {
+  opacity: 1;
+}
+
+.player-bar-scrub {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+/* Buffer layers sit behind the transparent part of the scrubber track:
+ * the faint "generated" bar, then the lighter "in memory" bar (YouTube's
+ * grey "loaded" bar), then the played fill painted by the input itself. */
+.player-bar-buffer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 4px;
+  margin-top: -2px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.player-bar-buffer-generated,
+.player-bar-buffer-memory {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+
+.player-bar-buffer-generated {
+  background: color-mix(in srgb, var(--text-muted) 40%, var(--border));
+}
+
+.player-bar-buffer-memory {
+  background: color-mix(in srgb, var(--text-muted) 85%, var(--border));
+}
+
+.player-bar-scrubber {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  background: linear-gradient(
+    to right,
+    var(--text) 0,
+    var(--text) var(--pct, 0%),
+    transparent var(--pct, 0%),
+    transparent 100%
+  );
+}
+
+.player-bar-scrubber:hover,
+.player-bar-scrubber:focus-visible {
+  background: linear-gradient(
+    to right,
+    var(--accent) 0,
+    var(--accent) var(--pct, 0%),
+    transparent var(--pct, 0%),
+    transparent 100%
+  );
+}
+
+.player-bar-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.35rem;
+  min-width: 0;
 }
 
 .player-bar-speed {
   flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  white-space: nowrap;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  padding: 0.2rem 0.45rem;
+  cursor: pointer;
+}
+
+.player-bar-speed:hover {
+  color: var(--text);
+}
+
+.player-bar-settings {
+  position: relative;
+}
+
+.player-bar-popover {
+  position: absolute;
+  bottom: calc(100% + 0.6rem);
+  right: 0;
+  z-index: 20;
+  width: 15rem;
+  padding: 0.85rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.player-bar-popover-heading,
+.player-bar-skip legend {
+  padding: 0;
+  margin-bottom: 0.4rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
 }
 
 .player-bar-skip {
-  flex-shrink: 0;
   display: flex;
-  align-items: center;
-  gap: 0.5rem;
+  flex-direction: column;
+  gap: 0.35rem;
   border: none;
   margin: 0;
   padding: 0;
 }
 
-.player-bar-skip:disabled {
-  opacity: 0.5;
-}
-
-.player-bar-skip legend {
-  padding: 0;
-  font-size: 0.8rem;
-}
-
 .player-bar-skip-toggle {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 0.3rem;
-  font-size: 0.8rem;
-  white-space: nowrap;
+  gap: 0.45rem;
+  font-size: 0.82rem;
+  color: var(--text);
+  cursor: pointer;
 }
 
 .player-bar-skip-toggle input {
   margin: 0;
+  accent-color: var(--accent);
+}
+
+/* Narrow reader column (not viewport -- the library sidebar and chapter
+ * nav eat a lot of width): drop to two rows, transport + scrubber full
+ * width on top, now-playing and actions sharing the row below. The
+ * container is `.reader-main` (Reader.tsx). */
+@container reader-main (max-width: 960px) {
+  .player-bar {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .player-bar-center {
+    grid-column: 1 / -1;
+    order: -1;
+  }
+}
+
+@container reader-main (max-width: 560px) {
+  .player-bar-voice-picker,
+  .player-bar-volume-slider {
+    display: none;
+  }
 }
 
 /* ---- keyboard shortcuts help overlay ---- */
@@ -1596,16 +3538,22 @@ body.is-resizing * {
 /* ---- engine/voice picker (M5) ---- */
 
 .player-bar-voice-picker {
-  flex-shrink: 0;
-  width: auto !important;
-  height: auto !important;
-  border-radius: 6px !important;
-  padding: 0.35rem 0.8rem;
-  font-size: 0.8rem;
-  max-width: 14rem;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 12rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  padding: 0.2rem 0.65rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.player-bar-voice-picker:hover {
+  color: var(--text);
 }
 
 .voice-picker {
@@ -1861,55 +3809,103 @@ body.is-resizing * {
 }
 
 /* ---- player bar: volume control ---- */
-/* Owned/appended by the volume-control + icon-button change (user
- * feedback #1/#2). Deliberately does not touch the pre-existing
- * `.player-bar` rules above (other in-flight agents own other blocks in
- * this file) -- the one exception is re-declaring `.player-bar > button`
- * below to add flex centering for the new inline SVG icons (play/pause/
- * prev/next), which only adds properties that rule doesn't already set,
- * so it can't conflict with it. */
-
-.player-bar > button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
 
 .player-bar-volume {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.2rem;
   flex-shrink: 0;
 }
 
-.player-bar-mute {
-  flex-shrink: 0;
-  width: 2.2rem;
-  height: 2.2rem;
-  border-radius: 50%;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text-muted);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.player-bar-mute:hover {
-  color: var(--text);
-  border-color: var(--accent);
-}
-
-/* `accent-color` is respected by both Firefox's and Chromium's native
- * `<input type="range">` thumb+track rendering -- a single declaration
- * covers the slider in both themes (the CSS var it reads is already
- * theme-aware), no vendor-prefixed ::-webkit-slider-thumb/::-moz-range-
- * thumb overrides needed. */
 .player-bar-volume-slider {
   width: 5.5rem;
   flex-shrink: 0;
-  accent-color: var(--accent);
+}
+
+/* ---- listen / read & listen ---- */
+
+.listen-mode-tabs {
+  align-self: center;
+  display: inline-flex;
+  gap: 0.2rem;
+  margin: 0.75rem 0 0;
+  padding: 0.2rem;
+  border-radius: 999px;
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border);
+  font-family: var(--font-ui);
+}
+
+.listen-mode-tab {
+  border: none;
+  border-radius: 999px;
+  padding: 0.3rem 0.95rem;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
   cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.listen-mode-tab:hover {
+  color: var(--text);
+}
+
+.listen-mode-tab.active {
+  background: var(--bg-elevated);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+.reader-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  container: reader-main / inline-size;
+}
+
+.reader-column-wrap[hidden] {
+  display: none;
+}
+
+.listen-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 1.5rem;
+  text-align: center;
+  font-family: var(--font-ui);
+}
+
+.listen-view-cover {
+  height: min(52vh, 26rem);
+  aspect-ratio: 2 / 3;
+  max-width: 80%;
+  margin-bottom: 1rem;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--bg-sidebar);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.22);
+}
+
+.listen-view-title {
+  font-family: var(--font-serif);
+  font-size: 1.35rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.listen-view-chapter {
+  font-size: 0.9rem;
+  color: var(--text-muted);
 }
 
 /* ---- player bar: GPU mode segmented control ---- */
@@ -1927,9 +3923,6 @@ body.is-resizing * {
   overflow: hidden;
 }
 
-/* Not a direct child of `.player-bar` (it's inside `.player-bar-gpu-mode`),
- * so none of the `.player-bar > button` circular-icon-button rules apply
- * here -- no `!important` overrides needed, unlike `.player-bar-export`. */
 .player-bar-gpu-pill {
   flex-shrink: 0;
   border: none;

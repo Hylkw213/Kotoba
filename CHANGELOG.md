@@ -27,6 +27,18 @@ Notable changes, kept by hand. Newest entry first.
   its own package dir. The engine's bind address is `ENGINE_HOST`
   (default unchanged).
 
+## 2026-10-27 — `balanced` GPU mode replaces `shared`, and is the default
+
+- New `gpu_mode="balanced"`: keeps ~15 min of audio buffered ahead of the
+  playing document, stops, and only refills (in one burst, back to
+  15 min) once the buffer drops below ~5 min, so engines unload between
+  bursts instead of staying loaded all session. One replica only; books
+  set to Generate wait for `full`.
+- `shared` (2 chunks ahead) is gone. Schema v16 moves a stored `shared`
+  or `full` to `balanced`; `paused` is kept. `full` is still there for
+  generating whole books.
+- The unused `SCHEDULER_LOOKAHEAD` env var is removed.
+
 ## 2026-10-18 — second PDF corpus run; ADRs 26 and 27 accepted
 
 - 51 more real-world PDFs (about 30 producers, nine languages incl.

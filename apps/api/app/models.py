@@ -20,14 +20,18 @@ DocumentFormat = Literal["pdf", "epub"]
 # "Free the GPU" / GPU-sharing mode (see `app/services/engines.py::
 # EngineManager.set_gpu_mode` and `app/services/scheduler.py`'s gpu_mode
 # branches in `_next_job`):
-#   full   - today's behavior: unbounded background prefetch for every
-#            open document, engines unload only per `ENGINE_IDLE_UNLOAD_S`.
-#   shared - background prefetch capped to a couple of chunks ahead for
-#            only the actively-playing document; engines (Kokoro included)
-#            self-unload after a short idle window.
-#   paused - no synthesis at all; every loaded engine is unloaded
-#            immediately. Already-cached audio still plays.
-GpuMode = Literal["full", "shared", "paused"]
+#   full     - unbounded prefetch to the end of the playing document plus
+#              every book set to Generate, every replica in the pool;
+#              engines unload only per `ENGINE_IDLE_UNLOAD_S`.
+#   balanced - the default: keeps a buffer of ~15 min of audio ahead of the
+#              playhead for only the actively-playing document, refilling
+#              in one burst once it drops below ~5 min (scheduler.py's
+#              BALANCED_* constants), one replica only; engines (Kokoro
+#              included) self-unload after a short idle window, which the
+#              refill threshold leaves room for between bursts.
+#   paused   - no synthesis at all; every loaded engine is unloaded
+#              immediately. Already-cached audio still plays.
+GpuMode = Literal["full", "balanced", "paused"]
 
 
 class Document(BaseModel):
@@ -137,7 +141,7 @@ class Settings(BaseModel):
     # NOT a per-document default like the fields above -- a live, global
     # switch (see the GpuMode docstring above) that takes effect
     # immediately on write, independent of any document's own settings.
-    gpu_mode: GpuMode = "full"
+    gpu_mode: GpuMode = "balanced"
     # VRAM (MB) the governor always keeps free for the desktop compositor /
     # games / anything else on the card -- see `app/services/vram.py` and
     # `EngineManager`'s governor docstring. Live like `gpu_mode`: applied to

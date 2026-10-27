@@ -187,7 +187,7 @@ CREATE TABLE IF NOT EXISTS library_ignored (
 -- via `PUT /api/settings` never touches existing documents' own
 -- engine_id/voice_id/speed/skip_* -- those are copied onto each document
 -- at upload time and from then on are that document's own settings.
--- `gpu_mode` ("full"|"shared"|"paused") is the "free the GPU" control (see
+-- `gpu_mode` ("full"|"balanced"|"paused") is the "free the GPU" control (see
 -- app/services/engines.py::EngineManager.set_gpu_mode and app/services/
 -- scheduler.py's gpu_mode branches in `_next_job`) -- unlike every other
 -- column here it is NOT a per-document default: it's a live, global
@@ -202,7 +202,7 @@ CREATE TABLE IF NOT EXISTS settings (
     default_skip_footnotes INTEGER NOT NULL DEFAULT 0,
     default_skip_tables INTEGER NOT NULL DEFAULT 0,
     default_skip_front_matter INTEGER NOT NULL DEFAULT 1,
-    gpu_mode TEXT NOT NULL DEFAULT 'full',
+    gpu_mode TEXT NOT NULL DEFAULT 'balanced',
     -- VRAM (MB) the governor keeps free for the desktop/games (see
     -- app/services/vram.py) -- a live switch like gpu_mode, not a
     -- per-document default; default mirrors GPU_VRAM_RESERVE_MB's own

@@ -110,10 +110,10 @@ def _gpu_mode_full_session() -> Iterator[None]:
     session, restoring whatever value it had before at teardown.
 
     `gpu_mode` is a global, live switch -- not a per-document setting --
-    so a `"paused"` or `"shared"` mode left over from someone poking at
-    GPU-sharing in this dev stack would silently starve or slow down every
-    test in this suite (`"paused"` disables synthesis entirely; `"shared"`
-    caps prefetch/lookahead). Session-scoped and autouse so it applies
+    so `"paused"` or the default `"balanced"` would silently starve or slow
+    down every test in this suite (`"paused"` disables synthesis entirely;
+    `"balanced"` only forward-fills a buffer for a playing document and
+    never touches books set to Generate). Session-scoped and autouse so it applies
     before any test (including collection-time-skipped ones -- see
     `pytest_collection_modifyitems` above, which means this fixture is
     simply never instantiated when the whole session is skipped, e.g. API

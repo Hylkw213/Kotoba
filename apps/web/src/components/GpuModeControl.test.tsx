@@ -59,7 +59,7 @@ describe("GpuModeControl", () => {
     });
 
     const pills = Array.from(container.querySelectorAll<HTMLButtonElement>(".player-bar-gpu-pill"));
-    expect(pills.map((p) => p.textContent)).toEqual(["Full", "Shared", "Paused"]);
+    expect(pills.map((p) => p.textContent)).toEqual(["Full", "Balanced", "Paused"]);
     expect(pills.every((p) => p.title.length > 0)).toBe(true);
     expect(pills[0].getAttribute("aria-checked")).toBe("true");
     expect(pills[0].className).toContain("active");

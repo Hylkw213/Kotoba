@@ -216,6 +216,21 @@ def test_img_resolved_against_manifest_produces_image_box_before_caption(tmp_pat
     assert image_box.img_height == 200
 
 
+def test_img_wrapped_in_p_produces_image_box_before_caption(tmp_path):
+    """Calibre's figure markup -- ``<p class="image"><img/></p>`` followed
+    by a ``<p class="caption">`` -- keeps its image (the `<p>` branch used
+    to flatten text only and drop it)."""
+    path = _write_epub_with_image(
+        tmp_path,
+        '<p>Before.</p><p class="image"><img src="images/pic.png" alt="Map"/></p>'
+        '<p class="caption"><i>Map 1.</i> The Empire</p>',
+    )
+    raw = extract_epub(path)
+    boxes = raw.pages[0].boxes
+    assert [b.boxclass for b in boxes] == ["text", "image", "caption"]
+    assert boxes[1].alt == "Map"
+
+
 def test_dangling_img_reference_produces_no_block(tmp_path):
     """A manifest miss (e.g. outline.epub's own `<figure>` fixture, whose
     `cover-placeholder.png` is never actually added as a manifest item) is

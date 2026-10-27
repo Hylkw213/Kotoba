@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeClock } from "./PlayerBar";
+import { chunkIndexAtFraction, computeClock } from "./PlayerBar";
 
 describe("computeClock", () => {
   const WORDS_PER_MINUTE = 155;
@@ -227,5 +227,35 @@ describe("computeClock", () => {
     const clamped = computeClock(20000, 2, 0, 1, 15, durations);
     expect(clamped.elapsedEstimateS).toBeCloseTo(5, 1);
     expect(clamped.totalEstimateS).toBeCloseTo(5, 1);
+  });
+});
+
+describe("chunkIndexAtFraction", () => {
+  it("returns -1 for an empty document", () => {
+    expect(chunkIndexAtFraction(0.5, 0)).toBe(-1);
+  });
+
+  it("splits evenly when no durations are known", () => {
+    expect(chunkIndexAtFraction(0, 4)).toBe(0);
+    expect(chunkIndexAtFraction(0.3, 4)).toBe(1);
+    expect(chunkIndexAtFraction(0.6, 4)).toBe(2);
+    expect(chunkIndexAtFraction(1, 4)).toBe(3);
+  });
+
+  it("weighs chunks by their known durations", () => {
+    // 90s, 10s: 50% of the way through is still inside the long first chunk.
+    expect(chunkIndexAtFraction(0.5, 2, [90, 10])).toBe(0);
+    expect(chunkIndexAtFraction(0.95, 2, [90, 10])).toBe(1);
+  });
+
+  it("gives unknown chunks the average known duration", () => {
+    // [10, ?, 10] -> the unknown one counts as 10s: thirds.
+    expect(chunkIndexAtFraction(0.5, 3, [10, null, 10])).toBe(1);
+  });
+
+  it("clamps out-of-range fractions", () => {
+    expect(chunkIndexAtFraction(-1, 3)).toBe(0);
+    expect(chunkIndexAtFraction(7, 3)).toBe(2);
+    expect(chunkIndexAtFraction(Number.NaN, 3)).toBe(0);
   });
 });

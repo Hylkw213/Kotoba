@@ -2,7 +2,7 @@
 exemption (Kokoro-like engines never get unloaded by another engine's
 acquire), against `FakeEngine`s wired into an `httpx.MockTransport` — no
 real engine container involved. Also `unload_all`/`set_gpu_mode`/the
-`gpu_mode="shared"` idle-unload watchdog (M-GPU-sharing).
+`gpu_mode="balanced"` idle-unload watchdog (M-GPU-sharing).
 """
 
 from __future__ import annotations
@@ -102,7 +102,7 @@ async def test_set_gpu_mode_paused_unloads_immediately():
     kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True, initially_loaded=True)
     mgr = EngineManager(EventBus(), _configs(kokoro), transport=make_transport([kokoro]))
     try:
-        assert mgr.gpu_mode == "full"
+        assert mgr.gpu_mode == "balanced"  # the default
         await mgr.set_gpu_mode("paused")
         assert mgr.gpu_mode == "paused"
         assert kokoro.loaded is False
@@ -111,51 +111,51 @@ async def test_set_gpu_mode_paused_unloads_immediately():
         await mgr.stop()
 
 
-async def test_set_gpu_mode_shared_does_not_unload_by_itself():
-    """Switching to "shared" doesn't immediately unload anything -- only the
+async def test_set_gpu_mode_balanced_does_not_unload_by_itself():
+    """Switching to "balanced" doesn't immediately unload anything -- only the
     idle watchdog (tested below) does, after the idle window elapses."""
     kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True, initially_loaded=True)
     mgr = EngineManager(EventBus(), _configs(kokoro), transport=make_transport([kokoro]))
     try:
-        await mgr.set_gpu_mode("shared")
+        await mgr.set_gpu_mode("balanced")
         assert kokoro.unload_calls == 0
         assert kokoro.loaded is True
     finally:
         await mgr.stop()
 
 
-async def test_shared_mode_idle_watchdog_unloads_coresident_engine_after_window():
+async def test_balanced_mode_idle_watchdog_unloads_coresident_engine_after_window():
     kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True, initially_loaded=True)
     mgr = EngineManager(
         EventBus(),
         _configs(kokoro),
         transport=make_transport([kokoro]),
-        shared_idle_unload_s=0.05,
-        shared_idle_check_interval_s=0.02,
+        balanced_idle_unload_s=0.05,
+        balanced_idle_check_interval_s=0.02,
     )
     try:
         await mgr.start()
         await mgr._refresh(mgr.configs["kokoro"])  # seed the cache so the watchdog sees `loaded=True`
-        await mgr.set_gpu_mode("shared")
+        await mgr.set_gpu_mode("balanced")
         await asyncio.wait_for(_wait_until(lambda: kokoro.unload_calls >= 1), timeout=2.0)
         assert kokoro.loaded is False
     finally:
         await mgr.stop()
 
 
-async def test_shared_mode_idle_watchdog_does_not_fire_in_full_mode():
+async def test_balanced_mode_idle_watchdog_does_not_fire_in_full_mode():
     kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True, initially_loaded=True)
     mgr = EngineManager(
         EventBus(),
         _configs(kokoro),
         transport=make_transport([kokoro]),
-        shared_idle_unload_s=0.05,
-        shared_idle_check_interval_s=0.02,
+        balanced_idle_unload_s=0.05,
+        balanced_idle_check_interval_s=0.02,
     )
     try:
         await mgr.start()
         await mgr._refresh(mgr.configs["kokoro"])
-        assert mgr.gpu_mode == "full"
+        await mgr.set_gpu_mode("full")
         await asyncio.sleep(0.3)
         assert kokoro.unload_calls == 0
         assert kokoro.loaded is True
@@ -163,7 +163,7 @@ async def test_shared_mode_idle_watchdog_does_not_fire_in_full_mode():
         await mgr.stop()
 
 
-async def test_note_activity_resets_shared_idle_clock():
+async def test_note_activity_resets_balanced_idle_clock():
     """A fresh `synthesize()` call resets the idle clock -- the engine must
     NOT be unloaded while it's still within the window of its last
     activity, even if that activity happened after `set_gpu_mode`."""
@@ -172,13 +172,13 @@ async def test_note_activity_resets_shared_idle_clock():
         EventBus(),
         _configs(kokoro),
         transport=make_transport([kokoro]),
-        shared_idle_unload_s=0.2,
-        shared_idle_check_interval_s=0.02,
+        balanced_idle_unload_s=0.2,
+        balanced_idle_check_interval_s=0.02,
     )
     try:
         await mgr.start()
         await mgr._refresh(mgr.configs["kokoro"])
-        await mgr.set_gpu_mode("shared")
+        await mgr.set_gpu_mode("balanced")
         await asyncio.sleep(0.1)
         await mgr.synthesize("kokoro", "hi", "v1", 1.0)  # resets the clock
         await asyncio.sleep(0.15)  # 0.25s since set_gpu_mode, but only 0.15s since synth

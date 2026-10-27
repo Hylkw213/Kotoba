@@ -106,7 +106,7 @@ For developing Kotoba, or using Qwen3-TTS (not in the app yet), clone the repo a
 `CLAUDE.md` for day-to-day conventions.
 
 ```sh
-sudo pacman -S --needed docker docker-compose docker-buildx just git
+yay -S --needed docker docker-compose docker-buildx just git
 sudo systemctl enable --now docker
 sudo usermod -aG docker $USER
 newgrp docker          # or log out and back in
@@ -238,7 +238,7 @@ documents uploaded *after* the change — a document you're already reading
 keeps its own settings, changeable as always from the player bar.
 
 **GPU sharing**: the same ⚙ Settings dialog has a **GPU** section — Full /
-Shared / Paused, applied immediately (not just to future uploads, unlike
+Balanced / Paused, applied immediately (not just to future uploads, unlike
 everything above) — see "GPU sharing" under Configuration below for what
 each mode does. When `paused`, a sticky notice appears in the sidebar
 ("Synthesis paused — GPU free for other apps") with a one-click Resume.
@@ -299,19 +299,23 @@ re-extract) or you `just prune` it.
 
 ### GPU sharing
 
-If the GPU is also used for other things (a game, most likely) while this
-app runs, `⚙ Settings` → **GPU** has a `gpu_mode` switch, `PUT
-/api/settings {"gpu_mode": ...}` under the hood (default `"full"`):
+How hard the app works the GPU is set by `⚙ Settings` → **GPU** (also
+the Full · Balanced · Paused pills in the player bar), `PUT /api/settings
+{"gpu_mode": ...}` under the hood (default `"balanced"`):
 
-- **`full`** — the default: unbounded synthesis for the playing document
-  plus every book set to *Generate* (see above); engines unloaded only
-  per `ENGINE_IDLE_UNLOAD_S` above.
-- **`shared`** — prefetch is capped to a couple of chunks past the
-  reading position, only for the document actually playing (books set to
-  *Generate* wait until you switch back to `full`), and every engine —
-  Kokoro included — unloads after ~60s with no synthesis activity. Use
-  this while gaming: it keeps playback gapless but hands VRAM/compute back
-  quickly whenever you're not actively listening.
+- **`full`** — unbounded synthesis: the rest of the playing document plus
+  every book set to *Generate* (see above), on every engine replica;
+  engines unloaded only per `ENGINE_IDLE_UNLOAD_S` above. For when you
+  want whole books ready, e.g. before a trip.
+- **`balanced`** — the default: keeps about 15 minutes of audio ready
+  ahead of the reading position, only for the document actually playing
+  (books set to *Generate* wait until you switch to `full`), on a single
+  replica. Once the buffer is full synthesis stops; it starts again only
+  when the buffer has played down below about 5 minutes, then tops it
+  back up in one burst. Between bursts every engine — Kokoro included —
+  unloads after ~60s with no synthesis activity, so the GPU is mostly idle
+  while you listen. A seek outside the buffer starts a refill right away.
+  (Replaced the old `shared` mode, which kept only a chunk or two ahead.)
 - **`paused`** — no synthesis at all; every loaded engine unloads
   immediately (this is what actually gets Kokoro to unload right away,
   unlike waiting out `ENGINE_IDLE_UNLOAD_S`). Already-cached audio keeps
@@ -323,7 +327,7 @@ dialog shows each loaded engine's live VRAM usage so you can see what's
 actually held.
 
 **None of this is a hard reservation.** ROCm gives this app no QoS or
-preemption over a game sharing the same device — `shared`/`full` only
+preemption over a game sharing the same device — `balanced`/`full` only
 control whether the API *chooses* to run a `/synthesize` call, and while
 one is running it competes for the same compute units a game is using
 for as long as that call takes (seconds, not idle-timer minutes). `paused`
@@ -441,7 +445,7 @@ just remote-shell       # ssh into the dev checkout
 The server needs `ffmpeg` (else the audio tests *skip*), `nodejs`+`npm`
 (web tests) and `rsync` (exact incremental mirror; without it a tar
 snapshot is used and stale files aren't removed):
-`sudo pacman -S --needed nodejs npm ffmpeg rsync`. Don't run
+`yay -S --needed nodejs npm ffmpeg rsync`. Don't run
 `up`/`dev`/`smoke` through `just remote` while something else already
 holds `127.0.0.1:8000`/`:8101` on the server.
 

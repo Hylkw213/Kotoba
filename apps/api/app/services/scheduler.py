@@ -90,18 +90,20 @@ behind a replica that can't currently do anything, only slower (the
 spec's degradation requirement: "must never stall the queue, only slow it
 down").
 
-`gpu_mode="shared"` never dispatches to a background instance at all (see
-the `gpu_mode` paragraph below) -- that mode's whole point is minimal GPU
+`gpu_mode="balanced"` never dispatches to a background instance at all (see
+the `gpu_mode` paragraph below) -- that mode's whole point is a modest GPU
 footprint, the opposite of running extra replicas.
 
 Re-evaluated after every completed chunk (or on an explicit wake) so a seek
 retargets within one in-flight chunk's synth time.
 
-`EngineManager.gpu_mode` ("full"|"shared"|"paused", see `services/
+`EngineManager.gpu_mode` ("full"|"balanced"|"paused", see `services/
 engines.py`) gates dispatch in `_next_job`: "paused" hands out no jobs at
-all, "shared" caps forward-fill to `SHARED_MODE_MAX_LOOKAHEAD` chunks and
-only for the actively-playing document (rank_doc 0), "full" is today's
-unbounded-forward-fill-for-every-open-doc behavior.
+all, "balanced" keeps a `BALANCED_BUFFER_S` buffer of audio ahead of the
+playhead for only the actively-playing document (rank_doc 0), refilling it
+in one burst once it drops below `BALANCED_REFILL_BELOW_S` (see
+`_balanced_fill_limit`), and "full" forward-fills unbounded plus drains
+every book set to Generate.
 
 `EngineManager.vram_pressure` (the VRAM governor's "some other process
 alone exceeds the VRAM budget, even with every engine unloaded" flag) gates
@@ -133,7 +135,7 @@ from typing import Any, Awaitable, Callable
 import aiosqlite
 import httpx
 
-from app.config import get_docs_dir, get_scheduler_lookahead
+from app.config import get_docs_dir
 from app.services import audio_store, timings
 from app.services.engines import EngineManager, EngineUnreachableError
 from app.services.events import EventBus
@@ -158,13 +160,23 @@ IDLE_POLL_S = 2.0
 # vanished without pausing shouldn't keep a forward-fill going forever).
 PLAYING_TTL_S = 15 * 60
 
-# `gpu_mode="shared"` (see `EngineManager.set_gpu_mode`) caps forward-fill
-# lookahead to "just enough chunks ahead to keep playback gapless" — the
-# smaller of this hard cap and the (previously unused) `SCHEDULER_LOOKAHEAD`
-# env var, so an operator can tighten it further but never loosen it past
-# what "shared" is supposed to mean. "full" mode is unaffected (unbounded
-# forward-fill, today's behavior).
-SHARED_MODE_MAX_LOOKAHEAD = 2
+# `gpu_mode="balanced"` (see `EngineManager.set_gpu_mode`) forward-fills a
+# buffer of this much audio ahead of the playhead, then stops; it only
+# starts again once the buffer has played down below
+# `BALANCED_REFILL_BELOW_S`, and then refills all the way back up in one
+# burst (see `_balanced_fill_limit`). The gap between the two is what lets
+# the GPU go fully idle between bursts -- long enough for
+# `BALANCED_IDLE_UNLOAD_S` (services/engines.py) to unload the engine --
+# instead of trickling out one chunk every few seconds and keeping the
+# model loaded for the whole listening session. Measured in estimated
+# seconds of speech, not chunks, since chunk length varies a lot.
+BALANCED_BUFFER_S = 15 * 60.0
+BALANCED_REFILL_BELOW_S = 5 * 60.0
+# Speech-rate estimate for a chunk not synthesized yet (or not checked):
+# `len(normalized_text) / this` seconds. Kokoro at 1.0x speaks English at
+# roughly 14-16 characters/second; only used to size the buffer above, so
+# being somewhat off just shifts where a burst stops.
+ESTIMATED_CHARS_PER_S = 15.0
 
 # A failed/pending chunk_audio row's `error` is tagged with this prefix when
 # the failure was engine-side (unreachable, or a reachable engine erroring)
@@ -365,6 +377,10 @@ class Scheduler:
         # "currently playing" mark (see PLAYING_TTL_S / `_docs_for_engine`).
         self._playing: dict[str, float] = {}
         self._active_order: list[str] = []  # doc_ids, most-recently-touched first
+        # `gpu_mode="balanced"`: docs whose buffer dropped below
+        # `BALANCED_REFILL_BELOW_S` and are being refilled up to
+        # `BALANCED_BUFFER_S` -- see `_balanced_fill_limit`.
+        self._balanced_refilling: set[str] = set()
         self._doc_cache: dict[str, tuple[list[dict[str, Any]], dict[str, str]]] = {}
         # id -> chunk lookup for `_priority_candidates` (only ever built for
         # a doc that actually has a live priority list -- see
@@ -442,7 +458,7 @@ class Scheduler:
         per-engine worker tasks re-created). Also restores `gpu_mode` from
         the persisted `settings` row -- `EngineManager.gpu_mode` otherwise
         always starts back at `"full"` in memory on every process restart,
-        which would silently drop a user's "paused"/"shared" choice (and,
+        which would silently drop a user's "paused"/"balanced" choice (and,
         for "paused", start dispatching jobs again) across a routine
         `docker compose up`/crash/restart, not just an explicit `PUT
         /api/settings`. Read directly here (not via `routers/settings.py`)
@@ -544,6 +560,7 @@ class Scheduler:
         self._rearm_rounds = {k: v for k, v in self._rearm_rounds.items() if k[0] != doc_id}
         self._rearm_next_at = {k: v for k, v in self._rearm_next_at.items() if k[0] != doc_id}
         self._last_active.pop(doc_id, None)
+        self._balanced_refilling.discard(doc_id)
 
     def _evict_deleted_docs(self) -> None:
         """Evicts entries from `_deleted_docs` that have no in-flight jobs and
@@ -873,7 +890,7 @@ class Scheduler:
         needs to interrupt promptly (settings changes, `priority()`,
         engine recovery). Waking the background instances too is a cheap
         no-op `asyncio.Event.set()` when they have nothing new to do, and
-        it DOES matter for a `gpu_mode` flip (paused/shared <-> full): a
+        it DOES matter for a `gpu_mode` flip (paused/balanced <-> full): a
         background instance needs to notice that and either release its
         claim or start claiming again without waiting out `IDLE_POLL_S`."""
         for instance_id in self._instance_ids_for_engine(engine_id):
@@ -882,7 +899,7 @@ class Scheduler:
     def wake_all_engines(self) -> None:
         """Wakes every instance loop task that currently exists (reserved
         AND background, for every engine) — called by `PUT /api/settings`
-        right after a `gpu_mode` change so the new mode (capped lookahead,
+        right after a `gpu_mode` change so the new mode (buffered forward-fill,
         no dispatch at all, a return to unbounded prefetch, or background
         instances starting/stopping claiming work) takes effect within one
         `IDLE_POLL_S` tick instead of waiting it out. A no-op for an
@@ -1014,14 +1031,14 @@ class Scheduler:
 
                 if not is_reserved:
                     # Background instance: no work at all outside "full"
-                    # mode. gpu_mode="shared" caps the WHOLE app to just
-                    # the actively-playing doc's capped forward-fill (see
+                    # mode. gpu_mode="balanced" caps the WHOLE app to just
+                    # the actively-playing doc's buffered forward-fill (see
                     # the module docstring's `gpu_mode` paragraph) -- a
                     # background instance's entire purpose is speculative
-                    # queue-draining, which "shared" explicitly opts out
+                    # queue-draining, which "balanced" explicitly opts out
                     # of; "paused"/`vram_pressure` mirror `_next_job`'s own
                     # top-level gate.
-                    if self.engines.gpu_mode in ("paused", "shared") or self.engines.vram_pressure:
+                    if self.engines.gpu_mode in ("paused", "balanced") or self.engines.vram_pressure:
                         if assigned_doc_id is not None:
                             self._release_claim(assigned_doc_id, instance_id)
                             assigned_doc_id = None
@@ -1048,7 +1065,7 @@ class Scheduler:
                         # pool_size > 1 -- see below).
                         self._release_claim(assigned_doc_id, instance_id)
                         assigned_doc_id = None
-                    elif self.engines.gpu_mode in ("paused", "shared") or self.engines.vram_pressure:
+                    elif self.engines.gpu_mode in ("paused", "balanced") or self.engines.vram_pressure:
                         # A mode/pressure change landed while the reserved
                         # instance's OWN fallback held a claim -- release
                         # it rather than freeze it in a claimed-but-
@@ -1081,21 +1098,21 @@ class Scheduler:
                             instance_id, reserved, priority_position_only=pool_size > 1
                         )
                         # The claim-based fallback itself must never run in
-                        # "paused"/"shared"/vram_pressure -- `_next_job`
+                        # "paused"/"balanced"/vram_pressure -- `_next_job`
                         # already refuses an `assigned_doc_id` job in all
-                        # three (its own top-of-function gate, "shared"
+                        # three (its own top-of-function gate, "balanced"
                         # checked again right where `assigned_doc_id` is
                         # handled), but checking here too avoids wasting a
                         # `_claim_next_document` DB round trip on a claim
                         # attempt that could never be dispatched anyway --
-                        # and, for "shared" specifically, avoids ever
+                        # and, for "balanced" specifically, avoids ever
                         # actually holding a claim on a queued document
                         # that mode has no business touching at all (module
                         # docstring's `gpu_mode` paragraph).
                         if (
                             job is None
                             and pool_size > 1
-                            and self.engines.gpu_mode not in ("paused", "shared")
+                            and self.engines.gpu_mode not in ("paused", "balanced")
                             and not self.engines.vram_pressure
                         ):
                             if assigned_doc_id is None:
@@ -1425,11 +1442,12 @@ class Scheduler:
     # finish. This is the actual fix for "it doesn't really start
     # generating" -- see the spec's "What's actually wrong today" #3.
     #
-    # Tier 1, and every doc's backlog/skipped pass, are dead in
-    # `gpu_mode="shared"` (a non-priority chunk on a queued-but-not-playing
-    # doc is skipped entirely there, and docs[0]'s own backlog/skipped
-    # chunks are speculative work "shared" doesn't do -- only explicit
-    # priority and a capped forward-fill for the actively-played doc
+    # Every doc's backlog/skipped pass is dead in `gpu_mode="balanced"`, and
+    # tier 1 only runs there for a docs[0] that's actually playing, up to
+    # `_balanced_fill_limit` (a non-priority chunk on a queued-but-not-
+    # playing doc is skipped entirely, and docs[0]'s own backlog/skipped
+    # chunks are speculative work "balanced" doesn't do -- only explicit
+    # priority and a buffered forward-fill for the actively-played doc
     # happen in that mode).
     #
     # M12 Phase 2: `_backlog_candidates`/`_skipped_candidates` are also the
@@ -1454,10 +1472,11 @@ class Scheduler:
                     yield doc, chunk
 
     def _position_candidates(
-        self, docs: list[aiosqlite.Row], shared_lookahead: int | None, pos_index0: int | None
+        self, docs: list[aiosqlite.Row], limit: int | None, pos_index0: int | None
     ):
         """rank_doc 0 only -- forward-fill from the doc's reading position,
-        ascending index (capped in `gpu_mode="shared"`)."""
+        ascending index, stopping before chunk index `limit` if given (the
+        `gpu_mode="balanced"` buffer, see `_balanced_fill_limit`)."""
         if not docs or pos_index0 is None:
             return
         doc = docs[0]
@@ -1465,7 +1484,6 @@ class Scheduler:
         if not chunks:
             return
         pri_list = self._priority.get(doc["id"], [])
-        limit = pos_index0 + shared_lookahead if shared_lookahead is not None else None
         start = bisect_left(chunks, pos_index0, key=lambda c: c["index"])
         for chunk in chunks[start:]:
             if limit is not None and chunk["index"] >= limit:
@@ -1482,7 +1500,7 @@ class Scheduler:
         once per doc from `_next_job`'s per-document drain loop (see the
         module-level comment above) -- always immediately after that same
         doc's own `_backlog_candidates`, never interleaved with another
-        doc's. Dead in `gpu_mode="shared"` (caller doesn't invoke this
+        doc's. Dead in `gpu_mode="balanced"` (caller doesn't invoke this
         there)."""
         doc_id = doc["id"]
         chunks, block_kind = self._load_doc_data(doc_id)
@@ -1503,7 +1521,7 @@ class Scheduler:
         yielding them twice; every other doc has no reading position to be
         "behind", so it gets its full backlog. Called once per doc from
         `_next_job`'s per-document drain loop -- see the module-level
-        comment above `_priority_candidates`. Dead in `gpu_mode="shared"`
+        comment above `_priority_candidates`. Dead in `gpu_mode="balanced"`
         (caller doesn't invoke this there)."""
         doc_id = doc["id"]
         chunks, block_kind = self._load_doc_data(doc_id)
@@ -1579,13 +1597,13 @@ class Scheduler:
             return None
 
         if assigned_doc_id is not None:
-            # `gpu_mode="shared"` never does claimed/background work at all
-            # (module docstring's `gpu_mode` paragraph -- that mode's whole
-            # point is minimal footprint, the opposite of draining extra
-            # queued books) -- checked here too, not just by `_instance_
-            # loop`'s callers, so this path can never be reached under
-            # "shared" no matter what calls it.
-            if gpu_mode == "shared":
+            # `gpu_mode="balanced"` never does claimed/background work at
+            # all (module docstring's `gpu_mode` paragraph -- that mode's
+            # whole point is a modest footprint, the opposite of draining
+            # extra queued books) -- checked here too, not just by
+            # `_instance_loop`'s callers, so this path can never be reached
+            # under "balanced" no matter what calls it.
+            if gpu_mode == "balanced":
                 return None
             return await self._next_job_for_claimed_doc(engine_id, assigned_doc_id, reserved)
 
@@ -1608,11 +1626,6 @@ class Scheduler:
 
         docs = sorted(docs, key=self._doc_rank_key)
 
-        # gpu_mode="shared": cap how many chunks past the reading position
-        # get speculatively synthesized -- "just enough to keep playback
-        # gapless", not a full-document background render.
-        shared_lookahead = min(SHARED_MODE_MAX_LOOKAHEAD, get_scheduler_lookahead()) if gpu_mode == "shared" else None
-
         # Only rank_doc 0 (the actively-touched doc) ever needs its reading
         # position -- computed once here, a single linear scan of one doc's
         # chunks, instead of the old code's redundant per-doc computation
@@ -1621,6 +1634,19 @@ class Scheduler:
         chunks0, _block_kind0 = self._load_doc_data(docs[0]["id"])
         if chunks0:
             pos_index0 = self._position_index(docs[0]["position_sentence_id"], chunks0)
+
+        # gpu_mode="balanced": forward-fill only a buffer ahead of the
+        # playhead, with a refill threshold (`_balanced_fill_limit`), and
+        # only for a docs[0] that's actually being listened to -- a
+        # merely-queued book waits for "full".
+        fill_limit: int | None = None
+        position_allowed = True
+        if gpu_mode == "balanced":
+            if pos_index0 is None or not self.is_playing(docs[0]["id"]):
+                position_allowed = False
+            else:
+                fill_limit = await self._balanced_fill_limit(engine_id, docs[0], pos_index0)
+                position_allowed = fill_limit is not None
 
         def candidates():
             yield from self._priority_candidates(docs)
@@ -1646,14 +1672,14 @@ class Scheduler:
             # there's nothing to race, while a merely-queued docs[0] falls
             # through to the claim-based path below instead, same as every
             # other queued document.
-            if not priority_position_only or (docs and self.is_playing(docs[0]["id"])):
-                yield from self._position_candidates(docs, shared_lookahead, pos_index0)
+            if position_allowed and (not priority_position_only or (docs and self.is_playing(docs[0]["id"]))):
+                yield from self._position_candidates(docs, fill_limit, pos_index0)
             if priority_position_only:
                 # The reserved instance's own background fallback (once
                 # `pool_size > 1`) goes through `_claim_next_document`/
                 # `assigned_doc_id` instead -- see this method's docstring.
                 return
-            if gpu_mode != "shared":
+            if gpu_mode != "balanced":
                 # Per-document drain (spec A3.2): doc 0's own backlog+
                 # skipped, fully, before doc 1's even starts -- see the
                 # comment above `_priority_candidates` for why this
@@ -1743,6 +1769,65 @@ class Scheduler:
             yield from self._skipped_candidates(doc)
 
         return await self._first_eligible(engine_id, reserved, candidates())
+
+    async def _balanced_fill_limit(
+        self, engine_id: str, doc: aiosqlite.Row, pos_index0: int
+    ) -> int | None:
+        """`gpu_mode="balanced"`'s refill threshold for the playing `doc`:
+        the chunk index tier 1 may forward-fill up to (exclusive), or
+        `None` for "the buffer is healthy, synthesize nothing ahead right
+        now".
+
+        Measures the buffer as the estimated speech length
+        (`ESTIMATED_CHARS_PER_S`) of the contiguous run of ready chunks
+        starting at the reading position -- skipped chunks don't count
+        (they're never played) and neither do permanently-failed ones
+        (they never will be ready, so they mustn't hold the buffer at zero
+        forever). At or above `BALANCED_BUFFER_S` the doc stops refilling;
+        below `BALANCED_REFILL_BELOW_S` it starts; in between it keeps
+        doing whichever it was doing (`_balanced_refilling`). While
+        refilling, the limit is wherever `BALANCED_BUFFER_S` of speech
+        from the reading position ends, so one burst tops the buffer up
+        and then the GPU goes idle. A seek lands on an empty buffer and so
+        starts refilling straight away; explicit priority (tier 0) is
+        never gated by any of this."""
+        doc_id = doc["id"]
+        chunks, block_kind = self._load_doc_data(doc_id)
+        voice_id, speed = doc["voice_id"], audio_store.BASE_SPEED
+        failed_ids = await self._failed_chunk_ids(doc_id, engine_id, voice_id, speed)
+        start = bisect_left(chunks, pos_index0, key=lambda c: c["index"])
+
+        buffered_s = 0.0
+        planned_s = 0.0
+        limit: int | None = None
+        counting = True
+        for chunk in chunks[start:]:
+            if self._is_skipped(chunk, block_kind, doc):
+                continue
+            est_s = len(chunk.get("normalized_text") or chunk["text"]) / ESTIMATED_CHARS_PER_S
+            if counting and chunk["id"] not in failed_ids:
+                key = (doc_id, chunk["id"], engine_id, voice_id, speed)
+                if key not in self._ready_cache:
+                    if audio_store.status(chunk, doc_id, engine_id, voice_id, speed) == "ready":
+                        self._ready_cache.add(key)
+                    else:
+                        counting = False
+                if counting:
+                    buffered_s += est_s
+            planned_s += est_s
+            if limit is None and planned_s >= BALANCED_BUFFER_S:
+                limit = chunk["index"] + 1
+            if limit is not None and (not counting or buffered_s >= BALANCED_BUFFER_S):
+                break
+
+        if buffered_s >= BALANCED_BUFFER_S or (counting and limit is None):
+            # Topped up -- or ready all the way to the end of the document.
+            self._balanced_refilling.discard(doc_id)
+        elif buffered_s < BALANCED_REFILL_BELOW_S:
+            self._balanced_refilling.add(doc_id)
+        if doc_id not in self._balanced_refilling:
+            return None
+        return limit if limit is not None else chunks[-1]["index"] + 1
 
     async def _first_eligible(
         self, engine_id: str, reserved: set[tuple], candidates: Any

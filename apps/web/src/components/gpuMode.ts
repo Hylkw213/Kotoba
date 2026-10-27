@@ -21,13 +21,13 @@ export const GPU_MODE_OPTIONS: GpuModeOption[] = [
     value: "full",
     label: "Full",
     description:
-      "Uses the GPU freely — synthesis runs ahead of whatever is playing, plus any book set to Generate in the background.",
+      "Uses the GPU freely — generates the rest of whatever is playing, plus any book set to Generate in the background.",
   },
   {
-    value: "shared",
-    label: "Shared",
+    value: "balanced",
+    label: "Balanced",
     description:
-      "Keeps only a chunk or two ahead and frees the GPU when paused — use while gaming.",
+      "Keeps about 15 minutes ready ahead of what's playing, topping up in short bursts and freeing the GPU in between.",
   },
   {
     value: "paused",
@@ -37,9 +37,10 @@ export const GPU_MODE_OPTIONS: GpuModeOption[] = [
   },
 ];
 
-/** Looks up one mode's option, falling back to "full"'s (never throws —
- * callers get a widened `Settings.gpu_mode` from the wire and shouldn't
- * crash the bar/dialog over an unrecognized future value). */
+/** Looks up one mode's option, falling back to "balanced"'s -- the
+ * default (never throws — callers get a widened `Settings.gpu_mode` from
+ * the wire and shouldn't crash the bar/dialog over an unrecognized future
+ * value). */
 export function gpuModeOption(mode: GpuMode): GpuModeOption {
-  return GPU_MODE_OPTIONS.find((o) => o.value === mode) ?? GPU_MODE_OPTIONS[0];
+  return GPU_MODE_OPTIONS.find((o) => o.value === mode) ?? GPU_MODE_OPTIONS[1];
 }

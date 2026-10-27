@@ -249,6 +249,16 @@ describe("MediaElementEngine", () => {
       expect(engine.currentPosition()).toEqual({ chunkId: CHUNK_B.id, offsetS: 2.5 });
     });
 
+    it("getBufferedChunkIds lists exactly the appended chunks, in order", () => {
+      const { engine, mediaSource } = setup();
+      expect(engine.getBufferedChunkIds()).toEqual([]);
+      appendAndComplete(mediaSource, engine, CHUNK_A, 2);
+      appendAndComplete(mediaSource, engine, CHUNK_B, 3);
+      expect(engine.getBufferedChunkIds()).toEqual([CHUNK_A.id, CHUNK_B.id]);
+      engine.destroy();
+      expect(engine.getBufferedChunkIds()).toEqual([]);
+    });
+
     it("getChunkTiming is undefined for a chunk never appended", () => {
       const { engine, mediaSource } = setup();
       appendAndComplete(mediaSource, engine, CHUNK_A, 2);

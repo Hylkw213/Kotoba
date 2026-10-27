@@ -14,11 +14,13 @@ One instance lives on `app.state.engines`, created in the lifespan. It:
 - Wraps `/synthesize` with a small retry policy (503 "still loading" /
   connection errors -> retry with backoff).
 - Owns `gpu_mode` (`GpuMode` in `app/models.py`; set via `set_gpu_mode`,
-  called from `PUT /api/settings`) — "full" (default), "shared" (a
-  background `_shared_idle_loop` unloads any engine, coresident included,
-  after `SHARED_IDLE_UNLOAD_S` with no `acquire()`/`synthesize()`
-  activity; `Scheduler._next_job` also reads this to cap lookahead to the
-  actively-playing document only) or "paused" (`unload_all()` fires
+  called from `PUT /api/settings`) — "balanced" (default; a
+  background `_balanced_idle_loop` unloads any engine, coresident included,
+  after `BALANCED_IDLE_UNLOAD_S` with no `acquire()`/`synthesize()`
+  activity; `Scheduler._next_job` also reads this to limit forward-fill to
+  a time-based buffer for the actively-playing document only), "full"
+  (unbounded prefetch, every replica) or
+  "paused" (`unload_all()` fires
   immediately and `Scheduler._next_job` dispatches nothing while it's
   set). This stacks with, rather than replaces, each engine container's
   own `ENGINE_IDLE_UNLOAD_S` watchdog (`engines/common/server.py`).
@@ -146,15 +148,15 @@ LOAD_TIMEOUT_S = 15 * 60.0  # first-run model downloads can be slow
 UNLOAD_TIMEOUT_S = 60.0
 SYNTH_RETRIES = 3
 
-# `gpu_mode="shared"` idle-unload window (see `set_gpu_mode`/`_shared_idle_
+# `gpu_mode="balanced"` idle-unload window (see `set_gpu_mode`/`_balanced_idle_
 # loop` below) -- deliberately much shorter than `ENGINE_IDLE_UNLOAD_S`
 # (900s default; see engines/common/server.py's own per-container
 # watchdog, which this layer is independent of and stacks with) and,
 # unlike that watchdog, applied to EVERY engine including coresident ones
-# (e.g. Kokoro) -- "shared" mode means "actively hand VRAM back the moment
+# (e.g. Kokoro) -- "balanced" mode means "actively hand VRAM back the moment
 # nothing is being synthesized", not "keep Kokoro warm forever".
-SHARED_IDLE_UNLOAD_S = 60.0
-SHARED_IDLE_CHECK_INTERVAL_S = 5.0
+BALANCED_IDLE_UNLOAD_S = 60.0
+BALANCED_IDLE_CHECK_INTERVAL_S = 5.0
 
 # VRAM governor tick interval — see the module docstring's "Runs the VRAM
 # governor" section. 3s per the plan: quick enough to react to a game
@@ -262,8 +264,8 @@ class EngineManager:
         configs: list[EngineConfig],
         transport: httpx.AsyncBaseTransport | None = None,
         *,
-        shared_idle_unload_s: float = SHARED_IDLE_UNLOAD_S,
-        shared_idle_check_interval_s: float = SHARED_IDLE_CHECK_INTERVAL_S,
+        balanced_idle_unload_s: float = BALANCED_IDLE_UNLOAD_S,
+        balanced_idle_check_interval_s: float = BALANCED_IDLE_CHECK_INTERVAL_S,
         vram_reader: VramReader | None = None,
         vram_reserve_mb: int | None = None,
         vram_budget_override_mb: int | None = None,
@@ -271,9 +273,9 @@ class EngineManager:
     ) -> None:
         """`transport` is exposed purely for tests — `httpx.MockTransport`
         wired to a `FakeEngine` (see `tests/fake_engine.py`) lets scheduler/
-        acquire tests run without a real engine container. `shared_idle_
-        unload_s`/`shared_idle_check_interval_s` are overridable for the
-        same reason — a test exercising `_shared_idle_loop` shouldn't have
+        acquire tests run without a real engine container. `balanced_idle_
+        unload_s`/`balanced_idle_check_interval_s` are overridable for the
+        same reason — a test exercising `_balanced_idle_loop` shouldn't have
         to sleep 60 real seconds to observe it fire.
 
         `vram_reader` defaults to a real `VramReader` reading
@@ -321,19 +323,19 @@ class EngineManager:
 
         # -- "free the GPU" / GPU-sharing mode (see `set_gpu_mode`) --------
         # `gpu_mode` is read directly by `Scheduler._next_job` (capping
-        # lookahead / restricting to the active doc in "shared", refusing
-        # to dispatch anything in "paused") and by `_shared_idle_loop`
+        # lookahead / restricting to the active doc in "balanced", refusing
+        # to dispatch anything in "paused") and by `_balanced_idle_loop`
         # below. Plain attribute, not behind a lock -- every reader/writer
         # already runs on the single asyncio event loop thread.
-        self.gpu_mode: str = "full"
+        self.gpu_mode: str = "balanced"
         # Keyed by INSTANCE id (see `EngineInstance.instance_id`) -- for any
         # engine that has never had more than one replica, instance id ==
         # bare engine id, so this (and every other dict below keyed the
         # same way) is unchanged from before pools existed.
         self._last_activity: dict[str, float] = {}
-        self._shared_idle_unload_s = shared_idle_unload_s
-        self._shared_idle_check_interval_s = shared_idle_check_interval_s
-        self._shared_idle_task: asyncio.Task | None = None
+        self._balanced_idle_unload_s = balanced_idle_unload_s
+        self._balanced_idle_check_interval_s = balanced_idle_check_interval_s
+        self._balanced_idle_task: asyncio.Task | None = None
 
         # -- VRAM governor (see the module docstring) -----------------------
         self.vram_reader: VramReader = vram_reader if vram_reader is not None else VramReader(
@@ -434,7 +436,7 @@ class EngineManager:
         raise KeyError(f"unknown instance {instance_id!r} for engine {engine_id!r}")
 
     def note_activity(self, engine_id: str) -> None:
-        """Resets `engine_id`'s idle clock for `_shared_idle_loop` — called
+        """Resets `engine_id`'s idle clock for `_balanced_idle_loop` — called
         on every `acquire()`/`synthesize()` so a freshly-loaded or actively
         synthesizing engine is never unloaded out from under an in-flight
         job just because dispatch happened to land right after the
@@ -475,7 +477,7 @@ class EngineManager:
         # startup on 4 HTTP round-trips (possibly to unreachable hosts)
         # keeps `/api/events` connectable immediately.
         self._poll_task = asyncio.create_task(self._poll_loop())
-        self._shared_idle_task = asyncio.create_task(self._shared_idle_loop())
+        self._balanced_idle_task = asyncio.create_task(self._balanced_idle_loop())
         self._vram_governor_task = asyncio.create_task(self._vram_governor_loop())
 
     async def _poll_loop(self) -> None:
@@ -486,12 +488,12 @@ class EngineManager:
                 logger.exception("engine health poll failed")
             await asyncio.sleep(POLL_INTERVAL_S)
 
-    async def _shared_idle_loop(self) -> None:
-        """Background watchdog for `gpu_mode="shared"`: every `_shared_
+    async def _balanced_idle_loop(self) -> None:
+        """Background watchdog for `gpu_mode="balanced"`: every `_balanced_
         idle_check_interval_s`, unloads any loaded REPLICA (coresident or
-        not — see the `SHARED_IDLE_UNLOAD_S` comment) that's had no
-        `acquire()`/`synthesize()` activity for `_shared_idle_unload_s`.
-        A no-op outside "shared" mode ("full" leaves engines loaded per the
+        not — see the `BALANCED_IDLE_UNLOAD_S` comment) that's had no
+        `acquire()`/`synthesize()` activity for `_balanced_idle_unload_s`.
+        A no-op outside "balanced" mode ("full" leaves engines loaded per the
         container's own `ENGINE_IDLE_UNLOAD_S`; "paused" already unloaded
         everything via `set_gpu_mode` and `Scheduler` never dispatches a
         job that would reload one).
@@ -500,18 +502,18 @@ class EngineManager:
         every instance in `self._pool(cfg)`, not just replica 0 -- Phase 2's
         scheduler DOES now load other Kokoro replicas (as background
         instances, in "full" mode), so this needs to actually reach them.
-        In practice a background instance never gets loaded in "shared"
+        In practice a background instance never gets loaded in "balanced"
         mode to begin with (`Scheduler._instance_loop` never dispatches to
         one there — see `services/scheduler.py`'s module docstring), so
         this mostly matters for a replica that was loaded while in "full"
-        mode and is still warm when the user switches to "shared" --
-        exactly the case "shared" (minimal footprint) needs to claw back.
+        mode and is still warm when the user switches to "balanced" --
+        exactly the case "balanced" (minimal footprint) needs to claw back.
         Keyed by INSTANCE id throughout (`_last_activity`/`unload_
         instance`), same convention as everywhere else in this module."""
         while True:
             try:
-                await asyncio.sleep(self._shared_idle_check_interval_s)
-                if self.gpu_mode != "shared":
+                await asyncio.sleep(self._balanced_idle_check_interval_s)
+                if self.gpu_mode != "balanced":
                     continue
                 now = time.monotonic()
                 for cfg in list(self.configs.values()):
@@ -528,17 +530,17 @@ class EngineManager:
                         # instead read as "just active" on every single
                         # check forever, never idle-unloading.
                         last = self._last_activity.setdefault(instance.instance_id, now)
-                        if now - last > self._shared_idle_unload_s:
+                        if now - last > self._balanced_idle_unload_s:
                             logger.info(
-                                "gpu_mode=shared: unloading %r after %.0fs idle",
-                                instance.instance_id, self._shared_idle_unload_s,
+                                "gpu_mode=balanced: unloading %r after %.0fs idle",
+                                instance.instance_id, self._balanced_idle_unload_s,
                             )
                             await self.unload_instance(instance.instance_id)
                             self._last_activity.pop(instance.instance_id, None)
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.exception("shared-mode idle unload check failed")
+                logger.exception("balanced-mode idle unload check failed")
 
     # -- VRAM governor -----------------------------------------------------
 
@@ -816,7 +818,7 @@ class EngineManager:
         # coroutine, not the executor thread, and aclose() can then wait on
         # it; harmless for one real shutdown, but a per-test EngineManager
         # makes it hang the suite.
-        for task in (self._poll_task, self._shared_idle_task, self._vram_governor_task):
+        for task in (self._poll_task, self._balanced_idle_task, self._vram_governor_task):
             if task is None:
                 continue
             task.cancel()
@@ -835,36 +837,36 @@ class EngineManager:
         """Applies a new `gpu_mode` immediately (see `GpuMode` in
         `app/models.py`) — called from `PUT /api/settings`. `"paused"`
         unloads every loaded engine right away rather than waiting for the
-        scheduler to notice; `"shared"` similarly unloads every non-
+        scheduler to notice; `"balanced"` similarly unloads every non-
         reserved (background) replica right away (see `_unload_
         background_instances`) rather than leaving it loaded for
-        `_shared_idle_loop`'s watchdog to eventually notice. `Scheduler.
+        `_balanced_idle_loop`'s watchdog to eventually notice. `Scheduler.
         _next_job` reads `self.gpu_mode` fresh on every dispatch tick, so
-        "shared"'s capped lookahead for the reserved instance and "full"'s
+        "balanced"'s buffered forward-fill for the reserved instance and "full"'s
         return to unbounded prefetch need no extra wiring here beyond
         that — only a wake-up (see `Scheduler.wake_all_engines`, called by
         the same router handler) so it doesn't wait out `IDLE_POLL_S`."""
         self.gpu_mode = mode
         if mode == "paused":
             await self.unload_all()
-        elif mode == "shared":
+        elif mode == "balanced":
             await self._unload_background_instances()
 
     async def _unload_background_instances(self) -> None:
-        """`gpu_mode="shared"`'s own proactive unload, the background-
+        """`gpu_mode="balanced"`'s own proactive unload, the background-
         instance counterpart of `unload_all` above (which "paused" already
         uses to free the GPU synchronously rather than waiting for the
-        scheduler to notice). Before this, switching to "shared" left every
-        already-loaded background replica loaded for up to `_shared_idle_
-        unload_s` (~65s), relying entirely on `_shared_idle_loop`'s
+        scheduler to notice). Before this, switching to "balanced" left every
+        already-loaded background replica loaded for up to `_balanced_idle_
+        unload_s` (~65s), relying entirely on `_balanced_idle_loop`'s
         watchdog to eventually claw it back -- meanwhile doing nothing
         useful with that VRAM, since `Scheduler._instance_loop` never
-        dispatches to a background instance in "shared" mode at all (see
+        dispatches to a background instance in "balanced" mode at all (see
         `services/scheduler.py`'s module docstring, `gpu_mode` paragraph).
-        "shared"'s whole point is minimal footprint, so it should reclaim
+        "balanced"'s whole point is minimal footprint, so it should reclaim
         that VRAM the moment the mode is actually chosen, exactly like
         "paused" does -- just scoped to non-reserved replicas (index != 0)
-        only, since the reserved instance is precisely the one "shared"
+        only, since the reserved instance is precisely the one "balanced"
         keeps working."""
         async with self._lock:
             for cfg in self.configs.values():

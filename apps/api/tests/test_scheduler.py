@@ -111,8 +111,20 @@ async def make_scheduler(tmp_path, engines: list[FakeEngine]):
         for e in engines
     ]
     mgr = EngineManager(bus, configs, transport=make_transport(engines))
+    await _use_full_mode(db, mgr)
     sched = Scheduler(db, bus, mgr)
     return db, bus, mgr, sched
+
+
+async def _use_full_mode(db, mgr: EngineManager) -> None:
+    """Most of this file exercises the full dispatch algorithm (unbounded
+    forward-fill, backlog, background instances), which only runs in
+    `gpu_mode="full"` -- no longer the default ("balanced" is). Pinned in
+    the persisted row too, since `sched.start()` restores it from there.
+    The `gpu_mode` tests further down switch modes explicitly."""
+    await db.execute("UPDATE settings SET gpu_mode = 'full' WHERE id = 1")
+    await db.commit()
+    mgr.gpu_mode = "full"
 
 
 async def test_priority_then_forward_fill_then_rest(data_dir, tmp_path):
@@ -1281,14 +1293,14 @@ async def test_ready_cache_invalidated_on_missing_files(data_dir, tmp_path):
 
 async def test_scheduler_start_restores_persisted_gpu_mode(data_dir, tmp_path):
     """A process restart must not silently drop a persisted "paused"/
-    "shared" choice back to "full" -- `EngineManager.gpu_mode` otherwise
-    always starts at "full" in memory (see `Scheduler.start`)."""
+    "full" choice back to the in-memory default -- `EngineManager.gpu_mode`
+    otherwise always starts at "balanced" (see `Scheduler.start`)."""
     kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True, initially_loaded=True)
     db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
     try:
         await db.execute("UPDATE settings SET gpu_mode = 'paused' WHERE id = 1")
         await db.commit()
-        assert mgr.gpu_mode == "full"  # not yet restored
+        mgr.gpu_mode = "balanced"  # the in-memory default, not yet restored
 
         await sched.start()
 
@@ -1318,15 +1330,45 @@ async def test_gpu_mode_paused_dispatches_nothing(data_dir, tmp_path):
         await db.close()
 
 
-async def test_gpu_mode_shared_caps_lookahead_to_active_doc_only(data_dir, tmp_path):
-    """In "shared" mode: only the actively-*playing* doc (rank_doc 0, per
-    `_doc_rank_key`) gets speculative synthesis, and only up to
-    `SHARED_MODE_MAX_LOOKAHEAD` chunks past the reading position -- a
-    second, merely-queued document gets nothing at all."""
-    active_chunks = [make_chunk(i) for i in range(10)]
-    bg_chunks = [make_chunk(i, block_id="bg") for i in range(5)]
-    write_doc_files("doc-active", active_chunks)
-    write_doc_files("doc-bg", bg_chunks)
+def _balanced_units(monkeypatch) -> None:
+    """Shrinks "balanced"'s buffer to whole test chunks: every
+    `_balanced_chunk` is 30 characters = 30 "seconds" here, so the buffer
+    is 4 chunks and the refill threshold 2."""
+    import app.services.scheduler as scheduler_mod
+
+    monkeypatch.setattr(scheduler_mod, "ESTIMATED_CHARS_PER_S", 1.0)
+    monkeypatch.setattr(scheduler_mod, "BALANCED_BUFFER_S", 120.0)
+    monkeypatch.setattr(scheduler_mod, "BALANCED_REFILL_BELOW_S", 60.0)
+
+
+def _balanced_chunk(index: int, *, block_id: str = "b0") -> dict:
+    return make_chunk(index, block_id=block_id, text="x" * 30)
+
+
+async def _drain_ids(sched: Scheduler, reserved: set | None = None, limit: int = 20) -> list[str]:
+    reserved = set() if reserved is None else reserved
+    order = []
+    for _ in range(limit):
+        job = await sched._next_job("kokoro", reserved)
+        if job is None:
+            break
+        order.append(job["chunk"]["id"])
+        reserved.add(job["key"])
+    return order
+
+
+def _mark_ready(sched: Scheduler, doc_id: str, indexes) -> None:
+    for i in indexes:
+        sched._ready_cache.add((doc_id, f"chunk-{i:05d}", "kokoro", "v1", 1.0))
+
+
+async def test_gpu_mode_balanced_fills_a_buffer_for_the_playing_doc_only(data_dir, tmp_path, monkeypatch):
+    """In "balanced" mode: only the actively-*playing* doc gets forward-
+    fill, and only `BALANCED_BUFFER_S` worth of it past the reading
+    position -- a second, merely-queued document gets nothing at all."""
+    _balanced_units(monkeypatch)
+    write_doc_files("doc-active", [_balanced_chunk(i) for i in range(20)])
+    write_doc_files("doc-bg", [_balanced_chunk(i, block_id="bg") for i in range(5)])
     kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
     db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
     try:
@@ -1336,35 +1378,107 @@ async def test_gpu_mode_shared_caps_lookahead_to_active_doc_only(data_dir, tmp_p
         await insert_doc(db, "doc-bg", "kokoro", "v1")
         # Mark playing directly (not via `resume()`, which also calls
         # `retarget()` -- see the comment on
-        # `test_priority_then_forward_fill_then_rest`) -- "actively-
-        # playing" (per `_doc_rank_key`) is what ranks a doc first now,
-        # not merely having been `touch()`ed.
+        # `test_priority_then_forward_fill_then_rest`).
         sched._playing["doc-active"] = time.monotonic()
 
-        await mgr.set_gpu_mode("shared")
+        await mgr.set_gpu_mode("balanced")
 
-        reserved: set = set()
-        order = []
-        for _ in range(10):
-            job = await sched._next_job("kokoro", reserved)
-            if job is None:
-                break
-            order.append(job["chunk"]["id"])
-            reserved.add(job["key"])
-
-        # Only chunks [3, 3+SHARED_MODE_MAX_LOOKAHEAD) of the active doc --
-        # nothing from doc-bg, nothing behind position 3, nothing beyond
-        # the lookahead window.
-        assert order == ["chunk-00003", "chunk-00004"]
+        # 4 chunks (120s) from position 3 -- nothing from doc-bg, nothing
+        # behind the position, nothing past the buffer.
+        assert await _drain_ids(sched) == ["chunk-00003", "chunk-00004", "chunk-00005", "chunk-00006"]
     finally:
         await sched.stop()
         await mgr.stop()
         await db.close()
 
 
-async def test_gpu_mode_shared_honors_explicit_priority_on_background_doc(data_dir, tmp_path):
+async def test_gpu_mode_balanced_refills_only_below_the_threshold(data_dir, tmp_path, monkeypatch):
+    """A full buffer stops forward-fill; it stays stopped while the buffer
+    plays down to the refill threshold, then refills all the way back up
+    in one burst -- and keeps going through the in-between zone until it
+    gets there."""
+    _balanced_units(monkeypatch)
+    write_doc_files("doc-1", [_balanced_chunk(i) for i in range(20)])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+
+    async def set_position(index: int) -> None:
+        await db.execute("UPDATE documents SET position_sentence_id = ? WHERE id = 'doc-1'", (f"b0:s{index}",))
+        await db.commit()
+
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1", position_sentence_id="b0:s0", background_synthesis=False)
+        sched._playing["doc-1"] = time.monotonic()
+        await mgr.set_gpu_mode("balanced")
+
+        _mark_ready(sched, "doc-1", range(4))  # 120s buffered: full
+        assert await _drain_ids(sched) == []
+
+        await set_position(1)  # 90s left: above the threshold, still idle
+        assert await _drain_ids(sched) == []
+
+        await set_position(3)  # 30s left: below it -- refill to 120s from here
+        assert await _drain_ids(sched) == ["chunk-00004", "chunk-00005", "chunk-00006"]
+
+        _mark_ready(sched, "doc-1", [4])  # 60s: between the marks, keeps refilling
+        assert await _drain_ids(sched) == ["chunk-00005", "chunk-00006"]
+
+        _mark_ready(sched, "doc-1", [5, 6])  # topped up again
+        assert await _drain_ids(sched) == []
+        await set_position(4)  # 90s: above the threshold, idle again
+        assert await _drain_ids(sched) == []
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_gpu_mode_balanced_failed_chunk_does_not_pin_the_buffer_empty(data_dir, tmp_path, monkeypatch):
+    """A permanently-failed chunk right at the reading position is never
+    going to be ready -- it mustn't count as the end of the buffer, or the
+    doc would refill forever."""
+    _balanced_units(monkeypatch)
+    write_doc_files("doc-1", [_balanced_chunk(i) for i in range(20)])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1", position_sentence_id="b0:s0", background_synthesis=False)
+        sched._playing["doc-1"] = time.monotonic()
+        await mgr.set_gpu_mode("balanced")
+        await db.execute(
+            "INSERT INTO chunk_audio (doc_id, chunk_id, engine_id, voice_id, speed, status, attempts) "
+            "VALUES ('doc-1', 'chunk-00000', 'kokoro', 'v1', 1.0, 'failed', 3)"
+        )
+        await db.commit()
+        _mark_ready(sched, "doc-1", range(1, 5))  # 120s after the failed chunk
+
+        assert await _drain_ids(sched) == []
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_gpu_mode_balanced_does_not_forward_fill_a_doc_nobody_is_playing(data_dir, tmp_path, monkeypatch):
+    """A book set to Generate ranks first when nothing is playing, but
+    "balanced" leaves it alone entirely -- it waits for "full"."""
+    _balanced_units(monkeypatch)
+    write_doc_files("doc-bg", [_balanced_chunk(i) for i in range(5)])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-bg", "kokoro", "v1", position_sentence_id="b0:s0")
+        await mgr.set_gpu_mode("balanced")
+        assert await _drain_ids(sched) == []
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_gpu_mode_balanced_honors_explicit_priority_on_background_doc(data_dir, tmp_path):
     """An explicit priority request (e.g. the user seeks into a background
-    doc) is still honored in "shared" mode -- only *speculative* synthesis
+    doc) is still honored in "balanced" mode -- only *speculative* synthesis
     for non-active docs is suppressed."""
     active_chunks = [make_chunk(i) for i in range(3)]
     bg_chunks = [make_chunk(i, block_id="bg") for i in range(3)]
@@ -1379,7 +1493,7 @@ async def test_gpu_mode_shared_honors_explicit_priority_on_background_doc(data_d
         sched.touch("doc-active")
         sched._priority["doc-bg"] = ["chunk-00002"]
 
-        await mgr.set_gpu_mode("shared")
+        await mgr.set_gpu_mode("balanced")
 
         job = await sched._next_job("kokoro", set())
         assert job is not None
@@ -1392,7 +1506,7 @@ async def test_gpu_mode_shared_honors_explicit_priority_on_background_doc(data_d
 
 
 async def test_gpu_mode_full_is_unaffected_unbounded_lookahead(data_dir, tmp_path):
-    """Sanity check that "full" (the default) keeps today's behavior: every
+    """Sanity check that "full" keeps the unbounded behavior: every
     not-yet-ready chunk of the active doc is eventually dispatched, not
     just the first couple past the position."""
     chunks = [make_chunk(i) for i in range(6)]
@@ -1964,6 +2078,7 @@ async def make_pool_scheduler(tmp_path, replicas: list[FakeEngine]):
     db = await open_db(tmp_path / "test.sqlite")
     bus = EventBus()
     mgr = EngineManager(bus, [_pool_config(replicas)], transport=make_transport(replicas))
+    await _use_full_mode(db, mgr)
     sched = Scheduler(db, bus, mgr)
     return db, bus, mgr, sched
 
@@ -2470,13 +2585,13 @@ async def test_third_queued_book_waits_then_claims_the_freed_instance(data_dir, 
         await db.close()
 
 
-async def test_gpu_mode_shared_never_dispatches_to_a_background_instance(data_dir, tmp_path):
-    """`gpu_mode="shared"` never uses background instances at all (module
+async def test_gpu_mode_balanced_never_dispatches_to_a_background_instance(data_dir, tmp_path):
+    """`gpu_mode="balanced"` never uses background instances at all (module
     docstring) -- even with a real multi-replica pool and queued books
     sitting there, only the reserved instance (r0) ever gets a
-    `/synthesize` call, for the actively-playing doc's capped forward-fill,
-    exactly like `test_gpu_mode_shared_caps_lookahead_to_active_doc_only`
-    for a pool of 1."""
+    `/synthesize` call, for the actively-playing doc's buffered forward-
+    fill, exactly like `test_gpu_mode_balanced_fills_a_buffer_for_the_
+    playing_doc_only` for a pool of 1."""
     # `text="Hello there friend"` (no digits) on every chunk -- `make_
     # chunk`'s default text embeds the chunk index ("...number 3"), which
     # `_run_job`'s real `timings.compute_words` normalize() round-trip
@@ -2500,17 +2615,17 @@ async def test_gpu_mode_shared_never_dispatches_to_a_background_instance(data_di
         sched._playing["doc-active"] = time.monotonic()
 
         # `sched.start()` restores `gpu_mode` from the persisted `settings`
-        # row (defaulting to "full" -- see its own docstring), which would
+        # row (pinned to "full" by `make_pool_scheduler`), which would
         # otherwise clobber a `set_gpu_mode` call made before it -- start
         # first, THEN switch modes, exactly like a real "full" session
-        # later flipped to "shared" via `PUT /api/settings`.
+        # later flipped to "balanced" via `PUT /api/settings`.
         await sched.start()
-        await mgr.set_gpu_mode("shared")
+        await mgr.set_gpu_mode("balanced")
 
         def active_doc_progressed() -> bool:
             return audio_store.status(active_chunks[0], "doc-active", "kokoro", "v1", 1.0) == "ready"
 
-        assert await _wait_until(active_doc_progressed, timeout=10.0), "shared-mode forward-fill never ran"
+        assert await _wait_until(active_doc_progressed, timeout=10.0), "balanced-mode forward-fill never ran"
         # Give the background instance's own loop several idle ticks worth
         # of real time to prove a negative (it never claims anything).
         await asyncio.sleep(0.3)

@@ -275,9 +275,9 @@ describe("SettingsDialog", () => {
     const radios = Array.from(
       container.querySelectorAll<HTMLInputElement>('input[name="gpu-mode"]'),
     );
-    expect(radios.map((r) => r.value)).toEqual(["full", "shared", "paused"]);
+    expect(radios.map((r) => r.value)).toEqual(["full", "balanced", "paused"]);
     expect(radios.find((r) => r.value === "full")?.checked).toBe(true);
-    expect(radios.find((r) => r.value === "shared")?.checked).toBe(false);
+    expect(radios.find((r) => r.value === "balanced")?.checked).toBe(false);
   });
 
   it("clicking a GPU mode saves it immediately, independent of the Save button", async () => {
@@ -285,15 +285,15 @@ describe("SettingsDialog", () => {
       root.render(<SettingsDialog onClose={() => {}} />);
     });
 
-    const sharedRadio = container.querySelector<HTMLInputElement>(
-      'input[name="gpu-mode"][value="shared"]',
+    const balancedRadio = container.querySelector<HTMLInputElement>(
+      'input[name="gpu-mode"][value="balanced"]',
     )!;
     await act(async () => {
-      sharedRadio.click();
+      balancedRadio.click();
       await Promise.resolve();
     });
 
-    expect(state.saveSettings).toHaveBeenCalledWith({ gpu_mode: "shared" });
+    expect(state.saveSettings).toHaveBeenCalledWith({ gpu_mode: "balanced" });
     // The dialog must NOT have closed and must not have touched the
     // per-document-default draft fields (that's the separate Save button).
     expect(container.querySelector(".modal-overlay")).toBeTruthy();

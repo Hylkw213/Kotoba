@@ -107,10 +107,10 @@ describe("StatusBanner", () => {
     expect(noticeText?.classList.contains("gpu-paused-text")).toBe(true);
   });
 
-  it("Resume calls saveSettings with gpu_mode=full and the notice disappears once it resolves", async () => {
+  it("Resume calls saveSettings with gpu_mode=balanced and the notice disappears once it resolves", async () => {
     state.settings = { ...baseSettings(), gpu_mode: "paused" };
     state.saveSettings = vi.fn(async (update: { gpu_mode?: string }) => {
-      state.settings = { ...state.settings!, gpu_mode: (update.gpu_mode as "full") ?? state.settings!.gpu_mode };
+      state.settings = { ...state.settings!, gpu_mode: (update.gpu_mode as "balanced") ?? state.settings!.gpu_mode };
       return state.settings;
     });
     await act(async () => {
@@ -123,7 +123,7 @@ describe("StatusBanner", () => {
       await Promise.resolve();
     });
 
-    expect(state.saveSettings).toHaveBeenCalledWith({ gpu_mode: "full" });
+    expect(state.saveSettings).toHaveBeenCalledWith({ gpu_mode: "balanced" });
     expect(container.querySelector(".gpu-paused-notice")).toBeFalsy();
   });
 

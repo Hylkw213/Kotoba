@@ -12,7 +12,7 @@ Reuses this package's existing image-handling conventions rather than
 reinventing them: a pypdfium2 page render at 110 dpi for PDFs (the same
 resolution `pdf_heuristic._attach_image` renders figures at), and `epub.py`'s manifest-resolution helpers
 (`_resolve_manifest_item`, `_get_href`, `_local_tagname`,
-`IMAGE_EXT_BY_MEDIA_TYPE`) over `epub_reader` for EPUBs.
+`IMAGE_EXT_BY_MEDIA_TYPE`) plus `epub_reader.resolve_href` for EPUBs.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from .epub import (
     _resolve_manifest_item,
     spine_content_items,
 )
-from .epub_reader import EpubBook, ManifestItem, open_epub, parse_html_document
+from .epub_reader import EpubBook, ManifestItem, open_epub, parse_html_document, resolve_href
 
 _log = logging.getLogger(__name__)
 
@@ -103,26 +103,14 @@ def _cover_item_from_manifest_property(book: EpubBook) -> ManifestItem | None:
     return None
 
 
-def _cover_item_from_first_spine_image(book: EpubBook) -> ManifestItem | None:
-    """Last-resort fallback: the first raster image referenced (`<img
-    src>` or an inline SVG's `<image xlink:href>`) by the EPUB's first
-    spine CONTENT document -- covers EPUBs with no `<meta name="cover">`
-    and no `cover-image` manifest property, which do exist in the wild
-    (e.g. exported from tools that only ever set a guide-type "cover"
-    page, no formal metadata).
-
-    "First spine document" here means the same thing it means to
-    `extract_epub`'s own `spine_items` (`epub.spine_content_items`: the
-    EPUB nav document is never a real content page) -- NOT literally
-    `book.spine[0]`, which is very often the nav document itself. Only
-    that one document is consulted; if it has no image, this returns
-    `None` rather than scanning forward into later chapters (a "cover"
-    pulled from page 3 would be a much worse guess than no cover at
-    all)."""
-    items = spine_content_items(book)
-    if not items:
-        return None
-    item = items[0]
+def _first_image_in_document(book: EpubBook, item: ManifestItem) -> ManifestItem | None:
+    """Parses the content document `item` and returns the manifest item
+    for the first raster image it references (`<img src>` or an inline
+    SVG's `<image xlink:href>`), or `None` if it references none (or its
+    content can't be read/parsed). Shared by `_cover_item_from_guide`'s
+    "guide href points at an XHTML cover page" case and
+    `_cover_item_from_first_spine_image` below -- same scan, two different
+    sources for which document to scan."""
     data = book.read(item)
     if not data.strip():
         return None
@@ -138,21 +126,72 @@ def _cover_item_from_first_spine_image(book: EpubBook) -> ManifestItem | None:
     return None
 
 
+def _cover_item_from_guide(book: EpubBook) -> ManifestItem | None:
+    """EPUB2-style cover declaration via the OPF `<guide><reference
+    type="cover" href="..."/></guide>` -- an explicit authored statement
+    of which page is the cover, so it outranks the first-spine-image guess
+    below, but ranks below both formal metadata declarations above (a
+    book can carry a stale/approximate guide alongside a correct EPUB3
+    `cover-image` property).
+
+    The href resolves (against the OPF, like any manifest href) to either
+    a raster image manifest item directly, or -- the common case -- an
+    XHTML "cover page" wrapper document, which is scanned in turn via
+    `_first_image_in_document` for its first raster image. `None` for no
+    `type="cover"` guide reference, or one whose href is dangling/
+    unresolvable."""
+    href = book.guide.get("cover")
+    if not href:
+        return None
+    image_item = _resolve_manifest_item(book, book.opf_path, href)
+    if image_item is not None:
+        return image_item
+    resolved = resolve_href(book.opf_path, href)
+    if resolved is None:
+        return None
+    page_item = book.get_item_with_path(resolved[0])
+    if page_item is None:
+        return None
+    return _first_image_in_document(book, page_item)
+
+
+def _cover_item_from_first_spine_image(book: EpubBook) -> ManifestItem | None:
+    """Last-resort fallback: the first raster image referenced by the
+    EPUB's first spine CONTENT document -- covers EPUBs with no `<meta
+    name="cover">`, no `cover-image` manifest property, and no `<guide>`
+    cover reference either, which do exist in the wild (minimal/malformed
+    EPUBs with no cover declaration of any kind).
+
+    "First spine document" here means the same thing it means to
+    `extract_epub`'s own `spine_items` (`epub.spine_content_items`: the
+    EPUB nav document is never a real content page) -- NOT literally
+    `book.spine[0]`, which is very often the nav document itself. Only
+    that one document is consulted; if it has no image, this returns
+    `None` rather than scanning forward into later chapters (a "cover"
+    pulled from page 3 would be a much worse guess than no cover at
+    all)."""
+    items = spine_content_items(book)
+    if not items:
+        return None
+    return _first_image_in_document(book, items[0])
+
+
 def extract_epub_cover(path: Path) -> tuple[bytes, str] | None:
-    """Finds the EPUB's designated cover image, trying three resolution
+    """Finds the EPUB's designated cover image, trying four resolution
     strategies in order (see the helpers above): the OPF `<meta
     name="cover">` declaration, the EPUB3 `cover-image` manifest property,
-    and finally the first raster image referenced by the first spine
-    document. Returns `(bytes, ext)` (downscaled via
-    `images.downscale_if_needed`), or `None` if no cover can be found at
-    all, or anything goes wrong (corrupt/unreadable EPUB, unresolvable
-    media type, decode failure).
+    the OPF `<guide>` `type="cover"` reference, and finally the first
+    raster image referenced by the first spine document. Returns `(bytes,
+    ext)` (downscaled via `images.downscale_if_needed`), or `None` if no
+    cover can be found at all, or anything goes wrong (corrupt/unreadable
+    EPUB, unresolvable media type, decode failure).
     """
     try:
         with open_epub(path) as book:
             item = (
                 _cover_item_from_opf_meta(book)
                 or _cover_item_from_manifest_property(book)
+                or _cover_item_from_guide(book)
                 or _cover_item_from_first_spine_image(book)
             )
             if item is None:

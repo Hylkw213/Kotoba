@@ -7,7 +7,8 @@ KOReader sidecar actually use is implemented:
 - ``META-INF/container.xml`` -> the OPF package document,
 - the OPF manifest (id, href, media-type, properties), spine order and the
   ``<dc:title>``/``<dc:creator>``/``<dc:language>`` metadata plus the
-  EPUB2 ``<meta name="cover" content="<item id>">`` cover declaration,
+  EPUB2 ``<meta name="cover" content="<item id>">`` cover declaration and
+  the EPUB2 ``<guide><reference type="..." href="...">`` entries,
 - the table of contents: the EPUB3 nav document's ``<nav epub:type="toc">``
   if the book has one, else the EPUB2 NCX ``navMap`` -- the same
   precedence EbookLib used (nav wins whenever a nav document has a toc
@@ -292,6 +293,7 @@ class EpubBook:
         self.spine: list[tuple[ManifestItem, bool]] = []
         ncx_id = self._load_spine(opf)
         self._load_metadata(opf)
+        self.guide: dict[str, str] = self._load_guide(opf)
         self.toc: list[TocEntry] = self._load_toc(ncx_id)
 
     def _find_opf_path(self) -> str:
@@ -372,6 +374,28 @@ class EpubBook:
     def metadata_values(self, name: str) -> list[str]:
         """Raw text of every ``<dc:{name}>`` element, in document order."""
         return list(self.dc.get(name, []))
+
+    def _load_guide(self, opf) -> dict[str, str]:
+        """The EPUB2 OPF ``<guide>``: ``<reference type="..." href="..."/>``
+        entries, as a map from reference type (lower-cased) to its raw
+        ``href`` -- unresolved, exactly as written, the same convention
+        ``<item href>`` is stored before ``resolve_href`` is applied to it
+        against ``opf_path``. The first reference of a given type wins
+        (mirrors ``_load_metadata``'s ``cover_meta_ids`` precedence);
+        there is at most one ``type="cover"`` in a well-formed guide
+        anyway."""
+        guide: dict[str, str] = {}
+        el = next((el for el in opf if _local(el.tag) == "guide"), None)
+        if el is None:
+            return guide
+        for ref in el:
+            if _local(ref.tag) != "reference":
+                continue
+            ref_type = (ref.get("type") or "").strip().lower()
+            href = ref.get("href") or ""
+            if ref_type and href:
+                guide.setdefault(ref_type, href)
+        return guide
 
     # -- table of contents ---------------------------------------------------
 

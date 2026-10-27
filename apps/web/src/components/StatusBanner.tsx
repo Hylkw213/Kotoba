@@ -90,7 +90,7 @@ export function StatusBanner({
   async function handleResume(): Promise<void> {
     setResuming(true);
     try {
-      await saveSettings({ gpu_mode: "full" });
+      await saveSettings({ gpu_mode: "balanced" });
     } finally {
       setResuming(false);
     }

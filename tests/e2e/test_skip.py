@@ -32,6 +32,8 @@ def test_skip_toggle_mid_play(page, uploaded_doc, doc_text):
     page.click(f'.chapter-nav-item:has-text("{chapter["title"]}")')
     page.wait_for_selector(f'[data-sentence-id="{sentence_id}"]', timeout=scaled_ms(5000))
 
+    # The skip toggles live in the player bar's settings popover.
+    page.click('button[aria-label="Playback settings"]')
     footnotes_checkbox = page.query_selector('label.player-bar-skip-toggle:has-text("Footnotes") input')
     assert footnotes_checkbox is not None, "Footnotes skip toggle not found"
     footnotes_checkbox.check()

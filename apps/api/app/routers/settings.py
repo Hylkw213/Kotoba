@@ -141,8 +141,8 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
     # `Settings.gpu_mode`'s docstring in app/models.py) -- apply it to the
     # running system immediately rather than waiting for the next document
     # to touch the scheduler. `set_gpu_mode` itself unloads every loaded
-    # engine right away for "paused"; `wake_all_engines` covers "shared"
-    # (retarget to the capped lookahead) and "full" (resume unbounded
+    # engine right away for "paused"; `wake_all_engines` covers "balanced"
+    # (retarget to the buffered forward-fill) and "full" (resume unbounded
     # prefetch) without waiting out `IDLE_POLL_S`.
     if update.gpu_mode is not None:
         await engines_mgr.set_gpu_mode(update.gpu_mode)

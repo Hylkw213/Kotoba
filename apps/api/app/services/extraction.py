@@ -611,9 +611,27 @@ async def _run_extraction_admitted(
         # to fail extraction itself (already `ready`/committed above), so
         # any failure here just logs a warning and leaves the doc
         # coverless (see `_generate_cover`'s docstring / the module
-        # docstring's "Cover generation" section).
+        # docstring's "Cover generation" section). The web frontend
+        # refetches the document on `extract.done`, published above --
+        # which lands before the cover file exists, since cover rendering
+        # shares this same bounded pool and can queue behind other
+        # extractions and must never delay the "ready" flip. That refetch
+        # would otherwise see `has_cover: false` and the library grid
+        # would show a blank placeholder until a full page reload. So:
+        # publish a second, dedicated event once the cover is actually
+        # written, and only then -- never on failure or a "no cover
+        # found" result -- so the frontend can flip the thumbnail in
+        # without needing to poll or reload.
         try:
-            await loop.run_in_executor(pool, _extract_cover_in_worker, str(source_file_path), str(doc_dir))
+            cover_ext = await loop.run_in_executor(
+                pool, _extract_cover_in_worker, str(source_file_path), str(doc_dir)
+            )
+            if cover_ext is not None:
+                cover_payload = {"doc_id": doc_id}
+                await bus.publish(f"doc:{doc_id}", "cover.ready", cover_payload)
+                # Also on the global topic -- see the matching comment on
+                # `extract.done` above; same reasoning applies here.
+                await bus.publish(GLOBAL_TOPIC, "cover.ready", cover_payload)
         except Exception:
             _log.warning("cover generation failed for document %s", doc_id, exc_info=True)
     else:

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useReaderStore } from "./store/reader";
 import { docEventsUrl, globalEventsUrl, subscribeToEvents } from "./api/sse";
 import type {
+  CoverReadyEvent,
   EngineStatusEvent,
   ExtractDoneEvent,
   ExtractFailedEvent,
@@ -102,6 +103,7 @@ export default function App() {
   const onLibraryExtractProgress = useReaderStore((s) => s.onLibraryExtractProgress);
   const onLibraryExtractDone = useReaderStore((s) => s.onLibraryExtractDone);
   const onLibraryExtractFailed = useReaderStore((s) => s.onLibraryExtractFailed);
+  const onCoverReady = useReaderStore((s) => s.onCoverReady);
   const loadEngines = useReaderStore((s) => s.loadEngines);
   const applyEngineStatus = useReaderStore((s) => s.applyEngineStatus);
   const engines = useReaderStore((s) => s.engines);
@@ -173,6 +175,11 @@ export default function App() {
         data.doc_id && onLibraryExtractProgress(data.doc_id, data.stage, data.pct),
       "extract.done": (data: ExtractDoneEvent) => void onLibraryExtractDone(data.doc_id),
       "extract.failed": (data: ExtractFailedEvent) => onLibraryExtractFailed(data.doc_id, data.error),
+      // The cover thumbnail lands on disk sometime AFTER `extract.done`
+      // (its own step, past the point `onLibraryExtractDone`'s refetch
+      // already ran) -- only published when a cover was actually written,
+      // so there's no "missing cover" case to also handle here.
+      "cover.ready": (data: CoverReadyEvent) => onCoverReady(data.doc_id),
     });
     return () => sub.close();
   }, [
@@ -181,6 +188,7 @@ export default function App() {
     onLibraryExtractProgress,
     onLibraryExtractDone,
     onLibraryExtractFailed,
+    onCoverReady,
   ]);
 
   // Per-doc SSE: extraction progress for whichever document is open.

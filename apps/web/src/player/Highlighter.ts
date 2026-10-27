@@ -140,6 +140,9 @@ export function computeHighlight(params: ComputeHighlightParams): HighlightResul
   return { sentenceId: sentenceRanges[sentenceRanges.length - 1].id, wordIndex: null };
 }
 
+/** Interval of the timer that keeps `tick` running when rAF is suspended. */
+const FALLBACK_TICK_MS = 500;
+
 export interface HighlighterEngine {
   currentPosition(): { chunkId: string; offsetS: number } | null;
   getChunkTiming(chunkId: string): { ctxStart: number; duration: number } | undefined;
@@ -158,6 +161,7 @@ export interface HighlighterDeps {
 
 export class Highlighter {
   private rafId: number | null = null;
+  private fallbackTimer: ReturnType<typeof setInterval> | null = null;
   private lastEmitted: HighlightResult = { sentenceId: null, wordIndex: null };
   private lastChunkId: string | null = null;
   private lastPositionUpdateMs: number = 0;
@@ -171,6 +175,16 @@ export class Highlighter {
       this.rafId = raf(loop);
     };
     this.rafId = raf(loop);
+    // Chromium never calls rAF for a hidden or occluded window (minimized,
+    // another workspace, a background tab) while audio keeps playing. Every
+    // playhead-driven side effect rides on `tick` -- the Prefetcher's window
+    // and priority requests, the saved reading position -- so with rAF alone
+    // they all freeze mid-book: gpu_mode="balanced" (which only synthesizes
+    // a buffer ahead of the reported position) never refills, and playback
+    // dies at the end of the buffer with nothing asking for more. A timer
+    // keeps running (throttled to ~1 Hz, but not suspended, for a tab that
+    // is playing audio); `tick` is idempotent, so running both is harmless.
+    this.fallbackTimer = setInterval(() => this.tick(), FALLBACK_TICK_MS);
   }
 
   stop(): void {
@@ -178,6 +192,8 @@ export class Highlighter {
       (this.deps.caf ?? cancelAnimationFrame)(this.rafId);
     }
     this.rafId = null;
+    if (this.fallbackTimer != null) clearInterval(this.fallbackTimer);
+    this.fallbackTimer = null;
   }
 
   /** One highlight computation + (throttled) store update. Public so tests

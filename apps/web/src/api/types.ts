@@ -220,6 +220,17 @@ export interface ExtractFailedEvent {
   error: string | null;
 }
 
+/** Published once a cover thumbnail has actually been written to disk --
+ * AFTER `extract.done` (which fires once the document's text/chunks are
+ * ready, before the cover extraction step finishes). Published on BOTH the
+ * per-doc topic and the global topic, only when a cover was actually
+ * written (never for a cover-less document). See `onCoverReady` in
+ * `store/reader.ts` for why the library grid needs this as its own event
+ * rather than trusting `has_cover` off the `extract.done` refetch. */
+export interface CoverReadyEvent {
+  doc_id: string;
+}
+
 // ---- M3: audio / engines (see the pinned M3 API contract) ----
 
 export type TimingSource = "native" | "aligned" | "interpolated" | "none";
@@ -415,14 +426,16 @@ export interface ExportCancelledEvent {
  * default — it's a live, global "free the GPU" switch applied immediately
  * on `PUT /api/settings` (see `SettingsDialog.tsx`'s GPU section and
  * `StatusBanner.tsx`'s "paused" notice).
- *   full   - today's behavior: unbounded background synthesis.
- *   shared - capped look-ahead for only the actively-playing document;
- *            engines (including Kokoro) self-unload after a short idle
- *            window. Use while also gaming on the same GPU.
- *   paused - no synthesis at all; every loaded engine unloads immediately.
- *            Already-cached audio still plays. The "I'm gaming now" switch.
+ *   full     - unbounded synthesis: to the end of the playing document,
+ *              plus every book set to Generate, on every replica.
+ *   balanced - the default: keeps ~15 min of audio buffered ahead of the
+ *              playhead for only the actively-playing document, refilling
+ *              in one burst once it drops below ~5 min; engines (including
+ *              Kokoro) self-unload while idle between bursts.
+ *   paused   - no synthesis at all; every loaded engine unloads immediately.
+ *              Already-cached audio still plays. The "I'm gaming now" switch.
  */
-export type GpuMode = "full" | "shared" | "paused";
+export type GpuMode = "full" | "balanced" | "paused";
 
 /** Mirrors `apps/api/app/models.py::Settings` -- the singleton `GET/PUT
  * /api/settings` row. Applied to a document only at upload time (see

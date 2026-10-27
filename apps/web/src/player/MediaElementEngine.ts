@@ -700,6 +700,13 @@ export class MediaElementEngine {
     return e ? { ctxStart: e.ctxStart, duration: e.duration } : undefined;
   }
 
+  /** Ids of every chunk currently appended to the SourceBuffer (and not yet
+   * evicted) -- i.e. audio the `<audio>` element can play right now without
+   * any further fetch. Feeds the player bar's "in memory" buffer layer. */
+  getBufferedChunkIds(): string[] {
+    return this.entries.map((e) => e.chunkId);
+  }
+
   /** `element.currentTime`, or 0 before the element exists. */
   now(): number {
     return this.element?.currentTime ?? 0;

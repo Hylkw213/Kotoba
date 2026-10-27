@@ -309,6 +309,24 @@ def _try_make_image_box(el, tag: str, state: _WalkState, book, base_href: str) -
     return state.next_image_box(image_data=data, image_ext=ext, alt=alt, width=width, height=height)
 
 
+def _append_descendant_images(el, boxes: list[Box], state: _WalkState, book, base_href: str) -> None:
+    """Emits an "image" box for every `<img>`/SVG `<image>` nested inside a
+    leaf element whose text `_walk_element` flattens into a single box
+    (`<p>`, `<li>`, a `<div>` with no block descendants) -- e.g. Calibre's
+    ``<p class="image"><img .../></p>`` figure wrapper, which would
+    otherwise lose its image entirely since `_flatten_text` reads only
+    text. Images go before the element's own text box, matching the
+    figure-above-caption order `<figure>` produces."""
+    if book is None:
+        return
+    for d in el.iter():
+        local_tag = _local_tagname(d) if d is not el else ""
+        if local_tag in ("img", "image"):
+            box = _try_make_image_box(d, local_tag, state, book, base_href)
+            if box is not None:
+                boxes.append(box)
+
+
 def _flush_inline_buffer(buffer: list[str], boxes: list[Box], state: _WalkState) -> None:
     if not buffer:
         return
@@ -430,6 +448,7 @@ def _walk_element(el, boxes: list[Box], state: _WalkState, book=None, base_href:
         return
 
     if tag == "p":
+        _append_descendant_images(el, boxes, state, book, base_href)
         text = _flatten_text(el)
         if not text:
             return
@@ -438,6 +457,7 @@ def _walk_element(el, boxes: list[Box], state: _WalkState, book=None, base_href:
         return
 
     if tag == "li":
+        _append_descendant_images(el, boxes, state, book, base_href)
         text = _flatten_text(el)
         if text:
             boxes.append(state.next_box("list-item", text))
@@ -459,6 +479,7 @@ def _walk_element(el, boxes: list[Box], state: _WalkState, book=None, base_href:
         if any(_tagname(d) in _BLOCK_TAGS for d in el.iter() if d is not el):
             _walk_mixed_content(el, boxes, state, book, base_href)
         else:
+            _append_descendant_images(el, boxes, state, book, base_href)
             text = _flatten_text(el)
             if text:
                 boxes.append(state.next_box("text", text))

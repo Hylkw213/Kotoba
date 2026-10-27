@@ -18,7 +18,7 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 
 
 async def open_db(db_path: Path) -> aiosqlite.Connection:
@@ -87,7 +87,7 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
         await conn.commit()
 
     if version < 5:
-        # Adds `settings.gpu_mode` ("full"|"shared"|"paused" -- the "free
+        # Adds `settings.gpu_mode` ("full"|"shared"|"paused" at the time -- the "free
         # the GPU" control, see schema.sql's comment above it) for existing
         # DBs, defaulting every row (there's only ever one) to "full" --
         # today's behavior, unchanged until a user opts into sharing.
@@ -255,7 +255,21 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
         # fresh with `starting` anyway, see `_run_extraction_admitted`).
         await conn.execute("ALTER TABLE documents ADD COLUMN extract_stage TEXT")
         await conn.execute("ALTER TABLE documents ADD COLUMN extract_pct REAL")
+        await conn.execute("PRAGMA user_version = 15")
+        await conn.commit()
+
+    if version < 16:
+        # `settings.gpu_mode`: "shared" is gone, replaced by "balanced" (a
+        # time-based buffer ahead of the playhead with a refill threshold,
+        # see scheduler.py's BALANCED_* constants), which is also the new
+        # default. "full" moves over too: it was the column default, so a
+        # stored "full" almost always means "never touched", not "chose
+        # unbounded prefetch" -- a one-time switch, re-selectable in
+        # Settings. "paused" is an explicit choice and is kept.
+        await conn.execute(
+            "UPDATE settings SET gpu_mode = 'balanced' WHERE gpu_mode IN ('shared', 'full')"
+        )
         await conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         await conn.commit()
 
-    # Future migrations: `if version < 16: ... ALTER TABLE ...`
+    # Future migrations: `if version < 17: ... ALTER TABLE ...`

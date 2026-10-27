@@ -19,10 +19,16 @@ Three separate mechanisms, each with its own scope:
 1. **Coresidency** (`engines.yaml`): acquiring a non-coresident engine
    unloads every other non-coresident one. Kokoro is coresident — small
    enough to sit alongside a heavy engine.
-2. **`gpu_mode`** (`full` / `shared` / `paused`): the user-facing switch.
-   `shared` caps lookahead to the playing document and unloads engines
-   after ~60s idle; `paused` unloads everything immediately and dispatches
-   nothing.
+2. **`gpu_mode`** (`full` / `balanced` / `paused`): the user-facing switch.
+   `balanced` (the default) keeps ~15 min of audio buffered ahead of the
+   playing document only, refilling in one burst once it drops below
+   ~5 min, uses one replica, and unloads engines after ~60s idle -- which
+   the refill threshold leaves room for between bursts; `full` forward-
+   fills unbounded and drains books set to Generate on every replica;
+   `paused` unloads everything immediately and dispatches nothing.
+   (`balanced` replaced an earlier `shared` mode that capped lookahead at
+   two chunks -- too little buffer, and a trickle of one call every few
+   seconds that kept the engine loaded the whole time.)
 3. **The VRAM governor**: reads *whole-card* usage from host sysfs, so it
    sees the compositor and the game, not just this app. It refuses
    admission before a cold load (raising a wait error the scheduler treats
@@ -38,7 +44,7 @@ a per-container timer and deliberately not coresidency-aware.
   sysfs is unreadable the governor no-ops with one logged warning and the
   other two still work.
 - The honest limit is documented rather than papered over: none of this is
-  a reservation. `shared` and `full` only control whether a call is
+  a reservation. `balanced` and `full` only control whether a call is
   *issued*; while a call runs it competes for the same compute units. Only
   `paused` guarantees zero contention.
 - Four interacting timers/policies is genuinely a lot of surface, which is

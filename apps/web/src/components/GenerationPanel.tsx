@@ -321,7 +321,7 @@ function GeneratedBooksSection({
               </button>
               {/* Nothing left to generate once fully covered -- same
                   "hide once 100%" rule `Library.tsx`'s ⋯ menu and
-                  `Reader.tsx`'s `SynthesisStrip` already apply. Plain
+                  the Reader sidebar used to apply. Plain
                   `enqueueGeneration(doc.id)` with no position, same as
                   Library's "Generate this book" (appends to the end of the
                   queue) -- not the "Generate next"/position-0 variant
