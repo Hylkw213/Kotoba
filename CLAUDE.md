@@ -24,9 +24,9 @@ redirect and the `claude-guard.sh` hook are gone; ADR 21 is superseded).
 - `arch-server` is still there when you actually want it, but only on
   purpose: `just remote <recipe>` (`scripts/remote.sh`) mirrors the
   working tree to its `~/aldea/Kotoba-dev` checkout and runs a recipe there
-  (e.g. the full suite on the GPU), and release images/packages are built
-  there (`scripts/release-images.sh`, `scripts/release-app.sh`). There is
-  no always-on server instance any more: users run the desktop app.
+  (e.g. the full suite on the GPU), and release packages are built there
+  (`scripts/release-app.sh`). There is no always-on server instance any
+  more: users run the desktop app.
 
 ## Server power state: arch-server suspends, it doesn't power off
 
@@ -107,8 +107,8 @@ apps/api/             FastAPI: /api/health, /api/engines, /api/docs/* + SSE (M2)
                       multi-stage Dockerfile builds apps/web into its static dir
 apps/web/             React+Vite+TS SPA: upload/library/reader (M2); playback is
                       a disabled placeholder until M3
-apps/desktop/         Electron app: pulls prebuilt GHCR images, starts the stack
-                      on open, stops it on close (see below)
+apps/desktop/         Electron app: runs the api + Kokoro natively (no Docker),
+                      starts them on open, stops them on close (see below)
 tests/contract/       engine contract test, run against any engines/* container
 docs/architecture/    Structurizr (C4) model + decision records (`just diagrams`)
 scripts/              justfile recipe bodies (contract-test.sh, smoke.sh, download-models.sh)
@@ -118,32 +118,32 @@ samples/              public-domain PDFs used by textpipe/api tests
 ## Desktop app (`apps/desktop`)
 
 The Electron app that packages Kotoba as a normal Linux app: install it,
-open it, a splash screen brings the Docker stack up, close the window and
-it goes back down — no terminal, no tray icon, nothing left running. It
-pulls prebuilt `linux/amd64` images from GHCR rather than building
-anything, versioned to its own `package.json`. See
-`docs/architecture/decisions/0025-electron-desktop-app.md` and
-`docs/desktop-app-plan.md` for the design, `apps/desktop/README.md` for
-day-to-day developer notes.
+open it, a splash screen starts the api and the Kokoro engine, close the
+window and they stop. No terminal, no tray icon, nothing left running.
+Since ADR 28 it uses **no Docker**. Both run as native processes from a
+Python runtime that the bundled `uv` builds on first run in
+`~/.local/share/kotoba/runtime/`: a CPU or ROCm flavor
+(`src/gpu.js`), from the pinned lock files in `apps/desktop/runtime/`.
+Kotoba's own Python source ships in the app and goes on `PYTHONPATH`.
+See ADR 25 and ADR 28, `docs/native-desktop-plan.md`, and
+`apps/desktop/README.md` for day-to-day developer notes.
 
-- **This is the one thing in the repo meant to run on the laptop.**
-  Everything above ("Where things run") is about server-side execution —
-  tests, engines, the GPU. The desktop app itself is a thin Electron
-  shell with no GPU or heavy Python dependency of its own; it just drives
-  `docker compose` the way a person would. Run and develop it locally
-  (`cd apps/desktop && npm start`); it talks to whatever Docker stack is
-  configured (the repo's local images in dev mode, GHCR images in a
-  packaged build).
-- **Tests**: `cd apps/desktop && npm test` (`node --test`) — unit tests
-  against `src/*` with `docker`/filesystem calls mocked through an
-  injectable runner, no real Docker daemon needed. These are laptop-safe,
-  unlike the rest of the suite.
-- **Releases are still built on `arch-server`, not the laptop or CI**:
-  `scripts/release-images.sh` publishes the GHCR images (the ROCm one is
-  too large for GitHub Actions' free runners), and
-  `scripts/release-app.sh` / `npm run dist` builds the
-  AppImage/deb/pacman packages there too, since the laptop can't build or
-  test the ROCm image and can't reach GitHub.
+- **Dev mode** (`cd apps/desktop && npm start`) runs this checkout's
+  Python source (symlinked into the runtime dir's `dev-src/`) and
+  `apps/web/dist` (build it first). It needs `uv` on PATH.
+- **Tests**: `cd apps/desktop && npm test` (`node --test`). These are unit
+  tests against `src/*` with spawn/filesystem calls injected, so no
+  process is started.
+- **Lock files**: when textpipe's or the api's dependencies change, or
+  Kokoro's (`engines/kokoro/Dockerfile`), rerun
+  `scripts/lock-desktop-runtime.sh` and commit `apps/desktop/runtime/`.
+  `release-app.sh` refuses stale ones (`--check`).
+- **Host programs**: ffmpeg, espeak-ng and tesseract (+ English data)
+  come from the distro. The packages depend on them; the AppImage checks
+  at startup (`src/hostdeps.js`).
+- **Releases**: `scripts/release-app.sh` builds the AppImage/deb/pacman/
+  tar.gz (it assembles `apps/desktop/resources/`, which is generated and
+  gitignored). There are no GHCR images any more.
 
 ## Extraction pipeline (M1 + M2)
 

@@ -5,8 +5,8 @@ split into segments, synthesized by a locally-running TTS model (your
 choice of engine/voice), and played back in the browser with the spoken
 text highlighted as it plays — streaming audio as soon as the first
 segments are ready. Whole documents can also be exported as an M4B/MP3
-audiobook. No cloud calls at inference time; everything runs in Docker
-Compose on your own GPU.
+audiobook. No cloud calls at inference time; everything runs on your
+own machine, on its GPU when it has an AMD one.
 
 Status: **M0–M5 done, M6 engine half done** (Kokoro and Qwen3-TTS both
 verified end-to-end on a real ROCm GPU — see "Engines" below; the
@@ -29,30 +29,22 @@ tray icon.
 yay -S kotoba-audiobooks-bin    # or any other AUR helper
 ```
 
-It pulls in Docker and prints the two remaining setup steps when it
-installs: `sudo systemctl enable --now docker`, then either
-`sudo usermod -aG docker $USER` (log out and back in) or
-[rootless Docker](https://docs.docker.com/engine/security/rootless/).
-Note that being in the `docker` group is effectively root access on
-your machine; rootless Docker avoids that. The command is
-`kotoba-audiobooks` (the AUR's `kotoba` is an unrelated dictionary app);
-in your app launcher it's just **Kotoba**.
+It pulls in what Kotoba needs from your distribution (ffmpeg, espeak-ng,
+tesseract). No Docker is needed. The command is `kotoba-audiobooks` (the
+AUR's `kotoba` is an unrelated dictionary app); in your app launcher it's
+just **Kotoba**.
 
-**Other distros — prerequisites**: Docker Engine, with your user in the
-`docker` group (or rootless Docker). The app checks for this and tells
-you what's missing, but you can also set it up first:
+**Other distros — prerequisites**: ffmpeg, espeak-ng, and tesseract with
+its English data. The `.deb` declares them; with the AppImage, the app
+checks at startup and shows the install command for your distro if any
+are missing:
 
 ```sh
 # Debian / Ubuntu
-curl -fsSL https://get.docker.com | sudo sh
+sudo apt install ffmpeg espeak-ng tesseract-ocr tesseract-ocr-eng
 
 # Fedora
-sudo dnf install docker && sudo systemctl enable --now docker
-```
-
-```sh
-sudo usermod -aG docker $USER   # effectively root access; see above
-newgrp docker          # or log out and back in
+sudo dnf install ffmpeg-free espeak-ng tesseract tesseract-langpack-eng
 ```
 
 **Download**: the `.AppImage` (any distro) or `.deb` (Debian/Ubuntu)
@@ -60,18 +52,25 @@ from [GitHub Releases](https://github.com/Hylkw213/Kotoba/releases) —
 *the first release (0.2.0) is being prepared; see
 `docs/architecture/decisions/0027-distribute-via-the-aur.md`*.
 
-**Open Kotoba.** The first launch pulls the app's Docker images (a few GB
-on CPU, more with an AMD GPU) and can take a few minutes; after that it
-starts in seconds. **Close the window and the whole stack stops** —
-nothing keeps running and nothing starts at login.
+**Open Kotoba.** The first launch downloads Kotoba's Python runtime into
+`~/.local/share/kotoba/runtime`: about 1.3 GB on disk, or about 15 GB with
+an AMD GPU (most of that is the ROCm libraries). It takes a few minutes
+on a typical connection. After that it starts in seconds, offline.
+**Close the window and everything stops**: nothing keeps running and
+nothing starts at login.
 
 **Data** lives outside any app folder, at `~/.local/share/kotoba/data`
 and `~/.local/share/kotoba/models` (`$XDG_DATA_HOME/kotoba` if that's
 set), so it survives an app update or reinstall.
 
 **GPU**: an AMD card with ROCm support (`/dev/kfd`) is detected
-automatically, same as the source route below. With no AMD GPU, Kotoba
-runs on the CPU — the default voice, Kokoro, works that way but slowly.
+automatically; no ROCm install is needed, only the normal `amdgpu` kernel
+driver. Your user has to be in the `render` and `video` groups: if it
+isn't, Kotoba says so and shows the command (`sudo usermod -aG
+render,video $USER`, then log out and back in), or lets you run on the
+CPU instead. With no AMD GPU, Kotoba runs on the CPU. The default voice,
+Kokoro, works that way, just slower. To force one or the other, start it
+with `KOTOBA_FLAVOR=cpu` or `KOTOBA_FLAVOR=rocm`.
 
 **Updating**: the AUR package updates with the rest of your system
 (`yay`); otherwise install the new AppImage/deb over the old one. Your
@@ -86,10 +85,9 @@ From a clone:
 ./scripts/install-app.sh      # or: just install-app
 ```
 
-It builds the images and the `.pacman` package, then installs it with
-`sudo pacman -U`. Afterwards Kotoba is in your app launcher. Re-run it to
-update after pulling or changing code (`--skip-images` reuses the images,
-`--no-install` only builds). Needs Docker and npm.
+It builds the `.pacman` package, then installs it with `sudo pacman -U`.
+Afterwards Kotoba is in your app launcher. Re-run it to update after
+pulling or changing code (`--no-install` only builds). Needs npm.
 
 ### From source (developers)
 
@@ -437,7 +435,7 @@ snapshot is used and stale files aren't removed):
 holds `127.0.0.1:8000`/`:8101` on the server.
 
 `arch-server` is also where release builds run
-(`scripts/release-images.sh`, `scripts/release-app.sh`) — see `CLAUDE.md`
+(`scripts/release-app.sh`) — see `CLAUDE.md`
 and `docs/desktop-app-plan.md`. See CLAUDE.md's "Server power state"
 section for waking it if it's suspended.
 

@@ -2,6 +2,31 @@
 
 Notable changes, kept by hand. Newest entry first.
 
+## 2026-10-27 — the desktop app runs natively, without Docker (ADR 28)
+
+- The app no longer needs Docker. On first run its bundled `uv` builds a
+  Python runtime in `~/.local/share/kotoba/runtime` from pinned, hashed
+  lock files (`apps/desktop/runtime/`): ~1.3 GB for CPU, ~15 GB with an
+  AMD GPU, instead of a 21 GB image. The api and the Kokoro engine run as
+  native processes on 127.0.0.1 and stop when the window closes.
+- AMD GPUs work without any ROCm install (the torch wheel bundles it);
+  the user must be in `render`/`video`. If they aren't, the app says how
+  to fix it or runs on the CPU instead. `KOTOBA_FLAVOR=cpu|rocm`
+  overrides detection.
+- ffmpeg, espeak-ng and tesseract (+ English data) now come from the
+  distro: the deb/pacman/AUR packages depend on them, and the AppImage
+  refuses to start without them and shows the install command.
+- GHCR images retired: `scripts/release-images.sh` is gone, and a release
+  is the app packages only. `scripts/lock-desktop-runtime.sh` and
+  `scripts/assemble-desktop-resources.sh` are new.
+- lxml comes from the PyPI wheel on the user's machine (no longer
+  redistributed by Kotoba, so the source build isn't needed there).
+  `THIRD_PARTY_NOTICES.md` now separates shipped, installed-on-first-run
+  and distro-provided components.
+- textpipe uses `$NLTK_DATA` for punkt when set, instead of writing into
+  its own package dir. The engine's bind address is `ENGINE_HOST`
+  (default unchanged).
+
 ## 2026-10-18 — second PDF corpus run; ADRs 26 and 27 accepted
 
 - 51 more real-world PDFs (about 30 producers, nine languages incl.

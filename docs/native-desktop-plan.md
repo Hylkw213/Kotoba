@@ -1,6 +1,6 @@
 # Plan: run the desktop app natively, without Docker
 
-Status: approved (2026-10-27), open questions resolved. Self-contained: an executor should not need
+Status: implemented (2026-10-27) on branch `native-desktop`; see ADR 28. Self-contained: an executor should not need
 the conversation that produced it. Read `docs/desktop-app-plan.md` and ADR
 0025 first for the current Docker-based design this replaces.
 

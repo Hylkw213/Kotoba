@@ -17,9 +17,9 @@ there. Test and contract/smoke/e2e runs happen on `arch-server` instead
 (ADR 21, now build/test only) — the separation is enforced by tooling
 rather than discipline: test recipes redirect themselves to the server,
 and a `PreToolUse` hook blocks bare test and compose commands locally.
-`arch-server` is also where release images and packages are built
-(`scripts/release-images.sh`, `scripts/release-app.sh`) — its ROCm image
-is too large for hosted CI runners.
+`arch-server` is also where the desktop app packages are built
+(`scripts/release-app.sh`). Since ADR 28 there are no release images: the
+app builds its Python runtime natively on first run.
 
 ### Tests
 

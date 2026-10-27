@@ -2,6 +2,13 @@
 
 Status: in progress, started 2026-09-29. Branch `easy-install`.
 
+> **2026-10-27: the Docker parts of this plan are superseded.** The app
+> now runs the api and Kokoro natively, with no Docker and no GHCR images
+> (ADR 28, `docs/native-desktop-plan.md`). The Docker-era module
+> contracts below (`src/docker.js`, `src/stack.js`, compose files) no
+> longer exist. They're kept as a record. "Needs the owner" below is
+> current.
+
 ## Goal
 
 The desktop app is **the main way to use Kotoba**. Someone relatively
@@ -208,14 +215,15 @@ editing the other side.
 ## Needs the owner (can't be done by agents)
 
 Going public is decided (2026-10-16, ADRs 26 and 27): public GitHub
-releases, public GHCR images, and the AUR package
-`kotoba-audiobooks-bin`. The owner does it. The PyMuPDF and EbookLib swaps have landed
+releases and the AUR package `kotoba-audiobooks-bin` (the GHCR images
+were retired on 2026-10-27, ADR 28). The owner does it. The PyMuPDF and EbookLib swaps have landed
 (2026-10-17; `scripts/check-publishable.sh` passes and keeps blocking
 them), and the second, 51-PDF regression corpus run passed with a go
 from the owner (2026-10-18). What's left is the owner's:
 
-- Make the GitHub repo and the three GHCR packages public, with a GitHub
-  token with `write:packages` on arch-server for `release-images.sh`.
+- Make the GitHub repo public.
+- Delete the GHCR packages `kotoba-api` and `kotoba-kokoro` (GitHub web
+  UI, Packages): nothing uses them since ADR 28.
 - Create the GitHub release `v<version>` and attach the AppImage, `.deb`,
   `.pacman` and `.tar.gz` from `release-app.sh`.
 - Create an AUR account and add arch-server's SSH key to it, then run
@@ -223,5 +231,6 @@ from the owner (2026-10-18). What's left is the owner's:
 
 ## Known limits (documented, not fixed in this plan)
 
-- **NVIDIA** support is a later phase (CUDA image + `--gpus all`).
+- **NVIDIA** support is a later phase (since ADR 28: a third runtime
+  lock file with a CUDA torch backend).
 - **Windows, macOS, ARM**: not planned.

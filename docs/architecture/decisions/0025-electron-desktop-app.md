@@ -4,7 +4,9 @@ Date: 2026-09-29
 
 ## Status
 
-Proposed
+Proposed. Amended by ADR 28 (2026-10-27): the app runs natively, and the
+"Docker stays" and "Prebuilt images from GHCR" decisions below no longer
+apply.
 
 ## Context
 
@@ -116,6 +118,13 @@ Kotoba, documented first in the README. Key choices:
   unrelated dictionary). The AUR package declares Docker as a
   dependency, unlike the deb/AppImage, where the "the app detects it
   and tells the user" fallback above still applies.
+
+- **2026-10-27**: ADR 28 drops Docker from the desktop app. The ROCm
+  torch wheel bundles the ROCm userspace, so the engine and api run as
+  native processes from a Python runtime that the bundled `uv` builds on
+  first run. The GHCR images and `scripts/release-images.sh` are retired,
+  and the AUR package depends on ffmpeg/espeak-ng/tesseract instead of
+  Docker.
 
 ## Source
 
