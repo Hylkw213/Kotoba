@@ -263,6 +263,15 @@ async function start() {
       dev: DEV,
       repoDir: REPO_DIR,
     });
+    const notOwned = pathsMod.firstNotOwned([paths.dataDir, paths.modelsDir], process.getuid());
+    if (notOwned) {
+      const base = path.dirname(paths.dataDir);
+      return fail(
+        "Kotoba can't write to its own files",
+        `${notOwned} belongs to another user. The Docker version of Kotoba ran as root and left files like this behind; the app now runs as you, so it needs them back.`,
+        { command: `sudo chown -R ${os.userInfo().username}: ${base}` },
+      );
+    }
     let uv = paths.uv;
     if (DEV) {
       pathsMod.linkDevSource(paths.pythonPath, REPO_DIR);

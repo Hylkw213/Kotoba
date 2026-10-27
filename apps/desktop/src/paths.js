@@ -73,4 +73,27 @@ function linkDevSource(pythonPath, repoDir) {
   }
 }
 
-module.exports = { resolvePaths, linkDevSource, PYTHON_PACKAGES };
+// First file or dir under `dirs` not owned by `uid`, or null. The Docker
+// version's containers ran as root, so upgrading from it leaves a
+// root-owned data/models tree the native processes can't write to; the
+// app checks this up front instead of failing halfway (a database write,
+// a model download). Doesn't follow symlinks.
+function firstNotOwned(dirs, uid) {
+  const stack = [...dirs];
+  while (stack.length) {
+    const p = stack.pop();
+    let st;
+    try {
+      st = fs.lstatSync(p);
+    } catch {
+      continue; // vanished, or not there yet
+    }
+    if (st.uid !== uid) return p;
+    if (st.isDirectory()) {
+      for (const name of fs.readdirSync(p)) stack.push(path.join(p, name));
+    }
+  }
+  return null;
+}
+
+module.exports = { resolvePaths, linkDevSource, firstNotOwned, PYTHON_PACKAGES };

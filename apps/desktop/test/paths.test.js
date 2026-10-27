@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { resolvePaths, linkDevSource, PYTHON_PACKAGES } = require("../src/paths");
+const { resolvePaths, linkDevSource, firstNotOwned, PYTHON_PACKAGES } = require("../src/paths");
 
 // Uses a real temp dir (not a mocked fs) -- resolvePaths' job is exactly
 // "create these real directories", so faking fs would test nothing.
@@ -59,4 +59,20 @@ test("paths: linkDevSource symlinks every python package into the checkout, repl
   assert.deepEqual(fs.readdirSync(dir).sort(), Object.keys(PYTHON_PACKAGES).sort());
   assert.equal(fs.readlinkSync(path.join(dir, "engine_kokoro")), "/repo/engines/kokoro");
   assert.equal(fs.readlinkSync(path.join(dir, "app")), "/repo/apps/api/app");
+});
+
+test("firstNotOwned: null when everything is ours, missing dirs ignored", () => {
+  const home = tmpHome();
+  fs.mkdirSync(path.join(home, "a", "b"), { recursive: true });
+  fs.writeFileSync(path.join(home, "a", "b", "f"), "");
+  assert.equal(firstNotOwned([path.join(home, "a"), path.join(home, "nope")], process.getuid()), null);
+});
+
+test("firstNotOwned: reports the first entry owned by someone else", () => {
+  const home = tmpHome();
+  fs.mkdirSync(path.join(home, "a", "b"), { recursive: true });
+  fs.writeFileSync(path.join(home, "a", "b", "f"), "");
+  // Can't chown to root without privileges; ask about another uid instead,
+  // which makes the top dir the first mismatch.
+  assert.equal(firstNotOwned([path.join(home, "a")], process.getuid() + 1), path.join(home, "a"));
 });
