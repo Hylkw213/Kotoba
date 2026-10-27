@@ -2,7 +2,7 @@
 // open (ADR 0028; replaces the compose stack): the Kokoro engine on
 // 127.0.0.1:8101 and the api (which also serves the web app) on
 // 127.0.0.1:8000. Both are the runtime venv's python with Kotoba's source
-// on PYTHONPATH. `spawn`, `kill` and `readCmdline` are injected so tests
+// on PYTHONPATH. `spawn`, `kill`, `readCmdline` and `isAlive` are injected so tests
 // never start a real process.
 "use strict";
 
@@ -32,6 +32,30 @@ function defaultReadCmdline(pid) {
   } catch {
     return null; // not running (or not ours to read)
   }
+}
+
+// True until the process has closed its files, i.e. until every one of its
+// threads is gone or a zombie. Neither "cmdline is empty" nor "the main
+// thread is a zombie" is enough: the kernel drops a dying process's memory
+// (emptying cmdline) before closing its files, and the main thread of a
+// multi-threaded process turns zombie while the others are still exiting
+// with the shared file table -- sockets included -- open. With a GPU
+// context that teardown can take seconds.
+function defaultIsAlive(pid) {
+  let tids;
+  try {
+    tids = fs.readdirSync(`/proc/${pid}/task`);
+  } catch {
+    return false; // gone
+  }
+  return tids.some((tid) => {
+    try {
+      const stat = fs.readFileSync(`/proc/${pid}/task/${tid}/stat`, "utf8");
+      return stat[stat.lastIndexOf(")") + 2] !== "Z";
+    } catch {
+      return false;
+    }
+  });
 }
 
 function sleep(ms) {
@@ -100,6 +124,7 @@ function createProcs({
   spawn,
   kill = process.kill.bind(process),
   readCmdline = defaultReadCmdline,
+  isAlive = defaultIsAlive,
   probePort = defaultProbePort,
   onCrash = () => {},
 }) {
@@ -124,27 +149,31 @@ function createProcs({
   // A previous run that died without stopping its children (kill -9,
   // a crash) leaves them holding the ports. Kill the ones recorded in the
   // pid file -- but only if the pid still runs our venv's python, since a
-  // pid can have been reused by something unrelated since.
-  function killStale() {
+  // pid can have been reused by something unrelated since -- and wait
+  // (up to `waitMs`) until they're gone, since SIGKILL is asynchronous and
+  // the port check right after this would otherwise still see them.
+  async function killStale(waitMs = 15_000, pollMs = 100) {
     let pids = {};
     try {
       pids = JSON.parse(fs.readFileSync(pidFile, "utf8"));
     } catch {
       return 0;
     }
-    let killed = 0;
+    const killed = [];
     for (const pid of Object.values(pids)) {
       const cmdline = readCmdline(pid);
       if (!cmdline || !cmdline.includes(venvDir)) continue;
       try {
         kill(-pid, "SIGKILL");
-        killed++;
+        killed.push(pid);
       } catch {
         // already gone
       }
     }
     fs.rmSync(pidFile, { force: true });
-    return killed;
+    const until = Date.now() + waitMs;
+    while (killed.some(isAlive) && Date.now() < until) await sleep(pollMs);
+    return killed.length;
   }
 
   // Ports some *other* program holds (our own stale children are killed

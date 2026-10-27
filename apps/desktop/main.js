@@ -79,6 +79,7 @@ function progress(text) {
 // screen never leaves someone with no way out but to kill the process.
 function fail(text, detail, opts = {}) {
   const buttons = [...(opts.buttons || [{ id: "retry", label: "Retry" }]), { id: "quit", label: "Quit" }];
+  console.error(`[kotoba] error: ${text}${opts.command ? ` (fix: ${opts.command})` : ""}`);
   sendStatus({ phase: "error", text, detail: detail || "", command: opts.command, buttons });
 }
 
@@ -309,7 +310,7 @@ async function start() {
     });
 
     progress("Checking ports…");
-    if (p.killStale()) console.log("[kotoba] stopped processes left over from a previous run");
+    if (await p.killStale()) console.log("[kotoba] stopped processes left over from a previous run");
     const busy = await p.portsInUse();
     if (busy.length) {
       return fail(

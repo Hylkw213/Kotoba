@@ -6,8 +6,9 @@
 # the AUR copy by hand. See docs/architecture/decisions/0027-*.md.
 #
 # Repackages the desktop app's prebuilt tar.gz from the GitHub release (the
-# app with its own bundled Electron, built by scripts/release-app.sh); the
-# app then pulls its Docker images from GHCR on first launch.
+# app with its own bundled Electron, built by scripts/release-app.sh); on
+# first launch the app downloads its Python runtime (CPU, or ROCm with an
+# AMD GPU) into ~/.local/share/kotoba/runtime (ADR 0028).
 #
 # Named kotoba-audiobooks, not kotoba: the AUR's "kotoba" is an unrelated
 # GNOME Japanese dictionary, and this package can be installed beside it.
@@ -16,8 +17,8 @@
 # accepted): "E: ELF files outside of a valid path ('opt/')", "W: ... is
 # unstripped" (options=!strip), "W: Unused shared library" (upstream
 # binaries), and "W: Dependency included, but may not be needed" for
-# docker/docker-compose/libxss/libxtst/xdg-utils/libnotify (used at
-# runtime, not linked). Anything else is new and worth a look.
+# ffmpeg/espeak-ng/tesseract/tesseract-data-eng/libxss/libxtst/xdg-utils/
+# libnotify (used at runtime, not linked). Anything else is new and worth a look.
 #
 # chrome-sandbox is deliberately not setuid: Arch's kernels allow
 # unprivileged user namespaces, which Electron's sandbox uses instead.
@@ -26,17 +27,17 @@ pkgname=kotoba-audiobooks-bin
 _appname=kotoba-audiobooks
 pkgver=0.2.0
 pkgrel=1
-pkgdesc="Local, offline text-to-speech audiobooks from PDF and EPUB (runs its engines in Docker)"
+pkgdesc="Local, offline text-to-speech audiobooks from PDF and EPUB"
 arch=('x86_64')
 url="https://github.com/Hylkw213/Kotoba"
 license=('LicenseRef-PolyForm-Noncommercial-1.0.0')
-# docker + docker-compose: the app starts a Docker Compose stack when it
-# opens (it runs the CLI, so namcap can't see that dependency). Then what
+# ffmpeg, espeak-ng, tesseract + English data: programs the app runs as
+# subprocesses (namcap can't see that dependency). Then what
 # the bundled Electron needs from the system: apps/desktop/electron-builder.yml's
 # pacman.depends list (xdg-utils, libnotify, libxss and libxtst are used at
 # runtime, not linked), plus every library namcap finds the binaries
 # linking directly.
-depends=('docker' 'docker-compose'
+depends=('ffmpeg' 'espeak-ng' 'tesseract' 'tesseract-data-eng'
          'gtk3' 'nss' 'alsa-lib' 'libxss' 'libxtst' 'xdg-utils' 'at-spi2-core' 'libnotify'
          'glibc' 'cairo' 'dbus' 'expat' 'glib2' 'hicolor-icon-theme' 'libcups' 'libgcc'
          'libx11' 'libxcb' 'libxcomposite' 'libxdamage' 'libxext' 'libxfixes'

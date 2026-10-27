@@ -19,7 +19,7 @@ function fakeChild() {
   return c;
 }
 
-function setup({ exitOn = ["SIGTERM"], readCmdline = () => null } = {}) {
+function setup({ exitOn = ["SIGTERM"], readCmdline = () => null, isAlive = () => false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kotoba-procs-test-"));
   const children = [];
   const kills = [];
@@ -49,6 +49,7 @@ function setup({ exitOn = ["SIGTERM"], readCmdline = () => null } = {}) {
       if (hit && exitOn.includes(sig)) setImmediate(() => hit.child.exit(null, sig));
     },
     readCmdline,
+    isAlive,
     probePort: async (port) => port === 8101,
     onCrash: (name, code) => crashes.push([name, code]),
   });
@@ -125,20 +126,32 @@ test("procs: an unexpected exit is reported as a crash, with its output in logs(
   assert.equal(await procs.waitHealthy(5000), false, "no waiting out the timeout once a process died");
 });
 
-test("procs: killStale kills only recorded pids still running our venv's python", () => {
+test("procs: killStale kills only recorded pids still running our venv's python", async () => {
   const { procs, kills, pidFile } = setup({
     readCmdline: (pid) => (pid === 11 ? "/rt/venv-cpu-x/bin/python -m common.run" : pid === 12 ? "/usr/bin/vim" : null),
   });
   fs.mkdirSync(path.dirname(pidFile), { recursive: true });
   fs.writeFileSync(pidFile, JSON.stringify({ engine: 11, api: 12, gone: 13 }));
-  assert.equal(procs.killStale(), 1);
+  assert.equal(await procs.killStale(), 1);
   assert.deepEqual(kills, [[-11, "SIGKILL"]]);
   assert.equal(fs.existsSync(pidFile), false);
 });
 
-test("procs: killStale with no pid file is a no-op", () => {
+test("procs: killStale waits until a killed process has really exited, not just lost its cmdline", async () => {
+  let aliveChecks = 0;
+  const { procs, pidFile } = setup({
+    readCmdline: () => "/rt/venv-cpu-x/bin/python -m common.run",
+    isAlive: () => ++aliveChecks < 3,
+  });
+  fs.mkdirSync(path.dirname(pidFile), { recursive: true });
+  fs.writeFileSync(pidFile, JSON.stringify({ engine: 11 }));
+  assert.equal(await procs.killStale(1000, 1), 1);
+  assert.equal(aliveChecks, 3, "polled until the process was gone, then stopped");
+});
+
+test("procs: killStale with no pid file is a no-op", async () => {
   const { procs, kills } = setup();
-  assert.equal(procs.killStale(), 0);
+  assert.equal(await procs.killStale(), 0);
   assert.deepEqual(kills, []);
 });
 

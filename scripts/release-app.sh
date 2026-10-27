@@ -14,6 +14,11 @@
 #   ./scripts/release-app.sh --pack     # npm ci + npm run pack (unpacked
 #                                        # dir only, faster, for smoke-testing)
 #
+# Before building it checks the runtime lock files are current
+# (scripts/lock-desktop-runtime.sh --check) and publishable
+# (scripts/check-publishable.sh), then assembles apps/desktop/resources/
+# (scripts/assemble-desktop-resources.sh: Python source, web app, uv).
+#
 # Doesn't touch git, docker, or ssh -- it only builds apps/desktop.
 set -euo pipefail
 
@@ -23,7 +28,7 @@ DESKTOP_DIR="$REPO_ROOT/apps/desktop"
 TARGET=dist
 case "${1:-}" in
     -h|--help)
-        sed -n '2,17p' "$0"
+        sed -n '2,22p' "$0"
         exit 0
         ;;
     --pack) TARGET=pack ;;
@@ -33,6 +38,13 @@ case "${1:-}" in
         exit 1
         ;;
 esac
+
+echo "==> checking the runtime lock files"
+"$REPO_ROOT/scripts/lock-desktop-runtime.sh" --check
+"$REPO_ROOT/scripts/check-publishable.sh"
+
+echo "==> assembling apps/desktop/resources"
+"$REPO_ROOT/scripts/assemble-desktop-resources.sh"
 
 cd "$DESKTOP_DIR"
 

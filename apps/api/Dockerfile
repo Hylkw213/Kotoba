@@ -73,20 +73,8 @@ COPY packages/textpipe /tmp/textpipe
 RUN pip install --no-cache-dir --no-deps /tmp/textpipe && rm -rf /tmp/textpipe \
     && python -c "import nltk, textpipe.sentences; nltk.data.find('tokenizers/punkt_tab')"
 
-# Kotoba's license and the third-party notices, at a fixed path in every
-# published image (THIRD_PARTY_NOTICES.md says where to find them).
-COPY LICENSE THIRD_PARTY_NOTICES.md /licenses/
-
 COPY apps/api/app ./app
 COPY --from=web-build /web/dist ./static
-
-# KOTOBA_VERSION is unset (blank) for a plain dev/compose build; only
-# scripts/release-images.sh passes a real version. Links the GHCR package
-# back to the repo it was built from.
-ARG KOTOBA_VERSION=""
-LABEL org.opencontainers.image.source="https://github.com/Hylkw213/Kotoba" \
-      org.opencontainers.image.version="${KOTOBA_VERSION}" \
-      org.opencontainers.image.description="Kotoba API server (FastAPI + built SPA)"
 
 ENV PYTHONUNBUFFERED=1 \
     DATA_DIR=/data \

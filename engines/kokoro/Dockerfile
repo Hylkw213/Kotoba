@@ -1,10 +1,7 @@
-# BASE_IMAGE lets scripts/release-images.sh point this at one of two
-# locally-built engine-base tags (cpu vs. rocm6.4 torch wheel — see that
-# script and engines/base/Dockerfile) while leaving the dev/compose flow
-# (`just up`, docker-compose.yml, no build-arg passed) building from the
-# plain `audiobook-engine-base` it always has.
-ARG BASE_IMAGE=audiobook-engine-base
-FROM ${BASE_IMAGE}
+# The desktop app installs the same package set natively from
+# apps/desktop/runtime/ (scripts/lock-desktop-runtime.sh mirrors the list
+# below): keep the two in step.
+FROM audiobook-engine-base
 
 # misaki WITHOUT its [en] extra: that extra pulls phonemizer-fork and
 # espeakng-loader (both GPL-3.0), which load libespeak-ng into the engine
@@ -33,20 +30,8 @@ RUN pip install --no-cache-dir \
 RUN pip install --no-cache-dir \
         https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
 
-# Kotoba's license and the third-party notices, at a fixed path in every
-# published image (THIRD_PARTY_NOTICES.md says where to find them).
-COPY LICENSE THIRD_PARTY_NOTICES.md /licenses/
-
 COPY engines/common /app/common
 COPY engines/kokoro /app/engine_kokoro
-
-# KOTOBA_VERSION is unset (blank) for a plain dev/compose build; only
-# scripts/release-images.sh passes a real version. Links the GHCR package
-# back to the repo it was built from.
-ARG KOTOBA_VERSION=""
-LABEL org.opencontainers.image.source="https://github.com/Hylkw213/Kotoba" \
-      org.opencontainers.image.version="${KOTOBA_VERSION}" \
-      org.opencontainers.image.description="Kotoba Kokoro TTS engine"
 
 ENV ENGINE_MODULE=engine_kokoro.engine
 ENV ENGINE_PORT=8101

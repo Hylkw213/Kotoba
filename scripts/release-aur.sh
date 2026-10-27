@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Publishes the AUR package kotoba-audiobooks-bin: the last release step,
-# after release-images.sh (GHCR images) and release-app.sh (whose
-# Kotoba-<version>-x86_64.tar.gz is attached to the GitHub release v<version>).
+# after release-app.sh (whose Kotoba-<version>-x86_64.tar.gz is attached
+# to the GitHub release v<version>).
 #
 # Meant to run on arch-server (an Arch box with makepkg and namcap; the
 # laptop can't reach GitHub or the AUR). Renders packaging/aur/ (the source

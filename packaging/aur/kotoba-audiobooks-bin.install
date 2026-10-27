@@ -1,44 +1,21 @@
-# pacman install scriptlet for kotoba-audiobooks-bin: prints how to make
-# Docker usable, since Kotoba starts a Docker Compose stack when it opens.
-# Same wording as the app's own error screens (apps/desktop/src/docker.js).
-
-_kotoba_docker_help() {
-    cat <<'EOF'
-
-==> Kotoba needs Docker running, and your user allowed to use it.
-
-  1. Start Docker now and at every boot:
-
-       sudo systemctl enable --now docker
-
-  2. Let your user talk to Docker. Either:
-
-     a) Simple: add yourself to the docker group, then log out and back in:
-
-          sudo usermod -aG docker $USER
-
-        Be aware that membership in the docker group is effectively root
-        access on this computer: anything you run can use Docker to take
-        over the system.
-
-     b) Or run rootless Docker instead, which doesn't need that:
-
-          https://docs.docker.com/engine/security/rootless/
-
-  Then open Kotoba from your app launcher (or run kotoba-audiobooks).
-  The first launch downloads its Docker images (a few GB) and can take
-  several minutes; after that it starts in seconds.
-
-EOF
-}
+# pacman install scriptlet for kotoba-audiobooks-bin: what the first launch
+# does, and the one setup step an AMD GPU needs. Same wording as the app's
+# own GPU screen (apps/desktop/src/gpu.js).
 
 post_install() {
-    _kotoba_docker_help
-}
+    cat <<'MSG'
 
-post_upgrade() {
-    # Only worth repeating if Docker still isn't set up for this machine.
-    if ! systemctl is-enabled --quiet docker.service 2>/dev/null; then
-        _kotoba_docker_help
-    fi
+==> Open Kotoba from your app launcher (or run kotoba-audiobooks).
+
+  The first launch downloads Kotoba's Python runtime into
+  ~/.local/share/kotoba: a few hundred MB, or several GB on a computer
+  with an AMD GPU (it includes the ROCm libraries). After that it starts
+  in seconds, offline.
+
+  AMD GPU: Kotoba can only use it if your user is in the render and video
+  groups. If it isn't yet, run this, then log out and back in:
+
+       sudo usermod -aG render,video $USER
+
+MSG
 }
