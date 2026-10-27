@@ -1,29 +1,33 @@
 // Kotoba desktop launcher.
 //
-// Opening the app starts the Docker stack and shows Kotoba in a window;
-// closing the window stops the stack again, so nothing keeps running in
-// the background. The UI for the app itself is the normal web app served
-// by the api container -- this file only manages the containers, a splash
-// screen that reports progress/errors, and window lifecycle.
+// Opening the app starts Kotoba's two native processes (the Kokoro engine
+// and the api, which also serves the web app) and shows Kotoba in a
+// window; closing the window stops them again, so nothing keeps running in
+// the background. This file only manages those processes, a splash screen
+// that reports progress/errors, and window lifecycle.
 //
-// Evolved from the apps/desktop proof of concept (single window, docker
-// checked with a plain `docker info`). Two changes of substance since:
-//  - The lifecycle now runs through src/{docker,gpu,paths,stack}.js
-//    (owned by a parallel workstream) instead of shelling out inline, so
-//    it also handles GHCR images, GPU flavor and a real data dir.
-//  - The app page is a *second* BrowserWindow with its own, separate
-//    preload (app-preload.js, not splash's preload.js), so the
-//    contextBridge API splash.html gets (retry/quit/status) can never
-//    reach the loaded Kotoba app, and vice versa (see createAppWindow).
+// Since ADR 0028 there's no Docker: the processes run from a Python
+// runtime the bundled `uv` builds on first run (src/runtime.js), CPU or
+// ROCm flavor (src/gpu.js), with the host's ffmpeg/espeak-ng/tesseract
+// (src/hostdeps.js). src/procs.js owns the processes themselves.
+//
+// The app page is a *second* BrowserWindow with its own, separate preload
+// (app-preload.js, not splash's preload.js), so the contextBridge API
+// splash.html gets (retry/quit/status) can never reach the loaded Kotoba
+// app, and vice versa (see createAppWindow).
 const { app, BrowserWindow, ipcMain, dialog, shell, clipboard } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
 
-const dockerMod = require("./src/docker");
+const { spawn } = require("node:child_process");
+
 const gpuMod = require("./src/gpu");
+const hostdepsMod = require("./src/hostdeps");
 const pathsMod = require("./src/paths");
-const stackMod = require("./src/stack");
+const procsMod = require("./src/procs");
+const runMod = require("./src/run");
+const runtimeMod = require("./src/runtime");
 
 // Lets users skip `--ozone-platform-hint=auto` on the command line; Electron
 // on Wayland otherwise falls back to XWayland with blurry scaling.
@@ -43,15 +47,14 @@ app.setPath("userData", userDataDir);
 
 const REPO_DIR = path.resolve(__dirname, "..", "..");
 const APP_URL = "http://127.0.0.1:8000";
-// Unpackaged (npm start from the checkout) or KOTOBA_DEV=1 means "run
-// against this repo's own docker-compose.yml and locally built images",
-// exactly like the POC -- packaged builds always use GHCR images.
+// Unpackaged (npm start from the checkout) or KOTOBA_DEV=1 means "run this
+// checkout's Python source and apps/web/dist" (see src/paths.js) -- the
+// runtime venv itself is the same one a packaged build uses.
 const DEV = !app.isPackaged || process.env.KOTOBA_DEV === "1";
 
 let splashWin = null; // shows progress/errors; gets the preload bridge
 let appWin = null; // shows the loaded Kotoba app; gets app-preload.js only
-let stack = null; // the object src/stack.js's createStack() returns
-let stackAttempted = false; // true once we've called pull/up -- controls whether shutdown runs `down`
+let procs = null; // the object src/procs.js's createProcs() returns, once started
 let quitting = false;
 
 function currentWindow() {
@@ -79,16 +82,72 @@ function fail(text, detail, opts = {}) {
   sendStatus({ phase: "error", text, detail: detail || "", command: opts.command, buttons });
 }
 
-// Best-effort distro detection for the "Docker isn't installed" screen
-// (wording in src/docker.js) -- an unreadable file is just an unknown distro.
-function installInstructions() {
+// Best-effort distro detection for the "missing programs" screen (wording
+// in src/hostdeps.js) -- an unreadable file is just an unknown distro.
+function osRelease() {
   let text = "";
   try {
     text = fs.readFileSync("/etc/os-release", "utf8");
   } catch {
-    // unknown distro: docker.installInstructions falls back to a docs link
+    // unknown distro: hostdeps.installCommand falls back to plain names
   }
-  return dockerMod.installInstructions(dockerMod.parseOsRelease(text));
+  return hostdepsMod.parseOsRelease(text);
+}
+
+// The "Use CPU instead" choice from the GPU-permission screen, kept in
+// ~/.config/Kotoba/settings.json.
+function settingsFile() {
+  return path.join(app.getPath("userData"), "settings.json");
+}
+
+function readSettings() {
+  try {
+    return JSON.parse(fs.readFileSync(settingsFile(), "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+function writeSettings(patch) {
+  fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
+  fs.writeFileSync(settingsFile(), JSON.stringify({ ...readSettings(), ...patch }, null, 2));
+}
+
+// Variables from the user's environment that would make the runtime's
+// python pick up the wrong interpreter state.
+function childBaseEnv() {
+  const env = { ...process.env };
+  for (const k of ["PYTHONHOME", "PYTHONSTARTUP", "VIRTUAL_ENV", "PYTHONNOUSERSITE"]) delete env[k];
+  return env;
+}
+
+// Weights and data the api needs offline (it runs with HF_HUB_OFFLINE=1):
+// wtpsplit's sentence model and NLTK's punkt_tab, the same two downloads
+// apps/api/Dockerfile bakes into the image. Done once per models dir; bump
+// the marker's version when this list changes. Kokoro's own weights are
+// fetched by the engine on first use, as before.
+const PREFETCH_MARKER = ".prefetched-v1";
+const PREFETCH_PY =
+  "import os, nltk; from wtpsplit_lite import SaT; SaT('sat-3l-sm'); " +
+  "nltk.download('punkt_tab', download_dir=os.environ['NLTK_DATA'], quiet=True, raise_on_error=True)";
+
+async function prefetch(python, modelsDir) {
+  const marker = path.join(modelsDir, PREFETCH_MARKER);
+  if (fs.existsSync(marker)) return;
+  const result = await runMod.run(python, ["-c", PREFETCH_PY], {
+    env: { HF_HOME: path.join(modelsDir, "hf"), NLTK_DATA: path.join(modelsDir, "nltk_data") },
+  });
+  if (result.code !== 0) {
+    throw new Error(`Downloading the text-processing models failed (exit ${result.code}):\n${result.out.slice(-2000)}`);
+  }
+  fs.writeFileSync(marker, "");
+}
+
+// Last uv output line, trimmed for the splash. uv prints whole-line
+// progress, so the latest line is the useful one.
+function runtimeProgress(line) {
+  const trimmed = line.trim();
+  if (trimmed) progress(`Downloading Kotoba's runtime (first run only, several GB with an AMD GPU)…\n${trimmed}`);
 }
 
 function attachExternalLinkHandling(win) {
@@ -107,10 +166,11 @@ function attachExternalLinkHandling(win) {
   });
 }
 
-function createSplashWindow() {
+// `onLoad` runs once splash.html has loaded: start() on launch, or an
+// error report after a crash (handleCrash).
+function createSplashWindow({ onLoad = start, bounds = { width: 1280, height: 860 } } = {}) {
   splashWin = new BrowserWindow({
-    width: 1280,
-    height: 860,
+    ...bounds,
     minWidth: 720,
     minHeight: 480,
     title: "Kotoba",
@@ -125,7 +185,7 @@ function createSplashWindow() {
   });
   attachExternalLinkHandling(splashWin);
   splashWin.loadFile(path.join(__dirname, "splash.html"));
-  splashWin.webContents.once("did-finish-load", () => start());
+  splashWin.webContents.once("did-finish-load", () => onLoad());
   splashWin.on("closed", () => {
     splashWin = null;
   });
@@ -159,97 +219,112 @@ function createAppWindow() {
   return appWin;
 }
 
-// The whole checking-docker -> ... -> loadURL lifecycle. Re-run wholesale
-// on retry: every step is cheap to re-check and re-verifying from the top
-// avoids a matrix of "resume from step N" bugs for an uncommon path.
+// The whole host-deps -> runtime -> processes -> loadURL lifecycle. Re-run
+// wholesale on retry: every step is cheap to re-check and re-verifying
+// from the top avoids a matrix of "resume from step N" bugs for an
+// uncommon path.
 async function start() {
   try {
-    progress("Checking Docker…");
-    const dockerPath = await dockerMod.findDocker();
-    if (!dockerPath) {
-      return fail("Docker isn't installed", "The `docker` command wasn't found on PATH.", {
-        command: installInstructions(),
-      });
+    if (procs) {
+      // Retry after a crash or a failed start: stop whatever's left first.
+      await procs.down();
+      procs = null;
     }
 
-    const daemon = await dockerMod.daemonStatus(dockerPath);
-    if (daemon === "stopped") {
+    progress("Checking required programs…");
+    const missing = await hostdepsMod.missing({ which: (n) => runMod.which(n), run: runMod.run });
+    if (missing.length) {
       return fail(
-        "Docker isn't running",
-        "The Docker daemon is installed but not currently running. To start it now and at every boot: sudo systemctl enable --now docker",
-        {
-          buttons: [
-            { id: "start-docker", label: "Start Docker" },
-            { id: "retry", label: "Retry" },
-          ],
-        },
+        "Some programs Kotoba needs aren't installed",
+        `Kotoba uses ffmpeg (audio), espeak-ng (pronunciation) and tesseract with English data (scanned PDFs). Missing: ${missing.join(", ")}.`,
+        { command: hostdepsMod.installCommand(missing, osRelease()) },
       );
     }
-    if (daemon === "no-permission") {
-      const help = dockerMod.permissionHelp();
-      return fail("No permission to use Docker", help.detail, {
+
+    const gpuInfo = gpuMod.detectHost({ preferCpu: readSettings().preferCpu === true });
+    if (gpuInfo.flavor === "rocm-no-access") {
+      const help = gpuMod.permissionHelp();
+      return fail("Kotoba can't use your AMD GPU yet", help.detail, {
         command: help.command,
-        buttons: [{ id: "retry", label: "Retry (after logging out and back in)" }],
+        buttons: [
+          { id: "retry", label: "Retry (after logging out and back in)" },
+          { id: "use-cpu", label: "Use CPU instead" },
+        ],
       });
     }
 
-    progress("Checking Docker Compose…");
-    if (!(await dockerMod.composeAvailable(dockerPath))) {
-      return fail(
-        "Docker Compose plugin is missing",
-        "`docker compose version` failed. Docker Engine is installed, but the Compose plugin isn't.",
-        { command: installInstructions() },
-      );
-    }
-
-    const gpuInfo = gpuMod.detectHost();
-    const resolvedPaths = pathsMod.resolvePaths({
+    const paths = pathsMod.resolvePaths({
       env: process.env,
       homeDir: os.homedir(),
-      // Packaged: workstream 3's electron-builder config copies
-      // apps/desktop/resources/* to process.resourcesPath/resources.
-      // Unpackaged: that same directory in the checkout -- note this is
-      // NOT process.resourcesPath, which in dev points inside Electron's
-      // own install, not this repo.
-      resourcesDir: app.isPackaged ? path.join(process.resourcesPath, "resources") : path.join(__dirname, "resources"),
-    });
-
-    stack = stackMod.createStack({
-      docker: dockerPath,
-      version: app.getVersion(),
-      flavor: gpuInfo.flavor,
-      gpu: gpuInfo,
-      paths: resolvedPaths,
+      // Packaged: electron-builder.yml's extraResources put the Python
+      // source, uv and the lock files under process.resourcesPath/resources.
+      resourcesDir: path.join(process.resourcesPath, "resources"),
       dev: DEV,
       repoDir: REPO_DIR,
-      run: dockerMod.run,
     });
-
-    progress("Checking port 8000…");
-    if (await stack.portInUse()) {
-      return fail(
-        "Port 8000 is already in use",
-        "Something else on this machine is already listening on 127.0.0.1:8000. Stop it, then retry.",
-      );
+    let uv = paths.uv;
+    if (DEV) {
+      pathsMod.linkDevSource(paths.pythonPath, REPO_DIR);
+      uv = await runMod.which("uv");
+      if (!uv) return fail("uv isn't installed", "Dev mode uses the `uv` on PATH to build the Python runtime.", { command: "curl -LsSf https://astral.sh/uv/install.sh | sh" });
+      if (!fs.existsSync(path.join(paths.staticDir, "index.html"))) {
+        return fail("The web app isn't built", `Dev mode serves ${paths.staticDir}, which doesn't exist yet.`, {
+          command: `cd ${path.join(REPO_DIR, "apps", "web")} && npm ci && npm run build`,
+        });
+      }
     }
 
-    // From here on we may have touched Docker state (an image pull, a
-    // container start), so shutdown must run `down` even if a later step
-    // fails.
-    stackAttempted = true;
+    const runtime = runtimeMod.createRuntime({
+      baseDir: paths.runtimeDir,
+      flavor: gpuInfo.flavor,
+      lockDir: paths.lockDir,
+      uv,
+      run: runMod.run,
+    });
+    if (!runtime.isReady()) {
+      progress("Downloading Kotoba's runtime (first run only)…");
+      await runtime.install(runtimeProgress);
+      runtime.gc();
+    }
 
-    // Images are versioned with the app, so they're only missing on the
-    // first run of a new version (or after someone pruned them).
-    if (!DEV && !(await stack.imagesPresent())) {
-      await stack.pull((line) => progress(`Downloading Kotoba (first run only)…\n${line}`));
+    progress("Downloading text-processing models (first run only)…");
+    await prefetch(runtime.python, paths.modelsDir);
+
+    const p = procsMod.createProcs({
+      specs: procsMod.processSpecs({
+        python: runtime.python,
+        pythonPath: paths.pythonPath,
+        flavor: gpuInfo.flavor,
+        dataDir: paths.dataDir,
+        modelsDir: paths.modelsDir,
+        staticDir: paths.staticDir,
+        homeDir: os.homedir(),
+        baseEnv: childBaseEnv(),
+      }),
+      venvDir: runtime.venvDir,
+      logDir: paths.logDir,
+      pidFile: paths.pidFile,
+      spawn,
+      onCrash: (name, code) => handleCrash(p, name, code),
+    });
+
+    progress("Checking ports…");
+    if (p.killStale()) console.log("[kotoba] stopped processes left over from a previous run");
+    const busy = await p.portsInUse();
+    if (busy.length) {
+      return fail(
+        `Port ${busy.join(" and ")} ${busy.length > 1 ? "are" : "is"} already in use`,
+        `Something else on this machine is already listening on ${busy.map((n) => `127.0.0.1:${n}`).join(" and ")}. Stop it, then retry.`,
+      );
     }
 
     progress("Starting Kotoba…");
-    await stack.up();
+    procs = p;
+    p.up();
 
     progress("Waiting for Kotoba to answer…");
-    if (!(await stack.waitHealthy(120_000))) {
-      return fail("Kotoba didn't start within 2 minutes", await stack.logs());
+    if (!(await p.waitHealthy(120_000))) {
+      return fail("Kotoba didn't start", p.logs());
     }
 
     const win = createAppWindow();
@@ -262,10 +337,28 @@ async function start() {
     if (splashWin && !splashWin.isDestroyed()) splashWin.destroy();
     console.log("[kotoba] ready");
   } catch (err) {
-    // stack.js's pull/up/down throw with the command's own tail output in
-    // the message already, which is exactly what "Show details" wants.
+    // runtime.js and prefetch() throw with the command's own tail output
+    // in the message already, which is exactly what "Show details" wants.
     fail("Something went wrong", err && err.message ? err.message : String(err));
   }
+}
+
+// A process died on its own. Before the app window is up, start() is
+// already about to report it (waitHealthy returns false). Once it's up,
+// swap the app window for the splash with the error and a Retry, since
+// the web app would otherwise just stop working without saying why.
+function handleCrash(p, name, code) {
+  if (quitting || p !== procs) return;
+  console.error(`[kotoba] ${name} exited unexpectedly (${code})`);
+  if (!appWin || appWin.isDestroyed()) return;
+  const detail = `The ${name === "api" ? "Kotoba server" : "speech engine"} stopped (exit ${code}).\n\n${p.logs()}`;
+  // Splash first, so closing the app window never leaves zero windows
+  // (which would quit the app).
+  createSplashWindow({
+    onLoad: () => fail("Kotoba stopped unexpectedly", detail),
+    bounds: appWin.getBounds(),
+  });
+  appWin.destroy();
 }
 
 // Injects a full-page "Stopping…" overlay with executeJavaScript, which
@@ -287,20 +380,20 @@ function showStoppingOverlay() {
   win.webContents.executeJavaScript(js).catch(() => {});
 }
 
-// Stop the containers, then really quit. Runs once, however we got here
+// Stop the processes, then really quit. Runs once, however we got here
 // (window close, Ctrl-Q, a signal, or the splash "Quit" button).
 async function shutdown() {
   if (quitting) return;
   quitting = true;
   console.log("[kotoba] shutting down…");
-  if (stackAttempted && stack) {
-    console.log("[kotoba] stopping containers…");
+  if (procs) {
+    console.log("[kotoba] stopping processes…");
     showStoppingOverlay();
     try {
-      await stack.down();
-      console.log("[kotoba] containers stopped");
+      await procs.down();
+      console.log("[kotoba] processes stopped");
     } catch (err) {
-      console.error("[kotoba] stack.down() failed:", err);
+      console.error("[kotoba] procs.down() failed:", err);
     }
   }
   app.exit(0);
@@ -311,23 +404,10 @@ ipcMain.on("kotoba:action", async (_event, id, payload) => {
     case "retry":
       start();
       break;
-    case "start-docker": {
-      progress("Starting Docker…");
-      const ok = await dockerMod.startDaemon();
-      if (!ok) {
-        fail(
-          "Couldn't start Docker automatically",
-          "The graphical permission prompt was cancelled, or `pkexec` isn't installed. Start Docker yourself (e.g. `sudo systemctl start docker`), then retry.",
-        );
-        break;
-      }
-      progress("Waiting for Docker to start…");
-      const dockerPath = await dockerMod.findDocker();
-      const started = await dockerMod.waitForDaemon(dockerPath, 30_000, (s) => progress(`Waiting for Docker to start… (${s})`));
-      if (started) start();
-      else fail("Docker still isn't running", "Timed out waiting for the Docker daemon to come up after starting it.");
+    case "use-cpu":
+      writeSettings({ preferCpu: true });
+      start();
       break;
-    }
     case "quit":
       shutdown();
       break;
@@ -341,9 +421,9 @@ ipcMain.on("kotoba:action", async (_event, id, payload) => {
 // Only the loaded Kotoba app may call this (checked by origin, not just
 // "some window we made" -- a compromised renderer is exactly who a
 // filesystem dialog needs guarding against), and the choice is rejected
-// unless it's inside $HOME, since that's the only part of the host
-// filesystem the api container has mounted (see resources/compose.yml's
-// KOTOBA_HOME bind mount).
+// unless it's inside $HOME: the api only accepts a library folder under
+// HOST_HOME (apps/api/app/services/library_scan.py), which the app sets
+// to $HOME (src/procs.js).
 ipcMain.handle("kotoba:pick-folder", async (event, defaultPath) => {
   let origin;
   try {
@@ -371,7 +451,7 @@ ipcMain.handle("kotoba:pick-folder", async (event, defaultPath) => {
     await dialog.showMessageBox(win, {
       type: "error",
       message: "That folder is outside your home folder",
-      detail: `Kotoba can only use folders inside ${home}, since that's what the container has access to.`,
+      detail: `Kotoba can only use folders inside ${home}, since that's where it looks for your library.`,
     });
     return null;
   }

@@ -1,47 +1,58 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { detect } = require("../src/gpu");
+const { detect, permissionHelp } = require("../src/gpu");
 
-test("gpu: no /dev/kfd -> cpu, no GIDs looked up", () => {
-  let statCalls = 0;
-  const result = detect({
-    exists: () => false,
-    statGid: () => {
-      statCalls++;
-      return 999;
-    },
-    getentGid: () => 999,
-  });
-  assert.deepEqual(result, { flavor: "cpu" });
-  assert.equal(statCalls, 0);
+// A host described as data: which paths exist and which this user can open.
+function host({ exists = [], access = [], renderNodes = ["/dev/dri/renderD128"] } = {}) {
+  return {
+    exists: (p) => exists.includes(p),
+    canAccess: (p) => access.includes(p),
+    renderNodes: () => renderNodes,
+  };
+}
+
+test("gpu: no /dev/kfd -> cpu", () => {
+  assert.deepEqual(detect(host()), { flavor: "cpu" });
 });
 
-test("gpu: /dev/kfd present -> rocm, prefers named-group GIDs", () => {
-  const result = detect({
-    exists: (p) => p === "/dev/kfd",
-    statGid: () => {
-      throw new Error("should not be called when getent succeeds");
-    },
-    getentGid: (name) => (name === "video" ? 44 : 989),
-  });
-  assert.deepEqual(result, { flavor: "rocm", videoGid: 44, renderGid: 989 });
+test("gpu: /dev/kfd and a render node both accessible -> rocm", () => {
+  const h = host({ exists: ["/dev/kfd"], access: ["/dev/kfd", "/dev/dri/renderD128"] });
+  assert.deepEqual(detect(h), { flavor: "rocm" });
 });
 
-test("gpu: rocm, falls back to device-node owner when getent has no group", () => {
-  const result = detect({
-    exists: () => true,
-    statGid: (p) => (p === "/dev/dri/card0" ? 44 : 989),
-    getentGid: () => null,
+test("gpu: any one accessible render node is enough", () => {
+  const h = host({
+    exists: ["/dev/kfd"],
+    access: ["/dev/kfd", "/dev/dri/renderD129"],
+    renderNodes: ["/dev/dri/renderD128", "/dev/dri/renderD129"],
   });
-  assert.deepEqual(result, { flavor: "rocm", videoGid: 44, renderGid: 989 });
+  assert.deepEqual(detect(h), { flavor: "rocm" });
 });
 
-test("gpu: rocm, GIDs stay undefined when neither source has an answer", () => {
-  const result = detect({
-    exists: () => true,
-    statGid: () => null,
-    getentGid: () => null,
-  });
-  assert.deepEqual(result, { flavor: "rocm", videoGid: undefined, renderGid: undefined });
+test("gpu: /dev/kfd present but not openable -> rocm-no-access, not a silent cpu fallback", () => {
+  assert.deepEqual(detect(host({ exists: ["/dev/kfd"] })), { flavor: "rocm-no-access" });
+});
+
+test("gpu: /dev/kfd openable but no render node -> rocm-no-access", () => {
+  const h = host({ exists: ["/dev/kfd"], access: ["/dev/kfd"], renderNodes: [] });
+  assert.deepEqual(detect(h), { flavor: "rocm-no-access" });
+});
+
+test("gpu: remembered 'use CPU instead' wins over an inaccessible GPU", () => {
+  assert.deepEqual(detect({ ...host({ exists: ["/dev/kfd"] }), preferCpu: true }), { flavor: "cpu" });
+});
+
+test("gpu: KOTOBA_FLAVOR overrides detection and the remembered choice", () => {
+  const usable = host({ exists: ["/dev/kfd"], access: ["/dev/kfd", "/dev/dri/renderD128"] });
+  assert.deepEqual(detect({ ...usable, env: { KOTOBA_FLAVOR: "cpu" } }), { flavor: "cpu" });
+  assert.deepEqual(detect({ ...host(), env: { KOTOBA_FLAVOR: "rocm" }, preferCpu: true }), { flavor: "rocm" });
+});
+
+test("gpu: unknown KOTOBA_FLAVOR value is ignored", () => {
+  assert.deepEqual(detect({ ...host(), env: { KOTOBA_FLAVOR: "cuda" } }), { flavor: "cpu" });
+});
+
+test("gpu: permissionHelp names both groups", () => {
+  assert.match(permissionHelp().command, /usermod -aG render,video/);
 });

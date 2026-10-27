@@ -1,51 +1,65 @@
-// Picks the compose flavor (rocm|cpu) and, for rocm, the host's video/
-// render group GIDs that compose.rocm.yml's group_add needs to open
-// /dev/dri and /dev/kfd from inside the container. Mirrors
-// scripts/detect-gpu.sh's logic (named group first, falling back to
-// whoever owns the device node) but as pure, injected functions instead of
-// shell, so this stays spawn-free and testable with node:test alone.
+// Picks the runtime flavor: "rocm" (torch built for ROCm, engine on the
+// AMD GPU) or "cpu". The rocm torch wheel bundles the ROCm userspace, so
+// all a host needs is the amdgpu kernel driver's /dev/kfd plus a
+// /dev/dri/renderD* node this user can open, i.e. membership of the
+// `render` (and on some distros `video`) group. detect() is pure, with the
+// filesystem injected, so it stays testable under plain `node --test`.
 "use strict";
 
-function detect({ exists, statGid, getentGid }) {
+const fs = require("node:fs");
+const path = require("node:path");
+
+// Returns { flavor: "rocm" | "cpu" | "rocm-no-access" }. "rocm-no-access"
+// means there is an AMD GPU but this user can't open it: main.js shows the
+// group fix with a "Use CPU instead" escape rather than silently running
+// on the CPU. KOTOBA_FLAVOR=cpu|rocm overrides everything (debugging, or an
+// APU whose iGPU the rocm wheel doesn't support); `preferCpu` is the
+// remembered "Use CPU instead" choice.
+function detect({ exists, canAccess, renderNodes, env = {}, preferCpu = false }) {
+  if (env.KOTOBA_FLAVOR === "cpu" || env.KOTOBA_FLAVOR === "rocm") return { flavor: env.KOTOBA_FLAVOR };
+  if (preferCpu) return { flavor: "cpu" };
   if (!exists("/dev/kfd")) return { flavor: "cpu" };
+  if (canAccess("/dev/kfd") && renderNodes().some(canAccess)) return { flavor: "rocm" };
+  return { flavor: "rocm-no-access" };
+}
+
+// Shown for "rocm-no-access".
+function permissionHelp() {
   return {
-    flavor: "rocm",
-    videoGid: getentGid("video") ?? statGid("/dev/dri/card0") ?? undefined,
-    renderGid: getentGid("render") ?? statGid("/dev/kfd") ?? undefined,
+    command: "sudo usermod -aG render,video $USER",
+    detail:
+      "This computer has an AMD GPU, but your user account isn't allowed to use it yet. Add yourself to " +
+      "the render and video groups (the command below), then log out and back in. Or run Kotoba on the " +
+      "CPU instead: it works the same, just slower.",
   };
 }
 
-// Real implementations of detect()'s three injected functions, for
-// callers (main.js) that want to run this against the actual host. Kept
-// here rather than inlined in main.js so the fallback-order logic above
-// has exactly one home; this half of the file does use node:fs and
-// node:child_process, but detect() itself never touches them directly.
 function nodeExists(p) {
-  return require("node:fs").existsSync(p);
+  return fs.existsSync(p);
 }
 
-function nodeStatGid(p) {
+function nodeCanAccess(p) {
   try {
-    return require("node:fs").statSync(p).gid;
+    fs.accessSync(p, fs.constants.R_OK | fs.constants.W_OK);
+    return true;
   } catch {
-    return null;
+    return false;
   }
 }
 
-function nodeGetentGid(group) {
+function nodeRenderNodes() {
   try {
-    const out = require("node:child_process").execFileSync("getent", ["group", group], {
-      encoding: "utf8",
-    });
-    const gid = Number(out.trim().split(":")[2]);
-    return Number.isFinite(gid) ? gid : null;
+    return fs
+      .readdirSync("/dev/dri")
+      .filter((n) => n.startsWith("renderD"))
+      .map((n) => path.join("/dev/dri", n));
   } catch {
-    return null; // group doesn't exist, or getent isn't installed
+    return [];
   }
 }
 
-function detectHost() {
-  return detect({ exists: nodeExists, statGid: nodeStatGid, getentGid: nodeGetentGid });
+function detectHost({ env = process.env, preferCpu = false } = {}) {
+  return detect({ exists: nodeExists, canAccess: nodeCanAccess, renderNodes: nodeRenderNodes, env, preferCpu });
 }
 
-module.exports = { detect, detectHost, nodeExists, nodeStatGid, nodeGetentGid };
+module.exports = { detect, detectHost, permissionHelp };

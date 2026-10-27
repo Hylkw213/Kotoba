@@ -4,7 +4,7 @@
 // Electron internals, regardless of contextIsolation.
 //
 // Kept deliberately tiny: status updates flow in, a handful of user actions
-// (retry / start-docker / quit / copy) flow out. Nothing else is exposed.
+// (retry / use-cpu / quit / copy) flow out. Nothing else is exposed.
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("kotoba", {

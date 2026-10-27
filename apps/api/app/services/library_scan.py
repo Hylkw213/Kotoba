@@ -55,9 +55,8 @@ def resolve_library_path(configured_path: str, host_home: str | None) -> Path:
     "contains metadata.db" check -- any real directory qualifies as a
     library folder now."""
     not_mounted_msg = (
-        "Library folder path must be inside your home directory (it's mounted "
-        "automatically) -- paths outside $HOME aren't reachable from inside "
-        "the container"
+        "Library folder path must be inside your home directory -- Kotoba "
+        "only reads books from under $HOME"
     )
     if not host_home:
         # `HOST_HOME` is always set when running via `docker compose up`

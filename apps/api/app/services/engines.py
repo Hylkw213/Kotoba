@@ -164,7 +164,7 @@ VRAM_GOVERNOR_INTERVAL_S = 3.0
 
 SYNTH_BACKOFF_S = 0.5
 
-UNREACHABLE_ERROR = "engine not reachable — is the container running?"
+UNREACHABLE_ERROR = "engine not reachable — is it running?"
 
 
 class EngineUnreachableError(RuntimeError):
