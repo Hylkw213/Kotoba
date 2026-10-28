@@ -72,14 +72,6 @@ export interface DecodedChunk {
   durationS: number;
 }
 
-/** Get the real duration of a fetched chunk, in media (unscaled) time --
- * see `MediaElementEngine.ts`'s module docstring: `currentTime` advances at
- * `playbackRate`x wall-clock, so this number is speed-independent. Returns
- * undefined if the chunk hasn't been fetched yet. */
-export function getChunkDurationS(chunkId: string): number | undefined {
-  return decodedChunks.get(chunkId)?.durationS;
-}
-
 /** Budgeting by *duration* rather than a flat entry count keeps memory
  * bounded in a way that's actually meaningful (chunks range from a couple
  * seconds to maybe 30s each, so a fixed count swings wildly in memory

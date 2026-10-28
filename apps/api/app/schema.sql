@@ -54,8 +54,7 @@ CREATE TABLE IF NOT EXISTS documents (
     -- rowid). Set whenever `background_synthesis` is turned on and
     -- cleared when it's turned off -- `background_synthesis` stays the
     -- single "is this book queued?" flag (`PATCH /api/docs/{id}/settings`
-    -- and `POST /api/library/background-synthesis` keep working
-    -- unchanged); this column only says *in what order*. The invariant
+    -- keeps working unchanged); this column only says *in what order*. The invariant
     -- "background_synthesis=1 <=> queue_position IS NOT NULL" is
     -- maintained entirely by app/services/generation.py -- no other code
     -- writes this column. See app/db.py's SCHEMA_VERSION 13 migration and

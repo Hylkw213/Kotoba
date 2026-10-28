@@ -234,14 +234,6 @@ export function listEngines(): Promise<Engine[]> {
   return request<Engine[]>("/api/engines");
 }
 
-export function loadEngine(id: string): Promise<void> {
-  return request<void>(`/api/engines/${id}/load`, { method: "POST" });
-}
-
-export function unloadEngine(id: string): Promise<void> {
-  return request<void>(`/api/engines/${id}/unload`, { method: "POST" });
-}
-
 /** Live VRAM-governor numbers (see `EngineManager.vram_status` /
  * `GET /api/gpu` in the API) — polled by `SettingsDialog`'s GPU section
  * while it's open. */
@@ -272,10 +264,6 @@ export function createExport(
 
 export function getJob(jobId: string): Promise<Job> {
   return request<Job>(`/api/jobs/${jobId}`);
-}
-
-export function exportDownloadUrl(jobId: string): string {
-  return `/api/exports/${jobId}/download`;
 }
 
 export function listExports(docId: string): Promise<ExportListItem[]> {

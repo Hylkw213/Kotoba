@@ -25,7 +25,7 @@ router = APIRouter(prefix="/api/generation", tags=["generation"])
 
 class EnqueueRequest(BaseModel):
     doc_id: str
-    # None (the default) appends to the end ("Generate this book");
+    # None (the default) appends to the end ("Download audiobook");
     # 0 is "Generate next". See `services/generation.py::enqueue`.
     position: int | None = None
 

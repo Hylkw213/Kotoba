@@ -53,8 +53,8 @@ export interface Document {
    * `Library.tsx`'s cards. */
   reading_progress: number | null;
   /** True = the scheduler synthesizes this whole document in the
-   * background (a library card's "Generate" / the Library tab's
-   * "Generate all"). False (the default) = audio is only synthesized
+   * background (a library card's "Download audiobook"). False (the
+   * default) = audio is only synthesized
    * while the document is actually playing -- opening a book never
    * starts the GPU. See `apps/api/app/services/scheduler.py`. */
   background_synthesis: boolean;

@@ -39,7 +39,7 @@ from pydantic import BaseModel
 from app import config
 from app.config import get_docs_dir
 from app.routers.documents import create_document_from_source
-from app.services import generation, koreader_sidecar, library_scan
+from app.services import koreader_sidecar, library_scan
 from app.services.extraction import delete_doc_dir
 
 _log = logging.getLogger(__name__)
@@ -218,34 +218,3 @@ async def _sync_library_locked(app: FastAPI) -> LibrarySyncResult:
         deduplicated=deduplicated,
         positions_updated=positions_updated,
     )
-
-
-async def set_background_synthesis_for_library(app: FastAPI, enabled: bool) -> int:
-    """`POST /api/library/background-synthesis`: turns whole-document
-    background synthesis on/off for every library-imported document that
-    has finished extracting ("Generate all" / "Stop all" in the Library
-    tab). Returns how many rows changed. Docs uploaded by hand
-    (library_book_id NULL) are untouched -- they have their own per-card
-    control.
-
-    Routed through `services/generation.py::set_enabled` per document
-    (not a bare `UPDATE ... SET background_synthesis`) so the
-    `queue_position` invariant it owns holds for a bulk "Generate all"/
-    "Stop all" too, not just the per-card toggle -- see that module's
-    docstring. That already wakes the scheduler for each doc; the single
-    `refresh_and_publish` at the end (rather than one per doc) is enough,
-    since `GET /api/generation`'s SSE event only needs to reflect the
-    queue's *final* shape, not every intermediate step of a bulk change."""
-    db: aiosqlite.Connection = app.state.db
-    cur = await db.execute(
-        "SELECT id FROM documents WHERE library_book_id IS NOT NULL AND status = 'ready' "
-        "AND background_synthesis != ?",
-        (int(enabled),),
-    )
-    doc_ids = [row["id"] for row in await cur.fetchall()]
-    if not doc_ids:
-        return 0
-    for doc_id in doc_ids:
-        await generation.set_enabled(app, doc_id, enabled)
-    await generation.refresh_and_publish(app)
-    return len(doc_ids)

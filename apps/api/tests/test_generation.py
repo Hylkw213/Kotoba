@@ -506,36 +506,6 @@ async def test_patch_settings_without_background_synthesis_field_leaves_queue_al
     assert (await cur.fetchone())["queue_position"] == 0
 
 
-async def test_library_background_synthesis_bulk_toggle_keeps_the_invariant(client):
-    """`POST /api/library/background-synthesis` ("Generate all"/"Stop
-    all") loops over `services/generation.py::set_enabled` per document --
-    the invariant must hold for the bulk path too, not just the per-card
-    one."""
-    db = client.app.state.db
-    await _seed_doc(db, "doc-1")
-    await _seed_doc(db, "doc-2")
-    await db.execute("UPDATE documents SET library_book_id = 'Book1.epub' WHERE id = 'doc-1'")
-    await db.execute("UPDATE documents SET library_book_id = 'Book2.epub' WHERE id = 'doc-2'")
-    await db.commit()
-
-    r = await client.post("/api/library/background-synthesis", json={"enabled": True})
-    assert r.status_code == 200
-    assert r.json()["changed"] == 2
-
-    r = await client.get("/api/generation")
-    body = r.json()
-    assert {i["doc_id"] for i in body["items"]} == {"doc-1", "doc-2"}
-    assert {i["position"] for i in body["items"]} == {0, 1}
-
-    r = await client.post("/api/library/background-synthesis", json={"enabled": False})
-    assert r.json()["changed"] == 2
-
-    r = await client.get("/api/generation")
-    assert r.json()["items"] == []
-    cur = await db.execute("SELECT queue_position FROM documents")
-    assert all(row["queue_position"] is None for row in await cur.fetchall())
-
-
 # ---- SSE: `generation.queue` on the global topic ---------------------------
 
 

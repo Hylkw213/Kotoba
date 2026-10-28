@@ -105,7 +105,6 @@ import shutil
 import time
 import uuid
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
 import threading
 from multiprocessing.managers import SyncManager
 from pathlib import Path
@@ -195,14 +194,6 @@ def get_manager() -> SyncManager:
         if _manager is None:
             _manager = multiprocessing.get_context("spawn").Manager()
         return _manager
-
-
-@dataclass
-class ExtractionResult:
-    page_count: int
-    chapter_count: int
-    chunk_count: int
-    total_words: int
 
 
 _SOURCE_EXTENSIONS = ("pdf", "epub")

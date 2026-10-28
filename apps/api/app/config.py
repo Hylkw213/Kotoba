@@ -18,10 +18,6 @@ def get_data_dir() -> Path:
     return Path(os.environ.get("DATA_DIR", "/data"))
 
 
-def get_models_dir() -> Path:
-    return Path(os.environ.get("MODELS_DIR", "/models"))
-
-
 def get_db_path() -> Path:
     return get_data_dir() / "app.sqlite"
 

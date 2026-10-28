@@ -22,9 +22,6 @@ Callers:
   /api/docs/{id}/settings`'s `background_synthesis` field routes into
   `set_enabled` so that long-standing per-document toggle keeps the
   invariant too, unchanged from the caller's point of view.
-- `app/services/library_sync.py::set_background_synthesis_for_library` --
-  `POST /api/library/background-synthesis`'s "Generate all"/"Stop all"
-  loops over `set_enabled` per document, for the same reason.
 - `app/services/scheduler.py::Scheduler` -- `_doc_rank_key` reads
   `queue_position` to rank queued documents against each other (spec
   A3.1); `handle_doc_complete` below is wired (in `app/main.py`'s
@@ -80,7 +77,7 @@ async def enqueue(app: FastAPI, doc_id: str, position: int | None = None) -> Non
     book") appends to the end; `position=0` ("Generate next") puts it
     first, shifting everyone else down one. Idempotent for a doc that's
     already queued and `position=None`: its place is left alone, so
-    re-clicking "Generate this book" on a book already in the queue can't
+    re-clicking "Download audiobook" on a book already in the queue can't
     silently reorder it. An explicit `position` always moves it there,
     queued or not."""
     db: aiosqlite.Connection = app.state.db
@@ -144,8 +141,7 @@ async def reorder(app: FastAPI, doc_ids: list[str]) -> None:
 
 async def set_enabled(app: FastAPI, doc_id: str, enabled: bool) -> None:
     """What `PATCH /api/docs/{id}/settings`'s `background_synthesis`
-    field (and `library_sync.set_background_synthesis_for_library`'s
-    per-doc loop) route into -- for a caller that only ever means "on or
+    field routes into -- for a caller that only ever means "on or
     off", with no opinion on where in the queue a newly-enabled doc lands
     (it appends, via `enqueue`'s own `position=None` default)."""
     if enabled:
