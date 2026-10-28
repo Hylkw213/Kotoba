@@ -4,6 +4,9 @@ Notable changes, kept by hand. Newest entry first.
 
 ## Unreleased -- local API locked to the desktop app (ADR 29), no TCP port (ADR 30)
 
+- Removed `voice_kind` from the engine `/info` contract (both schema files, the
+  api's engine status, tests, web types) and the dead `timing_source == "aligned"`
+  branch in `engines/common/guard.py`; Kokoro is the only engine.
 - The desktop app no longer listens on any TCP port. The api and the Kokoro
   engine run on unix sockets (`$XDG_RUNTIME_DIR/kotoba/{api,engine}.sock`,
   directory 0700; env `ENGINE_UDS`, `uvicorn --uds`), and the window loads

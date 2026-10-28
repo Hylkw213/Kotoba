@@ -1376,7 +1376,12 @@ async def _drain_ids(sched: Scheduler, reserved: set | None = None, limit: int =
 
 
 def _mark_ready(sched: Scheduler, doc_id: str, indexes) -> None:
+    # The memo self-heals against the disk (`Scheduler._cached_ready`), so a
+    # "ready" entry needs an audio file to survive.
     for i in indexes:
+        opus = audio_store.opus_path(doc_id, "kokoro", "v1", 1.0, f"chunk-{i:05d}")
+        opus.parent.mkdir(parents=True, exist_ok=True)
+        opus.touch()
         sched._ready_cache.add((doc_id, f"chunk-{i:05d}", "kokoro", "v1", 1.0))
 
 
@@ -3048,3 +3053,123 @@ async def test_gpu_mode_balanced_dispatches_after_engine_idle_unload(data_dir, t
         await sched.stop()
         await mgr.stop()
         await db.close()
+
+
+# ---- ready-cache self-healing, priority re-arm, completion check ----------
+
+
+async def test_priority_request_heals_stale_ready_cache_entry(data_dir, tmp_path):
+    """Regression (balanced "Buffering" stall suspect 1): a chunk memoized
+    ready whose audio file is gone must be dispatched again when it is
+    explicitly requested -- WITHOUT anyone calling `forget_chunk` first."""
+    import shutil
+
+    chunk = make_chunk(0, text="Hello there friend")
+    write_doc_files("doc-1", [chunk])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1")
+        sched.touch("doc-1")
+        job = await sched._next_job("kokoro", set())
+        await sched._run_job("kokoro", job, set())
+        key = ("doc-1", chunk["id"], "kokoro", "v1", 1.0)
+        assert key in sched._ready_cache
+
+        shutil.rmtree(get_docs_dir() / "doc-1" / "audio", ignore_errors=True)
+        assert sched._cached_ready(key) is False  # self-heals on its own
+        assert key not in sched._ready_cache
+
+        sched._ready_cache.add(key)  # stale again
+        sched.priority("doc-1", [chunk["id"]])
+        job2 = await sched._next_job("kokoro", set())
+        assert job2 is not None and job2["chunk"]["id"] == chunk["id"]
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_stale_ready_cache_entry_not_counted_as_balanced_buffer(data_dir, tmp_path, monkeypatch):
+    """Regression (suspect 1, balanced refill): the buffered-seconds count
+    must not trust a memoized-ready chunk whose file vanished."""
+    _balanced_units(monkeypatch)
+    write_doc_files("doc-1", [_balanced_chunk(i) for i in range(20)])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1", position_sentence_id="b0:s0", background_synthesis=False)
+        mgr.gpu_mode = "balanced"
+        sched.resume("doc-1")
+        for i in range(20):  # every chunk "ready" in the memo, none on disk
+            sched._ready_cache.add(("doc-1", f"chunk-{i:05d}", "kokoro", "v1", 1.0))
+        cur = await db.execute("SELECT * FROM documents WHERE id = 'doc-1'")
+        doc = await cur.fetchone()
+        await sched._balanced_fill_limit("kokoro", doc, 0)
+        assert len(sched._ready_cache) < 20  # stale entries were dropped, not trusted
+        job = await sched._next_job("kokoro", set())
+        assert job is not None and job["chunk"]["id"] == "chunk-00000"
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_rearm_failed_for_priority_only_touches_transient_failures(data_dir, tmp_path):
+    """Regression (suspect 2): a priority request re-arms a transiently
+    failed chunk immediately; a permanent failure is left alone."""
+    from app.services.scheduler import TRANSIENT_ERROR_PREFIX
+
+    chunks = [make_chunk(0), make_chunk(1)]
+    write_doc_files("doc-1", chunks)
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1")
+        await audio_store.set_status(
+            db, "doc-1", "chunk-00000", "kokoro", "v1", 1.0, "failed", error=f"{TRANSIENT_ERROR_PREFIX}boom"
+        )
+        await audio_store.set_status(db, "doc-1", "chunk-00001", "kokoro", "v1", 1.0, "failed", error="bad input")
+        n = await sched.rearm_failed_for_priority("doc-1", ["chunk-00000", "chunk-00001"], "kokoro", "v1")
+        assert n == 1
+        r0 = await audio_store.get_chunk_audio(db, "doc-1", "chunk-00000", "kokoro", "v1", 1.0)
+        r1 = await audio_store.get_chunk_audio(db, "doc-1", "chunk-00001", "kokoro", "v1", 1.0)
+        assert r0["status"] == "pending" and r0["attempts"] == 0
+        assert r1["status"] == "failed"
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_doc_fully_synthesized_ignores_orphan_rows(data_dir, tmp_path):
+    """Rows for chunk ids no longer in chunks.json must not make a doc look
+    complete (the COUNT fast path is only a lower-bound check)."""
+    chunks = [make_chunk(0), make_chunk(1)]
+    write_doc_files("doc-1", chunks)
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1")
+        for cid in ("chunk-00000", "orphan"):
+            await audio_store.set_status(db, "doc-1", cid, "kokoro", "v1", 1.0, "ready", duration_s=1.0)
+        assert await sched._doc_fully_synthesized("doc-1", "kokoro", "v1") is False
+        await audio_store.set_status(db, "doc-1", "chunk-00001", "kokoro", "v1", 1.0, "degraded", duration_s=1.0)
+        assert await sched._doc_fully_synthesized("doc-1", "kokoro", "v1") is True
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_ready_cache_invalidation_is_per_doc():
+    from app.services.scheduler import _ReadyCache
+
+    rc = _ReadyCache()
+    rc.add(("a", "c1", "e", "v", 1.0))
+    rc.add(("a", "c2", "e", "v", 1.0))
+    rc.add(("b", "c1", "e", "v", 1.0))
+    rc.discard_chunk("a", "c1")
+    assert len(rc) == 2 and ("a", "c1", "e", "v", 1.0) not in rc
+    rc.discard_doc("a")
+    assert len(rc) == 1 and ("b", "c1", "e", "v", 1.0) in rc

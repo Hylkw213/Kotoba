@@ -226,7 +226,6 @@ class Backend(EngineBackend):
             supports_speed=True,
             timing_source="native",
             coresident=True,
-            voice_kind="preset",
             sample_rate=SAMPLE_RATE,
             languages=_LANGUAGES,
             supports_voice_management=True,

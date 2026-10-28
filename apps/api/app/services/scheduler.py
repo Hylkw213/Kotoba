@@ -137,7 +137,7 @@ import httpx
 
 from app.config import get_docs_dir
 from app.models import normalize_gpu_mode
-from app.services import audio_store, timings
+from app.services import audio_store, chunk_store, timings
 from app.services.engines import EngineManager, EngineUnreachableError
 from app.services.events import EventBus
 
@@ -320,12 +320,10 @@ async def reclassify_stale_degraded_chunks(db: aiosqlite.Connection) -> int:
 
     def _chunks_for(doc_id: str) -> dict[str, dict[str, Any]]:
         if doc_id not in chunk_cache:
-            path = get_docs_dir() / doc_id / "chunks.json"
             try:
-                chunks = json.loads(path.read_text(encoding="utf-8"))
+                chunk_cache[doc_id] = chunk_store.chunk_index_sync(doc_id)
             except (OSError, ValueError):
-                chunks = []
-            chunk_cache[doc_id] = {c["id"]: c for c in chunks}
+                chunk_cache[doc_id] = {}
         return chunk_cache[doc_id]
 
     fixed = 0
@@ -353,6 +351,39 @@ async def reclassify_stale_degraded_chunks(db: aiosqlite.Connection) -> int:
         )  # set_status already commits
         fixed += 1
     return fixed
+
+
+class _ReadyCache:
+    """Set-like memo of job keys `(doc_id, chunk_id, engine, voice, speed)`
+    already confirmed `ready`, bucketed by doc id so dropping a document
+    (or one chunk of it) is O(that doc) instead of rebuilding the whole
+    set."""
+
+    def __init__(self) -> None:
+        self._by_doc: dict[str, set[tuple]] = {}
+
+    def add(self, key: tuple) -> None:
+        self._by_doc.setdefault(key[0], set()).add(key)
+
+    def __contains__(self, key: object) -> bool:
+        bucket = self._by_doc.get(key[0]) if isinstance(key, tuple) and key else None
+        return bucket is not None and key in bucket
+
+    def __len__(self) -> int:
+        return sum(len(b) for b in self._by_doc.values())
+
+    def discard(self, key: tuple) -> None:
+        bucket = self._by_doc.get(key[0])
+        if bucket:
+            bucket.discard(key)
+
+    def discard_doc(self, doc_id: str) -> None:
+        self._by_doc.pop(doc_id, None)
+
+    def discard_chunk(self, doc_id: str, chunk_id: str) -> None:
+        bucket = self._by_doc.get(doc_id)
+        if bucket:
+            bucket.difference_update({k for k in bucket if k[1] == chunk_id})
 
 
 class Scheduler:
@@ -409,7 +440,7 @@ class Scheduler:
         # doc (O(ready-count) per call, O(chunks^2) cumulative over a
         # whole synthesis run), which was blocking the event loop for
         # extended stretches on large documents.
-        self._ready_cache: set[tuple] = set()
+        self._ready_cache = _ReadyCache()
         self._deleted_docs: set[str] = set()
         self._stopping = False
         # Per-engine dispatch backoff — see `_note_engine_unreachable`/
@@ -504,6 +535,10 @@ class Scheduler:
         self._active_order.insert(0, doc_id)
 
     def priority(self, doc_id: str, chunk_ids: list[str]) -> None:
+        # Self-heal: an explicit request for a chunk must never be skipped
+        # because of a stale "already ready" memo (its file may be gone).
+        for cid in chunk_ids:
+            self.forget_chunk(doc_id, cid)
         lst = self._priority.setdefault(doc_id, [])
         for cid in reversed(chunk_ids):
             if cid in lst:
@@ -562,7 +597,8 @@ class Scheduler:
         self._priority.pop(doc_id, None)
         if doc_id in self._active_order:
             self._active_order.remove(doc_id)
-        self._ready_cache = {k for k in self._ready_cache if k[0] != doc_id}
+        self._ready_cache.discard_doc(doc_id)
+        chunk_store.invalidate(doc_id)
         self._rearm_rounds = {k: v for k, v in self._rearm_rounds.items() if k[0] != doc_id}
         self._rearm_next_at = {k: v for k, v in self._rearm_next_at.items() if k[0] != doc_id}
         self._last_active.pop(doc_id, None)
@@ -632,7 +668,50 @@ class Scheduler:
         """Invalidates _ready_cache entries for a specific chunk, so it will
         be re-synthesized if requested again (e.g., when cached audio files
         are deleted manually or via prune)."""
-        self._ready_cache = {k for k in self._ready_cache if not (k[0] == doc_id and k[1] == chunk_id)}
+        self._ready_cache.discard_chunk(doc_id, chunk_id)
+
+    def _cached_ready(self, key: tuple) -> bool:
+        """`key in _ready_cache`, but self-healing: a memoized-ready chunk
+        whose `.opus` file has vanished (cache cleared / pruned / deleted
+        by hand) is dropped from the memo and reported not-ready, so it is
+        re-synthesized instead of being skipped forever (and counted as
+        buffered by the balanced refill)."""
+        if key not in self._ready_cache:
+            return False
+        doc_id, chunk_id, engine_id, voice_id, speed = key
+        if audio_store.opus_path(doc_id, engine_id, voice_id, speed, chunk_id).exists():
+            return True
+        self._ready_cache.discard(key)
+        return False
+
+    async def rearm_failed_for_priority(
+        self, doc_id: str, chunk_ids: list[str], engine_id: str, voice_id: str, speed: float = audio_store.BASE_SPEED
+    ) -> int:
+        """An explicit priority request (the player needs this chunk NOW)
+        for a `[transient]`-failed chunk resets it to `pending` right away
+        instead of waiting for `_maybe_rearm_transient_failures`' timer /
+        the loop going idle. Permanently failed rows (no transient tag) are
+        left alone. Returns the number of chunks re-armed."""
+        if not chunk_ids:
+            return 0
+        n = 0
+        for chunk_id in chunk_ids:
+            cur = await self.db.execute(
+                "SELECT error FROM chunk_audio WHERE doc_id=? AND chunk_id=? AND engine_id=? AND voice_id=? "
+                "AND speed=? AND status='failed'",
+                (doc_id, chunk_id, engine_id, voice_id, speed),
+            )
+            row = await cur.fetchone()
+            if row is None or not (row["error"] or "").startswith(TRANSIENT_ERROR_PREFIX):
+                continue
+            await audio_store.set_status(
+                self.db, doc_id, chunk_id, engine_id, voice_id, speed, "pending", attempts=0, error=None,
+            )
+            self._rearm_next_at.pop((doc_id, chunk_id, engine_id, voice_id, speed), None)
+            n += 1
+        if n:
+            self._wake_engine(engine_id)
+        return n
 
     async def reset_failed_for_engine(self, engine_id: str) -> None:
         """Wired to `EngineManager.add_recovery_listener` in `__init__`:
@@ -1294,11 +1373,11 @@ class Scheduler:
         cached = self._doc_cache.get(doc_id)
         if cached is not None:
             return cached
-        chunks_path = get_docs_dir() / doc_id / "chunks.json"
         text_path = get_docs_dir() / doc_id / "text.json"
-        if not chunks_path.exists():
+        try:
+            chunks = chunk_store.load_chunks_sync(doc_id)
+        except FileNotFoundError:
             return [], {}
-        chunks = json.loads(chunks_path.read_text(encoding="utf-8"))
         # `_next_job`'s tier-1 (position forward-fill) candidate generator
         # binary-searches this list by `index` and relies on ascending
         # order to know it can stop early -- textpipe always writes chunks
@@ -1816,7 +1895,7 @@ class Scheduler:
             est_s = len(chunk.get("normalized_text") or chunk["text"]) / ESTIMATED_CHARS_PER_S / playback_speed
             if counting and chunk["id"] not in failed_ids:
                 key = (doc_id, chunk["id"], engine_id, voice_id, speed)
-                if key not in self._ready_cache:
+                if not self._cached_ready(key):
                     if audio_store.status(chunk, doc_id, engine_id, voice_id, speed) == "ready":
                         self._ready_cache.add(key)
                     else:
@@ -1868,7 +1947,10 @@ class Scheduler:
                 failed_ids_cache[doc_id] = await self._failed_chunk_ids(doc_id, engine_id, voice_id, speed)
             if chunk["id"] in failed_ids_cache[doc_id]:
                 continue
-            if key in self._ready_cache:
+            if chunk["id"] in self._priority.get(doc_id, ()):
+                if self._cached_ready(key):  # explicit requests are re-verified on disk
+                    continue
+            elif key in self._ready_cache:
                 continue
             if audio_store.status(chunk, doc_id, engine_id, voice_id, speed) == "ready":
                 self._ready_cache.add(key)
@@ -2119,12 +2201,26 @@ class Scheduler:
         chunks, _block_kind = self._load_doc_data(doc_id)
         if not chunks:
             return True
+        # Fast path: one indexed COUNT. `chunk_audio`'s PK makes rows unique
+        # per chunk id, but rows for chunk ids that no longer exist in
+        # `chunks.json` (re-extraction keeps them) are counted too, so a
+        # count BELOW the chunk total proves "not done", while a count at or
+        # above it must be confirmed against the actual chunk ids.
         cur = await self.db.execute(
-            "SELECT chunk_id, status FROM chunk_audio WHERE doc_id=? AND engine_id=? AND voice_id=? AND speed=?",
+            "SELECT COUNT(*) FROM chunk_audio WHERE doc_id=? AND engine_id=? AND voice_id=? AND speed=? "
+            "AND status IN ('ready','degraded')",
             (doc_id, engine_id, voice_id, audio_store.BASE_SPEED),
         )
-        db_status = {row["chunk_id"]: row["status"] for row in await cur.fetchall()}
-        return all(db_status.get(c["id"], "pending") in ("ready", "degraded") for c in chunks)
+        (done,) = await cur.fetchone()
+        if done < len(chunks):
+            return False
+        cur = await self.db.execute(
+            "SELECT chunk_id FROM chunk_audio WHERE doc_id=? AND engine_id=? AND voice_id=? AND speed=? "
+            "AND status IN ('ready','degraded')",
+            (doc_id, engine_id, voice_id, audio_store.BASE_SPEED),
+        )
+        done_ids = {row["chunk_id"] for row in await cur.fetchall()}
+        return all(c["id"] in done_ids for c in chunks)
 
     async def _notify_doc_complete(self, doc_id: str) -> None:
         """Awaits every `add_completion_listener` callback for `doc_id` --

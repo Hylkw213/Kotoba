@@ -235,13 +235,8 @@ export function chunkIndexAtFraction(
   return chunkCount - 1;
 }
 
-/** `PlayerApi` extended with the volume control another agent is adding
- * to `player/PlayerContext.tsx` (`PlayerApi.setVolume(v)` /
- * `PlayerApi.volume`, 0-1, driving the master GainNode) — not yet present
- * as of this change, so every access goes through the `"setVolume" in
- * player` runtime guard below rather than assuming the static type. Once
- * that API lands, `PlayerApi` itself should declare these and this local
- * extension/guard can be dropped. */
+/** Narrowing guard kept from before `setVolume` joined `PlayerApi`; it is
+ * now always present, so this is a defensive runtime check only. */
 interface PlayerApiWithVolume extends PlayerApi {
   setVolume: (v: number) => void;
 }

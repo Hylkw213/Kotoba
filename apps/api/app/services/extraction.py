@@ -112,7 +112,7 @@ from typing import Any
 
 import aiosqlite
 
-from app.services import reading_progress
+from app.services import chunk_store, reading_progress
 from app.services.events import GLOBAL_TOPIC, EventBus
 
 _log = logging.getLogger(__name__)
@@ -232,9 +232,8 @@ def _position_sentence_exists(position_sentence_id: str, doc_dir: Path) -> bool:
     docstring) still names a real sentence in `doc_dir`'s just-written
     `chunks.json` -- checked against each chunk's `sentence_ids`, the same
     list `Scheduler._position_index` forward-fills from."""
-    chunks_path = doc_dir / "chunks.json"
     try:
-        chunks = json.loads(chunks_path.read_text(encoding="utf-8"))
+        chunks = chunk_store.load_chunks_from_dir_sync(doc_dir)
     except (OSError, ValueError):
         return False
     return any(position_sentence_id in (c.get("sentence_ids") or []) for c in chunks)
@@ -541,6 +540,7 @@ async def _run_extraction_admitted(
         # docstring's "Re-extraction" section for why block renumbering
         # invalidates ids. Keep it only if it still resolves; a fresh
         # upload never has a position set yet, so this is a no-op there.
+        chunk_store.invalidate_dir(doc_dir)  # the worker just rewrote chunks.json
         clear_position = False
         old_position = doc_row["position_sentence_id"] if doc_row else None
         if old_position and not _position_sentence_exists(old_position, doc_dir):
@@ -723,6 +723,7 @@ async def backfill_covers(db: aiosqlite.Connection, docs_dir: Path) -> int:
 
 
 def delete_doc_dir(doc_dir: Path) -> None:
+    chunk_store.invalidate_dir(doc_dir)
     if doc_dir.exists():
         shutil.rmtree(doc_dir)
 

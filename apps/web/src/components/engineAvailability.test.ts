@@ -26,7 +26,6 @@ function engine(overrides: Partial<Engine> = {}): Engine {
     max_chars: 300,
     supports_speed: false,
     timing_source: "native",
-    voice_kind: "reference",
     license: "MIT",
     voices: [],
     ...overrides,

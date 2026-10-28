@@ -346,7 +346,6 @@ export interface Engine {
   max_chars: number;
   supports_speed: boolean;
   timing_source: TimingSource;
-  voice_kind: "preset" | "reference";
   license?: string | null;
   supports_voice_management?: boolean;
   supports_blends?: boolean;

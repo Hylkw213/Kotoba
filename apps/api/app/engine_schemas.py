@@ -18,7 +18,6 @@ from pydantic import BaseModel, Field
 EngineStatus = Literal["idle", "loading", "ready", "error"]
 ProgressStage = Literal["downloading", "loading", "warming"]
 TimingSource = Literal["native", "none"]
-VoiceKind = Literal["preset", "reference"]
 
 
 class Progress(BaseModel):
@@ -46,7 +45,6 @@ class InfoResponse(BaseModel):
     supports_speed: bool
     timing_source: TimingSource
     coresident: bool
-    voice_kind: VoiceKind
     sample_rate: int
     # BCP-47-ish codes this engine's voices collectively speak, e.g.
     # ["en-US", "en-GB"]. Defaulted (not required) so an already-built

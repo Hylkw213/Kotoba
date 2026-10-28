@@ -5,6 +5,7 @@ import { useReaderStore } from "../store/reader";
 import { usePlayer } from "../player/PlayerContext";
 import { chunkForSentence } from "../player/textIndex";
 import { docImageUrl } from "../api/client";
+import { BLOCK_INDEX_ATTR, useBlockWindow } from "./useBlockWindow";
 
 /** How long the reader waits, after the last manual scroll signal
  * (wheel/touch), before auto-follow catches back up to the live sentence
@@ -18,6 +19,11 @@ export const RESUME_FOLLOWING_IDLE_MS = 4000;
  * the plan. Skippable blocks are muted; a block currently skipped by a
  * skip_* toggle is muted more strongly and won't be visited during
  * playback (see `player/Prefetcher.ts`'s `isChunkSkipped`).
+ *
+ * Rendering is WINDOWED (see `useBlockWindow.ts`): only blocks near the
+ * viewport, plus the block owning the active sentence, are mounted; the
+ * rest are spacers sized from estimated/measured heights. Limitation:
+ * a text selection (or browser find) cannot span unmounted blocks.
  *
  * `docId` is optional — only used for rendering embedded images (passed
  * to `docImageUrl` to build the fetch URL).
@@ -34,14 +40,40 @@ export function TextView({ text, chapterId, docId }: { text: DocumentText; chapt
   const currentWordIndex = useAudioStore((s) => s.currentWordIndex);
   const player = usePlayer();
 
-  // sentence id -> owning block id, so the render below can hand the
-  // highlight props to exactly one block (see the `blocks.map` comment).
-  const blockIdForSentence = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const b of blocks) for (const sentence of b.sentences) map.set(sentence.id, b.id);
+  // sentence id -> owning block INDEX, so the render below can hand the
+  // highlight props to exactly one block (see the `blocks.map` comment) and
+  // the window can force that block to stay mounted.
+  const blockIndexForSentence = useMemo(() => {
+    const map = new Map<string, number>();
+    blocks.forEach((b, i) => {
+      for (const sentence of b.sentences) map.set(sentence.id, i);
+    });
     return map;
   }, [blocks]);
-  const activeBlockId = currentSentenceId ? blockIdForSentence.get(currentSentenceId) : undefined;
+  const activeBlockIndex = currentSentenceId ? blockIndexForSentence.get(currentSentenceId) : undefined;
+  const activeBlockId = activeBlockIndex !== undefined ? blocks[activeBlockIndex].id : undefined;
+
+  const columnRef = useRef<HTMLDivElement>(null);
+  const { intervals, offsets, inViewportWindow, leadFor } = useBlockWindow(
+    blocks,
+    [activeBlockIndex],
+    columnRef,
+    chapterId,
+    activeBlockIndex !== undefined,
+  );
+  const activeBlockIndexRef = useRef(activeBlockIndex);
+  activeBlockIndexRef.current = activeBlockIndex;
+  const inViewportWindowRef = useRef(inViewportWindow);
+  inViewportWindowRef.current = inViewportWindow;
+
+  /** Smooth scrolling across a window jump would be cancelled by the
+   * scroll-compensation of blocks mounting on the way, so a target that
+   * isn't near the viewport is reached instantly. */
+  function behaviorFor(preferred: "smooth" | "auto"): "smooth" | "auto" {
+    const idx = activeBlockIndexRef.current;
+    if (idx !== undefined && !inViewportWindowRef.current(idx)) return "auto";
+    return preferred;
+  }
 
   // ---- auto-scroll-to-follow-playback (Spotify synced-lyrics style) ----
   // Keeps the active sentence roughly centered as playback advances.
@@ -76,7 +108,7 @@ export function TextView({ text, chapterId, docId }: { text: DocumentText; chapt
         const id = currentSentenceIdRef.current;
         if (!id) return;
         const el = document.querySelector<HTMLElement>(`[data-sentence-id="${id}"]`);
-        el?.scrollIntoView({ block: "center", behavior: "smooth" });
+        el?.scrollIntoView({ block: "center", behavior: behaviorFor("smooth") });
       }, RESUME_FOLLOWING_IDLE_MS);
     }
 
@@ -103,7 +135,7 @@ export function TextView({ text, chapterId, docId }: { text: DocumentText; chapt
       return; // user is reading elsewhere in this chapter -- don't fight them
     }
 
-    el.scrollIntoView({ block: "center", behavior: isInitialLand ? "auto" : "smooth" });
+    el.scrollIntoView({ block: "center", behavior: isInitialLand ? "auto" : behaviorFor("smooth") });
     didInitialScrollRef.current = chapterId;
   }, [chapterId, currentSentenceId]);
 
@@ -154,7 +186,7 @@ export function TextView({ text, chapterId, docId }: { text: DocumentText; chapt
     const raf = requestAnimationFrame(() => {
       document
         .querySelector<HTMLElement>(`[data-sentence-id="${id}"]`)
-        ?.scrollIntoView({ block: "center", behavior: "smooth" });
+        ?.scrollIntoView({ block: "center", behavior: behaviorFor("smooth") });
     });
     return () => cancelAnimationFrame(raf);
   }, [recenterNonce]);
@@ -163,20 +195,34 @@ export function TextView({ text, chapterId, docId }: { text: DocumentText; chapt
     return <div className="reader-empty">This chapter has no readable text.</div>;
   }
 
-  return (
-    <div className="reader-column">
-      {blocks.map((block) => {
-        // Only the block that OWNS the active sentence gets the highlight
-        // props; every other block sees `null`/`null` and so keeps
-        // referentially identical props from one word to the next, which
-        // is what lets `BlockView`'s `memo` skip it. Without this the
-        // whole chapter (600+ sentence spans in a real book) re-rendered
-        // on every spoken word.
-        const isActiveBlock = activeBlockId === block.id;
-        return (
+  // Windowed render: [spacer] blocks [spacer] blocks ... [spacer]. Plain
+  // wrapper divs (margins collapse through them as they always did) carry
+  // the block index for the hook's measuring.
+  const out: ReactNode[] = [];
+  let cursor = 0;
+  // `lead`: the block after the spacer has its top margin outside its
+  // wrapper (nothing to collapse with), already counted in the previous
+  // block's extent, so it is taken off the spacer.
+  const pushSpacer = (from: number, to: number, key: string, lead = 0) => {
+    if (to > from) {
+      out.push(<div key={key} aria-hidden style={{ height: Math.max(0, offsets[to] - offsets[from] - lead) }} />);
+    }
+  };
+  for (const [start, end] of intervals) {
+    pushSpacer(cursor, start, `gap-${cursor}`, leadFor(start));
+    for (let i = start; i <= end; i++) {
+      const block = blocks[i];
+      // Only the block that OWNS the active sentence gets the highlight
+      // props; every other block sees `null`/`null` and so keeps
+      // referentially identical props from one word to the next, which
+      // is what lets `BlockView`'s `memo` skip it. Without this the
+      // whole chapter (600+ sentence spans in a real book) re-rendered
+      // on every spoken word.
+      const isActiveBlock = activeBlockId === block.id;
+      out.push(
+        <div key={block.id} {...{ [BLOCK_INDEX_ATTR]: i }}>
           <BlockView
             block={block}
-            key={block.id}
             chunks={chunks}
             currentSentenceId={isActiveBlock ? currentSentenceId : null}
             currentWordIndex={isActiveBlock ? currentWordIndex : null}
@@ -185,8 +231,19 @@ export function TextView({ text, chapterId, docId }: { text: DocumentText; chapt
             wordsForChunk={player.wordsForChunk}
             docId={docId}
           />
-        );
-      })}
+        </div>,
+      );
+    }
+    cursor = end + 1;
+  }
+  pushSpacer(cursor, blocks.length, `gap-${cursor}`);
+
+  // `overflowAnchor: none`: the hook compensates scrollTop itself when
+  // blocks above the viewport are measured; the browser's own anchoring
+  // would apply the same correction twice.
+  return (
+    <div className="reader-column" ref={columnRef} style={{ overflowAnchor: "none" }}>
+      {out}
     </div>
   );
 }

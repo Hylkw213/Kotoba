@@ -65,7 +65,7 @@ from typing import Any
 import aiosqlite
 
 from app.config import get_docs_dir
-from app.services import library_scan, reading_progress
+from app.services import chunk_store, library_scan, reading_progress
 
 _log = logging.getLogger(__name__)
 
@@ -500,7 +500,7 @@ def resolve_position(doc_dir: Path, pos: SidecarPosition) -> str | None:
 
     try:
         text = json.loads((doc_dir / "text.json").read_text(encoding="utf-8"))
-        chunks = json.loads((doc_dir / "chunks.json").read_text(encoding="utf-8"))
+        chunks = chunk_store.load_chunks_from_dir_sync(doc_dir)
     except (OSError, ValueError):
         return None
     blocks: list[dict[str, Any]] = text.get("blocks") or []

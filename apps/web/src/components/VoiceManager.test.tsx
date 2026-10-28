@@ -25,7 +25,6 @@ function engine(over: Partial<Engine> = {}): Engine {
     max_chars: 300,
     supports_speed: true,
     timing_source: "native",
-    voice_kind: "preset",
     supports_voice_management: true,
     supports_blends: true,
     voices: [

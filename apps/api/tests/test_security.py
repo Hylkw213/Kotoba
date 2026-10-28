@@ -87,15 +87,23 @@ async def test_sse_with_token_streams_and_without_is_401(client, monkeypatch):
     monkeypatch.setenv("KOTOBA_API_TOKEN", TOKEN)
     assert (await client.get("/api/events")).status_code == 401
 
-    async def publish_soon():
-        await asyncio.sleep(0.3)
-        await client.app.state.bus.publish("*", "ping", {"n": 1})
+    # Publish repeatedly until the reader is done: a single fixed-delay
+    # publish raced the SSE subscription being registered (flaky when the
+    # app task started late) and the event was silently lost.
+    async def publish_until_cancelled():
+        while True:
+            await client.app.state.bus.publish("*", "ping", {"n": 1})
+            await asyncio.sleep(0.05)
 
-    pub = asyncio.create_task(publish_soon())
-    status, events = await read_sse(client.app, "/api/events", max_events=1, timeout=10.0, headers=AUTH)
-    await pub
+    pub = asyncio.create_task(publish_until_cancelled())
+    try:
+        status, events = await read_sse(client.app, "/api/events", stop_events={"ping"}, timeout=10.0, headers=AUTH)
+    finally:
+        pub.cancel()
+        await asyncio.gather(pub, return_exceptions=True)
     assert status == 200
-    assert events and events[0][0] == "ping"
+    # Other global events (e.g. engine.status) may legitimately come first.
+    assert "ping" in [name for name, _ in events]
 
 
 async def test_engine_requests_carry_engine_token(monkeypatch):

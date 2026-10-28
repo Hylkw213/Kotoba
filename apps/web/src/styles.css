@@ -1158,7 +1158,7 @@ body.is-resizing * {
 }
 
 /* The actively-spoken sentence/word — see `TextView.tsx`/`Highlighter.ts`.
- * Word timings (native or aligned) put `.current-word` on one `<span>`
+ * Word timings (native) put `.current-word` on one `<span>`
  * inside the active sentence; when no word timings exist yet/at all, only
  * `.current-sentence` shows (sentence-level interpolation fallback). */
 .sentence.current-sentence {

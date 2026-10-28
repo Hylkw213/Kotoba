@@ -383,3 +383,45 @@ async def test_bad_engine_or_voice_id_rejected_with_422(client):
     # a blend id is fine (reaches the normal 404-pending path)
     r = await client.get(f"{base}?e=kokoro&v=af_blend_1a2b3c4d&s=1.0")
     assert r.status_code == 404
+
+
+async def test_chunk_durations_ignores_ready_row_whose_file_is_missing(client):
+    """A stale 'ready' DB row (audio deleted / cache cleared) must not show
+    up as generated in the durations used for the seek bar."""
+    import shutil
+
+    await _seed_doc(client)
+    chunk2 = {"id": "chunk-00001", "index": 1, "text": "Goodbye", "text_hash": "hash-2"}
+    (get_docs_dir() / DOC_ID / "chunks.json").write_text(json.dumps([CHUNK, chunk2]))
+    await _mark_ready(client, CHUNK["id"], text_hash=CHUNK["text_hash"])
+    await _mark_ready(client, chunk2["id"], text_hash=chunk2["text_hash"])
+
+    url = f"/api/docs/{DOC_ID}/audio/durations?e=kokoro&v=af_heart"
+    assert (await client.get(url)).json()["durations"] == [1.0, 1.0]
+
+    # Delete only chunk 2's files; its DB row still says 'ready'.
+    for path in (
+        audio_store.opus_path(DOC_ID, "kokoro", "af_heart", 1.0, chunk2["id"]),
+        audio_store.json_path(DOC_ID, "kokoro", "af_heart", 1.0, chunk2["id"]),
+    ):
+        path.unlink()
+    assert (await client.get(url)).json()["durations"] == [1.0, None]
+
+    shutil.rmtree(get_docs_dir() / DOC_ID / "audio")
+    assert (await client.get(url)).json()["durations"] == [None, None]
+
+
+async def test_priority_request_rearms_transient_failure_immediately(client):
+    from app.services.scheduler import TRANSIENT_ERROR_PREFIX
+
+    await _seed_doc(client)
+    db = client.app.state.db
+    await db.execute("UPDATE documents SET engine_id='kokoro', voice_id='af_heart' WHERE id=?", (DOC_ID,))
+    await db.commit()
+    await audio_store.set_status(
+        db, DOC_ID, CHUNK["id"], "kokoro", "af_heart", 1.0, "failed", error=f"{TRANSIENT_ERROR_PREFIX}boom"
+    )
+    r = await client.post(f"/api/docs/{DOC_ID}/synthesis/priority", json={"chunk_ids": [CHUNK["id"]]})
+    assert r.status_code == 202
+    row = await audio_store.get_chunk_audio(db, DOC_ID, CHUNK["id"], "kokoro", "af_heart", 1.0)
+    assert row["status"] == "pending"

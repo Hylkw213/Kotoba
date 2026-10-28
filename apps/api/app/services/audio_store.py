@@ -48,6 +48,7 @@ from typing import Any, Literal
 import aiosqlite
 
 from app.config import get_docs_dir, get_opus_bitrate
+from app.services import chunk_store
 from app.engine_schemas import SynthesizeResponse
 
 FileStatus = Literal["ready", "pending"]
@@ -356,6 +357,14 @@ def _bulk_file_status(
     return out
 
 
+async def file_status_map(
+    chunks: list[dict[str, Any]], doc_id: str, engine_id: str, voice_id: str, speed: float
+) -> dict[str, FileStatus]:
+    """`_bulk_file_status` run off the event loop: pure on-disk truth (no DB
+    layering), for callers that must not report a stale `ready` row."""
+    return await asyncio.to_thread(_bulk_file_status, chunks, doc_id, engine_id, voice_id, speed)
+
+
 def read_sidecar(doc_id: str, engine_id: str, voice_id: str, speed: float, chunk_id: str) -> dict[str, Any] | None:
     jpath = json_path(doc_id, engine_id, voice_id, speed, chunk_id)
     if not jpath.exists():
@@ -555,11 +564,12 @@ async def synthesis_summary(
         db_status = {r["chunk_id"]: r["status"] for r in await cur.fetchall()}
 
     def _compute() -> dict[str, Any]:
-        chunks_path = get_docs_dir() / doc_id / "chunks.json"
         chunks: list[dict[str, Any]] = []
-        if chunks_path.exists():
-            chunks = json.loads(chunks_path.read_text(encoding="utf-8"))
-            chunks.sort(key=lambda c: c.get("index", 0))
+        try:
+            # Copy: the store's list is shared and must not be re-sorted.
+            chunks = sorted(chunk_store.load_chunks_sync(doc_id), key=lambda c: c.get("index", 0))
+        except FileNotFoundError:
+            pass
 
         if not engine_id or not voice_id:
             for c in chunks:

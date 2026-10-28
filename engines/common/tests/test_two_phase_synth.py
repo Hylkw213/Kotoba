@@ -52,7 +52,6 @@ class _FakeBackend(EngineBackend):
             supports_speed=True,
             timing_source="none",
             coresident=True,
-            voice_kind="preset",
             sample_rate=SAMPLE_RATE,
             languages=["en-US"],
         )

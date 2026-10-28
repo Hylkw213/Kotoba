@@ -964,7 +964,6 @@ class EngineManager:
                 "supports_voice_management": False,
                 "supports_blends": False,
                 "timing_source": None,
-                "voice_kind": None,
                 "sample_rate": None,
                 "license": None,
                 "languages": [],
@@ -987,7 +986,6 @@ class EngineManager:
             "supports_voice_management": bool(getattr(info, "supports_voice_management", False)),
             "supports_blends": bool(getattr(info, "supports_blends", False)),
             "timing_source": info.timing_source,
-            "voice_kind": info.voice_kind,
             "sample_rate": info.sample_rate,
             "license": info.license,
             "languages": info.languages,
@@ -1055,7 +1053,7 @@ class EngineManager:
         Field-by-field:
           - Everything not listed below (`availability`, `error`,
             `error_detail`, `device`, `progress`, `max_chars`,
-            `supports_speed`, `timing_source`, `voice_kind`,
+            `supports_speed`, `timing_source`,
             `sample_rate`, `license`, `languages`, `voices`) comes from the
             single "best" instance — the one with the lowest `_AVAILABILITY_
             RANK` (ties broken by lowest index, since `min()` over a
@@ -1084,7 +1082,7 @@ class EngineManager:
                     "default_voice": cfg.default_voice, "availability": "unreachable",
                     "error": UNREACHABLE_ERROR, "error_detail": None, "loaded": None, "warm": None,
                     "device": None, "vram_used_mb": None, "progress": None, "max_chars": None,
-                    "supports_speed": None, "timing_source": None, "voice_kind": None,
+                    "supports_speed": None, "timing_source": None,
                     "supports_voice_management": False, "supports_blends": False,
                     "sample_rate": None, "license": None, "languages": [], "voices": [],
                 }

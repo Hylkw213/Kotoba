@@ -22,7 +22,7 @@ from common.server import create_app  # noqa: E402
 def _info(manage: bool) -> InfoResponse:
     return InfoResponse(
         engine_id="fake", display_name="Fake", version="0", license="MIT", max_chars=300,
-        supports_speed=True, timing_source="none", coresident=True, voice_kind="preset",
+        supports_speed=True, timing_source="none", coresident=True,
         sample_rate=24000, supports_voice_management=manage, supports_blends=manage,
     )
 

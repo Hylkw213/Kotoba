@@ -12,16 +12,15 @@ not-ready branch; the `chunk_audio` DB row supplies the finer-grained
 
 from __future__ import annotations
 
-import json
+import asyncio
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
 
-from app.config import get_docs_dir
 from app.routers.documents import _fetch_doc_row
-from app.services import audio_store
+from app.services import audio_store, chunk_store
 from app.services.engines import EngineManager
 from app.services.scheduler import TRANSIENT_ERROR_PREFIX
 
@@ -90,15 +89,14 @@ def _strip_transient_tag(error: str | None) -> str | None:
     return error
 
 
-def _load_chunk(doc_id: str, chunk_id: str) -> dict:
-    chunks_path = get_docs_dir() / doc_id / "chunks.json"
-    if not chunks_path.exists():
+async def _load_chunk(doc_id: str, chunk_id: str) -> dict:
+    try:
+        chunk = await chunk_store.chunk_by_id(doc_id, chunk_id)
+    except FileNotFoundError:
         raise HTTPException(404, f"document {doc_id!r} has no chunks yet")
-    chunks = json.loads(chunks_path.read_text(encoding="utf-8"))
-    for c in chunks:
-        if c["id"] == chunk_id:
-            return c
-    raise HTTPException(404, f"chunk {chunk_id!r} not found")
+    if chunk is None:
+        raise HTTPException(404, f"chunk {chunk_id!r} not found")
+    return chunk
 
 
 async def _not_ready_response(
@@ -154,42 +152,55 @@ async def get_chunk_durations(
     Chunks with no audio at any speed get null in the durations array.
     """
     await _fetch_doc_row(request.app.state.db, doc_id)
-    chunks_path = get_docs_dir() / doc_id / "chunks.json"
-    if not chunks_path.exists():
+    try:
+        chunks = await chunk_store.load_chunks(doc_id)
+    except FileNotFoundError:
         raise HTTPException(404, f"document {doc_id!r} has no chunks yet")
-
-    chunks = json.loads(chunks_path.read_text(encoding="utf-8"))
     # Sort by index to ensure correct ordering
     chunks_by_index = sorted(chunks, key=lambda c: c.get("index", 0))
 
     db = request.app.state.db
+    # File status is ground truth for "generated": a stale `ready` row whose
+    # audio was deleted (cache cleared/pruned) must not report a duration, or
+    # the seek bar draws audio that does not exist. (Not `readiness_map`: it
+    # lets a DB 'ready' row through when the file is missing.) Checked off
+    # the event loop.
+    readiness = await audio_store.file_status_map(chunks_by_index, doc_id, e, v, audio_store.BASE_SPEED)
+
+    cur = await db.execute(
+        "SELECT chunk_id, duration_s FROM chunk_audio WHERE doc_id=? AND engine_id=? AND voice_id=? "
+        "AND speed=? AND status IN ('ready','degraded') AND duration_s IS NOT NULL",
+        (doc_id, e, v, audio_store.BASE_SPEED),
+    )
+    base_duration = {r["chunk_id"]: float(r["duration_s"]) for r in await cur.fetchall()}
+
+    # Legacy fallback: only a derived (speed > 1.0) variant exists; back-compute
+    # the base-speed duration, provided that variant's file is still there.
+    cur = await db.execute(
+        "SELECT chunk_id, duration_s, speed FROM chunk_audio WHERE doc_id=? AND engine_id=? AND voice_id=? "
+        "AND speed > ? AND status IN ('ready','degraded') AND duration_s IS NOT NULL ORDER BY speed",
+        (doc_id, e, v, audio_store.BASE_SPEED),
+    )
+    derived_rows: dict[str, tuple[float, float]] = {}
+    for r in await cur.fetchall():
+        derived_rows.setdefault(r["chunk_id"], (float(r["duration_s"]), float(r["speed"])))
+
+    def _derived_durations() -> dict[str, float]:
+        out: dict[str, float] = {}
+        for cid, (dur, spd) in derived_rows.items():
+            if cid not in base_duration and audio_store.opus_path(doc_id, e, v, spd, cid).exists():
+                out[cid] = dur * spd
+        return out
+
+    derived = await asyncio.to_thread(_derived_durations) if derived_rows else {}
+
     durations: list[float | None] = []
-
     for chunk in chunks_by_index:
-        chunk_id = chunk["id"]
-        # Try to get duration at base speed (1.0)
-        row = await audio_store.get_chunk_audio(db, doc_id, chunk_id, e, v, 1.0)
-
-        if row and row["status"] in ("ready", "degraded") and row["duration_s"] is not None:
-            durations.append(float(row["duration_s"]))
+        cid = chunk["id"]
+        if readiness.get(cid) == "ready" and cid in base_duration:
+            durations.append(base_duration[cid])
         else:
-            # Try to find a derived speed version and back-compute
-            # Query for any speed > 1.0 and back-compute duration at 1.0
-            found_duration = None
-            cur = await db.execute(
-                """SELECT duration_s, speed FROM chunk_audio
-                   WHERE doc_id=? AND chunk_id=? AND engine_id=? AND voice_id=?
-                   AND speed > ? AND status IN ('ready', 'degraded') AND duration_s IS NOT NULL
-                   LIMIT 1""",
-                (doc_id, chunk_id, e, v, 1.0),
-            )
-            derived_row = await cur.fetchone()
-            if derived_row:
-                # Back-compute base speed duration from derived speed
-                # duration_at_1x = duration_at_speed * speed
-                found_duration = float(derived_row["duration_s"]) * float(derived_row["speed"])
-
-            durations.append(found_duration)
+            durations.append(derived.get(cid))
 
     return ChunkDurationsResponse(base_speed=1.0, durations=durations)
 
@@ -255,7 +266,7 @@ async def get_chunk_opus(
     s: float = Query(...),
 ) -> Response:
     await _fetch_doc_row(request.app.state.db, doc_id)
-    chunk = _load_chunk(doc_id, chunk_id)
+    chunk = await _load_chunk(doc_id, chunk_id)
     if audio_store.status(chunk, doc_id, e, v, s) == "ready":
         path = audio_store.opus_path(doc_id, e, v, s, chunk_id)
         return FileResponse(path, media_type="audio/ogg", headers=_CACHE_HEADERS)
@@ -277,7 +288,7 @@ async def get_chunk_webm(
     (lossless, container-only) and cached on disk by `audio_store.
     ensure_webm` -- see its docstring."""
     await _fetch_doc_row(request.app.state.db, doc_id)
-    chunk = _load_chunk(doc_id, chunk_id)
+    chunk = await _load_chunk(doc_id, chunk_id)
     if audio_store.status(chunk, doc_id, e, v, s) == "ready":
         path = await audio_store.ensure_webm(doc_id, e, v, s, chunk_id)
         return FileResponse(path, media_type="audio/webm", headers=_CACHE_HEADERS)
@@ -294,9 +305,11 @@ async def get_chunk_timings(
     s: float = Query(...),
 ) -> Response:
     await _fetch_doc_row(request.app.state.db, doc_id)
-    chunk = _load_chunk(doc_id, chunk_id)
+    chunk = await _load_chunk(doc_id, chunk_id)
     if audio_store.status(chunk, doc_id, e, v, s) == "ready":
-        content = audio_store.json_path(doc_id, e, v, s, chunk_id).read_text(encoding="utf-8")
+        content = await asyncio.to_thread(
+            audio_store.json_path(doc_id, e, v, s, chunk_id).read_text, encoding="utf-8"
+        )
         return Response(content=content, media_type="application/json", headers=_CACHE_HEADERS)
     return await _not_ready_response(request, doc_id, chunk_id, e, v, s)
 
@@ -307,11 +320,17 @@ class PriorityRequest(BaseModel):
 
 @router.post("/synthesis/priority", status_code=202)
 async def set_priority(doc_id: str, body: PriorityRequest, request: Request) -> dict:
-    await _fetch_doc_row(request.app.state.db, doc_id)
     # Invalidate requested chunks from the ready cache so they get re-synthesized
     # if their cached files were deleted (e.g., via prune or manual deletion)
+    row = await _fetch_doc_row(request.app.state.db, doc_id)
     for chunk_id in body.chunk_ids:
         request.app.state.scheduler.forget_chunk(doc_id, chunk_id)
+    # A transiently-failed chunk the player is waiting on is re-armed now,
+    # not whenever the dispatch loop next goes idle.
+    if row["engine_id"] and row["voice_id"]:
+        await request.app.state.scheduler.rearm_failed_for_priority(
+            doc_id, body.chunk_ids, row["engine_id"], row["voice_id"]
+        )
     request.app.state.scheduler.priority(doc_id, body.chunk_ids)
     return {"queued": len(body.chunk_ids)}
 

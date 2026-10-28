@@ -47,8 +47,9 @@ async def test_global_events_stream_connects(client):
 
     publisher = asyncio.create_task(publish_until_cancelled())
     try:
-        status, events = await read_sse(client.app, "/api/events", max_events=1, timeout=5.0)
+        status, events = await read_sse(client.app, "/api/events", stop_events={"ping"}, timeout=5.0)
     finally:
         publisher.cancel()
     assert status == 200
-    assert events[0][0] == "ping"
+    # engine.status etc. may legitimately arrive before our ping.
+    assert "ping" in [name for name, _ in events]

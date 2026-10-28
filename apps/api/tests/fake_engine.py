@@ -75,7 +75,6 @@ class FakeEngine:
         chars_per_second: float = 20.0,
         fail_synthesize: bool = False,
         initially_loaded: bool = False,
-        voice_kind: str = "preset",
         license: str = "MIT",
         force_degraded: bool = False,
         slow_synthesize: bool = False,
@@ -94,7 +93,6 @@ class FakeEngine:
         self.max_chars = max_chars
         self.chars_per_second = chars_per_second
         self.fail_synthesize = fail_synthesize
-        self.voice_kind = voice_kind
         self.license = license
         # Lets a test force the *engine's own* guard to report
         # `meta.degraded=True` on every synth (e.g. an alignment-coverage
@@ -138,7 +136,7 @@ class FakeEngine:
             "engine_id": self.engine_id, "display_name": self.engine_id, "version": "0.0.1",
             "license": self.license, "max_chars": self.max_chars, "supports_speed": self.supports_speed,
             "timing_source": self.timing_source, "coresident": self.coresident,
-            "voice_kind": self.voice_kind, "sample_rate": self.sample_rate,
+            "sample_rate": self.sample_rate,
         }
 
     def do_load(self) -> None:

@@ -87,7 +87,6 @@ def test_info_fields(engine_url: str) -> None:
         "supports_speed",
         "timing_source",
         "coresident",
-        "voice_kind",
         "sample_rate",
     }
     missing = required - info.keys()
@@ -95,7 +94,6 @@ def test_info_fields(engine_url: str) -> None:
     assert info["max_chars"] > 0
     assert info["sample_rate"] > 0
     assert info["timing_source"] in {"native", "none"}
-    assert info["voice_kind"] in {"preset", "reference"}
     assert isinstance(info["supports_speed"], bool)
     assert isinstance(info["coresident"], bool)
     # `languages` is optional-with-default on the wire (an unrebuilt engine
@@ -114,9 +112,7 @@ def test_info_fields(engine_url: str) -> None:
 def test_voices_list_shape(engine_url: str) -> None:
     voices = _get_voices(engine_url)
     assert isinstance(voices, list)
-    info = _get_info(engine_url)
-    if info["voice_kind"] == "preset":
-        assert voices, "preset-voice engines must list at least one voice"
+    assert voices, "engine must list at least one voice"
     for v in voices:
         assert "id" in v and "name" in v
         # `language`/`language_label` are optional-with-default on the wire

@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, Response
 
 from app.config import get_docs_dir, get_max_upload_bytes
 from app.models import ChunksResponse, Document, DocumentSettingsUpdate, PositionUpdate
-from app.services import audio_store, generation, reading_progress
+from app.services import audio_store, chunk_store, generation, reading_progress
 from app.services.background import track_acquire, track_background, track_background_task
 from app.services.extraction import delete_doc_dir, run_extraction, source_path
 
@@ -601,12 +601,10 @@ async def get_document_image(doc_id: str, name: str, request: Request) -> Respon
 async def get_document_chunks(doc_id: str, request: Request) -> ChunksResponse:
     db: aiosqlite.Connection = request.app.state.db
     row = await _fetch_doc_row(db, doc_id)
-    chunks_path = get_docs_dir() / doc_id / "chunks.json"
-    if not chunks_path.exists():
+    try:
+        chunks = await chunk_store.load_chunks(doc_id)
+    except FileNotFoundError:
         raise HTTPException(409, f"document {doc_id!r} is not ready yet (status={row['status']!r})")
-    import json
-
-    chunks = json.loads(chunks_path.read_text(encoding="utf-8"))
     # Base speed, not `row["speed"]`: that's the audio the player fetches
     # (it applies the document's speed itself) and the scheduler produces.
     readiness = await audio_store.readiness_map(

@@ -67,7 +67,7 @@ import aiosqlite
 import httpx
 
 from app.config import get_docs_dir
-from app.services import audio_store, timings
+from app.services import audio_store, chunk_store, timings
 from app.services.engines import EngineManager
 from app.services.events import EventBus
 from app.services.progress import ProgressTracker
@@ -241,12 +241,13 @@ def compute_export_plan(
     by the `/exports` router (to report `resumed_from` immediately in its
     response) and `_run_export` (the actual synthesis loop), so the two
     never disagree about which chunks are cached."""
-    chunks_path = get_docs_dir() / doc_id / "chunks.json"
     text_path = get_docs_dir() / doc_id / "text.json"
-    if not chunks_path.exists() or not text_path.exists():
+    try:
+        chunks = sorted(chunk_store.load_chunks_sync(doc_id), key=lambda c: c["index"])
+    except FileNotFoundError:
+        raise ValueError(f"document {doc_id!r} has no chunks/text yet") from None
+    if not text_path.exists():
         raise ValueError(f"document {doc_id!r} has no chunks/text yet")
-
-    chunks = sorted(json.loads(chunks_path.read_text(encoding="utf-8")), key=lambda c: c["index"])
     text_doc = json.loads(text_path.read_text(encoding="utf-8"))
     blocks_by_id = {b["id"]: b for b in text_doc.get("blocks", [])}
     chapter_titles = {c["id"]: c["title"] for c in text_doc.get("chapters", [])}

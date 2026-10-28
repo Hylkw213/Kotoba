@@ -3,7 +3,8 @@
 Plan: reject a synthesis attempt when `duration_s > len(text)/6` (too slow —
 runaway repetition/silence) or `duration_s < len(text)/60` (too fast —
 garbled/truncated output), or — for engines whose word timings come from
-forced alignment (`timing_source="aligned"`) — when the aligned words cover
+forced alignment (no engine does this any more, so the coverage check is
+no longer applied) — when the aligned words cover
 less than 85% of the source text's *non-whitespace* characters (a symptom
 of the aligner giving up partway through, itself usually a sign the audio
 doesn't match the text). On a bad attempt, retry synthesis with a new
@@ -152,12 +153,8 @@ def synthesize_with_guard(
         dur_ok = duration_in_bounds(duration_s, n_chars)
 
         coverage: float | None = None
-        cov_ok = True
-        if timing_source == "aligned":
-            coverage = word_coverage(attempt.words, text)
-            cov_ok = alignment_coverage_ok(coverage, coverage_threshold)
 
-        ok = dur_ok and cov_ok
+        ok = dur_ok
         outcome = GuardOutcome(
             result=result,
             gen_time_s=gen_time_s,

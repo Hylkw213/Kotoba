@@ -44,7 +44,6 @@ function testEngine(): Engine {
     max_chars: 300,
     supports_speed: true,
     timing_source: "native",
-    voice_kind: "preset",
     license: "Apache-2.0",
     voices: [{ id: "af_heart", name: "Heart" }],
   };

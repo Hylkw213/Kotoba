@@ -19,9 +19,10 @@ since the player PUTs a new position every few seconds while playing.
 
 from __future__ import annotations
 
-import json
 import logging
 from pathlib import Path
+
+from app.services import chunk_store
 
 _log = logging.getLogger(__name__)
 
@@ -40,7 +41,7 @@ def _load_map(doc_dir: Path) -> dict[str, float] | None:
     if cached is not None and cached[0] == mtime_ns:
         return cached[1]
     try:
-        chunks = json.loads(chunks_path.read_text(encoding="utf-8"))
+        chunks = chunk_store.load_chunks_from_dir_sync(doc_dir)
     except (OSError, ValueError):
         return None
     if not isinstance(chunks, list) or not chunks:
