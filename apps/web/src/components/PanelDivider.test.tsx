@@ -13,7 +13,11 @@ function Harness({
   size,
   onResize,
   onDragEnd,
+  onCollapse,
+  collapseBelow,
 }: {
+  onCollapse?: () => void;
+  collapseBelow?: number;
   size: PanelSize;
   onResize: (px: number) => void;
   onDragEnd: (px: number) => void;
@@ -23,7 +27,7 @@ function Harness({
   return (
     <div ref={containerRef} data-testid="container">
       <div ref={panelRef} data-testid="panel" />
-      <PanelDivider panelRef={panelRef} containerRef={containerRef} size={size} onResize={onResize} onDragEnd={onDragEnd} />
+      <PanelDivider panelRef={panelRef} containerRef={containerRef} size={size} onResize={onResize} onDragEnd={onDragEnd} onCollapse={onCollapse} collapseBelow={collapseBelow} />
     </div>
   );
 }
@@ -169,5 +173,31 @@ describe("PanelDivider", () => {
     });
     expect(onResize).not.toHaveBeenCalled();
     expect(onDragEnd).not.toHaveBeenCalled();
+  });
+
+  it("releasing below collapseBelow calls onCollapse instead of onDragEnd; above it, onDragEnd", () => {
+    const onCollapse = vi.fn();
+    act(() => {
+      root.render(
+        <Harness size={SIDEBAR_SIZE} onResize={onResize} onDragEnd={onDragEnd} onCollapse={onCollapse} collapseBelow={140} />,
+      );
+    });
+    container = host.querySelector('[data-testid="container"]')!;
+    panel = host.querySelector('[data-testid="panel"]')!;
+    divider = host.querySelector(".panel-divider")!;
+    fakeGeometry(container, panel, 280, 1200);
+
+    pointerAt(divider, "pointerdown", 300);
+    pointerAt(divider, "pointermove", 100); // raw 80, clamped live to min
+    expect(onResize).toHaveBeenLastCalledWith(SIDEBAR_SIZE.min);
+    pointerAt(divider, "pointerup", 100);
+    expect(onCollapse).toHaveBeenCalledTimes(1);
+    expect(onDragEnd).not.toHaveBeenCalled();
+
+    pointerAt(divider, "pointerdown", 300);
+    pointerAt(divider, "pointermove", 250); // raw 230
+    pointerAt(divider, "pointerup", 250);
+    expect(onCollapse).toHaveBeenCalledTimes(1);
+    expect(onDragEnd).toHaveBeenCalledWith(230);
   });
 });

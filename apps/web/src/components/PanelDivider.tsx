@@ -14,6 +14,12 @@ type PanelDividerProps = {
   /** Called on drag end (and each keyboard step) with the final width,
    * so the caller can persist it. */
   onDragEnd: (px: number) => void;
+  /** Optional. If a drag is released with the UNCLAMPED width below
+   * `collapseBelow` px, `onCollapse` fires instead of `onDragEnd` (so the
+   * caller can snap the panel closed and keep its previously stored
+   * width). Both must be given for the behaviour to apply. */
+  onCollapse?: () => void;
+  collapseBelow?: number;
 };
 
 /**
@@ -25,8 +31,8 @@ type PanelDividerProps = {
  * (`role="separator"`). All width math lives in `lib/panelResize.ts`;
  * the divider only forwards clamped widths to `onResize`/`onDragEnd`.
  */
-export function PanelDivider({ panelRef, containerRef, size, onResize, onDragEnd }: PanelDividerProps) {
-  const drag = useRef<{ pointerId: number; startX: number; startW: number; last: number } | null>(null);
+export function PanelDivider({ panelRef, containerRef, size, onResize, onDragEnd, onCollapse, collapseBelow }: PanelDividerProps) {
+  const drag = useRef<{ pointerId: number; startX: number; startW: number; last: number; raw: number } | null>(null);
 
   // The RENDERED width, not the requested state: on a narrow window the
   // flex row may have shrunk the panel below its stored width, and
@@ -47,7 +53,7 @@ export function PanelDivider({ panelRef, containerRef, size, onResize, onDragEnd
     e.currentTarget.setPointerCapture?.(e.pointerId);
     document.body.classList.add("is-resizing");
     const w = renderedWidth();
-    drag.current = { pointerId: e.pointerId, startX: e.clientX, startW: w, last: w };
+    drag.current = { pointerId: e.pointerId, startX: e.clientX, startW: w, last: w, raw: w };
   }
 
   function onPointerMove(e: PointerEvent<HTMLDivElement>) {
@@ -55,6 +61,7 @@ export function PanelDivider({ panelRef, containerRef, size, onResize, onDragEnd
     if (!d || e.pointerId !== d.pointerId) return;
     const next = clampDividerWidth(d.startW, e.clientX - d.startX, size, containerWidth());
     d.last = next;
+    d.raw = d.startW + (e.clientX - d.startX);
     onResize(next);
   }
 
@@ -64,6 +71,10 @@ export function PanelDivider({ panelRef, containerRef, size, onResize, onDragEnd
     drag.current = null;
     document.body.classList.remove("is-resizing");
     e.currentTarget.releasePointerCapture?.(e.pointerId);
+    if (onCollapse && collapseBelow != null && d.raw < collapseBelow) {
+      onCollapse();
+      return;
+    }
     onDragEnd(d.last);
   }
 

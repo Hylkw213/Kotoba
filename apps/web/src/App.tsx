@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useReaderStore } from "./store/reader";
 import { docEventsUrl, globalEventsUrl, subscribeToEvents } from "./api/sse";
 import type {
@@ -23,6 +23,9 @@ import { SIDEBAR_SIZE, SIDEBAR_WIDTH_KEY, loadStoredWidth, storeWidth } from "./
 import { loadStoredSidebarTab, storeSidebarTab, type SidebarTab } from "./lib/sidebarTab";
 import "./settings.css";
 import "./generation.css";
+
+/** Releasing a sidebar drag narrower than this snaps it closed. */
+const SIDEBAR_COLLAPSE_BELOW = 140;
 
 function parseDocIdFromHash(hash: string): string | null {
   const m = hash.match(/^#\/doc\/([^/]+)$/);
@@ -223,12 +226,23 @@ export default function App() {
 
   return (
     <div className={`app${focused ? " app-focus" : ""}${collapsed ? " app-sidebar-collapsed" : ""}`} ref={appRef}>
-      {!hideSidebar && (
       <aside
-        className={`sidebar${fullPage ? " sidebar-full" : ""}`}
+        className={`sidebar${fullPage ? " sidebar-full" : ""}${hideSidebar ? " sidebar-hidden" : ""}`}
         ref={sidebarRef}
-        style={fullPage ? { flex: "1 1 auto", minWidth: 0 } : { flex: `0 1 ${sidebarWidth}px`, minWidth: 0 }}
+        aria-hidden={hideSidebar || undefined}
+        inert={hideSidebar || undefined}
+        style={
+          fullPage
+            ? { flex: "1 1 auto", minWidth: 0 }
+            : hideSidebar
+              ? { flex: "0 0 0px", minWidth: 0 }
+              : { flex: `0 1 ${sidebarWidth}px`, minWidth: 0 }
+        }
       >
+        <div
+          className="sidebar-inner"
+          style={fullPage ? undefined : ({ "--sidebar-w": `${sidebarWidth}px` } as CSSProperties)}
+        >
         <div className="sidebar-header">
           <div className="sidebar-header-row">
             <h1>Local Speechify</h1>
@@ -382,8 +396,8 @@ export default function App() {
             <Trash />
           </div>
         )}
+        </div>
       </aside>
-      )}
       {!fullPage && (
         <>
           {!hideSidebar && (
@@ -393,21 +407,16 @@ export default function App() {
               size={SIDEBAR_SIZE}
               onResize={setSidebarWidth}
               onDragEnd={(px) => storeWidth(SIDEBAR_WIDTH_KEY, px)}
+              collapseBelow={SIDEBAR_COLLAPSE_BELOW}
+              onCollapse={() => {
+                // Snap closed; put the live width back to the stored one
+                // so reopening restores it instead of the dragged sliver.
+                setSidebarWidth(loadStoredWidth(SIDEBAR_WIDTH_KEY, SIDEBAR_SIZE));
+                setSidebarCollapsed(true);
+              }}
             />
           )}
           <main className="main">
-            {collapsed && (
-              <button
-                type="button"
-                className="sidebar-expand-button"
-                aria-label="Show sidebar"
-                title="Show sidebar (b)"
-                aria-expanded={false}
-                onClick={() => setSidebarCollapsed(false)}
-              >
-                <IconSidebar />
-              </button>
-            )}
             <button
               type="button"
               className="reader-focus-button"
@@ -430,6 +439,18 @@ export default function App() {
             <Reader />
           </main>
         </>
+      )}
+      {collapsed && (
+        <button
+          type="button"
+          className="sidebar-edge-handle"
+          aria-label="Show sidebar"
+          title="Show sidebar (b)"
+          aria-expanded={false}
+          onClick={() => setSidebarCollapsed(false)}
+        >
+          <span className="sidebar-edge-grip" aria-hidden="true">›</span>
+        </button>
       )}
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
     </div>

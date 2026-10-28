@@ -732,7 +732,10 @@ describe("App sidebar collapse (independent of focus mode)", () => {
     expect(hide?.getAttribute("aria-expanded")).toBe("true");
     click(hide);
 
-    expect(container.querySelector("aside.sidebar")).toBeNull();
+    const aside = container.querySelector("aside.sidebar")!;
+    expect(aside.classList.contains("sidebar-hidden")).toBe(true);
+    expect(aside.hasAttribute("inert")).toBe(true);
+    expect(aside.getAttribute("aria-hidden")).toBe("true");
     expect(container.querySelector(".app.app-sidebar-collapsed")).toBeTruthy();
     expect(container.querySelector(".panel-divider")).toBeNull();
     expect(container.querySelector(".main")).toBeTruthy();
@@ -741,7 +744,8 @@ describe("App sidebar collapse (independent of focus mode)", () => {
     expect(window.localStorage.getItem("panels.sidebarCollapsed")).toBe("1");
 
     click(show);
-    expect(container.querySelector("aside.sidebar")).toBeTruthy();
+    expect(container.querySelector("aside.sidebar")!.classList.contains("sidebar-hidden")).toBe(false);
+    expect(container.querySelector("aside.sidebar")!.hasAttribute("inert")).toBe(false);
     expect(container.querySelector(".app-sidebar-collapsed")).toBeNull();
     expect(container.querySelector(".panel-divider")).toBeTruthy();
     expect(container.querySelector('button[aria-label="Show sidebar"]')).toBeNull();
@@ -754,8 +758,44 @@ describe("App sidebar collapse (independent of focus mode)", () => {
     await act(async () => {
       root.render(<App />);
     });
-    expect(container.querySelector("aside.sidebar")).toBeNull();
+    expect(container.querySelector("aside.sidebar")!.hasAttribute("inert")).toBe(true);
     expect(container.querySelector('button[aria-label="Show sidebar"]')).toBeTruthy();
+  });
+
+  it("the left-edge handle expands the sidebar", async () => {
+    mockSidebarCollapsed = true;
+    await act(async () => {
+      root.render(<App />);
+    });
+    const handle = container.querySelector('.sidebar-edge-handle');
+    expect(handle?.getAttribute("title")).toBe("Show sidebar (b)");
+    click(handle);
+    expect(container.querySelector(".sidebar-edge-handle")).toBeNull();
+    expect(container.querySelector("aside.sidebar")!.hasAttribute("inert")).toBe(false);
+  });
+
+  it("dragging the divider below the threshold collapses and keeps the stored width", async () => {
+    window.localStorage.setItem(SIDEBAR_WIDTH_KEY, "300");
+    await act(async () => {
+      root.render(<App />);
+    });
+    const app = container.querySelector(".app")!;
+    const sidebar = container.querySelector<HTMLDivElement>(".sidebar")!;
+    const divider = container.querySelector(".panel-divider")!;
+    sidebar.getBoundingClientRect = () =>
+      ({ width: 300, height: 0, top: 0, left: 0, right: 300, bottom: 0, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    Object.defineProperty(app, "clientWidth", { value: 1200, configurable: true });
+    const pointerAt = (el: Element, type: string, x: number) =>
+      act(() => {
+        el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, pointerId: 1 }));
+      });
+    pointerAt(divider, "pointerdown", 300);
+    pointerAt(divider, "pointermove", 100); // raw 100 < 140
+    pointerAt(divider, "pointerup", 100);
+    expect(mockSetSidebarCollapsed).toHaveBeenLastCalledWith(true);
+    expect(window.localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBe("300");
+    act(() => root.render(<App />));
+    expect(sidebar.style.flex).toBe("0 0 0px");
   });
 
   it("always shows the sidebar (without the hide button) when no document is open", async () => {
