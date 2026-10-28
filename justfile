@@ -124,7 +124,7 @@ remote-shell:
     ./scripts/remote.sh --shell
 
 # Build the .pacman package from this checkout and install the desktop app
-# (sudo pacman -U). Re-run to update. See the script for --no-install.
+# (yay -U). Re-run to update. See the script for --no-install.
 install-app *ARGS:
     ./scripts/install-app.sh {{ARGS}}
 

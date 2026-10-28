@@ -49,7 +49,7 @@ function installCommand(names, osRelease = {}) {
   const want = names.includes("tesseract") && !names.includes("tesseract-eng") ? [...names, "tesseract-eng"] : names;
   const id = `${osRelease.ID || ""} ${osRelease.ID_LIKE || ""}`.toLowerCase();
   const pick = (distro) => want.map((n) => PACKAGES[distro][n]).join(" ");
-  if (id.includes("arch")) return `sudo pacman -S --needed ${pick("arch")}`;
+  if (id.includes("arch")) return `yay -S --needed ${pick("arch")}`;
   if (id.includes("fedora") || id.includes("rhel")) return `sudo dnf install -y ${pick("fedora")}`;
   if (id.includes("debian") || id.includes("ubuntu")) return `sudo apt install -y ${pick("debian")}`;
   return `Install these with your distribution's package manager: ${want

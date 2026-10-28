@@ -51,7 +51,7 @@ COMMIT=$(git rev-parse --verify --quiet "$REF^{commit}") || die "unknown ref: $R
 SUBJECT=$(git log -1 --format='%h %s' "$COMMIT")
 
 if [ "$INSTALL" = 1 ] && [ "$FORCE" = 0 ] && [ "$(cat "$STAMP" 2>/dev/null)" = "$COMMIT" ] \
-    && pacman -Q kotoba-audiobooks >/dev/null 2>&1; then
+    && yay -Q kotoba-audiobooks >/dev/null 2>&1; then
     say "Already installed: $SUBJECT (--force rebuilds it)"
     exit 0
 fi

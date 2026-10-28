@@ -14,7 +14,7 @@
 #      web app, uv) -- the app builds its Python runtime itself on first
 #      launch (ADR 0028).
 #   2. Package: electron-builder's pacman target in apps/desktop.
-#   3. Install: `sudo pacman -U`, the only step that needs sudo.
+#   3. Install: `yay -U`, the only step that needs sudo.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -33,9 +33,9 @@ done
 say() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
-command -v npm >/dev/null || die "npm isn't installed (sudo pacman -S npm), it's needed to build the app"
+command -v npm >/dev/null || die "npm isn't installed (yay -S npm), it's needed to build the app"
 if [ "$INSTALL" = 1 ]; then
-    command -v pacman >/dev/null || die "not an Arch system; use --no-install and install the package yourself"
+    command -v yay >/dev/null || die "yay isn't installed; use --no-install and install the package yourself"
 fi
 
 VERSION=$(python3 -c 'import json; print(json.load(open("apps/desktop/package.json"))["version"])')
@@ -67,11 +67,11 @@ say "Installing (asks for your sudo password)"
 # Before 0.2.0 this package was called "kotoba", the name of an unrelated
 # AUR package; it's kotoba-audiobooks now (ADR 0027). Remove the old one,
 # but only if it's ours (its URL points at this repo).
-if pacman -Qi kotoba 2>/dev/null | grep -q 'Hylkw213/Kotoba'; then
+if yay -Qi kotoba 2>/dev/null | grep -q 'Hylkw213/Kotoba'; then
     say "Removing the old 'kotoba' package (renamed to kotoba-audiobooks)"
-    sudo pacman -R --noconfirm kotoba
+    yay -R --noconfirm kotoba
 fi
-sudo pacman -U --noconfirm "$PACKAGE"
+yay -U --noconfirm "$PACKAGE"
 # What's installed is now this working tree, not the commit
 # scripts/update-app.sh last installed.
 rm -f "${XDG_CACHE_HOME:-$HOME/.cache}/kotoba-build/installed"

@@ -69,13 +69,13 @@ if [ "$LOCAL" -eq 0 ]; then
 fi
 
 for tool in makepkg git python3; do
-    command -v "$tool" >/dev/null || die "$tool not found (this has to run on Arch: sudo pacman -S --needed base-devel git python)"
+    command -v "$tool" >/dev/null || die "$tool not found (this has to run on Arch: yay -S --needed base-devel git python)"
 done
 HAVE_NAMCAP=1
 if ! command -v namcap >/dev/null; then
-    [ "$LOCAL" -eq 1 ] || die "namcap not found: sudo pacman -S namcap"
+    [ "$LOCAL" -eq 1 ] || die "namcap not found: yay -S namcap"
     HAVE_NAMCAP=0
-    echo "WARN: namcap not installed; --local skips the lint (sudo pacman -S namcap)" >&2
+    echo "WARN: namcap not installed; --local skips the lint (yay -S namcap)" >&2
 fi
 
 if [ "$LOCAL" -eq 1 ]; then
@@ -152,7 +152,7 @@ if [ "$LOCAL" -eq 0 ] && command -v extra-x86_64-build >/dev/null; then
     cp "$SRCDEST/$TARBALL_NAME" .
     extra-x86_64-build
 else
-    [ "$LOCAL" -eq 0 ] && echo "WARN: devtools not installed, so this is a plain makepkg build, not a clean chroot (sudo pacman -S devtools)" >&2
+    [ "$LOCAL" -eq 0 ] && echo "WARN: devtools not installed, so this is a plain makepkg build, not a clean chroot (yay -S devtools)" >&2
     say "building with makepkg"
     PKGDEST="$BUILD" makepkg -f --nodeps --noconfirm
 fi
@@ -166,7 +166,7 @@ say "built $PKGFILE"
 
 if [ "$LOCAL" -eq 1 ]; then
     say "local test done; nothing was published. Rendered AUR files: $PKGDIR_GIT"
-    say "to try it: sudo pacman -U $PKGFILE"
+    say "to try it: yay -U $PKGFILE"
     exit 0
 fi
 

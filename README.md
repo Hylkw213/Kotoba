@@ -85,7 +85,7 @@ From a clone:
 ./scripts/install-app.sh      # or: just install-app
 ```
 
-It builds the `.pacman` package, then installs it with `sudo pacman -U`.
+It builds the `.pacman` package, then installs it with `yay -U`.
 Afterwards Kotoba is in your app launcher. Re-run it after changing code
 (`--no-install` only builds). Needs npm.
 

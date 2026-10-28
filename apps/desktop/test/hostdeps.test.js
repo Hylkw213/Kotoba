@@ -41,7 +41,7 @@ test("hostdeps: per-distro install commands use that distro's package names", ()
   const arch = parseOsRelease('NAME="Arch Linux"\nID=arch\n');
   const ubuntu = parseOsRelease("ID=ubuntu\nID_LIKE=debian\n");
   const fedora = parseOsRelease('ID=fedora\n');
-  assert.equal(installCommand(["ffmpeg", "tesseract-eng"], arch), "sudo pacman -S --needed ffmpeg tesseract-data-eng");
+  assert.equal(installCommand(["ffmpeg", "tesseract-eng"], arch), "yay -S --needed ffmpeg tesseract-data-eng");
   assert.equal(installCommand(["espeak-ng"], ubuntu), "sudo apt install -y espeak-ng");
   assert.equal(installCommand(["ffmpeg"], fedora), "sudo dnf install -y ffmpeg-free");
 });
