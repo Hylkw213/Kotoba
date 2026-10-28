@@ -22,10 +22,11 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from app.config import get_db_path, get_docs_dir, load_engine_configs
+from app.config import get_api_token, get_db_path, get_docs_dir, load_engine_configs
 from app.db import open_db
 from app.routers import audio, documents, engines, events, exports, library, settings
 from app.routers import generation as generation_router
+from app.security import LocalGuardMiddleware, warn_if_no_token
 from app.services import extraction, generation, library_sync, trash
 from app.services.engines import EngineManager
 from app.services.events import EventBus
@@ -81,6 +82,7 @@ async def _trash_purge_loop(app: FastAPI) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    warn_if_no_token(get_api_token())
     app.state.db = await open_db(get_db_path())
     app.state.bus = EventBus()
     app.state.background_tasks = set()
@@ -200,6 +202,10 @@ app = FastAPI(title="Local Speechify API", lifespan=lifespan)
 # untouched with no path-based exclusion needed here.
 app.add_middleware(GZipMiddleware, minimum_size=1024)
 
+# Added last so it is the outermost layer: Host/Origin checks and the
+# per-launch bearer token (ADR 0029) run before anything else sees a request.
+app.add_middleware(LocalGuardMiddleware, token=get_api_token)
+
 app.include_router(engines.router)
 app.include_router(documents.router)
 app.include_router(audio.router)
@@ -221,8 +227,8 @@ if STATIC_DIR.exists():
         matters for `/` and any future path-based routes)."""
         if full_path == "api" or full_path.startswith("api/"):
             raise HTTPException(404)
-        candidate = STATIC_DIR / full_path
-        if full_path and candidate.is_file():
+        candidate = (STATIC_DIR / full_path).resolve()
+        if full_path and candidate.is_relative_to(STATIC_DIR.resolve()) and candidate.is_file():
             return FileResponse(candidate)
         # index.html names the content-hashed bundles, so it must be
         # revalidated: without this header a browser (or the desktop app's

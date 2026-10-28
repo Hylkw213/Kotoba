@@ -53,7 +53,7 @@ class _Managing(_Plain):
 
 
 def test_defaults_501_and_old_voice_shape():
-    c = TestClient(create_app(_Plain()))
+    c = TestClient(create_app(_Plain()), base_url="http://127.0.0.1")
     assert c.get("/info").json()["supports_voice_management"] is False
     v = c.get("/voices").json()[0]
     assert v["installed"] is True and v["blend"] is None and v["removable"] is False
@@ -64,7 +64,7 @@ def test_defaults_501_and_old_voice_shape():
 
 
 def test_endpoints_map_status_codes():
-    c = TestClient(create_app(_Managing()))
+    c = TestClient(create_app(_Managing()), base_url="http://127.0.0.1")
     assert c.post("/voices/x/install").json()["installed"] is True
     r = c.post("/voices/bad/install")
     assert (r.status_code, r.json()["detail"]) == (502, "download failed")

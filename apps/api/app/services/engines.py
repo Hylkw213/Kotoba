@@ -130,6 +130,7 @@ from typing import Any, Callable
 import httpx
 
 from app.config import (
+    get_engine_token,
     DEFAULT_EXPECTED_VRAM_MB,
     EngineConfig,
     get_gpu_sysfs_card,
@@ -290,7 +291,12 @@ class EngineManager:
         overridable so a test doesn't have to wait out a real 3s tick."""
         self.bus = bus
         self.configs: dict[str, EngineConfig] = {c.id: c for c in configs}
-        self._client = httpx.AsyncClient(timeout=httpx.Timeout(10.0), transport=transport)
+        engine_token = get_engine_token()
+        self._client = httpx.AsyncClient(
+            timeout=httpx.Timeout(10.0),
+            transport=transport,
+            headers={"Authorization": f"Bearer {engine_token}"} if engine_token else None,
+        )
         self._lock = asyncio.Lock()  # arbitration lock (acquire/unload serialized)
         # Best-known "VRAM this REPLICA will use once loaded" -- seeded (by
         # `_pool()`, called just below) from its engine's `EngineConfig.

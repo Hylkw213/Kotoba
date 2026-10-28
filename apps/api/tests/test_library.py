@@ -406,7 +406,7 @@ async def test_startup_sync_imports_when_configured(data_dir, monkeypatch, libra
         await asyncio.wait_for(app.state.library_sync_task, timeout=10.0)
 
         transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as ac:
             docs: list[dict] = []
             for _ in range(50):
                 r = await ac.get("/api/docs")

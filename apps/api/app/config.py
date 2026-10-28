@@ -12,6 +12,21 @@ APP_DIR = Path(__file__).parent
 ENGINES_CONFIG_PATH = Path(os.environ.get("ENGINES_CONFIG", str(APP_DIR / "engines.yaml")))
 
 
+def get_api_token() -> str | None:
+    """Per-launch secret the desktop app passes in (ADR 0029). Unset means
+    dev mode: no bearer check (Host/Origin checks still apply)."""
+    return os.environ.get("KOTOBA_API_TOKEN") or None
+
+
+def get_engine_token() -> str | None:
+    """Bearer token sent to the engine(s); same env name the engine reads."""
+    return os.environ.get("ENGINE_TOKEN") or None
+
+
+def get_max_upload_bytes() -> int:
+    return int(os.environ.get("KOTOBA_MAX_UPLOAD_BYTES", str(1024**3)))
+
+
 def get_data_dir() -> Path:
     """Resolved on every call (not cached at import time) so tests can set
     `DATA_DIR` per test run and point it at a fresh `tmp_path`."""

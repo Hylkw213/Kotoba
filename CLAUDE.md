@@ -188,8 +188,15 @@ and cancelling the app task once enough events have been seen — use it
   (`scripts/up.sh`: `scripts/doctor.sh` preflight, base build, start the
   Kokoro container, wait for `/api/health`) builds it
   too -- compose itself has no "build this other image first" primitive.
-- All ports are bound to `127.0.0.1` — no auth, single-user assumption per
-  the plan.
+- All ports are bound to `127.0.0.1`, single-user. Since ADR 29 the api and
+  engine also reject any `Host` that isn't `127.0.0.1`/`localhost` (421), any
+  cross-site `Origin`/`Sec-Fetch-Site` (403), and -- when `KOTOBA_API_TOKEN` /
+  `ENGINE_TOKEN` are set, which the desktop app does with a fresh random
+  token per launch -- any `/api/*` request (engine: any path) except the
+  health endpoint without `Authorization: Bearer <token>` (401). With the
+  vars unset (plain `uv run`, compose, tests) only the Host/Origin checks
+  apply and the api logs a dev-mode warning. Tests and curl must use
+  `127.0.0.1`/`localhost` as host.
 
 ## Tests
 

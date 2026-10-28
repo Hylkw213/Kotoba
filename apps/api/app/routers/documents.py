@@ -18,7 +18,7 @@ import aiosqlite
 from fastapi import APIRouter, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 
-from app.config import get_docs_dir
+from app.config import get_docs_dir, get_max_upload_bytes
 from app.models import ChunksResponse, Document, DocumentSettingsUpdate, PositionUpdate
 from app.services import audio_store, generation, reading_progress
 from app.services.background import track_acquire, track_background, track_background_task
@@ -26,7 +26,6 @@ from app.services.extraction import delete_doc_dir, run_extraction, source_path
 
 router = APIRouter(prefix="/api/docs", tags=["documents"])
 
-MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 UPLOAD_CHUNK_BYTES = 1024 * 1024
 
 
@@ -153,15 +152,22 @@ async def upload_document(request: Request, file: UploadFile = File(...)) -> Doc
     stored_source_path = doc_dir / f"source.{ext}"
 
     size = 0
+    max_bytes = get_max_upload_bytes()
     try:
         with stored_source_path.open("wb") as out:
             while True:
                 chunk = await file.read(UPLOAD_CHUNK_BYTES)
                 if not chunk:
                     break
+                if size == 0:
+                    # Sniff the magic bytes before writing anything: a PDF
+                    # starts with "%PDF-", an EPUB (a zip) with "PK\x03\x04".
+                    magic = b"%PDF-" if ext == "pdf" else b"PK\x03\x04"
+                    if not chunk.startswith(magic):
+                        raise HTTPException(415, f"not a valid {ext.upper()}")
                 size += len(chunk)
-                if size > MAX_UPLOAD_BYTES:
-                    raise HTTPException(413, "file too large (max 200 MB)")
+                if size > max_bytes:
+                    raise HTTPException(413, f"file too large (max {max_bytes // (1024 * 1024)} MB)")
                 out.write(chunk)
         if size == 0:
             raise HTTPException(400, "empty file")

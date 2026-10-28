@@ -76,12 +76,15 @@ const ROCM_ENV = {
 // The two process specs. `baseEnv` is the app's own environment, so
 // things like HSA_OVERRIDE_GFX_VERSION or HF_TOKEN a user has set still
 // reach the engine.
-function processSpecs({ python, pythonPath, flavor, dataDir, modelsDir, staticDir, homeDir, baseEnv = {} }) {
+function processSpecs({ python, pythonPath, flavor, dataDir, modelsDir, staticDir, homeDir, token, baseEnv = {} }) {
   const common = {
     ...baseEnv,
     PYTHONPATH: pythonPath,
     PYTHONUNBUFFERED: "1",
     HF_HOME: path.join(modelsDir, "hf"),
+    // Per-launch secret (ADR 0029): the api requires it from the app window,
+    // the engine requires it from the api.
+    ...(token ? { ENGINE_TOKEN: token } : {}),
   };
   return [
     {
@@ -102,6 +105,7 @@ function processSpecs({ python, pythonPath, flavor, dataDir, modelsDir, staticDi
       args: ["-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", String(API_PORT)],
       env: {
         ...common,
+        ...(token ? { KOTOBA_API_TOKEN: token } : {}),
         DATA_DIR: dataDir,
         MODELS_DIR: modelsDir,
         STATIC_DIR: staticDir,

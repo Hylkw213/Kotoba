@@ -2,6 +2,20 @@
 
 Notable changes, kept by hand. Newest entry first.
 
+## Unreleased -- local API locked to the desktop app (ADR 29)
+
+- The api and the Kokoro engine now check `Host` (127.0.0.1/localhost, else
+  421) and `Origin`/`Sec-Fetch-Site` (cross-site, else 403), and require a
+  per-launch bearer token on everything but the health endpoints. The
+  desktop app generates the token and injects it into its own requests.
+  New env vars: `KOTOBA_API_TOKEN` (api), `ENGINE_TOKEN` (api and engine),
+  `KOTOBA_MAX_UPLOAD_BYTES` (default 1 GiB; was a fixed 200 MB). Unset
+  tokens mean dev mode with a logged warning.
+- Uploads are sniffed (`%PDF-` / `PK\x03\x04`, else 415). The audio `e`/`v`
+  query params are validated (422), the SPA fallback can't serve files
+  outside the static dir, external links open only if http(s), and Kokoro
+  voice packs download at a pinned HF revision.
+
 ## Unreleased -- Qwen3-TTS removed
 
 - The Qwen3-TTS engine is gone: `engines/qwen3tts`, its compose service

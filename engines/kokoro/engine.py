@@ -59,6 +59,13 @@ logger = logging.getLogger("engine.kokoro")
 SAMPLE_RATE = 24000
 MAX_CHARS = 300
 REPO_ID = "hexgrad/Kokoro-82M"
+# Commit of hexgrad/Kokoro-82M (looked up 2026-10-28) that voice packs are
+# fetched at, so a moved/compromised `main` can't swap the .pt files. NOTE:
+# kokoro's own KModel/KPipeline (config.json, kokoro-v1_0.pth, and any voice
+# it loads itself) call hf_hub_download(repo_id=...) with no revision
+# parameter and so still follow `main`; pinning those needs passing local
+# `config=`/`model=` paths to KModel.
+REVISION: str | None = "f3ff3571791e39611d31c381e3a41a3af07b4987"
 # `KModel`'s phoneme context window: `KPipeline.infer` indexes the voice
 # pack by `len(ps) - 1`, so a longer phoneme string would IndexError.
 # Upstream truncates at exactly this; so do we (see `prepare`).
@@ -91,13 +98,13 @@ def _kpipeline():
 def _download_pack(voice_id: str) -> Path:
     from huggingface_hub import hf_hub_download
 
-    return Path(hf_hub_download(repo_id=REPO_ID, filename=f"voices/{voice_id}.pt"))
+    return Path(hf_hub_download(repo_id=REPO_ID, filename=f"voices/{voice_id}.pt", revision=REVISION))
 
 
 def _cached_pack(voice_id: str) -> Path | None:
     from huggingface_hub import try_to_load_from_cache
 
-    found = try_to_load_from_cache(REPO_ID, f"voices/{voice_id}.pt")
+    found = try_to_load_from_cache(REPO_ID, f"voices/{voice_id}.pt", revision=REVISION)
     return Path(found) if isinstance(found, str) else None
 
 

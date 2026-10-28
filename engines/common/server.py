@@ -29,6 +29,7 @@ from common import guard
 from common.audio import pcm16_to_wav_b64, trim_trailing_silence
 from common.backend import EngineBackend, VoiceManagementError
 from common.guard import SynthAttempt
+from common.security import LocalGuardMiddleware, warn_if_no_token
 from common.schemas import (
     CreateBlendRequest,
     HealthResponse,
@@ -231,6 +232,10 @@ def _idle_unload_s_from_env() -> float:
 
 def create_app(backend: EngineBackend) -> FastAPI:
     app = FastAPI(title=f"engine-{backend.engine_id}")
+    # Host/Origin checks + bearer token from ENGINE_TOKEN (ADR 0029); /health
+    # stays open for the desktop app's own probes.
+    warn_if_no_token(os.environ.get("ENGINE_TOKEN") or None)
+    app.add_middleware(LocalGuardMiddleware, token=lambda: os.environ.get("ENGINE_TOKEN") or None)
     state = _EngineState(backend, idle_unload_s=_idle_unload_s_from_env())
     info = backend.info()
 

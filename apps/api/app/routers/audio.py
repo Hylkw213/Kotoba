@@ -13,8 +13,9 @@ not-ready branch; the `chunk_audio` DB row supplies the finer-grained
 from __future__ import annotations
 
 import json
+import re
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
 
@@ -23,6 +24,34 @@ from app.routers.documents import _fetch_doc_row
 from app.services import audio_store
 from app.services.engines import EngineManager
 from app.services.scheduler import TRANSIENT_ERROR_PREFIX
+
+# `e` (engine id) and `v` (voice id) end up as path segments under
+# data/docs/<doc>/audio/ (audio_store.chunk_audio_dir), so they are
+# validated once here: `e` must be a configured engine, `v` must look like
+# a real voice/blend id (kokoro: `af_heart`, `af_blend_1a2b3c4d`) and so can
+# never contain a path separator or "..".
+_VOICE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+-]{0,127}$")
+
+
+def valid_engine_opt(request: Request, e: str | None = Query(None)) -> str | None:
+    if e is not None and e not in request.app.state.engines.configs:
+        raise HTTPException(422, "unknown engine id")
+    return e
+
+
+def valid_engine(request: Request, e: str = Query(...)) -> str:
+    return valid_engine_opt(request, e)  # type: ignore[return-value]
+
+
+def valid_voice_opt(v: str | None = Query(None)) -> str | None:
+    if v is not None and (not _VOICE_ID_RE.match(v) or ".." in v):
+        raise HTTPException(422, "invalid voice id")
+    return v
+
+
+def valid_voice(v: str = Query(...)) -> str:
+    return valid_voice_opt(v)  # type: ignore[return-value]
+
 
 router = APIRouter(prefix="/api/docs/{doc_id}", tags=["audio"])
 
@@ -115,8 +144,8 @@ async def _not_ready_response(
 async def get_chunk_durations(
     doc_id: str,
     request: Request,
-    e: str = Query(...),
-    v: str = Query(...),
+    e: str = Depends(valid_engine),
+    v: str = Depends(valid_voice),
 ) -> ChunkDurationsResponse:
     """Fetch real base-speed (1.0x) chunk durations, indexed by chunk index.
 
@@ -169,8 +198,8 @@ async def get_chunk_durations(
 async def get_synthesis_progress(
     doc_id: str,
     request: Request,
-    e: str | None = Query(None),
-    v: str | None = Query(None),
+    e: str | None = Depends(valid_engine_opt),
+    v: str | None = Depends(valid_voice_opt),
 ) -> SynthesisProgressResponse:
     """How much of this document has been synthesized, at base speed 1.0
     (the only speed audio is produced at -- see `audio_store`'s module
@@ -221,8 +250,8 @@ async def get_chunk_opus(
     doc_id: str,
     chunk_id: str,
     request: Request,
-    e: str = Query(...),
-    v: str = Query(...),
+    e: str = Depends(valid_engine),
+    v: str = Depends(valid_voice),
     s: float = Query(...),
 ) -> Response:
     await _fetch_doc_row(request.app.state.db, doc_id)
@@ -238,8 +267,8 @@ async def get_chunk_webm(
     doc_id: str,
     chunk_id: str,
     request: Request,
-    e: str = Query(...),
-    v: str = Query(...),
+    e: str = Depends(valid_engine),
+    v: str = Depends(valid_voice),
     s: float = Query(...),
 ) -> Response:
     """WebM/Opus remux of the `.opus` route above, for MediaSource playback
@@ -260,8 +289,8 @@ async def get_chunk_timings(
     doc_id: str,
     chunk_id: str,
     request: Request,
-    e: str = Query(...),
-    v: str = Query(...),
+    e: str = Depends(valid_engine),
+    v: str = Depends(valid_voice),
     s: float = Query(...),
 ) -> Response:
     await _fetch_doc_row(request.app.state.db, doc_id)

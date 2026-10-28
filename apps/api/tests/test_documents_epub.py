@@ -237,7 +237,7 @@ async def test_upload_invalid_epub_not_a_zip_at_all_rejected(client):
     r = await client.post(
         "/api/docs", files={"file": ("book.epub", b"this is not a zip file", "application/epub+zip")}
     )
-    assert r.status_code == 400, r.text
+    assert r.status_code == 415, r.text
     assert "not a valid epub" in r.json()["detail"].lower()
 
 

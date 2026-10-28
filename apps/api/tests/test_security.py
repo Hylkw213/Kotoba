@@ -1,0 +1,122 @@
+"""Host/Origin/token guard (ADR 0029). The `client` fixture talks to
+http://127.0.0.1 with no token configured; tests set KOTOBA_API_TOKEN per
+test (the middleware reads it per request)."""
+
+from __future__ import annotations
+
+import asyncio
+
+from tests.conftest import read_sse
+
+TOKEN = "s3cret-token"
+AUTH = {"Authorization": f"Bearer {TOKEN}"}
+
+
+async def test_bad_host_gets_421(client):
+    for host in ("evil.example.com", "127.0.0.1.evil.com", "localhost.evil.com:8000"):
+        r = await client.get("/api/health", headers={"Host": host})
+        assert r.status_code == 421, host
+
+
+async def test_loopback_hosts_with_ports_allowed(client):
+    for host in ("127.0.0.1:8000", "localhost", "localhost:1234"):
+        r = await client.get("/api/health", headers={"Host": host})
+        assert r.status_code == 200, host
+
+
+async def test_cross_site_origin_403_on_get_and_post(client):
+    r = await client.get("/api/docs", headers={"Origin": "http://evil.example.com"})
+    assert r.status_code == 403
+    r = await client.post("/api/synthesis/pause", headers={"Origin": "http://evil.example.com"})
+    assert r.status_code == 403
+
+
+async def test_origin_on_other_port_or_https_403(client):
+    r = await client.get("/api/docs", headers={"Host": "127.0.0.1:8000", "Origin": "http://127.0.0.1:9999"})
+    assert r.status_code == 403
+    r = await client.get("/api/docs", headers={"Host": "127.0.0.1:8000", "Origin": "https://127.0.0.1:8000"})
+    assert r.status_code == 403
+    r = await client.get("/api/docs", headers={"Origin": "null"})
+    assert r.status_code == 403
+
+
+async def test_same_origin_allowed(client):
+    r = await client.get("/api/docs", headers={"Host": "localhost:8000", "Origin": "http://localhost:8000"})
+    assert r.status_code == 200
+
+
+async def test_sec_fetch_site_cross_site_403(client):
+    r = await client.get("/api/docs", headers={"Sec-Fetch-Site": "cross-site"})
+    assert r.status_code == 403
+    r = await client.get("/api/docs", headers={"Sec-Fetch-Site": "same-origin"})
+    assert r.status_code == 200
+
+
+async def test_token_set_missing_header_401(client, monkeypatch):
+    monkeypatch.setenv("KOTOBA_API_TOKEN", TOKEN)
+    assert (await client.get("/api/docs")).status_code == 401
+    assert (await client.get("/api/docs", headers={"Authorization": "Bearer wrong"})).status_code == 401
+    assert (await client.get("/api/docs", headers={"Authorization": TOKEN})).status_code == 401
+
+
+async def test_token_set_correct_header_200(client, monkeypatch):
+    monkeypatch.setenv("KOTOBA_API_TOKEN", TOKEN)
+    r = await client.get("/api/docs", headers=AUTH)
+    assert r.status_code == 200
+
+
+async def test_health_exempt_from_token(client, monkeypatch):
+    monkeypatch.setenv("KOTOBA_API_TOKEN", TOKEN)
+    assert (await client.get("/api/health")).status_code == 200
+
+
+async def test_token_unset_allows_requests(client, monkeypatch):
+    monkeypatch.delenv("KOTOBA_API_TOKEN", raising=False)
+    assert (await client.get("/api/docs")).status_code == 200
+
+
+async def test_host_and_origin_still_checked_with_valid_token(client, monkeypatch):
+    monkeypatch.setenv("KOTOBA_API_TOKEN", TOKEN)
+    r = await client.get("/api/docs", headers={**AUTH, "Host": "evil.com"})
+    assert r.status_code == 421
+    r = await client.get("/api/docs", headers={**AUTH, "Origin": "http://evil.com"})
+    assert r.status_code == 403
+
+
+async def test_sse_with_token_streams_and_without_is_401(client, monkeypatch):
+    monkeypatch.setenv("KOTOBA_API_TOKEN", TOKEN)
+    assert (await client.get("/api/events")).status_code == 401
+
+    async def publish_soon():
+        await asyncio.sleep(0.3)
+        await client.app.state.bus.publish("*", "ping", {"n": 1})
+
+    pub = asyncio.create_task(publish_soon())
+    status, events = await read_sse(client.app, "/api/events", max_events=1, timeout=10.0, headers=AUTH)
+    await pub
+    assert status == 200
+    assert events and events[0][0] == "ping"
+
+
+async def test_engine_requests_carry_engine_token(monkeypatch):
+    import httpx
+
+    from app.config import EngineConfig
+    from app.services.engines import EngineManager
+    from app.services.events import EventBus
+
+    seen: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("authorization"))
+        return httpx.Response(200, json={})
+
+    monkeypatch.setenv("ENGINE_TOKEN", "eng-tok")
+    mgr = EngineManager(
+        EventBus(),
+        [EngineConfig(id="kokoro", display_name="K", url="http://127.0.0.1:8101")],
+        transport=httpx.MockTransport(handler),
+    )
+    await mgr._client.get("http://127.0.0.1:8101/info")
+    assert seen == ["Bearer eng-tok"]
+    await mgr._client.aclose()

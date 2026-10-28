@@ -363,3 +363,23 @@ async def test_synthesis_progress_defaults_to_doc_engine_voice(client):
 async def test_synthesis_progress_404_for_missing_document(client):
     r = await client.get("/api/docs/doc-does-not-exist/synthesis?e=kokoro&v=af_heart")
     assert r.status_code == 404
+
+
+async def test_bad_engine_or_voice_id_rejected_with_422(client):
+    await _seed_doc(client)
+    base = f"/api/docs/{DOC_ID}/audio/{CHUNK['id']}.opus"
+    for query in (
+        "e=nope&v=af_heart&s=1.0",  # not a configured engine
+        "e=..%2F..&v=af_heart&s=1.0",
+        "e=kokoro&v=..%2F..%2Fetc&s=1.0",
+        "e=kokoro&v=a%2Fb&s=1.0",
+        "e=kokoro&v=..&s=1.0",
+        "e=kokoro&v=.hidden&s=1.0",
+        "e=kokoro&v=&s=1.0",
+        "e=kokoro&v=" + "a" * 129 + "&s=1.0",
+    ):
+        r = await client.get(f"{base}?{query}")
+        assert r.status_code == 422, query
+    # a blend id is fine (reaches the normal 404-pending path)
+    r = await client.get(f"{base}?e=kokoro&v=af_blend_1a2b3c4d&s=1.0")
+    assert r.status_code == 404

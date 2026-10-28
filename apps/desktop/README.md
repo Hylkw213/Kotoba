@@ -58,6 +58,17 @@ goes through an injected function, so tests never start a real process.
    `runtime/pids.json`, so a run that crashed is cleaned up on the next
    launch.
 
+Each launch generates a random token (`src/security.js`, 32 bytes hex)
+and passes it to the api as `KOTOBA_API_TOKEN` and to both processes as
+`ENGINE_TOKEN`. Before loading the app URL, the main process adds
+`Authorization: Bearer <token>` to every request the app window sends to
+`http://127.0.0.1:8000` (fetch, EventSource and `<audio>` loads alike), so
+a normal browser, or a page using DNS rebinding, can't talk to the api.
+`/api/health` stays open for the startup poll. Dev mode (`npm start`) goes
+through the same path and gets a token too; only a bare `uv run uvicorn`
+runs without one. Only http(s) links are handed to the system browser, and
+in-window navigation is limited to the app and `splash.html`. See ADR 29.
+
 Closing the window SIGTERMs both process groups and SIGKILLs them after
 10 s.
 

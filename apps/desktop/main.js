@@ -28,6 +28,7 @@ const pathsMod = require("./src/paths");
 const procsMod = require("./src/procs");
 const runMod = require("./src/run");
 const runtimeMod = require("./src/runtime");
+const securityMod = require("./src/security");
 
 // Lets users skip `--ozone-platform-hint=auto` on the command line; Electron
 // on Wayland otherwise falls back to XWayland with blurry scaling.
@@ -47,6 +48,9 @@ app.setPath("userData", userDataDir);
 
 const REPO_DIR = path.resolve(__dirname, "..", "..");
 const APP_URL = "http://127.0.0.1:8000";
+// Fresh secret per launch; see ADR 0029.
+const TOKEN = securityMod.newToken();
+const SPLASH_FILE_URL = securityMod.splashFileUrl(path.join(__dirname, "splash.html"));
 // Unpackaged (npm start from the checkout) or KOTOBA_DEV=1 means "run this
 // checkout's Python source and apps/web/dist" (see src/paths.js) -- the
 // runtime venv itself is the same one a packaged build uses.
@@ -155,15 +159,15 @@ function attachExternalLinkHandling(win) {
   // Anything that would open a new window (target=_blank, window.open)
   // goes to the system browser instead of a second Electron window.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
+    if (securityMod.isSafeExternalUrl(url)) shell.openExternal(url);
     return { action: "deny" };
   });
   // Same for same-tab navigation away from our own pages (splash.html,
   // and once loaded, APP_URL) -- e.g. a docs link the web app opens itself.
   win.webContents.on("will-navigate", (event, url) => {
-    if (url === APP_URL || url.startsWith(`${APP_URL}/`) || url.startsWith("file://")) return;
+    if (securityMod.isOwnNavigation(url, { appUrl: APP_URL, splashFileUrl: SPLASH_FILE_URL })) return;
     event.preventDefault();
-    shell.openExternal(url);
+    if (securityMod.isSafeExternalUrl(url)) shell.openExternal(url);
   });
 }
 
@@ -309,6 +313,7 @@ async function start() {
         modelsDir: paths.modelsDir,
         staticDir: paths.staticDir,
         homeDir: os.homedir(),
+        token: TOKEN,
         baseEnv: childBaseEnv(),
       }),
       venvDir: runtime.venvDir,
@@ -342,6 +347,9 @@ async function start() {
     // from an older release -- the api only started sending no-cache for
     // it later -- and that would run the old UI against the new api.
     await win.webContents.session.clearCache();
+    // The api and engine reject requests without the launch token. Stamp it
+    // on everything the window sends to the app origin.
+    win.webContents.session.webRequest.onBeforeSendHeaders({ urls: [`${APP_URL}/*`] }, securityMod.authHeaderListener(TOKEN));
     await win.loadURL(APP_URL);
     win.show();
     if (splashWin && !splashWin.isDestroyed()) splashWin.destroy();

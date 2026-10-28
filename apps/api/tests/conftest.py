@@ -31,7 +31,7 @@ async def client(data_dir):
 
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as ac:
             ac.app = app  # exposed for read_sse below (needs the raw ASGI callable)
             yield ac
 
@@ -43,6 +43,7 @@ async def read_sse(
     max_events: int | None = None,
     stop_events: set[str] | None = None,
     timeout: float = 20.0,
+    headers: dict[str, str] | None = None,
 ) -> tuple[int | None, list[tuple[str, str]]]:
     """Drives `app` directly as an ASGI callable to read a (possibly
     never-ending) SSE stream, collecting `(event, data)` pairs.
@@ -62,7 +63,9 @@ async def read_sse(
         "asgi": {"version": "3.0"},
         "http_version": "1.1",
         "method": "GET",
-        "headers": [],
+        # The security middleware (ADR 0029) requires a loopback Host.
+        "headers": [(b"host", b"127.0.0.1")]
+        + [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()],
         "scheme": "http",
         "path": path,
         "raw_path": path.encode(),

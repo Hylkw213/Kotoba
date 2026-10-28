@@ -655,3 +655,20 @@ async def test_startup_requeues_interrupted_extractions(client, data_dir):
     r = await client.get("/api/docs/doc-orphan")
     assert r.json()["status"] == "failed"
     assert "interrupted" in r.json()["error"]
+
+
+async def test_upload_sniffs_magic_bytes_415(client):
+    r = await client.post("/api/docs", files={"file": ("a.pdf", b"GIF89a not a pdf", "application/pdf")})
+    assert r.status_code == 415
+    r = await client.post("/api/docs", files={"file": ("a.epub", b"%PDF-1.4 hi", "application/epub+zip")})
+    assert r.status_code == 415
+
+
+async def test_upload_size_cap_413_and_partial_removed(client, monkeypatch):
+    from app.config import get_docs_dir
+
+    monkeypatch.setenv("KOTOBA_MAX_UPLOAD_BYTES", "1000")
+    r = await client.post("/api/docs", files={"file": ("a.pdf", b"%PDF-1.4\n" + b"x" * 5000, "application/pdf")})
+    assert r.status_code == 413
+    docs = get_docs_dir()
+    assert not docs.exists() or not any(docs.iterdir())
