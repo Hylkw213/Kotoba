@@ -1411,6 +1411,35 @@ async def test_gpu_mode_balanced_fills_a_buffer_for_the_playing_doc_only(data_di
         await db.close()
 
 
+async def test_gpu_mode_balanced_buffer_is_listening_time_at_the_doc_speed(data_dir, tmp_path, monkeypatch):
+    """The player speeds 1.0 audio up itself, so at 2x every chunk lasts
+    half as long -- the buffer (and refill threshold) count listening
+    time, not speech length: 120s at 2x is 8 chunks, not 4."""
+    _balanced_units(monkeypatch)
+    write_doc_files("doc-1", [_balanced_chunk(i) for i in range(20)])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(
+            db, "doc-1", "kokoro", "v1", speed=2.0, position_sentence_id="b0:s0", background_synthesis=False
+        )
+        sched._playing["doc-1"] = time.monotonic()
+        await mgr.set_gpu_mode("balanced")
+
+        assert await _drain_ids(sched) == [f"chunk-{i:05d}" for i in range(8)]
+
+        _mark_ready(sched, "doc-1", range(8))  # 120s of listening at 2x: full
+        assert await _drain_ids(sched) == []
+        await db.execute("UPDATE documents SET position_sentence_id = 'b0:s5' WHERE id = 'doc-1'")
+        await db.commit()
+        # 3 chunks left = 45s at 2x: below the 60s threshold -- refill.
+        assert await _drain_ids(sched) == [f"chunk-{i:05d}" for i in range(8, 13)]
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
 async def test_gpu_mode_balanced_refills_only_below_the_threshold(data_dir, tmp_path, monkeypatch):
     """A full buffer stops forward-fill; it stays stopped while the buffer
     plays down to the refill threshold, then refills all the way back up

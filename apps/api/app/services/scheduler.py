@@ -170,7 +170,10 @@ PLAYING_TTL_S = 15 * 60
 # `BALANCED_IDLE_UNLOAD_S` (services/engines.py) to unload the engine --
 # instead of trickling out one chunk every few seconds and keeping the
 # model loaded for the whole listening session. Measured in estimated
-# seconds of speech, not chunks, since chunk length varies a lot.
+# seconds of *listening* -- speech length divided by the document's
+# playback speed, since the player speeds the 1.0 audio up itself and at
+# 1.5x the same chunks last a third less -- not chunks, since chunk length
+# varies a lot.
 BALANCED_BUFFER_S = 15 * 60.0
 BALANCED_REFILL_BELOW_S = 5 * 60.0
 # Speech-rate estimate for a chunk not synthesized yet (or not checked):
@@ -1783,7 +1786,9 @@ class Scheduler:
 
         Measures the buffer as the estimated speech length
         (`ESTIMATED_CHARS_PER_S`) of the contiguous run of ready chunks
-        starting at the reading position -- skipped chunks don't count
+        starting at the reading position, divided by the doc's playback
+        speed so both thresholds are wall-clock listening time -- skipped
+        chunks don't count
         (they're never played) and neither do permanently-failed ones
         (they never will be ready, so they mustn't hold the buffer at zero
         forever). At or above `BALANCED_BUFFER_S` the doc stops refilling;
@@ -1799,6 +1804,7 @@ class Scheduler:
         voice_id, speed = doc["voice_id"], audio_store.BASE_SPEED
         failed_ids = await self._failed_chunk_ids(doc_id, engine_id, voice_id, speed)
         start = bisect_left(chunks, pos_index0, key=lambda c: c["index"])
+        playback_speed = doc["speed"] if doc["speed"] and doc["speed"] > 0 else 1.0
 
         buffered_s = 0.0
         planned_s = 0.0
@@ -1807,7 +1813,7 @@ class Scheduler:
         for chunk in chunks[start:]:
             if self._is_skipped(chunk, block_kind, doc):
                 continue
-            est_s = len(chunk.get("normalized_text") or chunk["text"]) / ESTIMATED_CHARS_PER_S
+            est_s = len(chunk.get("normalized_text") or chunk["text"]) / ESTIMATED_CHARS_PER_S / playback_speed
             if counting and chunk["id"] not in failed_ids:
                 key = (doc_id, chunk["id"], engine_id, voice_id, speed)
                 if key not in self._ready_cache:

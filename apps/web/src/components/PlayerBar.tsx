@@ -29,10 +29,10 @@ import type { Chunk, DocumentSettingsUpdate, GpuMode } from "../api/types";
 
 const WORDS_PER_MINUTE = 155;
 
-/** How long `buffering` has to persist, while the doc's active engine
- * reports `unreachable`/`error`, before the bar names the reason instead
- * of the generic "Buffering — synthesizing…" — long enough that a normal
- * first-chunk synth (a few seconds) never shows it. */
+/** How long `buffering` has to persist before the bar names the reason
+ * instead of the generic label — the doc's active engine reporting
+ * `unreachable`/`error`, or a stall on audio that's already ready — long
+ * enough that a normal first-chunk synth (a few seconds) never shows it. */
 const LONG_BUFFERING_MS = 20_000;
 
 type SkipField = "skip_captions" | "skip_footnotes" | "skip_tables" | "skip_front_matter";
@@ -48,6 +48,12 @@ const SKIP_TOGGLES: Array<{ field: SkipField; label: string }> = [
 ];
 
 const NO_TEXT_LABEL = "No readable text in this document";
+
+/** "buffering" while the current chunk's audio is already synthesized --
+ * the player is loading it, not waiting on the engine. After
+ * LONG_BUFFERING_MS it's a stall, not a load. */
+const BUFFERING_READY_LABEL = "Buffering…";
+const BUFFERING_STALLED_LABEL = "Stalled — audio is ready but playback hasn't resumed";
 
 const STATE_LABEL: Record<PlaybackState, string> = {
   idle: "Not started",
@@ -614,6 +620,8 @@ export function PlayerBar({ showRecenter = true }: { showRecenter?: boolean } = 
   // saying "Buffering" forever with no error and no way to retry).
   const currentChunkFailed = !!(currentChunkId && readiness[currentChunkId] === "failed");
   const currentChunkError = currentChunkId ? failedReason[currentChunkId] : undefined;
+  const currentChunkStatus = currentChunkId ? readiness[currentChunkId] : undefined;
+  const currentChunkAudioReady = currentChunkStatus === "ready" || currentChunkStatus === "degraded";
   const engineUnreachable =
     !!currentEngine && (currentEngine.availability === "unreachable" || currentEngine.availability === "error");
 
@@ -641,6 +649,13 @@ export function PlayerBar({ showRecenter = true }: { showRecenter?: boolean } = 
         </button>
       </>
     );
+  } else if (playbackState === "buffering" && currentChunkAudioReady) {
+    // The server already has this chunk's audio, so nothing is being
+    // synthesized for it -- the player is just loading it. If that drags
+    // on, say so plainly instead of blaming synthesis (the observed bug:
+    // "Buffering — synthesizing…" for minutes on a chunk that was ready).
+    stateNode = longBuffering ? BUFFERING_STALLED_LABEL : BUFFERING_READY_LABEL;
+    if (longBuffering) stateTitle = "This audio is already synthesized, but playback hasn't resumed";
   } else if (playbackState === "buffering" && longBuffering && engineUnreachable && currentEngine) {
     const reason = availabilityReason(currentEngine);
     stateTitle = reason ?? undefined;
