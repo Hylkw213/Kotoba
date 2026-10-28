@@ -2374,35 +2374,65 @@ body.is-resizing * {
   height: 15px;
 }
 
-/* Collapsed sidebar: a slim full-height handle on the window's left edge
- * brings it back. */
-.sidebar-edge-handle {
+/* Collapsed sidebar (Notion pattern): a hamburger pinned top-left, plus an
+ * invisible 8px hover zone down the left edge. Hovering either peeks the
+ * sidebar in as a floating overlay; clicking locks it open. */
+.sidebar-hamburger {
+  position: absolute;
+  top: 0.6rem;
+  left: 0.8rem;
+  z-index: 7;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.sidebar-hamburger:hover {
+  color: var(--text);
+  border-color: var(--text-muted);
+}
+
+.sidebar-hamburger svg {
+  width: 16px;
+  height: 16px;
+}
+
+.sidebar-edge-zone {
   position: absolute;
   top: 0;
   bottom: 0;
   left: 0;
   z-index: 6;
-  width: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  background: transparent;
-  border: 0;
-  border-right: 1px solid var(--border);
-  color: var(--text-muted);
-  cursor: pointer;
-  opacity: 0.7;
+  width: 8px;
 }
 
-.sidebar-edge-handle:hover,
-.sidebar-edge-handle:focus-visible {
-  background: var(--bg-sidebar);
-  color: var(--text);
-  opacity: 1;
+/* Floating peek: out of flow (so <main> never reflows), same x and width
+ * as the docked sidebar so locking it open is seamless. The aside's own
+ * transition is off here; only the inner content slides. */
+.sidebar-overlay {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 8;
+  width: min(var(--sidebar-w, 280px), calc(100vw - 320px));
+  transition: none;
 }
 
-.sidebar-edge-grip {
-  font-size: 14px;
-  line-height: 1;
+.sidebar-peek {
+  border-radius: 0 10px 10px 0;
+  box-shadow: 4px 0 24px rgba(0, 0, 0, 0.25);
+}
+
+/* Hamburger sits over the chapter list header: keep the label clear. */
+.app-sidebar-collapsed .chapter-nav-header {
+  padding: 1.05rem 1rem 0.5rem 3.6rem;
 }

@@ -95,6 +95,11 @@ export default function App() {
   // `.sidebar` CSS comment) instead of overflowing the viewport.
   const appRef = useRef<HTMLDivElement>(null);
   const sidebarRef = useRef<HTMLElement>(null);
+  const [peek, setPeek] = useState(false);
+  const [overlayLeaving, setOverlayLeaving] = useState(false);
+  const enterTimer = useRef<number | undefined>(undefined);
+  const leaveTimer = useRef<number | undefined>(undefined);
+  const wasPeeking = useRef(false);
   const [sidebarWidth, setSidebarWidth] = useState(() => loadStoredWidth(SIDEBAR_WIDTH_KEY, SIDEBAR_SIZE));
 
   const loadLibrary = useReaderStore((s) => s.loadLibrary);
@@ -223,20 +228,83 @@ export default function App() {
   // Never applies with no document open, or the page would be empty.
   const collapsed = !fullPage && !focused && sidebarCollapsed;
   const hideSidebar = focused || collapsed;
+  // Hover-peek (never persisted): the collapsed sidebar floats in as an
+  // overlay. `overlayLeaving` keeps it absolutely positioned while it
+  // slides back out so the closing animation never reflows <main>.
+  const peeking = collapsed && peek;
+  const sidebarState = peeking ? "peek" : hideSidebar ? "hidden" : "open";
+  const overlay = peeking || overlayLeaving;
+
+  function clearPeekTimers(): void {
+    window.clearTimeout(enterTimer.current);
+    window.clearTimeout(leaveTimer.current);
+  }
+  function peekEnter(e: { pointerType?: string }): void {
+    if (e.pointerType === "touch") return;
+    window.clearTimeout(leaveTimer.current);
+    if (peek) return;
+    window.clearTimeout(enterTimer.current);
+    enterTimer.current = window.setTimeout(() => setPeek(true), 150);
+  }
+  function peekLeave(e: { pointerType?: string }): void {
+    if (e.pointerType === "touch") return;
+    window.clearTimeout(enterTimer.current);
+    window.clearTimeout(leaveTimer.current);
+    leaveTimer.current = window.setTimeout(() => setPeek(false), 300);
+  }
+  function lockOpen(): void {
+    clearPeekTimers();
+    setPeek(false);
+    setSidebarCollapsed(false);
+  }
+
+  // Drop the peek when it stops applying (locked open, focus mode, a book
+  // opened from the overlay) and on Esc.
+  useEffect(() => {
+    if (!collapsed) {
+      clearPeekTimers();
+      setPeek(false);
+    }
+  }, [collapsed]);
+  useEffect(() => {
+    clearPeekTimers();
+    setPeek(false);
+  }, [hashDocId]);
+  useEffect(() => {
+    if (!peek) return;
+    function onKeyDown(e: KeyboardEvent): void {
+      if (e.key === "Escape") setPeek(false);
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [peek]);
+  useEffect(() => () => clearPeekTimers(), []);
+  useEffect(() => {
+    const was = wasPeeking.current;
+    wasPeeking.current = peeking;
+    if (was && !peeking && collapsed) {
+      setOverlayLeaving(true);
+      const t = window.setTimeout(() => setOverlayLeaving(false), 260);
+      return () => window.clearTimeout(t);
+    }
+    if (peeking) setOverlayLeaving(false);
+  }, [peeking, collapsed]);
 
   return (
     <div className={`app${focused ? " app-focus" : ""}${collapsed ? " app-sidebar-collapsed" : ""}`} ref={appRef}>
       <aside
-        className={`sidebar${fullPage ? " sidebar-full" : ""}${hideSidebar ? " sidebar-hidden" : ""}`}
+        className={`sidebar${fullPage ? " sidebar-full" : ""}${fullPage ? "" : ` sidebar-${sidebarState}`}${overlay ? " sidebar-overlay" : ""}`}
         ref={sidebarRef}
-        aria-hidden={hideSidebar || undefined}
-        inert={hideSidebar || undefined}
+        aria-hidden={sidebarState === "hidden" || undefined}
+        inert={sidebarState === "hidden" || undefined}
+        onPointerEnter={peeking ? peekEnter : undefined}
+        onPointerLeave={peeking ? peekLeave : undefined}
         style={
           fullPage
             ? { flex: "1 1 auto", minWidth: 0 }
-            : hideSidebar
-              ? { flex: "0 0 0px", minWidth: 0 }
-              : { flex: `0 1 ${sidebarWidth}px`, minWidth: 0 }
+            : sidebarState === "hidden"
+              ? { flex: "0 0 0px", minWidth: 0, ...(overlay ? { ["--sidebar-w" as string]: `${sidebarWidth}px` } : {}) }
+              : { flex: `0 1 ${sidebarWidth}px`, minWidth: 0, ["--sidebar-w" as string]: `${sidebarWidth}px` }
         }
       >
         <div
@@ -251,10 +319,10 @@ export default function App() {
               <button
                 type="button"
                 className="settings-trigger"
-                aria-label="Hide sidebar"
-                title="Hide sidebar (b)"
-                aria-expanded={true}
-                onClick={() => setSidebarCollapsed(true)}
+                aria-label={peeking ? "Lock sidebar open" : "Hide sidebar"}
+                title={peeking ? "Lock sidebar open (b)" : "Hide sidebar (b)"}
+                aria-expanded={peeking ? false : true}
+                onClick={() => (peeking ? lockOpen() : setSidebarCollapsed(true))}
               >
                 <IconSidebar />
               </button>
@@ -441,16 +509,27 @@ export default function App() {
         </>
       )}
       {collapsed && (
-        <button
-          type="button"
-          className="sidebar-edge-handle"
-          aria-label="Show sidebar"
-          title="Show sidebar (b)"
-          aria-expanded={false}
-          onClick={() => setSidebarCollapsed(false)}
-        >
-          <span className="sidebar-edge-grip" aria-hidden="true">›</span>
-        </button>
+        <>
+          <div
+            className="sidebar-edge-zone"
+            aria-hidden="true"
+            onPointerEnter={peekEnter}
+            onPointerLeave={peekLeave}
+            onClick={lockOpen}
+          />
+          <button
+            type="button"
+            className="sidebar-hamburger"
+            aria-label="Show sidebar"
+            title="Lock sidebar open (b)"
+            aria-expanded={peek}
+            onPointerEnter={peekEnter}
+            onPointerLeave={peekLeave}
+            onClick={lockOpen}
+          >
+            <IconMenu />
+          </button>
+        </>
       )}
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
     </div>

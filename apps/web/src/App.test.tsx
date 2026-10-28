@@ -762,16 +762,89 @@ describe("App sidebar collapse (independent of focus mode)", () => {
     expect(container.querySelector('button[aria-label="Show sidebar"]')).toBeTruthy();
   });
 
-  it("the left-edge handle expands the sidebar", async () => {
-    mockSidebarCollapsed = true;
-    await act(async () => {
-      root.render(<App />);
+  describe("hover peek (Notion pattern)", () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    const over = (el: Element | null, type: "pointerover" | "pointerout", pointerType = "mouse") =>
+      act(() => {
+        const evt = new PointerEvent(type, { bubbles: true, pointerType });
+        el!.dispatchEvent(evt);
+      });
+    const advance = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+    const aside = () => container.querySelector<HTMLElement>("aside.sidebar")!;
+
+    async function renderCollapsed() {
+      mockSidebarCollapsed = true;
+      await act(async () => {
+        root.render(<App />);
+      });
+    }
+
+    it("renders the hamburger and an invisible edge zone when collapsed", async () => {
+      await renderCollapsed();
+      const burger = container.querySelector(".sidebar-hamburger");
+      expect(burger?.getAttribute("aria-label")).toBe("Show sidebar");
+      expect(burger?.getAttribute("title")).toBe("Lock sidebar open (b)");
+      expect(container.querySelector(".sidebar-edge-zone")).toBeTruthy();
+      expect(container.querySelector(".sidebar-edge-grip")).toBeNull();
     });
-    const handle = container.querySelector('.sidebar-edge-handle');
-    expect(handle?.getAttribute("title")).toBe("Show sidebar (b)");
-    click(handle);
-    expect(container.querySelector(".sidebar-edge-handle")).toBeNull();
-    expect(container.querySelector("aside.sidebar")!.hasAttribute("inert")).toBe(false);
+
+    it("hovering shows the peek after the delay, not inert; leaving hides after the grace", async () => {
+      await renderCollapsed();
+      const burger = container.querySelector(".sidebar-hamburger");
+      over(burger, "pointerover");
+      advance(100);
+      expect(aside().classList.contains("sidebar-peek")).toBe(false);
+      advance(60);
+      expect(aside().classList.contains("sidebar-peek")).toBe(true);
+      expect(aside().classList.contains("sidebar-overlay")).toBe(true);
+      expect(aside().hasAttribute("inert")).toBe(false);
+      expect(aside().style.flex).toBe("0 1 280px");
+
+      over(burger, "pointerout");
+      advance(200);
+      expect(aside().classList.contains("sidebar-peek")).toBe(true);
+      advance(150);
+      expect(aside().classList.contains("sidebar-peek")).toBe(false);
+      expect(aside().classList.contains("sidebar-hidden")).toBe(true);
+      expect(aside().hasAttribute("inert")).toBe(true);
+    });
+
+    it("hovering the edge zone peeks too; touch does not", async () => {
+      await renderCollapsed();
+      over(container.querySelector(".sidebar-hamburger"), "pointerover", "touch");
+      advance(500);
+      expect(aside().classList.contains("sidebar-peek")).toBe(false);
+      over(container.querySelector(".sidebar-edge-zone"), "pointerover");
+      advance(160);
+      expect(aside().classList.contains("sidebar-peek")).toBe(true);
+    });
+
+    it("clicking the hamburger while peeking locks open and clears the peek", async () => {
+      await renderCollapsed();
+      const burger = container.querySelector<HTMLElement>(".sidebar-hamburger");
+      over(burger, "pointerover");
+      advance(160);
+      expect(aside().classList.contains("sidebar-peek")).toBe(true);
+      click(burger);
+      expect(mockSetSidebarCollapsed).toHaveBeenLastCalledWith(false);
+      expect(aside().classList.contains("sidebar-peek")).toBe(false);
+      expect(aside().classList.contains("sidebar-hidden")).toBe(false);
+      expect(aside().classList.contains("sidebar-overlay")).toBe(false);
+      expect(container.querySelector(".sidebar-hamburger")).toBeNull();
+    });
+
+    it("Esc closes the peek", async () => {
+      await renderCollapsed();
+      over(container.querySelector(".sidebar-hamburger"), "pointerover");
+      advance(160);
+      expect(aside().classList.contains("sidebar-peek")).toBe(true);
+      act(() => {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      expect(aside().classList.contains("sidebar-peek")).toBe(false);
+    });
   });
 
   it("dragging the divider below the threshold collapses and keeps the stored width", async () => {
