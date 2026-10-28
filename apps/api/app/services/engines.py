@@ -76,7 +76,7 @@ caller still only used the single-instance-shaped API (`acquire(engine_
 id)`, `synthesize(engine_id, ...)`, `unload(engine_id)`), which always
 resolves to replica 0 (`EngineInstance.instance_id == engine_id` for
 index 0 by construction; see that class). Phase 2 (`Scheduler`, see
-`services/scheduler.py`'s module docstring) is the actual dispatcher: one
+`services/scheduler/__init__.py`'s docstring) is the actual dispatcher: one
 instance ("the reserved instance", always replica 0) handles priority/
 position work, every other instance claims and drains one queued document
 at a time, through the pool-aware surface below.
@@ -180,7 +180,7 @@ class EngineUnreachableError(RuntimeError):
     `SYNTH_RETRIES` ran out — as opposed to a real 4xx/5xx HTTP response
     from a reachable engine, or a plain httpx
     exception for some other problem. `Scheduler` (see `services/
-    scheduler.py`) treats this (plus `httpx.ConnectError`/
+    scheduler/job_runner.py`) treats this (plus `httpx.ConnectError`/
     `httpx.TimeoutException`) as "the engine is down", never the chunk's
     fault — it backs the engine's whole queue off and retries forever
     instead of burning a chunk's `MAX_ATTEMPTS` into a permanent
@@ -193,7 +193,7 @@ class EngineVramWaitError(EngineUnreachableError):
     make room) would push the whole card's used VRAM over budget.
     Subclasses `EngineUnreachableError` on purpose: `Scheduler`'s existing
     transient-failure handling (`_is_engine_unreachable_exc` in
-    `services/scheduler.py`) already means "never the chunk's fault, keep
+    `services/scheduler/`) already means "never the chunk's fault, keep
     retrying, back the engine's queue off" — exactly the behavior a VRAM
     wait needs (no chunk should ever burn `MAX_ATTEMPTS` just because
     another app is using the GPU), so this reuses that path unchanged
@@ -518,7 +518,7 @@ class EngineManager:
         instances, in "full" mode), so this needs to actually reach them.
         In practice a background instance never gets loaded in "balanced"
         mode to begin with (`Scheduler._instance_loop` never dispatches to
-        one there — see `services/scheduler.py`'s module docstring), so
+        one there — see `services/scheduler/__init__.py`'s docstring), so
         this mostly matters for a replica that was loaded while in "full"
         mode and is still warm when the user switches to "balanced" --
         exactly the case "balanced" (minimal footprint) needs to claw back.
@@ -877,7 +877,7 @@ class EngineManager:
         watchdog to eventually claw it back -- meanwhile doing nothing
         useful with that VRAM, since `Scheduler._instance_loop` never
         dispatches to a background instance in "balanced" mode at all (see
-        `services/scheduler.py`'s module docstring, `gpu_mode` paragraph).
+        `services/scheduler/__init__.py`'s docstring, `gpu_mode` paragraph).
         "balanced"'s whole point is minimal footprint, so it should reclaim
         that VRAM the moment the mode is actually chosen, exactly like
         "paused" does -- just scoped to non-reserved replicas (index != 0)

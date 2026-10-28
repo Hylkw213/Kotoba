@@ -385,7 +385,7 @@ async def _run_export(
 
         # Chunks a permanent (4xx) synthesis failure ruled out -- e.g. text
         # that normalizes to nothing (a lone "*" scene-break marker) trips
-        # the engine's "text must not be empty" 400. `services/scheduler.py`
+        # the engine's "text must not be empty" 400. `services/scheduler/`
         # already treats a permanent 4xx as "the input is the problem, can't
         # succeed" and gives up on that one chunk without failing the rest
         # of the document (see its `_run_job`/`httpx.HTTPStatusError`

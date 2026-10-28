@@ -1,0 +1,368 @@
+"""The `Scheduler` facade: owns the shared state and the public control API,
+and composes the queue selector, instance dispatcher, job runner and
+completion listeners (see the package docstring)."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections import deque
+from typing import Any, Awaitable, Callable
+
+import aiosqlite
+
+from app.models import normalize_gpu_mode
+from app.services import audio_store
+from app.services import scheduler as tunables  # tunables are read at call time
+from app.services.engines import EngineManager
+from app.services.events import EventBus
+from app.services.scheduler.completion import CompletionListeners, doc_fully_synthesized
+from app.services.scheduler.instance_loop import InstanceDispatcher
+from app.services.scheduler.job_runner import JobRunner, _duration_guard_degraded
+from app.services.scheduler.queue_selection import QueueSelector
+
+logger = logging.getLogger(__name__)
+
+
+class Scheduler:
+    def __init__(self, db: aiosqlite.Connection, bus: EventBus, engines: EngineManager) -> None:
+        self.db = db
+        self.bus = bus
+        self.engines = engines
+
+        # Dispatch tasks. `_tasks` holds each engine's RESERVED instance
+        # (replica 0) keyed by bare engine id; `_background_tasks` holds the
+        # other replicas keyed by instance id.
+        self._tasks: dict[str, asyncio.Task] = {}
+        self._background_tasks: dict[str, asyncio.Task] = {}
+        # Keyed by INSTANCE id (the bare engine id for replica 0).
+        self._wake: dict[str, asyncio.Event] = {}
+        self._reserved: dict[str, set[tuple]] = {}  # instance_id -> in-flight job keys
+        self._priority: dict[str, list[str]] = {}  # doc_id -> chunk_ids, most-recent-first
+        # doc_id -> time.monotonic() of the last priority()/resume(): the
+        # "currently playing" mark (see PLAYING_TTL_S).
+        self._playing: dict[str, float] = {}
+        self._active_order: list[str] = []  # doc_ids, most-recently-touched first
+        # doc_id -> the instance currently draining it as its claimed
+        # document. The only cross-instance coordination; always empty for
+        # a pool of 1.
+        self._claimed_docs: dict[str, str] = {}
+
+        self._queue = QueueSelector(
+            db, engines,
+            is_playing=self.is_playing,
+            priority=self._priority,
+            active_order=self._active_order,
+            claimed_docs=self._claimed_docs,
+        )
+        self._ready_cache = self._queue.ready_cache
+        self._dispatcher = InstanceDispatcher(self)
+        self._runner = JobRunner(self)
+        self._completion = CompletionListeners()
+
+        self._deleted_docs: set[str] = set()
+        self._stopping = False
+        # Per-instance dispatch backoff (see `note_engine_unreachable`).
+        self._engine_backoff_until: dict[str, float] = {}
+        self._engine_backoff_delay: dict[str, float] = {}
+        # Per-chunk re-arm bookkeeping, keyed by (doc_id, chunk_id,
+        # engine_id, voice_id, speed): rounds already spent, and the
+        # `time.monotonic()` deadline of the next re-arm. In-memory only;
+        # losing it on restart just resets a chunk's round count.
+        self._rearm_rounds: dict[tuple, int] = {}
+        self._rearm_next_at: dict[tuple, float] = {}
+        # `time.monotonic()` of each chunk that landed ready/degraded
+        # (backs `recent_chunk_rate`), and of the last such chunk per doc
+        # (backs `active_doc_ids`).
+        self._chunk_completions: deque[float] = deque(maxlen=64)
+        self._last_active: dict[str, float] = {}
+
+        # `EngineManager` calls this back when `engine_id`'s merged
+        # availability recovers from unreachable/error.
+        self.engines.add_recovery_listener(self.reset_failed_for_engine)
+
+    # -- lifecycle -----------------------------------------------------
+
+    async def start(self) -> None:
+        """Restores persisted `gpu_mode` and `vram_reserve_mb` (the engine
+        manager otherwise starts from its in-memory defaults on every
+        restart) and creates dispatch tasks for every engine already
+        referenced by a document. Reads the `settings` row directly since
+        `routers/settings.py` only runs in response to a request."""
+        cur = await self.db.execute("SELECT gpu_mode, vram_reserve_mb FROM settings WHERE id = 1")
+        row = await cur.fetchone()
+        if row is not None:
+            stored_mode = normalize_gpu_mode(row["gpu_mode"])
+            if stored_mode != self.engines.gpu_mode:
+                await self.engines.set_gpu_mode(stored_mode)
+        if row is not None and row["vram_reserve_mb"] != self.engines.vram_reserve_mb:
+            self.engines.set_vram_reserve_mb(row["vram_reserve_mb"])
+
+        cur = await self.db.execute("SELECT DISTINCT engine_id FROM documents WHERE engine_id IS NOT NULL")
+        for row in await cur.fetchall():
+            self._ensure_engine_task(row["engine_id"])
+
+    async def stop(self) -> None:
+        self._stopping = True
+        for ev in self._wake.values():
+            ev.set()
+        tasks = list(self._tasks.values()) + list(self._background_tasks.values())
+        for t in tasks:
+            t.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    # -- external API (called from routers) -----------------------------
+
+    def touch(self, doc_id: str) -> None:
+        """Marks `doc_id` as the most recently interacted-with document --
+        used to rank it above other open docs targeting the same engine."""
+        if doc_id in self._active_order:
+            self._active_order.remove(doc_id)
+        self._active_order.insert(0, doc_id)
+
+    def priority(self, doc_id: str, chunk_ids: list[str]) -> None:
+        # An explicit request must never be skipped because of a stale
+        # "already ready" memo (the file may be gone).
+        for cid in chunk_ids:
+            self.forget_chunk(doc_id, cid)
+        lst = self._priority.setdefault(doc_id, [])
+        for cid in reversed(chunk_ids):
+            if cid in lst:
+                lst.remove(cid)
+            lst.insert(0, cid)
+        self._playing[doc_id] = time.monotonic()
+        self.touch(doc_id)
+        self.retarget(doc_id)
+
+    def pause(self, doc_id: str) -> None:
+        """The client stopped playing `doc_id`: drop its playing mark. A doc
+        opted into background synthesis keeps going regardless."""
+        self._playing.pop(doc_id, None)
+
+    def resume(self, doc_id: str) -> None:
+        """The client started playing `doc_id`: mark it playing and wake its
+        engine."""
+        self._playing[doc_id] = time.monotonic()
+        self.touch(doc_id)
+        self.retarget(doc_id)
+
+    def is_playing(self, doc_id: str) -> bool:
+        """Whether `doc_id` currently holds an unexpired playing mark."""
+        at = self._playing.get(doc_id)
+        if at is None:
+            return False
+        if time.monotonic() - at > tunables.PLAYING_TTL_S:
+            self._playing.pop(doc_id, None)
+            return False
+        return True
+
+    def playing_doc_id(self) -> str | None:
+        """The doc being listened to right now, if any -- a *global* notion
+        (unlike the per-engine eligibility list), used for the generation
+        panel's `playing_doc_id`. Most recently touched first; falls back to
+        scanning `_playing` directly so a playing doc missing from
+        `_active_order` is never silently reported as "nothing playing"."""
+        for doc_id in self._active_order:
+            if self.is_playing(doc_id):
+                return doc_id
+        for doc_id in list(self._playing.keys()):
+            if self.is_playing(doc_id):
+                return doc_id
+        return None
+
+    def invalidate_doc(self, doc_id: str) -> None:
+        self._queue.invalidate_doc(doc_id)
+        self._priority.pop(doc_id, None)
+        if doc_id in self._active_order:
+            self._active_order.remove(doc_id)
+        self._rearm_rounds = {k: v for k, v in self._rearm_rounds.items() if k[0] != doc_id}
+        self._rearm_next_at = {k: v for k, v in self._rearm_next_at.items() if k[0] != doc_id}
+        self._last_active.pop(doc_id, None)
+
+    def _evict_deleted_docs(self) -> None:
+        """Caps `_deleted_docs` at 256 entries by evicting the oldest ones
+        that have no in-flight jobs."""
+        if len(self._deleted_docs) <= 256:
+            return
+        reserved_doc_ids: set[str] = set()
+        for reserved in self._reserved.values():
+            reserved_doc_ids.update(k[0] for k in reserved)
+        # Python sets keep insertion order, so this evicts oldest first.
+        to_evict = [doc_id for doc_id in self._deleted_docs if doc_id not in reserved_doc_ids]
+        for doc_id in to_evict:
+            if len(self._deleted_docs) <= 256:
+                break
+            self._deleted_docs.discard(doc_id)
+
+    def stop_document(self, doc_id: str) -> None:
+        """Marks a document as deleted so in-flight synthesis jobs discard
+        their results instead of writing to the deleted directory, and
+        clears its reservations and any instance claim on it."""
+        self._deleted_docs.add(doc_id)
+        self._playing.pop(doc_id, None)
+        self._evict_deleted_docs()
+        self.invalidate_doc(doc_id)
+        for reserved in self._reserved.values():
+            reserved -= {k for k in reserved if k[0] == doc_id}
+        self._claimed_docs.pop(doc_id, None)
+
+    def resume_document(self, doc_id: str) -> None:
+        """Reverses `stop_document`'s deletion mark for a document that was
+        only paused. `POST .../reextract` calls `stop_document` first so
+        in-flight jobs don't race the rewrite of `chunks.json` / `text.json`,
+        then this once the new files are in place. Invalidates the caches
+        again, since anything that queried the doc while it was paused may
+        have repopulated them from the old files."""
+        self._deleted_docs.discard(doc_id)
+        self.invalidate_doc(doc_id)
+        self.retarget(doc_id)
+
+    def forget_chunk(self, doc_id: str, chunk_id: str) -> None:
+        """Drops the ready memo for one chunk so it is re-synthesized if
+        requested again (cached audio deleted manually or by prune)."""
+        self._queue.forget_chunk(doc_id, chunk_id)
+
+    def _cached_ready(self, key: tuple) -> bool:
+        return self._queue.cached_ready(key)
+
+    async def rearm_failed_for_priority(
+        self, doc_id: str, chunk_ids: list[str], engine_id: str, voice_id: str, speed: float = audio_store.BASE_SPEED
+    ) -> int:
+        return await self._runner.rearm_failed_for_priority(doc_id, chunk_ids, engine_id, voice_id, speed)
+
+    async def reset_failed_for_engine(self, engine_id: str) -> None:
+        await self._runner.reset_failed_for_engine(engine_id)
+
+    def transient_retry_after_s(
+        self, doc_id: str, chunk_id: str, engine_id: str, voice_id: str, speed: float
+    ) -> int:
+        return self._runner.transient_retry_after_s(doc_id, chunk_id, engine_id, voice_id, speed)
+
+    async def _maybe_rearm_transient_failures(self, engine_id: str) -> bool:
+        return await self._runner.maybe_rearm_transient_failures(engine_id)
+
+    def retarget(self, doc_id: str) -> None:
+        """Called after a settings change (or priority/resume): ensures the
+        target engine's worker tasks exist and wakes them so the change
+        takes effect within one in-flight chunk."""
+        asyncio.ensure_future(self._retarget_async(doc_id))
+
+    async def _retarget_async(self, doc_id: str) -> None:
+        cur = await self.db.execute("SELECT engine_id FROM documents WHERE id = ?", (doc_id,))
+        row = await cur.fetchone()
+        if row is None or row["engine_id"] is None:
+            return
+        self._ensure_engine_task(row["engine_id"])
+        self._wake_engine(row["engine_id"])
+
+    # -- dispatch (see instance_loop.InstanceDispatcher) -----------------
+
+    def _ensure_engine_task(self, engine_id: str) -> None:
+        self._dispatcher.ensure_engine_task(engine_id)
+
+    def _wake_instance(self, instance_id: str) -> None:
+        self._dispatcher.wake_instance(instance_id)
+
+    def _wake_engine(self, engine_id: str) -> None:
+        self._dispatcher.wake_engine(engine_id)
+
+    def wake_all_engines(self) -> None:
+        """Wakes every existing instance loop, reserved and background, for
+        every engine. `PUT /api/settings` calls it after a `gpu_mode` change
+        so the new mode takes effect within one tick. A no-op for an engine
+        with no task yet; `retarget()` creates one on demand."""
+        self._dispatcher.wake_all()
+
+    def _release_claim(self, doc_id: str, instance_id: str) -> None:
+        self._dispatcher.release_claim(doc_id, instance_id)
+
+    async def _claim_next_document(self, engine_id: str, instance_id: str) -> str | None:
+        return await self._dispatcher.claim_next_document(engine_id, instance_id)
+
+    def _note_engine_unreachable(self, instance_id: str) -> None:
+        self._dispatcher.note_engine_unreachable(instance_id)
+
+    async def _instance_loop(self, engine_id: str, instance_id: str) -> None:
+        await self._dispatcher.run(engine_id, instance_id)
+
+    # -- queue (see queue_selection.QueueSelector) -----------------------
+
+    async def _next_job(
+        self,
+        instance_id: str,
+        reserved: set[tuple],
+        *,
+        assigned_doc_id: str | None = None,
+        priority_position_only: bool = False,
+    ) -> dict[str, Any] | None:
+        return await self._queue.next_job(
+            instance_id, reserved,
+            assigned_doc_id=assigned_doc_id, priority_position_only=priority_position_only,
+        )
+
+    async def _balanced_fill_limit(self, engine_id: str, doc: aiosqlite.Row, pos_index0: int) -> int | None:
+        return await self._queue.balanced_fill_limit(engine_id, doc, pos_index0)
+
+    # -- running a job and completion (see job_runner, completion) ------------
+
+    @staticmethod
+    def _guard_degraded(text: str, duration_s: float) -> bool:
+        return _duration_guard_degraded(text, duration_s)
+
+    async def _run_job(self, instance_id: str, job: dict[str, Any], reserved: set[tuple]) -> None:
+        await self._runner.run_job(instance_id, job, reserved)
+
+    def add_completion_listener(self, cb: Callable[[str], Awaitable[None]]) -> None:
+        """Registers `cb` to be awaited the moment a *queued* document's own
+        (engine, voice, speed) has no non-ready chunk left. Wired in
+        `app/main.py`'s lifespan to `services/generation.py::
+        handle_doc_complete`, which dequeues the document and publishes the
+        panel's SSE event."""
+        self._completion.add(cb)
+
+    async def _doc_fully_synthesized(self, doc_id: str, engine_id: str, voice_id: str) -> bool:
+        chunks, _block_kind = self._queue.load_doc_data(doc_id)
+        return await doc_fully_synthesized(self.db, chunks, doc_id, engine_id, voice_id)
+
+    async def _notify_doc_complete(self, doc_id: str) -> None:
+        await self._completion.notify(doc_id)
+
+    # -- observed state, for the generation panel --------------------------
+
+    def active_doc_ids(self) -> set[str]:
+        """The doc_ids the scheduler is ACTUALLY synthesizing for right now,
+        or was within the last `ACTIVE_DOC_GRACE_S` seconds -- the observed
+        ground truth behind `services/generation.py::queue_state`'s per-item
+        `state`, rather than a guess from queue position.
+
+        `_reserved`'s in-flight keys are the answer for this instant; the
+        `_last_active` grace window bridges the gap between one chunk's
+        reservation being released and the next being made.
+
+        Returns an empty set outright while paused or under vram_pressure
+        (the conditions that stop dispatch), so a queue slot never reads
+        "generating" after dispatch has actually stopped."""
+        if self.engines.gpu_mode == "paused" or self.engines.vram_pressure:
+            return set()
+        now = time.monotonic()
+        active = {key[0] for reserved in self._reserved.values() for key in reserved}
+        active |= {doc_id for doc_id, at in self._last_active.items() if now - at <= tunables.ACTIVE_DOC_GRACE_S}
+        return active
+
+    def recent_chunk_rate(self) -> float | None:
+        """Chunks/second over the rolling `_chunk_completions` window, for
+        the panel's ETA. None -- never a fabricated number -- when there are
+        fewer than `MIN_RATE_SAMPLES` completions, the newest is older than
+        `RATE_STALE_S`, or all samples landed at the same instant."""
+        if len(self._chunk_completions) < tunables.MIN_RATE_SAMPLES:
+            return None
+        now = time.monotonic()
+        newest = self._chunk_completions[-1]
+        if now - newest > tunables.RATE_STALE_S:
+            return None
+        elapsed = newest - self._chunk_completions[0]
+        if elapsed <= 0:
+            return None
+        return (len(self._chunk_completions) - 1) / elapsed

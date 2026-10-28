@@ -1,0 +1,325 @@
+"""Per-instance dispatch: one loop per engine-pool instance, document
+claiming, dispatch backoff and wake events. See the package docstring for
+the reserved / background role split.
+
+`InstanceDispatcher` operates on state owned by the `Scheduler` (`_tasks`,
+`_background_tasks`, `_wake`, `_reserved`, `_claimed_docs`, the backoff
+maps), all keyed by instance id. It calls back through the scheduler for
+`_next_job`, `_claim_next_document`, `_run_job` and the re-arm sweep.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from typing import TYPE_CHECKING
+
+from app.services import scheduler as tunables  # tunables are read at call time
+
+if TYPE_CHECKING:
+    from app.services.scheduler.core import Scheduler
+
+logger = logging.getLogger(__name__)
+
+
+async def _wait_for_wake(wake: asyncio.Event, timeout: float) -> None:
+    """Clears `wake`, then sleeps until it is set or `timeout` passes."""
+    wake.clear()
+    try:
+        await asyncio.wait_for(wake.wait(), timeout=timeout)
+    except asyncio.TimeoutError:
+        pass
+
+
+class InstanceDispatcher:
+    def __init__(self, sched: Scheduler) -> None:
+        self._s = sched
+
+    # -- tasks, pool shape, wake events --------------------------------------
+
+    def ensure_engine_task(self, engine_id: str) -> None:
+        """Ensures the RESERVED instance's task exists (keyed by the bare
+        engine id in `_tasks`) and, for a pool-backed engine, one background
+        task per additional replica in `configs[engine_id].replica_urls`
+        (keyed by instance id in `_background_tasks`). Pool membership is
+        static config; which instances are currently usable is each loop's
+        own business (backoff + claim release)."""
+        s = self._s
+        if s._stopping:
+            return
+        task = s._tasks.get(engine_id)
+        if task is None or task.done():
+            s._wake.setdefault(engine_id, asyncio.Event())
+            s._reserved.setdefault(engine_id, set())
+            s._tasks[engine_id] = asyncio.create_task(s._instance_loop(engine_id, engine_id))
+
+        cfg = s.engines.configs.get(engine_id)
+        if cfg is None:
+            return
+        for i in range(1, 1 + len(cfg.replica_urls)):
+            instance_id = f"{engine_id}#{i}"
+            bg_task = s._background_tasks.get(instance_id)
+            if bg_task is None or bg_task.done():
+                s._wake.setdefault(instance_id, asyncio.Event())
+                s._reserved.setdefault(instance_id, set())
+                s._background_tasks[instance_id] = asyncio.create_task(
+                    s._instance_loop(engine_id, instance_id)
+                )
+
+    def instance_ids_for_engine(self, engine_id: str) -> list[str]:
+        """Every instance id in `engine_id`'s pool (itself for replica 0,
+        `f"{engine_id}#i"` per `replica_urls` entry). Reads the static
+        config, not `list_instances()` (which does a live status refresh)."""
+        cfg = self._s.engines.configs.get(engine_id)
+        if cfg is None:
+            return [engine_id]
+        return [engine_id] + [f"{engine_id}#{i}" for i in range(1, 1 + len(cfg.replica_urls))]
+
+    def pool_size(self, engine_id: str) -> int:
+        """1 + the number of configured `replica_urls` (static config, not a
+        live availability count). Falls back to 1 for an unknown engine."""
+        cfg = self._s.engines.configs.get(engine_id)
+        return 1 + len(cfg.replica_urls) if cfg is not None else 1
+
+    def wake_instance(self, instance_id: str) -> None:
+        ev = self._s._wake.get(instance_id)
+        if ev is not None:
+            ev.set()
+
+    def wake_engine(self, engine_id: str) -> None:
+        """Wakes every instance loop of `engine_id`. The reserved instance
+        is the one priority/position work must interrupt promptly; waking
+        the background instances is a cheap no-op when they have nothing
+        new, and matters for a `gpu_mode` flip (they must release or start
+        claiming without waiting out `IDLE_POLL_S`)."""
+        for instance_id in self.instance_ids_for_engine(engine_id):
+            self.wake_instance(instance_id)
+
+    def wake_all(self) -> None:
+        """Wakes every existing instance loop task, for every engine."""
+        for instance_id in list(self._s._wake.keys()):
+            self.wake_instance(instance_id)
+
+    # -- claiming ---------------------------------------------------------------
+
+    def release_claim(self, doc_id: str, instance_id: str) -> None:
+        """Releases `instance_id`'s claim on `doc_id`. Guarded on the
+        instance actually holding the claim, so a stale or duplicate release
+        can never steal back a claim another instance has since taken."""
+        s = self._s
+        if s._claimed_docs.get(doc_id) == instance_id:
+            del s._claimed_docs[doc_id]
+
+    async def claim_next_document(self, engine_id: str, instance_id: str) -> str | None:
+        """Assigns the next unclaimed queued document (`background_synthesis=1`
+        and NOT currently playing: a playing doc belongs to the reserved
+        instance's priority/position handling) to `instance_id`, in
+        `doc_rank_key` queue order. Documents claimed by another instance are
+        skipped. Returns `None`, leaving the instance idle, when every
+        eligible document is claimed or there are none."""
+        s = self._s
+        docs = await s._queue.docs_for_engine(engine_id)
+        queued = [d for d in docs if d["background_synthesis"] and not s.is_playing(d["id"])]
+        queued.sort(key=s._queue.doc_rank_key)
+        for doc in queued:
+            doc_id = doc["id"]
+            if doc_id in s._claimed_docs:
+                continue
+            s._claimed_docs[doc_id] = instance_id
+            logger.debug("instance %r claimed queued document %r", instance_id, doc_id)
+            return doc_id
+        return None
+
+    # -- backoff ------------------------------------------------------------------
+
+    def note_engine_unreachable(self, instance_id: str) -> None:
+        """Advances `instance_id`'s dispatch backoff (capped exponential,
+        `ENGINE_BACKOFF_BASE_S` doubling up to `ENGINE_BACKOFF_CAP_S`) so the
+        loop stops hammering a down, erroring or VRAM-evicted replica. Keyed
+        by instance: one replica backing off never blocks a sibling. Cleared
+        by `reset_failed_for_engine` when the engine reads reachable again."""
+        s = self._s
+        prev_delay = s._engine_backoff_delay.get(instance_id)
+        delay = min(prev_delay * 2, tunables.ENGINE_BACKOFF_CAP_S) if prev_delay else tunables.ENGINE_BACKOFF_BASE_S
+        s._engine_backoff_delay[instance_id] = delay
+        s._engine_backoff_until[instance_id] = time.monotonic() + delay
+        logger.warning(
+            "instance %r unreachable/erroring; backing off its synthesis queue for %.1fs", instance_id, delay
+        )
+
+    # -- the loop -----------------------------------------------------------------
+
+    async def run(self, engine_id: str, instance_id: str) -> None:
+        """One dispatch loop per pool instance. `instance_id == engine_id` is
+        the reserved instance (replica 0); that is the only thing
+        distinguishing the roles, everything else is shared machinery.
+
+        An instance that backs off (unreachable, or a VRAM-governor eviction
+        surfacing as a failed acquire/synthesize) releases its claim
+        IMMEDIATELY, before waiting out the backoff, so the document goes to
+        a live instance (or back to the reserved instance's own fallback)
+        instead of sitting frozen behind a dead replica's timer."""
+        s = self._s
+        is_reserved = instance_id == engine_id
+        pool_size = self.pool_size(engine_id)
+        concurrency = tunables.ENGINE_CONCURRENCY.get(engine_id, tunables.DEFAULT_CONCURRENCY)
+        wake = s._wake[instance_id]
+        reserved = s._reserved[instance_id]
+        inflight: set[asyncio.Task] = set()
+        # The document this instance owns via `_claimed_docs`. Background
+        # instances always claim; the reserved instance only when
+        # `pool_size > 1` and it falls back to background work. In a pool of
+        # 1 it never claims: the whole-queue path covers every queued doc.
+        assigned_doc_id: str | None = None
+
+        def release() -> None:
+            nonlocal assigned_doc_id
+            if assigned_doc_id is not None:
+                s._release_claim(assigned_doc_id, instance_id)
+                assigned_doc_id = None
+
+        def dispatch_gated() -> bool:
+            # Same gate as `QueueSelector.next_job`'s top: no background work
+            # in "paused" / "balanced" mode or under VRAM pressure.
+            return s.engines.gpu_mode in ("paused", "balanced") or s.engines.vram_pressure
+
+        try:
+            while not s._stopping:
+                # While backed off, dispatch nothing new to this instance;
+                # wait out the delay (or an early wake, e.g. recovery
+                # clearing it). In-flight jobs are still awaited below.
+                backoff_remaining = s._engine_backoff_until.get(instance_id, 0.0) - time.monotonic()
+                if backoff_remaining > 0 and not inflight:
+                    release()
+                    await _wait_for_wake(wake, min(tunables.IDLE_POLL_S, backoff_remaining))
+                    continue
+
+                if not is_reserved:
+                    # A background instance does no work outside "full" mode:
+                    # "balanced" caps the app to the playing doc's buffered
+                    # forward-fill, and speculative queue draining is exactly
+                    # what it opts out of.
+                    if dispatch_gated():
+                        release()
+                        await _wait_for_wake(wake, tunables.IDLE_POLL_S)
+                        continue
+                    if assigned_doc_id is not None and s.is_playing(assigned_doc_id):
+                        # The user started listening to the claimed doc: hand
+                        # it back to the reserved instance's priority/position
+                        # handling instead of racing it.
+                        release()
+                    if assigned_doc_id is None:
+                        assigned_doc_id = await s._claim_next_document(engine_id, instance_id)
+                elif pool_size > 1 and assigned_doc_id is not None:
+                    # The reserved instance's own claimed fallback: hand back
+                    # a doc that started playing, and release on a
+                    # mode/pressure change rather than hold a claim that
+                    # dispatch refuses to touch anyway.
+                    if s.is_playing(assigned_doc_id) or dispatch_gated():
+                        release()
+
+                while (
+                    len(inflight) < concurrency
+                    and s._engine_backoff_until.get(instance_id, 0.0) <= time.monotonic()
+                ):
+                    if is_reserved:
+                        # Priority + position first, always. In a pool of 1,
+                        # `priority_position_only=False` gives the plain
+                        # whole-queue single-stream algorithm. In a larger
+                        # pool the reserved instance's background help goes
+                        # through the same claim protocol as every other
+                        # instance, so it never dispatches a chunk a
+                        # background instance is already draining.
+                        job = await s._next_job(
+                            instance_id, reserved, priority_position_only=pool_size > 1
+                        )
+                        # Don't spend a `_claim_next_document` round trip (or
+                        # hold a claim) in modes where it could never dispatch.
+                        if (
+                            job is None
+                            and pool_size > 1
+                            and s.engines.gpu_mode not in ("paused", "balanced")
+                            and not s.engines.vram_pressure
+                        ):
+                            if assigned_doc_id is None:
+                                assigned_doc_id = await s._claim_next_document(engine_id, instance_id)
+                            if assigned_doc_id is not None:
+                                # Re-check `is_playing` on EVERY slot: this
+                                # inner loop can dispatch up to `concurrency`
+                                # chunks without returning to the checks
+                                # above, and a priority request landing
+                                # mid-batch would otherwise let this instance
+                                # keep serving position-unaware backlog chunks
+                                # of a doc the reserved instance's position
+                                # pass is now serving, with neither `reserved`
+                                # set aware of the other.
+                                if s.is_playing(assigned_doc_id):
+                                    release()
+                                else:
+                                    job = await s._next_job(
+                                        instance_id, reserved, assigned_doc_id=assigned_doc_id
+                                    )
+                    else:
+                        if assigned_doc_id is None:
+                            break  # nothing claimed -- nothing to dispatch this tick
+                        if s.is_playing(assigned_doc_id):
+                            # Same mid-batch hand-back as above. `break`:
+                            # only the outer loop advances the claim, so
+                            # nothing more can be dispatched this batch.
+                            release()
+                            break
+                        job = await s._next_job(instance_id, reserved, assigned_doc_id=assigned_doc_id)
+                    if job is None:
+                        break
+                    reserved.add(job["key"])
+                    inflight.add(asyncio.create_task(s._run_job(instance_id, job, reserved)))
+
+                if not inflight:
+                    if assigned_doc_id is not None:
+                        # Nothing left to dispatch for the claimed doc and
+                        # nothing in flight for it: it is done, or stuck on a
+                        # permanently failed chunk that `next_job` will never
+                        # re-offer. Release so the slot frees up. The wait
+                        # matters: a stuck doc (still queued, so no completion
+                        # listener fires) stays the top-ranked candidate and
+                        # would otherwise be re-claimed and re-released on
+                        # every event-loop tick, hammering the DB.
+                        release()
+                        await _wait_for_wake(wake, tunables.IDLE_POLL_S)
+                        continue
+                    if is_reserved and await s._maybe_rearm_transient_failures(engine_id):
+                        # Something just returned to `pending`: dispatch
+                        # immediately. Only the reserved instance sweeps,
+                        # since the rows are keyed by engine id, not instance.
+                        continue
+                    await _wait_for_wake(wake, tunables.IDLE_POLL_S)
+                    continue
+
+                done, pending = await asyncio.wait(
+                    inflight, timeout=tunables.IDLE_POLL_S, return_when=asyncio.FIRST_COMPLETED
+                )
+                inflight = pending
+                for t in done:
+                    exc = t.exception()
+                    if exc:
+                        logger.exception("scheduler job failed", exc_info=exc)
+        except asyncio.CancelledError:
+            for t in inflight:
+                t.cancel()
+            release()
+            raise
+        except Exception:
+            # Any other exception would kill the task and leave
+            # `_claimed_docs[doc_id]` pointing at a dead instance, making
+            # that document permanently unclaimable. Release the claim, then
+            # re-raise so the crash stays visible. In-flight jobs are NOT
+            # cancelled: they are independent tasks past dispatch, and
+            # discarding in-progress synthesis because this loop's
+            # bookkeeping crashed would be worse.
+            logger.exception(
+                "instance %r dispatch loop crashed; releasing its claim (if any) so the queue isn't stalled",
+                instance_id,
+            )
+            release()
+            raise

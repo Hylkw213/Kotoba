@@ -1,0 +1,541 @@
+"""Queue derivation: which chunk should an instance synthesize next?
+
+`QueueSelector` answers that from the database, the on-disk audio cache and
+a handful of in-memory structures, with every dependency passed in
+explicitly so it can be exercised without a running `Scheduler`:
+
+- `db`, `engines`: the documents table and `gpu_mode` / `vram_pressure`.
+- `is_playing(doc_id)`: owns the clock and the playing marks.
+- `priority`, `active_order`, `claimed_docs`: mutable containers owned by
+  the caller and shared by reference (explicit priority lists, touch
+  recency, doc id -> claiming instance id).
+- `status_fn`: `audio_store.status`-compatible; defaults to resolving
+  `audio_store.status` at call time.
+
+Candidates are generated in exactly ascending priority order and the first
+*eligible* one (not reserved, not failed, not ready) wins, so a chunk ranked
+worse than the winner is never visited. See the package docstring for the
+tier order.
+"""
+
+from __future__ import annotations
+
+import json
+from bisect import bisect_left
+from typing import Any, Callable
+
+import aiosqlite
+
+from app.config import get_docs_dir
+from app.services import audio_store, chunk_store
+from app.services import scheduler as tunables  # tunables are read at call time
+from app.services.engines import EngineManager
+
+
+class _ReadyCache:
+    """Set-like memo of job keys `(doc_id, chunk_id, engine, voice, speed)`
+    already confirmed `ready`, bucketed by doc id so dropping a document
+    (or one chunk of it) is O(that doc) instead of rebuilding the whole
+    set."""
+
+    def __init__(self) -> None:
+        self._by_doc: dict[str, set[tuple]] = {}
+
+    def add(self, key: tuple) -> None:
+        self._by_doc.setdefault(key[0], set()).add(key)
+
+    def __contains__(self, key: object) -> bool:
+        bucket = self._by_doc.get(key[0]) if isinstance(key, tuple) and key else None
+        return bucket is not None and key in bucket
+
+    def __len__(self) -> int:
+        return sum(len(b) for b in self._by_doc.values())
+
+    def discard(self, key: tuple) -> None:
+        bucket = self._by_doc.get(key[0])
+        if bucket:
+            bucket.discard(key)
+
+    def discard_doc(self, doc_id: str) -> None:
+        self._by_doc.pop(doc_id, None)
+
+    def discard_chunk(self, doc_id: str, chunk_id: str) -> None:
+        bucket = self._by_doc.get(doc_id)
+        if bucket:
+            bucket.difference_update({k for k in bucket if k[1] == chunk_id})
+
+
+class QueueSelector:
+    def __init__(
+        self,
+        db: aiosqlite.Connection,
+        engines: EngineManager,
+        *,
+        is_playing: Callable[[str], bool],
+        priority: dict[str, list[str]],
+        active_order: list[str],
+        claimed_docs: dict[str, str],
+        status_fn: Callable[..., str] | None = None,
+    ) -> None:
+        self.db = db
+        self.engines = engines
+        self._is_playing = is_playing
+        self._priority = priority
+        self._active_order = active_order
+        self._claimed_docs = claimed_docs
+        self._status_fn = status_fn
+
+        # doc_id -> (chunks ascending by index, block id -> block kind).
+        self.doc_cache: dict[str, tuple[list[dict[str, Any]], dict[str, str]]] = {}
+        # chunk id -> chunk, built only for docs with a live priority list.
+        self._chunk_by_id_cache: dict[str, dict[str, dict[str, Any]]] = {}
+        # Job keys already confirmed `ready`: avoids a disk stat + sidecar
+        # parse per ready chunk on every dispatch call.
+        self.ready_cache = _ReadyCache()
+        # `gpu_mode="balanced"`: docs whose buffer fell below
+        # `BALANCED_REFILL_BELOW_S` and are refilling to `BALANCED_BUFFER_S`.
+        self.balanced_refilling: set[str] = set()
+
+    def _status(self, chunk: dict[str, Any], doc_id: str, engine_id: str, voice_id: str, speed: float) -> str:
+        fn = self._status_fn or audio_store.status
+        return fn(chunk, doc_id, engine_id, voice_id, speed)
+
+    # -- caches ----------------------------------------------------------
+
+    def invalidate_doc(self, doc_id: str) -> None:
+        """Drops everything cached about `doc_id` (chunk list, ready memo,
+        balanced-refill state)."""
+        self.doc_cache.pop(doc_id, None)
+        self._chunk_by_id_cache.pop(doc_id, None)
+        self.ready_cache.discard_doc(doc_id)
+        self.balanced_refilling.discard(doc_id)
+        chunk_store.invalidate(doc_id)
+
+    def forget_chunk(self, doc_id: str, chunk_id: str) -> None:
+        """Drops the ready memo for one chunk so it is re-verified (and
+        re-synthesized if its audio is gone)."""
+        self.ready_cache.discard_chunk(doc_id, chunk_id)
+
+    def cached_ready(self, key: tuple) -> bool:
+        """`key in ready_cache`, self-healing: a memoized-ready chunk whose
+        `.opus` file has vanished (cache cleared, pruned, deleted by hand)
+        is dropped from the memo and reported not-ready, so it gets
+        re-synthesized instead of being skipped forever."""
+        if key not in self.ready_cache:
+            return False
+        doc_id, chunk_id, engine_id, voice_id, speed = key
+        if audio_store.opus_path(doc_id, engine_id, voice_id, speed, chunk_id).exists():
+            return True
+        self.ready_cache.discard(key)
+        return False
+
+    def load_doc_data(self, doc_id: str) -> tuple[list[dict[str, Any]], dict[str, str]]:
+        cached = self.doc_cache.get(doc_id)
+        if cached is not None:
+            return cached
+        text_path = get_docs_dir() / doc_id / "text.json"
+        try:
+            chunks = chunk_store.load_chunks_sync(doc_id)
+        except FileNotFoundError:
+            return [], {}
+        # The position candidate generator binary-searches by `index` and
+        # relies on ascending order; textpipe writes it that way, but guard
+        # against a chunks.json that doesn't.
+        if chunks and any(chunks[i]["index"] > chunks[i + 1]["index"] for i in range(len(chunks) - 1)):
+            chunks = sorted(chunks, key=lambda c: c["index"])
+        block_kind: dict[str, str] = {}
+        if text_path.exists():
+            text_doc = json.loads(text_path.read_text(encoding="utf-8"))
+            for b in text_doc.get("blocks", []):
+                block_kind[b["id"]] = b["kind"]
+        result = (chunks, block_kind)
+        self.doc_cache[doc_id] = result
+        return result
+
+    def chunk_by_id(self, doc_id: str) -> dict[str, dict[str, Any]]:
+        """Memoized `chunk_id -> chunk`, so resolving a handful of explicit
+        priority ids never scans a huge chunk list."""
+        cached = self._chunk_by_id_cache.get(doc_id)
+        if cached is not None:
+            return cached
+        chunks, _block_kind = self.load_doc_data(doc_id)
+        result = {c["id"]: c for c in chunks}
+        self._chunk_by_id_cache[doc_id] = result
+        return result
+
+    # -- documents and ranking --------------------------------------------
+
+    @staticmethod
+    def position_index(position_sentence_id: str | None, chunks: list[dict[str, Any]]) -> int:
+        if not position_sentence_id:
+            return 0
+        for c in chunks:
+            if position_sentence_id in c.get("sentence_ids", ()):
+                return c["index"]
+        return 0
+
+    @staticmethod
+    def is_skipped(chunk: dict[str, Any], block_kind: dict[str, str], doc_row: aiosqlite.Row) -> bool:
+        kind = block_kind.get(chunk["block_id"])
+        if kind == "caption":
+            return bool(doc_row["skip_captions"])
+        if kind == "footnote":
+            return bool(doc_row["skip_footnotes"])
+        if kind == "metadata":
+            return bool(doc_row["skip_front_matter"])
+        if kind == "table":
+            return bool(doc_row["skip_tables"])
+        return False
+
+    def doc_rank_key(self, doc: aiosqlite.Row) -> tuple[int, int]:
+        """Where `doc` sits in the per-engine dispatch order. Every doc
+        reaching here is playing, queued, or both, so there are two tiers:
+
+          (0, active_rank): currently playing -- never let the queue starve
+              what the user is listening to. Several playing docs break
+              ties by `active_order` (most recently touched first).
+          (1, queue_position): queued (`documents.background_synthesis = 1`)
+              and not playing, ordered by `documents.queue_position`
+              ascending (explicit user intent, not touch recency). A queued
+              doc missing its position sorts last rather than crashing
+              dispatch.
+        """
+        doc_id = doc["id"]
+        if self._is_playing(doc_id):
+            try:
+                active_rank = self._active_order.index(doc_id)
+            except ValueError:
+                active_rank = 10**9
+            return (0, active_rank)
+        queue_position = doc["queue_position"]
+        return (1, queue_position if queue_position is not None else 10**9)
+
+    async def docs_for_engine(self, engine_id: str) -> list[aiosqlite.Row]:
+        """The docs this engine may synthesize for right now: those opted
+        into background synthesis plus whichever are playing. Soft-deleted
+        docs (`deleted_at` set) are excluded outright."""
+        cur = await self.db.execute(
+            "SELECT * FROM documents WHERE engine_id = ? AND voice_id IS NOT NULL AND deleted_at IS NULL",
+            (engine_id,),
+        )
+        rows = await cur.fetchall()
+        return [r for r in rows if r["background_synthesis"] or self._is_playing(r["id"])]
+
+    async def failed_chunk_ids(self, doc_id: str, engine_id: str, voice_id: str, speed: float) -> set[str]:
+        """Chunks that gave up (`failed`). `audio_store.status` only reports
+        ready/pending from files on disk, so without this a permanently
+        failed chunk would be reselected forever."""
+        cur = await self.db.execute(
+            "SELECT chunk_id FROM chunk_audio WHERE doc_id=? AND engine_id=? AND voice_id=? AND speed=? "
+            "AND status='failed'",
+            (doc_id, engine_id, voice_id, speed),
+        )
+        return {r["chunk_id"] for r in await cur.fetchall()}
+
+    # -- tier candidate generators ----------------------------------------
+    #
+    # Each yields `(doc, chunk)` pairs in ascending-priority order, and
+    # `first_eligible` returns the first usable one:
+    #
+    #   explicit priority, any doc, in `priority`'s own order
+    #   position forward-fill of `docs[0]` only, ascending index
+    #   then for each doc in `doc_rank_key` order: that doc's backlog
+    #       (docs[0]: only what is BEHIND its reading position), followed
+    #       by that SAME doc's skippable-and-currently-skipped chunks,
+    #       before the next doc starts.
+    #
+    # In `gpu_mode="balanced"` the backlog/skipped passes are dead and the
+    # position pass runs only for a docs[0] that is playing, up to
+    # `balanced_fill_limit`. A claimed document (see `next_job_for_claimed_doc`)
+    # reuses the same per-document building blocks.
+
+    def priority_candidates(self, docs: list[aiosqlite.Row]):
+        for doc in docs:
+            doc_id = doc["id"]
+            pri_list = self._priority.get(doc_id, [])
+            if not pri_list:
+                continue
+            chunk_by_id = self.chunk_by_id(doc_id)
+            for chunk_id in pri_list:  # most-recent-first == ascending priority
+                chunk = chunk_by_id.get(chunk_id)
+                if chunk is not None:
+                    yield doc, chunk
+
+    def position_candidates(self, docs: list[aiosqlite.Row], limit: int | None, pos_index0: int | None):
+        """`docs[0]` only: forward-fill from the reading position, ascending
+        index, stopping before chunk index `limit` if given (the balanced
+        buffer)."""
+        if not docs or pos_index0 is None:
+            return
+        doc = docs[0]
+        chunks, block_kind = self.load_doc_data(doc["id"])
+        if not chunks:
+            return
+        pri_list = self._priority.get(doc["id"], [])
+        start = bisect_left(chunks, pos_index0, key=lambda c: c["index"])
+        for chunk in chunks[start:]:
+            if limit is not None and chunk["index"] >= limit:
+                break  # ascending by index: nothing past here can qualify
+            if chunk["id"] in pri_list:
+                continue  # explicit priority takes it
+            if self.is_skipped(chunk, block_kind, doc):
+                continue  # the skipped pass takes it
+            yield doc, chunk
+
+    def skipped_candidates(self, doc: aiosqlite.Row):
+        """`doc`'s skippable-and-currently-skipped chunks: deprioritized to
+        the end of THIS doc's queue, not excluded."""
+        doc_id = doc["id"]
+        chunks, block_kind = self.load_doc_data(doc_id)
+        if not chunks:
+            return
+        pri_list = self._priority.get(doc_id, [])
+        for chunk in chunks:
+            if chunk["id"] in pri_list:
+                continue
+            if self.is_skipped(chunk, block_kind, doc):
+                yield doc, chunk
+
+    def backlog_candidates(self, doc: aiosqlite.Row, pos_index0: int | None):
+        """`doc`'s non-priority, non-skipped chunks. `pos_index0` is passed
+        (non-None) only for `docs[0]`: chunks at/after the reading position
+        belong to the position pass, so they are excluded to avoid yielding
+        them twice."""
+        doc_id = doc["id"]
+        chunks, block_kind = self.load_doc_data(doc_id)
+        if not chunks:
+            return
+        pri_list = self._priority.get(doc_id, [])
+        for chunk in chunks:
+            if chunk["id"] in pri_list:
+                continue
+            if self.is_skipped(chunk, block_kind, doc):
+                continue  # this doc's skipped pass takes it
+            if pos_index0 is not None and chunk["index"] >= pos_index0:
+                continue  # the position pass takes it
+            yield doc, chunk
+
+    # -- picking the next job ----------------------------------------------
+
+    async def next_job(
+        self,
+        instance_id: str,
+        reserved: set[tuple],
+        *,
+        assigned_doc_id: str | None = None,
+        priority_position_only: bool = False,
+    ) -> dict[str, Any] | None:
+        """The next job for `instance_id` (a bare engine id for replica 0,
+        `f"{engine_id}#N"` otherwise; the logical engine id, which every DB
+        row and `audio_store` call keys on, is the part before `#`).
+
+        Two mutually exclusive shapes, selected by `assigned_doc_id`:
+
+        - `assigned_doc_id` given (a background instance, or the reserved
+          instance's claimed fallback): drain only that document, via
+          `next_job_for_claimed_doc`. No position forward-fill.
+        - `assigned_doc_id=None`: the whole-eligible-queue algorithm, with
+          documents claimed by a DIFFERENT instance excluded before
+          ranking. With nothing claimed (a pool of 1) this is the plain
+          single-stream algorithm. `priority_position_only=True` (the
+          reserved instance in a pool larger than 1) stops after the
+          priority and position passes; its background fallback goes
+          through claiming instead, so it never dispatches a chunk a
+          background instance is already draining.
+        """
+        engine_id = instance_id.split("#", 1)[0]
+        gpu_mode = self.engines.gpu_mode
+        if gpu_mode == "paused":
+            return None
+        # The VRAM governor's "another process alone exceeds the budget"
+        # flag gates dispatch like "paused", without touching `gpu_mode`.
+        if self.engines.vram_pressure:
+            return None
+
+        if assigned_doc_id is not None:
+            # "balanced" never does claimed/background work.
+            if gpu_mode == "balanced":
+                return None
+            return await self.next_job_for_claimed_doc(engine_id, assigned_doc_id, reserved)
+
+        docs = await self.docs_for_engine(engine_id)
+        if not docs:
+            return None
+
+        # A queued doc claimed by a different instance is that instance's to
+        # drain; dispatching it here would double-dispatch a chunk under two
+        # `reserved` sets. A claimed doc is never playing, so this can't
+        # exclude what the user is listening to.
+        docs = [d for d in docs if self._is_playing(d["id"]) or self._claimed_docs.get(d["id"]) is None]
+        if not docs:
+            return None
+
+        docs = sorted(docs, key=self.doc_rank_key)
+
+        # Only docs[0] needs its reading position.
+        pos_index0: int | None = None
+        chunks0, _block_kind0 = self.load_doc_data(docs[0]["id"])
+        if chunks0:
+            pos_index0 = self.position_index(docs[0]["position_sentence_id"], chunks0)
+
+        # "balanced": forward-fill only a buffer ahead of the playhead, and
+        # only for a docs[0] that is actually being listened to.
+        fill_limit: int | None = None
+        position_allowed = True
+        if gpu_mode == "balanced":
+            if pos_index0 is None or not self._is_playing(docs[0]["id"]):
+                position_allowed = False
+            else:
+                fill_limit = await self.balanced_fill_limit(engine_id, docs[0], pos_index0)
+                position_allowed = fill_limit is not None
+
+        def candidates():
+            yield from self.priority_candidates(docs)
+            # The position pass targets `docs[0]` unconditionally (playing,
+            # or merely top of the queue). With `priority_position_only`
+            # docs[0] may be a queued, not-playing doc that a background
+            # instance could claim at the same time, so the pass is gated
+            # on that doc actually playing (a playing doc is never
+            # claimable). A merely-queued docs[0] goes through claiming.
+            if position_allowed and (not priority_position_only or self._is_playing(docs[0]["id"])):
+                yield from self.position_candidates(docs, fill_limit, pos_index0)
+            if priority_position_only:
+                return
+            if gpu_mode != "balanced":
+                # Per-document drain: doc 0's backlog and skipped chunks
+                # fully, before doc 1's start.
+                for rank_doc, doc in enumerate(docs):
+                    yield from self.backlog_candidates(doc, pos_index0 if rank_doc == 0 else None)
+                    yield from self.skipped_candidates(doc)
+
+        return await self.first_eligible(engine_id, reserved, candidates())
+
+    async def next_job_for_claimed_doc(
+        self, engine_id: str, doc_id: str, reserved: set[tuple]
+    ) -> dict[str, Any] | None:
+        """Drains ONLY `doc_id`, the document an instance has claimed: its
+        priority-tagged chunks, then backlog, then skipped chunks. No
+        position forward-fill (that needs the live reading position and
+        belongs to the reserved instance).
+
+        The priority list is served here too, on purpose. `priority` is
+        only cleared by `invalidate_doc`, not when the playing mark expires,
+        so a claimable queued doc can carry a stale non-empty list. The
+        backlog/skipped passes skip chunk ids in that list, and the
+        whole-queue path never sees a claimed doc, so without this those
+        chunks would be invisible to every dispatch path: the claim would
+        never release and the doc could never complete.
+
+        Fetches the doc row fresh (one indexed lookup). Returns `None`,
+        telling the loop to release the claim, if the document is gone, no
+        longer queued, or has nothing left to offer (including when every
+        remaining chunk is permanently `failed`, which `first_eligible`
+        filters out)."""
+        cur = await self.db.execute(
+            "SELECT * FROM documents WHERE id = ? AND engine_id = ? AND voice_id IS NOT NULL AND deleted_at IS NULL",
+            (doc_id, engine_id),
+        )
+        doc = await cur.fetchone()
+        if doc is None or not doc["background_synthesis"]:
+            return None
+
+        def candidates():
+            yield from self.priority_candidates([doc])
+            yield from self.backlog_candidates(doc, None)
+            yield from self.skipped_candidates(doc)
+
+        return await self.first_eligible(engine_id, reserved, candidates())
+
+    async def balanced_fill_limit(self, engine_id: str, doc: aiosqlite.Row, pos_index0: int) -> int | None:
+        """`gpu_mode="balanced"`'s refill threshold for the playing `doc`:
+        the chunk index the position pass may fill up to (exclusive), or
+        `None` for "the buffer is healthy, synthesize nothing ahead".
+
+        The buffer is the estimated speech length (`ESTIMATED_CHARS_PER_S`)
+        of the contiguous run of ready chunks from the reading position,
+        divided by the doc's playback speed, so both thresholds are
+        wall-clock listening time. Skipped chunks don't count (never
+        played) and neither do permanently failed ones (they would hold the
+        buffer at zero forever). At or above `BALANCED_BUFFER_S` the doc
+        stops refilling; below `BALANCED_REFILL_BELOW_S` it starts; in
+        between it keeps doing whichever it was doing (`balanced_refilling`).
+        While refilling, the limit is where `BALANCED_BUFFER_S` of speech
+        from the reading position ends, so one burst tops the buffer up
+        and the GPU then idles. A seek lands on an empty buffer and starts
+        refilling at once; explicit priority is never gated by this."""
+        doc_id = doc["id"]
+        chunks, block_kind = self.load_doc_data(doc_id)
+        voice_id, speed = doc["voice_id"], audio_store.BASE_SPEED
+        failed_ids = await self.failed_chunk_ids(doc_id, engine_id, voice_id, speed)
+        start = bisect_left(chunks, pos_index0, key=lambda c: c["index"])
+        playback_speed = doc["speed"] if doc["speed"] and doc["speed"] > 0 else 1.0
+
+        buffer_s = tunables.BALANCED_BUFFER_S
+        buffered_s = 0.0
+        planned_s = 0.0
+        limit: int | None = None
+        counting = True
+        for chunk in chunks[start:]:
+            if self.is_skipped(chunk, block_kind, doc):
+                continue
+            est_s = (
+                len(chunk.get("normalized_text") or chunk["text"]) / tunables.ESTIMATED_CHARS_PER_S / playback_speed
+            )
+            if counting and chunk["id"] not in failed_ids:
+                key = (doc_id, chunk["id"], engine_id, voice_id, speed)
+                if not self.cached_ready(key):
+                    if self._status(chunk, doc_id, engine_id, voice_id, speed) == "ready":
+                        self.ready_cache.add(key)
+                    else:
+                        counting = False
+                if counting:
+                    buffered_s += est_s
+            planned_s += est_s
+            if limit is None and planned_s >= buffer_s:
+                limit = chunk["index"] + 1
+            if limit is not None and (not counting or buffered_s >= buffer_s):
+                break
+
+        if buffered_s >= buffer_s or (counting and limit is None):
+            # Topped up, or ready all the way to the end of the document.
+            self.balanced_refilling.discard(doc_id)
+        elif buffered_s < tunables.BALANCED_REFILL_BELOW_S:
+            self.balanced_refilling.add(doc_id)
+        if doc_id not in self.balanced_refilling:
+            return None
+        return limit if limit is not None else chunks[-1]["index"] + 1
+
+    async def first_eligible(
+        self, engine_id: str, reserved: set[tuple], candidates: Any
+    ) -> dict[str, Any] | None:
+        """Walks `candidates` (in ascending-priority order) and returns the
+        first that is not reserved (`reserved` is the CALLING instance's own
+        in-flight set; two instances never draw from the same document at
+        once), permanently failed, or already ready."""
+        # `failed_chunk_ids` is a DB query: at most once per doc per call.
+        failed_ids_cache: dict[str, set[str]] = {}
+
+        for doc, chunk in candidates:
+            doc_id = doc["id"]
+            # Always the base speed, never the document's configured one: the
+            # player speeds audio up itself and only ever fetches 1.0, so any
+            # other variant would be an ffmpeg re-encode nothing plays.
+            voice_id, speed = doc["voice_id"], audio_store.BASE_SPEED
+            key = (doc_id, chunk["id"], engine_id, voice_id, speed)
+            if key in reserved:
+                continue
+            if doc_id not in failed_ids_cache:
+                failed_ids_cache[doc_id] = await self.failed_chunk_ids(doc_id, engine_id, voice_id, speed)
+            if chunk["id"] in failed_ids_cache[doc_id]:
+                continue
+            if chunk["id"] in self._priority.get(doc_id, ()):
+                if self.cached_ready(key):  # explicit requests are re-verified on disk
+                    continue
+            elif key in self.ready_cache:
+                continue
+            if self._status(chunk, doc_id, engine_id, voice_id, speed) == "ready":
+                self.ready_cache.add(key)
+                continue
+            return {"key": key, "doc": doc, "chunk": chunk, "voice_id": voice_id, "speed": speed}
+
+        return None

@@ -380,7 +380,7 @@ async def test_put_settings_gpu_mode_paused_unloads_loaded_engine(client):
 
 async def test_put_settings_gpu_mode_balanced_does_not_unload_immediately(client):
     """"balanced" only caps future dispatch/idle-unloads over time (see
-    services/scheduler.py, services/engines.py) -- it must not itself
+    services/scheduler/, services/engines.py) -- it must not itself
     unload an already-loaded engine synchronously the way "paused" does."""
     kokoro = FakeEngine("kokoro", KOKORO_URL, coresident=True, initially_loaded=True)
     mgr = EngineManager(client.app.state.bus, load_engine_configs(), transport=make_transport([kokoro]))

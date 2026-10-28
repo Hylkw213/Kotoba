@@ -3,7 +3,7 @@
  * refreshing per-chunk durations, reviving failed chunks when the engine
  * comes back, and the per-document `chunk.ready`/`chunk.failed` SSE. */
 
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import * as api from "../../api/client";
 import { docEventsUrl, subscribeToEvents } from "../../api/sse";
 import type { ChunkFailedEvent, ChunkReadyEvent, Document } from "../../api/types";
@@ -109,16 +109,44 @@ export function ensurePrefetcherForSettings(rt: PlayerRuntime, d: Document): voi
   prefetcher.setPlayhead(startChunkId);
 }
 
-function refreshChunkDurations(doc: Document): void {
+/** Trailing debounce for SSE-driven duration refetches: a burst of
+ * chunk.ready/chunk.failed events collapses into one request. */
+export const DURATIONS_REFRESH_DEBOUNCE_MS = 500;
+
+/** Monotonic id of the latest durations request; a response is applied only
+ * if it is still the newest one AND its document is still the current one,
+ * so a slow older response can never clobber a newer one. */
+let durationsRequestSeq = 0;
+let durationsTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function refreshChunkDurations(doc: Document): void {
   if (!doc.engine_id || !doc.voice_id) return;
+  const seq = ++durationsRequestSeq;
   void api
     .getChunkDurations(doc.id, doc.engine_id, doc.voice_id)
     .then((res) => {
+      if (seq !== durationsRequestSeq) return;
+      const cur = useReaderStore.getState().currentDoc;
+      if (!cur || cur.id !== doc.id) return;
       useAudioStore.getState().setChunkDurations(res.durations);
     })
     .catch(() => {
       // Silently ignore errors on fetching durations
     });
+}
+
+/** Debounced (trailing) `refreshChunkDurations`. */
+export function scheduleChunkDurationsRefresh(doc: Document): void {
+  if (durationsTimer) clearTimeout(durationsTimer);
+  durationsTimer = setTimeout(() => {
+    durationsTimer = null;
+    refreshChunkDurations(doc);
+  }, DURATIONS_REFRESH_DEBOUNCE_MS);
+}
+
+export function cancelChunkDurationsRefresh(): void {
+  if (durationsTimer) clearTimeout(durationsTimer);
+  durationsTimer = null;
 }
 
 export function usePrefetch(rt: PlayerRuntime): void {
@@ -146,8 +174,7 @@ export function usePrefetch(rt: PlayerRuntime): void {
   }, [activeEngineAvailability]);
 
   // Per-doc SSE: chunk.ready / chunk.failed (one event per chunk). Also
-  // refresh durations on chunk.ready, debounced to avoid hammering the API.
-  const durationsRefreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // refresh durations on chunk.ready/failed, debounced to avoid hammering the API.
   useEffect(() => {
     if (!doc) return;
     const sub = subscribeToEvents(docEventsUrl(doc.id), {
@@ -158,16 +185,17 @@ export function usePrefetch(rt: PlayerRuntime): void {
         // again in general -- revive anything else the Prefetcher had given
         // up on too, rather than waiting out each one's own backoff timer.
         rt.prefetcher?.retryFailed();
-        if (durationsRefreshTimeoutRef.current) clearTimeout(durationsRefreshTimeoutRef.current);
-        durationsRefreshTimeoutRef.current = setTimeout(() => refreshChunkDurations(doc), 2000);
+        scheduleChunkDurationsRefresh(doc);
       },
       "chunk.failed": (evt: ChunkFailedEvent) => {
         useAudioStore.getState().markChunkStatus(evt.chunk_id, "failed", evt.error);
+        // A failed chunk's audio may have been removed; resync the layer.
+        scheduleChunkDurationsRefresh(doc);
       },
     });
     return () => {
       sub.close();
-      if (durationsRefreshTimeoutRef.current) clearTimeout(durationsRefreshTimeoutRef.current);
+      cancelChunkDurationsRefresh();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc?.id, doc?.engine_id, doc?.voice_id]);

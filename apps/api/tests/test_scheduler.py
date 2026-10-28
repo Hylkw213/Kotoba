@@ -1,4 +1,4 @@
-"""`services/scheduler.py`: derived-queue ordering (explicit priority >
+"""`services/scheduler/`: derived-queue ordering (explicit priority >
 forward-fill from position > everything else; skippable-and-skipped chunks
 deprioritized to the very end), retargeting on settings/priority changes,
 pause/resume, and one full `_run_job` pass against a `FakeEngine` to check

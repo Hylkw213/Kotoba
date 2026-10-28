@@ -142,7 +142,7 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
     if version < 8:
         # - `documents.background_synthesis` -- opt-in whole-document
         #   background synthesis (see schema.sql's comment on the column and
-        #   scheduler.py::_docs_for_engine). Defaults every existing row to
+        #   scheduler/queue_selection.py::QueueSelector.docs_for_engine). Defaults every existing row to
         #   0: before this migration every doc with an engine set was
         #   forward-filled in the background whether or not anyone was
         #   reading it; from here on that only happens when asked for.
@@ -218,7 +218,7 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
         # background -- give it a `queue_position` too (stable order:
         # `created_at`, then `id`) so upgrading doesn't silently produce an
         # all-NULL queue for books a user already had generating. Without
-        # this, `services/scheduler.py::_doc_rank_key`'s "queued docs
+        # this, `services/scheduler/queue_selection.py::QueueSelector.doc_rank_key`'s "queued docs
         # without a position sort last" fallback would push every one of
         # them to the back at once, behind any newly-queued book.
         await conn.execute("ALTER TABLE documents ADD COLUMN queue_position INTEGER")
@@ -261,7 +261,7 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
     if version < 16:
         # `settings.gpu_mode`: "shared" is gone, replaced by "balanced" (a
         # time-based buffer ahead of the playhead with a refill threshold,
-        # see scheduler.py's BALANCED_* constants), which is also the new
+        # see scheduler/__init__.py's BALANCED_* constants), which is also the new
         # default. "full" moves over too: it was the column default, so a
         # stored "full" almost always means "never touched", not "chose
         # unbounded prefetch" -- a one-time switch, re-selectable in

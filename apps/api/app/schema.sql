@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS documents (
     -- background ("Generate" on a library card / "Generate all"). 0 (the
     -- default) = audio is only synthesized while the document is actually
     -- being played -- opening a book, or merely having it in the library,
-    -- never starts the GPU. See app/services/scheduler.py::_docs_for_engine
+    -- never starts the GPU. See app/services/scheduler/queue_selection.py::QueueSelector.docs_for_engine
     -- and app/db.py's SCHEMA_VERSION 8 migration.
     background_synthesis INTEGER NOT NULL DEFAULT 0,
     -- Place in the explicit generation queue (M11): NULL = not queued,
@@ -58,7 +58,7 @@ CREATE TABLE IF NOT EXISTS documents (
     -- "background_synthesis=1 <=> queue_position IS NOT NULL" is
     -- maintained entirely by app/services/generation.py -- no other code
     -- writes this column. See app/db.py's SCHEMA_VERSION 13 migration and
-    -- app/services/scheduler.py::_doc_rank_key, which reads it to rank
+    -- app/services/scheduler/queue_selection.py::QueueSelector.doc_rank_key, which reads it to rank
     -- queued documents against each other.
     queue_position INTEGER,
     -- How far through the document's text `position_sentence_id` is, as
@@ -191,7 +191,7 @@ CREATE TABLE IF NOT EXISTS library_ignored (
 -- at upload time and from then on are that document's own settings.
 -- `gpu_mode` ("full"|"balanced"|"paused") is the "free the GPU" control (see
 -- app/services/engines.py::EngineManager.set_gpu_mode and app/services/
--- scheduler.py's gpu_mode branches in `_next_job`) -- unlike every other
+-- scheduler/queue_selection.py's gpu_mode branches in `next_job`) -- unlike every other
 -- column here it is NOT a per-document default: it's a live, global
 -- switch that takes effect immediately on `PUT /api/settings` (unloads
 -- engines / retargets the scheduler), independent of any document.

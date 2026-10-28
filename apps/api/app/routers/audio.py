@@ -83,7 +83,7 @@ _CACHE_HEADERS = {"Cache-Control": "public, max-age=31536000, immutable"}
 
 def _strip_transient_tag(error: str | None) -> str | None:
     """Never expose the internal `TRANSIENT_ERROR_PREFIX` bookkeeping tag
-    (see `services/scheduler.py`) in a client-facing error string."""
+    (see `services/scheduler/`) in a client-facing error string."""
     if error and error.startswith(TRANSIENT_ERROR_PREFIX):
         return error[len(TRANSIENT_ERROR_PREFIX):]
     return error

@@ -620,7 +620,7 @@ async def test_export_skips_chunk_that_normalizes_to_empty_text(data_dir, tmp_pa
     scene-break marker (e.g. a lone "*") normalizes to an empty string,
     which the engine's `/synthesize` permanently rejects with 400 (see
     `fake_engine.py`'s empty-text handling, mirroring `engines/common/
-    server.py`'s "text must not be empty" check). `services/scheduler.py`
+    server.py`'s "text must not be empty" check). `services/scheduler/`
     already tolerates this per-chunk during background generation
     (`_run_job`'s permanent-4xx handling); the export path used to have no
     equivalent, so the *entire* export died on this one unsynthesizable

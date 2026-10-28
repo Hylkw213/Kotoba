@@ -100,7 +100,7 @@ async def lifespan(app: FastAPI):
 
     # One-off idempotent repair for chunks the synthesis guard mislabeled
     # `degraded` while it bounded duration against the source `text`
-    # instead of `normalized_text` (see scheduler.py's GUARD_* comment).
+    # instead of `normalized_text` (see scheduler/__init__.py's GUARD_* comment).
     await reclassify_stale_degraded_chunks(app.state.db)
 
     extraction.init_pool()

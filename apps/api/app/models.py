@@ -19,14 +19,14 @@ JobKind = Literal["extract", "export"]
 ChunkAudioStatus = Literal["pending", "synthesizing", "ready", "failed", "degraded"]
 DocumentFormat = Literal["pdf", "epub"]
 # "Free the GPU" / GPU-sharing mode (see `app/services/engines.py::
-# EngineManager.set_gpu_mode` and `app/services/scheduler.py`'s gpu_mode
+# EngineManager.set_gpu_mode` and `app/services/scheduler/`'s gpu_mode
 # branches in `_next_job`):
 #   full     - unbounded prefetch to the end of the playing document plus
 #              every book set to Generate, every replica in the pool;
 #              engines unload only per `ENGINE_IDLE_UNLOAD_S`.
 #   balanced - the default: keeps a buffer of ~15 min of audio ahead of the
 #              playhead for only the actively-playing document, refilling
-#              in one burst once it drops below ~5 min (scheduler.py's
+#              in one burst once it drops below ~5 min (scheduler/__init__.py's
 #              BALANCED_* constants), one replica only; engines (Kokoro
 #              included) self-unload after a short idle window, which the
 #              refill threshold leaves room for between bursts.
@@ -90,7 +90,7 @@ class Document(BaseModel):
     # True = the scheduler synthesizes the whole document in the background
     # (a library card's "Generate" / the Library tab's "Generate all").
     # False (default) = audio is only synthesized while the document is
-    # actually playing. See scheduler.py::_docs_for_engine.
+    # actually playing. See scheduler/queue_selection.py::QueueSelector.docs_for_engine.
     background_synthesis: bool = False
     # Whether `GET /api/docs/{id}/cover` has an image to serve. Derived at
     # read time from `doc_dir.glob("cover.*")` (see `routers/documents.py::
@@ -269,7 +269,7 @@ class GenerationState(BaseModel):
     `generation.queue` SSE event (published on the global topic, see
     `app/services/events.py::GLOBAL_TOPIC` and `app/services/
     generation.py`) -- on every queue mutation, and when a queued document
-    finishes generating on its own (`services/scheduler.py`'s completion
+    finishes generating on its own (`services/scheduler/`'s completion
     listener). Built fresh on every read, never cached -- the queue is a
     handful of documents at most."""
 

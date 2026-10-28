@@ -22,7 +22,7 @@ Callers:
   /api/docs/{id}/settings`'s `background_synthesis` field routes into
   `set_enabled` so that long-standing per-document toggle keeps the
   invariant too, unchanged from the caller's point of view.
-- `app/services/scheduler.py::Scheduler` -- `_doc_rank_key` reads
+- `app/services/scheduler/queue_selection.py::QueueSelector` -- `doc_rank_key` reads
   `queue_position` to rank queued documents against each other (spec
   A3.1); `handle_doc_complete` below is wired (in `app/main.py`'s
   lifespan) to `Scheduler.add_completion_listener`, firing when a queued
@@ -297,7 +297,7 @@ async def refresh_and_publish(app: FastAPI) -> GenerationState:
 async def handle_doc_complete(app: FastAPI, doc_id: str) -> None:
     """Wired to `Scheduler.add_completion_listener` in `app/main.py`'s
     lifespan: fires when `doc_id`'s own (engine, voice, speed) has no
-    non-ready chunk left (see `scheduler.py::_run_job`'s completion
+    non-ready chunk left (see `scheduler/job_runner.py::JobRunner.run_job`'s completion
     check). Dequeues it and publishes the fresh state so the panel drops
     it from the queue immediately rather than waiting out its 3s poll --
     a book that finishes generating leaves the queue on its own; the
