@@ -17,7 +17,6 @@ import type {
   SettingsUpdate,
   SynthesisPriorityResponse,
   SynthesisProgress,
-  LibraryBackgroundSynthesisResult,
 } from "./types";
 import type { ExportListItem, ResumedFrom } from "./exports";
 
@@ -218,19 +217,6 @@ export function postSynthesisPriority(
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ chunk_ids: chunkIds }),
-  });
-}
-
-/** Flips `background_synthesis` for every ready library-imported document
- * ("Generate all" / "Stop all" in the Library tab); per-book use
- * `updateDocumentSettings(id, { background_synthesis })`. */
-export function postLibraryBackgroundSynthesis(
-  enabled: boolean,
-): Promise<LibraryBackgroundSynthesisResult> {
-  return request<LibraryBackgroundSynthesisResult>("/api/library/background-synthesis", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ enabled }),
   });
 }
 

@@ -514,43 +514,6 @@ body.is-resizing * {
   color: #1a1512;
 }
 
-/* Generate-all: a round, accent-filled play button (same treatment as the
- * player bar's toggle) that turns into a stop square while any library
- * book is opted into background synthesis. Icon-only -- the per-card
- * "% generated" bars are the feedback, not a status line. */
-.library-tab-toolbar .library-tab-generate-all {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 2rem;
-  height: 2rem;
-  padding: 0;
-  border-radius: 50%;
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-contrast);
-}
-
-.library-tab-toolbar .library-tab-generate-all:hover {
-  border-color: var(--accent);
-  filter: brightness(1.08);
-}
-
-.library-tab-toolbar .library-tab-generate-all:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.library-tab-toolbar .library-tab-generate-all svg {
-  width: 16px;
-  height: 16px;
-}
-
-.library-tab-toolbar .library-tab-generate-all:not(.active) svg {
-  /* Optical centering: a play triangle reads left-heavy in a circle. */
-  transform: translateX(1px);
-}
-
 .library-empty {
   padding: 0.5rem 0.75rem;
   color: var(--text-muted);
@@ -984,8 +947,7 @@ body.is-resizing * {
   min-width: 0;
 }
 
-.library-tab-rescan,
-.library-tab-generate-all {
+.library-tab-rescan {
   flex-shrink: 0;
   padding: 0.35rem 0.6rem;
   border-radius: 6px;
@@ -996,8 +958,7 @@ body.is-resizing * {
   white-space: nowrap;
 }
 
-.library-tab-rescan:hover,
-.library-tab-generate-all:hover {
+.library-tab-rescan:hover {
   border-color: var(--text-muted);
 }
 
@@ -1384,43 +1345,6 @@ body.is-resizing * {
   color: #1a1512;
 }
 
-/* Generate-all: a round, accent-filled play button (same treatment as the
- * player bar's toggle) that turns into a stop square while any library
- * book is opted into background synthesis. Icon-only -- the per-card
- * "% generated" bars are the feedback, not a status line. */
-.library-tab-toolbar .library-tab-generate-all {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 2rem;
-  height: 2rem;
-  padding: 0;
-  border-radius: 50%;
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-contrast);
-}
-
-.library-tab-toolbar .library-tab-generate-all:hover {
-  border-color: var(--accent);
-  filter: brightness(1.08);
-}
-
-.library-tab-toolbar .library-tab-generate-all:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.library-tab-toolbar .library-tab-generate-all svg {
-  width: 16px;
-  height: 16px;
-}
-
-.library-tab-toolbar .library-tab-generate-all:not(.active) svg {
-  /* Optical centering: a play triangle reads left-heavy in a circle. */
-  transform: translateX(1px);
-}
-
 .library-empty {
   padding: 0.5rem 0.75rem;
   color: var(--text-muted);
@@ -1854,8 +1778,7 @@ body.is-resizing * {
   min-width: 0;
 }
 
-.library-tab-rescan,
-.library-tab-generate-all {
+.library-tab-rescan {
   flex-shrink: 0;
   padding: 0.35rem 0.6rem;
   border-radius: 6px;
@@ -1866,8 +1789,7 @@ body.is-resizing * {
   white-space: nowrap;
 }
 
-.library-tab-rescan:hover,
-.library-tab-generate-all:hover {
+.library-tab-rescan:hover {
   border-color: var(--text-muted);
 }
 
@@ -2254,43 +2176,6 @@ body.is-resizing * {
   color: #1a1512;
 }
 
-/* Generate-all: a round, accent-filled play button (same treatment as the
- * player bar's toggle) that turns into a stop square while any library
- * book is opted into background synthesis. Icon-only -- the per-card
- * "% generated" bars are the feedback, not a status line. */
-.library-tab-toolbar .library-tab-generate-all {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 2rem;
-  height: 2rem;
-  padding: 0;
-  border-radius: 50%;
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-contrast);
-}
-
-.library-tab-toolbar .library-tab-generate-all:hover {
-  border-color: var(--accent);
-  filter: brightness(1.08);
-}
-
-.library-tab-toolbar .library-tab-generate-all:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.library-tab-toolbar .library-tab-generate-all svg {
-  width: 16px;
-  height: 16px;
-}
-
-.library-tab-toolbar .library-tab-generate-all:not(.active) svg {
-  /* Optical centering: a play triangle reads left-heavy in a circle. */
-  transform: translateX(1px);
-}
-
 .library-empty {
   padding: 0.5rem 0.75rem;
   color: var(--text-muted);
@@ -2724,8 +2609,7 @@ body.is-resizing * {
   min-width: 0;
 }
 
-.library-tab-rescan,
-.library-tab-generate-all {
+.library-tab-rescan {
   flex-shrink: 0;
   padding: 0.35rem 0.6rem;
   border-radius: 6px;
@@ -2736,8 +2620,7 @@ body.is-resizing * {
   white-space: nowrap;
 }
 
-.library-tab-rescan:hover,
-.library-tab-generate-all:hover {
+.library-tab-rescan:hover {
   border-color: var(--text-muted);
 }
 
@@ -3959,4 +3842,61 @@ body.is-resizing * {
 .player-bar-gpu-pill:disabled {
   cursor: not-allowed;
   opacity: 0.6;
+}
+
+/* Download mark (opted-in books only): bottom-right of the cover. A
+ * progress ring around a down arrow while downloading; a solid accent
+ * disc once downloaded. */
+.download-mark {
+  position: absolute;
+  right: 0.3rem;
+  bottom: 0.3rem;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.7);
+  color: #fff;
+}
+
+.download-mark svg:not(.download-mark-ring) {
+  width: 0.8rem;
+  height: 0.8rem;
+}
+
+.download-mark-ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+  fill: none;
+  stroke-width: 2.4;
+}
+
+.download-mark-ring-track {
+  stroke: rgba(255, 255, 255, 0.25);
+}
+
+.download-mark-ring-fill {
+  stroke: var(--accent);
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.3s ease;
+}
+
+.download-mark.done {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.library-item-download {
+  font-size: 0.64rem;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.library-item-download.done {
+  color: var(--text-muted);
 }

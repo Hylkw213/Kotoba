@@ -407,7 +407,7 @@ describe("GenerationPanel", () => {
       expect(rows[0].querySelector(".generation-queue-title")?.textContent).toBe("Book A");
       // 100% is exactly the case that motivated this section (a book whose
       // generation finished and auto-dequeued) -- it must render, not hide
-      // the way `Library.tsx`'s `SynthesisProgressBar` does at 100%.
+      // the way `Library.tsx`'s download label does at 100%.
       expect(rows[0].querySelector(".library-item-progress-label")?.textContent).toBe("100% generated");
     });
 
@@ -448,7 +448,7 @@ describe("GenerationPanel", () => {
       expect(button?.getAttribute("aria-label")).toBe("Generate Book A");
       act(() => button?.click());
       // Plain enqueue (appended to the queue), not the position-0 "next"
-      // variant -- same call `Library.tsx`'s "Generate this book" menu item
+      // variant -- same call `Library.tsx`'s "Download audiobook" menu item
       // makes, distinct from `QueueRow`'s "Generate next".
       expect(enqueueGeneration).toHaveBeenCalledWith("doc-a");
     });

@@ -4,7 +4,7 @@ import * as api from "../api/client";
 import type { Document, Engine, GenerationItem, GenerationState, SynthesisProgress } from "../api/types";
 import { formatRelativeDate } from "../lib/relativeDate";
 import { CoverThumb } from "./CoverThumb";
-import { IconMenu } from "./icons";
+import { IconDownload, IconMenu } from "./icons";
 
 /** Looks up `docId`'s entry in the generation queue, or `undefined` when
  * it isn't queued -- the single source of truth for both the cover badge
@@ -178,26 +178,61 @@ function ReadingProgressBar({ fraction, finished }: { fraction: number | null; f
   );
 }
 
-/** Thin under-title progress bar showing how much of the doc's current
- * voice has been synthesized so far -- hidden entirely once there's
- * nothing left to show: no coverage data yet, a doc with zero chunks, or
- * one that's already fully generated (100%). At 0% it reads "not
- * generated" rather than a bar stuck at empty. */
-function SynthesisProgressBar({ progress }: { progress: SynthesisProgress | undefined }) {
+/** Whether the user opted this book into full generation ("Download
+ * audiobook"): it holds a generation-queue slot, or carries the persisted
+ * `background_synthesis` flag (which outlives the queue slot once the book
+ * finishes). Audio that merely exists because the book was listened to
+ * never counts -- a card says nothing about generation for those. */
+function isDownloadOptIn(doc: Document, queueItem: GenerationItem | undefined): boolean {
+  return queueItem != null || doc.background_synthesis;
+}
+
+/** What the download indicator shows for an opted-in book: `pct` 0-100,
+ * `done` at 100%, and for an unfinished one `label` -- "Queued" while it
+ * waits behind another book, "Paused" while the whole queue is held (GPU
+ * mode / VRAM pressure), else "Downloading N%". `null` when there's no
+ * coverage data yet (or a doc with no chunks) so nothing flickers. */
+function downloadState(
+  progress: SynthesisProgress | undefined,
+  queueItem: GenerationItem | undefined,
+  paused: boolean,
+): { pct: number; done: boolean; label: string; title: string } | null {
   if (!progress || progress.total === 0) return null;
-  const pct = Math.round(progress.fraction * 100);
-  if (pct >= 100) return null;
+  const pct = Math.min(100, Math.round(progress.fraction * 100));
   const generated = progress.ready + progress.degraded;
+  const title = `${generated.toLocaleString("en-US")} / ${progress.total.toLocaleString("en-US")} chunks generated`;
+  if (pct >= 100) return { pct: 100, done: true, label: "Downloaded", title };
+  const label =
+    queueItem != null && paused
+      ? "Paused"
+      : queueItem?.state === "queued"
+        ? "Queued"
+        : `Downloading ${pct}%`;
+  return { pct, done: false, label, title };
+}
+
+/** Corner mark on the cover: a progress ring around a down arrow while
+ * downloading, a solid accent disc with the arrow once downloaded. */
+function DownloadMark({ pct, done }: { pct: number; done: boolean }) {
+  const r = 10;
+  const c = 2 * Math.PI * r;
   return (
-    <div
-      className="library-item-progress library-item-progress-synthesis"
-      title={`${generated.toLocaleString("en-US")} / ${progress.total.toLocaleString("en-US")} chunks generated`}
-    >
-      <div className="library-item-progress-track">
-        <div className="library-item-progress-fill" style={{ width: `${pct}%` }} />
-      </div>
-      <span className="library-item-progress-label">{pct === 0 ? "not generated" : `${pct}% generated`}</span>
-    </div>
+    <span className={`download-mark${done ? " done" : ""}`} aria-hidden="true">
+      {!done && (
+        <svg className="download-mark-ring" viewBox="0 0 24 24">
+          <circle className="download-mark-ring-track" cx="12" cy="12" r={r} />
+          <circle
+            className="download-mark-ring-fill"
+            cx="12"
+            cy="12"
+            r={r}
+            strokeDasharray={c}
+            strokeDashoffset={c * (1 - pct / 100)}
+          />
+        </svg>
+      )}
+      <IconDownload />
+    </span>
   );
 }
 
@@ -230,7 +265,7 @@ export function Library({
   const enqueueGeneration = useReaderStore((s) => s.enqueueGeneration);
   const dequeueGeneration = useReaderStore((s) => s.dequeueGeneration);
 
-  // Per-card hamburger menu (generate/re-extract/mark finished/delete) --
+  // Per-card hamburger menu (download/re-extract/mark finished/delete) --
   // at most one open at a time, closed on an outside click or Escape.
   const [openMenuDocId, setOpenMenuDocId] = useState<string | null>(null);
   const openMenuRef = useRef<HTMLDivElement | null>(null);
@@ -321,6 +356,10 @@ export function Library({
       <div className="library">
       {sortForGrid(documents).map((doc) => {
         const queueItem = generationQueueItem(generation, doc.id);
+        const download =
+          doc.status === "ready" && isDownloadOptIn(doc, queueItem)
+            ? downloadState(synthesisProgress[doc.id], queueItem, generation?.paused ?? false)
+            : null;
         return (
         <div
           key={doc.id}
@@ -349,6 +388,7 @@ export function Library({
             {doc.status === "ready" && queueItem != null && queueItem.state === "queued" && (
               <span className="badge queued">#{queueItem.position + 1} queued</span>
             )}
+            {download && <DownloadMark pct={download.pct} done={download.done} />}
           </div>
           <div
             className="library-item-menu"
@@ -377,13 +417,30 @@ export function Library({
                     "queued"`, two actions: jump the queue, or leave it), and
                     actually generating right now (`state === "generating"`,
                     one action: stop). */}
+                {doc.status === "ready" && (synthesisProgress[doc.id]?.fraction ?? 0) >= 1 && queueItem == null && doc.background_synthesis && (
+                  <button
+                    type="button"
+                    className="library-item-menu-item"
+                    data-action="dequeue"
+                    title="Clear the downloaded mark (the generated audio is kept)"
+                    onClick={() => {
+                      setOpenMenuDocId(null);
+                      void dequeueGeneration(doc.id);
+                    }}
+                  >
+                    <span className="library-item-menu-item-icon" aria-hidden="true">
+                      ✕
+                    </span>
+                    Remove download
+                  </button>
+                )}
                 {doc.status === "ready" && (synthesisProgress[doc.id]?.fraction ?? 0) < 1 && (
                   queueItem == null ? (
                     <button
                       type="button"
                       className="library-item-menu-item"
                       data-action="generate"
-                      title="Generate this book's audio in the background"
+                      title="Download this book's full audiobook to disk"
                       onClick={() => {
                         setOpenMenuDocId(null);
                         void enqueueGeneration(doc.id);
@@ -392,14 +449,14 @@ export function Library({
                       <span className="library-item-menu-item-icon" aria-hidden="true">
                         ▶
                       </span>
-                      Generate this book
+                      Download audiobook
                     </button>
                   ) : queueItem.state === "generating" ? (
                     <button
                       type="button"
                       className="library-item-menu-item"
                       data-action="generate"
-                      title="Stop generating audio in the background"
+                      title="Cancel this download (audio generated so far is kept)"
                       onClick={() => {
                         setOpenMenuDocId(null);
                         void dequeueGeneration(doc.id);
@@ -408,7 +465,7 @@ export function Library({
                       <span className="library-item-menu-item-icon" aria-hidden="true">
                         ■
                       </span>
-                      Stop generating
+                      Cancel download
                     </button>
                   ) : (
                     <>
@@ -416,7 +473,7 @@ export function Library({
                         type="button"
                         className="library-item-menu-item"
                         data-action="generate-next"
-                        title="Move this book to the front of the queue"
+                        title="Move this download to the front of the queue"
                         onClick={() => {
                           setOpenMenuDocId(null);
                           void enqueueGeneration(doc.id, 0);
@@ -425,13 +482,13 @@ export function Library({
                         <span className="library-item-menu-item-icon" aria-hidden="true">
                           ⏫
                         </span>
-                        Generate next
+                        Download next
                       </button>
                       <button
                         type="button"
                         className="library-item-menu-item"
                         data-action="dequeue"
-                        title="Remove this book from the generation queue"
+                        title="Cancel this download (audio generated so far is kept)"
                         onClick={() => {
                           setOpenMenuDocId(null);
                           void dequeueGeneration(doc.id);
@@ -440,7 +497,7 @@ export function Library({
                         <span className="library-item-menu-item-icon" aria-hidden="true">
                           ✕
                         </span>
-                        Remove from queue
+                        Cancel download
                       </button>
                     </>
                   )
@@ -527,7 +584,14 @@ export function Library({
               waitingTotal={waitingCount}
             />
             {doc.status === "ready" && <ReadingProgressBar fraction={doc.reading_progress} finished={doc.finished} />}
-            {doc.status === "ready" && <SynthesisProgressBar progress={synthesisProgress[doc.id]} />}
+            {download && (
+              <span
+                className={`library-item-download${download.done ? " done" : ""}`}
+                title={download.title}
+              >
+                {download.label}
+              </span>
+            )}
           </div>
         </div>
         );

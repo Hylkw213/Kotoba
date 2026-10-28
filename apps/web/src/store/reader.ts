@@ -138,9 +138,6 @@ export interface ReaderState {
    * "Generate" toggle) -- unlike `updateSettings` this doesn't require the
    * doc to be the open one. Keeps `currentDoc` in step if it is. */
   updateDocumentSettingsById: (id: string, update: DocumentSettingsUpdate) => Promise<void>;
-  /** "Generate all" / "Stop all" for the library: one API call, then a
-   * reload of the document list so every card reflects the new flag. */
-  setLibraryBackgroundSynthesis: (enabled: boolean) => Promise<number>;
   reextractDocument: (id: string) => Promise<void>;
   setCurrentChapter: (chapterId: string) => void;
   setFocusMode: (on: boolean) => void;
@@ -217,7 +214,7 @@ export interface ReaderState {
    * catch the numbers moving *within* the active item, which the backend
    * deliberately does not publish a per-chunk event for. */
   applyGenerationState: (state: GenerationState) => void;
-  /** POST /api/generation/queue -- "Generate this book" (`position`
+  /** POST /api/generation/queue -- "Download audiobook" (`position`
    * omitted, appends) / "Generate next" (`position: 0`). Takes the returned
    * `GenerationState` straight into the store (no follow-up GET) and
    * patches the affected document's `background_synthesis` so its library
@@ -422,12 +419,6 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
       currentDoc: s.currentDocId === id ? doc : s.currentDoc,
       documents: s.documents.map((d) => (d.id === id ? doc : d)),
     }));
-  },
-
-  setLibraryBackgroundSynthesis: async (enabled: boolean) => {
-    const result = await api.postLibraryBackgroundSynthesis(enabled);
-    await get().loadLibrary();
-    return result.changed;
   },
 
   updatePosition: async (update: PositionUpdate) => {

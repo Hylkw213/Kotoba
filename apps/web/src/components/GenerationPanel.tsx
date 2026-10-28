@@ -252,7 +252,7 @@ function GeneratedBooksSection({
   documents: Document[];
   synthesisProgress: Record<string, SynthesisProgress>;
   generation: GenerationState;
-  /** Same store action `Library.tsx`'s ⋯ menu "Generate this book" and
+  /** Same store action `Library.tsx`'s ⋯ menu "Download audiobook" and
    * `Reader.tsx`'s inline generate button already call -- this section's
    * whole second purpose (besides showing progress) is giving a book that
    * was only ever generated incidentally, from being played, a way to
@@ -323,7 +323,7 @@ function GeneratedBooksSection({
                   "hide once 100%" rule `Library.tsx`'s ⋯ menu and
                   the Reader sidebar used to apply. Plain
                   `enqueueGeneration(doc.id)` with no position, same as
-                  Library's "Generate this book" (appends to the end of the
+                  Library's "Download audiobook" (appends to the end of the
                   queue) -- not the "Generate next"/position-0 variant
                   `QueueRow` above uses, since this book isn't already
                   queued and jumping straight to the front would be a
@@ -434,7 +434,7 @@ export function GenerationPanel({ onOpenSettings }: { onOpenSettings: () => void
       )}
       {generation.items.length === 0 ? (
         <p className="generation-empty">
-          Nothing queued. Open a book's ⋯ menu and choose <em>Generate this book</em>.
+          Nothing queued. Open a book's ⋯ menu and choose <em>Download audiobook</em>.
         </p>
       ) : (
         queuedItems.length > 0 && (

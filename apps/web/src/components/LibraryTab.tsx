@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import * as api from "../api/client";
 import { useReaderStore } from "../store/reader";
 import { Library } from "./Library";
-import { IconPlay, IconStop } from "./icons";
 
 /** "Library" sidebar tab: the auto-imported contents of the folder
  * configured in Settings (`settings.library_folder_path`) -- every
@@ -28,17 +27,6 @@ export function LibraryTab({
   const settings = useReaderStore((s) => s.settings);
   const loadSettings = useReaderStore((s) => s.loadSettings);
   const loadLibrary = useReaderStore((s) => s.loadLibrary);
-  const documents = useReaderStore((s) => s.documents);
-  const setLibraryBackgroundSynthesis = useReaderStore((s) => s.setLibraryBackgroundSynthesis);
-  // The play/stop toggle flips background synthesis on for every ready
-  // library book (the scheduler works through them one after another) or
-  // off again. Which icon to show depends on whether any book is
-  // currently opted in. Deliberately quiet: no status line on click --
-  // the per-card "% generated" bars are the feedback.
-  const anyGenerating = documents.some(
-    (d) => d.library_book_id != null && d.status === "ready" && d.background_synthesis,
-  );
-  const [bulkBusy, setBulkBusy] = useState(false);
 
   const [query, setQuery] = useState("");
   const [syncing, setSyncing] = useState(false);
@@ -48,19 +36,6 @@ export function LibraryTab({
   useEffect(() => {
     if (!settings) void loadSettings();
   }, [settings, loadSettings]);
-
-  async function handleGenerateAll(enabled: boolean): Promise<void> {
-    if (bulkBusy) return;
-    setBulkBusy(true);
-    setSyncError(null);
-    try {
-      await setLibraryBackgroundSynthesis(enabled);
-    } catch (err) {
-      setSyncError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBulkBusy(false);
-    }
-  }
 
   async function handleRescan(): Promise<void> {
     if (syncing) return;
@@ -123,21 +98,6 @@ export function LibraryTab({
           onClick={() => void handleRescan()}
         >
           {syncing ? "Rescanning…" : "Rescan folder"}
-        </button>
-        <button
-          type="button"
-          className={`library-tab-generate-all${anyGenerating ? " active" : ""}`}
-          disabled={bulkBusy}
-          aria-label={anyGenerating ? "Stop generating all books" : "Generate all books"}
-          aria-pressed={anyGenerating}
-          title={
-            anyGenerating
-              ? "Stop generating audio for every book"
-              : "Generate audio for every book in the background, one after another"
-          }
-          onClick={() => void handleGenerateAll(!anyGenerating)}
-        >
-          {anyGenerating ? <IconStop /> : <IconPlay />}
         </button>
       </div>
       {syncError ? (

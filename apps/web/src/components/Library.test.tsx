@@ -466,7 +466,7 @@ describe("Library status badge and the queue-aware generate menu (M11)", () => {
   // claimed "generating" for every opted-in book regardless of whether the
   // scheduler had actually gotten to it yet.
 
-  it('not queued: menu offers "Generate this book" and shows no badge', () => {
+  it('not queued: menu offers "Download audiobook" and shows no badge', () => {
     documents = [testDoc({ id: "doc-a", status: "ready" })];
     synthesisProgress = { "doc-a": { total: 10, ready: 2, degraded: 0, fraction: 0.2 } as never };
     generation = generationWith(null);
@@ -481,12 +481,12 @@ describe("Library status badge and the queue-aware generate menu (M11)", () => {
     expect(menu.querySelector('[data-action="generate-next"]')).toBeNull();
     expect(menu.querySelector('[data-action="dequeue"]')).toBeNull();
     const btn = menu.querySelector<HTMLButtonElement>('[data-action="generate"]')!;
-    expect(btn.textContent).toContain("Generate this book");
+    expect(btn.textContent).toContain("Download audiobook");
     act(() => btn.click());
     expect(enqueueGeneration).toHaveBeenCalledWith("doc-a");
   });
 
-  it('queued behind others (position > 0): shows "#N queued" and offers "Generate next" + "Remove from queue"', () => {
+  it('queued behind others (position > 0): shows "#N queued" and offers "Download next" + "Cancel download"', () => {
     documents = [testDoc({ id: "doc-a", status: "ready" })];
     synthesisProgress = { "doc-a": { total: 10, ready: 2, degraded: 0, fraction: 0.2 } as never };
     generation = generationWith({ doc_id: "doc-a", position: 1 });
@@ -500,7 +500,7 @@ describe("Library status badge and the queue-aware generate menu (M11)", () => {
     let menu = openMenu(container, "doc-a");
     expect(menu.querySelector('[data-action="generate"]')).toBeNull();
     const next = menu.querySelector<HTMLButtonElement>('[data-action="generate-next"]')!;
-    expect(next.textContent).toContain("Generate next");
+    expect(next.textContent).toContain("Download next");
     act(() => next.click());
     expect(enqueueGeneration).toHaveBeenCalledWith("doc-a", 0);
 
@@ -508,12 +508,12 @@ describe("Library status badge and the queue-aware generate menu (M11)", () => {
     // for the second action.
     menu = openMenu(container, "doc-a");
     const remove = menu.querySelector<HTMLButtonElement>('[data-action="dequeue"]')!;
-    expect(remove.textContent).toContain("Remove from queue");
+    expect(remove.textContent).toContain("Cancel download");
     act(() => remove.click());
     expect(dequeueGeneration).toHaveBeenCalledWith("doc-a");
   });
 
-  it('at the front of the queue (position 0): shows "generating" and offers only "Stop generating"', () => {
+  it('at the front of the queue (position 0): shows "generating" and offers only "Cancel download"', () => {
     documents = [testDoc({ id: "doc-a", status: "ready" })];
     synthesisProgress = { "doc-a": { total: 10, ready: 2, degraded: 0, fraction: 0.2 } as never };
     generation = generationWith({ doc_id: "doc-a", position: 0 });
@@ -528,7 +528,7 @@ describe("Library status badge and the queue-aware generate menu (M11)", () => {
     expect(menu.querySelector('[data-action="generate-next"]')).toBeNull();
     expect(menu.querySelector('[data-action="dequeue"]')).toBeNull();
     const btn = menu.querySelector<HTMLButtonElement>('[data-action="generate"]')!;
-    expect(btn.textContent).toContain("Stop generating");
+    expect(btn.textContent).toContain("Cancel download");
     act(() => btn.click());
     expect(dequeueGeneration).toHaveBeenCalledWith("doc-a");
   });
@@ -553,7 +553,7 @@ describe("Library status badge and the queue-aware generate menu (M11)", () => {
     const menu = openMenu(container, "doc-a");
     expect(menu.querySelector('[data-action="generate-next"]')).toBeNull();
     const btn = menu.querySelector<HTMLButtonElement>('[data-action="generate"]')!;
-    expect(btn.textContent).toContain("Stop generating");
+    expect(btn.textContent).toContain("Cancel download");
   });
 
   it('queued at position 0 but NOT actually dispatching (e.g. paused): still reads "#1 queued", not "generating"', () => {
@@ -778,79 +778,109 @@ describe("Library synthesis progress bar", () => {
     refreshSynthesisProgress.mockClear();
   });
 
-  it("shows 'not generated' at 0%", () => {
-    documents = [testDoc()];
-    synthesisProgress = { "doc-a": testProgress({ fraction: 0, ready: 0 }) };
-    act(() => {
-      root.render(<Library currentDocId={null} onSelect={() => {}} />);
-    });
-    expect(container.querySelector(".library-item-progress-label")?.textContent).toBe("not generated");
-    const fill = container.querySelector<HTMLDivElement>(".library-item-progress-fill");
-    expect(fill?.style.width).toBe("0%");
+  it("shows nothing about generation when the book isn't opted in, whatever the coverage", () => {
+    documents = [testDoc({ background_synthesis: false })];
+    for (const fraction of [0, 0.17, 1]) {
+      synthesisProgress = { "doc-a": testProgress({ fraction, ready: Math.round(fraction * 100) }) };
+      act(() => {
+        root.render(<Library currentDocId={null} onSelect={() => {}} />);
+      });
+      expect(container.querySelector(".download-mark")).toBeNull();
+      expect(container.querySelector(".library-item-download")).toBeNull();
+      expect(container.textContent).not.toMatch(/generated|Downloading|Downloaded/);
+    }
   });
 
-  it("shows a percentage and fill width partway through", () => {
-    documents = [testDoc()];
-    synthesisProgress = { "doc-a": testProgress({ fraction: 0.17, ready: 17 }) };
-    act(() => {
-      root.render(<Library currentDocId={null} onSelect={() => {}} />);
-    });
-    expect(container.querySelector(".library-item-progress-label")?.textContent).toBe("17% generated");
-    const fill = container.querySelector<HTMLDivElement>(".library-item-progress-fill");
-    expect(fill?.style.width).toBe("17%");
-  });
-
-  it("counts degraded chunks as generated", () => {
-    documents = [testDoc()];
+  it("downloading: ring on the cover plus 'Downloading N%', with chunk counts in the tooltip", () => {
+    documents = [testDoc({ background_synthesis: true })];
+    generation = generationWith({ doc_id: "doc-a", position: 0 });
     synthesisProgress = { "doc-a": testProgress({ fraction: 0.5, ready: 40, degraded: 10 }) };
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector(".library-item-progress")?.getAttribute("title")).toBe(
-      "50 / 100 chunks generated",
-    );
+    const label = container.querySelector(".library-item-download")!;
+    expect(label.textContent).toBe("Downloading 50%");
+    expect(label.getAttribute("title")).toBe("50 / 100 chunks generated");
+    const mark = container.querySelector(".download-mark")!;
+    expect(mark.classList.contains("done")).toBe(false);
+    expect(mark.querySelector(".download-mark-ring-fill")).not.toBeNull();
   });
 
-  it("hides the bar entirely at 100%", () => {
-    documents = [testDoc()];
+  it("downloading: opted in via the queue alone (flag not yet patched) also counts", () => {
+    documents = [testDoc({ background_synthesis: false })];
+    generation = generationWith({ doc_id: "doc-a", position: 0 });
+    synthesisProgress = { "doc-a": testProgress({ fraction: 0.17, ready: 17 }) };
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-item-download")?.textContent).toBe("Downloading 17%");
+  });
+
+  it("queued behind another book reads 'Queued', not a stuck percentage", () => {
+    documents = [testDoc({ background_synthesis: true })];
+    generation = generationWith({ doc_id: "doc-a", position: 2, state: "queued" });
+    synthesisProgress = { "doc-a": testProgress({ fraction: 0.17, ready: 17 }) };
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-item-download")?.textContent).toBe("Queued");
+  });
+
+  it("a paused queue reads 'Paused'", () => {
+    documents = [testDoc({ background_synthesis: true })];
+    generation = { ...generationWith({ doc_id: "doc-a", position: 0, state: "queued" })!, paused: true };
+    synthesisProgress = { "doc-a": testProgress({ fraction: 0.17, ready: 17 }) };
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-item-download")?.textContent).toBe("Paused");
+  });
+
+  it("downloaded: solid mark plus 'Downloaded' at 100%, and the menu offers 'Remove download'", () => {
+    documents = [testDoc({ background_synthesis: true })];
+    generation = generationWith(null);
     synthesisProgress = { "doc-a": testProgress({ fraction: 1, ready: 100 }) };
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector(".library-item-progress")).toBeNull();
+    expect(container.querySelector(".library-item-download")?.textContent).toBe("Downloaded");
+    const mark = container.querySelector(".download-mark")!;
+    expect(mark.classList.contains("done")).toBe(true);
+    expect(mark.querySelector(".download-mark-ring-fill")).toBeNull();
+    const menu = openMenu(container, "doc-a");
+    const btn = menu.querySelector<HTMLButtonElement>('[data-action="dequeue"]')!;
+    expect(btn.textContent).toContain("Remove download");
+    act(() => btn.click());
+    expect(dequeueGeneration).toHaveBeenCalledWith("doc-a");
   });
 
-  it("hides the bar when there's no coverage data yet", () => {
-    documents = [testDoc()];
+  it("shows nothing when opted in but there's no coverage data, or the doc has zero chunks", () => {
+    documents = [testDoc({ background_synthesis: true })];
     synthesisProgress = {};
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector(".library-item-progress")).toBeNull();
-  });
-
-  it("hides the bar for a document with zero chunks", () => {
-    documents = [testDoc()];
+    expect(container.querySelector(".download-mark")).toBeNull();
     synthesisProgress = { "doc-a": testProgress({ total: 0, fraction: 1 }) };
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector(".library-item-progress")).toBeNull();
+    expect(container.querySelector(".download-mark")).toBeNull();
   });
 
-  it("never shows the synthesis bar for a document that isn't ready yet, even with stale coverage data", () => {
+  it("never shows the download indicator for a document that isn't ready yet, even with stale coverage data", () => {
     // The extraction status line (`ExtractionStatus`, see the "Library
     // extraction status line" tests below) DOES render a `.library-item-
     // progress` for an extracting doc -- this test is specifically about
     // the *synthesis* bar (`.library-item-progress-synthesis`), which
     // shouldn't, even with stale coverage data left over from a previous
     // extraction of the same doc.
-    documents = [testDoc({ status: "extracting" })];
+    documents = [testDoc({ status: "extracting", background_synthesis: true })];
     synthesisProgress = { "doc-a": testProgress({ fraction: 0.4 }) };
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector(".library-item-progress-synthesis")).toBeNull();
+    expect(container.querySelector(".download-mark")).toBeNull();
   });
 
   it("shows a 'N% read' bar from reading_progress", () => {
@@ -882,8 +912,9 @@ describe("Library synthesis progress bar", () => {
     expect(container.querySelector(".library-item-progress-reading")).toBeNull();
   });
 
-  it("shows the reading bar and the synthesis bar independently", () => {
-    documents = [testDoc({ reading_progress: 0.5 })];
+  it("shows the reading bar and the download label independently", () => {
+    documents = [testDoc({ reading_progress: 0.5, background_synthesis: true })];
+    generation = generationWith({ doc_id: "doc-a", position: 0 });
     synthesisProgress = { "doc-a": testProgress({ fraction: 0.17, ready: 17 }) };
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
@@ -891,9 +922,7 @@ describe("Library synthesis progress bar", () => {
     expect(container.querySelector(".library-item-progress-reading .library-item-progress-label")?.textContent).toBe(
       "50% read",
     );
-    expect(container.querySelector(".library-item-progress-synthesis .library-item-progress-label")?.textContent).toBe(
-      "17% generated",
-    );
+    expect(container.querySelector(".library-item-download")?.textContent).toBe("Downloading 17%");
   });
 
   it("refreshes synthesis progress for every ready document on mount", () => {

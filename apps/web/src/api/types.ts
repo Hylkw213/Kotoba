@@ -554,13 +554,6 @@ export interface SynthesisProgress {
   per_chapter: ChapterSynthesisProgress[];
 }
 
-/** `POST /api/library/background-synthesis` -- "Generate all" / "Stop all"
- * for every ready library book at once. */
-export interface LibraryBackgroundSynthesisResult {
-  enabled: boolean;
-  changed: number;
-}
-
 // ---- M11: the explicit generation queue ----
 // Mirrors `apps/api/app/models.py::GenerationItem`/`GenerationState` (see
 // `apps/api/app/services/generation.py` and `apps/api/app/routers/
