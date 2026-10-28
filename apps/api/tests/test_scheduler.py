@@ -1313,6 +1313,25 @@ async def test_scheduler_start_restores_persisted_gpu_mode(data_dir, tmp_path):
         await db.close()
 
 
+async def test_scheduler_start_normalises_legacy_shared_gpu_mode(data_dir, tmp_path):
+    """A stored "shared" (retired) must load as "balanced", not poison
+    EngineManager.gpu_mode (which would 500 GET /api/generation)."""
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await db.execute("UPDATE settings SET gpu_mode = 'shared' WHERE id = 1")
+        await db.commit()
+        mgr.gpu_mode = "full"
+
+        await sched.start()
+
+        assert mgr.gpu_mode == "balanced"
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
 async def test_gpu_mode_paused_dispatches_nothing(data_dir, tmp_path):
     chunks = [make_chunk(i) for i in range(5)]
     write_doc_files("doc-1", chunks)

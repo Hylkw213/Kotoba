@@ -272,4 +272,10 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
         await conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         await conn.commit()
 
+    # Idempotent: an older build running against an already-migrated DB can
+    # write the retired "shared" back; the readers normalise it too, but
+    # fix the row at open as well.
+    await conn.execute("UPDATE settings SET gpu_mode = 'balanced' WHERE gpu_mode = 'shared'")
+    await conn.commit()
+
     # Future migrations: `if version < 17: ... ALTER TABLE ...`

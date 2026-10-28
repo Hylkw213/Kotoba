@@ -111,6 +111,20 @@ async def test_set_gpu_mode_paused_unloads_immediately():
         await mgr.stop()
 
 
+async def test_set_gpu_mode_normalises_legacy_and_unknown_values():
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    mgr = EngineManager(EventBus(), _configs(kokoro), transport=make_transport([kokoro]))
+    try:
+        await mgr.set_gpu_mode("paused")
+        await mgr.set_gpu_mode("shared")
+        assert mgr.gpu_mode == "balanced"
+        await mgr.set_gpu_mode("paused")
+        await mgr.set_gpu_mode("nonsense")
+        assert mgr.gpu_mode == "balanced"
+    finally:
+        await mgr.stop()
+
+
 async def test_set_gpu_mode_balanced_does_not_unload_by_itself():
     """Switching to "balanced" doesn't immediately unload anything -- only the
     idle watchdog (tested below) does, after the idle window elapses."""

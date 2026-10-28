@@ -8,6 +8,7 @@ served as-is (see `routers/documents.py`), not re-modeled here.
 
 from __future__ import annotations
 
+import logging
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -32,6 +33,24 @@ DocumentFormat = Literal["pdf", "epub"]
 #   paused   - no synthesis at all; every loaded engine is unloaded
 #              immediately. Already-cached audio still plays.
 GpuMode = Literal["full", "balanced", "paused"]
+DEFAULT_GPU_MODE: GpuMode = "balanced"
+_GPU_MODES = ("full", "balanced", "paused")
+_log = logging.getLogger(__name__)
+
+
+def normalize_gpu_mode(value: object) -> GpuMode:
+    """Maps any stored `gpu_mode` onto a valid `GpuMode`. Used wherever the
+    value is read back from the DB (the models above are strict, so a
+    legacy value -- e.g. "shared", re-written by an older build after the v16
+    migration already ran -- would otherwise 500 every endpoint that
+    serialises it). "shared" -> "balanced" (what v16 does); anything else
+    unrecognised -> the default, with a warning. Writes stay strict (the
+    `SettingsUpdate` Literal still 422s)."""
+    if value in _GPU_MODES:
+        return value  # type: ignore[return-value]
+    if value != "shared":
+        _log.warning("unknown stored gpu_mode %r; using %r", value, DEFAULT_GPU_MODE)
+    return DEFAULT_GPU_MODE
 
 
 class Document(BaseModel):

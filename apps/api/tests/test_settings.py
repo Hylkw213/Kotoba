@@ -299,6 +299,39 @@ async def test_settings_migration_v16_moves_gpu_mode_to_balanced(tmp_path, store
         await conn.close()
 
 
+async def test_open_db_fixes_legacy_shared_at_current_version(tmp_path):
+    """An older build can write "shared" back after v16 already ran."""
+    db_path = tmp_path / "v16.sqlite"
+    conn = await open_db(db_path)
+    try:
+        await conn.execute("UPDATE settings SET gpu_mode = 'shared' WHERE id = 1")
+        await conn.commit()
+    finally:
+        await conn.close()
+    conn = await open_db(db_path)
+    try:
+        cur = await conn.execute("SELECT gpu_mode FROM settings WHERE id = 1")
+        assert (await cur.fetchone())["gpu_mode"] == "balanced"
+    finally:
+        await conn.close()
+
+
+@pytest.mark.parametrize(("stored", "expected"), [("shared", "balanced"), ("bogus", "balanced"), ("paused", "paused")])
+async def test_get_settings_normalises_legacy_gpu_mode(client, stored, expected):
+    """A legacy/unknown stored gpu_mode must never 500 GET /api/settings."""
+    db = client.app.state.db
+    await db.execute("UPDATE settings SET gpu_mode = ? WHERE id = 1", (stored,))
+    await db.commit()
+    r = await client.get("/api/settings")
+    assert r.status_code == 200, r.text
+    assert r.json()["gpu_mode"] == expected
+
+
+async def test_put_settings_gpu_mode_shared_still_422(client):
+    r = await client.put("/api/settings", json={"gpu_mode": "shared"})
+    assert r.status_code == 422
+
+
 # ---- gpu_mode ("free the GPU") -------------------------------------------
 
 

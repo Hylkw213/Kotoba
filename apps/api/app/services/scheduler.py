@@ -136,6 +136,7 @@ import aiosqlite
 import httpx
 
 from app.config import get_docs_dir
+from app.models import normalize_gpu_mode
 from app.services import audio_store, timings
 from app.services.engines import EngineManager, EngineUnreachableError
 from app.services.events import EventBus
@@ -465,8 +466,10 @@ class Scheduler:
         since that router only runs in response to a request."""
         cur = await self.db.execute("SELECT gpu_mode, vram_reserve_mb FROM settings WHERE id = 1")
         row = await cur.fetchone()
-        if row is not None and row["gpu_mode"] != self.engines.gpu_mode:
-            await self.engines.set_gpu_mode(row["gpu_mode"])
+        if row is not None:
+            stored_mode = normalize_gpu_mode(row["gpu_mode"])
+            if stored_mode != self.engines.gpu_mode:
+                await self.engines.set_gpu_mode(stored_mode)
         # Same reasoning as gpu_mode above: `EngineManager.vram_reserve_mb`
         # otherwise always starts back at its env-var default in memory on
         # every process restart, silently dropping a user's Settings-UI

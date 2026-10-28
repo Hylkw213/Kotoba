@@ -137,6 +137,7 @@ from app.config import (
     get_gpu_vram_reserve_mb_default,
 )
 from app.engine_schemas import HealthResponse, InfoResponse, SynthesizeResponse, Voice
+from app.models import normalize_gpu_mode
 from app.services.events import GLOBAL_TOPIC, EventBus
 from app.services.vram import VramReader, VramUsage
 
@@ -846,6 +847,7 @@ class EngineManager:
         return to unbounded prefetch need no extra wiring here beyond
         that — only a wake-up (see `Scheduler.wake_all_engines`, called by
         the same router handler) so it doesn't wait out `IDLE_POLL_S`."""
+        mode = normalize_gpu_mode(mode)
         self.gpu_mode = mode
         if mode == "paused":
             await self.unload_all()

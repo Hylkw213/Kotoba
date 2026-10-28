@@ -23,7 +23,7 @@ import aiosqlite
 from fastapi import APIRouter, HTTPException, Request
 
 from app import config
-from app.models import Settings, SettingsUpdate
+from app.models import Settings, SettingsUpdate, normalize_gpu_mode
 from app.services import library_scan
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
@@ -38,7 +38,7 @@ def _row_to_settings(row: aiosqlite.Row) -> Settings:
         default_skip_footnotes=bool(row["default_skip_footnotes"]),
         default_skip_tables=bool(row["default_skip_tables"]),
         default_skip_front_matter=bool(row["default_skip_front_matter"]),
-        gpu_mode=row["gpu_mode"],
+        gpu_mode=normalize_gpu_mode(row["gpu_mode"]),
         vram_reserve_mb=row["vram_reserve_mb"],
         library_folder_path=row["library_folder_path"],
         default_ephemeral=bool(row["default_ephemeral"]),
