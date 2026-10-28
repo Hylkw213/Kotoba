@@ -12,6 +12,7 @@
  *   ArrowUp/Down       speed +/- 0.1 (clamped, see `constants.ts`)
  *   ?                  toggle the shortcuts help overlay
  *   f                  toggle focus mode (text + player only)
+ *   b                  hide/show the app sidebar (chapter list stays)
  *   Escape             close the help overlay, else leave focus mode
  *                      (otherwise ignored)
  *
@@ -41,6 +42,7 @@ export interface KeyboardShortcutActions {
   toggleFocus: () => void;
   isFocusMode: () => boolean;
   exitFocus: () => void;
+  toggleSidebar: () => void;
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -74,6 +76,12 @@ export function handleShortcutKeydown(e: KeyboardEvent, actions: KeyboardShortcu
       if (e.shiftKey) return;
       e.preventDefault();
       actions.toggleFocus();
+      return;
+    case "b":
+    case "B":
+      if (e.shiftKey) return;
+      e.preventDefault();
+      actions.toggleSidebar();
       return;
     case "?":
       e.preventDefault();

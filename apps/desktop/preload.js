@@ -1,5 +1,5 @@
 // Bridge for splash.html only -- see main.js: the window that loads the
-// real Kotoba app (http://127.0.0.1:8000) is a separate BrowserWindow with
+// real Kotoba app (kotoba://app) is a separate BrowserWindow with
 // no preload at all, so the served web app never sees this API or Node/
 // Electron internals, regardless of contextIsolation.
 //

@@ -24,6 +24,7 @@ export function useKeyboardShortcuts(actions: KeyboardShortcutActions, enabled: 
       toggleFocus: () => actionsRef.current.toggleFocus(),
       isFocusMode: () => actionsRef.current.isFocusMode(),
       exitFocus: () => actionsRef.current.exitFocus(),
+      toggleSidebar: () => actionsRef.current.toggleSidebar(),
     });
   }, [enabled]);
 }

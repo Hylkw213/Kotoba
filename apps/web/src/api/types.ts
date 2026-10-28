@@ -233,7 +233,7 @@ export interface CoverReadyEvent {
 
 // ---- M3: audio / engines (see the pinned M3 API contract) ----
 
-export type TimingSource = "native" | "aligned" | "interpolated" | "none";
+export type TimingSource = "native" | "interpolated" | "none";
 
 export interface WordTiming {
   w: string;

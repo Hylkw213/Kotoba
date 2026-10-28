@@ -26,6 +26,9 @@
 x-engine-common: &x-engine-common
   environment:
     HF_HOME: /models/hf
+    # The api reaches the engine as http://engine-kokoro:8101; the engine's
+    # Host guard (ADR 0029) only accepts loopback names unless told this one.
+    ENGINE_ALLOWED_HOSTS: engine-kokoro
     # "cuda" (ROCm reports itself as the CUDA device API) or "cpu". Defaults
     # to cpu here; compose.gpu.yml overrides the default to cuda when a
     # ROCm device is present. Either way, engines/*/engine.py double-checks

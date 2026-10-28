@@ -181,6 +181,15 @@ async def test_settings_migration_adds_row_to_existing_db(tmp_path):
                 position_offset_s REAL NOT NULL DEFAULT 0,
                 total_words INTEGER
             );
+            CREATE TABLE chunk_audio (
+                doc_id TEXT NOT NULL,
+                chunk_id TEXT NOT NULL,
+                engine_id TEXT NOT NULL,
+                voice_id TEXT NOT NULL,
+                speed REAL NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                PRIMARY KEY (doc_id, chunk_id, engine_id, voice_id, speed)
+            );
             """
         )
         await conn.execute(
@@ -243,6 +252,12 @@ async def test_settings_migration_adds_gpu_mode_to_v4_db(tmp_path):
                 skip_footnotes INTEGER NOT NULL DEFAULT 0, skip_tables INTEGER NOT NULL DEFAULT 0,
                 skip_front_matter INTEGER NOT NULL DEFAULT 1, position_sentence_id TEXT,
                 position_offset_s REAL NOT NULL DEFAULT 0, total_words INTEGER
+            );
+            CREATE TABLE chunk_audio (
+                doc_id TEXT NOT NULL, chunk_id TEXT NOT NULL, engine_id TEXT NOT NULL,
+                voice_id TEXT NOT NULL, speed REAL NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                PRIMARY KEY (doc_id, chunk_id, engine_id, voice_id, speed)
             );
             CREATE TABLE settings (
                 id INTEGER PRIMARY KEY CHECK (id = 1),

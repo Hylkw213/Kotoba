@@ -246,7 +246,7 @@ RATE_STALE_S = 5 * 60.0
 # handful of seconds, not indefinitely.
 ACTIVE_DOC_GRACE_S = 3 * IDLE_POLL_S
 
-# Guard bounds (plan "Risks -> Chatterbox hallucination", generalized): a
+# Guard bounds (plan "Risks -> TTS hallucination"): a
 # chunk whose audio is wildly too slow or too fast relative to its text
 # length is marked `degraded` rather than served as ready. Bound against
 # `normalized_text` (what's actually sent to the engine, see

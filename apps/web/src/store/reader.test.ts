@@ -1063,3 +1063,19 @@ describe('"listen only" (ephemeral) documents', () => {
     expect(calls.filter((c) => c.method === "PUT")).toEqual([]);
   });
 });
+
+describe("setSidebarCollapsed", () => {
+  afterEach(() => {
+    window.localStorage.clear();
+    useReaderStore.setState({ sidebarCollapsed: false });
+  });
+
+  it("updates the flag, persists it, and is independent of focusMode", () => {
+    useReaderStore.getState().setSidebarCollapsed(true);
+    expect(useReaderStore.getState().sidebarCollapsed).toBe(true);
+    expect(useReaderStore.getState().focusMode).toBe(false);
+    expect(window.localStorage.getItem("panels.sidebarCollapsed")).toBe("1");
+    useReaderStore.getState().setSidebarCollapsed(false);
+    expect(window.localStorage.getItem("panels.sidebarCollapsed")).toBe("0");
+  });
+});

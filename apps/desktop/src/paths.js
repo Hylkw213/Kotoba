@@ -31,14 +31,47 @@ const PYTHON_PACKAGES = {
 // `resourcesDir` is the packaged app's resources dir
 // (${process.resourcesPath}/resources, see electron-builder.yml's
 // extraResources); in dev it's ignored in favour of `repoDir`.
-function resolvePaths({ env, homeDir, resourcesDir, dev = false, repoDir }) {
+// Linux's sockaddr_un.sun_path holds 108 bytes including the trailing NUL.
+const MAX_SOCKET_PATH_BYTES = 107;
+const SOCKET_NAMES = ["api.sock", "engine.sock"];
+
+// Directory for the api's and engine's unix sockets (ADR 0030), created
+// 0700 so the kernel keeps every other user out. $XDG_RUNTIME_DIR/kotoba
+// if set (tmpfs, cleaned at logout), else <base>/run. If either socket
+// path would exceed the 108-byte limit (a long home dir), fall back to
+// /tmp/kotoba-<uid>, which is only trusted if it's a real directory owned
+// by us (not a symlink or another user's pre-created dir).
+function ensureSocketDir({ env, base, uid = process.getuid(), tmpDir = "/tmp" }) {
+  const fits = (dir) => SOCKET_NAMES.every((n) => Buffer.byteLength(path.join(dir, n)) <= MAX_SOCKET_PATH_BYTES);
+  const make = (dir) => {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.chmodSync(dir, 0o700);
+    return dir;
+  };
+  const preferred = env.XDG_RUNTIME_DIR ? path.join(env.XDG_RUNTIME_DIR, "kotoba") : path.join(base, "run");
+  if (fits(preferred)) return make(preferred);
+  const fallback = path.join(tmpDir, `kotoba-${uid}`);
+  fs.mkdirSync(fallback, { recursive: true, mode: 0o700 });
+  const st = fs.lstatSync(fallback);
+  if (!st.isDirectory() || st.uid !== uid) {
+    throw new Error(`${fallback} exists but is not a directory owned by you; remove it and retry`);
+  }
+  fs.chmodSync(fallback, 0o700);
+  return fallback;
+}
+
+function resolvePaths({ env, homeDir, resourcesDir, dev = false, repoDir, uid, tmpDir }) {
   const base = env.XDG_DATA_HOME ? path.join(env.XDG_DATA_HOME, "kotoba") : path.join(homeDir, ".local", "share", "kotoba");
   const dataDir = path.join(base, "data");
   const modelsDir = path.join(base, "models");
   const runtimeDir = path.join(base, "runtime");
   fs.mkdirSync(dataDir, { recursive: true });
   fs.mkdirSync(modelsDir, { recursive: true });
+  const socketDir = ensureSocketDir({ env, base, uid, tmpDir });
   const common = {
+    socketDir,
+    apiSock: path.join(socketDir, "api.sock"),
+    engineSock: path.join(socketDir, "engine.sock"),
     dataDir,
     modelsDir,
     runtimeDir,
@@ -96,4 +129,4 @@ function firstNotOwned(dirs, uid) {
   return null;
 }
 
-module.exports = { resolvePaths, linkDevSource, firstNotOwned, PYTHON_PACKAGES };
+module.exports = { ensureSocketDir, MAX_SOCKET_PATH_BYTES, resolvePaths, linkDevSource, firstNotOwned, PYTHON_PACKAGES };

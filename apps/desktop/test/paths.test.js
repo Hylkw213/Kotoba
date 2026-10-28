@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { resolvePaths, linkDevSource, firstNotOwned, PYTHON_PACKAGES } = require("../src/paths");
+const { resolvePaths, ensureSocketDir, MAX_SOCKET_PATH_BYTES, linkDevSource, firstNotOwned, PYTHON_PACKAGES } = require("../src/paths");
 
 // Uses a real temp dir (not a mocked fs) -- resolvePaths' job is exactly
 // "create these real directories", so faking fs would test nothing.
@@ -75,4 +75,39 @@ test("firstNotOwned: reports the first entry owned by someone else", () => {
   // Can't chown to root without privileges; ask about another uid instead,
   // which makes the top dir the first mismatch.
   assert.equal(firstNotOwned([path.join(home, "a")], process.getuid() + 1), path.join(home, "a"));
+});
+
+test("paths: sockets live in $XDG_RUNTIME_DIR/kotoba (0700) when set", () => {
+  const home = tmpHome();
+  const rt = fs.mkdtempSync(path.join(os.tmpdir(), "kt-rt-"));
+  const r = resolvePaths({ env: { XDG_RUNTIME_DIR: rt }, homeDir: home, resourcesDir: "/x" });
+  assert.equal(r.socketDir, path.join(rt, "kotoba"));
+  assert.equal(r.apiSock, path.join(rt, "kotoba", "api.sock"));
+  assert.equal(r.engineSock, path.join(rt, "kotoba", "engine.sock"));
+  assert.equal(fs.statSync(r.socketDir).mode & 0o777, 0o700);
+});
+
+test("paths: no XDG_RUNTIME_DIR -> <data base>/run", () => {
+  const home = tmpHome();
+  const r = resolvePaths({ env: {}, homeDir: home, resourcesDir: "/x" });
+  assert.equal(r.socketDir, path.join(home, ".local", "share", "kotoba", "run"));
+  assert.equal(fs.statSync(r.socketDir).mode & 0o777, 0o700);
+});
+
+test("paths: a socket path over 107 bytes falls back to /tmp/kotoba-<uid> (0700)", () => {
+  const home = tmpHome();
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "kt-tmp-"));
+  const longRt = "/" + "a".repeat(120);
+  const r = ensureSocketDir({ env: { XDG_RUNTIME_DIR: longRt }, base: path.join(home, "b"), uid: process.getuid(), tmpDir: tmp });
+  assert.equal(r, path.join(tmp, `kotoba-${process.getuid()}`));
+  assert.equal(fs.statSync(r).mode & 0o777, 0o700);
+  assert.ok(Buffer.byteLength(path.join(r, "engine.sock")) <= MAX_SOCKET_PATH_BYTES);
+});
+
+test("paths: fallback dir owned by someone else is refused", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "kt-tmp-"));
+  assert.throws(
+    () => ensureSocketDir({ env: { XDG_RUNTIME_DIR: "/" + "a".repeat(120) }, base: "/b", uid: process.getuid() + 1, tmpDir: tmp }),
+    /not a directory owned by you/,
+  );
 });

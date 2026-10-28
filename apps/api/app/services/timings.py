@@ -22,7 +22,7 @@ from typing import Any, Literal
 
 from textpipe.normalize import NormalizedText, map_norm_to_src, normalize
 
-TimingSourceOut = Literal["native", "aligned", "interpolated", "none"]
+TimingSourceOut = Literal["native", "interpolated", "none"]
 
 _WORD_RE = re.compile(r"\S+")
 
@@ -113,8 +113,7 @@ def compute_words(
 ) -> tuple[list[dict[str, Any]], TimingSourceOut]:
     """Top-level entry point used by the scheduler after a `/synthesize`
     call: maps or interpolates word timings and reports which happened."""
-    if engine_timing_source == "none" or engine_words is None:
+    if engine_timing_source != "native" or engine_words is None:
         return interpolate_words(chunk_text, duration_s), "interpolated"
     mapped = map_words_to_source(engine_words, chunk_text, chunk_normalized_text)
-    out_source: TimingSourceOut = "native" if engine_timing_source == "native" else "aligned"
-    return mapped, out_source
+    return mapped, "native"

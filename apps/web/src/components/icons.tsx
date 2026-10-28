@@ -129,6 +129,16 @@ export function IconMenu({ className }: IconProps): React.ReactElement {
   );
 }
 
+/** Left-hand panel (the app sidebar) -- the "hide/show sidebar" toggle. */
+export function IconSidebar({ className }: IconProps): React.ReactElement {
+  return (
+    <StrokeSvg className={className}>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+      <line x1="9.5" y1="4.5" x2="9.5" y2="19.5" />
+    </StrokeSvg>
+  );
+}
+
 export function IconVolumeMuted({ className }: IconProps): React.ReactElement {
   return (
     <StrokeSvg className={className}>

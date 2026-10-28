@@ -15,7 +15,7 @@ import { Library } from "./components/Library";
 import { LibraryTab } from "./components/LibraryTab";
 import { Trash } from "./components/Trash";
 import { GenerationPanel } from "./components/GenerationPanel";
-import { IconMenu } from "./components/icons";
+import { IconMenu, IconSidebar } from "./components/icons";
 import { Reader } from "./components/Reader";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { PanelDivider } from "./components/PanelDivider";
@@ -113,6 +113,8 @@ export default function App() {
   const currentDocId = useReaderStore((s) => s.currentDocId);
   const focusMode = useReaderStore((s) => s.focusMode);
   const setFocusMode = useReaderStore((s) => s.setFocusMode);
+  const sidebarCollapsed = useReaderStore((s) => s.sidebarCollapsed);
+  const setSidebarCollapsed = useReaderStore((s) => s.setSidebarCollapsed);
   const activeEngineId = useReaderStore((s) => s.currentDoc?.engine_id ?? null);
 
   // The overflow menu's live "Generation · 17%" badge -- only shown while
@@ -214,10 +216,14 @@ export default function App() {
   // open, drop the sidebar and its divider entirely so <main> is the
   // whole page. Reader.tsx hides the chapter list for the same flag.
   const focused = !fullPage && focusMode;
+  // The sidebar alone hidden (`b` / the header button), chapter list kept.
+  // Never applies with no document open, or the page would be empty.
+  const collapsed = !fullPage && !focused && sidebarCollapsed;
+  const hideSidebar = focused || collapsed;
 
   return (
-    <div className={`app${focused ? " app-focus" : ""}`} ref={appRef}>
-      {!focused && (
+    <div className={`app${focused ? " app-focus" : ""}${collapsed ? " app-sidebar-collapsed" : ""}`} ref={appRef}>
+      {!hideSidebar && (
       <aside
         className={`sidebar${fullPage ? " sidebar-full" : ""}`}
         ref={sidebarRef}
@@ -226,6 +232,19 @@ export default function App() {
         <div className="sidebar-header">
           <div className="sidebar-header-row">
             <h1>Local Speechify</h1>
+            <div className="sidebar-header-actions">
+            {!fullPage && (
+              <button
+                type="button"
+                className="settings-trigger"
+                aria-label="Hide sidebar"
+                title="Hide sidebar (b)"
+                aria-expanded={true}
+                onClick={() => setSidebarCollapsed(true)}
+              >
+                <IconSidebar />
+              </button>
+            )}
             <div className="sidebar-overflow" ref={overflowRef}>
               <button
                 type="button"
@@ -290,6 +309,7 @@ export default function App() {
                   </button>
                 </div>
               )}
+            </div>
             </div>
           </div>
         </div>
@@ -366,7 +386,7 @@ export default function App() {
       )}
       {!fullPage && (
         <>
-          {!focused && (
+          {!hideSidebar && (
             <PanelDivider
               panelRef={sidebarRef}
               containerRef={appRef}
@@ -376,6 +396,18 @@ export default function App() {
             />
           )}
           <main className="main">
+            {collapsed && (
+              <button
+                type="button"
+                className="sidebar-expand-button"
+                aria-label="Show sidebar"
+                title="Show sidebar (b)"
+                aria-expanded={false}
+                onClick={() => setSidebarCollapsed(false)}
+              >
+                <IconSidebar />
+              </button>
+            )}
             <button
               type="button"
               className="reader-focus-button"

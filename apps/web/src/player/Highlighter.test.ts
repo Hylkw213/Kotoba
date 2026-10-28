@@ -111,7 +111,7 @@ describe("computeHighlight", () => {
       chunk,
       offsetS: 0.1,
       words: [],
-      timingSource: "aligned",
+      timingSource: "native",
       sentenceRanges,
       chunkDurationS: 2,
     });

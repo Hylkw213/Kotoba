@@ -131,6 +131,7 @@ import httpx
 
 from app.config import (
     get_engine_token,
+    get_engine_uds,
     DEFAULT_EXPECTED_VRAM_MB,
     EngineConfig,
     get_gpu_sysfs_card,
@@ -292,6 +293,12 @@ class EngineManager:
         self.bus = bus
         self.configs: dict[str, EngineConfig] = {c.id: c for c in configs}
         engine_token = get_engine_token()
+        engine_uds = get_engine_uds()
+        if transport is None and engine_uds:
+            # Desktop app (ADR 0030): the engine listens on a unix socket,
+            # not a TCP port. The URL's host is ignored by the transport
+            # and only becomes the Host header (desktop uses http://kotoba).
+            transport = httpx.AsyncHTTPTransport(uds=engine_uds)
         self._client = httpx.AsyncClient(
             timeout=httpx.Timeout(10.0),
             transport=transport,

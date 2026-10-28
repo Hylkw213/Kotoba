@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { SIDEBAR_WIDTH_KEY } from "./lib/panelResize";
+import { loadStoredSidebarCollapsed, storeSidebarCollapsed } from "./lib/sidebarCollapsed";
 import type { Document, GenerationState, Settings } from "./api/types";
 
 /** `App.tsx` wires together a lot of real, store-backed components
@@ -47,6 +48,13 @@ const mockOnExtractDone = vi.fn();
 const mockOnExtractFailed = vi.fn();
 const mockLoadEngines = vi.fn();
 const mockApplyEngineStatus = vi.fn();
+// The mocked store isn't reactive: the setter mirrors the real one's
+// persistence, flips the variable, and tests re-render <App /> to see it.
+let mockSidebarCollapsed = false;
+const mockSetSidebarCollapsed = vi.fn((on: boolean) => {
+  storeSidebarCollapsed(on);
+  mockSidebarCollapsed = on;
+});
 
 function baseSettings(): Settings {
   return {
@@ -83,6 +91,8 @@ vi.mock("./store/reader", () => ({
       generation: mockGeneration,
       refreshGeneration: mockRefreshGeneration,
       applyGenerationState: mockApplyGenerationState,
+      sidebarCollapsed: mockSidebarCollapsed,
+      setSidebarCollapsed: mockSetSidebarCollapsed,
     }),
 }));
 
@@ -682,5 +692,80 @@ describe("App sidebar divider (drag to resize)", () => {
     expect(sidebar.style.flex).toBe("0 1 330px");
     pointerAt(divider, "pointerup", 150);
     expect(window.localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBe("330");
+  });
+});
+
+describe("App sidebar collapse (independent of focus mode)", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    window.location.hash = "#/doc/doc-1";
+    window.localStorage.clear();
+    mockSidebarCollapsed = false;
+    mockDocuments = [];
+    mockSettings = baseSettings();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    window.localStorage.clear();
+    mockSidebarCollapsed = false;
+  });
+
+  // Click, then re-render so the (non-reactive) mocked store is re-read.
+  const click = (el: Element | null) =>
+    act(() => {
+      (el as HTMLElement).click();
+      root.render(<App />);
+    });
+
+  it("hides the sidebar and divider, shows an expand button, and restores them", async () => {
+    await act(async () => {
+      root.render(<App />);
+    });
+    const hide = container.querySelector('button[aria-label="Hide sidebar"]');
+    expect(hide?.getAttribute("aria-expanded")).toBe("true");
+    click(hide);
+
+    expect(container.querySelector("aside.sidebar")).toBeNull();
+    expect(container.querySelector(".app.app-sidebar-collapsed")).toBeTruthy();
+    expect(container.querySelector(".panel-divider")).toBeNull();
+    expect(container.querySelector(".main")).toBeTruthy();
+    const show = container.querySelector('button[aria-label="Show sidebar"]');
+    expect(show?.getAttribute("aria-expanded")).toBe("false");
+    expect(window.localStorage.getItem("panels.sidebarCollapsed")).toBe("1");
+
+    click(show);
+    expect(container.querySelector("aside.sidebar")).toBeTruthy();
+    expect(container.querySelector(".app-sidebar-collapsed")).toBeNull();
+    expect(container.querySelector(".panel-divider")).toBeTruthy();
+    expect(container.querySelector('button[aria-label="Show sidebar"]')).toBeNull();
+    expect(window.localStorage.getItem("panels.sidebarCollapsed")).toBe("0");
+  });
+
+  it("restores the collapsed state from localStorage on a fresh load", async () => {
+    window.localStorage.setItem("panels.sidebarCollapsed", "1");
+    mockSidebarCollapsed = loadStoredSidebarCollapsed();
+    await act(async () => {
+      root.render(<App />);
+    });
+    expect(container.querySelector("aside.sidebar")).toBeNull();
+    expect(container.querySelector('button[aria-label="Show sidebar"]')).toBeTruthy();
+  });
+
+  it("always shows the sidebar (without the hide button) when no document is open", async () => {
+    window.location.hash = "";
+    mockSidebarCollapsed = true;
+    await act(async () => {
+      root.render(<App />);
+    });
+    expect(container.querySelector("aside.sidebar")).toBeTruthy();
+    expect(container.querySelector('button[aria-label="Hide sidebar"]')).toBeNull();
+    expect(container.querySelector('button[aria-label="Show sidebar"]')).toBeNull();
   });
 });

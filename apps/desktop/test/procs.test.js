@@ -19,13 +19,15 @@ function fakeChild() {
   return c;
 }
 
-function setup({ exitOn = ["SIGTERM"], readCmdline = () => null, isAlive = () => false } = {}) {
+function setup({ healthGet = async () => ({ status: 503 }), exitOn = ["SIGTERM"], readCmdline = () => null, isAlive = () => false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kotoba-procs-test-"));
   const children = [];
   const kills = [];
   const crashes = [];
   const specs = processSpecs({
     python: "/rt/venv-cpu-x/bin/python",
+    apiSock: path.join(dir, "api.sock"),
+    engineSock: path.join(dir, "engine.sock"),
     pythonPath: "/res/python",
     flavor: "cpu",
     dataDir: "/d",
@@ -50,15 +52,19 @@ function setup({ exitOn = ["SIGTERM"], readCmdline = () => null, isAlive = () =>
     },
     readCmdline,
     isAlive,
-    probePort: async (port) => port === 8101,
+    apiSock: path.join(dir, "api.sock"),
+    engineSock: path.join(dir, "engine.sock"),
+    healthGet,
     onCrash: (name, code) => crashes.push([name, code]),
   });
   return { dir, procs, children, kills, crashes, pidFile: path.join(dir, "runtime", "pids.json") };
 }
 
-test("procs: specs -- engine on 127.0.0.1:8101, api pointed at it, both on the bundled source", () => {
+test("procs: specs -- both on unix sockets, api pointed at the engine, both on the bundled source", () => {
   const [engine, api] = processSpecs({
     python: "/py",
+    apiSock: "/r/api.sock",
+    engineSock: "/r/engine.sock",
     pythonPath: "/src",
     flavor: "cpu",
     dataDir: "/d",
@@ -69,12 +75,16 @@ test("procs: specs -- engine on 127.0.0.1:8101, api pointed at it, both on the b
   });
   assert.deepEqual(engine.args, ["-m", "common.run"]);
   assert.equal(engine.env.ENGINE_MODULE, "engine_kokoro.engine");
-  assert.equal(engine.env.ENGINE_HOST, "127.0.0.1");
-  assert.equal(engine.env.ENGINE_PORT, "8101");
+  assert.equal(engine.env.ENGINE_UDS, "/r/engine.sock");
+  assert.equal(engine.env.ENGINE_ALLOWED_HOSTS, "kotoba");
+  assert.equal(engine.env.ENGINE_PORT, undefined);
+  assert.equal(engine.env.ENGINE_HOST, undefined);
   assert.equal(engine.env.ENGINE_DEVICE, "cpu");
   assert.equal(engine.env.HF_TOKEN, "t");
-  assert.ok(api.args.includes("127.0.0.1"));
-  assert.equal(api.env.ENGINE_URL_KOKORO, "http://127.0.0.1:8101");
+  assert.deepEqual(api.args, ["-m", "uvicorn", "app.main:app", "--uds", "/r/api.sock"]);
+  assert.equal(api.env.KOTOBA_ALLOWED_HOSTS, "kotoba");
+  assert.equal(api.env.ENGINE_UDS, "/r/engine.sock");
+  assert.equal(api.env.ENGINE_URL_KOKORO, "http://kotoba");
   assert.equal(api.env.HOST_HOME, "/home/u");
   assert.equal(api.env.NLTK_DATA, "/m/nltk_data");
   assert.equal(api.env.HF_HUB_OFFLINE, "1");
@@ -87,7 +97,7 @@ test("procs: specs -- engine on 127.0.0.1:8101, api pointed at it, both on the b
 });
 
 test("procs: rocm flavor gives the engine the GPU env, the api doesn't need it", () => {
-  const [engine, api] = processSpecs({ python: "/py", pythonPath: "/s", flavor: "rocm", dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h" });
+  const [engine, api] = processSpecs({ python: "/py", apiSock: "/a", engineSock: "/e", pythonPath: "/s", flavor: "rocm", dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h" });
   for (const [k, v] of Object.entries(ROCM_ENV)) assert.equal(engine.env[k], v);
   assert.equal(engine.env.ENGINE_DEVICE, "cuda");
   assert.equal(api.env.MIOPEN_FIND_MODE, undefined);
@@ -155,9 +165,25 @@ test("procs: killStale with no pid file is a no-op", async () => {
   assert.deepEqual(kills, []);
 });
 
-test("procs: portsInUse lists every busy port", async () => {
-  const { procs } = setup();
-  assert.deepEqual(await procs.portsInUse(), [8101]);
+test("procs: up removes stale socket files; down removes them again", async () => {
+  const { procs, dir } = setup();
+  for (const n of ["api.sock", "engine.sock"]) fs.writeFileSync(path.join(dir, n), "");
+  procs.up();
+  assert.equal(fs.existsSync(path.join(dir, "api.sock")), false);
+  assert.equal(fs.existsSync(path.join(dir, "engine.sock")), false);
+  fs.writeFileSync(path.join(dir, "api.sock"), "");
+  await procs.down(1000);
+  assert.equal(fs.existsSync(path.join(dir, "api.sock")), false);
+});
+
+test("procs: waitHealthy polls the api socket until it answers 200", async () => {
+  let calls = 0;
+  const socks = [];
+  const { procs } = setup({ healthGet: async (sock) => (socks.push(sock), ++calls < 3 ? Promise.reject(new Error("ENOENT")) : { status: 200 }) });
+  procs.up();
+  assert.equal(await procs.waitHealthy(5000, 1), true);
+  assert.equal(calls, 3);
+  assert.ok(socks.every((s) => s.endsWith("api.sock")));
 });
 
 test("procs: logs are written to <logDir>/<name>.log", async () => {

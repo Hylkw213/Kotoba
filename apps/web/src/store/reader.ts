@@ -7,6 +7,7 @@
 
 import { create } from "zustand";
 import { loadStoredFocusMode, storeFocusMode } from "../lib/focusMode";
+import { loadStoredSidebarCollapsed, storeSidebarCollapsed } from "../lib/sidebarCollapsed";
 import * as api from "../api/client";
 import { docEventsUrl, subscribeToEvents } from "../api/sse";
 import type {
@@ -90,6 +91,10 @@ export interface ReaderState {
    * only the text column + player bar remain (`f` / the ⛶ button, Esc to
    * leave). A display preference persisted via `lib/focusMode.ts`. */
   focusMode: boolean;
+  /** The app sidebar hidden on its own (`b` / the header's hide button),
+   * leaving the reader's chapter list alone -- unlike `focusMode`. Only
+   * honoured with a document open. Persisted via `lib/sidebarCollapsed.ts`. */
+  sidebarCollapsed: boolean;
   /** Bumped by `requestRecenter` — a "scroll me back to what's being
    * read" signal for `TextView`, which owns the actual scrolling (and the
    * follow/pause state a manual scroll toggles). A monotonic counter
@@ -141,6 +146,7 @@ export interface ReaderState {
   reextractDocument: (id: string) => Promise<void>;
   setCurrentChapter: (chapterId: string) => void;
   setFocusMode: (on: boolean) => void;
+  setSidebarCollapsed: (on: boolean) => void;
   /** Ask `TextView` to scroll the sentence being read back into the
    * middle of the reader (the player bar's re-centre button). Callers that also
    * need the right chapter open go through `player.recenter()` instead
@@ -250,6 +256,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   readiness: {},
   currentChapterId: null,
   focusMode: loadStoredFocusMode(),
+  sidebarCollapsed: loadStoredSidebarCollapsed(),
   recenterNonce: 0,
   extraction: null,
   engines: [],
@@ -399,6 +406,11 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   setFocusMode: (on: boolean) => {
     storeFocusMode(on);
     set({ focusMode: on });
+  },
+
+  setSidebarCollapsed: (on: boolean) => {
+    storeSidebarCollapsed(on);
+    set({ sidebarCollapsed: on });
   },
 
   requestRecenter: () => set((s) => ({ recenterNonce: s.recenterNonce + 1 })),

@@ -136,7 +136,7 @@ CREATE TABLE IF NOT EXISTS chunk_audio (
     speed REAL NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending',    -- pending|synthesizing|ready|failed|degraded
     duration_s REAL,
-    timing_source TEXT,                        -- native|aligned|none
+    timing_source TEXT,                        -- native|interpolated|none
     attempts INTEGER NOT NULL DEFAULT 0,
     error TEXT,
     path TEXT,
@@ -162,7 +162,10 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_jobs_doc_id ON jobs (doc_id);
-CREATE INDEX IF NOT EXISTS idx_chunk_audio_doc_id ON chunk_audio (doc_id);
+-- Not (doc_id) alone: the primary key already leads with doc_id. See
+-- db.py's SCHEMA_VERSION 17 migration.
+CREATE INDEX IF NOT EXISTS idx_chunk_audio_doc_engine_voice_speed
+    ON chunk_audio (doc_id, engine_id, voice_id, speed, status);
 -- Backs the "already imported?" lookup a library sync does against every
 -- id it scans (a folder can hold thousands of files) -- see
 -- app/services/library_sync.py::sync_library.

@@ -1,30 +1,18 @@
 // Lifecycle of the two native processes the app runs while its window is
-// open (ADR 0028; replaces the compose stack): the Kokoro engine on
-// 127.0.0.1:8101 and the api (which also serves the web app) on
-// 127.0.0.1:8000. Both are the runtime venv's python with Kotoba's source
-// on PYTHONPATH. `spawn`, `kill`, `readCmdline` and `isAlive` are injected so tests
-// never start a real process.
+// open (ADR 0028; replaces the compose stack): the Kokoro engine and the
+// api, each listening on a unix socket, not a TCP port (ADR 0030). The
+// window reaches the api through the kotoba:// scheme handler
+// (src/scheme.js). Both are the runtime venv's python with Kotoba's source
+// on PYTHONPATH. `spawn`, `kill`, `readCmdline`, `isAlive` and `healthGet`
+// are injected so tests never start a real process.
 "use strict";
 
 const fs = require("node:fs");
-const net = require("node:net");
 const path = require("node:path");
 
-const API_PORT = 8000;
-const ENGINE_PORT = 8101;
-const HEALTH_URL = `http://127.0.0.1:${API_PORT}/api/health`;
-const LOG_LINES = 200;
+const { getOverSocket, UPSTREAM_HOST } = require("./scheme");
 
-// Real "is 127.0.0.1:<port> bound" probe: try to listen on it ourselves.
-// EADDRINUSE means yes; any other outcome means no.
-function defaultProbePort(port) {
-  return new Promise((resolve) => {
-    const srv = net.createServer();
-    srv.once("error", (err) => resolve(err.code === "EADDRINUSE"));
-    srv.once("listening", () => srv.close(() => resolve(false)));
-    srv.listen(port, "127.0.0.1");
-  });
-}
+const LOG_LINES = 200;
 
 function defaultReadCmdline(pid) {
   try {
@@ -76,7 +64,7 @@ const ROCM_ENV = {
 // The two process specs. `baseEnv` is the app's own environment, so
 // things like HSA_OVERRIDE_GFX_VERSION or HF_TOKEN a user has set still
 // reach the engine.
-function processSpecs({ python, pythonPath, flavor, dataDir, modelsDir, staticDir, homeDir, token, baseEnv = {} }) {
+function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir, modelsDir, staticDir, homeDir, token, baseEnv = {} }) {
   const common = {
     ...baseEnv,
     PYTHONPATH: pythonPath,
@@ -94,25 +82,30 @@ function processSpecs({ python, pythonPath, flavor, dataDir, modelsDir, staticDi
       env: {
         ...common,
         ENGINE_MODULE: "engine_kokoro.engine",
-        ENGINE_PORT: String(ENGINE_PORT),
-        ENGINE_HOST: "127.0.0.1",
+        ENGINE_UDS: engineSock,
+        // The api's engine client sends `Host: kotoba` (see ENGINE_URL_KOKORO).
+        ENGINE_ALLOWED_HOSTS: UPSTREAM_HOST,
         ...(flavor === "rocm" ? ROCM_ENV : { ENGINE_DEVICE: "cpu" }),
       },
     },
     {
       name: "api",
       cmd: python,
-      args: ["-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", String(API_PORT)],
+      args: ["-m", "uvicorn", "app.main:app", "--uds", apiSock],
       env: {
         ...common,
         ...(token ? { KOTOBA_API_TOKEN: token } : {}),
+        // The scheme handler proxies with `Host: kotoba`.
+        KOTOBA_ALLOWED_HOSTS: UPSTREAM_HOST,
+        ENGINE_UDS: engineSock,
         DATA_DIR: dataDir,
         MODELS_DIR: modelsDir,
         STATIC_DIR: staticDir,
         // Natively the api sees the real filesystem, so the "library must
         // be under HOST_HOME" rule (library_scan.py) is just "under $HOME".
         HOST_HOME: homeDir,
-        ENGINE_URL_KOKORO: `http://127.0.0.1:${ENGINE_PORT}`,
+        // Only the Host header: ENGINE_UDS routes the bytes to the socket.
+        ENGINE_URL_KOKORO: `http://${UPSTREAM_HOST}`,
         NLTK_DATA: path.join(modelsDir, "nltk_data"),
         HF_HUB_OFFLINE: "1",
       },
@@ -129,7 +122,9 @@ function createProcs({
   kill = process.kill.bind(process),
   readCmdline = defaultReadCmdline,
   isAlive = defaultIsAlive,
-  probePort = defaultProbePort,
+  healthGet = (sock) => getOverSocket(sock, "/api/health"),
+  apiSock,
+  engineSock,
   onCrash = () => {},
 }) {
   const running = new Map(); // name -> { child, exited: Promise }
@@ -151,11 +146,11 @@ function createProcs({
   }
 
   // A previous run that died without stopping its children (kill -9,
-  // a crash) leaves them holding the ports. Kill the ones recorded in the
+  // a crash) leaves them running. Kill the ones recorded in the
   // pid file -- but only if the pid still runs our venv's python, since a
   // pid can have been reused by something unrelated since -- and wait
   // (up to `waitMs`) until they're gone, since SIGKILL is asynchronous and
-  // the port check right after this would otherwise still see them.
+  // the next start would otherwise race with them.
   async function killStale(waitMs = 15_000, pollMs = 100) {
     let pids = {};
     try {
@@ -180,18 +175,14 @@ function createProcs({
     return killed.length;
   }
 
-  // Ports some *other* program holds (our own stale children are killed
-  // by killStale() first).
-  async function portsInUse() {
-    const busy = [];
-    for (const port of [API_PORT, ENGINE_PORT]) {
-      if (await probePort(port)) busy.push(port);
-    }
-    return busy;
+  function removeSockets() {
+    for (const sock of [apiSock, engineSock]) if (sock) fs.rmSync(sock, { force: true });
   }
 
   function up() {
     stopping = false;
+    // A stale socket file (previous run killed hard) would make bind fail.
+    removeSockets();
     fs.mkdirSync(logDir, { recursive: true });
     for (const spec of specs) {
       tails.set(spec.name, []);
@@ -234,10 +225,10 @@ function createProcs({
     while (true) {
       if (running.size < specs.length) return false;
       try {
-        const res = await fetch(HEALTH_URL);
-        if (res.ok) return true;
+        const res = await healthGet(apiSock);
+        if (res.status === 200) return true;
       } catch {
-        // not accepting connections yet
+        // socket not there / not accepting connections yet
       }
       if (Date.now() >= until) return false;
       await sleep(Math.min(pollMs, until - Date.now()));
@@ -265,6 +256,7 @@ function createProcs({
       await all;
     }
     fs.rmSync(pidFile, { force: true });
+    removeSockets();
   }
 
   // Last log lines of both processes, for the error screen's details.
@@ -275,7 +267,7 @@ function createProcs({
       .slice(-4000);
   }
 
-  return { killStale, portsInUse, up, waitHealthy, down, logs };
+  return { killStale, up, waitHealthy, down, logs };
 }
 
-module.exports = { createProcs, processSpecs, API_PORT, ENGINE_PORT, ROCM_ENV };
+module.exports = { createProcs, processSpecs, ROCM_ENV };

@@ -1,0 +1,138 @@
+/** The mutable, non-reactive state shared by the player hooks
+ * (`hooks/*`) and the imperative actions (`playerActions.ts`): the live
+ * `MediaElementEngine`/`Prefetcher`/`Highlighter` instances plus a few
+ * bookkeeping fields. One instance per `PlayerProvider`, held in a ref, so
+ * long-lived callbacks always see current values without closing over
+ * render-time state.
+ *
+ * Document data (doc, text, chunks, engines) is deliberately NOT mirrored
+ * here -- it is read from `useReaderStore.getState()` at call time, and the
+ * derived lookup maps are memoised by the identity of the array/object they
+ * were built from. */
+
+import type { Block, Chunk, Document, DocumentText, Sentence } from "../api/types";
+import { useReaderStore } from "../store/reader";
+import type { PlaybackState } from "../store/audio";
+import type { MediaElementEngine } from "./MediaElementEngine";
+import type { Prefetcher } from "./Prefetcher";
+import type { Highlighter } from "./Highlighter";
+import type { MediaSessionController } from "./mediaSession";
+import type { TabLock } from "../lib/tabLock";
+import {
+  buildBlockMap,
+  buildChunkInfoMap,
+  buildSentenceMap,
+  isBlockSkipped,
+  playableChunks,
+} from "./textIndex";
+import type { HighlightChunkInfo } from "./Highlighter";
+
+export interface PlayerRuntime {
+  engine: MediaElementEngine | null;
+  prefetcher: Prefetcher | null;
+  highlighter: Highlighter | null;
+  tabLock: TabLock | null;
+  mediaSession: MediaSessionController | null;
+  /** The document the current engine was built for. */
+  docId: string | null;
+  lastSettingsKey: string | null;
+  lastPlayheadChunk: string | null;
+  /** True while the user is browsing a chapter (via the sidebar) other
+   * than the one actually playing -- see `chapterBrowsing.ts`. A plain
+   * field: nothing renders differently off it, it only gates whether
+   * natural playback may call `setCurrentChapter`. */
+  browsingChapter: boolean;
+}
+
+export function createPlayerRuntime(): PlayerRuntime {
+  return {
+    engine: null,
+    prefetcher: null,
+    highlighter: null,
+    tabLock: null,
+    mediaSession: null,
+    docId: null,
+    lastSettingsKey: null,
+    lastPlayheadChunk: null,
+    browsingChapter: false,
+  };
+}
+
+// --- Derived lookups, memoised by source identity. ---
+
+const EMPTY_SENTENCES = new Map<string, Sentence>();
+const EMPTY_BLOCKS = new Map<string, Block>();
+
+const sentenceMaps = new WeakMap<DocumentText, Map<string, Sentence>>();
+const blockMaps = new WeakMap<DocumentText, Map<string, Block>>();
+const chunkInfoMaps = new WeakMap<Chunk[], Map<string, HighlightChunkInfo>>();
+
+export function sentenceMapFor(text: DocumentText | null): Map<string, Sentence> {
+  if (!text) return EMPTY_SENTENCES;
+  let m = sentenceMaps.get(text);
+  if (!m) sentenceMaps.set(text, (m = buildSentenceMap(text)));
+  return m;
+}
+
+export function blockMapFor(text: DocumentText | null): Map<string, Block> {
+  if (!text) return EMPTY_BLOCKS;
+  let m = blockMaps.get(text);
+  if (!m) blockMaps.set(text, (m = buildBlockMap(text)));
+  return m;
+}
+
+export function chunkInfoMapFor(chunks: Chunk[]): Map<string, HighlightChunkInfo> {
+  let m = chunkInfoMaps.get(chunks);
+  if (!m) chunkInfoMaps.set(chunks, (m = buildChunkInfoMap(chunks)));
+  return m;
+}
+
+// --- Live reads from the reader store. ---
+
+export const getDoc = (): Document | null => useReaderStore.getState().currentDoc;
+export const getText = (): DocumentText | null => useReaderStore.getState().text;
+export const getChunks = (): Chunk[] => useReaderStore.getState().chunks;
+export const getSentenceMap = () => sentenceMapFor(getText());
+export const getBlockMap = () => blockMapFor(getText());
+
+export function isChunkSkipped(chunk: Chunk): boolean {
+  const d = getDoc();
+  if (!d) return false;
+  return isBlockSkipped(getBlockMap().get(chunk.block_id), d);
+}
+
+/** The first PLAYABLE chunk in document order, or the literal first chunk
+ * if every single one happens to be skipped (better to start somewhere than
+ * play nothing at all). Used to pick where a freshly opened document with
+ * no saved reading position starts: `chunks[0]` alone isn't skip-aware, so
+ * a document whose very first chunk is skippable-and-skipped (front matter,
+ * by default) would still have that chunk primed and played on the first
+ * Play click, defeating the toggle's whole purpose. */
+export function firstPlayableChunk(
+  chunks: Chunk[],
+  blockMap: Map<string, Block>,
+  doc: Document,
+): Chunk | undefined {
+  const ordered = [...chunks].sort((a, b) => a.index - b.index);
+  return playableChunks(ordered, blockMap, doc)[0] ?? ordered[0];
+}
+
+/** The next non-skipped chunk after `chunkId` in document order, or
+ * `undefined` at (or past) the end. Used by `onNeedChunk` to walk forward
+ * re-delivering a contiguous run of still-cached chunks after a seek. */
+export function nextPlayableChunkId(chunkId: string): string | undefined {
+  const ordered = [...getChunks()].sort((a, b) => a.index - b.index);
+  const idx = ordered.findIndex((c) => c.id === chunkId);
+  if (idx === -1) return undefined;
+  for (let i = idx + 1; i < ordered.length; i++) {
+    if (!isChunkSkipped(ordered[i])) return ordered[i].id;
+  }
+  return undefined;
+}
+
+/** "Actively playing" per the plan's `toggle()` semantics -- used both to
+ * decide whether `toggle()` should pause vs. play, and whether
+ * `seekToSentence` needs to explicitly start playback afterward. */
+export function isActivePlaybackState(s: PlaybackState): boolean {
+  return s === "playing" || s === "buffering" || s === "seeking" || s === "loading";
+}

@@ -1,4 +1,4 @@
-// Bridge for the loaded Kotoba web app (http://127.0.0.1:8000) only --
+// Bridge for the loaded Kotoba web app (kotoba://app) only --
 // deliberately a separate file from preload.js (splash's bridge), so the
 // app never gets splash's retry/quit/status API and splash never gets a
 // filesystem-touching dialog call. Exposes exactly one thing: a native

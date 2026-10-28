@@ -2,8 +2,26 @@
 
 Notable changes, kept by hand. Newest entry first.
 
-## Unreleased -- local API locked to the desktop app (ADR 29)
+## Unreleased -- local API locked to the desktop app (ADR 29), no TCP port (ADR 30)
 
+- The desktop app no longer listens on any TCP port. The api and the Kokoro
+  engine run on unix sockets (`$XDG_RUNTIME_DIR/kotoba/{api,engine}.sock`,
+  directory 0700; env `ENGINE_UDS`, `uvicorn --uds`), and the window loads
+  `kotoba://app`, served by the Electron main process: web files from the
+  build, `/api/*` proxied over the socket with the launch token. The
+  renderer's other network access is blocked. Compose and `uv run` keep TCP.
+  New env: `ENGINE_UDS`, `KOTOBA_ALLOWED_HOSTS`, `ENGINE_ALLOWED_HOSTS`
+  (extra accepted `Host` names, comma separated). This also fixes the
+  compose stack's 421 from the engine (`ENGINE_ALLOWED_HOSTS=engine-kokoro`).
+  UI localStorage from earlier desktop versions is not carried over (new
+  origin).
+
+- Cleanup of removed-engine leftovers: the dead `aligned` word-timing source
+  is gone (a non-native source now reports `interpolated`, in the engine
+  schemas, timings, web types and schema comments); schema 17 swaps the
+  redundant `idx_chunk_audio_doc_id` for
+  `idx_chunk_audio_doc_engine_voice_speed`; `test_global_events_stream_connects`
+  no longer hangs.
 - The api and the Kokoro engine now check `Host` (127.0.0.1/localhost, else
   421) and `Origin`/`Sec-Fetch-Site` (cross-site, else 403), and require a
   per-launch bearer token on everything but the health endpoints. The

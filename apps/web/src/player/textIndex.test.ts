@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Block, Chunk } from "../api/types";
-import { chapterIdForChunk, hasPlayableAfter, isBlockSkipped } from "./textIndex";
+import { chapterIdForChunk, chunkForSentence, hasPlayableAfter, isBlockSkipped } from "./textIndex";
 
 function block(id: string, chapterId: string): Block {
   return {
@@ -191,5 +191,40 @@ describe("hasPlayableAfter", () => {
     ]);
     const doc = { skip_captions: false, skip_footnotes: false, skip_tables: false, skip_front_matter: false };
     expect(hasPlayableAfter(chunks, blockMap, doc, "c2")).toBe(true);
+  });
+});
+
+describe("chunkForSentence", () => {
+  const withSentences = (id: string, ids: string[]): Chunk =>
+    ({ ...chunk(id, "b1"), sentence_ids: ids }) as Chunk;
+
+  it("finds the chunk containing a sentence, or undefined", () => {
+    const chunks = [withSentences("c0", ["s0", "s1"]), withSentences("c1", ["s2"])];
+    expect(chunkForSentence(chunks, "s1")?.id).toBe("c0");
+    expect(chunkForSentence(chunks, "s2")?.id).toBe("c1");
+    expect(chunkForSentence(chunks, "nope")).toBeUndefined();
+    expect(chunkForSentence([], "s0")).toBeUndefined();
+  });
+
+  it("returns the first chunk when a sentence id is listed twice", () => {
+    const chunks = [withSentences("c0", ["s0"]), withSentences("c1", ["s0"])];
+    expect(chunkForSentence(chunks, "s0")?.id).toBe("c0");
+  });
+
+  it("builds its index once per chunks array, and a new array gets a fresh index", () => {
+    let reads = 0;
+    const counted = withSentences("c0", []);
+    Object.defineProperty(counted, "sentence_ids", {
+      get() {
+        reads++;
+        return ["s0"];
+      },
+    });
+    const chunks = [counted];
+    chunkForSentence(chunks, "s0");
+    chunkForSentence(chunks, "s0");
+    chunkForSentence(chunks, "x");
+    expect(reads).toBe(1);
+    expect(chunkForSentence([withSentences("c9", ["s0"])], "s0")?.id).toBe("c9");
   });
 });

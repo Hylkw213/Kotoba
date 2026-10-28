@@ -2,7 +2,7 @@
 
 Reads `ENGINE_MODULE` (e.g. "kokoro.engine") for the concrete `Backend`
 class, `ENGINE_PORT` for the port and `ENGINE_HOST` for the address to
-bind, builds the FastAPI app via `create_app`, and serves it with uvicorn.
+bind (or `ENGINE_UDS`, a unix socket path, which replaces both), builds the FastAPI app via `create_app`, and serves it with uvicorn.
 `ENGINE_HOST` defaults to 0.0.0.0, which a container needs; the desktop
 app runs the engine natively and passes 127.0.0.1 so it isn't reachable
 from the network.
@@ -35,7 +35,12 @@ def main() -> None:
     backend = module.Backend()
     app = create_app(backend)
 
-    uvicorn.run(app, host=host, port=port)
+    uds = os.environ.get("ENGINE_UDS")
+    if uds:
+        # Desktop app (ADR 0030): a unix socket, no TCP port at all.
+        uvicorn.run(app, uds=uds)
+    else:
+        uvicorn.run(app, host=host, port=port)
 
 
 if __name__ == "__main__":

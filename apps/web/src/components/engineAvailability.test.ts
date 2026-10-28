@@ -13,8 +13,8 @@ import {
 
 function engine(overrides: Partial<Engine> = {}): Engine {
   return {
-    id: "chatterbox",
-    display_name: "Chatterbox",
+    id: "fake-a",
+    display_name: "Fake A",
     coresident: false,
     default_voice: "",
     availability: "ready",
@@ -25,7 +25,7 @@ function engine(overrides: Partial<Engine> = {}): Engine {
     error: null,
     max_chars: 300,
     supports_speed: false,
-    timing_source: "aligned",
+    timing_source: "native",
     voice_kind: "reference",
     license: "MIT",
     voices: [],
@@ -92,18 +92,18 @@ describe("loadingBannerLabel", () => {
 
   it("includes the display name and progress while loading", () => {
     const label = loadingBannerLabel(
-      engine({ availability: "loading", display_name: "Chatterbox", progress: { stage: "downloading", pct: 45 } }),
+      engine({ availability: "loading", display_name: "Fake A", progress: { stage: "downloading", pct: 45 } }),
     );
-    expect(label).toContain("Chatterbox");
+    expect(label).toContain("Fake A");
     expect(label).toContain("downloading 45%");
   });
 
   it("reports unreachable/error engines", () => {
-    expect(loadingBannerLabel(engine({ availability: "unreachable", display_name: "Chatterbox" }))).toContain(
+    expect(loadingBannerLabel(engine({ availability: "unreachable", display_name: "Fake A" }))).toContain(
       "unreachable",
     );
     expect(
-      loadingBannerLabel(engine({ availability: "error", display_name: "Chatterbox", error: "boom" })),
+      loadingBannerLabel(engine({ availability: "error", display_name: "Fake A", error: "boom" })),
     ).toContain("boom");
   });
 });
@@ -151,10 +151,10 @@ describe("bannerEngines", () => {
 
   it("excludes a different, non-active engine even if it's loading/error/unreachable", () => {
     // The actual bug this fixes: a document playing fine on Kokoro must
-    // not show TADA's gated-repo 401 error in the banner.
+    // not show another engine's gated-repo 401 error in the banner.
     const engines = [
       engine({ id: "kokoro", availability: "ready" }),
-      engine({ id: "tada", availability: "error", error: "401 gated repo" }),
+      engine({ id: "fake-b", availability: "error", error: "401 gated repo" }),
     ];
     expect(bannerEngines(engines, "kokoro")).toEqual([]);
   });
@@ -162,12 +162,12 @@ describe("bannerEngines", () => {
 
 describe("detailedReason", () => {
   it("is just the display name when there's no reason to show", () => {
-    expect(detailedReason(engine({ availability: "ready" }))).toBe("Chatterbox");
+    expect(detailedReason(engine({ availability: "ready" }))).toBe("Fake A");
   });
 
   it("appends the short reason for a notable engine, with no parenthetical when error_detail is absent", () => {
     expect(detailedReason(engine({ availability: "unreachable", error: "engine not reachable", error_detail: null }))).toBe(
-      "Chatterbox — engine not reachable",
+      "Fake A — engine not reachable",
     );
   });
 
@@ -181,14 +181,14 @@ describe("detailedReason", () => {
         }),
       ),
     ).toBe(
-      "Chatterbox — engine not reachable — is the container running? ([Errno -3] Temporary failure in name resolution)",
+      "Fake A — engine not reachable — is the container running? ([Errno -3] Temporary failure in name resolution)",
     );
   });
 
   it("omits the parenthetical when error_detail is identical to the short reason", () => {
     expect(
       detailedReason(engine({ availability: "error", error: "OOM", error_detail: "OOM" })),
-    ).toBe("Chatterbox — OOM");
+    ).toBe("Fake A — OOM");
   });
 });
 
@@ -206,7 +206,7 @@ describe("shortReason", () => {
   });
 
   it("truncates a multi-line reason at the first newline regardless of maxChars", () => {
-    // Simulates TADA's real error: a multi-line "You are trying to access
+    // Simulates a real engine error: a multi-line "You are trying to access
     // a gated repo... Request ID..." body -- only the first line belongs
     // in inline UI, no matter how generous maxChars is.
     const reason = "You are trying to access a gated repo.\nRequest ID: abc123\nTraceback (most recent call last):\n...";

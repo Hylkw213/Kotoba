@@ -10,6 +10,8 @@ stream that's meant to stay open indefinitely.
 
 from __future__ import annotations
 
+import asyncio
+
 from tests.conftest import OUTLINE_PDF, read_sse
 
 
@@ -34,5 +36,19 @@ async def test_doc_events_stream_yields_extract_done(client):
 
 
 async def test_global_events_stream_connects(client):
-    status, _events = await read_sse(client.app, "/api/events", max_events=0, timeout=2.0)
+    # The stream sends nothing until an event is published, so read it
+    # concurrently with a publisher that retries until the subscriber is up.
+    from app.services.events import GLOBAL_TOPIC
+
+    async def publish_until_cancelled():
+        while True:
+            await client.app.state.bus.publish(GLOBAL_TOPIC, "ping", {"n": 1})
+            await asyncio.sleep(0.05)
+
+    publisher = asyncio.create_task(publish_until_cancelled())
+    try:
+        status, events = await read_sse(client.app, "/api/events", max_events=1, timeout=5.0)
+    finally:
+        publisher.cancel()
     assert status == 200
+    assert events[0][0] == "ping"

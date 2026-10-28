@@ -14,6 +14,7 @@ const SHORTCUT_ROWS: Array<[string, string]> = [
   ["Shift + ← / →", "Previous / next chapter"],
   ["↑ / ↓", "Speed up / down"],
   ["F", "Toggle focus mode (Esc leaves it)"],
+  ["B", "Hide / show the sidebar"],
   ["?", "Toggle this help"],
 ];
 
@@ -22,6 +23,8 @@ export function KeyboardShortcuts() {
   const doc = useReaderStore((s) => s.currentDoc);
   const focusMode = useReaderStore((s) => s.focusMode);
   const setFocusMode = useReaderStore((s) => s.setFocusMode);
+  const sidebarCollapsed = useReaderStore((s) => s.sidebarCollapsed);
+  const setSidebarCollapsed = useReaderStore((s) => s.setSidebarCollapsed);
   const [helpOpen, setHelpOpen] = useState(false);
 
   useKeyboardShortcuts(
@@ -38,6 +41,7 @@ export function KeyboardShortcuts() {
       toggleFocus: () => setFocusMode(!focusMode),
       isFocusMode: () => focusMode,
       exitFocus: () => setFocusMode(false),
+      toggleSidebar: () => setSidebarCollapsed(!sidebarCollapsed),
     },
     !!doc && player.isReady,
   );

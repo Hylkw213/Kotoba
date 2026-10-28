@@ -482,8 +482,7 @@ async def test_run_job_synthesizes_only_at_base_speed_whatever_the_doc_speed(dat
 async def test_run_job_honors_engine_meta_degraded(data_dir, tmp_path):
     """Regression test: even when the scheduler's own duration-based
     `_guard_degraded` heuristic sees nothing wrong, the engine's own
-    `meta.degraded=True` (e.g. a Chatterbox alignment-coverage or
-    duration-bounds hit inside the engine container) must still land the
+    `meta.degraded=True` (e.g. a duration-bounds hit inside the engine container) must still land the
     chunk as `degraded`, not `ready`."""
     chunk = make_chunk(0, text="Hello there friend")
     write_doc_files("doc-1", [chunk])
@@ -885,7 +884,7 @@ async def test_delete_document_after_engine_call_before_write(data_dir, tmp_path
 async def test_engine_unreachable_never_permanently_fails_a_chunk(data_dir, tmp_path):
     """Repeated connection errors (DNS failure / connection refused — the
     live bug: `[Errno -3] Temporary failure in name resolution` after
-    `docker compose stop engine-chatterbox`) must never burn MAX_ATTEMPTS
+    `docker compose stop engine-kokoro`) must never burn MAX_ATTEMPTS
     into a permanent 410 the way a bad-input 4xx does: the chunk's input
     was never the problem, only the container being down. It should stay
     `pending` (tagged transient) no matter how many times it's retried, and
@@ -2989,6 +2988,62 @@ async def test_background_instance_rechecks_is_playing_inside_dispatch_batch(dat
         # per-slot check firing (not left held, waiting for a future
         # outer-iteration check that would now never need to run).
         assert "doc-1" not in sched._claimed_docs
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_gpu_mode_balanced_dispatches_after_engine_idle_unload(data_dir, tmp_path, monkeypatch):
+    """Repro for "stuck at Buffering after the engine idle-unloaded": the
+    playhead sits at the end of the synthesized audio, the engine has been
+    unloaded by the balanced idle watchdog, and the client keeps sending
+    priority/position for the missing next chunk. The real per-engine loop
+    must load the engine and synthesize it, then refill the buffer."""
+    _balanced_units(monkeypatch)
+    write_doc_files("doc-1", [_balanced_chunk(i) for i in range(20)])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1", position_sentence_id="b0:s0", background_synthesis=False)
+        await db.execute("UPDATE settings SET gpu_mode = 'balanced' WHERE id = 1")
+        await db.commit()
+        await mgr.start()
+        await mgr.set_gpu_mode("balanced")
+        await sched.start()
+        assert mgr.gpu_mode == "balanced"
+        sched.resume("doc-1")
+
+        async def wait_for(pred, timeout=5.0):
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                if pred():
+                    return
+                await asyncio.sleep(0.02)
+            raise AssertionError("timed out")
+
+        def ready_count():
+            chunks = [make_chunk(i, text="x" * 30) for i in range(20)]
+            return sum(audio_store.status(c, "doc-1", "kokoro", "v1", 1.0) == "ready" for c in chunks)
+
+        await wait_for(lambda: ready_count() >= 4)  # initial 120s buffer
+        await asyncio.sleep(0.3)
+        assert ready_count() == 4
+
+        # Playhead reaches the end of the buffer; the engine idle-unloads.
+        await db.execute("UPDATE documents SET position_sentence_id = 'b0:s3' WHERE id = 'doc-1'")
+        await db.commit()
+        await mgr.unload("kokoro")
+        mgr._last_activity.pop("kokoro", None)
+        assert kokoro.loaded is False
+        loads_before = kokoro.load_calls
+        synth_before = len(kokoro.synth_calls)
+
+        # Client keeps asking for the next chunks (priority + position).
+        sched.priority("doc-1", [f"chunk-{i:05d}" for i in range(4, 9)])
+        await wait_for(lambda: ready_count() >= 5)
+        assert kokoro.load_calls > loads_before
+        assert len(kokoro.synth_calls) > synth_before
     finally:
         await sched.stop()
         await mgr.stop()

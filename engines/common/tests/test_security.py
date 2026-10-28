@@ -52,3 +52,17 @@ def test_token_required_except_health(monkeypatch):
 def test_no_token_configured_allows(monkeypatch):
     c = _client(monkeypatch, token=None)
     assert c.get("/info").status_code == 200
+
+
+def test_extra_allowed_host_from_env(monkeypatch):
+    c = _client(monkeypatch)
+    h = {"Authorization": f"Bearer {TOKEN}"}
+    monkeypatch.delenv("ENGINE_ALLOWED_HOSTS", raising=False)
+    assert c.get("/info", headers={**h, "Host": "engine-kokoro:8101"}).status_code == 421
+    monkeypatch.setenv("ENGINE_ALLOWED_HOSTS", "engine-kokoro, kotoba")
+    assert c.get("/health", headers={"Host": "engine-kokoro:8101"}).status_code == 200
+    assert c.get("/health", headers={"Host": "kotoba"}).status_code == 200
+    assert c.get("/health", headers={"Host": "evil.com"}).status_code == 421
+    # token and origin checks still apply to the extra host
+    assert c.get("/info", headers={"Host": "kotoba"}).status_code == 401
+    assert c.get("/info", headers={**h, "Host": "kotoba", "Origin": "http://evil.com"}).status_code == 403

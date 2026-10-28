@@ -52,22 +52,56 @@ goes through an injected function, so tests never start a real process.
 4. **Models**: the api's sentence-splitter and NLTK data are fetched once
    into `~/.local/share/kotoba/models`. Kokoro's weights come on first use,
    as before.
-5. **Processes**: the engine on `127.0.0.1:8101`, the api (serving the
-   web app) on `127.0.0.1:8000`, each in its own process group. Logs go to
-   `~/.local/share/kotoba/logs/{engine,api}.log`. Pids go to
+5. **Processes**: the engine and the api, each in its own process group
+   and each listening on a **unix socket** (`api.sock`, `engine.sock`),
+   not a TCP port. The sockets live in `$XDG_RUNTIME_DIR/kotoba/` (else
+   `run/` next to `data/` and `runtime/`; falls back to
+   `/tmp/kotoba-<uid>/` if the path would pass Linux's 108-byte limit), in
+   a directory created 0700. Stale socket files are removed before start.
+   Logs go to `~/.local/share/kotoba/logs/{engine,api}.log`. Pids go to
    `runtime/pids.json`, so a run that crashed is cleaned up on the next
    launch.
+6. **Window**: the UI is not served over HTTP. The main process registers
+   the `kotoba://app` scheme (`src/scheme.js`): `/api/*` is proxied over
+   `api.sock` (streaming, so uploads, Range requests and SSE work), every
+   other path is a file from the web build (`apps/web/dist` in dev,
+   `resources/python/static` packaged) with a fallback to `index.html`.
+   The app window uses its own session (`persist:kotoba-app`) that cancels
+   every request not going to `kotoba://app/` (plus `blob:`, `data:` and
+   DevTools), so the page cannot reach any other network destination.
 
 Each launch generates a random token (`src/security.js`, 32 bytes hex)
 and passes it to the api as `KOTOBA_API_TOKEN` and to both processes as
-`ENGINE_TOKEN`. Before loading the app URL, the main process adds
-`Authorization: Bearer <token>` to every request the app window sends to
-`http://127.0.0.1:8000` (fetch, EventSource and `<audio>` loads alike), so
-a normal browser, or a page using DNS rebinding, can't talk to the api.
-`/api/health` stays open for the startup poll. Dev mode (`npm start`) goes
-through the same path and gets a token too; only a bare `uv run uvicorn`
-runs without one. Only http(s) links are handed to the system browser, and
-in-window navigation is limited to the app and `splash.html`. See ADR 29.
+`ENGINE_TOKEN`. The scheme handler adds `Authorization: Bearer <token>` to
+every proxied request, sets `Host: kotoba` (the processes get
+`KOTOBA_ALLOWED_HOSTS=kotoba` / `ENGINE_ALLOWED_HOSTS=kotoba`) and drops
+`Origin`/`Sec-Fetch-*`; the page never sees the token. `/api/health` stays
+open for the startup poll, which also goes over the socket. Only http(s)
+links are handed to the system browser, and in-window navigation is
+limited to the app and `splash.html`. Nothing in the desktop app uses TCP;
+a bare `uv run uvicorn` and the compose stack still do. See ADR 29 and
+ADR 30.
+
+Because the app origin changed from `http://127.0.0.1:8000` to
+`kotoba://app`, localStorage from earlier versions (UI preferences) is not
+carried over.
+
+### Reaching the api by hand (curl)
+
+The token is in the api process's environment; the socket is
+`$XDG_RUNTIME_DIR/kotoba/api.sock` (or `run/api.sock` next to `data/`
+when `XDG_RUNTIME_DIR` is unset):
+
+```sh
+pid=$(pgrep -f 'uvicorn app.main:app --uds')
+tok=$(tr '\0' '\n' < /proc/$pid/environ | sed -n 's/^KOTOBA_API_TOKEN=//p')
+curl --unix-socket "$XDG_RUNTIME_DIR/kotoba/api.sock" \
+  -H 'Host: kotoba' -H "Authorization: Bearer $tok" http://x/api/engines
+```
+
+`/api/health` needs no token but still needs a `Host` the guard accepts
+(`kotoba`, `127.0.0.1` or `localhost`). The engine's socket works the same
+way (`engine.sock`, token from the engine process's `ENGINE_TOKEN`).
 
 Closing the window SIGTERMs both process groups and SIGKILLs them after
 10 s.

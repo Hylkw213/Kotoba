@@ -15,7 +15,7 @@
 // (app-preload.js, not splash's preload.js), so the contextBridge API
 // splash.html gets (retry/quit/status) can never reach the loaded Kotoba
 // app, and vice versa (see createAppWindow).
-const { app, BrowserWindow, ipcMain, dialog, shell, clipboard } = require("electron");
+const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, protocol, session } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -28,11 +28,22 @@ const pathsMod = require("./src/paths");
 const procsMod = require("./src/procs");
 const runMod = require("./src/run");
 const runtimeMod = require("./src/runtime");
+const schemeMod = require("./src/scheme");
 const securityMod = require("./src/security");
 
 // Lets users skip `--ozone-platform-hint=auto` on the command line; Electron
 // on Wayland otherwise falls back to XWayland with blurry scaling.
 app.commandLine.appendSwitch("ozone-platform-hint", "auto");
+
+// kotoba://app is the app window's whole world (ADR 0030): the web build
+// and a proxy to the api's unix socket, served by schemeMod.handleRequest.
+// Must be registered before the app is ready.
+protocol.registerSchemesAsPrivileged([
+  { scheme: schemeMod.SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: false } },
+]);
+// A dedicated persistent session for the app window, so the scheme handler
+// and the "block everything else" rule apply to it and not to the splash.
+const APP_PARTITION = "persist:kotoba-app";
 
 // Window identity, so the taskbar/dock matches a window to the installed
 // launcher entry. On Wayland Electron takes the app_id from package.json's
@@ -47,7 +58,7 @@ app.setName("kotoba-audiobooks");
 app.setPath("userData", userDataDir);
 
 const REPO_DIR = path.resolve(__dirname, "..", "..");
-const APP_URL = "http://127.0.0.1:8000";
+const APP_URL = schemeMod.APP_ORIGIN;
 // Fresh secret per launch; see ADR 0029.
 const TOKEN = securityMod.newToken();
 const SPLASH_FILE_URL = securityMod.splashFileUrl(path.join(__dirname, "splash.html"));
@@ -60,6 +71,24 @@ let splashWin = null; // shows progress/errors; gets the preload bridge
 let appWin = null; // shows the loaded Kotoba app; gets app-preload.js only
 let procs = null; // the object src/procs.js's createProcs() returns, once started
 let quitting = false;
+// Filled in by start() once paths are known; read by the scheme handler.
+let schemeCtx = null; // { socketPath, distDir }
+
+// Registered once the app is ready, on the app window's session.
+function setupAppSession() {
+  const ses = session.fromPartition(APP_PARTITION);
+  ses.protocol.handle(schemeMod.SCHEME, (request) => {
+    if (!schemeCtx) return new Response("Kotoba is starting", { status: 503 });
+    return schemeMod.handleRequest(request, { ...schemeCtx, token: TOKEN });
+  });
+  // The renderer may talk to nothing but its own scheme (plus blob:/data:
+  // and DevTools): no http(s), no file:, no other origin.
+  ses.webRequest.onBeforeRequest((details, callback) => {
+    callback({ cancel: !securityMod.isAllowedRendererRequest(details.url, APP_URL) });
+  });
+  ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  return ses;
+}
 
 function currentWindow() {
   if (appWin && !appWin.isDestroyed()) return appWin;
@@ -211,6 +240,7 @@ function createAppWindow() {
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
+      partition: APP_PARTITION,
       preload: path.join(__dirname, "app-preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
@@ -307,6 +337,8 @@ async function start() {
     const p = procsMod.createProcs({
       specs: procsMod.processSpecs({
         python: runtime.python,
+        apiSock: paths.apiSock,
+        engineSock: paths.engineSock,
         pythonPath: paths.pythonPath,
         flavor: gpuInfo.flavor,
         dataDir: paths.dataDir,
@@ -316,6 +348,8 @@ async function start() {
         token: TOKEN,
         baseEnv: childBaseEnv(),
       }),
+      apiSock: paths.apiSock,
+      engineSock: paths.engineSock,
       venvDir: runtime.venvDir,
       logDir: paths.logDir,
       pidFile: paths.pidFile,
@@ -323,18 +357,12 @@ async function start() {
       onCrash: (name, code) => handleCrash(p, name, code),
     });
 
-    progress("Checking ports…");
+    progress("Checking for leftover processes…");
     if (await p.killStale()) console.log("[kotoba] stopped processes left over from a previous run");
-    const busy = await p.portsInUse();
-    if (busy.length) {
-      return fail(
-        `Port ${busy.join(" and ")} ${busy.length > 1 ? "are" : "is"} already in use`,
-        `Something else on this machine is already listening on ${busy.map((n) => `127.0.0.1:${n}`).join(" and ")}. Stop it, then retry.`,
-      );
-    }
 
     progress("Starting Kotoba…");
     procs = p;
+    schemeCtx = { socketPath: paths.apiSock, distDir: paths.staticDir };
     p.up();
 
     progress("Waiting for Kotoba to answer…");
@@ -347,9 +375,8 @@ async function start() {
     // from an older release -- the api only started sending no-cache for
     // it later -- and that would run the old UI against the new api.
     await win.webContents.session.clearCache();
-    // The api and engine reject requests without the launch token. Stamp it
-    // on everything the window sends to the app origin.
-    win.webContents.session.webRequest.onBeforeSendHeaders({ urls: [`${APP_URL}/*`] }, securityMod.authHeaderListener(TOKEN));
+    // The launch token is added by the scheme handler (src/scheme.js), not
+    // by the page.
     await win.loadURL(APP_URL);
     win.show();
     if (splashWin && !splashWin.isDestroyed()) splashWin.destroy();
@@ -443,13 +470,7 @@ ipcMain.on("kotoba:action", async (_event, id, payload) => {
 // HOST_HOME (apps/api/app/services/library_scan.py), which the app sets
 // to $HOME (src/procs.js).
 ipcMain.handle("kotoba:pick-folder", async (event, defaultPath) => {
-  let origin;
-  try {
-    origin = new URL(event.sender.getURL()).origin;
-  } catch {
-    origin = null;
-  }
-  if (origin !== "http://127.0.0.1:8000") return null;
+  if (!securityMod.isAppUrl(event.sender.getURL(), APP_URL)) return null;
 
   const win = BrowserWindow.fromWebContents(event.sender) || undefined;
   const home = os.homedir();
@@ -487,7 +508,10 @@ if (!app.requestSingleInstanceLock()) {
     }
   });
 
-  app.whenReady().then(createSplashWindow);
+  app.whenReady().then(() => {
+    setupAppSession();
+    createSplashWindow();
+  });
 
   // Closing the window (or Ctrl/Cmd-Q, or Ctrl-C in the terminal) = stop
   // everything.

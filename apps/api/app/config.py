@@ -23,6 +23,14 @@ def get_engine_token() -> str | None:
     return os.environ.get("ENGINE_TOKEN") or None
 
 
+def get_engine_uds() -> str | None:
+    """Unix socket path of the (single) engine, set by the desktop app
+    (ADR 0030). When set, `EngineManager` talks to every engine URL over
+    this socket (the URL's host only becomes the `Host` header); unset
+    keeps plain TCP to the `ENGINE_URL_*` / engines.yaml URLs."""
+    return os.environ.get("ENGINE_UDS") or None
+
+
 def get_max_upload_bytes() -> int:
     return int(os.environ.get("KOTOBA_MAX_UPLOAD_BYTES", str(1024**3)))
 

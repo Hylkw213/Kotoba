@@ -283,6 +283,13 @@ body.is-resizing * {
   color: var(--text-muted);
 }
 
+/* Sidebar collapsed: the expand button floats over <main>'s top-left, so
+ * start the "Chapters" label to its right, vertically aligned with it
+ * (button: top 0.6rem, 1.8rem tall; label line box is ~0.85rem). */
+.app-sidebar-collapsed .chapter-nav-header {
+  padding: 1.05rem 1rem 0.5rem 3.1rem;
+}
+
 /* Audible-style rows: full width, divider between, title left, status
  * (check / "94%") right in a muted tabular-nums column. */
 .chapter-nav-item {
@@ -2326,4 +2333,46 @@ body.is-resizing * {
 .blend-form-create {
   width: auto;
   margin: 0;
+}
+
+/* Header button group: "hide sidebar" (document open only) beside "More". */
+.sidebar-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.sidebar-header-actions .settings-trigger svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* Collapsed sidebar: a small button on <main>'s left edge brings it back
+ * (mirrors the focus/close pills on the right). */
+.sidebar-expand-button {
+  position: absolute;
+  top: 0.6rem;
+  left: 0.8rem;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.8rem;
+  height: 1.8rem;
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0;
+}
+
+.sidebar-expand-button svg {
+  width: 15px;
+  height: 15px;
+}
+
+.sidebar-expand-button:hover {
+  color: var(--text);
+  border-color: var(--text-muted);
 }

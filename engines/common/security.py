@@ -3,8 +3,9 @@
 A pure-ASGI middleware (not `BaseHTTPMiddleware`, which buffers/wraps
 streaming responses and can break SSE). Rules, in order:
 
-a. `Host` must be 127.0.0.1 or localhost (any port), else 421 -- stops DNS
-   rebinding, where an attacker's hostname resolves to 127.0.0.1.
+a. `Host` must be 127.0.0.1 or localhost (any port) or a hostname listed
+   in the `ENGINE_ALLOWED_HOSTS` env var (comma-separated, no ports), else 421 --
+   stops DNS rebinding, where an attacker's hostname resolves to 127.0.0.1.
 b. A present `Origin` must be http://127.0.0.1 or http://localhost on the
    same port as `Host`, else 403; `Sec-Fetch-Site: cross-site` -> 403.
    Stops CSRF from web pages in a normal browser. All methods.
@@ -12,13 +13,14 @@ c. If a token is configured, every path except the exempt one(s) needs
    `Authorization: Bearer <token>` (constant-time compare), else 401.
 
 apps/api/app/security.py and engines/common/security.py are the same
-logic (differing only in prefix/exempt defaults); keep them identical.
+logic (differing only in prefix/exempt/hosts_env defaults); keep them identical.
 """
 
 from __future__ import annotations
 
 import hmac
 import logging
+import os
 from collections.abc import Callable
 from urllib.parse import urlsplit
 
@@ -28,6 +30,13 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 _log = logging.getLogger(__name__)
 
 ALLOWED_HOSTS = {"127.0.0.1", "localhost"}
+
+
+def _extra_hosts(env_name: str) -> set[str]:
+    """Extra hostnames (no port) from a comma-separated env var, e.g. the
+    desktop's `kotoba` (its scheme handler sends `Host: kotoba` over the
+    unix socket) or compose's `engine-kokoro`. Read per request."""
+    return {h.strip().lower() for h in os.environ.get(env_name, "").split(",") if h.strip()}
 
 
 def _split_host(value: str) -> tuple[str, int] | None:
@@ -59,11 +68,12 @@ def _origin_ok(origin: str, host_port: int) -> bool:
 
 
 class LocalGuardMiddleware:
-    def __init__(self, app: ASGIApp, *, token: Callable[[], str | None], exempt: tuple[str, ...] = ("/health",), prefix: str = "/") -> None:
+    def __init__(self, app: ASGIApp, *, token: Callable[[], str | None], exempt: tuple[str, ...] = ("/health",), prefix: str = "/", hosts_env: str = "ENGINE_ALLOWED_HOSTS") -> None:
         self.app = app
         self.get_token = token  # called per request, so tests/env changes apply
         self.exempt = exempt
         self.prefix = prefix
+        self.hosts_env = hosts_env
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in ("http", "websocket"):
@@ -72,7 +82,7 @@ class LocalGuardMiddleware:
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
 
         host = _split_host(headers.get("host", ""))
-        if host is None or host[0] not in ALLOWED_HOSTS:
+        if host is None or (host[0] not in ALLOWED_HOSTS and host[0] not in _extra_hosts(self.hosts_env)):
             await self._reject(scope, receive, send, 421, "Misdirected request")
             return
 

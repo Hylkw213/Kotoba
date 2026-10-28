@@ -120,3 +120,41 @@ async def test_engine_requests_carry_engine_token(monkeypatch):
     await mgr._client.get("http://127.0.0.1:8101/info")
     assert seen == ["Bearer eng-tok"]
     await mgr._client.aclose()
+
+
+async def test_extra_allowed_host_from_env(client, monkeypatch):
+    # The desktop's scheme handler sends `Host: kotoba` over the unix socket.
+    assert (await client.get("/api/health", headers={"Host": "kotoba"})).status_code == 421
+    monkeypatch.setenv("KOTOBA_ALLOWED_HOSTS", "kotoba, other.local")
+    for host in ("kotoba", "KOTOBA", "other.local"):
+        assert (await client.get("/api/health", headers={"Host": host})).status_code == 200, host
+    assert (await client.get("/api/health", headers={"Host": "evil.com"})).status_code == 421
+
+
+async def test_extra_allowed_host_keeps_origin_and_token_checks(client, monkeypatch):
+    monkeypatch.setenv("KOTOBA_ALLOWED_HOSTS", "kotoba")
+    monkeypatch.setenv("KOTOBA_API_TOKEN", TOKEN)
+    assert (await client.get("/api/docs", headers={"Host": "kotoba"})).status_code == 401
+    assert (await client.get("/api/docs", headers={"Host": "kotoba", **AUTH})).status_code == 200
+    r = await client.get("/api/docs", headers={"Host": "kotoba", "Origin": "http://evil.com", **AUTH})
+    assert r.status_code == 403
+
+
+async def test_engine_manager_uses_uds_transport_when_engine_uds_set(monkeypatch):
+    import httpx
+
+    from app.config import EngineConfig
+    from app.services.engines import EngineManager
+    from app.services.events import EventBus
+
+    monkeypatch.setenv("ENGINE_UDS", "/tmp/kotoba-test-engine.sock")
+    cfg = [EngineConfig(id="kokoro", display_name="K", url="http://kotoba")]
+    mgr = EngineManager(EventBus(), cfg)
+    pool = mgr._client._transport._pool
+    assert pool._uds == "/tmp/kotoba-test-engine.sock"
+    await mgr._client.aclose()
+
+    monkeypatch.delenv("ENGINE_UDS")
+    mgr = EngineManager(EventBus(), cfg)
+    assert mgr._client._transport._pool._uds is None
+    await mgr._client.aclose()

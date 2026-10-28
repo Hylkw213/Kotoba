@@ -180,8 +180,8 @@ describe("StatusBanner", () => {
         <StatusBanner
           engines={[
             {
-              id: "chatterbox",
-              display_name: "Chatterbox",
+              id: "fake-a",
+              display_name: "Fake A",
               coresident: false,
               default_voice: "v1",
               availability: "idle",
@@ -191,12 +191,12 @@ describe("StatusBanner", () => {
               waiting_for_vram: "waiting for VRAM (need 3700 MB, 1200 MB free)",
               max_chars: 300,
               supports_speed: true,
-              timing_source: "aligned",
+              timing_source: "native",
               voice_kind: "reference",
               voices: [],
             },
           ]}
-          activeEngineId="chatterbox"
+          activeEngineId="fake-a"
         />,
       );
     });

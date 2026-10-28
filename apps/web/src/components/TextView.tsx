@@ -212,13 +212,11 @@ export interface SentenceSegment {
  * it can be unit-tested directly (see `TextView.test.ts`) — `TextView`
  * itself just maps the result to `<span>`s.
  *
- * Robust against a malformed/overlapping word span (observed live: a
- * forced-alignment interpolation bug for a word outside the aligner's
- * vocabulary — e.g. a number — produced one entry that re-spans several
- * already-consumed words). `s` is clamped to never go backward from
- * `cursor`, so such an entry can't cause already-emitted text to be
- * re-sliced and duplicated in the rendered output; it's simply skipped
- * once clamping collapses it to empty. */
+ * Robust against a malformed/overlapping word span: `s` is clamped to
+ * never go backward from `cursor`, so an entry that re-spans already-
+ * consumed words can't cause emitted text to be re-sliced and duplicated in
+ * the rendered output; it's simply skipped once clamping collapses it to
+ * empty. */
 export function buildSentenceSegments(
   blockText: string,
   blockCharStart: number,

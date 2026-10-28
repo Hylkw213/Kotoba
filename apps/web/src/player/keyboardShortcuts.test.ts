@@ -17,6 +17,7 @@ function makeActions(overrides: Partial<KeyboardShortcutActions> = {}): Keyboard
     toggleFocus: vi.fn(),
     isFocusMode: vi.fn(() => false),
     exitFocus: vi.fn(),
+    toggleSidebar: vi.fn(),
     ...overrides,
   };
 }
@@ -106,6 +107,15 @@ describe("keyboardShortcuts", () => {
     expect(prevented).toBe(true);
     dispatch("F", { shiftKey: true });
     expect(actions.toggleFocus).toHaveBeenCalledTimes(1);
+  });
+
+  it("b toggles the sidebar; Shift+B is left alone and typing in an input is ignored", () => {
+    const prevented = !dispatch("b");
+    expect(actions.toggleSidebar).toHaveBeenCalledTimes(1);
+    expect(prevented).toBe(true);
+    dispatch("B", { shiftKey: true });
+    dispatch("b", {}, input);
+    expect(actions.toggleSidebar).toHaveBeenCalledTimes(1);
   });
 
   it("Escape leaves focus mode when the help overlay isn't open, and prefers closing help when it is", () => {

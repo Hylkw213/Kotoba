@@ -119,7 +119,12 @@ samples/              public-domain PDFs used by textpipe/api tests
 The Electron app that packages Kotoba as a normal Linux app: install it,
 open it, a splash screen starts the api and the Kokoro engine, close the
 window and they stop. No terminal, no tray icon, nothing left running.
-Since ADR 28 it uses **no Docker**. Both run as native processes from a
+Since ADR 28 it uses **no Docker**, and since ADR 30 **no TCP port**: the api and
+engine listen on unix sockets (`$XDG_RUNTIME_DIR/kotoba/{api,engine}.sock`) and
+the window loads `kotoba://app`, a custom scheme the main process serves
+(web build files, plus `/api/*` proxied over the socket with the launch
+token and `Host: kotoba`; `src/scheme.js`). The renderer can't reach any
+other network destination. Both run as native processes from a
 Python runtime that the bundled `uv` builds on first run in
 `~/.local/share/kotoba/runtime/`: a CPU or ROCm flavor
 (`src/gpu.js`), from the pinned lock files in `apps/desktop/runtime/`.
@@ -196,7 +201,15 @@ and cancelling the app task once enough events have been seen — use it
   health endpoint without `Authorization: Bearer <token>` (401). With the
   vars unset (plain `uv run`, compose, tests) only the Host/Origin checks
   apply and the api logs a dev-mode warning. Tests and curl must use
-  `127.0.0.1`/`localhost` as host.
+  `127.0.0.1`/`localhost` as host, unless the hostname is listed in
+  `KOTOBA_ALLOWED_HOSTS` (api) / `ENGINE_ALLOWED_HOSTS` (engine), comma
+  separated; compose sets `ENGINE_ALLOWED_HOSTS=engine-kokoro` because the
+  api reaches the engine by that name.
+- **The ports above are the compose / `uv run` path only.** The desktop app
+  (ADR 30) binds none: the api runs `uvicorn --uds <path>`, and
+  `ENGINE_UDS` sets the engine's socket (honored by `engines/common/run.py`;
+  the api's `EngineManager` then uses an httpx unix-socket transport). To
+  curl the desktop app's api, see `apps/desktop/README.md`.
 
 ## Tests
 

@@ -1,0 +1,165 @@
+/** The imperative playback actions behind `usePlayer()`: seeking, chapter
+ * navigation, play/pause. Plain functions over the `PlayerRuntime` and the
+ * stores (no React), so they can be shared by the context API, the Media
+ * Session handlers and the cross-tab lock without closing over render
+ * state. */
+
+import { useReaderStore } from "../store/reader";
+import { decodedChunks, useAudioStore } from "../store/audio";
+import { nextBrowsingState, nextChapterIdForNav } from "./chapterBrowsing";
+import { syncChapterForChunk, playingChunkChapterId } from "./chapterSync";
+import { ensurePrefetcherForSettings } from "./hooks/usePrefetch";
+import { persistPositionNow } from "./hooks/usePositionPersistence";
+import {
+  getChunks,
+  getDoc,
+  getSentenceMap,
+  getText,
+  isActivePlaybackState,
+  isChunkSkipped,
+  type PlayerRuntime,
+} from "./playerRuntime";
+import { walkSeekOffset } from "./playbackMath";
+import { chunkForSentence, offsetForSentenceInChunk, orderedSentenceIds } from "./textIndex";
+
+export function seekToSentence(rt: PlayerRuntime, sentenceId: string): void {
+  const chunk = chunkForSentence(getChunks(), sentenceId);
+  if (!chunk || !rt.engine) return;
+  rt.browsingChapter = nextBrowsingState(rt.browsingChapter, { type: "explicitNav" });
+  syncChapterForChunk(rt, chunk.id);
+  const wasActive = isActivePlaybackState(rt.engine.getState());
+  const sentence = getSentenceMap().get(sentenceId);
+  const words = decodedChunks.get(chunk.id)?.words;
+  const offset = sentence
+    ? offsetForSentenceInChunk(
+        chunk,
+        { id: sentenceId, charStart: sentence.char_start, charEnd: sentence.char_end },
+        words,
+      )
+    : 0;
+  // Seed the store at the seek target, exactly as the initial prime does.
+  // The Highlighter can't name a sentence until this chunk's audio is
+  // decoded -- which may never happen, if the seek lands on a chunk that
+  // still has to be synthesized -- so until then `currentSentenceId` would
+  // still be the sentence the user just LEFT, and any save in that window
+  // (leaving the reader, closing the tab, the 5s tick) would write that
+  // stale sentence as the reading position instead of the one they clicked.
+  useAudioStore.getState().setPosition(chunk.id, sentenceId, null, offset);
+  useAudioStore.getState().setPositionOffset(offset);
+  rt.prefetcher?.resetDeliveryAnchor(chunk.id);
+  rt.lastPlayheadChunk = chunk.id;
+  rt.engine.seekToChunk(chunk.id, offset);
+  rt.prefetcher?.setPlayhead(chunk.id);
+  // Speechify behavior: clicking a sentence seeks AND starts playback if the
+  // player wasn't already active -- but only when it wasn't. If it WAS
+  // playing, `seekToChunk` already leaves the engine trying to reach the new
+  // target on its own (`isPlaying` stays true across a seek), so calling
+  // `play()` again would be a no-op at best.
+  if (!wasActive) rt.engine.play();
+}
+
+export function seekRelativeSentence(rt: PlayerRuntime, dir: 1 | -1): void {
+  const ids = orderedSentenceIds(getChunks());
+  if (ids.length === 0) return;
+  const curId = useAudioStore.getState().currentSentenceId;
+  const curIdx = curId ? ids.indexOf(curId) : -1;
+  const nextIdx = Math.min(Math.max(curIdx + dir, 0), ids.length - 1);
+  const targetId = ids[nextIdx];
+  if (targetId && targetId !== curId) {
+    seekToSentence(rt, targetId);
+  }
+}
+
+/** Media Session `seekbackward`/`seekforward` -- moves `deltaS` seconds
+ * (negative = backward) from wherever the engine currently is, walking
+ * across chunk boundaries as needed. Only walks through chunks whose real
+ * decoded duration is already known (`decodedChunks`); hitting an undecoded
+ * chunk stops the walk there rather than guessing, since landing a few
+ * seconds off within a chunk is harmless but landing in the wrong chunk
+ * (from a bad estimate) isn't. A no-op if nothing is primed yet. */
+export function seekByOffset(rt: PlayerRuntime, deltaS: number): void {
+  const engine = rt.engine;
+  if (!engine) return;
+  const pos = engine.currentPosition();
+  if (!pos) return;
+  // `deltaS` is real WALL-CLOCK seconds, while `pos.offsetS` and
+  // `decodedChunks`' `durationS` are MEDIA time, unscaled by `playbackRate`
+  // (see `MediaElementEngine.ts`: at 2x, `currentTime` advances 2
+  // media-seconds per real second). So a "skip 10 real seconds" seek must
+  // move `pos.offsetS` by `10 * rate` media-seconds. `walkSeekOffset` has
+  // no speed-awareness of its own, which is why the conversion happens here.
+  const speed = getDoc()?.speed;
+  const rate = speed && speed > 0 ? speed : 1;
+  const deltaMediaS = deltaS * rate;
+  const chunks = getChunks();
+  const orderedIds = [...chunks]
+    .sort((a, b) => a.index - b.index)
+    .filter((c) => !isChunkSkipped(c))
+    .map((c) => c.id);
+  const result = walkSeekOffset(
+    orderedIds,
+    (id) => decodedChunks.get(id)?.durationS,
+    pos.chunkId,
+    pos.offsetS,
+    deltaMediaS,
+  );
+  if (!result) return;
+  const targetChunk = chunks.find((c) => c.id === result.chunkId);
+  if (!targetChunk) return;
+  rt.browsingChapter = nextBrowsingState(rt.browsingChapter, { type: "explicitNav" });
+  syncChapterForChunk(rt, targetChunk.id);
+  const wasActive = isActivePlaybackState(engine.getState());
+  rt.prefetcher?.resetDeliveryAnchor(targetChunk.id);
+  rt.lastPlayheadChunk = targetChunk.id;
+  engine.seekToChunk(targetChunk.id, result.offsetS);
+  rt.prefetcher?.setPlayhead(targetChunk.id);
+  if (!wasActive) engine.play();
+}
+
+/** Shift+ArrowLeft/Right (also the sidebar's implicit prev/next). Relative
+ * to the chapter that's actually PLAYING (or about to resume, if idle at a
+ * restored position) -- never to `currentChapterId`, which is the *browsed*
+ * chapter while the user is mid-browse (see `chapterBrowsing.ts`'s
+ * `nextChapterIdForNav` docstring). A no-op past either end of the
+ * document: playback is untouched and browsing (if any) stays in effect. */
+export function chapterNav(rt: PlayerRuntime, dir: 1 | -1): void {
+  const text = getText();
+  if (!text) return;
+  const nextId = nextChapterIdForNav(text.chapters, playingChunkChapterId(), dir);
+  if (!nextId) return;
+  rt.browsingChapter = nextBrowsingState(rt.browsingChapter, { type: "explicitNav" });
+  useReaderStore.getState().setCurrentChapter(nextId);
+  const firstBlock = text.blocks.find((b) => b.chapter_id === nextId);
+  const firstSentence = firstBlock?.sentences[0];
+  if (firstSentence) {
+    seekToSentence(rt, firstSentence.id);
+  }
+}
+
+export async function play(rt: PlayerRuntime): Promise<void> {
+  const d = getDoc();
+  if (!d) return;
+  rt.browsingChapter = nextBrowsingState(rt.browsingChapter, { type: "playFromStopped" });
+  if (!d.engine_id || !d.voice_id) {
+    const kokoro = useReaderStore.getState().engines.find((e) => e.id === "kokoro");
+    const voiceId = kokoro?.default_voice || "af_heart";
+    await useReaderStore.getState().updateSettings({ engine_id: "kokoro", voice_id: voiceId, speed: d.speed || 1.0 });
+    const fresh = useReaderStore.getState().currentDoc;
+    if (fresh) ensurePrefetcherForSettings(rt, fresh);
+  }
+  rt.engine?.play();
+}
+
+export function pause(rt: PlayerRuntime): void {
+  useAudioStore.getState().setPositionOffset(0);
+  rt.engine?.pause();
+  persistPositionNow(rt);
+}
+
+export function toggle(rt: PlayerRuntime): void {
+  if (isActivePlaybackState(useAudioStore.getState().playbackState)) {
+    pause(rt);
+  } else {
+    void play(rt);
+  }
+}

@@ -1,5 +1,8 @@
 # Plan: run the desktop app natively, without Docker
 
+> **Update (ADR 30):** the ports below (8000, 8101, the port probe) were replaced by unix sockets and the `kotoba://app` scheme; see `docs/architecture/decisions/0030-unix-sockets-and-custom-scheme.md`. The rest of this plan is unchanged.
+
+
 Status: implemented (2026-10-27) on branch `native-desktop`; see ADR 28. Self-contained: an executor should not need
 the conversation that produced it. Read `docs/desktop-app-plan.md` and ADR
 0025 first for the current Docker-based design this replaces.

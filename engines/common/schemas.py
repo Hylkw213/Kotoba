@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 EngineStatus = Literal["idle", "loading", "ready", "error"]
 ProgressStage = Literal["downloading", "loading", "warming"]
-TimingSource = Literal["native", "aligned", "none"]
+TimingSource = Literal["native", "none"]
 VoiceKind = Literal["preset", "reference"]
 
 

@@ -15,11 +15,12 @@ test("isSafeExternalUrl allows only http(s)", () => {
 
 test("isOwnNavigation allows the app and the splash file only", () => {
   const splash = sec.splashFileUrl(path.join("/opt/kotoba", "splash.html"));
-  const o = { appUrl: "http://127.0.0.1:8000", splashFileUrl: splash };
-  assert.equal(sec.isOwnNavigation("http://127.0.0.1:8000", o), true);
-  assert.equal(sec.isOwnNavigation("http://127.0.0.1:8000/library", o), true);
+  const o = { appUrl: "kotoba://app", splashFileUrl: splash };
+  assert.equal(sec.isOwnNavigation("kotoba://app", o), true);
+  assert.equal(sec.isOwnNavigation("kotoba://app/library", o), true);
   assert.equal(sec.isOwnNavigation(splash, o), true);
-  assert.equal(sec.isOwnNavigation("http://127.0.0.1:8000.evil.com/", o), false);
+  assert.equal(sec.isOwnNavigation("kotoba://application/", o), false);
+  assert.equal(sec.isOwnNavigation("http://127.0.0.1:8000/", o), false);
   assert.equal(sec.isOwnNavigation("file:///etc/passwd", o), false);
   assert.equal(sec.isOwnNavigation("https://example.com", o), false);
 });
@@ -30,16 +31,27 @@ test("newToken is 64 hex chars and differs per call", () => {
   assert.notEqual(a, sec.newToken());
 });
 
-test("authHeaderListener adds the bearer header and keeps others", () => {
-  let out;
-  sec.authHeaderListener("tok")({ requestHeaders: { Range: "bytes=0-" } }, (r) => (out = r));
-  assert.deepEqual(out.requestHeaders, { Range: "bytes=0-", Authorization: "Bearer tok" });
+test("isAllowedRendererRequest: own scheme, blob/data and devtools only", () => {
+  for (const u of ["kotoba://app", "kotoba://app/", "kotoba://app/api/health", "blob:kotoba://app/1234", "data:text/plain,hi", "devtools://devtools/bundled/x.js"]) {
+    assert.equal(sec.isAllowedRendererRequest(u), true, u);
+  }
+  for (const u of ["http://127.0.0.1:8000/api/health", "https://example.com/", "kotoba://application/x", "kotoba://app.evil/x", "file:///etc/passwd", "ws://127.0.0.1:8000/"]) {
+    assert.equal(sec.isAllowedRendererRequest(u), false, u);
+  }
 });
 
 test("processSpecs passes the token to both processes", () => {
-  const [engine, api] = processSpecs({ python: "/py", pythonPath: "/s", flavor: "cpu", dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h", token: "abc" });
+  const [engine, api] = processSpecs({ python: "/py", apiSock: "/r/api.sock", engineSock: "/r/engine.sock", pythonPath: "/s", flavor: "cpu", dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h", token: "abc" });
   assert.equal(engine.env.ENGINE_TOKEN, "abc");
   assert.equal(api.env.ENGINE_TOKEN, "abc");
   assert.equal(api.env.KOTOBA_API_TOKEN, "abc");
   assert.equal(engine.env.KOTOBA_API_TOKEN, undefined);
+});
+
+test("isAppUrl compares scheme and host", () => {
+  assert.equal(sec.isAppUrl("kotoba://app/"), true);
+  assert.equal(sec.isAppUrl("kotoba://app/#/doc/1"), true);
+  assert.equal(sec.isAppUrl("kotoba://evil/"), false);
+  assert.equal(sec.isAppUrl("http://app/"), false);
+  assert.equal(sec.isAppUrl("garbage"), false);
 });

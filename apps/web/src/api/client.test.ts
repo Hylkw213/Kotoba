@@ -20,8 +20,8 @@ describe("audioUrl", () => {
   });
 
   it("still passes engine/voice through untouched", () => {
-    const url = audioUrl("doc-2", "c7", { e: "chatterbox", v: "some-voice", s: 1.75 }, "opus");
-    expect(url).toBe("/api/docs/doc-2/audio/c7.opus?e=chatterbox&v=some-voice&s=1.0");
+    const url = audioUrl("doc-2", "c7", { e: "fake-a", v: "some-voice", s: 1.75 }, "opus");
+    expect(url).toBe("/api/docs/doc-2/audio/c7.opus?e=fake-a&v=some-voice&s=1.0");
   });
 
   it("emits .webm for the MediaSource-compatible route (M10.1/M10.3)", () => {

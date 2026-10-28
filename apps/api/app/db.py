@@ -18,7 +18,7 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 
 
 async def open_db(db_path: Path) -> aiosqlite.Connection:
@@ -269,6 +269,18 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
         await conn.execute(
             "UPDATE settings SET gpu_mode = 'balanced' WHERE gpu_mode IN ('shared', 'full')"
         )
+        await conn.execute("PRAGMA user_version = 16")
+        await conn.commit()
+
+    if version < 17:
+        # The (doc_id)-only index is redundant with the primary key's
+        # leading column; the hot queries filter (doc_id, engine_id,
+        # voice_id, speed) and often status, so index exactly that.
+        await conn.execute("DROP INDEX IF EXISTS idx_chunk_audio_doc_id")
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_chunk_audio_doc_engine_voice_speed "
+            "ON chunk_audio (doc_id, engine_id, voice_id, speed, status)"
+        )
         await conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         await conn.commit()
 
@@ -278,4 +290,4 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
     await conn.execute("UPDATE settings SET gpu_mode = 'balanced' WHERE gpu_mode = 'shared'")
     await conn.commit()
 
-    # Future migrations: `if version < 17: ... ALTER TABLE ...`
+    # Future migrations: `if version < 18: ... ALTER TABLE ...`

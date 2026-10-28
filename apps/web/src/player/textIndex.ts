@@ -39,8 +39,23 @@ export function sentenceRangesForChunk(
     .sort((a, b) => a.charStart - b.charStart);
 }
 
+const sentenceChunkIndex = new WeakMap<Chunk[], Map<string, Chunk>>();
+
+/** The chunk containing `sentenceId`. Backed by a sentence-id -> chunk map
+ * built once per `chunks` array (memoised by array reference), so repeated
+ * lookups (TextView calls this per rendered sentence) are O(1). If a
+ * sentence appears in several chunks the first one wins, as with a linear
+ * scan. */
 export function chunkForSentence(chunks: Chunk[], sentenceId: string): Chunk | undefined {
-  return chunks.find((c) => c.sentence_ids.includes(sentenceId));
+  let index = sentenceChunkIndex.get(chunks);
+  if (!index) {
+    index = new Map();
+    for (const c of chunks) {
+      for (const id of c.sentence_ids) if (!index.has(id)) index.set(id, c);
+    }
+    sentenceChunkIndex.set(chunks, index);
+  }
+  return index.get(sentenceId);
 }
 
 /** The chapter a chunk belongs to (via its `block_id`), or `null` if the

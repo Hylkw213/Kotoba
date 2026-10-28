@@ -27,16 +27,28 @@ function isOwnNavigation(url, { appUrl, splashFileUrl }) {
   return url === appUrl || url.startsWith(`${appUrl}/`) || url === splashFileUrl || url.startsWith(`${splashFileUrl}#`) || url.startsWith(`${splashFileUrl}?`);
 }
 
+// True for a page of the app origin (kotoba://app[/...]). Compares parts,
+// not `.origin`: WHATWG URL gives non-special schemes the origin "null".
+function isAppUrl(url, appUrl = "kotoba://app") {
+  try {
+    const u = new URL(url);
+    const a = new URL(appUrl);
+    return u.protocol === a.protocol && u.host === a.host;
+  } catch {
+    return false;
+  }
+}
+
 function splashFileUrl(splashPath) {
   return pathToFileURL(splashPath).href;
 }
 
-// onBeforeSendHeaders listener that stamps the bearer token on every request
-// to the app origin (fetch, EventSource, <audio>/MediaSource).
-function authHeaderListener(token) {
-  return (details, callback) => {
-    callback({ requestHeaders: { ...details.requestHeaders, Authorization: `Bearer ${token}` } });
-  };
+// Which URLs the app window's renderer may request at all (ADR 0030):
+// its own kotoba://app origin, in-memory blob:/data: URLs (audio via
+// MediaSource, generated downloads) and DevTools. Everything else -- any
+// http(s), file:, ws: -- is cancelled in session.webRequest.onBeforeRequest.
+function isAllowedRendererRequest(url, appUrl = "kotoba://app") {
+  return url === appUrl || url.startsWith(`${appUrl}/`) || url.startsWith("blob:") || url.startsWith("data:") || url.startsWith("devtools://") || url.startsWith("chrome-devtools://");
 }
 
-module.exports = { newToken, isSafeExternalUrl, isOwnNavigation, splashFileUrl, authHeaderListener };
+module.exports = { newToken, isSafeExternalUrl, isOwnNavigation, isAppUrl, splashFileUrl, isAllowedRendererRequest };
