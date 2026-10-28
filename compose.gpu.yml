@@ -40,7 +40,5 @@ services:
     volumes:
       - miopen_cache:/root/.cache/miopen
 
-  engine-qwen3tts: *gpu-engine
-
 volumes:
   miopen_cache:

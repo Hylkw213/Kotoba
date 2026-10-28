@@ -8,6 +8,9 @@ Every `engines/*/run.py` calls `create_app(backend)` with a concrete
     POST /load
     POST /unload
     POST /synthesize
+    POST /voices/{voice_id}/install   (optional voice management)
+    DELETE /voices/{voice_id}
+    POST /voices/blends
 
 See the plan's "Architecture -> Engine HTTP contract" table and
 `engines/common/schemas.py` for the exact wire shapes.
@@ -20,13 +23,14 @@ import os
 import threading
 import time
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 
 from common import guard
 from common.audio import pcm16_to_wav_b64, trim_trailing_silence
-from common.backend import EngineBackend
+from common.backend import EngineBackend, VoiceManagementError
 from common.guard import SynthAttempt
 from common.schemas import (
+    CreateBlendRequest,
     HealthResponse,
     InfoResponse,
     LoadAccepted,
@@ -241,6 +245,27 @@ def create_app(backend: EngineBackend) -> FastAPI:
     @app.get("/voices", response_model=list[Voice])
     def get_voices() -> list[Voice]:
         return backend.voices()
+
+    def _vm(fn, *args):
+        try:
+            return fn(*args)
+        except VoiceManagementError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+    # NB: declared before `/voices/{voice_id}/install` etc. so the literal
+    # `/voices/blends` path is never captured by a path parameter.
+    @app.post("/voices/blends", status_code=201, response_model=Voice)
+    def create_blend(req: CreateBlendRequest) -> Voice:
+        return _vm(backend.create_blend, req.name, req.components)
+
+    @app.post("/voices/{voice_id}/install", response_model=Voice)
+    def install_voice(voice_id: str) -> Voice:
+        return _vm(backend.install_voice, voice_id)
+
+    @app.delete("/voices/{voice_id}", status_code=204)
+    def delete_voice(voice_id: str) -> Response:
+        _vm(backend.delete_voice, voice_id)
+        return Response(status_code=204)
 
     @app.post("/load", status_code=202, response_model=LoadAccepted)
     def load() -> LoadAccepted:

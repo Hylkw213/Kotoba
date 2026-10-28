@@ -104,7 +104,7 @@ CONSTRUCTION, independent of the `coresident` flag in `engines.yaml`
 a second Kokoro replica never evicts the first (see `_acquire_instance`'s
 eviction loop, which skips `other_id == cfg.id` entirely — it only ever
 evicts OTHER engines' instances). Loading a different, non-coresident
-engine (e.g. Qwen3-TTS) still evicts EVERY instance of Kokoro and every
+engine (a hypothetical heavy one) still evicts EVERY instance of Kokoro and every
 other non-coresident engine, same cross-engine rule as before pools
 existed, just now applied per instance instead of assuming one URL each.
 
@@ -948,6 +948,8 @@ class EngineManager:
                 "progress": None,
                 "max_chars": None,
                 "supports_speed": None,
+                "supports_voice_management": False,
+                "supports_blends": False,
                 "timing_source": None,
                 "voice_kind": None,
                 "sample_rate": None,
@@ -967,6 +969,10 @@ class EngineManager:
             "progress": health.progress.model_dump() if health.progress else None,
             "max_chars": info.max_chars,
             "supports_speed": info.supports_speed,
+            # New contract fields (defaulted False on old engines); getattr
+            # so this works whether or not the schema mirror has them yet.
+            "supports_voice_management": bool(getattr(info, "supports_voice_management", False)),
+            "supports_blends": bool(getattr(info, "supports_blends", False)),
             "timing_source": info.timing_source,
             "voice_kind": info.voice_kind,
             "sample_rate": info.sample_rate,
@@ -1066,6 +1072,7 @@ class EngineManager:
                     "error": UNREACHABLE_ERROR, "error_detail": None, "loaded": None, "warm": None,
                     "device": None, "vram_used_mb": None, "progress": None, "max_chars": None,
                     "supports_speed": None, "timing_source": None, "voice_kind": None,
+                    "supports_voice_management": False, "supports_blends": False,
                     "sample_rate": None, "license": None, "languages": [], "voices": [],
                 }
             ]
@@ -1108,6 +1115,24 @@ class EngineManager:
                 raise KeyError(engine_id)
             status = await self._refresh(cfg)
         return status.get("voices") or []
+
+    async def manage_voices(
+        self, engine_id: str, method: str, path: str, json: dict[str, Any] | None = None
+    ) -> httpx.Response:
+        """Voice-management call (`/voices/...install|delete|blends`) against
+        the engine's replica 0 (replicas share one voices dir in practice),
+        then force-refreshes the whole pool so `GET /api/engines` reflects
+        the change immediately and `engine.status` is published if the
+        merged status changed. Returns the engine's raw response (the
+        router passes error statuses through); raises `httpx.HTTPError`
+        only if the engine is unreachable."""
+        cfg = self.configs[engine_id]
+        url = self._primary(cfg).url
+        r = await self._client.request(
+            method, f"{url}{path}", json=json, timeout=httpx.Timeout(120.0)
+        )
+        await self._refresh(cfg)
+        return r
 
     async def get_status(self, engine_id: str) -> dict[str, Any]:
         """Cached merged status for one engine (fetching it on demand if

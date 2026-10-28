@@ -2,6 +2,14 @@
 
 Notable changes, kept by hand. Newest entry first.
 
+## Unreleased -- Qwen3-TTS removed
+
+- The Qwen3-TTS engine is gone: `engines/qwen3tts`, its compose service
+  (`engine-qwen3tts`, :8103), catalog entry and model prefetch, the CTC
+  forced aligner (`engines/common/align.py`) that only it used, and the
+  engine-switch/outage e2e tests. Kokoro is the only engine. The generic
+  engine-pool/VRAM machinery stays. See git history to bring it back.
+
 ## 2026-10-27 — the desktop app runs natively, without Docker (ADR 28)
 
 - The app no longer needs Docker. On first run its bundled `uv` builds a

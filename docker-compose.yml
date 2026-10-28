@@ -19,9 +19,9 @@
 # "build this other image first" dependency, so `just up` runs
 # `just build-base` before bringing up services — see justfile.
 #
-# Two engines: `engine-kokoro` (the default, preset voices) and
-# `engine-qwen3tts`. Chatterbox and Hume TADA (the voice-cloning engines)
-# were removed on 2026-09-28 -- see git history if they're ever wanted back.
+# One engine: `engine-kokoro`. Chatterbox, Hume TADA (the voice-cloning
+# engines) and Qwen3-TTS were removed (2026-09-28 / 2026-10-28) -- see git
+# history if they're ever wanted back.
 
 x-engine-common: &x-engine-common
   environment:
@@ -91,12 +91,3 @@ services:
     ports:
       - "127.0.0.1:8101:8101"
 
-
-  engine-qwen3tts:
-    <<: *x-engine-common
-    build:
-      context: .
-      dockerfile: engines/qwen3tts/Dockerfile
-    image: audiobook-engine-qwen3tts
-    ports:
-      - "127.0.0.1:8103:8103"

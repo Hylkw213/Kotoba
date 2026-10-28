@@ -85,5 +85,5 @@ by a Kotoba process.
 
 ## Not distributed
 
-The Qwen3-TTS engine (`engines/qwen3tts`) and its dependencies are part of
-the source repository but aren't used by the desktop app, so they aren't listed here.
+Nothing at present (the Qwen3-TTS engine, once in the source repository but
+never part of the desktop app, was removed on 2026-10-28).

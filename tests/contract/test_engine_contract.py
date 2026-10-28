@@ -242,3 +242,72 @@ def test_unload_makes_health_report_not_loaded(engine_url: str) -> None:
         assert r.status_code == 200
         health = client.get("/health").json()
     assert health["loaded"] is False
+
+
+# --- voice management (skipped unless /info says supported) ---------------
+
+
+def _require_voice_management(engine_url: str) -> None:
+    info = _get_info(engine_url)
+    assert isinstance(info.get("supports_voice_management", False), bool)
+    assert isinstance(info.get("supports_blends", False), bool)
+    if not info.get("supports_voice_management"):
+        pytest.skip("engine does not support voice management")
+
+
+def test_voice_management_fields(engine_url: str) -> None:
+    voices = _get_voices(engine_url)
+    for v in voices:
+        # old engines omit these; when present they must be well-typed
+        assert isinstance(v.get("installed", True), bool)
+        assert v.get("size_bytes") is None or isinstance(v["size_bytes"], int)
+        assert isinstance(v.get("removable", False), bool)
+    _require_voice_management(engine_url)
+    assert all("installed" in v and "removable" in v for v in voices)
+
+
+def test_voice_install_delete_roundtrip(engine_url: str) -> None:
+    _require_voice_management(engine_url)
+    voices = _get_voices(engine_url)
+    protected = next(v for v in voices if not v["removable"])
+    with _client(engine_url) as c:
+        assert c.delete(f"/voices/{protected['id']}").status_code == 409
+        assert c.post("/voices/no_such_voice/install").status_code == 404
+        assert c.delete("/voices/no_such_voice").status_code == 404
+        # install a non-default preset, then remove it again
+        target = next(v for v in voices if v["removable"] and not v.get("blend"))
+        r = c.post(f"/voices/{target['id']}/install")
+        assert r.status_code == 200 and r.json()["installed"] is True
+        assert c.delete(f"/voices/{target['id']}").status_code == 204
+        after = next(v for v in c.get("/voices").json() if v["id"] == target["id"])
+        assert after["installed"] is False
+
+
+def test_blend_lifecycle_and_validation(engine_url: str) -> None:
+    info = _get_info(engine_url)
+    if not info.get("supports_blends"):
+        pytest.skip("engine does not support blends")
+    presets = [v for v in _get_voices(engine_url) if not v.get("blend")]
+    a, b = presets[0]["id"], presets[1]["id"]
+    with _client(engine_url) as c:
+        for body in (
+            {"name": "", "components": [{"voice": a, "weight": 1}, {"voice": b, "weight": 1}]},
+            {"name": "x", "components": [{"voice": a, "weight": 1}]},
+            {"name": "x", "components": [{"voice": a, "weight": 1}, {"voice": a, "weight": 1}]},
+            {"name": "x", "components": [{"voice": a, "weight": 0}, {"voice": b, "weight": 1}]},
+            {"name": "x", "components": [{"voice": a, "weight": 1}, {"voice": "nope", "weight": 1}]},
+        ):
+            assert c.post("/voices/blends", json=body).status_code == 400, body
+        r = c.post("/voices/blends", json={
+            "name": "Contract blend",
+            "components": [{"voice": a, "weight": 1}, {"voice": b, "weight": 3}],
+        })
+        assert r.status_code == 201
+        blend = r.json()
+        try:
+            assert blend["installed"] is True and blend["removable"] is True
+            assert abs(sum(x["weight"] for x in blend["blend"]) - 1.0) < 1e-6
+            assert any(v["id"] == blend["id"] for v in c.get("/voices").json())
+            assert c.post(f"/voices/{blend['id']}/install").status_code == 400
+        finally:
+            assert c.delete(f"/voices/{blend['id']}").status_code == 204

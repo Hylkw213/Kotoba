@@ -12,7 +12,7 @@ return the best of the attempts made, marked `degraded=True` in
 `SynthesizeMeta` so the caller can surface it without blocking the
 pipeline.
 
-Note on the coverage check specifically: `align.py`'s forced aligner
+Note on the coverage check specifically: a forced aligner
 assigns a char span to *every* word it emits (falling back to
 interpolation rather than dropping words outright), so `word_coverage`
 mostly only drops below threshold when alignment failed badly enough to

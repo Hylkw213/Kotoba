@@ -49,9 +49,10 @@ from pathlib import Path
 import numpy as np
 
 from common.backend import EngineBackend, PreparedSynth, ProgressCallback, SynthResult
-from common.schemas import InfoResponse, Voice, WordTiming
+from common.schemas import BlendComponent, InfoResponse, Voice, WordTiming
 
 from . import espeak_cli
+from .voice_store import VoiceStore, default_voices_dir
 
 logger = logging.getLogger("engine.kokoro")
 
@@ -85,6 +86,25 @@ def _kpipeline():
     from kokoro import KPipeline
 
     return KPipeline
+
+
+def _download_pack(voice_id: str) -> Path:
+    from huggingface_hub import hf_hub_download
+
+    return Path(hf_hub_download(repo_id=REPO_ID, filename=f"voices/{voice_id}.pt"))
+
+
+def _cached_pack(voice_id: str) -> Path | None:
+    from huggingface_hub import try_to_load_from_cache
+
+    found = try_to_load_from_cache(REPO_ID, f"voices/{voice_id}.pt")
+    return Path(found) if isinstance(found, str) else None
+
+
+def _load_pack_tensor(path: Path):
+    import torch
+
+    return torch.load(path, weights_only=True)
 
 
 def _lang_code_for_voice(voice_id: str) -> str:
@@ -184,7 +204,7 @@ class Backend(EngineBackend):
         # `_get_pipeline()` would otherwise be called.
         self.pipeline = None
         self._pipelines: dict[str, object] = {}
-        self._voices_cache: list[Voice] | None = None
+        self._store: VoiceStore | None = None
         requested = os.environ.get("ENGINE_DEVICE", "cuda")
         self._requested_device = requested
         self.device = "cpu"  # refined once torch is imported in load()
@@ -202,13 +222,33 @@ class Backend(EngineBackend):
             voice_kind="preset",
             sample_rate=SAMPLE_RATE,
             languages=_LANGUAGES,
+            supports_voice_management=True,
+            supports_blends=True,
         )
 
+    def _voice_store(self) -> VoiceStore:
+        if self._store is None:
+            catalog = [Voice(**v) for v in json.loads(VOICES_PATH.read_text())]
+            self._store = VoiceStore(
+                default_voices_dir(),
+                catalog,
+                downloader=_download_pack,
+                tensor_loader=_load_pack_tensor,
+                cache_lookup=_cached_pack,
+            )
+        return self._store
+
     def voices(self) -> list[Voice]:
-        if self._voices_cache is None:
-            data = json.loads(VOICES_PATH.read_text())
-            self._voices_cache = [Voice(**v) for v in data]
-        return self._voices_cache
+        return self._voice_store().list_voices()
+
+    def install_voice(self, voice_id: str) -> Voice:
+        return self._voice_store().install(voice_id)
+
+    def delete_voice(self, voice_id: str) -> None:
+        self._voice_store().delete(voice_id)
+
+    def create_blend(self, name: str, components: list[BlendComponent]) -> Voice:
+        return self._voice_store().create_blend(name, components)
 
     def load(self, progress_cb: ProgressCallback) -> None:
         import torch
@@ -246,8 +286,11 @@ class Backend(EngineBackend):
         progress_cb("loading", 80)
         # Pre-load the default voice pack so the warm-up synth in
         # common/server.py doesn't pay for it on top of MIOpen search.
-        default_voice = self.voices()[0].id
-        self.pipeline.load_voice(default_voice)
+        # (Packs come from our voice store, never from KPipeline's own HF
+        # fetch; the default voice is downloaded here if it is missing.)
+        store = self._voice_store()
+        store.ensure_default()
+        store.pack(store.default_voice)
         progress_cb("loading", 100)
 
     def _get_pipeline(self, lang_code: str):
@@ -315,6 +358,8 @@ class Backend(EngineBackend):
                     phonemes = phonemes[:MAX_PHONEMES]
                 segments.append((graphemes, phonemes, tks))
         else:
+            # `pipeline` is model-less, so KPipeline never loads `voice`
+            # (no HF fetch even for a blend id); it only phonemizes/chunks.
             for result in pipeline(text, voice=voice, speed=speed):
                 if result.phonemes:
                     segments.append((result.graphemes, result.phonemes, list(result.tokens or [])))
@@ -338,8 +383,7 @@ class Backend(EngineBackend):
         if seed is not None:
             torch.manual_seed(seed)
 
-        pipeline = self._get_pipeline(prepared.lang_code)
-        pack = pipeline.load_voice(prepared.voice).to(model.device)
+        pack = self._voice_store().pack(prepared.voice).to(model.device)
 
         audio_chunks: list[np.ndarray] = []
         words: list[WordTiming] = []

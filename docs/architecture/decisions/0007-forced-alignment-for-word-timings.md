@@ -6,6 +6,9 @@ Date: 2026-09-12
 
 Accepted
 
+Superseded: Qwen3-TTS (the last engine that used forced alignment) was
+removed on 2026-10-28, together with `engines/common/align.py`.
+
 ## Context
 
 Word-level highlighting needs per-word start/end times in the synthesized

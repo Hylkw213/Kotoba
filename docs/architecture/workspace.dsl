@@ -34,7 +34,7 @@ workspace "Kotoba" "A fully local Speechify: PDF/EPUB in, streamed audiobook wit
             tags "External"
         }
 
-        huggingface = softwareSystem "Hugging Face Hub" "Source of every model weight (TTS checkpoints, the wav2vec2 forced aligner). Contacted at image-build and `just models` time only -- HF_HUB_OFFLINE=1 afterwards means inference makes no network call." {
+        huggingface = softwareSystem "Hugging Face Hub" "Source of every model weight (TTS checkpoints). Contacted at image-build and `just models` time only -- HF_HUB_OFFLINE=1 afterwards means inference makes no network call." {
             tags "External"
         }
 
@@ -112,11 +112,6 @@ workspace "Kotoba" "A fully local Speechify: PDF/EPUB in, streamed audiobook wit
                 contractServer = component "Contract Server" "The ONE implementation of /health /info /voices /load /unload /synthesize, shared by every engine. Owns load/unload lifecycle, the idle-unload watchdog, and concurrency: two locks, deliberately -- one for the CPU phase (G2P), one for the GPU phase -- so request B phonemizes while A holds the accelerator." "Python / FastAPI (engines/common/server.py)"
                 backend = component "Engine Backend" "The per-engine implementation: load, prepare (CPU), synth (GPU), voices. The only file that knows about torch or the model library." "Python (engines/kokoro/engine.py)"
                 guard = component "Hallucination Guard" "Rejects a synthesis attempt whose duration falls outside 1/60..1/6 s per character, or whose aligned words cover under 85% of the text, and retries with a fresh seed; returns the best attempt marked degraded rather than blocking the pipeline." "Python"
-                aligner = component "Forced Aligner" "CTC forced alignment against wav2vec2-base-960h for engines with no native timings. Unused by Kokoro." "Python / transformers"
-            }
-
-            qwen = container "Qwen3-TTS Engine" "Two preset voices. Apache-2.0, ~4.5GB VRAM, forced-aligned timings." "Python 3.12 / FastAPI / PyTorch (ROCm)" {
-                tags "Engine"
             }
 
             db = container "Metadata Database" "documents, chunk_audio, jobs, settings, library_ignored. Holds every state the filesystem cannot express: job status, attempt counts, queue order, soft-delete timestamps." "SQLite (WAL)" {
@@ -149,7 +144,6 @@ workspace "Kotoba" "A fully local Speechify: PDF/EPUB in, streamed audiobook wit
         reader -> koreader "Reads the same books on a Kindle"
         koreader -> kotoba.library "Leaves .sdr position sidecars beside each book" "Filesystem"
         kotoba.kokoroPool -> huggingface "Downloads weights at build / prefetch time only" "HTTPS"
-        kotoba.qwen -> huggingface "Downloads weights at build / prefetch time only" "HTTPS"
 
         # -- Relationships: container level ------------------------------
 
@@ -159,10 +153,8 @@ workspace "Kotoba" "A fully local Speechify: PDF/EPUB in, streamed audiobook wit
         kotoba.api -> kotoba.docstore "Writes extraction output, cached audio and exports" "Filesystem"
         kotoba.api -> kotoba.library "Scans for books, imports them, reads KOReader sidecars, deletes purged sources" "Filesystem"
         kotoba.api -> kotoba.kokoroPool "Loads, unloads and synthesizes chunks -- dispatched per replica" "HTTP/JSON"
-        kotoba.api -> kotoba.qwen "Loads, unloads and synthesizes chunks" "HTTP/JSON"
 
         kotoba.kokoroPool -> kotoba.models "Reads model weights" "Filesystem"
-        kotoba.qwen -> kotoba.models "Reads model weights" "Filesystem"
 
         # -- Relationships: desktop reader components --------------------
 
@@ -225,7 +217,6 @@ workspace "Kotoba" "A fully local Speechify: PDF/EPUB in, streamed audiobook wit
         kotoba.api.engineManager -> kotoba.api.config "Resolves each engine to a replica pool"
         kotoba.api.engineManager -> kotoba.api.eventBus "Publishes engine.status when the merged view changes"
         kotoba.api.engineManager -> kotoba.kokoroPool "GET /health /info /voices, POST /load /unload /synthesize" "HTTP/JSON"
-        kotoba.api.engineManager -> kotoba.qwen "GET /health /info /voices, POST /load /unload /synthesize" "HTTP/JSON"
 
         kotoba.api.extraction -> kotoba.api.textpipe "Runs the pipeline in a worker process"
         kotoba.api.extraction -> kotoba.docstore "Writes text.json, chunks.json, images, cover, extract.log" "Filesystem"
@@ -260,9 +251,7 @@ workspace "Kotoba" "A fully local Speechify: PDF/EPUB in, streamed audiobook wit
         kotoba.kokoroPool.contractServer -> kotoba.kokoroPool.backend "Calls load / prepare / synth / voices"
         kotoba.kokoroPool.contractServer -> kotoba.kokoroPool.guard "Runs every attempt through the bounds check"
         kotoba.kokoroPool.guard -> kotoba.kokoroPool.backend "Retries with a fresh seed on a bad attempt"
-        kotoba.kokoroPool.backend -> kotoba.kokoroPool.aligner "Forced-aligns words where the model has no native timings"
         kotoba.kokoroPool.backend -> kotoba.models "Loads weights" "Filesystem"
-        kotoba.kokoroPool.aligner -> kotoba.models "Loads wav2vec2-base-960h" "Filesystem"
 
         # -- Relationships: server push (SSE) ----------------------------
         # SSE is a push channel, so it is modelled as its own relationship

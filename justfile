@@ -65,7 +65,6 @@ smoke:
     ./scripts/smoke.sh
 
 # Engine HTTP contract test. `just contract` defaults to Kokoro on 8101;
-# `just contract http://localhost:8103` for Qwen3-TTS.
 contract url="http://localhost:8101":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -73,8 +72,7 @@ contract url="http://localhost:8101":
 
 # Browser E2E suite (tests/e2e) against a running stack (BASE_URL, default
 # http://localhost:8000). Skips cleanly if the api isn't up or chromium
-# isn't installed. `E2E_ENGINES=1 just e2e` also runs the slow
-# Qwen3-TTS engine tests.
+# isn't installed.
 e2e *ARGS:
     #!/usr/bin/env bash
     set -euo pipefail

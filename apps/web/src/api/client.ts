@@ -7,6 +7,8 @@ import type {
   DocumentText,
   ChunksResponse,
   Engine,
+  EngineVoice,
+  BlendComponent,
   ExportRequest,
   GenerationState,
   GpuStatus,
@@ -239,6 +241,31 @@ export function listEngines(): Promise<Engine[]> {
  * while it's open. */
 export function getGpuStatus(): Promise<GpuStatus> {
   return request<GpuStatus>("/api/gpu");
+}
+
+export function installVoice(engineId: string, voiceId: string): Promise<EngineVoice> {
+  return request<EngineVoice>(
+    `/api/engines/${engineId}/voices/${encodeURIComponent(voiceId)}/install`,
+    { method: "POST" },
+  );
+}
+
+export function deleteVoice(engineId: string, voiceId: string): Promise<void> {
+  return request<void>(`/api/engines/${engineId}/voices/${encodeURIComponent(voiceId)}`, {
+    method: "DELETE",
+  });
+}
+
+export function createBlend(
+  engineId: string,
+  name: string,
+  components: BlendComponent[],
+): Promise<EngineVoice> {
+  return request<EngineVoice>(`/api/engines/${engineId}/voices/blends`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name, components }),
+  });
 }
 
 export function enginePreviewUrl(engineId: string, voiceId: string): string {

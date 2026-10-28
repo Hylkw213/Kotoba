@@ -22,12 +22,11 @@ is what makes that safe.
 
 ### The engines
 
-Two engines, each speaking one shared HTTP contract implemented once
-(ADR 1). Kokoro runs by default, as a single container -- the pool-aware
-code behind it (ADR 11) supports several replicas but is dormant against
-a pool of one. Qwen3-TTS is started on demand and, being non-coresident,
-has the GPU to itself while resident. Chatterbox and Hume TADA (voice
-cloning) were removed on 2026-09-28.
+One engine (Kokoro) speaking the shared HTTP contract, implemented once
+(ADR 1). It runs as a single container -- the pool-aware code behind it
+(ADR 11) supports several replicas but is dormant against a pool of one.
+Chatterbox and Hume TADA (voice cloning) were removed on 2026-09-28, and
+Qwen3-TTS on 2026-10-28.
 
 ### The stores
 

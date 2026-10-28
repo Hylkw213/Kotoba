@@ -290,6 +290,19 @@ export interface EngineVoice {
    * group voices into language sections in `EngineVoicePicker`. Defaults
    * to "English" on the wire alongside `language`. */
   language_label?: string;
+  /** Voice pack present locally (blends: always true). Absent on old
+   * engines => treat as installed. */
+  installed?: boolean;
+  size_bytes?: number | null;
+  /** Non-null => this voice is a user blend of these presets. */
+  blend?: BlendComponent[] | null;
+  /** False for the protected default voice. */
+  removable?: boolean;
+}
+
+export interface BlendComponent {
+  voice: string;
+  weight: number;
 }
 
 export interface Engine {
@@ -335,6 +348,8 @@ export interface Engine {
   timing_source: TimingSource;
   voice_kind: "preset" | "reference";
   license?: string | null;
+  supports_voice_management?: boolean;
+  supports_blends?: boolean;
   voices: EngineVoice[];
 }
 

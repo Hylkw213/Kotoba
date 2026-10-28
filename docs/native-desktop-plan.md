@@ -40,7 +40,7 @@ In scope: the packaged desktop app (AppImage, deb, pacman, tar.gz, AUR
 
 Out of scope, unchanged: the repo's own Docker flow (`just up`,
 `docker-compose.yml`, `compose.gpu.yml`, `scripts/detect-gpu.sh`), the k8s
-setup, Qwen3-TTS, NVIDIA/CUDA, Windows/macOS/ARM. Still Linux x86_64 only.
+setup, NVIDIA/CUDA, Windows/macOS/ARM. Still Linux x86_64 only.
 
 ## Design
 

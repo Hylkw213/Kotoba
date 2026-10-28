@@ -3,8 +3,7 @@ against a `FakeEngine`.
 
 Same "swap the real EngineManager's transport/configs for a FakeEngine"
 pattern as `test_export.py::test_get_job_and_download_endpoints`. Engine
-ids here are deliberately NOT any of the real `engines.yaml` ids (kokoro/
-qwen3tts) — the app's background health poller (started in
+ids here are deliberately NOT any of the real `engines.yaml` ids (kokoro) — the app's background health poller (started in
 the lifespan, before the test swaps anything in) keeps iterating whatever
 `EngineConfig`s it captured for those real ids using the ORIGINAL (real,
 unreachable-from-tests) URLs, and would otherwise race the swap and clobber
@@ -26,7 +25,7 @@ def _stop_background_poller(mgr) -> None:
     """Cancels the manager's health-poll loop before it gets a chance to
     run (it's only ever scheduled, not awaited, by `EngineManager.start()`
     in the app lifespan) — otherwise its first pass over the REAL
-    `engines.yaml` catalog (kokoro/qwen3tts, unreachable
+    `engines.yaml` catalog (kokoro, unreachable
     from the test process) races these tests: it can publish an unrelated
     `engine.status` for one of those real ids, or clobber a swapped-in
     fake engine's cache entry if the ids happen to collide."""

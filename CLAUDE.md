@@ -101,7 +101,6 @@ engines/
   base/               shared ROCm+python3.12 image every engine builds FROM
   common/             the one contract implementation (server/backend/schemas/audio/...)
   kokoro/             the default engine (preset voices, native word timings)
-  qwen3tts/           the second engine (preset voices, forced-aligned timings)
 packages/textpipe/    PDF -> clean text -> chunks (pure Python, CPU-testable; M1)
 apps/api/             FastAPI: /api/health, /api/engines, /api/docs/* + SSE (M2);
                       multi-stage Dockerfile builds apps/web into its static dir

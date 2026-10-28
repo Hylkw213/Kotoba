@@ -4,6 +4,7 @@ import { useReaderStore } from "../store/reader";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { getDesktopBridge } from "../lib/desktop";
 import { EngineVoicePicker } from "./EngineVoicePicker";
+import { VoiceManager } from "./VoiceManager";
 import { GPU_MODE_OPTIONS } from "./gpuMode";
 import type { GpuMode, GpuStatus } from "../api/types";
 import "../settings.css";
@@ -62,6 +63,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
 
   const [draft, setDraft] = useState<SettingsDraft | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [voiceManagerOpen, setVoiceManagerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -274,6 +276,22 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             These apply to newly uploaded documents; change a document's own voice from the
             player bar.
           </p>
+
+          {engines.some((e) => e.supports_voice_management) && (
+            <fieldset className="settings-gpu-section settings-voices-section">
+              <legend>Voices</legend>
+              <div className="settings-row">
+                <span className="settings-label">Download, delete and blend voices</span>
+                <button
+                  type="button"
+                  className="settings-voice-button"
+                  onClick={() => setVoiceManagerOpen(true)}
+                >
+                  Manage voices…
+                </button>
+              </div>
+            </fieldset>
+          )}
 
           <fieldset className="settings-gpu-section">
             <legend>GPU</legend>
@@ -567,6 +585,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           )}
         </div>
       </div>
+
+      {voiceManagerOpen && <VoiceManager onClose={() => setVoiceManagerOpen(false)} />}
 
       {pickerOpen && draft && (
         <EngineVoicePicker

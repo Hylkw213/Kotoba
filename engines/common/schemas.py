@@ -55,6 +55,15 @@ class InfoResponse(BaseModel):
     # see CLAUDE.md's contract note) still validates against this schema
     # without a rebuild.
     languages: list[str] = Field(default_factory=lambda: ["en-US"])
+    # Voice management (downloadable voices + blends). Defaulted so an old
+    # engine image that predates them still validates.
+    supports_voice_management: bool = False
+    supports_blends: bool = False
+
+
+class BlendComponent(BaseModel):
+    voice: str  # a preset voice id, e.g. "af_bella"
+    weight: float  # > 0; the engine normalizes so weights sum to 1
 
 
 class Voice(BaseModel):
@@ -71,6 +80,16 @@ class Voice(BaseModel):
     # fields entirely) still validates — see `languages` above.
     language: str = "en-US"
     language_label: str = "English"
+    # Voice management fields (all defaulted for old engines).
+    installed: bool = True  # voice pack present locally (blends: always True)
+    size_bytes: int | None = None  # download size of the pack, if known
+    blend: list[BlendComponent] | None = None  # non-null => user blend
+    removable: bool = False  # False for the protected default voice
+
+
+class CreateBlendRequest(BaseModel):
+    name: str  # 1..60 chars, user-facing
+    components: list[BlendComponent]  # 2..4 entries, distinct preset voice ids
 
 
 class WordTiming(BaseModel):

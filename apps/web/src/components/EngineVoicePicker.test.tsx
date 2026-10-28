@@ -346,3 +346,63 @@ describe("EngineVoicePicker onSelect/selected (choose-default mode)", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("EngineVoicePicker installed filtering", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    state.engines = [
+      {
+        ...testEngine(),
+        supports_voice_management: true,
+        voices: [
+          { id: "af_heart", name: "Heart", installed: true },
+          { id: "af_bella", name: "Bella", installed: false },
+          { id: "af_sky", name: "Sky", installed: false },
+          { id: "af_blend_1", name: "Mix", installed: true, blend: [{ voice: "af_heart", weight: 1 }] },
+        ],
+      },
+    ];
+    state.currentDoc = { engine_id: "kokoro", voice_id: "af_heart" };
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    root.unmount();
+    container.remove();
+  });
+
+  async function open(): Promise<string[]> {
+    await act(async () => {
+      root.render(<EngineVoicePicker onClose={() => {}} />);
+    });
+    const header = container.querySelector(".engine-card-header") as HTMLButtonElement;
+    if (header.getAttribute("aria-expanded") !== "true") {
+      await act(async () => {
+        header.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      });
+    }
+    return Array.from(container.querySelectorAll(".voice-row-name")).map((n) => n.textContent ?? "");
+  }
+
+  it("lists only installed voices and blends", async () => {
+    expect(await open()).toEqual(["Heart", "Mix"]);
+  });
+
+  it("keeps the selected voice visible even when not installed", async () => {
+    state.currentDoc = { engine_id: "kokoro", voice_id: "af_sky" };
+    expect(await open()).toEqual(["Heart", "Sky", "Mix"]);
+  });
+
+  it("offers Manage voices… only when the engine supports management", async () => {
+    await open();
+    expect(container.textContent).toContain("Manage voices…");
+    await act(async () => root.render(<div />));
+    state.engines = [{ ...state.engines[0], supports_voice_management: false }];
+    await open();
+    expect(container.textContent).not.toContain("Manage voices…");
+  });
+});

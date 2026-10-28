@@ -5,6 +5,7 @@ import * as api from "../api/client";
 import type { Engine } from "../api/types";
 import { AVAILABILITY_LABEL, availabilityReason, gpuHint, isEngineSelectable, shortReason } from "./engineAvailability";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
+import { VoiceManager } from "./VoiceManager";
 
 /** The engine card's own status text — distinct from `AVAILABILITY_LABEL`
  * (the terse badge word used elsewhere, e.g. `StatusBanner`): here there's
@@ -38,7 +39,7 @@ function cardStatusText(engine: Engine): string {
 /** A single glyph for the engine card's avatar circle — initials would be
  * nicer for multi-word names, but a lone letter is unambiguous and never
  * wraps (the bug this replaces: the full name wrapping inside a tiny
- * circle, e.g. "Qwen3-\nTTS"). */
+ * circle, e.g. "Some-\nEngine"). */
 function engineInitial(displayName: string): string {
   return displayName.trim().charAt(0).toUpperCase() || "?";
 }
@@ -71,6 +72,13 @@ export function groupVoicesByLanguage(
     else groups.set(label, [voice]);
   }
   return groups;
+}
+
+/** Voices a picker should offer: installed ones (absent flag = installed)
+ * plus blends, and always `currentVoiceId` even if not installed. Exported
+ * for tests. */
+export function pickableVoices(voices: Engine["voices"], currentVoiceId: string | null): Engine["voices"] {
+  return voices.filter((v) => v.installed !== false || v.id === currentVoiceId);
 }
 
 /** Orders language-section labels: `currentLabel` (the document's/current
@@ -139,6 +147,7 @@ export function EngineVoicePicker({
 
   const [expandedId, setExpandedId] = useState<string | null>(currentEngineId);
   const [previewKey, setPreviewKey] = useState<string | null>(null);
+  const [managerOpen, setManagerOpen] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEscapeToClose(onClose);
@@ -207,8 +216,14 @@ export function EngineVoicePicker({
               onSelectVoice={selectVoice}
             />
           ))}
+          {engines.some((e) => e.supports_voice_management) && (
+            <button type="button" className="voice-picker-manage" onClick={() => setManagerOpen(true)}>
+              Manage voices…
+            </button>
+          )}
         </div>
       </div>
+      {managerOpen && <VoiceManager onClose={() => setManagerOpen(false)} />}
     </div>
   );
 }
@@ -276,7 +291,7 @@ function EngineCard({
 
       {expanded && selectable && (
         <div className="engine-card-voices">
-          {engine.voices.length === 0 && <p className="voice-picker-empty">No voices yet.</p>}
+          {pickableVoices(engine.voices, isCurrent ? currentVoiceId : null).length === 0 && <p className="voice-picker-empty">No voices yet.</p>}
           <VoiceList
             engine={engine}
             currentVoiceId={isCurrent ? currentVoiceId : null}
@@ -307,10 +322,11 @@ function VoiceList({
   onTogglePreview: (engineId: string, voiceId: string) => void;
   onSelectVoice: (engineId: string, voiceId: string) => Promise<void>;
 }) {
-  const groups = groupVoicesByLanguage(engine.voices);
+  const pickable = pickableVoices(engine.voices, currentVoiceId);
+  const groups = groupVoicesByLanguage(pickable);
   const labels = Array.from(groups.keys());
   const currentVoice =
-    currentVoiceId != null ? engine.voices.find((v) => v.id === currentVoiceId) : undefined;
+    currentVoiceId != null ? pickable.find((v) => v.id === currentVoiceId) : undefined;
   const currentLabel = currentVoice ? languageLabelOf(currentVoice) : null;
   const ordered = orderLanguageLabels(labels, currentLabel);
 
@@ -334,7 +350,7 @@ function VoiceList({
   }
 
   if (labels.length <= 1) {
-    return <>{engine.voices.map(voiceRow)}</>;
+    return <>{pickable.map(voiceRow)}</>;
   }
 
   return (

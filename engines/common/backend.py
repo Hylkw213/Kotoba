@@ -1,7 +1,6 @@
 """Abstract engine backend that `common/server.py` drives.
 
-Each concrete engine (`engines/kokoro/engine.py`, `engines/qwen3tts/engine.py`,
-...) implements this interface. `server.py` never talks to torch/model
+Each concrete engine (`engines/kokoro/engine.py`) implements this interface. `server.py` never talks to torch/model
 libraries directly — it only calls these methods, so the FastAPI/contract
 layer is identical across engines.
 """
@@ -14,11 +13,23 @@ from typing import Callable
 
 import numpy as np
 
-from common.schemas import InfoResponse, Voice, WordTiming
+from common.schemas import BlendComponent, InfoResponse, Voice, WordTiming
 
 ProgressCallback = Callable[[str, float], None]
 """Called by `load()` as `cb(stage, pct)` with stage in
 {"downloading", "loading", "warming"} and pct in [0, 100]."""
+
+
+class VoiceManagementError(Exception):
+    """Raised by the voice-management methods; `server.py` maps it to an
+    HTTP error with this `status_code` and `detail`
+    (400 invalid, 404 unknown, 409 not removable, 501 unsupported,
+    502 download failed)."""
+
+    def __init__(self, status_code: int, detail: str) -> None:
+        super().__init__(detail)
+        self.status_code = status_code
+        self.detail = detail
 
 
 @dataclass
@@ -116,6 +127,18 @@ class EngineBackend(ABC):
         hallucination guard retries with a new seed), so it must not
         consume/destroy `prepared`."""
         return self.synth(prepared.text, prepared.voice, prepared.speed, seed)
+
+    # -- optional voice management ----------------------------------------
+    # Engines that set `supports_voice_management` in `info()` override these.
+
+    def install_voice(self, voice_id: str) -> Voice:
+        raise VoiceManagementError(501, "voice management not supported by this engine")
+
+    def delete_voice(self, voice_id: str) -> None:
+        raise VoiceManagementError(501, "voice management not supported by this engine")
+
+    def create_blend(self, name: str, components: list[BlendComponent]) -> Voice:
+        raise VoiceManagementError(501, "voice blends not supported by this engine")
 
     def prefetch(self) -> None:
         """Download model weights into HF_HOME without loading onto the GPU.

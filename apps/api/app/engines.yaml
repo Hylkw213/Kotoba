@@ -9,9 +9,3 @@ engines:
     # but nothing deploys a pool any more -- see ADR 11.
     coresident: true
     default_voice: af_heart
-
-  - id: qwen3tts
-    display_name: Qwen3-TTS
-    url: http://engine-qwen3tts:8103
-    coresident: false
-    default_voice: Ryan

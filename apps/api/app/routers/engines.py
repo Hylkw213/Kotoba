@@ -15,8 +15,10 @@ from __future__ import annotations
 
 import base64
 
-from fastapi import APIRouter, HTTPException, Request
+import httpx
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 
 from app.config import get_previews_dir
 from app.services import audio_store
@@ -141,3 +143,81 @@ async def voice_preview(engine_id: str, voice_id: str, request: Request) -> File
         media_type="audio/ogg",
         headers={"Cache-Control": "public, max-age=31536000, immutable"},
     )
+
+
+# -- voice management (downloadable voices + blends) -------------------------
+# Proxies to the engine (replica 0), passes engine errors through, then the
+# manager force-refreshes the engine's cached status (+ SSE). See
+# `EngineManager.manage_voices`.
+
+
+class _BlendComponentIn(BaseModel):
+    voice: str
+    weight: float
+
+
+class _CreateBlendIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    components: list[_BlendComponentIn]
+
+
+def _engine_mgr(request: Request, engine_id: str) -> EngineManager:
+    mgr: EngineManager = request.app.state.engines
+    if engine_id not in mgr.configs:
+        raise HTTPException(404, f"unknown engine {engine_id!r}")
+    return mgr
+
+
+async def _call_engine(
+    mgr: EngineManager, engine_id: str, method: str, path: str, json: dict | None = None
+) -> httpx.Response:
+    try:
+        r = await mgr.manage_voices(engine_id, method, path, json)
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"engine {engine_id!r} unreachable: {exc}") from exc
+    if r.status_code >= 400:
+        try:
+            detail = r.json().get("detail", r.text)
+        except Exception:
+            detail = r.text or f"engine error {r.status_code}"
+        raise HTTPException(r.status_code, detail)
+    return r
+
+
+@router.post("/api/engines/{engine_id}/voices/blends", status_code=201)
+async def create_blend(engine_id: str, body: _CreateBlendIn, request: Request) -> dict:
+    mgr = _engine_mgr(request, engine_id)
+    r = await _call_engine(mgr, engine_id, "POST", "/voices/blends", body.model_dump())
+    return r.json()
+
+
+@router.post("/api/engines/{engine_id}/voices/{voice_id}/install")
+async def install_voice(engine_id: str, voice_id: str, request: Request) -> dict:
+    mgr = _engine_mgr(request, engine_id)
+    r = await _call_engine(mgr, engine_id, "POST", f"/voices/{voice_id}/install")
+    return r.json()
+
+
+@router.delete("/api/engines/{engine_id}/voices/{voice_id}", status_code=204)
+async def delete_voice(engine_id: str, voice_id: str, request: Request) -> Response:
+    mgr = _engine_mgr(request, engine_id)
+    db = request.app.state.db
+    cur = await db.execute(
+        "SELECT default_engine_id, default_voice_id FROM settings WHERE id = 1"
+    )
+    row = await cur.fetchone()
+    if row is not None and row["default_engine_id"] == engine_id and row["default_voice_id"] == voice_id:
+        raise HTTPException(409, "this voice is the default voice in settings; pick another default first")
+    voice = next((v for v in await mgr.voices(engine_id) if v["id"] == voice_id), None)
+    if voice is not None and voice.get("blend"):
+        cur = await db.execute(
+            "SELECT COUNT(*) FROM documents WHERE engine_id = ? AND voice_id = ? AND deleted_at IS NULL",
+            (engine_id, voice_id),
+        )
+        n = (await cur.fetchone())[0]
+        if n:
+            raise HTTPException(
+                409, f"this blend is used by {n} book{'s' if n != 1 else ''}; change their voice first"
+            )
+    await _call_engine(mgr, engine_id, "DELETE", f"/voices/{voice_id}")
+    return Response(status_code=204)

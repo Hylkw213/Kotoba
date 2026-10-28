@@ -2254,3 +2254,76 @@ body.is-resizing * {
 .library-item-download.done {
   color: var(--text-muted);
 }
+
+/* ---- Voice manager (downloads + blends) ---- */
+.voice-picker-manage,
+.voice-manager-action {
+  align-self: flex-start;
+  padding: 0.25rem 0.6rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+.voice-picker-manage:hover,
+.voice-manager-action:hover:not(:disabled) {
+  border-color: var(--text-muted);
+}
+.voice-manager-action:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.voice-manager-group {
+  margin-bottom: 0.8rem;
+}
+.voice-manager-group-name,
+.voice-manager-title {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+  margin: 0.4rem 0 0.2rem;
+}
+.voice-manager-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+.blend-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+}
+.blend-form-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.blend-form-row input[type="range"] {
+  flex: 1;
+}
+.blend-form-pct {
+  width: 2.8rem;
+  text-align: right;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+.blend-form-name {
+  flex: 1;
+  padding: 0.3rem 0.5rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.85rem;
+}
+.blend-form-create {
+  width: auto;
+  margin: 0;
+}

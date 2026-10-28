@@ -85,7 +85,6 @@ def get_gpu_vram_budget_mb_override() -> int | None:
 # observed `vram_used_mb` after a successful `/load` (see EngineManager).
 DEFAULT_EXPECTED_VRAM_MB: dict[str, int] = {
     "kokoro": 1000,
-    "qwen3tts": 4700,
 }
 
 

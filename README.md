@@ -8,10 +8,10 @@ segments are ready. Whole documents can also be exported as an M4B/MP3
 audiobook. No cloud calls at inference time; everything runs on your
 own machine, on its GPU when it has an AMD one.
 
-Status: **M0–M5 done, M6 engine half done** (Kokoro and Qwen3-TTS both
+Status: **M0–M5 done, M6 engine half done** (Kokoro
 verified end-to-end on a real ROCm GPU — see "Engines" below; the
 Chatterbox and Hume TADA engines, and with them voice cloning, were removed
-on 2026-09-28). See `CLAUDE.md` for repo conventions and
+on 2026-09-28; Qwen3-TTS on 2026-10-28). See `CLAUDE.md` for repo conventions and
 `PROGRESS.md` for the full milestone-by-milestone handoff (bugs found on
 real hardware, exact verification evidence, open items).
 
@@ -102,7 +102,7 @@ does nothing when that version is already installed.
 
 ### From source (developers)
 
-For developing Kotoba, or using Qwen3-TTS (not in the app yet), clone the repo and run it with `just` instead — see
+For developing Kotoba, clone the repo and run it with `just` instead — see
 `CLAUDE.md` for day-to-day conventions.
 
 ```sh
@@ -183,13 +183,7 @@ from Hugging Face and loads it, which takes under a minute.
 - **Pre-pulling weights** for offline use: `just models`, then set
   `HF_HUB_OFFLINE=1` in `.env`.
 
-### More engines and development
-
-To bring up Qwen3-TTS (its own Compose service, not started by `just up`):
-
-```sh
-docker compose up -d --build engine-qwen3tts     # :8103, Apache-2.0, 4-8 GB VRAM
-```
+### Development
 
 Other `just` recipes: `just down`, `just dev` (api with source mounted +
 `uvicorn --reload`, engine-kokoro unchanged), `just logs`.
@@ -347,7 +341,6 @@ Approximate sizes:
 | Engine | Weights |
 |---|---|
 | Kokoro | ~0.3 GB |
-| Qwen3-TTS | ~4–8 GB (`Qwen3-TTS-12Hz-1.7B-CustomVoice`) + ~0.36 GB (`wav2vec2-base-960h`, the forced aligner for its word timings) |
 
 Once everything you need is pulled, set `HF_HUB_OFFLINE=1` in `.env` (see
 "Configuration" above) to guarantee no engine container makes a network
@@ -366,7 +359,6 @@ share VRAM alongside it).
 | Engine | License | VRAM (loaded) | Voices | Max chunk | Word timings | Port |
 |---|---|---|---|---|---|---|
 | **Kokoro-82M** | Apache-2.0 | <1 GB | 54 presets (`af_heart`, `am_michael`, …) | 300 chars | native | 8101 |
-| **Qwen3-TTS-12Hz-1.7B-CustomVoice** | Apache-2.0 | ~4.45–4.56 GB | 2 presets: `Ryan`, `Aiden` | 300 chars | forced-aligned (CTC, `wav2vec2-base-960h`) | 8103 |
 
 VRAM figures are measured (`torch.cuda.memory_allocated` via `/health`) on
 the dev host's RX 7900 XT — see `PROGRESS.md`'s M5/M6 sections for the raw
@@ -399,8 +391,7 @@ image rebuild.
 - `just test` — `packages/textpipe` pytest (once present), `apps/api`
   pytest, `apps/web` `npm run test`.
 - `just contract [url]` — the engine HTTP contract test suite against any
-  running `engines/*` container. Defaults to Kokoro on `:8101`; e.g. `just
-  contract http://localhost:8103` for Qwen3-TTS.
+  running `engines/*` container. Defaults to Kokoro on `:8101`.
 - `just e2e` — the browser E2E suite (Playwright, headless Chromium), covers
   upload, extraction, playback, highlighting, chapter navigation,
   keyboard shortcuts, export to MP3, EPUB format, and skip toggles. Runs
@@ -510,14 +501,7 @@ Restore un-ignores it too.
 - **`OfflineModeIsEnabled` / a 401 talking to Hugging Face when you thought
   everything was cached**: double-check `HF_HUB_OFFLINE=1` is actually set
   in `.env` and the container was recreated (`docker compose up -d
-  <service>`) after setting it. If it's set and you still see this with
-  Qwen3-TTS specifically: its
-  `from_pretrained()` wrapper calls `huggingface_hub.model_info()` over the
-  network to detect a base Mistral tokenizer *unless* it's handed an
-  already-resolved local directory — `engines/qwen3tts/engine.py`'s
-  `load()` already resolves the repo id via `snapshot_download()` first to
-  avoid this; if you're seeing it, check that fix is actually in the image
-  you built (`docker compose build engine-qwen3tts`).
+  <service>`) after setting it.
 
 ## Layout
 
