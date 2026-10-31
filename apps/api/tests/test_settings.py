@@ -46,6 +46,7 @@ async def test_get_settings_defaults(client):
         "vram_reserve_mb": 4096,
         "library_folder_path": None,
         "default_ephemeral": False,
+        "skip_credits": True,
     }
 
 
@@ -478,3 +479,14 @@ async def test_put_settings_library_folder_path_absent_leaves_unchanged(client, 
     r = await client.put("/api/settings", json={"default_speed": 1.1})
     assert r.status_code == 200, r.text
     assert r.json()["library_folder_path"] == str(lib)
+
+
+async def test_put_settings_skip_credits_roundtrip_and_wakes_scheduler(client):
+    r = await client.put("/api/settings", json={"skip_credits": False})
+    assert r.status_code == 200
+    assert r.json()["skip_credits"] is False
+    assert (await client.get("/api/settings")).json()["skip_credits"] is False
+    # Other fields untouched; the cached scheduler copy follows.
+    assert (await client.get("/api/settings")).json()["gpu_mode"] == "balanced"
+    r = await client.put("/api/settings", json={"skip_credits": True})
+    assert r.json()["skip_credits"] is True

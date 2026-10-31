@@ -112,6 +112,8 @@ export type BoxKind =
   | "text"
   | "list-item"
   | "caption"
+  // Photo credit line: skippable via the global skip_credits setting.
+  | "credit"
   | "footnote"
   | "table"
   // Author bylines/affiliations/emails/copyright lines on a paper's first
@@ -481,6 +483,9 @@ export interface Settings {
   /** "Listen only": new uploads are created `ephemeral` (see `Document.
    * ephemeral`) -- discarded once closed. Library imports never are. */
   default_ephemeral?: boolean;
+  /** GLOBAL (not per-document): don't read photo-credit lines ("credit"
+   * blocks). Live like `gpu_mode`; absent/true = on (the default). */
+  skip_credits?: boolean;
 }
 
 export interface SettingsUpdate {
@@ -493,6 +498,7 @@ export interface SettingsUpdate {
   default_skip_front_matter?: boolean | null;
   gpu_mode?: GpuMode | null;
   vram_reserve_mb?: number | null;
+  skip_credits?: boolean | null;
   /** Omit (or `undefined`) to leave unchanged; `""` clears it to `null`;
    * a non-empty string is validated server-side (see `Settings.
    * library_folder_path` above). */

@@ -257,6 +257,8 @@ def _assign_chapters(drafts: list[DraftBlock], seeds: list[ChapterSeed]) -> None
 def _should_skip_chunks(kind: str, opts: PipelineOptions) -> bool:
     if kind == "image":
         return True  # never gated by a skip_* toggle -- always silent
+    # "credit" is chunked like a caption: whether it is spoken is the user's
+    # GLOBAL skip_credits app setting, applied at playback/synthesis time.
     if kind == "caption":
         return opts.skip_captions
     if kind == "footnote":

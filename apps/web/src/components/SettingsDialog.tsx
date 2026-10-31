@@ -6,6 +6,7 @@ import { getDesktopBridge } from "../lib/desktop";
 import { EngineVoicePicker } from "./EngineVoicePicker";
 import { VoiceManager } from "./VoiceManager";
 import { GPU_MODE_OPTIONS } from "./gpuMode";
+import { IconBook, IconChip, IconFolder, IconTextCleanup, IconVoices } from "./icons";
 import type { GpuMode, GpuStatus } from "../api/types";
 import "../settings.css";
 
@@ -31,6 +32,124 @@ function buildSpeedOptions(): number[] {
   return out;
 }
 const SPEED_OPTIONS = buildSpeedOptions();
+
+type CategoryId = "voices" | "performance" | "library" | "reading" | "cleanup";
+
+const CATEGORIES: Array<{
+  id: CategoryId;
+  label: string;
+  title: string;
+  subtitle: string;
+  Icon: (props: { className?: string }) => React.ReactElement;
+}> = [
+  {
+    id: "voices",
+    label: "Voices",
+    title: "Voices",
+    subtitle: "Download, delete and blend the voices your engines can use.",
+    Icon: IconVoices,
+  },
+  {
+    id: "performance",
+    label: "Performance",
+    title: "Performance",
+    subtitle: "How much of your GPU and video memory Kotoba may use.",
+    Icon: IconChip,
+  },
+  {
+    id: "library",
+    label: "Library",
+    title: "Library",
+    subtitle: "Where your books come from and what happens to uploads.",
+    Icon: IconFolder,
+  },
+  {
+    id: "reading",
+    label: "Reading defaults",
+    title: "Reading defaults",
+    subtitle:
+      "Applied to newly uploaded books. Change a book's own voice and speed from the player bar.",
+    Icon: IconBook,
+  },
+  {
+    id: "cleanup",
+    label: "Text cleanup",
+    title: "Text cleanup",
+    subtitle: "What gets left out when a book is read aloud.",
+    Icon: IconTextCleanup,
+  },
+];
+
+// Remembered for the rest of the session (module state, not persisted).
+let lastCategory: CategoryId = "performance";
+
+/** A labelled setting row: label + muted description on the left, control
+ * on the right. */
+function SettingItem({
+  label,
+  description,
+  htmlFor,
+  stacked = false,
+  children,
+}: {
+  label: string;
+  description?: string;
+  htmlFor?: string;
+  /** Control goes under the text instead of beside it (wide controls). */
+  stacked?: boolean;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div className={`settings-item${stacked ? " settings-item-stacked" : ""}`}>
+      <div className="settings-item-text">
+        {htmlFor ? (
+          <label className="settings-label" htmlFor={htmlFor}>
+            {label}
+          </label>
+        ) : (
+          <span className="settings-label">{label}</span>
+        )}
+        {description && <p className="settings-desc">{description}</p>}
+      </div>
+      {children && <div className="settings-item-control">{children}</div>}
+    </div>
+  );
+}
+
+function SettingsGroup({ title, children }: { title?: string; children: React.ReactNode }) {
+  return (
+    <section className="settings-group">
+      {title && <h4 className="settings-group-title">{title}</h4>}
+      <div className="settings-group-body">{children}</div>
+    </section>
+  );
+}
+
+function Switch({
+  id,
+  checked,
+  disabled,
+  onChange,
+}: {
+  id: string;
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <span className="settings-switch">
+      <input
+        id={id}
+        type="checkbox"
+        role="switch"
+        checked={checked}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <span className="settings-switch-track" aria-hidden="true" />
+    </span>
+  );
+}
 
 interface SettingsDraft {
   engine_id: string;
@@ -66,6 +185,16 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const [voiceManagerOpen, setVoiceManagerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [category, setCategoryState] = useState<CategoryId>(lastCategory);
+  function setCategory(id: CategoryId): void {
+    lastCategory = id;
+    setCategoryState(id);
+  }
+
+  // Global "skip photo credits" applies immediately (like the GPU mode):
+  // it isn't a new-document default, so it bypasses the Save button.
+  const [creditsSaving, setCreditsSaving] = useState(false);
+  const [creditsError, setCreditsError] = useState<string | null>(null);
 
   // GPU mode applies immediately on click (it's a live system switch, not
   // a "new document" default like everything in `draft`/`handleSave`
@@ -238,6 +367,23 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     }
   }
 
+  async function handleSkipCreditsChange(value: boolean): Promise<void> {
+    if (creditsSaving) return;
+    setCreditsSaving(true);
+    setCreditsError(null);
+    try {
+      await saveSettings({ skip_credits: value });
+    } catch (err) {
+      setCreditsError(String(err));
+    } finally {
+      setCreditsSaving(false);
+    }
+  }
+
+  const hasVoiceManagement = engines.some((e) => e.supports_voice_management);
+  const visibleCategories = CATEGORIES.filter((c) => c.id !== "voices" || hasVoiceManagement);
+  const active = visibleCategories.find((c) => c.id === category) ?? visibleCategories[0];
+
   async function handleSave(): Promise<void> {
     if (!draft) return;
     setSaving(true);
@@ -264,7 +410,12 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   return (
     <>
       <div className="modal-overlay" onClick={onClose}>
-        <div className="modal settings-dialog" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="modal settings-dialog"
+          role="dialog"
+          aria-label="Settings"
+          onClick={(e) => e.stopPropagation()}
+        >
           <div className="modal-header">
             <h2>Settings</h2>
             <button className="modal-close" aria-label="Close" onClick={onClose}>
@@ -272,33 +423,57 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             </button>
           </div>
 
-          <p className="settings-note">
-            These apply to newly uploaded documents; change a document's own voice from the
-            player bar.
-          </p>
-
-          {engines.some((e) => e.supports_voice_management) && (
-            <fieldset className="settings-gpu-section settings-voices-section">
-              <legend>Voices</legend>
-              <div className="settings-row">
-                <span className="settings-label">Download, delete and blend voices</span>
+          <div className="settings-layout">
+            <nav className="settings-nav" role="tablist" aria-orientation="vertical" aria-label="Settings categories">
+              {visibleCategories.map(({ id, label, Icon }) => (
                 <button
+                  key={id}
                   type="button"
-                  className="settings-voice-button"
-                  onClick={() => setVoiceManagerOpen(true)}
+                  role="tab"
+                  id={`settings-tab-${id}`}
+                  aria-selected={active.id === id}
+                  aria-controls="settings-panel"
+                  className={`settings-nav-item${active.id === id ? " active" : ""}`}
+                  onClick={() => setCategory(id)}
                 >
-                  Manage voices…
+                  <Icon className="settings-nav-icon" />
+                  <span>{label}</span>
                 </button>
-              </div>
-            </fieldset>
-          )}
+              ))}
+            </nav>
 
-          <fieldset className="settings-gpu-section">
-            <legend>GPU</legend>
-            {!settings ? (
-              <p className="settings-loading">Loading…</p>
-            ) : (
-              <>
+            <div
+              className="settings-pane"
+              role="tabpanel"
+              id="settings-panel"
+              aria-labelledby={`settings-tab-${active.id}`}
+            >
+              <h3 className="settings-pane-title">{active.title}</h3>
+              <p className="settings-pane-subtitle">{active.subtitle}</p>
+
+              {active.id === "voices" && (
+                <SettingsGroup>
+                  <SettingItem
+                    label="Voice library"
+                    description="Download, delete and blend voices."
+                  >
+                    <button
+                      type="button"
+                      className="settings-voice-button"
+                      onClick={() => setVoiceManagerOpen(true)}
+                    >
+                      Manage voices…
+                    </button>
+                  </SettingItem>
+                </SettingsGroup>
+              )}
+
+              {active.id === "performance" &&
+                (!settings ? (
+                  <p className="settings-loading">Loading…</p>
+                ) : (
+                  <>
+                    <SettingsGroup title="GPU mode">
                 <div className="settings-gpu-modes" role="radiogroup" aria-label="GPU mode">
                   {GPU_MODE_OPTIONS.map((opt) => (
                     <label
@@ -336,35 +511,37 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                   </div>
                 )}
 
-                <div className="settings-row settings-gpu-reserve">
-                  <label className="settings-label" htmlFor="settings-vram-reserve">
-                    VRAM to keep free for other apps
-                  </label>
-                  <span className="settings-gpu-reserve-input-group">
-                    <input
-                      id="settings-vram-reserve"
-                      type="number"
-                      className="settings-vram-reserve-input"
-                      min={0}
-                      max={24000}
-                      step={256}
-                      value={reserveDraft ?? ""}
-                      disabled={reserveSaving}
-                      onChange={(e) =>
-                        setReserveDraft(e.target.value === "" ? null : Number(e.target.value))
-                      }
-                      onBlur={() => {
-                        if (reserveDraft != null) void handleReserveCommit(reserveDraft);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-                      }}
-                    />
-                    <span className="settings-gpu-reserve-unit">MB</span>
-                  </span>
-                </div>
-                {reserveError && <div className="settings-error">{reserveError}</div>}
-
+                    </SettingsGroup>
+                    <SettingsGroup title="Video memory">
+                  <SettingItem
+                    label="VRAM to keep free for other apps"
+                    description="Synthesis backs off when free video memory drops below this."
+                    htmlFor="settings-vram-reserve"
+                  >
+                    <span className="settings-gpu-reserve-input-group">
+                      <input
+                        id="settings-vram-reserve"
+                        type="number"
+                        className="settings-vram-reserve-input"
+                        min={0}
+                        max={24000}
+                        step={256}
+                        value={reserveDraft ?? ""}
+                        disabled={reserveSaving}
+                        onChange={(e) =>
+                          setReserveDraft(e.target.value === "" ? null : Number(e.target.value))
+                        }
+                        onBlur={() => {
+                          if (reserveDraft != null) void handleReserveCommit(reserveDraft);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                        }}
+                      />
+                      <span className="settings-gpu-reserve-unit">MB</span>
+                    </span>
+                  </SettingItem>
+                  {reserveError && <div className="settings-error">{reserveError}</div>}
                 {gpuStatus && !gpuStatus.available && (
                   <p className="settings-gpu-budget-unavailable">
                     VRAM info isn't available on this host — the governor is disabled; synthesis
@@ -413,16 +590,16 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                     </div>
                   </div>
                 )}
-              </>
-            )}
-          </fieldset>
+                    </SettingsGroup>
+                  </>
+                ))}
 
-          <fieldset className="settings-library-section">
-            <legend>Library</legend>
-            {!settings ? (
-              <p className="settings-loading">Loading…</p>
-            ) : (
-              <>
+              {active.id === "library" &&
+                (!settings ? (
+                  <p className="settings-loading">Loading…</p>
+                ) : (
+                  <>
+                    <SettingsGroup title="Library folder">
                 {desktop ? (
                   <>
                     <span className="settings-label">Library folder path</span>
@@ -481,108 +658,133 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                     </p>
                   </>
                 )}
-                {libraryError && <div className="settings-error">{libraryError}</div>}
-              </>
-            )}
-          </fieldset>
+                      {libraryError && <div className="settings-error">{libraryError}</div>}
+                    </SettingsGroup>
+                    {draft && (
+                      <SettingsGroup title="New uploads">
+                        <SettingItem
+                          label="Listen only"
+                          description="Delete an uploaded book for good (not to Trash) once you close it or open another. Library books are always kept."
+                          htmlFor="settings-ephemeral"
+                        >
+                          <Switch
+                            id="settings-ephemeral"
+                            checked={draft.ephemeral}
+                            onChange={(v) => setDraft({ ...draft, ephemeral: v })}
+                          />
+                        </SettingItem>
+                      </SettingsGroup>
+                    )}
+                  </>
+                ))}
 
-          {!draft ? (
-            <p className="settings-loading">Loading…</p>
-          ) : (
-            <>
-              <div className="settings-row">
-                <span className="settings-label">Default voice for new documents</span>
-                <button
-                  type="button"
-                  className="settings-voice-button"
-                  onClick={() => setPickerOpen(true)}
-                >
-                  {voiceSummary}
-                </button>
-              </div>
+              {active.id === "reading" &&
+                (!draft ? (
+                  <p className="settings-loading">Loading…</p>
+                ) : (
+                  <>
+                    <SettingsGroup title="Voice and speed">
+                      <SettingItem
+                        label="Default voice for new documents"
+                        description="The engine and voice a new book starts with."
+                      >
+                        <button
+                          type="button"
+                          className="settings-voice-button"
+                          onClick={() => setPickerOpen(true)}
+                        >
+                          {voiceSummary}
+                        </button>
+                      </SettingItem>
+                      <SettingItem
+                        label="Default speed"
+                        description="Playback speed for new books."
+                        htmlFor="settings-default-speed"
+                      >
+                        <select
+                          id="settings-default-speed"
+                          className="settings-speed-select"
+                          value={draft.speed.toFixed(1)}
+                          onChange={(e) => setDraft({ ...draft, speed: Number(e.target.value) })}
+                        >
+                          {SPEED_OPTIONS.map((s) => (
+                            <option key={s} value={s.toFixed(1)}>
+                              {s.toFixed(1)}×
+                            </option>
+                          ))}
+                        </select>
+                      </SettingItem>
+                    </SettingsGroup>
+                    <SettingsGroup title="Skip by default">
+                  <SettingItem label="Captions" description="Figure and image captions." htmlFor="settings-skip-captions">
+                    <Switch
+                      id="settings-skip-captions"
+                      checked={draft.skip_captions}
+                      onChange={(v) => setDraft({ ...draft, skip_captions: v })}
+                    />
+                  </SettingItem>
+                  <SettingItem label="Footnotes" description="Notes at the bottom of the page." htmlFor="settings-skip-footnotes">
+                    <Switch
+                      id="settings-skip-footnotes"
+                      checked={draft.skip_footnotes}
+                      onChange={(v) => setDraft({ ...draft, skip_footnotes: v })}
+                    />
+                  </SettingItem>
+                  <SettingItem label="Tables" description="Tabular data that reads poorly aloud." htmlFor="settings-skip-tables">
+                    <Switch
+                      id="settings-skip-tables"
+                      checked={draft.skip_tables}
+                      onChange={(v) => setDraft({ ...draft, skip_tables: v })}
+                    />
+                  </SettingItem>
+                  <SettingItem label="Front matter" description="Copyright page, bylines, dedication." htmlFor="settings-skip-front-matter">
+                    <Switch
+                      id="settings-skip-front-matter"
+                      checked={draft.skip_front_matter}
+                      onChange={(v) => setDraft({ ...draft, skip_front_matter: v })}
+                    />
+                  </SettingItem>
+                    </SettingsGroup>
+                  </>
+                ))}
 
-              <div className="settings-row">
-                <label className="settings-label" htmlFor="settings-default-speed">
-                  Default speed
-                </label>
-                <select
-                  id="settings-default-speed"
-                  className="settings-speed-select"
-                  value={draft.speed.toFixed(1)}
-                  onChange={(e) => setDraft({ ...draft, speed: Number(e.target.value) })}
-                >
-                  {SPEED_OPTIONS.map((s) => (
-                    <option key={s} value={s.toFixed(1)}>
-                      {s.toFixed(1)}×
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {active.id === "cleanup" &&
+                (!settings ? (
+                  <p className="settings-loading">Loading…</p>
+                ) : (
+                  <SettingsGroup title="Images">
+                    <SettingItem
+                      label="Skip photo credits"
+                      description="Don't read image credit lines like 'Getty Images' or 'Library of Congress'. Re-extract a book to apply to books imported before this setting existed."
+                      htmlFor="settings-skip-credits"
+                    >
+                      <Switch
+                        id="settings-skip-credits"
+                        checked={settings.skip_credits ?? true}
+                        disabled={creditsSaving}
+                        onChange={(v) => void handleSkipCreditsChange(v)}
+                      />
+                    </SettingItem>
+                    {creditsError && <div className="settings-error">{creditsError}</div>}
+                  </SettingsGroup>
+                ))}
+            </div>
+          </div>
 
-              <fieldset className="settings-skip-toggles">
-                <legend>Skip by default</legend>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={draft.skip_captions}
-                    onChange={(e) => setDraft({ ...draft, skip_captions: e.target.checked })}
-                  />
-                  Captions
-                </label>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={draft.skip_footnotes}
-                    onChange={(e) => setDraft({ ...draft, skip_footnotes: e.target.checked })}
-                  />
-                  Footnotes
-                </label>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={draft.skip_tables}
-                    onChange={(e) => setDraft({ ...draft, skip_tables: e.target.checked })}
-                  />
-                  Tables
-                </label>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={draft.skip_front_matter}
-                    onChange={(e) => setDraft({ ...draft, skip_front_matter: e.target.checked })}
-                  />
-                  Front matter (copyright page, bylines, dedication)
-                </label>
-              </fieldset>
-
-              <fieldset className="settings-skip-toggles">
-                <legend>New uploads</legend>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={draft.ephemeral}
-                    onChange={(e) => setDraft({ ...draft, ephemeral: e.target.checked })}
-                  />
-                  Listen only — don&apos;t keep the book
-                </label>
-                <p className="settings-library-caption">
-                  An uploaded book is deleted for good (not moved to Trash) as soon as you close
-                  it or open another one. Library books are always kept.
-                </p>
-              </fieldset>
-
-              {error && <div className="settings-error">{error}</div>}
-
-              <button
-                type="button"
-                className="settings-save"
-                disabled={saving}
-                onClick={() => void handleSave()}
-              >
-                {saving ? "Saving…" : "Save"}
-              </button>
-            </>
-          )}
+          <div className="settings-footer">
+            <span className="settings-footer-note">
+              Voice, speed, skip and upload options need Save; other settings apply immediately.
+            </span>
+            {error && <div className="settings-error">{error}</div>}
+            <button
+              type="button"
+              className="settings-save"
+              disabled={saving || !draft}
+              onClick={() => void handleSave()}
+            >
+              {saving ? "Saving…" : "Save"}
+            </button>
+          </div>
         </div>
       </div>
 

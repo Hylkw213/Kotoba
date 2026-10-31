@@ -90,9 +90,10 @@ class Scheduler:
         restart) and creates dispatch tasks for every engine already
         referenced by a document. Reads the `settings` row directly since
         `routers/settings.py` only runs in response to a request."""
-        cur = await self.db.execute("SELECT gpu_mode, vram_reserve_mb FROM settings WHERE id = 1")
+        cur = await self.db.execute("SELECT gpu_mode, vram_reserve_mb, skip_credits FROM settings WHERE id = 1")
         row = await cur.fetchone()
         if row is not None:
+            self._queue.skip_credits = bool(row["skip_credits"])
             stored_mode = normalize_gpu_mode(row["gpu_mode"])
             if stored_mode != self.engines.gpu_mode:
                 await self.engines.set_gpu_mode(stored_mode)
@@ -273,6 +274,12 @@ class Scheduler:
         every engine. `PUT /api/settings` calls it after a `gpu_mode` change
         so the new mode takes effect within one tick. A no-op for an engine
         with no task yet; `retarget()` creates one on demand."""
+        self._dispatcher.wake_all()
+
+    def set_skip_credits(self, value: bool) -> None:
+        """Updates the cached global `skip_credits` setting and wakes every
+        instance loop so the queue is re-ranked within one tick."""
+        self._queue.skip_credits = bool(value)
         self._dispatcher.wake_all()
 
     def _release_claim(self, doc_id: str, instance_id: str) -> None:

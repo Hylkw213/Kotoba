@@ -311,6 +311,28 @@ async def test_export_mp3(data_dir, tmp_path):
         await db.close()
 
 
+def test_export_plan_credit_follows_global_setting(data_dir):
+    doc_id = "doc-export-credit"
+    chunk = lambda i, b: {**CHUNKS[0], "id": f"c{i}", "index": i, "block_id": b}  # noqa: E731
+    chunks = [chunk(0, "b0"), chunk(1, "cr")]
+    blocks = [
+        {"id": "b0", "chapter_id": "ch-0", "kind": "text", "page": 1, "skippable": False},
+        {"id": "cr", "chapter_id": "ch-0", "kind": "credit", "page": 1, "skippable": True},
+    ]
+    d = get_docs_dir() / doc_id
+    d.mkdir(parents=True)
+    (d / "chunks.json").write_text(json.dumps(chunks))
+    (d / "text.json").write_text(
+        json.dumps({"title": "t", "page_count": 1, "chapters": CHAPTERS, "blocks": blocks})
+    )
+    ids = lambda skip, inc=False: [  # noqa: E731
+        c["id"] for c in export.compute_export_plan(doc_id, "kokoro", "v1", 1.0, inc, skip)[0]
+    ]
+    assert ids(True) == ["c0"]
+    assert ids(False) == ["c0", "c1"]
+    assert ids(True, inc=True) == ["c0", "c1"]
+
+
 async def test_export_include_skippable_true_includes_footnote(data_dir, tmp_path):
     doc_id = "doc-export-2"
     _write_doc_files(doc_id)

@@ -18,6 +18,7 @@ import {
   getBlockMap,
   getChunks,
   getDoc,
+  getSkipPrefs,
   getSentenceMap,
   isActivePlaybackState,
   nextPlayableChunkId,
@@ -97,7 +98,7 @@ export function usePlaybackEngine(rt: PlayerRuntime): void {
       elementFactory: () => new Audio(),
       mediaSourceFactory: () => new (getMediaSourceCtor())(),
       hasMoreAfter: (chunkId) => {
-        const d = getDoc();
+        const d = getSkipPrefs();
         if (!d) return false;
         return hasPlayableAfter(getChunks(), getBlockMap(), d, chunkId);
       },
@@ -224,7 +225,7 @@ export function usePlaybackEngine(rt: PlayerRuntime): void {
     // (see `firstPlayableChunk`).
     const startChunk =
       (doc.position_sentence_id && chunkForSentence(chunks, doc.position_sentence_id)) ||
-      firstPlayableChunk(chunks, blockMap, doc);
+      firstPlayableChunk(chunks, blockMap, getSkipPrefs() ?? doc);
     if (startChunk) {
       engine.primeAt(startChunk.id, doc.position_sentence_id ? doc.position_offset_s : 0);
       // Seed the store's highlight directly: the Highlighter's rAF loop is

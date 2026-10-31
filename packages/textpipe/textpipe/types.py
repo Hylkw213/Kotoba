@@ -34,6 +34,10 @@ BoxKind = Literal[
     "footnote",
     "table",
     "metadata",
+    # Photo/illustration credit line ("Robyn Beck/AFP via Getty Images").
+    # skippable=True and chunked like a caption; skipped at playback time by
+    # the global skip_credits app setting (not a per-document skip_* toggle).
+    "credit",
     # Never chunked/spoken (skippable=True, unconditionally -- not gated by
     # any skip_* toggle, unlike every other skippable kind above). Carries
     # image_path/alt/width/height instead of a real `text` (always "").

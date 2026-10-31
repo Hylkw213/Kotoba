@@ -14,6 +14,7 @@ import {
   firstPlayableChunk,
   getBlockMap,
   getChunks,
+  getSkipPrefs,
   isActivePlaybackState,
   isChunkSkipped,
   type PlayerRuntime,
@@ -54,7 +55,7 @@ export function ensurePrefetcherForSettings(rt: PlayerRuntime, d: Document): voi
     useAudioStore.getState().setPlaybackState("idle");
   }
 
-  let startChunkId = firstPlayableChunk(getChunks(), getBlockMap(), d)?.id;
+  let startChunkId = firstPlayableChunk(getChunks(), getBlockMap(), getSkipPrefs() ?? d)?.id;
   if (isFirstForDoc && d.position_sentence_id) {
     const savedChunk = chunkForSentence(getChunks(), d.position_sentence_id);
     if (savedChunk) startChunkId = savedChunk.id;

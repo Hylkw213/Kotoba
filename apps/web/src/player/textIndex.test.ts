@@ -51,6 +51,14 @@ describe("isBlockSkipped", () => {
     expect(isBlockSkipped(makeBlock("footnote", false), { ...doc, skip_footnotes: true })).toBe(false);
   });
 
+  it("skips 'credit' blocks by the global skip_credits setting (default on), not doc toggles", () => {
+    const credit = makeBlock("credit", true);
+    expect(isBlockSkipped(credit, doc)).toBe(true);
+    expect(isBlockSkipped(credit, { ...doc, skip_credits: true })).toBe(true);
+    expect(isBlockSkipped(credit, { ...doc, skip_credits: false })).toBe(false);
+    expect(isBlockSkipped(credit, { ...doc, skip_captions: false, skip_credits: undefined })).toBe(true);
+  });
+
   it("gates 'metadata' (front matter) by its own skip_front_matter toggle, not skip_footnotes", () => {
     const metadataBlock = makeBlock("metadata", true);
     expect(isBlockSkipped(metadataBlock, { ...doc, skip_front_matter: false })).toBe(false);

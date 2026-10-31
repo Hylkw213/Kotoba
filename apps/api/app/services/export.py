@@ -227,8 +227,20 @@ def _make_throttled_publisher(
 # -- export planning: what needs synthesizing, what's already cached -------
 
 
+async def read_skip_credits(db: aiosqlite.Connection) -> bool:
+    """The global `settings.skip_credits` flag (default on)."""
+    cur = await db.execute("SELECT skip_credits FROM settings WHERE id = 1")
+    row = await cur.fetchone()
+    return True if row is None else bool(row["skip_credits"])
+
+
 def compute_export_plan(
-    doc_id: str, engine_id: str, voice_id: str, speed: float, include_skippable: bool
+    doc_id: str,
+    engine_id: str,
+    voice_id: str,
+    speed: float,
+    include_skippable: bool,
+    skip_credits: bool = True,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, dict], dict[str, str]]:
     """Reads `chunks.json`/`text.json` and returns
     `(included, pending, blocks_by_id, chapter_titles)`: `included` is
@@ -252,11 +264,14 @@ def compute_export_plan(
     blocks_by_id = {b["id"]: b for b in text_doc.get("blocks", [])}
     chapter_titles = {c["id"]: c["title"] for c in text_doc.get("chapters", [])}
 
-    included = [
-        c
-        for c in chunks
-        if include_skippable or not blocks_by_id.get(c["block_id"], {}).get("skippable", False)
-    ]
+    def _wanted(c: dict[str, Any]) -> bool:
+        block = blocks_by_id.get(c["block_id"], {})
+        if block.get("kind") == "credit":
+            # Follows the global setting, not the per-export flag alone.
+            return include_skippable or not skip_credits
+        return include_skippable or not block.get("skippable", False)
+
+    included = [c for c in chunks if _wanted(c)]
     if not included:
         raise ValueError("no chunks to export (document is empty, or all content is skippable)")
 
@@ -348,7 +363,7 @@ async def _run_export(
         title = doc_row["title"]
 
         included, pending, _blocks_by_id, chapter_titles = compute_export_plan(
-            doc_id, engine_id, voice_id, speed, include_skippable
+            doc_id, engine_id, voice_id, speed, include_skippable, await read_skip_credits(db)
         )
         pending_ids = {c["id"] for c in pending}
 

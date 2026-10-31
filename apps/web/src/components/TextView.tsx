@@ -34,6 +34,9 @@ export function TextView({ text, chapterId, docId }: { text: DocumentText; chapt
     [text, chapterId],
   );
   const chunks = useReaderStore((s) => s.chunks);
+  // Subscribe so toggling the global skip_credits setting re-evaluates
+  // `player.isBlockSkipped` below without a reload.
+  useReaderStore((s) => s.settings?.skip_credits);
   const focusMode = useReaderStore((s) => s.focusMode);
   const recenterNonce = useReaderStore((s) => s.recenterNonce);
   const currentSentenceId = useAudioStore((s) => s.currentSentenceId);

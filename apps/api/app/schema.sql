@@ -220,7 +220,11 @@ CREATE TABLE IF NOT EXISTS settings (
     library_folder_path TEXT,
     -- "Listen only": 1 = new uploads are created `ephemeral` (see the
     -- documents column) -- discarded once closed rather than kept.
-    default_ephemeral INTEGER NOT NULL DEFAULT 0
+    default_ephemeral INTEGER NOT NULL DEFAULT 0,
+    -- GLOBAL (not per-document): 1 = photo-credit blocks ("credit" kind) are
+    -- skipped by playback, synthesis and export. See db.py's SCHEMA_VERSION 18
+    -- migration.
+    skip_credits INTEGER NOT NULL DEFAULT 1
 );
 
 INSERT OR IGNORE INTO settings (id) VALUES (1);

@@ -85,6 +85,13 @@ export function orderedSentenceIds(chunks: Chunk[]): string[] {
   return [...chunks].sort((a, b) => a.index - b.index).flatMap((c) => c.sentence_ids);
 }
 
+/** The per-document skip toggles plus the GLOBAL `skip_credits` app setting
+ * (`Settings.skip_credits`; absent = on, the default). */
+export type SkipPrefs = Pick<
+  Document,
+  "skip_captions" | "skip_footnotes" | "skip_tables" | "skip_front_matter"
+> & { skip_credits?: boolean };
+
 /** A block is skipped when it's marked `skippable` AND the matching
  * skip_* toggle is on (captions/footnotes/tables/front-matter — see
  * `Document`). `metadata` (author bylines/affiliations/emails/copyright
@@ -92,7 +99,7 @@ export function orderedSentenceIds(chunks: Chunk[]): string[] {
  * matter` toggle, matching the API. */
 export function isBlockSkipped(
   block: Block | undefined,
-  doc: Pick<Document, "skip_captions" | "skip_footnotes" | "skip_tables" | "skip_front_matter">,
+  doc: SkipPrefs,
 ): boolean {
   if (!block || !block.skippable) return false;
   const byKind: Partial<Record<BoxKind, boolean>> = {
@@ -100,6 +107,8 @@ export function isBlockSkipped(
     footnote: doc.skip_footnotes,
     metadata: doc.skip_front_matter,
     table: doc.skip_tables,
+    // Global app setting, not a per-document toggle.
+    credit: doc.skip_credits ?? true,
   };
   return byKind[block.kind] ?? false;
 }
@@ -130,7 +139,7 @@ export function offsetForSentenceInChunk(
 export function playableChunks(
   chunks: Chunk[],
   blockMap: Map<string, Block>,
-  doc: Pick<Document, "skip_captions" | "skip_footnotes" | "skip_tables" | "skip_front_matter">,
+  doc: SkipPrefs,
 ): Chunk[] {
   return chunks.filter((c) => !isBlockSkipped(blockMap.get(c.block_id), doc));
 }
@@ -144,7 +153,7 @@ export function playableChunks(
 export function hasPlayableAfter(
   chunks: Chunk[],
   blockMap: Map<string, Block>,
-  doc: Pick<Document, "skip_captions" | "skip_footnotes" | "skip_tables" | "skip_front_matter">,
+  doc: SkipPrefs,
   chunkId: string,
 ): boolean {
   const fullChunks = [...chunks].sort((a, b) => a.index - b.index);

@@ -217,3 +217,58 @@ export function IconDownload({ className }: IconProps): React.ReactElement {
     </StrokeSvg>
   );
 }
+
+/** Waveform bars -- Settings "Voices" category. */
+export function IconVoices({ className }: IconProps): React.ReactElement {
+  return (
+    <StrokeSvg className={className}>
+      <line x1="5" y1="10" x2="5" y2="14" />
+      <line x1="9" y1="6" x2="9" y2="18" />
+      <line x1="13" y1="9" x2="13" y2="15" />
+      <line x1="17" y1="4" x2="17" y2="20" />
+      <line x1="21" y1="10" x2="21" y2="14" />
+    </StrokeSvg>
+  );
+}
+
+/** Chip outline -- Settings "Performance" category. */
+export function IconChip({ className }: IconProps): React.ReactElement {
+  return (
+    <StrokeSvg className={className}>
+      <rect x="6" y="6" width="12" height="12" rx="2" />
+      <rect x="10" y="10" width="4" height="4" />
+      <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3" />
+    </StrokeSvg>
+  );
+}
+
+/** Folder -- Settings "Library" category. */
+export function IconFolder({ className }: IconProps): React.ReactElement {
+  return (
+    <StrokeSvg className={className}>
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+    </StrokeSvg>
+  );
+}
+
+/** Open book -- Settings "Reading defaults" category. */
+export function IconBook({ className }: IconProps): React.ReactElement {
+  return (
+    <StrokeSvg className={className}>
+      <path d="M12 6.5C10.5 5 8 4.5 4 4.5V18c4 0 6.5.5 8 2 1.5-1.5 4-2 8-2V4.5c-4 0-6.5.5-8 2z" />
+      <line x1="12" y1="6.5" x2="12" y2="20" />
+    </StrokeSvg>
+  );
+}
+
+/** Text lines with a strike-through -- Settings "Text cleanup" category. */
+export function IconTextCleanup({ className }: IconProps): React.ReactElement {
+  return (
+    <StrokeSvg className={className}>
+      <line x1="4" y1="6" x2="20" y2="6" />
+      <line x1="4" y1="12" x2="14" y2="12" />
+      <line x1="4" y1="18" x2="17" y2="18" />
+      <line x1="16" y1="10" x2="21" y2="15" />
+    </StrokeSvg>
+  );
+}

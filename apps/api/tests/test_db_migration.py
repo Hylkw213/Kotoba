@@ -33,3 +33,25 @@ async def test_v16_chunk_audio_index_migrates_to_fresh_shape(tmp_path):
         assert await _indexes(migrated) == fresh_indexes
     finally:
         await migrated.close()
+
+
+async def test_v17_gets_global_skip_credits_default_on(tmp_path):
+    """Schema 18: `settings.skip_credits` (global, default on) is added to an
+    existing DB; no per-document column."""
+    path = tmp_path / "v17.sqlite"
+    conn = await open_db(path)
+    try:
+        await conn.execute("ALTER TABLE settings DROP COLUMN skip_credits")
+        await conn.execute("PRAGMA user_version = 17")
+        await conn.commit()
+    finally:
+        await conn.close()
+
+    migrated = await open_db(path)
+    try:
+        cur = await migrated.execute("SELECT skip_credits FROM settings WHERE id = 1")
+        assert (await cur.fetchone())["skip_credits"] == 1
+        cur = await migrated.execute("PRAGMA table_info(documents)")
+        assert "skip_credits" not in {r[1] for r in await cur.fetchall()}
+    finally:
+        await migrated.close()

@@ -95,6 +95,9 @@ class QueueSelector:
         # `gpu_mode="balanced"`: docs whose buffer fell below
         # `BALANCED_REFILL_BELOW_S` and are refilling to `BALANCED_BUFFER_S`.
         self.balanced_refilling: set[str] = set()
+        # Global `settings.skip_credits`; loaded in Scheduler.start() and
+        # refreshed by PUT /api/settings.
+        self.skip_credits: bool = True
 
     def _status(self, chunk: dict[str, Any], doc_id: str, engine_id: str, voice_id: str, speed: float) -> str:
         fn = self._status_fn or audio_store.status
@@ -174,9 +177,10 @@ class QueueSelector:
                 return c["index"]
         return 0
 
-    @staticmethod
-    def is_skipped(chunk: dict[str, Any], block_kind: dict[str, str], doc_row: aiosqlite.Row) -> bool:
+    def is_skipped(self, chunk: dict[str, Any], block_kind: dict[str, str], doc_row: aiosqlite.Row) -> bool:
         kind = block_kind.get(chunk["block_id"])
+        if kind == "credit":
+            return self.skip_credits  # global setting, cached (see Scheduler.set_skip_credits)
         if kind == "caption":
             return bool(doc_row["skip_captions"])
         if kind == "footnote":

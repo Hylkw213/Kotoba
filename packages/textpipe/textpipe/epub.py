@@ -444,7 +444,8 @@ def _walk_element(el, boxes: list[Box], state: _WalkState, book=None, base_href:
     if tag == "figcaption":
         text = _flatten_text(el)
         if text:
-            boxes.append(state.next_box("caption", text))
+            kind = "credit" if _has_credit_marker(_class_tokens(el), types) else "caption"
+            boxes.append(state.next_box(kind, text))
         return
 
     if tag == "p":
@@ -452,7 +453,13 @@ def _walk_element(el, boxes: list[Box], state: _WalkState, book=None, base_href:
         text = _flatten_text(el)
         if not text:
             return
-        kind = "caption" if "caption" in _class_tokens(el) else "text"
+        tokens = _class_tokens(el)
+        if _has_credit_marker(tokens, types):
+            kind = "credit"
+        elif "caption" in tokens:
+            kind = "caption"
+        else:
+            kind = "text"
         boxes.append(state.next_box(kind, text))
         return
 
@@ -494,6 +501,112 @@ def _walk_element(el, boxes: list[Box], state: _WalkState, book=None, base_href:
     # guess -- its text would otherwise double up with an ancestor's
     # flattened text if one gets picked up higher in the tree.
     return
+
+
+# --- photo credit lines -----------------------------------------------------
+# A credit ("Robyn Beck/AFP via Getty Images", "(c) The Trustees of the British
+# Museum") is a plain <p> sitting next to an image. It is shown in the reader
+# but is rarely wanted aloud, so it gets its own "credit" kind: skippable and
+# chunked like a caption, gated by the global skip_credits app setting. Two independent detectors, both deliberately conservative:
+#   (a) markup: a credit-ish class token / epub:type / role;
+#   (b) structure: a short, non-prose paragraph directly adjacent to an image
+#       (see mark_credit_boxes).
+
+_CREDIT_CLASS_RE = re.compile(
+    r"^(?:credits?|(?:photo|fig|figure|image|img|picture|pic|illustration|art|cover)[-_]?"
+    r"(?:credits?|source|attribution)|credit[-_]?line|attribution|photographer|"
+    r"photo[-_]?by|image[-_]?source)$",
+    re.IGNORECASE,
+)
+_CREDIT_TYPES = {"credit", "credits"}
+_MAX_CREDIT_WORDS = 20
+
+# Words that mark an attribution (case-insensitive, whole words, or the
+# copyright sign / "(c)").
+_CREDIT_CUE_RE = re.compile(
+    r"(?:\u00a9|\(c\)|\b(?:photo|photos|photograph|photographs|photography|photographer|"
+    r"courtesy|credit|credits|via|getty|afp|reuters|alamy|shutterstock|wikimedia|"
+    r"commons|istock|bridgeman|corbis|smithsonian|library of congress|"
+    r"collection|collections|archive|archives|museum|trustees|"
+    r"illustration|illustrations|image|images|reproduced|permission|licensed|"
+    r"ap photo|nasa|usgs|noaa)\b)",
+    re.IGNORECASE,
+)
+# Words that essentially never appear in an attribution but are everywhere in
+# narrative prose: finite be/have/do verbs, modals, pronouns, conjunctions.
+_PROSE_WORDS = frozenset(
+    """is was were are am be been being had has have did does do said would could should
+    will can cannot not he she they it we i you his her their its our my your him them
+    this that these those there here when while because but if then than""".split()
+)
+_WORD_RE = re.compile(r"[\w'\u2019\u00a9]+", re.UNICODE)
+_TERMINAL_RE = re.compile(r"[.!?\u2026][\"'\u201d\u2019)\]]*$")
+_SMALL_WORDS = {"of", "the", "and", "de", "von", "van", "for", "in", "at", "on", "via", "by", "a"}
+
+
+def _has_credit_marker(tokens: set[str], types: set[str]) -> bool:
+    if types & _CREDIT_TYPES:
+        return True
+    return any(_CREDIT_CLASS_RE.match(t) for t in tokens)
+
+
+def looks_like_credit(text: str, *, sandwiched: bool) -> bool:
+    """True if ``text`` reads like a photo/illustration credit rather than
+    body prose. ``sandwiched`` = it sits between an image and its caption,
+    which is strong positional evidence, so a cue word is not required there
+    (``Cahokia Mounds State Historic Site``). Otherwise a cue word is
+    needed (or, failing that, a very short unpunctuated run of capitalised
+    words, i.e. a bare agency / institution name)."""
+    text = text.strip()
+    words = _WORD_RE.findall(text)
+    if not words or len(words) > _MAX_CREDIT_WORDS:
+        return False
+    if any(w.lower() in _PROSE_WORDS for w in words):
+        return False
+    if _CREDIT_CUE_RE.search(text):
+        return True
+    if _TERMINAL_RE.search(text):
+        return False
+    if sandwiched:
+        return len(words) <= 15
+    cap = [w for w in words if w[0].isupper() or w[0].isdigit() or w.lower() in _SMALL_WORDS]
+    return len(words) <= 8 and len(cap) == len(words)
+
+
+def _box_text(box: Box) -> str:
+    return " ".join(l.text for l in box.lines).strip()
+
+
+def mark_credit_boxes(boxes: list[Box]) -> None:
+    """Re-kinds "text" boxes that are photo credits to ``credit`` (in place),
+    using position relative to "image" boxes within one spine document:
+
+    - ``image, X, caption``    X is the credit (sandwiched);
+    - ``image, X, ...``        X directly after an image, no caption next;
+    - ``image, caption, X``    X directly after a caption that follows an image.
+
+    The last two need a cue word (see ``looks_like_credit``). A long
+    paragraph, or one with finite verbs/pronouns, is never touched."""
+    n = len(boxes)
+    for i, box in enumerate(boxes):
+        if box.boxclass != "text":
+            continue
+        prev = boxes[i - 1] if i > 0 else None
+        prev2 = boxes[i - 2] if i > 1 else None
+        nxt = boxes[i + 1] if i + 1 < n else None
+        after_image = prev is not None and prev.boxclass == "image"
+        after_caption = (
+            prev is not None
+            and prev.boxclass == "caption"
+            and prev2 is not None
+            and prev2.boxclass == "image"
+        )
+        if not (after_image or after_caption):
+            continue
+        sandwiched = after_image and nxt is not None and nxt.boxclass == "caption"
+        if looks_like_credit(_box_text(box), sandwiched=sandwiched):
+            box.boxclass = "credit"
+            box.role = "skippable"
 
 
 def _resolve_href_page(href: str, file_to_page: dict[str, int]) -> tuple[int, str | None] | None:
@@ -681,6 +794,7 @@ def extract_epub(path: str | Path) -> RawDocument:
             state.y = 0.0
             if body is not None:
                 _walk_element(body, boxes, state, book, item.path)
+                mark_credit_boxes(boxes)
             pages.append(Page(page_number=i, width=1000.0, height=1000.0, boxes=boxes))
 
         toc_anchors: dict = {}

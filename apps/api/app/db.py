@@ -18,7 +18,7 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 
 
 async def open_db(db_path: Path) -> aiosqlite.Connection:
@@ -281,6 +281,19 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
             "CREATE INDEX IF NOT EXISTS idx_chunk_audio_doc_engine_voice_speed "
             "ON chunk_audio (doc_id, engine_id, voice_id, speed, status)"
         )
+        await conn.execute("PRAGMA user_version = 17")
+        await conn.commit()
+
+    if version < 18:
+        # Global `settings.skip_credits` (default on): don't speak photo-credit
+        # blocks ("credit" kind). Not a per-document column.
+        # Guarded: tests (and downgrade/upgrade round trips) rewind
+        # `user_version` on a DB that already has the column.
+        cur = await conn.execute("PRAGMA table_info(settings)")
+        if "skip_credits" not in {r[1] for r in await cur.fetchall()}:
+            await conn.execute(
+                "ALTER TABLE settings ADD COLUMN skip_credits INTEGER NOT NULL DEFAULT 1"
+            )
         await conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         await conn.commit()
 
@@ -290,4 +303,4 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
     await conn.execute("UPDATE settings SET gpu_mode = 'balanced' WHERE gpu_mode = 'shared'")
     await conn.commit()
 
-    # Future migrations: `if version < 18: ... ALTER TABLE ...`
+    # Future migrations: `if version < 19: ... ALTER TABLE ...`

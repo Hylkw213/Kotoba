@@ -24,6 +24,7 @@ import {
   buildSentenceMap,
   isBlockSkipped,
   playableChunks,
+  type SkipPrefs,
 } from "./textIndex";
 import type { HighlightChunkInfo } from "./Highlighter";
 
@@ -95,8 +96,22 @@ export const getChunks = (): Chunk[] => useReaderStore.getState().chunks;
 export const getSentenceMap = () => sentenceMapFor(getText());
 export const getBlockMap = () => blockMapFor(getText());
 
-export function isChunkSkipped(chunk: Chunk): boolean {
+let prefsCache: { doc: Document; credits: boolean; prefs: SkipPrefs } | null = null;
+
+/** The current doc's skip toggles plus the global `skip_credits` setting
+ * (identity-stable while neither changes). Null with no open document. */
+export function getSkipPrefs(): SkipPrefs | null {
   const d = getDoc();
+  if (!d) return null;
+  const credits = useReaderStore.getState().settings?.skip_credits ?? true;
+  if (!prefsCache || prefsCache.doc !== d || prefsCache.credits !== credits) {
+    prefsCache = { doc: d, credits, prefs: { ...d, skip_credits: credits } };
+  }
+  return prefsCache.prefs;
+}
+
+export function isChunkSkipped(chunk: Chunk): boolean {
+  const d = getSkipPrefs();
   if (!d) return false;
   return isBlockSkipped(getBlockMap().get(chunk.block_id), d);
 }
@@ -111,7 +126,7 @@ export function isChunkSkipped(chunk: Chunk): boolean {
 export function firstPlayableChunk(
   chunks: Chunk[],
   blockMap: Map<string, Block>,
-  doc: Document,
+  doc: SkipPrefs,
 ): Chunk | undefined {
   const ordered = [...chunks].sort((a, b) => a.index - b.index);
   return playableChunks(ordered, blockMap, doc)[0] ?? ordered[0];

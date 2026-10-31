@@ -190,6 +190,29 @@ async def test_skippable_and_currently_skipped_chunk_deprioritized_to_end(data_d
         await db.close()
 
 
+async def test_credit_chunk_follows_global_skip_credits_setting(data_dir, tmp_path):
+    credit_chunk = make_chunk(0, block_id="credit-block")
+    body_chunk = make_chunk(1, block_id="body-block")
+    blocks = [{"id": "credit-block", "kind": "credit"}, {"id": "body-block", "kind": "text"}]
+    write_doc_files("doc-1", [credit_chunk, body_chunk], blocks=blocks)
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1")
+        sched.touch("doc-1")
+        # Default (on): the credit is deprioritized behind the body chunk.
+        job = await sched._next_job("kokoro", set())
+        assert job["chunk"]["id"] == body_chunk["id"]
+        # Off: normal index order, credit first.
+        sched.set_skip_credits(False)
+        job = await sched._next_job("kokoro", set())
+        assert job["chunk"]["id"] == credit_chunk["id"]
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
 async def test_metadata_chunk_gated_by_skip_front_matter_not_skip_footnotes(data_dir, tmp_path):
     """`metadata` blocks (front matter: copyright page, bylines...) are
     gated by their own `skip_front_matter` toggle -- NOT `skip_footnotes`,

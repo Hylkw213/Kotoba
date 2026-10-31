@@ -462,6 +462,7 @@ const BufferLayers = memo(function BufferLayers({
 export function PlayerBar({ showRecenter = true }: { showRecenter?: boolean } = {}) {
   const player = usePlayer();
   const doc = useReaderStore((s) => s.currentDoc);
+  const skipCredits = useReaderStore((s) => s.settings?.skip_credits ?? true);
   const text = useReaderStore((s) => s.text);
   const chunks = useReaderStore((s) => s.chunks);
   const currentChapterId = useReaderStore((s) => s.currentChapterId);
@@ -739,7 +740,7 @@ export function PlayerBar({ showRecenter = true }: { showRecenter?: boolean } = 
             chunks={chunks}
             durations={chunkDurationsS}
             isBlockSkipped={player.isBlockSkipped}
-            skipSignature={SKIP_TOGGLES.map(({ field }) => (doc[field] ? 1 : 0)).join("")}
+            skipSignature={SKIP_TOGGLES.map(({ field }) => (doc[field] ? 1 : 0)).join("") + (skipCredits ? 1 : 0)}
             getBufferedChunkIds={player.getBufferedChunkIds}
             currentChunkIndex={currentChunkIndex}
             offsetS={positionOffsetS}

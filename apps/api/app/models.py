@@ -178,6 +178,10 @@ class Settings(BaseModel):
     # "Listen only": new uploads are created `ephemeral` (see
     # `Document.ephemeral`) -- a per-upload default like the ones above.
     default_ephemeral: bool = False
+    # GLOBAL, not per-document: skip photo-credit ("credit") blocks in
+    # playback/synthesis/export. Live like `gpu_mode` (see
+    # routers/settings.py).
+    skip_credits: bool = True
 
 
 class SettingsUpdate(BaseModel):
@@ -190,6 +194,7 @@ class SettingsUpdate(BaseModel):
     default_skip_tables: bool | None = None
     default_skip_front_matter: bool | None = None
     gpu_mode: GpuMode | None = None
+    skip_credits: bool | None = None
     vram_reserve_mb: int | None = Field(default=None, ge=0, le=24000)
     # Unlike every other field on this model, `None`/absent does NOT mean
     # "leave unchanged" here -- it does for every field above, but a

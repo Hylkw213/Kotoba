@@ -42,6 +42,7 @@ def _row_to_settings(row: aiosqlite.Row) -> Settings:
         vram_reserve_mb=row["vram_reserve_mb"],
         library_folder_path=row["library_folder_path"],
         default_ephemeral=bool(row["default_ephemeral"]),
+        skip_credits=bool(row["skip_credits"]),
     )
 
 
@@ -106,6 +107,7 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         "gpu_mode",
         "vram_reserve_mb",
         "default_ephemeral",
+        "skip_credits",
     ):
         value = getattr(update, name)
         if value is not None:
@@ -147,6 +149,11 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
     if update.gpu_mode is not None:
         await engines_mgr.set_gpu_mode(update.gpu_mode)
         request.app.state.scheduler.wake_all_engines()
+
+    # `skip_credits` is global too: refresh the scheduler's cached copy and
+    # wake every loop so skipped/unskipped credit chunks are re-ranked now.
+    if update.skip_credits is not None:
+        request.app.state.scheduler.set_skip_credits(update.skip_credits)
 
     # `vram_reserve_mb` is likewise live (see its docstring in
     # app/models.py) -- the next governor tick (<=3s) picks up the new

@@ -87,6 +87,18 @@ function kokoroEngine(): Engine {
   };
 }
 
+/** Clicks a category in the settings sidebar (only the selected category's
+ * rows are in the DOM). */
+async function selectCategory(label: string): Promise<void> {
+  const tab = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(
+    (t) => t.textContent === label,
+  );
+  if (!tab) throw new Error(`no settings category ${label}`);
+  await act(async () => {
+    tab.click();
+  });
+}
+
 describe("SettingsDialog", () => {
   let root: Root;
   let container: HTMLDivElement;
@@ -125,6 +137,7 @@ describe("SettingsDialog", () => {
     await act(async () => {
       root.render(<SettingsDialog onClose={() => {}} />);
     });
+    await selectCategory("Reading defaults");
 
     expect(state.loadSettings).not.toHaveBeenCalled(); // settings already present, no fetch needed
     const voiceButton = container.querySelector(".settings-voice-button") as HTMLButtonElement;
@@ -147,6 +160,7 @@ describe("SettingsDialog", () => {
     await act(async () => {
       root.render(<SettingsDialog onClose={onClose} />);
     });
+    await selectCategory("Reading defaults");
 
     const saveButton = container.querySelector(".settings-save") as HTMLButtonElement;
     await act(async () => {
@@ -171,6 +185,7 @@ describe("SettingsDialog", () => {
     await act(async () => {
       root.render(<SettingsDialog onClose={() => {}} />);
     });
+    await selectCategory("Reading defaults");
 
     const speedSelect = container.querySelector("#settings-default-speed") as HTMLSelectElement;
     await act(async () => {
@@ -191,9 +206,9 @@ describe("SettingsDialog", () => {
     await act(async () => {
       root.render(<SettingsDialog onClose={() => {}} />);
     });
+    await selectCategory("Reading defaults");
 
-    const checkboxes = Array.from(container.querySelectorAll<HTMLInputElement>(".settings-skip-toggles input"));
-    const captionsCheckbox = checkboxes.find((c) => c.parentElement?.textContent?.includes("Captions"));
+    const captionsCheckbox = container.querySelector<HTMLInputElement>("#settings-skip-captions");
     expect(captionsCheckbox).toBeTruthy();
     await act(async () => {
       captionsCheckbox!.click();
@@ -214,6 +229,7 @@ describe("SettingsDialog", () => {
     await act(async () => {
       root.render(<SettingsDialog onClose={() => {}} />);
     });
+    await selectCategory("Reading defaults");
 
     const voiceButton = container.querySelector(".settings-voice-button") as HTMLButtonElement;
     await act(async () => {
@@ -255,6 +271,7 @@ describe("SettingsDialog", () => {
     await act(async () => {
       root.render(<SettingsDialog onClose={onClose} />);
     });
+    await selectCategory("Reading defaults");
 
     const saveButton = container.querySelector(".settings-save") as HTMLButtonElement;
     await act(async () => {
@@ -270,6 +287,7 @@ describe("SettingsDialog", () => {
     await act(async () => {
       root.render(<SettingsDialog onClose={() => {}} />);
     });
+    await selectCategory("Performance");
 
     const radios = Array.from(
       container.querySelectorAll<HTMLInputElement>('input[name="gpu-mode"]'),
@@ -283,6 +301,7 @@ describe("SettingsDialog", () => {
     await act(async () => {
       root.render(<SettingsDialog onClose={() => {}} />);
     });
+    await selectCategory("Performance");
 
     const balancedRadio = container.querySelector<HTMLInputElement>(
       'input[name="gpu-mode"][value="balanced"]',
@@ -303,6 +322,7 @@ describe("SettingsDialog", () => {
     await act(async () => {
       root.render(<SettingsDialog onClose={() => {}} />);
     });
+    await selectCategory("Performance");
 
     const vram = container.querySelector(".settings-gpu-vram");
     expect(vram?.textContent).toContain("Kokoro");
@@ -314,6 +334,7 @@ describe("SettingsDialog", () => {
     await act(async () => {
       root.render(<SettingsDialog onClose={() => {}} />);
     });
+    await selectCategory("Performance");
 
     expect(container.querySelector(".settings-gpu-vram")).toBeFalsy();
   });
@@ -335,6 +356,7 @@ describe("SettingsDialog", () => {
       await Promise.resolve();
       await Promise.resolve();
     });
+    await selectCategory("Performance");
 
     const bar = container.querySelector(".settings-gpu-budget-bar");
     expect(bar).toBeTruthy();
@@ -353,6 +375,7 @@ describe("SettingsDialog", () => {
       await Promise.resolve();
       await Promise.resolve();
     });
+    await selectCategory("Performance");
 
     expect(container.querySelector(".settings-gpu-budget-unavailable")).toBeTruthy();
     expect(container.querySelector(".settings-gpu-budget-bar")).toBeFalsy();
@@ -362,6 +385,7 @@ describe("SettingsDialog", () => {
     await act(async () => {
       root.render(<SettingsDialog onClose={() => {}} />);
     });
+    await selectCategory("Performance");
 
     const input = container.querySelector<HTMLInputElement>("#settings-vram-reserve")!;
     expect(input.value).toBe("4096");
@@ -388,6 +412,7 @@ describe("SettingsDialog", () => {
     await act(async () => {
       root.render(<SettingsDialog onClose={() => {}} />);
     });
+    await selectCategory("Performance");
 
     const input = container.querySelector<HTMLInputElement>("#settings-vram-reserve")!;
     await act(async () => {
@@ -402,6 +427,7 @@ describe("SettingsDialog", () => {
     await act(async () => {
       root.render(<SettingsDialog onClose={() => {}} />);
     });
+    await selectCategory("Library");
 
     const input = container.querySelector<HTMLInputElement>("#settings-library-path")!;
     expect(input.value).toBe("");
@@ -416,6 +442,7 @@ describe("SettingsDialog", () => {
     await act(async () => {
       root.render(<SettingsDialog onClose={() => {}} />);
     });
+    await selectCategory("Library");
 
     const input = container.querySelector<HTMLInputElement>("#settings-library-path")!;
     expect(input.value).toBe("/home/user/Books");
@@ -425,6 +452,7 @@ describe("SettingsDialog", () => {
     await act(async () => {
       root.render(<SettingsDialog onClose={() => {}} />);
     });
+    await selectCategory("Library");
 
     const input = container.querySelector<HTMLInputElement>("#settings-library-path")!;
     const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!;
@@ -446,6 +474,7 @@ describe("SettingsDialog", () => {
     await act(async () => {
       root.render(<SettingsDialog onClose={() => {}} />);
     });
+    await selectCategory("Library");
 
     const input = container.querySelector<HTMLInputElement>("#settings-library-path")!;
     await act(async () => {
@@ -463,6 +492,7 @@ describe("SettingsDialog", () => {
     await act(async () => {
       root.render(<SettingsDialog onClose={() => {}} />);
     });
+    await selectCategory("Library");
 
     const input = container.querySelector<HTMLInputElement>("#settings-library-path")!;
     const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!;
@@ -475,7 +505,7 @@ describe("SettingsDialog", () => {
       await Promise.resolve();
     });
 
-    expect(container.querySelector(".settings-library-section .settings-error")?.textContent).toContain(
+    expect(container.querySelector(".settings-group .settings-error")?.textContent).toContain(
       "LIBRARY_MOUNT_DIR",
     );
     // Convention (matching the VRAM-reserve field): the bad value stays in
@@ -487,6 +517,7 @@ describe("SettingsDialog", () => {
     await act(async () => {
       root.render(<SettingsDialog onClose={() => {}} />);
     });
+    await selectCategory("Library");
 
     expect(container.querySelector<HTMLInputElement>("#settings-library-path")).toBeTruthy();
     expect(container.querySelector(".settings-library-choose-button")).toBeFalsy();
@@ -497,6 +528,7 @@ describe("SettingsDialog", () => {
     await act(async () => {
       root.render(<SettingsDialog onClose={() => {}} />);
     });
+    await selectCategory("Library");
 
     expect(container.querySelector("#settings-library-path")).toBeFalsy();
     expect(container.querySelector(".settings-library-choose-button")).toBeTruthy();
@@ -514,6 +546,7 @@ describe("SettingsDialog", () => {
     await act(async () => {
       root.render(<SettingsDialog onClose={() => {}} />);
     });
+    await selectCategory("Library");
 
     const chooseButton = container.querySelector<HTMLButtonElement>(".settings-library-choose-button")!;
     await act(async () => {
@@ -536,6 +569,7 @@ describe("SettingsDialog", () => {
     await act(async () => {
       root.render(<SettingsDialog onClose={() => {}} />);
     });
+    await selectCategory("Library");
 
     const chooseButton = container.querySelector<HTMLButtonElement>(".settings-library-choose-button")!;
     await act(async () => {
@@ -552,6 +586,7 @@ describe("SettingsDialog", () => {
     await act(async () => {
       root.render(<SettingsDialog onClose={() => {}} />);
     });
+    await selectCategory("Library");
 
     const chooseButton = container.querySelector<HTMLButtonElement>(".settings-library-choose-button")!;
     await act(async () => {
@@ -570,6 +605,7 @@ describe("SettingsDialog", () => {
     await act(async () => {
       root.render(<SettingsDialog onClose={() => {}} />);
     });
+    await selectCategory("Library");
 
     const clearButton = container.querySelector<HTMLButtonElement>(".settings-library-clear-button")!;
     await act(async () => {
@@ -592,5 +628,77 @@ describe("SettingsDialog", () => {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the category sidebar and switches panes, remembering the last category", async () => {
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+    const tabs = Array.from(container.querySelectorAll('[role="tab"]')).map((t) => t.textContent);
+    // No engine supports voice management in the fixture -> no Voices tab.
+    expect(tabs).toEqual(["Performance", "Library", "Reading defaults", "Text cleanup"]);
+    expect(container.querySelector("#settings-default-speed")).toBeNull();
+
+    await selectCategory("Reading defaults");
+    expect(container.querySelector(".settings-pane-title")?.textContent).toBe("Reading defaults");
+    expect(container.querySelector("#settings-default-speed")).toBeTruthy();
+    expect(container.querySelector('input[name="gpu-mode"]')).toBeNull();
+
+    // Reopening in the same session lands on the last-opened category.
+    await act(async () => {
+      root.unmount();
+    });
+    root = createRoot(container);
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+    expect(container.querySelector(".settings-pane-title")?.textContent).toBe("Reading defaults");
+  });
+
+  it("shows a Voices category when an engine supports voice management", async () => {
+    state.engines = [{ ...kokoroEngine(), supports_voice_management: true }];
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+    await selectCategory("Voices");
+    expect(container.querySelector(".settings-pane-title")?.textContent).toBe("Voices");
+    expect(container.textContent).toContain("Manage voices");
+  });
+
+  it("keeps unsaved draft edits when switching categories", async () => {
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+    await selectCategory("Reading defaults");
+    await act(async () => {
+      container.querySelector<HTMLInputElement>("#settings-skip-tables")!.click();
+    });
+    await selectCategory("Library");
+    await selectCategory("Reading defaults");
+    expect(container.querySelector<HTMLInputElement>("#settings-skip-tables")!.checked).toBe(true);
+  });
+
+  it("skip photo credits defaults on and toggling saves immediately", async () => {
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+    await selectCategory("Text cleanup");
+    const toggle = container.querySelector<HTMLInputElement>("#settings-skip-credits")!;
+    expect(toggle.checked).toBe(true); // absent in settings -> on
+    await act(async () => {
+      toggle.click();
+      await Promise.resolve();
+    });
+    expect(state.saveSettings).toHaveBeenCalledWith({ skip_credits: false });
+    expect(container.querySelector(".modal-overlay")).toBeTruthy();
+  });
+
+  it("skip photo credits reflects the stored setting", async () => {
+    state.settings = { ...baseSettings(), skip_credits: false };
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+    await selectCategory("Text cleanup");
+    expect(container.querySelector<HTMLInputElement>("#settings-skip-credits")!.checked).toBe(false);
   });
 });
