@@ -5,6 +5,7 @@ import * as api from "../api/client";
 import type { Engine } from "../api/types";
 import { AVAILABILITY_LABEL, availabilityReason, gpuHint, isEngineSelectable, shortReason } from "./engineAvailability";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
+import { useAsyncAction } from "../lib/useAsyncAction";
 import { VoiceManager } from "./VoiceManager";
 
 /** The engine card's own status text — distinct from `AVAILABILITY_LABEL`
@@ -182,13 +183,17 @@ export function EngineVoicePicker({
     setPreviewKey(key);
   }
 
+  const { run: runSelect, error: selectError } = useAsyncAction();
+
   async function selectVoice(engineId: string, voiceId: string): Promise<void> {
-    if (onSelect) {
-      onSelect(engineId, voiceId);
-    } else if (player) {
-      await player.setEngineVoice(engineId, voiceId);
-    }
-    onClose();
+    const ok = await runSelect(async () => {
+      if (onSelect) {
+        onSelect(engineId, voiceId);
+      } else if (player) {
+        await player.setEngineVoice(engineId, voiceId);
+      }
+    });
+    if (ok) onClose();
   }
 
   return (
@@ -202,6 +207,7 @@ export function EngineVoicePicker({
         </div>
 
         <div className="voice-picker-body">
+          {selectError && <div className="settings-error">{selectError}</div>}
           {engines.length === 0 && <p className="voice-picker-empty">No engines configured.</p>}
           {engines.map((engine) => (
             <EngineCard

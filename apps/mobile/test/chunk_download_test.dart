@@ -1,0 +1,776 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:kotoba_companion/logic/download_text.dart';
+import 'package:kotoba_companion/player/logic/stream_plan.dart';
+import 'package:kotoba_companion/protocol/book_text.dart';
+import 'package:kotoba_companion/protocol/download_api.dart';
+import 'package:kotoba_companion/protocol/models.dart';
+import 'package:kotoba_companion/protocol/stream_source.dart';
+import 'package:kotoba_companion/protocol/text_models.dart';
+import 'package:kotoba_companion/state/chunk_downloader.dart';
+import 'package:kotoba_companion/state/download_manager.dart';
+import 'package:kotoba_companion/storage/chunk_store.dart';
+
+String cid(int i) => 'chunk-${i.toString().padLeft(5, '0')}';
+
+StreamChunk ch(int i, {bool skipped = false}) => StreamChunk(
+  id: cid(i),
+  index: i,
+  sentenceIds: ['s$i'],
+  textLength: 100,
+  skipped: skipped,
+);
+
+/// A desktop that synthesizes [ready] chunks and can be made to "finish" more.
+class FakeDesktop implements DownloadApi {
+  FakeDesktop(this.chunks, {Set<int>? ready, this.position})
+    : ready = ready ?? {};
+  final List<StreamChunk> chunks;
+  final Set<int> ready;
+  final String? position;
+  final fetched = <String>[];
+  int synthesizeAllCalls = 0;
+  final prioritized = <List<String>>[];
+  final prioritizedBackground = <bool>[];
+  bool down = false;
+
+  void _check() {
+    if (down) throw const SocketException('down');
+  }
+
+  @override
+  Future<DocSummary> getDoc(String docId) async {
+    _check();
+    return DocSummary(
+      id: docId,
+      title: 'Book',
+      filename: 'b.epub',
+      format: 'epub',
+      status: 'ready',
+      hasCover: false,
+      engineId: 'kokoro',
+      voiceId: 'af',
+      positionSentenceId: position,
+    );
+  }
+
+  @override
+  Future<List<StreamChunk>> getChunks(String docId) async {
+    _check();
+    return chunks;
+  }
+
+  @override
+  Future<List<double?>> getDurations(String d, String e, String v) async {
+    _check();
+    return [
+      for (var i = 0; i < chunks.length; i++) ready.contains(i) ? 2.5 : null,
+    ];
+  }
+
+  @override
+  Future<SynthesisProgress> synthesisProgress(
+    String d,
+    String e,
+    String v,
+  ) async {
+    _check();
+    return SynthesisProgress(
+      total: chunks.length,
+      ready: ready.length,
+      pending: chunks.length - ready.length,
+    );
+  }
+
+  @override
+  Future<void> synthesizeAll(String docId) async {
+    _check();
+    synthesizeAllCalls++;
+  }
+
+  @override
+  Future<void> prioritize(
+    String docId,
+    List<String> ids, {
+    bool background = false,
+  }) async {
+    _check();
+    prioritized.add(ids);
+    prioritizedBackground.add(background);
+  }
+
+  @override
+  Future<Uint8List?> chunkAudio(String d, String id, String e, String v) async {
+    _check();
+    final i = chunks.indexWhere((c) => c.id == id);
+    if (!ready.contains(i)) return null;
+    fetched.add(id);
+    return Uint8List.fromList(List.filled(1000, i));
+  }
+
+  @override
+  Future<List<ChunkWord>?> chunkWords(
+    String d,
+    String id,
+    String e,
+    String v,
+  ) async => const [ChunkWord(0, 1, 0, 5)];
+
+  @override
+  Future<List<TextChunk>> getTextChunks(String docId) async => [
+    for (final c in chunks)
+      TextChunk(id: c.id, index: c.index, text: 'text ${c.index}'),
+  ];
+
+  @override
+  Future<BookText> getBookText(String docId) async =>
+      throw StateError('no text');
+
+  @override
+  Future<Uint8List?> cover(String docId) async => null;
+
+  @override
+  Future<Uint8List?> docImage(String docId, String name) async => null;
+}
+
+Future<void> until(bool Function() ok, {int ms = 4000}) async {
+  final end = DateTime.now().add(Duration(milliseconds: ms));
+  while (!ok()) {
+    if (DateTime.now().isAfter(end)) fail('timed out');
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+}
+
+/// A store whose disk can be "full".
+class FullableStore extends ChunkStore {
+  FullableStore(super.root);
+  bool full = false;
+
+  @override
+  Future<int> saveChunk(
+    String docId,
+    String chunkId, {
+    required Uint8List opus,
+    required double? durationS,
+    List<ChunkWord>? words,
+  }) {
+    if (full) {
+      throw const FileSystemException(
+        'writeFrom failed',
+        '/data/x.tmp',
+        OSError('No space left on device', 28),
+      );
+    }
+    return super.saveChunk(
+      docId,
+      chunkId,
+      opus: opus,
+      durationS: durationS,
+      words: words,
+    );
+  }
+}
+
+/// Counts full-folder scans and book.json writes.
+class _CountingStore extends ChunkStore {
+  _CountingStore(super.root);
+  int scans = 0;
+  int manifestWrites = 0;
+
+  @override
+  Future<int> sizeBytes(String docId) {
+    scans++;
+    return super.sizeBytes(docId);
+  }
+
+  @override
+  Future<void> writeManifest(BookManifest m) {
+    manifestWrites++;
+    return super.writeManifest(m);
+  }
+}
+
+void main() {
+  late Directory tmp;
+  late ChunkStore store;
+  setUp(() {
+    tmp = Directory.systemTemp.createTempSync('kotoba_chunks');
+    store = ChunkStore(tmp);
+  });
+  tearDown(() => tmp.deleteSync(recursive: true));
+
+  BookDownloader downloader(FakeDesktop d, {String id = 'doc1'}) =>
+      BookDownloader(
+        docId: id,
+        title: 'Book',
+        store: store,
+        api: () => d.down ? null : d,
+        poll: const Duration(milliseconds: 20),
+        retry: const Duration(milliseconds: 20),
+        batch: 3,
+      );
+
+  group('progress text', () {
+    test('saved, size and what the computer is still doing', () {
+      const p = ChunkProgress(
+        saved: 1240,
+        total: 5510,
+        bytes: 210 * 1024 * 1024,
+        preparing: 3100,
+      );
+      expect(
+        chunkProgressText(p),
+        'Saved 1,240 of 5,510 parts · 210 MB · computer is still preparing 3,100 parts',
+      );
+    });
+
+    test('speed and time left only while transferring', () {
+      const p = ChunkProgress(
+        saved: 10,
+        total: 100,
+        bytes: 1000000,
+        preparing: 0,
+        bytesPerSecond: 1.2 * 1024 * 1024,
+        readyToFetch: 90,
+        avgChunkBytes: 100000,
+      );
+      final t = chunkProgressText(p);
+      expect(t, contains('1.2 MB/s'));
+      expect(t, contains('left'));
+      expect(t, isNot(contains('still preparing')));
+      expect(
+        timeLeftText(const Duration(seconds: 20)),
+        'less than a minute left',
+      );
+      expect(timeLeftText(const Duration(minutes: 3)), 'about 3 min left');
+      expect(
+        timeLeftText(const Duration(minutes: 130)),
+        'about 2 h 10 min left',
+      );
+    });
+
+    test('no time estimate while the computer is still preparing', () {
+      const p = ChunkProgress(
+        saved: 10,
+        total: 100,
+        bytes: 1000000,
+        preparing: 50,
+        bytesPerSecond: 1.2 * 1024 * 1024,
+        readyToFetch: 40,
+        avgChunkBytes: 100000,
+      );
+      final t = chunkProgressText(p);
+      expect(t, contains('MB/s'));
+      expect(t, isNot(contains('left')));
+    });
+
+    test('hint drops "keeps going" unless it does', () {
+      expect(bookDownloadHint(keepsGoing: true), contains('keeps going'));
+      final h = bookDownloadHint(keepsGoing: false);
+      expect(h, isNot(contains('keeps going')));
+      expect(h, contains('play without a connection'));
+    });
+
+    test('notification text uses thousands separators', () {
+      const p = ChunkProgress(saved: 1773, total: 9394, bytes: 0, preparing: 0);
+      expect(
+        keepAliveText('Native Nations', p),
+        'Saving Native Nations · 1,773 of 9,394 parts',
+      );
+    });
+
+    test('speed meter averages over its window', () {
+      final m = SpeedMeter(window: const Duration(seconds: 10));
+      final t0 = DateTime(2026);
+      m.add(1000, t0);
+      m.add(1000, t0.add(const Duration(seconds: 1)));
+      m.add(1000, t0.add(const Duration(seconds: 2)));
+      expect(m.rate(t0.add(const Duration(seconds: 2))), closeTo(1500, 1));
+      expect(m.rate(t0.add(const Duration(minutes: 5))), isNull);
+    });
+  });
+
+  group('BookDownloader', () {
+    test('fetch order starts at the listener and skips skipped chunks', () {
+      final chunks = [for (var i = 0; i < 6; i++) ch(i, skipped: i == 4)];
+      expect(BookDownloader.fetchOrder(chunks, 3).map((c) => c.index), [
+        3,
+        5,
+        0,
+        1,
+        2,
+      ]);
+    });
+
+    test(
+      'pulls ready parts nearest the position first, never skipped ones',
+      () async {
+        final chunks = [for (var i = 0; i < 6; i++) ch(i, skipped: i == 4)];
+        final d = FakeDesktop(
+          chunks,
+          ready: {0, 1, 2, 3, 4, 5},
+          position: 's3',
+        );
+        final b = downloader(d)..start();
+        await until(() => b.isComplete);
+        expect(d.fetched, [cid(3), cid(5), cid(0), cid(1), cid(2)]);
+        expect(b.progress.saved, 5);
+        expect(b.progress.total, 5);
+        expect(d.synthesizeAllCalls, 1);
+        expect(store.hasOpus('doc1', cid(4)), false);
+        // word timings and duration land next to the audio
+        expect(await store.readWords('doc1', cid(3)), isNotEmpty);
+        expect((await store.readMeta('doc1', cid(3)))!.durationS, 2.5);
+        b.dispose();
+      },
+    );
+
+    test('takes parts as the computer finishes them', () async {
+      final chunks = [for (var i = 0; i < 4; i++) ch(i)];
+      final d = FakeDesktop(chunks, ready: {0});
+      final b = downloader(d)..start();
+      await until(() => b.progress.saved == 1);
+      expect(b.status, BookDownloadStatus.waiting);
+      expect(b.progress.preparing, 3);
+      // the parts the computer has not made are requested, in order
+      expect(d.prioritized.first, [cid(1), cid(2), cid(3)]);
+      expect(d.prioritizedBackground.first, isTrue);
+      d.ready.addAll({1, 2});
+      await until(() => b.progress.saved == 3);
+      expect(b.progress.preparing, 1);
+      expect(b.isComplete, false);
+      d.ready.add(3);
+      await until(() => b.isComplete);
+      expect(d.fetched, [cid(0), cid(1), cid(2), cid(3)]);
+      b.dispose();
+    });
+
+    test(
+      'resumes after a restart: saved parts are not fetched again',
+      () async {
+        final chunks = [for (var i = 0; i < 5; i++) ch(i)];
+        final d = FakeDesktop(chunks, ready: {0, 1, 2});
+        final first = downloader(d)..start();
+        await until(() => first.progress.saved == 3);
+        first.dispose();
+        d.fetched.clear();
+
+        d.ready.addAll({3, 4});
+        final second = downloader(d)..start(); // "after an app restart"
+        await until(() => second.isComplete);
+        expect(d.fetched, [cid(3), cid(4)]);
+        expect(second.progress.saved, 5);
+        expect(second.progress.bytes, greaterThan(5000));
+        second.dispose();
+      },
+    );
+
+    test('waits offline and carries on when the connection is back', () async {
+      final chunks = [for (var i = 0; i < 3; i++) ch(i)];
+      final d = FakeDesktop(chunks, ready: {0, 1, 2})..down = true;
+      final b = downloader(d)..start();
+      await until(() => b.status == BookDownloadStatus.offline);
+      expect(b.progress.saved, 0);
+      d.down = false;
+      b.connectionChanged();
+      await until(() => b.isComplete);
+      expect(b.progress.saved, 3);
+      b.dispose();
+    });
+
+    test(
+      'a computer that fails mid-batch is retried, not given up on',
+      () async {
+        final chunks = [for (var i = 0; i < 4; i++) ch(i)];
+        final d = FakeDesktop(chunks, ready: {0, 1, 2, 3});
+        final b = downloader(d)..start();
+        await until(() => b.progress.saved >= 1);
+        d.down = true;
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        d.down = false;
+        await until(() => b.isComplete);
+        expect(b.progress.saved, 4);
+        b.dispose();
+      },
+    );
+
+    test('pause stops fetching, resume continues', () async {
+      final chunks = [for (var i = 0; i < 4; i++) ch(i)];
+      final d = FakeDesktop(chunks, ready: {0});
+      final b = downloader(d)..start();
+      await until(() => b.progress.saved == 1);
+      b.pause();
+      d.ready.addAll({1, 2, 3});
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      expect(b.progress.saved, 1);
+      expect(b.status, BookDownloadStatus.paused);
+      b.resume();
+      await until(() => b.isComplete);
+      b.dispose();
+    });
+  });
+
+  group('phone storage full', () {
+    test(
+      'shows storage full, no transport error, resumes when freed',
+      () async {
+        final fs = FullableStore(tmp)..full = true;
+        final chunks = [for (var i = 0; i < 3; i++) ch(i)];
+        final d = FakeDesktop(chunks, ready: {0, 1, 2});
+        final errors = <Object>[];
+        final b = BookDownloader(
+          docId: 'doc1',
+          title: 'Book',
+          store: fs,
+          api: () => d,
+          onTransportError: errors.add,
+          poll: const Duration(milliseconds: 20),
+          retry: const Duration(milliseconds: 20),
+          storageRetry: const Duration(milliseconds: 30),
+          batch: 3,
+        )..start();
+        await until(() => b.status == BookDownloadStatus.storageFull);
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(b.status, BookDownloadStatus.storageFull);
+        expect(b.isActive, true);
+        expect(errors, isEmpty);
+        expect(b.progress.saved, 0);
+
+        fs.full = false;
+        await until(() => b.isComplete);
+        expect(b.progress.saved, 3);
+        expect(errors, isEmpty);
+        b.dispose();
+      },
+    );
+
+    test('isOutOfSpace recognises ENOSPC and the message', () {
+      expect(
+        isOutOfSpace(const FileSystemException('x', 'p', OSError('', 28))),
+        true,
+      );
+      expect(
+        isOutOfSpace(const FileSystemException('No space left on device', 'p')),
+        true,
+      );
+      expect(isOutOfSpace(const FileSystemException('denied', 'p')), false);
+      expect(isOutOfSpace(StateError('x')), false);
+    });
+
+    test('texts and notification say so', () {
+      const p = ChunkProgress(saved: 1, total: 3, bytes: 0, preparing: 0);
+      expect(
+        keepAliveText('Book', p, storageFull: true),
+        'Phone storage is full · Book',
+      );
+      expect(storageFullText, contains('Free up space'));
+    });
+
+    test('restoring a book folder deletes stale .tmp files', () async {
+      final chunks = [for (var i = 0; i < 2; i++) ch(i)];
+      final d = FakeDesktop(chunks, ready: {0, 1});
+      final first = downloader(d)..start();
+      await until(() => first.isComplete);
+      first.dispose();
+      final stale = File('${store.bookDir('doc1').path}/chunk-00001.opus.tmp')
+        ..writeAsBytesSync([1, 2, 3]);
+      final b = downloader(d);
+      await b.restorePaused();
+      expect(stale.existsSync(), false);
+      expect(b.progress.saved, 2);
+      b.dispose();
+    });
+  });
+
+  group('restored paused download', () {
+    test(
+      'shows saved progress from disk without calling the desktop',
+      () async {
+        final chunks = [for (var i = 0; i < 5; i++) ch(i)];
+        final d = FakeDesktop(chunks, ready: {0, 1, 2});
+        final first = downloader(d)..start();
+        await until(() => first.progress.saved == 3);
+        first.pause();
+        first.dispose();
+        d.fetched.clear();
+        d.ready.addAll({3, 4});
+
+        final b = downloader(d); // "after an app restart", paused
+        await b.restorePaused();
+        expect(b.status, BookDownloadStatus.paused);
+        expect(b.isActive, false);
+        expect(b.progress.saved, 3);
+        expect(b.progress.total, 5);
+        expect(b.progress.bytes, greaterThan(2000));
+        expect(b.manifest, isNotNull);
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        expect(d.fetched, isEmpty);
+        expect(d.synthesizeAllCalls, 1); // only the first run's
+
+        b.resume();
+        await until(() => b.isComplete);
+        expect(d.fetched, [cid(3), cid(4)]);
+        expect(b.progress.saved, 5);
+        b.dispose();
+      },
+    );
+
+    test('a complete book restores as complete, not paused', () async {
+      final chunks = [for (var i = 0; i < 3; i++) ch(i)];
+      final d = FakeDesktop(chunks, ready: {0, 1, 2});
+      final first = downloader(d)..start();
+      await until(() => first.isComplete);
+      first.dispose();
+
+      final b = downloader(d);
+      await b.restorePaused();
+      expect(b.isComplete, true);
+      expect(b.progress.saved, 3);
+      b.dispose();
+    });
+  });
+
+  group('big books: cached size and throttled book.json', () {
+    test(
+      'restore uses the cached byte total instead of statting files',
+      () async {
+        final chunks = [for (var i = 0; i < 3; i++) ch(i)];
+        final d = FakeDesktop(chunks, ready: {0, 1, 2});
+        final first = downloader(d)..start();
+        await until(() => first.isComplete);
+        first.dispose();
+        final bytes = first.progress.bytes;
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+
+        final counting = _CountingStore(tmp);
+        final b = BookDownloader(
+          docId: 'doc1',
+          title: 'Book',
+          store: counting,
+          api: () => d,
+        );
+        await b.restorePaused();
+        expect(counting.scans, 0);
+        expect(b.progress.bytes, bytes);
+        b.dispose();
+      },
+    );
+
+    test('a stale or missing cache falls back to the full scan', () async {
+      final chunks = [for (var i = 0; i < 3; i++) ch(i)];
+      final d = FakeDesktop(chunks, ready: {0, 1, 2});
+      final first = downloader(d)..start();
+      await until(() => first.isComplete);
+      first.dispose();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final real = first.progress.bytes;
+
+      // A part saved after the cache was last written (app killed).
+      await store.saveChunk('doc1', 'extra', opus: Uint8List(10), durationS: 1);
+      final counting = _CountingStore(tmp);
+      final b = BookDownloader(
+        docId: 'doc1',
+        title: 'Book',
+        store: counting,
+        api: () => d,
+      );
+      await b.restorePaused();
+      expect(counting.scans, 1);
+      expect(b.progress.bytes, greaterThan(real));
+      b.dispose();
+    });
+
+    test(
+      'book.json is rewritten at most every persistEvery, and on complete',
+      () async {
+        final chunks = [for (var i = 0; i < 9; i++) ch(i)];
+        final d = FakeDesktop(chunks, ready: {for (var i = 0; i < 9; i++) i});
+        final counting = _CountingStore(tmp);
+        final b = BookDownloader(
+          docId: 'doc1',
+          title: 'Book',
+          store: counting,
+          api: () => d,
+          poll: const Duration(milliseconds: 20),
+          batch: 2,
+          persistEvery: const Duration(hours: 1),
+        )..start();
+        await until(() => b.isComplete);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        // 1 for the first fetch + 1 forced on complete; not one per batch.
+        expect(counting.manifestWrites, lessThanOrEqualTo(3));
+        final m = await store.manifest('doc1');
+        expect(m!.chunks.length, 9);
+        b.dispose();
+      },
+    );
+
+    test('pause writes book.json at once', () async {
+      final chunks = [for (var i = 0; i < 6; i++) ch(i)];
+      final d = FakeDesktop(chunks, ready: {0, 1, 2});
+      final counting = _CountingStore(tmp);
+      final b = BookDownloader(
+        docId: 'doc1',
+        title: 'Book',
+        store: counting,
+        api: () => d,
+        poll: const Duration(milliseconds: 20),
+        batch: 2,
+        persistEvery: const Duration(hours: 1),
+      )..start();
+      await until(() => b.progress.saved == 3);
+      final before = counting.manifestWrites;
+      b.pause();
+      await until(() => counting.manifestWrites > before);
+      b.dispose();
+    });
+  });
+
+  group('LocalFirstChunkSource', () {
+    final chunks = [for (var i = 0; i < 4; i++) ch(i)];
+
+    Future<void> saveSome(Iterable<int> idx) async {
+      await store.writeManifest(
+        BookManifest(
+          docId: 'doc1',
+          title: 'Book',
+          engineId: 'kokoro',
+          voiceId: 'af',
+          chunks: chunks,
+        ),
+      );
+      for (final i in idx) {
+        await store.saveChunk(
+          'doc1',
+          cid(i),
+          opus: Uint8List.fromList([i, i]),
+          durationS: 3.0,
+        );
+      }
+    }
+
+    test('reads saved chunks from disk, falls back to the desktop', () async {
+      await saveSome([0, 1]);
+      final remote = _FakeRemote(chunks, {2: 5});
+      final src = LocalFirstChunkSource(
+        store: store,
+        docId: 'doc1',
+        remote: remote,
+      );
+      final book = await src.open();
+      expect(book.chunks.length, 4);
+      expect(book.durationsS, [
+        3.0,
+        3.0,
+        2.0,
+        null,
+      ]); // saved: own, rest: desktop
+      expect(await src.chunkAudio(cid(1)), [1, 1]);
+      expect(remote.asked, isEmpty);
+      expect(await src.chunkAudio(cid(2)), [5]);
+      expect(remote.asked, [cid(2)]);
+      expect(await src.chunkAudio(cid(3)), isNull); // desktop: not ready yet
+    });
+
+    test('prioritizes only what is not saved', () async {
+      await saveSome([0, 1]);
+      final remote = _FakeRemote(chunks, {});
+      final src = LocalFirstChunkSource(
+        store: store,
+        docId: 'doc1',
+        remote: remote,
+      );
+      await src.open();
+      await src.prioritize([cid(0), cid(1), cid(2)]);
+      expect(remote.prioritized, [cid(2)]);
+      await src.prioritize([cid(0), cid(1)]);
+      expect(remote.prioritized, [cid(2)]); // nothing new to ask for
+    });
+
+    test(
+      'offline: opens from the saved list, plays saved, stops at the first missing',
+      () async {
+        await saveSome([0, 1]);
+        final src = LocalFirstChunkSource(
+          store: store,
+          docId: 'doc1',
+          remote: _FakeRemote(chunks, {}, offline: true),
+        );
+        final book = await src.open();
+        expect(book.chunks.map((c) => c.id), chunks.map((c) => c.id));
+        expect(book.durationsS, [3.0, 3.0, null, null]);
+        expect(await src.chunkAudio(cid(0)), [0, 0]);
+        expect(await src.chunkAudio(cid(1)), [1, 1]);
+        await expectLater(
+          src.chunkAudio(cid(2)),
+          throwsA(isA<ChunkNotSaved>()),
+        );
+        await src.prioritize([cid(2)]); // quiet when offline
+        expect(await src.durations(), [3.0, 3.0, null, null]);
+      },
+    );
+
+    test('without any desktop (no pairing) it behaves the same', () async {
+      await saveSome([0]);
+      final src = LocalFirstChunkSource(store: store, docId: 'doc1');
+      await src.open();
+      expect(await src.chunkAudio(cid(0)), [0, 0]);
+      await expectLater(src.chunkAudio(cid(1)), throwsA(isA<ChunkNotSaved>()));
+    });
+
+    test('the missing-part message says what to do', () {
+      expect(streamStatusMessage(StreamStatus.notSaved), notSavedMessage);
+      expect(notSavedMessage, contains("isn't on this phone yet"));
+      expect(notSavedMessage, contains('back near your computer'));
+    });
+  });
+}
+
+class _FakeRemote implements ChunkSource {
+  _FakeRemote(this.chunks, this.audio, {this.offline = false});
+  final List<StreamChunk> chunks;
+  final Map<int, int> audio; // chunk index -> byte value (ready on the desktop)
+  final bool offline;
+  final asked = <String>[];
+  final prioritized = <String>[];
+
+  void _check() {
+    if (offline) throw StreamOffline('offline');
+  }
+
+  @override
+  Future<StreamBook> open() async {
+    _check();
+    return StreamBook.playable(chunks, [
+      for (var i = 0; i < chunks.length; i++) audio.containsKey(i) ? 2.0 : null,
+    ]);
+  }
+
+  @override
+  Future<List<double?>> durations() async {
+    _check();
+    return [
+      for (var i = 0; i < chunks.length; i++) audio.containsKey(i) ? 2.0 : null,
+    ];
+  }
+
+  @override
+  Future<BookText?> bookText() async => null;
+
+  @override
+  Future<Uint8List?> chunkAudio(String chunkId) async {
+    _check();
+    asked.add(chunkId);
+    final i = chunks.indexWhere((c) => c.id == chunkId);
+    final v = audio[i];
+    return v == null ? null : Uint8List.fromList([v]);
+  }
+
+  @override
+  Future<void> prioritize(List<String> chunkIds) async {
+    _check();
+    prioritized.addAll(chunkIds);
+  }
+}

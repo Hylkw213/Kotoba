@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { useAsyncAction } from "../lib/useAsyncAction";
 import { useReaderStore } from "../store/reader";
 import { useAudioStore } from "../store/audio";
 import { usePlayer } from "../player/PlayerContext";
@@ -17,13 +18,13 @@ import {
   IconSentenceBack,
   IconSentenceForward,
   IconSliders,
-  IconVolume,
-  IconVolumeMuted,
 } from "./icons";
+import { SeekBar, formatClock, chunkIndexAtFraction } from "./SeekBar";
+import { VolumeControl } from "./VolumeControl";
 import { CoverThumb } from "./CoverThumb";
 import { docCoverUrl } from "../api/client";
 import { GPU_MODE_OPTIONS } from "./gpuMode";
-import { aheadSeconds, chunkRunsToFractions, chunkWeights, indicesToRuns } from "./bufferLayers";
+import { aheadSeconds, chunkRunsToFractions, indicesToRuns } from "./bufferLayers";
 import type { PlaybackState } from "../store/audio";
 import type { Chunk, DocumentSettingsUpdate, GpuMode } from "../api/types";
 
@@ -74,17 +75,7 @@ function speedOptions(): number[] {
   return out;
 }
 
-function formatClock(totalSeconds: number): string {
-  if (!Number.isFinite(totalSeconds) || totalSeconds < 0) return "--:--";
-  const total = Math.floor(totalSeconds);
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  if (h > 0) {
-    return `${h}:${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
-  }
-  return `${m}:${s.toString().padStart(2, "0")}`;
-}
+export { chunkIndexAtFraction };
 
 export interface ClockEstimate {
   elapsedEstimateS: number;
@@ -212,28 +203,6 @@ export function computeClock(
   };
 }
 
-/** Pure helper behind the player bar's scrubber: which chunk a drop at
- * `fraction` (0-1) of the way through the book lands in. Weighs chunks by
- * the same durations `computeClock` uses for the clock (unknown ones get
- * the average known duration, or equal weight with nothing known), so the
- * thumb position and the "elapsed" readout agree about where a seek goes.
- * Returns -1 for an empty document. */
-export function chunkIndexAtFraction(
-  fraction: number,
-  chunkCount: number,
-  durations?: (number | null)[],
-): number {
-  if (chunkCount <= 0) return -1;
-  const f = Math.min(Math.max(Number.isFinite(fraction) ? fraction : 0, 0), 1);
-  const weights = chunkWeights(chunkCount, durations);
-  const target = f * weights.reduce((a, b) => a + b, 0);
-  let acc = 0;
-  for (let i = 0; i < chunkCount; i++) {
-    acc += weights[i];
-    if (acc > target) return i;
-  }
-  return chunkCount - 1;
-}
 
 /** Narrowing guard kept from before `setVolume` joined `PlayerApi`; it is
  * now always present, so this is a defensive runtime check only. */
@@ -260,6 +229,7 @@ export function GpuModeControl() {
   const loadSettings = useReaderStore((s) => s.loadSettings);
   const saveSettings = useReaderStore((s) => s.saveSettings);
   const [pending, setPending] = useState<GpuMode | null>(null);
+  const { run, error } = useAsyncAction();
 
   useEffect(() => {
     if (!settingsLoaded) void loadSettings();
@@ -269,7 +239,7 @@ export function GpuModeControl() {
     if (mode === gpuMode || pending) return;
     setPending(mode);
     try {
-      await saveSettings({ gpu_mode: mode });
+      await run(() => saveSettings({ gpu_mode: mode }));
     } finally {
       setPending(null);
     }
@@ -291,6 +261,7 @@ export function GpuModeControl() {
           {opt.label}
         </button>
       ))}
+      {error && <div className="settings-error">{error}</div>}
     </div>
   );
 }
@@ -303,10 +274,12 @@ function PlaybackSettings({
   doc,
   pendingSkip,
   onToggleSkip,
+  skipError,
 }: {
   doc: { [K in SkipField]: boolean };
   pendingSkip: Partial<Record<SkipField, boolean>>;
   onToggleSkip: (field: SkipField, value: boolean) => void;
+  skipError?: string | null;
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -354,6 +327,7 @@ function PlaybackSettings({
               </label>
             ))}
           </fieldset>
+          {skipError && <div className="settings-error">{skipError}</div>}
           <div className="player-bar-popover-section">
             <div className="player-bar-popover-heading">GPU</div>
             <GpuModeControl />
@@ -459,7 +433,14 @@ const BufferLayers = memo(function BufferLayers({
   );
 });
 
-export function PlayerBar({ showRecenter = true }: { showRecenter?: boolean } = {}) {
+export function PlayerBar({
+  showRecenter = true,
+  onOpenReader,
+}: {
+  showRecenter?: boolean;
+  /** Library view only: makes the cover + title block a button that opens the reader. */
+  onOpenReader?: () => void;
+} = {}) {
   const player = usePlayer();
   const doc = useReaderStore((s) => s.currentDoc);
   const skipCredits = useReaderStore((s) => s.settings?.skip_credits ?? true);
@@ -477,19 +458,6 @@ export function PlayerBar({ showRecenter = true }: { showRecenter?: boolean } = 
 
   const [exportOpen, setExportOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
-  // Where the scrubber thumb is while it's being dragged (0-1), `null`
-  // otherwise -- the seek itself only happens on release (see
-  // `commitScrub`), so dragging doesn't fire a seek per pixel.
-  const [scrubFraction, setScrubFraction] = useState<number | null>(null);
-
-  // Remembers the volume level to restore on unmute — updated whenever the
-  // slider moves to a non-zero value, so muting (which drives volume to 0)
-  // never loses it. Starts at the current (possibly localStorage-restored)
-  // volume, or 1 if that happened to already be 0.
-  const lastNonZeroVolumeRef = useRef(volume > 0 ? volume : 1);
-  useEffect(() => {
-    if (volume > 0) lastNonZeroVolumeRef.current = volume;
-  }, [volume]);
 
   // Apply the current volume to the player on mount and on every change —
   // see `hasVolumeApi`'s docstring for why this goes through a runtime
@@ -498,14 +466,6 @@ export function PlayerBar({ showRecenter = true }: { showRecenter?: boolean } = 
     if (hasVolumeApi(player)) player.setVolume(volume);
   }, [player, volume]);
 
-  function toggleMute(): void {
-    if (volume > 0) {
-      lastNonZeroVolumeRef.current = volume;
-      setStoreVolume(0);
-    } else {
-      setStoreVolume(lastNonZeroVolumeRef.current || 1);
-    }
-  }
 
   // Optimistic overrides for the skip_* checkboxes: set the instant a
   // checkbox is clicked, cleared again once the PATCH settles (on success
@@ -516,6 +476,7 @@ export function PlayerBar({ showRecenter = true }: { showRecenter?: boolean } = 
   // keys only off engine/voice) — toggling these must never rebuild the
   // Prefetcher/MediaElementEngine or otherwise interrupt playback.
   const [pendingSkip, setPendingSkip] = useState<Partial<Record<SkipField, boolean>>>({});
+  const { run: runSkip, error: skipError } = useAsyncAction();
 
   const readiness = useAudioStore((s) => s.readiness);
   const failedReason = useAudioStore((s) => s.failedReason);
@@ -552,7 +513,7 @@ export function PlayerBar({ showRecenter = true }: { showRecenter?: boolean } = 
   async function toggleSkip(field: SkipField, value: boolean): Promise<void> {
     setPendingSkip((p) => ({ ...p, [field]: value }));
     try {
-      await updateSettings({ [field]: value } as DocumentSettingsUpdate);
+      await runSkip(() => updateSettings({ [field]: value } as DocumentSettingsUpdate));
     } finally {
       setPendingSkip((p) => {
         const next = { ...p };
@@ -658,33 +619,37 @@ export function PlayerBar({ showRecenter = true }: { showRecenter?: boolean } = 
     stateNode = `Waiting for ${currentEngine.display_name}${reason ? ` — ${shortReason(reason, 80)}` : ""}`;
   }
 
-  const progressFraction = totalEstimateS > 0 ? Math.min(elapsedEstimateS / totalEstimateS, 1) : 0;
-  const shownFraction = scrubFraction ?? progressFraction;
-  const shownElapsedS = scrubFraction !== null ? scrubFraction * totalEstimateS : elapsedEstimateS;
-
-  function commitScrub(): void {
-    if (scrubFraction === null) return;
-    const idx = chunkIndexAtFraction(scrubFraction, chunks.length, chunkDurationsS ?? undefined);
-    const sentenceId = idx >= 0 ? chunks[idx].sentence_ids[0] : undefined;
-    if (sentenceId) player.seekToSentence(sentenceId);
-    setScrubFraction(null);
-  }
-
   return (
     <div className="player-bar">
-      <div className="player-bar-now">
-        <div className="player-bar-cover">
-          <CoverThumb src={docCoverUrl(doc.id)} hasCover={doc.has_cover} />
-        </div>
-        <div className="player-bar-meta">
-          <span className="player-bar-chapter" title={currentChapter?.title ?? doc.title}>
-            {currentChapter?.title ?? doc.title}
-          </span>
-          <span className={stateClassName} title={stateTitle}>
-            {stateNode}
-          </span>
-        </div>
-      </div>
+      {(() => {
+        const nowContent = (
+          <>
+            <div className="player-bar-cover">
+              <CoverThumb src={docCoverUrl(doc.id)} hasCover={doc.has_cover} />
+            </div>
+            <div className="player-bar-meta">
+              <span className="player-bar-chapter" title={currentChapter?.title ?? doc.title}>
+                {currentChapter?.title ?? doc.title}
+              </span>
+              <span className={stateClassName} title={stateTitle}>
+                {stateNode}
+              </span>
+            </div>
+          </>
+        );
+        return onOpenReader ? (
+          <button
+            type="button"
+            className="player-bar-now player-bar-now-button"
+            aria-label="Open in reader"
+            onClick={onOpenReader}
+          >
+            {nowContent}
+          </button>
+        ) : (
+          <div className="player-bar-now">{nowContent}</div>
+        );
+      })()}
 
       <div className="player-bar-center">
         <div className="player-bar-transport">
@@ -733,39 +698,26 @@ export function PlayerBar({ showRecenter = true }: { showRecenter?: boolean } = 
             <IconNextChapter />
           </button>
         </div>
-        <div className="player-bar-progress">
-          <span className="player-bar-time">{formatClock(shownElapsedS)}</span>
-<div className="player-bar-scrub">
-          <BufferLayers
-            chunks={chunks}
-            durations={chunkDurationsS}
-            isBlockSkipped={player.isBlockSkipped}
-            skipSignature={SKIP_TOGGLES.map(({ field }) => (doc[field] ? 1 : 0)).join("") + (skipCredits ? 1 : 0)}
-            getBufferedChunkIds={player.getBufferedChunkIds}
-            currentChunkIndex={currentChunkIndex}
-            offsetS={positionOffsetS}
-            speed={doc.speed}
-          />
-          <input
-            type="range"
-            className="player-range player-bar-scrubber"
-            aria-label="Seek"
-            aria-valuetext={`${formatClock(shownElapsedS)} of ${formatClock(totalEstimateS)}`}
-            min={0}
-            max={1000}
-            value={Math.round(shownFraction * 1000)}
-            style={{ "--pct": `${shownFraction * 100}%` } as React.CSSProperties}
-            onChange={(e) => setScrubFraction(Number(e.target.value) / 1000)}
-            onPointerUp={commitScrub}
-            onKeyUp={commitScrub}
-            onBlur={commitScrub}
-          />
-          </div>
-          <span className="player-bar-time">
-            {hasUnknownDurations ? "≈" : ""}
-            {formatClock(totalEstimateS)}
-          </span>
-        </div>
+        <SeekBar
+          elapsedS={elapsedEstimateS}
+          totalS={totalEstimateS}
+          hasUnknownDurations={hasUnknownDurations}
+          chunks={chunks}
+          chunkDurationsS={chunkDurationsS}
+          onSeekSentence={(id) => player.seekToSentence(id)}
+          layers={
+            <BufferLayers
+              chunks={chunks}
+              durations={chunkDurationsS}
+              isBlockSkipped={player.isBlockSkipped}
+              skipSignature={SKIP_TOGGLES.map(({ field }) => (doc[field] ? 1 : 0)).join("") + (skipCredits ? 1 : 0)}
+              getBufferedChunkIds={player.getBufferedChunkIds}
+              currentChunkIndex={currentChunkIndex}
+              offsetS={positionOffsetS}
+              speed={doc.speed}
+            />
+          }
+        />
       </div>
 
       <div className="player-bar-actions">
@@ -810,7 +762,7 @@ export function PlayerBar({ showRecenter = true }: { showRecenter?: boolean } = 
           </button>
         )}
 
-        <PlaybackSettings doc={doc} pendingSkip={pendingSkip} onToggleSkip={(f, v) => void toggleSkip(f, v)} />
+        <PlaybackSettings doc={doc} pendingSkip={pendingSkip} onToggleSkip={(f, v) => void toggleSkip(f, v)} skipError={skipError} />
 
         <button
           type="button"
@@ -822,26 +774,7 @@ export function PlayerBar({ showRecenter = true }: { showRecenter?: boolean } = 
           <IconExport />
         </button>
 
-        <div className="player-bar-volume">
-          <button
-            type="button"
-            className="player-bar-icon player-bar-mute"
-            aria-label={volume === 0 ? "Unmute" : "Mute"}
-            onClick={toggleMute}
-          >
-            {volume === 0 ? <IconVolumeMuted /> : <IconVolume />}
-          </button>
-          <input
-            type="range"
-            className="player-range player-bar-volume-slider"
-            aria-label="Volume"
-            min={0}
-            max={100}
-            value={Math.round(volume * 100)}
-            style={{ "--pct": `${volume * 100}%` } as React.CSSProperties}
-            onChange={(e) => setStoreVolume(Number(e.target.value) / 100)}
-          />
-        </div>
+        <VolumeControl volume={volume} onChange={setStoreVolume} />
       </div>
 
       {exportOpen && <ExportDialog onClose={() => setExportOpen(false)} />}

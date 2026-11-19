@@ -137,40 +137,23 @@
  * well-understood pattern already proven in this codebase, just applied
  * to the one case where MSE genuinely needs it instead of to every seek.
  *
- * `gap_before_ms` -- NOT currently rendered (correction, this unit's
- * -------------------------------------------------------------------
- * original assumption was wrong)
- * -----------------------------
- * The M10 plan called for baking `gap_before_ms` into the appended
- * segment as leading silence, and this file originally assumed M10.1 had
- * done exactly that. It hadn't: the landed M10.1 remux (`audio_store.py`,
- * `routers/audio.py`, commit `6e7b7bb`) is a pure `-c:a copy` container
- * change -- no silence, no gap, and the `.webm` route doesn't even
- * receive `gap_before_ms`. So there is currently NO pause before a
- * heading (or anywhere else `gap_before_ms` was nonzero) when playing
- * through this engine -- chunks butt together with zero gap, and
- * `mediaTimeline.ts` has no gap concept in its math at all as a result
- * (see that file's docstring).
+ * Only the full-reset path bumps `generation` (it is the only path that
+ * re-issues `onNeedChunk`); a free seek keeps in-flight deliveries valid.
+ * A free seek while paused records the target in `pendingStart` so the
+ * next `play()` starts there. `seekToChunk(id, off, { force: true })`
+ * forces the full reset even for a buffered chunk (live voice switch).
  *
- * This is a real, deliberately deferred feature, not a dropped one.
- * `appendChunk()` still accepts `gapBeforeMs` (cost of carrying an
- * unused parameter is one number; dropping it now would just mean
- * threading it back through every call site again for M10.3) but
- * currently ignores it -- ctxStart/duration are computed from the WHOLE
- * appended segment's duration, nothing subtracted.
- *
- * MSE cannot express a true timeline gap the way Web Audio's silent
- * `nextStart` advance could: a real gap in a `SourceBuffer` (buffered
- * ranges with a hole between them) STALLS playback when the playhead
- * reaches it (native `waiting`, same as a genuine underrun) rather than
- * pausing politely for a fixed, predictable duration -- so restoring this
- * needs either (a) baking real silence into the segment server-side, the
- * original M10.1 plan, which keeps this class unchanged, or (b) this
- * class appending a small synthesized silence segment of its own
- * immediately before a chunk with `gapBeforeMs > 0`, in
- * `_onSbUpdateEnd`'s append-done branch. Either way, restoring it is
- * data feeding into ALREADY-correct plumbing (`appendChunk`'s signature,
- * the append queue), not a design change.
+ * `gap_before_ms` -- rendered server-side as TRAILING silence
+ * -----------------------------------------------------------
+ * The `.webm` route (`audio_store.ensure_padded`, `chunk_pause`) bakes a
+ * pause into the END of every segment: a fixed baseline plus the NEXT played
+ * chunk's `gap_before_ms` (paragraph / heading gap). Trailing, so word timings
+ * (offset 0 = segment start) stay valid. This class needs no gap logic: each
+ * segment's `duration` is derived from what was appended (buffered end minus
+ * prior end), so it already includes the pause, and `appendChunk()`'s
+ * `gapBeforeMs` parameter is accepted but unused. (MSE can't express a true
+ * timeline gap -- a hole between buffered ranges stalls playback -- which is
+ * why the silence is part of the segment.)
  */
 
 import type { PlaybackState } from "../store/audio";
@@ -392,12 +375,10 @@ export class MediaElementEngine {
 
   /** Append a chunk's already-fetched WebM/Opus segment bytes, in
    * document order. The gap-before parameter is accepted (kept for API
-   * stability -- M10.3's caller already has `chunk.gap_before_ms` in
-   * hand) but currently UNUSED: the M10.1 backend doesn't bake gap
-   * silence into `data` (see the module docstring's "gap_before_ms"
-   * section for the full story and the restoration plan); `ctxStart`/
-   * `duration` are derived from the whole appended segment, nothing
-   * subtracted. If the engine is playing and waiting on exactly this
+   * stability) but UNUSED: the backend bakes the pause into the END of
+   * `data` (see the module docstring's "gap_before_ms" section);
+   * `ctxStart`/`duration` are derived from the whole appended segment,
+   * pause included. If the engine is playing and waiting on exactly this
    * chunk (the pending start/resume/seek target), playback starts from
    * it once the append completes. Otherwise it just becomes available
    * for later -- no other action needed, see the module docstring. */
@@ -469,8 +450,8 @@ export class MediaElementEngine {
     const sb = this.sourceBuffer;
     if (task?.kind === "append" && sb) {
       const newEndS = readBufferedEndS(sb.buffered);
-      // The WHOLE appended segment is this chunk's audio -- no gap to
-      // subtract (see the module docstring's "gap_before_ms" section).
+      // The WHOLE appended segment, trailing pause included, is this
+      // chunk's span (see the module docstring's "gap_before_ms" section).
       const durationS = Math.max(0, newEndS - this.priorEndS);
       const entry: TimelineEntry = {
         chunkId: task.chunkId,
@@ -640,29 +621,40 @@ export class MediaElementEngine {
     this._pump();
   }
 
-  /** Seeks to `chunkId`/`offsetS`. Two paths, see the module docstring's
+  /** `resetAndSeek` semantics: `seekToChunk(..., { force: true })` always
+   * takes the full-reset path even if `chunkId` is still buffered -- used
+   * for a live engine/voice switch, where the buffered audio is the OLD
+   * voice and must be replaced.
+   *
+   * Seeks to `chunkId`/`offsetS`. Two paths, see the module docstring's
    * "Seeking: free vs. a full reset" section:
    *  - still buffered (not evicted): free -- just move `currentTime`.
    *  - evicted, or never appended: full reset + `onNeedChunk`, mirroring
    *    `AudioEngine.seekToChunk`'s always-discard-and-rebuild model. */
-  seekToChunk(chunkId: string, offsetS: number): void {
-    this.generation++;
-    if (isBuffered(this.entries, chunkId)) {
+  seekToChunk(chunkId: string, offsetS: number, opts?: { force?: boolean }): void {
+    if (!opts?.force && isBuffered(this.entries, chunkId)) {
       const entry = this.entries.find((e) => e.chunkId === chunkId);
       if (entry && this.element) {
         this.element.currentTime = seekTargetTimeS(entry, offsetS);
       }
-      this.pendingStart = null;
-      this.lastKnown = { chunkId, offsetS };
+      // No generation bump here: nothing is re-requested, so fetches already
+      // in flight are still valid for this (untouched) buffer.
       if (this.isPlaying) {
+        this.pendingStart = null;
+        this.lastKnown = { chunkId, offsetS };
         this._playElement();
         this._setState("playing");
       } else {
+        // Paused: remember the target so a following `play()` starts here
+        // instead of falling back to the oldest buffered entry.
+        this.pendingStart = { chunkId, offsetS };
+        this.lastKnown = { chunkId, offsetS };
         this._setState("paused");
       }
       return;
     }
 
+    this.generation++;
     this._resetBuffer();
     this.pendingStart = { chunkId, offsetS };
     this.lastKnown = { chunkId, offsetS };

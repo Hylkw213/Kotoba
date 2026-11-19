@@ -60,8 +60,16 @@ function ensureSocketDir({ env, base, uid = process.getuid(), tmpDir = "/tmp" })
   return fallback;
 }
 
+function baseDir({ env, homeDir }) {
+  return env.XDG_DATA_HOME ? path.join(env.XDG_DATA_HOME, "kotoba") : path.join(homeDir, ".local", "share", "kotoba");
+}
+
+function logDir({ env, homeDir }) {
+  return path.join(baseDir({ env, homeDir }), "logs");
+}
+
 function resolvePaths({ env, homeDir, resourcesDir, dev = false, repoDir, uid, tmpDir }) {
-  const base = env.XDG_DATA_HOME ? path.join(env.XDG_DATA_HOME, "kotoba") : path.join(homeDir, ".local", "share", "kotoba");
+  const base = baseDir({ env, homeDir });
   const dataDir = path.join(base, "data");
   const modelsDir = path.join(base, "models");
   const runtimeDir = path.join(base, "runtime");
@@ -75,7 +83,7 @@ function resolvePaths({ env, homeDir, resourcesDir, dev = false, repoDir, uid, t
     dataDir,
     modelsDir,
     runtimeDir,
-    logDir: path.join(base, "logs"),
+    logDir: logDir({ env, homeDir }),
     pidFile: path.join(runtimeDir, "pids.json"),
   };
   if (dev) {
@@ -129,4 +137,4 @@ function firstNotOwned(dirs, uid) {
   return null;
 }
 
-module.exports = { ensureSocketDir, MAX_SOCKET_PATH_BYTES, resolvePaths, linkDevSource, firstNotOwned, PYTHON_PACKAGES };
+module.exports = { baseDir, logDir, ensureSocketDir, MAX_SOCKET_PATH_BYTES, resolvePaths, linkDevSource, firstNotOwned, PYTHON_PACKAGES };

@@ -230,3 +230,25 @@ async def test_sidecar_field_cache_avoids_reparsing_unchanged_sidecar(data_dir, 
         assert audio_store.status(chunk, "doc-cache", "kokoro", "v1", 1.0) == "ready"
 
     assert calls["n"] == 0
+
+
+async def test_rewrite_and_stale_removal_invalidate_cached_padded_files(data_dir):
+    from app.config import get_docs_dir
+
+    (get_docs_dir() / "doc-1").mkdir(parents=True, exist_ok=True)
+    args = dict(doc_id="doc-1", engine_id="kokoro", voice_id="af_heart", speed=1.0)
+    kw = dict(synth=_synth_response(1.0), words=[], timing_source="native")
+    await audio_store.write(chunk_id="c1", text_hash="h1", **args, **kw)
+    wpath = await audio_store.ensure_padded("doc-1", "kokoro", "af_heart", 1.0, "c1", "webm", 350)
+    assert wpath.exists()
+
+    # Rewrite (re-synthesis) drops the stale padded files.
+    await audio_store.write(chunk_id="c1", text_hash="h2", **args, **kw)
+    assert not wpath.exists()
+
+    # Stale-hash removal in status() drops it too.
+    wpath = await audio_store.ensure_padded("doc-1", "kokoro", "af_heart", 1.0, "c1", "webm", 350)
+    assert wpath.exists()
+    chunk = {"id": "c1", "text_hash": "h3"}
+    assert audio_store.status(chunk, "doc-1", "kokoro", "af_heart", 1.0) == "pending"
+    assert not wpath.exists()

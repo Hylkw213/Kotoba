@@ -1,12 +1,13 @@
 /** Saving the reading position (every 5 s while playing, on pause, on
- * unload, on leaving a document) and re-syncing it from the server when a
- * paused tab regains focus. */
+ * unload, on leaving a document) and re-syncing it -- from the server when a
+ * paused tab regains focus, from the `doc.position` event when the phone
+ * pushes one for the open document. */
 
 import { useEffect } from "react";
 import * as api from "../../api/client";
-import type { Document } from "../../api/types";
+import type { Document, DocPositionEvent } from "../../api/types";
 import { decodedChunks, useAudioStore } from "../../store/audio";
-import { useReaderStore } from "../../store/reader";
+import { isOwnPositionWrite, useReaderStore } from "../../store/reader";
 import { syncChapterForChunk } from "../chapterSync";
 import { getChunks, getDoc, getSentenceMap, isActivePlaybackState, type PlayerRuntime } from "../playerRuntime";
 import { chunkForSentence, offsetForSentenceInChunk } from "../textIndex";
@@ -55,6 +56,44 @@ export function persistPositionNow(
   );
 }
 
+/** Re-primes the engine at a saved position -- `position_offset_s` is an
+ * offset INTO THE SAVED SENTENCE'S CHUNK (the phone always sends the
+ * chunk's first sentence plus its within-chunk offset), so it is used as-is
+ * when > 0; only 0/null (the web saves 0 when its sentence and engine chunk
+ * disagree) falls back to the sentence's own start. Seeds the audio store
+ * too so the highlight/seek bar -- and any save before the Highlighter can
+ * name a sentence -- reflect the new spot. WITHOUT starting playback; a
+ * no-op while actively playing, or when the text/chunks aren't loaded. */
+export function applyPositionToRuntime(
+  rt: PlayerRuntime,
+  pos: { position_sentence_id: string | null; position_offset_s: number | null },
+): void {
+  if (!pos.position_sentence_id || !rt.engine) return;
+  if (isActivePlaybackState(useAudioStore.getState().playbackState)) return;
+  const chunk = chunkForSentence(getChunks(), pos.position_sentence_id);
+  if (!chunk) return;
+  let offset = pos.position_offset_s ?? 0;
+  if (!(offset > 0)) {
+    const sentence = getSentenceMap().get(pos.position_sentence_id);
+    offset = sentence
+      ? offsetForSentenceInChunk(
+          chunk,
+          { id: pos.position_sentence_id, charStart: sentence.char_start, charEnd: sentence.char_end },
+          decodedChunks.get(chunk.id)?.words,
+        )
+      : 0;
+  }
+  const cur = rt.engine.currentPosition();
+  if (cur && cur.chunkId === chunk.id && Math.abs(cur.offsetS - offset) < 0.5) return; // already there
+  useAudioStore.getState().setPosition(chunk.id, pos.position_sentence_id, null, offset);
+  useAudioStore.getState().setPositionOffset(offset);
+  rt.prefetcher?.resetDeliveryAnchor(chunk.id);
+  rt.lastPlayheadChunk = chunk.id;
+  rt.engine.seekToChunk(chunk.id, offset);
+  rt.prefetcher?.setPlayhead(chunk.id);
+  syncChapterForChunk(rt, chunk.id);
+}
+
 /** Re-fetches this doc's saved position from the server and, if it differs
  * from wherever the engine currently is, re-primes the seek target --
  * WITHOUT starting playback. Paired with the cross-tab lock: when another
@@ -73,26 +112,19 @@ export async function resyncPositionFromServer(rt: PlayerRuntime): Promise<void>
     return; // network hiccup -- the next visibilitychange retries
   }
   if (getDoc()?.id !== d.id) return; // doc switched while awaiting
-  if (isActivePlaybackState(useAudioStore.getState().playbackState)) return;
-  if (!fresh.position_sentence_id || !rt.engine) return;
-  const chunk = chunkForSentence(getChunks(), fresh.position_sentence_id);
-  if (!chunk) return;
-  const sentence = getSentenceMap().get(fresh.position_sentence_id);
-  const words = decodedChunks.get(chunk.id)?.words;
-  const offset = sentence
-    ? offsetForSentenceInChunk(
-        chunk,
-        { id: fresh.position_sentence_id, charStart: sentence.char_start, charEnd: sentence.char_end },
-        words,
-      )
-    : fresh.position_offset_s;
-  const cur = rt.engine.currentPosition();
-  if (cur && cur.chunkId === chunk.id && Math.abs(cur.offsetS - offset) < 0.5) return; // already there
-  rt.prefetcher?.resetDeliveryAnchor(chunk.id);
-  rt.lastPlayheadChunk = chunk.id;
-  rt.engine.seekToChunk(chunk.id, offset);
-  rt.prefetcher?.setPlayhead(chunk.id);
-  syncChapterForChunk(rt, chunk.id);
+  applyPositionToRuntime(rt, fresh);
+}
+
+/** A `doc.position` event for the open document (the phone pushed its
+ * position): re-prime the paused engine there, no extra GET. Ignored when it
+ * is the echo of this client's own save (`isOwnPositionWrite` -- applying it
+ * could jump the playhead, e.g. a pause at a chunk boundary saves offset 0),
+ * for another document, or while the doc's chunks aren't loaded. */
+export function applyRemotePosition(rt: PlayerRuntime, evt: DocPositionEvent): void {
+  if (getDoc()?.id !== evt.doc_id || !rt.engine) return;
+  if (useAudioStore.getState().docId !== evt.doc_id) return;
+  if (isOwnPositionWrite(evt.doc_id, evt.position_sentence_id, evt.position_offset_s)) return;
+  applyPositionToRuntime(rt, evt);
 }
 
 export function usePositionPersistence(rt: PlayerRuntime): void {
@@ -120,6 +152,16 @@ export function usePositionPersistence(rt: PlayerRuntime): void {
       window.removeEventListener("beforeunload", saveOnUnload);
       save();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [docId]);
+
+  // The phone moved this document's position: follow it while paused.
+  useEffect(() => {
+    if (!docId) return;
+    return useReaderStore.subscribe((state, prev) => {
+      const evt = state.lastDocPositionEvent;
+      if (evt && evt !== prev.lastDocPositionEvent) applyRemotePosition(rt, evt);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [docId]);
 

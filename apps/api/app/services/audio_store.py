@@ -6,13 +6,17 @@ Layout (per the plan's Storage section)::
 
     data/docs/<doc_id>/audio/<engine_id>/<voice_id>/<speed>/<chunk_id>.opus
     data/docs/<doc_id>/audio/<engine_id>/<voice_id>/<speed>/<chunk_id>.json
-    data/docs/<doc_id>/audio/<engine_id>/<voice_id>/<speed>/<chunk_id>.webm  (on demand)
+    data/docs/<doc_id>/audio/<engine_id>/<voice_id>/<speed>/<chunk_id>.pad<ms>.webm  (on demand)
+    data/docs/<doc_id>/audio/<engine_id>/<voice_id>/<speed>/<chunk_id>.pad<ms>.opus  (on demand)
 
 `speed` is the string produced by `speed_key()` (e.g. ``"1.0"``, ``"1.5"``).
-The `.webm` file is a lazy `-c:a copy` remux of `.opus`, produced by
-`ensure_webm()` the first time MediaSource playback (M10) requests a chunk
-and cached beside it from then on -- `.opus` remains the file every engine
-actually writes and what `export.py`/the desktop player read.
+The `.pad<ms>.webm` / `.pad<ms>.opus` files are what continuous playback
+(desktop MediaSource, phone) is served: the chunk's `.opus` re-encoded with
+`<ms>` of trailing silence (`chunk_pause.tail_pause_ms`), produced by
+`ensure_padded()` on first request and cached beside it from then on. The pad
+is in the name so a changed gap/constant can never serve stale padding.
+`.opus` remains the file every engine actually writes and what `export.py`
+reads; the word-timing `.json` is never padded.
 The sidecar JSON is the exact shape `GET .../audio/{chunk_id}.json` returns
 (see the pinned M3 API contract) plus the internal `text_hash`, so a stale
 cache (source re-extracted, chunk text/hash changed) can be detected without
@@ -39,16 +43,18 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import io
 import json
 import os
 import uuid
+import wave
 from pathlib import Path
 from typing import Any, Literal
 
 import aiosqlite
 
 from app.config import get_docs_dir, get_opus_bitrate
-from app.services import chunk_store
+from app.services import chunk_store, shutdown
 from app.engine_schemas import SynthesizeResponse
 
 FileStatus = Literal["ready", "pending"]
@@ -84,11 +90,20 @@ def json_path(doc_id: str, engine_id: str, voice_id: str, speed: float, chunk_id
     return chunk_audio_dir(doc_id, engine_id, voice_id, speed) / f"{chunk_id}.json"
 
 
-def webm_path(doc_id: str, engine_id: str, voice_id: str, speed: float, chunk_id: str) -> Path:
-    """The on-demand WebM/Opus remux of `opus_path(...)`, cached beside it
-    -- see `ensure_webm()`. Not written by `write()` itself; MediaSource playback (M10) is the only reader, `.opus`
-    remains what `export.py` and the desktop player use."""
-    return chunk_audio_dir(doc_id, engine_id, voice_id, speed) / f"{chunk_id}.webm"
+def padded_path(
+    doc_id: str, engine_id: str, voice_id: str, speed: float, chunk_id: str, ext: Literal["webm", "opus"], pad_ms: int
+) -> Path:
+    """The `.opus` re-encoded with `pad_ms` of trailing silence, as `ext`."""
+    return chunk_audio_dir(doc_id, engine_id, voice_id, speed) / f"{chunk_id}.pad{pad_ms}.{ext}"
+
+
+def _unlink_derived(opath: Path) -> None:
+    """Drops every on-demand file derived from this `.opus` (padded
+    `.webm`/`.opus`, and the unpadded `.webm` older versions wrote)."""
+    stem = opath.name[: -len(opath.suffix)]
+    opath.with_suffix(".webm").unlink(missing_ok=True)
+    for f in opath.parent.glob(f"{stem}.pad*"):
+        f.unlink(missing_ok=True)
 
 
 # -- ffmpeg helpers -------------------------------------------------------
@@ -105,8 +120,12 @@ async def _run_ffmpeg(args: list[str], input_bytes: bytes) -> bytes:
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        start_new_session=True,  # don't take the api's group SIGTERM (see shutdown.py)
     )
-    stdout, stderr = await proc.communicate(input=input_bytes)
+    try:
+        stdout, stderr = await proc.communicate(input=input_bytes)
+    finally:
+        await shutdown.kill_and_reap(proc)
     if proc.returncode != 0:
         raise RuntimeError(f"ffmpeg failed (exit {proc.returncode}): {stderr.decode(errors='replace')}")
     return stdout
@@ -128,19 +147,19 @@ async def encode_wav_to_opus(wav_bytes: bytes, bitrate: str | None = None) -> by
     )
 
 
-async def remux_opus_to_webm_file(opus_bytes: bytes, out_path: Path) -> None:
-    """Rewraps Ogg/Opus bytes into a WebM/Opus container at `out_path` --
-    `-c:a copy`, so the Opus packets themselves are untouched (a container
-    remux, not a re-encode: MediaSource (M10) accepts WebM but not Ogg).
+async def pad_opus_to_file(opus_bytes: bytes, out_path: Path, pad_ms: int, container: Literal["webm", "ogg"]) -> None:
+    """Re-encodes Ogg/Opus bytes to Opus in `container` at `out_path` with
+    `pad_ms` of silence appended (`apad`), at the same bitrate/format
+    `encode_wav_to_opus` produces. (A re-encode, not a `-c:a copy` remux, since
+    the silence has to be part of the stream.)
 
     Writes to a real (seekable) file rather than returning bytes through
     `pipe:1` like the other ffmpeg helpers here: the Matroska/WebM muxer
     only backpatches the Segment's Duration element -- what `ffprobe`
     reports as `format.duration` -- by seeking back into output it has
     already written, which a pipe can't do. Piped WebM output is a valid,
-    playable file, just one with no reported duration; writing straight to
-    `out_path` (`ensure_webm`'s already-unique `.tmp` path) keeps this a
-    true `-c:a copy` remux while also getting a correct duration for free."""
+    playable file, just one with no reported duration; `out_path` is
+    `ensure_padded`'s already-unique `.tmp` path."""
     proc = await asyncio.create_subprocess_exec(
         "ffmpeg",
         "-hide_banner",
@@ -148,16 +167,57 @@ async def remux_opus_to_webm_file(opus_bytes: bytes, out_path: Path) -> None:
         "error",
         "-y",
         "-i", "pipe:0",
-        "-c:a", "copy",
-        "-f", "webm",
+        "-af", f"apad=pad_dur={pad_ms / 1000:.3f}",
+        "-c:a", "libopus",
+        "-b:a", get_opus_bitrate(),
+        "-ac", "1",
+        "-ar", "24000",
+        "-f", container,
         str(out_path),
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.PIPE,
+        start_new_session=True,
     )
-    _, stderr = await proc.communicate(input=opus_bytes)
+    try:
+        _, stderr = await proc.communicate(input=opus_bytes)
+    finally:
+        await shutdown.kill_and_reap(proc)
     if proc.returncode != 0:
         raise RuntimeError(f"ffmpeg failed (exit {proc.returncode}): {stderr.decode(errors='replace')}")
+
+
+# -- silent chunks ---------------------------------------------------------
+
+SILENT_CHUNK_S = 0.4
+_SILENT_SAMPLE_RATE = 24000
+
+
+def has_speakable_text(text: str | None) -> bool:
+    """False for text an engine can't say (blank, or no letter/digit at
+    all, e.g. an EPUB scene break `* * *`): such a chunk is never sent to
+    the engine (it 400s) but completed with `silent_synth()`."""
+    return any(c.isalnum() for c in (text or ""))
+
+
+def silent_synth() -> SynthesizeResponse:
+    """A `SILENT_CHUNK_S` clip of silence shaped like an engine response
+    (no words, `timing_source="none"`), so it flows through `write()`."""
+    n = int(_SILENT_SAMPLE_RATE * SILENT_CHUNK_S)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(_SILENT_SAMPLE_RATE)
+        w.writeframes(b"\x00\x00" * n)
+    return SynthesizeResponse(
+        sample_rate=_SILENT_SAMPLE_RATE,
+        duration_s=SILENT_CHUNK_S,
+        audio_wav_b64=base64.b64encode(buf.getvalue()).decode("ascii"),
+        words=[],
+        timing_source="none",
+        meta={"gen_time_s": 0.0, "retries": 0, "degraded": False},
+    )
 
 
 # -- write / status --------------------------------------------------------
@@ -217,6 +277,9 @@ async def write(
     tmp_jpath = jpath.with_suffix(".json.tmp")
     tmp_opath.write_bytes(opus_bytes)
     tmp_jpath.write_text(json.dumps(sidecar), encoding="utf-8")
+    # Drop the stale padded files of the previous `.opus` before swapping
+    # in the new one (ensure_padded regenerates them lazily).
+    _unlink_derived(opath)
     tmp_opath.replace(opath)
     tmp_jpath.replace(jpath)
     return opath
@@ -377,15 +440,20 @@ def read_sidecar(doc_id: str, engine_id: str, voice_id: str, speed: float, chunk
 
 def _remove_pair(opath: Path, jpath: Path) -> None:
     opath.unlink(missing_ok=True)
+    # The lazy padded files derived from this `.opus` are now stale too.
+    _unlink_derived(opath)
     jpath.unlink(missing_ok=True)
 
 
-async def ensure_webm(doc_id: str, engine_id: str, voice_id: str, speed: float, chunk_id: str) -> Path:
-    """Returns the `.webm` remux of this chunk's already-`ready` `.opus`,
-    producing it on first request and serving the cached file thereafter.
-    Caller must have already confirmed `status(...) == "ready"` (i.e. the
-    `.opus`/`.json` pair exists and is current) -- this never (re)derives
-    base audio itself, it only rewraps it.
+async def ensure_padded(
+    doc_id: str, engine_id: str, voice_id: str, speed: float, chunk_id: str,
+    ext: Literal["webm", "opus"], pad_ms: int,
+) -> Path:
+    """Returns this chunk's already-`ready` `.opus` re-encoded with `pad_ms`
+    of trailing silence (as WebM/Opus for MediaSource, or Ogg/Opus), producing
+    it on first request and serving the cached file thereafter. Caller must
+    have already confirmed `status(...) == "ready"` (i.e. the `.opus`/`.json`
+    pair exists and is current) -- this never (re)derives base audio itself.
 
     Written atomically via a per-call-unique `.tmp` name (unlike `write()`'s
     fixed `.tmp` name, which is safe there because it runs serially per
@@ -395,15 +463,20 @@ async def ensure_webm(doc_id: str, engine_id: str, voice_id: str, speed: float, 
     to interleave writes into the same tmp file) so a concurrent reader can
     never observe a half-written file, and two racing producers each
     finish with a byte-identical, individually-valid rename."""
-    wpath = webm_path(doc_id, engine_id, voice_id, speed, chunk_id)
-    if wpath.exists():
-        return wpath
+    ppath = padded_path(doc_id, engine_id, voice_id, speed, chunk_id, ext, pad_ms)
+    if ppath.exists():
+        return ppath
     opath = opus_path(doc_id, engine_id, voice_id, speed, chunk_id)
     opus_bytes = opath.read_bytes()
-    tmp_wpath = wpath.with_name(f"{wpath.name}.{uuid.uuid4().hex}.tmp")
-    await remux_opus_to_webm_file(opus_bytes, tmp_wpath)
-    tmp_wpath.replace(wpath)
-    return wpath
+    tmp_ppath = ppath.with_name(f"{ppath.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        await pad_opus_to_file(opus_bytes, tmp_ppath, pad_ms, "webm" if ext == "webm" else "ogg")
+        tmp_ppath.replace(ppath)
+    finally:
+        tmp_ppath.unlink(missing_ok=True)
+    # The unpadded `.webm` older versions cached is never served now.
+    opath.with_suffix(".webm").unlink(missing_ok=True)
+    return ppath
 
 
 # -- chunk_audio table -------------------------------------------------

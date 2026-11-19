@@ -122,7 +122,13 @@ CREATE TABLE IF NOT EXISTS documents (
     -- -- there's nothing to show once a doc leaves `extracting`. See
     -- app/db.py's SCHEMA_VERSION 15 migration.
     extract_stage TEXT,
-    extract_pct REAL
+    extract_pct REAL,
+    -- Last time this document's chunk audio was served, synthesized into or
+    -- exported (UTC isoformat, bumped at most once a minute) -- the clock
+    -- for app/services/audio_retention.py's auto-cleanup. NULL = no audio
+    -- (or not yet backfilled at startup). See db.py's SCHEMA_VERSION 19
+    -- migration and docs/audio-retention-plan.md.
+    audio_last_used_at TEXT
 );
 
 -- Per-(engine, voice, speed) synthesis status for each chunk. Unused until
@@ -158,7 +164,10 @@ CREATE TABLE IF NOT EXISTS jobs (
     -- as JSON -- richer than `progress`/`message` (stage, done/total unit
     -- counts, current rate, ETA). `progress`/`message` are kept as-is for
     -- older readers; added in SCHEMA_VERSION 2, see app/db.py.
-    progress_json TEXT
+    progress_json TEXT,
+    -- Export jobs: when the phone confirmed it saved the file
+    -- (`POST /api/exports/{id}/delivered`). NULL = not delivered.
+    delivered_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_jobs_doc_id ON jobs (doc_id);
@@ -224,7 +233,13 @@ CREATE TABLE IF NOT EXISTS settings (
     -- GLOBAL (not per-document): 1 = photo-credit blocks ("credit" kind) are
     -- skipped by playback, synthesis and export. See db.py's SCHEMA_VERSION 18
     -- migration.
-    skip_credits INTEGER NOT NULL DEFAULT 1
+    skip_credits INTEGER NOT NULL DEFAULT 1,
+    -- GLOBAL audio retention (see app/services/audio_retention.py): 1 = never
+    -- auto-delete synthesized audio / delivered exports. Otherwise chunk
+    -- audio unused for `audio_retention_days` days is removed. See db.py's
+    -- SCHEMA_VERSION 19 migration.
+    keep_synthesized_audio INTEGER NOT NULL DEFAULT 0,
+    audio_retention_days INTEGER NOT NULL DEFAULT 7
 );
 
 INSERT OR IGNORE INTO settings (id) VALUES (1);

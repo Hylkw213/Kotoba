@@ -17,6 +17,7 @@ import type {
   PositionUpdate,
   Settings,
   SettingsUpdate,
+  StorageAudio,
   SynthesisPriorityResponse,
   SynthesisProgress,
 } from "./types";
@@ -388,4 +389,13 @@ export function reorderGeneration(docIds: string[]): Promise<GenerationState> {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ doc_ids: docIds }),
   });
+}
+
+export function getStorageAudio(): Promise<StorageAudio> {
+  return request<StorageAudio>("/api/storage/audio");
+}
+
+/** 409 (ApiError.status) while the doc is playing. */
+export async function deleteDocAudio(docId: string): Promise<void> {
+  await request<void>(`/api/docs/${encodeURIComponent(docId)}/audio`, { method: "DELETE" });
 }

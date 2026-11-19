@@ -65,7 +65,7 @@ export function ensurePrefetcherForSettings(rt: PlayerRuntime, d: Document): voi
     rt.lastPlayheadChunk = null;
     // A genuine engine/voice switch always restarts this chunk from its
     // beginning -- see the docstring above.
-    rt.engine?.seekToChunk(startChunkId, 0);
+    rt.engine?.seekToChunk(startChunkId, 0, { force: true });
   }
 
   if (!startChunkId) return;

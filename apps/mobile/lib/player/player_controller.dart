@@ -1,0 +1,491 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+
+import '../protocol/models.dart';
+import '../storage/download.dart';
+import 'audio_backend.dart';
+import 'logic/stream_plan.dart';
+import 'stream_backend.dart';
+import 'logic/left_off.dart';
+import 'logic/position_guard.dart';
+import 'logic/sleep_timer.dart';
+import 'logic/sync_decision.dart';
+import 'logic/timeline_map.dart';
+import 'player_store.dart';
+import 'read_along_model.dart';
+import 'text_source.dart';
+
+const speedSteps = <double>[0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5];
+const skipInterval = Duration(seconds: 30);
+
+/// "Continue from desktop position?" offer.
+class DesktopOffer {
+  const DesktopOffer(this.ms, this.chapterTitle, {this.newer = false});
+  final int ms;
+  final String? chapterTitle;
+
+  /// The desktop position is more recent than the phone's saved one.
+  final bool newer;
+}
+
+/// Everything about one loaded book: playback, persistence, sleep timer and
+/// desktop position sync. UI and the media session both drive this.
+class PlayerController extends ChangeNotifier {
+  PlayerController({
+    required this.download,
+    required this.backend,
+    required this.store,
+    this.timeline,
+    this.syncer,
+    this.fetchDoc,
+    this.knownDoc,
+    TextSource? textSource,
+    DateTime Function()? now,
+    this.saveEvery = const Duration(seconds: 5),
+  }) : _now = now ?? DateTime.now {
+    final t = timeline;
+    map = t == null ? null : TimelineMap(t);
+    if (textSource != null) {
+      readAlong = ReadAlongModel(
+        textSource,
+        onlyTimelineChunks: backend is! StreamingAudioBackend,
+      );
+    }
+  }
+
+  final Download download;
+  final AudioBackend backend;
+  final PlayerStore store;
+  final Timeline? timeline;
+  final PositionSyncer? syncer;
+
+  /// Fetches the desktop's view of this document (null when offline).
+  final Future<DocSummary?> Function()? fetchDoc;
+
+  /// The desktop's latest view of this document (what it was opened with,
+  /// refreshed by [fetchDoc]); the mini player shows its progress while the
+  /// book is still connecting.
+  DocSummary? knownDoc;
+  final Duration saveEvery;
+  final DateTime Function() _now;
+  TimelineMap? map;
+
+  /// The book text shown under the player (null: no text source).
+  ReadAlongModel? readAlong;
+
+  int positionMs = 0;
+
+  /// The position worth saving: [positionMs] minus any sample the jump filter
+  /// took for a glitch (a player reporting a neighbouring chunk's position
+  /// for a few events). Seeks and restores set it directly.
+  int _savableMs = 0;
+  final _saveGuard = PositionJumpFilter();
+  int durationMs = 0;
+  bool playing = false;
+  BackendState state = BackendState.idle;
+  double speed = 1.0;
+  String? error;
+  DesktopOffer? offer;
+
+  /// Where the book was when it opened at a restored position (null when it
+  /// started from the beginning). Drives the "You left off at" line and the
+  /// seek-bar marker; cleared once the user moves away from it.
+  int? leftOffMs;
+  SleepTimerState sleep = const SleepTimerState.off();
+  Duration? sleepRemaining;
+
+  final _subs = <StreamSubscription<dynamic>>[];
+  Timer? _saveTimer;
+  Timer? _sleepTimer;
+  int _lastChapter = -1;
+  int _lastNotifiedMs = -1000;
+  double _volume = 1.0;
+  bool _closed = false;
+
+  /// True once the user has played or sought. Until then the position is just
+  /// where the book opened, and is neither saved locally nor pushed to the
+  /// desktop (opening a book must never overwrite the real position).
+  bool _userMoved = false;
+
+  /// Plays chunk audio streamed from the desktop (no export involved).
+  bool get isStream => backend is StreamingAudioBackend;
+  StreamStatus streamStatus = StreamStatus.ok;
+  String? get streamMessage => streamStatusMessage(streamStatus);
+
+  bool get hasChapters => map?.hasChapters ?? false;
+  bool get canSync => map?.hasSegments ?? false;
+  List<TimelineChapter> get chapters => map?.chapters ?? const [];
+  int get chapterIndex => map?.chapterIndexAt(positionMs) ?? -1;
+  String? get chapterTitle => map?.chapterTitleAt(positionMs);
+  bool get loading =>
+      state == BackendState.loading || state == BackendState.idle;
+
+  @override
+  void notifyListeners() {
+    if (!_closed) super.notifyListeners();
+  }
+
+  Future<void> init() async {
+    unawaited(readAlong?.load(map));
+    _subs
+      ..add(backend.positionStream.listen(_onPosition))
+      ..add(backend.playingStream.listen(_onPlaying))
+      ..add(backend.stateStream.listen(_onState));
+    final sb = backend;
+    if (sb is StreamingAudioBackend) return _initStream(sb);
+    try {
+      final d = await backend.load(download.path);
+      durationMs = d?.inMilliseconds ?? timeline?.durationMs ?? 0;
+    } catch (e) {
+      error = 'Could not open ${download.filename}: $e';
+      notifyListeners();
+      return;
+    }
+    speed = store.speed(download.exportId);
+    await backend.setSpeed(speed);
+    final saved = store.position(download.exportId);
+    var localMs = 0;
+    if (saved != null) {
+      localMs = saved.ms;
+      if (durationMs > 0 && localMs >= durationMs - 1000) localMs = 0;
+    }
+    DocSummary? doc;
+    try {
+      doc = await fetchDoc?.call().timeout(const Duration(seconds: 4));
+    } catch (_) {}
+    if (_closed) return;
+    if (doc != null) knownDoc = doc;
+    final fromDesktop = desktopStartMs(
+      map: map,
+      doc: doc,
+      localMs: localMs,
+      localUpdatedAt: saved?.updatedAt,
+    );
+    var ms = fromDesktop ?? localMs;
+    if (durationMs > 0 && ms > durationMs) ms = durationMs;
+    positionMs = ms;
+    _resetSavable();
+    if (ms > 0) {
+      // Not a user move: nothing is saved or pushed until they play/seek.
+      await backend.seek(Duration(milliseconds: ms));
+      leftOffMs = ms;
+    }
+    _lastChapter = chapterIndex;
+    notifyListeners();
+    _checkDesktop(doc);
+  }
+
+  /// Streaming start: open the book, then begin at the desktop's position.
+  Future<void> _initStream(StreamingAudioBackend sb) async {
+    _subs
+      ..add(
+        sb.statusStream.listen((s) {
+          if (_closed) return;
+          streamStatus = s;
+          notifyListeners();
+        }),
+      )
+      ..add(
+        sb.timelineStream.listen((_) {
+          if (_closed) return;
+          map = TimelineMap(sb.timeline);
+          durationMs = sb.timeline.durationMs;
+          notifyListeners();
+        }),
+      );
+    try {
+      final d = await backend.load(download.path);
+      durationMs = d?.inMilliseconds ?? 0;
+    } catch (e) {
+      error = e is ApiException
+          ? 'Could not stream this book (${e.status}).'
+          : 'Could not reach your computer to stream this book.';
+      notifyListeners();
+      return;
+    }
+    final m = map = TimelineMap(sb.timeline);
+    speed = store.speed(download.exportId);
+    await backend.setSpeed(speed);
+    DocSummary? doc;
+    try {
+      doc = await fetchDoc?.call();
+    } catch (_) {}
+    if (doc != null) knownDoc = doc;
+    final saved = store.position(download.exportId);
+    final ms = streamStartMs(
+      m,
+      doc,
+      localMs: saved?.ms,
+      localUpdatedAt: saved?.updatedAt,
+    );
+    positionMs = ms;
+    _resetSavable();
+    if (ms > 0) leftOffMs = ms;
+    await backend.seek(Duration(milliseconds: ms));
+    notifyListeners();
+  }
+
+  // ---- backend events -------------------------------------------------
+
+  void _onPosition(Duration d) {
+    if (_closed) return;
+    final prev = positionMs;
+    positionMs = d.inMilliseconds;
+    if (_saveGuard.accept(positionMs, DateTime.now().millisecondsSinceEpoch)) {
+      _savableMs = positionMs;
+    }
+    _afterPositionChange();
+    // The player reports every frame; the UI only needs ~10 updates a second
+    // (seeks and jumps always get through).
+    final delta = positionMs - prev;
+    if (delta < 0 || delta >= 100) _lastNotifiedMs = positionMs;
+    if (delta < 0 || delta >= 100 || positionMs - _lastNotifiedMs >= 100) {
+      _lastNotifiedMs = positionMs;
+      notifyListeners();
+    }
+  }
+
+  /// "Chapter · h:mm:ss" of the restored position, null when not showing.
+  String? get leftOffLabel =>
+      leftOffMs == null ? null : whereLabel(leftOffMs!, map);
+
+  void _afterPositionChange({bool userSeek = false}) {
+    final lo = leftOffMs;
+    // Stray position events before playback starts must not clear the marker.
+    if (lo != null &&
+        (playing || userSeek) &&
+        !markerStillRelevant(markerMs: lo, positionMs: positionMs)) {
+      leftOffMs = null;
+    }
+    final c = chapterIndex;
+    if (c != _lastChapter) {
+      final had = _lastChapter != -1;
+      _lastChapter = c;
+      if (had) _pushPosition();
+    }
+  }
+
+  void _onPlaying(bool p) {
+    if (_closed || p == playing) return;
+    playing = p;
+    if (p) {
+      _userMoved = true;
+      _saveTimer ??= Timer.periodic(saveEvery, (_) => _savePosition());
+    } else {
+      _saveTimer?.cancel();
+      _saveTimer = null;
+      _savePosition();
+      _pushPosition();
+    }
+    notifyListeners();
+  }
+
+  void _onState(BackendState s) {
+    if (_closed) return;
+    state = s;
+    if (s == BackendState.completed) {
+      _savePosition();
+      _pushPosition();
+    }
+    notifyListeners();
+  }
+
+  // ---- transport ------------------------------------------------------
+
+  Future<void> play() async {
+    if (state == BackendState.completed) await seekTo(0);
+    await backend.play();
+  }
+
+  Future<void> pause() => backend.pause();
+
+  Future<void> togglePlay() => playing ? pause() : play();
+
+  Future<void> seekTo(int ms) async {
+    final max = durationMs > 0 ? durationMs : ms;
+    positionMs = ms.clamp(0, max);
+    _resetSavable();
+    _userMoved = true;
+    await backend.seek(Duration(milliseconds: positionMs));
+    _afterPositionChange(userSeek: true);
+    notifyListeners();
+  }
+
+  Future<void> skipBy(Duration d) => seekTo(positionMs + d.inMilliseconds);
+  Future<void> forward() => skipBy(skipInterval);
+  Future<void> rewind() => skipBy(-skipInterval);
+
+  Future<void> nextChapter() async {
+    final t = map?.nextChapterStartMs(positionMs);
+    if (t != null) await seekTo(t);
+  }
+
+  Future<void> previousChapter() async {
+    final t = map?.previousChapterStartMs(positionMs);
+    if (t != null) await seekTo(t);
+  }
+
+  Future<void> jumpToChapter(int i) async {
+    if (i < 0 || i >= chapters.length) return;
+    await seekTo(chapters[i].startMs);
+  }
+
+  Future<void> setSpeed(double v) async {
+    speed = v;
+    await backend.setSpeed(v);
+    await store.saveSpeed(download.exportId, v);
+    notifyListeners();
+  }
+
+  // ---- desktop offer --------------------------------------------------
+
+  void _checkDesktop(DocSummary? doc) {
+    final m = map;
+    if (m == null || isStream) return;
+    if (_closed || doc == null || doc.positionSentenceId == null) return;
+    final p = desktopPoint(
+      map: m,
+      doc: doc,
+      localMs: positionMs,
+      localUpdatedAt: store.position(download.exportId)?.updatedAt,
+    );
+    if (p != null) {
+      offer = DesktopOffer(p.ms, p.chapterTitle, newer: p.newer);
+      notifyListeners();
+    }
+  }
+
+  Future<void> acceptOffer() async {
+    final o = offer;
+    offer = null;
+    if (o != null) await seekTo(o.ms);
+    notifyListeners();
+  }
+
+  void dismissOffer() {
+    offer = null;
+    notifyListeners();
+  }
+
+  // ---- persistence + sync --------------------------------------------
+
+  void _resetSavable() {
+    _savableMs = positionMs;
+    _saveGuard.reset(positionMs, DateTime.now().millisecondsSinceEpoch);
+  }
+
+  void _savePosition() {
+    if (!_userMoved || (_closed && positionMs == 0)) return;
+    unawaited(store.savePosition(download.exportId, _savableMs, _now()));
+  }
+
+  void _pushPosition() {
+    final m = map, s = syncer;
+    if (m == null || s == null || !_userMoved) return;
+    final hit = m.locate(_savableMs);
+    if (hit == null) return;
+    unawaited(
+      s.push(
+        PendingPosition(
+          docId: download.docId,
+          sentenceId: hit.segment.sentenceId,
+          offsetS: math.max(0, _savableMs - hit.segment.startMs) / 1000,
+          atMs: _now().millisecondsSinceEpoch,
+        ),
+      ),
+    );
+  }
+
+  /// App went to the background: persist and push now.
+  void onBackground() {
+    _savePosition();
+    _pushPosition();
+  }
+
+  // ---- sleep timer ----------------------------------------------------
+
+  void setSleepAfter(Duration d) =>
+      _startSleep(SleepTimerState.after(d, _now()));
+
+  void setSleepEndOfChapter() {
+    final end = map?.chapterEndMsAt(positionMs);
+    if (end == null) return;
+    _startSleep(SleepTimerState.endOfChapter(end));
+  }
+
+  void _startSleep(SleepTimerState s) {
+    sleep = s;
+    _sleepTimer?.cancel();
+    _sleepTimer = Timer.periodic(
+      const Duration(milliseconds: 250),
+      (_) => _sleepTick(),
+    );
+    _sleepTick();
+  }
+
+  void cancelSleep() {
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    sleep = const SleepTimerState.off();
+    sleepRemaining = null;
+    _setVolume(1.0);
+    notifyListeners();
+  }
+
+  void _sleepTick() {
+    if (_closed) return;
+    final t = sleep.tick(now: _now(), positionMs: positionMs, speed: speed);
+    if (t.expired) {
+      _sleepTimer?.cancel();
+      _sleepTimer = null;
+      sleep = const SleepTimerState.off();
+      sleepRemaining = null;
+      unawaited(pause().then((_) => _setVolume(1.0)));
+      notifyListeners();
+      return;
+    }
+    _setVolume(t.volume);
+    final before = sleepRemaining?.inSeconds;
+    sleepRemaining = t.remaining;
+    if (before != t.remaining?.inSeconds) notifyListeners();
+  }
+
+  void _setVolume(double v) {
+    if ((v - _volume).abs() < 0.01 && v != 1.0 && v != 0.0) return;
+    if (v == _volume) return;
+    _volume = v;
+    unawaited(backend.setVolume(v));
+  }
+
+  // ---- lifecycle ------------------------------------------------------
+
+  /// Saves, pushes the final position and releases the engine.
+  Future<void> close() async {
+    if (_closed) return;
+    _savePosition();
+    _pushPosition();
+    _closed = true;
+    _saveTimer?.cancel();
+    _sleepTimer?.cancel();
+    for (final s in _subs) {
+      await s.cancel();
+    }
+    try {
+      await backend.pause();
+      await backend.dispose();
+    } catch (_) {}
+    readAlong?.dispose();
+    dispose();
+  }
+
+  @override
+  void dispose() {
+    if (!_closed) {
+      unawaited(close());
+      return;
+    }
+    super.dispose();
+  }
+}

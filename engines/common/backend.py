@@ -32,6 +32,15 @@ class VoiceManagementError(Exception):
         self.detail = detail
 
 
+class UnknownVoiceError(VoiceManagementError):
+    """A synthesis request named a voice the engine doesn't have. Backends
+    raise this from `prepare`/`synth_prepared`; `server.py` returns 404
+    instead of a generic 500."""
+
+    def __init__(self, voice_id: str) -> None:
+        super().__init__(404, f"unknown voice {voice_id!r}")
+
+
 @dataclass
 class PreparedSynth:
     """Everything a synthesis request needs that can be computed *without*

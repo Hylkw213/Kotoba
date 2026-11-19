@@ -78,3 +78,9 @@ def test_clean_box_text_full_pipeline():
     assert "paragraph" in result
     assert "[1]" not in result
     assert "https://" not in result
+
+
+def test_strip_urls_keeps_trailing_punctuation():
+    assert clean.strip_urls("See https://x.org/a. Next") == "See . Next"
+    assert clean.strip_urls("(see https://x.org/a), ok") == "(see ), ok"
+    assert clean.strip_urls("go https://x.org/a?q=1;") == "go ;"

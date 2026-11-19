@@ -233,6 +233,19 @@ export interface CoverReadyEvent {
   doc_id: string;
 }
 
+/** Published on the global topic after every `PUT /api/docs/{id}/position`
+ * (the phone companion's, and the desktop's own -- which echoes back). The
+ * library card patches these fields in place; see `onDocPosition` in
+ * `store/reader.ts`. */
+export interface DocPositionEvent {
+  doc_id: string;
+  position_sentence_id: string | null;
+  position_offset_s: number;
+  reading_progress: number | null;
+  finished: boolean;
+  last_active_at: string | null;
+}
+
 // ---- M3: audio / engines (see the pinned M3 API contract) ----
 
 export type TimingSource = "native" | "interpolated" | "none";
@@ -255,6 +268,9 @@ export interface ChunkAudioMeta {
   voice_id: string;
   speed: number;
   duration_s: number;
+  /** Length of the audio the `.webm`/`.opus` routes serve: `duration_s` plus
+   * the trailing chunk pause. Absent on older servers. */
+  playback_duration_s?: number;
   timing_source: TimingSource;
   words: WordTiming[];
   text_hash: string;
@@ -486,6 +502,12 @@ export interface Settings {
   /** GLOBAL (not per-document): don't read photo-credit lines ("credit"
    * blocks). Live like `gpu_mode`; absent/true = on (the default). */
   skip_credits?: boolean;
+  /** GLOBAL: keep synthesized audio on this computer forever (nothing is
+   * auto-deleted). Default false. See `docs/audio-retention-plan.md`. */
+  keep_synthesized_audio?: boolean;
+  /** Days of non-use before audio is removed (1-365, default 7); only
+   * used while `keep_synthesized_audio` is false. */
+  audio_retention_days?: number;
 }
 
 export interface SettingsUpdate {
@@ -504,6 +526,42 @@ export interface SettingsUpdate {
    * library_folder_path` above). */
   library_folder_path?: string | null;
   default_ephemeral?: boolean | null;
+  keep_synthesized_audio?: boolean | null;
+  audio_retention_days?: number | null;
+}
+
+// ---- Audio storage (`GET /api/storage/audio`) ----
+export interface StorageVoice {
+  engine_id: string;
+  voice_id: string;
+  chunks_ready: number;
+  chunks_total: number;
+  bytes: number;
+}
+
+export interface StorageExport {
+  job_id: string;
+  format: string;
+  bytes: number;
+}
+
+export interface StorageDoc {
+  doc_id: string;
+  title: string;
+  total_bytes: number;
+  audio_bytes: number;
+  exports_bytes: number;
+  last_used_at: string | null;
+  expires_at: string | null;
+  voices: StorageVoice[];
+  exports: StorageExport[];
+}
+
+export interface StorageAudio {
+  total_bytes: number;
+  keep_synthesized_audio: boolean;
+  audio_retention_days: number;
+  docs: StorageDoc[];
 }
 
 // ---- Library folder auto-import ("sync") ----

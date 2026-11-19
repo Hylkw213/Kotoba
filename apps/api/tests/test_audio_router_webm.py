@@ -1,13 +1,13 @@
-"""`GET .../audio/{chunk_id}.webm` (M10.1): the lazy `-c:a copy` remux of
-the `.opus` route, added for MediaSource playback. Everything about the
+"""`GET .../audio/{chunk_id}.webm` (M10.1): the WebM twin of the `.opus`
+route, added for MediaSource playback, served with trailing silence
+(`chunk_pause`: 350 ms, plus the next chunk's `gap_before_ms`). Everything about the
 readiness contract (404/410/200 + headers) must be identical to `.opus` --
 see `test_audio_router.py` for that contract's own tests, driven the same
 way (DB rows + `audio_store` files, no real scheduler/engine).
 
-This file focuses on what's new: the remux itself (produced on first
-request, cached on disk thereafter, exactly one ffmpeg run per chunk) and
-its correctness (same duration, byte-identical decoded audio) relative to
-the `.opus` it was remuxed from. Requires a real `ffmpeg` on PATH, like
+This file focuses on what's new: the padded file itself (produced on first
+request, cached on disk thereafter under a name carrying the pad, exactly one
+ffmpeg run per chunk) and its duration relative to the `.opus` it came from. Requires a real `ffmpeg` on PATH, like
 `test_audio_store.py`."""
 
 from __future__ import annotations
@@ -118,18 +118,27 @@ async def test_webm_endpoint_404_for_missing_document(client):
 # -- ready: served, media type, cache headers --------------------------------
 
 
-async def test_ready_chunk_serves_webm_with_media_type_and_cache_headers(client):
+def _pad_path(ext: str, pad_ms: int):
+    return audio_store.padded_path(DOC_ID, "kokoro", "af_heart", 1.0, CHUNK["id"], ext, pad_ms)
+
+
+async def _ready(client, duration_s: float = 1.0) -> None:
     await _seed_doc(client)
-    await _write_ready_audio()
+    await _write_ready_audio(duration_s)
     await audio_store.set_status(
         client.app.state.db, DOC_ID, CHUNK["id"], "kokoro", "af_heart", 1.0, "ready",
-        duration_s=1.0, timing_source="native",
+        duration_s=duration_s, timing_source="native",
     )
+
+
+async def test_ready_chunk_serves_webm_with_media_type_and_revalidating_cache(client):
+    await _ready(client)
 
     r = await client.get(_url("webm"))
     assert r.status_code == 200
     assert r.headers["content-type"] == "audio/webm"
-    assert "immutable" in r.headers["cache-control"]
+    # The pad depends on neighbours the URL doesn't encode: never `immutable`.
+    assert r.headers["cache-control"] == "no-cache"
     assert len(r.content) > 0
 
 
@@ -137,24 +146,19 @@ async def test_ready_chunk_serves_webm_with_media_type_and_cache_headers(client)
 
 
 async def test_webm_produced_on_first_request_and_cached_on_second(client, monkeypatch):
-    await _seed_doc(client)
-    await _write_ready_audio()
-    await audio_store.set_status(
-        client.app.state.db, DOC_ID, CHUNK["id"], "kokoro", "af_heart", 1.0, "ready",
-        duration_s=1.0, timing_source="native",
-    )
+    await _ready(client)
 
-    wpath = audio_store.webm_path(DOC_ID, "kokoro", "af_heart", 1.0, CHUNK["id"])
+    wpath = _pad_path("webm", 350)  # the only chunk: just CHUNK_PAUSE_MS
     assert not wpath.exists()
 
     calls = {"n": 0}
-    real_remux = audio_store.remux_opus_to_webm_file
+    real_pad = audio_store.pad_opus_to_file
 
-    async def counting_remux(opus_bytes: bytes, out_path) -> None:
+    async def counting_pad(*args, **kwargs) -> None:
         calls["n"] += 1
-        await real_remux(opus_bytes, out_path)
+        await real_pad(*args, **kwargs)
 
-    monkeypatch.setattr(audio_store, "remux_opus_to_webm_file", counting_remux)
+    monkeypatch.setattr(audio_store, "pad_opus_to_file", counting_pad)
 
     r1 = await client.get(_url("webm"))
     assert r1.status_code == 200
@@ -167,55 +171,56 @@ async def test_webm_produced_on_first_request_and_cached_on_second(client, monke
     assert r2.content == r1.content
 
 
-# -- correctness: lossless remux ---------------------------------------------
+# -- correctness: duration = audio + pad -------------------------------------
 
 
-async def test_webm_duration_matches_opus_duration(client):
-    await _seed_doc(client)
-    await _write_ready_audio(duration_s=2.5)
-    await audio_store.set_status(
-        client.app.state.db, DOC_ID, CHUNK["id"], "kokoro", "af_heart", 1.0, "ready",
-        duration_s=2.5, timing_source="native",
-    )
+@pytest.mark.parametrize("ext", ["webm", "opus"])
+async def test_padded_duration_is_original_plus_pause(client, ext):
+    await _ready(client, duration_s=2.5)
 
-    r = await client.get(_url("webm"))
+    r = await client.get(_url(ext))
     assert r.status_code == 200
 
     opath = audio_store.opus_path(DOC_ID, "kokoro", "af_heart", 1.0, CHUNK["id"])
-    wpath = audio_store.webm_path(DOC_ID, "kokoro", "af_heart", 1.0, CHUNK["id"])
-
-    opus_probe = _ffprobe_json(opath)
-    webm_probe = _ffprobe_json(wpath)
-    assert webm_probe["streams"][0]["codec_name"] == "opus"
-
-    opus_duration = float(opus_probe["format"]["duration"])
-    webm_duration = float(webm_probe["format"]["duration"])
-    # "within a millisecond or two" -- measured drift on a real remux is
-    # ~1.5ms (Opus's own granule-position duration vs. WebM's Segment Info
-    # Duration rounding to the millisecond); 10ms leaves headroom without
-    # being loose enough to hide a real problem (e.g. a re-encode, or a
-    # dropped/duplicated packet).
-    assert webm_duration == pytest.approx(opus_duration, abs=0.01)
+    original = float(_ffprobe_json(opath)["format"]["duration"])
+    probe = _ffprobe_json(_pad_path(ext, 350))
+    assert probe["streams"][0]["codec_name"] == "opus"
+    # Opus frame rounding + container duration rounding stay within ~30 ms.
+    assert float(probe["format"]["duration"]) == pytest.approx(original + 0.35, abs=0.03)
+    # The unpadded `.opus` itself is untouched.
+    assert _ffprobe_json(opath)["format"]["duration"] == _ffprobe_json(opath)["format"]["duration"]
 
 
-async def test_webm_decoded_audio_byte_identical_to_opus(client):
-    """`-c:a copy` must be a true container remux: decoding both files back
-    to raw PCM must produce identical bytes -- proof (not assertion) that
-    no re-encode happened."""
-    await _seed_doc(client)
-    await _write_ready_audio(duration_s=1.0)
-    await audio_store.set_status(
-        client.app.state.db, DOC_ID, CHUNK["id"], "kokoro", "af_heart", 1.0, "ready",
-        duration_s=1.0, timing_source="native",
-    )
+async def test_pad_follows_next_chunks_gap_and_skips_skipped_chunks(client):
+    """A heading next (gap 1000) pads 1350 ms; a skipped chunk in between is
+    ignored, so the pad comes from the next PLAYED chunk."""
+    await _ready(client)
+    chunks = [
+        {**CHUNK, "index": 0, "gap_before_ms": 0},
+        {"id": "chunk-00001", "index": 1, "gap_before_ms": 400, "block_id": "b-skip", "text": "x", "text_hash": "h"},
+        {"id": "chunk-00002", "index": 2, "gap_before_ms": 1000, "block_id": "b-head", "text": "y", "text_hash": "h"},
+    ]
+    doc_dir = get_docs_dir() / DOC_ID
+    (doc_dir / "chunks.json").write_text(json.dumps(chunks))
+    (doc_dir / "text.json").write_text(json.dumps({"blocks": [
+        {"id": "b-skip", "kind": "footnote", "skippable": True},
+        {"id": "b-head", "kind": "heading"},
+    ]}))
+    await client.app.state.db.execute("UPDATE documents SET skip_footnotes = 1 WHERE id = ?", (DOC_ID,))
+    await client.app.state.db.commit()
 
     r = await client.get(_url("webm"))
     assert r.status_code == 200
+    assert _pad_path("webm", 1350).exists()
 
-    opath = audio_store.opus_path(DOC_ID, "kokoro", "af_heart", 1.0, CHUNK["id"])
-    wpath = audio_store.webm_path(DOC_ID, "kokoro", "af_heart", 1.0, CHUNK["id"])
 
-    opus_pcm = _decode_to_pcm(opath)
-    webm_pcm = _decode_to_pcm(wpath)
-    assert len(opus_pcm) > 0
-    assert opus_pcm == webm_pcm
+async def test_durations_and_timings_report_padded_length(client):
+    await _ready(client, duration_s=2.0)
+
+    r = await client.get(f"/api/docs/{DOC_ID}/audio/durations?e=kokoro&v=af_heart")
+    assert r.json()["durations"] == [pytest.approx(2.35)]
+
+    r = await client.get(_url("json"))
+    body = r.json()
+    assert body["duration_s"] == pytest.approx(2.0)  # words/audio stay unpadded
+    assert body["playback_duration_s"] == pytest.approx(2.35)

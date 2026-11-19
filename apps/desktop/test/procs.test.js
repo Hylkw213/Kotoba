@@ -15,7 +15,10 @@ function fakeChild() {
   c.pid = nextPid++;
   c.stdout = new EventEmitter();
   c.stderr = new EventEmitter();
-  c.exit = (code, signal = null) => c.emit("exit", code, signal);
+  c.exit = (code, signal = null) => {
+    c.emit("exit", code, signal);
+    c.emit("close", code, signal);
+  };
   return c;
 }
 
@@ -193,4 +196,46 @@ test("procs: logs are written to <logDir>/<name>.log", async () => {
   await procs.down(1000);
   await new Promise((r) => setTimeout(r, 20));
   assert.match(fs.readFileSync(path.join(dir, "logs", "api.log"), "utf8"), /Uvicorn running/);
+});
+
+test("procs: reload adds --reload and a --reload-dir per dir to the api only", () => {
+  const base = { python: "/py", apiSock: "/r/api.sock", engineSock: "/r/engine.sock", pythonPath: "/s", flavor: "cpu", dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h" };
+  const [engine, api] = processSpecs({ ...base, reload: { apiDirs: ["/repo/apps/api/app", "/repo/packages/textpipe/textpipe"] } });
+  assert.deepEqual(api.args, ["-m", "uvicorn", "app.main:app", "--uds", "/r/api.sock", "--reload", "--reload-dir", "/repo/apps/api/app", "--reload-dir", "/repo/packages/textpipe/textpipe", "--timeout-graceful-shutdown", "1"]);
+  assert.deepEqual(engine.args, ["-m", "common.run"]);
+  const [, plain] = processSpecs(base);
+  assert.deepEqual(plain.args, ["-m", "uvicorn", "app.main:app", "--uds", "/r/api.sock"]);
+});
+
+test("procs: output arriving after exit (before close) is logged, not a write-after-end", async () => {
+  const { procs, children, crashes } = setup();
+  procs.up();
+  const engine = children[0].child;
+  engine.emit("exit", 1, null);
+  engine.stderr.emit("data", Buffer.from("Traceback: late\n"));
+  engine.emit("close", 1, null);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(crashes, [["engine", 1]]);
+  assert.match(procs.logs(), /Traceback: late/);
+});
+
+test("procs: stdout and stderr keep separate partial lines", async () => {
+  const { procs, children } = setup();
+  procs.up();
+  const engine = children[0].child;
+  engine.stdout.emit("data", Buffer.from("out-a"));
+  engine.stderr.emit("data", Buffer.from("err-a\n"));
+  engine.stdout.emit("data", Buffer.from("-b\n"));
+  engine.exit(0);
+  await new Promise((r) => setImmediate(r));
+  const logs = procs.logs();
+  assert.match(logs, /err-a/);
+  assert.match(logs, /out-a-b/);
+});
+
+test("procs: down gives up waiting after SIGKILL when a process never exits", async () => {
+  const { procs, kills } = setup({ exitOn: [] });
+  procs.up();
+  await procs.down(10, 20);
+  assert.deepEqual(kills.map(([, s]) => s), ["SIGTERM", "SIGTERM", "SIGKILL", "SIGKILL"]);
 });

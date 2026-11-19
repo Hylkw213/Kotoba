@@ -248,3 +248,62 @@ test("getOverSocket", async () => {
   });
   await assert.rejects(scheme.getOverSocket("/nonexistent/x.sock", "/"));
 });
+
+// A fake http.request that records its options and answers like Vite.
+function fakeDevRequest(calls, { status = 200, headers = { "content-type": "text/javascript" }, body = "export {}" } = {}) {
+  return (opts) => {
+    calls.push(opts);
+    const req = new (require("node:events").EventEmitter)();
+    req.end = () => {
+      const { Readable } = require("node:stream");
+      const res = Readable.from([Buffer.from(body)]);
+      res.statusCode = status;
+      res.statusMessage = "";
+      res.headers = headers;
+      setImmediate(() => req.emit("response", res));
+    };
+    req.destroy = () => {};
+    return req;
+  };
+}
+
+test("handleRequest: with a devServer, non-api requests are forwarded to it, not served from distDir", async () => {
+  const calls = [];
+  const res = await scheme.handleRequest(
+    new Request("kotoba://app/src/main.tsx?t=1", { headers: { origin: "kotoba://app", "sec-fetch-site": "same-origin", accept: "*/*" } }),
+    { socketPath: "/nope", token: "t", distDir: "/does/not/exist", devServer: "http://127.0.0.1:5173", httpRequest: fakeDevRequest(calls) },
+  );
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("content-type"), "text/javascript");
+  assert.equal(await res.text(), "export {}");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].hostname, "127.0.0.1");
+  assert.equal(calls[0].port, "5173");
+  assert.equal(calls[0].method, "GET");
+  assert.equal(calls[0].path, "/src/main.tsx?t=1");
+  assert.equal(calls[0].socketPath, undefined);
+  assert.equal(calls[0].headers.host, "127.0.0.1:5173");
+  assert.equal(calls[0].headers.accept, "*/*");
+  assert.equal(calls[0].headers.origin, undefined);
+  assert.equal(calls[0].headers["sec-fetch-site"], undefined);
+  assert.equal(calls[0].headers.authorization, undefined);
+});
+
+test("handleRequest: with a devServer, /api/* still goes to the socket with the token", async () => {
+  const calls = [];
+  await scheme.handleRequest(new Request("kotoba://app/api/health"), { socketPath: "/run/api.sock", token: "tok", distDir: "/d", devServer: "http://127.0.0.1:5173", httpRequest: fakeDevRequest(calls) });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].socketPath, "/run/api.sock");
+  assert.equal(calls[0].headers.authorization, "Bearer tok");
+  assert.equal(calls[0].hostname, undefined);
+});
+
+test("handleRequest: devServer unreachable gives a 502", async () => {
+  const httpRequest = () => {
+    const req = new (require("node:events").EventEmitter)();
+    req.end = () => setImmediate(() => req.emit("error", new Error("ECONNREFUSED")));
+    return req;
+  };
+  const res = await scheme.handleRequest(new Request("kotoba://app/"), { socketPath: "/s", token: "t", distDir: "/d", devServer: "http://127.0.0.1:5173", httpRequest });
+  assert.equal(res.status, 502);
+});

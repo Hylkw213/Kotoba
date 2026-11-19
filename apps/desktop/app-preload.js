@@ -1,12 +1,32 @@
 // Bridge for the loaded Kotoba web app (kotoba://app) only --
 // deliberately a separate file from preload.js (splash's bridge), so the
 // app never gets splash's retry/quit/status API and splash never gets a
-// filesystem-touching dialog call. Exposes exactly one thing: a native
-// folder picker for Settings -> "Library folder path".
+// filesystem-touching dialog call. Exposes only: a native
+// folder picker for Settings -> "Library folder path", a one-way
+// setOverlay for the opt-in screen overlay (src/overlay.js), and the phone
+// companion controls (src/phone/, ADR 0032).
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("kotobaDesktop", {
   // Resolves to an absolute path, or null if the user cancelled (or the
   // main process rejected the choice -- see main.js's handler).
   pickFolder: (defaultPath) => ipcRenderer.invoke("kotoba:pick-folder", defaultPath),
+  // {visible, text, title}; fire and forget, validated in the main process.
+  setOverlay: (state) => ipcRenderer.send("kotoba:overlay", state),
+  // The Phone panel: pairing, status, revoking, and "send to phone". The
+  // service itself runs for the app's lifetime and dials out to phones (no
+  // start/stop). onStatus returns an unsubscribe function.
+  phone: {
+    createPairing: () => ipcRenderer.invoke("kotoba:phone:createPairing"),
+    cancelPairing: () => ipcRenderer.invoke("kotoba:phone:cancelPairing"),
+    listDevices: () => ipcRenderer.invoke("kotoba:phone:listDevices"),
+    revokeDevice: (id) => ipcRenderer.invoke("kotoba:phone:revokeDevice", id),
+    status: () => ipcRenderer.invoke("kotoba:phone:status"),
+    sendToPhone: (deviceId, exportId) => ipcRenderer.invoke("kotoba:phone:sendToPhone", { deviceId, exportId }),
+    onStatus: (cb) => {
+      const handler = (_event, evt) => cb(evt);
+      ipcRenderer.on("kotoba:phone:status", handler);
+      return () => ipcRenderer.removeListener("kotoba:phone:status", handler);
+    },
+  },
 });

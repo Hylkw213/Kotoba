@@ -303,3 +303,88 @@ def test_random_windows_map_to_valid_ranges(seed):
         b = rnd.randint(a, len(nt.text))
         src_start, src_end = map_norm_to_src(nt, a, b)
         assert 0 <= src_start <= src_end <= len(text)
+
+
+@pytest.mark.parametrize(
+    "src, expected",
+    [
+        ("$5 each", "five dollars each"),
+        ("$1", "one dollar"),
+        ("$5.50 now", "five dollars and fifty cents now"),
+        ("$0.01", "one cent"),
+        ("$1.5 billion deal", "one point five billion dollars deal"),
+        ("$5 million", "five million dollars"),
+        ("paid $5, and left", "paid five dollars, and left"),
+    ],
+)
+def test_currency_reading(src, expected):
+    assert normalize(src).text == expected
+
+
+@pytest.mark.parametrize("src", ["rated 4.5/5 stars", "U.S./Canada"])
+def test_non_urls_not_shortened(src):
+    assert "/" in normalize(src).text
+
+
+def test_numeric_slash_keeps_both_sides():
+    assert normalize("rated 4.5/5 stars").text == "rated four point five/five stars"
+
+
+def test_url_trailing_punctuation_kept():
+    assert normalize("see www.x.org/a. Next").text == "see x.org. Next"
+    assert normalize("visit https://x.org/a/b, then").text == "visit x.org, then"
+
+
+@pytest.mark.parametrize("src", ["C# and F#", "snake_case", "#1"])
+def test_meaningful_symbols_survive(src):
+    assert "#" in normalize(src).text or "_" in normalize(src).text
+
+
+def test_markdown_residue_stripped():
+    assert normalize("**bold** and _em_").text == "bold and em"
+    assert normalize("# Heading").text == " Heading"
+
+
+def test_span_tiling_holds_for_new_patterns():
+    text = "Paid $1.5 billion, www.x.org/a. C# **hi** 4.5/5"
+    nt = normalize(text)
+    assert "".join(text[s:e] for _, _, s, e in nt.spans) == text
+    assert "".join(nt.text[a:b] for a, b, _, _ in nt.spans) == nt.text
+
+
+@pytest.mark.parametrize(
+    "src,expected",
+    [
+        ("the 1990s", "the nineteen nineties"),
+        ("the 1990's", "the nineteen nineties"),
+        ("the 1800s", "the eighteen hundreds"),
+        ("the 2000s", "the two thousands"),
+        ("the 2010s", "the twenty tens"),
+        ("the '60s", "the sixties"),
+        ("the 60s", "the sixties"),
+        ("in the 1990s.", "in the nineteen nineties."),
+        ("in 1066", "in ten sixty-six"),
+        ("the year 1205", "the year twelve oh five"),
+        ("c. 1250", "c. twelve fifty"),
+        ("1200 AD", "twelve hundred AD"),
+        ("since 1100.", "since eleven hundred."),
+        ("1984", "nineteen eighty-four"),
+        ("2024", "twenty twenty-four"),
+        ("2005", "two thousand and five"),
+        ("1200 soldiers", "one thousand, two hundred soldiers"),
+        ("1,984 people", "one thousand, nine hundred and eighty-four people"),
+        ("$1984", "one thousand, nine hundred and eighty-four dollars"),
+    ],
+)
+def test_year_and_decade_reading(src, expected):
+    assert normalize(src).text == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["In the 1990's and '60s, since 1066 and in 1205 AD, 1200 soldiers."],
+)
+def test_span_tiling_holds_for_years_and_decades(text):
+    nt = normalize(text)
+    assert "".join(text[s:e] for _, _, s, e in nt.spans) == text
+    assert "".join(nt.text[a:b] for a, b, _, _ in nt.spans) == nt.text

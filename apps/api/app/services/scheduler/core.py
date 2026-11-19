@@ -40,6 +40,8 @@ class Scheduler:
         self._wake: dict[str, asyncio.Event] = {}
         self._reserved: dict[str, set[tuple]] = {}  # instance_id -> in-flight job keys
         self._priority: dict[str, list[str]] = {}  # doc_id -> chunk_ids, most-recent-first
+        # Same shape, for `priority(background=True)` (see QueueSelector).
+        self._priority_bg: dict[str, list[str]] = {}
         # doc_id -> time.monotonic() of the last priority()/resume(): the
         # "currently playing" mark (see PLAYING_TTL_S).
         self._playing: dict[str, float] = {}
@@ -53,15 +55,18 @@ class Scheduler:
             db, engines,
             is_playing=self.is_playing,
             priority=self._priority,
+            priority_bg=self._priority_bg,
             active_order=self._active_order,
             claimed_docs=self._claimed_docs,
+            is_deleted=lambda doc_id: doc_id in self._deleted_docs,
         )
         self._ready_cache = self._queue.ready_cache
         self._dispatcher = InstanceDispatcher(self)
         self._runner = JobRunner(self)
         self._completion = CompletionListeners()
 
-        self._deleted_docs: set[str] = set()
+        # Insertion-ordered (dict used as an ordered set) so eviction is oldest-first.
+        self._deleted_docs: dict[str, None] = {}
         self._stopping = False
         # Per-instance dispatch backoff (see `note_engine_unreachable`).
         self._engine_backoff_until: dict[str, float] = {}
@@ -100,6 +105,8 @@ class Scheduler:
         if row is not None and row["vram_reserve_mb"] != self.engines.vram_reserve_mb:
             self.engines.set_vram_reserve_mb(row["vram_reserve_mb"])
 
+        await self._runner.heal_normalizer_mismatch_failures()
+
         cur = await self.db.execute("SELECT DISTINCT engine_id FROM documents WHERE engine_id IS NOT NULL")
         for row in await cur.fetchall():
             self._ensure_engine_task(row["engine_id"])
@@ -123,16 +130,23 @@ class Scheduler:
             self._active_order.remove(doc_id)
         self._active_order.insert(0, doc_id)
 
-    def priority(self, doc_id: str, chunk_ids: list[str]) -> None:
+    def priority(self, doc_id: str, chunk_ids: list[str], background: bool = False) -> None:
+        """Marks `chunk_ids` as wanted next. `background=True` (the phone's
+        download manager) goes in a separate list: served after every
+        foreground priority in "balanced", ignored in "full" (where it must
+        not mark the doc playing or touched either, or it would outrank the
+        queue)."""
         # An explicit request must never be skipped because of a stale
         # "already ready" memo (the file may be gone).
         for cid in chunk_ids:
             self.forget_chunk(doc_id, cid)
-        lst = self._priority.setdefault(doc_id, [])
+        lst = (self._priority_bg if background else self._priority).setdefault(doc_id, [])
         for cid in reversed(chunk_ids):
             if cid in lst:
                 lst.remove(cid)
             lst.insert(0, cid)
+        if background and self.engines.gpu_mode == "full":
+            return
         self._playing[doc_id] = time.monotonic()
         self.touch(doc_id)
         self.retarget(doc_id)
@@ -176,6 +190,7 @@ class Scheduler:
     def invalidate_doc(self, doc_id: str) -> None:
         self._queue.invalidate_doc(doc_id)
         self._priority.pop(doc_id, None)
+        self._priority_bg.pop(doc_id, None)
         if doc_id in self._active_order:
             self._active_order.remove(doc_id)
         self._rearm_rounds = {k: v for k, v in self._rearm_rounds.items() if k[0] != doc_id}
@@ -190,18 +205,20 @@ class Scheduler:
         reserved_doc_ids: set[str] = set()
         for reserved in self._reserved.values():
             reserved_doc_ids.update(k[0] for k in reserved)
-        # Python sets keep insertion order, so this evicts oldest first.
+        # `_deleted_docs` is an insertion-ordered dict, so this evicts oldest first.
         to_evict = [doc_id for doc_id in self._deleted_docs if doc_id not in reserved_doc_ids]
         for doc_id in to_evict:
             if len(self._deleted_docs) <= 256:
                 break
-            self._deleted_docs.discard(doc_id)
+            self._deleted_docs.pop(doc_id, None)
 
     def stop_document(self, doc_id: str) -> None:
         """Marks a document as deleted so in-flight synthesis jobs discard
         their results instead of writing to the deleted directory, and
         clears its reservations and any instance claim on it."""
-        self._deleted_docs.add(doc_id)
+        # Re-adding moves it to the newest position.
+        self._deleted_docs.pop(doc_id, None)
+        self._deleted_docs[doc_id] = None
         self._playing.pop(doc_id, None)
         self._evict_deleted_docs()
         self.invalidate_doc(doc_id)
@@ -216,7 +233,7 @@ class Scheduler:
         then this once the new files are in place. Invalidates the caches
         again, since anything that queried the doc while it was paused may
         have repopulated them from the old files."""
-        self._deleted_docs.discard(doc_id)
+        self._deleted_docs.pop(doc_id, None)
         self.invalidate_doc(doc_id)
         self.retarget(doc_id)
 

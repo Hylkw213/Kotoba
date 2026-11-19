@@ -126,6 +126,11 @@ remote-shell:
 install-app *ARGS:
     ./scripts/install-app.sh {{ARGS}}
 
+# Run the desktop app in dev mode with live reload: Vite HMR for the web app,
+# uvicorn --reload for the api/textpipe, electronmon for the Electron shell.
+dev-app:
+    ./scripts/dev-app.sh
+
 # Update the installed desktop app to the latest committed origin/main (or
 # `just update-app <ref>`): clean build in ~/.cache/kotoba-build, closes and
 # reopens a running Kotoba, no-op when that commit is already installed.
@@ -138,3 +143,19 @@ update-app *ARGS:
 # builds the package from apps/desktop/dist's tar.gz. See the script.
 release-aur *ARGS:
     ./scripts/release-aur.sh {{ARGS}}
+
+# Install Kotoba's Omarchy screen-overlay plugin (shows the sentence being
+# read at the top of the screen; `just install-overlay --uninstall` removes it).
+install-overlay *ARGS:
+    ./scripts/install-omarchy-overlay.sh {{ARGS}}
+
+# Phone companion app tests (apps/mobile; pub/gradle caches under ~/aldea/.scratch).
+mobile-test:
+    export PUB_CACHE="$HOME/aldea/.scratch/pub-cache" GRADLE_USER_HOME="$HOME/aldea/.scratch/gradle"; \
+    cd apps/mobile && flutter test
+
+# Release APK for sideloading (signed with the debug key unless you add your own).
+mobile-apk:
+    export PUB_CACHE="$HOME/aldea/.scratch/pub-cache" GRADLE_USER_HOME="$HOME/aldea/.scratch/gradle"; \
+    cd apps/mobile && flutter build apk --release && \
+    echo "APK: $(pwd)/build/app/outputs/flutter-apk/app-release.apk"

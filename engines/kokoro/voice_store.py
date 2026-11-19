@@ -79,6 +79,11 @@ class VoiceStore:
         self.default_voice = default_voice
         self._lock = threading.RLock()
         self._packs: dict[str, Any] = {}
+        # Per-voice in-flight download guard, so two installs of one voice
+        # don't both download. Downloads run *outside* `_lock`: holding it
+        # across the network would freeze list_voices/pack (and with them all
+        # synthesis) for the whole download.
+        self._dl_locks: dict[str, threading.Lock] = {}
         self.dir.mkdir(parents=True, exist_ok=True)
         self._migrate()
 
@@ -183,10 +188,20 @@ class VoiceStore:
                 if self._is_blend(voice_id):
                     raise VoiceManagementError(400, f"{voice_id!r} is a blend; blends need no install")
                 raise VoiceManagementError(404, f"unknown voice {voice_id!r}")
+            if self.is_installed(voice_id):
+                return self._preset_voice(voice_id)
+            dl_lock = self._dl_locks.setdefault(voice_id, threading.Lock())
+        with dl_lock:
+            # Re-check: a concurrent install may have finished while we waited.
             if not self.is_installed(voice_id):
                 try:
-                    src = self._download(voice_id)
-                    self._copy_in(Path(src), voice_id)
+                    src = self._download(voice_id)  # slow; no store lock held
+                    dest = self._pack_path(voice_id)
+                    tmp = dest.with_name(f".{dest.name}.{secrets.token_hex(4)}.tmp")
+                    shutil.copyfile(src, tmp)
+                    with self._lock:  # only the swap + cache update
+                        os.replace(tmp, dest)
+                        self._packs.pop(voice_id, None)
                 except VoiceManagementError:
                     raise
                 except Exception as exc:  # noqa: BLE001
@@ -194,7 +209,7 @@ class VoiceStore:
                     raise VoiceManagementError(
                         502, f"downloading voice {voice_id!r} failed: {exc}"
                     ) from exc
-                self._packs.pop(voice_id, None)
+        with self._lock:
             return self._preset_voice(voice_id)
 
     def delete(self, voice_id: str) -> None:
@@ -234,9 +249,9 @@ class VoiceStore:
         total = sum(c.weight for c in components)
         norm = [BlendComponent(voice=c.voice, weight=c.weight / total) for c in components]
         top = max(norm, key=lambda c: c.weight)
+        for c in norm:
+            self.install(c.voice)  # auto-install missing components (no lock held)
         with self._lock:
-            for c in norm:
-                self.install(c.voice)  # auto-install missing components
             existing = {b["id"] for b in self._read_blends()}
             while True:
                 bid = f"{top.voice[:2]}_blend_{secrets.token_hex(4)}"
@@ -254,12 +269,14 @@ class VoiceStore:
         """The voice pack tensor for a preset or blend id. An uninstalled
         preset is installed first (books whose voice was deleted keep
         working)."""
+        if voice_id in self._catalog and not self.is_installed(voice_id):
+            self.install(voice_id)  # may download; must not hold the lock
         with self._lock:
             cached = self._packs.get(voice_id)
             if cached is not None:
                 return cached
             if voice_id in self._catalog:
-                self.install(voice_id)
+                self.install(voice_id)  # no-op unless deleted in the meantime
                 t = self._load_tensor(self._pack_path(voice_id))
             else:
                 blend = next((b for b in self._read_blends() if b["id"] == voice_id), None)

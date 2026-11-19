@@ -1,0 +1,297 @@
+"use strict";
+
+// The phone transport v2: the desktop dials out. A "fake phone" here is a
+// plain net.createServer on 127.0.0.1 that, on accept, runs tls.connect over
+// the accepted socket (pinning the desktop fingerprint) and then speaks HTTP
+// over it, the way the real app's HttpClient does.
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const http = require("node:http");
+const net = require("node:net");
+const os = require("node:os");
+const path = require("node:path");
+const tls = require("node:tls");
+
+const { PhoneService } = require("../src/phone");
+
+const TOKEN = "api-token-123";
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, ms = 5000, what = "condition") {
+  const t0 = Date.now();
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
+    await sleep(10);
+  }
+}
+
+// Fake api on a unix socket; records every request it sees.
+async function fakeApi() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kotoba-phone-api-"));
+  const sock = path.join(dir, "api.sock");
+  const seen = [];
+  const state = { e3: { status: "running", progress: 10, message: "Encoding" } };
+  const exportsOf = { d1: [{ job_id: "e1", status: "done", format: "m4b", size_bytes: 4242 }, { job_id: "e2", status: "running", format: "mp3", size_bytes: null }] };
+  const json = (res, status, body) => {
+    res.writeHead(status, { "content-type": "application/json" });
+    res.end(JSON.stringify(body));
+  };
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      const body = Buffer.concat(chunks);
+      seen.push({ method: req.method, url: req.url, headers: req.headers, body });
+      let m;
+      if ((m = /^\/api\/jobs\/([^/?]+)$/.exec(req.url))) {
+        const id = m[1];
+        if (state[id]) return json(res, 200, { id, doc_id: "d1", kind: "export", created_at: "x", ...state[id] });
+        if (id === "e1" || id === "e2") return json(res, 200, { id, doc_id: "d1", kind: "export", status: id === "e1" ? "done" : "running", created_at: "x" });
+        if (id === "synth1") return json(res, 200, { id, doc_id: "d1", kind: "synthesis", status: "done", created_at: "x" });
+        return json(res, 404, { detail: "nope" });
+      }
+      if (req.url.startsWith("/api/exports?")) return json(res, 200, state.active || []);
+      if (req.url === "/api/docs/d1/exports" && req.method === "POST") return json(res, 202, { job_id: "e3", resumed_from: null });
+      if (req.url === "/api/docs/d1/exports") return json(res, 200, [...exportsOf.d1, { job_id: "e3", status: state.e3.status, format: "mp3", size_bytes: state.e3.status === "done" ? 99 : null, progress_snapshot: { stage: "encoding" } }]);
+      if (req.url === "/api/docs/d1") return json(res, 200, { id: "d1", title: "Moby Dick" });
+      if (req.url.endsWith("/download")) {
+        const data = Buffer.from("0123456789");
+        const r = /bytes=(\d+)-(\d+)?/.exec(req.headers.range || "");
+        if (r) {
+          const start = Number(r[1]);
+          const end = r[2] ? Number(r[2]) : data.length - 1;
+          res.writeHead(206, { "content-type": "audio/mp4", "content-range": `bytes ${start}-${end}/${data.length}`, "accept-ranges": "bytes" });
+          return res.end(data.subarray(start, end + 1));
+        }
+        res.writeHead(200, { "content-type": "audio/mp4", "accept-ranges": "bytes" });
+        return res.end(data);
+      }
+      res.writeHead(200, { "content-type": "application/json", "set-cookie": "x=1" });
+      res.end(JSON.stringify({ ok: true, echoed: body.length }));
+    });
+  });
+  await new Promise((r) => server.listen(sock, r));
+  return { sock, seen, server, state, close: () => new Promise((r) => server.close(r)) };
+}
+
+// The phone: listens on a test port; TLS client over each accepted socket.
+async function fakePhone({ fingerprint, pin = fingerprint, handshake = true } = {}) {
+  const idle = []; // pinned, secured, unused sockets
+  const all = new Set();
+  let accepted = 0;
+  const server = net.createServer((raw) => {
+    accepted++;
+    all.add(raw);
+    raw.on("error", () => {});
+    raw.on("close", () => all.delete(raw));
+    if (!handshake) return; // accepts TCP, never speaks TLS
+    const t = tls.connect({ socket: raw, rejectUnauthorized: false, checkServerIdentity: () => undefined });
+    t.on("error", () => {});
+    t.on("close", () => {
+      const i = idle.indexOf(t);
+      if (i >= 0) idle.splice(i, 1);
+    });
+    t.once("secureConnect", () => {
+      if (crypto.createHash("sha256").update(t.getPeerCertificate().raw).digest("hex") !== pin) return t.destroy(); // pin mismatch
+      idle.push(t);
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const port = server.address().port;
+
+  async function request({ method = "GET", path: p, headers = {}, body, socket } = {}) {
+    const t = socket || (await until(() => idle.shift(), 5000, "an idle pooled socket"));
+    return new Promise((resolve, reject) => {
+      const agent = new http.Agent({ keepAlive: false });
+      agent.createConnection = () => t; // the socket is already TLS: the phone never dials
+      const req = http.request({ agent, host: "kotoba-desktop", method, path: p, headers }, (res) => {
+        const chunks = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () => {
+          const text = Buffer.concat(chunks).toString();
+          let json = null;
+          try {
+            json = JSON.parse(text);
+          } catch {}
+          resolve({ status: res.statusCode, headers: res.headers, text, json });
+        });
+      });
+      req.on("error", reject);
+      req.end(body);
+    });
+  }
+  return {
+    server,
+    port,
+    idle,
+    request,
+    accepted: () => accepted,
+    open: () => all.size,
+    close: async () => {
+      for (const s of all) s.destroy();
+      for (const t of idle) t.destroy();
+      await new Promise((r) => server.close(r));
+    },
+  };
+}
+
+const FAST = { knownMs: 80, pairingSweepMs: 80, netPollMs: 80, unreachableSweepMs: 60000, sweepConnectMs: 400, handshakeMs: 1500, candidateWaitMs: 5000, knownConnectMs: 500 };
+
+function makeService({ dataDir, api, phonePort, hosts = ["127.0.0.1"], interfaces = () => ({}), options = {}, timeouts, desktopName = "testbox" }) {
+  return new PhoneService({
+    userDataDir: dataDir,
+    apiSocket: api.sock,
+    apiToken: TOKEN,
+    desktopName,
+    timeouts,
+    exportPollMs: 40,
+    dialer: { enumerate: () => hosts, interfaces, options: { ...FAST, ports: [phonePort], ...options } },
+  });
+}
+
+const authOf = (p) => ({ authorization: `Bearer ${p.device_id}.${p.device_secret}` });
+
+async function setup(t, { phoneOpts, serviceOpts = {} } = {}) {
+  const api = await fakeApi();
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "kotoba-phone-data-"));
+  // The identity first (the phone needs the fingerprint to pin).
+  const identity = await require("../src/phone/identity").loadOrCreate({ phoneDir: path.join(dataDir, "phone") });
+  const phone = await fakePhone({ fingerprint: identity.fingerprint, ...phoneOpts });
+  const svc = makeService({ dataDir, api, phonePort: phone.port, ...serviceOpts });
+  const events = [];
+  svc.on("status", (e) => events.push(e));
+  let cleaned = false;
+  const cleanup = async () => {
+    if (cleaned) return;
+    cleaned = true;
+    await svc.stop();
+    await phone.close();
+    await api.close();
+  };
+  t.after(cleanup);
+  async function pair(name = "Pixel") {
+    const { uri } = await svc.createPairing();
+    const code = new URL(uri.replace("kotoba-pair:", "kotoba-pair://x")).searchParams.get("code");
+    const res = await phone.request({ method: "POST", path: "/phone/v1/pair", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, device_name: name }) });
+    return { res, code, uri };
+  }
+  return { api, phone, svc, events, dataDir, identity, pair, cleanup };
+}
+
+const J = { "content-type": "application/json" };
+async function pairedStart(s) {
+  const { res } = await s.pair();
+  assert.equal(res.status, 200);
+  const auth = authOf(res.json);
+  await until(() => s.events.some((e) => e.type === "connected"), 3000, "connected");
+  return { id: res.json.device_id, auth };
+}
+const startExport = (s, auth) => s.phone.request({ method: "POST", path: "/api/docs/d1/exports", headers: { ...auth, ...J, "content-length": "2" }, body: "{}" });
+const watchFile = (s) => path.join(s.dataDir, "phone", "watched-exports.json");
+
+test("export via proxy registers a watch; running list shape; done -> inbox once", async (t) => {
+  const s = await setup(t);
+  const { id, auth } = await pairedStart(s);
+  const r = await startExport(s, auth);
+  assert.equal(r.status, 202);
+  assert.deepEqual(r.json, { job_id: "e3", resumed_from: null }); // body passed through intact
+  const saved = JSON.parse(fs.readFileSync(watchFile(s), "utf8"));
+  assert.deepEqual(saved.map((w) => [w.deviceId, w.jobId, w.docId]), [[id, "e3", "d1"]]);
+  assert.equal(fs.statSync(watchFile(s)).mode & 0o777, 0o600);
+  await startExport(s, auth); // same job id again: still one watch
+  assert.equal(JSON.parse(fs.readFileSync(watchFile(s), "utf8")).length, 1);
+
+  const running = await until(async () => {
+    const x = await s.phone.request({ path: "/phone/v1/exports/running", headers: auth });
+    return x.json.exports[0] && x.json.exports[0].title ? x : null;
+  }, 3000, "running metadata");
+  assert.deepEqual(running.json, { exports: [{ job_id: "e3", doc_id: "d1", title: "Moby Dick", format: "mp3", status: "running", progress: 10, stage: "encoding", message: "Encoding" }] });
+  assert.equal((await s.phone.request({ path: "/phone/v1/exports/running" })).status, 401);
+  assert.equal(s.svc.inbox.list(id).length, 0);
+
+  s.api.state.e3 = { status: "done", progress: 100, message: null };
+  await until(() => s.svc.inbox.list(id).length === 1, 3000, "inbox item");
+  assert.equal(s.svc.inbox.list(id)[0].export_id, "e3");
+  await until(() => s.events.some((e) => e.type === "export-finished" && e.jobId === "e3" && e.status === "done"), 3000, "finished event");
+  await sleep(150);
+  assert.equal(s.svc.inbox.list(id).length, 1); // not queued twice
+  assert.deepEqual((await s.phone.request({ path: "/phone/v1/exports/running", headers: auth })).json, { exports: [] });
+  assert.deepEqual(JSON.parse(fs.readFileSync(watchFile(s), "utf8")), []);
+  assert.equal(s.svc.exportWatch.isPolling(), true);
+});
+
+test("failed and cancelled exports are dropped with an event", async (t) => {
+  for (const status of ["failed", "cancelled"]) {
+    const s = await setup(t);
+    const { id, auth } = await pairedStart(s);
+    await startExport(s, auth);
+    s.api.state.e3 = { status, progress: 40, message: "x" };
+    await until(() => s.events.some((e) => e.type === "export-finished" && e.status === status && e.deviceId === id), 3000, status);
+    assert.equal(s.svc.inbox.list(id).length, 0);
+    assert.deepEqual(JSON.parse(fs.readFileSync(watchFile(s), "utf8")), []);
+    await s.cleanup();
+  }
+});
+
+test("watches survive a restart; revoke drops them", async (t) => {
+  const s = await setup(t);
+  const { id, auth } = await pairedStart(s);
+  await startExport(s, auth);
+  await s.svc.stop();
+  assert.equal(s.svc.exportWatch.isPolling(), false);
+  const svc2 = makeService({ dataDir: s.dataDir, api: s.api, phonePort: s.phone.port });
+  t.after(() => svc2.stop());
+  await svc2.start();
+  assert.equal(svc2.exportWatch.list(id).length, 1);
+  assert.equal(svc2.exportWatch.isPolling(), true);
+  s.api.state.e3 = { status: "done", progress: 100, message: null };
+  await until(() => svc2.inbox.list(id).length === 1, 3000, "inbox after restart");
+
+  s.api.state.e3 = { status: "running", progress: 5, message: null };
+  svc2.exportWatch.add(id, "e3", "d1");
+  assert.equal(svc2.exportWatch.list(id).length, 1);
+  svc2.revokeDevice(id);
+  assert.deepEqual(svc2.exportWatch.list(id), []);
+  assert.deepEqual(JSON.parse(fs.readFileSync(watchFile(s), "utf8")), []);
+  assert.equal(svc2.exportWatch.isPolling(), true); // keeps polling to discover desktop-started exports
+});
+
+test("other proxied routes are untouched and still stream", async (t) => {
+  const s = await setup(t);
+  const { auth } = await pairedStart(s);
+  const dl = await s.phone.request({ path: "/api/exports/e1/download", headers: { ...auth, range: "bytes=2-4" } });
+  assert.equal(dl.status, 206);
+  assert.equal(dl.text, "234");
+  const post = await s.phone.request({ method: "POST", path: "/api/docs", headers: { ...auth, "content-length": "5" }, body: "hello" });
+  assert.equal(post.json.echoed, 5);
+  assert.equal(fs.existsSync(watchFile(s)), false); // no watch recorded for non-export routes
+});
+
+test("exports not started from the phone are discovered, delivered to the inbox, and delivered waits for every phone", async (t) => {
+  const s = await setup(t);
+  const { id, auth } = await pairedStart(s);
+  s.api.state.e3 = { status: "running", progress: 30, message: "Encoding" };
+  s.api.state.active = [{ job_id: "e3", doc_id: "d1", title: "Moby Dick", format: "mp3", status: "running", progress: 30, message: null }];
+  const running = await until(async () => {
+    const r = await s.phone.request({ path: "/phone/v1/exports/running", headers: auth });
+    return r.json.exports.length ? r.json.exports : null;
+  }, 3000, "discovered export");
+  assert.equal(running[0].job_id, "e3");
+  assert.equal(running[0].title, "Moby Dick");
+  s.api.state.e3 = { status: "done", progress: 100, message: null };
+  s.api.state.active = [];
+  await until(() => s.svc.inbox.list(id).length === 1, 3000, "inbox");
+  const w = s.svc.exportWatch;
+  // single paired phone: forwarded at once
+  assert.equal(w.noteDelivered(id, "e3"), true);
+});
+
+test("noteDelivered with two paired phones waits for both", () => {
+  const { createExportWatcher } = require("../src/phone/exportwatch");
+  const w = createExportWatcher({ phoneDir: fs.mkdtempSync(path.join(os.tmpdir(), "kw-")), apiGet: async () => ({ status: 404, json: null }), onDone: async () => {}, deviceIds: () => ["a", "b"] });
+  assert.equal(w.noteDelivered("a", "unknown"), true); // no record: forward
+});

@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "kotoba.overlay",
+  "name": "Kotoba text overlay",
+  "version": "1.0.0",
+  "author": "Kotoba",
+  "description": "Shows the sentence Kotoba is reading at the top of the screen, over other apps.",
+  "kinds": [
+    "service"
+  ],
+  "entryPoints": {
+    "service": "Service.qml"
+  }
+}

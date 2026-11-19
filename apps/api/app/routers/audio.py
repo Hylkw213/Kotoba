@@ -3,6 +3,10 @@ endpoints, per the pinned M3 API contract (`.webm` added in M10.1 for
 MediaSource playback -- a lazy `-c:a copy` remux of `.opus`, same
 readiness contract, see `get_chunk_webm`).
 
+`.opus`/`.webm` (continuous playback) are served with trailing silence
+(`chunk_pause`), so `/audio/durations` and the `.json` route's
+`playback_duration_s` add the same pause; the word timings stay unpadded.
+
 Readiness for a chunk is decided by `audio_store.status()` (the on-disk
 file + text_hash check — ground truth, robust to restarts) for the 200 vs
 not-ready branch; the `chunk_audio` DB row supplies the finer-grained
@@ -13,14 +17,16 @@ not-ready branch; the `chunk_audio` DB row supplies the finer-grained
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
 
-from app.routers.documents import _fetch_doc_row
-from app.services import audio_store, chunk_store
+from app.routers.documents import _fetch_doc_row, _with_skipped
+from app.services import audio_retention, audio_store, chunk_pause, chunk_store, generation
+from app.services.background import track_acquire
 from app.services.engines import EngineManager
 from app.services.scheduler import TRANSIENT_ERROR_PREFIX
 
@@ -79,6 +85,9 @@ class SynthesisProgressResponse(BaseModel):
     per_chapter: list[ChapterSynthesisProgress]
 
 _CACHE_HEADERS = {"Cache-Control": "public, max-age=31536000, immutable"}
+# Padded audio depends on the neighbouring chunks (gap, skip settings) which
+# the URL does not encode, so it revalidates (ETag/Last-Modified) instead.
+_PADDED_CACHE_HEADERS = {"Cache-Control": "no-cache"}
 
 
 def _strip_transient_tag(error: str | None) -> str | None:
@@ -93,10 +102,22 @@ async def _load_chunk(doc_id: str, chunk_id: str) -> dict:
     try:
         chunk = await chunk_store.chunk_by_id(doc_id, chunk_id)
     except FileNotFoundError:
-        raise HTTPException(404, f"document {doc_id!r} has no chunks yet")
+        raise HTTPException(404, f"document {doc_id!r} has no chunks yet") from None
     if chunk is None:
         raise HTTPException(404, f"chunk {chunk_id!r} not found")
     return chunk
+
+
+async def _tail_pauses(request: Request, doc_id: str) -> dict[str, int]:
+    """`chunk_pause.tail_pauses_ms` for the document, with chunks the reader
+    skips (same rule as `GET /chunks`) left out as "the next chunk"."""
+    row = await _fetch_doc_row(request.app.state.db, doc_id)
+    try:
+        chunks = await chunk_store.load_chunks(doc_id)
+    except FileNotFoundError:
+        raise HTTPException(404, f"document {doc_id!r} has no chunks yet") from None
+    chunks = await _with_skipped(request.app.state.db, doc_id, row, chunks)
+    return chunk_pause.tail_pauses_ms(chunks, {c["id"] for c in chunks if c["skipped"]})
 
 
 async def _not_ready_response(
@@ -155,7 +176,7 @@ async def get_chunk_durations(
     try:
         chunks = await chunk_store.load_chunks(doc_id)
     except FileNotFoundError:
-        raise HTTPException(404, f"document {doc_id!r} has no chunks yet")
+        raise HTTPException(404, f"document {doc_id!r} has no chunks yet") from None
     # Sort by index to ensure correct ordering
     chunks_by_index = sorted(chunks, key=lambda c: c.get("index", 0))
 
@@ -194,13 +215,18 @@ async def get_chunk_durations(
 
     derived = await asyncio.to_thread(_derived_durations) if derived_rows else {}
 
+    # Continuous playback serves each chunk with trailing silence, so its
+    # playable length is the audio plus that pause.
+    pauses = await _tail_pauses(request, doc_id)
+
     durations: list[float | None] = []
     for chunk in chunks_by_index:
         cid = chunk["id"]
         if readiness.get(cid) == "ready" and cid in base_duration:
-            durations.append(base_duration[cid])
+            d: float | None = base_duration[cid]
         else:
-            durations.append(derived.get(cid))
+            d = derived.get(cid)
+        durations.append(None if d is None else d + pauses.get(cid, chunk_pause.CHUNK_PAUSE_MS) / 1000.0)
 
     return ChunkDurationsResponse(base_speed=1.0, durations=durations)
 
@@ -268,8 +294,10 @@ async def get_chunk_opus(
     await _fetch_doc_row(request.app.state.db, doc_id)
     chunk = await _load_chunk(doc_id, chunk_id)
     if audio_store.status(chunk, doc_id, e, v, s) == "ready":
-        path = audio_store.opus_path(doc_id, e, v, s, chunk_id)
-        return FileResponse(path, media_type="audio/ogg", headers=_CACHE_HEADERS)
+        await audio_retention.touch(request.app.state.db, doc_id)
+        pad_ms = (await _tail_pauses(request, doc_id))[chunk_id]
+        path = await audio_store.ensure_padded(doc_id, e, v, s, chunk_id, "opus", pad_ms)
+        return FileResponse(path, media_type="audio/ogg", headers=_PADDED_CACHE_HEADERS)
     return await _not_ready_response(request, doc_id, chunk_id, e, v, s)
 
 
@@ -282,16 +310,17 @@ async def get_chunk_webm(
     v: str = Depends(valid_voice),
     s: float = Query(...),
 ) -> Response:
-    """WebM/Opus remux of the `.opus` route above, for MediaSource playback
+    """WebM/Opus twin of the `.opus` route above, for MediaSource playback
     (M10) -- MediaSource doesn't accept Ogg/Opus. Same readiness contract
-    (`_not_ready_response`) as `.opus`; the remux itself is `-c:a copy`
-    (lossless, container-only) and cached on disk by `audio_store.
-    ensure_webm` -- see its docstring."""
+    (`_not_ready_response`) and same trailing pause as `.opus`; cached on
+    disk by `audio_store.ensure_padded` -- see its docstring."""
     await _fetch_doc_row(request.app.state.db, doc_id)
     chunk = await _load_chunk(doc_id, chunk_id)
     if audio_store.status(chunk, doc_id, e, v, s) == "ready":
-        path = await audio_store.ensure_webm(doc_id, e, v, s, chunk_id)
-        return FileResponse(path, media_type="audio/webm", headers=_CACHE_HEADERS)
+        await audio_retention.touch(request.app.state.db, doc_id)
+        pad_ms = (await _tail_pauses(request, doc_id))[chunk_id]
+        path = await audio_store.ensure_padded(doc_id, e, v, s, chunk_id, "webm", pad_ms)
+        return FileResponse(path, media_type="audio/webm", headers=_PADDED_CACHE_HEADERS)
     return await _not_ready_response(request, doc_id, chunk_id, e, v, s)
 
 
@@ -307,15 +336,25 @@ async def get_chunk_timings(
     await _fetch_doc_row(request.app.state.db, doc_id)
     chunk = await _load_chunk(doc_id, chunk_id)
     if audio_store.status(chunk, doc_id, e, v, s) == "ready":
+        await audio_retention.touch(request.app.state.db, doc_id)
         content = await asyncio.to_thread(
             audio_store.json_path(doc_id, e, v, s, chunk_id).read_text, encoding="utf-8"
         )
-        return Response(content=content, media_type="application/json", headers=_CACHE_HEADERS)
+        # Additive: the length of the audio the `.opus`/`.webm` routes serve
+        # (audio + trailing pause), for players' seek/clock math. The words
+        # and `duration_s` stay the unpadded audio.
+        meta = json.loads(content)
+        pad_ms = (await _tail_pauses(request, doc_id))[chunk_id]
+        meta["playback_duration_s"] = float(meta.get("duration_s") or 0.0) + pad_ms / 1000.0
+        return JSONResponse(meta, headers=_PADDED_CACHE_HEADERS)
     return await _not_ready_response(request, doc_id, chunk_id, e, v, s)
 
 
 class PriorityRequest(BaseModel):
     chunk_ids: list[str]
+    # The phone's download manager: served after foreground priorities in
+    # "balanced", ignored in "full". Old clients omit it (= foreground).
+    background: bool = False
 
 
 @router.post("/synthesis/priority", status_code=202)
@@ -331,8 +370,32 @@ async def set_priority(doc_id: str, body: PriorityRequest, request: Request) -> 
         await request.app.state.scheduler.rearm_failed_for_priority(
             doc_id, body.chunk_ids, row["engine_id"], row["voice_id"]
         )
-    request.app.state.scheduler.priority(doc_id, body.chunk_ids)
+    request.app.state.scheduler.priority(doc_id, body.chunk_ids, background=body.background)
     return {"queued": len(body.chunk_ids)}
+
+
+@router.post("/synthesis/all")
+async def synthesize_whole_book(doc_id: str, request: Request) -> dict:
+    """Asks for the WHOLE book to be synthesized in the background (the
+    phone's "download while it is still busy"): appends the document to the
+    generation queue (idempotent -- a book already queued keeps its place)
+    unless every chunk already has audio. A queued document is never swept
+    by the audio-retention cleanup, and this also restarts that clock, so
+    audio the phone has not fetched yet survives until it has."""
+    db = request.app.state.db
+    row = await _fetch_doc_row(db, doc_id)
+    if not row["engine_id"] or not row["voice_id"]:
+        raise HTTPException(status_code=409, detail="This book has no voice selected yet.")
+    summary = await audio_store.synthesis_summary(db, doc_id, row["engine_id"], row["voice_id"])
+    remaining = summary["counts"]["pending"] + summary["counts"]["synthesizing"]
+    if remaining > 0:
+        await generation.enqueue(request.app, doc_id)
+        # Nobody has the book open on the computer: the engine must be
+        # brought up here or the queue would wait for it forever.
+        track_acquire(request, row["engine_id"])
+        await generation.refresh_and_publish(request.app)
+    await audio_retention.touch(db, doc_id)
+    return {"queued": remaining > 0, "remaining": remaining}
 
 
 @router.post("/synthesis/pause")

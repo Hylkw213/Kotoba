@@ -1,0 +1,349 @@
+// The phone request handler: an http.Server that NEVER listens. The dialer
+// (dialer.js) connects out to the phone, wraps the socket as a TLS server
+// with the cert from identity.js, and feeds it in with feed(socket)
+// (`server.emit("connection", socket)`). It owns /phone/v1/pair, /hello and
+// the inbox long-poll, and proxies an exact allowlist of /api/* routes to the
+// api's unix socket, swapping the device's bearer for the per-launch api
+// token (same header filtering as src/scheme.js). Everything else is 404.
+// /pair is rate-limited per remote ip (token bucket 10/s, and 429 once an ip
+// has failed 20 times on the live code; pairing.js).
+// Custom server events for the dialer: "kotoba:authed" (socket, deviceId).
+// See docs/phone-companion-plan.md (v2 transport). No `electron` import.
+"use strict";
+
+const http = require("node:http");
+const { Transform } = require("node:stream");
+const { pipeline } = require("node:stream");
+
+const { buildUpstreamRequest, responseHeadersToForward } = require("../scheme");
+
+const MAX_INBOX_WAIT_S = 25;
+const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024; // 1 GiB
+const MAX_JSON_BYTES = 16 * 1024;
+const PRE_AUTH_IDLE_MS = 30 * 1000; // idle limit until a request authenticates
+const STREAM_IDLE_MS = 120 * 1000; // idle (not total) limit while an authed request runs
+const PAIR_DEADLINE_MS = 10 * 1000; // total time for /phone/v1/pair
+const PAIR_RATE_PER_SEC = 10;
+
+const ID = "[A-Za-z0-9_-]{1,128}";
+// The only api routes a phone may reach. Anything else is a 404.
+const EXPORT_START_RE = new RegExp(`^/api/docs/(${ID})/exports$`);
+const DELIVERED_RE = new RegExp(`^/api/exports/(${ID})/delivered$`);
+const ALLOWLIST = [
+  ["GET", /^\/api\/health$/],
+  ["GET", /^\/api\/docs$/],
+  ["GET", new RegExp(`^/api/docs/${ID}$`)],
+  ["GET", new RegExp(`^/api/docs/${ID}/cover$`)],
+  ["POST", /^\/api\/docs$/],
+  ["GET", new RegExp(`^/api/docs/${ID}/exports$`)],
+  ["POST", new RegExp(`^/api/docs/${ID}/exports$`)],
+  ["GET", new RegExp(`^/api/jobs/${ID}$`)],
+  ["POST", new RegExp(`^/api/exports/${ID}/cancel$`)],
+  ["GET", new RegExp(`^/api/exports/${ID}/download$`)],
+  ["GET", new RegExp(`^/api/exports/${ID}/timeline$`)],
+  ["POST", new RegExp(`^/api/exports/${ID}/delivered$`)],
+  ["PUT", new RegExp(`^/api/docs/${ID}/position$`)],
+  ["GET", /^\/api\/engines$/],
+  // Streaming playback (chunk audio while the book is still synthesizing).
+  // `durations` has no dot so it can never match the chunk-audio route.
+  ["GET", new RegExp(`^/api/docs/${ID}/chunks$`)],
+  // Book structure (chapters, exact sentence ranges) for the read-along view.
+  ["GET", new RegExp(`^/api/docs/${ID}/text$`)],
+  // A book's pictures (content-hashed basename; the strict name keeps `..`,
+  // slashes and odd extensions out).
+  ["GET", new RegExp(`^/api/docs/${ID}/images/[A-Za-z0-9_-]{1,128}\\.(?:jpg|jpeg|png|gif|webp)$`)],
+  ["GET", new RegExp(`^/api/docs/${ID}/audio/durations$`)],
+  ["GET", new RegExp(`^/api/docs/${ID}/synthesis$`)],
+  ["GET", new RegExp(`^/api/docs/${ID}/audio/${ID}\\.(?:opus|webm|json)$`)],
+  ["POST", new RegExp(`^/api/docs/${ID}/synthesis/priority$`)],
+  // Progressive download: synthesize the whole book in the background
+  // (idempotent enqueue; no body, no reordering of other books).
+  ["POST", new RegExp(`^/api/docs/${ID}/synthesis/all$`)],
+];
+
+function isAllowed(method, pathname) {
+  return ALLOWLIST.some(([m, re]) => m === method && re.test(pathname));
+}
+
+function sendJson(res, status, body, extra = {}) {
+  const data = JSON.stringify(body);
+  res.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(data), ...extra });
+  res.end(data);
+}
+
+// Reads a small JSON body; resolves the parsed value or null when it's too
+// big / not JSON.
+function readJson(req) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (c) => {
+      size += c.length;
+      if (size > MAX_JSON_BYTES) {
+        resolve(null);
+        req.destroy();
+      } else chunks.push(c);
+    });
+    req.on("end", () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+      } catch {
+        resolve(null);
+      }
+    });
+    req.on("error", () => resolve(null));
+  });
+}
+
+// Errors with code "TOO_BIG" once more than `limit` bytes went through.
+function byteLimit(limit) {
+  let seen = 0;
+  return new Transform({
+    transform(chunk, _enc, cb) {
+      seen += chunk.length;
+      if (seen > limit) {
+        const err = new Error("upload too large");
+        err.code = "TOO_BIG";
+        return cb(err);
+      }
+      cb(null, chunk);
+    },
+  });
+}
+
+// Per-remote-ip token buckets for /pair (a global bucket would let one LAN
+// host starve a real pairing). Bounded: at MAX_BUCKETS tracked ips the map is
+// reset (a refill for everyone beats refusing the real phone; /pair is also
+// limited per ip by the code's failure count, see pairing.js).
+const MAX_BUCKETS = 1024;
+function perIpLimiter(rate, now = Date.now) {
+  const buckets = new Map(); // ip -> allow()
+  return {
+    allow(ip) {
+      let b = buckets.get(ip);
+      if (!b) {
+        if (buckets.size >= MAX_BUCKETS) buckets.clear();
+        b = tokenBucket(rate, now);
+        buckets.set(ip, b);
+      }
+      return b();
+    },
+    clear: () => buckets.clear(),
+  };
+}
+
+// Token bucket: `rate` tokens/s, burst of `rate`.
+function tokenBucket(rate, now = Date.now) {
+  let tokens = rate;
+  let last = now();
+  return () => {
+    const t = now();
+    tokens = Math.min(rate, tokens + ((t - last) / 1000) * rate);
+    last = t;
+    if (tokens < 1) return false;
+    tokens -= 1;
+    return true;
+  };
+}
+
+function createPhoneServer({ identity, devices, pairing, inbox, exportWatch = null, desktopName, apiSocket, apiToken, emit = () => {}, httpRequest = http.request, timeouts = {} }) {
+  const preAuthIdleMs = timeouts.preAuthIdleMs ?? PRE_AUTH_IDLE_MS;
+  const streamIdleMs = timeouts.streamIdleMs ?? STREAM_IDLE_MS;
+  const pairDeadlineMs = timeouts.pairDeadlineMs ?? PAIR_DEADLINE_MS;
+  const maxWaitS = timeouts.maxInboxWaitS ?? MAX_INBOX_WAIT_S;
+  const pairLimiter = perIpLimiter(PAIR_RATE_PER_SEC);
+  const sockets = new Set(); // every secured socket fed in
+  const socketDevice = new Map(); // socket -> device id of the last request on it
+  const unauthorized = (res) => sendJson(res, 401, { detail: "Unauthorized" }, { connection: "close" });
+
+  // Never listens: sockets come from the dialer via feed(). Uploads can take
+  // minutes, so no total request timeout; per-socket idle limits instead
+  // (pre-auth below, then streamIdleMs once a request authenticates).
+  const server = http.createServer((req, res) => {
+    onRequest(req, res).catch(() => {
+      if (!res.headersSent) sendJson(res, 500, { detail: "Internal error" });
+      else res.destroy();
+    });
+  });
+  server.requestTimeout = 0;
+  server.timeout = 0;
+  server.keepAliveTimeout = 60 * 1000;
+
+  function authenticate(req) {
+    const device = devices.verify(req.headers.authorization);
+    if (device) {
+      socketDevice.set(req.socket, device.id);
+      // Authenticated: slow-but-progressing big transfers are fine; only a stall kills it.
+      req.socket.setTimeout(streamIdleMs);
+      server.emit("kotoba:authed", req.socket, device.id);
+    } else {
+      // Not (yet) a known caller: a short leash, and the answer closes the socket.
+      req.socket.setTimeout(preAuthIdleMs, () => req.socket.destroy());
+    }
+    return device;
+  }
+
+  async function handlePair(req, res) {
+    if (req.method !== "POST") return sendJson(res, 404, { detail: "Not found" });
+    const ip = req.socket.remoteAddress || "";
+    // 429 for an ip that burst its bucket or burned its failures on this code.
+    if (pairing.blocked(ip) || !pairLimiter.allow(ip)) {
+      res.writeHead(429, { "content-type": "application/json", "retry-after": "1", connection: "close" });
+      return res.end(JSON.stringify({ detail: "Too many pairing attempts" }));
+    }
+    req.socket.setTimeout(preAuthIdleMs, () => req.socket.destroy());
+    // Tiny request: bound its total time, not just its idle time.
+    const deadline = setTimeout(() => req.socket.destroy(), pairDeadlineMs);
+    res.on("close", () => clearTimeout(deadline));
+    const body = await readJson(req);
+    if (!body || typeof body.code !== "string" || !pairing.attempt(body.code, ip)) {
+      return sendJson(res, 401, { detail: "Invalid or expired pairing code" }, { connection: "close" });
+    }
+    const deviceName = typeof body.device_name === "string" && body.device_name.trim() ? body.device_name.trim() : "Phone";
+    const { id, secret } = devices.pair(deviceName);
+    socketDevice.set(req.socket, id);
+    req.socket.setTimeout(streamIdleMs);
+    sendJson(res, 200, { device_id: id, device_secret: secret, desktop_id: identity.desktopId, desktop_name: desktopName });
+    server.emit("kotoba:authed", req.socket, id);
+    const rec = devices.list().find((d) => d.id === id);
+    const ms = (v) => (v ? Date.parse(v) : null);
+    emit({ type: "paired", device: { id, name: deviceName, pairedAt: rec ? ms(rec.paired_at) : Date.now(), lastSeenAt: rec ? ms(rec.last_seen_at) : null, connected: false } });
+  }
+
+  async function handleInboxPoll(req, res, device, url) {
+    const raw = Number(url.searchParams.get("wait") || 0);
+    const secs = Number.isFinite(raw) ? Math.min(Math.max(raw, 0), maxWaitS) : 0;
+    const { promise, cancel } = inbox.wait(device.id, secs * 1000);
+    res.on("close", cancel); // phone hung up: free the waiter
+    const items = await promise;
+    if (res.destroyed || res.writableEnded) return;
+    sendJson(res, 200, { items });
+  }
+
+  async function handleInboxAck(req, res, device) {
+    const body = await readJson(req);
+    if (!body || !Array.isArray(body.ids) || body.ids.length > 1000 || !body.ids.every((i) => typeof i === "string")) {
+      return sendJson(res, 400, { detail: "Bad request" });
+    }
+    inbox.ack(device.id, body.ids);
+    emit({ type: "inbox", deviceId: device.id, pending: inbox.pending(device.id) });
+    res.writeHead(204);
+    res.end();
+  }
+
+  function proxy(req, res, url, device) {
+    const declared = Number(req.headers["content-length"]);
+    const hasBody = req.method === "POST" || req.method === "PUT";
+    if (hasBody && declared > MAX_UPLOAD_BYTES) {
+      res.writeHead(413, { "content-type": "application/json", connection: "close" });
+      res.end(JSON.stringify({ detail: "Upload too large" }));
+      return;
+    }
+    // With several paired phones the api's `delivered` (which may delete the PC
+    // copy) waits until every phone the file was queued to has confirmed.
+    const deliveredM = exportWatch && req.method === "POST" ? DELIVERED_RE.exec(url.pathname) : null;
+    if (deliveredM && !exportWatch.noteDelivered(device.id, deliveredM[1])) {
+      req.resume();
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    const headers = buildUpstreamRequest(req.headers, apiToken);
+    if (hasBody) {
+      if (Number.isFinite(declared)) headers["content-length"] = String(declared);
+      else headers["transfer-encoding"] = "chunked";
+    }
+    let tooBig = false;
+    const upstream = httpRequest({ socketPath: apiSocket, method: req.method, path: url.pathname + url.search, headers });
+    upstream.on("error", (err) => {
+      if (tooBig) return; // the byte-limit path answers 413
+      if (res.headersSent) return res.destroy();
+      sendJson(res, 502, { detail: `Kotoba api unreachable: ${err.message}` });
+    });
+    const exportDoc = exportWatch && req.method === "POST" ? EXPORT_START_RE.exec(url.pathname) : null;
+    upstream.on("response", (up) => {
+      res.writeHead(up.statusCode, Object.fromEntries(responseHeadersToForward(up.headers)));
+      if (exportDoc && up.statusCode >= 200 && up.statusCode < 300) {
+        // Peek (tee) at this one small JSON body; it is still streamed through.
+        const chunks = [];
+        let size = 0;
+        up.on("data", (c) => {
+          size += c.length;
+          if (size <= MAX_JSON_BYTES) chunks.push(c);
+        });
+        up.on("end", () => {
+          if (size > MAX_JSON_BYTES) return;
+          try {
+            const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+            if (body && typeof body.job_id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(body.job_id)) exportWatch.add(device.id, body.job_id, exportDoc[1]);
+          } catch {}
+        });
+      }
+      pipeline(up, res, () => {});
+    });
+    // Phone went away mid-download/upload: stop the upstream work too.
+    res.on("close", () => {
+      if (!res.writableFinished) upstream.destroy();
+    });
+    if (hasBody) {
+      pipeline(req, byteLimit(MAX_UPLOAD_BYTES), upstream, (err) => {
+        if (err && err.code === "TOO_BIG" && !res.headersSent) {
+          tooBig = true;
+          sendJson(res, 413, { detail: "Upload too large" });
+        }
+      });
+    } else {
+      req.resume();
+      upstream.end();
+    }
+  }
+
+  async function onRequest(req, res) {
+    let url;
+    try {
+      url = new URL(req.url, "https://phone.invalid");
+    } catch {
+      return sendJson(res, 400, { detail: "Bad request" });
+    }
+    const { pathname } = url;
+    if (pathname === "/phone/v1/pair") return handlePair(req, res);
+
+    const device = authenticate(req);
+    if (!device) return unauthorized(res);
+
+    if (pathname === "/phone/v1/hello" && req.method === "GET") {
+      devices.touch(device.id);
+      return sendJson(res, 200, { desktop_id: identity.desktopId, desktop_name: desktopName, api_version: 1 });
+    }
+    if (pathname === "/phone/v1/inbox" && req.method === "GET") return handleInboxPoll(req, res, device, url);
+    if (pathname === "/phone/v1/inbox/ack" && req.method === "POST") return handleInboxAck(req, res, device);
+    if (pathname === "/phone/v1/exports/running" && req.method === "GET") return sendJson(res, 200, { exports: exportWatch ? exportWatch.list(device.id) : [] });
+    if (!isAllowed(req.method, pathname)) return sendJson(res, 404, { detail: "Not found" });
+    proxy(req, res, url, device);
+  }
+
+  // Hands a secured (TLS-server) socket to the HTTP layer.
+  function feed(socket) {
+    sockets.add(socket);
+    socket.on("close", () => {
+      sockets.delete(socket);
+      socketDevice.delete(socket);
+    });
+    server.emit("connection", socket);
+  }
+
+  function destroyDeviceSockets(id) {
+    for (const [socket, deviceId] of socketDevice) if (deviceId === id) socket.destroy();
+  }
+
+  function close() {
+    for (const s of sockets) s.destroy();
+    sockets.clear();
+    socketDevice.clear();
+    server.closeAllConnections();
+  }
+
+  return { server, feed, close, destroyDeviceSockets };
+}
+
+module.exports = { createPhoneServer, isAllowed, tokenBucket, ALLOWLIST, MAX_UPLOAD_BYTES };

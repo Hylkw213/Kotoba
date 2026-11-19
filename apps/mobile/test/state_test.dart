@@ -1,0 +1,390 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:kotoba_companion/platform.dart';
+import 'package:kotoba_companion/player/logic/sync_decision.dart';
+import 'package:kotoba_companion/player/logic/timeline_map.dart';
+import 'package:kotoba_companion/player/player_store.dart';
+import 'package:kotoba_companion/protocol/kotoba_api.dart';
+import 'package:kotoba_companion/protocol/models.dart';
+import 'package:kotoba_companion/state/app_state.dart';
+import 'package:kotoba_companion/state/download_manager.dart';
+import 'package:kotoba_companion/state/upload_manager.dart';
+import 'package:kotoba_companion/storage/stores.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class UploadFakeApi extends KotobaApi {
+  UploadFakeApi({this.docs = const [], this.onUpload}) : super();
+  List<DocSummary> docs;
+  Future<void> Function(String name)? onUpload;
+  final uploaded = <String>[];
+  int listCalls = 0;
+
+  @override
+  Future<List<DocSummary>> listDocs() async {
+    listCalls++;
+    return docs;
+  }
+
+  @override
+  Future<DocSummary> uploadDocument(
+    File file, {
+    String? filename,
+    ProgressCallback? onProgress,
+    CancelToken? cancel,
+    Duration stall = kStallTimeout,
+    Duration responseTimeout = const Duration(seconds: 60),
+  }) async {
+    uploaded.add(filename ?? '');
+    await onUpload?.call(filename ?? '');
+    return const DocSummary(
+      id: 'n',
+      title: 't',
+      filename: 'f',
+      format: 'pdf',
+      status: 'extracting',
+      hasCover: false,
+    );
+  }
+}
+
+class CountingKeepAlive implements KeepAlive {
+  int begins = 0, ends = 0;
+  @override
+  Future<void> begin(String text) async => begins++;
+  @override
+  Future<void> update(String text) async {}
+  @override
+  Future<void> end() async => ends++;
+}
+
+Future<(AppState, UploadManager, UploadQueue, Directory)> uploadRig(
+  KotobaApi? api, {
+  CountingKeepAlive? ka,
+}) async {
+  SharedPreferences.setMockInitialValues({});
+  final prefs = await SharedPreferences.getInstance();
+  final tmp = Directory.systemTemp.createTempSync('kotoba-up');
+  addTearDown(() => tmp.deleteSync(recursive: true));
+  final app = AppState(
+    desktopStore: DesktopStore(prefs),
+    credentialStore: MemoryCredentialStore(),
+  );
+  app.desktop = const DesktopRecord(id: 'd', name: 'PC', fp: 'ab');
+  app.credentials = const Credentials('a', 'b');
+  app.status = ConnStatus.connected;
+  app.api = api;
+  final q = UploadQueue(prefs);
+  final um = UploadManager(queue: q, app: app, stagingDir: tmp, keepAlive: ka);
+  return (app, um, q, tmp);
+}
+
+void main() {
+  group('timeline sentence ids (M6)', () {
+    final m = TimelineMap(
+      const Timeline(
+        exportId: 'e',
+        docId: 'd',
+        durationMs: 9000,
+        chapters: [],
+        segments: [
+          TimelineSegment(
+            'c1',
+            's1',
+            1000,
+            4000,
+            sentenceIds: ['s1', 's2', 's3'],
+          ),
+          TimelineSegment('c2', 's4', 5000, 9000),
+        ],
+      ),
+    );
+    test('any sentence in the chunk maps to its segment', () {
+      expect(m.msForSentence('s1', 0), 1000);
+      expect(m.msForSentence('s3', 0), 1000);
+      expect(m.msForSentence('s3', 1.5), 2500);
+      expect(m.msForSentence('s4', 0), 5000); // old desktop: only sentence_id
+      expect(m.msForSentence('nope', 0), isNull);
+    });
+    test('Timeline.fromJson reads sentence_ids, tolerates their absence', () {
+      final t = Timeline.fromJson({
+        'segments': [
+          {
+            'chunk_id': 'c',
+            'sentence_id': 'a',
+            'sentence_ids': ['a', 'b'],
+            'start_ms': 0,
+            'end_ms': 5,
+          },
+          {'chunk_id': 'd', 'sentence_id': 'x', 'start_ms': 5, 'end_ms': 9},
+        ],
+      });
+      expect(t.segments[0].sentenceIds, ['a', 'b']);
+      expect(t.segments[1].sentenceIds, isEmpty);
+    });
+  });
+
+  test('M7: ForegroundKeepAlive is ref-counted', () async {
+    final k = ForegroundKeepAlive();
+    final before = ForegroundKeepAlive.users;
+    await k.begin('a');
+    await k.begin('b');
+    expect(ForegroundKeepAlive.users, before + 2);
+    await k.end();
+    expect(
+      ForegroundKeepAlive.users,
+      before + 1,
+    ); // still held: service not stopped
+    await k.end();
+    expect(ForegroundKeepAlive.users, before);
+  });
+
+  test('L8: safeName rejects dot-only names', () {
+    expect(DownloadManager.safeName('..'), 'audiobook');
+    expect(DownloadManager.safeName('...'), 'audiobook');
+    expect(DownloadManager.safeName(' . '), 'audiobook');
+    expect(DownloadManager.safeName('../x'), '.._x');
+    expect(DownloadManager.safeName('Book.m4b'), 'Book.m4b');
+  });
+
+  test('L6: magic bytes', () {
+    expect(hasBookMagic('%PDF-1.7'.codeUnits, epub: false), isTrue);
+    expect(hasBookMagic([0x50, 0x4B, 0x03, 0x04, 0], epub: true), isTrue);
+    expect(hasBookMagic('%PDF-1.7'.codeUnits, epub: true), isFalse);
+    expect(hasBookMagic([0x50, 0x4B, 0x03, 0x04, 0], epub: false), isFalse);
+    expect(hasBookMagic([1, 2], epub: false), isFalse);
+  });
+
+  group('uploads', () {
+    test(
+      'L6: enqueue rejects a file whose bytes do not match its name',
+      () async {
+        final (_, um, q, tmp) = await uploadRig(null);
+        final bad = File('${tmp.path}/evil.pdf')
+          ..writeAsBytesSync('not a pdf'.codeUnits);
+        final good = File('${tmp.path}/ok.pdf')
+          ..writeAsBytesSync('%PDF-1.4 hi'.codeUnits);
+        expect(await um.enqueue(bad.path), isFalse);
+        expect(await um.enqueue(good.path), isTrue);
+        expect(q.items, hasLength(1));
+      },
+    );
+
+    test(
+      'L1: an item that was uploading is not re-sent if the desktop already has it',
+      () async {
+        final api = UploadFakeApi();
+        final (app, um, q, tmp) = await uploadRig(api);
+        final f = File('${tmp.path}/b.pdf')
+          ..writeAsBytesSync('%PDF-1'.codeUnits);
+        final item = await q.add(f.path, 'b.pdf');
+        item.firstAttemptAt = DateTime.now().subtract(
+          const Duration(minutes: 1),
+        );
+        api.docs = [
+          DocSummary(
+            id: 'x',
+            title: 'b',
+            filename: 'b.pdf',
+            format: 'pdf',
+            status: 'ready',
+            hasCover: false,
+            createdAt: DateTime.now().toUtc().toIso8601String(),
+          ),
+        ];
+        await um.flush();
+        expect(item.status, UploadStatus.done);
+        expect(api.uploaded, isEmpty);
+        expect(app.isConnected, isTrue);
+      },
+    );
+
+    test(
+      'L1: no matching doc (or one created before the attempt) -> uploads',
+      () async {
+        final api = UploadFakeApi();
+        final (_, um, q, tmp) = await uploadRig(api);
+        final f = File('${tmp.path}/b.pdf')
+          ..writeAsBytesSync('%PDF-1'.codeUnits);
+        final item = await q.add(f.path, 'b.pdf');
+        item.firstAttemptAt = DateTime.now();
+        api.docs = [
+          DocSummary(
+            id: 'x',
+            title: 'b',
+            filename: 'b.pdf',
+            format: 'pdf',
+            status: 'ready',
+            hasCover: false,
+            createdAt: DateTime.now()
+                .toUtc()
+                .subtract(const Duration(days: 3))
+                .toIso8601String(),
+          ),
+        ];
+        await um.flush();
+        expect(item.status, UploadStatus.done);
+        expect(api.uploaded, ['b.pdf']);
+      },
+    );
+
+    test(
+      'a first attempt does not check the doc list and persists firstAttemptAt',
+      () async {
+        final api = UploadFakeApi();
+        final (_, um, q, tmp) = await uploadRig(api);
+        final f = File('${tmp.path}/b.pdf')
+          ..writeAsBytesSync('%PDF-1'.codeUnits);
+        final item = await q.add(f.path, 'b.pdf');
+        await um.flush();
+        expect(api.listCalls, 0);
+        expect(item.firstAttemptAt, isNotNull);
+        expect(UploadItem.fromJson(item.toJson()).firstAttemptAt, isNotNull);
+      },
+    );
+
+    test(
+      'L2: an item queued while flush is finishing is not stranded',
+      () async {
+        final ka = CountingKeepAlive();
+        final api = UploadFakeApi();
+        final (_, um, q, tmp) = await uploadRig(api, ka: ka);
+        final f1 = File('${tmp.path}/1.pdf')
+          ..writeAsBytesSync('%PDF-1'.codeUnits);
+        final f2 = File('${tmp.path}/2.pdf')
+          ..writeAsBytesSync('%PDF-1'.codeUnits);
+        await q.add(f1.path, '1.pdf');
+        // While the first upload runs, a second item arrives and its own
+        // flush() bounces off `_busy`.
+        api.onUpload = (name) async {
+          if (name == '1.pdf') {
+            await q.add(f2.path, '2.pdf');
+            unawaited(um.flush());
+          }
+        };
+        await um.flush();
+        expect(api.uploaded, ['1.pdf', '2.pdf']);
+        expect(q.items.every((i) => i.status == UploadStatus.done), isTrue);
+        expect(ka.begins, ka.ends);
+      },
+    );
+  });
+
+  group('app state', () {
+    test(
+      'L4: a 401 from a normal request flips a connected app to revoked',
+      () async {
+        final (app, _, _, _) = await uploadRig(UploadFakeApi());
+        app.noteTransportError(ApiException(401, 'x'));
+        expect(app.status, ConnStatus.revoked);
+      },
+    );
+  });
+
+  group('PositionSyncer 401 (L4)', () {
+    test('stops retrying, keeps pending, reports; reset clears it', () async {
+      SharedPreferences.setMockInitialValues({});
+      final store = PlayerStore(await SharedPreferences.getInstance());
+      var puts = 0;
+      final errors = <Object>[];
+      final api = _PutApi(() {
+        puts++;
+        throw ApiException(401, 'no');
+      });
+      final s = PositionSyncer(
+        store: store,
+        api: () => api,
+        onTransportError: errors.add,
+      );
+      await s.push(
+        const PendingPosition(docId: 'a', sentenceId: 's', offsetS: 1, atMs: 1),
+      );
+      await store.savePending(
+        const PendingPosition(docId: 'b', sentenceId: 's', offsetS: 1, atMs: 1),
+      );
+      await s.flush();
+      expect(
+        puts,
+        2,
+      ); // one per flush; the second doc is never tried after a 401
+      expect(errors, hasLength(2));
+      expect(errors.first, isA<ApiException>());
+      expect(store.pending(), hasLength(2));
+      await store.clearAllPending();
+      expect(store.pending(), isEmpty);
+    });
+  });
+
+  group('PositionSyncer newer wins', () {
+    final now = DateTime.utc(2026, 11, 14, 12);
+    final lastNight = now.subtract(const Duration(hours: 14));
+    final old = PendingPosition(
+      docId: 'a',
+      sentenceId: 'b233:s0',
+      offsetS: 10,
+      atMs: lastNight.millisecondsSinceEpoch,
+    );
+
+    /// Flushes [old] against a desktop last active at [desktopActive];
+    /// returns how many puts happened and whether pending is left.
+    Future<(int, bool)> run(String desktopActive) async {
+      SharedPreferences.setMockInitialValues({});
+      final store = PlayerStore(await SharedPreferences.getInstance());
+      var puts = 0;
+      final api = _PutApi(() => puts++)..lastActiveAt = desktopActive;
+      final s = PositionSyncer(store: store, api: () => api, now: () => now);
+      await store.savePending(old);
+      await s.flush();
+      return (puts, store.pending().isNotEmpty);
+    }
+
+    test('old pending older than the desktop activity is dropped', () async {
+      expect(await run('2026-11-14T08:00:00Z'), (0, false));
+    });
+
+    test('old pending newer than the desktop activity is pushed', () async {
+      expect(await run('2026-11-13T01:00:00Z'), (1, false));
+    });
+
+    test('desktop time without a zone is read as UTC', () {
+      expect(
+        shouldPushPending(
+          localAtMs: DateTime.utc(2026, 11, 14, 8, 0, 1).millisecondsSinceEpoch,
+          desktopActiveAt: parseDesktopTime('2026-11-14T08:00:00'),
+        ),
+        isTrue,
+      );
+      expect(
+        shouldPushPending(
+          localAtMs: DateTime.utc(2026, 11, 14, 7).millisecondsSinceEpoch,
+          desktopActiveAt: parseDesktopTime('2026-11-14T08:00:00'),
+        ),
+        isFalse,
+      );
+      expect(shouldPushPending(localAtMs: 1, desktopActiveAt: null), isTrue);
+    });
+  });
+}
+
+class _PutApi extends KotobaApi {
+  _PutApi(this.onPut) : super();
+  final void Function() onPut;
+  String? lastActiveAt;
+  @override
+  Future<DocSummary> getDoc(String id) async => DocSummary(
+    id: id,
+    title: 't',
+    filename: 'f',
+    format: 'epub',
+    status: 'ready',
+    hasCover: false,
+    lastActiveAt: lastActiveAt,
+  );
+  @override
+  Future<void> putPosition(
+    String docId,
+    String sentenceId,
+    double offsetS,
+  ) async => onPut();
+}

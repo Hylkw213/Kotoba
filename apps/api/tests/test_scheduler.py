@@ -325,6 +325,104 @@ async def test_queued_docs_ranked_by_queue_position_not_touch(data_dir, tmp_path
         await db.close()
 
 
+async def _two_queued_docs(db):
+    await insert_doc(db, "doc-a", "kokoro", "v1", queue_position=0)
+    await insert_doc(db, "doc-b", "kokoro", "v1", queue_position=1)
+
+
+async def test_full_mode_ignores_background_priority(data_dir, tmp_path):
+    """The phone's download manager asks for the next chunks of every
+    downloading book as `background`; in "full" that must not preempt the
+    queue (doc-a, position 0), and doc-b's own backlog still gets made."""
+    write_doc_files("doc-a", [make_chunk(i, block_id="a") for i in range(3)])
+    write_doc_files("doc-b", [make_chunk(i, block_id="b") for i in range(3)])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await _two_queued_docs(db)
+        sched._priority_bg["doc-b"] = ["chunk-00002", "chunk-00001"]
+        assert await _drain_ids(sched) == [
+            "chunk-00000", "chunk-00001", "chunk-00002",  # doc-a
+            "chunk-00000", "chunk-00001", "chunk-00002",  # doc-b: nothing skipped
+        ]
+        # Background priority never marks the doc playing / touched.
+        sched.priority("doc-b", ["chunk-00001"], background=True)
+        assert not sched.is_playing("doc-b")
+        assert "doc-b" not in sched._active_order
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_full_mode_foreground_priority_still_preempts(data_dir, tmp_path):
+    write_doc_files("doc-a", [make_chunk(i, block_id="a") for i in range(2)])
+    write_doc_files("doc-b", [make_chunk(i, block_id="b") for i in range(3)])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await _two_queued_docs(db)
+        sched._priority["doc-b"] = ["chunk-00002"]
+        sched._priority_bg["doc-b"] = ["chunk-00001"]
+        job = await sched._next_job("kokoro", set())
+        assert (job["doc"]["id"], job["chunk"]["id"]) == ("doc-b", "chunk-00002")
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_balanced_mode_serves_background_priority_after_foreground(data_dir, tmp_path):
+    write_doc_files("doc-a", [make_chunk(i, block_id="a") for i in range(3)])
+    write_doc_files("doc-b", [make_chunk(i, block_id="b") for i in range(3)])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await _two_queued_docs(db)
+        await mgr.set_gpu_mode("balanced")
+        sched._priority_bg["doc-a"] = ["chunk-00001"]
+        sched._priority_bg["doc-b"] = ["chunk-00002", "chunk-00000"]
+        sched._priority["doc-b"] = ["chunk-00001"]
+        # foreground of ALL docs first, then background in doc order; no
+        # backlog in balanced mode.
+        assert await _drain_ids(sched) == ["chunk-00001", "chunk-00001", "chunk-00002", "chunk-00000"]
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_priority_without_background_flag_is_foreground(data_dir, tmp_path):
+    write_doc_files("doc-a", [make_chunk(0, block_id="a")])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-a", "kokoro", "v1")
+        sched.priority("doc-a", ["chunk-00000"])
+        assert sched._priority["doc-a"] == ["chunk-00000"]
+        assert "doc-a" not in sched._priority_bg
+        assert sched.is_playing("doc-a")
+        sched.invalidate_doc("doc-a")
+        assert "doc-a" not in sched._priority
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_invalidate_doc_forgets_background_priority(data_dir, tmp_path):
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        sched._priority_bg["doc-a"] = ["chunk-00000"]
+        sched.invalidate_doc("doc-a")
+        assert "doc-a" not in sched._priority_bg
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
 async def test_playing_doc_outranks_queued_docs(data_dir, tmp_path):
     """A3.1: the doc actually being listened to always outranks the
     queue, however far back its own `queue_position` would otherwise put
@@ -3196,3 +3294,143 @@ async def test_ready_cache_invalidation_is_per_doc():
     assert len(rc) == 2 and ("a", "c1", "e", "v", 1.0) not in rc
     rc.discard_doc("a")
     assert len(rc) == 1 and ("b", "c1", "e", "v", 1.0) in rc
+
+
+async def test_restored_doc_is_selectable_and_its_job_not_discarded(data_dir, tmp_path):
+    chunk = make_chunk(0, text="Hello there friend")
+    write_doc_files("doc-1", [chunk])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1")
+        sched.touch("doc-1")
+        # Soft delete: scheduler stopped, DB row still live (defensive filter).
+        sched.stop_document("doc-1")
+        assert await sched._next_job("kokoro", set()) is None
+        sched.touch("doc-1")
+        sched.resume_document("doc-1")
+        job = await sched._next_job("kokoro", set())
+        assert job is not None
+        await sched._run_job("kokoro", job, {job["key"]})
+        assert audio_store.opus_path("doc-1", "kokoro", "v1", job["speed"], job["chunk"]["id"]).exists()
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_job_finishing_for_soft_deleted_doc_keeps_doc_dir(data_dir, tmp_path, monkeypatch):
+    chunk = make_chunk(0, text="Hello there friend")
+    write_doc_files("doc-1", [chunk])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1")
+        sched.touch("doc-1")
+        job = await sched._next_job("kokoro", set())
+        assert job is not None
+        src = get_docs_dir() / "doc-1" / "source.pdf"
+        src.write_bytes(b"%PDF-fake")
+
+        real_write = audio_store.write
+
+        async def write_then_stop(*args, **kwargs):
+            out = await real_write(*args, **kwargs)
+            sched.stop_document("doc-1")  # soft delete lands during the write
+            return out
+
+        monkeypatch.setattr(audio_store, "write", write_then_stop)
+        await sched._run_job("kokoro", job, {job["key"]})
+
+        doc_dir = get_docs_dir() / "doc-1"
+        assert doc_dir.exists() and src.exists()
+        assert (doc_dir / "chunks.json").exists()
+        cid = job["chunk"]["id"]
+        assert not audio_store.opus_path("doc-1", "kokoro", "v1", job["speed"], cid).exists()
+        assert not audio_store.json_path("doc-1", "kokoro", "v1", job["speed"], cid).exists()
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_evict_deleted_docs_drops_oldest_first(data_dir, tmp_path):
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        for i in range(260):
+            sched.stop_document(f"d{i}")
+        assert len(sched._deleted_docs) == 256
+        assert "d0" not in sched._deleted_docs and "d3" not in sched._deleted_docs
+        assert "d4" in sched._deleted_docs and "d259" in sched._deleted_docs
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_start_heals_chunks_failed_by_normalizer_mismatch(data_dir, tmp_path):
+    """Rows permanently failed by the old normalizer-mismatch assertion are
+    reset to pending at startup; other permanent failures stay failed."""
+    chunk_a = make_chunk(0, block_id="a")
+    chunk_b = make_chunk(1, block_id="b")
+    write_doc_files("doc-1", [chunk_a, chunk_b])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1")
+        await audio_store.set_status(
+            db, "doc-1", chunk_a["id"], "kokoro", "v1", 1.0, "failed", attempts=3,
+            error="normalize(chunk.text) does not reproduce chunk.normalized_text — something upstream changed it.",
+        )
+        await audio_store.set_status(
+            db, "doc-1", chunk_b["id"], "kokoro", "v1", 1.0, "failed", attempts=3, error="text exceeds max_chars",
+        )
+        assert await sched._runner.heal_normalizer_mismatch_failures() == 1
+        row_a = await audio_store.get_chunk_audio(db, "doc-1", chunk_a["id"], "kokoro", "v1", 1.0)
+        assert (row_a["status"], row_a["attempts"], row_a["error"]) == ("pending", 0, None)
+        row_b = await audio_store.get_chunk_audio(db, "doc-1", chunk_b["id"], "kokoro", "v1", 1.0)
+        assert row_b["status"] == "failed"
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_run_job_blank_or_symbol_only_chunk_is_silent_ready_without_engine_call(data_dir, tmp_path):
+    chunks = [
+        make_chunk(0, text="* * *", normalized_text="  "),
+        make_chunk(1, text="* * *", normalized_text="* * *"),
+    ]
+    write_doc_files("doc-1", chunks)
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True, timing_source="native")
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1")
+        sched.touch("doc-1")
+        for chunk in chunks:
+            job = await sched._next_job("kokoro", set())
+            assert job is not None
+            await sched._run_job("kokoro", job, set())
+
+            row = await audio_store.get_chunk_audio(db, "doc-1", chunk["id"], "kokoro", "v1", 1.0)
+            assert row["status"] == "ready"
+            sidecar = audio_store.read_sidecar("doc-1", "kokoro", "v1", 1.0, chunk["id"])
+            assert sidecar["words"] == []
+            assert sidecar["degraded"] is False
+            assert abs(sidecar["duration_s"] - audio_store.SILENT_CHUNK_S) < 1e-6
+            assert audio_store.opus_path("doc-1", "kokoro", "v1", 1.0, chunk["id"]).stat().st_size > 0
+
+        assert not kokoro.synth_calls, "blank chunk must never reach the engine"
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+def test_duration_guard_never_flags_unspeakable_text():
+    from app.services.scheduler import _duration_guard_degraded
+
+    assert _duration_guard_degraded("  ", audio_store.SILENT_CHUNK_S) is False
+    assert _duration_guard_degraded("* * *", audio_store.SILENT_CHUNK_S) is False
+    assert _duration_guard_degraded("hi", 30.0) is True

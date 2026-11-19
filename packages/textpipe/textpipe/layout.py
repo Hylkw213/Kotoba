@@ -18,7 +18,7 @@ import re
 from collections import Counter
 
 from .extract import Box, Page, RawDocument
-from .structure import _normalize_title, _title_matches_box
+from .structure import _title_matches_box
 
 DROP_CLASSES = {"page-header", "page-footer", "picture", "formula"}
 # "metadata" is the EPUB-only front-matter kind (copyright-page,

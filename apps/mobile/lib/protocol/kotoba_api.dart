@@ -1,0 +1,708 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'book_text.dart';
+import 'models.dart';
+import 'reverse_pool.dart';
+import 'text_models.dart';
+
+typedef ProgressCallback = void Function(int done, int? total);
+
+/// HTTP client for the desktop's phone listener (wire contract v1 + v2
+/// transport). The desktop dials the phone, so there is no host or port: every
+/// request takes an already-TLS-secured, fingerprint-pinned socket from the
+/// [ReversePool] (see [ReversePool.createHttpClient]) and speaks plain
+/// `http://kotoba-desktop/...` over it. Not final so tests can subclass it
+/// (a subclass with no pool must override every method it calls).
+class KotobaApi {
+  KotobaApi({this.pool, this.credentials, HttpClient? client})
+    : _client = client; // ignore: prefer_initializing_formals
+
+  final ReversePool? pool;
+  final Credentials? credentials;
+  HttpClient? _client;
+
+  static const _base = 'http://kotoba-desktop';
+
+  HttpClient get _http {
+    final c = _client;
+    if (c != null) return c;
+    final p = pool;
+    if (p == null) throw StateError('KotobaApi has no pool');
+    return _client = p.createHttpClient();
+  }
+
+  /// With `force: false` requests already in flight run to completion
+  /// before the client shuts down; a later request builds a fresh client.
+  void close({bool force = true}) {
+    _client?.close(force: force);
+    _client = null;
+  }
+
+  Uri _uri(String path, [Map<String, String>? query]) =>
+      Uri.parse('$_base$path').replace(queryParameters: query);
+
+  static bool _isIo(Object e) =>
+      e is SocketException ||
+      e is HttpException ||
+      e is TlsException ||
+      e is IOException;
+
+  /// Sends a request. A pooled socket the desktop closed while it sat idle
+  /// only shows up as an I/O error on first use, so idempotent requests
+  /// ([retry]) are re-sent on a fresh socket (up to three times).
+  Future<HttpClientResponse> _send(
+    String method,
+    String path, {
+    Object? jsonBody,
+    Map<String, String>? headers,
+    Map<String, String>? query,
+    Duration? timeout,
+    CancelToken? cancel,
+    bool auth = true,
+    bool? retry,
+  }) async {
+    final canRetry = retry ?? (method == 'GET' || method == 'PUT');
+    HttpClientRequest? req;
+    Future<HttpClientResponse> attempt() async {
+      req = await _http.openUrl(method, _uri(path, query));
+      if (cancel?.isCancelled ?? false) {
+        req!.abort();
+        throw TransferCancelled();
+      }
+      if (auth && credentials != null) {
+        req!.headers.set(
+          HttpHeaders.authorizationHeader,
+          'Bearer ${credentials!.bearer}',
+        );
+      }
+      headers?.forEach(req!.headers.set);
+      if (jsonBody != null) {
+        final bytes = utf8.encode(jsonEncode(jsonBody));
+        req!.headers.contentType = ContentType.json;
+        req!.contentLength = bytes.length;
+        req!.add(bytes);
+      }
+      return req!.close();
+    }
+
+    Future<HttpClientResponse> go() async {
+      for (var n = 0; ; n++) {
+        try {
+          return await attempt();
+        } catch (e) {
+          if (_isIo(e)) pool?.purgeIdle();
+          if (!canRetry ||
+              n >= 3 ||
+              !_isIo(e) ||
+              (cancel?.isCancelled ?? false)) {
+            rethrow;
+          }
+        }
+      }
+    }
+
+    if (timeout == null && cancel == null) return go();
+    final off = cancel?.listen(() => req?.abort(TransferCancelled()));
+    try {
+      final f = go();
+      return await (timeout == null
+          ? f
+          : f.timeout(
+              timeout,
+              onTimeout: () {
+                req?.abort();
+                throw TimeoutException('Desktop did not answer', timeout);
+              },
+            ));
+    } finally {
+      off?.call();
+    }
+  }
+
+  Future<String> _readBody(HttpClientResponse res, {Duration? idle}) {
+    final f = res.transform(utf8.decoder).join();
+    return idle == null ? f : f.timeout(idle);
+  }
+
+  Future<dynamic> _json(
+    String method,
+    String path, {
+    Object? jsonBody,
+    Duration? timeout,
+    bool auth = true,
+    bool? retry,
+    Map<String, String>? query,
+    Set<int> ok = const {200, 201, 202, 204},
+  }) async {
+    final res = await _send(
+      method,
+      path,
+      jsonBody: jsonBody,
+      timeout: timeout,
+      auth: auth,
+      retry: retry,
+      query: query,
+    );
+    final body = timeout == null
+        ? await _readBody(res)
+        : await _readBody(res).timeout(timeout);
+    if (!ok.contains(res.statusCode)) throw ApiException(res.statusCode, body);
+    return body.isEmpty ? null : jsonDecode(body);
+  }
+
+  // --- listener-owned ---
+
+  Future<PairResult> pair(String code, String deviceName) async {
+    final j = await _json(
+      'POST',
+      '/phone/v1/pair',
+      jsonBody: {'code': code, 'device_name': deviceName},
+      auth: false,
+    );
+    return PairResult.fromJson(j as Map<String, dynamic>);
+  }
+
+  Future<Hello> hello({Duration? timeout}) async {
+    final j = await _json('GET', '/phone/v1/hello', timeout: timeout);
+    return Hello.fromJson(j as Map<String, dynamic>);
+  }
+
+  /// Long-polls `GET /phone/v1/inbox?wait=N`: files the desktop wants to send.
+  /// Returns `[]` after the desktop's wait elapses.
+  Future<List<InboxItem>> inbox({int wait = 25, CancelToken? cancel}) async {
+    final res = await _send(
+      'GET',
+      '/phone/v1/inbox',
+      query: {'wait': '$wait'},
+      timeout: Duration(seconds: wait + 15),
+      cancel: cancel,
+    );
+    final body = await _readBody(res, idle: Duration(seconds: wait + 15));
+    if (res.statusCode != 200) throw ApiException(res.statusCode, body);
+    final j = jsonDecode(body) as Map<String, dynamic>;
+    return [
+      for (final i in (j['items'] as List? ?? const []))
+        InboxItem.fromJson(i as Map<String, dynamic>),
+    ];
+  }
+
+  Future<void> ackInbox(List<String> ids) async {
+    await _json(
+      'POST',
+      '/phone/v1/inbox/ack',
+      jsonBody: {'ids': ids},
+      retry: true,
+      timeout: const Duration(seconds: 20),
+    );
+  }
+
+  // --- proxied api ---
+
+  Future<List<DocSummary>> listDocs() async {
+    final j = await _json('GET', '/api/docs') as List;
+    return [for (final d in j) DocSummary.fromJson(d as Map<String, dynamic>)];
+  }
+
+  Future<DocSummary> getDoc(String id) async => DocSummary.fromJson(
+    await _json('GET', '/api/docs/$id') as Map<String, dynamic>,
+  );
+
+  /// Cover image bytes, or null when the doc has none (404).
+  Future<Uint8List?> cover(String docId) =>
+      _imageBytes('/api/docs/$docId/cover');
+
+  /// One of the book's pictures ([name] from [BookImage.name]), or null when
+  /// the desktop has no such image (404).
+  Future<Uint8List?> docImage(String docId, String name) =>
+      _imageBytes('/api/docs/$docId/images/$name');
+
+  Future<Uint8List?> _imageBytes(String path) async {
+    final res = await _send('GET', path);
+    if (res.statusCode == 404) {
+      await res.drain<void>();
+      return null;
+    }
+    if (res.statusCode != 200) {
+      throw ApiException(res.statusCode, await _readBody(res));
+    }
+    final b = BytesBuilder(copy: false);
+    await for (final c in res) {
+      b.add(c);
+    }
+    return b.takeBytes();
+  }
+
+  Future<List<ExportItem>> listExports(String docId) async {
+    final j = await _json('GET', '/api/docs/$docId/exports') as List;
+    return [for (final e in j) ExportItem.fromJson(e as Map<String, dynamic>)];
+  }
+
+  /// Starts an export; returns the job id.
+  Future<String> startExport(String docId, String format) async {
+    final j =
+        await _json(
+              'POST',
+              '/api/docs/$docId/exports',
+              jsonBody: {'format': format},
+            )
+            as Map<String, dynamic>;
+    return j['job_id'] as String;
+  }
+
+  /// Exports this phone started that the desktop still watches. Throws an
+  /// [ApiException] with `notFound` on an older desktop.
+  Future<List<RunningExport>> runningExports() async {
+    final j =
+        await _json('GET', '/phone/v1/exports/running') as Map<String, dynamic>;
+    return [
+      for (final e in ((j['exports'] ?? j['items']) as List? ?? const []))
+        RunningExport.fromJson(e as Map<String, dynamic>),
+    ];
+  }
+
+  Future<JobInfo> getJob(String jobId) async => JobInfo.fromJson(
+    await _json('GET', '/api/jobs/$jobId') as Map<String, dynamic>,
+  );
+
+  Future<void> cancelExport(String jobId) async {
+    await _json('POST', '/api/exports/$jobId/cancel');
+  }
+
+  /// Null when the export has no timeline (404, made before it existed).
+  Future<Timeline?> timeline(String exportId) async {
+    try {
+      final j = await _json('GET', '/api/exports/$exportId/timeline');
+      return Timeline.fromJson(j as Map<String, dynamic>);
+    } on ApiException catch (e) {
+      if (e.notFound) return null;
+      rethrow;
+    }
+  }
+
+  /// Raw JSON text of the timeline, or null (404). Saved next to downloads.
+  Future<String?> timelineJson(String exportId) async {
+    final res = await _send('GET', '/api/exports/$exportId/timeline');
+    final body = await _readBody(res);
+    if (res.statusCode == 404) return null;
+    if (res.statusCode != 200) throw ApiException(res.statusCode, body);
+    return body;
+  }
+
+  /// Tells the desktop this phone holds the export file + timeline, so it may
+  /// delete its copy. 204 and 404 (already gone) both count as done; anything
+  /// else (501 from an older desktop, 5xx) throws [ApiException].
+  Future<void> markDelivered(String exportId) async {
+    await _json(
+      'POST',
+      '/api/exports/$exportId/delivered',
+      retry: true,
+      timeout: const Duration(seconds: 20),
+      ok: const {200, 204, 404},
+    );
+  }
+
+  // --- streaming playback ---
+
+  /// The book's chunks in reading order.
+  Future<List<StreamChunk>> getChunks(String docId) async {
+    final j =
+        await _json(
+              'GET',
+              '/api/docs/$docId/chunks',
+              timeout: const Duration(seconds: 60),
+            )
+            as Map<String, dynamic>;
+    final list = [
+      for (final c in (j['chunks'] as List? ?? const []))
+        StreamChunk.fromJson(c as Map<String, dynamic>),
+    ]..sort((a, b) => a.index.compareTo(b.index));
+    return list;
+  }
+
+  /// The book's text, chunk by chunk, in reading order (read-along view).
+  Future<List<TextChunk>> getTextChunks(String docId) async {
+    final j =
+        await _json(
+              'GET',
+              '/api/docs/$docId/chunks',
+              timeout: const Duration(seconds: 60),
+            )
+            as Map<String, dynamic>;
+    return [
+      for (final c in (j['chunks'] as List? ?? const []))
+        TextChunk.fromJson(c as Map<String, dynamic>),
+    ]..sort((a, b) => a.index.compareTo(b.index));
+  }
+
+  /// The book's chapters and exact sentence ranges (the desktop's text.json).
+  /// Large for a big book, so ask once and keep it.
+  Future<BookText> getBookText(String docId) async {
+    final j =
+        await _json(
+              'GET',
+              '/api/docs/$docId/text',
+              timeout: const Duration(seconds: 90),
+            )
+            as Map<String, dynamic>;
+    return BookText.fromTextJson(j);
+  }
+
+  /// Word timings of a synthesized chunk, or null while it is not ready.
+  Future<List<ChunkWord>?> chunkWords(
+    String docId,
+    String chunkId,
+    String engineId,
+    String voiceId,
+  ) async {
+    final res = await _send(
+      'GET',
+      '/api/docs/$docId/audio/$chunkId.json',
+      query: {'e': engineId, 'v': voiceId, 's': '1.0'},
+      timeout: const Duration(seconds: 20),
+    );
+    final body = await _readBody(res).timeout(const Duration(seconds: 20));
+    if (res.statusCode == 404 || res.statusCode == 410) return null;
+    if (res.statusCode != 200) throw ApiException(res.statusCode, body);
+    return ChunkWord.listFromJson(jsonDecode(body) as Map<String, dynamic>);
+  }
+
+  /// Base-speed seconds per chunk (by chunk index); null = not synthesized.
+  Future<List<double?>> getDurations(
+    String docId,
+    String engineId,
+    String voiceId,
+  ) async {
+    final j =
+        await _json(
+              'GET',
+              '/api/docs/$docId/audio/durations',
+              query: {'e': engineId, 'v': voiceId},
+              timeout: const Duration(seconds: 30),
+            )
+            as Map<String, dynamic>;
+    return [
+      for (final d in (j['durations'] as List? ?? const []))
+        (d as num?)?.toDouble(),
+    ];
+  }
+
+  Future<SynthesisProgress> synthesisProgress(
+    String docId, {
+    String? engineId,
+    String? voiceId,
+  }) async => SynthesisProgress.fromJson(
+    await _json(
+          'GET',
+          '/api/docs/$docId/synthesis',
+          query: {'e': ?engineId, 'v': ?voiceId},
+          timeout: const Duration(seconds: 20),
+        )
+        as Map<String, dynamic>,
+  );
+
+  /// Ogg/Opus bytes of one chunk, or null while the desktop has not
+  /// synthesized it yet (404). A chunk it gave up on throws an
+  /// [ApiException] with `gone` (410).
+  Future<Uint8List?> chunkAudio(
+    String docId,
+    String chunkId,
+    String engineId,
+    String voiceId, {
+    Duration stall = kStallTimeout,
+  }) async {
+    final res = await _send(
+      'GET',
+      '/api/docs/$docId/audio/$chunkId.opus',
+      query: {'e': engineId, 'v': voiceId, 's': '1.0'},
+      timeout: stall,
+    );
+    if (res.statusCode == 404) {
+      await res.drain<void>();
+      return null;
+    }
+    if (res.statusCode != 200) {
+      throw ApiException(res.statusCode, await _readBody(res, idle: stall));
+    }
+    final b = BytesBuilder(copy: false);
+    final it = StreamIterator(res);
+    try {
+      while (await it.moveNext().timeout(stall)) {
+        b.add(it.current);
+      }
+    } finally {
+      unawaited(it.cancel());
+    }
+    return b.takeBytes();
+  }
+
+  /// Asks the desktop to synthesize [chunkIds] next. [background] marks a
+  /// download manager's look-ahead, not a listener's need: the desktop
+  /// ignores it in "full" GPU mode (the queue order rules there). Older
+  /// desktops ignore the field and treat it as a normal request.
+  Future<void> prioritizeChunks(
+    String docId,
+    List<String> chunkIds, {
+    bool background = false,
+  }) async {
+    await _json(
+      'POST',
+      '/api/docs/$docId/synthesis/priority',
+      jsonBody: {'chunk_ids': chunkIds, if (background) 'background': true},
+      timeout: const Duration(seconds: 20),
+      retry: true,
+    );
+  }
+
+  Future<void> putPosition(
+    String docId,
+    String sentenceId,
+    double offsetS,
+  ) async {
+    await _json(
+      'PUT',
+      '/api/docs/$docId/position',
+      jsonBody: {
+        'position_sentence_id': sentenceId,
+        'position_offset_s': offsetS,
+      },
+    );
+  }
+
+  /// Downloads `/api/exports/{id}/download` to [dest], resuming a leftover
+  /// `<dest>.part` with a Range request, then renames it into place.
+  ///
+  /// A stalled desktop ([stall] without response headers or without a new
+  /// chunk) throws [TimeoutException]; the `.part` is kept so a retry resumes.
+  /// Cancelling aborts at once.
+  Future<File> download(
+    String exportId,
+    File dest, {
+    ProgressCallback? onProgress,
+    CancelToken? cancel,
+    Duration stall = kStallTimeout,
+  }) async {
+    final part = File('${dest.path}.part');
+    await part.parent.create(recursive: true);
+    var have = await part.exists() ? await part.length() : 0;
+
+    Future<HttpClientResponse> request(int from) => _send(
+      'GET',
+      '/api/exports/$exportId/download',
+      headers: from > 0 ? {HttpHeaders.rangeHeader: 'bytes=$from-'} : null,
+      timeout: stall,
+      cancel: cancel,
+    );
+
+    Future<void> discard(HttpClientResponse r) => r.listen((_) {}).cancel();
+
+    Future<HttpClientResponse> restart() async {
+      if (await part.exists()) await part.delete();
+      have = 0;
+      return request(0);
+    }
+
+    var res = await request(have);
+    if (res.statusCode == 416) {
+      // `Content-Range: bytes */N`: if N is what we already hold, the .part
+      // is the whole file. Otherwise it is stale/oversized: start over.
+      final cr = parseContentRange(
+        res.headers.value(HttpHeaders.contentRangeHeader),
+      );
+      await discard(res);
+      if (have > 0 && cr != null && cr.total == have) {
+        onProgress?.call(have, have);
+        if (await dest.exists()) await dest.delete();
+        return part.rename(dest.path);
+      }
+      res = await restart();
+    }
+    if (res.statusCode == 206) {
+      final cr = parseContentRange(
+        res.headers.value(HttpHeaders.contentRangeHeader),
+      );
+      if (cr == null || cr.start != have) {
+        // Not the bytes we asked for: appending would corrupt the file.
+        await discard(res);
+        res = await restart();
+      }
+    }
+    if (res.statusCode != 200 && res.statusCode != 206) {
+      throw ApiException(res.statusCode, await _readBody(res, idle: stall));
+    }
+    final resumed = res.statusCode == 206;
+    if (!resumed) have = 0; // server ignored Range: overwrite
+    int? total;
+    if (resumed) {
+      final cr = parseContentRange(
+        res.headers.value(HttpHeaders.contentRangeHeader),
+      );
+      total =
+          cr?.total ??
+          (res.contentLength >= 0 ? have + res.contentLength : null);
+    } else {
+      total = res.contentLength >= 0 ? res.contentLength : null;
+    }
+
+    final sink = part.openWrite(
+      mode: resumed ? FileMode.append : FileMode.write,
+    );
+    var done = have;
+    var lastReport = DateTime.fromMillisecondsSinceEpoch(0);
+    final it = StreamIterator(res);
+    final off = cancel?.listen(() => unawaited(it.cancel()));
+    try {
+      // moveNext completes false when cancelled mid-wait.
+      while (await it.moveNext().timeout(stall)) {
+        if (cancel?.isCancelled ?? false) break;
+        final chunk = it.current;
+        sink.add(chunk);
+        done += chunk.length;
+        final now = DateTime.now();
+        if (now.difference(lastReport).inMilliseconds >= 200) {
+          lastReport = now;
+          onProgress?.call(done, total);
+        }
+      }
+      if (cancel?.isCancelled ?? false) throw TransferCancelled();
+      await sink.flush();
+    } finally {
+      off?.call();
+      unawaited(it.cancel());
+      await sink.close();
+    }
+    if (total != null && done < total) {
+      throw const HttpException('Download ended early');
+    }
+    onProgress?.call(done, total ?? done);
+    if (await dest.exists()) await dest.delete();
+    return part.rename(dest.path);
+  }
+
+  /// Streams [file] to `POST /api/docs` as multipart/form-data (field `file`).
+  Future<DocSummary> uploadDocument(
+    File file, {
+    String? filename,
+    ProgressCallback? onProgress,
+    CancelToken? cancel,
+    Duration stall = kStallTimeout,
+    Duration responseTimeout = const Duration(seconds: 60),
+  }) async {
+    final name = sanitizeMultipartFilename(
+      filename ?? file.uri.pathSegments.last,
+    );
+    final lower = name.toLowerCase();
+    final mime = lower.endsWith('.epub')
+        ? 'application/epub+zip'
+        : 'application/pdf';
+    final boundary =
+        '----kotoba${Random.secure().nextInt(1 << 32).toRadixString(16)}'
+        '${DateTime.now().microsecondsSinceEpoch}';
+    final head = utf8.encode(
+      '--$boundary\r\n'
+      'Content-Disposition: form-data; name="file"; filename="$name"\r\n'
+      'Content-Type: $mime\r\n\r\n',
+    );
+    final tail = utf8.encode('\r\n--$boundary--\r\n');
+    final size = await file.length();
+
+    final req = await _http.openUrl('POST', _uri('/api/docs'));
+    final off = cancel?.listen(() => req.abort(TransferCancelled()));
+    try {
+      if (credentials != null) {
+        req.headers.set(
+          HttpHeaders.authorizationHeader,
+          'Bearer ${credentials!.bearer}',
+        );
+      }
+      req.headers.set(
+        HttpHeaders.contentTypeHeader,
+        'multipart/form-data; boundary=$boundary',
+      );
+      req.contentLength = head.length + size + tail.length;
+      req.add(head);
+      var sent = 0;
+      final it = StreamIterator(file.openRead());
+      try {
+        while (await it.moveNext()) {
+          if (cancel?.isCancelled ?? false) throw TransferCancelled();
+          final chunk = it.current;
+          req.add(chunk);
+          sent += chunk.length;
+          onProgress?.call(sent, size);
+          // Respect back-pressure so we stream rather than buffer the whole
+          // file; a peer that stops reading stalls the flush.
+          await req.flush().timeout(
+            stall,
+            onTimeout: () {
+              req.abort();
+              throw TimeoutException('Desktop stopped accepting data', stall);
+            },
+          );
+        }
+      } finally {
+        await it.cancel();
+      }
+      req.add(tail);
+      final res = await req.close().timeout(
+        responseTimeout,
+        onTimeout: () {
+          req.abort();
+          throw TimeoutException(
+            'Desktop did not answer the upload',
+            responseTimeout,
+          );
+        },
+      );
+      final body = await _readBody(res, idle: stall);
+      if (res.statusCode != 200 && res.statusCode != 201) {
+        throw ApiException(res.statusCode, body);
+      }
+      return DocSummary.fromJson(jsonDecode(body) as Map<String, dynamic>);
+    } catch (e) {
+      // An abort surfaces as an arbitrary I/O error; the caller cares that it
+      // was a cancel.
+      if (e is! TransferCancelled && (cancel?.isCancelled ?? false)) {
+        throw TransferCancelled();
+      }
+      rethrow;
+    } finally {
+      off?.call();
+    }
+  }
+}
+
+/// How long the desktop may stay silent (no response headers / no new
+/// chunk / no accepted upload data) before a transfer fails.
+const kStallTimeout = Duration(seconds: 30);
+
+/// Parsed `Content-Range` (`bytes a-b/total` or `bytes */total`).
+class ContentRange {
+  const ContentRange(this.start, this.end, this.total);
+  final int? start;
+  final int? end;
+  final int? total;
+}
+
+ContentRange? parseContentRange(String? v) {
+  if (v == null) return null;
+  final m = RegExp(
+    r'^\s*bytes\s+(?:(\d+)-(\d+)|\*)/(\d+|\*)\s*$',
+  ).firstMatch(v);
+  if (m == null) return null;
+  return ContentRange(
+    int.tryParse(m.group(1) ?? ''),
+    int.tryParse(m.group(2) ?? ''),
+    int.tryParse(m.group(3) ?? ''),
+  );
+}
+
+/// Makes [s] safe inside a multipart `filename="..."`: no quotes,
+/// backslashes, CR/LF or other control characters.
+String sanitizeMultipartFilename(String s) {
+  final c = s.replaceAll(RegExp(r'[\x00-\x1f\x7f"\\]'), '_');
+  return c.isEmpty ? 'book' : c;
+}

@@ -9,23 +9,35 @@ import wave
 import numpy as np
 
 
-def trim_trailing_silence(
+def trim_silence(
     audio: np.ndarray, sample_rate: int, threshold: int = 200, pad_ms: float = 60.0
-) -> np.ndarray:
-    """Trim trailing (and leading) near-silence from an int16 mono buffer.
+) -> tuple[np.ndarray, int]:
+    """Trim leading and trailing near-silence from an int16 mono buffer.
+
+    Returns `(trimmed, start_samples)`: `start_samples` is how much was cut
+    from the front, so callers can shift timestamps that were relative to
+    the untrimmed audio (`t_trimmed = t - start_samples / sample_rate`).
 
     `threshold` is an absolute int16 sample-amplitude cutoff. `pad_ms` of
-    silence is kept after the trim point so words aren't clipped.
+    silence is kept around the audible part so words aren't clipped.
     """
     if audio.size == 0:
-        return audio
+        return audio, 0
     pad = int(sample_rate * pad_ms / 1000)
     above = np.flatnonzero(np.abs(audio) > threshold)
     if above.size == 0:
-        return audio[:0]
-    start = max(0, above[0] - pad)
-    end = min(audio.size, above[-1] + 1 + pad)
-    return audio[start:end]
+        return audio[:0], 0
+    start = max(0, int(above[0]) - pad)
+    end = min(audio.size, int(above[-1]) + 1 + pad)
+    return audio[start:end], start
+
+
+def trim_trailing_silence(
+    audio: np.ndarray, sample_rate: int, threshold: int = 200, pad_ms: float = 60.0
+) -> np.ndarray:
+    """`trim_silence` without the start offset (it trims leading silence
+    too, despite the name). Prefer `trim_silence` when timings are involved."""
+    return trim_silence(audio, sample_rate, threshold, pad_ms)[0]
 
 
 def pcm16_to_wav_bytes(audio: np.ndarray, sample_rate: int) -> bytes:

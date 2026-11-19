@@ -22,14 +22,18 @@ const os = require("node:os");
 
 const { spawn } = require("node:child_process");
 
+const devtoolsMod = require("./src/devtools");
 const gpuMod = require("./src/gpu");
 const hostdepsMod = require("./src/hostdeps");
+const overlayMod = require("./src/overlay");
 const pathsMod = require("./src/paths");
 const procsMod = require("./src/procs");
+const rendererLogMod = require("./src/rendererlog");
 const runMod = require("./src/run");
 const runtimeMod = require("./src/runtime");
 const schemeMod = require("./src/scheme");
 const securityMod = require("./src/security");
+const { PhoneService, parseExtraHosts } = require("./src/phone");
 
 // Lets users skip `--ozone-platform-hint=auto` on the command line; Electron
 // on Wayland otherwise falls back to XWayland with blurry scaling.
@@ -66,25 +70,49 @@ const SPLASH_FILE_URL = securityMod.splashFileUrl(path.join(__dirname, "splash.h
 // checkout's Python source and apps/web/dist" (see src/paths.js) -- the
 // runtime venv itself is the same one a packaged build uses.
 const DEV = !app.isPackaged || process.env.KOTOBA_DEV === "1";
+// Dev mode with a Vite dev server (`just dev-app`, KOTOBA_DEV_VITE=<origin>):
+// the window gets the web app from Vite (hot reload) instead of apps/web/dist,
+// and the api runs under uvicorn --reload.
+const DEV_SERVER = DEV ? process.env.KOTOBA_DEV_VITE || null : null;
+// DevTools: dev, or KOTOBA_DEVTOOLS=1 on a release build (src/devtools.js).
+const DEVTOOLS = devtoolsMod.devToolsAllowed({ dev: DEV, env: process.env });
+
+// renderer.log in the same logs dir as api.log/engine.log (same base as
+// src/paths.js). Created lazily so the splash window, which exists before
+// start() resolves paths, is covered too.
+let rendererLog = null;
+function logRenderer(win, label) {
+  try {
+    if (!rendererLog) {
+      rendererLog = rendererLogMod.createRendererLog({ fs, logDir: pathsMod.logDir({ env: process.env, homeDir: os.homedir() }) });
+    }
+    rendererLog.attach(win.webContents, label);
+  } catch {}
+}
 
 let splashWin = null; // shows progress/errors; gets the preload bridge
 let appWin = null; // shows the loaded Kotoba app; gets app-preload.js only
 let procs = null; // the object src/procs.js's createProcs() returns, once started
 let quitting = false;
+let overlay = null; // src/overlay.js writer for the screen-overlay file, once paths are known
 // Filled in by start() once paths are known; read by the scheme handler.
 let schemeCtx = null; // { socketPath, distDir }
+// The phone companion service (src/phone/, ADR 0032): the desktop never
+// listens, it dials out to paired phones. Started once the api socket is
+// known and runs until the app quits.
+let phone = null;
 
 // Registered once the app is ready, on the app window's session.
 function setupAppSession() {
   const ses = session.fromPartition(APP_PARTITION);
   ses.protocol.handle(schemeMod.SCHEME, (request) => {
     if (!schemeCtx) return new Response("Kotoba is starting", { status: 503 });
-    return schemeMod.handleRequest(request, { ...schemeCtx, token: TOKEN });
+    return schemeMod.handleRequest(request, { ...schemeCtx, token: TOKEN, devServer: DEV_SERVER });
   });
   // The renderer may talk to nothing but its own scheme (plus blob:/data:
   // and DevTools): no http(s), no file:, no other origin.
   ses.webRequest.onBeforeRequest((details, callback) => {
-    callback({ cancel: !securityMod.isAllowedRendererRequest(details.url, APP_URL) });
+    callback({ cancel: !securityMod.isAllowedRendererRequest(details.url, APP_URL, { devServer: DEV_SERVER }) });
   });
   ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
   return ses;
@@ -215,8 +243,10 @@ function createSplashWindow({ onLoad = start, bounds = { width: 1280, height: 86
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      devTools: DEVTOOLS,
     },
   });
+  logRenderer(splashWin, "splash");
   attachExternalLinkHandling(splashWin);
   splashWin.loadFile(path.join(__dirname, "splash.html"));
   splashWin.webContents.once("did-finish-load", () => onLoad());
@@ -245,8 +275,10 @@ function createAppWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      devTools: DEVTOOLS,
     },
   });
+  logRenderer(appWin, "app");
   attachExternalLinkHandling(appWin);
   appWin.on("closed", () => {
     appWin = null;
@@ -254,20 +286,48 @@ function createAppWindow() {
   return appWin;
 }
 
+// Polls GET <origin>/ until Vite answers (any HTTP status), so the first
+// load isn't a blank page.
+async function waitForDevServer(origin, timeoutMs) {
+  const until = Date.now() + timeoutMs;
+  while (Date.now() < until) {
+    try {
+      await fetch(`${origin}/`, { signal: AbortSignal.timeout(2000) });
+      return true;
+    } catch {
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+  return false;
+}
+
 // The whole host-deps -> runtime -> processes -> loadURL lifecycle. Re-run
 // wholesale on retry: every step is cheap to re-check and re-verifying
 // from the top avoids a matrix of "resume from step N" bugs for an
 // uncommon path.
+let starting = false; // start() in flight: a second one would orphan the first's processes
 async function start() {
+  if (starting) {
+    console.log("[kotoba] start() already in progress; ignoring");
+    return;
+  }
+  starting = true;
+  // Shutdown can land during any await below; every await is followed by
+  // this check so a quitting app never builds windows or reports errors.
+  const bail = () => quitting;
   try {
+    // A hidden window left over from an earlier attempt that failed.
+    if (appWin && !appWin.isDestroyed() && !appWin.isVisible()) appWin.destroy();
     if (procs) {
       // Retry after a crash or a failed start: stop whatever's left first.
       await procs.down();
       procs = null;
+      if (bail()) return;
     }
 
     progress("Checking required programs…");
     const missing = await hostdepsMod.missing({ which: (n) => runMod.which(n), run: runMod.run });
+    if (bail()) return;
     if (missing.length) {
       return fail(
         "Some programs Kotoba needs aren't installed",
@@ -297,6 +357,7 @@ async function start() {
       dev: DEV,
       repoDir: REPO_DIR,
     });
+    overlay = overlayMod.createOverlay({ dir: paths.socketDir, fs });
     const notOwned = pathsMod.firstNotOwned([paths.dataDir, paths.modelsDir], process.getuid());
     if (notOwned) {
       const base = path.dirname(paths.dataDir);
@@ -310,8 +371,9 @@ async function start() {
     if (DEV) {
       pathsMod.linkDevSource(paths.pythonPath, REPO_DIR);
       uv = await runMod.which("uv");
+      if (bail()) return;
       if (!uv) return fail("uv isn't installed", "Dev mode uses the `uv` on PATH to build the Python runtime.", { command: "curl -LsSf https://astral.sh/uv/install.sh | sh" });
-      if (!fs.existsSync(path.join(paths.staticDir, "index.html"))) {
+      if (!DEV_SERVER && !fs.existsSync(path.join(paths.staticDir, "index.html"))) {
         return fail("The web app isn't built", `Dev mode serves ${paths.staticDir}, which doesn't exist yet.`, {
           command: `cd ${path.join(REPO_DIR, "apps", "web")} && npm ci && npm run build`,
         });
@@ -328,11 +390,13 @@ async function start() {
     if (!runtime.isReady()) {
       progress("Downloading Kotoba's runtime (first run only)…");
       await runtime.install(runtimeProgress);
+      if (bail()) return;
       runtime.gc();
     }
 
     progress("Downloading text-processing models (first run only)…");
     await prefetch(runtime.python, paths.modelsDir);
+    if (bail()) return;
 
     const p = procsMod.createProcs({
       specs: procsMod.processSpecs({
@@ -347,6 +411,9 @@ async function start() {
         homeDir: os.homedir(),
         token: TOKEN,
         baseEnv: childBaseEnv(),
+        reload: DEV_SERVER
+          ? { apiDirs: [path.join(REPO_DIR, "apps", "api", "app"), path.join(REPO_DIR, "packages", "textpipe", "textpipe")] }
+          : null,
       }),
       apiSock: paths.apiSock,
       engineSock: paths.engineSock,
@@ -360,31 +427,48 @@ async function start() {
     progress("Checking for leftover processes…");
     if (await p.killStale()) console.log("[kotoba] stopped processes left over from a previous run");
 
+    if (bail()) return;
     progress("Starting Kotoba…");
     procs = p;
     schemeCtx = { socketPath: paths.apiSock, distDir: paths.staticDir };
+    startPhone();
     p.up();
 
     progress("Waiting for Kotoba to answer…");
     if (!(await p.waitHealthy(120_000))) {
+      if (bail()) return;
       return fail("Kotoba didn't start", p.logs());
     }
+    if (bail()) return;
 
+    if (DEV_SERVER && !(await waitForDevServer(DEV_SERVER, 30_000))) {
+      if (bail()) return;
+      return fail("The Vite dev server isn't answering", `Nothing answered at ${DEV_SERVER} within 30 s. Start it with \`cd apps/web && npm run dev\` (or use \`just dev-app\`).`);
+    }
+
+    if (bail()) return;
     const win = createAppWindow();
     // The HTTP cache (not storage/localStorage) can hold an index.html
     // from an older release -- the api only started sending no-cache for
     // it later -- and that would run the old UI against the new api.
     await win.webContents.session.clearCache();
+    if (bail()) return;
     // The launch token is added by the scheme handler (src/scheme.js), not
     // by the page.
     await win.loadURL(APP_URL);
+    if (bail() || win.isDestroyed()) return;
     win.show();
     if (splashWin && !splashWin.isDestroyed()) splashWin.destroy();
     console.log("[kotoba] ready");
   } catch (err) {
+    if (bail()) return; // errors from a killed child / closed window on the way out
     // runtime.js and prefetch() throw with the command's own tail output
     // in the message already, which is exactly what "Show details" wants.
+    // A window created but never shown would keep the app alive invisibly.
+    if (appWin && !appWin.isDestroyed() && !appWin.isVisible()) appWin.destroy();
     fail("Something went wrong", err && err.message ? err.message : String(err));
+  } finally {
+    starting = false;
   }
 }
 
@@ -426,11 +510,19 @@ function showStoppingOverlay() {
 }
 
 // Stop the processes, then really quit. Runs once, however we got here
-// (window close, Ctrl-Q, a signal, or the splash "Quit" button).
+// (window close, Ctrl-Q, a signal, or the splash "Quit" button). The final
+// step is app.quit(), not app.exit(): a normal quit goes through
+// `will-quit`, which electronmon's hook (dev mode) uses to exit with the
+// code that makes it restart the app; app.exit() would skip that.
 async function shutdown() {
   if (quitting) return;
   quitting = true;
   console.log("[kotoba] shutting down…");
+  if (overlay) overlay.hide();
+  if (phone) await phone.stop().catch(() => {});
+  // Kill in-flight runtime installs / model downloads (src/run.js) so a
+  // quit during first-run setup doesn't orphan uv/python.
+  await runMod.killAll();
   if (procs) {
     console.log("[kotoba] stopping processes…");
     showStoppingOverlay();
@@ -441,7 +533,7 @@ async function shutdown() {
       console.error("[kotoba] procs.down() failed:", err);
     }
   }
-  app.exit(0);
+  app.quit();
 }
 
 ipcMain.on("kotoba:action", async (_event, id, payload) => {
@@ -460,6 +552,15 @@ ipcMain.on("kotoba:action", async (_event, id, payload) => {
       if (typeof payload === "string") clipboard.writeText(payload);
       break;
   }
+});
+
+// Screen overlay (opt-in setting): the web app reports the sentence being
+// read; src/overlay.js publishes it for the Omarchy shell plugin. Fire and
+// forget, and only from the loaded Kotoba app (same origin check as the
+// folder picker); the payload is validated/capped in src/overlay.js.
+ipcMain.on("kotoba:overlay", (event, state) => {
+  if (!overlay || !securityMod.isAppUrl(event.sender.getURL(), APP_URL)) return;
+  overlay.set(state);
 });
 
 // Settings -> "Library folder path" in the web app, via app-preload.js.
@@ -496,6 +597,68 @@ ipcMain.handle("kotoba:pick-folder", async (event, defaultPath) => {
   }
   return chosen;
 });
+
+// Phone companion (ADR 0032): window.kotobaDesktop.phone in app-preload.js.
+// The service runs for the app's lifetime from the moment the api socket is
+// known (it dials out; no panel needed). Starting it is best-effort: a
+// failure is logged and the IPC methods then report it.
+function startPhone() {
+  if (phone) return;
+  // Dev-only hooks (never in a packaged app): KOTOBA_PHONE_EXTRA_HOSTS adds
+  // sweep targets (e.g. 127.0.0.1 for an adb-forwarded emulator), and SIGUSR2
+  // logs a fresh pairing uri (no camera needed).
+  const extraHosts = DEV ? parseExtraHosts(process.env.KOTOBA_PHONE_EXTRA_HOSTS) : [];
+  phone = new PhoneService({ userDataDir: app.getPath("userData"), apiSocket: schemeCtx.socketPath, apiToken: TOKEN, extraHosts });
+  if (DEV) {
+    process.on("SIGUSR2", () => {
+      phone
+        .createPairing()
+        .then((p) => console.log(`[phone] dev pairing uri: ${p.uri}`))
+        .catch((err) => console.error("[phone] dev pairing failed:", err.message));
+    });
+  }
+  phone.on("status", (evt) => {
+    if (appWin && !appWin.isDestroyed()) appWin.webContents.send("kotoba:phone:status", evt);
+  });
+  phone.start().catch((err) => console.error("[kotoba] phone companion failed to start:", err.message));
+}
+
+function phoneService() {
+  if (!phone) throw new Error("Kotoba is still starting");
+  return phone;
+}
+
+// Same guard as the folder picker: the sender must be the app window itself
+// (its main frame, on kotoba://app).
+function fromAppWindow(event) {
+  return (
+    !!appWin &&
+    !appWin.isDestroyed() &&
+    event.sender === appWin.webContents &&
+    !!event.senderFrame &&
+    event.senderFrame === event.sender.mainFrame &&
+    securityMod.isAppUrl(event.sender.getURL(), APP_URL)
+  );
+}
+
+const PHONE_HANDLERS = {
+  createPairing: () => phoneService().createPairing(),
+  cancelPairing: () => phoneService().cancelPairing(),
+  listDevices: () => phoneService().listDevices(),
+  status: () => phoneService().status(),
+  sendToPhone: (arg) => {
+    const { deviceId, exportId } = arg && typeof arg === "object" ? arg : {};
+    if (typeof deviceId !== "string" || typeof exportId !== "string") throw new Error("bad arguments");
+    return phoneService().sendToPhone(deviceId, exportId);
+  },
+  revokeDevice: (id) => (typeof id === "string" ? phoneService().revokeDevice(id) : false),
+};
+for (const [name, fn] of Object.entries(PHONE_HANDLERS)) {
+  ipcMain.handle(`kotoba:phone:${name}`, async (event, arg) => {
+    if (!fromAppWindow(event)) throw new Error("not allowed");
+    return fn(arg);
+  });
+}
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();

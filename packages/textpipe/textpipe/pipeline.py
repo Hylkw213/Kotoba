@@ -16,7 +16,7 @@ from typing import Callable
 from . import clean, images, layout, ocr, sentences, structure
 from .chunk import chunk_block
 from .epub import extract_epub
-from .extract import Box, RawDocument, extract_document
+from .extract import RawDocument, extract_document
 from .language import detect_language, normalize_language_tag
 from .types import Block, Chapter, Chunk, DocumentText, PipelineOptions, Sentence
 from .structure import ChapterSeed
@@ -207,13 +207,14 @@ def _stitch_cross_page(drafts: list[DraftBlock], is_epub: bool = False) -> list[
     i = 0
     while i < len(drafts):
         cur = drafts[i]
+        last_page = cur.page  # a stitched paragraph spans several pages
         while (
             i + 1 < len(drafts)
             and cur.kind == "text"
             and not cur.skippable
             and drafts[i + 1].kind == "text"
             and not drafts[i + 1].skippable
-            and drafts[i + 1].page == cur.page + 1
+            and drafts[i + 1].page == last_page + 1
             and clean.should_stitch(cur.text, drafts[i + 1].text)
         ):
             nxt = drafts[i + 1]
@@ -224,6 +225,7 @@ def _stitch_cross_page(drafts: list[DraftBlock], is_epub: bool = False) -> list[
                 text=clean.stitch(cur.text, nxt.text),
                 box_ref=cur.box_ref,
             )
+            last_page = nxt.page
             i += 1
         result.append(cur)
         i += 1
@@ -353,6 +355,8 @@ def run(
         chapters.append(ch)
         chapter_id_by_index[si] = ch.id
 
+    chapter_by_id = {ch.id: ch for ch in chapters}
+
     report("structure", 1, 1)
 
     blocks: list[Block] = []
@@ -392,9 +396,7 @@ def run(
         blocks.append(block)
         doc_text_parts.append(text)
         pos = char_end + 2  # "\n\n" separator
-        for ch in chapters:
-            if ch.id == chapter_id:
-                ch.block_ids.append(block_id)
+        chapter_by_id[chapter_id].block_ids.append(block_id)
         report("blocks", i + 1, n_drafts)
 
     document_text_str = "\n\n".join(doc_text_parts)

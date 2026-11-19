@@ -6,6 +6,8 @@ import { buildOffsets, estimateBlockHeight, mergeIntervals, visibleRange } from 
 export const BLOCK_INDEX_ATTR = "data-bi";
 
 const OVERSCAN_VIEWPORTS = 1.5;
+/** Max measure-driven re-renders per animation frame (see the guard below). */
+const MAX_BUMPS_PER_FRAME = 8;
 
 export interface BlockWindow {
   /** Sorted, non-overlapping inclusive block-index intervals to mount. */
@@ -47,6 +49,21 @@ export function useBlockWindow(
   const widthRef = useRef(0);
   const [version, setVersion] = useState(0);
   const [tick, setTick] = useState(0);
+  const bumpsRef = useRef(0);
+  const pendingBumpRef = useRef(false);
+  const bumpRafRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (bumpRafRef.current !== null && typeof cancelAnimationFrame !== "undefined") {
+        cancelAnimationFrame(bumpRafRef.current);
+      }
+      // Reset so a StrictMode remount (or any re-run) can schedule frames again.
+      bumpRafRef.current = null;
+      bumpsRef.current = 0;
+      pendingBumpRef.current = false;
+    },
+    [],
+  );
 
   const offsets = useMemo(
     () =>
@@ -130,8 +147,14 @@ export function useBlockWindow(
         // (they get measured once they have a block neighbour).
         const next = child.nextElementSibling as HTMLElement | null;
         let pitch = 0;
-        if (next?.hasAttribute(BLOCK_INDEX_ATTR)) pitch = next.offsetTop - child.offsetTop;
-        else if (!next && idx === blocks.length - 1) pitch = column.offsetTop + column.scrollHeight - child.offsetTop;
+        // Sub-pixel geometry on purpose: offsetTop/scrollHeight round to
+        // integers while spacers are fractional, so the rounded pitch would
+        // flip by 1px as the mounted range shifts and never settle.
+        // (The column's bottom edge covers what scrollHeight did: its
+        // padding-bottom.)
+        const top = child.getBoundingClientRect().top;
+        if (next?.hasAttribute(BLOCK_INDEX_ATTR)) pitch = next.getBoundingClientRect().top - top;
+        else if (!next && idx === blocks.length - 1) pitch = column.getBoundingClientRect().bottom - top;
         if (!(pitch > 0)) continue; // not adjacent / hidden / not laid out (jsdom)
         const model = offsets[idx + 1] - offsets[idx];
         if (Math.abs(pitch - model) <= 0.5) continue;
@@ -140,7 +163,30 @@ export function useBlockWindow(
         if (child.getBoundingClientRect().bottom <= scTop) delta += pitch - model;
       }
       if (delta !== 0 && sc) sc.scrollTop += delta;
-      if (changed) setVersion((v) => v + 1);
+      if (changed) {
+        // Convergence guard: a measure pass that keeps invalidating itself
+        // must not reach React's 50-nested-updates limit. Past the cap, the
+        // heights are still recorded (used on the next real render) but no
+        // further re-render is requested until the next animation frame, where
+        // one pending bump is flushed.
+        const suppressed = bumpsRef.current >= MAX_BUMPS_PER_FRAME;
+        if (suppressed) pendingBumpRef.current = true;
+        else bumpsRef.current++;
+        // Always have a frame pending: it resets the counter and flushes a
+        // suppressed bump outside the nested-update chain (at worst one
+        // re-render per frame if the measurements never settle).
+        if (bumpRafRef.current === null && typeof requestAnimationFrame !== "undefined") {
+          bumpRafRef.current = requestAnimationFrame(() => {
+            bumpRafRef.current = null;
+            bumpsRef.current = 0;
+            if (pendingBumpRef.current) {
+              pendingBumpRef.current = false;
+              setVersion((v) => v + 1);
+            }
+          });
+        }
+        if (!suppressed) setVersion((v) => v + 1);
+      }
     }
     updateRange();
   }, [blocks, offsets, intervalsKey, tick, chapterId, activeInChapter, columnRef, updateRange]);

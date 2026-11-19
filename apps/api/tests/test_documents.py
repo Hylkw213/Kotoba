@@ -136,6 +136,7 @@ async def test_delete_is_soft_and_restorable(client):
 
     r = await client.delete(f"/api/docs/{doc_id}")
     assert r.status_code == 204
+    assert doc_id in client._transport.app.state.scheduler._deleted_docs
 
     assert doc_dir.exists(), "soft delete must not remove the directory"
 
@@ -153,6 +154,8 @@ async def test_delete_is_soft_and_restorable(client):
     r = await client.post(f"/api/docs/{doc_id}/restore")
     assert r.status_code == 200
     assert r.json()["deleted_at"] is None
+    # Restore must lift the scheduler's stop mark, else every job is discarded.
+    assert doc_id not in client._transport.app.state.scheduler._deleted_docs
 
     r = await client.get(f"/api/docs/{doc_id}")
     assert r.status_code == 200
@@ -672,3 +675,77 @@ async def test_upload_size_cap_413_and_partial_removed(client, monkeypatch):
     assert r.status_code == 413
     docs = get_docs_dir()
     assert not docs.exists() or not any(docs.iterdir())
+
+
+async def test_upload_pdf_with_tiny_first_chunk(client, monkeypatch):
+    from app.routers import documents
+
+    monkeypatch.setattr(documents, "UPLOAD_CHUNK_BYTES", 2)
+    from tests.conftest import OUTLINE_PDF
+
+    data = OUTLINE_PDF.read_bytes()
+    r = await client.post("/api/docs", files={"file": ("t.pdf", data, "application/pdf")})
+    assert r.status_code == 201, r.text
+    r = await client.post("/api/docs", files={"file": ("t.pdf", b"%P", "application/pdf")})
+    assert r.status_code == 415
+
+
+async def test_chunks_carry_skipped_flag(client):
+    """`skipped` follows the doc's skip_* toggles and the global
+    skip_credits setting, for blocks marked `skippable` only."""
+    import json
+
+    from app.config import get_docs_dir
+
+    with OUTLINE_PDF.open("rb") as f:
+        r = await client.post("/api/docs", files={"file": ("outline.pdf", f, "application/pdf")})
+    doc_id = r.json()["id"]
+    await _poll_status(client, doc_id)
+    chunks = (await client.get(f"/api/docs/{doc_id}/chunks")).json()["chunks"]
+    assert all(c["skipped"] is False for c in chunks)
+
+    text_path = get_docs_dir() / doc_id / "text.json"
+    text = json.loads(text_path.read_text(encoding="utf-8"))
+    by_id = {b["id"]: b for b in text["blocks"]}
+    first, second = chunks[0]["block_id"], chunks[-1]["block_id"]
+    assert first != second
+    by_id[first].update(kind="metadata", skippable=True)
+    by_id[second].update(kind="footnote", skippable=True)
+    text_path.write_text(json.dumps(text), encoding="utf-8")
+
+    got = {c["block_id"]: c["skipped"] for c in (await client.get(f"/api/docs/{doc_id}/chunks")).json()["chunks"]}
+    assert got[first] is True  # skip_front_matter defaults on
+    assert got[second] is False  # skip_footnotes defaults off
+
+    await client.patch(f"/api/docs/{doc_id}/settings", json={"skip_footnotes": True})
+    got = {c["block_id"]: c["skipped"] for c in (await client.get(f"/api/docs/{doc_id}/chunks")).json()["chunks"]}
+    assert got[second] is True
+
+
+async def test_put_position_publishes_doc_position_on_global_topic(client):
+    from app.services.events import GLOBAL_TOPIC
+
+    db = client.app.state.db
+    await db.execute(
+        "INSERT INTO documents (id, title, filename, status, created_at) "
+        "VALUES ('doc-pos', 't', 't.pdf', 'ready', '2024-01-01T00:00:00Z')"
+    )
+    await db.commit()
+    sub = await client.app.state.bus.subscribe(GLOBAL_TOPIC)
+
+    r = await client.put(
+        "/api/docs/doc-pos/position",
+        json={"position_sentence_id": "b1:s0", "position_offset_s": 1.5},
+    )
+    assert r.status_code == 200
+
+    events = []
+    while not sub.queue.empty():
+        events.append(sub.queue.get_nowait())
+    name, data = next(e for e in events if e[0] == "doc.position")
+    assert data["doc_id"] == "doc-pos"
+    assert data["position_sentence_id"] == "b1:s0"
+    assert data["position_offset_s"] == 1.5
+    assert data["reading_progress"] == r.json()["reading_progress"]
+    assert data["finished"] is False
+    assert data["last_active_at"] == r.json()["last_active_at"]

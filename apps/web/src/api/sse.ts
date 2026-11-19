@@ -64,8 +64,9 @@ function getOrCreateConnection(url: string): SharedConnection {
     for (const handler of conn.errorHandlers) {
       try {
         handler(ev);
-      } catch {
+      } catch (err) {
         // Don't let one subscriber's error handler break others.
+        console.error("SSE error handler threw", err);
       }
     }
   });
@@ -85,13 +86,16 @@ function addEventDispatcher(conn: SharedConnection, eventName: string) {
     try {
       parsed = JSON.parse(raw);
     } catch {
-      parsed = raw;
+      // Not JSON: handlers expect typed data, so drop rather than pass a raw string.
+      console.warn(`SSE "${eventName}" event had non-JSON data; dropped`, raw);
+      return;
     }
     for (const handler of handlers) {
       try {
         handler(parsed);
-      } catch {
+      } catch (err) {
         // Isolate one subscriber's handler failure from the rest.
+        console.error(`SSE "${eventName}" handler threw`, err);
       }
     }
   });

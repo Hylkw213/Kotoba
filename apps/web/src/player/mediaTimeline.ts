@@ -18,14 +18,10 @@
  * chunk's audio duration) so `Highlighter` needs no changes at all to
  * consume either engine.
  *
- * `gap_before_ms` -- NOT currently rendered, see `MediaElementEngine.ts`'s
- * "gap_before_ms" docstring section for the full story (in short: the
- * M10.1 backend remux is a pure `-c:a copy` container change with no
- * silence baked in, so there is nothing for this module to subtract --
- * every appended segment IS its content, start to end, and that's exactly
- * what `ctxStart`/`duration` describe here). This module has no gap
- * concept at all as a result -- there's nothing to model until the
- * feature is actually restored.
+ * `gap_before_ms` -- baked into the END of each appended segment by the
+ * server (trailing silence, see `MediaElementEngine.ts`'s "gap_before_ms"
+ * docstring section), so every segment's `duration` here already includes
+ * its pause and this module needs no gap concept.
  */
 
 export interface TimelineEntry {

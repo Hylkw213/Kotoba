@@ -119,3 +119,23 @@ def test_compute_words_maps_native_timing_source():
     )
     assert source == "native"
     assert [w["w"] for w in words] == ["Hello", "world"]
+
+
+def test_compute_words_falls_back_to_interpolation_on_normalizer_mismatch(caplog):
+    text = "Hello world"
+    engine_words = [
+        {"w": "Hello", "s": 0.0, "e": 0.5, "char_start": 0, "char_end": 5},
+        {"w": "world", "s": 0.5, "e": 1.0, "char_start": 6, "char_end": 11},
+    ]
+    with caplog.at_level("WARNING"):
+        words, source = timings.compute_words(
+            chunk_text=text,
+            chunk_normalized_text="stale normalized text from an older normalizer",
+            engine_words=engine_words,
+            engine_timing_source="native",
+            duration_s=4.0,
+        )
+    assert source == "interpolated"
+    assert [w["w"] for w in words] == ["Hello", "world"]
+    assert abs(words[-1]["e"] - 4.0) < 1e-9
+    assert "no longer reproduces" in caplog.text

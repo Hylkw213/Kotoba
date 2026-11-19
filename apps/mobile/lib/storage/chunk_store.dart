@@ -1,0 +1,451 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:path/path.dart' as p;
+
+import '../protocol/models.dart';
+import '../protocol/text_models.dart';
+
+/// One book's chunk list as saved next to its audio, so the book can be
+/// opened (and played, as far as it is saved) with no connection at all.
+class BookManifest {
+  BookManifest({
+    required this.docId,
+    required this.title,
+    required this.engineId,
+    required this.voiceId,
+    required this.chunks,
+    Map<String, double>? durations,
+    DateTime? createdAt,
+  }) : durations = durations ?? {},
+       createdAt = createdAt ?? DateTime.now();
+
+  final String docId;
+  final String title;
+  final String engineId;
+  final String voiceId;
+
+  /// Every chunk of the book in reading order, skipped ones included.
+  final List<StreamChunk> chunks;
+
+  /// Seconds of audio per chunk id, for the chunks saved so far.
+  final Map<String, double> durations;
+  final DateTime createdAt;
+
+  /// The chunks that are played (not skipped).
+  List<StreamChunk> get playable => [
+    for (final c in chunks)
+      if (!c.skipped) c,
+  ];
+
+  /// Durations indexed like [chunks] (null = unknown), the shape the desktop
+  /// reports them in.
+  List<double?> get durationList => [for (final c in chunks) durations[c.id]];
+
+  DocSummary toDoc() => DocSummary(
+    id: docId,
+    title: title,
+    filename: '',
+    format: '',
+    status: 'ready',
+    hasCover: false,
+    engineId: engineId,
+    voiceId: voiceId,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'doc_id': docId,
+    'title': title,
+    'engine_id': engineId,
+    'voice_id': voiceId,
+    'created_at': createdAt.toIso8601String(),
+    'durations': durations,
+    'chunks': [
+      for (final c in chunks)
+        {
+          'id': c.id,
+          'index': c.index,
+          'sentence_ids': c.sentenceIds,
+          'text_length': c.textLength,
+          'chapter_id': c.chapterId,
+          'skipped': c.skipped,
+        },
+    ],
+  };
+
+  factory BookManifest.fromJson(Map<String, dynamic> j) => BookManifest(
+    docId: j['doc_id'] as String,
+    title: (j['title'] as String?) ?? '',
+    engineId: j['engine_id'] as String,
+    voiceId: j['voice_id'] as String,
+    createdAt: DateTime.tryParse((j['created_at'] as String?) ?? ''),
+    durations: {
+      for (final e in ((j['durations'] as Map?) ?? const {}).entries)
+        e.key as String: (e.value as num).toDouble(),
+    },
+    chunks: [
+      for (final c in (j['chunks'] as List))
+        StreamChunk(
+          id: (c as Map)['id'] as String,
+          index: (c['index'] as num?)?.toInt() ?? 0,
+          sentenceIds: [
+            for (final s in (c['sentence_ids'] as List? ?? const []))
+              if (s is String) s,
+          ],
+          textLength: (c['text_length'] as num?)?.toInt() ?? 0,
+          chapterId: c['chapter_id'] as String?,
+          skipped: c['skipped'] == true,
+        ),
+    ],
+  );
+}
+
+/// What a saved chunk's `.json` holds: the word timings (the desktop's own
+/// sidecar, trimmed) and the length of the audio.
+class SavedChunkMeta {
+  const SavedChunkMeta(this.durationS, this.wordsJson);
+  final double? durationS;
+
+  /// `{"words": [...]}` as the desktop sends it; null when none were saved.
+  final Map<String, dynamic>? wordsJson;
+}
+
+/// In-memory view of one book's saved chunks: which parts are on the phone
+/// and how long each is. Kept up to date by [ChunkStore.saveChunk], so hot
+/// paths (the player's duration refresh) never touch the disk per chunk.
+class SavedIndex {
+  /// Ids whose `.opus` is saved.
+  final Set<String> ids = {};
+
+  /// Seconds of audio per saved id, where known.
+  final Map<String, double> durations = {};
+
+  /// Ids whose `.json` was already read for a duration (read at most once).
+  final Set<String> metaRead = {};
+  bool loaded = false;
+}
+
+/// The phone's local copy of synthesized books, chunk by chunk:
+///
+///     <base>/chunks/<doc>/book.json        BookManifest (chunk list)
+///     <base>/chunks/<doc>/<chunk>.opus     Ogg/Opus audio (base speed)
+///     <base>/chunks/<doc>/<chunk>.json     word timings + duration
+///     <base>/chunks/<doc>/text.json        the book's chapters (BookText)
+///     <base>/chunks/<doc>/chunks.json      the book's text for read-along
+///     <base>/chunks/<doc>/images/<name>    the book's pictures (read-along)
+///
+/// A chunk counts as saved once its `.opus` exists; files are written under
+/// a temporary name and renamed, the `.opus` last, so a crash never leaves a
+/// half chunk that looks saved.
+class ChunkStore {
+  ChunkStore(this.baseDir);
+  final Directory baseDir;
+
+  static final _safe = RegExp(r'^[A-Za-z0-9_-]{1,128}$');
+
+  static String _name(String id) => _safe.hasMatch(id)
+      ? id
+      : throw ArgumentError.value(id, 'id', 'not a plain id');
+
+  Directory bookDir(String docId) =>
+      Directory(p.join(baseDir.path, 'chunks', _name(docId)));
+  File _file(String docId, String name) =>
+      File(p.join(bookDir(docId).path, name));
+  File opusFile(String docId, String chunkId) =>
+      _file(docId, '${_name(chunkId)}.opus');
+  File jsonFile(String docId, String chunkId) =>
+      _file(docId, '${_name(chunkId)}.json');
+
+  /// Where [BookTextLoader] keeps the book's chapters for this book.
+  String bookTextPath(String docId) => _file(docId, 'text.json').path;
+
+  /// Where the read-along text of this book is kept.
+  String textChunksPath(String docId) => _file(docId, 'chunks.json').path;
+
+  /// A picture of the book, by its content-hashed file name (see
+  /// [BookImage.name]); anything else is refused so a name can't leave the
+  /// folder.
+  File imageFile(String docId, String name) {
+    if (!_imageName.hasMatch(name)) {
+      throw ArgumentError.value(name, 'name', 'not a plain image name');
+    }
+    return File(p.join(bookDir(docId).path, 'images', name));
+  }
+
+  static final _imageName = RegExp(
+    r'^[A-Za-z0-9_-]{1,128}\.(jpg|jpeg|png|gif|webp)$',
+  );
+
+  Future<Uint8List?> readImage(String docId, String name) async {
+    try {
+      final f = imageFile(docId, name);
+      if (!await f.exists()) return null;
+      return await f.readAsBytes();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  bool hasImage(String docId, String name) {
+    try {
+      return imageFile(docId, name).existsSync();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Saves a picture (atomically, like the chunks); returns the bytes written.
+  Future<int> saveImage(String docId, String name, Uint8List bytes) async {
+    final f = imageFile(docId, name);
+    await f.parent.create(recursive: true);
+    await _atomicWrite(f, bytes);
+    return bytes.length;
+  }
+
+  /// Removes the saved pictures only (a book kept for its export download).
+  Future<void> deleteImages(String docId) async {
+    try {
+      final d = Directory(p.join(bookDir(docId).path, 'images'));
+      if (await d.exists()) await d.delete(recursive: true);
+    } catch (_) {}
+  }
+
+  final _index = <String, SavedIndex>{};
+  final _indexLoads = <String, Future<SavedIndex>>{};
+  final _hasBook = <String>{};
+
+  bool hasBook(String docId) {
+    if (_hasBook.contains(docId)) return true;
+    try {
+      final has = _file(docId, 'book.json').existsSync();
+      if (has) _hasBook.add(docId);
+      return has;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// The saved-chunk index of a book; the directory is listed once (async),
+  /// after that [saveChunk] keeps it current.
+  Future<SavedIndex> savedIndex(String docId) {
+    final idx = _index[docId];
+    if (idx != null && idx.loaded) return Future.value(idx);
+    return _indexLoads[docId] ??= () async {
+      final i = _index.putIfAbsent(docId, SavedIndex.new);
+      try {
+        i.ids.addAll(await savedIds(docId));
+      } finally {
+        _indexLoads.remove(docId);
+      }
+      i.loaded = true;
+      return i;
+    }();
+  }
+
+  Future<BookManifest?> manifest(String docId) async {
+    try {
+      final f = _file(docId, 'book.json');
+      if (!await f.exists()) return null;
+      return BookManifest.fromJson(
+        jsonDecode(await f.readAsString()) as Map<String, dynamic>,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> writeManifest(BookManifest m) async {
+    final f = _file(m.docId, 'book.json');
+    await f.parent.create(recursive: true);
+    await _atomicWrite(f, utf8.encode(jsonEncode(m.toJson())));
+    _hasBook.add(m.docId);
+  }
+
+  Future<void> _atomicWrite(File f, List<int> bytes) async {
+    final tmp = File('${f.path}.tmp');
+    try {
+      await tmp.writeAsBytes(bytes, flush: true);
+      await tmp.rename(f.path);
+    } catch (_) {
+      try {
+        if (await tmp.exists()) await tmp.delete(); // no half-written leftover
+      } catch (_) {}
+      rethrow;
+    }
+  }
+
+  /// Removes `*.tmp` files a write that was cut short (app killed, phone out
+  /// of space) left in the book's folder.
+  Future<void> deleteStaleTemps(String docId) async {
+    final dir = bookDir(docId);
+    try {
+      if (!await dir.exists()) return;
+      await for (final e in dir.list()) {
+        if (e is File && e.path.endsWith('.tmp')) {
+          try {
+            await e.delete();
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+  }
+
+  /// Saves one chunk; returns the bytes written.
+  Future<int> saveChunk(
+    String docId,
+    String chunkId, {
+    required Uint8List opus,
+    required double? durationS,
+    List<ChunkWord>? words,
+  }) async {
+    final dir = bookDir(docId);
+    await dir.create(recursive: true);
+    final meta = utf8.encode(
+      jsonEncode({
+        'duration_s': durationS,
+        if (words != null)
+          'words': [
+            for (final w in words)
+              {
+                's': w.startS,
+                'e': w.endS,
+                'char_start': w.charStart,
+                'char_end': w.charEnd,
+              },
+          ],
+      }),
+    );
+    await _atomicWrite(jsonFile(docId, chunkId), meta);
+    await _atomicWrite(opusFile(docId, chunkId), opus);
+    final idx = _index.putIfAbsent(docId, SavedIndex.new);
+    idx.ids.add(chunkId);
+    if (durationS != null) idx.durations[chunkId] = durationS;
+    idx.metaRead.add(chunkId); // the duration is known (or known missing)
+    return opus.length + meta.length;
+  }
+
+  /// Ids of the chunks that are fully saved.
+  Future<Set<String>> savedIds(String docId) async {
+    final dir = bookDir(docId);
+    if (!await dir.exists()) return {};
+    final out = <String>{};
+    await for (final e in dir.list()) {
+      if (e is File && e.path.endsWith('.opus')) {
+        out.add(p.basenameWithoutExtension(e.path));
+      }
+    }
+    return out;
+  }
+
+  Future<Uint8List?> readOpus(String docId, String chunkId) async {
+    try {
+      final f = opusFile(docId, chunkId);
+      if (!await f.exists()) return null;
+      return await f.readAsBytes();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  bool hasOpus(String docId, String chunkId) {
+    final idx = _index[docId];
+    if (idx != null && idx.loaded) return idx.ids.contains(chunkId);
+    try {
+      return opusFile(docId, chunkId).existsSync();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<SavedChunkMeta?> readMeta(String docId, String chunkId) async {
+    try {
+      final f = jsonFile(docId, chunkId);
+      if (!await f.exists()) return null;
+      final j = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+      return SavedChunkMeta((j['duration_s'] as num?)?.toDouble(), j);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<List<ChunkWord>?> readWords(String docId, String chunkId) async {
+    final m = await readMeta(docId, chunkId);
+    final j = m?.wordsJson;
+    if (j == null || j['words'] == null) return null;
+    return ChunkWord.listFromJson(j);
+  }
+
+  /// Bytes the book takes on the phone (every file of its folder).
+  Future<int> sizeBytes(String docId) async {
+    final dir = bookDir(docId);
+    if (!await dir.exists()) return 0;
+    var n = 0;
+    await for (final e in dir.list()) {
+      if (e is File) {
+        try {
+          n += await e.length();
+        } catch (_) {}
+      } else if (e is Directory && p.basename(e.path) == 'images') {
+        await for (final f in e.list()) {
+          if (f is File) {
+            try {
+              n += await f.length();
+            } catch (_) {}
+          }
+        }
+      }
+    }
+    return n;
+  }
+
+  /// Where the byte total of a book's saved parts is cached (see
+  /// [cachedSize]); [sizeBytes] stats every file, which is slow for a book of
+  /// thousands of parts.
+  File _sizeFile(String docId) => _file(docId, 'size.json');
+
+  /// The cached byte total, or null when there is none or it does not match
+  /// [parts] (the number of saved parts now on disk: a mismatch means it is
+  /// stale, e.g. the app was killed between saving parts and writing it).
+  Future<int?> cachedSize(String docId, int parts) async {
+    try {
+      final f = _sizeFile(docId);
+      if (!await f.exists()) return null;
+      final j = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+      if ((j['parts'] as num?)?.toInt() != parts) return null;
+      return (j['bytes'] as num?)?.toInt();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> writeSizeCache(String docId, int bytes, int parts) async {
+    final f = _sizeFile(docId);
+    await f.parent.create(recursive: true);
+    await _atomicWrite(
+      f,
+      utf8.encode(jsonEncode({'bytes': bytes, 'parts': parts})),
+    );
+  }
+
+  Future<void> deleteBook(String docId) async {
+    _index.remove(docId);
+    _indexLoads.remove(docId);
+    _hasBook.remove(docId);
+    try {
+      final d = bookDir(docId);
+      if (await d.exists()) await d.delete(recursive: true);
+    } catch (_) {}
+  }
+}
+
+/// True when [e] is a write failing because the phone has no space left
+/// (ENOSPC, errno 28).
+bool isOutOfSpace(Object e) {
+  if (e is! FileSystemException) return false;
+  final os = e.osError;
+  if (os != null && os.errorCode == 28) return true;
+  final text = '${e.message} ${os?.message ?? ''}'.toLowerCase();
+  return text.contains('no space left') || text.contains('not enough space');
+}

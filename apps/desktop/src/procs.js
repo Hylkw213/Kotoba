@@ -63,8 +63,12 @@ const ROCM_ENV = {
 
 // The two process specs. `baseEnv` is the app's own environment, so
 // things like HSA_OVERRIDE_GFX_VERSION or HF_TOKEN a user has set still
-// reach the engine.
-function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir, modelsDir, staticDir, homeDir, token, baseEnv = {} }) {
+// reach the engine. `reload` (dev mode only) is `{ apiDirs }`: the api then
+// runs under `uvicorn --reload`, restarting on changes in those dirs (the
+// engine isn't reloaded: that would drop its loaded model). A reload also
+// passes `--timeout-graceful-shutdown 1`, since the window's endless SSE
+// stream would otherwise block the api restart forever.
+function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir, modelsDir, staticDir, homeDir, token, baseEnv = {}, reload = null }) {
   const common = {
     ...baseEnv,
     PYTHONPATH: pythonPath,
@@ -91,7 +95,7 @@ function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir
     {
       name: "api",
       cmd: python,
-      args: ["-m", "uvicorn", "app.main:app", "--uds", apiSock],
+      args: ["-m", "uvicorn", "app.main:app", "--uds", apiSock, ...(reload ? ["--reload", ...reload.apiDirs.flatMap((d) => ["--reload-dir", d]), "--timeout-graceful-shutdown", "1"] : [])],
       env: {
         ...common,
         ...(token ? { KOTOBA_API_TOKEN: token } : {}),
@@ -190,26 +194,40 @@ function createProcs({
       // Own process group (detached), so down() can signal uvicorn and
       // anything it spawned in one go via the negative pid.
       const child = spawn(spec.cmd, spec.args, { env: spec.env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
-      let partial = "";
-      const onData = (chunk) => {
+      // Don't let a log-file error (disk full, dir removed) become an
+      // uncaught exception in the main process.
+      logStream.on("error", (err) => console.error(`[kotoba] ${spec.name} log: ${err.message}`));
+      // One partial-line buffer per stream, so a half line on stderr isn't
+      // glued to the next chunk of stdout.
+      const partials = { stdout: "", stderr: "" };
+      const onData = (which) => (chunk) => {
         const text = chunk.toString();
-        logStream.write(text);
-        const lines = (partial + text).split(/\r?\n/);
-        partial = lines.pop();
+        if (!logStream.writableEnded) logStream.write(text);
+        const lines = (partials[which] + text).split(/\r?\n/);
+        partials[which] = lines.pop();
         for (const line of lines) remember(spec.name, line);
       };
-      child.stdout.on("data", onData);
-      child.stderr.on("data", onData);
+      child.stdout.on("data", onData("stdout"));
+      child.stderr.on("data", onData("stderr"));
+      let logClosed = false;
+      // Output can still arrive after "exit" (a crashing python's last
+      // traceback), so the log ends on "close" (stdio drained), not "exit".
+      const closeLog = () => {
+        if (logClosed) return;
+        logClosed = true;
+        for (const which of ["stdout", "stderr"]) if (partials[which]) remember(spec.name, partials[which]);
+        logStream.end();
+      };
       const exited = new Promise((resolve) => {
         child.on("error", (err) => {
           remember(spec.name, String(err));
+          closeLog();
           resolve(-1);
         });
         child.on("exit", (code, signal) => resolve(code ?? signal));
+        child.on("close", closeLog);
       });
       exited.then((codeOrSignal) => {
-        if (partial) remember(spec.name, partial);
-        logStream.end();
         running.delete(spec.name);
         if (!stopping) onCrash(spec.name, codeOrSignal);
       });
@@ -236,7 +254,9 @@ function createProcs({
   }
 
   // SIGTERM each process group, give them `graceMs` to exit, then SIGKILL.
-  async function down(graceMs = 10_000) {
+  // After SIGKILL it waits at most `killMs` more: a process stuck in
+  // uninterruptible sleep must not hang shutdown forever.
+  async function down(graceMs = 10_000, killMs = 5_000) {
     stopping = true;
     const procs = [...running.values()];
     const signal = (sig) => {
@@ -248,12 +268,21 @@ function createProcs({
         }
       }
     };
+    const timeout = (ms) => {
+      let t;
+      const promise = new Promise((resolve) => (t = setTimeout(() => resolve(true), ms)));
+      return { promise, cancel: () => clearTimeout(t) };
+    };
     signal("SIGTERM");
     const all = Promise.all(procs.map((p) => p.exited));
-    const timedOut = await Promise.race([all.then(() => false), sleep(graceMs).then(() => true)]);
+    const grace = timeout(graceMs);
+    const timedOut = await Promise.race([all.then(() => false), grace.promise]);
+    grace.cancel();
     if (timedOut) {
       signal("SIGKILL");
-      await all;
+      const last = timeout(killMs);
+      await Promise.race([all, last.promise]);
+      last.cancel();
     }
     fs.rmSync(pidFile, { force: true });
     removeSockets();

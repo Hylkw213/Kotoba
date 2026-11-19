@@ -1,0 +1,311 @@
+import 'dart:typed_data';
+
+import '../storage/chunk_store.dart';
+
+import 'book_text.dart';
+import 'book_text_loader.dart';
+import 'kotoba_api.dart';
+import 'models.dart';
+
+/// The desktop has no usable connection right now (not paired / not
+/// connected / request failed at transport level).
+class StreamOffline implements Exception {
+  StreamOffline([this.cause]);
+  final Object? cause;
+  @override
+  String toString() => 'StreamOffline($cause)';
+}
+
+/// The desktop gave up synthesizing a chunk (410).
+class ChunkFailed implements Exception {
+  ChunkFailed(this.chunkId);
+  final String chunkId;
+  @override
+  String toString() => 'ChunkFailed($chunkId)';
+}
+
+/// The next chunk is not saved on this phone and the desktop is out of reach
+/// (the saved part of a downloaded book ends here).
+class ChunkNotSaved implements Exception {
+  ChunkNotSaved(this.chunkId);
+  final String chunkId;
+  @override
+  String toString() => 'ChunkNotSaved($chunkId)';
+}
+
+/// What a streamed book needs from the desktop.
+class StreamBook {
+  const StreamBook(this.chunks, this.durationsS);
+  final List<StreamChunk> chunks;
+
+  /// Seconds per chunk index; null = not synthesized.
+  final List<double?> durationsS;
+
+  /// The playable part of a book: [all] chunks (in reading order) without the
+  /// skipped ones, and [durations] (indexed like [all]) cut to match. The
+  /// desktop numbers durations by position in the full chunk list.
+  factory StreamBook.playable(List<StreamChunk> all, List<double?> durations) =>
+      StreamBook([
+        for (final c in all)
+          if (!c.skipped) c,
+      ], skipDurations(all, durations));
+
+  /// [durations] without the entries of skipped chunks.
+  static List<double?> skipDurations(
+    List<StreamChunk> all,
+    List<double?> durations,
+  ) => [
+    for (var i = 0; i < all.length; i++)
+      if (!all[i].skipped) i < durations.length ? durations[i] : null,
+  ];
+}
+
+/// The desktop side of streaming playback. Tests substitute a fake.
+abstract class ChunkSource {
+  Future<StreamBook> open();
+  Future<List<double?>> durations();
+
+  /// Chapters of the book; null when the desktop cannot say (older version,
+  /// offline). Playback never waits on it.
+  Future<BookText?> bookText() async => null;
+
+  /// Opus bytes, or null while the chunk is not synthesized. Throws
+  /// [StreamOffline] on connection problems and [ChunkFailed] on a 410.
+  Future<Uint8List?> chunkAudio(String chunkId);
+  Future<void> prioritize(List<String> chunkIds);
+}
+
+/// [ChunkSource] over the (pooled, bearer-authenticated) [KotobaApi]. The api
+/// is looked up per call so a reconnect (new api object) is picked up.
+class ApiChunkSource implements ChunkSource {
+  ApiChunkSource({
+    required this.api,
+    required this.doc,
+    this.onTransportError,
+    this.book,
+  });
+
+  /// Shared with the text view, so text.json is fetched once.
+  final BookTextLoader? book;
+
+  final KotobaApi? Function() api;
+  final DocSummary doc;
+  final void Function(Object error)? onTransportError;
+  String? _e, _v;
+
+  /// Every chunk of the book, skipped ones included (durations are indexed
+  /// by position in this list).
+  List<StreamChunk>? _all;
+
+  KotobaApi _need() {
+    final a = api();
+    if (a == null) throw StreamOffline('not connected');
+    return a;
+  }
+
+  Future<T> _guard<T>(Future<T> Function(KotobaApi a) f) async {
+    final a = _need();
+    try {
+      return await f(a);
+    } on ApiException {
+      rethrow;
+    } on ChunkFailed {
+      rethrow;
+    } on StreamOffline {
+      rethrow;
+    } catch (e) {
+      onTransportError?.call(e);
+      throw StreamOffline(e);
+    }
+  }
+
+  Future<void> _engine(KotobaApi a) async {
+    if (_e != null && _v != null) return;
+    var e = doc.engineId, v = doc.voiceId;
+    if (e == null || v == null) {
+      final fresh = await a.getDoc(doc.id);
+      e = fresh.engineId;
+      v = fresh.voiceId;
+    }
+    if (e == null || v == null) {
+      throw ApiException(409, 'This book has no voice selected yet.');
+    }
+    _e = e;
+    _v = v;
+  }
+
+  @override
+  Future<StreamBook> open() => _guard((a) async {
+    await _engine(a);
+    final chunks = await a.getChunks(doc.id);
+    final d = await a.getDurations(doc.id, _e!, _v!);
+    _all = chunks;
+    return StreamBook.playable(chunks, d);
+  });
+
+  @override
+  Future<BookText?> bookText() async => book?.load();
+
+  @override
+  Future<List<double?>> durations() => _guard((a) async {
+    await _engine(a);
+    final d = await a.getDurations(doc.id, _e!, _v!);
+    final all = _all;
+    return all == null ? d : StreamBook.skipDurations(all, d);
+  });
+
+  @override
+  Future<Uint8List?> chunkAudio(String chunkId) => _guard((a) async {
+    await _engine(a);
+    try {
+      return await a.chunkAudio(doc.id, chunkId, _e!, _v!);
+    } on ApiException catch (e) {
+      if (e.gone) throw ChunkFailed(chunkId);
+      // 5xx / 401 etc.: treat like an unreachable desktop and retry.
+      throw StreamOffline(e);
+    }
+  });
+
+  @override
+  Future<void> prioritize(List<String> chunkIds) =>
+      _guard((a) => a.prioritizeChunks(doc.id, chunkIds));
+}
+
+/// Plays a (partly) downloaded book: chunks saved on the phone are read from
+/// disk, the others come from [remote] (the desktop) while it is reachable.
+/// Without the desktop the book opens from its saved chunk list, every saved
+/// chunk plays, and the first missing one throws [ChunkNotSaved] (the player
+/// then waits with a clear message and carries on by itself once the desktop
+/// is back).
+class LocalFirstChunkSource implements ChunkSource {
+  LocalFirstChunkSource({
+    required this.store,
+    required this.docId,
+    this.remote,
+    this.book,
+  });
+
+  final ChunkStore store;
+  final String docId;
+
+  /// The desktop side; null when the book has no connection (tests, or no
+  /// pairing).
+  final ChunkSource? remote;
+
+  /// Chapters; usually the loader that reads the saved `text.json` first.
+  final BookTextLoader? book;
+
+  BookManifest? _m;
+
+  /// The chunks being played (the desktop's list once it was reachable,
+  /// else the saved one); durations are cut to match.
+  List<StreamChunk> _chunks = const [];
+  bool _remoteOpened = false;
+
+  Future<BookManifest> _manifest() async {
+    final m = _m ?? await store.manifest(docId);
+    if (m == null) throw StreamOffline('no saved copy');
+    return _m = m;
+  }
+
+  /// Duration of each of [chunks] that is saved on the phone (from the
+  /// manifest or the store's in-memory index, else once from the chunk's own
+  /// file); null for the others. No per-chunk file IO in the steady state.
+  Future<List<double?>> _localDurations(List<StreamChunk> chunks) async {
+    final m = await _manifest();
+    final idx = await store.savedIndex(docId);
+    final out = <double?>[];
+    for (final c in chunks) {
+      if (!idx.ids.contains(c.id)) {
+        out.add(null);
+        continue;
+      }
+      var d = m.durations[c.id] ?? idx.durations[c.id];
+      if (d == null && idx.metaRead.add(c.id)) {
+        d = (await store.readMeta(docId, c.id))?.durationS;
+        if (d != null) idx.durations[c.id] = d;
+      }
+      out.add(d);
+    }
+    return out;
+  }
+
+  Future<List<double?>> _merge(List<double?> remoteCut) async {
+    final local = await _localDurations(_chunks);
+    return [
+      for (var i = 0; i < _chunks.length; i++)
+        (i < remoteCut.length ? remoteCut[i] : null) ?? local[i],
+    ];
+  }
+
+  @override
+  Future<StreamBook> open() async {
+    final m = await _manifest();
+    final r = remote;
+    if (r != null) {
+      try {
+        // The desktop's list is the newest; its durations are topped up with
+        // what is saved here.
+        final b = await r.open();
+        _chunks = b.chunks;
+        _remoteOpened = true;
+        return StreamBook(_chunks, await _merge(b.durationsS));
+      } on StreamOffline {
+        // fall through to the saved copy
+      } on ApiException {
+        // e.g. the book is gone from the desktop: the saved copy still plays
+      }
+    }
+    _chunks = m.playable;
+    return StreamBook(_chunks, await _localDurations(_chunks));
+  }
+
+  @override
+  Future<List<double?>> durations() async {
+    final r = remote;
+    // Only a desktop list that was opened lines up with [_chunks].
+    if (r != null && _remoteOpened) {
+      try {
+        return _merge(await r.durations());
+      } on StreamOffline {
+        // saved ones only
+      } on ApiException {
+        // likewise
+      }
+    }
+    return _localDurations(_chunks);
+  }
+
+  @override
+  Future<BookText?> bookText() async => book?.load();
+
+  @override
+  Future<Uint8List?> chunkAudio(String chunkId) async {
+    final saved = await store.readOpus(docId, chunkId);
+    if (saved != null) return saved;
+    final r = remote;
+    if (r == null) throw ChunkNotSaved(chunkId);
+    try {
+      return await r.chunkAudio(chunkId);
+    } on StreamOffline {
+      throw ChunkNotSaved(chunkId);
+    }
+  }
+
+  @override
+  Future<void> prioritize(List<String> chunkIds) async {
+    final r = remote;
+    if (r == null) return;
+    final idx = await store.savedIndex(docId);
+    final missing = [
+      for (final id in chunkIds)
+        if (!idx.ids.contains(id)) id,
+    ];
+    if (missing.isEmpty) return;
+    try {
+      await r.prioritize(missing);
+    } on StreamOffline {
+      // Offline: nothing to ask; the missing-chunk message covers it.
+    }
+  }
+}

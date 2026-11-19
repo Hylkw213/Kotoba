@@ -18,7 +18,7 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 
 
 async def open_db(db_path: Path) -> aiosqlite.Connection:
@@ -294,6 +294,37 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
             await conn.execute(
                 "ALTER TABLE settings ADD COLUMN skip_credits INTEGER NOT NULL DEFAULT 1"
             )
+        await conn.execute("PRAGMA user_version = 18")
+        await conn.commit()
+
+    if version < 19:
+        # Audio retention (docs/audio-retention-plan.md): the two global
+        # settings, `documents.audio_last_used_at` and
+        # `jobs.delivered_at`. Guarded like v18 (tests rewind user_version
+        # on DBs that already have the columns). `audio_last_used_at` is
+        # left NULL here; the lifespan's `audio_retention.backfill_last_used`
+        # sets it to "now" for docs that already have audio on disk (needs
+        # the filesystem, so it can't live in a migration), so upgrading
+        # never causes a surprise mass deletion.
+        async def _cols(table: str) -> set[str]:
+            cur = await conn.execute(f"PRAGMA table_info({table})")
+            return {r[1] for r in await cur.fetchall()}
+
+        settings_cols = await _cols("settings")
+        if "keep_synthesized_audio" not in settings_cols:
+            await conn.execute(
+                "ALTER TABLE settings ADD COLUMN keep_synthesized_audio INTEGER NOT NULL DEFAULT 0"
+            )
+        if "audio_retention_days" not in settings_cols:
+            await conn.execute(
+                "ALTER TABLE settings ADD COLUMN audio_retention_days INTEGER NOT NULL DEFAULT 7"
+            )
+        doc_cols = await _cols("documents")
+        if doc_cols and "audio_last_used_at" not in doc_cols:
+            await conn.execute("ALTER TABLE documents ADD COLUMN audio_last_used_at TEXT")
+        job_cols = await _cols("jobs")
+        if job_cols and "delivered_at" not in job_cols:
+            await conn.execute("ALTER TABLE jobs ADD COLUMN delivered_at TEXT")
         await conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         await conn.commit()
 
@@ -303,4 +334,4 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
     await conn.execute("UPDATE settings SET gpu_mode = 'balanced' WHERE gpu_mode = 'shared'")
     await conn.commit()
 
-    # Future migrations: `if version < 19: ... ALTER TABLE ...`
+    # Future migrations: `if version < 20: ... ALTER TABLE ...`

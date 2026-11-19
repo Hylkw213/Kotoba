@@ -13,7 +13,7 @@ import type {
 import { TextView } from "./TextView";
 import { PlayerBar } from "./PlayerBar";
 import { KeyboardShortcuts } from "./KeyboardShortcuts";
-import { PlayerProvider, usePlayer } from "../player/PlayerContext";
+import { usePlayer } from "../player/PlayerContext";
 import { PanelDivider } from "./PanelDivider";
 import { CHAPTER_NAV_SIZE, CHAPTER_NAV_WIDTH_KEY, loadStoredWidth, storeWidth } from "../lib/panelResize";
 import { CoverThumb } from "./CoverThumb";
@@ -116,7 +116,7 @@ export function extractionStageLabel(extraction: ExtractionProgress): string {
  * fire one request per chunk. */
 const SYNTHESIS_REFRESH_DEBOUNCE_MS = 2000;
 
-/** The chapter sidebar — a child of `PlayerProvider` (not `Reader` itself)
+/** The chapter sidebar — a descendant of `PlayerProvider` (mounted in `App.tsx`)
  * so it can call `usePlayer().browseChapter`, which additionally tracks
  * "the user is browsing a chapter other than the one playing" (see
  * `chapterBrowsing.ts`) instead of just calling `setCurrentChapter`
@@ -282,21 +282,19 @@ export function Reader() {
   // Say so plainly instead.
   if (chunks.length === 0) {
     return (
-      <PlayerProvider>
-        <div className="reader">
-          <div className="reader-main">
-            <div className="reader-empty">No readable text in this document</div>
-            <PlayerBar />
-          </div>
+      <div className="reader">
+        <div className="reader-main">
+          <div className="reader-empty">No readable text in this document</div>
+          <PlayerBar />
         </div>
-      </PlayerProvider>
+      </div>
     );
   }
 
   const chapterId = currentChapterId ?? text.chapters[0]?.id;
 
   return (
-    <PlayerProvider>
+    <>
       <div className="reader" ref={readerRef}>
         {/* Focus mode (store.focusMode, `f`): no chapter column or
             divider -- App.tsx drops the library sidebar likewise. */}
@@ -348,6 +346,6 @@ export function Reader() {
         </div>
       </div>
       <KeyboardShortcuts />
-    </PlayerProvider>
+    </>
   );
 }

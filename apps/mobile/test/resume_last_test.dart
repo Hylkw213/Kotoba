@@ -1,0 +1,153 @@
+import 'package:audio_service/audio_service.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:kotoba_companion/player/audio_handler.dart';
+import 'package:kotoba_companion/player/player_controller.dart';
+import 'package:kotoba_companion/player/player_host.dart';
+import 'package:kotoba_companion/player/player_store.dart';
+import 'package:kotoba_companion/state/app_state.dart';
+import 'package:kotoba_companion/storage/download.dart';
+import 'package:kotoba_companion/storage/stores.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'player_test.dart' show FakeBackend;
+
+Download _dl(String id) => Download(
+  exportId: id,
+  docId: 'doc-$id',
+  docTitle: 'Book $id',
+  format: 'm4b',
+  filename: 'a.m4b',
+  path: '/nowhere/a.m4b',
+  sizeBytes: 1,
+  downloadedAt: DateTime.fromMillisecondsSinceEpoch(0),
+);
+
+void main() {
+  test('play with no controller resumes the last book', () async {
+    var calls = 0;
+    final h = KotobaAudioHandler()
+      ..resumeLast = () async {
+        calls++;
+        return true;
+      };
+    await h.play();
+    expect(calls, 1);
+  });
+
+  test('play with no controller and nothing to resume does nothing', () async {
+    final h = KotobaAudioHandler()..resumeLast = () async => false;
+    await h.play(); // no throw
+    final bare = KotobaAudioHandler(
+      resumeWait: const Duration(milliseconds: 20),
+    );
+    await bare.play(); // callback never set: gives up after the wait
+  });
+
+  test('play before the app layer is ready waits for it', () async {
+    var calls = 0;
+    final h = KotobaAudioHandler();
+    final f = h.play();
+    h.resumeLast = () async {
+      calls++;
+      return true;
+    };
+    await f;
+    expect(calls, 1);
+  });
+
+  test('play with a controller attached forwards, no resume', () async {
+    SharedPreferences.setMockInitialValues({});
+    final store = PlayerStore(await SharedPreferences.getInstance());
+    final b = FakeBackend();
+    final c = PlayerController(
+      download: _dl('e1'),
+      backend: b,
+      store: store,
+      syncer: PositionSyncer(store: store, api: () => null),
+    );
+    addTearDown(c.close);
+    await c.init();
+    var calls = 0;
+    final h = KotobaAudioHandler()
+      ..resumeLast = () async {
+        calls++;
+        return true;
+      };
+    h.attach(c);
+    await h.play();
+    expect(b.playing, isTrue);
+    expect(calls, 0);
+    h.attach(null);
+  });
+
+  test('PlayerStore remembers the last played book', () async {
+    SharedPreferences.setMockInitialValues({});
+    final store = PlayerStore(await SharedPreferences.getInstance());
+    expect(store.lastPlayed(), isNull);
+    await store.saveLastPlayed('stream', 'd1');
+    expect(store.lastPlayed(), (kind: 'stream', id: 'd1'));
+  });
+
+  test(
+    'PlayerHost.resumeLast: none -> false; download -> opens + plays',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final store = PlayerStore(await SharedPreferences.getInstance());
+      final b = FakeBackend();
+      final host = _host(await SharedPreferences.getInstance(), store, b, {
+        'e1': _dl('e1'),
+      });
+      addTearDown(host.close);
+      expect(await host.resumeLast(), isFalse);
+      await store.saveLastPlayed('download', 'missing');
+      expect(await host.resumeLast(), isFalse);
+      await store.saveLastPlayed('download', 'e1');
+      expect(await host.resumeLast(), isTrue);
+      expect(host.current?.download.exportId, 'e1');
+      expect(b.playing, isTrue);
+    },
+  );
+  test('the recent root offers the last book as one playable item', () async {
+    final h = KotobaAudioHandler(
+      coverArt: (docId) async => Uri.parse('content://x/$docId'),
+    );
+    expect(await h.getChildren(AudioService.recentRootId), isEmpty); // no cb
+    h.lastBook = () async => (id: 'e1', docId: 'doc-e1', title: 'Book e1');
+    final items = await h.getChildren(AudioService.recentRootId);
+    expect(items.length, 1);
+    expect(items.single.id, 'e1');
+    expect(items.single.title, 'Book e1');
+    expect(items.single.playable, isTrue);
+    expect(items.single.artUri, Uri.parse('content://x/doc-e1'));
+    expect(await h.getChildren(AudioService.browsableRootId), isEmpty);
+    h.lastBook = () async => null;
+    expect(await h.getChildren(AudioService.recentRootId), isEmpty);
+  });
+
+  test('PlayerHost.lastBook reads the last played download', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final store = PlayerStore(prefs);
+    final host = _host(prefs, store, FakeBackend(), {'e1': _dl('e1')});
+    addTearDown(host.close);
+    expect(await host.lastBook(), isNull);
+    await store.saveLastPlayed('download', 'e1');
+    final b = await host.lastBook();
+    expect((b!.id, b.docId, b.title), ('e1', 'doc-e1', 'Book e1'));
+  });
+}
+
+PlayerHost _host(
+  SharedPreferences prefs,
+  PlayerStore store,
+  FakeBackend b,
+  Map<String, Download> dls,
+) => PlayerHost(
+  app: AppState(
+    desktopStore: DesktopStore(prefs),
+    credentialStore: MemoryCredentialStore(),
+  ),
+  store: store,
+  backendFactory: () => b,
+  findDownload: (id) => dls[id],
+);

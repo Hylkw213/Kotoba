@@ -11,15 +11,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-import shutil
 import time
 from typing import TYPE_CHECKING, Any
 
 import aiosqlite
 import httpx
 
-from app.config import get_docs_dir
-from app.services import audio_store, chunk_store, timings
+from app.services import audio_retention, audio_store, chunk_store, timings
 from app.services import scheduler as tunables  # tunables are read at call time
 from app.services.engines import EngineUnreachableError
 
@@ -38,6 +36,8 @@ def _duration_guard_degraded(text: str, duration_s: float) -> bool:
     `Scheduler._guard_degraded`, `export._is_degraded` and
     `reclassify_stale_degraded_chunks`. `text` must be the chunk's
     `normalized_text` (see the GUARD_* comment in the package)."""
+    if not audio_store.has_speakable_text(text):
+        return False  # silent filler clip (see `audio_store.silent_synth`)
     n = max(len(text), 1)
     return duration_s > n * tunables.GUARD_MAX_S_PER_CHAR or duration_s < n * tunables.GUARD_MIN_S_PER_CHAR
 
@@ -147,9 +147,15 @@ class JobRunner:
                 return
 
             await audio_store.set_status(s.db, doc_id, chunk_id, engine_id, voice_id, speed, "synthesizing")
-            await s.engines.acquire_instance(instance_id)
-
-            synth = await s.engines.synthesize_instance(instance_id, chunk["normalized_text"], voice_id, speed)
+            if audio_store.has_speakable_text(chunk["normalized_text"]):
+                await s.engines.acquire_instance(instance_id)
+                synth = await s.engines.synthesize_instance(
+                    instance_id, chunk["normalized_text"], voice_id, speed
+                )
+            else:
+                # Nothing to say (e.g. a `* * *` scene break): the engine
+                # would 400, so complete it as a short silent clip.
+                synth = audio_store.silent_synth()
             # Re-check if document was deleted while synthesize was running
             if doc_id in s._deleted_docs:
                 logger.debug("discarding synthesis result for deleted document %s", doc_id)
@@ -161,6 +167,8 @@ class JobRunner:
                 engine_timing_source=synth.timing_source,
                 duration_s=synth.duration_s,
             )
+            if not audio_store.has_speakable_text(chunk["normalized_text"]):
+                words = []  # no words to highlight in a silent clip
             degraded = synth.meta.degraded or s._guard_degraded(
                 chunk["normalized_text"], synth.duration_s
             )
@@ -172,7 +180,12 @@ class JobRunner:
             # Re-check if document was deleted while write was running
             if doc_id in s._deleted_docs:
                 logger.debug("discarding written audio for deleted document %s", doc_id)
-                shutil.rmtree(get_docs_dir() / doc_id, ignore_errors=True)
+                # Remove only this chunk's own files: the doc dir may be
+                # merely soft-deleted / mid re-extraction, and the trash
+                # purge deletes it for real.
+                audio_store._remove_pair(
+                    opath, audio_store.json_path(doc_id, engine_id, voice_id, speed, chunk_id)
+                )
                 return
             duration_s = synth.duration_s
 
@@ -186,6 +199,7 @@ class JobRunner:
                 duration_s=duration_s, timing_source=timing_source_out, path=str(opath),
             )
             s._ready_cache.add((doc_id, chunk_id, engine_id, voice_id, speed))
+            await audio_retention.touch(s.db, doc_id)
             # A chunk that landed starts any future failure's re-arm round
             # count fresh.
             rearm_key = (doc_id, chunk_id, engine_id, voice_id, speed)
@@ -324,6 +338,29 @@ class JobRunner:
         if n:
             s._wake_engine(engine_id)
         return n
+
+    async def heal_normalizer_mismatch_failures(self) -> int:
+        """One-time (per startup) heal: chunks permanently failed by the old
+        "normalize(chunk.text) does not reproduce chunk.normalized_text"
+        assertion (a textpipe normalizer change after extraction) no longer
+        fail synthesis (`timings.compute_words` interpolates instead), so
+        reset them to `pending`. Returns the number of rows reset."""
+        s = self._s
+        cur = await s.db.execute(
+            "SELECT doc_id, chunk_id, engine_id, voice_id, speed FROM chunk_audio "
+            "WHERE status = 'failed' AND error LIKE ?",
+            ("%does not reproduce chunk.normalized_text%",),
+        )
+        rows = await cur.fetchall()
+        for row in rows:
+            await audio_store.set_status(
+                s.db, row["doc_id"], row["chunk_id"], row["engine_id"], row["voice_id"], row["speed"],
+                "pending", attempts=0, error=None,
+            )
+            s.forget_chunk(row["doc_id"], row["chunk_id"])
+        if rows:
+            logger.info("re-queued %d chunk(s) failed by a normalizer mismatch", len(rows))
+        return len(rows)
 
     async def reset_failed_for_engine(self, engine_id: str) -> None:
         """Recovery handler (`EngineManager.add_recovery_listener`), called

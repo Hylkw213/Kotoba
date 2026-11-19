@@ -17,9 +17,10 @@ directories:
   buildResources: build
   output: dist
 
-# The desktop app has no runtime npm dependencies -- src/*'s module
-# contract (see the plan) is plain Node + Electron, nothing from
-# node_modules to bundle. Everything listed here is the app's own source.
+# The app's own source is listed here. Its few runtime npm dependencies
+# (selfsigned, qrcode: the phone companion, ADR 0032) are
+# in package.json "dependencies", which electron-builder bundles from
+# node_modules by itself.
 files:
   - main.js
   - preload.js

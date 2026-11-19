@@ -17,12 +17,15 @@ word covering that source token, with `s = min(...)`, `e = max(...)`.
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any, Literal
 
 from textpipe.normalize import NormalizedText, map_norm_to_src, normalize
 
 TimingSourceOut = Literal["native", "interpolated", "none"]
+
+logger = logging.getLogger(__name__)
 
 _WORD_RE = re.compile(r"\S+")
 
@@ -114,6 +117,16 @@ def compute_words(
     """Top-level entry point used by the scheduler after a `/synthesize`
     call: maps or interpolates word timings and reports which happened."""
     if engine_timing_source != "native" or engine_words is None:
+        return interpolate_words(chunk_text, duration_s), "interpolated"
+    # `normalized_text` was persisted at extraction time; if textpipe's
+    # normalizer has changed since, the span map can't be trusted. That must
+    # not fail synthesis (the audio is fine): fall back to proportional timing.
+    if normalize(chunk_text).text != chunk_normalized_text:
+        logger.warning(
+            "normalize(chunk.text) no longer reproduces stored normalized_text "
+            "(normalizer changed since extraction?); interpolating word timings for chunk %r",
+            chunk_text[:60],
+        )
         return interpolate_words(chunk_text, duration_s), "interpolated"
     mapped = map_words_to_source(engine_words, chunk_text, chunk_normalized_text)
     return mapped, "native"

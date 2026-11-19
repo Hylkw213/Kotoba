@@ -1,0 +1,170 @@
+import 'dart:convert';
+
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../protocol/models.dart';
+
+/// device_id / device_secret live in the Android keystore-backed store.
+abstract class CredentialStore {
+  Future<Credentials?> load();
+  Future<void> save(Credentials c);
+  Future<void> clear();
+}
+
+class SecureCredentialStore implements CredentialStore {
+  SecureCredentialStore([FlutterSecureStorage? s])
+    : _s = s ?? const FlutterSecureStorage();
+  final FlutterSecureStorage _s;
+
+  @override
+  Future<Credentials?> load() async {
+    final id = await _s.read(key: 'device_id');
+    final secret = await _s.read(key: 'device_secret');
+    return id == null || secret == null ? null : Credentials(id, secret);
+  }
+
+  @override
+  Future<void> save(Credentials c) async {
+    await _s.write(key: 'device_id', value: c.deviceId);
+    await _s.write(key: 'device_secret', value: c.secret);
+  }
+
+  @override
+  Future<void> clear() async {
+    await _s.delete(key: 'device_id');
+    await _s.delete(key: 'device_secret');
+  }
+}
+
+class MemoryCredentialStore implements CredentialStore {
+  Credentials? value;
+  @override
+  Future<Credentials?> load() async => value;
+  @override
+  Future<void> save(Credentials c) async => value = c;
+  @override
+  Future<void> clear() async => value = null;
+}
+
+/// The paired desktop (id, name, fp) as JSON.
+class DesktopStore {
+  DesktopStore(this._prefs);
+  final SharedPreferences _prefs;
+  static const _key = 'desktop_record';
+
+  DesktopRecord? load() {
+    final raw = _prefs.getString(_key);
+    if (raw == null) return null;
+    try {
+      return DesktopRecord.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> save(DesktopRecord r) =>
+      _prefs.setString(_key, jsonEncode(r.toJson()));
+  Future<void> clear() => _prefs.remove(_key);
+}
+
+enum UploadStatus { queued, uploading, done, failed }
+
+class UploadItem {
+  UploadItem({
+    required this.id,
+    required this.path,
+    required this.name,
+    this.status = UploadStatus.queued,
+    this.error,
+    this.progress = 0,
+    DateTime? addedAt,
+    this.firstAttemptAt,
+  }) : addedAt = addedAt ?? DateTime.now();
+  final String id;
+  final String path;
+  final String name;
+  UploadStatus status;
+  String? error;
+  double progress; // not persisted
+  final DateTime addedAt;
+
+  /// When the first upload attempt started (persisted, survives re-queueing).
+  /// Non-null on a queued item means an earlier attempt may have reached the
+  /// desktop even though its response was lost.
+  DateTime? firstAttemptAt;
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'path': path,
+    'name': name,
+    'status': status.name,
+    'error': error,
+    'added_at': addedAt.toIso8601String(),
+    'first_attempt_at': firstAttemptAt?.toIso8601String(),
+  };
+
+  factory UploadItem.fromJson(Map<String, dynamic> j) {
+    var st = UploadStatus.values.firstWhere(
+      (s) => s.name == j['status'],
+      orElse: () => UploadStatus.queued,
+    );
+    // A transfer interrupted by process death goes back in the queue.
+    if (st == UploadStatus.uploading) st = UploadStatus.queued;
+    return UploadItem(
+      id: j['id'] as String,
+      path: j['path'] as String,
+      name: j['name'] as String,
+      status: st,
+      error: j['error'] as String?,
+      addedAt: DateTime.tryParse(j['added_at'] as String? ?? ''),
+      firstAttemptAt: DateTime.tryParse(j['first_attempt_at'] as String? ?? ''),
+    );
+  }
+}
+
+/// Persistent list of books waiting for / finished with upload.
+class UploadQueue {
+  UploadQueue(this._prefs) {
+    final raw = _prefs.getString(_key);
+    if (raw != null) {
+      try {
+        items.addAll([
+          for (final j in jsonDecode(raw) as List)
+            UploadItem.fromJson(j as Map<String, dynamic>),
+        ]);
+      } catch (_) {}
+    }
+  }
+  final SharedPreferences _prefs;
+  static const _key = 'upload_queue';
+  final List<UploadItem> items = [];
+
+  Future<void> save() =>
+      _prefs.setString(_key, jsonEncode([for (final i in items) i.toJson()]));
+
+  Future<UploadItem> add(String path, String name) async {
+    final item = UploadItem(
+      id: '${DateTime.now().microsecondsSinceEpoch}-${items.length}',
+      path: path,
+      name: name,
+    );
+    items.add(item);
+    await save();
+    return item;
+  }
+
+  Iterable<UploadItem> get pending => items.where(
+    (i) => i.status == UploadStatus.queued || i.status == UploadStatus.failed,
+  );
+
+  Future<void> remove(String id) async {
+    items.removeWhere((i) => i.id == id);
+    await save();
+  }
+
+  Future<void> clearFinished() async {
+    items.removeWhere((i) => i.status == UploadStatus.done);
+    await save();
+  }
+}

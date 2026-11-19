@@ -3,11 +3,12 @@ import * as api from "../api/client";
 import { useReaderStore } from "../store/reader";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { getDesktopBridge } from "../lib/desktop";
+import { loadStoredScreenOverlay, storeScreenOverlay } from "../lib/screenOverlay";
 import { EngineVoicePicker } from "./EngineVoicePicker";
 import { VoiceManager } from "./VoiceManager";
 import { GPU_MODE_OPTIONS } from "./gpuMode";
 import { IconBook, IconChip, IconFolder, IconTextCleanup, IconVoices } from "./icons";
-import type { GpuMode, GpuStatus } from "../api/types";
+import type { GpuMode, GpuStatus, SettingsUpdate } from "../api/types";
 import "../settings.css";
 
 // How often the GPU section polls `GET /api/gpu` while the dialog is open
@@ -33,7 +34,7 @@ function buildSpeedOptions(): number[] {
 }
 const SPEED_OPTIONS = buildSpeedOptions();
 
-type CategoryId = "voices" | "performance" | "library" | "reading" | "cleanup";
+type CategoryId = "voices" | "performance" | "library" | "reading" | "cleanup" | "storage";
 
 const CATEGORIES: Array<{
   id: CategoryId;
@@ -77,6 +78,13 @@ const CATEGORIES: Array<{
     title: "Text cleanup",
     subtitle: "What gets left out when a book is read aloud.",
     Icon: IconTextCleanup,
+  },
+  {
+    id: "storage",
+    label: "Storage",
+    title: "Storage",
+    subtitle: "How long synthesized audio stays on this computer.",
+    Icon: IconFolder,
   },
 ];
 
@@ -185,6 +193,9 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const [voiceManagerOpen, setVoiceManagerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [storageSaving, setStorageSaving] = useState(false);
+  const [storageError, setStorageError] = useState<string | null>(null);
+  const [retentionDraft, setRetentionDraft] = useState<string | null>(null);
   const [category, setCategoryState] = useState<CategoryId>(lastCategory);
   function setCategory(id: CategoryId): void {
     lastCategory = id;
@@ -226,6 +237,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   // for a native folder-picker button (browsers can't reveal absolute
   // paths, so there's nothing to pick there).
   const desktop = getDesktopBridge();
+  const [overlayOn, setOverlayOn] = useState(loadStoredScreenOverlay);
 
   useEscapeToClose(onClose);
 
@@ -377,6 +389,19 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
       setCreditsError(String(err));
     } finally {
       setCreditsSaving(false);
+    }
+  }
+
+  async function handleStorageChange(update: SettingsUpdate): Promise<void> {
+    if (storageSaving) return;
+    setStorageSaving(true);
+    setStorageError(null);
+    try {
+      await saveSettings(update);
+    } catch (err) {
+      setStorageError(String(err));
+    } finally {
+      setStorageSaving(false);
     }
   }
 
@@ -715,6 +740,24 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                         </select>
                       </SettingItem>
                     </SettingsGroup>
+                    {desktop?.setOverlay && (
+                      <SettingsGroup title="Display">
+                        <SettingItem
+                          label="Show text overlay on screen"
+                          description="Shows the sentence being read at the top of your screen, over other apps. Needs the Omarchy plugin (scripts/install-omarchy-overlay.sh)."
+                          htmlFor="settings-screen-overlay"
+                        >
+                          <Switch
+                            id="settings-screen-overlay"
+                            checked={overlayOn}
+                            onChange={(v) => {
+                              setOverlayOn(v);
+                              storeScreenOverlay(v);
+                            }}
+                          />
+                        </SettingItem>
+                      </SettingsGroup>
+                    )}
                     <SettingsGroup title="Skip by default">
                   <SettingItem label="Captions" description="Figure and image captions." htmlFor="settings-skip-captions">
                     <Switch
@@ -766,6 +809,58 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                       />
                     </SettingItem>
                     {creditsError && <div className="settings-error">{creditsError}</div>}
+                  </SettingsGroup>
+                ))}
+
+              {active.id === "storage" &&
+                (!settings ? (
+                  <p className="settings-loading">Loading…</p>
+                ) : (
+                  <SettingsGroup title="Synthesized audio">
+                    <SettingItem
+                      label="Keep synthesized audio on this computer"
+                      description="Off by default: audio you haven't listened to for a while is removed to save disk space, and regenerated if you play it again."
+                      htmlFor="settings-keep-audio"
+                    >
+                      <Switch
+                        id="settings-keep-audio"
+                        checked={settings.keep_synthesized_audio ?? false}
+                        disabled={storageSaving}
+                        onChange={(v) => void handleStorageChange({ keep_synthesized_audio: v })}
+                      />
+                    </SettingItem>
+                    <SettingItem
+                      label="Remove unused audio after"
+                      description="Days without listening before a book's audio is removed (1–365)."
+                      htmlFor="settings-retention-days"
+                    >
+                      <span className="settings-retention">
+                        <input
+                          id="settings-retention-days"
+                          type="number"
+                          min={1}
+                          max={365}
+                          className="settings-retention-input"
+                          disabled={storageSaving || (settings.keep_synthesized_audio ?? false)}
+                          value={retentionDraft ?? String(settings.audio_retention_days ?? 7)}
+                          onChange={(e) => setRetentionDraft(e.target.value)}
+                          onBlur={() => {
+                            if (retentionDraft == null) return;
+                            const n = Math.round(Number(retentionDraft));
+                            setRetentionDraft(null);
+                            if (!Number.isFinite(n) || n === (settings.audio_retention_days ?? 7)) return;
+                            void handleStorageChange({
+                              audio_retention_days: Math.min(365, Math.max(1, n)),
+                            });
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                          }}
+                        />{" "}
+                        days
+                      </span>
+                    </SettingItem>
+                    {storageError && <div className="settings-error">{storageError}</div>}
                   </SettingsGroup>
                 ))}
             </div>

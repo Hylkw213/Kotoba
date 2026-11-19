@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useReaderStore } from "../store/reader";
 import * as api from "../api/client";
 import { docEventsUrl, subscribeToEvents } from "../api/sse";
 import { useJobProgress, type JobSnapshot } from "../player/useJobProgress";
 import { ProgressBar } from "./ProgressBar";
+import { phoneBridge, type PhoneDeviceStatus } from "../lib/desktop";
 import type { Engine } from "../api/types";
 import type { ExportListItem, ProgressSnapshot } from "../api/exports";
 import type { ExportDoneEvent, ExportFailedEvent, ExportProgressEvent } from "../api/types";
@@ -148,6 +149,88 @@ export function initialSnapshotFor(item: ExportListItem): JobSnapshot | null {
   return null;
 }
 
+/** Paired phones (desktop app only), kept current from the bridge's status
+ * events. Empty outside the desktop app or with no phone paired. */
+function usePairedPhones(): PhoneDeviceStatus[] {
+  const [phones, setPhones] = useState<PhoneDeviceStatus[]>([]);
+  useEffect(() => {
+    const bridge = phoneBridge();
+    if (!bridge) return;
+    let alive = true;
+    const refresh = () => {
+      bridge
+        .status()
+        .then((st) => alive && setPhones(st.devices))
+        .catch(() => undefined);
+    };
+    const unsubscribe = bridge.onStatus((ev) => {
+      if (ev.type === "connected" || ev.type === "disconnected" || ev.type === "paired") refresh();
+    });
+    refresh();
+    return () => {
+      alive = false;
+      unsubscribe();
+    };
+  }, []);
+  return phones;
+}
+
+/** "Send to phone" button (a small menu when several phones are paired) with
+ * an inline result message. */
+function SendToPhone({ exportId, phones }: { exportId: string; phones: PhoneDeviceStatus[] }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function send(phone: PhoneDeviceStatus): Promise<void> {
+    setMenuOpen(false);
+    setBusy(true);
+    setMessage(null);
+    try {
+      await phoneBridge()?.sendToPhone(phone.id, exportId);
+      setMessage(
+        phone.connected
+          ? `Sent to ${phone.name}`
+          : `Queued — it'll arrive when ${phone.name} connects`,
+      );
+    } catch {
+      setMessage(`Could not send to ${phone.name}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <span className="exports-item-phone">
+      <button
+        type="button"
+        className="exports-item-download"
+        disabled={busy}
+        aria-haspopup={phones.length > 1 ? "menu" : undefined}
+        onClick={() => (phones.length === 1 ? void send(phones[0]) : setMenuOpen((o) => !o))}
+      >
+        Send to phone
+      </button>
+      {menuOpen && (
+        <ul className="exports-item-phone-menu" role="menu">
+          {phones.map((p) => (
+            <li key={p.id} role="none">
+              <button type="button" role="menuitem" onClick={() => void send(p)}>
+                {p.name}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {message && (
+        <span className="exports-item-phone-msg" role="status">
+          {message}
+        </span>
+      )}
+    </span>
+  );
+}
+
 /** "Your exports" list inside `ExportDialog`: every past/running export job
  * for the current doc, with a download link once `done`, a progress bar
  * while `running`, and retry/delete controls.
@@ -187,6 +270,7 @@ export function ExportsPanel({
   onItemsChange?: (items: ExportListItem[]) => void;
 }) {
   const engines = useReaderStore((s) => s.engines);
+  const phones = usePairedPhones();
 
   const [items, setItems] = useState<ExportListItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -199,12 +283,23 @@ export function ExportsPanel({
   // racing the background job's first published snapshot.
   const [resumedSeed, setResumedSeed] = useState<Record<string, JobSnapshot>>({});
 
+  // Mirrors `items` so SSE handlers can inspect current state without
+  // running side effects inside a `setItems` updater (StrictMode double-invokes those).
+  const itemsRef = useRef<ExportListItem[] | null>(null);
+  itemsRef.current = items;
+  // Monotonic request counter: only the newest `refresh()` may apply its
+  // result, so out-of-order or previous-doc responses are dropped.
+  const refreshSeq = useRef(0);
+
   async function refresh(): Promise<void> {
+    const seq = ++refreshSeq.current;
     try {
       const list = await api.listExports(docId);
+      if (seq !== refreshSeq.current) return;
       setItems(list);
       setError(null);
     } catch (err) {
+      if (seq !== refreshSeq.current) return;
       setError(String(err));
     }
   }
@@ -228,11 +323,12 @@ export function ExportsPanel({
   useEffect(() => {
     const sub = subscribeToEvents(docEventsUrl(docId), {
       "export.progress": (evt: ExportProgressEvent) => {
+        if (!itemsRef.current?.some((i) => i.job_id === evt.job_id)) {
+          void refresh(); // a job started elsewhere (e.g. the form above) -- pick it up
+          return;
+        }
         setItems((prev) => {
-          if (!prev || !prev.some((i) => i.job_id === evt.job_id)) {
-            void refresh(); // a job started elsewhere (e.g. the form above) -- pick it up
-            return prev;
-          }
+          if (!prev) return prev;
           return prev.map((i) =>
             i.job_id === evt.job_id
               ? { ...i, status: "running", progress: evt.progress, message: evt.message }
@@ -324,6 +420,7 @@ export function ExportsPanel({
               docId={docId}
               item={item}
               engines={engines}
+              phones={phones}
               retryingId={retryingId}
               confirmingId={confirmingId}
               deletingId={deletingId}
@@ -356,6 +453,7 @@ function ExportItemRow({
   docId,
   item,
   engines,
+  phones,
   retryingId,
   confirmingId,
   deletingId,
@@ -369,6 +467,7 @@ function ExportItemRow({
   docId: string;
   item: ExportListItem;
   engines: Engine[];
+  phones: PhoneDeviceStatus[];
   retryingId: string | null;
   confirmingId: string | null;
   deletingId: string | null;
@@ -385,8 +484,15 @@ function ExportItemRow({
     .filter(Boolean)
     .join(" · ");
 
-  const jobProgress = useJobProgress(docId, item.job_id, initialProgress);
+  const jobProgress = useJobProgress(
+    docId,
+    item.job_id,
+    initialProgress,
+    // Finished/failed rows never show progress -- don't poll or subscribe.
+    item.status === "running",
+  );
   const displayProgress = item.status === "running" ? jobProgress : null;
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
 
   return (
     <li className={`exports-item exports-item-${item.status}`}>
@@ -433,12 +539,46 @@ function ExportItemRow({
             etaS={displayProgress.eta_s}
             stage={displayProgress.stage}
             indeterminate={displayProgress.fraction == null}
-            onCancel={onCancel}
+            onCancel={() => setConfirmingCancel(true)}
           />
+          {confirmingCancel && (
+            <div className="exports-item-cancel-confirm" role="alertdialog" aria-label="Stop the export?">
+              <span>
+                Stop the export?{" "}
+                {displayProgress.done != null && displayProgress.total != null
+                  ? `${Math.round(displayProgress.done).toLocaleString("en-US")} of ${Math.round(displayProgress.total).toLocaleString("en-US")} parts done; `
+                  : ""}
+                finished parts are kept.
+              </span>{" "}
+              <button
+                type="button"
+                className="exports-item-confirm-yes"
+                onClick={() => {
+                  setConfirmingCancel(false);
+                  onCancel();
+                }}
+              >
+                Stop export
+              </button>
+              <button
+                type="button"
+                className="exports-item-confirm-no"
+                onClick={() => setConfirmingCancel(false)}
+              >
+                Keep going
+              </button>
+            </div>
+          )}
         </div>
       )}
 
-      {item.status === "done" && item.download_url && (
+      {isDelivered(item) && (
+        <div className="exports-item-error-row">
+          <span className="exports-item-missing-label">On your phone · removed from this computer</span>
+        </div>
+      )}
+
+      {item.status === "done" && !isDelivered(item) && item.download_url && (
         <div className="exports-item-done-row">
           <span className="exports-item-size">
             {item.size_bytes != null ? formatSize(item.size_bytes) : ""}
@@ -446,10 +586,11 @@ function ExportItemRow({
           <a className="exports-item-download" href={item.download_url} download>
             Download
           </a>
+          {phones.length > 0 && <SendToPhone exportId={item.job_id} phones={phones} />}
         </div>
       )}
 
-      {item.status === "missing" && (
+      {item.status === "missing" && !isDelivered(item) && (
         <div className="exports-item-error-row">
           <span className="exports-item-missing-label">File removed</span>
         </div>
@@ -497,6 +638,15 @@ function ExportItemRow({
 export function speedLabel(speed: number | null): string | null {
   if (speed == null || speed === 1.0) return null;
   return `${speed.toFixed(1)}×`;
+}
+
+/** The phone has this export and the PC copy was removed (audio-retention
+ * plan): `status: "delivered"`, or `delivered_at` with the file gone. */
+export function isDelivered(item: ExportListItem): boolean {
+  return (
+    (item.status as string) === "delivered" ||
+    (item.delivered_at != null && item.file_present === false)
+  );
 }
 
 function formatSize(bytes: number): string {

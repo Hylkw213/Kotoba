@@ -307,3 +307,11 @@ def test_blend_lifecycle_and_validation(engine_url: str) -> None:
             assert c.post(f"/voices/{blend['id']}/install").status_code == 400
         finally:
             assert c.delete(f"/voices/{blend['id']}").status_code == 204
+
+
+def test_synthesize_unknown_voice_is_4xx(engine_url: str) -> None:
+    with _client(engine_url) as client:
+        r = client.post(
+            "/synthesize", json={"text": "Hello there.", "voice": "zz_no_such_voice"}
+        )
+    assert r.status_code in (400, 404), r.text

@@ -1079,3 +1079,54 @@ describe("setSidebarCollapsed", () => {
     expect(window.localStorage.getItem("panels.sidebarCollapsed")).toBe("0");
   });
 });
+
+// `doc.position` -- another client (the phone) pushed a reading position.
+describe("onDocPosition", () => {
+  beforeEach(resetStore);
+
+  it("patches the position fields on the matching document only and leaves the open reader alone", () => {
+    const a = { ...baseDoc, id: "doc-a", status: "ready" as const, reading_progress: 0.1 };
+    const b = { ...baseDoc, id: "doc-b", status: "ready" as const, reading_progress: 0.2 };
+    useReaderStore.setState({ documents: [a, b], currentDocId: "doc-a", currentChapterId: "c1" });
+
+    useReaderStore.getState().onDocPosition({
+      doc_id: "doc-a",
+      position_sentence_id: "b4:s2",
+      position_offset_s: 3.5,
+      reading_progress: 0.6,
+      finished: false,
+      last_active_at: "2026-11-16T10:00:00Z",
+    });
+
+    const st = useReaderStore.getState();
+    expect(st.documents.find((d) => d.id === "doc-a")).toEqual({
+      ...a,
+      position_sentence_id: "b4:s2",
+      position_offset_s: 3.5,
+      reading_progress: 0.6,
+      finished: false,
+    });
+    expect(st.documents.find((d) => d.id === "doc-b")).toEqual(b);
+    // The open reader's own state is untouched.
+    expect(st.currentDocId).toBe("doc-a");
+    expect(st.currentChapterId).toBe("c1");
+  });
+
+  it("also patches currentDoc when the event is for the open document, and publishes the event", () => {
+    const a = { ...baseDoc, id: "doc-a", status: "ready" as const };
+    useReaderStore.setState({ documents: [a], currentDocId: "doc-a", currentDoc: a });
+    const evt = {
+      doc_id: "doc-a",
+      position_sentence_id: "b4:s2",
+      position_offset_s: 3.5,
+      reading_progress: 0.6,
+      finished: false,
+      last_active_at: null,
+    };
+    useReaderStore.getState().onDocPosition(evt);
+    const st = useReaderStore.getState();
+    expect(st.currentDoc?.position_sentence_id).toBe("b4:s2");
+    expect(st.currentDoc?.position_offset_s).toBe(3.5);
+    expect(st.lastDocPositionEvent).toBe(evt);
+  });
+});

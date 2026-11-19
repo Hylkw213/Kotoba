@@ -24,10 +24,12 @@ from starlette.middleware.gzip import GZipMiddleware
 
 from app.config import get_api_token, get_db_path, get_docs_dir, load_engine_configs
 from app.db import open_db
-from app.routers import audio, documents, engines, events, exports, library, settings
+from app.routers import audio, documents, engines, events, exports, library, settings, storage
 from app.routers import generation as generation_router
 from app.security import LocalGuardMiddleware, warn_if_no_token
-from app.services import extraction, generation, library_sync, trash
+from app.services import audio_retention, extraction, generation, library_sync, trash
+from app.services import shutdown as shutdown_state
+from app.services import export as export_service
 from app.services.engines import EngineManager
 from app.services.events import EventBus
 from app.services.scheduler import Scheduler, reclassify_stale_degraded_chunks
@@ -143,20 +145,40 @@ async def lifespan(app: FastAPI):
 
     app.state.trash_purge_task = asyncio.create_task(_trash_purge_loop(app))
 
+    # Exports interrupted by the previous process (shutdown or crash) resume
+    # under their original job ids.
+    try:
+        n_exports = await export_service.resume_interrupted_exports(
+            db=app.state.db,
+            bus=app.state.bus,
+            engines=app.state.engines,
+            background_tasks=app.state.background_tasks,
+        )
+        if n_exports:
+            _log.info("resumed %d interrupted export(s) from the previous run", n_exports)
+    except Exception:
+        _log.warning("resuming interrupted exports failed", exc_info=True)
+
+    # Audio retention: docs with audio on disk but no last-used stamp get
+    # "now" (so the first cleanup can never delete anything unstamped), then
+    # the cleanup loop (first pass ~1 min after startup, then hourly).
+    try:
+        await audio_retention.backfill_last_used(app.state.db)
+    except Exception:
+        _log.warning("audio_last_used_at backfill failed", exc_info=True)
+    app.state.audio_cleanup_task = asyncio.create_task(audio_retention.cleanup_loop(app))
+
     try:
         yield
     finally:
+        shutdown_state.mark_shutting_down()
         if app.state.library_sync_task is not None:
             app.state.library_sync_task.cancel()
-            try:
-                await app.state.library_sync_task
-            except (asyncio.CancelledError, Exception):
-                pass
+            await asyncio.gather(app.state.library_sync_task, return_exceptions=True)
+        app.state.audio_cleanup_task.cancel()
+        await asyncio.gather(app.state.audio_cleanup_task, return_exceptions=True)
         app.state.trash_purge_task.cancel()
-        try:
-            await app.state.trash_purge_task
-        except (asyncio.CancelledError, Exception):
-            pass
+        await asyncio.gather(app.state.trash_purge_task, return_exceptions=True)
         await app.state.scheduler.stop()
         await app.state.engines.stop()
         pending = [t for t in app.state.background_tasks if not t.done()]
@@ -211,6 +233,7 @@ app.include_router(documents.router)
 app.include_router(audio.router)
 app.include_router(events.router)
 app.include_router(exports.router)
+app.include_router(storage.router)
 app.include_router(settings.router)
 app.include_router(library.router)
 app.include_router(generation_router.router)

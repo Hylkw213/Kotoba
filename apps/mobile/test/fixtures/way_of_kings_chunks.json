@@ -1,0 +1,444 @@
+[
+{
+"id": "chunk-00000",
+"index": 0,
+"chapter_id": "ch-front",
+"block_id": "b0",
+"sentence_ids": [
+"b0:s0"
+],
+"char_start": 0,
+"char_end": 16,
+"text": "THE WAY OF KINGS",
+"is_heading": true,
+"skipped": false
+},
+{
+"id": "chunk-00001",
+"index": 1,
+"chapter_id": "ch-front",
+"block_id": "b1",
+"sentence_ids": [
+"b1:s0"
+],
+"char_start": 18,
+"char_end": 48,
+"text": "TOR BOOKS BY BRANDON SANDERSON",
+"is_heading": false,
+"skipped": true
+},
+{
+"id": "chunk-00002",
+"index": 2,
+"chapter_id": "ch-front",
+"block_id": "b2",
+"sentence_ids": [
+"b2:s0"
+],
+"char_start": 50,
+"char_end": 60,
+"text": "Warbreaker",
+"is_heading": false,
+"skipped": true
+},
+{
+"id": "chunk-00003",
+"index": 3,
+"chapter_id": "ch-front",
+"block_id": "b3",
+"sentence_ids": [
+"b3:s0"
+],
+"char_start": 62,
+"char_end": 82,
+"text": "The Mistborn Trilogy",
+"is_heading": false,
+"skipped": true
+},
+{
+"id": "chunk-00004",
+"index": 4,
+"chapter_id": "ch-front",
+"block_id": "b4",
+"sentence_ids": [
+"b4:s0"
+],
+"char_start": 84,
+"char_end": 92,
+"text": "Mistborn",
+"is_heading": false,
+"skipped": true
+},
+{
+"id": "chunk-00005",
+"index": 5,
+"chapter_id": "ch-front",
+"block_id": "b5",
+"sentence_ids": [
+"b5:s0"
+],
+"char_start": 94,
+"char_end": 115,
+"text": "The Well of Ascension",
+"is_heading": false,
+"skipped": true
+},
+{
+"id": "chunk-00006",
+"index": 6,
+"chapter_id": "ch-front",
+"block_id": "b6",
+"sentence_ids": [
+"b6:s0"
+],
+"char_start": 117,
+"char_end": 133,
+"text": "The Hero of Ages",
+"is_heading": false,
+"skipped": true
+},
+{
+"id": "chunk-00007",
+"index": 7,
+"chapter_id": "ch-front",
+"block_id": "b7",
+"sentence_ids": [
+"b7:s0"
+],
+"char_start": 135,
+"char_end": 143,
+"text": "Elantris",
+"is_heading": false,
+"skipped": true
+},
+{
+"id": "chunk-00008",
+"index": 8,
+"chapter_id": "ch-front",
+"block_id": "b8",
+"sentence_ids": [
+"b8:s0"
+],
+"char_start": 145,
+"char_end": 162,
+"text": "BRANDON SANDERSON",
+"is_heading": false,
+"skipped": true
+},
+{
+"id": "chunk-00009",
+"index": 9,
+"chapter_id": "ch-front",
+"block_id": "b9",
+"sentence_ids": [
+"b9:s0"
+],
+"char_start": 164,
+"char_end": 180,
+"text": "THE WAY OF KINGS",
+"is_heading": false,
+"skipped": true
+},
+{
+"id": "chunk-00010",
+"index": 10,
+"chapter_id": "ch-front",
+"block_id": "b10",
+"sentence_ids": [
+"b10:s0"
+],
+"char_start": 182,
+"char_end": 216,
+"text": "Book One of THE STORMLIGHT ARCHIVE",
+"is_heading": false,
+"skipped": true
+},
+{
+"id": "chunk-00011",
+"index": 11,
+"chapter_id": "ch-front",
+"block_id": "b11",
+"sentence_ids": [
+"b11:s0"
+],
+"char_start": 218,
+"char_end": 258,
+"text": "A TOM DOHERTY ASSOCIATES BOOK \u2022 NEW YORK",
+"is_heading": false,
+"skipped": true
+},
+{
+"id": "chunk-00012",
+"index": 12,
+"chapter_id": "ch-front",
+"block_id": "b12",
+"sentence_ids": [
+"b12:s0",
+"b12:s1",
+"b12:s2",
+"b12:s3"
+],
+"char_start": 260,
+"char_end": 347,
+"text": "For Emily, Who is too patient Too kindly And too wonderful F",
+"is_heading": false,
+"skipped": false
+},
+{
+"id": "chunk-00013",
+"index": 13,
+"chapter_id": "ch-front",
+"block_id": "b13",
+"sentence_ids": [
+"b13:s0"
+],
+"char_start": 349,
+"char_end": 364,
+"text": "ACKNOWLEDGMENTS",
+"is_heading": false,
+"skipped": true
+},
+{
+"id": "chunk-00014",
+"index": 14,
+"chapter_id": "ch-front",
+"block_id": "b14",
+"sentence_ids": [
+"b14:s0",
+"b14:s1",
+"b14:s2",
+"b14:s3"
+],
+"char_start": 366,
+"char_end": 639,
+"text": "I finished the first draft of The Way of Kings in 2003, but ",
+"is_heading": false,
+"skipped": false
+},
+{
+"id": "chunk-00015",
+"index": 15,
+"chapter_id": "ch-front",
+"block_id": "b14",
+"sentence_ids": [
+"b14:s4",
+"b14:s5",
+"b14:s6"
+],
+"char_start": 640,
+"char_end": 877,
+"text": "And so it should be no surprise that a lot of people have he",
+"is_heading": false,
+"skipped": false
+},
+{
+"id": "chunk-00016",
+"index": 16,
+"chapter_id": "ch-front",
+"block_id": "b15",
+"sentence_ids": [
+"b15:s0",
+"b15:s1",
+"b15:s2"
+],
+"char_start": 879,
+"char_end": 1130,
+"text": "First comes my wife, Emily, to whom this book is dedicated. ",
+"is_heading": false,
+"skipped": false
+},
+{
+"id": "chunk-00017",
+"index": 17,
+"chapter_id": "ch-front",
+"block_id": "b15",
+"sentence_ids": [
+"b15:s3",
+"b15:s4"
+],
+"char_start": 1131,
+"char_end": 1225,
+"text": "If you readers get a chance to meet her, some thanks might b",
+"is_heading": false,
+"skipped": false
+},
+{
+"id": "chunk-00018",
+"index": 18,
+"chapter_id": "ch-front",
+"block_id": "b16",
+"sentence_ids": [
+"b16:s0",
+"b16:s1"
+],
+"char_start": 1227,
+"char_end": 1426,
+"text": "As always, my excellent editor and agent\u2014Moshe Feder and Jos",
+"is_heading": false,
+"skipped": false
+},
+{
+"id": "chunk-00019",
+"index": 19,
+"chapter_id": "ch-front",
+"block_id": "b16",
+"sentence_ids": [
+"b16:s2",
+"b16:s3"
+],
+"char_start": 1427,
+"char_end": 1631,
+"text": "But he edited the novel without a word of complaint; his hel",
+"is_heading": false,
+"skipped": false
+},
+{
+"id": "chunk-00020",
+"index": 20,
+"chapter_id": "ch-front",
+"block_id": "b17",
+"sentence_ids": [
+"b17:s0",
+"b17:s1"
+],
+"char_start": 1633,
+"char_end": 1901,
+"text": "Special thanks also go to Harriet McDougal, one of the great",
+"is_heading": false,
+"skipped": false
+},
+{
+"id": "chunk-00021",
+"index": 21,
+"chapter_id": "ch-front",
+"block_id": "b17",
+"sentence_ids": [
+"b17:s2",
+"b17:s3"
+],
+"char_start": 1902,
+"char_end": 2127,
+"text": "She doesn\u2019t do much editing these days outside of the Wheel ",
+"is_heading": false,
+"skipped": false
+},
+{
+"id": "chunk-00022",
+"index": 22,
+"chapter_id": "ch-front",
+"block_id": "b18",
+"sentence_ids": [
+"b18:s0",
+"b18:s1",
+"b18:s2"
+],
+"char_start": 2129,
+"char_end": 2291,
+"text": "At Tor Books, Paul Stevens has been a huge help. He\u2019s been o",
+"is_heading": false,
+"skipped": false
+},
+{
+"id": "chunk-00023",
+"index": 23,
+"chapter_id": "ch-front",
+"block_id": "b18",
+"sentence_ids": [
+"b18:s3"
+],
+"char_start": 2292,
+"char_end": 2472,
+"text": "Likewise, Irene Gallo\u2014the art director\u2014has been wonderfully ",
+"is_heading": false,
+"skipped": false
+},
+{
+"id": "chunk-00024",
+"index": 24,
+"chapter_id": "ch-front",
+"block_id": "b18",
+"sentence_ids": [
+"b18:s4"
+],
+"char_start": 2473,
+"char_end": 2617,
+"text": "Many thanks to Irene, Justin Golenbock, Greg Collins, Karl G",
+"is_heading": false,
+"skipped": false
+},
+{
+"id": "chunk-00025",
+"index": 25,
+"chapter_id": "ch-front",
+"block_id": "b18",
+"sentence_ids": [
+"b18:s5",
+"b18:s6"
+],
+"char_start": 2618,
+"char_end": 2868,
+"text": "Dot Lin, who was my publicist up until this book\u2019s release (",
+"is_heading": false,
+"skipped": false
+},
+{
+"id": "chunk-00026",
+"index": 26,
+"chapter_id": "ch-front",
+"block_id": "b19",
+"sentence_ids": [
+"b19:s0",
+"b19:s1"
+],
+"char_start": 2870,
+"char_end": 3104,
+"text": "And speaking of artwork, you may notice that the interior ar",
+"is_heading": false,
+"skipped": false
+},
+{
+"id": "chunk-00027",
+"index": 27,
+"chapter_id": "ch-front",
+"block_id": "b19",
+"sentence_ids": [
+"b19:s2",
+"b19:s3"
+],
+"char_start": 3105,
+"char_end": 3303,
+"text": "They worked hard, drafting artwork numerous times to get thi",
+"is_heading": false,
+"skipped": false
+},
+{
+"id": "chunk-00028",
+"index": 28,
+"chapter_id": "ch-front",
+"block_id": "b19",
+"sentence_ids": [
+"b19:s4",
+"b19:s5",
+"b19:s6"
+],
+"char_start": 3304,
+"char_end": 3534,
+"text": "Isaac, who also did the interior artwork for the Mistborn no",
+"is_heading": false,
+"skipped": false
+},
+{
+"id": "chunk-00029",
+"index": 29,
+"chapter_id": "ch-front",
+"block_id": "b19",
+"sentence_ids": [
+"b19:s7"
+],
+"char_start": 3535,
+"char_end": 3642,
+"text": "(The chapter icons, maps, colored endpages, and Navani noteb",
+"is_heading": false,
+"skipped": false
+}
+]

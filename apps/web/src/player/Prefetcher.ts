@@ -13,7 +13,7 @@
  * the fetched `ArrayBuffer` verbatim, `words` are the server's timings
  * completely unscaled (a word at 4.2s in the source is at 4.2s in
  * `currentTime` at every rate -- nothing to rescale), and `durationS` is
- * `meta.duration_s` as-is. The name `DecodedPayload` is now a slight
+ * `meta.playback_duration_s` (the served, padded length) as-is. The name `DecodedPayload` is now a slight
  * misnomer (nothing is decoded here anymore) but is kept to avoid
  * threading a rename through every call site for a payload whose shape is
  * otherwise unchanged.
@@ -504,7 +504,9 @@ export class Prefetcher {
         buffer: arrayBuffer,
         words: meta.words ?? [],
         timingSource: meta.timing_source,
-        durationS: meta.duration_s,
+        // The served (padded) length, which is what the element plays and
+        // what seek/clock math must lay out; words stay unpadded.
+        durationS: meta.playback_duration_s ?? meta.duration_s,
         degraded: meta.degraded,
         generation,
       });

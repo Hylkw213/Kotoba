@@ -13,11 +13,19 @@ const path = require("node:path");
 // output for error messages. Never rejects -- a spawn error (e.g. the
 // binary doesn't exist) resolves like a failed process instead, so callers
 // have one code path for "ran and failed" and "couldn't run at all".
-function run(cmd, args, { env, cwd, onLine } = {}) {
+//
+// Every live child is tracked in `live` so shutdown can kill it (killAll):
+// they aren't detached, but nothing else would stop a multi-minute uv
+// install once the app quits. A child killed that way resolves like any
+// failed process (code null/signal exit) with `killed: true`.
+// `spawn` is injectable for tests.
+const live = new Set();
+
+function run(cmd, args, { env, cwd, onLine, spawn: spawnFn = spawn } = {}) {
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawn(cmd, args, {
+      child = spawnFn(cmd, args, {
         cwd,
         env: env ? { ...process.env, ...env } : process.env,
       });
@@ -25,6 +33,8 @@ function run(cmd, args, { env, cwd, onLine } = {}) {
       resolve({ code: -1, out: String(err) });
       return;
     }
+    const entry = { child, killed: false };
+    live.add(entry);
 
     let out = "";
     let buf = "";
@@ -39,11 +49,52 @@ function run(cmd, args, { env, cwd, onLine } = {}) {
     };
     child.stdout.on("data", onData);
     child.stderr.on("data", onData);
-    child.on("error", (err) => resolve({ code: -1, out: out + String(err) }));
-    child.on("close", (code) => {
-      if (onLine && buf) onLine(buf);
-      resolve({ code, out });
+    child.on("error", (err) => {
+      live.delete(entry);
+      resolve({ code: -1, out: out + String(err), killed: entry.killed });
     });
+    child.on("close", (code) => {
+      live.delete(entry);
+      if (onLine && buf) onLine(buf);
+      resolve({ code, out, killed: entry.killed });
+    });
+  });
+}
+
+// Stops every run() child still alive: SIGTERM first (lets uv clean up its
+// partial venv), then SIGKILL for anything still around after `graceMs`.
+// Resolves once all of them have exited (or been SIGKILLed). Call from
+// shutdown(); never rejects.
+function killAll({ graceMs = 2000 } = {}) {
+  const entries = [...live];
+  if (!entries.length) return Promise.resolve();
+  return new Promise((resolve) => {
+    const signal = (e, sig) => {
+      try {
+        e.child.kill(sig);
+      } catch {
+        // already gone
+      }
+    };
+    for (const e of entries) {
+      e.killed = true;
+      signal(e, "SIGTERM");
+    }
+    const timer = setTimeout(() => {
+      for (const e of live) signal(e, "SIGKILL");
+      resolve();
+    }, graceMs);
+    const poll = setInterval(() => {
+      if (live.size === 0) {
+        clearTimeout(timer);
+        clearInterval(poll);
+        resolve();
+      }
+    }, 25);
+    // Don't let the poll outlive the timeout.
+    timer.unref?.();
+    poll.unref?.();
+    setTimeout(() => clearInterval(poll), graceMs + 50).unref?.();
   });
 }
 
@@ -64,4 +115,4 @@ async function which(name, envPath = process.env.PATH) {
   return null;
 }
 
-module.exports = { run, which };
+module.exports = { run, which, killAll };

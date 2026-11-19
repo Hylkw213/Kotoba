@@ -1,0 +1,56 @@
+.error-boundary {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+}
+
+.error-boundary-panel {
+  width: min(720px, 100%);
+  padding: 24px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.error-boundary-panel h1 {
+  margin: 0 0 8px;
+  font-size: 1.25rem;
+  color: var(--danger);
+}
+
+.error-boundary-message {
+  margin: 0 0 16px;
+  word-break: break-word;
+}
+
+.error-boundary-panel details {
+  margin-bottom: 16px;
+  color: var(--text-muted);
+}
+
+.error-boundary-panel pre {
+  max-height: 40vh;
+  overflow: auto;
+  margin: 8px 0 0;
+  padding: 12px;
+  font-size: 0.75rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  white-space: pre-wrap;
+}
+
+.error-boundary-panel button {
+  padding: 8px 16px;
+  font: inherit;
+  cursor: pointer;
+  color: var(--accent-contrast);
+  background: var(--accent);
+  border: 0;
+  border-radius: 6px;
+}

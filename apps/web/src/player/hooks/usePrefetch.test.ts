@@ -4,9 +4,18 @@ import { useAudioStore } from "../../store/audio";
 import { useReaderStore } from "../../store/reader";
 import {
   cancelChunkDurationsRefresh,
+  ensurePrefetcherForSettings,
   DURATIONS_REFRESH_DEBOUNCE_MS,
   scheduleChunkDurationsRefresh,
 } from "./usePrefetch";
+
+vi.mock("../Prefetcher", () => ({
+  Prefetcher: class {
+    setPlayhead() {}
+    destroy() {}
+    onEvicted() {}
+  },
+}));
 
 const doc = (id: string) => ({ id, engine_id: "kokoro", voice_id: "v" }) as never;
 
@@ -69,5 +78,19 @@ describe("chunk durations refresh", () => {
     resolvers[0]({ durations: [1, 1] });
     await vi.advanceTimersByTimeAsync(0);
     expect(useAudioStore.getState().chunkDurationsS).toEqual([2]);
+  });
+});
+
+describe("ensurePrefetcherForSettings", () => {
+  it("a live voice switch force-resets the engine at the current chunk", () => {
+    const engine = {
+      currentPosition: () => ({ chunkId: "c5", offsetS: 1.5 }),
+      seekToChunk: vi.fn(),
+      getGeneration: () => 0,
+    };
+    const rt = { lastSettingsKey: "kokoro|old", engine, prefetcher: null, lastPlayheadChunk: null } as never;
+    ensurePrefetcherForSettings(rt, { id: "d1", engine_id: "kokoro", voice_id: "new", speed: 1 } as never);
+    expect(engine.seekToChunk).toHaveBeenCalledWith("c5", 0, { force: true });
+    useAudioStore.getState().reset();
   });
 });

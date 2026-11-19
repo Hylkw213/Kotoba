@@ -36,10 +36,6 @@
   border-color: var(--text-muted);
 }
 
-.settings-dialog {
-  width: 24rem;
-}
-
 .settings-note {
   font-size: 0.82rem;
   color: var(--text-muted);
@@ -381,7 +377,8 @@
 
 /* -- Settings dialog: category sidebar + pane (Notion/Firefox style) ---- */
 
-.settings-dialog {
+/* .modal.settings-dialog: must outrank .modal's 22rem width from styles.css. */
+.modal.settings-dialog {
   width: min(52rem, calc(100vw - 2rem));
   height: min(38rem, calc(100vh - 2rem));
   display: flex;
@@ -393,7 +390,7 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 12.5rem 1fr;
+  grid-template-columns: minmax(9rem, 12.5rem) minmax(0, 1fr);
   gap: 1.25rem;
   border-top: 1px solid var(--border);
   padding-top: 1rem;
@@ -618,7 +615,7 @@
 
 /* Narrow: the sidebar collapses to a horizontally scrolling tab row. */
 @media (max-width: 640px) {
-  .settings-dialog {
+  .modal.settings-dialog {
     height: calc(100vh - 2rem);
   }
 
@@ -642,4 +639,45 @@
   .settings-footer-note {
     display: none;
   }
+}
+
+/* Phone companion panel */
+.phone-panel { width: 30rem; }
+.phone-body { display: flex; flex-direction: column; gap: 0.85rem; }
+.phone-body code { font-size: 0.8rem; }
+.phone-listening, .phone-notice { margin: 0; font-size: 0.85rem; }
+.phone-notice { color: var(--badge-ready); }
+.phone-heading { margin: 0 0 0.4rem; font-size: 0.9rem; }
+.phone-devices { list-style: none; margin: 0 0 0.7rem; padding: 0; }
+.phone-device { display: flex; align-items: center; gap: 0.6rem; padding: 0.5rem 0; border-bottom: 1px solid var(--border); }
+.phone-device-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.phone-confirm { display: flex; align-items: center; gap: 0.4rem; font-size: 0.8rem; flex-wrap: wrap; }
+.phone-dot { width: 0.55rem; height: 0.55rem; border-radius: 50%; background: var(--border); flex-shrink: 0; }
+.phone-dot.connected { background: var(--badge-ready); }
+.phone-danger { color: var(--danger); border-color: var(--danger); }
+.phone-pairing { display: flex; flex-direction: column; align-items: center; gap: 0.6rem; }
+.phone-qr { background: #fff; padding: 0.5rem; border-radius: 8px; }
+.phone-help summary { cursor: pointer; font-size: 0.85rem; }
+.phone-command { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-top: 0.4rem; }
+
+.settings-retention {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.settings-retention-input {
+  width: 4.5rem;
+  padding: 0.3rem 0.5rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.85rem;
+}
+
+.settings-retention-input:disabled {
+  opacity: 0.5;
 }

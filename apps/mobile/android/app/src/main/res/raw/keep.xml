@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icons looked up by name from Dart / audio_service (notification icon and
+     the media-control drawables audio_service_play_arrow, _pause, etc.) would
+     be stripped by release resource shrinking, which makes AudioService throw
+     "You must specify an icon resource id to build a CustomAction". -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_stat_kotoba,@drawable/audio_service_*" />

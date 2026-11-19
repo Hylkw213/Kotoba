@@ -422,6 +422,54 @@ describe("MediaElementEngine", () => {
       expect(sb.removeCalls.length).toBe(removesBefore);
     });
 
+    it("a free seek while paused is remembered: play() starts at the target, not the oldest chunk", () => {
+      const { engine, mediaSource, element } = setup();
+      appendAndComplete(mediaSource, engine, CHUNK_A, 2);
+      appendAndComplete(mediaSource, engine, CHUNK_B, 3);
+      engine.seekToChunk(CHUNK_B.id, 1);
+      expect(engine.currentPosition()).toEqual({ chunkId: CHUNK_B.id, offsetS: 1 });
+      engine.play();
+      expect(element.currentTime).toBeCloseTo(3);
+      expect(engine.getState()).toBe("playing");
+    });
+
+    it("plain pause -> play with no seek resumes at the current position", () => {
+      const { engine, mediaSource, element } = setup();
+      appendAndComplete(mediaSource, engine, CHUNK_A, 2);
+      appendAndComplete(mediaSource, engine, CHUNK_B, 3);
+      engine.play();
+      element.currentTime = 3;
+      engine.pause();
+      engine.play();
+      expect(element.currentTime).toBeCloseTo(3);
+    });
+
+    it("a free seek does not bump the generation (in-flight deliveries stay valid)", () => {
+      const { engine, mediaSource } = setup();
+      appendAndComplete(mediaSource, engine, CHUNK_A, 2);
+      const gen = engine.getGeneration();
+      engine.seekToChunk(CHUNK_A.id, 0.5);
+      expect(engine.getGeneration()).toBe(gen);
+      // A delivery stamped before the seek still lands.
+      engine.appendChunk(CHUNK_B, new ArrayBuffer(8), 0, gen);
+      mediaSource.sourceBuffers[0].completeAppend(3);
+      expect(engine.getChunkTiming(CHUNK_B.id)).toEqual({ ctxStart: 2, duration: 3 });
+    });
+
+    it("seekToChunk with force resets even a buffered chunk and re-requests it", () => {
+      const { engine, mediaSource, needed } = setup();
+      appendAndComplete(mediaSource, engine, CHUNK_A, 2);
+      const gen = engine.getGeneration();
+      engine.seekToChunk(CHUNK_A.id, 0, { force: true });
+      expect(engine.getGeneration()).toBe(gen + 1);
+      expect(needed).toEqual([CHUNK_A.id]);
+      expect(engine.getChunkTiming(CHUNK_A.id)).toBeUndefined();
+      // The new voice's delivery for the same chunk id is accepted, not
+      // dropped as a duplicate.
+      engine.appendChunk(CHUNK_A, new ArrayBuffer(8), 0, gen + 1);
+      expect(mediaSource.sourceBuffers[0].appendedCalls.length).toBeGreaterThan(0);
+    });
+
     it("a seek into an EVICTED range resets the buffer and re-appends before playing (the classic MSE bug)", () => {
       const { engine, mediaSource, element, needed } = setup({ behindWindowS: 1 });
       appendAndComplete(mediaSource, engine, CHUNK_A, 2); // [0,2)

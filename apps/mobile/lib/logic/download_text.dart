@@ -1,0 +1,146 @@
+// Wording and arithmetic for the progressive download's progress lines.
+// Pure Dart.
+
+/// 1240 -> "1,240".
+String groupedInt(int n) {
+  final s = n.abs().toString();
+  final b = StringBuffer();
+  for (var i = 0; i < s.length; i++) {
+    if (i > 0 && (s.length - i) % 3 == 0) b.write(',');
+    b.write(s[i]);
+  }
+  return n < 0 ? '-$b' : b.toString();
+}
+
+/// "210 MB" / "1.2 GB" / "0 B".
+String sizeText(int bytes) {
+  const u = ['B', 'KB', 'MB', 'GB'];
+  var v = bytes.toDouble();
+  var i = 0;
+  while (v >= 1024 && i < u.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  final digits = i == 0 || v >= 100 ? 0 : 1;
+  return '${v.toStringAsFixed(digits)} ${u[i]}';
+}
+
+/// "1.2 MB/s".
+String speedText(double bytesPerSecond) =>
+    '${sizeText(bytesPerSecond.round())}/s';
+
+/// "about 3 min left", "less than a minute left", "about 2 h 10 min left".
+String timeLeftText(Duration d) {
+  if (d.inSeconds < 60) return 'less than a minute left';
+  final mins = (d.inSeconds / 60).round();
+  if (mins < 60) return 'about $mins min left';
+  final h = mins ~/ 60, m = mins % 60;
+  return m == 0 ? 'about $h h left' : 'about $h h $m min left';
+}
+
+/// Rolling transfer rate over the last [window].
+class SpeedMeter {
+  SpeedMeter({this.window = const Duration(seconds: 20)});
+  final Duration window;
+  final _samples = <(DateTime, int)>[];
+
+  void add(int bytes, DateTime now) {
+    _samples.add((now, bytes));
+    _trim(now);
+  }
+
+  void _trim(DateTime now) {
+    while (_samples.isNotEmpty && now.difference(_samples.first.$1) > window) {
+      _samples.removeAt(0);
+    }
+  }
+
+  void reset() => _samples.clear();
+
+  /// Bytes per second over the window; null with too little data.
+  double? rate(DateTime now) {
+    _trim(now);
+    if (_samples.length < 2) return null;
+    final first = _samples.first.$1;
+    final secs = now.difference(first).inMilliseconds / 1000;
+    if (secs < 1) return null;
+    final total = _samples.fold<int>(0, (a, s) => a + s.$2);
+    return total / secs;
+  }
+}
+
+/// What a book's chunk download looks like to the user.
+class ChunkProgress {
+  const ChunkProgress({
+    required this.saved,
+    required this.total,
+    required this.bytes,
+    required this.preparing,
+    this.bytesPerSecond,
+    this.readyToFetch = 0,
+    this.avgChunkBytes = 0,
+  });
+
+  /// Parts saved on the phone / parts in the book (skipped ones excluded).
+  final int saved;
+  final int total;
+  final int bytes;
+
+  /// Parts the computer has not synthesized yet.
+  final int preparing;
+
+  /// Current transfer rate; null when nothing is transferring.
+  final double? bytesPerSecond;
+
+  /// Parts ready on the computer and not on the phone yet.
+  final int readyToFetch;
+  final int avgChunkBytes;
+
+  bool get complete => total > 0 && saved >= total;
+  double get fraction => total == 0 ? 0 : (saved / total).clamp(0.0, 1.0);
+
+  Duration? get timeLeft {
+    final r = bytesPerSecond;
+    if (r == null || r <= 0 || readyToFetch <= 0 || avgChunkBytes <= 0) {
+      return null;
+    }
+    return Duration(seconds: (readyToFetch * avgChunkBytes / r).ceil());
+  }
+}
+
+/// "Saved 1,240 of 5,510 parts · 210 MB · computer is still preparing 3,100
+/// parts" and, while transferring, "· 1.2 MB/s · about 2 min left" (the time only once the computer has
+/// prepared everything).
+String chunkProgressText(ChunkProgress p) {
+  final parts = <String>[
+    'Saved ${groupedInt(p.saved)} of ${groupedInt(p.total)} parts',
+    sizeText(p.bytes),
+  ];
+  if (p.preparing > 0) {
+    parts.add(
+      'computer is still preparing ${groupedInt(p.preparing)} '
+      '${p.preparing == 1 ? 'part' : 'parts'}',
+    );
+  }
+  final r = p.bytesPerSecond;
+  if (r != null && r > 0) {
+    parts.add(speedText(r));
+    // The estimate only covers parts already ready on the computer, so it
+    // would mislead while it is still preparing others.
+    final left = p.preparing > 0 ? null : p.timeLeft;
+    if (left != null) parts.add(timeLeftText(left));
+  }
+  return parts.join(' · ');
+}
+
+/// The hint under a book's download progress. "It keeps going" only while
+/// that is true (not paused, not waiting for the computer to be in reach).
+String bookDownloadHint({required bool keepsGoing}) => keepsGoing
+    ? 'You can leave this screen; it keeps going. Parts you have saved play without a connection.'
+    : 'Parts you have saved play without a connection.';
+
+/// Shown while a download cannot write because the phone is full.
+const storageFullHeadline = 'Phone storage is full';
+const storageFullHint =
+    'Free up space to keep saving; parts already saved still play.';
+const storageFullText = 'Phone storage is full. $storageFullHint';

@@ -1,0 +1,44 @@
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+
+import '../protocol/kotoba_api.dart';
+
+/// Authority of the app's `CoverProvider` (see the Android manifest).
+const coverAuthority = 'app.kotoba.companion.covers';
+
+/// The URI the system media UI can read [f] through: the app's content
+/// provider on Android (app-specific storage is closed to other apps there),
+/// a plain `file://` URI elsewhere.
+Uri coverUriFor(File f) => Platform.isAndroid
+    ? Uri(scheme: 'content', host: coverAuthority, path: f.absolute.path)
+    : Uri.file(f.path);
+
+/// A local URI (see [coverUriFor]) of [docId]'s cover for the media
+/// notification / lock screen, or null when the book has none (or it cannot be fetched now).
+///
+/// Uses the copy saved with a download ([saved]) when it exists; otherwise
+/// the cover is fetched once from the desktop into [cacheDir] and reused.
+Future<Uri?> coverArtUri({
+  required String docId,
+  required File saved,
+  required Directory cacheDir,
+  required KotobaApi? Function() api,
+  Uri Function(File) toUri = coverUriFor,
+}) async {
+  try {
+    if (await saved.exists()) return toUri(saved);
+    final name = docId.replaceAll(RegExp(r'[^A-Za-z0-9._-]+'), '_');
+    final f = File(p.join(cacheDir.path, '$name.img'));
+    if (await f.exists()) return toUri(f);
+    final a = api();
+    if (a == null) return null;
+    final bytes = await a.cover(docId);
+    if (bytes == null) return null;
+    await f.parent.create(recursive: true);
+    await f.writeAsBytes(bytes, flush: true);
+    return toUri(f);
+  } catch (_) {
+    return null;
+  }
+}

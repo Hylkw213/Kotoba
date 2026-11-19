@@ -73,17 +73,25 @@ class QueueSelector:
         *,
         is_playing: Callable[[str], bool],
         priority: dict[str, list[str]],
+        priority_bg: dict[str, list[str]] | None = None,
         active_order: list[str],
         claimed_docs: dict[str, str],
         status_fn: Callable[..., str] | None = None,
+        is_deleted: Callable[[str], bool] | None = None,
     ) -> None:
         self.db = db
         self.engines = engines
         self._is_playing = is_playing
         self._priority = priority
+        # Background priority (the phone's download manager): served after
+        # every doc's foreground list in "balanced", ignored in "full".
+        self._priority_bg = priority_bg if priority_bg is not None else {}
         self._active_order = active_order
         self._claimed_docs = claimed_docs
         self._status_fn = status_fn
+        # Docs the scheduler has stopped (soft-deleted / mid re-extraction):
+        # never selectable, even if the DB row says otherwise.
+        self._is_deleted = is_deleted or (lambda _doc_id: False)
 
         # doc_id -> (chunks ascending by index, block id -> block kind).
         self.doc_cache: dict[str, tuple[list[dict[str, Any]], dict[str, str]]] = {}
@@ -223,7 +231,10 @@ class QueueSelector:
             (engine_id,),
         )
         rows = await cur.fetchall()
-        return [r for r in rows if r["background_synthesis"] or self._is_playing(r["id"])]
+        return [
+            r for r in rows
+            if not self._is_deleted(r["id"]) and (r["background_synthesis"] or self._is_playing(r["id"]))
+        ]
 
     async def failed_chunk_ids(self, doc_id: str, engine_id: str, voice_id: str, speed: float) -> set[str]:
         """Chunks that gave up (`failed`). `audio_store.status` only reports
@@ -253,6 +264,21 @@ class QueueSelector:
     # `balanced_fill_limit`. A claimed document (see `next_job_for_claimed_doc`)
     # reuses the same per-document building blocks.
 
+    def _bg_active(self) -> bool:
+        """Background priority only counts outside "full" mode: there the
+        doc's own queue/backlog order already covers what it asked for."""
+        return self.engines.gpu_mode != "full"
+
+    def _pri_ids(self, doc_id: str) -> list[str]:
+        """The chunk ids backlog/position/skipped passes must leave to the
+        priority pass: foreground always, background only while it is served."""
+        pri = self._priority.get(doc_id, [])
+        if self._bg_active():
+            bg = self._priority_bg.get(doc_id)
+            if bg:
+                return pri + bg
+        return pri
+
     def priority_candidates(self, docs: list[aiosqlite.Row]):
         for doc in docs:
             doc_id = doc["id"]
@@ -263,6 +289,20 @@ class QueueSelector:
             for chunk_id in pri_list:  # most-recent-first == ascending priority
                 chunk = chunk_by_id.get(chunk_id)
                 if chunk is not None:
+                    yield doc, chunk
+        if not self._bg_active():
+            return
+        # Background lists come after the foreground ones of ALL docs.
+        for doc in docs:
+            doc_id = doc["id"]
+            bg_list = self._priority_bg.get(doc_id, [])
+            if not bg_list:
+                continue
+            fg = self._priority.get(doc_id, ())
+            chunk_by_id = self.chunk_by_id(doc_id)
+            for chunk_id in bg_list:
+                chunk = chunk_by_id.get(chunk_id)
+                if chunk is not None and chunk_id not in fg:
                     yield doc, chunk
 
     def position_candidates(self, docs: list[aiosqlite.Row], limit: int | None, pos_index0: int | None):
@@ -275,7 +315,7 @@ class QueueSelector:
         chunks, block_kind = self.load_doc_data(doc["id"])
         if not chunks:
             return
-        pri_list = self._priority.get(doc["id"], [])
+        pri_list = self._pri_ids(doc["id"])
         start = bisect_left(chunks, pos_index0, key=lambda c: c["index"])
         for chunk in chunks[start:]:
             if limit is not None and chunk["index"] >= limit:
@@ -293,7 +333,7 @@ class QueueSelector:
         chunks, block_kind = self.load_doc_data(doc_id)
         if not chunks:
             return
-        pri_list = self._priority.get(doc_id, [])
+        pri_list = self._pri_ids(doc_id)
         for chunk in chunks:
             if chunk["id"] in pri_list:
                 continue
@@ -309,7 +349,7 @@ class QueueSelector:
         chunks, block_kind = self.load_doc_data(doc_id)
         if not chunks:
             return
-        pri_list = self._priority.get(doc_id, [])
+        pri_list = self._pri_ids(doc_id)
         for chunk in chunks:
             if chunk["id"] in pri_list:
                 continue
@@ -532,7 +572,7 @@ class QueueSelector:
                 failed_ids_cache[doc_id] = await self.failed_chunk_ids(doc_id, engine_id, voice_id, speed)
             if chunk["id"] in failed_ids_cache[doc_id]:
                 continue
-            if chunk["id"] in self._priority.get(doc_id, ()):
+            if chunk["id"] in self._priority.get(doc_id, ()) or chunk["id"] in self._priority_bg.get(doc_id, ()):
                 if self.cached_ready(key):  # explicit requests are re-verified on disk
                     continue
             elif key in self.ready_cache:

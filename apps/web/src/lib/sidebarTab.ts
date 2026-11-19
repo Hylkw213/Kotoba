@@ -10,13 +10,14 @@
  * you didn't ask for with no visibly-selected tab to explain it.
  */
 
-export type SidebarTab = "documents" | "library" | "trash" | "generation";
+export type SidebarTab = "documents" | "library" | "downloads" | "trash" | "generation";
 
 const SIDEBAR_TAB_KEY = "panels.sidebarTab";
 
 export function loadStoredSidebarTab(): SidebarTab {
   try {
-    return window.localStorage.getItem(SIDEBAR_TAB_KEY) === "library" ? "library" : "documents";
+    const v = window.localStorage.getItem(SIDEBAR_TAB_KEY);
+    return v === "library" || v === "downloads" ? v : "documents";
   } catch {
     return "documents";
   }

@@ -194,26 +194,91 @@ def _class_tokens(el) -> set[str]:
     return set(val.split())
 
 
+_NOTE_MARKER_RE = re.compile(
+    r"^[\[(]?\s*(?:\d{1,3}|[*\u2020\u2021\u00a7]+|[a-z]|[ivxlc]{1,4})\s*[\])]?$", re.IGNORECASE
+)
+_NOTE_HREF_HINT_RE = re.compile(r"note|fn|ref|cite|endn|footn", re.IGNORECASE)
+
+
+def _el_text(el) -> str:
+    return "".join(el.itertext()).strip()
+
+
+def _is_note_marker_text(text: str) -> bool:
+    return bool(_NOTE_MARKER_RE.match(text.strip()))
+
+
+def _has_note_href(el) -> bool:
+    href = el.get("href", "") or ""
+    return "#" in href
+
+
+def _is_noteref(el) -> bool:
+    """True for inline footnote/endnote reference markers (not content
+    superscripts). Conservative: explicit noteref semantics, or a short
+    marker that is a link to a fragment (``href="...#..."``)."""
+    tag = _tagname(el)
+    if tag not in ("a", "sup", "span"):
+        return False
+    types = _epub_types(el)
+    if any("noteref" in t for t in types):
+        return True
+    if (el.get("role", "") or "") == "doc-noteref":
+        return True
+    if tag == "span":
+        return False
+    text = _el_text(el)
+    if not text or not _is_note_marker_text(text):
+        return False
+    if tag == "a":
+        if not _has_note_href(el):
+            return False
+        inner_sup = any(_tagname(d) == "sup" for d in el.iter() if d is not el)
+        href = el.get("href", "") or ""
+        symbolic = not any(c.isalnum() for c in text)
+        return inner_sup or symbolic or bool(_NOTE_HREF_HINT_RE.search(href.split("#", 1)[-1]))
+    # <sup>: needs a link, either inside it or around it
+    if any(_tagname(d) == "a" and _has_note_href(d) for d in el.iter() if d is not el):
+        return True
+    parent = el.getparent()
+    while parent is not None:
+        if _tagname(parent) == "a":
+            return _has_note_href(parent)
+        parent = parent.getparent()
+    return False
+
+
+_SPACE_BEFORE_PUNCT_RE = re.compile(r"\s+([.,;:!?)\]\u201d\u2019])")
+
+
 def _flatten_text(el) -> str:
     """Flatten an element's full descendant text content into one string,
     turning ``<br>`` into a space (per spec) and ignoring ``<img alt>``
-    (attributes are never read here, only ``.text``/``.tail``)."""
+    (attributes are never read here, only ``.text``/``.tail``). Inline
+    footnote reference markers (see ``_is_noteref``) are dropped."""
     parts: list[str] = []
+    dropped = False
 
     def walk(node) -> None:
+        nonlocal dropped
         if node.text:
             parts.append(node.text)
         for child in node:
             tag = _tagname(child)
             if tag == "br":
                 parts.append(" ")
+            elif _is_noteref(child):
+                dropped = True
             else:
                 walk(child)
             if child.tail:
                 parts.append(child.tail)
 
     walk(el)
-    return _WS_RE.sub(" ", "".join(parts)).strip()
+    out = "".join(parts)
+    if dropped:
+        out = _SPACE_BEFORE_PUNCT_RE.sub(r"\1", _WS_RE.sub(" ", out))
+    return _WS_RE.sub(" ", out).strip()
 
 
 def _is_footnote_type(types: set[str]) -> bool:
@@ -577,19 +642,70 @@ def _box_text(box: Box) -> str:
     return " ".join(l.text for l in box.lines).strip()
 
 
+# A strong attribution cue: the line starts with a copyright sign / "Photo:" /
+# "Photo by" / "Illustration ©" / "Image:", or ends with "© <Name>." -- enough
+# on its own (no caption needed) when the line sits a few boxes after an image.
+_STRONG_CREDIT_START_RE = re.compile(
+    r"^\s*(?:\u00a9|\(c\)|(?:photo|photograph|image|picture)\s*(?::|by\b)|"
+    r"(?:photo|photograph|illustration|image)s?\s*(?:\u00a9|\(c\)))",
+    re.IGNORECASE,
+)
+_STRONG_CREDIT_END_RE = re.compile(r"(?:\u00a9|\(c\))\s*[^\s\u00a9].{0,60}$")
+# "7. ", "42. ", "Map 2. ", "Figure 3:" -- a numbered figure caption that the
+# extractor left as plain text.
+_FIGURE_NUMBER_RE = re.compile(
+    r"^\s*(?:(?:map|fig(?:ure)?\.?|plate|illustration)\s+)?\d{1,3}[.:)]\s+\S",
+    re.IGNORECASE,
+)
+_CREDIT_LOOKBACK = 4  # boxes after an image in which a strong-cue credit counts
+_HEADING_CLASSES = {"title", "section-header"}
+
+
+def _strong_credit(text: str) -> bool:
+    """A short, non-prose line with a strong attribution cue (see above)."""
+    text = text.strip()
+    words = _WORD_RE.findall(text)
+    if not words or len(words) > _MAX_CREDIT_WORDS:
+        return False
+    if any(w.lower() in _PROSE_WORDS for w in words):
+        return False
+    return bool(_STRONG_CREDIT_START_RE.search(text) or _STRONG_CREDIT_END_RE.search(text))
+
+
+def _image_within(boxes: list[Box], i: int) -> bool:
+    """True if an image box precedes ``boxes[i]`` within ``_CREDIT_LOOKBACK``
+    boxes without a heading in between."""
+    for j in range(i - 1, max(i - 1 - _CREDIT_LOOKBACK, -1), -1):
+        if boxes[j].boxclass == "image":
+            return True
+        if boxes[j].boxclass in _HEADING_CLASSES:
+            return False
+    return False
+
+
 def mark_credit_boxes(boxes: list[Box]) -> None:
     """Re-kinds "text" boxes that are photo credits to ``credit`` (in place),
     using position relative to "image" boxes within one spine document:
 
     - ``image, X, caption``    X is the credit (sandwiched);
     - ``image, X, ...``        X directly after an image, no caption next;
-    - ``image, caption, X``    X directly after a caption that follows an image.
+    - ``image, caption, X``    X directly after a caption that follows an image
+                               (a numbered "7. ..." paragraph directly after
+                               the image counts as the caption);
+    - ``image, ..., X``        X has a strong cue ("(c)", "Photo:", ends with
+                               "(c) Name.") and sits within a few boxes of an
+                               image, no heading in between.
 
-    The last two need a cue word (see ``looks_like_credit``). A long
+    The middle two need a cue word (see ``looks_like_credit``). A long
     paragraph, or one with finite verbs/pronouns, is never touched."""
     n = len(boxes)
     for i, box in enumerate(boxes):
         if box.boxclass != "text":
+            continue
+        text = _box_text(box)
+        if _strong_credit(text) and _image_within(boxes, i):
+            box.boxclass = "credit"
+            box.role = "skippable"
             continue
         prev = boxes[i - 1] if i > 0 else None
         prev2 = boxes[i - 2] if i > 1 else None
@@ -597,14 +713,17 @@ def mark_credit_boxes(boxes: list[Box]) -> None:
         after_image = prev is not None and prev.boxclass == "image"
         after_caption = (
             prev is not None
-            and prev.boxclass == "caption"
             and prev2 is not None
             and prev2.boxclass == "image"
+            and (
+                prev.boxclass == "caption"
+                or (prev.boxclass == "text" and _FIGURE_NUMBER_RE.match(_box_text(prev)))
+            )
         )
         if not (after_image or after_caption):
             continue
         sandwiched = after_image and nxt is not None and nxt.boxclass == "caption"
-        if looks_like_credit(_box_text(box), sandwiched=sandwiched):
+        if looks_like_credit(text, sandwiched=sandwiched):
             box.boxclass = "credit"
             box.role = "skippable"
 

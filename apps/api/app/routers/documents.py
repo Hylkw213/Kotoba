@@ -8,6 +8,7 @@ validates the upload, writes `source.pdf`/`source.epub` (see
 
 from __future__ import annotations
 
+import asyncio
 import datetime
 import json
 import uuid
@@ -22,6 +23,7 @@ from app.config import get_docs_dir, get_max_upload_bytes
 from app.models import ChunksResponse, Document, DocumentSettingsUpdate, PositionUpdate
 from app.services import audio_store, chunk_store, generation, reading_progress
 from app.services.background import track_acquire, track_background, track_background_task
+from app.services.events import GLOBAL_TOPIC
 from app.services.extraction import delete_doc_dir, run_extraction, source_path
 
 router = APIRouter(prefix="/api/docs", tags=["documents"])
@@ -89,6 +91,7 @@ def _row_to_document(row: aiosqlite.Row) -> Document:
         skip_front_matter=bool(row["skip_front_matter"]),
         position_sentence_id=row["position_sentence_id"],
         position_offset_s=row["position_offset_s"],
+        last_active_at=row["last_active_at"],
         total_words=row["total_words"],
         library_book_id=row["library_book_id"],
         background_synthesis=bool(row["background_synthesis"]),
@@ -115,10 +118,6 @@ async def _fetch_doc_row(
     if row is None or (row["deleted_at"] is not None and not include_deleted):
         raise HTTPException(404, f"document {doc_id!r} not found")
     return row
-
-
-def _track_background(request: Request, coro) -> None:
-    track_background(request, coro)
 
 
 @router.post("", response_model=Document, status_code=201)
@@ -153,30 +152,36 @@ async def upload_document(request: Request, file: UploadFile = File(...)) -> Doc
 
     size = 0
     max_bytes = get_max_upload_bytes()
+    # Sniff the magic bytes before writing anything: a PDF starts with
+    # "%PDF-", an EPUB (a zip) with "PK\x03\x04". The first chunk can be
+    # shorter than the magic, so hold bytes back until there are enough.
+    magic = b"%PDF-" if ext == "pdf" else b"PK\x03\x04"
+    head = b""
+    sniffed = False
     try:
         with stored_source_path.open("wb") as out:
             while True:
                 chunk = await file.read(UPLOAD_CHUNK_BYTES)
                 if not chunk:
                     break
-                if size == 0:
-                    # Sniff the magic bytes before writing anything: a PDF
-                    # starts with "%PDF-", an EPUB (a zip) with "PK\x03\x04".
-                    magic = b"%PDF-" if ext == "pdf" else b"PK\x03\x04"
-                    if not chunk.startswith(magic):
-                        raise HTTPException(415, f"not a valid {ext.upper()}")
                 size += len(chunk)
                 if size > max_bytes:
                     raise HTTPException(413, f"file too large (max {max_bytes // (1024 * 1024)} MB)")
-                out.write(chunk)
+                if not sniffed:
+                    head += chunk
+                    if len(head) < len(magic) and magic.startswith(head):
+                        continue  # still a possible prefix; keep accumulating
+                    if not head.startswith(magic):
+                        raise HTTPException(415, f"not a valid {ext.upper()}")
+                    sniffed = True
+                    chunk, head = head, b""
+                await asyncio.to_thread(out.write, chunk)
         if size == 0:
             raise HTTPException(400, "empty file")
-        if ext == "pdf":
-            if stored_source_path.read_bytes()[:5] != b"%PDF-":
-                raise HTTPException(400, "not a valid PDF")
-        else:
-            if not _is_valid_epub(stored_source_path):
-                raise HTTPException(400, "not a valid EPUB")
+        if not sniffed:
+            raise HTTPException(415, f"not a valid {ext.upper()}")
+        if ext == "epub" and not await asyncio.to_thread(_is_valid_epub, stored_source_path):
+            raise HTTPException(400, "not a valid EPUB")
     except HTTPException:
         delete_doc_dir(doc_dir)
         raise
@@ -406,7 +411,7 @@ async def reextract_document(doc_id: str, request: Request) -> Document:
     try:
         stored_source_path = source_path(doc_dir)
     except FileNotFoundError:
-        raise HTTPException(404, f"document {doc_id!r} has no stored source file to re-extract")
+        raise HTTPException(404, f"document {doc_id!r} has no stored source file to re-extract") from None
 
     scheduler = request.app.state.scheduler
     # Stop any in-flight synthesis for this doc *before* kicking off the
@@ -423,7 +428,7 @@ async def reextract_document(doc_id: str, request: Request) -> Document:
     await db.execute("UPDATE documents SET status = 'extracting' WHERE id = ?", (doc_id,))
     await db.commit()
 
-    _track_background(
+    track_background(
         request,
         _reextract_and_resume(
             db=db,
@@ -549,6 +554,9 @@ async def restore_document(doc_id: str, request: Request) -> Document:
             "DELETE FROM library_ignored WHERE library_book_id = ?", (row["library_book_id"],)
         )
     await db.commit()
+    # delete_document marked it stopped in the scheduler; undo that or every
+    # job for it would be discarded.
+    request.app.state.scheduler.resume_document(doc_id)
     return _row_to_document(await _fetch_doc_row(db, doc_id))
 
 
@@ -588,7 +596,7 @@ async def get_document_image(doc_id: str, name: str, request: Request) -> Respon
         if images_dir.resolve() not in image_path.resolve().parents:
             raise HTTPException(400, "invalid image name")
     except OSError:
-        raise HTTPException(404, "image not found")
+        raise HTTPException(404, "image not found") from None
     if not image_path.is_file():
         raise HTTPException(404, "image not found")
     return FileResponse(
@@ -604,13 +612,41 @@ async def get_document_chunks(doc_id: str, request: Request) -> ChunksResponse:
     try:
         chunks = await chunk_store.load_chunks(doc_id)
     except FileNotFoundError:
-        raise HTTPException(409, f"document {doc_id!r} is not ready yet (status={row['status']!r})")
+        raise HTTPException(409, f"document {doc_id!r} is not ready yet (status={row['status']!r})") from None
     # Base speed, not `row["speed"]`: that's the audio the player fetches
     # (it applies the document's speed itself) and the scheduler produces.
     readiness = await audio_store.readiness_map(
         db, doc_id, chunks, row["engine_id"], row["voice_id"], audio_store.BASE_SPEED
     )
+    # Additive `skipped`: the same rule the desktop reader applies
+    # (apps/web `isBlockSkipped`) so thin clients (the phone) need neither
+    # block kinds nor the global skip_credits setting.
+    chunks = await _with_skipped(db, doc_id, row, chunks)
     return ChunksResponse(chunks=chunks, readiness=readiness)
+
+
+async def _with_skipped(db: aiosqlite.Connection, doc_id: str, row, chunks: list[dict]) -> list[dict]:
+    from app.services.export import read_skip_credits
+
+    text_path = get_docs_dir() / doc_id / "text.json"
+    try:
+        blocks = json.loads(text_path.read_text(encoding="utf-8")).get("blocks", [])
+    except (OSError, ValueError):
+        return [{**c, "skipped": False} for c in chunks]
+    block_by_id = {b["id"]: b for b in blocks}
+    by_kind = {
+        "caption": bool(row["skip_captions"]),
+        "footnote": bool(row["skip_footnotes"]),
+        "metadata": bool(row["skip_front_matter"]),
+        "table": bool(row["skip_tables"]),
+        "credit": await read_skip_credits(db),
+    }
+
+    def skipped(c: dict) -> bool:
+        b = block_by_id.get(c.get("block_id"))
+        return bool(b and b.get("skippable") and by_kind.get(b.get("kind"), False))
+
+    return [{**c, "skipped": skipped(c)} for c in chunks]
 
 
 @router.patch("/{doc_id}/settings", response_model=Document)
@@ -632,7 +668,7 @@ async def update_document_settings(
         try:
             voices = await engines_mgr.voices(target_engine_id)
         except KeyError:
-            raise HTTPException(400, f"unknown engine {target_engine_id!r}")
+            raise HTTPException(400, f"unknown engine {target_engine_id!r}") from None
         if voices and not any(v["id"] == update.voice_id for v in voices):
             raise HTTPException(400, f"unknown voice {update.voice_id!r} for engine {target_engine_id!r}")
 
@@ -703,7 +739,22 @@ async def update_document_position(
     await _fetch_doc_row(db, doc_id)
     await _write_position(db, doc_id, update.position_sentence_id, update.position_offset_s)
     row = await _fetch_doc_row(db, doc_id)
-    return _row_to_document(row)
+    doc = _row_to_document(row)
+    # Lets every other client (the desktop library card's "N% read" when the
+    # phone companion pushes a position) patch this doc without a refetch.
+    await request.app.state.bus.publish(
+        GLOBAL_TOPIC,
+        "doc.position",
+        {
+            "doc_id": doc_id,
+            "position_sentence_id": doc.position_sentence_id,
+            "position_offset_s": doc.position_offset_s,
+            "reading_progress": doc.reading_progress,
+            "finished": doc.finished,
+            "last_active_at": doc.last_active_at,
+        },
+    )
+    return doc
 
 
 async def _write_position(

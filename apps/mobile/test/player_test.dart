@@ -1,0 +1,610 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:kotoba_companion/player/audio_backend.dart';
+import 'package:kotoba_companion/player/player_controller.dart';
+import 'package:kotoba_companion/player/player_screen.dart';
+import 'package:kotoba_companion/player/player_store.dart';
+import 'package:kotoba_companion/protocol/kotoba_api.dart';
+import 'package:kotoba_companion/protocol/models.dart';
+import 'package:kotoba_companion/storage/download.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class FakeBackend implements AudioBackend {
+  final _pos = StreamController<Duration>.broadcast();
+  final _playing = StreamController<bool>.broadcast();
+  final _state = StreamController<BackendState>.broadcast();
+  Duration position = Duration.zero;
+  bool playing = false;
+  double speed = 1, volume = 1;
+  bool disposed = false;
+  Duration duration = const Duration(seconds: 30);
+
+  @override
+  Stream<Duration> get positionStream => _pos.stream;
+  @override
+  Stream<bool> get playingStream => _playing.stream;
+  @override
+  Stream<BackendState> get stateStream => _state.stream;
+
+  @override
+  Future<Duration?> load(String path) async {
+    _state.add(BackendState.ready);
+    return duration;
+  }
+
+  @override
+  Future<void> play() async {
+    playing = true;
+    _playing.add(true);
+  }
+
+  @override
+  Future<void> pause() async {
+    if (!playing) return;
+    playing = false;
+    _playing.add(false);
+  }
+
+  @override
+  Future<void> seek(Duration p) async {
+    position = p;
+    _pos.add(p);
+  }
+
+  @override
+  Future<void> setSpeed(double s) async => speed = s;
+  @override
+  Future<void> setVolume(double v) async => volume = v;
+  @override
+  Future<void> dispose() async => disposed = true;
+
+  void emitPosition(int ms) {
+    position = Duration(milliseconds: ms);
+    _pos.add(position);
+  }
+}
+
+class FakeApi extends KotobaApi {
+  FakeApi() : super();
+  final puts = <List<Object>>[];
+  @override
+  Future<DocSummary> getDoc(String id) async => DocSummary(
+    id: id,
+    title: 't',
+    filename: 'f',
+    format: 'epub',
+    status: 'ready',
+    hasCover: false,
+  );
+  @override
+  Future<void> putPosition(
+    String docId,
+    String sentenceId,
+    double offsetS,
+  ) async {
+    puts.add([docId, sentenceId, offsetS]);
+  }
+}
+
+const timeline = Timeline(
+  exportId: 'e1',
+  docId: 'd1',
+  durationMs: 30000,
+  chapters: [
+    TimelineChapter('Intro', 0, 10000),
+    TimelineChapter('Middle', 10000, 20000),
+    TimelineChapter('Finale', 20000, 30000),
+  ],
+  segments: [
+    TimelineSegment('c1', 's1', 0, 4000),
+    TimelineSegment('c2', 's2', 5000, 9000),
+    TimelineSegment('c3', 's3', 12000, 18000),
+  ],
+);
+
+final download = Download(
+  exportId: 'e1',
+  docId: 'd1',
+  docTitle: 'Moby Dick',
+  format: 'm4b',
+  filename: 'moby.m4b',
+  path: '/nonexistent/moby.m4b',
+  sizeBytes: 1,
+  downloadedAt: DateTime(2026),
+);
+
+Future<PlayerController> makeController(
+  FakeBackend b, {
+  FakeApi? api,
+  Future<DocSummary?> Function()? fetchDoc,
+  Timeline? tl = timeline,
+  Map<String, Object> prefsInit = const {},
+}) async {
+  SharedPreferences.setMockInitialValues(prefsInit);
+  final store = PlayerStore(await SharedPreferences.getInstance());
+  final c = PlayerController(
+    download: download,
+    backend: b,
+    store: store,
+    timeline: tl,
+    syncer: PositionSyncer(store: store, api: () => api),
+    fetchDoc: fetchDoc,
+  );
+  addTearDown(c.close);
+  await c.init();
+  return c;
+}
+
+Future<void> openScreen(WidgetTester tester, PlayerController c) async {
+  tester.view.physicalSize = const Size(800, 1800);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(MaterialApp(home: PlayerScreen(controller: c)));
+  await tester.pump();
+}
+
+void main() {
+  testWidgets('shows title, chapter, times and toggles play/pause', (
+    tester,
+  ) async {
+    final b = FakeBackend();
+    final c = await makeController(b);
+    await openScreen(tester, c);
+    expect(find.text('Moby Dick'), findsWidgets);
+    expect(find.text('Intro'), findsOneWidget);
+    expect(find.text('0:00'), findsOneWidget);
+    expect(find.text('-0:30'), findsOneWidget);
+    expect(find.byIcon(Icons.play_arrow), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('play-pause')));
+    await tester.pump();
+    expect(b.playing, isTrue);
+    expect(find.byIcon(Icons.pause), findsOneWidget);
+
+    b.emitPosition(12000);
+    await tester.pump();
+    expect(find.text('Middle'), findsOneWidget);
+    expect(find.text('0:12'), findsOneWidget);
+    expect(find.text('-0:18'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('play-pause')));
+    await tester.pump();
+    expect(b.playing, isFalse);
+  });
+
+  testWidgets('skip +-30 s and chapter buttons', (tester) async {
+    final b = FakeBackend();
+    final c = await makeController(b);
+    await openScreen(tester, c);
+    await tester.tap(find.byKey(const Key('fwd-30')));
+    await tester.pump();
+    expect(b.position, const Duration(seconds: 30)); // clamped to duration
+    await tester.tap(find.byKey(const Key('back-30')));
+    await tester.pump();
+    expect(b.position, Duration.zero);
+    await tester.tap(find.byKey(const Key('next-chapter')));
+    await tester.pump();
+    expect(b.position, const Duration(seconds: 10));
+    await tester.tap(find.byKey(const Key('prev-chapter')));
+    await tester.pump();
+    expect(
+      b.position,
+      Duration.zero,
+    ); // at a chapter start: goes to the previous one
+  });
+
+  testWidgets('speed is chosen from steps and persisted per book', (
+    tester,
+  ) async {
+    final b = FakeBackend();
+    final c = await makeController(b);
+    await openScreen(tester, c);
+    await tester.tap(find.byKey(const Key('speed')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('speed-1.5')));
+    await tester.pumpAndSettle();
+    expect(b.speed, 1.5);
+    expect(find.text('1.5×'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    // A second controller for the same book restores it.
+    final prefs = await SharedPreferences.getInstance();
+    expect(PlayerStore(prefs).speed('e1'), 1.5);
+    final b2 = FakeBackend();
+    final store = PlayerStore(prefs);
+    final c2 = PlayerController(download: download, backend: b2, store: store);
+    addTearDown(c2.close);
+    await c2.init();
+    expect(b2.speed, 1.5);
+  });
+
+  testWidgets('chapter sheet highlights current and jumps on tap', (
+    tester,
+  ) async {
+    final b = FakeBackend();
+    final c = await makeController(b);
+    b.emitPosition(15000);
+    await tester.pump();
+    await openScreen(tester, c);
+    await tester.tap(find.byKey(const Key('chapters')));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<ListTile>(find.byKey(const Key('chapter-1'))).selected,
+      isTrue,
+    );
+    expect(
+      tester.widget<ListTile>(find.byKey(const Key('chapter-0'))).selected,
+      isFalse,
+    );
+    await tester.tap(find.byKey(const Key('chapter-2')));
+    await tester.pumpAndSettle();
+    expect(b.position, const Duration(seconds: 20));
+    expect(find.text('Finale'), findsOneWidget);
+  });
+
+  testWidgets('sleep timer: set, shows remaining, cancel', (tester) async {
+    final b = FakeBackend();
+    final c = await makeController(b);
+    await openScreen(tester, c);
+    await tester.tap(find.byKey(const Key('sleep')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('sleep-cancel')), findsNothing);
+    await tester.tap(find.byKey(const Key('sleep-15')));
+    await tester.pumpAndSettle();
+    expect(c.sleep.active, isTrue);
+    expect(find.textContaining('14:'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('sleep')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('sleep-cancel')));
+    await tester.pumpAndSettle();
+    expect(c.sleep.active, isFalse);
+    expect(find.text('Sleep'), findsOneWidget);
+  });
+
+  testWidgets('end-of-chapter sleep pauses and restores volume', (
+    tester,
+  ) async {
+    final b = FakeBackend();
+    final c = await makeController(b);
+    await c.play();
+    c.setSleepEndOfChapter(); // chapter 1 ends at 10 s
+    b.emitPosition(8000); // 2 s left: fading
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(b.volume, lessThan(0.5));
+    b.emitPosition(9900);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+    expect(b.playing, isFalse);
+    expect(b.volume, 1.0);
+    expect(c.sleep.active, isFalse);
+  });
+
+  testWidgets('no timeline: no chapter list, no sync', (tester) async {
+    final b = FakeBackend();
+    final api = FakeApi();
+    final c = await makeController(b, api: api, tl: null);
+    await openScreen(tester, c);
+    expect(find.byKey(const Key('chapters')), findsNothing);
+    await c.play();
+    await c.pause();
+    await tester.pump();
+    expect(api.puts, isEmpty);
+  });
+
+  testWidgets('desktop offer card appears and Jump seeks', (tester) async {
+    final b = FakeBackend()..duration = const Duration(seconds: 60);
+    final c = await makeController(
+      b,
+      tl: const Timeline(
+        exportId: 'e1',
+        docId: 'd1',
+        durationMs: 60000,
+        chapters: [
+          TimelineChapter('Intro', 0, 30000),
+          TimelineChapter('Late', 30000, 60000),
+        ],
+        segments: [
+          TimelineSegment('c1', 's1', 0, 4000),
+          TimelineSegment('c9', 's9', 40000, 50000),
+        ],
+      ),
+      fetchDoc: () async => const DocSummary(
+        id: 'd1',
+        title: 'Moby Dick',
+        filename: 'm.epub',
+        format: 'epub',
+        status: 'ready',
+        hasCover: false,
+        positionSentenceId: 's9',
+        positionOffsetS: 2,
+        lastActiveAt: '1970-01-01T00:00:00Z', // older than the local save
+      ),
+      prefsInit: {'player.pos.e1': '{"ms":1000,"at":1000}'},
+    );
+    await tester.pump();
+    await openScreen(tester, c);
+    expect(
+      find.textContaining('On your computer: Late · 0:42'),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const Key('offer-jump')));
+    await tester.pump();
+    expect(b.position, const Duration(seconds: 42));
+    expect(find.byKey(const Key('offer-text')), findsNothing);
+  });
+
+  group('left-off line and marker', () {
+    testWidgets('shown at a restored position, cleared after seeking away', (
+      tester,
+    ) async {
+      final b = FakeBackend()..duration = const Duration(seconds: 30);
+      final c = await makeController(
+        b,
+        prefsInit: {'player.pos.e1': '{"ms":12000,"at":1}'},
+      );
+      await openScreen(tester, c);
+      expect(find.text('You left off at Middle · 0:12'), findsOneWidget);
+      expect(find.byKey(const Key('left-off-marker')), findsOneWidget);
+      expect(
+        find.bySemanticsLabel('Left-off point, Middle · 0:12'),
+        findsOneWidget,
+      );
+      await c.seekTo(25000);
+      await tester.pump();
+      expect(find.byKey(const Key('left-off-line')), findsNothing);
+      expect(find.byKey(const Key('left-off-marker')), findsNothing);
+    });
+
+    testWidgets('absent when starting from the beginning', (tester) async {
+      final b = FakeBackend();
+      final c = await makeController(b);
+      await openScreen(tester, c);
+      expect(find.byKey(const Key('left-off-line')), findsNothing);
+      expect(find.byKey(const Key('left-off-marker')), findsNothing);
+    });
+
+    testWidgets(
+      'desktop point shown even when older, with newer badge when newer',
+      (tester) async {
+        DocSummary doc(String active) => DocSummary(
+          id: 'd1',
+          title: 'Moby Dick',
+          filename: 'm.epub',
+          format: 'epub',
+          status: 'ready',
+          hasCover: false,
+          positionSentenceId: 's9',
+          positionOffsetS: 2,
+          lastActiveAt: active,
+        );
+        const longTl = Timeline(
+          exportId: 'e1',
+          docId: 'd1',
+          durationMs: 60000,
+          chapters: [
+            TimelineChapter('Intro', 0, 30000),
+            TimelineChapter('Late', 30000, 60000),
+          ],
+          segments: [
+            TimelineSegment('c1', 's1', 0, 4000),
+            TimelineSegment('c9', 's9', 40000, 50000),
+          ],
+        );
+        final prefs = {'player.pos.e1': '{"ms":1000,"at":1000}'};
+        var b = FakeBackend();
+        var c = await makeController(
+          b,
+          tl: longTl,
+          prefsInit: prefs,
+          fetchDoc: () async => doc('1970-01-01T00:00:00Z'),
+        );
+        await tester.pump();
+        await openScreen(tester, c);
+        expect(find.text('On your computer: Late · 0:42'), findsOneWidget);
+        expect(find.byKey(const Key('offer-newer')), findsNothing);
+
+        b = FakeBackend()..duration = const Duration(seconds: 60);
+        c = await makeController(
+          b,
+          tl: longTl,
+          prefsInit: prefs,
+          fetchDoc: () async => doc('2030-01-01T00:00:00Z'),
+        );
+        await tester.pump();
+        await openScreen(tester, c);
+        // A newer desktop position is applied outright, not offered.
+        expect(find.byKey(const Key('offer-newer')), findsNothing);
+        expect(b.position, const Duration(seconds: 42));
+      },
+    );
+  });
+
+  group('position persistence and sync', () {
+    test('restores the saved position', () async {
+      final b = FakeBackend();
+      await makeController(
+        b,
+        prefsInit: {'player.pos.e1': '{"ms":12345,"at":1}'},
+      );
+      expect(b.position, const Duration(milliseconds: 12345));
+    });
+
+    test('pause pushes sentence + offset; chapter change pushes too', () async {
+      final b = FakeBackend();
+      final api = FakeApi();
+      final c = await makeController(b, api: api);
+      await c.play();
+      b.emitPosition(6500);
+      await Future<void>.delayed(Duration.zero);
+      await c.pause();
+      await Future<void>.delayed(Duration.zero);
+      expect(api.puts.last, ['d1', 's2', 1.5]);
+      b.emitPosition(10500); // crosses into chapter 2: gap -> s3 offset 0
+      await Future<void>.delayed(Duration.zero);
+      expect(api.puts.last, ['d1', 's3', 0.0]);
+    });
+
+    test(
+      'offline pushes stay pending and flush when connected (latest wins)',
+      () async {
+        final b = FakeBackend();
+        FakeApi? api;
+        SharedPreferences.setMockInitialValues({});
+        final store = PlayerStore(await SharedPreferences.getInstance());
+        final syncer = PositionSyncer(store: store, api: () => api);
+        final c = PlayerController(
+          download: download,
+          backend: b,
+          store: store,
+          timeline: timeline,
+          syncer: syncer,
+        );
+        addTearDown(c.close);
+        await c.init();
+        await c.play();
+        b.emitPosition(1000);
+        await Future<void>.delayed(Duration.zero);
+        await c.pause();
+        await Future<void>.delayed(Duration.zero);
+        await c.play();
+        b.emitPosition(6000);
+        await Future<void>.delayed(Duration.zero);
+        await c.pause();
+        await Future<void>.delayed(Duration.zero);
+        expect(store.pending(), hasLength(1));
+        expect(store.pending().single.sentenceId, 's2');
+
+        api = FakeApi();
+        await syncer.flush();
+        expect(api.puts, [
+          ['d1', 's2', 1.0],
+        ]);
+        expect(store.pending(), isEmpty);
+      },
+    );
+
+    test('periodic save every 5 s while playing', () async {
+      final b = FakeBackend();
+      SharedPreferences.setMockInitialValues({});
+      final store = PlayerStore(await SharedPreferences.getInstance());
+      final c = PlayerController(
+        download: download,
+        backend: b,
+        store: store,
+        saveEvery: const Duration(milliseconds: 20),
+      );
+      addTearDown(c.close);
+      await c.init();
+      await c.play();
+      b.emitPosition(7000);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(store.position('e1')!.ms, 7000);
+    });
+  });
+  group('first play of a download starts at the desktop position', () {
+    const longTl = Timeline(
+      exportId: 'e1',
+      docId: 'd1',
+      durationMs: 60000,
+      chapters: [TimelineChapter('Intro', 0, 60000)],
+      segments: [
+        TimelineSegment(
+          'c1',
+          'b2:s1',
+          0,
+          4000,
+          sentenceIds: ['b2:s1', 'b2:s2'],
+        ),
+        TimelineSegment(
+          'c9',
+          'b233:s1',
+          40000,
+          50000,
+          sentenceIds: ['b233:s1', 'b233:s2'],
+        ),
+      ],
+    );
+    DocSummary doc(String sid, double off, String at) => DocSummary(
+      id: 'd1',
+      title: 'Moby Dick',
+      filename: 'm.epub',
+      format: 'epub',
+      status: 'ready',
+      hasCover: false,
+      positionSentenceId: sid,
+      positionOffsetS: off,
+      lastActiveAt: at,
+    );
+
+    test(
+      'no local position: seeks to the mapped desktop time, no sync',
+      () async {
+        final b = FakeBackend()..duration = const Duration(seconds: 60);
+        final api = FakeApi();
+        final c = await makeController(
+          b,
+          api: api,
+          tl: longTl,
+          fetchDoc: () async => doc('b233:s1', 3, '2020-01-01T00:00:00Z'),
+        );
+        expect(b.position, const Duration(seconds: 43));
+        expect(c.positionMs, 43000);
+        expect(c.offer, isNull);
+        // Opening / closing without playing must not touch the desktop.
+        await c.pause();
+        c.onBackground();
+        await c.close();
+        expect(api.puts, isEmpty);
+      },
+    );
+
+    test('unmapped sentence falls to the next segment, not 0', () async {
+      final b = FakeBackend()..duration = const Duration(seconds: 60);
+      final c = await makeController(
+        b,
+        tl: longTl,
+        fetchDoc: () async => doc('b100:s4', 0, '2020-01-01T00:00:00Z'),
+      );
+      expect(c.positionMs, 40000);
+    });
+
+    test('older desktop does not override a local position', () async {
+      final b = FakeBackend()..duration = const Duration(seconds: 60);
+      final c = await makeController(
+        b,
+        tl: longTl,
+        prefsInit: {'player.pos.e1': '{"ms":5000,"at":1900000000000}'},
+        fetchDoc: () async => doc('b233:s1', 0, '2020-01-01T00:00:00Z'),
+      );
+      expect(c.positionMs, 5000);
+    });
+
+    test('newer desktop overrides a local position', () async {
+      final b = FakeBackend()..duration = const Duration(seconds: 60);
+      final c = await makeController(
+        b,
+        tl: longTl,
+        prefsInit: {'player.pos.e1': '{"ms":5000,"at":1000}'},
+        fetchDoc: () async => doc('b233:s1', 0, '2030-01-01T00:00:00Z'),
+      );
+      expect(c.positionMs, 40000);
+    });
+
+    test('syncs only after the user plays', () async {
+      final b = FakeBackend()..duration = const Duration(seconds: 60);
+      final api = FakeApi();
+      final c = await makeController(
+        b,
+        api: api,
+        tl: longTl,
+        fetchDoc: () async => doc('b233:s1', 0, '2020-01-01T00:00:00Z'),
+      );
+      await c.play();
+      await c.pause();
+      await pumpEventQueue();
+      expect(api.puts, isNotEmpty);
+      expect(api.puts.last[1], 'b233:s1');
+    });
+  });
+}

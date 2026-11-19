@@ -107,3 +107,13 @@ def test_assign_chapters_does_not_stall_on_a_seed_whose_box_was_passed():
     ]
     pipeline._assign_chapters(drafts, seeds)
     assert [x.chapter_index for x in drafts] == [-1, -1, -1, 1, 2, 3]
+
+
+def test_stitch_cross_page_chains_across_several_breaks():
+    def draft(page, text):
+        return pipeline.DraftBlock(kind="text", page=page, skippable=False, text=text, box_ref=(page, 0))
+
+    out = pipeline._stitch_cross_page(
+        [draft(0, "a sentence that runs on"), draft(1, "and on through"), draft(2, "the third page.")]
+    )
+    assert [d.text for d in out] == ["a sentence that runs on and on through the third page."]

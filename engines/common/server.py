@@ -26,7 +26,7 @@ import time
 from fastapi import FastAPI, HTTPException, Response
 
 from common import guard
-from common.audio import pcm16_to_wav_b64, trim_trailing_silence
+from common.audio import pcm16_to_wav_b64, trim_silence
 from common.backend import EngineBackend, VoiceManagementError
 from common.guard import SynthAttempt
 from common.security import LocalGuardMiddleware, warn_if_no_token
@@ -70,6 +70,15 @@ class _EngineState:
         self._prepare_lock = threading.Lock()
         self._synth_lock = threading.Lock()
         self._last_activity = time.monotonic()
+        # Unload safety. `_inflight` counts synth requests between entering
+        # `synthesize` and finishing (guarded by `_state_lock`); `unload`
+        # refuses to run while it is > 0 or a load is in progress, so the
+        # idle watchdog or /unload can't pull the model out from under a
+        # request. `_lifecycle_lock` serializes backend.load vs backend.unload.
+        self._inflight = 0
+        self._lifecycle_lock = threading.Lock()
+        # Set by `unload()` when it had to wait for the engine to go idle.
+        self._unload_pending = False
 
         idle_thread = threading.Thread(target=self._idle_watchdog, daemon=True)
         idle_thread.start()
@@ -87,6 +96,7 @@ class _EngineState:
                 should_unload = (
                     self.loaded
                     and self.warm
+                    and self._inflight == 0  # never idle mid-request
                     and (time.monotonic() - self._last_activity) > self.idle_unload_s
                 )
             if should_unload:
@@ -124,7 +134,8 @@ class _EngineState:
                 with self._state_lock:
                     self.progress = Progress(stage=stage, pct=pct)  # type: ignore[arg-type]
 
-            self.backend.load(cb)
+            with self._lifecycle_lock:  # not concurrently with backend.unload
+                self.backend.load(cb)
             with self._state_lock:
                 self.loaded = True
                 self.progress = Progress(stage="warming", pct=0)
@@ -141,6 +152,7 @@ class _EngineState:
                 self.status = "ready"
                 self.progress = None
             self._touch()
+            self._run_pending_unload()  # outside every lock
         except Exception as exc:  # noqa: BLE001 - reported via /health
             logger.exception("load failed")
             with self._state_lock:
@@ -149,18 +161,55 @@ class _EngineState:
                 self.loaded = False
                 self.warm = False
                 self.progress = None
+                self._unload_pending = False  # failed load: nothing to unload
 
     def unload(self) -> None:
+        """Unload the model. If a synth request is in flight or a load/warm-up
+        is running, defer: record `_unload_pending` and return; the unload
+        then runs as soon as the engine goes idle (`_run_pending_unload`,
+        called when the last request ends and when a load finishes). The
+        api polls /health for `loaded == false`, so it must eventually happen."""
         with self._state_lock:
-            if not self.loaded:
+            if self._inflight > 0 or self.status == "loading":
+                self._unload_pending = True
                 return
-        with self._synth_lock:
-            self.backend.unload()
+        self._run_unload()
+
+    def cancel_pending_unload(self) -> None:
+        """An explicit /load supersedes an earlier deferred /unload. Only the
+        endpoint calls this; synth traffic must not override the api's
+        unload decision."""
         with self._state_lock:
-            self.loaded = False
-            self.warm = False
-            self.status = "idle"
-            self.progress = None
+            self._unload_pending = False
+
+    def _run_pending_unload(self) -> None:
+        """Perform a deferred unload if one is pending and we're idle now.
+        Must be called WITHOUT `_state_lock` held (and from no thread that
+        holds `_lifecycle_lock`: `_do_load` calls it after releasing it)."""
+        with self._state_lock:
+            go = self._unload_pending and self._inflight == 0 and self.status != "loading"
+        if go:
+            self._run_unload()
+
+    def _run_unload(self) -> None:
+        with self._lifecycle_lock:
+            with self._state_lock:
+                if self._inflight > 0 or self.status == "loading":
+                    self._unload_pending = True  # raced with a new request
+                    return
+                self._unload_pending = False
+                if not self.loaded:
+                    return
+                # Flip the flags *before* unloading (still under the state
+                # lock, so no request can slip in between the check above and
+                # this): a request arriving now sees "not loaded" and starts
+                # a fresh load, which waits on `_lifecycle_lock` for us.
+                self.loaded = False
+                self.warm = False
+                self.status = "idle"
+                self.progress = None
+            with self._synth_lock:
+                self.backend.unload()
 
     # -- synth ---------------------------------------------------------
     def ensure_loaded_blocking(self, timeout_s: float = 1800.0) -> None:
@@ -182,6 +231,17 @@ class _EngineState:
         raise TimeoutError("timed out waiting for engine to load")
 
     def synthesize(self, req: SynthesizeRequest) -> guard.GuardOutcome:
+        with self._state_lock:
+            self._inflight += 1
+        try:
+            return self._synthesize(req)
+        finally:
+            with self._state_lock:
+                self._inflight -= 1
+            self._touch()  # idle clock starts when the request ends
+            self._run_pending_unload()  # deferred unload, now that we may be idle
+
+    def _synthesize(self, req: SynthesizeRequest) -> guard.GuardOutcome:
         self._touch()
         self.ensure_loaded_blocking()
 
@@ -191,6 +251,7 @@ class _EngineState:
             prepared = self.backend.prepare(req.text, req.voice, req.speed)
 
         def attempt(seed: int | None):
+            self._touch()
             t0 = time.monotonic()
             with self._synth_lock:
                 result = self.backend.synth_prepared(prepared, seed=seed)
@@ -274,6 +335,7 @@ def create_app(backend: EngineBackend) -> FastAPI:
 
     @app.post("/load", status_code=202, response_model=LoadAccepted)
     def load() -> LoadAccepted:
+        state.cancel_pending_unload()
         state.start_load()
         return LoadAccepted()
 
@@ -296,21 +358,26 @@ def create_app(backend: EngineBackend) -> FastAPI:
             outcome = state.synthesize(req)
         except TimeoutError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except VoiceManagementError as exc:  # e.g. UnknownVoiceError -> 404
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
         except Exception as exc:  # noqa: BLE001
             logger.exception("synthesis failed")
             raise HTTPException(status_code=500, detail=str(exc)) from exc
 
         result = outcome.result
-        audio = trim_trailing_silence(result.audio, result.sample_rate)
+        audio, start_samples = trim_silence(result.audio, result.sample_rate)
         duration_s = len(audio) / result.sample_rate if result.sample_rate else 0.0
         words = result.words
         if words:
-            # Native/aligned timestamps may extend into the trailing silence
-            # we just trimmed; clamp so every word lies within the audio.
-            words = [
-                w.model_copy(update={"s": min(w.s, duration_s), "e": min(w.e, duration_s)})
-                for w in words
-            ]
+            # Timestamps are relative to the untrimmed audio: shift them by
+            # the leading silence we cut, then clamp into [0, duration_s]
+            # (they may also extend into the trailing silence).
+            offset_s = start_samples / result.sample_rate if result.sample_rate else 0.0
+
+            def _fit(t: float) -> float:
+                return min(max(t - offset_s, 0.0), duration_s)
+
+            words = [w.model_copy(update={"s": _fit(w.s), "e": _fit(w.e)}) for w in words]
         if outcome.degraded:
             logger.warning(
                 "synthesis for engine_id=%s marked degraded after %d retries "

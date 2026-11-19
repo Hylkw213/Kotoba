@@ -1,0 +1,513 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:audio_session/audio_session.dart';
+import 'package:just_audio/just_audio.dart';
+
+import '../protocol/book_text.dart';
+import '../protocol/models.dart';
+import '../protocol/stream_source.dart';
+import 'audio_backend.dart';
+import 'logic/position_guard.dart';
+import 'logic/stream_plan.dart';
+
+/// An [AudioBackend] that plays a book while the desktop is still
+/// synthesizing it: one virtual timeline over all chunks (see
+/// [StreamTimeline]), audio fetched chunk by chunk.
+abstract class StreamingAudioBackend implements AudioBackend {
+  /// The book's virtual timeline (estimated where not synthesized). Valid
+  /// after [load].
+  Timeline get timeline;
+  Stream<void> get timelineStream;
+
+  StreamStatus get status;
+  Stream<StreamStatus> get statusStream;
+}
+
+/// How many chunks past the one playing are fetched into the playlist.
+const _kFetchAhead = 3;
+
+/// Played chunks kept in the playlist (for stepping back) before pruning.
+const _kKeepBehind = 3;
+const _kPruneAfter = 8;
+
+// ignore: experimental_member_use
+class _Bytes extends StreamAudioSource {
+  _Bytes(this.bytes, int chunkIndex) : super(tag: chunkIndex);
+  final Uint8List bytes;
+
+  @override
+  // ignore: experimental_member_use
+  Future<StreamAudioResponse> request([int? start, int? end]) async {
+    final s = start ?? 0, e = end ?? bytes.length;
+    // ignore: experimental_member_use
+    return StreamAudioResponse(
+      sourceLength: bytes.length,
+      contentLength: e - s,
+      offset: s,
+      stream: Stream.value(bytes.sublist(s, e)),
+      contentType: 'audio/ogg',
+    );
+  }
+}
+
+/// [StreamingAudioBackend] on just_audio (ExoPlayer).
+///
+/// A playlist of in-memory chunk sources grows at the end as chunks arrive,
+/// so playback between chunks is gapless. When the next chunk is not
+/// synthesized yet the playlist simply runs dry: the backend reports
+/// "loading" with [StreamStatus.waiting], keeps the desktop's queue pointed at
+/// the chunks coming up, polls with backoff, and continues the moment the
+/// chunk is there. Chunks the desktop skips (front matter etc.) are
+/// left out of the timeline and never played.
+class JustAudioStreamBackend implements StreamingAudioBackend {
+  JustAudioStreamBackend({
+    required this.source,
+    required this.docId,
+    AudioPlayer? player,
+    this.durationRefresh = const Duration(seconds: 30),
+  }) : _p = player ?? AudioPlayer();
+
+  final ChunkSource source;
+  final String docId;
+  final Duration durationRefresh;
+  final AudioPlayer _p;
+
+  final _pos = StreamController<Duration>.broadcast();
+  final _playing = StreamController<bool>.broadcast();
+  final _state = StreamController<BackendState>.broadcast();
+  final _statusC = StreamController<StreamStatus>.broadcast();
+  final _tlC = StreamController<void>.broadcast();
+  final _subs = <StreamSubscription<dynamic>>[];
+
+  late List<StreamChunk> _chunks;
+  late StreamTimeline _tl;
+  bool _opened = false;
+  bool _disposed = false;
+  bool _pumpStarted = false;
+  Completer<void>? _wake;
+  Timer? _durTimer;
+
+  final _ready = <String>{};
+  int _gen = 0;
+  int _first = -1, _last = -1; // chunk indexes in the playlist
+  int _target = 0, _targetOffsetMs = 0;
+  bool _want = false; // the user wants playback (the play button state)
+  StreamStatus _pumpStatus = StreamStatus.ok; // last pump outcome
+  StreamStatus _status = StreamStatus.ok;
+  BackendState _lastState = BackendState.idle;
+  String _lastPrioKey = '';
+  DateTime _lastPrioAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  @override
+  Timeline get timeline => _tl.toTimeline(docId);
+  @override
+  Stream<void> get timelineStream => _tlC.stream;
+  @override
+  StreamStatus get status => _status;
+  @override
+  Stream<StreamStatus> get statusStream => _statusC.stream;
+
+  @override
+  Stream<Duration> get positionStream => _pos.stream;
+  @override
+  Stream<bool> get playingStream => _playing.stream;
+  @override
+  Stream<BackendState> get stateStream => _state.stream;
+
+  // ---- setup ------------------------------------------------------------
+
+  @override
+  Future<Duration?> load(String path) async {
+    try {
+      final session = await AudioSession.instance;
+      await session.configure(const AudioSessionConfiguration.speech());
+    } catch (_) {}
+    final book = await source.open();
+    _chunks = book.chunks;
+    _tl = StreamTimeline(_chunks, book.durationsS, chapters: _bookChapters);
+    _markKnown();
+    _opened = true;
+    _subs
+      ..add(_p.positionStream.listen(_emitPos))
+      ..add(_p.currentIndexStream.listen((_) => _emitPos()))
+      ..add(_p.playerStateStream.listen(_onPlayerState));
+    _durTimer = Timer.periodic(durationRefresh, (_) => _refreshDurations());
+    _emitState();
+    unawaited(_loadChapters());
+    return Duration(milliseconds: _tl.totalMs);
+  }
+
+  List<BookChapter> _bookChapters = const [];
+
+  /// Chapter titles come from the book's text.json; playback never waits on
+  /// it, the timeline just gains chapters once it lands.
+  Future<void> _loadChapters() async {
+    try {
+      final b = await source.bookText();
+      if (b == null || b.chapters.isEmpty || _disposed) return;
+      _bookChapters = b.chapters;
+      _tl = StreamTimeline(_chunks, _tl.durationsS, chapters: _bookChapters);
+      _tlC.add(null);
+    } catch (_) {}
+  }
+
+  void _markKnown() {
+    for (var i = 0; i < _chunks.length; i++) {
+      if (_tl.isKnown(i)) _ready.add(_chunks[i].id);
+    }
+  }
+
+  Future<void> _refreshDurations() async {
+    if (_disposed || !_opened) return;
+    try {
+      final d = await source.durations();
+      if (_disposed) return;
+      // Nothing new: keep the timeline (rebuilding it and the player's map is
+      // O(chunks), pointless every 30 s for a finished book).
+      if (_sameDurations(_tl.durationsS, d)) return;
+      _tl = StreamTimeline(_chunks, d, chapters: _bookChapters);
+      _markKnown();
+      _tlC.add(null);
+      _emitPos();
+    } catch (_) {}
+  }
+
+  static bool _sameDurations(List<double?> a, List<double?> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  // ---- transport ----------------------------------------------------------
+
+  @override
+  Future<void> play() async {
+    _want = true;
+    _playing.add(true);
+    _ensurePump();
+    if (_first >= 0 && !_blocked) unawaited(_p.play());
+    _emitState();
+  }
+
+  @override
+  Future<void> pause() async {
+    _want = false;
+    _playing.add(false);
+    if (_first >= 0) await _p.pause();
+    _emitState();
+  }
+
+  @override
+  Future<void> seek(Duration position) async {
+    final at = _tl.locate(position.inMilliseconds);
+    _ensurePump();
+    final ms = _tl.startMs(at.index) + at.offsetMs;
+    _jump.reset(ms, DateTime.now().millisecondsSinceEpoch);
+    _lastPosMs = ms;
+    _pos.add(Duration(milliseconds: ms));
+    if (_first >= 0 && at.index >= _first && at.index <= _last) {
+      await _mutate(
+        () => _p.seek(
+          Duration(milliseconds: at.offsetMs),
+          index: at.index - _first,
+        ),
+      );
+      if (_want) unawaited(_p.play());
+      _emitState();
+      _kick();
+      return;
+    }
+    // Outside what is loaded: restart the playlist at that chunk.
+    _gen++;
+    _target = at.index;
+    _targetOffsetMs = at.offsetMs;
+    _pumpStatus = StreamStatus.ok;
+    if (_first >= 0) {
+      _first = _last = -1;
+      try {
+        await _p.stop();
+      } catch (_) {}
+    }
+    _emitState();
+    _kick();
+  }
+
+  @override
+  Future<void> setSpeed(double speed) => _p.setSpeed(speed);
+  @override
+  Future<void> setVolume(double volume) => _p.setVolume(volume);
+
+  @override
+  Future<void> dispose() async {
+    _disposed = true;
+    _durTimer?.cancel();
+    _kick();
+    for (final s in _subs) {
+      await s.cancel();
+    }
+    try {
+      await _p.dispose();
+    } catch (_) {}
+    await _pos.close();
+    await _playing.close();
+    await _state.close();
+    await _statusC.close();
+    await _tlC.close();
+  }
+
+  // ---- player events -------------------------------------------------------
+
+  int get _currentChunk {
+    if (_first < 0) return _target;
+    // One snapshot of (sequence, index): reading them separately can pair a
+    // new index with the old sequence (e.g. while the front is pruned) and
+    // name the neighbouring chunk, a jump of one chunk's length.
+    final ss = _p.sequenceState;
+    final t = ss.currentSource?.tag;
+    if (t is int) return t;
+    return _first + (ss.currentIndex ?? 0);
+  }
+
+  int _lastPosMs = -1;
+
+  /// Playlist edits in flight (prune, append). just_audio updates its
+  /// platform side before its Dart-side sequence, so while one runs the
+  /// player's index and tags disagree by a chunk; positions are held and
+  /// one is emitted when the edit has settled.
+  int _mutating = 0;
+  final _jump = PositionJumpFilter();
+
+  Future<T> _mutate<T>(Future<T> Function() edit) async {
+    _mutating++;
+    try {
+      return await edit();
+    } finally {
+      _mutating--;
+      if (_mutating == 0) _emitPos();
+    }
+  }
+
+  void _emitPos([Object? _]) {
+    if (_disposed || !_opened || _first < 0 || _pos.isClosed) return;
+    if (_mutating > 0) return;
+    final ss = _p.sequenceState;
+    final c = consistentChunk(
+      first: _first,
+      last: _last,
+      currentIndex: ss.currentIndex,
+      tag: ss.currentSource?.tag,
+    );
+    if (c == null || c >= _chunks.length) return;
+    final ms = _tl.startMs(c) + _p.position.inMilliseconds;
+    if (ms == _lastPosMs) return;
+    // Safety net: nothing but a seek moves the position back a second or more
+    // within moments (seek() resets the filter).
+    if (!_jump.accept(ms, DateTime.now().millisecondsSinceEpoch)) return;
+    _lastPosMs = ms;
+    _pos.add(Duration(milliseconds: ms));
+  }
+
+  /// The playlist has been played to its end but the book goes on.
+  bool get _runDry =>
+      _first >= 0 &&
+      _p.processingState == ProcessingState.completed &&
+      _last < _chunks.length - 1;
+
+  bool get _blocked => _first < 0 || _runDry;
+
+  void _onPlayerState(PlayerState s) {
+    if (_disposed) return;
+    // A system pause (call, headphones unplugged) clears the intent; the
+    // wait/rebuild states never pause the player themselves.
+    if (!s.playing && _want && !_blocked && _first >= 0) {
+      _want = false;
+      _playing.add(false);
+    } else if (s.playing && !_want && _first >= 0) {
+      _want = true;
+      _playing.add(true);
+    }
+    _emitState();
+    if (_runDry) _kick();
+  }
+
+  void _emitState() {
+    if (_disposed || _state.isClosed) return;
+    final st = _blocked ? _pumpStatus : StreamStatus.ok;
+    if (st != _status) {
+      _status = st;
+      _statusC.add(st);
+    }
+    BackendState b;
+    if (!_opened) {
+      b = BackendState.idle;
+    } else if (_blocked) {
+      b = BackendState.loading;
+    } else {
+      switch (_p.processingState) {
+        case ProcessingState.idle:
+        case ProcessingState.loading:
+        case ProcessingState.buffering:
+          b = BackendState.loading;
+        case ProcessingState.ready:
+          b = BackendState.ready;
+        case ProcessingState.completed:
+          b = BackendState.completed;
+      }
+    }
+    if (b != _lastState || st != StreamStatus.ok) {
+      _lastState = b;
+      _state.add(b);
+    }
+  }
+
+  // ---- the pump ------------------------------------------------------------
+
+  void _ensurePump() {
+    if (_pumpStarted || _disposed || !_opened) return;
+    _pumpStarted = true;
+    unawaited(_run());
+  }
+
+  void _kick() {
+    final w = _wake;
+    if (w != null && !w.isCompleted) w.complete();
+  }
+
+  Future<void> _sleep(Duration d) async {
+    final w = _wake = Completer<void>();
+    final t = Timer(d, () {
+      if (!w.isCompleted) w.complete();
+    });
+    await w.future;
+    t.cancel();
+  }
+
+  Future<void> _run() async {
+    var attempt = 0;
+    while (!_disposed) {
+      Duration? wait;
+      try {
+        final progressed = await _step();
+        if (progressed) {
+          attempt = 0;
+          continue;
+        }
+        wait = _pumpStatus == StreamStatus.ok
+            ? const Duration(milliseconds: 700)
+            : pollDelay(attempt++);
+      } on ChunkFailed {
+        _pumpStatus = StreamStatus.failed;
+        _emitState();
+        wait = const Duration(seconds: 5);
+      } on ChunkNotSaved {
+        _pumpStatus = StreamStatus.notSaved;
+        _emitState();
+        wait = pollDelay(attempt++);
+      } on StreamOffline {
+        _pumpStatus = StreamStatus.offline;
+        _emitState();
+        wait = pollDelay(attempt++);
+      } catch (_) {
+        _pumpStatus = StreamStatus.offline;
+        _emitState();
+        wait = pollDelay(attempt++);
+      }
+      await _sleep(wait);
+    }
+  }
+
+  /// One unit of work; true when something changed (so the loop goes again
+  /// at once), false when it should wait before looking again.
+  Future<bool> _step() async {
+    if (_chunks.isEmpty) return false;
+    final gen = _gen;
+    final cur = _currentChunk;
+    final need = _first < 0 ? _target : _last + 1;
+
+    await _prioritize(_first < 0 ? need : cur);
+    if (gen != _gen) return true;
+
+    if (await _prune(cur)) return true;
+
+    if (need >= _chunks.length) return false;
+    if (_first >= 0 && need - cur > _kFetchAhead) return false;
+
+    final bytes = await source.chunkAudio(_chunks[need].id);
+    if (_disposed || gen != _gen) return true;
+    if (bytes == null) {
+      // Not synthesized yet: it was just prioritized; poll again soon.
+      _pumpStatus = StreamStatus.waiting;
+      _emitState();
+      return false;
+    }
+    _ready.add(_chunks[need].id);
+    final src = _Bytes(bytes, need);
+    if (_first < 0) {
+      await _mutate(() async {
+        await _p.setAudioSources([
+          src,
+        ], initialPosition: Duration(milliseconds: _targetOffsetMs));
+        if (gen == _gen) _first = _last = need;
+      });
+      if (gen != _gen) return true;
+      if (_want) unawaited(_p.play());
+    } else {
+      final wasDry = _runDry;
+      await _mutate(() async {
+        await _p.addAudioSource(src);
+        if (gen != _gen) return;
+        _last = need;
+        if (wasDry) await _p.seek(Duration.zero, index: _last - _first);
+      });
+      if (gen != _gen) return true;
+      if (wasDry) {
+        _jump.reset();
+        if (_want) unawaited(_p.play());
+      }
+    }
+    _pumpStatus = StreamStatus.ok;
+    _emitState();
+    return true;
+  }
+
+  /// Drops long-played chunks from the front of the playlist (memory).
+  Future<bool> _prune(int cur) async {
+    if (_first < 0 || cur - _first < _kPruneAfter) return false;
+    final drop = cur - _first - _kKeepBehind;
+    await _mutate(() async {
+      for (var i = 0; i < drop; i++) {
+        await _p.removeAudioSourceAt(0);
+        _first++;
+      }
+    });
+    return true;
+  }
+
+  Future<void> _prioritize(int from) async {
+    final ahead = <String>{
+      for (var i = from; i < from + kPriorityAhead && i < _chunks.length; i++)
+        if (i >= 0 && _tl.isKnown(i)) _chunks[i].id,
+    };
+    final ids = chunksToPrioritize(_chunks, from, {..._ready, ...ahead});
+    if (ids.isEmpty) return;
+    final key = ids.join(',');
+    final now = DateTime.now();
+    if (key == _lastPrioKey &&
+        now.difference(_lastPrioAt) < const Duration(seconds: 15)) {
+      return;
+    }
+    _lastPrioKey = key;
+    _lastPrioAt = now;
+    try {
+      await source.prioritize(ids);
+    } on StreamOffline {
+      _lastPrioKey = ''; // retry next round
+      rethrow;
+    } catch (_) {
+      _lastPrioKey = '';
+    }
+  }
+}

@@ -538,3 +538,55 @@ def test_font_obfuscation_only_encryption_does_not_raise(tmp_path):
 
     raw = extract_epub(path)
     assert raw.pages[0].boxes[0].raw_text == "Ordinary unencrypted prose."
+
+
+# --------------------------------------------------------------------------
+# Inline footnote reference markers
+# --------------------------------------------------------------------------
+
+
+def _texts(tmp_path, body: str) -> list[str]:
+    path = _write_epub(tmp_path, [_html_doc("d1", "d1.xhtml", body)])
+    return [b.raw_text for b in extract_epub(path).pages[0].boxes if b.boxclass == "text"]
+
+
+def test_noteref_anchor_removed(tmp_path):
+    out = _texts(
+        tmp_path,
+        '<p>Divided into bands.<a epub:type="noteref" href="notes.xhtml#n2">2</a> Each tribe spoke.</p>',
+    )
+    assert out == ["Divided into bands. Each tribe spoke."]
+
+
+def test_doc_noteref_role_removed(tmp_path):
+    out = _texts(tmp_path, '<p>A claim<a role="doc-noteref" href="#fn1">[1]</a>, then more.</p>')
+    assert out == ["A claim, then more."]
+
+
+def test_linked_sup_digit_removed(tmp_path):
+    out = _texts(
+        tmp_path,
+        '<p>First.<sup><a href="notes.xhtml#n3">3</a></sup> Second <a href="#n4"><sup>4</sup></a>.</p>',
+    )
+    assert out == ["First. Second."]
+
+
+def test_content_superscripts_kept(tmp_path):
+    out = _texts(
+        tmp_path,
+        "<p>An area of 5 m<sup>2</sup>, where x<sup>n</sup> and the 1<sup>st</sup> case hold.</p>",
+    )
+    assert out == ["An area of 5 m2, where xn and the 1st case hold."]
+
+
+def test_unlinked_numeric_sup_kept(tmp_path):
+    out = _texts(tmp_path, "<p>Value 10<sup>3</sup> units.</p>")
+    assert out == ["Value 103 units."]
+
+
+def test_marker_removal_whitespace_clean(tmp_path):
+    out = _texts(
+        tmp_path,
+        '<p>It ended <a epub:type="noteref" href="#n1">1</a>. Then <a epub:type="noteref" href="#n2">*</a> it began.</p>',
+    )
+    assert out == ["It ended. Then it began."]

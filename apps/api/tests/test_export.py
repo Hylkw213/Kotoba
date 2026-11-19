@@ -21,7 +21,7 @@ import pytest
 
 from app.config import get_docs_dir
 from app.db import open_db
-from app.services import audio_store, export
+from app.services import audio_store, chunk_pause, export
 from app.services.engines import EngineManager
 from app.services.events import EventBus
 from tests.fake_engine import FakeEngine, make_transport
@@ -142,9 +142,12 @@ def _ffprobe_duration(path) -> float:
 
 
 def _expected_duration_s(chunks: list[dict], engine: FakeEngine) -> float:
+    # Each chunk is followed by its tail pause (chunk_pause): 350 ms plus the
+    # next chunk's gap_before_ms; the first chunk's own gap is not rendered.
+    pauses = chunk_pause.tail_pauses_ms(chunks)
     total = 0.0
     for c in chunks:
-        total += (c.get("gap_before_ms") or 0) / 1000.0
+        total += pauses[c["id"]] / 1000.0
         total += max(0.05, len(c["text"]) / engine.chars_per_second)
     return total
 
@@ -690,7 +693,9 @@ async def test_export_skips_chunk_that_normalizes_to_empty_text(data_dir, tmp_pa
         assert kokoro.synth_calls and all(text.strip() for text, _voice, _speed in kokoro.synth_calls)
         assert audio_store.status(chunks[0], doc_id, "kokoro", "v1", 1.0) == "ready"
         assert audio_store.status(chunks[2], doc_id, "kokoro", "v1", 1.0) == "ready"
-        assert audio_store.status(chunks[1], doc_id, "kokoro", "v1", 1.0) != "ready"
+        # The blank chunk is completed as a short silent clip (never sent
+        # to the engine) rather than skipped.
+        assert audio_store.status(chunks[1], doc_id, "kokoro", "v1", 1.0) == "ready"
 
         # Retrying the same export (as the UI's "Retry" button does) must
         # also finish rather than dying on the same permanently-bad chunk
@@ -704,16 +709,194 @@ async def test_export_skips_chunk_that_normalizes_to_empty_text(data_dir, tmp_pa
         assert retry_job["status"] == "done", retry_job
 
         # Output still contains the two real chunks' audio plus every gap
-        # (including the skipped chunk's own 400ms), just not the skipped
+        # (including the skipped chunk's own 400ms gap, now part of the previous chunk's tail), just not the skipped
         # chunk's (nonexistent) own audio.
+        pauses = chunk_pause.tail_pauses_ms(chunks)
         expected_s = (
             max(0.05, len(chunks[0]["text"]) / kokoro.chars_per_second)
-            + (chunks[1]["gap_before_ms"] / 1000.0)
-            + (chunks[2]["gap_before_ms"] / 1000.0)
+            + pauses[chunks[0]["id"]] / 1000.0
+            + audio_store.SILENT_CHUNK_S
+            + pauses[chunks[1]["id"]] / 1000.0
             + max(0.05, len(chunks[2]["text"]) / kokoro.chars_per_second)
+            + pauses[chunks[2]["id"]] / 1000.0
         )
         actual_s = _ffprobe_duration(job["result_path"])
         assert abs(actual_s - expected_s) < 0.5, (actual_s, expected_s)
     finally:
         await mgr.stop()
         await db.close()
+
+
+# -- shutdown vs user cancel; resume on startup -----------------------------
+
+
+async def _start_slow_export(tmp_path):
+    _write_doc_files(DOC_ID)
+    eng = FakeEngine("kokoro", "http://kokoro.test", coresident=True, timing_source="native", slow_synthesize=True)
+    db, bus, mgr = await _make_ctx(tmp_path, [eng])
+    await _insert_doc(db, DOC_ID)
+    bg: set = set()
+    job_id = await export.create_export(
+        db=db, bus=bus, engines=mgr, background_tasks=bg, doc_id=DOC_ID,
+        fmt="mp3", engine_id="kokoro", voice_id="v1", speed=1.0, include_skippable=False,
+    )
+    await asyncio.sleep(0.3)
+    return db, bus, mgr, bg, job_id, eng
+
+
+async def _job(db, job_id) -> dict:
+    cur = await db.execute("SELECT * FROM jobs WHERE id = ?", (job_id,))
+    return dict(await cur.fetchone())
+
+
+async def test_shutdown_cancel_leaves_export_resumable(data_dir, tmp_path):
+    db, bus, mgr, bg, job_id, _ = await _start_slow_export(tmp_path)
+    for t in list(bg):  # what the lifespan does on shutdown
+        t.cancel()
+    await asyncio.gather(*bg, return_exceptions=True)
+    row = await _job(db, job_id)
+    assert row["status"] == "pending"
+    assert row["finished_at"] is None
+    assert "resumes on next start" in row["message"]
+    await db.close()
+
+
+async def test_user_cancel_ends_cancelled(data_dir, tmp_path):
+    db, bus, mgr, bg, job_id, _ = await _start_slow_export(tmp_path)
+    assert export.cancel_export(job_id)
+    await asyncio.gather(*bg, return_exceptions=True)
+    row = await _job(db, job_id)
+    assert row["status"] == "cancelled"
+    assert row["finished_at"] is not None
+    assert job_id not in export._USER_CANCELLED
+    await db.close()
+
+
+@pytest.mark.parametrize("stale_status", ["pending", "running"])
+async def test_startup_resumes_interrupted_export_with_same_id(data_dir, tmp_path, stale_status):
+    db, bus, mgr, bg, job_id, _ = await _start_slow_export(tmp_path)
+    for t in list(bg):
+        t.cancel()
+    await asyncio.gather(*bg, return_exceptions=True)
+    # 'running' simulates a hard crash: the row was never rewritten.
+    await db.execute("UPDATE jobs SET status = ? WHERE id = ?", (stale_status, job_id))
+    await db.commit()
+    # An unrelated finished job must be left alone.
+    await db.execute(
+        "INSERT INTO jobs (id, doc_id, kind, status, progress, params_json, created_at) "
+        "VALUES ('job-old', ?, 'export', 'cancelled', 0, '{}', 'now')", (DOC_ID,),
+    )
+    await db.commit()
+
+    bg2: set = set()
+    n = await export.resume_interrupted_exports(db=db, bus=bus, engines=mgr, background_tasks=bg2)
+    assert n == 1
+    row = await _wait_for_job(db, job_id)
+    assert row["status"] == "done"
+    assert row["id"] == job_id
+    assert json.loads(row["params_json"])["format"] == "mp3"
+    assert (await _job(db, "job-old"))["status"] == "cancelled"
+    await db.close()
+
+
+# -- ffmpeg children vs shutdown ---------------------------------------------
+
+
+_REAL_EXEC = asyncio.create_subprocess_exec
+
+
+async def _fake_sleeper(*_a, **kw):
+    """Stand-in for create_subprocess_exec: a long-running child; records kwargs."""
+    _fake_sleeper.kwargs = kw
+    proc = await _REAL_EXEC(
+        "sleep", "60", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        stdin=asyncio.subprocess.PIPE,
+    )
+    _fake_sleeper.proc = proc
+    return proc
+
+
+@pytest.mark.parametrize("which", ["export_run", "export_progress", "audio_store"])
+async def test_cancel_kills_and_reaps_ffmpeg_child(monkeypatch, which):
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", _fake_sleeper)
+    if which == "export_run":
+        coro = export._run_ffmpeg(["-i", "x"])
+    elif which == "export_progress":
+        coro = export._run_ffmpeg_encode(["-i", "x"])
+    else:
+        coro = audio_store._run_ffmpeg(["-i", "x"], b"")
+    task = asyncio.create_task(coro)
+    await asyncio.sleep(0.2)
+    proc = _fake_sleeper.proc
+    assert proc.returncode is None
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert proc.returncode is not None  # killed and reaped
+
+
+@pytest.mark.parametrize("fn", ["export", "audio_store"])
+async def test_ffmpeg_spawned_in_own_session(monkeypatch, fn):
+    captured = {}
+    real = asyncio.create_subprocess_exec
+
+    async def spy(*a, **kw):
+        captured.update(kw)
+        return await real(*a, **kw)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spy)
+    if fn == "export":
+        await export._run_ffmpeg(["-version"])
+    else:
+        await audio_store._run_ffmpeg(["-version"], b"")
+    assert captured.get("start_new_session") is True
+
+
+async def test_failure_during_shutdown_leaves_export_pending(data_dir, tmp_path, monkeypatch):
+    from app.services import shutdown
+
+    _write_doc_files(DOC_ID)
+    eng = FakeEngine("kokoro", "http://kokoro.test", coresident=True, timing_source="native")
+    db, bus, mgr = await _make_ctx(tmp_path, [eng])
+    await _insert_doc(db, DOC_ID)
+
+    async def dying_ffmpeg(*_a, **_k):
+        shutdown.mark_shutting_down()
+        raise RuntimeError("ffmpeg failed (exit 255): ")
+
+    monkeypatch.setattr(export, "_run_ffmpeg", dying_ffmpeg)
+    monkeypatch.setattr(export, "_run_ffmpeg_encode", dying_ffmpeg)
+    try:
+        bg: set = set()
+        job_id = await export.create_export(
+            db=db, bus=bus, engines=mgr, background_tasks=bg, doc_id=DOC_ID,
+            fmt="mp3", engine_id="kokoro", voice_id="v1", speed=1.0, include_skippable=False,
+        )
+        await asyncio.gather(*bg, return_exceptions=True)
+        row = await _job(db, job_id)
+        assert shutdown.is_shutting_down()
+        assert row["status"] == "pending", row
+        assert row["finished_at"] is None
+    finally:
+        shutdown.reset()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_post_export_is_idempotent_while_running(data_dir, tmp_path, client):
+    """A second POST for the same doc+format+engine+voice while one is
+    pending/running returns the existing job instead of starting another."""
+    doc_id = "doc-export-idem"
+    job_id = await _start_and_finish_export(client, doc_id)
+    db = client.app.state.db
+    await db.execute("UPDATE jobs SET status='running' WHERE id=?", (job_id,))
+    await db.commit()
+
+    r = await client.post(f"/api/docs/{doc_id}/exports", json={"format": "m4b"})
+    assert r.status_code == 202
+    assert r.json()["job_id"] == job_id
+    # A different format is a different export -> new job.
+    r2 = await client.post(f"/api/docs/{doc_id}/exports", json={"format": "mp3"})
+    assert r2.json()["job_id"] != job_id
+    cur = await db.execute("SELECT COUNT(*) FROM jobs WHERE doc_id=? AND kind='export'", (doc_id,))
+    assert (await cur.fetchone())[0] == 2

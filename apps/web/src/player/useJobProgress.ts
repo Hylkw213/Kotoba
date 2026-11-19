@@ -45,19 +45,28 @@ export function useJobProgress(
   docId: string,
   jobId: string,
   initial?: JobSnapshot | null,
+  /** When false, no SSE subscription or polling happens (e.g. for a finished
+   * export, whose progress is never shown). Defaults to true. */
+  enabled = true,
 ): JobSnapshot | null {
   const [snapshot, setSnapshot] = useState<JobSnapshot | null>(initial ?? null);
 
   useEffect(() => {
+    if (!enabled) return;
+    // Set by cleanup so an in-flight poll (already past its timer, awaiting
+    // `getJob`) can't setState on an unmounted component or re-arm forever.
+    let cancelled = false;
     // Timer to trigger polling if SSE events don't arrive
     let pollTimer: ReturnType<typeof setTimeout> | null = null;
 
     function resetPollTimer() {
+      if (cancelled) return;
       if (pollTimer) clearTimeout(pollTimer);
       pollTimer = setTimeout(async () => {
         try {
           // Try to fetch the job's current state as a fallback if SSE is silent
           const job = await api.getJob(jobId);
+          if (cancelled) return;
           // Convert Job's progress (0-100) to snapshot's fraction (0-1).
           // `/api/jobs/{id}` only carries the legacy flat progress/message
           // pair, not a rich snapshot -- merge onto whatever richer state
@@ -73,6 +82,7 @@ export function useJobProgress(
           // Polling failed, but SSE might still work or the job might be done
           // Keep the existing snapshot and try again on the next cycle
         }
+        if (cancelled) return;
         resetPollTimer(); // Schedule the next poll
       }, 2000);
     }
@@ -91,10 +101,11 @@ export function useJobProgress(
     resetPollTimer();
 
     return () => {
+      cancelled = true;
       if (pollTimer) clearTimeout(pollTimer);
       sub.close();
     };
-  }, [docId, jobId]);
+  }, [docId, jobId, enabled]);
 
   return snapshot;
 }

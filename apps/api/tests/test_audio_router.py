@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from app.config import get_docs_dir
 from app.engine_schemas import SynthesizeMeta, SynthesizeResponse
 from app.services import audio_store
@@ -91,7 +93,7 @@ async def test_failed_status_returns_410(client):
     assert r.status_code == 410
 
 
-async def test_ready_chunk_serves_opus_and_json_with_immutable_cache_headers(client):
+async def test_ready_chunk_serves_opus_and_json_with_revalidating_cache_headers(client):
     await _seed_doc(client)
     synth = SynthesizeResponse(
         sample_rate=24000, duration_s=1.0, audio_wav_b64=make_wav_b64(1.0),
@@ -110,12 +112,12 @@ async def test_ready_chunk_serves_opus_and_json_with_immutable_cache_headers(cli
     r = await client.get(_audio_url("opus"))
     assert r.status_code == 200
     assert r.headers["content-type"] == "audio/ogg"
-    assert "immutable" in r.headers["cache-control"]
+    assert r.headers["cache-control"] == "no-cache"  # padded: depends on neighbours, revalidates
     assert len(r.content) > 0
 
     r = await client.get(_audio_url("json"))
     assert r.status_code == 200
-    assert "immutable" in r.headers["cache-control"]
+    assert r.headers["cache-control"] == "no-cache"
     body = r.json()
     assert body["chunk_id"] == CHUNK["id"]
     assert body["words"] == words
@@ -135,6 +137,22 @@ async def test_priority_pause_resume_endpoints(client):
     r = await client.post(f"/api/docs/{DOC_ID}/synthesis/resume")
     assert r.status_code == 200
     assert r.json() == {"paused": False}
+
+
+async def test_priority_background_flag_is_optional_and_stored_separately(client):
+    await _seed_doc(client)
+    sched = client.app.state.scheduler
+    r = await client.post(f"/api/docs/{DOC_ID}/synthesis/priority", json={"chunk_ids": [CHUNK["id"]]})
+    assert r.status_code == 202
+    assert sched._priority[DOC_ID] == [CHUNK["id"]]  # old shape = foreground
+    assert DOC_ID not in sched._priority_bg
+    sched._priority.clear()
+    r = await client.post(
+        f"/api/docs/{DOC_ID}/synthesis/priority", json={"chunk_ids": [CHUNK["id"]], "background": True}
+    )
+    assert r.status_code == 202
+    assert sched._priority_bg[DOC_ID] == [CHUNK["id"]]
+    assert DOC_ID not in sched._priority
 
 
 async def test_audio_endpoints_404_for_missing_document(client):
@@ -178,7 +196,8 @@ async def test_chunk_durations_all_ready(client):
     assert r.status_code == 200
     body = r.json()
     assert body["base_speed"] == 1.0
-    assert body["durations"] == [2.5, 1.5]
+    # Each chunk is served with 350 ms of trailing pause (chunk_pause).
+    assert body["durations"] == [pytest.approx(2.85), pytest.approx(1.85)]
 
 
 async def test_chunk_durations_missing_chunks(client):
@@ -206,7 +225,7 @@ async def test_chunk_durations_missing_chunks(client):
     assert r.status_code == 200
     body = r.json()
     assert body["base_speed"] == 1.0
-    assert body["durations"] == [2.5, None]
+    assert body["durations"] == [pytest.approx(2.85), None]
 
 
 async def test_chunk_durations_back_computed_from_derived_speed(client):
@@ -234,7 +253,7 @@ async def test_chunk_durations_back_computed_from_derived_speed(client):
     body = r.json()
     assert body["base_speed"] == 1.0
     # 1.25 * 2.0 = 2.5 at base speed
-    assert body["durations"] == [2.5]
+    assert body["durations"] == [pytest.approx(2.85)]
 
 
 # -- GET .../synthesis: coverage progress ("how much of this book is generated") --
@@ -397,7 +416,7 @@ async def test_chunk_durations_ignores_ready_row_whose_file_is_missing(client):
     await _mark_ready(client, chunk2["id"], text_hash=chunk2["text_hash"])
 
     url = f"/api/docs/{DOC_ID}/audio/durations?e=kokoro&v=af_heart"
-    assert (await client.get(url)).json()["durations"] == [1.0, 1.0]
+    assert (await client.get(url)).json()["durations"] == [pytest.approx(1.35), pytest.approx(1.35)]
 
     # Delete only chunk 2's files; its DB row still says 'ready'.
     for path in (
@@ -405,7 +424,7 @@ async def test_chunk_durations_ignores_ready_row_whose_file_is_missing(client):
         audio_store.json_path(DOC_ID, "kokoro", "af_heart", 1.0, chunk2["id"]),
     ):
         path.unlink()
-    assert (await client.get(url)).json()["durations"] == [1.0, None]
+    assert (await client.get(url)).json()["durations"] == [pytest.approx(1.35), None]
 
     shutil.rmtree(get_docs_dir() / DOC_ID / "audio")
     assert (await client.get(url)).json()["durations"] == [None, None]
@@ -425,3 +444,33 @@ async def test_priority_request_rearms_transient_failure_immediately(client):
     assert r.status_code == 202
     row = await audio_store.get_chunk_audio(db, DOC_ID, CHUNK["id"], "kokoro", "af_heart", 1.0)
     assert row["status"] == "pending"
+
+
+async def test_synthesize_whole_book_queues_once_and_skips_finished(client):
+    await _seed_doc(client)
+    db = client.app.state.db
+    r = await client.post(f"/api/docs/{DOC_ID}/synthesis/all")
+    assert r.status_code == 409  # no voice yet
+
+    await db.execute("UPDATE documents SET engine_id='kokoro', voice_id='af_heart' WHERE id=?", (DOC_ID,))
+    await db.commit()
+    r = await client.post(f"/api/docs/{DOC_ID}/synthesis/all")
+    assert r.status_code == 200
+    assert r.json() == {"queued": True, "remaining": 1}
+    cur = await db.execute("SELECT background_synthesis, queue_position FROM documents WHERE id=?", (DOC_ID,))
+    row = await cur.fetchone()
+    assert row["background_synthesis"] == 1 and row["queue_position"] == 0
+    # idempotent: the place in the queue is kept
+    assert (await client.post(f"/api/docs/{DOC_ID}/synthesis/all")).json()["queued"] is True
+
+    await db.execute("UPDATE documents SET background_synthesis=0, queue_position=NULL WHERE id=?", (DOC_ID,))
+    await db.commit()
+    await _mark_ready(client, CHUNK["id"], text_hash=CHUNK["text_hash"])
+    r = await client.post(f"/api/docs/{DOC_ID}/synthesis/all")
+    assert r.json() == {"queued": False, "remaining": 0}
+    cur = await db.execute("SELECT background_synthesis FROM documents WHERE id=?", (DOC_ID,))
+    assert (await cur.fetchone())["background_synthesis"] == 0
+
+
+async def test_synthesize_whole_book_404_for_missing_document(client):
+    assert (await client.post("/api/docs/nope/synthesis/all")).status_code == 404

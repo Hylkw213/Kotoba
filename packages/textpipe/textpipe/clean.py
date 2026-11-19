@@ -34,7 +34,9 @@ _AUTHOR_YEAR_RE = re.compile(
     r",?\s*\d{4}[a-z]?\)"
 )
 
-_URL_RE = re.compile(r"https?://\S+")
+# Lazy, stopping before trailing sentence punctuation so "See https://x.org/a."
+# keeps its period (and the sentence boundary).
+_URL_RE = re.compile(r"https?://\S+?(?=[.,;:!?)\"']*(?:\s|$))")
 
 # Common hyphen-compound prefixes: keep the hyphen when the word before it
 # looks like one of these (short prefix), rather than treating the line

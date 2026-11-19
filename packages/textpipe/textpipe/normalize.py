@@ -2,8 +2,9 @@
 
 Handles (in priority order, since regex alternation picks the first
 matching alternative at a given start position, not the longest):
-bare/``www.`` URLs -> domain only, currency (``$1,234.56``), percentages
-(``15%``), ordinals (``3rd``), 4-digit years (``1999``), simple fractions
+bare/``www.`` URLs -> domain only, currency (``$1,234.56``, ``$5 million``), percentages
+(``15%``), ordinals (``3rd``), 4-digit years (``1999``; 1000-1499 only with context
+like ``in 1066``), decades (``1990s``, ``'60s``), simple fractions
 (``2/3`` -> "two thirds", ``1/2`` -> "one half" -- guarded against
 matching either half of a slash-delimited date like ``12/05/2020``, which
 is left untouched), clock times (``5:30pm`` -> "five thirty p m"), other
@@ -47,18 +48,36 @@ _ABBREVIATIONS: dict[str, str] = {
 
 _ABBREV_ALT = "|".join(re.escape(k) for k in sorted(_ABBREVIATIONS, key=len, reverse=True))
 
+_SCALE_ALT = "thousand|million|billion|trillion"
+
+# A URL body that stops before trailing sentence punctuation (and a closing
+# paren), so "see www.x.org." keeps its period (and the sentence boundary).
+_URL_TAIL = r"[^\s)]*[^\s).,;:!?\"']"
+
 _COMBINED_RE = re.compile(
-    r"(?P<url>\bwww\.[^\s)]+|\b[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+/[^\s)]*)"
-    r"|(?P<currency>\$\s?\d[\d,]*(?:\.\d{1,2})?)"
+    r"(?P<url>https?://" + _URL_TAIL + r"|\bwww\." + _URL_TAIL
+    # Bare domain/path: the final label must be letters-only (>= 2), so
+    # "4.5/5" and "U.S./Canada" aren't mistaken for URLs.
+    + r"|\b[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.[a-zA-Z]{2,}/(?:[^\s)]*[^\s).,;:!?\"'])?)"
+    r"|(?P<currency>\$\s?(?:\d{1,3}(?:,\d{3})+|\d+)"
+    r"(?:\.\d+(?=\s(?:" + _SCALE_ALT + r")\b)|\.\d{1,2})?"
+    r"(?:\s(?:" + _SCALE_ALT + r")\b)?)"
     r"|(?P<percent>\d+(?:\.\d+)?\s?%)"
     r"|(?P<ordinal>\d+(?:st|nd|rd|th)\b)"
+    # Decades: "1990s", "1990's", "'60s", "the 60s" (two-digit form needs a
+    # non-word, non-digit char before it so "1990s" isn't matched twice).
+    r"|(?P<decade>(?<![\w$.,])(?:(?:1[1-9]|20)\d0['’]?s|['’]?[1-9]0s)\b)"
     r"|(?P<year>\b(?:1[5-9]\d{2}|20\d{2})\b)"
+    # 1000-1499 are only years given context (see _year_context); else counts.
+    r"|(?P<oldyear>(?<![\d.,$])1[0-4]\d{2}(?![\d]|[.,]\d))"
     r"|(?P<fraction>(?<![\d/])\d{1,2}/\d{1,2}(?![\d/]))"
     r"|(?P<time>\b\d{1,2}:\d{2}(?:\s?[AaPp]\.?[Mm]\.?)?)"
     r"|(?P<number>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
     r"|(?P<abbr>" + _ABBREV_ALT + r")"
     r"|(?P<dash>[—–])"
-    r"|(?P<md>[*_#]+)"
+    # Only clear markdown residue: emphasis markers at a word edge and
+    # heading `#`s at line start -- not "C#", "snake_case" or "#1".
+    r"|(?P<md>(?<![\w*_])[*_]+|[*_]+(?![\w*_])|(?m:^)#+(?=[ \t]))"
 )
 
 
@@ -93,9 +112,22 @@ def _number_to_words(numstr: str) -> str:
 
 
 def _currency_to_words(text: str) -> str:
-    amount_str = _strip_commas(text.lstrip("$").strip())
-    amount = float(amount_str)
-    return num2words(amount, to="currency", currency="USD")
+    body = _strip_commas(text.lstrip("$").strip())
+    parts = body.split()
+    amount_str = parts[0]
+    if len(parts) > 1:
+        # "$1.5 billion" -> "one point five billion dollars"
+        return f"{_number_to_words(amount_str)} {parts[1]} dollars"
+    whole, _, frac = amount_str.partition(".")
+    dollars = int(whole)
+    cents = int(frac.ljust(2, "0")) if frac else 0
+    out = []
+    if dollars or not cents:
+        out.append(f"{_number_to_words(whole)} {'dollar' if dollars == 1 else 'dollars'}")
+    if cents:
+        cent_words = f"{_number_to_words(str(cents))} {'cent' if cents == 1 else 'cents'}"
+        out.append(cent_words)
+    return " and ".join(out)
 
 
 def _percent_to_words(text: str) -> str:
@@ -110,7 +142,41 @@ def _ordinal_to_words(text: str) -> str:
 
 
 def _year_to_words(text: str) -> str:
-    return num2words(int(text), to="year")
+    # "nineteen oh-five" -> "nineteen oh five" (clearer for TTS)
+    return num2words(int(text), to="year").replace("oh-", "oh ")
+
+
+_YEAR_PREFIX_RE = re.compile(
+    r"(?:\b(?:in|year|since|until|till|from|around|circa|ca\.|AD|A\.D\.)|\bc\.)\s*$",
+    re.IGNORECASE,
+)
+_YEAR_SUFFIX_RE = re.compile(r"\s*(?:AD|A\.D\.|BC|B\.C\.|CE|BCE)(?!\w)")
+
+
+def _has_year_context(m: re.Match) -> bool:
+    return bool(
+        _YEAR_PREFIX_RE.search(m.string[: m.start()])
+        or _YEAR_SUFFIX_RE.match(m.string, m.end())
+    )
+
+
+def _plural_decade_word(tens: int) -> str:
+    """20 -> "twenties", 10 -> "tens", 90 -> "nineties"."""
+    w = num2words(tens)
+    return w[:-1] + "ies" if w.endswith("y") else w + "s"
+
+
+def _decade_to_words(text: str) -> str:
+    digits = re.sub(r"\D", "", text)
+    if len(digits) == 2:  # "'60s" -> "sixties"
+        return _plural_decade_word(int(digits))
+    year = int(digits)
+    century, rest = divmod(year, 100)
+    if rest:  # 1990s -> "nineteen nineties"
+        return f"{num2words(century)} {_plural_decade_word(rest)}"
+    if century % 10 == 0:  # 2000s -> "two thousands"
+        return f"{num2words(century // 10)} thousands"
+    return f"{num2words(century)} hundreds"  # 1800s -> "eighteen hundreds"
 
 
 def _fraction_to_words(text: str) -> str:
@@ -171,8 +237,14 @@ def _transform(m: re.Match) -> str:
         return _percent_to_words(gd["percent"])
     if gd.get("ordinal"):
         return _ordinal_to_words(gd["ordinal"])
+    if gd.get("decade"):
+        return _decade_to_words(gd["decade"])
     if gd.get("year"):
         return _year_to_words(gd["year"])
+    if gd.get("oldyear"):
+        if _has_year_context(m):
+            return _year_to_words(gd["oldyear"])
+        return _number_to_words(gd["oldyear"])
     if gd.get("fraction"):
         return _fraction_to_words(gd["fraction"])
     if gd.get("time"):
@@ -205,7 +277,18 @@ def normalize(text: str) -> NormalizedText:
         # the expansion doesn't run into the next word ("three point one
         # fourpm"); URL/abbreviation/dash/markdown replacements don't.
         if (
-            m.lastgroup in ("currency", "percent", "ordinal", "year", "number", "fraction", "time")
+            m.lastgroup
+            in (
+                "currency",
+                "percent",
+                "ordinal",
+                "decade",
+                "year",
+                "oldyear",
+                "number",
+                "fraction",
+                "time",
+            )
             and m.end() < len(text)
             and text[m.end()].isalpha()
         ):

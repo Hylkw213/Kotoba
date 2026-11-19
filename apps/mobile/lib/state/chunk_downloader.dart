@@ -1,0 +1,626 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
+import '../logic/download_text.dart';
+import '../player/text_source.dart' show writeTextSidecar;
+import '../protocol/book_text.dart';
+import '../protocol/download_api.dart';
+import '../protocol/models.dart';
+import '../protocol/text_models.dart';
+import '../storage/chunk_store.dart';
+
+enum BookDownloadStatus {
+  /// Looking at the book on the computer.
+  starting,
+
+  /// Fetching parts the computer has finished.
+  transferring,
+
+  /// Everything ready is saved; the computer is still preparing the rest.
+  waiting,
+
+  /// No connection to the computer; continues by itself when it is back.
+  offline,
+
+  /// The phone has no space left; tries again by itself every so often.
+  storageFull,
+
+  /// Stopped by the user; saved parts stay.
+  paused,
+
+  /// Every part of the book is on the phone.
+  complete,
+}
+
+/// Pulls one book's synthesized chunks from the desktop into a [ChunkStore],
+/// every chunk as soon as the desktop has it, nearest the listener's position
+/// first. Runs until the whole book is saved (or [pause]d); a lost connection
+/// only puts it on hold. State lives in the store's files, so a fresh
+/// instance (after an app restart) picks up exactly where this one left off.
+class BookDownloader extends ChangeNotifier {
+  BookDownloader({
+    required this.docId,
+    required this.title,
+    required this.store,
+    required this.api,
+    this.saveCover,
+    this.onTransportError,
+    this.poll = const Duration(seconds: 4),
+    this.retry = const Duration(seconds: 5),
+    this.storageRetry = const Duration(seconds: 30),
+    this.batch = 40,
+    this.concurrency = 2,
+    this.persistEvery = const Duration(seconds: 30),
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now;
+
+  final String docId;
+  final String title;
+  final ChunkStore store;
+
+  /// The desktop api, or null when not connected. Looked up per cycle so a
+  /// reconnect (new api object) is picked up.
+  final DownloadApi? Function() api;
+
+  /// Stores the book's cover for offline use (best effort).
+  final Future<void> Function(Uint8List bytes)? saveCover;
+  final void Function(Object error)? onTransportError;
+
+  /// How often to look for newly finished parts while waiting for the computer.
+  final Duration poll;
+
+  /// How long to wait before trying again after a connection problem.
+  final Duration retry;
+
+  /// How long to wait before trying again when the phone is full.
+  final Duration storageRetry;
+
+  /// Parts fetched before the list is looked at again.
+  final int batch;
+  final int concurrency;
+
+  /// The book's chunk list (book.json, large for a big book) is rewritten at
+  /// most this often while parts arrive, and always on pause/stop/complete.
+  /// Nothing needed offline is lost if the app dies in between: the chunk
+  /// list is written when first fetched and the durations of saved parts are
+  /// recovered from each part's own `.json`.
+  final Duration persistEvery;
+
+  /// How many not-yet-synthesized parts are kept requested on the computer.
+  static const priorityWindow = 120;
+  final DateTime Function() _now;
+
+  BookDownloadStatus status = BookDownloadStatus.starting;
+  ChunkProgress progress = const ChunkProgress(
+    saved: 0,
+    total: 0,
+    bytes: 0,
+    preparing: 0,
+  );
+
+  /// Parts the computer gave up on (they are not waited for).
+  int failedParts = 0;
+
+  /// The last problem, in words; null when all is well.
+  String? error;
+
+  final _speed = SpeedMeter();
+  DateTime _lastBytesAt = DateTime.fromMillisecondsSinceEpoch(0);
+  BookManifest? _manifest;
+  Set<String>? _saved;
+  final _failedIds = <String>{};
+  int _bytes = 0;
+  bool _running = false;
+  bool _stopped = false;
+  bool _paused = false;
+  bool _restored = false;
+  bool _kicked = false; // `synthesis/all` sent on this connection
+  DateTime _kickedAt = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _extrasDone = false;
+  Completer<void>? _wake;
+  bool _dirty = false; // book.json / size cache behind the saved parts
+  DateTime _persistedAt = DateTime.fromMillisecondsSinceEpoch(0);
+  Future<void> _persisting = Future<void>.value();
+
+  /// The book's chunks (null until they were fetched once).
+  BookManifest? get manifest => _manifest;
+
+  bool get isActive =>
+      status == BookDownloadStatus.starting ||
+      status == BookDownloadStatus.transferring ||
+      status == BookDownloadStatus.waiting ||
+      status == BookDownloadStatus.storageFull;
+  bool get isComplete => status == BookDownloadStatus.complete;
+
+  /// What to show right now (transfer speed only while parts are arriving).
+  ChunkProgress get shown {
+    final live =
+        status == BookDownloadStatus.transferring &&
+        _now().difference(_lastBytesAt) < const Duration(seconds: 8);
+    final p = progress;
+    return ChunkProgress(
+      saved: p.saved,
+      total: p.total,
+      bytes: p.bytes,
+      preparing: p.preparing,
+      readyToFetch: p.readyToFetch,
+      avgChunkBytes: p.avgChunkBytes,
+      bytesPerSecond: live ? _speed.rate(_now()) : null,
+    );
+  }
+
+  /// Runs the download loop (no-op when already running or complete).
+  void start() {
+    if (_running || _stopped) return;
+    _paused = false;
+    _running = true;
+    unawaited(_loop());
+  }
+
+  /// Comes up paused after an app restart: what an earlier run saved is read
+  /// from disk (so the progress shows), but the desktop is not contacted and
+  /// no loop runs until [resume]. A book found complete shows as complete.
+  Future<void> restorePaused() async {
+    _paused = true;
+    _setStatus(BookDownloadStatus.paused);
+    await _restore();
+  }
+
+  void pause() {
+    _paused = true;
+    _setStatus(BookDownloadStatus.paused);
+    unawaited(_persist(force: true));
+    _wakeUp();
+  }
+
+  void resume() {
+    if (_stopped) return;
+    _paused = false;
+    if (_running) {
+      _wakeUp();
+    } else {
+      start();
+    }
+  }
+
+  /// The connection changed: look again now.
+  void connectionChanged() {
+    _kicked = false;
+    _lastPrioKey = '';
+    _wakeUp();
+  }
+
+  void _wakeUp() {
+    final w = _wake;
+    if (w != null && !w.isCompleted) w.complete();
+  }
+
+  Future<void> _sleep(Duration d) async {
+    final w = _wake = Completer<void>();
+    final t = Timer(d, () {
+      if (!w.isCompleted) w.complete();
+    });
+    await w.future;
+    t.cancel();
+  }
+
+  void _setStatus(BookDownloadStatus s) {
+    if (_stopped) return;
+    if (s == status) return;
+    status = s;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _stopped = true;
+    unawaited(_persist(force: true));
+    _wakeUp();
+    super.dispose();
+  }
+
+  Future<void> _loop() async {
+    try {
+      await _restore();
+      while (!_stopped && status != BookDownloadStatus.complete) {
+        if (_paused) {
+          _setStatus(BookDownloadStatus.paused);
+          await _sleep(const Duration(hours: 1));
+          continue;
+        }
+        final a = api();
+        if (a == null) {
+          _setStatus(BookDownloadStatus.offline);
+          await _sleep(retry);
+          continue;
+        }
+        try {
+          final again = await _cycle(a);
+          if (status == BookDownloadStatus.complete) break;
+          error = null;
+          if (!again) await _sleep(poll);
+        } catch (e) {
+          if (_stopped) break;
+          if (e is TransferCancelled) continue;
+          if (isOutOfSpace(e)) {
+            // The phone is full, not the connection: wait for space.
+            error = null;
+            _setStatus(BookDownloadStatus.storageFull);
+            await _sleep(storageRetry);
+            continue;
+          }
+          if (e is! ApiException) onTransportError?.call(e);
+          error = e is ApiException && e.status == 409
+              ? 'This book has no voice selected yet. Pick one on your computer.'
+              : null;
+          _kicked = false;
+          _setStatus(
+            e is ApiException && e.status != 401
+                ? BookDownloadStatus.waiting
+                : BookDownloadStatus.offline,
+          );
+          await _sleep(retry);
+        }
+      }
+    } finally {
+      _running = false;
+    }
+  }
+
+  /// Writes book.json and the byte-total cache when something changed and
+  /// [persistEvery] has passed since the last write (or [force]).
+  Future<void> _persist({bool force = false}) {
+    final m = _manifest;
+    if (m == null || !_dirty) return _persisting;
+    final now = _now();
+    if (!force && now.difference(_persistedAt) < persistEvery) {
+      return _persisting;
+    }
+    _persistedAt = now;
+    _dirty = false;
+    final bytes = _bytes, parts = _saved?.length ?? 0;
+    return _persisting = _persisting.then((_) async {
+      try {
+        await store.writeManifest(m);
+        await store.writeSizeCache(docId, bytes, parts);
+      } catch (_) {
+        _dirty = true;
+      }
+    });
+  }
+
+  /// Reads what an earlier run left on disk.
+  Future<void> _restore() async {
+    if (_restored) return;
+    _restored = true;
+    await store.deleteStaleTemps(docId);
+    _manifest = await store.manifest(docId);
+    _saved = await store.savedIds(docId);
+    final m = _manifest;
+    var bytes = await store.cachedSize(docId, _saved!.length);
+    if (bytes == null) {
+      bytes = await store.sizeBytes(docId);
+      if (m != null) {
+        try {
+          await store.writeSizeCache(docId, bytes, _saved!.length);
+        } catch (_) {}
+      }
+    }
+    _bytes = bytes;
+    if (m != null) {
+      _recount(m, const {});
+      final done = progress.total > 0 && progress.saved >= progress.total;
+      if (done) _setStatus(BookDownloadStatus.complete);
+    }
+    notifyListeners();
+  }
+
+  /// First chunk to fetch: the one holding the desktop's reading position.
+  int _startIndex(BookManifest m, DocSummary? doc) {
+    final sid = doc?.positionSentenceId;
+    if (sid == null) return 0;
+    final i = m.chunks.indexWhere((c) => c.sentenceIds.contains(sid));
+    return i < 0 ? 0 : i;
+  }
+
+  /// The playable chunks in fetch order: from [start] to the end, then the
+  /// part before it.
+  static List<StreamChunk> fetchOrder(List<StreamChunk> chunks, int start) {
+    final s = start.clamp(0, chunks.length);
+    return [
+      for (final c in [...chunks.skip(s), ...chunks.take(s)])
+        if (!c.skipped) c,
+    ];
+  }
+
+  void _recount(BookManifest m, Set<String> ready) {
+    final play = m.playable;
+    final saved = _saved ?? const <String>{};
+    var have = 0, preparing = 0, fetchable = 0;
+    for (final c in play) {
+      if (saved.contains(c.id)) {
+        have++;
+      } else if (_failedIds.contains(c.id)) {
+        // given up on
+      } else if (ready.contains(c.id)) {
+        fetchable++;
+      } else {
+        preparing++;
+      }
+    }
+    progress = ChunkProgress(
+      saved: have,
+      total: play.length - _failedIds.length,
+      bytes: _bytes,
+      preparing: preparing,
+      readyToFetch: fetchable,
+      avgChunkBytes: have == 0 ? 0 : (_bytes / have).round(),
+    );
+    failedParts = _failedIds.length;
+  }
+
+  /// One look at the desktop plus one batch of fetching. True when there may
+  /// be more to fetch right away.
+  Future<bool> _cycle(DownloadApi a) async {
+    var m = _manifest;
+    DocSummary? doc;
+    try {
+      doc = await a.getDoc(docId);
+    } catch (e) {
+      if (m == null) rethrow;
+    }
+    if (m == null || m.chunks.isEmpty) {
+      final e = doc?.engineId, v = doc?.voiceId;
+      if (doc == null || e == null || v == null) {
+        throw ApiException(409, 'This book has no voice selected yet.');
+      }
+      final chunks = await a.getChunks(docId);
+      m = BookManifest(
+        docId: docId,
+        title: doc.title,
+        engineId: e,
+        voiceId: v,
+        chunks: chunks,
+      );
+      _manifest = m;
+      await store.writeManifest(m);
+    }
+    final book = m;
+    final order = fetchOrder(book.chunks, _startIndex(book, doc));
+    final saved = _saved ??= {};
+
+    // Ask for the whole book (and the part at the listener first).
+    final since = _now().difference(_kickedAt);
+    if (!_kicked || since > const Duration(minutes: 5)) {
+      final stillNeeded = [
+        for (final c in order)
+          if (!saved.contains(c.id) && !_failedIds.contains(c.id)) c.id,
+      ];
+      if (stillNeeded.isNotEmpty) {
+        await a.synthesizeAll(docId);
+      }
+      _kicked = true;
+      _kickedAt = _now();
+    }
+    if (!_extrasDone) unawaited(_saveExtras(a));
+
+    // What the computer has finished.
+    final dur = await a.getDurations(docId, book.engineId, book.voiceId);
+    final ready = <String>{};
+    for (var i = 0; i < book.chunks.length; i++) {
+      final d = i < dur.length ? dur[i] : null;
+      if (d != null) {
+        ready.add(book.chunks[i].id);
+        if (!book.durations.containsKey(book.chunks[i].id)) {
+          book.durations[book.chunks[i].id] = d;
+          _dirty = true;
+        }
+      }
+    }
+    await _prioritizeAhead(a, order, ready, saved);
+    final todo = [
+      for (final c in order)
+        if (ready.contains(c.id) &&
+            !saved.contains(c.id) &&
+            !_failedIds.contains(c.id))
+          c,
+    ];
+    _recount(book, ready);
+
+    if (todo.isEmpty) {
+      if (progress.preparing == 0) return _finish();
+      // Only parts the computer failed on are left?
+      try {
+        final s = await a.synthesisProgress(docId, book.engineId, book.voiceId);
+        if (s.total > 0 && s.fraction < 1 && s.failed > 0) {
+          if (s.pending + s.synthesizing == 0) {
+            for (final c in order) {
+              if (!ready.contains(c.id) && !saved.contains(c.id)) {
+                _failedIds.add(c.id);
+              }
+            }
+            _recount(book, ready);
+            if (progress.saved >= progress.total) return _finish();
+          }
+        }
+      } catch (_) {}
+      _setStatus(BookDownloadStatus.waiting);
+      notifyListeners();
+      return false;
+    }
+
+    // Stays "storage full" until a part is really saved again.
+    if (status != BookDownloadStatus.storageFull) {
+      _setStatus(BookDownloadStatus.transferring);
+    }
+    final part = todo.take(batch).toList();
+    var next = 0;
+    final failedHere = <Object>[];
+    Future<void> worker() async {
+      while (!_stopped && !_paused && failedHere.isEmpty) {
+        if (next >= part.length) return;
+        final c = part[next++];
+        try {
+          await _fetchOne(a, book, c);
+        } on ApiException catch (e) {
+          if (e.gone) {
+            _failedIds.add(c.id);
+            _recount(book, ready);
+            continue;
+          }
+          failedHere.add(e);
+        } catch (e) {
+          failedHere.add(e);
+        }
+      }
+    }
+
+    await Future.wait([for (var i = 0; i < concurrency; i++) worker()]);
+    await _persist(force: _paused || _stopped);
+    if (failedHere.isNotEmpty) throw failedHere.first;
+    _recount(book, ready);
+    if (progress.preparing == 0 && progress.readyToFetch == 0) {
+      // Might be done; the next cycle confirms with fresh durations.
+    }
+    notifyListeners();
+    return true;
+  }
+
+  /// The next parts the computer has not made yet, in order, are asked for
+  /// explicitly: that works whatever its GPU mode (in "balanced" only the
+  /// parts near a listener are synthesized, and an explicit request counts as
+  /// one), and it makes the computer work from the listener's place first.
+  /// Sent as `background`: in "full" mode the computer ignores it (the book
+  /// is already queued by `synthesis/all` and the queue order must hold),
+  /// and in "balanced" it yields to a listener's own requests.
+  Future<void> _prioritizeAhead(
+    DownloadApi a,
+    List<StreamChunk> order,
+    Set<String> ready,
+    Set<String> saved,
+  ) async {
+    final next = <String>[];
+    for (final c in order) {
+      if (ready.contains(c.id) ||
+          saved.contains(c.id) ||
+          _failedIds.contains(c.id)) {
+        continue;
+      }
+      next.add(c.id);
+      if (next.length >= priorityWindow) break;
+    }
+    if (next.isEmpty) return;
+    final key = '${next.first}:${next.length}';
+    final now = _now();
+    if (key == _lastPrioKey &&
+        now.difference(_lastPrioAt) < const Duration(seconds: 20)) {
+      return;
+    }
+    try {
+      await a.prioritize(docId, next, background: true);
+      _lastPrioKey = key;
+      _lastPrioAt = now;
+    } on ApiException {
+      // Not worth stopping the download for.
+    }
+  }
+
+  String _lastPrioKey = '';
+  DateTime _lastPrioAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  bool _finish() {
+    if (progress.saved >= progress.total || progress.preparing == 0) {
+      unawaited(_persist(force: true));
+      _setStatus(BookDownloadStatus.complete);
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> _fetchOne(DownloadApi a, BookManifest m, StreamChunk c) async {
+    final audio = await a.chunkAudio(docId, c.id, m.engineId, m.voiceId);
+    if (audio == null) return; // not there after all; seen again next cycle
+    List<ChunkWord>? words;
+    try {
+      words = await a.chunkWords(docId, c.id, m.engineId, m.voiceId);
+    } catch (e) {
+      if (e is ApiException && !e.gone && e.status >= 500) rethrow;
+      words = null; // read-along falls back to sentence-level highlighting
+    }
+    final n = await store.saveChunk(
+      docId,
+      c.id,
+      opus: audio,
+      durationS: m.durations[c.id],
+      words: words,
+    );
+    _saved!.add(c.id);
+    _dirty = true;
+    if (status == BookDownloadStatus.storageFull) {
+      _setStatus(BookDownloadStatus.transferring);
+    }
+    _bytes += n;
+    _lastBytesAt = _now();
+    _speed.add(n, _lastBytesAt);
+    // Incremental: re-counting all chunks per saved part is O(book).
+    final p = progress;
+    final have = p.saved + 1;
+    progress = ChunkProgress(
+      saved: have,
+      total: p.total,
+      bytes: _bytes,
+      preparing: p.preparing,
+      readyToFetch: p.readyToFetch > 0 ? p.readyToFetch - 1 : 0,
+      avgChunkBytes: (_bytes / have).round(),
+    );
+    notifyListeners();
+  }
+
+  /// The book's text (read-along, chapters, pictures) and cover, saved once.
+  Future<void> _saveExtras(DownloadApi a) async {
+    _extrasDone = true;
+    try {
+      await writeTextSidecar(
+        store.textChunksPath(docId),
+        await a.getTextChunks(docId),
+      );
+      final b = await a.getBookText(docId);
+      if (!b.isEmpty) {
+        final f = File(store.bookTextPath(docId));
+        await f.parent.create(recursive: true);
+        await f.writeAsString(jsonEncode(b.toJson()));
+      }
+      await saveBookImages(a, store, docId, b.images);
+      final cover = await a.cover(docId);
+      if (cover != null) await saveCover?.call(cover);
+    } catch (_) {
+      _extrasDone = false; // try again next cycle
+    }
+  }
+}
+
+/// Saves the [images] of a book that are not on the phone yet (the
+/// read-along view reads them from there offline). A missing one (404) is
+/// skipped; any other failure is rethrown after the rest were tried, so the
+/// caller can try again.
+Future<void> saveBookImages(
+  DownloadApi a,
+  ChunkStore store,
+  String docId,
+  List<BookImage> images,
+) async {
+  Object? failed;
+  for (final i in images) {
+    if (store.hasImage(docId, i.name)) continue;
+    try {
+      final bytes = await a.docImage(docId, i.name);
+      if (bytes != null) await store.saveImage(docId, i.name, bytes);
+    } catch (e) {
+      failed = e;
+    }
+  }
+  if (failed != null) throw failed;
+}

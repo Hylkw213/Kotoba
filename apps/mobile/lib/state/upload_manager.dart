@@ -1,0 +1,232 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
+
+import '../platform.dart';
+import '../protocol/kotoba_api.dart';
+import '../protocol/models.dart';
+import '../storage/stores.dart';
+import 'app_state.dart';
+
+bool isBookFile(String name, [String? mime]) {
+  final n = name.toLowerCase();
+  return n.endsWith('.pdf') ||
+      n.endsWith('.epub') ||
+      mime == 'application/pdf' ||
+      mime == 'application/epub+zip';
+}
+
+/// True when [head] (a file's first bytes) matches the kind the name/mime
+/// claims: `%PDF-` for a PDF, `PK\x03\x04` (zip) for an EPUB.
+bool hasBookMagic(List<int> head, {required bool epub}) {
+  final magic = epub
+      ? const [0x50, 0x4B, 0x03, 0x04]
+      : const [0x25, 0x50, 0x44, 0x46, 0x2D];
+  if (head.length < magic.length) return false;
+  for (var i = 0; i < magic.length; i++) {
+    if (head[i] != magic[i]) return false;
+  }
+  return true;
+}
+
+bool isEpubName(String name, [String? mime]) {
+  final n = name.toLowerCase();
+  if (n.endsWith('.epub')) return true;
+  if (n.endsWith('.pdf')) return false;
+  return mime == 'application/epub+zip';
+}
+
+/// Sends books to the desktop; queues them persistently while it's not
+/// reachable and uploads on the next connect.
+class UploadManager extends ChangeNotifier {
+  UploadManager({
+    required this.queue,
+    required this.app,
+    required this.stagingDir,
+    KeepAlive? keepAlive,
+  }) : _keepAlive = keepAlive ?? NoopKeepAlive() {
+    app.addListener(_onApp);
+  }
+
+  final UploadQueue queue;
+  final AppState app;
+  final Directory stagingDir;
+  final KeepAlive _keepAlive;
+  bool _busy = false;
+  bool _wasConnected = false;
+
+  List<UploadItem> get items => queue.items;
+
+  void _onApp() {
+    final c = app.isConnected;
+    if (c && !_wasConnected) flush();
+    _wasConnected = c;
+  }
+
+  /// Copies [path] into app storage (the source may be a cache file) and
+  /// queues it. Returns false when it isn't a PDF/EPUB.
+  Future<bool> enqueue(String path, {String? name, String? mime}) async {
+    final fname = name ?? p.basename(path);
+    if (!isBookFile(fname, mime)) return false;
+    // Cheap content check before queueing: the extension/mime is only a claim.
+    try {
+      final raf = await File(path).open();
+      try {
+        final head = await raf.read(5);
+        if (!hasBookMagic(head, epub: isEpubName(fname, mime))) return false;
+      } finally {
+        await raf.close();
+      }
+    } catch (_) {
+      return false;
+    }
+    await stagingDir.create(recursive: true);
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    var safe = fname;
+    if (!isBookFile(safe)) {
+      safe = '$safe.${mime == 'application/epub+zip' ? 'epub' : 'pdf'}';
+    }
+    final dest = File(p.join(stagingDir.path, '$stamp-$safe'));
+    await File(path).copy(dest.path);
+    await queue.add(dest.path, safe);
+    notifyListeners();
+    flush();
+    return true;
+  }
+
+  Future<void> retry(UploadItem i) async {
+    i.status = UploadStatus.queued;
+    i.error = null;
+    await queue.save();
+    notifyListeners();
+    flush();
+  }
+
+  Future<void> remove(UploadItem i) async {
+    try {
+      await File(i.path).delete();
+    } catch (_) {}
+    await queue.remove(i.id);
+    notifyListeners();
+  }
+
+  Future<void> clearFinished() async {
+    await queue.clearFinished();
+    notifyListeners();
+  }
+
+  Future<void> flush() async {
+    if (_busy) return;
+    _busy = true;
+    try {
+      // Re-check after each round with no await between the check and
+      // clearing `_busy`: an item enqueued during the round's tail (whose own
+      // flush() bounced off `_busy`) must not be stranded.
+      do {
+        var any = false;
+        while (app.isConnected && _hasQueued) {
+          if (!any) {
+            any = true;
+            await _keepAlive.begin(
+              'Sending books to ${app.desktop?.name ?? 'your computer'}',
+            );
+          }
+          await _upload(
+            queue.items.firstWhere((i) => i.status == UploadStatus.queued),
+          );
+        }
+        if (any) {
+          await _keepAlive.end();
+          app.bumpLibrary();
+        }
+      } while (app.isConnected && _hasQueued);
+    } finally {
+      _busy = false;
+    }
+  }
+
+  bool get _hasQueued =>
+      queue.items.any((i) => i.status == UploadStatus.queued);
+
+  Future<void> _upload(UploadItem i) async {
+    final api = app.api;
+    if (api == null) return;
+    final earlier = i.firstAttemptAt;
+    i.firstAttemptAt ??= DateTime.now();
+    i.status = UploadStatus.uploading;
+    i.progress = 0;
+    i.error = null;
+    notifyListeners();
+    await queue.save(); // persists firstAttemptAt before any bytes leave
+    try {
+      final f = File(i.path);
+      if (!await f.exists()) throw const FileSystemException('File is gone');
+      // A previous attempt (crash / lost response) may have landed: look for
+      // the book on the desktop before sending it again.
+      if (earlier != null && await _alreadyOnDesktop(api, i, earlier)) {
+        i.status = UploadStatus.done;
+        i.progress = 1;
+        try {
+          await f.delete();
+        } catch (_) {}
+        await queue.save();
+        notifyListeners();
+        return;
+      }
+      await api.uploadDocument(
+        f,
+        filename: i.name,
+        onProgress: (d, t) {
+          i.progress = t == null || t == 0 ? 0 : d / t;
+          notifyListeners();
+        },
+      );
+      i.status = UploadStatus.done;
+      i.progress = 1;
+      try {
+        await f.delete();
+      } catch (_) {}
+    } on ApiException catch (e) {
+      // The desktop looked at it and said no (not a transport problem).
+      i.status = UploadStatus.failed;
+      i.error = e.status == 400
+          ? 'Not a supported book'
+          : 'Your computer returned an error (${e.status})';
+    } catch (e) {
+      // Transport failure: keep it queued for the next connect.
+      i.status = UploadStatus.queued;
+      i.error = 'Will retry when connected';
+      app.noteTransportError(e);
+    }
+    await queue.save();
+    notifyListeners();
+  }
+
+  /// A doc with this filename created after [since] (minus a little clock
+  /// skew allowance) means the earlier attempt reached the desktop.
+  Future<bool> _alreadyOnDesktop(
+    KotobaApi api,
+    UploadItem i,
+    DateTime since,
+  ) async {
+    final docs = await api.listDocs();
+    final cutoff = since.toUtc().subtract(const Duration(minutes: 2));
+    final want = {
+      i.name.toLowerCase(),
+      sanitizeMultipartFilename(i.name).toLowerCase(),
+    };
+    for (final d in docs) {
+      final created = DateTime.tryParse(d.createdAt ?? '');
+      if (created == null || created.toUtc().isBefore(cutoff)) continue;
+      if (want.contains(d.filename.toLowerCase())) return true;
+    }
+    return false;
+  }
+
+  @override
+  void dispose() {
+    app.removeListener(_onApp);
+    super.dispose();
+  }
+}

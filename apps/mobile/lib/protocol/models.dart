@@ -1,0 +1,508 @@
+// Wire models (docs/phone-companion-plan.md). Pure Dart.
+
+class Credentials {
+  const Credentials(this.deviceId, this.secret);
+  final String deviceId;
+  final String secret;
+  String get bearer => '$deviceId.$secret';
+}
+
+class PairResult {
+  const PairResult({
+    required this.deviceId,
+    required this.deviceSecret,
+    required this.desktopId,
+    required this.desktopName,
+  });
+  final String deviceId;
+  final String deviceSecret;
+  final String desktopId;
+  final String desktopName;
+
+  factory PairResult.fromJson(Map<String, dynamic> j) => PairResult(
+    deviceId: j['device_id'] as String,
+    deviceSecret: j['device_secret'] as String,
+    desktopId: j['desktop_id'] as String,
+    desktopName: j['desktop_name'] as String,
+  );
+}
+
+class Hello {
+  const Hello(this.desktopId, this.desktopName, this.apiVersion);
+  final String desktopId;
+  final String desktopName;
+  final int apiVersion;
+
+  factory Hello.fromJson(Map<String, dynamic> j) => Hello(
+    j['desktop_id'] as String,
+    j['desktop_name'] as String? ?? '',
+    (j['api_version'] as num?)?.toInt() ?? 1,
+  );
+}
+
+class DocSummary {
+  const DocSummary({
+    required this.id,
+    required this.title,
+    required this.filename,
+    required this.format,
+    required this.status,
+    required this.hasCover,
+    this.error,
+    this.createdAt,
+    this.positionSentenceId,
+    this.positionOffsetS = 0,
+    this.lastActiveAt,
+    this.readingProgress,
+    this.finished = false,
+    this.engineId,
+    this.voiceId,
+  });
+  final String id;
+  final String title;
+  final String filename;
+  final String format;
+  final String status;
+  final bool hasCover;
+  final String? error;
+  final String? createdAt;
+  final String? positionSentenceId;
+  final double positionOffsetS;
+  final String? lastActiveAt;
+
+  /// 0-1 fraction of the text the desktop reading position is at; null until
+  /// a position has been written.
+  final double? readingProgress;
+
+  /// The desktop's explicit "mark as finished" toggle.
+  final bool finished;
+
+  /// The engine / voice the desktop synthesizes this book with (what the
+  /// streaming audio routes take as `e` / `v`); null on old desktops.
+  final String? engineId;
+  final String? voiceId;
+
+  bool get isReady => status == 'ready';
+
+  factory DocSummary.fromJson(Map<String, dynamic> j) => DocSummary(
+    id: j['id'] as String,
+    title: (j['title'] as String?) ?? (j['filename'] as String? ?? ''),
+    filename: (j['filename'] as String?) ?? '',
+    format: (j['format'] as String?) ?? 'pdf',
+    status: (j['status'] as String?) ?? 'unknown',
+    hasCover: (j['has_cover'] as bool?) ?? false,
+    error: j['error'] as String?,
+    createdAt: j['created_at'] as String?,
+    positionSentenceId: j['position_sentence_id'] as String?,
+    positionOffsetS: (j['position_offset_s'] as num?)?.toDouble() ?? 0,
+    lastActiveAt: j['last_active_at'] as String?,
+    readingProgress: (j['reading_progress'] as num?)?.toDouble(),
+    finished: (j['finished'] as bool?) ?? false,
+    engineId: j['engine_id'] as String?,
+    voiceId: j['voice_id'] as String?,
+  );
+}
+
+/// One entry of `GET /api/docs/{id}/chunks` -- what streaming playback needs.
+class StreamChunk {
+  const StreamChunk({
+    required this.id,
+    required this.index,
+    required this.sentenceIds,
+    required this.textLength,
+    this.chapterId,
+    this.skipped = false,
+  });
+  final String id;
+  final int index;
+  final List<String> sentenceIds;
+
+  /// Skipped per the desktop's rule (front matter etc. per the book's
+  /// settings): neither played nor counted in the timeline.
+  final bool skipped;
+
+  /// The chapter this chunk belongs to (titles come from `/api/docs/{id}/text`).
+  final String? chapterId;
+
+  /// Characters of text; used to estimate the duration of unsynthesized chunks.
+  final int textLength;
+
+  String get firstSentenceId => sentenceIds.isEmpty ? '' : sentenceIds.first;
+
+  factory StreamChunk.fromJson(Map<String, dynamic> j) => StreamChunk(
+    id: j['id'] as String,
+    index: (j['index'] as num?)?.toInt() ?? 0,
+    sentenceIds: [
+      for (final id in (j['sentence_ids'] as List? ?? const []))
+        if (id is String) id,
+    ],
+    textLength: ((j['text'] as String?) ?? '').length,
+    chapterId: j['chapter_id'] as String?,
+    skipped: j['skipped'] == true,
+  );
+}
+
+/// `GET /api/docs/{id}/synthesis`: how much of the book is synthesized.
+class SynthesisProgress {
+  const SynthesisProgress({
+    required this.total,
+    required this.ready,
+    this.failed = 0,
+    this.pending = 0,
+    this.synthesizing = 0,
+  });
+  final int total;
+  final int ready;
+
+  /// Chunks the desktop gave up on / has not started / is working on.
+  final int failed;
+  final int pending;
+  final int synthesizing;
+  double get fraction => total == 0 ? 0 : (ready / total).clamp(0.0, 1.0);
+
+  factory SynthesisProgress.fromJson(Map<String, dynamic> j) =>
+      SynthesisProgress(
+        total: (j['total'] as num?)?.toInt() ?? 0,
+        ready:
+            ((j['ready'] as num?)?.toInt() ?? 0) +
+            ((j['degraded'] as num?)?.toInt() ?? 0),
+        failed: (j['failed'] as num?)?.toInt() ?? 0,
+        pending: (j['pending'] as num?)?.toInt() ?? 0,
+        synthesizing: (j['synthesizing'] as num?)?.toInt() ?? 0,
+      );
+}
+
+/// Converts the api's job progress (0-100 percent; a running export at 1.4%
+/// reports `1.4`, a finished one `100.0`) to a 0-1 fraction, clamped. This is
+/// the ONE place the scale is handled: everything outside the protocol layer
+/// uses the `fraction` getters and never sees the raw number.
+double progressToFraction(num? percent) {
+  final v = percent?.toDouble() ?? 0;
+  if (v.isNaN) return 0;
+  return (v / 100).clamp(0.0, 1.0).toDouble();
+}
+
+/// "42%" for a 0-1 fraction.
+String percentLabel(double fraction) =>
+    '${(fraction.clamp(0.0, 1.0) * 100).round()}%';
+
+/// Human text for an export's state, e.g. "Synthesizing (42%)".
+String exportProgressText({
+  String? stage,
+  String? message,
+  required double fraction,
+}) {
+  final counts = RegExp(r'(\d+)\s*/\s*(\d+)').firstMatch(message ?? '');
+  String base;
+  switch (stage) {
+    case 'synthesizing':
+      base = counts == null
+          ? 'Generating audio'
+          : 'Generating audio: ${counts.group(1)} of ${counts.group(2)} parts';
+    case 'decoding':
+    case 'encoding':
+      base = 'Putting the file together';
+    case 'pending':
+      base = 'Waiting to start';
+    default:
+      base = (message != null && message.isNotEmpty)
+          ? message
+          : (stage == null || stage.isEmpty
+                ? 'Working'
+                : '${stage[0].toUpperCase()}${stage.substring(1)}');
+  }
+  if (stage == 'synthesizing' && counts != null) return base;
+  return '$base (${percentLabel(fraction)})';
+}
+
+class ExportItem {
+  const ExportItem({
+    required this.jobId,
+    required this.status,
+    required this.progress,
+    this.message,
+    this.format,
+    this.sizeBytes,
+    this.filename,
+    this.createdAt,
+    this.finishedAt,
+    this.stage,
+    this.deliveredAt,
+    this.filePresent = true,
+  });
+  final String jobId;
+
+  /// pending | running | done | failed | missing | cancelled
+  final String status;
+
+  /// Raw api value, 0-100 percent. Use [fraction].
+  final double progress;
+
+  /// Current export stage from `progress_snapshot` (synthesizing/decoding/...).
+  final String? stage;
+  final String? message;
+  final String? format;
+  final int? sizeBytes;
+  final String? filename;
+  final String? createdAt;
+  final String? finishedAt;
+
+  /// ISO time the phone confirmed delivery; null until then.
+  final String? deliveredAt;
+
+  /// False once the desktop removed its copy (older desktops omit it: true).
+  final bool filePresent;
+
+  /// Progress as a 0-1 fraction (the api sends 0-100).
+  double get fraction => progressToFraction(progress);
+
+  bool get isDone => status == 'done';
+
+  /// A phone confirmed delivery (status stays `done`).
+  bool get isDelivered => deliveredAt != null;
+
+  /// The desktop no longer has the file (`download_url` is null).
+  bool get removedFromComputer => !filePresent;
+  bool get isActive => status == 'pending' || status == 'running';
+
+  factory ExportItem.fromJson(Map<String, dynamic> j) => ExportItem(
+    jobId: j['job_id'] as String,
+    status: j['status'] as String,
+    progress: (j['progress'] as num?)?.toDouble() ?? 0,
+    message: j['message'] as String?,
+    format: j['format'] as String?,
+    sizeBytes: (j['size_bytes'] as num?)?.toInt(),
+    filename: j['filename'] as String?,
+    createdAt: j['created_at'] as String?,
+    finishedAt: j['finished_at'] as String?,
+    deliveredAt: j['delivered_at'] as String?,
+    filePresent: j['file_present'] as bool? ?? true,
+    stage: (j['progress_snapshot'] is Map)
+        ? (j['progress_snapshot'] as Map)['stage'] as String?
+        : null,
+  );
+}
+
+class JobInfo {
+  const JobInfo({
+    required this.id,
+    required this.docId,
+    required this.status,
+    required this.progress,
+    this.message,
+  });
+  final String id;
+  final String docId;
+  final String status;
+
+  /// Raw api value, 0-100 percent. Use [fraction].
+  final double progress;
+  final String? message;
+
+  /// Progress as a 0-1 fraction (the api sends 0-100).
+  double get fraction => progressToFraction(progress);
+
+  bool get isFinished =>
+      status == 'done' || status == 'failed' || status == 'cancelled';
+
+  factory JobInfo.fromJson(Map<String, dynamic> j) => JobInfo(
+    id: j['id'] as String,
+    docId: (j['doc_id'] as String?) ?? '',
+    status: j['status'] as String,
+    progress: (j['progress'] as num?)?.toDouble() ?? 0,
+    message: j['message'] as String?,
+  );
+}
+
+/// One row of `GET /phone/v1/exports/running` (exports this phone started
+/// that the desktop is still watching). `progress` is 0-100.
+class RunningExport {
+  const RunningExport({
+    required this.jobId,
+    required this.docId,
+    this.title,
+    this.format,
+    required this.status,
+    required this.progress,
+    this.stage,
+    this.message,
+  });
+  final String jobId;
+  final String docId;
+
+  /// Null until the desktop's first poll: fall back to the tracked row.
+  final String? title;
+  final String? format;
+  final String status;
+  final double progress;
+  final String? stage;
+  final String? message;
+
+  factory RunningExport.fromJson(Map<String, dynamic> j) => RunningExport(
+    jobId: j['job_id'].toString(),
+    docId: (j['doc_id'] ?? '').toString(),
+    title: j['title']?.toString(),
+    format: j['format']?.toString(),
+    status: (j['status'] ?? 'running').toString(),
+    progress: (j['progress'] as num?)?.toDouble() ?? 0,
+    stage: j['stage'] as String?,
+    message: j['message'] as String?,
+  );
+}
+
+class TimelineChapter {
+  const TimelineChapter(this.title, this.startMs, this.endMs);
+  final String title;
+  final int startMs;
+  final int endMs;
+}
+
+class TimelineSegment {
+  const TimelineSegment(
+    this.chunkId,
+    this.sentenceId,
+    this.startMs,
+    this.endMs, {
+    this.sentenceIds = const [],
+  });
+  final String chunkId;
+
+  /// The chunk's first sentence id (what the phone pushes as its position).
+  final String sentenceId;
+
+  /// Every sentence id of the chunk, in order (empty from older desktops).
+  final List<String> sentenceIds;
+  final int startMs;
+  final int endMs;
+}
+
+/// `GET /api/exports/{id}/timeline`.
+class Timeline {
+  const Timeline({
+    required this.exportId,
+    required this.docId,
+    required this.durationMs,
+    required this.chapters,
+    required this.segments,
+  });
+  final String exportId;
+  final String docId;
+  final int durationMs;
+  final List<TimelineChapter> chapters;
+  final List<TimelineSegment> segments;
+
+  factory Timeline.fromJson(Map<String, dynamic> j) => Timeline(
+    exportId: (j['export_id'] as String?) ?? '',
+    docId: (j['doc_id'] as String?) ?? '',
+    durationMs: (j['duration_ms'] as num?)?.toInt() ?? 0,
+    chapters: [
+      for (final c in (j['chapters'] as List? ?? const []))
+        TimelineChapter(
+          c['title'] as String? ?? '',
+          (c['start_ms'] as num).toInt(),
+          (c['end_ms'] as num).toInt(),
+        ),
+    ],
+    segments: [
+      for (final s in (j['segments'] as List? ?? const []))
+        TimelineSegment(
+          s['chunk_id'] as String? ?? '',
+          s['sentence_id'] as String? ?? '',
+          (s['start_ms'] as num).toInt(),
+          (s['end_ms'] as num).toInt(),
+          sentenceIds: [
+            for (final id in (s['sentence_ids'] as List? ?? const []))
+              if (id is String) id,
+          ],
+        ),
+    ],
+  );
+}
+
+/// Non-2xx answer from the desktop.
+class ApiException implements Exception {
+  ApiException(this.status, this.body);
+  final int status;
+  final String body;
+  bool get unauthorized => status == 401;
+  bool get notFound => status == 404;
+  bool get gone => status == 410;
+  @override
+  String toString() => 'ApiException($status): $body';
+}
+
+/// Cooperative cancel flag for long transfers.
+class CancelToken {
+  bool _cancelled = false;
+  final List<void Function()> _listeners = [];
+  bool get isCancelled => _cancelled;
+
+  /// Marks the token cancelled and fires the registered listeners (which
+  /// abort in-flight I/O immediately rather than at the next chunk).
+  void cancel() {
+    if (_cancelled) return;
+    _cancelled = true;
+    for (final l in List.of(_listeners)) {
+      l();
+    }
+    _listeners.clear();
+  }
+
+  /// Runs [l] on cancel (now, if already cancelled). Returns a remover.
+  void Function() listen(void Function() l) {
+    if (_cancelled) {
+      l();
+      return () {};
+    }
+    _listeners.add(l);
+    return () => _listeners.remove(l);
+  }
+}
+
+class TransferCancelled implements Exception {
+  @override
+  String toString() => 'Transfer cancelled';
+}
+
+/// What we remember about the paired desktop.
+class DesktopRecord {
+  const DesktopRecord({required this.id, required this.name, required this.fp});
+  final String id;
+  final String name;
+  final String fp;
+
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'fp': fp};
+
+  factory DesktopRecord.fromJson(Map<String, dynamic> j) => DesktopRecord(
+    id: j['id'] as String,
+    name: j['name'] as String,
+    fp: j['fp'] as String,
+  );
+}
+
+/// One item of `GET /phone/v1/inbox`: an export the desktop wants to send.
+class InboxItem {
+  const InboxItem({
+    required this.id,
+    required this.exportId,
+    required this.docId,
+    required this.title,
+    this.format,
+    this.sizeBytes,
+  });
+  final String id;
+  final String exportId;
+  final String docId;
+  final String title;
+  final String? format;
+  final int? sizeBytes;
+
+  factory InboxItem.fromJson(Map<String, dynamic> j) => InboxItem(
+    id: j['id'].toString(),
+    exportId: j['export_id'].toString(),
+    docId: j['doc_id'].toString(),
+    title: (j['title'] ?? 'Audiobook').toString(),
+    format: j['format'] as String?,
+    sizeBytes: (j['size_bytes'] as num?)?.toInt(),
+  );
+}

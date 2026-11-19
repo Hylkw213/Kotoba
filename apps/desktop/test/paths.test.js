@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { resolvePaths, ensureSocketDir, MAX_SOCKET_PATH_BYTES, linkDevSource, firstNotOwned, PYTHON_PACKAGES } = require("../src/paths");
+const { resolvePaths, baseDir, logDir, ensureSocketDir, MAX_SOCKET_PATH_BYTES, linkDevSource, firstNotOwned, PYTHON_PACKAGES } = require("../src/paths");
 
 // Uses a real temp dir (not a mocked fs) -- resolvePaths' job is exactly
 // "create these real directories", so faking fs would test nothing.
@@ -110,4 +110,10 @@ test("paths: fallback dir owned by someone else is refused", () => {
     () => ensureSocketDir({ env: { XDG_RUNTIME_DIR: "/" + "a".repeat(120) }, base: "/b", uid: process.getuid() + 1, tmpDir: tmp }),
     /not a directory owned by you/,
   );
+});
+
+test("paths: baseDir/logDir honour XDG_DATA_HOME, else the home default", () => {
+  assert.equal(baseDir({ env: {}, homeDir: "/h" }), path.join("/h", ".local", "share", "kotoba"));
+  assert.equal(baseDir({ env: { XDG_DATA_HOME: "/x" }, homeDir: "/h" }), "/x/kotoba");
+  assert.equal(logDir({ env: { XDG_DATA_HOME: "/x" }, homeDir: "/h" }), "/x/kotoba/logs");
 });

@@ -39,6 +39,7 @@ GPL `phonemizer`/`espeakng-loader` packages -- see `espeak_cli.py`.
 
 from __future__ import annotations
 
+import gc
 import json
 import logging
 import os
@@ -48,7 +49,13 @@ from pathlib import Path
 
 import numpy as np
 
-from common.backend import EngineBackend, PreparedSynth, ProgressCallback, SynthResult
+from common.backend import (
+    EngineBackend,
+    PreparedSynth,
+    ProgressCallback,
+    SynthResult,
+    UnknownVoiceError,
+)
 from common.schemas import BlendComponent, InfoResponse, Voice, WordTiming
 
 from . import espeak_cli
@@ -117,7 +124,7 @@ def _load_pack_tensor(path: Path):
 def _lang_code_for_voice(voice_id: str) -> str:
     code = voice_id[:1]
     if code not in _ALL_LANG_CODES:
-        raise ValueError(f"unknown voice id {voice_id!r} (no language prefix match)")
+        raise UnknownVoiceError(voice_id)
     return code
 
 
@@ -330,6 +337,9 @@ class Backend(EngineBackend):
     def unload(self) -> None:
         self.pipeline = None
         self._pipelines = {}
+        # Collect first so the dropped model's tensors are actually freed;
+        # empty_cache only releases blocks nothing references any more.
+        gc.collect()
         try:
             import torch
 

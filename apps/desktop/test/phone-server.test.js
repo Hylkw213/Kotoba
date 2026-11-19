@@ -1,0 +1,649 @@
+"use strict";
+
+// The phone transport v2: the desktop dials out. A "fake phone" here is a
+// plain net.createServer on 127.0.0.1 that, on accept, runs tls.connect over
+// the accepted socket (pinning the desktop fingerprint) and then speaks HTTP
+// over it, the way the real app's HttpClient does.
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const http = require("node:http");
+const net = require("node:net");
+const os = require("node:os");
+const path = require("node:path");
+const tls = require("node:tls");
+
+const { PhoneService } = require("../src/phone");
+const { isAllowed, tokenBucket } = require("../src/phone/server");
+
+const TOKEN = "api-token-123";
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, ms = 5000, what = "condition") {
+  const t0 = Date.now();
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
+    await sleep(10);
+  }
+}
+
+// Fake api on a unix socket; records every request it sees.
+async function fakeApi() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kotoba-phone-api-"));
+  const sock = path.join(dir, "api.sock");
+  const seen = [];
+  const exportsOf = { d1: [{ job_id: "e1", status: "done", format: "m4b", size_bytes: 4242 }, { job_id: "e2", status: "running", format: "mp3", size_bytes: null }] };
+  const json = (res, status, body) => {
+    res.writeHead(status, { "content-type": "application/json" });
+    res.end(JSON.stringify(body));
+  };
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      const body = Buffer.concat(chunks);
+      seen.push({ method: req.method, url: req.url, headers: req.headers, body });
+      let m;
+      if ((m = /^\/api\/jobs\/([^/?]+)$/.exec(req.url))) {
+        const id = m[1];
+        if (id === "e1" || id === "e2") return json(res, 200, { id, doc_id: "d1", kind: "export", status: id === "e1" ? "done" : "running", created_at: "x" });
+        if (id === "synth1") return json(res, 200, { id, doc_id: "d1", kind: "synthesis", status: "done", created_at: "x" });
+        return json(res, 404, { detail: "nope" });
+      }
+      if (req.url === "/api/docs/d1/exports") return json(res, 200, exportsOf.d1);
+      if (req.url === "/api/docs/d1") return json(res, 200, { id: "d1", title: "Moby Dick" });
+      if (req.url.startsWith("/api/docs/d1/audio/chunk-00001.opus")) {
+        const data = Buffer.from("OggS-fake-audio");
+        const r = /bytes=(\d+)-(\d+)?/.exec(req.headers.range || "");
+        if (r) {
+          const start = Number(r[1]);
+          const end = r[2] ? Number(r[2]) : data.length - 1;
+          res.writeHead(206, { "content-type": "audio/ogg", "content-range": `bytes ${start}-${end}/${data.length}`, "accept-ranges": "bytes" });
+          return res.end(data.subarray(start, end + 1));
+        }
+        res.writeHead(200, { "content-type": "audio/ogg", "cache-control": "public, max-age=31536000, immutable" });
+        return res.end(data);
+      }
+      if (req.url.startsWith("/api/docs/d1/audio/chunk-00002.opus")) return json(res, 404, { status: "pending" });
+      if (req.url.endsWith("/download")) {
+        const data = Buffer.from("0123456789");
+        const r = /bytes=(\d+)-(\d+)?/.exec(req.headers.range || "");
+        if (r) {
+          const start = Number(r[1]);
+          const end = r[2] ? Number(r[2]) : data.length - 1;
+          res.writeHead(206, { "content-type": "audio/mp4", "content-range": `bytes ${start}-${end}/${data.length}`, "accept-ranges": "bytes" });
+          return res.end(data.subarray(start, end + 1));
+        }
+        res.writeHead(200, { "content-type": "audio/mp4", "accept-ranges": "bytes" });
+        return res.end(data);
+      }
+      res.writeHead(200, { "content-type": "application/json", "set-cookie": "x=1" });
+      res.end(JSON.stringify({ ok: true, echoed: body.length }));
+    });
+  });
+  await new Promise((r) => server.listen(sock, r));
+  return { sock, seen, server, close: () => new Promise((r) => server.close(r)) };
+}
+
+// The phone: listens on a test port; TLS client over each accepted socket.
+async function fakePhone({ fingerprint, pin = fingerprint, handshake = true } = {}) {
+  const idle = []; // pinned, secured, unused sockets
+  const all = new Set();
+  let accepted = 0;
+  const server = net.createServer((raw) => {
+    accepted++;
+    all.add(raw);
+    raw.on("error", () => {});
+    raw.on("close", () => all.delete(raw));
+    if (!handshake) return; // accepts TCP, never speaks TLS
+    const t = tls.connect({ socket: raw, rejectUnauthorized: false, checkServerIdentity: () => undefined });
+    t.on("error", () => {});
+    t.on("close", () => {
+      const i = idle.indexOf(t);
+      if (i >= 0) idle.splice(i, 1);
+    });
+    t.once("secureConnect", () => {
+      if (crypto.createHash("sha256").update(t.getPeerCertificate().raw).digest("hex") !== pin) return t.destroy(); // pin mismatch
+      idle.push(t);
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const port = server.address().port;
+
+  async function request({ method = "GET", path: p, headers = {}, body, socket } = {}) {
+    const t = socket || (await until(() => idle.shift(), 5000, "an idle pooled socket"));
+    return new Promise((resolve, reject) => {
+      const agent = new http.Agent({ keepAlive: false });
+      agent.createConnection = () => t; // the socket is already TLS: the phone never dials
+      const req = http.request({ agent, host: "kotoba-desktop", method, path: p, headers }, (res) => {
+        const chunks = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () => {
+          const text = Buffer.concat(chunks).toString();
+          let json = null;
+          try {
+            json = JSON.parse(text);
+          } catch {}
+          resolve({ status: res.statusCode, headers: res.headers, text, json });
+        });
+      });
+      req.on("error", reject);
+      req.end(body);
+    });
+  }
+  return {
+    server,
+    port,
+    idle,
+    request,
+    accepted: () => accepted,
+    open: () => all.size,
+    close: async () => {
+      for (const s of all) s.destroy();
+      for (const t of idle) t.destroy();
+      await new Promise((r) => server.close(r));
+    },
+  };
+}
+
+const FAST = { knownMs: 80, pairingSweepMs: 80, netPollMs: 80, unreachableSweepMs: 60000, sweepConnectMs: 400, handshakeMs: 1500, candidateWaitMs: 5000, knownConnectMs: 500 };
+
+function makeService({ dataDir, api, phonePort, hosts = ["127.0.0.1"], extraHosts = [], interfaces = () => ({}), options = {}, timeouts, desktopName = "testbox" }) {
+  return new PhoneService({
+    userDataDir: dataDir,
+    apiSocket: api.sock,
+    apiToken: TOKEN,
+    desktopName,
+    timeouts,
+    dialer: { enumerate: () => hosts, extraHosts, interfaces, options: { ...FAST, ports: [phonePort], ...options } },
+  });
+}
+
+const authOf = (p) => ({ authorization: `Bearer ${p.device_id}.${p.device_secret}` });
+
+async function setup(t, { phoneOpts, serviceOpts = {} } = {}) {
+  const api = await fakeApi();
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "kotoba-phone-data-"));
+  // The identity first (the phone needs the fingerprint to pin).
+  const identity = await require("../src/phone/identity").loadOrCreate({ phoneDir: path.join(dataDir, "phone") });
+  const phone = await fakePhone({ fingerprint: identity.fingerprint, ...phoneOpts });
+  const svc = makeService({ dataDir, api, phonePort: phone.port, ...serviceOpts });
+  const events = [];
+  svc.on("status", (e) => events.push(e));
+  let cleaned = false;
+  const cleanup = async () => {
+    if (cleaned) return;
+    cleaned = true;
+    await svc.stop();
+    await phone.close();
+    await api.close();
+  };
+  t.after(cleanup);
+  async function pair(name = "Pixel") {
+    const { uri } = await svc.createPairing();
+    const code = new URL(uri.replace("kotoba-pair:", "kotoba-pair://x")).searchParams.get("code");
+    const res = await phone.request({ method: "POST", path: "/phone/v1/pair", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, device_name: name }) });
+    return { res, code, uri };
+  }
+  return { api, phone, svc, events, dataDir, identity, pair, cleanup };
+}
+
+test("allowlist: exact routes and id validation", () => {
+  assert.ok(isAllowed("GET", "/api/docs"));
+  assert.ok(isAllowed("POST", "/api/docs"));
+  assert.ok(isAllowed("PUT", "/api/docs/abc_-1/position"));
+  assert.ok(!isAllowed("DELETE", "/api/docs/abc"));
+  assert.ok(isAllowed("POST", "/api/exports/e1/delivered"));
+  assert.ok(!isAllowed("GET", "/api/exports/e1/delivered"));
+  assert.ok(!isAllowed("DELETE", "/api/exports/e1"));
+  assert.ok(!isAllowed("GET", "/api/docs/a.b"));
+  assert.ok(!isAllowed("GET", "/api/docs/" + "a".repeat(129)));
+  assert.ok(!isAllowed("GET", "/api/settings"));
+  assert.ok(!isAllowed("GET", "/api/docs/abc/events"));
+  assert.ok(!isAllowed("GET", "/api/docs/../settings"));
+});
+
+test("allowlist: book images need a strict file name", () => {
+  assert.ok(isAllowed("GET", "/api/docs/d1/images/871648790cc3f8b7.jpg"));
+  assert.ok(isAllowed("GET", "/api/docs/d1/images/a_B-9.webp"));
+  assert.ok(!isAllowed("POST", "/api/docs/d1/images/a.jpg"));
+  assert.ok(!isAllowed("GET", "/api/docs/d1/images"));
+  assert.ok(!isAllowed("GET", "/api/docs/d1/images/a.svg"));
+  assert.ok(!isAllowed("GET", "/api/docs/d1/images/a"));
+  assert.ok(!isAllowed("GET", "/api/docs/d1/images/../a.jpg"));
+  assert.ok(!isAllowed("GET", "/api/docs/d1/images/x/a.jpg"));
+  assert.ok(!isAllowed("GET", "/api/docs/d1/images/a.b.jpg"));
+  assert.ok(!isAllowed("GET", "/api/docs/d1/images/" + "a".repeat(129) + ".jpg"));
+});
+
+test("allowlist: streaming playback routes are exact", () => {
+  assert.ok(isAllowed("GET", "/api/docs/d1/chunks"));
+  assert.ok(isAllowed("GET", "/api/docs/d1/text"));
+  assert.ok(!isAllowed("POST", "/api/docs/d1/text"));
+  assert.ok(!isAllowed("GET", "/api/docs/d1/text/extra"));
+  assert.ok(!isAllowed("GET", "/api/docs/d1/text.json"));
+  assert.ok(isAllowed("GET", "/api/docs/d1/audio/durations"));
+  assert.ok(isAllowed("GET", "/api/docs/d1/synthesis"));
+  assert.ok(isAllowed("GET", "/api/docs/d1/audio/chunk-00012.opus"));
+  assert.ok(isAllowed("GET", "/api/docs/d1/audio/chunk-00012.webm"));
+  assert.ok(isAllowed("GET", "/api/docs/d1/audio/chunk-00012.json"));
+  assert.ok(isAllowed("POST", "/api/docs/d1/synthesis/priority"));
+  assert.ok(isAllowed("POST", "/api/docs/d1/synthesis/all"));
+  assert.ok(!isAllowed("GET", "/api/docs/d1/synthesis/all"));
+  assert.ok(!isAllowed("POST", "/api/docs/d1/synthesis/all/x"));
+  assert.ok(!isAllowed("POST", "/api/docs/../synthesis/all"));
+  assert.ok(!isAllowed("POST", "/api/generation/queue"));
+  // wrong methods
+  assert.ok(!isAllowed("POST", "/api/docs/d1/chunks"));
+  assert.ok(!isAllowed("DELETE", "/api/docs/d1/audio/chunk-00012.opus"));
+  assert.ok(!isAllowed("GET", "/api/docs/d1/synthesis/priority"));
+  // never the other synthesis controls, events, or deleting audio
+  assert.ok(!isAllowed("POST", "/api/docs/d1/synthesis/pause"));
+  assert.ok(!isAllowed("POST", "/api/docs/d1/synthesis/resume"));
+  assert.ok(!isAllowed("DELETE", "/api/docs/d1/audio"));
+  assert.ok(!isAllowed("GET", "/api/docs/d1/events"));
+  // chunk id must be a plain id: no traversal, no extra extensions or segments
+  assert.ok(!isAllowed("GET", "/api/docs/d1/audio/..opus"));
+  assert.ok(!isAllowed("GET", "/api/docs/d1/audio/../../settings.opus"));
+  assert.ok(!isAllowed("GET", "/api/docs/d1/audio/a/b.opus"));
+  assert.ok(!isAllowed("GET", "/api/docs/d1/audio/a.b.opus"));
+  assert.ok(!isAllowed("GET", "/api/docs/d1/audio/chunk-1.mp3"));
+  assert.ok(!isAllowed("GET", "/api/docs/d1/audio/.opus"));
+  assert.ok(!isAllowed("GET", "/api/docs/d1/audio/" + "a".repeat(129) + ".opus"));
+  assert.ok(!isAllowed("GET", "/api/docs/../audio/durations"));
+});
+
+test("pairing via sweep, hello, allowlisted proxy, Range, 404, 401, last_ip", async (t) => {
+  const s = await setup(t);
+  await s.svc.start();
+  assert.equal(s.svc.status().searching, false); // nothing paired, no pairing yet
+
+  // wrong code over a swept socket
+  const { uri } = await s.svc.createPairing();
+  assert.match(uri, /^kotoba-pair:\?v=2&id=[0-9a-f-]+&name=testbox&fp=[0-9a-f]{64}&code=\S+$/);
+  assert.ok(!uri.includes("hosts=") && !uri.includes("port="));
+  assert.equal(s.svc.status().searching, true);
+  const bad = await s.phone.request({ method: "POST", path: "/phone/v1/pair", body: JSON.stringify({ code: "nope", device_name: "x" }) });
+  assert.equal(bad.status, 401);
+
+  const code = new URL(uri.replace("kotoba-pair:", "kotoba-pair://x")).searchParams.get("code");
+  const paired = await s.phone.request({ method: "POST", path: "/phone/v1/pair", body: JSON.stringify({ code, device_name: "Pixel 8" }) });
+  assert.equal(paired.status, 200);
+  const { device_id, device_secret, desktop_id, desktop_name } = paired.json;
+  assert.equal(desktop_name, "testbox");
+  assert.equal(desktop_id, s.identity.desktopId);
+  assert.ok(s.events.some((e) => e.type === "paired" && e.device.name === "Pixel 8"));
+  await until(() => s.events.some((e) => e.type === "connected" && e.deviceId === device_id), 3000, "connected event");
+  assert.ok(s.events.some((e) => e.type === "searching" && e.active === true));
+  assert.equal(s.svc.status().searching, false);
+  assert.deepEqual(s.svc.status().devices.map((d) => [d.id, d.connected, d.lastIp]), [[device_id, true, "127.0.0.1"]]);
+  // code is one-time
+  const again = await s.phone.request({ method: "POST", path: "/phone/v1/pair", body: JSON.stringify({ code, device_name: "x" }) });
+  assert.equal(again.status, 401);
+
+  const stored = JSON.parse(fs.readFileSync(path.join(s.dataDir, "phone", "devices.json"), "utf8"));
+  assert.equal(stored[0].last_ip, "127.0.0.1");
+  assert.equal(stored[0].last_port, s.phone.port);
+
+  const auth = authOf(paired.json);
+  const hello = await s.phone.request({ path: "/phone/v1/hello", headers: auth });
+  assert.deepEqual(hello.json, { desktop_id, desktop_name: "testbox", api_version: 1 });
+  assert.equal(typeof s.svc.listDevices()[0].lastSeenAt, "number");
+
+  const docs = await s.phone.request({ path: "/api/docs?limit=5", headers: auth });
+  assert.equal(docs.status, 200);
+  assert.deepEqual(docs.json, { ok: true, echoed: 0 });
+  assert.equal(docs.headers["set-cookie"], undefined);
+  const seen = s.api.seen.at(-1);
+  assert.equal(seen.url, "/api/docs?limit=5");
+  assert.equal(seen.headers.authorization, `Bearer ${TOKEN}`);
+  assert.equal(seen.headers.host, "kotoba");
+  assert.ok(!JSON.stringify(seen.headers).includes(device_secret));
+
+  const post = await s.phone.request({ method: "POST", path: "/api/docs", headers: { ...auth, "content-type": "application/octet-stream", "content-length": "5" }, body: "hello" });
+  assert.equal(post.json.echoed, 5);
+  assert.equal(s.api.seen.at(-1).body.toString(), "hello");
+
+  const before = s.api.seen.length;
+  assert.equal((await s.phone.request({ path: "/api/settings", headers: auth })).status, 404);
+  assert.equal((await s.phone.request({ method: "DELETE", path: "/api/docs/abc", headers: auth })).status, 404);
+  assert.equal((await s.phone.request({ path: "/", headers: auth })).status, 404);
+  assert.equal((await s.phone.request({ method: "DELETE", path: "/api/exports/e1", headers: auth })).status, 404);
+  assert.equal(s.api.seen.length, before);
+
+  // delivered is proxied through to the api.
+  await s.phone.request({ method: "POST", path: "/api/exports/e1/delivered", headers: auth });
+  assert.equal(s.api.seen.length, before + 1);
+  assert.equal(s.api.seen.at(-1).url, "/api/exports/e1/delivered");
+  assert.equal(s.api.seen.at(-1).method, "POST");
+  const before2 = s.api.seen.length;
+
+  assert.equal((await s.phone.request({ path: "/api/docs" })).status, 401);
+  assert.equal((await s.phone.request({ path: "/api/docs", headers: { authorization: `Bearer ${device_id}.wrong` } })).status, 401);
+  assert.equal(s.api.seen.length, before2);
+
+  const ranged = await s.phone.request({ path: "/api/exports/e1/download", headers: { ...auth, range: "bytes=2-5" } });
+  assert.equal(ranged.status, 206);
+  assert.equal(ranged.text, "2345");
+  assert.equal(ranged.headers["content-range"], "bytes 2-5/10");
+  assert.equal(s.api.seen.at(-1).headers.range, "bytes=2-5");
+});
+
+test("streaming routes: query strings, Range, 404-not-ready and priority POST body pass through", async (t) => {
+  const s = await setup(t);
+  await s.svc.start();
+  const { res: paired } = await s.pair();
+  const auth = authOf(paired.json);
+  const q = "e=kokoro&v=af_heart&s=1.0";
+  const ok = await s.phone.request({ path: `/api/docs/d1/audio/chunk-00001.opus?${q}`, headers: auth });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.text, "OggS-fake-audio");
+  assert.equal(ok.headers["content-type"], "audio/ogg");
+  assert.equal(s.api.seen.at(-1).url, `/api/docs/d1/audio/chunk-00001.opus?${q}`);
+  const part = await s.phone.request({ path: `/api/docs/d1/audio/chunk-00001.opus?${q}`, headers: { ...auth, range: "bytes=1-3" } });
+  assert.equal(part.status, 206);
+  assert.equal(part.text, "ggS");
+  assert.equal(part.headers["content-range"], "bytes 1-3/15");
+  const notReady = await s.phone.request({ path: `/api/docs/d1/audio/chunk-00002.opus?${q}`, headers: auth });
+  assert.equal(notReady.status, 404);
+  assert.deepEqual(notReady.json, { status: "pending" });
+  const body = JSON.stringify({ chunk_ids: ["chunk-00002", "chunk-00003"] });
+  const prio = await s.phone.request({ method: "POST", path: "/api/docs/d1/synthesis/priority", headers: { ...auth, "content-type": "application/json", "content-length": String(Buffer.byteLength(body)) }, body });
+  assert.equal(prio.status, 200);
+  const seen = s.api.seen.at(-1);
+  assert.equal(seen.method, "POST");
+  assert.equal(seen.url, "/api/docs/d1/synthesis/priority");
+  assert.equal(seen.body.toString(), body);
+  for (const p of ["/api/docs/d1/chunks", "/api/docs/d1/audio/durations?e=a&v=b", "/api/docs/d1/synthesis?e=a&v=b"]) {
+    const r = await s.phone.request({ path: p, headers: auth });
+    assert.equal(r.status, 200, p);
+    assert.equal(s.api.seen.at(-1).url, p);
+  }
+});
+
+test("oversized declared upload is 413 and never reaches the api", async (t) => {
+  const s = await setup(t);
+  const { res } = await s.pair();
+  const auth = authOf(res.json);
+  const before = s.api.seen.length;
+  const r = await s.phone.request({ method: "POST", path: "/api/docs", headers: { ...auth, "content-length": String(1024 ** 3 + 1) } });
+  assert.equal(r.status, 413);
+  assert.equal(s.api.seen.length, before);
+});
+
+test("/pair: token bucket limits to ~10/s; a failed attempt closes the socket but keeps the live code", async (t) => {
+  let clock = 0;
+  const allow = tokenBucket(10, () => clock);
+  const first = Array.from({ length: 15 }, () => allow());
+  assert.equal(first.filter(Boolean).length, 10);
+  clock += 1000;
+  assert.equal(allow(), true);
+
+  const s = await setup(t);
+  await s.svc.createPairing();
+  const sock = await until(() => s.phone.idle[0], 3000, "swept socket");
+  s.phone.idle.length = 0;
+  const closed = new Promise((r) => sock.once("close", r));
+  assert.equal((await s.phone.request({ socket: sock, method: "POST", path: "/phone/v1/pair", body: JSON.stringify({ code: "nope" }) })).status, 401);
+  await closed;
+  assert.equal(s.svc.pairing.isActive(), true);
+});
+
+test("/pair: an ip with 20 failures gets 429, the code itself stays valid", async (t) => {
+  const s = await setup(t);
+  await s.svc.createPairing();
+  const sock = await until(() => s.phone.idle[0], 3000, "swept socket");
+  s.phone.idle.length = 0;
+  for (let i = 0; i < 20; i++) s.svc.pairing.attempt("wrong", "127.0.0.1");
+  const r = await s.phone.request({ socket: sock, method: "POST", path: "/phone/v1/pair", body: JSON.stringify({ code: "nope" }) });
+  assert.equal(r.status, 429);
+  assert.equal(s.svc.pairing.isActive(), true);
+  assert.equal(s.svc.pairing.blocked("192.168.1.50"), false);
+});
+
+test("a phone that pins a different fingerprint is never served", async (t) => {
+  const s = await setup(t, { phoneOpts: { pin: "00".repeat(32) } });
+  await s.svc.createPairing();
+  await until(() => s.phone.accepted() >= 3, 3000, "repeated sweep dials");
+  await sleep(150);
+  assert.equal(s.phone.idle.length, 0);
+  assert.deepEqual(s.svc.dialer.snapshot().filter((e) => e.idle || e.used).length, 0);
+  assert.equal(s.api.seen.length, 0);
+  assert.equal(s.svc.listDevices().length, 0);
+});
+
+test("a swept socket that handshakes but fails auth is closed and not retried until the next sweep", async (t) => {
+  const api = await fakeApi();
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "kotoba-phone-data-"));
+  const identity = await require("../src/phone/identity").loadOrCreate({ phoneDir: path.join(dataDir, "phone") });
+  const phone = await fakePhone({ fingerprint: identity.fingerprint });
+  const svc = makeService({ dataDir, api, phonePort: phone.port });
+  t.after(async () => {
+    await svc.stop();
+    await phone.close();
+    await api.close();
+  });
+  svc.devices.pair("Someone"); // a paired device (no address yet) so the service sweeps
+  await svc.start();
+  const sock = await until(() => phone.idle[0], 3000, "swept socket");
+  phone.idle.length = 0;
+  const closed = new Promise((r) => sock.once("close", r));
+  const res = await phone.request({ socket: sock, path: "/api/docs", headers: { authorization: "Bearer nope.nope" } });
+  assert.equal(res.status, 401);
+  await closed;
+  const n = phone.accepted();
+  await sleep(600); // many known/net ticks pass; no sweep is due (2 min), so no retry
+  assert.equal(phone.accepted(), n);
+  assert.equal(svc.status().devices[0].connected, false);
+});
+
+test("a swept socket that never speaks TLS is dropped at the handshake timeout", async (t) => {
+  const s = await setup(t, { phoneOpts: { handshake: false }, serviceOpts: { options: { handshakeMs: 150 } } });
+  await s.svc.createPairing();
+  const t0 = Date.now();
+  await until(() => s.phone.accepted() >= 1, 2000, "first dial");
+  await until(() => s.phone.open() === 0, 2000, "dialer to close it");
+  assert.ok(Date.now() - t0 < 1500);
+});
+
+test("pool keeps 2 idle sockets and replaces used ones; max 8 per phone", async (t) => {
+  const s = await setup(t);
+  const { res } = await s.pair();
+  const auth = authOf(res.json);
+  await until(() => s.phone.idle.length === 2, 3000, "2 idle");
+  const dialed = s.phone.accepted();
+  await s.phone.request({ path: "/phone/v1/hello", headers: auth });
+  await until(() => s.phone.idle.length === 2 && s.phone.accepted() > dialed, 3000, "replacement");
+  await sleep(150);
+  assert.equal(s.phone.idle.length, 2); // never grows past the target
+  // hold 6 long-polls open: used sockets don't count as idle, total stays <= 8
+  const polls = [];
+  for (let i = 0; i < 6; i++) polls.push(s.phone.request({ path: "/phone/v1/inbox?wait=2", headers: auth }));
+  await until(() => s.phone.open() >= 8, 3000, "8 sockets");
+  await sleep(250);
+  assert.ok(s.phone.open() <= 8, `open=${s.phone.open()}`);
+  const snap = s.svc.dialer.snapshot();
+  assert.equal(snap.length, 1);
+  assert.ok(snap[0].idle + snap[0].used + snap[0].pending <= 8);
+  const results = await Promise.all(polls);
+  assert.ok(results.every((r) => r.status === 200));
+  await until(() => s.phone.idle.length === 2, 3000, "back to 2 idle");
+});
+
+test("dead idle sockets are dropped and redialed", async (t) => {
+  const s = await setup(t);
+  await s.pair();
+  await until(() => s.phone.idle.length === 2, 3000, "2 idle");
+  s.phone.idle[0].destroy();
+  await until(() => s.phone.idle.length === 2, 3000, "redialed");
+});
+
+test("last_ip is recorded and dialed first after a restart (no sweep needed)", async (t) => {
+  const s = await setup(t);
+  const { res } = await s.pair();
+  const auth = authOf(res.json);
+  await s.svc.stop();
+  assert.equal(s.svc.status().devices[0].connected, false);
+  // a new service with an EMPTY sweep list: only last_ip:port can find the phone
+  const svc2 = makeService({ dataDir: s.dataDir, api: s.api, phonePort: s.phone.port, hosts: [], extraHosts: ["127.0.0.1"] });
+  t.after(() => svc2.stop());
+  const events = [];
+  svc2.on("status", (e) => events.push(e));
+  await svc2.start();
+  const hello = await s.phone.request({ path: "/phone/v1/hello", headers: auth });
+  assert.equal(hello.status, 200);
+  await until(() => events.some((e) => e.type === "connected"), 3000, "connected via last_ip");
+  assert.equal(svc2.status().devices[0].lastIp, "127.0.0.1");
+});
+
+test("a phone that appears later is found by the sweep on a network change", async (t) => {
+  const api = await fakeApi();
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "kotoba-phone-data-"));
+  const identity = await require("../src/phone/identity").loadOrCreate({ phoneDir: path.join(dataDir, "phone") });
+  const probe = net.createServer();
+  await new Promise((r) => probe.listen(0, "127.0.0.1", r));
+  const port = probe.address().port;
+  await new Promise((r) => probe.close(r)); // a free port nobody listens on yet
+  let ifaces = { wlan0: [{ address: "192.168.1.5", netmask: "255.255.255.0", family: "IPv4", internal: false }] };
+  const svc = makeService({ dataDir, api, phonePort: port, interfaces: () => ifaces });
+  svc.devices.pair("Pixel");
+  await svc.start();
+  await sleep(300); // initial sweep found nothing
+  const phone = await new Promise(async (resolve) => {
+    // start listening on that very port
+    const idle = [];
+    const server = net.createServer((raw) => {
+      const c = tls.connect({ socket: raw, rejectUnauthorized: false, checkServerIdentity: () => undefined });
+      c.on("error", () => {});
+      c.once("secureConnect", () => idle.push(c));
+    });
+    server.listen(port, "127.0.0.1", () => resolve({ server, idle }));
+  });
+  t.after(async () => {
+    await svc.stop();
+    for (const c of phone.idle) c.destroy();
+    await new Promise((r) => phone.server.close(r));
+    await api.close();
+  });
+  await sleep(250);
+  assert.equal(phone.idle.length, 0); // no trigger yet: sweeps are not periodic that fast
+  ifaces = { wlan0: [{ address: "192.168.7.5", netmask: "255.255.255.0", family: "IPv4", internal: false }] };
+  await until(() => phone.idle.length >= 1, 3000, "network-change sweep");
+  assert.ok(identity.fingerprint);
+});
+
+test("revoke drops every socket and stops dialing", async (t) => {
+  const s = await setup(t);
+  const { res } = await s.pair();
+  const { device_id } = res.json;
+  await until(() => s.phone.idle.length === 2, 3000, "2 idle");
+  const socks = [...s.phone.idle];
+  const closed = socks.map((x) => new Promise((r) => x.once("close", r)));
+  assert.equal(s.svc.revokeDevice(device_id), true);
+  await Promise.all(closed);
+  await sleep(100);
+  const n = s.phone.accepted();
+  await sleep(500);
+  assert.equal(s.phone.accepted(), n, "no further dials");
+  assert.deepEqual(s.svc.listDevices(), []);
+  assert.equal(s.svc.dialer.snapshot().length, 0);
+});
+
+test("inbox: long-poll returns on sendToPhone, ack removes, survives restart, revoke clears", async (t) => {
+  const s = await setup(t);
+  const { res } = await s.pair();
+  const auth = authOf(res.json);
+  const { device_id } = res.json;
+
+  // empty long-poll times out with []
+  const t0 = Date.now();
+  const empty = await s.phone.request({ path: "/phone/v1/inbox?wait=1", headers: auth });
+  assert.deepEqual(empty.json, { items: [] });
+  assert.ok(Date.now() - t0 >= 900);
+
+  // a waiting long-poll wakes immediately on send
+  const poll = s.phone.request({ path: "/phone/v1/inbox?wait=20", headers: auth });
+  await sleep(150);
+  const t1 = Date.now();
+  assert.deepEqual(await s.svc.sendToPhone(device_id, "e1"), { queued: true });
+  const got = await poll;
+  assert.ok(Date.now() - t1 < 1000);
+  assert.equal(got.json.items.length, 1);
+  const item = got.json.items[0];
+  assert.deepEqual({ ...item, id: undefined, queued_at: undefined }, { id: undefined, export_id: "e1", doc_id: "d1", title: "Moby Dick", format: "m4b", size_bytes: 4242, queued_at: undefined });
+  assert.ok(!Number.isNaN(Date.parse(item.queued_at)));
+  assert.ok(s.events.some((e) => e.type === "inbox" && e.deviceId === device_id && e.pending === 1));
+  assert.equal(fs.statSync(path.join(s.dataDir, "phone", "inbox.json")).mode & 0o777, 0o600);
+
+  // not acked yet: returns immediately again
+  assert.equal((await s.phone.request({ path: "/phone/v1/inbox?wait=20", headers: auth })).json.items.length, 1);
+  // bad ack bodies
+  assert.equal((await s.phone.request({ method: "POST", path: "/phone/v1/inbox/ack", headers: auth, body: JSON.stringify({ ids: "x" }) })).status, 400);
+  const ack = await s.phone.request({ method: "POST", path: "/phone/v1/inbox/ack", headers: auth, body: JSON.stringify({ ids: [item.id] }) });
+  assert.equal(ack.status, 204);
+  assert.deepEqual((await s.phone.request({ path: "/phone/v1/inbox?wait=0", headers: auth })).json, { items: [] });
+  // unauthenticated inbox access
+  assert.equal((await s.phone.request({ path: "/phone/v1/inbox?wait=0" })).status, 401);
+
+  // validation
+  await assert.rejects(s.svc.sendToPhone(device_id, "e2"), { code: "export_not_ready" });
+  await assert.rejects(s.svc.sendToPhone(device_id, "nope"), { code: "export_not_found" });
+  await assert.rejects(s.svc.sendToPhone(device_id, "synth1"), { code: "export_not_found" });
+  await assert.rejects(s.svc.sendToPhone(device_id, "../x"), { code: "export_not_found" });
+  await assert.rejects(s.svc.sendToPhone("nodevice", "e1"), { code: "device_not_found" });
+
+  // persisted across a restart; revoke clears it
+  await s.svc.sendToPhone(device_id, "e1");
+  await s.svc.sendToPhone(device_id, "e1"); // duplicate is a no-op
+  assert.equal(s.svc.inbox.list(device_id).length, 1);
+  await s.svc.stop();
+  const svc2 = makeService({ dataDir: s.dataDir, api: s.api, phonePort: s.phone.port });
+  t.after(() => svc2.stop());
+  assert.equal(svc2.inbox.list(device_id).length, 1);
+  svc2.revokeDevice(device_id);
+  assert.deepEqual(svc2.inbox.list(device_id), []);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(s.dataDir, "phone", "inbox.json"), "utf8")), {});
+});
+
+test("stop() closes every dialed socket and timer promptly, even mid long-poll", async (t) => {
+  const s = await setup(t);
+  const { res } = await s.pair();
+  const auth = authOf(res.json);
+  await until(() => s.phone.idle.length === 2, 3000, "2 idle");
+  const poll = s.phone.request({ path: "/phone/v1/inbox?wait=25", headers: auth }).catch(() => null);
+  await sleep(150);
+  const t0 = Date.now();
+  await s.svc.stop();
+  await until(() => s.phone.open() === 0, 2000, "all sockets closed");
+  assert.ok(Date.now() - t0 < 2000);
+  await poll;
+  const n = s.phone.accepted();
+  await sleep(300);
+  assert.equal(s.phone.accepted(), n, "no dialing after stop");
+  assert.equal(s.svc.running, false);
+});
+
+test("the desktop never listens: no listen() outside the fake phone and fake api", async (t) => {
+  const listened = [];
+  const orig = net.Server.prototype.listen;
+  net.Server.prototype.listen = function (...a) {
+    listened.push(this);
+    return orig.apply(this, a);
+  };
+  t.after(() => {
+    net.Server.prototype.listen = orig;
+  });
+  const s = await setup(t);
+  const allowed = new Set([s.api.server, s.phone.server]);
+  const { res } = await s.pair();
+  await s.phone.request({ path: "/phone/v1/hello", headers: authOf(res.json) });
+  await s.svc.sendToPhone(res.json.device_id, "e1");
+  await until(() => s.phone.idle.length === 2, 3000, "pool");
+  const stray = listened.filter((x) => !allowed.has(x));
+  assert.equal(stray.length, 0, "unexpected listen()");
+  assert.ok(listened.length >= 2);
+  assert.equal(s.svc.server.server.listening, false);
+});

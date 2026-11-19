@@ -2408,3 +2408,158 @@ body.is-resizing * {
 .app-sidebar-collapsed .chapter-nav-header {
   padding: 1.05rem 1rem 0.5rem 3.6rem;
 }
+
+/* ---- library view's docked player bar ---- */
+
+.library-player-dock {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  container: library-player / inline-size;
+}
+
+/* The dock sits outside `.reader-main`, so the container queries near the
+ * player-bar styles don't reach it. Mirror them: always stacked (the
+ * <=960px rules), and hide voice picker + volume when narrow (<=560px). */
+.library-player-dock .player-bar {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.library-player-dock .player-bar-center {
+  grid-column: 1 / -1;
+  order: -1;
+}
+
+@container library-player (max-width: 560px) {
+  .library-player-dock .player-bar-voice-picker,
+  .library-player-dock .player-bar-volume-slider {
+    display: none;
+  }
+}
+
+/* Keep the last library row clear of the fixed bar; the dock publishes its
+ * measured height as --library-player-h (see LibraryPlayer in App.tsx). */
+.has-library-player .sidebar-inner {
+  padding-bottom: var(--library-player-h, 72px);
+}
+
+/* PlayerBar's "Open in reader" variant of the cover + title block. */
+.player-bar-now-button {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* ---- "Downloads" tab (DownloadsTab.tsx -- audio stored on this computer) ---- */
+
+.downloads-total {
+  margin: 0 0.75rem 0.4rem;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.downloads-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 0.75rem 1rem;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.downloads-item {
+  display: flex;
+  gap: 0.6rem;
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.downloads-item.active {
+  border-color: var(--accent);
+}
+
+.downloads-cover {
+  flex: 0 0 36px;
+  width: 36px;
+}
+
+.downloads-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.downloads-title {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text);
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.downloads-title:hover {
+  color: var(--accent);
+}
+
+.downloads-meta,
+.downloads-note {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.downloads-note {
+  font-style: italic;
+}
+
+.downloads-error {
+  font-size: 0.75rem;
+  color: var(--danger);
+}
+
+.downloads-delete,
+.downloads-confirm button {
+  padding: 0.2rem 0.5rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.downloads-delete {
+  align-self: flex-start;
+  margin-top: 0.25rem;
+}
+
+.downloads-confirm {
+  margin-top: 0.25rem;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.downloads-confirm button {
+  margin-left: 0.3rem;
+}
+
+.downloads-confirm-yes {
+  color: var(--danger) !important;
+  border-color: var(--danger) !important;
+}

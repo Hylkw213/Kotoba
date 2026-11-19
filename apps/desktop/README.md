@@ -6,7 +6,9 @@ they stop. It uses no Docker (ADR 28): both run as native processes from
 a Python runtime the bundled `uv` builds on first run. See
 `docs/architecture/decisions/0025-electron-desktop-app.md` for why
 Electron, `0028-native-desktop-runtime.md` for why it's native, and
-`docs/native-desktop-plan.md` for the design.
+`docs/native-desktop-plan.md` for the design. ADR 31
+(`0031-keep-electron-tauri-is-a-separate-decision.md`) records why it stays
+Electron.
 
 ## Layout
 
@@ -109,15 +111,91 @@ Closing the window SIGTERMs both process groups and SIGKILLs them after
 ## Running it in dev mode
 
 ```sh
-(cd ../web && npm ci && npm run build)   # once, and after web changes
-npm start
+just dev-app        # from the repo root; Ctrl-C stops everything
 ```
 
-Unpackaged (or with `KOTOBA_DEV=1`), the app runs this checkout's Python
-source, symlinked into `runtime/dev-src/`, so Python edits apply on the
-next launch. It serves `apps/web/dist` and builds the runtime with the
-`uv` on your PATH. The runtime itself is the same one a packaged build
-uses.
+Every save applies by itself:
+
+- `apps/web/src/**`: Vite hot module reloading inside the app window, no
+  rebuild, no reload (about instantly).
+- `apps/api/app/**` and `packages/textpipe/textpipe/**`: `uvicorn --reload`
+  restarts the api (a second or two; the window keeps its page). A reload
+  drops open connections (the live SSE stream) after 1 s; the page
+  reconnects by itself.
+- `apps/desktop/main.js`, `preload.js`, `app-preload.js`, `splash.html`,
+  `src/*.js`: electronmon restarts the Electron main process, which stops
+  and restarts the api and engine too.
+- electronmon watches everything it can (user `patterns` in `package.json`
+  only add to its default `**/*`), so `patterns` there is negations only.
+  Watched: the main-process files it discovers via `require` (`main.js`,
+  `src/*.js`) plus the html/preload files. Ignored: `test/`,
+  `node_modules/`, `dist/`, `resources/`, `runtime/`, `build/`, `*.md`,
+  `package.json`, `package-lock.json`, `electron-builder.yml`, `.eslint*`.
+- The engine does **not** auto-reload, because a restart drops the loaded
+  model. Restart the app after changing `engines/**`.
+
+The script (`scripts/dev-app.sh`) starts Vite on `127.0.0.1:5173`, then
+runs `KOTOBA_DEV=1 KOTOBA_DEV_VITE=http://127.0.0.1:5173 npm run dev` here.
+With `KOTOBA_DEV_VITE` set, the `kotoba://app` scheme handler forwards
+non-api requests to Vite instead of serving `apps/web/dist`, and the
+renderer may additionally reach that one origin (HTTP and the HMR
+websocket). Dev mode runs this checkout's Python source, symlinked into
+`runtime/dev-src/`, and builds the runtime with the `uv` on your PATH; the
+runtime itself is the same one a packaged build uses.
+
+Without Vite (`npm start`, after `(cd ../web && npm ci && npm run build)`)
+it serves the prebuilt `apps/web/dist` and nothing reloads. `just
+install-app` is for testing the packaged app, not for day-to-day work.
+
+### DevTools and renderer log
+
+Release builds disable DevTools (Ctrl+Shift+I does nothing); Ctrl+R reload
+still works. Launch with `KOTOBA_DEVTOOLS=1` to enable them (dev mode always
+has them). Renderer console warnings/errors, renderer crashes, hangs and
+preload errors are appended to `renderer.log` in the app's logs dir (next to
+`api.log`/`engine.log`; rotated to `renderer.log.1` past 2 MB).
+
+### Screen overlay (Omarchy)
+
+Settings -> Reading defaults -> "Show text overlay on screen" (off by
+default, desktop app only) shows the sentence being read at the top of the
+screen over other apps. The renderer calls `kotobaDesktop.setOverlay`
+(`app-preload.js`), `main.js` validates it and `src/overlay.js` writes
+`$XDG_RUNTIME_DIR/kotoba/now-reading.json` (hidden again on quit). Drawing
+it is an Omarchy shell plugin: `scripts/install-omarchy-overlay.sh`, see
+`integrations/omarchy/kotoba.overlay/README.md`.
+
+## Phone companion
+
+The desktop never listens on a port. The phone companion (ADR 32, contract in
+`docs/phone-companion-plan.md`) works the other way round: the phone listens
+on TCP 47800-47803 while its app is open, and the main process (`src/phone/`)
+connects out to it, running a pinned self-signed TLS server and an allowlist
+`/api/*` proxy over each dialed socket. The service starts once the api is up
+and runs until the app quits; the Phone panel in the web app
+(`window.kotobaDesktop.phone`) is only for pairing, status, revoking and
+"send to phone". It finds paired phones by retrying their last address and by
+sweeping the local private subnets. State lives in `<userData>/phone/`
+(`identity.json`, `devices.json`, `inbox.json`, all 0600); deleting
+`identity.json` un-pairs every phone.
+
+To try it without Electron, against a running api socket:
+
+```sh
+node scripts/phone-dev-server.js --api-socket <api.sock> [--api-token <t>] --data-dir <dir>
+```
+
+It prints one JSON line, `{"uri":"kotoba-pair:?v=2&..."}`, logs status
+events to stderr and stops on SIGINT/SIGTERM.
+
+### Dev hooks (emulator testing, dev mode only)
+
+Ignored in a packaged app. `KOTOBA_PHONE_EXTRA_HOSTS=127.0.0.1[,host...]`
+adds hosts to the dialer's sweep, so an Android emulator reachable through
+`adb forward tcp:47800 tcp:47800` is found like a LAN phone. `kill -USR2
+<electron pid>` creates a pairing (same as the Phone panel) and logs
+`[phone] dev pairing uri: kotoba-pair:?...`, which can be pasted into the
+phone's "paste link" field.
 
 ## Tests
 

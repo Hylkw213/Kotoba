@@ -1,0 +1,72 @@
+import 'dart:async';
+
+import 'package:audio_session/audio_session.dart';
+import 'package:just_audio/just_audio.dart';
+
+enum BackendState { idle, loading, ready, completed }
+
+/// The audio engine behind the player. Tests substitute a fake so no
+/// platform channel is needed.
+abstract class AudioBackend {
+  Stream<Duration> get positionStream;
+  Stream<bool> get playingStream;
+  Stream<BackendState> get stateStream;
+
+  /// Loads a local file; returns its duration when known.
+  Future<Duration?> load(String path);
+  Future<void> play();
+  Future<void> pause();
+  Future<void> seek(Duration position);
+  Future<void> setSpeed(double speed);
+  Future<void> setVolume(double volume);
+  Future<void> dispose();
+}
+
+/// [AudioBackend] on `just_audio` (ExoPlayer).
+class JustAudioBackend implements AudioBackend {
+  JustAudioBackend() : _p = AudioPlayer();
+  final AudioPlayer _p;
+
+  @override
+  Stream<Duration> get positionStream => _p.positionStream;
+  @override
+  Stream<bool> get playingStream => _p.playingStream;
+  @override
+  Stream<BackendState> get stateStream => _p.playerStateStream.map((s) {
+    switch (s.processingState) {
+      case ProcessingState.idle:
+        return BackendState.idle;
+      case ProcessingState.loading:
+      case ProcessingState.buffering:
+        return BackendState.loading;
+      case ProcessingState.ready:
+        return BackendState.ready;
+      case ProcessingState.completed:
+        return BackendState.completed;
+    }
+  });
+
+  @override
+  Future<Duration?> load(String path) async {
+    try {
+      // Spoken word: duck/pause for other audio, pause when headphones go away.
+      final session = await AudioSession.instance;
+      await session.configure(const AudioSessionConfiguration.speech());
+    } catch (_) {}
+    return _p.setFilePath(path);
+  }
+
+  // just_audio's play() completes only when playback ends; never await it.
+  @override
+  Future<void> play() async => unawaited(_p.play());
+  @override
+  Future<void> pause() => _p.pause();
+  @override
+  Future<void> seek(Duration position) => _p.seek(position);
+  @override
+  Future<void> setSpeed(double speed) => _p.setSpeed(speed);
+  @override
+  Future<void> setVolume(double volume) => _p.setVolume(volume);
+  @override
+  Future<void> dispose() => _p.dispose();
+}

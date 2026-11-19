@@ -636,7 +636,7 @@ describe("SettingsDialog", () => {
     });
     const tabs = Array.from(container.querySelectorAll('[role="tab"]')).map((t) => t.textContent);
     // No engine supports voice management in the fixture -> no Voices tab.
-    expect(tabs).toEqual(["Performance", "Library", "Reading defaults", "Text cleanup"]);
+    expect(tabs).toEqual(["Performance", "Library", "Reading defaults", "Text cleanup", "Storage"]);
     expect(container.querySelector("#settings-default-speed")).toBeNull();
 
     await selectCategory("Reading defaults");
@@ -700,5 +700,51 @@ describe("SettingsDialog", () => {
     });
     await selectCategory("Text cleanup");
     expect(container.querySelector<HTMLInputElement>("#settings-skip-credits")!.checked).toBe(false);
+  });
+
+  describe("Storage category", () => {
+    const input = () => document.querySelector<HTMLInputElement>("#settings-retention-days")!;
+    const keep = () => document.querySelector<HTMLInputElement>("#settings-keep-audio")!;
+
+    it("defaults to not keeping, 7 days, and saves the toggle", async () => {
+      await act(async () => {
+        root.render(<SettingsDialog onClose={() => {}} />);
+      });
+      await selectCategory("Storage");
+      expect(keep().checked).toBe(false);
+      expect(input().value).toBe("7");
+      expect(input().disabled).toBe(false);
+      await act(async () => {
+        keep().click();
+      });
+      expect(state.saveSettings).toHaveBeenCalledWith({ keep_synthesized_audio: true });
+    });
+
+    it("disables the days input while keeping", async () => {
+      state.settings = { ...baseSettings(), keep_synthesized_audio: true, audio_retention_days: 30 };
+      await act(async () => {
+        root.render(<SettingsDialog onClose={() => {}} />);
+      });
+      await selectCategory("Storage");
+      expect(input().disabled).toBe(true);
+      expect(input().value).toBe("30");
+    });
+
+    it("clamps days to 1-365 and saves on blur", async () => {
+      await act(async () => {
+        root.render(<SettingsDialog onClose={() => {}} />);
+      });
+      await selectCategory("Storage");
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      await act(async () => {
+        input().focus();
+        setter.call(input(), "9999");
+        input().dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => {
+        input().blur();
+      });
+      expect(state.saveSettings).toHaveBeenCalledWith({ audio_retention_days: 365 });
+    });
   });
 });

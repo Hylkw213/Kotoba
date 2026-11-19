@@ -25,6 +25,7 @@ from fastapi import APIRouter, HTTPException, Request
 from app import config
 from app.models import Settings, SettingsUpdate, normalize_gpu_mode
 from app.services import library_scan
+from app.services.events import GLOBAL_TOPIC
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -43,6 +44,8 @@ def _row_to_settings(row: aiosqlite.Row) -> Settings:
         library_folder_path=row["library_folder_path"],
         default_ephemeral=bool(row["default_ephemeral"]),
         skip_credits=bool(row["skip_credits"]),
+        keep_synthesized_audio=bool(row["keep_synthesized_audio"]),
+        audio_retention_days=row["audio_retention_days"],
     )
 
 
@@ -86,7 +89,7 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         try:
             voices = await engines_mgr.voices(target_engine_id)
         except KeyError:
-            raise HTTPException(400, f"unknown engine {target_engine_id!r}")
+            raise HTTPException(400, f"unknown engine {target_engine_id!r}") from None
         # An unreachable engine reports an empty voice list (see
         # `EngineManager._fetch_status`) -- same permissive fallback
         # `update_document_settings` uses, since we can't validate a voice
@@ -108,6 +111,8 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         "vram_reserve_mb",
         "default_ephemeral",
         "skip_credits",
+        "keep_synthesized_audio",
+        "audio_retention_days",
     ):
         value = getattr(update, name)
         if value is not None:
@@ -131,7 +136,7 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
             try:
                 library_scan.resolve_library_path(update.library_folder_path, config.get_host_home_dir())
             except library_scan.LibraryScanError as exc:
-                raise HTTPException(400, exc.detail)
+                raise HTTPException(400, exc.detail) from None
             fields["library_folder_path"] = update.library_folder_path
 
     if fields:
@@ -161,6 +166,10 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
     # narrowing the reserve to force pressure) doesn't have to wait one out.
     if update.vram_reserve_mb is not None:
         engines_mgr.set_vram_reserve_mb(update.vram_reserve_mb)
+
+    # Retention changes shift every Downloads row's expiry: tell clients.
+    if update.keep_synthesized_audio is not None or update.audio_retention_days is not None:
+        await request.app.state.bus.publish(GLOBAL_TOPIC, "storage.changed", {"reason": "settings"})
 
     row = await _fetch_row(db)
     return _row_to_settings(row)

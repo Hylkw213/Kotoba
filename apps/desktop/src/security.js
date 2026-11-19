@@ -43,11 +43,24 @@ function splashFileUrl(splashPath) {
   return pathToFileURL(splashPath).href;
 }
 
+function isDevServerUrl(url, devServer) {
+  try {
+    const u = new URL(url);
+    const d = new URL(devServer);
+    return (u.protocol === "http:" || u.protocol === "ws:") && u.host === d.host;
+  } catch {
+    return false;
+  }
+}
+
 // Which URLs the app window's renderer may request at all (ADR 0030):
 // its own kotoba://app origin, in-memory blob:/data: URLs (audio via
 // MediaSource, generated downloads) and DevTools. Everything else -- any
 // http(s), file:, ws: -- is cancelled in session.webRequest.onBeforeRequest.
-function isAllowedRendererRequest(url, appUrl = "kotoba://app") {
+// Dev mode with a Vite server passes `devServer` (its origin) to also allow
+// http:/ws: to exactly that origin (HMR websocket, direct asset fetches).
+function isAllowedRendererRequest(url, appUrl = "kotoba://app", { devServer } = {}) {
+  if (devServer && isDevServerUrl(url, devServer)) return true;
   return url === appUrl || url.startsWith(`${appUrl}/`) || url.startsWith("blob:") || url.startsWith("data:") || url.startsWith("devtools://") || url.startsWith("chrome-devtools://");
 }
 

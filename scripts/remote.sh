@@ -55,7 +55,10 @@ if command -v rsync >/dev/null && ssh_server "command -v rsync >/dev/null"; then
     # every directory level; --delete keeps the mirror exact (a file
     # removed here disappears there). .git itself is included so
     # `git describe`/blame work on the server too.
-    rsync -a --delete --filter=':- .gitignore' --info=stats1 ./ "$SERVER:$DEV_DIR/" | grep -E '^(Number of (regular files transferred|deleted files)|Total transferred)' || true
+    # Capture the output so a failed rsync aborts (set -e) instead of
+    # being hidden behind the grep filter.
+    rsync_out=$(rsync -a --delete --filter=':- .gitignore' --info=stats1 ./ "$SERVER:$DEV_DIR/")
+    grep -E '^(Number of (regular files transferred|deleted files)|Total transferred)' <<<"$rsync_out" || true
 else
     # No rsync on one side: tar the same file set over ssh. Can't delete
     # stale files on the server this way -- install rsync there

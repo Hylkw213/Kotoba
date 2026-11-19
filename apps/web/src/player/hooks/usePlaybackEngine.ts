@@ -249,9 +249,13 @@ export function usePlaybackEngine(rt: PlayerRuntime): void {
       ensurePrefetcherForSettings(rt, doc);
     }
 
-    return () => {
-      highlighter.stop();
-    };
+    // No cleanup here on purpose: this effect re-runs whenever `text` or the
+    // chunk count changes identity (e.g. the doc is re-opened while mounted,
+    // as StrictMode's doubled open-document effect does), but the guard at
+    // the top then skips the rebuild -- a cleanup that stopped the
+    // Highlighter would leave it dead for the engine that is kept. The
+    // Highlighter is stopped where it is replaced (above) and in
+    // `usePlayerTeardown`.
     // Re-run only when a *different* document becomes ready; everything
     // else is read live through the store.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -280,6 +284,17 @@ export function usePlayerTeardown(rt: PlayerRuntime): void {
       rt.prefetcher?.destroy();
       rt.engine?.destroy();
       decodedChunks.setOnEvict(undefined);
+      // Forget the destroyed objects: the setup effect skips when
+      // `rt.docId === doc.id && rt.engine`, so under StrictMode's simulated
+      // unmount/remount (and Fast Refresh) it would otherwise keep a dead
+      // engine + Prefetcher forever -- nothing is ever fetched, and Play
+      // shows "Buffering" indefinitely.
+      rt.highlighter = null;
+      rt.prefetcher = null;
+      rt.engine = null;
+      rt.docId = null;
+      rt.lastSettingsKey = null;
+      rt.lastPlayheadChunk = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

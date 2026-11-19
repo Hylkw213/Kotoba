@@ -27,4 +27,4 @@ async def sync_library(request: Request) -> library_sync.LibrarySyncResult:
     try:
         return await library_sync.sync_library(request.app)
     except library_scan.LibraryScanError as exc:
-        raise HTTPException(400, exc.detail)
+        raise HTTPException(400, exc.detail) from None

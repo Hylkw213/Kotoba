@@ -13,6 +13,81 @@ export interface KotobaDesktopBridge {
    * (or the main process rejected the choice, e.g. outside the home
    * folder -- see `apps/desktop/main.js`'s handler). */
   pickFolder(defaultPath?: string): Promise<string | null>;
+  /** Shows/hides the on-screen text overlay (an Omarchy shell plugin, see
+   * `integrations/omarchy/kotoba.overlay`). Optional so a newer web build
+   * still runs inside an older desktop shell that lacks it. */
+  setOverlay?(state: OverlayState): void;
+  /** Phone-companion bridge (see docs/phone-companion-plan.md). Optional
+   * so a newer web build still runs inside an older desktop shell. */
+  phone?: PhoneBridge;
+}
+
+export interface PhonePairing {
+  uri: string;
+  /** PNG data URL of the QR code. */
+  qrDataUrl: string;
+  /** Epoch milliseconds. */
+  expiresAt: number;
+}
+
+/** A paired phone, as returned by `listDevices()` and the `paired` event. */
+export interface PhoneDevice {
+  id: string;
+  name: string;
+  /** Epoch milliseconds. */
+  pairedAt: number;
+  /** Epoch milliseconds, or null if never reached. */
+  lastSeenAt: number | null;
+  connected: boolean;
+  lastIp?: string | null;
+}
+
+/** A paired phone's live status, as returned by `status()`. */
+export interface PhoneDeviceStatus {
+  id: string;
+  name: string;
+  connected: boolean;
+  /** Epoch milliseconds, or null if never reached. */
+  lastSeenAt: number | null;
+  lastIp: string | null;
+  /** Epoch milliseconds. */
+  pairedAt: number;
+}
+
+export type PhoneStatusEvent =
+  | { type: "connected"; deviceId: string }
+  | { type: "disconnected"; deviceId: string }
+  | { type: "paired"; device?: PhoneDevice }
+  | { type: "searching"; active: boolean }
+  | { type: "inbox"; deviceId: string; pending: number }
+  | { type: "error"; code?: string; message?: string };
+
+/** The desktop dials out to the phone (no start/stop: connections happen
+ * whenever Kotoba runs and a phone is paired). */
+export interface PhoneBridge {
+  createPairing(): Promise<PhonePairing>;
+  cancelPairing(): Promise<void> | void;
+  listDevices(): Promise<PhoneDevice[]>;
+  revokeDevice(id: string): Promise<boolean>;
+  status(): Promise<{ devices: PhoneDeviceStatus[]; searching: boolean }>;
+  /** Queues an export for the phone; delivered as soon as it is connected. */
+  sendToPhone(deviceId: string, exportId: string): Promise<{ queued: true }>;
+  /** Returns an unsubscribe function. */
+  onStatus(cb: (event: PhoneStatusEvent) => void): () => void;
+}
+
+export interface OverlayState {
+  visible: boolean;
+  /** The sentence being read. */
+  text: string;
+  /** Short label, the document title. */
+  title: string;
+  /** The sentence before the current one ("" if none). */
+  prev: string;
+  /** Char offsets of the word being spoken within `text` ([start, end)),
+   * or -1/-1 when unknown. */
+  wordStart: number;
+  wordEnd: number;
 }
 
 declare global {
@@ -25,4 +100,10 @@ declare global {
  * the text input for a native folder-picker button. */
 export function getDesktopBridge(): KotobaDesktopBridge | undefined {
   return window.kotobaDesktop;
+}
+
+/** The phone bridge, or `null` outside the desktop app (or in an older
+ * shell without it) -- the Phone entry renders only when non-null. */
+export function phoneBridge(): PhoneBridge | null {
+  return window.kotobaDesktop?.phone ?? null;
 }

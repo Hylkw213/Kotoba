@@ -17,6 +17,7 @@ import type {
   Document,
   DocumentSettingsUpdate,
   DocumentText,
+  DocPositionEvent,
   Engine,
   EngineStatusEvent,
   ExtractDoneEvent,
@@ -73,6 +74,21 @@ export function chapterIdForSentence(text: DocumentText, sentenceId: string | nu
  * it's leaving *after* the store has moved on, which would 404 against a
  * document that no longer exists. */
 const discardedIds = new Set<string>();
+
+/** The last position THIS client wrote. The api broadcasts `doc.position`
+ * for every save including ours, so an event equal to this is our own echo
+ * and must never move the playhead. */
+let lastOwnPositionWrite: { docId: string; sentenceId: string | null; offsetS: number } | null = null;
+
+export function isOwnPositionWrite(docId: string, sentenceId: string | null, offsetS: number): boolean {
+  const w = lastOwnPositionWrite;
+  return !!w && w.docId === docId && w.sentenceId === sentenceId && Math.abs(w.offsetS - offsetS) < 1e-6;
+}
+
+/** Test hook: forget the last own write. */
+export function resetOwnPositionWrite(): void {
+  lastOwnPositionWrite = null;
+}
 
 export interface ReaderState {
   documents: Document[];
@@ -204,6 +220,16 @@ export interface ReaderState {
    * document is already correct) fixes that the moment the real event
    * arrives. */
   onCoverReady: (docId: string) => void;
+  /** `doc.position` -- another client (the phone) moved a document's
+   * reading position. Patches that doc's list entry (the library card's
+   * "N% read") and, if it is the open document, `currentDoc` (the player
+   * bar's idle "resume" display), and publishes the event as
+   * `lastDocPositionEvent`; `usePositionPersistence` re-primes the paused
+   * engine from that (skipping this client's own echoes, see
+   * `isOwnPositionWrite`). */
+  onDocPosition: (evt: DocPositionEvent) => void;
+  /** The latest `doc.position` event (identity changes per event). */
+  lastDocPositionEvent: DocPositionEvent | null;
   loadEngines: () => Promise<void>;
   applyEngineStatus: (evt: EngineStatusEvent) => void;
 
@@ -298,12 +324,17 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     set({ docLoading: true, error: null, currentDocId: id, currentDoc: null, text: null, chunks: [] });
     try {
       const doc = await api.getDocument(id);
+      // Stale-response guard: the user may have clicked another document (or
+      // closed this one) while we awaited; a late reply must not overwrite
+      // the store that now belongs to the newer `currentDocId`.
+      if (get().currentDocId !== id) return;
       set({ currentDoc: doc });
       if (doc.status === "ready") {
         const [text, chunksResp] = await Promise.all([
           api.getDocumentText(id),
           api.getDocumentChunks(id),
         ]);
+        if (get().currentDocId !== id) return; // superseded while fetching text/chunks
         set({
           text,
           chunks: chunksResp.chunks,
@@ -322,6 +353,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
         set({ docLoading: false });
       }
     } catch (err) {
+      if (get().currentDocId !== id) return; // a superseded open's failure is irrelevant
       set({ error: String(err), docLoading: false });
     }
   },
@@ -445,6 +477,11 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     opts?: { keepalive?: boolean },
   ) => {
     if (discardedIds.has(id)) return;
+    lastOwnPositionWrite = {
+      docId: id,
+      sentenceId: update.position_sentence_id,
+      offsetS: update.position_offset_s,
+    };
     const doc = await api.updateDocumentPosition(id, update, opts);
     set((s) => ({
       // Same guard `updateDocumentSettingsById` uses: a save for a document
@@ -534,6 +571,35 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   onCoverReady: (docId: string) => {
     set((s) => ({
       documents: s.documents.map((d) => (d.id === docId ? { ...d, has_cover: true } : d)),
+    }));
+  },
+
+  lastDocPositionEvent: null,
+
+  onDocPosition: (evt: DocPositionEvent) => {
+    set((s) => ({
+      lastDocPositionEvent: evt,
+      currentDoc:
+        s.currentDoc && s.currentDoc.id === evt.doc_id
+          ? {
+              ...s.currentDoc,
+              position_sentence_id: evt.position_sentence_id,
+              position_offset_s: evt.position_offset_s,
+              reading_progress: evt.reading_progress,
+              finished: evt.finished,
+            }
+          : s.currentDoc,
+      documents: s.documents.map((d) =>
+        d.id === evt.doc_id
+          ? {
+              ...d,
+              position_sentence_id: evt.position_sentence_id,
+              position_offset_s: evt.position_offset_s,
+              reading_progress: evt.reading_progress,
+              finished: evt.finished,
+            }
+          : d,
+      ),
     }));
   },
 

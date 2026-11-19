@@ -4,6 +4,8 @@
 //
 //   kotoba://app/api/*   -> proxied over the api's unix socket (token added)
 //   kotoba://app/<other> -> a static file from the web build, SPA fallback
+//                           (dev mode with a Vite server: forwarded to it, so
+//                           the page gets hot module reloading)
 //
 // The renderer never sees the token or the socket, and nothing listens on
 // a TCP port.
@@ -137,6 +139,45 @@ function proxyToSocket(request, { socketPath, token, url, httpRequest = http.req
   });
 }
 
+// Forwards a non-api request to the Vite dev server (`devServer` is its
+// origin, e.g. http://127.0.0.1:5173) and streams the answer back, so module
+// requests and HMR-updated files come straight from Vite. Not used by
+// release builds.
+function proxyToDevServer(request, { devServer, url, httpRequest = http.request }) {
+  return new Promise((resolve) => {
+    const target = new URL(devServer);
+    const headers = {};
+    const entries = typeof request.headers.entries === "function" ? [...request.headers.entries()] : Object.entries(request.headers);
+    for (const [k, v] of entries) {
+      const key = k.toLowerCase();
+      if (DROP_REQUEST.has(key) || key.startsWith("sec-fetch-") || key.startsWith("sec-ch-")) continue;
+      headers[key] = v;
+    }
+    headers.host = target.host;
+    headers["accept-encoding"] = "identity";
+    const req = httpRequest({ hostname: target.hostname, port: target.port, method: request.method, path: url.pathname + url.search, headers });
+    const fail = (err) => resolve(new Response(`Vite dev server unreachable: ${err.message}`, { status: 502, headers: { "content-type": "text/plain" } }));
+    req.on("error", fail);
+    req.on("response", (res) => {
+      const nullBody = request.method === "HEAD" || [101, 204, 205, 304].includes(res.statusCode);
+      if (nullBody) res.resume();
+      resolve(
+        new Response(nullBody ? null : Readable.toWeb(res), {
+          status: res.statusCode,
+          statusText: res.statusMessage,
+          headers: responseHeadersToForward(res.headers),
+        }),
+      );
+    });
+    if (request.signal) {
+      const abort = () => req.destroy();
+      if (request.signal.aborted) abort();
+      else request.signal.addEventListener("abort", abort, { once: true });
+    }
+    req.end();
+  });
+}
+
 async function serveStatic(request, { distDir, url }) {
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response("Method not allowed", { status: 405, headers: { allow: "GET, HEAD" } });
@@ -156,7 +197,9 @@ async function serveStatic(request, { distDir, url }) {
 }
 
 // protocol.handle("kotoba", (request) => handleRequest(request, opts))
-async function handleRequest(request, { socketPath, token, distDir, httpRequest }) {
+// `devServer` (dev mode only) sends everything but /api/* to Vite instead of
+// `distDir`.
+async function handleRequest(request, { socketPath, token, distDir, httpRequest, devServer }) {
   let url;
   try {
     url = new URL(request.url);
@@ -167,6 +210,7 @@ async function handleRequest(request, { socketPath, token, distDir, httpRequest 
   if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
     return proxyToSocket(request, { socketPath, token, url, httpRequest });
   }
+  if (devServer) return proxyToDevServer(request, { devServer, url, httpRequest });
   return serveStatic(request, { distDir, url });
 }
 
@@ -187,4 +231,4 @@ function getOverSocket(socketPath, urlPath, { timeoutMs = 2000, httpRequest = ht
   });
 }
 
-module.exports = { SCHEME, APP_ORIGIN, UPSTREAM_HOST, buildUpstreamRequest, responseHeadersToForward, chooseStaticFile, contentTypeFor, handleRequest, getOverSocket };
+module.exports = { SCHEME, APP_ORIGIN, UPSTREAM_HOST, buildUpstreamRequest, responseHeadersToForward, chooseStaticFile, contentTypeFor, proxyToDevServer, handleRequest, getOverSocket };

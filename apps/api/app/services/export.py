@@ -67,7 +67,7 @@ import aiosqlite
 import httpx
 
 from app.config import get_docs_dir
-from app.services import audio_store, chunk_store, timings
+from app.services import audio_retention, audio_store, chunk_pause, chunk_store, shutdown, timings
 from app.services.engines import EngineManager
 from app.services.events import EventBus
 from app.services.progress import ProgressTracker
@@ -113,6 +113,20 @@ _EXPECTED_S_PER_CHAR = (GUARD_MIN_S_PER_CHAR + GUARD_MAX_S_PER_CHAR) / 2
 # since a cancel request arrives on its own, unrelated request.
 _RUNNING_EXPORTS: dict[str, asyncio.Task] = {}
 
+# Job ids whose cancellation was explicitly requested by the user (via
+# `cancel_export`). `_run_export`'s CancelledError handler uses this to tell
+# a user cancel (terminal `cancelled`) from a shutdown cancel (lifespan
+# cancelling background tasks), which leaves the job `pending` so
+# `resume_interrupted_exports` restarts it on the next startup.
+_USER_CANCELLED: set[str] = set()
+
+INTERRUPTED_MESSAGE = "interrupted when Kotoba closed; resumes on next start"
+
+
+def timeline_path_for(export_path: Path) -> Path:
+    """Sidecar `<export file>.timeline.json` (e.g. `exp-x.m4b.timeline.json`)."""
+    return export_path.with_name(export_path.name + ".timeline.json")
+
 
 def _estimate_chunk_duration_s(chunk: dict[str, Any]) -> float:
     return max(0.05, len(chunk.get("normalized_text", "")) * _EXPECTED_S_PER_CHAR)
@@ -134,6 +148,7 @@ def cancel_export(job_id: str) -> bool:
     task = _RUNNING_EXPORTS.get(job_id)
     if task is None or task.done():
         return False
+    _USER_CANCELLED.add(job_id)
     task.cancel()
     return True
 
@@ -300,6 +315,7 @@ async def create_export(
     `services.background.track_background`, so the app lifespan can cancel
     it on shutdown). Returns the new job's id immediately — callers poll
     `GET /api/jobs/{id}` or listen for `export.*` on the doc's SSE topic."""
+    await audio_retention.touch(db, doc_id)
     job_id = f"job-{uuid.uuid4().hex[:12]}"
     params_json = json.dumps(
         {
@@ -317,6 +333,36 @@ async def create_export(
     )
     await db.commit()
 
+    _spawn_export(
+        db=db,
+        bus=bus,
+        engines=engines,
+        background_tasks=background_tasks,
+        doc_id=doc_id,
+        job_id=job_id,
+        fmt=fmt,
+        engine_id=engine_id,
+        voice_id=voice_id,
+        speed=speed,
+        include_skippable=include_skippable,
+    )
+    return job_id
+
+
+def _spawn_export(
+    *,
+    db: aiosqlite.Connection,
+    bus: EventBus,
+    engines: EngineManager,
+    background_tasks: set,
+    doc_id: str,
+    job_id: str,
+    fmt: str,
+    engine_id: str,
+    voice_id: str,
+    speed: float,
+    include_skippable: bool,
+) -> asyncio.Task:
     task = asyncio.create_task(
         _run_export(
             db=db,
@@ -334,8 +380,57 @@ async def create_export(
     background_tasks.add(task)
     task.add_done_callback(background_tasks.discard)
     _RUNNING_EXPORTS[job_id] = task
-    task.add_done_callback(lambda _t, jid=job_id: _RUNNING_EXPORTS.pop(jid, None))
-    return job_id
+
+    def _cleanup(_t: asyncio.Task, jid: str = job_id) -> None:
+        _RUNNING_EXPORTS.pop(jid, None)
+        _USER_CANCELLED.discard(jid)
+
+    task.add_done_callback(_cleanup)
+    return task
+
+
+async def resume_interrupted_exports(
+    *,
+    db: aiosqlite.Connection,
+    bus: EventBus,
+    engines: EngineManager,
+    background_tasks: set,
+) -> int:
+    """Startup: restarts export jobs a previous process left unfinished --
+    `pending` (shutdown-cancelled, see `_run_export`) or `running` (hard
+    crash / SIGKILL; nothing in this fresh process can be running yet) --
+    under the SAME job id and params, so watchers keep following them.
+    Already-synthesized chunk audio is reused by the export plan. Returns
+    the number resumed."""
+    cur = await db.execute(
+        "SELECT id, doc_id, params_json FROM jobs WHERE kind = 'export' AND status IN ('pending', 'running')"
+    )
+    rows = await cur.fetchall()
+    resumed = 0
+    for row in rows:
+        if row["id"] in _RUNNING_EXPORTS:
+            continue
+        try:
+            params = json.loads(row["params_json"] or "{}")
+            fmt = params["format"]
+            engine_id = params["engine_id"]
+            voice_id = params["voice_id"]
+            speed = float(params["speed"])
+            include_skippable = bool(params.get("include_skippable", False))
+        except (ValueError, KeyError, TypeError):
+            await _update_job(
+                db, row["id"], status="failed",
+                message="could not resume: missing export parameters", finished_at=_now_iso(),
+            )
+            continue
+        await _update_job(db, row["id"], status="running", message="resuming")
+        _spawn_export(
+            db=db, bus=bus, engines=engines, background_tasks=background_tasks,
+            doc_id=row["doc_id"], job_id=row["id"], fmt=fmt, engine_id=engine_id,
+            voice_id=voice_id, speed=speed, include_skippable=include_skippable,
+        )
+        resumed += 1
+    return resumed
 
 
 # -- the export job itself ---------------------------------------------------
@@ -493,6 +588,17 @@ async def _run_export(
             {"job_id": job_id, "result_path": str(out_path), "duration_s": round(total_ms / 1000, 2)},
         )
     except asyncio.CancelledError:
+        if job_id not in _USER_CANCELLED:
+            # Shutdown (lifespan cancelling background tasks), not the user:
+            # leave the job resumable. `pending` is non-terminal everywhere
+            # (web/desktop/phone) and `resume_interrupted_exports` picks it
+            # up on the next start with the same id.
+            logger.info("export %s interrupted by shutdown (doc %s)", job_id, doc_id)
+            try:
+                await _update_job(db, job_id, status="pending", message=INTERRUPTED_MESSAGE)
+            except Exception:  # noqa: BLE001 - db may already be closing; startup recovers 'running' rows too
+                logger.warning("could not mark export %s interrupted", job_id, exc_info=True)
+            raise
         logger.info("export %s cancelled for doc %s", job_id, doc_id)
         if tracker is not None:
             # `tracker.unit_label` (not a hardcoded "chunks") because a
@@ -524,6 +630,15 @@ async def _run_export(
         )
         raise
     except Exception as exc:  # noqa: BLE001 - surface any failure on the job/SSE
+        if shutdown.is_shutting_down() and job_id not in _USER_CANCELLED:
+            # A failure while the app is going down (e.g. ffmpeg killed by
+            # the same signal) is an interruption, not a real failure.
+            logger.info("export %s interrupted during shutdown (%s)", job_id, exc)
+            try:
+                await _update_job(db, job_id, status="pending", message=INTERRUPTED_MESSAGE)
+            except Exception:  # noqa: BLE001
+                logger.warning("could not mark export %s interrupted", job_id, exc_info=True)
+            return
         logger.exception("export failed for doc %s", doc_id)
         snapshot = None
         if tracker is not None:
@@ -552,7 +667,11 @@ async def _synthesize_at_native_speed(
     chunk_id = chunk["id"]
     try:
         await audio_store.set_status(db, doc_id, chunk_id, engine_id, voice_id, speed, "synthesizing")
-        synth = await engines.synthesize(engine_id, chunk["normalized_text"], voice_id, speed)
+        silent = not audio_store.has_speakable_text(chunk["normalized_text"])
+        if silent:  # e.g. a `* * *` scene break: never sent to the engine
+            synth = audio_store.silent_synth()
+        else:
+            synth = await engines.synthesize(engine_id, chunk["normalized_text"], voice_id, speed)
         words, timing_source_out = timings.compute_words(
             chunk_text=chunk["text"],
             chunk_normalized_text=chunk["normalized_text"],
@@ -560,6 +679,8 @@ async def _synthesize_at_native_speed(
             engine_timing_source=synth.timing_source,
             duration_s=synth.duration_s,
         )
+        if silent:
+            words = []
         degraded = synth.meta.degraded or _is_degraded(chunk["normalized_text"], synth.duration_s)
         opath = await audio_store.write(
             doc_id=doc_id, chunk_id=chunk_id, engine_id=engine_id, voice_id=voice_id, speed=speed,
@@ -581,18 +702,20 @@ async def _run_ffmpeg(args: list[str]) -> None:
     proc = await asyncio.create_subprocess_exec(
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        start_new_session=True,  # survive the api group SIGTERM; see shutdown.py
     )
     try:
         _, stderr = await proc.communicate()
-    except asyncio.CancelledError:
-        # A cancelled export (see `cancel_export`) can land here mid-encode
-        # -- don't leave the ffmpeg child running past the job that started
-        # it. `tempfile.TemporaryDirectory`'s own cleanup (in `_assemble`)
-        # still removes the tmp WAV/concat files as this exception unwinds.
-        proc.kill()
-        raise
+    finally:
+        # Any abnormal exit (cancellation, other exception) must not leave
+        # the child running or unreaped. `TemporaryDirectory` cleanup in
+        # `_assemble` still removes the tmp WAV/concat files.
+        await _kill_and_reap(proc)
     if proc.returncode != 0:
         raise RuntimeError(f"ffmpeg failed (exit {proc.returncode}): {stderr.decode(errors='replace')}")
+
+
+_kill_and_reap = shutdown.kill_and_reap
 
 
 class _FfmpegProgressParser:
@@ -676,13 +799,14 @@ async def _run_ffmpeg_encode(
     and only returns after the process exits, which is exactly the
     "invisible until done" behavior being fixed here.
 
-    Cancel semantics match `_run_ffmpeg`: a `CancelledError` raised while
-    awaiting (including from inside `on_progress`, e.g. a slow DB write)
-    kills the ffmpeg child before re-raising.
+    Any exit other than normal completion (cancellation, or an exception
+    from `on_progress` such as a failed DB write) kills and reaps the ffmpeg
+    child before propagating.
     """
     proc = await asyncio.create_subprocess_exec(
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args, "-progress", "pipe:1", "-nostats",
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        start_new_session=True,  # survive the api group SIGTERM; see shutdown.py
     )
     assert proc.stdout is not None and proc.stderr is not None
 
@@ -698,10 +822,11 @@ async def _run_ffmpeg_encode(
 
     try:
         _, stderr = await asyncio.gather(_drain_progress(), proc.stderr.read())
-    except asyncio.CancelledError:
-        proc.kill()
-        raise
-    await proc.wait()
+        await proc.wait()
+    finally:
+        # on_progress raising, cancellation, anything: don't leave ffmpeg
+        # blocked on a full stdout pipe, and always reap it.
+        await _kill_and_reap(proc)
     if proc.returncode != 0:
         raise RuntimeError(f"ffmpeg failed (exit {proc.returncode}): {stderr.decode(errors='replace')}")
 
@@ -710,8 +835,12 @@ async def _ffprobe_duration(path: Path) -> float | None:
     proc = await asyncio.create_subprocess_exec(
         "ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(path),
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        start_new_session=True,  # survive the api group SIGTERM; see shutdown.py
     )
-    out, _ = await proc.communicate()
+    try:
+        out, _ = await proc.communicate()
+    finally:
+        await _kill_and_reap(proc)
     if proc.returncode != 0:
         return None
     try:
@@ -720,8 +849,10 @@ async def _ffprobe_duration(path: Path) -> float | None:
         return None
 
 
-async def _decode_opus_to_wav(src: Path, dst: Path) -> None:
-    await _run_ffmpeg(["-i", str(src), "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", str(dst)])
+async def _decode_opus_to_wav(src: Path, dst: Path, pad_ms: int = 0) -> None:
+    """Decodes `src` to WAV, with `pad_ms` of trailing silence appended."""
+    pad = ["-af", f"apad=pad_dur={pad_ms / 1000:.3f}"] if pad_ms > 0 else []
+    await _run_ffmpeg(["-i", str(src), *pad, "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", str(dst)])
 
 
 async def _make_silence(dst: Path, duration_s: float) -> None:
@@ -783,17 +914,20 @@ async def _assemble(
     publish: Callable[..., Awaitable[None]] | None = None,
     skip_audio_ids: frozenset[str] | set[str] = frozenset(),
 ) -> tuple[Path, float]:
-    """Decodes each included chunk's cached `.opus` to WAV, generates
-    silence WAVs for `gap_before_ms`, and encodes the concat-demuxer
-    sequence to the final m4b/mp3. Returns `(output_path, total_duration_ms)`.
+    """Decodes each included chunk's cached `.opus` to WAV with the same
+    trailing silence live playback serves (`chunk_pause`: `CHUNK_PAUSE_MS`
+    plus the next played chunk's `gap_before_ms`), and encodes the
+    concat-demuxer sequence to the final m4b/mp3. Returns
+    `(output_path, total_duration_ms)`.
 
-    Chapter boundaries: `chapter_bounds[chapter_id]["start"]` is the
-    cumulative timeline position (including that chapter's own leading gap,
-    e.g. the "1s before headings" pause) at the moment its first included
-    chunk begins; `"end"` is the position right after its last included
-    chunk's audio finishes (NOT including the next chapter's leading gap,
-    which belongs to that next chapter). This makes chapters contiguous
-    (`end[i] == start[i+1]`) and the first chapter start exactly 0.
+    The pause is the TAIL of the chunk before it, so a chapter starts exactly
+    at its heading's audio: `chapter_bounds[chapter_id]["start"]` is the
+    cumulative position where its first included chunk's audio begins;
+    `"end"` is the position after its last chunk's audio AND tail pause (the
+    heading gap before the next chapter therefore ends the previous one).
+    This keeps chapters contiguous (`end[i] == start[i+1]`) with the first
+    start exactly 0. The first chunk's own `gap_before_ms` is not rendered
+    (nothing precedes it), same as live playback.
 
     Progress instrumentation (both `tracker`/`publish` optional -- callers
     that don't care about progress, e.g. a future direct/test caller, can
@@ -835,9 +969,12 @@ async def _assemble(
 
     # Pre-calculate total audio duration for decoding stage (for accurate
     # progress rate tracking in audio-seconds per compute-second).
+    pauses = chunk_pause.tail_pauses_ms(chunks, skip_audio_ids)
     decoding_total_s = 0.0
     for chunk in chunks:
-        gap_ms = chunk.get("gap_before_ms") or 0
+        if chunk["id"] in skip_audio_ids:
+            continue
+        gap_ms = pauses[chunk["id"]]
         sidecar = audio_store.read_sidecar(doc_id, engine_id, voice_id, speed, chunk["id"]) or {}
         duration_s = float(sidecar.get("duration_s") or 0.0)
         decoding_total_s += (gap_ms / 1000.0) + duration_s
@@ -857,127 +994,162 @@ async def _assemble(
         if publish is not None:
             await publish(force=True)
 
-    with tempfile.TemporaryDirectory(prefix=f"audiobook-export-{job_id}-") as tmp:
-        tmp_path = Path(tmp)
-        list_lines: list[str] = []
-        cumulative_ms = 0.0
-        chapter_bounds: dict[str, dict[str, Any]] = {}
-        current_chapter_id: str | None = None
-        seq = 0
+    try:
+        with tempfile.TemporaryDirectory(prefix=f"audiobook-export-{job_id}-") as tmp:
+            tmp_path = Path(tmp)
+            list_lines: list[str] = []
+            cumulative_ms = 0.0
+            chapter_bounds: dict[str, dict[str, Any]] = {}
+            current_chapter_id: str | None = None
+            seq = 0
+            # Phone-companion timeline: one entry per included chunk that has
+            # audio in the file. Spans the chunk's audio plus its trailing
+            # pause, so segments are contiguous, exactly as live playback lays
+            # the (padded) chunks out.
+            timeline_segments: list[dict[str, Any]] = []
 
-        for chunk in chunks:
-            chap_id = chunk["chapter_id"]
-            if chap_id != current_chapter_id:
-                if current_chapter_id is not None:
-                    chapter_bounds[current_chapter_id]["end"] = cumulative_ms
-                current_chapter_id = chap_id
-                chapter_bounds[chap_id] = {
-                    "start": cumulative_ms,
-                    "end": cumulative_ms,
-                    "title": chapter_titles.get(chap_id, chap_id),
-                }
+            for chunk in chunks:
+                chap_id = chunk["chapter_id"]
+                if chap_id != current_chapter_id:
+                    if current_chapter_id is not None:
+                        chapter_bounds[current_chapter_id]["end"] = cumulative_ms
+                    current_chapter_id = chap_id
+                    chapter_bounds[chap_id] = {
+                        "start": cumulative_ms,
+                        "end": cumulative_ms,
+                        "title": chapter_titles.get(chap_id, chap_id),
+                    }
 
-            gap_ms = chunk.get("gap_before_ms") or 0
-            if gap_ms > 0:
-                silence_path = tmp_path / f"seg-{seq:05d}-gap.wav"
-                await _make_silence(silence_path, gap_ms / 1000.0)
-                list_lines.append(_concat_line(silence_path))
-                seq += 1
-
-            # `skip_audio_ids` chunks (e.g. a permanently-failed synthesis
-            # `_run_export` already logged and skipped) have no cached
-            # `.opus` to decode -- their gap silence above still plays, but
-            # they otherwise contribute nothing to the timeline.
-            if chunk["id"] not in skip_audio_ids:
+                # `skip_audio_ids` chunks (e.g. a permanently-failed synthesis
+                # `_run_export` already logged and skipped) have no cached
+                # `.opus` to decode and contribute nothing to the file.
+                if chunk["id"] in skip_audio_ids:
+                    if tracker is not None:
+                        tracker.advance(1, weight=0.0)
+                        tracker.set_stage("decoding", f"decoding {int(tracker.done)}/{int(tracker.total)} chunks")
+                    continue
+                pad_ms = pauses[chunk["id"]]
+                audio_start_ms = cumulative_ms
                 opus_path = audio_store.opus_path(doc_id, engine_id, voice_id, speed, chunk["id"])
                 wav_path = tmp_path / f"seg-{seq:05d}.wav"
-                await _decode_opus_to_wav(opus_path, wav_path)
+                await _decode_opus_to_wav(opus_path, wav_path, pad_ms)
                 list_lines.append(_concat_line(wav_path))
                 seq += 1
 
-            sidecar = audio_store.read_sidecar(doc_id, engine_id, voice_id, speed, chunk["id"]) or {}
-            duration_s = float(sidecar.get("duration_s") or 0.0)
-            cumulative_ms += gap_ms + duration_s * 1000.0
+                sidecar = audio_store.read_sidecar(doc_id, engine_id, voice_id, speed, chunk["id"]) or {}
+                duration_s = float(sidecar.get("duration_s") or 0.0)
+                cumulative_ms += pad_ms + duration_s * 1000.0
+                sentence_ids = chunk.get("sentence_ids") or []
+                if sentence_ids:
+                    timeline_segments.append({
+                        "chunk_id": chunk["id"],
+                        # Same id space as PUT /api/docs/{id}/position
+                        # (`position_sentence_id`, see reading_progress).
+                        "sentence_id": sentence_ids[0],
+                        # Every sentence id of the chunk, in order, so a
+                        # desktop position on ANY sentence maps to this
+                        # segment (per-sentence start offsets aren't in the
+                        # chunk sidecar, so none are emitted).
+                        "sentence_ids": list(sentence_ids),
+                        "start_ms": round(audio_start_ms),
+                        "end_ms": round(cumulative_ms),
+                    })
+
+                if tracker is not None:
+                    chunk_duration_s = (pad_ms / 1000.0) + duration_s
+                    tracker.advance(1, weight=chunk_duration_s)
+                    tracker.set_stage("decoding", f"decoding {int(tracker.done)}/{int(tracker.total)} chunks")
+                    if publish is not None:
+                        await publish()
+
+            if current_chapter_id is not None:
+                chapter_bounds[current_chapter_id]["end"] = cumulative_ms
+
+            list_txt = tmp_path / "list.txt"
+            list_txt.write_text("\n".join(list_lines) + "\n", encoding="utf-8")
+
+            expected_s = cumulative_ms / 1000.0
 
             if tracker is not None:
-                chunk_duration_s = (gap_ms / 1000.0) + duration_s
-                tracker.advance(1, weight=chunk_duration_s)
-                tracker.set_stage("decoding", f"decoding {int(tracker.done)}/{int(tracker.total)} chunks")
+                tracker.set_stage("encoding", "encoding", total=max(expected_s, 0.001), unit="s", weight_unit="audio_s")
+                if publish is not None:
+                    await publish(force=True)
+
+            async def _on_encode_progress(out_time_s: float) -> None:
+                if tracker is None:
+                    return
+                # Clamp: ffmpeg's own `out_time` can overshoot the expected
+                # total by a hair (encoder priming/trailing samples) -- never
+                # let the tracker's `done` exceed its `total`.
+                capped = min(out_time_s, expected_s)
+                delta = capped - tracker.done
+                if delta > 0:
+                    tracker.advance(delta, weight=delta)
+                tracker.set_stage("encoding", f"encoding ({tracker.rate_label or '...'})")
                 if publish is not None:
                     await publish()
 
-        if current_chapter_id is not None:
-            chapter_bounds[current_chapter_id]["end"] = cumulative_ms
+            on_progress = _on_encode_progress if tracker is not None else None
 
-        list_txt = tmp_path / "list.txt"
-        list_txt.write_text("\n".join(list_lines) + "\n", encoding="utf-8")
+            if fmt == "m4b":
+                chapters_txt = tmp_path / "chapters.txt"
+                chapters_txt.write_text(_build_ffmetadata(title, chapter_bounds), encoding="utf-8")
+                await _run_ffmpeg_encode(
+                    [
+                        "-f", "concat", "-safe", "0", "-i", str(list_txt),
+                        "-i", str(chapters_txt), "-map_metadata", "1",
+                        "-vn", "-c:a", "aac", "-b:a", "64k", "-ac", "1", "-ar", "24000",
+                        "-movflags", "+faststart", "-f", "mp4", str(out_path),
+                    ],
+                    on_progress=on_progress,
+                )
+            else:
+                await _run_ffmpeg_encode(
+                    [
+                        "-f", "concat", "-safe", "0", "-i", str(list_txt),
+                        "-vn", "-c:a", "libmp3lame", "-b:a", "64k", "-ac", "1", "-ar", "24000",
+                        "-metadata", f"title={title}",
+                        "-metadata", "artist=Local Speechify",
+                        "-metadata", f"album={title}",
+                        "-metadata", "genre=Audiobook",
+                        "-id3v2_version", "3",
+                        str(out_path),
+                    ],
+                    on_progress=on_progress,
+                )
 
-        expected_s = cumulative_ms / 1000.0
-
-        if tracker is not None:
-            tracker.set_stage("encoding", "encoding", total=max(expected_s, 0.001), unit="s", weight_unit="audio_s")
-            if publish is not None:
-                await publish(force=True)
-
-        async def _on_encode_progress(out_time_s: float) -> None:
-            if tracker is None:
-                return
-            # Clamp: ffmpeg's own `out_time` can overshoot the expected
-            # total by a hair (encoder priming/trailing samples) -- never
-            # let the tracker's `done` exceed its `total`.
-            capped = min(out_time_s, expected_s)
-            delta = capped - tracker.done
-            if delta > 0:
-                tracker.advance(delta, weight=delta)
-            tracker.set_stage("encoding", f"encoding ({tracker.rate_label or '...'})")
-            if publish is not None:
-                await publish()
-
-        on_progress = _on_encode_progress if tracker is not None else None
-
-        if fmt == "m4b":
-            chapters_txt = tmp_path / "chapters.txt"
-            chapters_txt.write_text(_build_ffmetadata(title, chapter_bounds), encoding="utf-8")
-            await _run_ffmpeg_encode(
-                [
-                    "-f", "concat", "-safe", "0", "-i", str(list_txt),
-                    "-i", str(chapters_txt), "-map_metadata", "1",
-                    "-vn", "-c:a", "aac", "-b:a", "64k", "-ac", "1", "-ar", "24000",
-                    "-movflags", "+faststart", "-f", "mp4", str(out_path),
-                ],
-                on_progress=on_progress,
+            if tracker is not None:
+                # ffmpeg's LAST `-progress` block isn't guaranteed to land
+                # exactly on `expected_s` (see the clamp above) -- force the
+                # stage to a clean 100% and publish once more so the final
+                # snapshot before "done" doesn't show e.g. 99.4%.
+                delta = expected_s - tracker.done
+                if delta > 0:
+                    tracker.advance(delta, weight=delta)
+                if publish is not None:
+                    await publish(force=True)
+        probed = await _ffprobe_duration(out_path)
+        if probed is not None and abs(probed - expected_s) > _DURATION_SANITY_TOLERANCE_S:
+            logger.warning(
+                "export %s: assembled duration %.2fs vs ffprobe-reported %.2fs (diff %.2fs) for %s",
+                job_id, expected_s, probed, abs(probed - expected_s), out_path,
             )
-        else:
-            await _run_ffmpeg_encode(
-                [
-                    "-f", "concat", "-safe", "0", "-i", str(list_txt),
-                    "-vn", "-c:a", "libmp3lame", "-b:a", "64k", "-ac", "1", "-ar", "24000",
-                    "-metadata", f"title={title}",
-                    "-metadata", "artist=Local Speechify",
-                    "-metadata", f"album={title}",
-                    "-metadata", "genre=Audiobook",
-                    "-id3v2_version", "3",
-                    str(out_path),
-                ],
-                on_progress=on_progress,
-            )
-
-        if tracker is not None:
-            # ffmpeg's LAST `-progress` block isn't guaranteed to land
-            # exactly on `expected_s` (see the clamp above) -- force the
-            # stage to a clean 100% and publish once more so the final
-            # snapshot before "done" doesn't show e.g. 99.4%.
-            delta = expected_s - tracker.done
-            if delta > 0:
-                tracker.advance(delta, weight=delta)
-            if publish is not None:
-                await publish(force=True)
-
-    probed = await _ffprobe_duration(out_path)
-    if probed is not None and abs(probed - expected_s) > _DURATION_SANITY_TOLERANCE_S:
-        logger.warning(
-            "export %s: assembled duration %.2fs vs ffprobe-reported %.2fs (diff %.2fs) for %s",
-            job_id, expected_s, probed, abs(probed - expected_s), out_path,
-        )
+        timeline = {
+            "export_id": export_id,
+            "doc_id": doc_id,
+            "duration_ms": round(cumulative_ms),
+            "chapters": [
+                {"title": b["title"], "start_ms": round(b["start"]), "end_ms": round(b["end"])}
+                for b in chapter_bounds.values()
+            ],
+            "segments": timeline_segments,
+        }
+        timeline_path_for(out_path).write_text(json.dumps(timeline), encoding="utf-8")
+    except BaseException:
+        timeline_path_for(out_path).unlink(missing_ok=True)
+        # `out_path` is a fresh per-run uuid name, so this never touches a
+        # previously completed export; remove any partial output.
+        out_path.unlink(missing_ok=True)
+        raise
 
     return out_path, cumulative_ms

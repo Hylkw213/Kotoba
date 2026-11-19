@@ -19,6 +19,7 @@ import { usePrefetch } from "./hooks/usePrefetch";
 import { usePositionPersistence } from "./hooks/usePositionPersistence";
 import { useTabLock } from "./hooks/useTabLock";
 import { useMediaSessionSync } from "./hooks/useMediaSessionSync";
+import { useScreenOverlay } from "./hooks/useScreenOverlay";
 import { usePlayerApi } from "./hooks/usePlayerApi";
 
 export interface PlayerApi {
@@ -102,6 +103,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   usePlayerTeardown(rt);
   useTabLock(rt);
   useMediaSessionSync(rt);
+  useScreenOverlay();
 
   const value = usePlayerApi(rt);
   return <PlayerCtx.Provider value={value}>{children}</PlayerCtx.Provider>;

@@ -3,22 +3,38 @@
 `GET /api/exports/{id}/download` — kicks off `services/export.create_export`,
 reports job status/progress, lists/deletes past export jobs, and serves the
 finished M4B/MP3 file.
+
+Delivery rule (docs/audio-retention-plan.md): `POST /api/exports/{id}/delivered`
+(204) is called by the phone once it has the file + timeline saved. It stamps
+`jobs.delivered_at` and, unless the global `keep_synthesized_audio` switch is
+on, deletes the export file and its `.timeline.json` sidecar. 404 unknown job,
+409 if the export isn't `done`. Idempotent.
+
+Export-status choice: the `status` enum (`pending|running|done|failed|
+missing|cancelled`) is UNCHANGED. A delivered export keeps `status: "done"`
+(never "missing" -- the file was removed on purpose) and the list item gains
+`delivered_at` (ISO|null) and `file_present` (bool). A delivered export whose
+file was removed has `file_present: false`, `download_url: null`, and
+`GET .../download` (and `/timeline`) answer 410 Gone.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import re
 from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
 from app.models import Job
 from app.routers.documents import _fetch_doc_row
-from app.services import export
+from app.services import audio_retention, export
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["exports"])
 
@@ -79,6 +95,11 @@ class ExportListItem(BaseModel):
     created_at: str
     finished_at: str | None = None
     download_url: str | None = None
+    #: When the phone confirmed it saved the file (see module docstring).
+    delivered_at: str | None = None
+    #: Whether the export file is still on this computer (only meaningful
+    #: for `done` jobs; false once delivered-and-removed or `missing`).
+    file_present: bool = False
     progress_snapshot: dict[str, Any] | None = None
 
 
@@ -105,6 +126,27 @@ async def start_export(doc_id: str, body: ExportRequest, request: Request) -> di
     engines_mgr = request.app.state.engines
     if engine_id not in engines_mgr.configs:
         raise HTTPException(400, f"unknown engine {engine_id!r}")
+
+    # Idempotent while an identical export is still pending/running: return
+    # that job instead of starting a duplicate (a second tap, a second
+    # client, a resumed-after-restart job...).
+    cur = await db.execute(
+        "SELECT id, params_json FROM jobs WHERE doc_id = ? AND kind = 'export' "
+        "AND status IN ('pending', 'running') ORDER BY created_at, id",
+        (doc_id,),
+    )
+    for existing in await cur.fetchall():
+        try:
+            ep = json.loads(existing["params_json"] or "{}")
+        except (TypeError, ValueError):
+            continue
+        if (
+            ep.get("format") == body.format
+            and ep.get("engine_id") == engine_id
+            and ep.get("voice_id") == voice_id
+            and bool(ep.get("include_skippable", False)) == body.include_skippable
+        ):
+            return {"job_id": existing["id"], "resumed_from": None, "already_running": True}
 
     # Best-effort: how much of this export is already cached from a prior
     # run at the same (engine, voice, speed) -- e.g. resubmitting the same
@@ -163,6 +205,8 @@ def _row_to_list_item(row: Any) -> ExportListItem:
     size_bytes: int | None = None
     filename: str | None = None
     download_url: str | None = None
+    delivered_at = row["delivered_at"] if "delivered_at" in row.keys() else None
+    file_present = False
 
     if status == "done" and row["result_path"]:
         path = Path(row["result_path"])
@@ -170,7 +214,8 @@ def _row_to_list_item(row: Any) -> ExportListItem:
             size_bytes = path.stat().st_size
             filename = path.name
             download_url = f"/api/exports/{row['id']}/download"
-        else:
+            file_present = True
+        elif not delivered_at:
             status = "missing"
 
     progress_snapshot: dict[str, Any] | None = None
@@ -196,8 +241,56 @@ def _row_to_list_item(row: Any) -> ExportListItem:
         created_at=row["created_at"],
         finished_at=row["finished_at"],
         download_url=download_url,
+        delivered_at=delivered_at,
+        file_present=file_present,
         progress_snapshot=progress_snapshot,
     )
+
+
+class ActiveExportItem(BaseModel):
+    """One row of `GET /api/exports` (export jobs across all documents)."""
+
+    job_id: str
+    doc_id: str
+    title: str | None = None
+    format: Literal["m4b", "mp3"] | None = None
+    status: str
+    progress: float = 0.0
+    message: str | None = None
+    progress_snapshot: dict[str, Any] | None = None
+
+
+@router.get("/api/exports", response_model=list[ActiveExportItem])
+async def list_active_exports(request: Request, status: str = "pending,running") -> list[ActiveExportItem]:
+    """Export jobs of every document filtered by `status` (comma separated,
+    default `pending,running`). The desktop's phone service polls this to
+    learn about exports started from the web UI or resumed after a restart."""
+    wanted = [s.strip() for s in status.split(",") if s.strip()]
+    allowed = {"pending", "running", "done", "failed", "cancelled"}
+    if not wanted or any(s not in allowed for s in wanted):
+        raise HTTPException(422, f"status must be a comma list of {sorted(allowed)}")
+    marks = ",".join("?" for _ in wanted)
+    cur = await request.app.state.db.execute(
+        f"SELECT j.*, d.title AS doc_title FROM jobs j LEFT JOIN documents d ON d.id = j.doc_id "
+        f"WHERE j.kind = 'export' AND j.status IN ({marks}) ORDER BY j.created_at, j.id",
+        wanted,
+    )
+    out: list[ActiveExportItem] = []
+    for row in await cur.fetchall():
+        item = _row_to_list_item(row)
+        out.append(
+            ActiveExportItem(
+                job_id=row["id"],
+                doc_id=row["doc_id"],
+                title=row["doc_title"],
+                format=item.format,
+                status=row["status"],
+                progress=row["progress"],
+                message=row["message"],
+                progress_snapshot=item.progress_snapshot,
+            )
+        )
+    return out
 
 
 @router.get("/api/docs/{doc_id}/exports", response_model=list[ExportListItem])
@@ -224,11 +317,42 @@ async def delete_export(job_id: str, request: Request) -> None:
         path = Path(row["result_path"])
         try:
             path.unlink(missing_ok=True)
-        except OSError:
-            pass  # best-effort — the job row is still removed below
+            export.timeline_path_for(path).unlink(missing_ok=True)
+        except OSError as exc:
+            # best-effort — the job row is still removed below
+            logger.warning("could not delete export file %s: %s", path, exc)
 
     await db.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
     await db.commit()
+    await audio_retention.notify_storage_changed(request.app, "export-deleted", row["doc_id"])
+
+
+@router.post("/api/exports/{job_id}/delivered", status_code=204)
+async def export_delivered(job_id: str, request: Request) -> None:
+    """The phone has the file + timeline saved locally (see module docstring)."""
+    db = request.app.state.db
+    cur = await db.execute("SELECT * FROM jobs WHERE id = ? AND kind = 'export'", (job_id,))
+    row = await cur.fetchone()
+    if row is None:
+        raise HTTPException(404, f"export {job_id!r} not found")
+    if row["status"] != "done":
+        raise HTTPException(409, f"export {job_id!r} is not finished (status={row['status']!r})")
+
+    if not row["delivered_at"]:
+        await db.execute(
+            "UPDATE jobs SET delivered_at = ? WHERE id = ?", (export._now_iso(), job_id)
+        )
+        await db.commit()
+
+    keep, _days = await audio_retention.get_retention_settings(db)
+    if not keep and row["result_path"]:
+        path = Path(row["result_path"])
+        try:
+            path.unlink(missing_ok=True)
+            export.timeline_path_for(path).unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("could not delete delivered export file %s: %s", path, exc)
+    await audio_retention.notify_storage_changed(request.app, "delivered", row["doc_id"])
 
 
 @router.get("/api/jobs/{job_id}", response_model=Job)
@@ -260,6 +384,8 @@ async def download_export(job_id: str, request: Request) -> FileResponse:
         raise HTTPException(404, "export not ready")
     path = Path(row["result_path"])
     if not path.exists():
+        if row["delivered_at"]:
+            raise HTTPException(410, "export was delivered to the phone and removed from this computer")
         raise HTTPException(404, "export file no longer exists")
 
     doc_cur = await db.execute("SELECT title FROM documents WHERE id = ?", (row["doc_id"],))
@@ -268,3 +394,22 @@ async def download_export(job_id: str, request: Request) -> FileResponse:
     ext = path.suffix
     media_type = "audio/mp4" if ext == ".m4b" else "audio/mpeg"
     return FileResponse(path, media_type=media_type, filename=f"{_safe_filename(title)}{ext}")
+
+
+@router.get("/api/exports/{job_id}/timeline")
+async def export_timeline(job_id: str, request: Request) -> Response:
+    """The `<export>.timeline.json` sidecar, as-is. 404 for unknown/unfinished
+    jobs and for exports made before the sidecar existed."""
+    db = request.app.state.db
+    cur = await db.execute("SELECT * FROM jobs WHERE id = ? AND kind = 'export'", (job_id,))
+    row = await cur.fetchone()
+    if row is None or row["status"] != "done" or not row["result_path"]:
+        raise HTTPException(404, "export not ready")
+    path = export.timeline_path_for(Path(row["result_path"]))
+    try:
+        body = path.read_bytes()
+    except OSError:
+        if row["delivered_at"] and not Path(row["result_path"]).exists():
+            raise HTTPException(410, "export was delivered to the phone and removed from this computer") from None
+        raise HTTPException(404, "no timeline for this export") from None
+    return Response(content=body, media_type="application/json")

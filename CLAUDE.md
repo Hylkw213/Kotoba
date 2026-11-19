@@ -119,7 +119,7 @@ samples/              public-domain PDFs used by textpipe/api tests
 The Electron app that packages Kotoba as a normal Linux app: install it,
 open it, a splash screen starts the api and the Kokoro engine, close the
 window and they stop. No terminal, no tray icon, nothing left running.
-Since ADR 28 it uses **no Docker**, and since ADR 30 **no TCP port**: the api and
+Since ADR 28 it uses **no Docker**, and since ADR 30 **no TCP port** (the desktop opens no ports at all; the phone companion connects out to the phone, ADR 32): the api and
 engine listen on unix sockets (`$XDG_RUNTIME_DIR/kotoba/{api,engine}.sock`) and
 the window loads `kotoba://app`, a custom scheme the main process serves
 (web build files, plus `/api/*` proxied over the socket with the launch
@@ -132,6 +132,10 @@ Kotoba's own Python source ships in the app and goes on `PYTHONPATH`.
 See ADR 25 and ADR 28, `docs/native-desktop-plan.md`, and
 `apps/desktop/README.md` for day-to-day developer notes.
 
+- **Dev loop**: `just dev-app` runs the app with live reload -- Vite HMR
+  for `apps/web`, `uvicorn --reload` for the api/textpipe, electronmon for
+  the Electron main process (the engine isn't reloaded). Details in
+  `apps/desktop/README.md`.
 - **Dev mode** (`cd apps/desktop && npm start`) runs this checkout's
   Python source (symlinked into the runtime dir's `dev-src/`) and
   `apps/web/dist` (build it first). It needs `uv` on PATH.

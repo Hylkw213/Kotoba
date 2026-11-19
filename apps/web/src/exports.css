@@ -316,3 +316,56 @@
 .progress-bar-cancel:hover {
   color: var(--danger);
 }
+
+.exports-item-phone {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+button.exports-item-download {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.exports-item-phone-menu {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 5;
+  list-style: none;
+  margin: 0.2rem 0 0;
+  padding: 0.25rem;
+  background: var(--surface, #fff);
+  border: 1px solid var(--border, #ccc);
+  border-radius: 6px;
+}
+
+.exports-item-phone-menu button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  padding: 0.25rem 0.5rem;
+  cursor: pointer;
+  color: inherit;
+}
+
+.exports-item-phone-msg {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.exports-item-cancel-confirm {
+  margin-top: 0.35rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}

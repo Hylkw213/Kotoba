@@ -207,3 +207,32 @@ def test_pack_auto_installs_deleted_preset(env):
     assert s.pack("af_bella") == 2.0
     assert s.get("af_bella").installed
     assert env.downloads == ["af_bella", "af_bella"]
+
+
+def test_download_does_not_block_listing(env):
+    """A slow download must not hold the store lock (it would freeze
+    list_voices/pack, and with them all synthesis)."""
+    import threading
+
+    started, release = threading.Event(), threading.Event()
+    real = env.download
+
+    def slow(vid):
+        started.set()
+        assert release.wait(timeout=5)
+        return real(vid)
+
+    store = vs.VoiceStore(
+        env.dir, CATALOG, slow, tensor_loader=lambda p: float(p.read_text()),
+    )
+    t = threading.Thread(target=lambda: store.install("af_bella"), daemon=True)
+    t.start()
+    assert started.wait(timeout=5)
+    done = []
+    lister = threading.Thread(target=lambda: done.append(store.list_voices()), daemon=True)
+    lister.start()
+    lister.join(timeout=2)
+    assert done, "list_voices blocked behind a download"
+    release.set()
+    t.join(timeout=5)
+    assert store.is_installed("af_bella")

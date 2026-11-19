@@ -1,6 +1,16 @@
-import { describe, expect, it } from "vitest";
-import { cancelledStageLabel, speedLabel, stageLabel } from "./ExportsPanel";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as api from "../api/client";
+
+import { ExportsPanel, cancelledStageLabel, speedLabel, stageLabel } from "./ExportsPanel";
 import type { JobSnapshot } from "../player/useJobProgress";
+
+vi.mock("../api/client", () => ({ listExports: vi.fn(), cancelExport: vi.fn() }));
+vi.mock("../api/sse", () => ({
+  docEventsUrl: () => "",
+  subscribeToEvents: () => ({ close: () => undefined }),
+}));
 
 function snapshot(overrides: Partial<JobSnapshot> = {}): JobSnapshot {
   return { fraction: 0, ...overrides };
@@ -130,5 +140,165 @@ describe("cancelledStageLabel", () => {
       "Cancelled while decoding (16%)",
     );
     expect(cancelledStageLabel({ fraction: 0.157 }, 86)).toBe("Cancelled while decoding (16%)");
+  });
+});
+
+describe("ExportsPanel Send to phone", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+  const sendToPhone = vi.fn(async () => ({ queued: true as const }));
+  const doneItem = {
+    job_id: "job-1", status: "done", progress: 100, message: null, format: "mp3",
+    engine_id: "kokoro", voice_id: "v", speed: 1, include_skippable: false,
+    size_bytes: 1000, filename: "a.mp3", created_at: new Date().toISOString(),
+    finished_at: null, download_url: "/dl/1", progress_snapshot: null,
+  };
+  const phone = (id: string, name: string, connected: boolean) => ({
+    id, name, connected, lastSeenAt: null, lastIp: null, pairedAt: 1,
+  });
+  const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  const sendBtn = () =>
+    [...container.querySelectorAll("button")].find((b) => b.textContent === "Send to phone") ?? null;
+
+  function install(devices: ReturnType<typeof phone>[] | null) {
+    if (devices === null) {
+      delete (window as unknown as { kotobaDesktop?: unknown }).kotobaDesktop;
+      return;
+    }
+    (window as unknown as { kotobaDesktop: unknown }).kotobaDesktop = {
+      phone: {
+        status: async () => ({ devices, searching: false }),
+        onStatus: () => () => undefined,
+        sendToPhone,
+      },
+    };
+  }
+
+  async function mount() {
+    await act(async () => root.render(<ExportsPanel docId="d" />));
+    await flush();
+  }
+
+  beforeEach(() => {
+    sendToPhone.mockClear();
+    vi.mocked(api.listExports).mockResolvedValue([doneItem] as never);
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    delete (window as unknown as { kotobaDesktop?: unknown }).kotobaDesktop;
+  });
+
+  it("is hidden without a bridge or without paired phones", async () => {
+    install(null);
+    await mount();
+    expect(container.textContent).toContain("Download");
+    expect(sendBtn()).toBeNull();
+    act(() => root.unmount());
+    root = createRoot(container);
+    install([]);
+    await mount();
+    expect(sendBtn()).toBeNull();
+  });
+
+  it("sends and reports Sent when the phone is connected", async () => {
+    install([phone("p1", "Pixel", true)]);
+    await mount();
+    await act(async () => sendBtn()!.click());
+    expect(sendToPhone).toHaveBeenCalledWith("p1", "job-1");
+    expect(container.textContent).toContain("Sent to Pixel");
+  });
+
+  it("reports Queued when the phone is not connected", async () => {
+    install([phone("p1", "Pixel", false)]);
+    await mount();
+    await act(async () => sendBtn()!.click());
+    expect(container.textContent).toContain("Queued — it'll arrive when Pixel connects");
+  });
+
+  it("offers a menu with several phones", async () => {
+    install([phone("p1", "Pixel", true), phone("p2", "Galaxy", false)]);
+    await mount();
+    await act(async () => sendBtn()!.click());
+    expect(sendToPhone).not.toHaveBeenCalled();
+    const item = [...container.querySelectorAll('[role="menuitem"]')].find((b) => b.textContent === "Galaxy")!;
+    await act(async () => (item as HTMLElement).click());
+    expect(sendToPhone).toHaveBeenCalledWith("p2", "job-1");
+    expect(container.textContent).toContain("Queued");
+  });
+});
+
+describe("ExportsPanel delivered export", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+  const base = {
+    job_id: "job-9", status: "done", progress: 100, message: null, format: "m4b",
+    engine_id: "kokoro", voice_id: "v", speed: 1, include_skippable: false,
+    size_bytes: 1000, filename: "a.m4b", created_at: new Date().toISOString(),
+    finished_at: null, download_url: "/dl/9", progress_snapshot: null,
+  };
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    (window as unknown as { kotobaDesktop: unknown }).kotobaDesktop = {
+      phone: {
+        status: async () => ({ devices: [{ id: "p", name: "Pixel", connected: true, lastSeenAt: null, lastIp: null, pairedAt: 1 }], searching: false }),
+        onStatus: () => () => undefined,
+        sendToPhone: vi.fn(),
+      },
+    };
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    delete (window as unknown as { kotobaDesktop?: unknown }).kotobaDesktop;
+  });
+
+  async function mountWith(item: object) {
+    vi.mocked(api.listExports).mockResolvedValue([item] as never);
+    await act(async () => root.render(<ExportsPanel docId="d" />));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  }
+
+  it.each([
+    ["status delivered", { ...base, status: "delivered", download_url: null }],
+    ["delivered_at + file_present false", { ...base, delivered_at: "2026-11-12T10:00:00Z", file_present: false }],
+  ])("shows the phone note and hides actions (%s)", async (_n, item) => {
+    await mountWith(item);
+    expect(container.textContent).toContain("On your phone · removed from this computer");
+    expect(container.textContent).not.toContain("Download");
+    expect(container.textContent).not.toContain("Send to phone");
+  });
+
+  it("keeps Download for a delivered export whose file is still present", async () => {
+    await mountWith({ ...base, delivered_at: "2026-11-12T10:00:00Z", file_present: true });
+    expect(container.textContent).not.toContain("On your phone");
+    expect(container.textContent).toContain("Download");
+  });
+
+  it("asks before cancelling a running export (inline confirm, shows progress)", async () => {
+    vi.mocked(api.cancelExport).mockResolvedValue(undefined as never);
+    await mountWith({
+      ...base, status: "running", download_url: null, progress: 40,
+      progress_snapshot: { stage: "synthesizing", fraction: 0.46, done: 2537, total: 5510, unit: "chunks" },
+    });
+    const stop = container.querySelector('button[aria-label^="Cancel"], button.export-progress-cancel, .exports-item-progress button') as HTMLButtonElement;
+    expect(stop).toBeTruthy();
+    await act(async () => stop.click());
+    expect(api.cancelExport).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("Stop the export?");
+    expect(container.textContent).toContain("2,537 of 5,510 parts done");
+    const keep = [...container.querySelectorAll("button")].find((b) => b.textContent === "Keep going")!;
+    await act(async () => keep.click());
+    expect(container.textContent).not.toContain("Stop the export?");
+    expect(api.cancelExport).not.toHaveBeenCalled();
+    await act(async () => (container.querySelector(".exports-item-progress button") as HTMLButtonElement).click());
+    const yes = [...container.querySelectorAll("button")].find((b) => b.textContent === "Stop export")!;
+    await act(async () => yes.click());
+    expect(api.cancelExport).toHaveBeenCalledWith("job-9");
   });
 });

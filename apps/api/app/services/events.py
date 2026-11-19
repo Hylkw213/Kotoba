@@ -18,6 +18,20 @@ from typing import Any, AsyncIterator
 KEEPALIVE_INTERVAL_S = 15.0
 GLOBAL_TOPIC = "*"
 
+# Events a client must not miss (they end a job's lifecycle). Everything
+# else (progress ticks, chunk.ready, status snapshots) is superseded by
+# later events, so those are what get shed when a subscriber falls behind.
+TERMINAL_EVENTS = frozenset(
+    {
+        "extract.done",
+        "extract.failed",
+        "export.done",
+        "export.failed",
+        "export.cancelled",
+        "chunk.failed",
+    }
+)
+
 
 @dataclass(eq=False)
 class _Subscriber:
@@ -56,15 +70,21 @@ class EventBus:
             try:
                 sub.queue.put_nowait(payload)
             except asyncio.QueueFull:
-                # Slow consumer: drop the oldest rather than block publishers.
-                try:
-                    sub.queue.get_nowait()
-                except asyncio.QueueEmpty:
-                    pass
-                try:
-                    sub.queue.put_nowait(payload)
-                except asyncio.QueueFull:
-                    pass
+                self._shed(sub.queue, payload)
+
+    @staticmethod
+    def _shed(queue: asyncio.Queue, payload: tuple[str, Any]) -> None:
+        """Slow consumer, full queue: make room without losing a terminal
+        event. Evict the oldest non-terminal event; if there is none, drop
+        the new payload when it is non-terminal, else the oldest event."""
+        items = list(queue._queue)  # type: ignore[attr-defined]
+        victim = next((i for i, (ev, _) in enumerate(items) if ev not in TERMINAL_EVENTS), None)
+        if victim is None:
+            if payload[0] not in TERMINAL_EVENTS:
+                return
+            victim = 0
+        del queue._queue[victim]  # type: ignore[attr-defined]
+        queue.put_nowait(payload)
 
 
 def format_sse(event: str, data: Any) -> str:

@@ -836,9 +836,12 @@ class EngineManager:
             if task is None:
                 continue
             task.cancel()
+            # gather(return_exceptions=True) absorbs the task's own
+            # CancelledError but still propagates cancellation of this
+            # coroutine; wait_for bounds the wait.
             try:
-                await asyncio.wait_for(task, timeout=5.0)
-            except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
+                await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), timeout=5.0)
+            except asyncio.TimeoutError:
                 pass
         try:
             await asyncio.wait_for(self._client.aclose(), timeout=5.0)

@@ -133,7 +133,10 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       },
     });
     return () => sub.close();
-  }, [doc, job]);
+    // Only `doc.id` is used; depending on the whole `doc` would re-subscribe
+    // on every position save, which replaces the object.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc?.id, job]);
 
   // Once the top form's own job settles (finished, failed, or cancelled --
   // via the panel below or this dialog's own SSE handlers above), free the

@@ -53,3 +53,20 @@ async def test_global_events_stream_connects(client):
     assert status == 200
     # engine.status etc. may legitimately arrive before our ping.
     assert "ping" in [name for name, _ in events]
+
+
+async def test_full_queue_never_drops_terminal_events():
+    from app.services.events import EventBus
+
+    bus = EventBus()
+    sub = await bus.subscribe("t")
+    await bus.publish("t", "extract.done", {"n": 0})
+    for i in range(sub.queue.maxsize + 20):
+        await bus.publish("t", "extract.progress", {"n": i})
+    await bus.publish("t", "export.done", {})
+    names = []
+    while not sub.queue.empty():
+        names.append(sub.queue.get_nowait()[0])
+    assert len(names) == sub.queue.maxsize
+    assert names[0] == "extract.done"
+    assert names[-1] == "export.done"

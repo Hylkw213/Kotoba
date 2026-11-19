@@ -3,6 +3,7 @@ import * as api from "../api/client";
 import type { Engine, GpuStatus } from "../api/types";
 import { availabilityReason, bannerEngines, detailedReason, shortReason } from "./engineAvailability";
 import { useReaderStore } from "../store/reader";
+import { useAsyncAction } from "../lib/useAsyncAction";
 
 // How often the banner polls `GET /api/gpu` for `pressure` while mounted
 // (i.e. always -- see the module docstring below) -- `pressure` isn't part
@@ -43,7 +44,7 @@ export function StatusBanner({
   // leaves "paused" (whether via the notice's own "Resume" button or the
   // Settings dialog), so re-pausing later shows it fresh.
   const [pausedNoticeDismissed, setPausedNoticeDismissed] = useState(false);
-  const [resuming, setResuming] = useState(false);
+  const { run: runResume, pending: resuming, error: resumeError } = useAsyncAction();
 
   // VRAM pressure: same "dismissible-but-sticky" shape as the paused
   // notice above, but driven by `GET /api/gpu` polling rather than the
@@ -88,12 +89,7 @@ export function StatusBanner({
   }, [settings?.gpu_mode]);
 
   async function handleResume(): Promise<void> {
-    setResuming(true);
-    try {
-      await saveSettings({ gpu_mode: "balanced" });
-    } finally {
-      setResuming(false);
-    }
+    await runResume(() => saveSettings({ gpu_mode: "balanced" }));
   }
 
   const showPausedNotice = settings?.gpu_mode === "paused" && !pausedNoticeDismissed;
@@ -134,6 +130,7 @@ export function StatusBanner({
           >
             {resuming ? "Resuming…" : "Resume"}
           </button>
+          {resumeError && <span className="settings-error">{resumeError}</span>}
           <button
             type="button"
             className="status-banner-dismiss"

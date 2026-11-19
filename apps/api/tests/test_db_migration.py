@@ -55,3 +55,33 @@ async def test_v17_gets_global_skip_credits_default_on(tmp_path):
         assert "skip_credits" not in {r[1] for r in await cur.fetchall()}
     finally:
         await migrated.close()
+
+
+async def test_v18_gets_audio_retention_columns(tmp_path):
+    """Schema 19: retention settings, documents.audio_last_used_at and
+    jobs.delivered_at are added to an existing DB with the right defaults."""
+    path = tmp_path / "v18.sqlite"
+    conn = await open_db(path)
+    try:
+        await conn.execute("ALTER TABLE settings DROP COLUMN keep_synthesized_audio")
+        await conn.execute("ALTER TABLE settings DROP COLUMN audio_retention_days")
+        await conn.execute("ALTER TABLE documents DROP COLUMN audio_last_used_at")
+        await conn.execute("ALTER TABLE jobs DROP COLUMN delivered_at")
+        await conn.execute("PRAGMA user_version = 18")
+        await conn.commit()
+    finally:
+        await conn.close()
+
+    migrated = await open_db(path)
+    try:
+        cur = await migrated.execute(
+            "SELECT keep_synthesized_audio, audio_retention_days FROM settings WHERE id = 1"
+        )
+        row = await cur.fetchone()
+        assert (row["keep_synthesized_audio"], row["audio_retention_days"]) == (0, 7)
+        cur = await migrated.execute("PRAGMA table_info(documents)")
+        assert "audio_last_used_at" in {r[1] for r in await cur.fetchall()}
+        cur = await migrated.execute("PRAGMA table_info(jobs)")
+        assert "delivered_at" in {r[1] for r in await cur.fetchall()}
+    finally:
+        await migrated.close()

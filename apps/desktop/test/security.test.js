@@ -55,3 +55,15 @@ test("isAppUrl compares scheme and host", () => {
   assert.equal(sec.isAppUrl("http://app/"), false);
   assert.equal(sec.isAppUrl("garbage"), false);
 });
+
+test("isAllowedRendererRequest: the dev server origin is allowed only when passed", () => {
+  const dev = { devServer: "http://127.0.0.1:5173" };
+  for (const u of ["http://127.0.0.1:5173/@vite/client", "ws://127.0.0.1:5173/?token=x", "http://127.0.0.1:5173/"]) {
+    assert.equal(sec.isAllowedRendererRequest(u, "kotoba://app", dev), true, u);
+    assert.equal(sec.isAllowedRendererRequest(u), false, u);
+  }
+  for (const u of ["http://127.0.0.1:5174/", "ws://127.0.0.1:5174/", "https://127.0.0.1:5173/", "http://localhost:5173/", "file:///etc/passwd"]) {
+    assert.equal(sec.isAllowedRendererRequest(u, "kotoba://app", dev), false, u);
+  }
+  assert.equal(sec.isAllowedRendererRequest("kotoba://app/x", "kotoba://app", dev), true);
+});

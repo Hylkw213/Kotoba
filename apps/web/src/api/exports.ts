@@ -39,7 +39,7 @@ export interface ResumedFrom {
 /** Mirrors `ExportListItem` in `apps/api/app/routers/exports.py`. `missing`
  * is a `done` job whose result file was since deleted from disk — the
  * download link is meaningless then, but the row is still worth showing. */
-export type ExportListStatus = "pending" | "running" | "done" | "failed" | "cancelled" | "missing";
+export type ExportListStatus = "pending" | "running" | "done" | "failed" | "cancelled" | "missing" | "delivered";
 
 export interface ExportListItem {
   job_id: string;
@@ -57,4 +57,9 @@ export interface ExportListItem {
   finished_at: string | null;
   download_url: string | null;
   progress_snapshot: ProgressSnapshot | null;
+  /** Set once the phone has the file (audio-retention plan); the PC copy
+   * may then be gone (`file_present: false`). Either this + `file_present`
+   * or `status: "delivered"` marks a delivered export. */
+  delivered_at?: string | null;
+  file_present?: boolean;
 }

@@ -3,6 +3,7 @@ import { useReaderStore } from "./store/reader";
 import { docEventsUrl, globalEventsUrl, subscribeToEvents } from "./api/sse";
 import type {
   CoverReadyEvent,
+  DocPositionEvent,
   EngineStatusEvent,
   ExtractDoneEvent,
   ExtractFailedEvent,
@@ -13,11 +14,16 @@ import { StatusBanner } from "./components/StatusBanner";
 import { Upload } from "./components/Upload";
 import { Library } from "./components/Library";
 import { LibraryTab } from "./components/LibraryTab";
+import { DownloadsTab } from "./components/DownloadsTab";
 import { Trash } from "./components/Trash";
 import { GenerationPanel } from "./components/GenerationPanel";
 import { IconMenu, IconSidebar } from "./components/icons";
 import { Reader } from "./components/Reader";
+import { PlayerBar } from "./components/PlayerBar";
+import { PlayerProvider, usePlayer } from "./player/PlayerContext";
 import { SettingsDialog } from "./components/SettingsDialog";
+import { PhonePanel } from "./components/PhonePanel";
+import { phoneBridge } from "./lib/desktop";
 import { PanelDivider } from "./components/PanelDivider";
 import { SIDEBAR_SIZE, SIDEBAR_WIDTH_KEY, loadStoredWidth, storeWidth } from "./lib/panelResize";
 import { loadStoredSidebarTab, storeSidebarTab, type SidebarTab } from "./lib/sidebarTab";
@@ -36,9 +42,43 @@ function navigateToDoc(docId: string) {
   window.location.hash = `#/doc/${encodeURIComponent(docId)}`;
 }
 
+/** The full player bar, docked at the bottom of the library view while a
+ * book is loaded (the `PlayerProvider` sits above both views). Publishes its
+ * measured height as `--library-player-h` so the library grid can pad for it. */
+function LibraryPlayer({ docId }: { docId: string }) {
+  const player = usePlayer();
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const root = document.documentElement;
+    const publish = () => root.style.setProperty("--library-player-h", `${el.offsetHeight}px`);
+    publish();
+    if (typeof ResizeObserver === "undefined") return () => root.style.removeProperty("--library-player-h");
+    const ro = new ResizeObserver(publish);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      root.style.removeProperty("--library-player-h");
+    };
+  }, []);
+  return (
+    <div className="library-player-dock" ref={ref}>
+      <PlayerBar
+        showRecenter={false}
+        onOpenReader={() => {
+          player.recenter();
+          navigateToDoc(docId);
+        }}
+      />
+    </div>
+  );
+}
+
 export default function App() {
   const [hashDocId, setHashDocId] = useState(() => parseDocIdFromHash(window.location.hash));
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [phoneOpen, setPhoneOpen] = useState(false);
   // "Documents" (upload + the cover-grid of ad-hoc uploads) is the
   // default -- "Library" (the auto-imported contents of the folder
   // configured in Settings) persists across sessions once chosen (see
@@ -99,7 +139,6 @@ export default function App() {
 
   const loadLibrary = useReaderStore((s) => s.loadLibrary);
   const openDocument = useReaderStore((s) => s.openDocument);
-  const closeDocument = useReaderStore((s) => s.closeDocument);
   const onExtractProgress = useReaderStore((s) => s.onExtractProgress);
   const onExtractDone = useReaderStore((s) => s.onExtractDone);
   const onExtractFailed = useReaderStore((s) => s.onExtractFailed);
@@ -107,6 +146,7 @@ export default function App() {
   const onLibraryExtractDone = useReaderStore((s) => s.onLibraryExtractDone);
   const onLibraryExtractFailed = useReaderStore((s) => s.onLibraryExtractFailed);
   const onCoverReady = useReaderStore((s) => s.onCoverReady);
+  const onDocPosition = useReaderStore((s) => s.onDocPosition);
   const loadEngines = useReaderStore((s) => s.loadEngines);
   const applyEngineStatus = useReaderStore((s) => s.applyEngineStatus);
   const engines = useReaderStore((s) => s.engines);
@@ -114,6 +154,8 @@ export default function App() {
   const applyGenerationState = useReaderStore((s) => s.applyGenerationState);
   const generation = useReaderStore((s) => s.generation);
   const currentDocId = useReaderStore((s) => s.currentDocId);
+  const loadedDocIdRef = useRef(currentDocId);
+  loadedDocIdRef.current = currentDocId;
   const focusMode = useReaderStore((s) => s.focusMode);
   const setFocusMode = useReaderStore((s) => s.setFocusMode);
   const sidebarCollapsed = useReaderStore((s) => s.sidebarCollapsed);
@@ -147,13 +189,15 @@ export default function App() {
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
 
+  // The hash says which book is VISIBLE in the reader; the store's
+  // `currentDocId` says which is LOADED (and playing). Leaving the reader
+  // (empty hash) keeps the book loaded for the mini player; opening a
+  // different one replaces it; re-opening the loaded one is a no-op.
   useEffect(() => {
-    if (hashDocId) {
-      void openDocument(hashDocId);
-    } else {
-      closeDocument();
-    }
-  }, [hashDocId, openDocument, closeDocument]);
+    if (!hashDocId) return;
+    if (loadedDocIdRef.current === hashDocId) return;
+    void openDocument(hashDocId);
+  }, [hashDocId, openDocument]);
 
   // Global SSE: one `engine.status` event per engine (see the pinned M3
   // contract) — merged into the `engines` list seeded from `GET
@@ -185,6 +229,8 @@ export default function App() {
       // already ran) -- only published when a cover was actually written,
       // so there's no "missing cover" case to also handle here.
       "cover.ready": (data: CoverReadyEvent) => onCoverReady(data.doc_id),
+      // Another client moved a reading position: patch the library card.
+      "doc.position": (data: DocPositionEvent) => onDocPosition(data),
     });
     return () => sub.close();
   }, [
@@ -194,6 +240,7 @@ export default function App() {
     onLibraryExtractDone,
     onLibraryExtractFailed,
     onCoverReady,
+    onDocPosition,
   ]);
 
   // Per-doc SSE: extraction progress for whichever document is open.
@@ -215,6 +262,7 @@ export default function App() {
   // rendered at all. The stored sidebar width only applies once a
   // document is open.
   const fullPage = !hashDocId;
+  const showLibraryPlayer = fullPage && !!currentDocId;
   // Focus mode (`f` / the ⤢ button, see store.focusMode): with a document
   // open, drop the sidebar and its divider entirely so <main> is the
   // whole page. Reader.tsx hides the chapter list for the same flag.
@@ -225,7 +273,8 @@ export default function App() {
   const hideSidebar = focused || collapsed;
 
   return (
-    <div className={`app${focused ? " app-focus" : ""}${collapsed ? " app-sidebar-collapsed" : ""}`} ref={appRef}>
+    <PlayerProvider>
+    <div className={`app${focused ? " app-focus" : ""}${showLibraryPlayer ? " has-library-player" : ""}${collapsed ? " app-sidebar-collapsed" : ""}`} ref={appRef}>
       <aside
         className={`sidebar${fullPage ? " sidebar-full" : ""}${hideSidebar ? " sidebar-hidden" : ""}`}
         ref={sidebarRef}
@@ -304,6 +353,22 @@ export default function App() {
                     </span>
                     Settings
                   </button>
+                  {phoneBridge() && (
+                    <button
+                      type="button"
+                      className="library-item-menu-item"
+                      data-action="phone"
+                      onClick={() => {
+                        setOverflowOpen(false);
+                        setPhoneOpen(true);
+                      }}
+                    >
+                      <span className="library-item-menu-item-icon" aria-hidden="true">
+                        ☎
+                      </span>
+                      Phone
+                    </button>
+                  )}
                   {/* No "close trash" counterpart here -- the panel's own
                       ✕ is the way out, and two controls for one action
                       just made the menu ambiguous. */}
@@ -348,6 +413,15 @@ export default function App() {
           >
             Library
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={sidebarTab === "downloads"}
+            className={`sidebar-tab${sidebarTab === "downloads" ? " active" : ""}`}
+            onClick={() => selectSidebarTab("downloads")}
+          >
+            Downloads
+          </button>
         </div>
 
         {sidebarTab === "documents" ? (
@@ -365,6 +439,8 @@ export default function App() {
             onSelect={(docId) => navigateToDoc(docId)}
             onOpenSettings={() => setSettingsOpen(true)}
           />
+        ) : sidebarTab === "downloads" ? (
+          <DownloadsTab currentDocId={hashDocId} onSelect={(docId) => navigateToDoc(docId)} />
         ) : sidebarTab === "generation" ? (
           <div className="library-panel">
             <div className="sidebar-subheader">
@@ -452,7 +528,10 @@ export default function App() {
           <IconMenu />
         </button>
       )}
+      {showLibraryPlayer && currentDocId && <LibraryPlayer docId={currentDocId} />}
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
+      {phoneOpen && <PhonePanel onClose={() => setPhoneOpen(false)} />}
     </div>
+    </PlayerProvider>
   );
 }

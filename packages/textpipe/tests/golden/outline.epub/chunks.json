@@ -27,7 +27,7 @@
     "chapter_id": "ch-0",
     "block_id": "b2",
     "text": "It was, e.g., a task nobody else wanted, given that the budget for the whole project was only $12,345.67 and roughly 15% of the documents were already falling apart.",
-    "normalized_text": "It was, for example, a task nobody else wanted, given that the budget for the whole project was only twelve thousand, three hundred and forty-five dollars, sixty-seven cents and roughly fifteen percent of the documents were already falling apart.",
+    "normalized_text": "It was, for example, a task nobody else wanted, given that the budget for the whole project was only twelve thousand, three hundred and forty-five dollars and sixty-seven cents and roughly fifteen percent of the documents were already falling apart.",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -67,7 +67,7 @@
     "chapter_id": "ch-1",
     "block_id": "b6",
     "text": "The letter, dated to around 2005, described a journey across the mountains that took nearly 20% longer than expected. It cost the travelers $1,234.50 in supplies alone, a considerable sum in that period.",
-    "normalized_text": "The letter, dated to around two thousand and five, described a journey across the mountains that took nearly twenty percent longer than expected. It cost the travelers one thousand, two hundred and thirty-four dollars, fifty cents in supplies alone, a considerable sum in that period.",
+    "normalized_text": "The letter, dated to around two thousand and five, described a journey across the mountains that took nearly twenty percent longer than expected. It cost the travelers one thousand, two hundred and thirty-four dollars and fifty cents in supplies alone, a considerable sum in that period.",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -91,7 +91,7 @@
     "chapter_id": "ch-1",
     "block_id": "b8",
     "text": "Later that spring, in 2006, a second letter arrived, apparently written by the same hand. It repeated several of the same claims, down to the exact $1,234.50 figure, which struck Mrs. Hale as suspicious rather than confirming.",
-    "normalized_text": "Later that spring, in two thousand and six, a second letter arrived, apparently written by the same hand. It repeated several of the same claims, down to the exact one thousand, two hundred and thirty-four dollars, fifty cents figure, which struck Missus Hale as suspicious rather than confirming.",
+    "normalized_text": "Later that spring, in two thousand and six, a second letter arrived, apparently written by the same hand. It repeated several of the same claims, down to the exact one thousand, two hundred and thirty-four dollars and fifty cents figure, which struck Missus Hale as suspicious rather than confirming.",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -115,7 +115,7 @@
     "chapter_id": "ch-2",
     "block_id": "b11",
     "text": "It was, all things considered, a fitting end to a search that had cost the university nearly $9,999 and 10 years of careful, cross-referenced study.",
-    "normalized_text": "It was, all things considered, a fitting end to a search that had cost the university nearly nine thousand, nine hundred and ninety-nine dollars, zero cents and ten years of careful, cross-referenced study.",
+    "normalized_text": "It was, all things considered, a fitting end to a search that had cost the university nearly nine thousand, nine hundred and ninety-nine dollars and ten years of careful, cross-referenced study.",
     "gap_before_ms": 400,
     "is_heading": false
   },

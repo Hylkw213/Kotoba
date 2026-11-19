@@ -1,4 +1,4 @@
-import { act } from "react";
+import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
@@ -28,6 +28,9 @@ import type { Document, GenerationState, Settings } from "./api/types";
 let mockDocuments: Document[] = [];
 let mockSettings: Settings | null = { ...baseSettings(), library_folder_path: null };
 let mockGeneration: GenerationState | null = null;
+const providerMounts = vi.hoisted(() => ({ mount: vi.fn(), unmount: vi.fn() }));
+let mockCurrentDocId: string | null = null;
+const mockRecenter = vi.fn();
 const mockLoadLibrary = vi.fn();
 const mockRefreshGeneration = vi.fn();
 const mockApplyGenerationState = vi.fn();
@@ -86,7 +89,7 @@ vi.mock("./store/reader", () => ({
       loadEngines: mockLoadEngines,
       applyEngineStatus: mockApplyEngineStatus,
       engines: [],
-      currentDocId: null,
+      currentDocId: mockCurrentDocId,
       currentDoc: null,
       generation: mockGeneration,
       refreshGeneration: mockRefreshGeneration,
@@ -120,8 +123,28 @@ vi.mock("./components/Library", () => ({
     return <div data-testid="library" />;
   },
 }));
+vi.mock("./components/DownloadsTab", () => ({
+  DownloadsTab: () => <div data-testid="downloads-tab" />,
+}));
 vi.mock("./components/Reader", () => ({
   Reader: () => <div data-testid="reader" />,
+}));
+vi.mock("./components/PlayerBar", () => ({
+  PlayerBar: (props: { showRecenter?: boolean; onOpenReader?: () => void }) => (
+    <div data-testid="player-bar" data-show-recenter={String(props.showRecenter)}>
+      <button data-testid="player-bar-open" onClick={props.onOpenReader} />
+    </div>
+  ),
+}));
+vi.mock("./player/PlayerContext", () => ({
+  PlayerProvider: ({ children }: { children: React.ReactNode }) => {
+    useEffect(() => {
+      providerMounts.mount();
+      return () => providerMounts.unmount();
+    }, []);
+    return <>{children}</>;
+  },
+  usePlayer: () => ({ recenter: mockRecenter }),
 }));
 vi.mock("./components/Trash", () => ({
   Trash: () => <div data-testid="trash" />,
@@ -170,6 +193,9 @@ describe("App sidebar tabs (Documents / Library)", () => {
   beforeEach(() => {
     window.location.hash = "";
     window.localStorage.clear();
+    mockCurrentDocId = null;
+    mockOpenDocument.mockReset();
+    mockCloseDocument.mockReset();
     mockDocuments = [];
     mockSettings = baseSettings();
     mockGeneration = null;
@@ -222,7 +248,7 @@ describe("App sidebar tabs (Documents / Library)", () => {
 
     const tabs = Array.from(container.querySelectorAll<HTMLButtonElement>(".sidebar-tab"));
     // Trash is NOT a tab -- it moved to the header overflow menu.
-    expect(tabs.map((t) => t.textContent)).toEqual(["Documents", "Library"]);
+    expect(tabs.map((t) => t.textContent)).toEqual(["Documents", "Library", "Downloads"]);
     expect(tabs[0].classList.contains("active")).toBe(true);
     expect(tabs[1].classList.contains("active")).toBe(false);
     expect(container.querySelector('[data-testid="trash"]')).toBeNull();
@@ -297,6 +323,32 @@ describe("App sidebar tabs (Documents / Library)", () => {
     expect(container.querySelector('[data-testid="settings-dialog"]')).toBeTruthy();
     // Picking an item closes the menu.
     expect(container.querySelector(".sidebar-overflow-dropdown")).toBeNull();
+  });
+
+  it("shows the Phone menu entry only when the desktop phone bridge exists", async () => {
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      openOverflow();
+    });
+    expect(container.querySelector('[data-action="phone"]')).toBeNull();
+    act(() => root.unmount());
+    root = createRoot(container);
+    (window as unknown as { kotobaDesktop: unknown }).kotobaDesktop = {
+      phone: { status: async () => ({ devices: [], searching: false }), onStatus: () => () => undefined },
+    };
+    try {
+      await act(async () => {
+        root.render(<App />);
+      });
+      await act(async () => {
+        openOverflow();
+      });
+      expect(container.querySelector('[data-action="phone"]')).toBeTruthy();
+    } finally {
+      delete (window as unknown as { kotobaDesktop?: unknown }).kotobaDesktop;
+    }
   });
 
   it("opens Generation from the header overflow menu, above Settings, and closes back to the previous tab", async () => {
@@ -440,6 +492,22 @@ describe("App sidebar tabs (Documents / Library)", () => {
     expect(container.querySelector(".library-tab-message")?.textContent).toBe(
       "No library folder configured",
     );
+  });
+
+  it('switching to the "Downloads" tab shows the Downloads view and hides Upload', async () => {
+    await act(async () => {
+      root.render(<App />);
+    });
+    const tab = Array.from(container.querySelectorAll<HTMLButtonElement>(".sidebar-tab")).find(
+      (t) => t.textContent === "Downloads",
+    )!;
+    await act(async () => {
+      tab.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    });
+    expect(container.querySelector('[data-testid="downloads-tab"]')).toBeTruthy();
+    expect(container.querySelector('[data-testid="upload"]')).toBeNull();
+    expect(tab.classList.contains("active")).toBe(true);
+    expect(window.localStorage.getItem("panels.sidebarTab")).toBe("downloads");
   });
 
   it('switching back to "Documents" restores upload + the Library grid', async () => {
@@ -809,5 +877,96 @@ describe("App sidebar collapse (independent of focus mode)", () => {
     expect(container.querySelector("aside.sidebar")).toBeTruthy();
     expect(container.querySelector('button[aria-label="Hide sidebar"]')).toBeNull();
     expect(container.querySelector('button[aria-label="Show sidebar"]')).toBeNull();
+  });
+});
+
+describe("App player bar / loaded-vs-visible book", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    providerMounts.mount.mockReset();
+    providerMounts.unmount.mockReset();
+    window.location.hash = "";
+    window.localStorage.clear();
+    mockCurrentDocId = null;
+    mockOpenDocument.mockReset();
+    mockCloseDocument.mockReset();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    window.location.hash = "";
+  });
+
+  it("shows the player bar in the library view when a book is loaded", async () => {
+    mockCurrentDocId = "doc-1";
+    await act(async () => {
+      root.render(<App />);
+    });
+    expect(container.querySelector('[data-testid="player-bar"]')).not.toBeNull();
+  });
+
+  it("hides the player bar when nothing is loaded", async () => {
+    await act(async () => {
+      root.render(<App />);
+    });
+    expect(container.querySelector('[data-testid="player-bar"]')).toBeNull();
+  });
+
+  it("hides the player bar while the reader is visible", async () => {
+    mockCurrentDocId = "doc-1";
+    window.location.hash = "#/doc/doc-1";
+    await act(async () => {
+      root.render(<App />);
+    });
+    expect(container.querySelector('[data-testid="player-bar"]')).toBeNull();
+  });
+
+  it("leaving the reader does not close the document", async () => {
+    mockCurrentDocId = "doc-1";
+    window.location.hash = "#/doc/doc-1";
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>(".reader-close-button")!.click();
+    });
+    expect(mockCloseDocument).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-testid="player-bar"]')).not.toBeNull();
+    // The player provider sits above both views: never torn down by the switch.
+    expect(providerMounts.mount).toHaveBeenCalledTimes(1);
+    expect(providerMounts.unmount).not.toHaveBeenCalled();
+  });
+
+  it("re-opening the loaded book does not reload it; a different book replaces it", async () => {
+    mockCurrentDocId = "doc-1";
+    window.location.hash = "#/doc/doc-1";
+    await act(async () => {
+      root.render(<App />);
+    });
+    expect(mockOpenDocument).not.toHaveBeenCalled();
+    await act(async () => {
+      window.location.hash = "#/doc/doc-2";
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    expect(mockOpenDocument).toHaveBeenCalledWith("doc-2");
+  });
+
+  it("library player bar hides recenter; clicking the title area recenters and restores the reader hash", async () => {
+    mockCurrentDocId = "doc-1";
+    await act(async () => {
+      root.render(<App />);
+    });
+    expect(container.querySelector('[data-testid="player-bar"]')!.getAttribute("data-show-recenter")).toBe("false");
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="player-bar-open"]')!.click();
+    });
+    expect(mockRecenter).toHaveBeenCalledTimes(1);
+    expect(window.location.hash).toBe("#/doc/doc-1");
   });
 });

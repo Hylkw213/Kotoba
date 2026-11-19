@@ -1,0 +1,298 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/widgets.dart';
+
+import '../protocol/book_text_loader.dart';
+import '../protocol/models.dart';
+import '../state/app_state.dart';
+import '../storage/chunk_store.dart';
+import '../storage/download.dart';
+import '../protocol/stream_source.dart';
+import 'audio_backend.dart';
+import 'stream_backend.dart';
+import 'player_controller.dart';
+import 'player_store.dart';
+import 'text_source.dart';
+
+/// Reads a download's timeline sidecar; null when absent or unreadable.
+Future<Timeline?> loadTimeline(String? path) async {
+  if (path == null) return null;
+  try {
+    return Timeline.fromJson(
+      jsonDecode(await File(path).readAsString()) as Map<String, dynamic>,
+    );
+  } catch (_) {
+    return null; // unreadable sidecar: no chapters / sync
+  }
+}
+
+/// Bridge to the OS media session (notification, lock screen, headset
+/// buttons). Implemented on audio_service; tests pass null.
+abstract class MediaSession {
+  void attach(PlayerController? controller);
+}
+
+/// Owns the single active [PlayerController]; the mini player and the player
+/// screen both read it. Also flushes pending position syncs when the
+/// connection comes back and persists on app background.
+class PlayerHost extends ChangeNotifier with WidgetsBindingObserver {
+  PlayerHost({
+    required this.app,
+    required this.store,
+    AudioBackend Function()? backendFactory,
+    StreamingAudioBackend Function(DocSummary doc)? streamBackendFactory,
+    this.session,
+    this.chunkStore,
+    this.findDownload,
+  }) : _backendFactory = backendFactory ?? JustAudioBackend.new,
+       _streamFactory = streamBackendFactory,
+       syncer = PositionSyncer(
+         store: store,
+         api: () => app.isConnected ? app.api : null,
+         onTransportError: app.noteTransportError,
+         onPushed: app.bumpLibrary,
+       ) {
+    app.addListener(_onAppChanged);
+    app.onPairingReset = store.clearAllPending;
+  }
+
+  final AppState app;
+  final PlayerStore store;
+  final MediaSession? session;
+
+  /// The phone's chunk-by-chunk copies of books; when it has the book being
+  /// streamed, saved chunks play from disk (see [LocalFirstChunkSource]).
+  final ChunkStore? chunkStore;
+  final PositionSyncer syncer;
+
+  /// Looks a saved audiobook file up by export id (for [resumeLast]).
+  final Download? Function(String exportId)? findDownload;
+  final AudioBackend Function() _backendFactory;
+  final StreamingAudioBackend Function(DocSummary doc)? _streamFactory;
+
+  PlayerController? current;
+  bool _wasConnected = false;
+  Future<void> _opening = Future<void>.value();
+
+  /// Registers the lifecycle observer (not done in tests).
+  void attachLifecycle() {
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(syncer.flush());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      current?.onBackground();
+    }
+  }
+
+  void _onAppChanged() {
+    final c = app.isConnected;
+    if (c && !_wasConnected) unawaited(syncer.flush());
+    _wasConnected = c;
+  }
+
+  /// Opens the book that was played last, at its saved position, and starts
+  /// it (headset play button / media resumption with the app not running).
+  /// False when there is nothing to resume or it cannot be opened.
+  Future<bool> resumeLast() async {
+    try {
+      final last = store.lastPlayed();
+      if (last == null) return false;
+      final PlayerController c;
+      if (last.kind == 'download') {
+        final d = findDownload?.call(last.id);
+        if (d == null) return false;
+        c = await open(d);
+      } else {
+        final doc =
+            await chunkStore?.manifest(last.id).then((m) => m?.toDoc()) ??
+            await _fetchDoc(last.id);
+        if (doc == null) return false;
+        c = await openStream(doc);
+      }
+      await c.play();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// The last played book for the media resumption card, from local data
+  /// only (null when unknown).
+  Future<({String id, String docId, String title})?> lastBook() async {
+    try {
+      final last = store.lastPlayed();
+      if (last == null) return null;
+      if (last.kind == 'download') {
+        final d = findDownload?.call(last.id);
+        if (d == null) return null;
+        return (id: last.id, docId: d.docId, title: d.docTitle);
+      }
+      final m = await chunkStore?.manifest(last.id);
+      if (m == null) return null;
+      return (id: last.id, docId: last.id, title: m.title);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<DocSummary?> _fetchDoc(String docId) async {
+    if (!app.isConnected) return null;
+    try {
+      return await app.api!.getDoc(docId);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Loads [d] (or returns the already-loaded controller for it).
+  Future<PlayerController> open(Download d) {
+    final cur = current;
+    if (cur != null && cur.download.exportId == d.exportId) {
+      return Future.value(cur);
+    }
+    final r = _opening.then((_) => _open(d));
+    _opening = r.then<void>((_) {}, onError: (Object _) {});
+    return r;
+  }
+
+  Future<PlayerController> _open(Download d) async {
+    final cur = current;
+    if (cur != null && cur.download.exportId == d.exportId) return cur;
+    session?.attach(null);
+    await cur?.close();
+    unawaited(store.saveLastPlayed('download', d.exportId));
+    final tl = await loadTimeline(d.timelinePath);
+    final c = PlayerController(
+      download: d,
+      backend: _backendFactory(),
+      store: store,
+      timeline: tl,
+      syncer: syncer,
+      textSource: ApiTextSource(
+        api: () => app.isConnected ? app.api : null,
+        docId: d.docId,
+        cachePath: textSidecarPath(d.path),
+        book: BookTextLoader(
+          api: () => app.isConnected ? app.api : null,
+          docId: d.docId,
+          cachePath: bookSidecarPath(d.path),
+        ),
+      ),
+      fetchDoc: () async =>
+          app.isConnected ? await app.api!.getDoc(d.docId) : null,
+    );
+    current = c;
+    session?.attach(c);
+    notifyListeners();
+    await c.init();
+    return c;
+  }
+
+  /// The id streaming playback of [docId] is stored under (position, speed).
+  static String streamId(String docId) => 'stream-$docId';
+
+  /// Streams [doc] from the desktop while it is still being synthesized (or
+  /// returns the already-loaded controller for it). Needs a connection.
+  Future<PlayerController> openStream(DocSummary doc) {
+    final cur = current;
+    if (cur != null && cur.download.exportId == streamId(doc.id)) {
+      return Future.value(cur);
+    }
+    final r = _opening.then((_) => _openStream(doc));
+    _opening = r.then<void>((_) {}, onError: (Object _) {});
+    return r;
+  }
+
+  Future<PlayerController> _openStream(DocSummary doc) async {
+    final cur = current;
+    if (cur != null && cur.download.exportId == streamId(doc.id)) return cur;
+    session?.attach(null);
+    await cur?.close();
+    unawaited(store.saveLastPlayed('stream', doc.id));
+    // One fetch of the book's text.json serves both the chapters and the
+    // read-along view's exact sentences.
+    final saved = chunkStore != null && chunkStore!.hasBook(doc.id)
+        ? chunkStore
+        : null;
+    final book = BookTextLoader(
+      api: () => app.isConnected ? app.api : null,
+      docId: doc.id,
+      cachePath: saved?.bookTextPath(doc.id),
+    );
+    final remote = ApiChunkSource(
+      api: () => app.isConnected ? app.api : null,
+      doc: doc,
+      onTransportError: app.noteTransportError,
+      book: book,
+    );
+    final backend =
+        _streamFactory?.call(doc) ??
+        JustAudioStreamBackend(
+          docId: doc.id,
+          source: saved == null
+              ? remote
+              : LocalFirstChunkSource(
+                  store: saved,
+                  docId: doc.id,
+                  remote: remote,
+                  book: book,
+                ),
+        );
+    final c = PlayerController(
+      download: Download(
+        exportId: streamId(doc.id),
+        docId: doc.id,
+        docTitle: doc.title,
+        format: 'stream',
+        filename: '',
+        path: '',
+        sizeBytes: 0,
+        downloadedAt: DateTime.now(),
+      ),
+      backend: backend,
+      store: store,
+      syncer: syncer,
+      textSource: ApiTextSource(
+        api: () => app.isConnected ? app.api : null,
+        docId: doc.id,
+        doc: doc,
+        words: true,
+        book: book,
+        cachePath: saved?.textChunksPath(doc.id),
+        localWords: saved == null
+            ? null
+            : (chunkId) => saved.readWords(doc.id, chunkId),
+      ),
+      knownDoc: doc,
+      fetchDoc: () async =>
+          app.isConnected ? await app.api!.getDoc(doc.id) : null,
+    );
+    current = c;
+    session?.attach(c);
+    notifyListeners();
+    await c.init();
+    return c;
+  }
+
+  /// Stops playback and removes the mini player / notification.
+  Future<void> close() async {
+    final c = current;
+    current = null;
+    session?.attach(null);
+    notifyListeners();
+    await c?.close();
+  }
+
+  @override
+  void dispose() {
+    app.removeListener(_onAppChanged);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+}

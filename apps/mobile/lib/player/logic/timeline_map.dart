@@ -1,0 +1,147 @@
+// Time <-> segment <-> chapter mapping. Pure Dart (no Flutter imports).
+import '../../protocol/models.dart';
+
+/// Where a playback time falls in the segment list.
+class SegmentHit {
+  const SegmentHit(this.segment, this.offsetMs);
+  final TimelineSegment segment;
+
+  /// `max(0, t - segment.startMs)`.
+  final int offsetMs;
+}
+
+/// Lookup helpers over a [Timeline].
+///
+/// Semantics: segments cover chunk audio only; the gaps between them are
+/// holes. A time inside a gap belongs to the NEXT segment with offset 0;
+/// chapters are contiguous.
+class TimelineMap {
+  TimelineMap(Timeline t)
+    : timeline = t,
+      segments = [...t.segments]
+        ..sort((a, b) => a.startMs.compareTo(b.startMs)),
+      chapters = [...t.chapters]
+        ..sort((a, b) => a.startMs.compareTo(b.startMs));
+
+  final Timeline timeline;
+  final List<TimelineSegment> segments;
+  final List<TimelineChapter> chapters;
+
+  bool get hasChapters => chapters.isNotEmpty;
+  bool get hasSegments => segments.isNotEmpty;
+
+  /// Segment for time [ms], or null when there are no segments. Past the last
+  /// segment there is no "next": the last segment is returned.
+  SegmentHit? locate(int ms) {
+    if (segments.isEmpty) return null;
+    // Last segment with startMs <= ms.
+    var lo = 0, hi = segments.length - 1, idx = -1;
+    while (lo <= hi) {
+      final mid = (lo + hi) >> 1;
+      if (segments[mid].startMs <= ms) {
+        idx = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    if (idx < 0) return SegmentHit(segments.first, 0); // before the first
+    final s = segments[idx];
+    if (ms < s.endMs) return SegmentHit(s, ms - s.startMs);
+    if (idx + 1 < segments.length) {
+      return SegmentHit(segments[idx + 1], 0); // gap
+    }
+    return SegmentHit(s, ms - s.startMs); // after the last segment
+  }
+
+  /// Reverse: time for a sentence id + offset, clamped into the segment.
+  /// Null when the sentence is not in the timeline.
+  int? msForSentence(String sentenceId, double offsetS) {
+    for (final s in segments) {
+      // Any sentence of the chunk maps to the chunk's segment: the api has
+      // no per-sentence offsets, so [offsetS] (chunk-relative, as the desktop
+      // stores it) is applied from the segment start.
+      if (s.sentenceId == sentenceId || s.sentenceIds.contains(sentenceId)) {
+        final off = (offsetS * 1000).round();
+        final len = s.endMs - s.startMs;
+        return s.startMs + off.clamp(0, len < 0 ? 0 : len);
+      }
+    }
+    return null;
+  }
+
+  /// Like [msForSentence], but a sentence that is not in the timeline (e.g.
+  /// skipped front matter) falls to the start of the nearest FOLLOWING
+  /// segment in document order. Null only when nothing follows it either.
+  int? msForSentenceOrNext(String sentenceId, double offsetS) {
+    final exact = msForSentence(sentenceId, offsetS);
+    if (exact != null) return exact;
+    final target = _sentenceKey(sentenceId);
+    if (target == null) return null;
+    for (final s in segments) {
+      final first = s.sentenceIds.isNotEmpty
+          ? s.sentenceIds.first
+          : s.sentenceId;
+      final k = _sentenceKey(first);
+      if (k != null && _cmpKey(k, target) > 0) return s.startMs;
+    }
+    return null;
+  }
+
+  /// Index of the chapter containing [ms] (clamped), -1 without chapters.
+  int chapterIndexAt(int ms) {
+    if (chapters.isEmpty) return -1;
+    var idx = 0;
+    for (var i = 0; i < chapters.length; i++) {
+      if (chapters[i].startMs <= ms) idx = i;
+    }
+    return idx;
+  }
+
+  String? chapterTitleAt(int ms) {
+    final i = chapterIndexAt(ms);
+    return i < 0 ? null : chapters[i].title;
+  }
+
+  /// Start of the next chapter, null when in the last one / no chapters.
+  int? nextChapterStartMs(int ms) {
+    final i = chapterIndexAt(ms);
+    if (i < 0 || i + 1 >= chapters.length) return null;
+    return chapters[i + 1].startMs;
+  }
+
+  /// "Previous" like a music player: restart the current chapter unless we
+  /// are within [restartWindowMs] of its start, then go to the one before.
+  int? previousChapterStartMs(int ms, {int restartWindowMs = 3000}) {
+    final i = chapterIndexAt(ms);
+    if (i < 0) return null;
+    if (ms - chapters[i].startMs > restartWindowMs || i == 0) {
+      return chapters[i].startMs;
+    }
+    return chapters[i - 1].startMs;
+  }
+
+  /// End of the chapter containing [ms].
+  int? chapterEndMsAt(int ms) {
+    final i = chapterIndexAt(ms);
+    return i < 0 ? null : chapters[i].endMs;
+  }
+}
+
+/// `h:mm:ss` (or `m:ss` under an hour).
+String formatHms(int ms) {
+  final total = (ms < 0 ? 0 : ms) ~/ 1000;
+  final h = total ~/ 3600, m = (total % 3600) ~/ 60, s = total % 60;
+  String two(int v) => v.toString().padLeft(2, '0');
+  return h > 0 ? '$h:${two(m)}:${two(s)}' : '$m:${two(s)}';
+}
+
+/// `b233:s1` -> (233, 1); null for ids of another shape.
+List<int>? _sentenceKey(String id) {
+  final m = RegExp(r'^b(\d+):s(\d+)$').firstMatch(id);
+  if (m == null) return null;
+  return [int.parse(m.group(1)!), int.parse(m.group(2)!)];
+}
+
+int _cmpKey(List<int> a, List<int> b) =>
+    a[0] != b[0] ? a[0].compareTo(b[0]) : a[1].compareTo(b[1]);
