@@ -1,4 +1,4 @@
-# Local Speechify — compose topology.
+# Kotoba — compose topology.
 #
 # This base file is CPU-safe by itself: no engine service here requests a
 # GPU device node, so it starts on any host, including one with only

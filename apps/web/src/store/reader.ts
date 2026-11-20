@@ -587,6 +587,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
               position_offset_s: evt.position_offset_s,
               reading_progress: evt.reading_progress,
               finished: evt.finished,
+              last_active_at: evt.last_active_at,
             }
           : s.currentDoc,
       documents: s.documents.map((d) =>
@@ -597,6 +598,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
               position_offset_s: evt.position_offset_s,
               reading_progress: evt.reading_progress,
               finished: evt.finished,
+              last_active_at: evt.last_active_at,
             }
           : d,
       ),

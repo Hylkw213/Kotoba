@@ -1,4 +1,4 @@
-# Local Speechify — task runner. `just --list` to see everything.
+# Kotoba — task runner. `just --list` to see everything.
 
 # Build the shared engines/base image. Every engine Dockerfile is `FROM
 # audiobook-engine-base`, and compose has no native way to express "build

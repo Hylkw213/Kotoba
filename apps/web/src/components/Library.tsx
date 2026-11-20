@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useReaderStore } from "../store/reader";
 import * as api from "../api/client";
 import type { Document, Engine, GenerationItem, GenerationState, SynthesisProgress } from "../api/types";
@@ -155,7 +155,7 @@ function libraryItemMeta(doc: Document, engines: Engine[]): string {
  * while there's nothing to say (never opened / not computable); reads
  * "finished" at 100% -- or whenever `finished` is explicitly set (the
  * hamburger menu's "Mark as finished", independent of the real position). */
-function ReadingProgressBar({ fraction, finished }: { fraction: number | null; finished: boolean }) {
+export function ReadingProgressBar({ fraction, finished }: { fraction: number | null; finished: boolean }) {
   if (finished) {
     return (
       <div className="library-item-progress library-item-progress-reading" title="Finished">
@@ -241,6 +241,7 @@ export function Library({
   onSelect,
   filter,
   emptyMessage = "No documents yet — upload a PDF or EPUB to get started.",
+  header,
 }: {
   currentDocId: string | null;
   onSelect: (docId: string) => void;
@@ -252,6 +253,10 @@ export function Library({
   /** Shown instead of the grid when there's nothing to display, after
    * `filter`. Defaults to the "Documents" tab's own empty-state text. */
   emptyMessage?: string;
+  /** Optional node rendered inside the scrolling grid container, spanning
+   * every column above the cards (the Library tab's "Continue listening"
+   * row), so it scrolls away with the grid. Not shown with the empty state. */
+  header?: ReactNode;
 }) {
   const allDocuments = useReaderStore((s) => s.documents);
   const documents = filter ? allDocuments.filter(filter) : allDocuments;
@@ -354,6 +359,7 @@ export function Library({
     <>
       {pendingCount > 0 && <div className="library-summary">{summaryParts.join(" · ")}</div>}
       <div className="library">
+      {header && <div className="library-header">{header}</div>}
       {sortForGrid(documents).map((doc) => {
         const queueItem = generationQueueItem(generation, doc.id);
         const download =

@@ -2563,3 +2563,127 @@ body.is-resizing * {
   color: var(--danger) !important;
   border-color: var(--danger) !important;
 }
+
+/* "Continue listening" row above the Library grid (ContinueRow.tsx): one
+ * horizontally scrolling line of `.library-item` cards at grid-card width.
+ * The cards are <button>s, so reset the native chrome. */
+/* Rendered as `Library`'s `header`, inside the scrolling grid (which
+ * supplies the side padding), so it scrolls away with the cards. */
+.library-header {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.continue-row {
+  min-width: 0;
+}
+
+.continue-row-heading {
+  margin: 0 0 0.4rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--accent);
+}
+
+.continue-row-scroll {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 0.6rem;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  padding: 3px 3px 0.5rem;
+  margin: 0 -3px;
+}
+
+.continue-row-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.continue-row-viewport {
+  position: relative;
+}
+
+/* Edge chevrons: cover-height (2:3 of the card width), shown on row hover
+ * or keyboard focus only. */
+.continue-row-arrow {
+  position: absolute;
+  top: 3px;
+  height: 144px;
+  width: calc(36px + 6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #fff;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s;
+  z-index: 2;
+}
+.continue-row-arrow.left {
+  left: 0;
+  justify-content: flex-start;
+  padding-left: 6px;
+  width: calc(36px + 6px);
+}
+.continue-row-arrow.right {
+  right: 0;
+  justify-content: flex-end;
+  padding-right: 6px;
+  width: calc(36px + 6px);
+}
+.continue-row-arrow-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+  transition: background 0.12s, transform 0.12s;
+}
+.continue-row-arrow:hover .continue-row-arrow-badge,
+.continue-row-arrow:focus-visible .continue-row-arrow-badge {
+  background: rgba(0, 0, 0, 0.85);
+  transform: scale(1.08);
+}
+.continue-row-viewport:hover .continue-row-arrow,
+.continue-row-arrow:focus-visible {
+  opacity: 1;
+}
+.sidebar-full .continue-row-arrow {
+  height: 255px;
+}
+
+.sidebar-full .continue-row-scroll {
+  gap: 0.9rem;
+}
+
+.sidebar-full .continue-row-item {
+  flex-basis: 170px;
+  width: 170px;
+}
+
+.continue-row-item {
+  scroll-snap-align: start;
+  flex: 0 0 96px;
+  width: 96px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+}
+
+.continue-row-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

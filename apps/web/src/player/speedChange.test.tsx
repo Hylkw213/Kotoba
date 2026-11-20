@@ -110,6 +110,7 @@ function makeFixture(): { doc: Document; text: DocumentText; chunks: Chunk[] } {
     library_book_id: null,
     has_cover: false,
     reading_progress: null,
+    last_active_at: null,
     background_synthesis: false,
     finished: false,
     deleted_at: null,

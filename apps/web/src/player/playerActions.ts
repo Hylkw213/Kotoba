@@ -50,7 +50,7 @@ export function seekToSentence(rt: PlayerRuntime, sentenceId: string): void {
   rt.lastPlayheadChunk = chunk.id;
   rt.engine.seekToChunk(chunk.id, offset);
   rt.prefetcher?.setPlayhead(chunk.id);
-  // Speechify behavior: clicking a sentence seeks AND starts playback if the
+  // Expected behavior: clicking a sentence seeks AND starts playback if the
   // player wasn't already active -- but only when it wasn't. If it WAS
   // playing, `seekToChunk` already leaves the engine trying to reach the new
   // target on its own (`isPlaying` stays true across a seek), so calling

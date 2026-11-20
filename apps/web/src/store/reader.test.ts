@@ -29,6 +29,7 @@ const baseDoc: Document = {
   library_book_id: null,
   has_cover: false,
   reading_progress: null,
+  last_active_at: null,
   background_synthesis: false,
   finished: false,
   deleted_at: null,
@@ -1105,6 +1106,7 @@ describe("onDocPosition", () => {
       position_offset_s: 3.5,
       reading_progress: 0.6,
       finished: false,
+      last_active_at: "2026-11-16T10:00:00Z",
     });
     expect(st.documents.find((d) => d.id === "doc-b")).toEqual(b);
     // The open reader's own state is untouched.

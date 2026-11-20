@@ -207,7 +207,7 @@ async def lifespan(app: FastAPI):
         await app.state.db.close()
 
 
-app = FastAPI(title="Local Speechify API", lifespan=lifespan)
+app = FastAPI(title="Kotoba API", lifespan=lifespan)
 
 # A 195k-word EPUB's `text.json`/`chunks.json` are ~4.7 MB each of highly
 # compressible JSON, fetched on every document open -- gzip cuts that to a

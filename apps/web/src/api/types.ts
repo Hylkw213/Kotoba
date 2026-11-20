@@ -52,6 +52,10 @@ export interface Document {
    * positioned / not computable yet. Drives the "N% read" bar on
    * `Library.tsx`'s cards. */
   reading_progress: number | null;
+  /** When the saved position was last written (ISO UTC) -- by the desktop
+   * player or the phone companion. `null` = never written (e.g. progress
+   * only imported from a KOReader sidecar). Orders `ContinueRow.tsx`. */
+  last_active_at: string | null;
   /** True = the scheduler synthesizes this whole document in the
    * background (a library card's "Download audiobook"). False (the
    * default) = audio is only synthesized

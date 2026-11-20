@@ -884,7 +884,7 @@ def _build_ffmetadata(title: str, chapter_bounds: dict[str, dict[str, Any]]) -> 
     lines = [
         ";FFMETADATA1",
         f"title={_esc_meta(title)}",
-        "artist=Local Speechify",
+        "artist=Kotoba",
         f"album={_esc_meta(title)}",
         "genre=Audiobook",
         "",
@@ -1109,7 +1109,7 @@ async def _assemble(
                         "-f", "concat", "-safe", "0", "-i", str(list_txt),
                         "-vn", "-c:a", "libmp3lame", "-b:a", "64k", "-ac", "1", "-ar", "24000",
                         "-metadata", f"title={title}",
-                        "-metadata", "artist=Local Speechify",
+                        "-metadata", "artist=Kotoba",
                         "-metadata", f"album={title}",
                         "-metadata", "genre=Audiobook",
                         "-id3v2_version", "3",

@@ -1,4 +1,4 @@
-# Kotoba (Local Speechify) -- C4 architecture model.
+# Kotoba -- C4 architecture model.
 #
 # Rendered with `just diagrams` (structurizr/structurizr local, see
 # README.md). The prose sections live in ./docs, the decision records in
@@ -10,7 +10,7 @@
 # -- a new container, a new engine, a service that starts talking to
 # something new -- update the model here in the same change.
 
-workspace "Kotoba" "A fully local Speechify: PDF/EPUB in, streamed audiobook with word-level highlighting out, on your own GPU." {
+workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiobook with word-level highlighting out, on your own GPU." {
 
     !identifiers hierarchical
 
@@ -38,7 +38,7 @@ workspace "Kotoba" "A fully local Speechify: PDF/EPUB in, streamed audiobook wit
             tags "External"
         }
 
-        kotoba = softwareSystem "Kotoba (Local Speechify)" "Turns a PDF or EPUB into a streamed, word-highlighted audiobook using TTS models running on the local GPU." {
+        kotoba = softwareSystem "Kotoba" "Turns a PDF or EPUB into a streamed, word-highlighted audiobook using TTS models running on the local GPU." {
 
             # -- Browser tier -------------------------------------------
 

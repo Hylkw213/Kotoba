@@ -1,6 +1,6 @@
-# Local Speechify
+# Kotoba
 
-A fully local "Speechify": upload a PDF or EPUB, get clean extracted text
+A fully local text-to-speech audiobook reader: upload a PDF or EPUB, get clean extracted text
 split into segments, synthesized by a locally-running TTS model (your
 choice of engine/voice), and played back in the browser with the spoken
 text highlighted as it plays — streaming audio as soon as the first

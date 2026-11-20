@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import * as api from "../api/client";
 import { useReaderStore } from "../store/reader";
+import { ContinueRow } from "./ContinueRow";
 import { Library } from "./Library";
 
 /** "Library" sidebar tab: the auto-imported contents of the folder
@@ -27,6 +28,7 @@ export function LibraryTab({
   const settings = useReaderStore((s) => s.settings);
   const loadSettings = useReaderStore((s) => s.loadSettings);
   const loadLibrary = useReaderStore((s) => s.loadLibrary);
+  const documents = useReaderStore((s) => s.documents);
 
   const [query, setQuery] = useState("");
   const [syncing, setSyncing] = useState(false);
@@ -110,6 +112,7 @@ export function LibraryTab({
         onSelect={onSelect}
         filter={(d) => d.library_book_id != null && (!ql || d.title.toLowerCase().includes(ql))}
         emptyMessage={emptyMessage}
+        header={<ContinueRow docs={documents} currentDocId={currentDocId} onSelect={onSelect} hidden={ql !== ""} />}
       />
     </div>
   );

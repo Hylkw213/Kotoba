@@ -294,7 +294,7 @@ export default function App() {
         >
         <div className="sidebar-header">
           <div className="sidebar-header-row">
-            <h1>Local Speechify</h1>
+            <h1>Kotoba</h1>
             <div className="sidebar-header-actions">
             {!fullPage && (
               <button

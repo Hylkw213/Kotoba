@@ -1,6 +1,6 @@
 ## Introduction
 
-Kotoba is a fully local Speechify: a PDF or EPUB goes in, and a streamed
+Kotoba is a fully local audiobook reader: a PDF or EPUB goes in, and a streamed
 audiobook with word-level highlighting comes out, synthesized by TTS models
 running on the machine's own GPU. Whole documents can also be exported as
 an M4B or MP3. No cloud service is contacted at inference time.

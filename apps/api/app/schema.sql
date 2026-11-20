@@ -1,4 +1,4 @@
--- Local Speechify — SQLite schema.
+-- Kotoba — SQLite schema.
 --
 -- Migrations are applied by app/db.py based on PRAGMA user_version. This
 -- file always holds the FULL schema for the CURRENT `SCHEMA_VERSION` (a

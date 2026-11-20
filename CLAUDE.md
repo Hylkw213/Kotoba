@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Repo conventions for `audiobook-generator` (local Speechify). See the
+Repo conventions for `audiobook-generator` (Kotoba). See the
 implementation plan for architecture/milestones; this file is the quick
 reference for working in the codebase day to day.
 
