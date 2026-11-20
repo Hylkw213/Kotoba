@@ -76,9 +76,14 @@ export function SeekBar({
 
   return (
     <div className={className ? `player-bar-progress ${className}` : "player-bar-progress"}>
-      <span className="player-bar-time">{formatClock(shownElapsedS)}</span>
-      <div className="player-bar-scrub">
+      <span className="player-bar-time player-bar-time-elapsed">{formatClock(shownElapsedS)}</span>
+      <div
+        className={`player-bar-scrub${scrubFraction !== null ? " dragging" : ""}`}
+        style={{ "--pct": `${shownFraction * 100}%` } as React.CSSProperties}
+      >
         {layers}
+        <span className="player-bar-fill" aria-hidden="true" />
+        <span className="player-bar-knob" aria-hidden="true" />
         <input
           type="range"
           className="player-range player-bar-scrubber"
@@ -87,16 +92,17 @@ export function SeekBar({
           min={0}
           max={1000}
           value={Math.round(shownFraction * 1000)}
-          style={{ "--pct": `${shownFraction * 100}%` } as React.CSSProperties}
           onChange={(e) => setScrubFraction(Number(e.target.value) / 1000)}
           onPointerUp={commitScrub}
           onKeyUp={commitScrub}
           onBlur={commitScrub}
         />
       </div>
-      <span className="player-bar-time">
-        {hasUnknownDurations ? "≈" : ""}
-        {formatClock(totalS)}
+      <span
+        className="player-bar-time player-bar-time-remaining"
+        title={hasUnknownDurations ? "Estimated — some sentence durations aren't known yet" : undefined}
+      >
+        -{formatClock(Math.max(totalS - shownElapsedS, 0))}
       </span>
     </div>
   );

@@ -41,17 +41,16 @@ export function Trash() {
   }
 
   return (
-    <div className="library">
+    <div className="library library-trash">
       {trash.map((doc: Document) => (
         <div key={doc.id} className="library-item trash-item" data-doc-id={doc.id}>
           <div className="library-item-cover-wrap">
-            <CoverThumb src={api.docCoverUrl(doc.id)} hasCover={doc.has_cover} />
+            <CoverThumb src={api.docCoverUrl(doc.id)} hasCover={doc.has_cover} title={doc.title} />
           </div>
           <div className="library-item-info">
-            <div className="library-item-row">
-              <span className="library-item-title">{doc.title}</span>
-              <span className="library-item-format-badge">{doc.format === "epub" ? "EPUB" : "PDF"}</span>
-            </div>
+            <span className="library-item-title" title={doc.title}>
+              {doc.title}
+            </span>
             <span className="library-item-meta">
               {doc.deleted_at ? `${daysLeft(doc.deleted_at)} day${daysLeft(doc.deleted_at) === 1 ? "" : "s"} left` : ""}
             </span>

@@ -13,11 +13,17 @@ import { useState } from "react";
  * `<img>` itself (a stale flag, or the cover file having since been
  * removed/unreadable) falls back to the same placeholder rather than
  * showing a broken-image icon. */
-export function CoverThumb({ src, hasCover }: { src: string; hasCover: boolean }) {
+export function CoverThumb({ src, hasCover, title }: { src: string; hasCover: boolean; title?: string }) {
   const [broken, setBroken] = useState(false);
   const showPlaceholder = !hasCover || broken;
   if (showPlaceholder) {
-    return <div className="library-item-cover library-item-cover-placeholder" aria-hidden="true" />;
+    // With a `title` (the library grid) the tile is a small typographic
+    // cover; without one (thumbnails in lists) it is a plain neutral tile.
+    return (
+      <div className="library-item-cover library-item-cover-placeholder" aria-hidden="true">
+        {title && <span className="library-item-cover-title">{title}</span>}
+      </div>
+    );
   }
   return (
     <img className="library-item-cover" src={src} alt="" loading="lazy" onError={() => setBroken(true)} />

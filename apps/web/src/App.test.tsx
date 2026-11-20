@@ -116,9 +116,9 @@ vi.mock("./components/Upload", () => ({
   Upload: () => <div data-testid="upload" />,
 }));
 
-let capturedLibraryProps: { filter?: (doc: Document) => boolean; emptyMessage?: string } | null = null;
+let capturedLibraryProps: { filter?: (doc: Document) => boolean; emptyMessage?: string; heading?: string } | null = null;
 vi.mock("./components/Library", () => ({
-  Library: (props: { filter?: (doc: Document) => boolean; emptyMessage?: string }) => {
+  Library: (props: { filter?: (doc: Document) => boolean; emptyMessage?: string; heading?: string }) => {
     capturedLibraryProps = props;
     return <div data-testid="library" />;
   },
@@ -129,13 +129,20 @@ vi.mock("./components/DownloadsTab", () => ({
 vi.mock("./components/Reader", () => ({
   Reader: () => <div data-testid="reader" />,
 }));
-vi.mock("./components/PlayerBar", () => ({
-  PlayerBar: (props: { showRecenter?: boolean; onOpenReader?: () => void }) => (
-    <div data-testid="player-bar" data-show-recenter={String(props.showRecenter)}>
-      <button data-testid="player-bar-open" onClick={props.onOpenReader} />
-    </div>
-  ),
-}));
+vi.mock("./components/PlayerBar", async () => {
+  const { useShellActions } = await import("./shellActions");
+  return {
+    PlayerBar: (props: { showRecenter?: boolean; onOpenReader?: () => void }) => {
+      const shell = useShellActions();
+      return (
+        <div data-testid="player-bar" data-show-recenter={String(props.showRecenter)}>
+          <button data-testid="player-bar-open" onClick={props.onOpenReader} />
+          <button data-testid="player-open-generation" onClick={() => shell?.openGeneration()} />
+        </div>
+      );
+    },
+  };
+});
 vi.mock("./player/PlayerContext", () => ({
   PlayerProvider: ({ children }: { children: React.ReactNode }) => {
     useEffect(() => {
@@ -187,7 +194,7 @@ function testDoc(overrides: Partial<Document> = {}): Document {
   };
 }
 
-describe("App sidebar tabs (Documents / Library)", () => {
+describe("App library page nav (All books / Uploads / Downloads)", () => {
   let root: Root;
   let container: HTMLDivElement;
 
@@ -216,15 +223,30 @@ describe("App sidebar tabs (Documents / Library)", () => {
     window.localStorage.clear();
   });
 
-  it("with no document open, the sidebar fills the page: no divider, no <main>", async () => {
+  const nav = () => container.querySelector<HTMLElement>('nav[aria-label="Main"]')!;
+  const navItem = (label: string) =>
+    Array.from(nav().querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent === label)!;
+  const click = (el: Element) => el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  const pageTitle = () => container.querySelector(".page-title")?.textContent;
+
+  it("with no document open, the nav + library page fill the page: no sidebar, divider or <main>", async () => {
     await act(async () => {
       root.render(<App />);
     });
-    const sidebar = container.querySelector<HTMLElement>(".sidebar")!;
-    expect(sidebar.classList.contains("sidebar-full")).toBe(true);
-    expect(sidebar.style.flex).toBe("1 1 auto");
+    expect(nav()).toBeTruthy();
+    expect(nav().querySelector(".nav-brand")?.textContent).toBe("Kotoba");
+    expect(container.querySelector(".library-view")).toBeTruthy();
+    expect(container.querySelector("aside.sidebar")).toBeNull();
     expect(container.querySelector(".panel-divider")).toBeNull();
     expect(container.querySelector("main.main")).toBeNull();
+  });
+
+  it("opens on All books when no tab is stored", async () => {
+    await act(async () => {
+      root.render(<App />);
+    });
+    expect(navItem("All books").getAttribute("aria-current")).toBe("page");
+    expect(pageTitle()).toBe("Library");
   });
 
   it("with a document open, the sidebar is a fixed-width panel beside <main>", async () => {
@@ -233,107 +255,82 @@ describe("App sidebar tabs (Documents / Library)", () => {
       root.render(<App />);
     });
     const sidebar = container.querySelector<HTMLElement>(".sidebar")!;
-    expect(sidebar.classList.contains("sidebar-full")).toBe(false);
     expect(sidebar.style.flex).toMatch(/^0 1 \d+px$/);
+    expect(container.querySelector('nav[aria-label="Main"]')).toBeNull();
     expect(container.querySelector(".panel-divider")).toBeTruthy();
     expect(container.querySelector("main.main")).toBeTruthy();
   });
 
-  it('defaults to the "Documents" tab (upload + Library grid), with "Library" inactive', async () => {
+  it("lists the nav items in two sections and marks the stored Uploads page current", async () => {
+    window.localStorage.setItem("panels.sidebarTab", "documents");
     await act(async () => {
       root.render(<App />);
     });
-
     expect(container.querySelector('[data-testid="upload"]')).toBeTruthy();
     expect(container.querySelector('[data-testid="library"]')).toBeTruthy();
-
-    const tabs = Array.from(container.querySelectorAll<HTMLButtonElement>(".sidebar-tab"));
-    // Trash is NOT a tab -- it moved to the header overflow menu.
-    expect(tabs.map((t) => t.textContent)).toEqual(["Documents", "Library", "Downloads"]);
-    expect(tabs[0].classList.contains("active")).toBe(true);
-    expect(tabs[1].classList.contains("active")).toBe(false);
+    expect(Array.from(nav().querySelectorAll(".nav-section")).map((e) => e.textContent)).toEqual([
+      "Library",
+      "Other",
+    ]);
+    // No phone bridge here, so no Phone item.
+    expect(Array.from(nav().querySelectorAll("button")).map((b) => b.textContent)).toEqual([
+      "All books",
+      "Uploads",
+      "Downloads",
+      "Settings",
+      "Trash",
+    ]);
+    expect(navItem("Uploads").getAttribute("aria-current")).toBe("page");
+    expect(navItem("All books").hasAttribute("aria-current")).toBe(false);
+    expect(pageTitle()).toBe("Uploads");
     expect(container.querySelector('[data-testid="trash"]')).toBeNull();
+    // Every nav icon is a drawn SVG, never a glyph.
+    for (const b of Array.from(nav().querySelectorAll("button"))) {
+      expect(b.querySelector("svg")).toBeTruthy();
+    }
+    expect(nav().textContent).not.toMatch(/[◉⚙☎🗑✕]/u);
   });
 
-  function openOverflow(): void {
-    container
-      .querySelector<HTMLButtonElement>('.sidebar-overflow button[aria-label="More"]')!
-      .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-  }
-
-  it("opens Trash from the header overflow menu and closes back to the previous tab", async () => {
+  it("opens Trash from the nav (current while open) and leaves via another nav item", async () => {
     await act(async () => {
       root.render(<App />);
     });
-
-    // Come from Library, so "close" has somewhere other than the default
-    // to return to.
-    const libraryTab = Array.from(container.querySelectorAll<HTMLButtonElement>(".sidebar-tab")).find(
-      (t) => t.textContent === "Library",
-    )!;
     await act(async () => {
-      libraryTab.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-    });
-
-    await act(async () => {
-      openOverflow();
+      click(navItem("All books"));
     });
     await act(async () => {
-      container
-        .querySelector<HTMLButtonElement>('.sidebar-overflow-dropdown [data-action="trash"]')!
-        .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      click(navItem("Trash"));
     });
-
     expect(container.querySelector('[data-testid="trash"]')).toBeTruthy();
-    expect(container.querySelector(".sidebar-subheader h2")?.textContent).toBe("Trash");
-    // The panel's own ✕ is the only way out -- the menu has no "close" twin.
-    expect(container.querySelector(".sidebar-subheader-close")).toBeTruthy();
-    // No tab is selected while Trash is open.
-    const tabsInTrash = Array.from(container.querySelectorAll<HTMLButtonElement>(".sidebar-tab"));
-    expect(tabsInTrash.some((t) => t.classList.contains("active"))).toBe(false);
+    expect(pageTitle()).toBe("Trash");
+    expect(navItem("Trash").getAttribute("aria-current")).toBe("page");
+    expect(navItem("All books").hasAttribute("aria-current")).toBe(false);
 
     await act(async () => {
-      container
-        .querySelector<HTMLButtonElement>(".sidebar-subheader-close")!
-        .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      click(navItem("All books"));
     });
     expect(container.querySelector('[data-testid="trash"]')).toBeNull();
-    expect(
-      Array.from(container.querySelectorAll<HTMLButtonElement>(".sidebar-tab")).find(
-        (t) => t.textContent === "Library",
-      )!.classList.contains("active"),
-    ).toBe(true);
+    expect(navItem("All books").getAttribute("aria-current")).toBe("page");
   });
 
-  it("opens Settings from the header overflow menu (no standalone gear button)", async () => {
+  it("opens Settings from the nav", async () => {
     await act(async () => {
       root.render(<App />);
     });
-    expect(container.querySelector('[aria-label="Settings"]')).toBeNull();
     expect(container.querySelector('[data-testid="settings-dialog"]')).toBeNull();
-
+    // Settings is an action, not a page: it never becomes the current item.
     await act(async () => {
-      openOverflow();
+      click(navItem("Settings"));
     });
-    await act(async () => {
-      container
-        .querySelector<HTMLButtonElement>('.sidebar-overflow-dropdown [data-action="settings"]')!
-        .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-    });
-
     expect(container.querySelector('[data-testid="settings-dialog"]')).toBeTruthy();
-    // Picking an item closes the menu.
-    expect(container.querySelector(".sidebar-overflow-dropdown")).toBeNull();
+    expect(navItem("Settings").hasAttribute("aria-current")).toBe(false);
   });
 
-  it("shows the Phone menu entry only when the desktop phone bridge exists", async () => {
+  it("shows the Phone item only when the desktop phone bridge exists", async () => {
     await act(async () => {
       root.render(<App />);
     });
-    await act(async () => {
-      openOverflow();
-    });
-    expect(container.querySelector('[data-action="phone"]')).toBeNull();
+    expect(nav().querySelector('[data-action="phone"]')).toBeNull();
     act(() => root.unmount());
     root = createRoot(container);
     (window as unknown as { kotobaDesktop: unknown }).kotobaDesktop = {
@@ -343,119 +340,31 @@ describe("App sidebar tabs (Documents / Library)", () => {
       await act(async () => {
         root.render(<App />);
       });
-      await act(async () => {
-        openOverflow();
-      });
-      expect(container.querySelector('[data-action="phone"]')).toBeTruthy();
+      expect(nav().querySelector('[data-action="phone"]')).toBeTruthy();
     } finally {
       delete (window as unknown as { kotobaDesktop?: unknown }).kotobaDesktop;
     }
   });
 
-  it("opens Generation from the header overflow menu, above Settings, and closes back to the previous tab", async () => {
+  it("has no Generation nav item, but the player can open it through ShellActions", async () => {
+    mockCurrentDocId = "doc-x";
     await act(async () => {
       root.render(<App />);
     });
-    const libraryTab = Array.from(container.querySelectorAll<HTMLButtonElement>(".sidebar-tab")).find(
-      (t) => t.textContent === "Library",
-    )!;
+    expect(Array.from(nav().querySelectorAll("button")).some((b) => /generation/i.test(b.textContent ?? ""))).toBe(false);
     await act(async () => {
-      libraryTab.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      container.querySelector<HTMLButtonElement>('[data-testid="player-open-generation"]')!.click();
     });
-
-    await act(async () => {
-      openOverflow();
-    });
-    const items = Array.from(
-      container.querySelectorAll<HTMLButtonElement>(".sidebar-overflow-dropdown .library-item-menu-item"),
-    );
-    expect(items.map((b) => b.dataset.action)).toEqual(["generation", "settings", "trash"]);
-
-    await act(async () => {
-      container
-        .querySelector<HTMLButtonElement>('.sidebar-overflow-dropdown [data-action="generation"]')!
-        .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-    });
-
     expect(container.querySelector('[data-testid="generation-panel"]')).toBeTruthy();
-    expect(container.querySelector(".sidebar-subheader h2")?.textContent).toBe("Generation");
+    expect(pageTitle()).toBe("Generation");
+    // None of the nav items is current while Generation is shown, and it is not remembered.
+    expect(nav().querySelector('[aria-current="page"]')).toBeNull();
+    expect(window.localStorage.getItem("panels.sidebarTab")).not.toBe("generation");
 
     await act(async () => {
-      container
-        .querySelector<HTMLButtonElement>(".sidebar-subheader-close")!
-        .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      click(navItem("Downloads"));
     });
     expect(container.querySelector('[data-testid="generation-panel"]')).toBeNull();
-    expect(
-      Array.from(container.querySelectorAll<HTMLButtonElement>(".sidebar-tab")).find(
-        (t) => t.textContent === "Library",
-      )!.classList.contains("active"),
-    ).toBe(true);
-  });
-
-  it("shows a live percentage badge on the Generation menu item while a book is actively generating", async () => {
-    mockGeneration = {
-      gpu_mode: "full",
-      paused: false,
-      vram_pressure: false,
-      active_doc_id: "doc-a",
-      playing_doc_id: null,
-      items: [
-        {
-          doc_id: "doc-a",
-          title: "A",
-          position: 0,
-          state: "generating",
-          engine_id: "kokoro",
-          voice_id: "af_heart",
-          total: 100,
-          ready: 42,
-          failed: 0,
-          fraction: 0.42,
-          remaining: 58,
-          eta_s: null,
-        },
-      ],
-      playing_item: null,
-      rate_chunks_per_s: null,
-      remaining_total: 58,
-      eta_s: null,
-    };
-    await act(async () => {
-      root.render(<App />);
-    });
-    await act(async () => {
-      openOverflow();
-    });
-    // textContent also includes the icon span (◉) -- assert on the visible
-    // label text, not full equality with it.
-    expect(
-      container.querySelector('.sidebar-overflow-dropdown [data-action="generation"]')?.textContent,
-    ).toContain("Generation · 42%");
-  });
-
-  it("shows no badge on the Generation menu item when nothing is actively generating", async () => {
-    mockGeneration = {
-      gpu_mode: "full",
-      paused: false,
-      vram_pressure: false,
-      active_doc_id: null,
-      playing_doc_id: null,
-      items: [],
-      playing_item: null,
-      rate_chunks_per_s: null,
-      remaining_total: 0,
-      eta_s: null,
-    };
-    await act(async () => {
-      root.render(<App />);
-    });
-    await act(async () => {
-      openOverflow();
-    });
-    const label = container.querySelector('.sidebar-overflow-dropdown [data-action="generation"]')?.textContent;
-    expect(label).toContain("Generation");
-    expect(label).not.toContain("·"); // no active item -> no "· N%" suffix
   });
 
   it("does not persist the trash view across reloads", async () => {
@@ -463,31 +372,23 @@ describe("App sidebar tabs (Documents / Library)", () => {
       root.render(<App />);
     });
     await act(async () => {
-      openOverflow();
-    });
-    await act(async () => {
-      container
-        .querySelector<HTMLButtonElement>('.sidebar-overflow-dropdown [data-action="trash"]')!
-        .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      click(navItem("Trash"));
     });
     expect(container.querySelector('[data-testid="trash"]')).toBeTruthy();
     expect(window.localStorage.getItem("panels.sidebarTab")).not.toBe("trash");
   });
 
-  it('switching to the "Library" tab hides Upload and the Documents-tab Library grid', async () => {
+  it('switching to "All books" hides Upload and the Uploads grid', async () => {
     await act(async () => {
       root.render(<App />);
     });
-
-    const libraryTab = Array.from(container.querySelectorAll<HTMLButtonElement>(".sidebar-tab")).find(
-      (t) => t.textContent === "Library",
-    )!;
     await act(async () => {
-      libraryTab.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      click(navItem("All books"));
     });
 
     expect(container.querySelector('[data-testid="upload"]')).toBeNull();
-    expect(libraryTab.classList.contains("active")).toBe(true);
+    expect(navItem("All books").getAttribute("aria-current")).toBe("page");
+    expect(pageTitle()).toBe("Library");
     // The unconfigured empty state (LibraryTab is real here) -- see the
     // dedicated describe block below for its own assertions.
     expect(container.querySelector(".library-tab-message")?.textContent).toBe(
@@ -495,43 +396,38 @@ describe("App sidebar tabs (Documents / Library)", () => {
     );
   });
 
-  it('switching to the "Downloads" tab shows the Downloads view and hides Upload', async () => {
+  it('switching to "Downloads" shows the Downloads view and hides Upload', async () => {
     await act(async () => {
       root.render(<App />);
     });
-    const tab = Array.from(container.querySelectorAll<HTMLButtonElement>(".sidebar-tab")).find(
-      (t) => t.textContent === "Downloads",
-    )!;
     await act(async () => {
-      tab.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      click(navItem("Downloads"));
     });
     expect(container.querySelector('[data-testid="downloads-tab"]')).toBeTruthy();
     expect(container.querySelector('[data-testid="upload"]')).toBeNull();
-    expect(tab.classList.contains("active")).toBe(true);
+    expect(navItem("Downloads").getAttribute("aria-current")).toBe("page");
+    expect(pageTitle()).toBe("Downloads");
     expect(window.localStorage.getItem("panels.sidebarTab")).toBe("downloads");
   });
 
-  it('switching back to "Documents" restores upload + the Library grid', async () => {
+  it('switching back to "Uploads" restores upload + the Library grid', async () => {
     await act(async () => {
       root.render(<App />);
     });
-
-    const [documentsTab, libraryTab] = Array.from(
-      container.querySelectorAll<HTMLButtonElement>(".sidebar-tab"),
-    );
     await act(async () => {
-      libraryTab.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      click(navItem("All books"));
     });
     await act(async () => {
-      documentsTab.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      click(navItem("Uploads"));
     });
 
     expect(container.querySelector('[data-testid="upload"]')).toBeTruthy();
     expect(container.querySelector('[data-testid="library"]')).toBeTruthy();
-    expect(documentsTab.classList.contains("active")).toBe(true);
+    expect(navItem("Uploads").getAttribute("aria-current")).toBe("page");
   });
 
-  it("passes a filter to the Documents tab's Library grid that excludes library-imported documents", async () => {
+  it("passes a filter to the Uploads Library grid that excludes library-imported documents", async () => {
+    window.localStorage.setItem("panels.sidebarTab", "documents");
     await act(async () => {
       root.render(<App />);
     });
@@ -542,21 +438,34 @@ describe("App sidebar tabs (Documents / Library)", () => {
     );
   });
 
-  it("persists the selected tab to localStorage and restores it on remount", async () => {
+  it("the Uploads search field narrows the grid by title", async () => {
+    window.localStorage.setItem("panels.sidebarTab", "documents");
+    await act(async () => {
+      root.render(<App />);
+    });
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="Search uploads"]')!;
+    expect(input.placeholder).toBe("Search");
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(input, "out");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(capturedLibraryProps?.filter?.(testDoc({ title: "outline" }))).toBe(true);
+    expect(capturedLibraryProps?.filter?.(testDoc({ title: "other" }))).toBe(false);
+  });
+
+  it("persists the selected page to localStorage and restores it on remount", async () => {
     expect(window.localStorage.getItem("panels.sidebarTab")).toBeNull();
 
     await act(async () => {
       root.render(<App />);
     });
-    const libraryTab = Array.from(container.querySelectorAll<HTMLButtonElement>(".sidebar-tab")).find(
-      (t) => t.textContent === "Library",
-    )!;
     await act(async () => {
-      libraryTab.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      click(navItem("All books"));
     });
     expect(window.localStorage.getItem("panels.sidebarTab")).toBe("library");
 
-    // Fresh mount (simulates a reload) -- should come back on "Library".
+    // Fresh mount (simulates a reload) -- should come back on "All books".
     act(() => root.unmount());
     container.remove();
     container = document.createElement("div");
@@ -566,21 +475,72 @@ describe("App sidebar tabs (Documents / Library)", () => {
       root.render(<App />);
     });
 
-    const tabs = Array.from(container.querySelectorAll<HTMLButtonElement>(".sidebar-tab"));
-    const restoredLibraryTab = tabs.find((t) => t.textContent === "Library")!;
-    expect(restoredLibraryTab.classList.contains("active")).toBe(true);
+    expect(navItem("All books").getAttribute("aria-current")).toBe("page");
   });
 });
 
-describe("App Library tab (LibraryTab -- real component, store/api mocked)", () => {
+describe("App reader-mode sidebar (compact nav, no emoji glyphs)", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    window.location.hash = "#/doc/doc-1";
+    window.localStorage.clear();
+    mockSidebarCollapsed = false;
+    mockDocuments = [];
+    mockSettings = baseSettings();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    window.localStorage.clear();
+  });
+
+  it("lists All books / Uploads / Downloads as a compact nav and offers Settings and Trash as icon buttons", async () => {
+    window.localStorage.setItem("panels.sidebarTab", "documents");
+    await act(async () => {
+      root.render(<App />);
+    });
+    const items = Array.from(container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Library"] button'));
+    expect(items.map((b) => b.textContent)).toEqual(["All books", "Uploads", "Downloads"]);
+    expect(items[1].getAttribute("aria-current")).toBe("page");
+    expect(container.querySelector('.sidebar-header [aria-label="Settings"] svg')).toBeTruthy();
+    expect(container.querySelector('.sidebar-header [aria-label="Trash"] svg')).toBeTruthy();
+    // The reader's focus/close buttons are SVG icons, not glyphs.
+    expect(container.querySelector(".reader-focus-button svg")).toBeTruthy();
+    expect(container.querySelector(".reader-close-button svg")).toBeTruthy();
+    expect(container.querySelector(".reader-close-button")?.textContent).toBe("");
+  });
+
+  it("opens Trash and Settings from the header icons", async () => {
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('.sidebar-header [aria-label="Trash"]')!.click();
+    });
+    expect(container.querySelector('[data-testid="trash"]')).toBeTruthy();
+    expect(container.querySelector(".sidebar-subheader")?.textContent).toBe("Trash");
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('.sidebar-header [aria-label="Settings"]')!.click();
+    });
+    expect(container.querySelector('[data-testid="settings-dialog"]')).toBeTruthy();
+  });
+});
+
+describe("App Library page (LibraryTab -- real component, store/api mocked)", () => {
   let root: Root;
   let container: HTMLDivElement;
 
   function switchToLibraryTab(): void {
-    const libraryTab = Array.from(container.querySelectorAll<HTMLButtonElement>(".sidebar-tab")).find(
-      (t) => t.textContent === "Library",
-    )!;
-    libraryTab.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    const item = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Main"] button'),
+    ).find((t) => t.textContent === "All books")!;
+    item.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
   }
 
   beforeEach(() => {
@@ -621,6 +581,21 @@ describe("App Library tab (LibraryTab -- real component, store/api mocked)", () 
       openSettingsButton?.click();
     });
     expect(container.querySelector('[data-testid="settings-dialog"]')).toBeTruthy();
+  });
+
+  it("puts the Library title, rescan and search field in the page header, and an 'All books' heading on the grid", async () => {
+    mockSettings = { ...baseSettings(), library_folder_path: "/home/me/Books" };
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      switchToLibraryTab();
+    });
+    const header = container.querySelector(".page-header")!;
+    expect(header.querySelector(".page-title")?.textContent).toBe("Library");
+    expect(header.querySelector('input[aria-label="Search library"]')?.getAttribute("placeholder")).toBe("Search");
+    expect(header.querySelector(".library-tab-rescan")).toBeTruthy();
+    expect(capturedLibraryProps && (capturedLibraryProps as { heading?: string }).heading).toBe("All books");
   });
 
   it('clicking "Rescan folder" calls syncLibrary then loadLibrary', async () => {
@@ -869,13 +844,13 @@ describe("App sidebar collapse (independent of focus mode)", () => {
     expect(sidebar.style.flex).toBe("0 0 0px");
   });
 
-  it("always shows the sidebar (without the hide button) when no document is open", async () => {
+  it("always shows the nav (without the hide/show sidebar buttons) when no document is open", async () => {
     window.location.hash = "";
     mockSidebarCollapsed = true;
     await act(async () => {
       root.render(<App />);
     });
-    expect(container.querySelector("aside.sidebar")).toBeTruthy();
+    expect(container.querySelector('nav[aria-label="Main"]')).toBeTruthy();
     expect(container.querySelector('button[aria-label="Hide sidebar"]')).toBeNull();
     expect(container.querySelector('button[aria-label="Show sidebar"]')).toBeNull();
   });

@@ -4,7 +4,18 @@ import * as api from "../api/client";
 import type { Document, Engine, GenerationItem, GenerationState, SynthesisProgress } from "../api/types";
 import { formatRelativeDate } from "../lib/relativeDate";
 import { CoverThumb } from "./CoverThumb";
-import { IconDownload, IconMenu } from "./icons";
+import { useAudioStore } from "../store/audio";
+import {
+  IconCheck,
+  IconClose,
+  IconEllipsis,
+  IconMoveUp,
+  IconPauseMini,
+  IconPlayMini,
+  IconRefresh,
+  IconStopMini,
+  IconUndo,
+} from "./icons";
 
 /** Looks up `docId`'s entry in the generation queue, or `undefined` when
  * it isn't queued -- the single source of truth for both the cover badge
@@ -130,10 +141,11 @@ function ExtractionStatus({
  * open one. */
 const SYNTHESIS_POLL_INTERVAL_MS = 10_000;
 
-/** The secondary line under a library item's title — page count, relative
- * upload date, and (once set) the active engine/voice — so documents that
- * share a filename stem (three PDFs all literally named "outline") are
- * distinguishable at a glance instead of only by clicking through. */
+/** A library item's detail text — page count, relative upload date, and
+ * (once set) the active engine/voice. It lives in the card's tooltip (the
+ * visible line under the title stays one short line), so documents that
+ * share a filename stem (three PDFs all literally named "outline") are still
+ * distinguishable by hovering. */
 function libraryItemMeta(doc: Document, engines: Engine[]): string {
   const parts: string[] = [];
   if (doc.page_count != null) {
@@ -178,6 +190,15 @@ export function ReadingProgressBar({ fraction, finished }: { fraction: number | 
   );
 }
 
+/** One-line reading status for a grid card: "Finished" or "N% read";
+ * nothing while there's no position to report. */
+function readingLabel(doc: Document): string | null {
+  if (doc.finished) return "Finished";
+  if (doc.reading_progress === null || doc.reading_progress <= 0) return null;
+  const pct = Math.min(100, Math.round(doc.reading_progress * 100));
+  return pct >= 100 ? "Finished" : `${pct}% read`;
+}
+
 /** Whether the user opted this book into full generation ("Download
  * audiobook"): it holds a generation-queue slot, or carries the persisted
  * `background_synthesis` flag (which outlives the queue slot once the book
@@ -211,29 +232,76 @@ function downloadState(
   return { pct, done: false, label, title };
 }
 
-/** Corner mark on the cover: a progress ring around a down arrow while
- * downloading, a solid accent disc with the arrow once downloaded. */
-function DownloadMark({ pct, done }: { pct: number; done: boolean }) {
-  const r = 10;
+/** Small progress ring in the cover's bottom-left corner while this book's
+ * audio is being made (the generation queue's own `fraction`, the same
+ * number the Generation panel shows). */
+function MakingRing({ pct }: { pct: number }) {
+  const r = 8;
   const c = 2 * Math.PI * r;
+  const shown = Math.max(0, Math.min(100, Math.round(pct)));
   return (
-    <span className={`download-mark${done ? " done" : ""}`} aria-hidden="true">
-      {!done && (
-        <svg className="download-mark-ring" viewBox="0 0 24 24">
-          <circle className="download-mark-ring-track" cx="12" cy="12" r={r} />
-          <circle
-            className="download-mark-ring-fill"
-            cx="12"
-            cy="12"
-            r={r}
-            strokeDasharray={c}
-            strokeDashoffset={c * (1 - pct / 100)}
-          />
-        </svg>
-      )}
-      <IconDownload />
+    <span className="making-ring" role="img" aria-label={`Making audio, ${shown}%`}>
+      <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+        <circle className="making-ring-track" cx="10" cy="10" r={r} />
+        <circle
+          className="making-ring-fill"
+          cx="10"
+          cy="10"
+          r={r}
+          strokeDasharray={c}
+          strokeDashoffset={c * (1 - shown / 100)}
+        />
+      </svg>
     </span>
   );
+}
+
+/** Round play/pause badge on the cover of the book that is loaded in the
+ * player (bottom-right). Decorative state only: the whole card still opens
+ * the book. Renders nothing for any other book. */
+export function NowPlayingBadge({ docId }: { docId: string }) {
+  const loadedId = useReaderStore((s) => s.currentDocId);
+  const playing = useAudioStore((s) => s.playbackState === "playing" || s.playbackState === "buffering");
+  if (loadedId !== docId) return null;
+  return (
+    <span className="now-playing-badge" role="img" aria-label={playing ? "Playing" : "Paused"}>
+      {playing ? <IconPauseMini /> : <IconPlayMini />}
+    </span>
+  );
+}
+
+/** The single muted line under a card's title: what needs attention first
+ * (extraction, a failure, an active download), then reading position, then
+ * "Downloaded", and the file format as the quiet fallback. */
+function cardMeta(
+  doc: Document,
+  download: ReturnType<typeof downloadState>,
+  waitingPosition: number | undefined,
+  waitingTotal: number,
+) {
+  if (doc.status === "extracting" || doc.status === "uploaded") {
+    return <ExtractionStatus doc={doc} waitingPosition={waitingPosition} waitingTotal={waitingTotal} />;
+  }
+  if (doc.status === "failed") {
+    return <span className="library-item-meta library-item-meta-failed">Extraction failed</span>;
+  }
+  if (download && !download.done) {
+    return (
+      <span className="library-item-meta library-item-download" title={download.title}>
+        {download.label}
+      </span>
+    );
+  }
+  const reading = readingLabel(doc);
+  if (reading) return <span className="library-item-meta library-item-reading">{reading}</span>;
+  if (download?.done) {
+    return (
+      <span className="library-item-meta library-item-download done" title={download.title}>
+        {download.label}
+      </span>
+    );
+  }
+  return <span className="library-item-meta">{doc.format === "epub" ? "EPUB" : "PDF"}</span>;
 }
 
 export function Library({
@@ -242,6 +310,7 @@ export function Library({
   filter,
   emptyMessage = "No documents yet — upload a PDF or EPUB to get started.",
   header,
+  heading,
 }: {
   currentDocId: string | null;
   onSelect: (docId: string) => void;
@@ -257,6 +326,9 @@ export function Library({
    * every column above the cards (the Library tab's "Continue listening"
    * row), so it scrolls away with the grid. Not shown with the empty state. */
   header?: ReactNode;
+  /** A section heading ("All books") rendered above the cards, after
+   * `header`, spanning every column. */
+  heading?: string;
 }) {
   const allDocuments = useReaderStore((s) => s.documents);
   const documents = filter ? allDocuments.filter(filter) : allDocuments;
@@ -360,6 +432,7 @@ export function Library({
       {pendingCount > 0 && <div className="library-summary">{summaryParts.join(" · ")}</div>}
       <div className="library">
       {header && <div className="library-header">{header}</div>}
+      {heading && <h2 className="section-heading library-heading">{heading}</h2>}
       {sortForGrid(documents).map((doc) => {
         const queueItem = generationQueueItem(generation, doc.id);
         const download =
@@ -371,30 +444,34 @@ export function Library({
           key={doc.id}
           className={`library-item${doc.id === currentDocId ? " active" : ""}`}
           data-doc-id={doc.id}
+          tabIndex={0}
           onClick={() => onSelect(doc.id)}
-          title={doc.error ?? undefined}
+          onKeyDown={(e) => {
+            if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+              e.preventDefault();
+              onSelect(doc.id);
+            }
+          }}
+          title={doc.error ?? `${doc.title}\n${libraryItemMeta(doc, engines)}`}
         >
           <div className="library-item-cover-wrap">
-            <CoverThumb src={api.docCoverUrl(doc.id)} hasCover={doc.has_cover} />
+            <CoverThumb src={api.docCoverUrl(doc.id)} hasCover={doc.has_cover} title={doc.title} />
             {STATUS_LABEL[doc.status] && (
-              <span className={`badge ${doc.status}`}>{STATUS_LABEL[doc.status]}</span>
+              <span className={`cover-status ${doc.status}`}>{STATUS_LABEL[doc.status]}</span>
             )}
-            {/* Queue-aware, unlike the old `doc.background_synthesis`-only
-                check this replaced: EVERY opted-in book used to claim
-                "generating" even while sitting behind others in line --
-                exactly the "it doesn't really start generating" complaint
-                this queue exists to fix. `generation` is the source of
-                truth for where a book actually stands (see
-                `api/types.ts`'s `GenerationItem`); it's `null` only for the
-                brief window before `App.tsx`'s mount-time
-                `refreshGeneration()` resolves. */}
+            {/* Queue-aware: `generation` is the source of truth for where a
+                book actually stands (see `api/types.ts`'s `GenerationItem`);
+                it's `null` only for the brief window before `App.tsx`'s
+                mount-time `refreshGeneration()` resolves. Only a book that is
+                being worked on right now gets the ring; one still waiting
+                says so in a chip. */}
             {doc.status === "ready" && queueItem?.state === "generating" && (
-              <span className="badge generating">generating</span>
+              <MakingRing pct={download?.pct ?? queueItem.fraction * 100} />
             )}
             {doc.status === "ready" && queueItem != null && queueItem.state === "queued" && (
-              <span className="badge queued">#{queueItem.position + 1} queued</span>
+              <span className="cover-status queued">#{queueItem.position + 1} queued</span>
             )}
-            {download && <DownloadMark pct={download.pct} done={download.done} />}
+            <NowPlayingBadge docId={doc.id} />
           </div>
           <div
             className="library-item-menu"
@@ -411,7 +488,7 @@ export function Library({
                 setOpenMenuDocId(doc.id === openMenuDocId ? null : doc.id);
               }}
             >
-              <IconMenu />
+              <IconEllipsis />
             </button>
             {doc.id === openMenuDocId && (
               <div className="library-item-menu-dropdown" role="menu" onClick={(e) => e.stopPropagation()}>
@@ -435,8 +512,8 @@ export function Library({
                     }}
                   >
                     <span className="library-item-menu-item-icon" aria-hidden="true">
-                      ✕
-                    </span>
+<IconClose />
+</span>
                     Remove download
                   </button>
                 )}
@@ -453,8 +530,8 @@ export function Library({
                       }}
                     >
                       <span className="library-item-menu-item-icon" aria-hidden="true">
-                        ▶
-                      </span>
+<IconPlayMini />
+</span>
                       Download audiobook
                     </button>
                   ) : queueItem.state === "generating" ? (
@@ -469,8 +546,8 @@ export function Library({
                       }}
                     >
                       <span className="library-item-menu-item-icon" aria-hidden="true">
-                        ■
-                      </span>
+<IconStopMini />
+</span>
                       Cancel download
                     </button>
                   ) : (
@@ -486,8 +563,8 @@ export function Library({
                         }}
                       >
                         <span className="library-item-menu-item-icon" aria-hidden="true">
-                          ⏫
-                        </span>
+<IconMoveUp />
+</span>
                         Download next
                       </button>
                       <button
@@ -501,8 +578,8 @@ export function Library({
                         }}
                       >
                         <span className="library-item-menu-item-icon" aria-hidden="true">
-                          ✕
-                        </span>
+<IconClose />
+</span>
                         Cancel download
                       </button>
                     </>
@@ -525,8 +602,8 @@ export function Library({
                   }}
                 >
                   <span className="library-item-menu-item-icon" aria-hidden="true">
-                    ↻
-                  </span>
+<IconRefresh />
+</span>
                   Re-extract text
                 </button>
                 {/* Independent of reading_progress: doesn't touch the saved
@@ -543,7 +620,7 @@ export function Library({
                     }}
                   >
                     <span className="library-item-menu-item-icon" aria-hidden="true">
-                      {doc.finished ? "↺" : "✓"}
+                      {doc.finished ? <IconUndo /> : <IconCheck />}
                     </span>
                     {doc.finished ? "Mark as unfinished" : "Mark as finished"}
                   </button>
@@ -571,33 +648,16 @@ export function Library({
                   }}
                 >
                   <span className="library-item-menu-item-icon" aria-hidden="true">
-                    ✕
-                  </span>
+<IconClose />
+</span>
                   Delete
                 </button>
               </div>
             )}
           </div>
           <div className="library-item-info">
-            <div className="library-item-row">
-              <span className="library-item-title">{doc.title}</span>
-              <span className="library-item-format-badge">{doc.format === "epub" ? "EPUB" : "PDF"}</span>
-            </div>
-            <span className="library-item-meta">{libraryItemMeta(doc, engines)}</span>
-            <ExtractionStatus
-              doc={doc}
-              waitingPosition={waitingPositionById.get(doc.id)}
-              waitingTotal={waitingCount}
-            />
-            {doc.status === "ready" && <ReadingProgressBar fraction={doc.reading_progress} finished={doc.finished} />}
-            {download && (
-              <span
-                className={`library-item-download${download.done ? " done" : ""}`}
-                title={download.title}
-              >
-                {download.label}
-              </span>
-            )}
+            <span className="library-item-title">{doc.title}</span>
+            {cardMeta(doc, download, waitingPositionById.get(doc.id), waitingCount)}
           </div>
         </div>
         );

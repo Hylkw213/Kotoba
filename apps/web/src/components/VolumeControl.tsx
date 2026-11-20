@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { IconVolume, IconVolumeMuted } from "./icons";
+import { VolumeGlyph, VolumeMutedGlyph } from "./playerIcons";
 
 /** Mute button + volume slider, extracted from the player bar.
  * Muting drives the volume to 0 and unmuting restores the last non-zero
@@ -35,18 +35,24 @@ export function VolumeControl({
         aria-label={volume === 0 ? "Unmute" : "Mute"}
         onClick={toggleMute}
       >
-        {volume === 0 ? <IconVolumeMuted /> : <IconVolume />}
+        {volume === 0 ? <VolumeMutedGlyph /> : <VolumeGlyph />}
       </button>
-      <input
-        type="range"
-        className="player-range player-bar-volume-slider"
-        aria-label="Volume"
-        min={0}
-        max={100}
-        value={Math.round(volume * 100)}
+      <div
+        className="player-bar-scrub player-bar-volume-track"
         style={{ "--pct": `${volume * 100}%` } as React.CSSProperties}
-        onChange={(e) => onChange(Number(e.target.value) / 100)}
-      />
+      >
+        <span className="player-bar-fill" aria-hidden="true" />
+        <span className="player-bar-knob" aria-hidden="true" />
+        <input
+          type="range"
+          className="player-range player-bar-volume-slider"
+          aria-label="Volume"
+          min={0}
+          max={100}
+          value={Math.round(volume * 100)}
+          onChange={(e) => onChange(Number(e.target.value) / 100)}
+        />
+      </div>
     </div>
   );
 }

@@ -9,24 +9,30 @@ import { ExportDialog } from "./ExportDialog";
 import { EngineVoicePicker } from "./EngineVoicePicker";
 import { availabilityReason, shortReason } from "./engineAvailability";
 import {
-  IconExport,
-  IconNextChapter,
-  IconPause,
-  IconPlay,
-  IconPrevChapter,
-  IconRecenter,
-  IconSentenceBack,
-  IconSentenceForward,
-  IconSliders,
-} from "./icons";
+  ChevronLeftGlyph,
+  ExportGlyph,
+  MoreGlyph,
+  NextChapterGlyph,
+  PauseGlyph,
+  PlayGlyph,
+  PrevChapterGlyph,
+  RecenterGlyph,
+  SentenceBackGlyph,
+  SentenceForwardGlyph,
+  SlidersGlyph,
+  Spinner,
+  VoiceGlyph,
+} from "./playerIcons";
 import { SeekBar, formatClock, chunkIndexAtFraction } from "./SeekBar";
 import { VolumeControl } from "./VolumeControl";
+import { useShellActions } from "../shellActions";
+import "../player.css";
 import { CoverThumb } from "./CoverThumb";
 import { docCoverUrl } from "../api/client";
 import { GPU_MODE_OPTIONS } from "./gpuMode";
 import { aheadSeconds, chunkRunsToFractions, indicesToRuns } from "./bufferLayers";
 import type { PlaybackState } from "../store/audio";
-import type { Chunk, DocumentSettingsUpdate, GpuMode } from "../api/types";
+import type { Chunk, DocumentSettingsUpdate, GpuMode, GenerationItem, SynthesisProgress } from "../api/types";
 
 const WORDS_PER_MINUTE = 155;
 
@@ -47,6 +53,21 @@ const SKIP_TOGGLES: Array<{ field: SkipField; label: string }> = [
   // `Document.skip_front_matter`), unlike the other three toggles.
   { field: "skip_front_matter", label: "Front matter" },
 ];
+
+/** Same cadence as GenerationPanel's own poll. */
+const GENERATION_POLL_MS = 3000;
+
+/** "Making audio · 3 of 12 chapters" from per-chapter coverage when the
+ * server has reported it, else the queue item's own percentage. Only real
+ * numbers: nothing is shown until one of the two exists. */
+export function makingAudioLabel(item: GenerationItem, progress: SynthesisProgress | undefined): string {
+  const chapters = progress?.per_chapter.filter((c) => c.total > 0) ?? [];
+  if (chapters.length > 0) {
+    const done = chapters.filter((c) => c.ready >= c.total).length;
+    return `Making audio \u00b7 ${done} of ${chapters.length} chapters`;
+  }
+  return `Making audio \u00b7 ${Math.round(item.fraction * 100)}%`;
+}
 
 const NO_TEXT_LABEL = "No readable text in this document";
 
@@ -266,31 +287,53 @@ export function GpuModeControl() {
   );
 }
 
-/** Playback settings popover (skip toggles + GPU mode) -- kept out of the
- * bar itself so the bar reads like a music player: transport in the
- * middle, a handful of icon buttons on the right. Closes on outside click
- * or Escape. */
-function PlaybackSettings({
+/** The single "More playback options" popover: voice, playback settings
+ * (skip toggles + GPU mode, a sub-view), scroll-to-sentence and export.
+ * Closes on outside click or Escape; Escape in the sub-view goes back to
+ * the menu first. */
+function MoreMenu({
   doc,
   pendingSkip,
   onToggleSkip,
   skipError,
+  voiceLabel,
+  showRecenter,
+  onRecenter,
+  onVoice,
+  onExport,
 }: {
   doc: { [K in SkipField]: boolean };
   pendingSkip: Partial<Record<SkipField, boolean>>;
   onToggleSkip: (field: SkipField, value: boolean) => void;
   skipError?: string | null;
+  voiceLabel: string;
+  showRecenter: boolean;
+  onRecenter: () => void;
+  onVoice: () => void;
+  onExport: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [view, setView] = useState<"menu" | "settings">("menu");
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+
+  function close(): void {
+    setOpen(false);
+    setView("menu");
+  }
 
   useEffect(() => {
     if (!open) return;
     function onPointerDown(e: PointerEvent): void {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) close();
     }
     function onKeyDown(e: KeyboardEvent): void {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key !== "Escape") return;
+      if (view === "settings") setView("menu");
+      else {
+        close();
+        triggerRef.current?.focus();
+      }
     }
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
@@ -298,22 +341,58 @@ function PlaybackSettings({
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [open]);
+  }, [open, view]);
+
+  function pick(fn: () => void): void {
+    close();
+    fn();
+  }
 
   return (
-    <div className="player-bar-settings" ref={rootRef}>
+    <div className="player-bar-more" ref={rootRef}>
       <button
+        ref={triggerRef}
         type="button"
         className={`player-bar-icon${open ? " active" : ""}`}
-        aria-label="Playback settings"
+        aria-label="More playback options"
+        aria-haspopup="menu"
         aria-expanded={open}
-        title="Playback settings"
-        onClick={() => setOpen((o) => !o)}
+        title="More playback options"
+        onClick={() => (open ? close() : setOpen(true))}
       >
-        <IconSliders />
+        <MoreGlyph />
       </button>
-      {open && (
-        <div className="player-bar-popover" role="dialog" aria-label="Playback settings">
+      {open && view === "menu" && (
+        <div className="player-bar-popover" role="menu" aria-label="More playback options">
+          <button type="button" role="menuitem" className="player-bar-menu-item" onClick={() => pick(onVoice)}>
+            <VoiceGlyph />
+            <span className="player-bar-menu-label">Voice</span>
+            <span className="player-bar-menu-hint" title={voiceLabel}>
+              {voiceLabel}
+            </span>
+          </button>
+          <button type="button" role="menuitem" className="player-bar-menu-item" onClick={() => setView("settings")}>
+            <SlidersGlyph />
+            <span className="player-bar-menu-label">Playback settings</span>
+          </button>
+          {showRecenter && (
+            <button type="button" role="menuitem" className="player-bar-menu-item" onClick={() => pick(onRecenter)}>
+              <RecenterGlyph />
+              <span className="player-bar-menu-label">Scroll to current sentence</span>
+            </button>
+          )}
+          <button type="button" role="menuitem" className="player-bar-menu-item" onClick={() => pick(onExport)}>
+            <ExportGlyph />
+            <span className="player-bar-menu-label">Export audiobook</span>
+          </button>
+        </div>
+      )}
+      {open && view === "settings" && (
+        <div className="player-bar-popover player-bar-popover-settings" role="dialog" aria-label="Playback settings">
+          <button type="button" className="player-bar-menu-item player-bar-menu-back" onClick={() => setView("menu")}>
+            <ChevronLeftGlyph />
+            <span className="player-bar-menu-label">Playback settings</span>
+          </button>
           <fieldset className="player-bar-skip">
             <legend>Skip while reading</legend>
             {SKIP_TOGGLES.map(({ field, label }) => (
@@ -482,6 +561,32 @@ export function PlayerBar({
   const failedReason = useAudioStore((s) => s.failedReason);
   const chunkDurationsS = useAudioStore((s) => s.chunkDurationsS);
 
+  // "Making audio" line: same data GenerationPanel shows -- the doc's entry
+  // in the generation queue (or the playing-but-unqueued `playing_item`),
+  // plus per-chapter synthesis coverage for the chapter count.
+  const docId = doc?.id ?? null;
+  const generation = useReaderStore((s) => s.generation);
+  const synthesisProgress = useReaderStore((s) => (docId ? s.synthesisProgress[docId] : undefined));
+  const refreshGeneration = useReaderStore((s) => s.refreshGeneration);
+  const refreshSynthesisProgress = useReaderStore((s) => s.refreshSynthesisProgress);
+  const shell = useShellActions();
+  const genItem: GenerationItem | undefined = docId
+    ? (generation?.items.find((i) => i.doc_id === docId) ??
+      (generation?.playing_item?.doc_id === docId ? generation.playing_item : undefined))
+    : undefined;
+  const makingAudio = !!genItem && genItem.fraction < 1;
+  const wantsPoll = !!docId && (makingAudio || playbackState === "playing" || playbackState === "buffering");
+  useEffect(() => {
+    if (!wantsPoll || !docId) return;
+    const tick = () => {
+      void refreshGeneration();
+      void refreshSynthesisProgress(docId);
+    };
+    tick();
+    const t = window.setInterval(tick, GENERATION_POLL_MS);
+    return () => window.clearInterval(t);
+  }, [wantsPoll, docId, refreshGeneration, refreshSynthesisProgress]);
+
   // Tracks how long `playbackState` has continuously been "buffering", so
   // the bar can name the reason (engine unreachable/erroring) once it's
   // been stuck a while instead of forever saying the generic "Buffering —
@@ -535,18 +640,31 @@ export function PlayerBar({
   if (!doc || hasNoReadableText || !player.isReady) {
     return (
       <div className="player-bar player-bar-placeholder">
-        <button className="player-bar-toggle" disabled aria-label="Play">
-          <IconPlay />
-        </button>
-        <span>
-          {!doc
-            ? "Loading…"
-            : hasNoReadableText
-              ? NO_TEXT_LABEL
-              : doc.status === "extracting"
-                ? "Extracting…"
-                : "Loading…"}
-        </span>
+        <div className="player-bar-now">
+          <div className="player-bar-cover" aria-hidden="true">
+            <div className="library-item-cover library-item-cover-placeholder" />
+          </div>
+          <div className="player-bar-meta">
+            <span className="player-bar-title">{doc?.title ?? "Nothing playing"}</span>
+            <span className="player-bar-sub" role="status">
+              {!doc
+                ? "Loading\u2026"
+                : hasNoReadableText
+                  ? NO_TEXT_LABEL
+                  : doc.status === "extracting"
+                    ? "Extracting\u2026"
+                    : "Loading\u2026"}
+            </span>
+          </div>
+        </div>
+        <div className="player-bar-center">
+          <div className="player-bar-transport">
+            <button type="button" className="player-bar-toggle" disabled aria-label="Play">
+              <PlayGlyph size={16} />
+            </button>
+          </div>
+        </div>
+        <div className="player-bar-actions" />
       </div>
     );
   }
@@ -582,45 +700,43 @@ export function PlayerBar({
   const engineUnreachable =
     !!currentEngine && (currentEngine.availability === "unreachable" || currentEngine.availability === "error");
 
-  let stateClassName = `player-bar-state state-${playbackState}`;
-  let stateTitle: string | undefined;
-  let stateNode: React.ReactNode = STATE_LABEL[playbackState];
+  // The third line under the title: at most one of failed / notice /
+  // making-audio, so each state reads differently at a glance.
+  let notice: string | null = null;
+  let noticeTitle: string | undefined;
 
-  // A freshly-opened document that's resuming a saved position starts in
-  // `idle` (nothing has been scheduled/primed into an actually-playing
-  // engine yet) with a sentence already highlighted from that saved
-  // position — "Not started" reads as wrong/stale in that case (playback
-  // *has* progressed before, it's just not running right now).
-  if (playbackState === "idle" && doc.position_sentence_id) {
-    stateNode = "Ready to resume";
-  }
-
-  if (currentChunkFailed) {
-    stateClassName = "player-bar-state state-failed";
-    stateTitle = currentChunkError ?? "Synthesis failed";
-    stateNode = (
-      <>
-        Synthesis failed —{" "}
-        <button type="button" className="player-bar-retry" onClick={() => player.retryFailed()}>
-          Retry
-        </button>
-      </>
-    );
-  } else if (playbackState === "buffering" && currentChunkAudioReady) {
+  if (!currentChunkFailed && playbackState === "buffering" && currentChunkAudioReady) {
     // The server already has this chunk's audio, so nothing is being
     // synthesized for it -- the player is just loading it. If that drags
-    // on, say so plainly instead of blaming synthesis (the observed bug:
-    // "Buffering — synthesizing…" for minutes on a chunk that was ready).
-    stateNode = longBuffering ? BUFFERING_STALLED_LABEL : BUFFERING_READY_LABEL;
-    if (longBuffering) stateTitle = "This audio is already synthesized, but playback hasn't resumed";
-  } else if (playbackState === "buffering" && longBuffering && engineUnreachable && currentEngine) {
+    // on, say so plainly instead of blaming synthesis.
+    if (longBuffering) {
+      notice = BUFFERING_STALLED_LABEL;
+      noticeTitle = "This audio is already synthesized, but playback hasn't resumed";
+    }
+  } else if (
+    !currentChunkFailed &&
+    playbackState === "buffering" &&
+    longBuffering &&
+    engineUnreachable &&
+    currentEngine
+  ) {
     const reason = availabilityReason(currentEngine);
-    stateTitle = reason ?? undefined;
-    stateNode = `Waiting for ${currentEngine.display_name}${reason ? ` — ${shortReason(reason, 80)}` : ""}`;
+    noticeTitle = reason ?? undefined;
+    notice = `Waiting for ${currentEngine.display_name}${reason ? ` \u2014 ${shortReason(reason, 80)}` : ""}`;
   }
 
+  const isBusy = playbackState === "buffering" || playbackState === "loading" || playbackState === "seeking";
+  const busyLabel =
+    playbackState === "buffering" && currentChunkAudioReady ? BUFFERING_READY_LABEL : STATE_LABEL[playbackState];
+  const voiceLabel = `${currentEngine ? currentEngine.display_name : "Choose engine"}${currentVoice ? ` \u00b7 ${currentVoice.name}` : ""}`;
+  const hasStatus = currentChunkFailed || !!notice || (makingAudio && !!genItem);
+  const chapterLine = currentChapter?.title && currentChapter.title !== doc.title ? currentChapter.title : null;
+
   return (
-    <div className="player-bar">
+    <div className="player-bar" data-state={playbackState}>
+      <div
+        className={`player-bar-left${hasStatus ? " has-status" : ""}${chapterLine ? " has-sub" : ""}`}
+      >
       {(() => {
         const nowContent = (
           <>
@@ -628,12 +744,14 @@ export function PlayerBar({
               <CoverThumb src={docCoverUrl(doc.id)} hasCover={doc.has_cover} />
             </div>
             <div className="player-bar-meta">
-              <span className="player-bar-chapter" title={currentChapter?.title ?? doc.title}>
-                {currentChapter?.title ?? doc.title}
+              <span className="player-bar-title" title={doc.title}>
+                {doc.title}
               </span>
-              <span className={stateClassName} title={stateTitle}>
-                {stateNode}
-              </span>
+              {chapterLine && (
+                <span className="player-bar-sub" title={chapterLine}>
+                  {chapterLine}
+                </span>
+              )}
             </div>
           </>
         );
@@ -651,6 +769,32 @@ export function PlayerBar({
         );
       })()}
 
+      {/* Status line: lives beside (not inside) the open-in-reader button so
+          it can be a button of its own. Positioned under the meta by CSS. */}
+      {currentChunkFailed ? (
+        <div className="player-bar-status state-failed" role="status" title={currentChunkError ?? "Synthesis failed"}>
+          <span>Synthesis failed</span>
+          <button type="button" className="player-bar-retry" onClick={() => player.retryFailed()}>
+            Retry
+          </button>
+        </div>
+      ) : notice ? (
+        <div className="player-bar-status state-notice" role="status" title={noticeTitle}>
+          <span>{notice}</span>
+        </div>
+      ) : makingAudio && genItem ? (
+        <div className="player-bar-status state-making">
+          {shell ? (
+            <button type="button" className="player-bar-making" onClick={() => shell.openGeneration()}>
+              {makingAudioLabel(genItem, synthesisProgress)}
+            </button>
+          ) : (
+            <span>{makingAudioLabel(genItem, synthesisProgress)}</span>
+          )}
+        </div>
+      ) : null}
+      </div>
+
       <div className="player-bar-center">
         <div className="player-bar-transport">
           <button
@@ -660,7 +804,7 @@ export function PlayerBar({
             title="Previous chapter"
             onClick={() => player.prevChapter()}
           >
-            <IconPrevChapter />
+            <PrevChapterGlyph />
           </button>
           <button
             type="button"
@@ -669,15 +813,17 @@ export function PlayerBar({
             title="Back one sentence"
             onClick={() => player.seekRelativeSentence(-1)}
           >
-            <IconSentenceBack />
+            <SentenceBackGlyph />
           </button>
           <button
             type="button"
             aria-label={isPlaying ? "Pause" : "Play"}
-            className="player-bar-toggle"
+            aria-busy={isBusy || undefined}
+            title={isBusy ? busyLabel : undefined}
+            className={`player-bar-toggle${isBusy ? " busy" : ""}`}
             onClick={() => player.toggle()}
           >
-            {isPlaying ? <IconPause /> : <IconPlay />}
+            {isBusy ? <Spinner size={18} /> : isPlaying ? <PauseGlyph size={16} /> : <PlayGlyph size={16} />}
           </button>
           <button
             type="button"
@@ -686,7 +832,7 @@ export function PlayerBar({
             title="Forward one sentence"
             onClick={() => player.seekRelativeSentence(1)}
           >
-            <IconSentenceForward />
+            <SentenceForwardGlyph />
           </button>
           <button
             type="button"
@@ -695,7 +841,7 @@ export function PlayerBar({
             title="Next chapter"
             onClick={() => player.nextChapter()}
           >
-            <IconNextChapter />
+            <NextChapterGlyph />
           </button>
         </div>
         <SeekBar
@@ -735,44 +881,17 @@ export function PlayerBar({
           ))}
         </select>
 
-        <button
-          type="button"
-          className="player-bar-voice-picker"
-          aria-label="Choose engine and voice"
-          title="Choose engine and voice"
-          onClick={() => setPickerOpen(true)}
-        >
-          🎙 {currentEngine ? currentEngine.display_name : "Choose engine"}
-          {currentVoice ? ` · ${currentVoice.name}` : ""}
-        </button>
-
-        {/* Reading ahead (or browsing another chapter) leaves the voice off
-            screen; this brings the view back to it without touching
-            playback -- see `PlayerContext.recenter`. Hidden in Listen mode,
-            where there's no text to scroll. */}
-        {showRecenter && (
-          <button
-            type="button"
-            className="player-bar-icon"
-            aria-label="Scroll to the sentence being read"
-            title="Scroll to the sentence being read"
-            onClick={() => player.recenter()}
-          >
-            <IconRecenter />
-          </button>
-        )}
-
-        <PlaybackSettings doc={doc} pendingSkip={pendingSkip} onToggleSkip={(f, v) => void toggleSkip(f, v)} skipError={skipError} />
-
-        <button
-          type="button"
-          className="player-bar-icon player-bar-export"
-          aria-label="Export audiobook"
-          title="Export audiobook"
-          onClick={() => setExportOpen(true)}
-        >
-          <IconExport />
-        </button>
+        <MoreMenu
+          doc={doc}
+          pendingSkip={pendingSkip}
+          onToggleSkip={(f, v) => void toggleSkip(f, v)}
+          skipError={skipError}
+          voiceLabel={voiceLabel}
+          showRecenter={showRecenter}
+          onRecenter={() => player.recenter()}
+          onVoice={() => setPickerOpen(true)}
+          onExport={() => setExportOpen(true)}
+        />
 
         <VolumeControl volume={volume} onChange={setStoreVolume} />
       </div>

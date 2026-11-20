@@ -1,43 +1,99 @@
 :root {
-  /* Tells the browser which palette its OWN chrome (native `<select>`
-   * popups, checkboxes, scrollbars) should render in — without this, dark
-   * mode gets light-themed native form controls no matter what colors we
-   * give the elements themselves, since the two are independent. */
+  /* Follows the system theme: light values here, dark under the media
+   * query below. Neutral greys; the covers are the only saturated colour. */
   color-scheme: light;
-  --bg: #faf9f6;
-  --bg-elevated: #ffffff;
-  --bg-sidebar: #f1efe9;
-  --border: #e0ddd3;
-  --text: #1f1c16;
-  --text-muted: #7a7364;
-  --accent: #8a5a3b;
+  --bg: #ffffff;
+  --bg-sidebar: #f5f5f7;
+  --bg-player: #fafafa;
+  --bg-raised: #ffffff;
+  --bg-selected: #e8e8ed;
+  --border: #e5e5ea;
+  --text: #1d1d1f;
+  --text-muted: #6e6e73;
+  --accent: #1d1d1f;
+  --track: #d1d1d6;
+  --play-bg: #1d1d1f;
+  --play-fg: #ffffff;
+  --focus: rgba(0, 0, 0, 0.45);
+  --cover-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+  /* Older names, remapped so reader/settings/panels follow the palette. */
+  --bg-elevated: var(--bg-raised);
   --accent-contrast: #ffffff;
-  --danger: #a13f3f;
-  --badge-uploaded: #9a8f6a;
-  --badge-extracting: #b6862c;
-  --badge-ready: #3f7a4d;
-  --badge-failed: #a13f3f;
-  --font-ui: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --danger: #c62828;
+  --badge-uploaded: #6e6e73;
+  --badge-extracting: #48484a;
+  --badge-ready: #2e7d4f;
+  --badge-failed: #c62828;
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --font-serif: Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif;
+  --cover-w: 140px;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
-    --bg: #1a1815;
-    --bg-elevated: #211f1b;
-    --bg-sidebar: #171613;
-    --border: #38352c;
-    --text: #ece7db;
-    --text-muted: #9b9284;
-    --accent: #d99a6c;
-    --accent-contrast: #1a1815;
-    --danger: #e07a7a;
-    --badge-uploaded: #b6ab86;
-    --badge-extracting: #e0af52;
-    --badge-ready: #6bc47f;
-    --badge-failed: #e07a7a;
+    --bg: #1e1e1e;
+    --bg-sidebar: #2a2a2a;
+    --bg-player: #181818;
+    --bg-raised: #2c2c2e;
+    --bg-selected: #3a3a3c;
+    --border: #3a3a3c;
+    --text: #f5f5f7;
+    --text-muted: #98989d;
+    --accent: #e8e8e8;
+    --track: #4d4d4d;
+    --play-bg: #ffffff;
+    --play-fg: #111111;
+    --focus: rgba(255, 255, 255, 0.55);
+    --cover-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+    --accent-contrast: #111111;
+    --danger: #ff6961;
+    --badge-uploaded: #98989d;
+    --badge-extracting: #d1d1d6;
+    --badge-ready: #67c587;
+    --badge-failed: #ff6961;
   }
+}
+
+/* Browser surfaces carry the palette too. */
+::selection {
+  background: color-mix(in srgb, var(--text) 24%, transparent);
+  color: inherit;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+input {
+  caret-color: var(--text);
+}
+
+time,
+.tabular {
+  font-variant-numeric: tabular-nums;
 }
 
 * {
@@ -55,6 +111,7 @@ body {
   color: var(--text);
   font-family: var(--font-ui);
   font-size: 15px;
+  -webkit-font-smoothing: antialiased;
 }
 
 #root {
@@ -70,7 +127,8 @@ button {
 }
 
 a {
-  color: var(--accent);
+  color: var(--text);
+  text-underline-offset: 0.2em;
 }
 
 /* Tokenized backgrounds for every plain form control — without this, a
@@ -84,7 +142,7 @@ input[type="text"],
 input[type="number"],
 input[type="search"],
 textarea {
-  background: var(--bg);
+  background: var(--bg-raised);
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -142,10 +200,6 @@ select optgroup {
   transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.sidebar-full .sidebar-inner {
-  width: 100%;
-}
-
 .sidebar-hidden .sidebar-inner {
   transform: translateX(-100%);
 }
@@ -189,16 +243,6 @@ body.is-resizing,
 body.is-resizing * {
   cursor: col-resize !important;
   user-select: none;
-}
-
-.sidebar-header {
-  padding: 1rem 1rem 0.5rem;
-}
-
-.sidebar-header h1 {
-  font-size: 1.05rem;
-  margin: 0;
-  letter-spacing: 0.01em;
 }
 
 .main {
@@ -389,24 +433,6 @@ body.is-resizing * {
   max-width: 78ch;
 }
 
-/* No document open: App.tsx renders only the sidebar (no divider, no
- * <main>) and it fills the page. Larger cover tiles, and the grid is
- * capped/centred so a wide monitor doesn't become a 20-column wall. */
-.sidebar-full .sidebar-header,
-.sidebar-full .sidebar-tabs,
-.sidebar-full .library-panel {
-  width: 100%;
-  max-width: 1200px;
-  margin-left: auto;
-  margin-right: auto;
-}
-
-.sidebar-full .library {
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 1rem 0.9rem;
-  padding: 0.5rem 1rem 1.5rem;
-}
-
 /* ---- status banner ---- */
 
 .status-banner {
@@ -427,20 +453,24 @@ body.is-resizing * {
 }
 
 .status-banner-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 32rem;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .status-banner-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 18px;
   background: none;
   border: none;
+  border-radius: 4px;
   color: var(--text-muted);
   cursor: pointer;
-  line-height: 1;
-  padding: 0 0.15rem;
-  font-size: 0.9rem;
+  padding: 0;
 }
 
 .status-banner-dismiss:hover {
@@ -526,580 +556,6 @@ body.is-resizing * {
 }
 .gpu-pressure-notice .gpu-paused-text {
   color: var(--badge-extracting);
-}
-
-/* ---- upload ---- */
-
-.upload-drop {
-  margin: 0.5rem 1rem 1rem;
-  padding: 1.25rem 0.75rem;
-  border: 1.5px dashed var(--border);
-  border-radius: 8px;
-  text-align: center;
-  color: var(--text-muted);
-  font-size: 0.85rem;
-  transition: border-color 0.15s, color 0.15s;
-}
-
-.upload-drop.dragging {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.upload-drop input {
-  display: none;
-}
-
-.upload-drop label {
-  color: var(--accent);
-  cursor: pointer;
-  text-decoration: underline;
-}
-
-.upload-listen-only {
-  margin-top: 0.4rem;
-  font-size: 0.75rem;
-}
-
-/* ---- library ---- */
-
-/* Wraps a sidebar tab's own fixed-height top bit (nothing for "Documents"
- * today; the search+rescan toolbar for "Library", see
- * `.library-tab-toolbar` below) plus the `.library`/`.library-empty`/
- * `.library-tab-*` scrollable content below it -- a flex column (itself
- * `flex: 1` inside `.sidebar`'s own column layout, `min-height: 0` so the
- * scrollable child's own `overflow-y: auto` scrolls instead of the whole
- * sidebar growing). Shared by both `Library.tsx`'s wrapper in `App.tsx`
- * and `LibraryTab.tsx`'s own root. */
-.library-panel {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-/* Top-of-grid pending summary ("Extracting 4 · 54 waiting · 2 ready") --
- * only rendered while something's pending (see `Library.tsx`), same
- * treatment as `.library-tab-sync-message` (muted, small, same margins) so
- * it reads as a status line, not a heading. `flex-shrink: 0` keeps it out
- * of `.library`'s own scroll area, like `.library-tab-toolbar`. */
-.library-summary {
-  flex-shrink: 0;
-  margin: 0 0.6rem 0.4rem;
-  color: var(--text-muted);
-  font-size: 0.78rem;
-}
-
-/* Cover-art grid -- `auto-fill`/`minmax` reflows the tile count to
- * whatever width is actually available (the 280px sidebar today, but
- * doesn't assume that width, and never needs a horizontal scrollbar at any
- * width down to a single column). */
-.library {
-  flex: 1;
-  overflow-y: auto;
-  overflow-x: hidden;
-  padding: 0.25rem 0.6rem 1rem;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
-  gap: 0.7rem 0.6rem;
-  align-content: start;
-}
-
-.badge.generating {
-  background: var(--accent);
-  color: #1a1512;
-}
-
-.library-empty {
-  padding: 0.5rem 0.75rem;
-  color: var(--text-muted);
-  font-size: 0.85rem;
-}
-
-/* Trash.tsx reuses `.library`/`.library-item`/`.library-item-*` for the
- * cover/title/meta layout -- these are just the bits it adds on top. */
-.trash-item {
-  cursor: default;
-}
-
-.trash-item-restore {
-  align-self: flex-start;
-  margin-top: 0.15rem;
-  padding: 0.3rem 0.6rem;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
-  font-size: 0.78rem;
-}
-
-.trash-item-restore:hover {
-  border-color: var(--accent);
-}
-
-.library-item {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  min-width: 0;
-  border-radius: 8px;
-  cursor: pointer;
-  color: var(--text);
-}
-
-.library-item:hover .library-item-cover-wrap,
-.library-item.active .library-item-cover-wrap {
-  box-shadow: 0 0 0 2px var(--accent);
-}
-
-/* Holds the cover image/placeholder plus the status badge, absolutely
- * positioned over its top-left corner -- always visible (not hover-only).
- * The hamburger menu (`.library-item-menu`) is a sibling, not a child, so
- * its dropdown isn't clipped by this element's `overflow: hidden`. */
-.library-item-cover-wrap {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 2 / 3;
-  border-radius: 6px;
-  overflow: hidden;
-  background: var(--bg);
-  border: 1px solid var(--border);
-}
-
-.library-item-cover {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-/* Plain bordered-box placeholder for a book with no cover -- rendered by
- * every `Library.tsx` grid tile (both the "Documents" and "Library"
- * sidebar tabs) via `CoverThumb.tsx`, so "no cover" only has one look
- * anywhere in the app. */
-.library-item-cover-placeholder {
-  background: var(--bg);
-}
-
-.library-item-cover-wrap .badge {
-  position: absolute;
-  top: 0.3rem;
-  left: 0.3rem;
-}
-
-/* Hamburger menu (generate/re-extract/mark finished/delete) -- positioned
- * over the top-right corner of the card (a sibling of `.library-item-
- * cover-wrap`, not a child of it, so the dropdown isn't clipped by that
- * element's `overflow: hidden`). */
-.library-item-menu {
-  position: absolute;
-  top: 0.25rem;
-  right: 0.25rem;
-  z-index: 4;
-}
-
-.library-item-info {
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-  padding: 0 0.1rem;
-}
-
-.library-item-row {
-  display: flex;
-  align-items: baseline;
-  gap: 0.35rem;
-}
-
-/* Clamped to 2 lines (rather than the old single-line ellipsis) -- a tile
- * has vertical room a sidebar row didn't, and a long title cut off after a
- * few words reads worse in a grid where titles are the primary label. */
-.library-item-title {
-  flex: 1;
-  min-width: 0;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  font-size: 0.82rem;
-  line-height: 1.25;
-}
-
-.library-item-format-badge {
-  font-size: 0.6rem;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  padding: 0.08rem 0.3rem;
-  border-radius: 4px;
-  border: 1px solid var(--border);
-  color: var(--text-muted);
-  flex-shrink: 0;
-}
-
-/* Secondary line (page count, relative upload date, current engine/voice)
- * — without it, documents with the same filename stem (e.g. three PDFs
- * all named "outline") are indistinguishable in the grid. */
-.library-item-meta {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 0.68rem;
-  color: var(--text-muted);
-}
-
-/* The two thin bars under a card's meta line: reading position ("31%
- * read", accent-colored -- the one a reader actually cares about) and
- * synthesis coverage ("17% generated", muted). Track + fill + label on
- * one row so several cards' bars line up in the grid. */
-.library-item-progress {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  min-width: 0;
-  font-size: 0.64rem;
-  color: var(--text-muted);
-}
-
-.library-item-progress-track {
-  flex: 1;
-  min-width: 0;
-  height: 3px;
-  border-radius: 999px;
-  background: var(--border);
-  overflow: hidden;
-}
-
-.library-item-progress-fill {
-  height: 100%;
-  border-radius: 999px;
-  background: var(--text-muted);
-  transition: width 0.3s ease;
-}
-
-.library-item-progress-reading .library-item-progress-fill {
-  background: var(--accent);
-}
-
-/* Extraction stage ("Splitting sentences 45%") -- the extracting-badge
- * color, so the card's cover-badge pill and its detail line underneath
- * read as the same status at a glance. No track/fill at all for a stage
- * with no percent yet (`extract`/`ocr`/`structure`/`chunk`, all near-
- * instant -- see `extractionStageLabel`) -- just the label, same as the
- * "waiting" line below, so nothing flickers a bar to 100% for a fraction
- * of a second. */
-.library-item-progress-extraction .library-item-progress-fill {
-  background: var(--badge-extracting);
-}
-
-.library-item-progress-extraction .library-item-progress-label {
-  color: var(--badge-extracting);
-}
-
-/* "Waiting · N of M" -- plain muted text, no bar (there's no fractional
- * progress to show while a document hasn't started extracting yet). */
-.library-item-progress-waiting .library-item-progress-label {
-  color: var(--text-muted);
-}
-
-.library-item-progress-reading .library-item-progress-label {
-  color: var(--text);
-}
-
-.library-item-progress-label {
-  flex-shrink: 0;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.badge {
-  font-size: 0.6rem;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  padding: 0.1rem 0.35rem;
-  border-radius: 999px;
-  color: var(--accent-contrast);
-  flex-shrink: 0;
-}
-
-.badge.uploaded {
-  background: var(--badge-uploaded);
-}
-.badge.extracting {
-  background: var(--badge-extracting);
-}
-.badge.ready {
-  background: var(--badge-ready);
-}
-.badge.failed {
-  background: var(--badge-failed);
-}
-
-.library-item-menu-button {
-  width: 1.4rem;
-  height: 1.4rem;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--bg-elevated) 85%, transparent);
-  color: var(--text-muted);
-  padding: 0;
-}
-
-.library-item-menu-button:hover,
-.library-item-menu-button[aria-expanded="true"] {
-  color: var(--accent);
-  border-color: var(--accent);
-}
-
-.library-item-menu-button svg {
-  width: 14px;
-  height: 14px;
-}
-
-/* Popover panel, anchored under the hamburger button. `stopPropagation` on
- * both the button and this panel keeps clicking a menu item from also
- * selecting the card underneath (see Library.tsx). */
-/* Header overflow menu ("More"): holds the rarely-used Trash view, which
- * used to be a third sidebar tab. Anchored under its button, reusing
- * `.library-item-menu-item` for the rows so both menus in the app look
- * and behave the same. */
-.sidebar-overflow {
-  position: relative;
-}
-
-.sidebar-overflow-dropdown {
-  position: absolute;
-  top: calc(100% + 0.25rem);
-  right: 0;
-  z-index: 20;
-  min-width: 9rem;
-  display: flex;
-  flex-direction: column;
-  padding: 0.3rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-elevated);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
-}
-
-.sidebar-overflow .settings-trigger svg {
-  width: 15px;
-  height: 15px;
-}
-
-/* In-panel title for a view reached from the overflow menu rather than the
- * tab strip -- without it nothing in the sidebar says which view you're in,
- * since no tab is selected while Trash is open. */
-.sidebar-subheader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  padding: 0.35rem 0.6rem 0.1rem;
-}
-
-.sidebar-subheader h2 {
-  margin: 0;
-  font-size: 0.82rem;
-  font-weight: 600;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.sidebar-subheader-close {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.75rem;
-  height: 1.75rem;
-  border: none;
-  background: none;
-  color: var(--text-muted);
-  font-size: 1.15rem;
-  line-height: 1;
-  padding: 0;
-  border-radius: 6px;
-  cursor: pointer;
-}
-
-.sidebar-subheader-close:hover {
-  color: var(--text);
-  background: color-mix(in srgb, var(--text-muted) 15%, transparent);
-}
-
-.library-item-menu-dropdown {
-  position: absolute;
-  top: calc(100% + 0.25rem);
-  right: 0;
-  min-width: 11rem;
-  display: flex;
-  flex-direction: column;
-  padding: 0.3rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-elevated);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
-  cursor: default;
-}
-
-.library-item-menu-item {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  width: 100%;
-  padding: 0.35rem 0.5rem;
-  border: none;
-  border-radius: 5px;
-  background: none;
-  color: var(--text);
-  font-size: 0.78rem;
-  text-align: left;
-  cursor: pointer;
-}
-
-.library-item-menu-item:hover {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-}
-
-.library-item-menu-item:disabled {
-  opacity: 0.4;
-  cursor: default;
-  background: none;
-}
-
-.library-item-menu-item.danger {
-  color: var(--danger);
-}
-
-.library-item-menu-item.danger:hover {
-  background: color-mix(in srgb, var(--danger) 14%, transparent);
-}
-
-.library-item-menu-item-icon {
-  flex-shrink: 0;
-  width: 1.1rem;
-  text-align: center;
-}
-
-.library-item-menu-divider {
-  margin: 0.25rem 0.2rem;
-  border-top: 1px solid var(--border);
-}
-
-/* ---- sidebar tabs ("Documents" / "Library") ---- */
-
-.sidebar-tabs {
-  flex-shrink: 0;
-  display: flex;
-  margin: 0 0.75rem 0.6rem;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  overflow: hidden;
-}
-
-.sidebar-tab {
-  flex: 1;
-  border: none;
-  padding: 0.4rem 0.5rem;
-  font-size: 0.8rem;
-  background: var(--bg);
-  color: var(--text-muted);
-}
-
-.sidebar-tab:not(:last-child) {
-  border-right: 1px solid var(--border);
-}
-
-.sidebar-tab:hover {
-  color: var(--text);
-}
-
-.sidebar-tab.active {
-  background: var(--accent);
-  color: var(--accent-contrast);
-  font-weight: 600;
-}
-
-/* ---- "Library" tab (LibraryTab.tsx -- the auto-imported library folder) ---- */
-
-.library-tab-toolbar {
-  flex-shrink: 0;
-  display: flex;
-  gap: 0.4rem;
-  align-items: center;
-  box-sizing: border-box;
-  width: calc(100% - 1.2rem);
-  margin: 0 0.6rem 0.6rem;
-}
-
-.library-tab-search-input {
-  flex: 1;
-  min-width: 0;
-}
-
-.library-tab-rescan {
-  flex-shrink: 0;
-  padding: 0.35rem 0.6rem;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
-  font-size: 0.78rem;
-  white-space: nowrap;
-}
-
-.library-tab-rescan:hover {
-  border-color: var(--text-muted);
-}
-
-.library-tab-rescan:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.library-tab-sync-message {
-  margin: 0 0.6rem 0.6rem;
-  color: var(--text-muted);
-  font-size: 0.78rem;
-}
-
-.library-tab-sync-error {
-  margin: 0 0.6rem 0.6rem;
-  color: var(--danger);
-  font-size: 0.78rem;
-}
-
-.library-tab-message {
-  margin: 0.5rem 0.75rem;
-  color: var(--text-muted);
-  font-size: 0.85rem;
-}
-
-.library-tab-empty-state {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.6rem;
-  margin: 0.25rem 0.75rem;
-}
-
-.library-tab-open-settings {
-  padding: 0.35rem 0.65rem;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
-  font-size: 0.82rem;
-}
-
-.library-tab-open-settings:hover {
-  border-color: var(--text-muted);
 }
 
 /* ---- reader ---- */
@@ -1240,184 +696,6 @@ body.is-resizing * {
   border: 1px solid var(--border);
 }
 
-/* ---- player bar ---- */
-/* Music-player layout (Spotify-style): now-playing on the left, transport
- * + scrubber centred, a row of quiet icon buttons on the right. Skip
- * toggles and GPU mode live in the settings popover
- * (`PlaybackSettings` in `PlayerBar.tsx`). */
-
-.player-bar {
-  position: sticky;
-  bottom: 0;
-  border-top: 1px solid var(--border);
-  background: var(--bg-elevated);
-  padding: 0.55rem 1.25rem 0.65rem;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(16rem, 36rem) minmax(max-content, 1fr);
-  align-items: center;
-  gap: 0.5rem 1.25rem;
-  font-family: var(--font-ui);
-  font-size: 0.85rem;
-  color: var(--text-muted);
-}
-
-/* Not-ready / no-text state: just a disabled play button and a label. */
-.player-bar.player-bar-placeholder {
-  display: flex;
-  justify-content: center;
-  gap: 0.75rem;
-}
-
-.player-bar button {
-  font: inherit;
-}
-
-.player-bar-now {
-  display: flex;
-  align-items: center;
-  gap: 0.7rem;
-  min-width: 0;
-}
-
-.player-bar-cover {
-  flex: 0 0 auto;
-  width: 2.6rem;
-  aspect-ratio: 2 / 3;
-  border-radius: 4px;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  background: var(--bg);
-}
-
-.player-bar-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
-  min-width: 0;
-}
-
-.player-bar-chapter {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text);
-  font-weight: 600;
-}
-
-.player-bar-state {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 0.75rem;
-}
-
-.player-bar-state.state-failed {
-  color: var(--danger);
-}
-
-.player-bar-retry {
-  border: 1px solid var(--accent);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--accent);
-  font-size: 0.72rem;
-  font-weight: 600;
-  line-height: 1;
-  padding: 0.15rem 0.55rem;
-  cursor: pointer;
-}
-
-.player-bar-retry:hover {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-}
-
-.player-bar-center {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.3rem;
-  min-width: 0;
-}
-
-.player-bar-transport {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-}
-
-/* Borderless icon button: muted until hovered, like Spotify's controls. */
-.player-bar-icon {
-  flex-shrink: 0;
-  width: 2rem;
-  height: 2rem;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  transition: color 120ms ease, transform 120ms ease;
-}
-
-.player-bar-icon:hover {
-  color: var(--text);
-}
-
-.player-bar-icon:active {
-  transform: scale(0.94);
-}
-
-.player-bar-icon.active {
-  color: var(--accent);
-}
-
-/* The one solid control: a filled circle in the text colour. */
-.player-bar-toggle {
-  flex-shrink: 0;
-  width: 2.5rem;
-  height: 2.5rem;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: 50%;
-  background: var(--text);
-  color: var(--bg-elevated);
-  cursor: pointer;
-  transition: transform 120ms ease;
-}
-
-.player-bar-toggle:hover:not(:disabled) {
-  transform: scale(1.06);
-}
-
-.player-bar-toggle:disabled {
-  cursor: not-allowed;
-  background: var(--border);
-  color: var(--text-muted);
-}
-
-.player-bar-progress {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  width: 100%;
-  max-width: 38rem;
-}
-
-.player-bar-time {
-  flex: 0 0 3.4rem;
-  font-size: 0.72rem;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.player-bar-progress .player-bar-time:first-child {
-  text-align: right;
-}
-
 /* Thin track, filled to `--pct` (set inline), thumb only on hover/focus --
  * shared by the scrubber and the volume slider. */
 .player-range {
@@ -1474,170 +752,6 @@ body.is-resizing * {
 .player-range:hover::-moz-range-thumb,
 .player-range:focus-visible::-moz-range-thumb {
   opacity: 1;
-}
-
-.player-bar-scrub {
-  position: relative;
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-}
-
-/* Buffer layers sit behind the transparent part of the scrubber track:
- * the faint "generated" bar, then the lighter "in memory" bar (YouTube's
- * grey "loaded" bar), then the played fill painted by the input itself. */
-.player-bar-buffer {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 50%;
-  height: 4px;
-  margin-top: -2px;
-  border-radius: 999px;
-  background: var(--border);
-  overflow: hidden;
-  pointer-events: none;
-}
-
-.player-bar-buffer-generated,
-.player-bar-buffer-memory {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-}
-
-.player-bar-buffer-generated {
-  background: color-mix(in srgb, var(--text-muted) 40%, var(--border));
-}
-
-.player-bar-buffer-memory {
-  background: color-mix(in srgb, var(--text-muted) 85%, var(--border));
-}
-
-.player-bar-scrubber {
-  position: relative;
-  flex: 1 1 auto;
-  min-width: 0;
-  background: linear-gradient(
-    to right,
-    var(--text) 0,
-    var(--text) var(--pct, 0%),
-    transparent var(--pct, 0%),
-    transparent 100%
-  );
-}
-
-.player-bar-scrubber:hover,
-.player-bar-scrubber:focus-visible {
-  background: linear-gradient(
-    to right,
-    var(--accent) 0,
-    var(--accent) var(--pct, 0%),
-    transparent var(--pct, 0%),
-    transparent 100%
-  );
-}
-
-.player-bar-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 0.35rem;
-  min-width: 0;
-}
-
-.player-bar-speed {
-  flex-shrink: 0;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text-muted);
-  font: inherit;
-  font-size: 0.75rem;
-  font-variant-numeric: tabular-nums;
-  padding: 0.2rem 0.45rem;
-  cursor: pointer;
-}
-
-.player-bar-speed:hover {
-  color: var(--text);
-}
-
-.player-bar-settings {
-  position: relative;
-}
-
-.player-bar-popover {
-  position: absolute;
-  bottom: calc(100% + 0.6rem);
-  right: 0;
-  z-index: 20;
-  width: 15rem;
-  padding: 0.85rem 0.9rem;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg-elevated);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
-  display: flex;
-  flex-direction: column;
-  gap: 0.8rem;
-}
-
-.player-bar-popover-heading,
-.player-bar-skip legend {
-  padding: 0;
-  margin-bottom: 0.4rem;
-  font-size: 0.7rem;
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-}
-
-.player-bar-skip {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  border: none;
-  margin: 0;
-  padding: 0;
-}
-
-.player-bar-skip-toggle {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-  font-size: 0.82rem;
-  color: var(--text);
-  cursor: pointer;
-}
-
-.player-bar-skip-toggle input {
-  margin: 0;
-  accent-color: var(--accent);
-}
-
-/* Narrow reader column (not viewport -- the library sidebar and chapter
- * nav eat a lot of width): drop to two rows, transport + scrubber full
- * width on top, now-playing and actions sharing the row below. The
- * container is `.reader-main` (Reader.tsx). */
-@container reader-main (max-width: 960px) {
-  .player-bar {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  .player-bar-center {
-    grid-column: 1 / -1;
-    order: -1;
-  }
-}
-
-@container reader-main (max-width: 560px) {
-  .player-bar-voice-picker,
-  .player-bar-volume-slider {
-    display: none;
-  }
 }
 
 /* ---- keyboard shortcuts help overlay ---- */
@@ -1804,27 +918,6 @@ body.is-resizing * {
   margin-top: 0.5rem;
   font-size: 0.82rem;
   color: var(--danger);
-}
-
-/* ---- engine/voice picker (M5) ---- */
-
-.player-bar-voice-picker {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 12rem;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 0.75rem;
-  padding: 0.2rem 0.65rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.player-bar-voice-picker:hover {
-  color: var(--text);
 }
 
 .voice-picker {
@@ -2079,20 +1172,6 @@ body.is-resizing * {
   color: var(--text-muted);
 }
 
-/* ---- player bar: volume control ---- */
-
-.player-bar-volume {
-  display: flex;
-  align-items: center;
-  gap: 0.2rem;
-  flex-shrink: 0;
-}
-
-.player-bar-volume-slider {
-  width: 5.5rem;
-  flex-shrink: 0;
-}
-
 /* ---- listen / read & listen ---- */
 
 .listen-mode-tabs {
@@ -2176,116 +1255,6 @@ body.is-resizing * {
 
 .listen-view-chapter {
   font-size: 0.9rem;
-  color: var(--text-muted);
-}
-
-/* ---- player bar: GPU mode segmented control ---- */
-/* Owned/appended by the GPU-sharing change (`apps/api/app/services/
- * engines.py`/`scheduler.py`, `SettingsDialog.tsx`'s GPU section). Purely
- * additive -- doesn't touch the pre-existing `.player-bar*` rules above
- * (other agents own other blocks in this file); see `PlayerBar.tsx`'s
- * `GpuModeControl`. */
-
-.player-bar-gpu-mode {
-  flex-shrink: 0;
-  display: inline-flex;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  overflow: hidden;
-}
-
-.player-bar-gpu-pill {
-  flex-shrink: 0;
-  border: none;
-  padding: 0.25rem 0.55rem;
-  font-size: 0.72rem;
-  line-height: 1;
-  background: var(--bg);
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
-.player-bar-gpu-pill:not(:last-child) {
-  border-right: 1px solid var(--border);
-}
-
-.player-bar-gpu-pill:hover:not(:disabled) {
-  color: var(--text);
-}
-
-.player-bar-gpu-pill.active {
-  background: var(--accent);
-  color: var(--accent-contrast);
-  font-weight: 600;
-}
-
-/* "Paused" gets the warning tone even when active -- it means "no new
- * audio will be generated", worth standing out from the neutral accent
- * the other two modes use when selected. */
-.player-bar-gpu-pill.gpu-mode-paused.active {
-  background: var(--badge-extracting);
-  color: var(--bg);
-}
-
-.player-bar-gpu-pill:disabled {
-  cursor: not-allowed;
-  opacity: 0.6;
-}
-
-/* Download mark (opted-in books only): bottom-right of the cover. A
- * progress ring around a down arrow while downloading; a solid accent
- * disc once downloaded. */
-.download-mark {
-  position: absolute;
-  right: 0.3rem;
-  bottom: 0.3rem;
-  width: 1.5rem;
-  height: 1.5rem;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.7);
-  color: #fff;
-}
-
-.download-mark svg:not(.download-mark-ring) {
-  width: 0.8rem;
-  height: 0.8rem;
-}
-
-.download-mark-ring {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  transform: rotate(-90deg);
-  fill: none;
-  stroke-width: 2.4;
-}
-
-.download-mark-ring-track {
-  stroke: rgba(255, 255, 255, 0.25);
-}
-
-.download-mark-ring-fill {
-  stroke: var(--accent);
-  stroke-linecap: round;
-  transition: stroke-dashoffset 0.3s ease;
-}
-
-.download-mark.done {
-  background: var(--accent);
-  color: var(--accent-contrast);
-}
-
-.library-item-download {
-  font-size: 0.64rem;
-  color: var(--accent);
-  font-variant-numeric: tabular-nums;
-}
-
-.library-item-download.done {
   color: var(--text-muted);
 }
 
@@ -2409,87 +1378,909 @@ body.is-resizing * {
   padding: 1.05rem 1rem 0.5rem 3.6rem;
 }
 
-/* ---- library view's docked player bar ---- */
+/* =====================================================================
+ * Library shell (pass 1 redesign): nav sidebar + library page, covers,
+ * reader-mode sidebar. Tokens live in :root above; the player bar's own
+ * styles are in player.css.
+ * ===================================================================== */
 
-.library-player-dock {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 20;
-  container: library-player / inline-size;
+@media (prefers-reduced-motion: reduce) {
+  .library-item-cover-wrap,
+  .library-item-menu-button,
+  .nav-item {
+    transition: none !important;
+  }
 }
 
-/* The dock sits outside `.reader-main`, so the container queries near the
- * player-bar styles don't reach it. Mirror them: always stacked (the
- * <=960px rules), and hide voice picker + volume when narrow (<=560px). */
-.library-player-dock .player-bar {
-  grid-template-columns: minmax(0, 1fr) auto;
+/* The docked player (App.tsx LibraryPlayer) publishes its height; the
+ * whole layout stops above it so scrollbars and the nav do too. */
+.has-library-player {
+  padding-bottom: var(--library-player-h, 88px);
+  box-sizing: border-box;
 }
 
-.library-player-dock .player-bar-center {
+/* ---- nav sidebar (library page) ---- */
+
+.nav {
+  flex: 0 0 216px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 22px 10px;
+  overflow-y: auto;
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--border);
+}
+
+.nav-brand {
+  padding: 0 10px 20px;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.nav-section {
+  padding: 18px 10px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.nav-brand + .nav-section {
+  padding-top: 0;
+}
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  font-size: 14px;
+  text-align: left;
+  transition: background-color 120ms ease-out;
+}
+
+.nav-item svg {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.nav-item:hover {
+  background: var(--bg-raised);
+}
+
+.nav-item.active {
+  background: var(--bg-selected);
+  font-weight: 600;
+}
+
+.nav-item.active svg {
+  color: var(--accent);
+}
+
+/* Beside the reader the same items sit in a compact wrapping row. */
+.sidebar-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0.25rem 0.75rem 0.6rem;
+}
+
+.sidebar-nav .nav-item {
+  width: auto;
+  height: 28px;
+  font-size: 13px;
+}
+
+.sidebar-header {
+  padding: 1rem 0.75rem 0.5rem 1rem;
+}
+
+.sidebar-header h1 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.sidebar-header-actions .settings-trigger {
+  border-color: transparent;
+  background: none;
+}
+
+.sidebar-header-actions .settings-trigger:hover,
+.sidebar-header-actions .settings-trigger[aria-pressed="true"] {
+  background: var(--bg-raised);
+  color: var(--text);
+}
+
+.sidebar-subheader {
+  margin: 0;
+  padding: 0.35rem 1rem 0.5rem;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+/* ---- library page ---- */
+
+.library-view {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 32px;
+}
+
+/* Full-page mode: a quiet full-width notice row under the page header
+ * (rendered by BannerSlot after each header). */
+.library-view .status-banner {
+  margin: -12px 0 20px;
+  padding: 0;
+  border-bottom: 0;
+  font-size: 13px;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+.library-view .status-banner .engine {
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  gap: 8px;
+}
+.library-view .status-banner .status-dot {
+  width: 6px;
+  height: 6px;
+  margin-top: 6px;
+}
+.library-view .status-banner .status-banner-dismiss {
+  margin-left: auto;
+}
+
+.page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  margin: 0 0 28px;
+}
+
+.page-title {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+.page-header-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.section-heading {
+  margin: 0 0 14px;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+
+.search-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 232px;
+  max-width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-raised);
+  color: var(--text-muted);
+}
+
+.search-field:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.search-field svg {
+  flex: none;
+}
+
+.search-field input[type="search"] {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+}
+
+.search-field input::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
+}
+
+/* ---- library panel pieces ---- */
+
+.library-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.library-view .library-panel {
+  display: block;
+}
+
+.library-summary {
+  margin: 0 0 16px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.library-empty {
+  padding: 8px 0;
+  font-size: 14px;
+  color: var(--text-muted);
+}
+
+.library-tab-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0.75rem 0.6rem;
+}
+
+.library-tab-search-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.library-tab-rescan,
+.library-tab-open-settings,
+.trash-item-restore,
+.downloads-delete,
+.downloads-confirm button {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.library-tab-rescan:hover,
+.library-tab-open-settings:hover,
+.trash-item-restore:hover,
+.downloads-delete:hover,
+.downloads-confirm button:hover {
+  background: var(--bg-raised);
+}
+
+.library-tab-rescan:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.library-tab-sync-message,
+.library-tab-sync-error,
+.library-tab-message {
+  margin: 0 0 16px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.library-tab-sync-error {
+  color: var(--danger);
+}
+
+.sidebar .library-tab-sync-message,
+.sidebar .library-tab-sync-error,
+.sidebar .library-tab-message,
+.sidebar .library-empty,
+.sidebar .library-summary {
+  margin-left: 0.75rem;
+  margin-right: 0.75rem;
+}
+
+.library-tab-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.sidebar .library-tab-empty-state {
+  margin: 0 0.75rem;
+}
+
+/* ---- upload ---- */
+
+.upload-drop {
+  position: relative;
+  margin: 0 0 28px;
+  padding: 18px 16px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-muted);
+  transition: border-color 120ms ease-out, background-color 120ms ease-out;
+}
+
+.upload-drop.dragging {
+  border-color: var(--text-muted);
+  background: var(--bg-raised);
+  color: var(--text);
+}
+
+.upload-drop input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.upload-drop label {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+
+.upload-drop:has(input:focus-visible) label {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.upload-listen-only {
+  margin-top: 6px;
+  font-size: 12px;
+}
+
+.upload-error {
+  margin-top: 8px;
+  color: var(--danger);
+}
+
+.sidebar .upload-drop {
+  margin: 0.25rem 0.75rem 1rem;
+}
+
+/* ---- book grid ---- */
+
+/* Beside the reader: small tiles that fill the narrow column. */
+.library {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 16px 12px;
+  align-content: start;
+  padding: 0.25rem 0.75rem 1rem;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+/* The library page: fixed ~140px covers, left-aligned, so the Continue
+ * row above and the grid share one cover size. */
+.library-view .library {
+  flex: none;
+  grid-template-columns: repeat(auto-fill, var(--cover-w));
+  gap: 28px;
+  padding: 0;
+  overflow: visible;
+}
+
+.library-header,
+.library-heading {
   grid-column: 1 / -1;
-  order: -1;
+  min-width: 0;
 }
 
-@container library-player (max-width: 560px) {
-  .library-player-dock .player-bar-voice-picker,
-  .library-player-dock .player-bar-volume-slider {
+.library-heading {
+  margin: 4px 0 -8px;
+}
+
+.library-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  border-radius: 6px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.library-item-cover-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--bg-raised);
+  box-shadow: var(--cover-shadow);
+  transition: box-shadow 150ms ease-out;
+}
+
+/* A hairline keeps pale covers from dissolving into the page. */
+.library-item-cover-wrap::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 12%, transparent);
+  pointer-events: none;
+}
+
+.library-item:hover .library-item-cover-wrap {
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+}
+
+.sidebar .library-item.active .library-item-cover-wrap {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.library-item-cover {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* No cover: a typographic tile (title only; the library has no authors). */
+.library-item-cover-placeholder {
+  background: var(--bg-raised);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.library-item-cover-wrap .library-item-cover-placeholder {
+  display: flex;
+  padding: 14px 12px;
+}
+
+.library-item-cover-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.sidebar .library-item-cover-title {
+  font-size: 12px;
+}
+
+.cover-status {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 1;
+  max-width: calc(100% - 48px);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg-raised) 90%, transparent);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cover-status.failed {
+  color: var(--danger);
+}
+
+/* Making audio: ring bottom-left (the generation queue's own progress). */
+.making-ring {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  z-index: 1;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--bg-raised) 90%, transparent);
+}
+
+.making-ring svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+  fill: none;
+  stroke-width: 2;
+}
+
+.making-ring-track {
+  stroke: var(--track);
+}
+
+.making-ring-fill {
+  stroke: var(--accent);
+  stroke-linecap: round;
+  transition: stroke-dashoffset 300ms ease-out;
+}
+
+/* The loaded book: round play/pause badge bottom-right. */
+.now-playing-badge {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--play-bg);
+  color: var(--play-fg);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+.now-playing-badge svg {
+  width: 10px;
+  height: 10px;
+}
+
+.library-item-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.library-item-title {
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.sidebar .library-item-title {
+  font-size: 13px;
+}
+
+.library-item-meta,
+.library-item-progress {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.3;
+  color: var(--text-muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.library-item-meta-failed {
+  color: var(--danger);
+}
+
+/* Extraction stage / synthesis bars (also used by GenerationPanel rows). */
+.library-item-progress {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.library-item-progress-track {
+  flex: 0 1 36px;
+  min-width: 16px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--track);
+  overflow: hidden;
+}
+
+.library-item-progress-fill {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+  transition: width 300ms ease-out;
+}
+
+.library-item-progress-label {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.library-item-progress-reading .library-item-progress-label {
+  color: var(--text);
+}
+
+/* ---- per-book menu ---- */
+
+.library-item-menu {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 4;
+}
+
+.library-item-menu-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--bg-raised) 85%, transparent);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+
+.library-item:hover .library-item-menu-button,
+.library-item:focus-within .library-item-menu-button,
+.library-item-menu-button[aria-expanded="true"] {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .library-item-menu-button {
+    opacity: 1;
+  }
+}
+
+.library-item-menu-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 12rem;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--bg-raised);
+  box-shadow: 0 0 0 1px var(--border), 0 8px 20px rgba(0, 0, 0, 0.3);
+  cursor: default;
+}
+
+.library-item-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.library-item-menu-item:hover:not(:disabled) {
+  background: var(--bg-selected);
+}
+
+.library-item-menu-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.library-item-menu-item.danger {
+  color: var(--danger);
+}
+
+.library-item-menu-item-icon {
+  display: inline-flex;
+  flex: none;
+  width: 16px;
+  color: var(--text-muted);
+}
+
+.library-item-menu-item.danger .library-item-menu-item-icon {
+  color: inherit;
+}
+
+.library-item-menu-divider {
+  margin: 4px 6px;
+  border-top: 1px solid var(--border);
+}
+
+/* ---- Continue row ---- */
+
+.continue-row {
+  --continue-cover-w: var(--cover-w);
+  --continue-strip-w: 44px;
+  min-width: 0;
+  margin: 0 0 36px;
+}
+
+.continue-row-heading {
+  margin: 0 0 14px;
+}
+
+.continue-row-viewport {
+  position: relative;
+}
+
+/* The scroller bleeds into the page gutters by one strip width on each
+ * side and pads itself back in, so the edge strips sit over empty gutter
+ * (not a cover) at rest; scroll-padding keeps snapped positions the same
+ * way, leaving only a peeking cover under the strip. */
+.continue-row-scroll {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 28px;
+  margin: -4px calc(-1 * var(--continue-strip-w));
+  padding: 4px var(--continue-strip-w) 8px;
+  scroll-padding-inline: var(--continue-strip-w);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+}
+
+.continue-row-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.continue-row-item {
+  flex: 0 0 var(--continue-cover-w);
+  width: var(--continue-cover-w);
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  scroll-snap-align: start;
+}
+
+.continue-bar {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--track);
+  overflow: hidden;
+}
+
+.continue-bar-fill {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+/* Netflix-style edge strips: exactly cover height (2:3), from the scroller
+ * top padding down. Hidden until the row is hovered or focused. */
+.continue-row-arrow {
+  position: absolute;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--continue-strip-w);
+  height: calc(var(--continue-cover-w) * 1.5);
+  padding: 0;
+  border: 0;
+  color: var(--text);
+  opacity: 0;
+  transition: opacity 150ms ease-out;
+}
+
+.continue-row-arrow-left {
+  left: calc(-1 * var(--continue-strip-w));
+  background: linear-gradient(to right, color-mix(in srgb, var(--bg) 85%, transparent), transparent);
+}
+
+.continue-row-arrow-right {
+  right: calc(-1 * var(--continue-strip-w));
+  background: linear-gradient(to left, color-mix(in srgb, var(--bg) 85%, transparent), transparent);
+}
+
+.continue-row-arrow svg {
+  width: 26px;
+  height: 26px;
+  stroke-width: 2;
+}
+
+.continue-row:hover .continue-row-arrow,
+.continue-row:focus-within .continue-row-arrow {
+  opacity: 1;
+}
+
+.continue-row-arrow:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+@media (hover: none) {
+  .continue-row-arrow {
     display: none;
   }
 }
 
-/* Keep the last library row clear of the fixed bar; the dock publishes its
- * measured height as --library-player-h (see LibraryPlayer in App.tsx). */
-.has-library-player .sidebar-inner {
-  padding-bottom: var(--library-player-h, 72px);
+.sidebar .continue-row {
+  --continue-cover-w: 96px;
+  --continue-strip-w: 32px;
+  margin: 0 0 12px;
 }
 
-/* PlayerBar's "Open in reader" variant of the cover + title block. */
-.player-bar-now-button {
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-/* ---- "Downloads" tab (DownloadsTab.tsx -- audio stored on this computer) ---- */
-
-.downloads-total {
-  margin: 0 0.75rem 0.4rem;
-  font-size: 0.75rem;
+.sidebar .continue-row-heading {
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--text-muted);
 }
 
+.sidebar .continue-row-scroll {
+  gap: 12px;
+}
+
+/* ---- Downloads ---- */
+
+.downloads-total {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .downloads-list {
-  list-style: none;
-  margin: 0;
-  padding: 0 0.75rem 1rem;
-  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .downloads-item {
   display: flex;
-  gap: 0.6rem;
-  padding: 0.5rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
+  gap: 16px;
+  padding: 14px 0;
+  border-top: 1px solid var(--border);
 }
 
-.downloads-item.active {
-  border-color: var(--accent);
+.downloads-item:first-child {
+  border-top: 0;
 }
 
 .downloads-cover {
-  flex: 0 0 36px;
-  width: 36px;
+  flex: 0 0 48px;
+  width: 48px;
+}
+
+.downloads-cover .library-item-cover {
+  height: auto;
+  aspect-ratio: 2 / 3;
+  border-radius: 3px;
+  box-shadow: var(--cover-shadow);
 }
 
 .downloads-body {
@@ -2497,193 +2288,159 @@ body.is-resizing * {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.15rem;
+  gap: 2px;
 }
 
 .downloads-title {
+  align-self: flex-start;
+  max-width: 100%;
   padding: 0;
-  border: none;
+  border: 0;
   background: none;
   color: var(--text);
-  font-size: 0.85rem;
+  font-size: 14px;
   font-weight: 600;
   text-align: left;
-  cursor: pointer;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .downloads-title:hover {
-  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 
 .downloads-meta,
 .downloads-note {
-  font-size: 0.75rem;
+  font-size: 13px;
   color: var(--text-muted);
-}
-
-.downloads-note {
-  font-style: italic;
+  font-variant-numeric: tabular-nums;
 }
 
 .downloads-error {
-  font-size: 0.75rem;
+  font-size: 13px;
   color: var(--danger);
-}
-
-.downloads-delete,
-.downloads-confirm button {
-  padding: 0.2rem 0.5rem;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
-  font-size: 0.75rem;
-  cursor: pointer;
 }
 
 .downloads-delete {
   align-self: flex-start;
-  margin-top: 0.25rem;
+  margin-top: 8px;
+  height: 28px;
 }
 
 .downloads-confirm {
-  margin-top: 0.25rem;
-  font-size: 0.75rem;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 13px;
   color: var(--text-muted);
 }
 
 .downloads-confirm button {
-  margin-left: 0.3rem;
+  height: 28px;
 }
 
 .downloads-confirm-yes {
   color: var(--danger) !important;
-  border-color: var(--danger) !important;
 }
 
-/* "Continue listening" row above the Library grid (ContinueRow.tsx): one
- * horizontally scrolling line of `.library-item` cards at grid-card width.
- * The cards are <button>s, so reset the native chrome. */
-/* Rendered as `Library`'s `header`, inside the scrolling grid (which
- * supplies the side padding), so it scrolls away with the cards. */
-.library-header {
-  grid-column: 1 / -1;
-  min-width: 0;
+.sidebar .downloads-total,
+.sidebar .downloads-list {
+  padding-inline: 0.75rem;
 }
 
-.continue-row {
-  min-width: 0;
+.sidebar .downloads-list {
+  overflow-y: auto;
 }
 
-.continue-row-heading {
-  margin: 0 0 0.4rem;
-  font-size: 0.72rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--accent);
+/* ---- Trash ---- */
+
+.trash-item {
+  cursor: default;
 }
 
-.continue-row-scroll {
-  display: flex;
-  flex-wrap: nowrap;
-  gap: 0.6rem;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scroll-snap-type: x proximity;
-  scrollbar-width: none;
-  padding: 3px 3px 0.5rem;
-  margin: 0 -3px;
+.trash-item-restore {
+  align-self: flex-start;
+  height: 28px;
+  margin-top: 6px;
 }
 
-.continue-row-scroll::-webkit-scrollbar {
-  display: none;
+/* ---- reader chrome icons ---- */
+
+.reader-close-button svg,
+.reader-focus-button svg {
+  width: 14px;
+  height: 14px;
 }
 
-.continue-row-viewport {
-  position: relative;
+.sidebar-hamburger {
+  background: var(--bg-raised);
 }
 
-/* Edge chevrons: cover-height (2:3 of the card width), shown on row hover
- * or keyboard focus only. */
-.continue-row-arrow {
-  position: absolute;
-  top: 3px;
-  height: 144px;
-  width: calc(36px + 6px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: #fff;
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.15s;
-  z-index: 2;
-}
-.continue-row-arrow.left {
-  left: 0;
-  justify-content: flex-start;
-  padding-left: 6px;
-  width: calc(36px + 6px);
-}
-.continue-row-arrow.right {
-  right: 0;
-  justify-content: flex-end;
-  padding-right: 6px;
-  width: calc(36px + 6px);
-}
-.continue-row-arrow-badge {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  background: rgba(0, 0, 0, 0.65);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
-  transition: background 0.12s, transform 0.12s;
-}
-.continue-row-arrow:hover .continue-row-arrow-badge,
-.continue-row-arrow:focus-visible .continue-row-arrow-badge {
-  background: rgba(0, 0, 0, 0.85);
-  transform: scale(1.08);
-}
-.continue-row-viewport:hover .continue-row-arrow,
-.continue-row-arrow:focus-visible {
-  opacity: 1;
-}
-.sidebar-full .continue-row-arrow {
-  height: 255px;
+/* ---- narrow windows: the nav folds to icons ---- */
+
+@media (max-width: 720px) {
+  .nav {
+    flex-basis: 56px;
+    align-items: center;
+    padding: 16px 8px;
+  }
+
+  .nav-brand {
+    display: none;
+  }
+
+  .nav-section {
+    width: 24px;
+    height: 1px;
+    margin: 10px 0;
+    padding: 0;
+    overflow: hidden;
+    background: var(--border);
+    color: transparent;
+    font-size: 0;
+  }
+
+  .nav-item {
+    justify-content: center;
+    width: 40px;
+    padding: 0;
+  }
+
+  .nav-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .library-view {
+    padding: 20px 16px;
+  }
+
+  .library-view .library {
+    gap: 20px;
+  }
 }
 
-.sidebar-full .continue-row-scroll {
-  gap: 0.9rem;
-}
+@media (max-width: 520px) {
+  :root {
+    --cover-w: 120px;
+  }
 
-.sidebar-full .continue-row-item {
-  flex-basis: 170px;
-  width: 170px;
-}
+  .page-title {
+    font-size: 24px;
+  }
 
-.continue-row-item {
-  scroll-snap-align: start;
-  flex: 0 0 96px;
-  width: 96px;
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  text-align: left;
-}
+  .search-field {
+    width: 100%;
+  }
 
-.continue-row-item:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  .page-header-tools {
+    width: 100%;
+  }
 }

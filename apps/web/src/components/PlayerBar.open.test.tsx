@@ -1,7 +1,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PlayerBar } from "./PlayerBar";
+import { PlayerBar, makingAudioLabel } from "./PlayerBar";
+import { ShellActionsContext } from "../shellActions";
 import { useReaderStore } from "../store/reader";
 import { useAudioStore } from "../store/audio";
 
@@ -18,6 +19,7 @@ const player = {
   nextChapter: vi.fn(),
   isBlockSkipped: () => false,
   getBufferedChunkIds: () => [] as string[],
+  retryFailed: vi.fn(),
 };
 vi.mock("../player/PlayerContext", () => ({ usePlayer: () => player }));
 
@@ -41,6 +43,8 @@ describe("PlayerBar onOpenReader", () => {
   });
 
   afterEach(() => {
+    useReaderStore.setState({ generation: null, synthesisProgress: {} });
+    useAudioStore.setState({ readiness: {} });
     act(() => root.unmount());
     container.remove();
   });
@@ -60,5 +64,93 @@ describe("PlayerBar onOpenReader", () => {
     act(() => root.render(<PlayerBar />));
     expect(container.querySelector('button[aria-label="Open in reader"]')).toBeNull();
     expect(container.querySelector("div.player-bar-now")).not.toBeNull();
+  });
+
+  it("shows the book title and chapter title as two lines in the left block", () => {
+    act(() => root.render(<PlayerBar showRecenter={false} />));
+    expect(container.querySelector(".player-bar-title")!.textContent).toBe("My Book");
+    expect(container.querySelector(".player-bar-sub")!.textContent).toBe("Chapter One");
+  });
+
+  it("collects the secondary controls under one More button", () => {
+    act(() => root.render(<PlayerBar showRecenter={true} />));
+    expect(container.querySelector('button[aria-label="Export audiobook"]')).toBeNull();
+    const more = container.querySelector<HTMLButtonElement>('button[aria-label="More playback options"]')!;
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    act(() => more.click());
+    expect(more.getAttribute("aria-expanded")).toBe("true");
+    const items = Array.from(container.querySelectorAll('[role="menuitem"]')).map((e) => e.textContent);
+    expect(items.join("|")).toContain("Voice");
+    expect(items.join("|")).toContain("Playback settings");
+    expect(items.join("|")).toContain("Scroll to current sentence");
+    expect(items.join("|")).toContain("Export audiobook");
+    const scroll = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find((e) =>
+      e.textContent?.includes("Scroll to current"),
+    )!;
+    act(() => scroll.click());
+    expect(player.recenter).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[role="menu"]')).toBeNull();
+  });
+
+  it("omits Scroll to current sentence when showRecenter is false and opens skip toggles", () => {
+    act(() => root.render(<PlayerBar showRecenter={false} />));
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-label="More playback options"]')!.click());
+    expect(container.textContent).not.toContain("Scroll to current sentence");
+    const settings = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find((e) =>
+      e.textContent?.includes("Playback settings"),
+    )!;
+    act(() => settings.click());
+    expect(container.querySelectorAll(".player-bar-skip-toggle input").length).toBe(4);
+  });
+
+  it("replaces the play glyph with a spinner while buffering", () => {
+    useAudioStore.setState({ playbackState: "buffering" });
+    act(() => root.render(<PlayerBar />));
+    const toggle = container.querySelector<HTMLButtonElement>(".player-bar-toggle")!;
+    expect(toggle.querySelector(".pb-spinner")).not.toBeNull();
+    expect(toggle.getAttribute("aria-busy")).toBe("true");
+  });
+
+  it("shows a Retry button in the status line when the current chunk failed", () => {
+    useAudioStore.setState({
+      playbackState: "buffering",
+      currentChunkId: "k1",
+      readiness: { k1: "failed" } as never,
+    });
+    act(() => root.render(<PlayerBar />));
+    const retry = container.querySelector<HTMLButtonElement>(".player-bar-retry")!;
+    expect(container.querySelector(".player-bar-status")!.textContent).toContain("Synthesis failed");
+    act(() => retry.click());
+    expect(player.retryFailed).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the making-audio line from generation data and opens the generation panel", () => {
+    const openGeneration = vi.fn();
+    useReaderStore.setState({
+      generation: {
+        items: [{ doc_id: "d1", state: "generating", total: 10, ready: 3, fraction: 0.3 }],
+        playing_item: null,
+      } as never,
+      synthesisProgress: {
+        d1: { per_chapter: [{ chapter_id: "c1", total: 4, ready: 4 }, { chapter_id: "c2", total: 6, ready: 0 }] },
+      } as never,
+      refreshGeneration: vi.fn(async () => {}),
+      refreshSynthesisProgress: vi.fn(async () => {}),
+    });
+    act(() =>
+      root.render(
+        <ShellActionsContext.Provider value={{ openGeneration }}>
+          <PlayerBar />
+        </ShellActionsContext.Provider>,
+      ),
+    );
+    const line = container.querySelector<HTMLButtonElement>(".player-bar-making")!;
+    expect(line.textContent).toBe("Making audio \u00b7 1 of 2 chapters");
+    act(() => line.click());
+    expect(openGeneration).toHaveBeenCalledTimes(1);
+  });
+
+  it("makingAudioLabel falls back to a percentage without per-chapter data", () => {
+    expect(makingAudioLabel({ fraction: 0.456 } as never, undefined)).toBe("Making audio \u00b7 46%");
   });
 });

@@ -272,3 +272,201 @@ export function IconTextCleanup({ className }: IconProps): React.ReactElement {
     </StrokeSvg>
   );
 }
+
+/* ---- library shell icons: 16px grid, 1.6px stroke, currentColor ---- */
+
+function Svg16({
+  className,
+  children,
+  fill = "none",
+  size = 16,
+}: IconProps & { children: React.ReactNode; fill?: string; size?: number }): React.ReactElement {
+  return (
+    <svg
+      className={className}
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill={fill}
+      stroke={fill === "none" ? "currentColor" : "none"}
+      strokeWidth={1.6}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {children}
+    </svg>
+  );
+}
+
+/** Three books on a shelf (All books). */
+export function IconNavBooks({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <path d="M3 2.5h3v11H3zM7 2.5h3v11H7zM11 3.5l2.8-.8 1 10.6-2.8.8z" />
+    </Svg16>
+  );
+}
+
+/** Tray with an arrow going in (Uploads). */
+export function IconNavUploads({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <path d="M8 10V2.5M5 5.2l3-2.7 3 2.7M2.5 10v3h11v-3" />
+    </Svg16>
+  );
+}
+
+/** Tray with an arrow coming out (Downloads). */
+export function IconNavDownloads({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <path d="M8 2.5V10M5 7.3l3 2.7 3-2.7M2.5 10v3h11v-3" />
+    </Svg16>
+  );
+}
+
+export function IconNavSettings({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <circle cx="8" cy="8" r="2.2" />
+      <path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M12.6 3.4l-1.4 1.4M4.8 11.2l-1.4 1.4" />
+    </Svg16>
+  );
+}
+
+export function IconNavPhone({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <rect x="4.5" y="1.5" width="7" height="13" rx="1.6" />
+      <path d="M7 12.5h2" />
+    </Svg16>
+  );
+}
+
+export function IconNavTrash({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4" />
+    </Svg16>
+  );
+}
+
+export function IconSearch({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <circle cx="7" cy="7" r="4.2" />
+      <path d="M10.2 10.2l3.3 3.3" />
+    </Svg16>
+  );
+}
+
+/** Three dots (the per-book "more" button). */
+export function IconEllipsis({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className} fill="currentColor">
+      <circle cx="3.2" cy="8" r="1.3" />
+      <circle cx="8" cy="8" r="1.3" />
+      <circle cx="12.8" cy="8" r="1.3" />
+    </Svg16>
+  );
+}
+
+export function IconClose({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" />
+    </Svg16>
+  );
+}
+
+/** Outward corners (enter focus mode). */
+export function IconExpand({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9" />
+    </Svg16>
+  );
+}
+
+/** Inward corners (leave focus mode). */
+export function IconCollapse({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <path d="M13.5 6.5h-4v-4M9.5 6.5L14 2M2.5 9.5h4v4M6.5 9.5L2 14" />
+    </Svg16>
+  );
+}
+
+export function IconPlayMini({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className} fill="currentColor">
+      <path d="M4.5 2.5v11l9-5.5z" />
+    </Svg16>
+  );
+}
+
+export function IconPauseMini({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className} fill="currentColor">
+      <path d="M3.5 2.5h3.2v11H3.5zM9.3 2.5h3.2v11H9.3z" />
+    </Svg16>
+  );
+}
+
+export function IconStopMini({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className} fill="currentColor">
+      <rect x="3.5" y="3.5" width="9" height="9" rx="1.5" />
+    </Svg16>
+  );
+}
+
+export function IconMoveUp({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <path d="M3.5 8.5L8 4l4.5 4.5M3.5 13L8 8.5l4.5 4.5" />
+    </Svg16>
+  );
+}
+
+export function IconRefresh({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5v3h-3" />
+    </Svg16>
+  );
+}
+
+export function IconUndo({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <path d="M3 8a5 5 0 1 1 1.6 3.7M3 13.5v-3h3" />
+    </Svg16>
+  );
+}
+
+export function IconTick({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <path d="M3 8.5l3.2 3.2L13 4.8" />
+    </Svg16>
+  );
+}
+
+export function IconChevronLeft({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className} size={18}>
+      <path d="M10 3L5 8l5 5" />
+    </Svg16>
+  );
+}
+
+export function IconChevronRight({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className} size={18}>
+      <path d="M6 3l5 5-5 5" />
+    </Svg16>
+  );
+}

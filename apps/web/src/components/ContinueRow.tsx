@@ -3,17 +3,32 @@ import * as api from "../api/client";
 import type { Document } from "../api/types";
 import { formatRelativeDate } from "../lib/relativeDate";
 import { CoverThumb } from "./CoverThumb";
-import { ReadingProgressBar } from "./Library";
+import { NowPlayingBadge } from "./Library";
+import { IconChevronLeft, IconChevronRight } from "./icons";
 
 /** Max cards in the "Continue listening" row. */
 export const CONTINUE_LIMIT = 12;
 
+/** A book drops out of Continue after this many days without being touched. */
+export const CONTINUE_MAX_IDLE_DAYS = 14;
+
 /** Library books worth resuming: ready, not finished/trashed, with a
- * started-but-not-done position. Most recently listened first
- * (`last_active_at` desc); books with no `last_active_at` (progress only
- * imported from a KOReader sidecar) come after, by `reading_progress`
- * desc. Capped at `limit`. */
-export function selectContinueItems(docs: Document[], limit: number = CONTINUE_LIMIT): Document[] {
+ * started-but-not-done position, and touched (played / position saved) within
+ * the last `CONTINUE_MAX_IDLE_DAYS` days of `now`. Books with no
+ * `last_active_at` (progress only imported from a KOReader sidecar) can't
+ * prove recency and are excluded. Most recently listened first
+ * (`last_active_at` desc). Capped at `limit`. */
+export function selectContinueItems(
+  docs: Document[],
+  limit: number = CONTINUE_LIMIT,
+  now: number = Date.now(),
+): Document[] {
+  const cutoff = now - CONTINUE_MAX_IDLE_DAYS * 24 * 60 * 60 * 1000;
+  const recent = (d: Document) => {
+    if (!d.last_active_at) return false;
+    const t = Date.parse(d.last_active_at);
+    return !Number.isNaN(t) && t >= cutoff;
+  };
   const started = (d: Document) =>
     (d.reading_progress != null && d.reading_progress > 0 && d.reading_progress < 0.99) ||
     (d.reading_progress == null && d.position_sentence_id != null);
@@ -24,15 +39,13 @@ export function selectContinueItems(docs: Document[], limit: number = CONTINUE_L
         !d.finished &&
         d.deleted_at == null &&
         d.status === "ready" &&
-        started(d),
+        started(d) &&
+        recent(d),
     )
     .sort((a, b) => {
-      if (a.last_active_at && b.last_active_at) {
-        return a.last_active_at < b.last_active_at ? 1 : a.last_active_at > b.last_active_at ? -1 : 0;
-      }
-      if (a.last_active_at) return -1;
-      if (b.last_active_at) return 1;
-      return (b.reading_progress ?? 0) - (a.reading_progress ?? 0);
+      const ta = Date.parse(a.last_active_at!);
+      const tb = Date.parse(b.last_active_at!);
+      return tb - ta;
     })
     .slice(0, limit);
 }
@@ -50,17 +63,24 @@ export function arrowState(
   return { left: scrollLeft > 1, right: scrollLeft < max - 1 };
 }
 
-function Chevron({ dir }: { dir: "left" | "right" }) {
+/** The thin 3px reading bar under a cover (accent fill on the track). */
+function ReadingBar({ fraction }: { fraction: number | null }) {
+  const pct = fraction == null ? 0 : Math.max(0, Math.min(100, Math.round(fraction * 100)));
   return (
-    <span className="continue-row-arrow-badge">
-      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <polyline points={dir === "left" ? "15 5 8 12 15 19" : "9 5 16 12 9 19"} />
-      </svg>
-    </span>
+    <div
+      className="continue-bar"
+      role="progressbar"
+      aria-label="Reading progress"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={pct}
+    >
+      <div className="continue-bar-fill" style={{ width: `${pct}%` }} />
+    </div>
   );
 }
 
-/** Netflix-style horizontally scrolling row at the top of the Library tab.
+/** Horizontally scrolling row of in-progress books at the top of the Library tab.
  * Renders nothing when `hidden` (an active search) or there's nothing to
  * resume. Cards reuse the grid's `.library-item` styles. */
 export function ContinueRow({
@@ -106,8 +126,28 @@ export function ContinueRow({
   if (items.length === 0) return null;
   return (
     <section className="continue-row" aria-label="Continue listening">
-      <h3 className="continue-row-heading">Continue listening</h3>
+      <h2 className="section-heading continue-row-heading">Continue</h2>
       <div className="continue-row-viewport">
+        {arrows.left && (
+          <button
+            type="button"
+            className="continue-row-arrow continue-row-arrow-left"
+            aria-label="Scroll back"
+            onClick={() => page(-1)}
+          >
+            <IconChevronLeft />
+          </button>
+        )}
+        {arrows.right && (
+          <button
+            type="button"
+            className="continue-row-arrow continue-row-arrow-right"
+            aria-label="Scroll forward"
+            onClick={() => page(1)}
+          >
+            <IconChevronRight />
+          </button>
+        )}
       <div
         className="continue-row-scroll"
         ref={scrollRef}
@@ -122,28 +162,23 @@ export function ContinueRow({
             onClick={() => onSelect(doc.id)}
           >
             <div className="library-item-cover-wrap">
-              <CoverThumb src={api.docCoverUrl(doc.id)} hasCover={doc.has_cover} />
+              <CoverThumb src={api.docCoverUrl(doc.id)} hasCover={doc.has_cover} title={doc.title} />
+              <NowPlayingBadge docId={doc.id} />
             </div>
+            <ReadingBar fraction={doc.reading_progress} />
             <div className="library-item-info">
               <div className="library-item-title">{doc.title}</div>
-              <ReadingProgressBar fraction={doc.reading_progress} finished={false} />
-              {doc.last_active_at && (
-                <div className="library-item-meta">{formatRelativeDate(doc.last_active_at)}</div>
-              )}
+              <div className="library-item-meta">
+                {doc.last_active_at
+                  ? formatRelativeDate(doc.last_active_at)
+                  : doc.reading_progress != null
+                    ? `${Math.round(doc.reading_progress * 100)}% read`
+                    : ""}
+              </div>
             </div>
           </button>
         ))}
       </div>
-      {arrows.left && (
-        <button type="button" className="continue-row-arrow left" aria-label="Scroll left" onClick={() => page(-1)}>
-          <Chevron dir="left" />
-        </button>
-      )}
-      {arrows.right && (
-        <button type="button" className="continue-row-arrow right" aria-label="Scroll right" onClick={() => page(1)}>
-          <Chevron dir="right" />
-        </button>
-      )}
       </div>
     </section>
   );

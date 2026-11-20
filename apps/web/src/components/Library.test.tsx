@@ -8,6 +8,7 @@ let documents: Document[] = [];
 let engines: Engine[] = [];
 let synthesisProgress: Record<string, SynthesisProgress> = {};
 let generation: GenerationState | null = null;
+let loadedDocId: string | null = null;
 const removeDocument = vi.fn();
 const reextractDocument = vi.fn();
 const updateDocumentSettingsById = vi.fn(async () => {});
@@ -23,6 +24,7 @@ vi.mock("../store/reader", () => {
   function state() {
     return {
       documents,
+      currentDocId: loadedDocId,
       engines,
       synthesisProgress,
       generation,
@@ -149,6 +151,9 @@ function testEngine(): Engine {
 describe("Library item meta line", () => {
   let root: Root;
   let container: HTMLDivElement;
+  // The page count / upload date / engine detail lives in the card tooltip
+  // ("title\ndetail"); the visible line stays short.
+  const tooltipDetail = () => container.querySelector(".library-item")?.getAttribute("title")?.split("\n")[1];
 
   beforeEach(() => {
     // `formatRelativeDate` defaults to `new Date()` — pin the clock so
@@ -177,7 +182,7 @@ describe("Library item meta line", () => {
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    const meta = container.querySelector(".library-item-meta")?.textContent;
+    const meta = tooltipDetail();
     expect(meta).toBe("42 pages · uploaded 5 days ago");
   });
 
@@ -186,7 +191,7 @@ describe("Library item meta line", () => {
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector(".library-item-meta")?.textContent).toBe("1 page · uploaded 5 days ago");
+    expect(tooltipDetail()).toBe("1 page · uploaded 5 days ago");
   });
 
   it("omits the page count when unknown", () => {
@@ -194,7 +199,7 @@ describe("Library item meta line", () => {
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector(".library-item-meta")?.textContent).toBe("uploaded 5 days ago");
+    expect(tooltipDetail()).toBe("uploaded 5 days ago");
   });
 
   it("appends the current engine and voice once set", () => {
@@ -203,7 +208,7 @@ describe("Library item meta line", () => {
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector(".library-item-meta")?.textContent).toBe(
+    expect(tooltipDetail()).toBe(
       "42 pages · uploaded 5 days ago · Kokoro · Heart",
     );
   });
@@ -213,17 +218,21 @@ describe("Library item meta line", () => {
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector(".library-item-meta")?.textContent).toBe(
+    expect(tooltipDetail()).toBe(
       "3 sections · uploaded 5 days ago",
     );
   });
 
-  it("shows a format badge next to the title", () => {
-    documents = [testDoc({ format: "epub" })];
+  it("keeps the visible line short: no format chip, no 'N pages · uploaded' text, just the format as plain meta", () => {
+    documents = [testDoc({ format: "epub", page_count: 3 })];
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector(".library-item-format-badge")?.textContent).toBe("EPUB");
+    expect(container.querySelector(".library-item-format-badge")).toBeNull();
+    expect(container.querySelector(".library-item-title")?.textContent).toBe("outline");
+    expect(container.querySelector(".library-item-meta")?.textContent).toBe("EPUB");
+    expect(container.querySelector(".library-item-info")?.textContent).not.toContain("uploaded");
+    expect(container.querySelector(".library-item")?.getAttribute("title")).toContain("3 sections");
   });
 });
 
@@ -266,6 +275,16 @@ describe("Library cover art", () => {
 
     expect(container.querySelector("img.library-item-cover")).toBeNull();
     expect(container.querySelector(".library-item-cover-placeholder")).toBeTruthy();
+  });
+
+  it("draws a typographic cover (the title on a neutral tile) when there is no cover art", () => {
+    documents = [testDoc({ title: "The Culture Map", has_cover: false })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-item-cover-placeholder .library-item-cover-title")?.textContent).toBe(
+      "The Culture Map",
+    );
   });
 
   it("falls back to the placeholder when the cover image fails to load despite has_cover", () => {
@@ -452,7 +471,7 @@ describe("Library status badge and the queue-aware generate menu (M11)", () => {
     // that ordering instead of to the badge-per-status mapping it's
     // actually about.
     const badgeFor = (id: string) =>
-      container.querySelector(`.library-item[data-doc-id="${id}"] .badge:not(.generating):not(.queued)`)
+      container.querySelector(`.library-item[data-doc-id="${id}"] .cover-status:not(.queued)`)
         ?.textContent;
     expect(badgeFor("r")).toBeUndefined();
     expect(badgeFor("q")).toBe("queued");
@@ -474,8 +493,8 @@ describe("Library status badge and the queue-aware generate menu (M11)", () => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
 
-    expect(container.querySelector(".badge.generating")).toBeNull();
-    expect(container.querySelector(".badge.queued")).toBeNull();
+    expect(container.querySelector(".making-ring")).toBeNull();
+    expect(container.querySelector(".cover-status.queued")).toBeNull();
 
     const menu = openMenu(container, "doc-a");
     expect(menu.querySelector('[data-action="generate-next"]')).toBeNull();
@@ -494,8 +513,8 @@ describe("Library status badge and the queue-aware generate menu (M11)", () => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
 
-    expect(container.querySelector(".badge.queued")?.textContent).toBe("#2 queued");
-    expect(container.querySelector(".badge.generating")).toBeNull();
+    expect(container.querySelector(".cover-status.queued")?.textContent).toBe("#2 queued");
+    expect(container.querySelector(".making-ring")).toBeNull();
 
     let menu = openMenu(container, "doc-a");
     expect(menu.querySelector('[data-action="generate"]')).toBeNull();
@@ -513,7 +532,7 @@ describe("Library status badge and the queue-aware generate menu (M11)", () => {
     expect(dequeueGeneration).toHaveBeenCalledWith("doc-a");
   });
 
-  it('at the front of the queue (position 0): shows "generating" and offers only "Cancel download"', () => {
+  it('at the front of the queue (position 0): shows the making-audio ring and offers only "Cancel download"', () => {
     documents = [testDoc({ id: "doc-a", status: "ready" })];
     synthesisProgress = { "doc-a": { total: 10, ready: 2, degraded: 0, fraction: 0.2 } as never };
     generation = generationWith({ doc_id: "doc-a", position: 0 });
@@ -521,8 +540,8 @@ describe("Library status badge and the queue-aware generate menu (M11)", () => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
 
-    expect(container.querySelector(".badge.generating")?.textContent).toBe("generating");
-    expect(container.querySelector(".badge.queued")).toBeNull();
+    expect(container.querySelector(".making-ring")?.getAttribute("aria-label")).toBe("Making audio, 20%");
+    expect(container.querySelector(".cover-status.queued")).toBeNull();
 
     const menu = openMenu(container, "doc-a");
     expect(menu.querySelector('[data-action="generate-next"]')).toBeNull();
@@ -547,8 +566,8 @@ describe("Library status badge and the queue-aware generate menu (M11)", () => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
 
-    expect(container.querySelector(".badge.generating")?.textContent).toBe("generating");
-    expect(container.querySelector(".badge.queued")).toBeNull();
+    expect(container.querySelector(".making-ring")?.getAttribute("aria-label")).toBe("Making audio, 20%");
+    expect(container.querySelector(".cover-status.queued")).toBeNull();
 
     const menu = openMenu(container, "doc-a");
     expect(menu.querySelector('[data-action="generate-next"]')).toBeNull();
@@ -566,8 +585,8 @@ describe("Library status badge and the queue-aware generate menu (M11)", () => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
 
-    expect(container.querySelector(".badge.generating")).toBeNull();
-    expect(container.querySelector(".badge.queued")?.textContent).toBe("#1 queued");
+    expect(container.querySelector(".making-ring")).toBeNull();
+    expect(container.querySelector(".cover-status.queued")?.textContent).toBe("#1 queued");
   });
 
   it("hides the generate menu entirely once a book is fully generated, and for docs that aren't ready", () => {
@@ -631,14 +650,12 @@ describe("Library mark-as-finished toggle", () => {
     expect(menu.querySelector('[data-action="finished"]')).toBeNull();
   });
 
-  it("shows a full 'finished' progress bar independent of reading_progress", () => {
+  it("shows 'Finished' independent of reading_progress", () => {
     documents = [testDoc({ reading_progress: 0.1, finished: true })];
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    const bar = container.querySelector(".library-item-progress-reading");
-    expect(bar?.querySelector(".library-item-progress-label")?.textContent).toBe("finished");
-    expect(bar?.querySelector<HTMLDivElement>(".library-item-progress-fill")?.style.width).toBe("100%");
+    expect(container.querySelector(".library-item-reading")?.textContent).toBe("Finished");
   });
 });
 
@@ -785,7 +802,7 @@ describe("Library synthesis progress bar", () => {
       act(() => {
         root.render(<Library currentDocId={null} onSelect={() => {}} />);
       });
-      expect(container.querySelector(".download-mark")).toBeNull();
+      expect(container.querySelector(".making-ring")).toBeNull();
       expect(container.querySelector(".library-item-download")).toBeNull();
       expect(container.textContent).not.toMatch(/generated|Downloading|Downloaded/);
     }
@@ -801,9 +818,11 @@ describe("Library synthesis progress bar", () => {
     const label = container.querySelector(".library-item-download")!;
     expect(label.textContent).toBe("Downloading 50%");
     expect(label.getAttribute("title")).toBe("50 / 100 chunks generated");
-    const mark = container.querySelector(".download-mark")!;
-    expect(mark.classList.contains("done")).toBe(false);
-    expect(mark.querySelector(".download-mark-ring-fill")).not.toBeNull();
+    // The making-audio ring carries the same percentage, with an accessible name.
+    const ring = container.querySelector(".making-ring")!;
+    expect(ring.getAttribute("role")).toBe("img");
+    expect(ring.getAttribute("aria-label")).toBe("Making audio, 50%");
+    expect(ring.querySelector(".making-ring-fill")).not.toBeNull();
   });
 
   it("downloading: opted in via the queue alone (flag not yet patched) also counts", () => {
@@ -836,7 +855,7 @@ describe("Library synthesis progress bar", () => {
     expect(container.querySelector(".library-item-download")?.textContent).toBe("Paused");
   });
 
-  it("downloaded: solid mark plus 'Downloaded' at 100%, and the menu offers 'Remove download'", () => {
+  it("downloaded: no ring, 'Downloaded' at 100%, and the menu offers 'Remove download'", () => {
     documents = [testDoc({ background_synthesis: true })];
     generation = generationWith(null);
     synthesisProgress = { "doc-a": testProgress({ fraction: 1, ready: 100 }) };
@@ -844,9 +863,8 @@ describe("Library synthesis progress bar", () => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
     expect(container.querySelector(".library-item-download")?.textContent).toBe("Downloaded");
-    const mark = container.querySelector(".download-mark")!;
-    expect(mark.classList.contains("done")).toBe(true);
-    expect(mark.querySelector(".download-mark-ring-fill")).toBeNull();
+    expect(container.querySelector(".library-item-download")?.classList.contains("done")).toBe(true);
+    expect(container.querySelector(".making-ring")).toBeNull();
     const menu = openMenu(container, "doc-a");
     const btn = menu.querySelector<HTMLButtonElement>('[data-action="dequeue"]')!;
     expect(btn.textContent).toContain("Remove download");
@@ -860,12 +878,12 @@ describe("Library synthesis progress bar", () => {
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector(".download-mark")).toBeNull();
+    expect(container.querySelector(".making-ring")).toBeNull();
     synthesisProgress = { "doc-a": testProgress({ total: 0, fraction: 1 }) };
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector(".download-mark")).toBeNull();
+    expect(container.querySelector(".making-ring")).toBeNull();
   });
 
   it("never shows the download indicator for a document that isn't ready yet, even with stale coverage data", () => {
@@ -880,49 +898,57 @@ describe("Library synthesis progress bar", () => {
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector(".download-mark")).toBeNull();
+    expect(container.querySelector(".making-ring")).toBeNull();
   });
 
-  it("shows a 'N% read' bar from reading_progress", () => {
+  it("shows a one-line 'N% read' status from reading_progress", () => {
     documents = [testDoc({ reading_progress: 0.314 })];
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    const bar = container.querySelector(".library-item-progress-reading");
-    expect(bar?.querySelector(".library-item-progress-label")?.textContent).toBe("31% read");
-    expect(bar?.querySelector<HTMLDivElement>(".library-item-progress-fill")?.style.width).toBe("31%");
-    expect(bar?.getAttribute("title")).toBe("31% read");
+    expect(container.querySelector(".library-item-reading")?.textContent).toBe("31% read");
+    expect(container.querySelector(".library-item-progress-reading")).toBeNull();
   });
 
-  it("reads 'finished' at 100% read", () => {
+  it("reads 'Finished' at 100% read", () => {
     documents = [testDoc({ reading_progress: 1 })];
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector(".library-item-progress-reading .library-item-progress-label")?.textContent).toBe(
-      "finished",
-    );
+    expect(container.querySelector(".library-item-reading")?.textContent).toBe("Finished");
   });
 
-  it("hides the reading bar when there's no position (null or 0)", () => {
+  it("hides the reading status when there's no position (null or 0)", () => {
     documents = [testDoc({ id: "doc-a", reading_progress: null }), testDoc({ id: "doc-b", reading_progress: 0 })];
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector(".library-item-progress-reading")).toBeNull();
+    expect(container.querySelector(".library-item-reading")).toBeNull();
   });
 
-  it("shows the reading bar and the download label independently", () => {
+  it("shows one status line: an active download wins over the reading position", () => {
     documents = [testDoc({ reading_progress: 0.5, background_synthesis: true })];
     generation = generationWith({ doc_id: "doc-a", position: 0 });
     synthesisProgress = { "doc-a": testProgress({ fraction: 0.17, ready: 17 }) };
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector(".library-item-progress-reading .library-item-progress-label")?.textContent).toBe(
-      "50% read",
-    );
     expect(container.querySelector(".library-item-download")?.textContent).toBe("Downloading 17%");
+    expect(container.querySelector(".library-item-reading")).toBeNull();
+    expect(container.querySelectorAll(".library-item-info > *").length).toBe(2); // title + one line
+  });
+
+  it("marks the loaded book with a play/pause badge on its cover (and no other)", () => {
+    documents = [testDoc({ id: "doc-a" }), testDoc({ id: "doc-b" })];
+    loadedDocId = "doc-a";
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelectorAll(".now-playing-badge").length).toBe(1);
+    expect(container.querySelector('.library-item[data-doc-id="doc-a"] .now-playing-badge')?.getAttribute("aria-label")).toBe(
+      "Paused",
+    );
+    loadedDocId = null;
   });
 
   it("refreshes synthesis progress for every ready document on mount", () => {

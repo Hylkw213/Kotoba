@@ -12,6 +12,14 @@ import { useAsyncAction } from "../lib/useAsyncAction";
 // own GPU-section poll cadence for consistency.
 const GPU_POLL_INTERVAL_MS = 3000;
 
+function DismissIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true" focusable="false">
+      <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" />
+    </svg>
+  );
+}
+
 /** Engine load/download progress strip, seeded from `GET /api/engines` and
  * kept live by the global SSE stream's `engine.status` events (see
  * `App.tsx`). Scoped to the current document's own active engine
@@ -115,7 +123,7 @@ export function StatusBanner({
             aria-label="Dismiss VRAM-pressure notice"
             onClick={() => setPressureNoticeDismissed(true)}
           >
-            ×
+            <DismissIcon />
           </button>
         </span>
       )}
@@ -137,7 +145,7 @@ export function StatusBanner({
             aria-label="Dismiss GPU-paused notice"
             onClick={() => setPausedNoticeDismissed(true)}
           >
-            ×
+            <DismissIcon />
           </button>
         </span>
       )}
@@ -157,7 +165,7 @@ export function StatusBanner({
               aria-label={`Dismiss ${e.display_name} status`}
               onClick={() => setDismissed((d) => ({ ...d, [e.id]: reason ?? "" }))}
             >
-              ×
+              <DismissIcon />
             </button>
           </span>
         );

@@ -79,7 +79,7 @@ export function Upload({ onUploaded }: { onUploaded: (docId: string) => void }) 
         <div className="upload-listen-only">Listen only: the book is deleted when you close it</div>
       )}
       {error && (
-        <div className="upload-error" style={{ color: "var(--danger)", marginTop: "0.5rem" }}>
+        <div className="upload-error">
           {error}
         </div>
       )}

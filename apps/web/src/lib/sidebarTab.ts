@@ -17,9 +17,9 @@ const SIDEBAR_TAB_KEY = "panels.sidebarTab";
 export function loadStoredSidebarTab(): SidebarTab {
   try {
     const v = window.localStorage.getItem(SIDEBAR_TAB_KEY);
-    return v === "library" || v === "downloads" ? v : "documents";
+    return v === "documents" || v === "library" || v === "downloads" ? v : "library";
   } catch {
-    return "documents";
+    return "library";
   }
 }
 

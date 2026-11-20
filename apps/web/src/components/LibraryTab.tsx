@@ -3,6 +3,8 @@ import * as api from "../api/client";
 import { useReaderStore } from "../store/reader";
 import { ContinueRow } from "./ContinueRow";
 import { Library } from "./Library";
+import { BannerSlot } from "./bannerSlot";
+import { SearchField } from "./SearchField";
 
 /** "Library" sidebar tab: the auto-imported contents of the folder
  * configured in Settings (`settings.library_folder_path`) -- every
@@ -20,10 +22,15 @@ export function LibraryTab({
   currentDocId,
   onSelect,
   onOpenSettings,
+  fullPage = false,
 }: {
   currentDocId: string | null;
   onSelect: (docId: string) => void;
   onOpenSettings?: () => void;
+  /** The library page (no book open): the title row sits above the content
+   * with the search field beside it and the sections get their headings.
+   * Otherwise (beside the reader) a compact toolbar. */
+  fullPage?: boolean;
 }) {
   const settings = useReaderStore((s) => s.settings);
   const loadSettings = useReaderStore((s) => s.loadSettings);
@@ -59,12 +66,29 @@ export function LibraryTab({
     }
   }
 
+  const title = fullPage ? (
+    <div className="page-header">
+      <h1 className="page-title">Library</h1>
+    </div>
+  ) : null;
+  const banner = fullPage ? <BannerSlot /> : null;
+
+
   if (!settings) {
-    return <p className="library-tab-message">Loading…</p>;
+    return (
+      <>
+        {title}
+        {banner}
+        <p className="library-tab-message">Loading…</p>
+      </>
+    );
   }
 
   if (!settings.library_folder_path) {
     return (
+      <>
+        {title}
+        {banner}
       <div className="library-tab-empty-state">
         <p className="library-tab-message">No library folder configured</p>
         {onOpenSettings && (
@@ -73,6 +97,7 @@ export function LibraryTab({
           </button>
         )}
       </div>
+      </>
     );
   }
 
@@ -82,26 +107,43 @@ export function LibraryTab({
     ? "No books match your search."
     : `No books found in ${libraryFolderPath} — add PDF/EPUB files there and Rescan.`;
 
+  const rescan = (
+    <button
+      type="button"
+      className="library-tab-rescan"
+      disabled={syncing}
+      onClick={() => void handleRescan()}
+    >
+      {syncing ? "Rescanning…" : "Rescan folder"}
+    </button>
+  );
+
   return (
     <div className="library-panel">
-      <div className="library-tab-toolbar">
-        <input
-          type="text"
-          className="library-tab-search-input"
-          placeholder="Search title…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          aria-label="Search library"
-        />
-        <button
-          type="button"
-          className="library-tab-rescan"
-          disabled={syncing}
-          onClick={() => void handleRescan()}
-        >
-          {syncing ? "Rescanning…" : "Rescan folder"}
-        </button>
-      </div>
+      {fullPage ? (
+        <>
+        <div className="page-header">
+          <h1 className="page-title">Library</h1>
+          <div className="page-header-tools">
+            {rescan}
+            <SearchField value={query} onChange={setQuery} label="Search library" />
+          </div>
+        </div>
+        <BannerSlot />
+        </>
+      ) : (
+        <div className="library-tab-toolbar">
+          <input
+            type="text"
+            className="library-tab-search-input"
+            placeholder="Search title…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            aria-label="Search library"
+          />
+          {rescan}
+        </div>
+      )}
       {syncError ? (
         <p className="library-tab-sync-error">{syncError}</p>
       ) : syncMessage ? (
@@ -113,6 +155,7 @@ export function LibraryTab({
         filter={(d) => d.library_book_id != null && (!ql || d.title.toLowerCase().includes(ql))}
         emptyMessage={emptyMessage}
         header={<ContinueRow docs={documents} currentDocId={currentDocId} onSelect={onSelect} hidden={ql !== ""} />}
+        heading={fullPage ? "All books" : undefined}
       />
     </div>
   );

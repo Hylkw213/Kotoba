@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useReaderStore } from "./store/reader";
 import { docEventsUrl, globalEventsUrl, subscribeToEvents } from "./api/sse";
 import type {
   CoverReadyEvent,
+  Document,
   DocPositionEvent,
   EngineStatusEvent,
   ExtractDoneEvent,
@@ -10,6 +11,7 @@ import type {
   ExtractProgressEvent,
   GenerationQueueEvent,
 } from "./api/types";
+import { BannerContext, BannerSlot } from "./components/bannerSlot";
 import { StatusBanner } from "./components/StatusBanner";
 import { Upload } from "./components/Upload";
 import { Library } from "./components/Library";
@@ -17,7 +19,21 @@ import { LibraryTab } from "./components/LibraryTab";
 import { DownloadsTab } from "./components/DownloadsTab";
 import { Trash } from "./components/Trash";
 import { GenerationPanel } from "./components/GenerationPanel";
-import { IconMenu, IconSidebar } from "./components/icons";
+import {
+  IconClose,
+  IconCollapse,
+  IconExpand,
+  IconMenu,
+  IconNavBooks,
+  IconNavDownloads,
+  IconNavPhone,
+  IconNavSettings,
+  IconNavTrash,
+  IconNavUploads,
+  IconSidebar,
+} from "./components/icons";
+import { SearchField } from "./components/SearchField";
+import { ShellActionsContext } from "./shellActions";
 import { Reader } from "./components/Reader";
 import { PlayerBar } from "./components/PlayerBar";
 import { PlayerProvider, usePlayer } from "./player/PlayerContext";
@@ -75,6 +91,47 @@ function LibraryPlayer({ docId }: { docId: string }) {
   );
 }
 
+/** One row of the nav: 16px icon + label; `aria-current` marks the page. */
+function NavItem({
+  icon,
+  label,
+  current = false,
+  onClick,
+  action,
+}: {
+  icon: ReactNode;
+  label: string;
+  current?: boolean;
+  onClick: () => void;
+  action: string;
+}) {
+  return (
+    <button
+      type="button"
+      className={`nav-item${current ? " active" : ""}`}
+      aria-current={current ? "page" : undefined}
+      data-action={action}
+      onClick={onClick}
+    >
+      {icon}
+      <span className="nav-label">{label}</span>
+    </button>
+  );
+}
+
+/** Page title row (28px) with optional tools (search) at the right. */
+function PageHeader({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <>
+    <div className="page-header">
+      <h1 className="page-title">{title}</h1>
+      {children && <div className="page-header-tools">{children}</div>}
+    </div>
+    <BannerSlot />
+    </>
+  );
+}
+
 export default function App() {
   const [hashDocId, setHashDocId] = useState(() => parseDocIdFromHash(window.location.hash));
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -90,43 +147,27 @@ export default function App() {
     storeSidebarTab(tab);
   }
 
-  // Trash lives in the header's overflow menu rather than beside
-  // "Documents"/"Library": it's a recovery view you visit rarely, and a
-  // third permanent tab gave it more prominence than the two you actually
-  // read from. Closing it returns to whichever real tab you came from
-  // (`storeSidebarTab` deliberately never persists "trash" -- see
-  // lib/sidebarTab.ts -- so a reload can't strand you here either).
-  const [overflowOpen, setOverflowOpen] = useState(false);
-  const overflowRef = useRef<HTMLDivElement | null>(null);
-  // "Generation" (see below) is reached from the same overflow menu and
-  // must never become the remembered "real" tab either, for the same
-  // reason "trash" doesn't.
-  const isOverflowTab = (tab: SidebarTab) => tab === "trash" || tab === "generation";
-  const lastRealTab = useRef<SidebarTab>(isOverflowTab(sidebarTab) ? "documents" : sidebarTab);
-  if (!isOverflowTab(sidebarTab)) lastRealTab.current = sidebarTab;
-
-  useEffect(() => {
-    if (!overflowOpen) return;
-    function onPointerDown(e: MouseEvent): void {
-      if (overflowRef.current && !overflowRef.current.contains(e.target as Node)) {
-        setOverflowOpen(false);
-      }
-    }
-    function onKeyDown(e: KeyboardEvent): void {
-      if (e.key === "Escape") setOverflowOpen(false);
-    }
-    document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [overflowOpen]);
+  // Search box on the Uploads page (the Library page owns its own, see
+  // LibraryTab). Beside the reader it stays empty.
+  const [uploadsQuery, setUploadsQuery] = useState("");
 
   function closeDocumentView(): void {
     window.location.hash = "";
     setHashDocId(null);
   }
+
+  // What descendants (the player bar) can ask of the shell. Only calls
+  // stable state setters, so the value never changes identity.
+  const shellActions = useMemo(
+    () => ({
+      openGeneration: () => {
+        window.location.hash = "";
+        setHashDocId(null);
+        setSidebarTab("generation");
+      },
+    }),
+    [],
+  );
 
   // Resizable sidebar: display preference only, so the width persists to
   // localStorage (see lib/panelResize.ts), not the backend. The inline
@@ -152,7 +193,6 @@ export default function App() {
   const engines = useReaderStore((s) => s.engines);
   const refreshGeneration = useReaderStore((s) => s.refreshGeneration);
   const applyGenerationState = useReaderStore((s) => s.applyGenerationState);
-  const generation = useReaderStore((s) => s.generation);
   const currentDocId = useReaderStore((s) => s.currentDocId);
   const loadedDocIdRef = useRef(currentDocId);
   loadedDocIdRef.current = currentDocId;
@@ -162,20 +202,11 @@ export default function App() {
   const setSidebarCollapsed = useReaderStore((s) => s.setSidebarCollapsed);
   const activeEngineId = useReaderStore((s) => s.currentDoc?.engine_id ?? null);
 
-  // The overflow menu's live "Generation · 17%" badge -- only shown while
-  // something is actually being worked on (the scheduler can be idle with a
-  // non-empty queue, e.g. paused, or busy with a playing doc that isn't
-  // queued at all -- see `GenerationItem.state`'s docstring in api/types.ts),
-  // so an absent active item means no badge rather than a stale "0%".
-  const activeGenerationItem = generation?.items.find((i) => i.state === "generating");
-  const generationBadge =
-    activeGenerationItem != null ? ` · ${Math.round(activeGenerationItem.fraction * 100)}%` : "";
-
   useEffect(() => {
     void loadLibrary();
     void loadEngines();
-    // Seeds the overflow menu's live "Generation · N%" badge before the
-    // user ever opens the panel itself -- the panel's own poll (see
+    // Seeds the library cards' "Making audio" rings before the user ever
+    // opens the Generation view -- the panel's own poll (see
     // `GenerationPanel.tsx`) only starts once it's mounted.
     void refreshGeneration();
   }, [loadLibrary, loadEngines, refreshGeneration]);
@@ -208,8 +239,8 @@ export default function App() {
       "engine.status": (evt: EngineStatusEvent) => applyEngineStatus(evt),
       // The payload IS the full `GenerationState` (see `routers/
       // generation.py`), so this is a plain replace, same as
-      // `applyEngineStatus` above -- no follow-up GET. Keeps the overflow
-      // menu's badge (and, while it's open, `GenerationPanel`) live the
+      // `applyEngineStatus` above -- no follow-up GET. Keeps the library cards'
+      // rings (and, while it's open, `GenerationPanel`) live the
       // instant a queue mutation happens anywhere (another tab, the
       // library card's menu, the panel itself).
       "generation.queue": (evt: GenerationQueueEvent) => applyGenerationState(evt),
@@ -257,13 +288,13 @@ export default function App() {
   }, [currentDocId, onExtractProgress, onExtractDone, onExtractFailed]);
 
   // With no document open there's nothing for the main panel to show, so
-  // the sidebar (Documents / Library grid) takes the whole page instead of
+  // the library page (nav + book grid) takes the whole page instead of
   // leaving an empty reader beside it -- the divider and <main> aren't
   // rendered at all. The stored sidebar width only applies once a
   // document is open.
   const fullPage = !hashDocId;
   const showLibraryPlayer = fullPage && !!currentDocId;
-  // Focus mode (`f` / the ⤢ button, see store.focusMode): with a document
+  // Focus mode (`f` / the expand button, see store.focusMode): with a document
   // open, drop the sidebar and its divider entirely so <main> is the
   // whole page. Reader.tsx hides the chapter list for the same flag.
   const focused = !fullPage && focusMode;
@@ -272,31 +303,167 @@ export default function App() {
   const collapsed = !fullPage && !focused && sidebarCollapsed;
   const hideSidebar = focused || collapsed;
 
+
+  const uploadsFilter = (d: Document) =>
+    d.library_book_id == null &&
+    (!uploadsQuery.trim() || d.title.toLowerCase().includes(uploadsQuery.trim().toLowerCase()));
+
+  const openTrash = () => selectSidebarTab("trash");
+  const phoneAvailable = phoneBridge() != null;
+
+  /** The body of whichever tab is selected. `full` is the library page;
+   * otherwise it is the narrow list beside the reader. */
+  function tabContent(full: boolean): ReactNode {
+    switch (sidebarTab) {
+      case "documents":
+        return (
+          <>
+            {full && (
+              <PageHeader title="Uploads">
+                <SearchField value={uploadsQuery} onChange={setUploadsQuery} label="Search uploads" />
+              </PageHeader>
+            )}
+            <div className="library-panel">
+              <Upload onUploaded={(docId) => navigateToDoc(docId)} />
+              <Library
+                currentDocId={hashDocId}
+                onSelect={(docId) => navigateToDoc(docId)}
+                filter={uploadsFilter}
+              />
+            </div>
+          </>
+        );
+      case "library":
+        return (
+          <LibraryTab
+            currentDocId={hashDocId}
+            onSelect={(docId) => navigateToDoc(docId)}
+            onOpenSettings={() => setSettingsOpen(true)}
+            fullPage={full}
+          />
+        );
+      case "downloads":
+        return (
+          <>
+            {full && <PageHeader title="Downloads" />}
+            <DownloadsTab currentDocId={hashDocId} onSelect={(docId) => navigateToDoc(docId)} />
+          </>
+        );
+      case "generation":
+        return (
+          <>
+            {full ? <PageHeader title="Generation" /> : <h2 className="sidebar-subheader">Generation</h2>}
+            <div className="library-panel">
+              <GenerationPanel onOpenSettings={() => setSettingsOpen(true)} />
+            </div>
+          </>
+        );
+      default:
+        return (
+          <>
+            {full ? <PageHeader title="Trash" /> : <h2 className="sidebar-subheader">Trash</h2>}
+            <div className="library-panel">
+              <Trash />
+            </div>
+          </>
+        );
+    }
+  }
+
+  const tabs: { tab: SidebarTab; label: string; icon: ReactNode }[] = [
+    { tab: "library", label: "All books", icon: <IconNavBooks /> },
+    { tab: "documents", label: "Uploads", icon: <IconNavUploads /> },
+    { tab: "downloads", label: "Downloads", icon: <IconNavDownloads /> },
+  ];
+
   return (
     <PlayerProvider>
+    <ShellActionsContext.Provider value={shellActions}>
     <div className={`app${focused ? " app-focus" : ""}${showLibraryPlayer ? " has-library-player" : ""}${collapsed ? " app-sidebar-collapsed" : ""}`} ref={appRef}>
+      {fullPage ? (
+        <>
+          <nav className="nav" aria-label="Main">
+            <div className="nav-brand">Kotoba</div>
+            <div className="nav-section">Library</div>
+            {tabs.map(({ tab, label, icon }) => (
+              <NavItem
+                key={tab}
+                icon={icon}
+                label={label}
+                action={tab}
+                current={sidebarTab === tab}
+                onClick={() => selectSidebarTab(tab)}
+              />
+            ))}
+            <div className="nav-section">Other</div>
+            <NavItem icon={<IconNavSettings />} label="Settings" action="settings" onClick={() => setSettingsOpen(true)} />
+            {phoneAvailable && (
+              <NavItem icon={<IconNavPhone />} label="Phone" action="phone" onClick={() => setPhoneOpen(true)} />
+            )}
+            <NavItem
+              icon={<IconNavTrash />}
+              label="Trash"
+              action="trash"
+              current={sidebarTab === "trash"}
+              onClick={openTrash}
+            />
+          </nav>
+          <section className="library-view">
+            <BannerContext.Provider value={<StatusBanner engines={engines} activeEngineId={activeEngineId} />}>
+              {tabContent(true)}
+            </BannerContext.Provider>
+          </section>
+        </>
+      ) : (
       <aside
-        className={`sidebar${fullPage ? " sidebar-full" : ""}${hideSidebar ? " sidebar-hidden" : ""}`}
+        className={`sidebar${hideSidebar ? " sidebar-hidden" : ""}`}
         ref={sidebarRef}
         aria-hidden={hideSidebar || undefined}
         inert={hideSidebar || undefined}
         style={
-          fullPage
-            ? { flex: "1 1 auto", minWidth: 0 }
-            : hideSidebar
-              ? { flex: "0 0 0px", minWidth: 0 }
-              : { flex: `0 1 ${sidebarWidth}px`, minWidth: 0 }
+          hideSidebar
+            ? { flex: "0 0 0px", minWidth: 0 }
+            : { flex: `0 1 ${sidebarWidth}px`, minWidth: 0 }
         }
       >
-        <div
-          className="sidebar-inner"
-          style={fullPage ? undefined : ({ "--sidebar-w": `${sidebarWidth}px` } as CSSProperties)}
-        >
+        <div className="sidebar-inner" style={{ "--sidebar-w": `${sidebarWidth}px` } as CSSProperties}>
         <div className="sidebar-header">
           <div className="sidebar-header-row">
             <h1>Kotoba</h1>
             <div className="sidebar-header-actions">
-            {!fullPage && (
+              <button
+                type="button"
+                className="settings-trigger"
+                aria-label="Settings"
+                title="Settings"
+                data-action="settings"
+                onClick={() => setSettingsOpen(true)}
+              >
+                <IconNavSettings />
+              </button>
+              {phoneAvailable && (
+                <button
+                  type="button"
+                  className="settings-trigger"
+                  aria-label="Phone"
+                  title="Phone"
+                  data-action="phone"
+                  onClick={() => setPhoneOpen(true)}
+                >
+                  <IconNavPhone />
+                </button>
+              )}
+              <button
+                type="button"
+                className="settings-trigger"
+                aria-label="Trash"
+                title="Trash"
+                data-action="trash"
+                aria-pressed={sidebarTab === "trash"}
+                onClick={openTrash}
+              >
+                <IconNavTrash />
+              </button>
               <button
                 type="button"
                 className="settings-trigger"
@@ -307,173 +474,28 @@ export default function App() {
               >
                 <IconSidebar />
               </button>
-            )}
-            <div className="sidebar-overflow" ref={overflowRef}>
-              <button
-                type="button"
-                className="settings-trigger"
-                aria-label="More"
-                title="More"
-                aria-haspopup="true"
-                aria-expanded={overflowOpen}
-                onClick={() => setOverflowOpen((open) => !open)}
-              >
-                <IconMenu />
-              </button>
-              {overflowOpen && (
-                <div className="sidebar-overflow-dropdown" role="menu">
-                  {/* Above Settings, per the spec: it's the thing a user
-                      opting a book into generation actually wants to check
-                      on, more often than they want Settings itself. */}
-                  <button
-                    type="button"
-                    className="library-item-menu-item"
-                    data-action="generation"
-                    onClick={() => {
-                      setOverflowOpen(false);
-                      selectSidebarTab("generation");
-                    }}
-                  >
-                    <span className="library-item-menu-item-icon" aria-hidden="true">
-                      ◉
-                    </span>
-                    {`Generation${generationBadge}`}
-                  </button>
-                  <button
-                    type="button"
-                    className="library-item-menu-item"
-                    data-action="settings"
-                    onClick={() => {
-                      setOverflowOpen(false);
-                      setSettingsOpen(true);
-                    }}
-                  >
-                    <span className="library-item-menu-item-icon" aria-hidden="true">
-                      ⚙
-                    </span>
-                    Settings
-                  </button>
-                  {phoneBridge() && (
-                    <button
-                      type="button"
-                      className="library-item-menu-item"
-                      data-action="phone"
-                      onClick={() => {
-                        setOverflowOpen(false);
-                        setPhoneOpen(true);
-                      }}
-                    >
-                      <span className="library-item-menu-item-icon" aria-hidden="true">
-                        ☎
-                      </span>
-                      Phone
-                    </button>
-                  )}
-                  {/* No "close trash" counterpart here -- the panel's own
-                      ✕ is the way out, and two controls for one action
-                      just made the menu ambiguous. */}
-                  <button
-                    type="button"
-                    className="library-item-menu-item"
-                    data-action="trash"
-                    onClick={() => {
-                      setOverflowOpen(false);
-                      selectSidebarTab("trash");
-                    }}
-                  >
-                    <span className="library-item-menu-item-icon" aria-hidden="true">
-                      🗑
-                    </span>
-                    Trash
-                  </button>
-                </div>
-              )}
-            </div>
             </div>
           </div>
         </div>
         <StatusBanner engines={engines} activeEngineId={activeEngineId} />
 
-        <div className="sidebar-tabs" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={sidebarTab === "documents"}
-            className={`sidebar-tab${sidebarTab === "documents" ? " active" : ""}`}
-            onClick={() => selectSidebarTab("documents")}
-          >
-            Documents
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={sidebarTab === "library"}
-            className={`sidebar-tab${sidebarTab === "library" ? " active" : ""}`}
-            onClick={() => selectSidebarTab("library")}
-          >
-            Library
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={sidebarTab === "downloads"}
-            className={`sidebar-tab${sidebarTab === "downloads" ? " active" : ""}`}
-            onClick={() => selectSidebarTab("downloads")}
-          >
-            Downloads
-          </button>
-        </div>
-
-        {sidebarTab === "documents" ? (
-          <div className="library-panel">
-            <Upload onUploaded={(docId) => navigateToDoc(docId)} />
-            <Library
-              currentDocId={hashDocId}
-              onSelect={(docId) => navigateToDoc(docId)}
-              filter={(d) => d.library_book_id == null}
+        <nav className="sidebar-nav" aria-label="Library">
+          {tabs.map(({ tab, label, icon }) => (
+            <NavItem
+              key={tab}
+              icon={icon}
+              label={label}
+              action={tab}
+              current={sidebarTab === tab}
+              onClick={() => selectSidebarTab(tab)}
             />
-          </div>
-        ) : sidebarTab === "library" ? (
-          <LibraryTab
-            currentDocId={hashDocId}
-            onSelect={(docId) => navigateToDoc(docId)}
-            onOpenSettings={() => setSettingsOpen(true)}
-          />
-        ) : sidebarTab === "downloads" ? (
-          <DownloadsTab currentDocId={hashDocId} onSelect={(docId) => navigateToDoc(docId)} />
-        ) : sidebarTab === "generation" ? (
-          <div className="library-panel">
-            <div className="sidebar-subheader">
-              <h2>Generation</h2>
-              <button
-                type="button"
-                className="sidebar-subheader-close"
-                aria-label="Close generation"
-                onClick={() => selectSidebarTab(lastRealTab.current)}
-              >
-                ✕
-              </button>
-            </div>
-            <GenerationPanel onOpenSettings={() => setSettingsOpen(true)} />
-          </div>
-        ) : (
-          <div className="library-panel">
-            <div className="sidebar-subheader">
-              <h2>Trash</h2>
-              <button
-                type="button"
-                className="sidebar-subheader-close"
-                aria-label="Close trash"
-                onClick={() => selectSidebarTab(lastRealTab.current)}
-              >
-                ✕
-              </button>
-            </div>
-            <Trash />
-          </div>
-        )}
+          ))}
+        </nav>
+
+        {tabContent(false)}
         </div>
       </aside>
+      )}
       {!fullPage && (
         <>
           {!hideSidebar && (
@@ -501,7 +523,7 @@ export default function App() {
               title={focusMode ? "Leave focus mode (Esc)" : "Focus mode (f)"}
               onClick={() => setFocusMode(!focusMode)}
             >
-              {focusMode ? "⤡" : "⤢"}
+              {focusMode ? <IconCollapse /> : <IconExpand />}
             </button>
             <button
               type="button"
@@ -510,7 +532,7 @@ export default function App() {
               title="Close document"
               onClick={closeDocumentView}
             >
-              ×
+              <IconClose />
             </button>
             <Reader />
           </main>
@@ -532,6 +554,7 @@ export default function App() {
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
       {phoneOpen && <PhonePanel onClose={() => setPhoneOpen(false)} />}
     </div>
+    </ShellActionsContext.Provider>
     </PlayerProvider>
   );
 }

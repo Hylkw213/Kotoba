@@ -4,6 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Document } from "../api/types";
 import { arrowState, ContinueRow, selectContinueItems } from "./ContinueRow";
 
+const NOW = Date.parse("2026-11-21T12:00:00Z");
+const daysAgo = (n: number) => new Date(NOW - n * 86400000).toISOString();
+const recentNow = () => new Date().toISOString();
+
 function doc(over: Partial<Document>): Document {
   return {
     id: "d",
@@ -16,7 +20,7 @@ function doc(over: Partial<Document>): Document {
     created_at: "2026-01-01T00:00:00Z",
     has_cover: false,
     reading_progress: 0.5,
-    last_active_at: null,
+    last_active_at: recentNow(),
     finished: false,
     deleted_at: null,
     library_book_id: "lb",
@@ -27,34 +31,44 @@ function doc(over: Partial<Document>): Document {
 
 describe("selectContinueItems", () => {
   it("keeps only started, unfinished, ready, library, non-trashed docs", () => {
+    const at = daysAgo(1);
     const docs = [
-      doc({ id: "ok" }),
-      doc({ id: "none", reading_progress: null }),
-      doc({ id: "zero", reading_progress: 0 }),
-      doc({ id: "done", reading_progress: 0.995 }),
-      doc({ id: "fin", finished: true }),
-      doc({ id: "trash", deleted_at: "2026-02-01T00:00:00Z" }),
-      doc({ id: "upload", library_book_id: null }),
-      doc({ id: "ext", status: "extracting" }),
-      doc({ id: "pos", reading_progress: null, position_sentence_id: "s1" }),
+      doc({ id: "ok", last_active_at: at }),
+      doc({ id: "none", reading_progress: null, last_active_at: at }),
+      doc({ id: "zero", reading_progress: 0, last_active_at: at }),
+      doc({ id: "done", reading_progress: 0.995, last_active_at: at }),
+      doc({ id: "fin", finished: true, last_active_at: at }),
+      doc({ id: "trash", deleted_at: "2026-02-01T00:00:00Z", last_active_at: at }),
+      doc({ id: "upload", library_book_id: null, last_active_at: at }),
+      doc({ id: "ext", status: "extracting", last_active_at: at }),
+      doc({ id: "pos", reading_progress: null, position_sentence_id: "s1", last_active_at: at }),
     ];
-    expect(selectContinueItems(docs).map((d) => d.id).sort()).toEqual(["ok", "pos"]);
+    expect(selectContinueItems(docs, 12, NOW).map((d) => d.id).sort()).toEqual(["ok", "pos"]);
   });
 
-  it("orders by last_active_at desc, null ones last by progress desc", () => {
+  it("orders by last_active_at desc", () => {
     const docs = [
-      doc({ id: "koA", reading_progress: 0.2 }),
-      doc({ id: "old", last_active_at: "2026-03-01T00:00:00Z" }),
-      doc({ id: "koB", reading_progress: 0.8 }),
-      doc({ id: "new", last_active_at: "2026-04-01T00:00:00Z" }),
+      doc({ id: "old", last_active_at: daysAgo(5) }),
+      doc({ id: "new", last_active_at: daysAgo(1) }),
+      doc({ id: "mid", last_active_at: daysAgo(3) }),
     ];
-    expect(selectContinueItems(docs).map((d) => d.id)).toEqual(["new", "old", "koB", "koA"]);
+    expect(selectContinueItems(docs, 12, NOW).map((d) => d.id)).toEqual(["new", "mid", "old"]);
+  });
+
+  it("includes books touched 13 days ago, excludes 15 days and never-touched", () => {
+    const docs = [
+      doc({ id: "d13", last_active_at: daysAgo(13) }),
+      doc({ id: "d15", last_active_at: daysAgo(15) }),
+      doc({ id: "null", last_active_at: null }),
+    ];
+    expect(selectContinueItems(docs, 12, NOW).map((d) => d.id)).toEqual(["d13"]);
   });
 
   it("caps at the limit", () => {
     const docs = Array.from({ length: 15 }, (_, i) => doc({ id: `d${i}` }));
     expect(selectContinueItems(docs, 12)).toHaveLength(12);
     expect(selectContinueItems(docs)).toHaveLength(12);
+    expect(selectContinueItems(docs, 3)).toHaveLength(3);
   });
 });
 
@@ -91,12 +105,63 @@ describe("ContinueRow", () => {
         />,
       ),
     );
-    expect(container.textContent).toContain("Continue listening");
+    expect(container.querySelector("section")?.getAttribute("aria-label")).toBe("Continue listening");
+    expect(container.querySelector("h2")?.textContent).toBe("Continue");
     expect(container.textContent).toContain("today");
+    // A thin reading bar sits under the cover.
+    expect(container.querySelector(".continue-bar")?.getAttribute("role")).toBe("progressbar");
     const card = container.querySelector<HTMLButtonElement>("button.continue-row-item")!;
     expect(card.className).toContain("active");
     act(() => card.click());
     expect(onSelect).toHaveBeenCalledWith("a");
+  });
+});
+
+describe("ContinueRow edge strips", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    for (const k of ["scrollWidth", "clientWidth", "scrollLeft"]) delete (HTMLElement.prototype as any)[k];
+  });
+  function mockGeometry(scrollLeft: number, scrollWidth = 1000) {
+    const defs: [string, number][] = [["scrollWidth", scrollWidth], ["clientWidth", 300], ["scrollLeft", scrollLeft]];
+    for (const [k, v] of defs) Object.defineProperty(HTMLElement.prototype, k, { configurable: true, get: () => v });
+  }
+  const mount = () =>
+    act(() => root.render(<ContinueRow docs={[doc({ id: "a" })]} currentDocId={null} onSelect={() => {}} />));
+  const btn = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+
+  it("renders no strips when nothing overflows", () => {
+    mockGeometry(0, 300);
+    mount();
+    expect(btn("Scroll back")).toBeNull();
+    expect(btn("Scroll forward")).toBeNull();
+  });
+  it("at scrollLeft 0 only the forward strip, inside the viewport", () => {
+    mockGeometry(0);
+    mount();
+    expect(btn("Scroll back")).toBeNull();
+    expect(container.querySelector(".continue-row-viewport")!.contains(btn("Scroll forward"))).toBe(true);
+    expect(container.querySelector(".continue-row-header")).toBeNull();
+  });
+  it("at the end only the back strip", () => {
+    mockGeometry(700);
+    mount();
+    expect(btn("Scroll back")).not.toBeNull();
+    expect(btn("Scroll forward")).toBeNull();
+  });
+  it("mid-scroll shows both strips", () => {
+    mockGeometry(200);
+    mount();
+    expect(btn("Scroll back")).not.toBeNull();
+    expect(btn("Scroll forward")).not.toBeNull();
   });
 });
 
