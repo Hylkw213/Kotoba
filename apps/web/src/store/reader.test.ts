@@ -28,9 +28,11 @@ const baseDoc: Document = {
   total_words: null,
   library_book_id: null,
   has_cover: false,
+  cover_version: null,
   reading_progress: null,
   last_active_at: null,
   background_synthesis: false,
+  audio_mode: "save",
   finished: false,
   deleted_at: null,
 };
@@ -48,6 +50,7 @@ function resetStore() {
     engines: [],
     libraryLoading: false,
     docLoading: false,
+    openError: null,
     error: null,
     settings: null,
     synthesisProgress: {},
@@ -1130,5 +1133,64 @@ describe("onDocPosition", () => {
     expect(st.currentDoc?.position_sentence_id).toBe("b4:s2");
     expect(st.currentDoc?.position_offset_s).toBe(3.5);
     expect(st.lastDocPositionEvent).toBe(evt);
+  });
+});
+
+describe("openDocument failure and retry", () => {
+  beforeEach(() => {
+    resetStore();
+    vi.restoreAllMocks();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("a hung request times out into openError, and Try again succeeds", async () => {
+    vi.useFakeTimers();
+    // First attempt: fetch never settles unless aborted.
+    const hung = vi.fn((_p: string, init?: RequestInit) =>
+      new Promise<Response>((_res, rej) => {
+        init?.signal?.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError")));
+      }),
+    );
+    vi.stubGlobal("fetch", hung);
+    const p = useReaderStore.getState().openDocument("doc-a");
+    expect(useReaderStore.getState().docLoading).toBe(true);
+    await vi.advanceTimersByTimeAsync(30_001);
+    await p;
+    let s = useReaderStore.getState();
+    expect(s.docLoading).toBe(false);
+    expect(s.openError).toBe("Kotoba's engine didn't respond in time.");
+    expect(s.currentDocId).toBe("doc-a");
+
+    // Retry (ensureOpen sees the errored attempt) with a healthy api.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ ...baseDoc, status: "failed" }), { status: 200 })),
+    );
+    await useReaderStore.getState().ensureOpen("doc-a");
+    s = useReaderStore.getState();
+    expect(s.openError).toBeNull();
+    expect(s.docLoading).toBe(false);
+    expect(s.currentDoc?.id).toBe("doc-a");
+  });
+
+  it("ensureOpen is a no-op for a fresh in-flight load but retries one stuck past the timeout", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(() => new Promise<Response>(() => {}));
+    vi.stubGlobal("fetch", fetchMock);
+    void useReaderStore.getState().openDocument("doc-a");
+    await useReaderStore.getState().ensureOpen("doc-a");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(Date.now() + 31_000);
+    void useReaderStore.getState().ensureOpen("doc-a");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("a server error message becomes openError", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ detail: "database is locked" }), { status: 500 })));
+    await useReaderStore.getState().openDocument("doc-a");
+    expect(useReaderStore.getState().openError).toBe("database is locked");
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useReaderStore } from "./store/reader";
 import { docEventsUrl, globalEventsUrl, subscribeToEvents } from "./api/sse";
 import type {
@@ -20,9 +20,6 @@ import { DownloadsTab } from "./components/DownloadsTab";
 import { Trash } from "./components/Trash";
 import { GenerationPanel } from "./components/GenerationPanel";
 import {
-  IconClose,
-  IconCollapse,
-  IconExpand,
   IconMenu,
   IconNavBooks,
   IconNavDownloads,
@@ -35,19 +32,15 @@ import {
 import { SearchField } from "./components/SearchField";
 import { ShellActionsContext } from "./shellActions";
 import { Reader } from "./components/Reader";
+import { loadListenMode, storeListenMode, type ListenMode } from "./lib/listenMode";
 import { PlayerBar } from "./components/PlayerBar";
 import { PlayerProvider, usePlayer } from "./player/PlayerContext";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { PhonePanel } from "./components/PhonePanel";
 import { phoneBridge } from "./lib/desktop";
-import { PanelDivider } from "./components/PanelDivider";
-import { SIDEBAR_SIZE, SIDEBAR_WIDTH_KEY, loadStoredWidth, storeWidth } from "./lib/panelResize";
 import { loadStoredSidebarTab, storeSidebarTab, type SidebarTab } from "./lib/sidebarTab";
 import "./settings.css";
 import "./generation.css";
-
-/** Releasing a sidebar drag narrower than this snaps it closed. */
-const SIDEBAR_COLLAPSE_BELOW = 140;
 
 function parseDocIdFromHash(hash: string): string | null {
   const m = hash.match(/^#\/doc\/([^/]+)$/);
@@ -55,13 +48,15 @@ function parseDocIdFromHash(hash: string): string | null {
 }
 
 function navigateToDoc(docId: string) {
+  // Same hash => no hashchange; re-clicking a stuck/errored book must retry.
+  if (parseDocIdFromHash(window.location.hash) === docId) void useReaderStore.getState().ensureOpen(docId);
   window.location.hash = `#/doc/${encodeURIComponent(docId)}`;
 }
 
-/** The full player bar, docked at the bottom of the library view while a
- * book is loaded (the `PlayerProvider` sits above both views). Publishes its
+/** The full player bar, docked at the bottom of the window (library and
+ * reader alike) while a book is loaded (the `PlayerProvider` sits above both views). Publishes its
  * measured height as `--library-player-h` so the library grid can pad for it. */
-function LibraryPlayer({ docId }: { docId: string }) {
+function LibraryPlayer({ docId, inReader, showRecenter }: { docId: string; inReader: boolean; showRecenter: boolean }) {
   const player = usePlayer();
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -80,13 +75,17 @@ function LibraryPlayer({ docId }: { docId: string }) {
   }, []);
   return (
     <div className="library-player-dock" ref={ref}>
-      <PlayerBar
-        showRecenter={false}
-        onOpenReader={() => {
-          player.recenter();
-          navigateToDoc(docId);
-        }}
-      />
+      {inReader ? (
+        <PlayerBar showRecenter={showRecenter} />
+      ) : (
+        <PlayerBar
+          showRecenter={false}
+          onOpenReader={() => {
+            player.recenter();
+            navigateToDoc(docId);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -169,17 +168,14 @@ export default function App() {
     [],
   );
 
-  // Resizable sidebar: display preference only, so the width persists to
-  // localStorage (see lib/panelResize.ts), not the backend. The inline
-  // `flex: 0 1 <width>px` makes the stored width the panel's PREFERRED
-  // size while still letting it shrink on a narrow window (see the
-  // `.sidebar` CSS comment) instead of overflowing the viewport.
-  const appRef = useRef<HTMLDivElement>(null);
-  const sidebarRef = useRef<HTMLElement>(null);
-  const [sidebarWidth, setSidebarWidth] = useState(() => loadStoredWidth(SIDEBAR_WIDTH_KEY, SIDEBAR_SIZE));
+  const [listenMode, setListenModeState] = useState<ListenMode>(loadListenMode);
+  function setListenMode(mode: ListenMode): void {
+    setListenModeState(mode);
+    storeListenMode(mode);
+  }
 
   const loadLibrary = useReaderStore((s) => s.loadLibrary);
-  const openDocument = useReaderStore((s) => s.openDocument);
+  const ensureOpen = useReaderStore((s) => s.ensureOpen);
   const onExtractProgress = useReaderStore((s) => s.onExtractProgress);
   const onExtractDone = useReaderStore((s) => s.onExtractDone);
   const onExtractFailed = useReaderStore((s) => s.onExtractFailed);
@@ -197,7 +193,6 @@ export default function App() {
   const loadedDocIdRef = useRef(currentDocId);
   loadedDocIdRef.current = currentDocId;
   const focusMode = useReaderStore((s) => s.focusMode);
-  const setFocusMode = useReaderStore((s) => s.setFocusMode);
   const sidebarCollapsed = useReaderStore((s) => s.sidebarCollapsed);
   const setSidebarCollapsed = useReaderStore((s) => s.setSidebarCollapsed);
   const activeEngineId = useReaderStore((s) => s.currentDoc?.engine_id ?? null);
@@ -226,9 +221,8 @@ export default function App() {
   // different one replaces it; re-opening the loaded one is a no-op.
   useEffect(() => {
     if (!hashDocId) return;
-    if (loadedDocIdRef.current === hashDocId) return;
-    void openDocument(hashDocId);
-  }, [hashDocId, openDocument]);
+    void ensureOpen(hashDocId);
+  }, [hashDocId, ensureOpen]);
 
   // Global SSE: one `engine.status` event per engine (see the pinned M3
   // contract) — merged into the `engines` list seeded from `GET
@@ -287,42 +281,34 @@ export default function App() {
     return () => sub.close();
   }, [currentDocId, onExtractProgress, onExtractDone, onExtractFailed]);
 
-  // With no document open there's nothing for the main panel to show, so
-  // the library page (nav + book grid) takes the whole page instead of
-  // leaving an empty reader beside it -- the divider and <main> aren't
-  // rendered at all. The stored sidebar width only applies once a
-  // document is open.
+  // No document open: the library page. Otherwise the reader sits in the
+  // same shell (nav + main + docked player).
   const fullPage = !hashDocId;
-  const showLibraryPlayer = fullPage && !!currentDocId;
+  const showLibraryPlayer = !!currentDocId;
   // Focus mode (`f` / the expand button, see store.focusMode): with a document
-  // open, drop the sidebar and its divider entirely so <main> is the
-  // whole page. Reader.tsx hides the chapter list for the same flag.
+  // open, drop the nav entirely so <main> is the whole page. Reader.tsx hides
+  // the chapter list for the same flag.
   const focused = !fullPage && focusMode;
-  // The sidebar alone hidden (`b` / the header button), chapter list kept.
-  // Never applies with no document open, or the page would be empty.
+  // The nav alone hidden (`b` / the header button), chapter list kept.
+  // Never applies on the library page, or the nav would be unreachable.
   const collapsed = !fullPage && !focused && sidebarCollapsed;
-  const hideSidebar = focused || collapsed;
-
+  const hideNav = focused || collapsed;
 
   const uploadsFilter = (d: Document) =>
     d.library_book_id == null &&
     (!uploadsQuery.trim() || d.title.toLowerCase().includes(uploadsQuery.trim().toLowerCase()));
 
-  const openTrash = () => selectSidebarTab("trash");
   const phoneAvailable = phoneBridge() != null;
 
-  /** The body of whichever tab is selected. `full` is the library page;
-   * otherwise it is the narrow list beside the reader. */
-  function tabContent(full: boolean): ReactNode {
+  /** The body of whichever tab is selected (the library page). */
+  function tabContent(): ReactNode {
     switch (sidebarTab) {
       case "documents":
         return (
           <>
-            {full && (
-              <PageHeader title="Uploads">
-                <SearchField value={uploadsQuery} onChange={setUploadsQuery} label="Search uploads" />
-              </PageHeader>
-            )}
+            <PageHeader title="Uploads">
+              <SearchField value={uploadsQuery} onChange={setUploadsQuery} label="Search uploads" />
+            </PageHeader>
             <div className="library-panel">
               <Upload onUploaded={(docId) => navigateToDoc(docId)} />
               <Library
@@ -339,20 +325,20 @@ export default function App() {
             currentDocId={hashDocId}
             onSelect={(docId) => navigateToDoc(docId)}
             onOpenSettings={() => setSettingsOpen(true)}
-            fullPage={full}
+            fullPage
           />
         );
       case "downloads":
         return (
           <>
-            {full && <PageHeader title="Downloads" />}
+            <PageHeader title="Downloads" />
             <DownloadsTab currentDocId={hashDocId} onSelect={(docId) => navigateToDoc(docId)} />
           </>
         );
       case "generation":
         return (
           <>
-            {full ? <PageHeader title="Generation" /> : <h2 className="sidebar-subheader">Generation</h2>}
+            <PageHeader title="Generation" />
             <div className="library-panel">
               <GenerationPanel onOpenSettings={() => setSettingsOpen(true)} />
             </div>
@@ -361,7 +347,7 @@ export default function App() {
       default:
         return (
           <>
-            {full ? <PageHeader title="Trash" /> : <h2 className="sidebar-subheader">Trash</h2>}
+            <PageHeader title="Trash" />
             <div className="library-panel">
               <Trash />
             </div>
@@ -376,181 +362,93 @@ export default function App() {
     { tab: "downloads", label: "Downloads", icon: <IconNavDownloads /> },
   ];
 
+  // Picking a library page from beside an open book leaves the reader.
+  function goToTab(tab: SidebarTab): void {
+    selectSidebarTab(tab);
+    if (hashDocId) closeDocumentView();
+  }
+
+  const banner = <StatusBanner engines={engines} activeEngineId={activeEngineId} />;
+
   return (
     <PlayerProvider>
     <ShellActionsContext.Provider value={shellActions}>
-    <div className={`app${focused ? " app-focus" : ""}${showLibraryPlayer ? " has-library-player" : ""}${collapsed ? " app-sidebar-collapsed" : ""}`} ref={appRef}>
-      {fullPage ? (
-        <>
-          <nav className="nav" aria-label="Main">
-            <div className="nav-brand">Kotoba</div>
-            <div className="nav-section">Library</div>
-            {tabs.map(({ tab, label, icon }) => (
-              <NavItem
-                key={tab}
-                icon={icon}
-                label={label}
-                action={tab}
-                current={sidebarTab === tab}
-                onClick={() => selectSidebarTab(tab)}
-              />
-            ))}
-            <div className="nav-section">Other</div>
-            <NavItem icon={<IconNavSettings />} label="Settings" action="settings" onClick={() => setSettingsOpen(true)} />
-            {phoneAvailable && (
-              <NavItem icon={<IconNavPhone />} label="Phone" action="phone" onClick={() => setPhoneOpen(true)} />
-            )}
-            <NavItem
-              icon={<IconNavTrash />}
-              label="Trash"
-              action="trash"
-              current={sidebarTab === "trash"}
-              onClick={openTrash}
-            />
-          </nav>
-          <section className="library-view">
-            <BannerContext.Provider value={<StatusBanner engines={engines} activeEngineId={activeEngineId} />}>
-              {tabContent(true)}
-            </BannerContext.Provider>
-          </section>
-        </>
-      ) : (
-      <aside
-        className={`sidebar${hideSidebar ? " sidebar-hidden" : ""}`}
-        ref={sidebarRef}
-        aria-hidden={hideSidebar || undefined}
-        inert={hideSidebar || undefined}
-        style={
-          hideSidebar
-            ? { flex: "0 0 0px", minWidth: 0 }
-            : { flex: `0 1 ${sidebarWidth}px`, minWidth: 0 }
-        }
+    <div className={`app${focused ? " app-focus" : ""}${showLibraryPlayer ? " has-library-player" : ""}${collapsed ? " app-sidebar-collapsed" : ""}`}>
+      <nav
+        className={`nav${hideNav ? " nav-hidden" : ""}`}
+        aria-label="Main"
+        aria-hidden={hideNav || undefined}
+        inert={hideNav || undefined}
       >
-        <div className="sidebar-inner" style={{ "--sidebar-w": `${sidebarWidth}px` } as CSSProperties}>
-        <div className="sidebar-header">
-          <div className="sidebar-header-row">
-            <h1>Kotoba</h1>
-            <div className="sidebar-header-actions">
-              <button
-                type="button"
-                className="settings-trigger"
-                aria-label="Settings"
-                title="Settings"
-                data-action="settings"
-                onClick={() => setSettingsOpen(true)}
-              >
-                <IconNavSettings />
-              </button>
-              {phoneAvailable && (
-                <button
-                  type="button"
-                  className="settings-trigger"
-                  aria-label="Phone"
-                  title="Phone"
-                  data-action="phone"
-                  onClick={() => setPhoneOpen(true)}
-                >
-                  <IconNavPhone />
-                </button>
-              )}
-              <button
-                type="button"
-                className="settings-trigger"
-                aria-label="Trash"
-                title="Trash"
-                data-action="trash"
-                aria-pressed={sidebarTab === "trash"}
-                onClick={openTrash}
-              >
-                <IconNavTrash />
-              </button>
-              <button
-                type="button"
-                className="settings-trigger"
-                aria-label="Hide sidebar"
-                title="Hide sidebar (b)"
-                aria-expanded={true}
-                onClick={() => setSidebarCollapsed(true)}
-              >
-                <IconSidebar />
-              </button>
-            </div>
-          </div>
-        </div>
-        <StatusBanner engines={engines} activeEngineId={activeEngineId} />
-
-        <nav className="sidebar-nav" aria-label="Library">
-          {tabs.map(({ tab, label, icon }) => (
-            <NavItem
-              key={tab}
-              icon={icon}
-              label={label}
-              action={tab}
-              current={sidebarTab === tab}
-              onClick={() => selectSidebarTab(tab)}
-            />
-          ))}
-        </nav>
-
-        {tabContent(false)}
-        </div>
-      </aside>
-      )}
-      {!fullPage && (
-        <>
-          {!hideSidebar && (
-            <PanelDivider
-              panelRef={sidebarRef}
-              containerRef={appRef}
-              size={SIDEBAR_SIZE}
-              onResize={setSidebarWidth}
-              onDragEnd={(px) => storeWidth(SIDEBAR_WIDTH_KEY, px)}
-              collapseBelow={SIDEBAR_COLLAPSE_BELOW}
-              onCollapse={() => {
-                // Snap closed; put the live width back to the stored one
-                // so reopening restores it instead of the dragged sliver.
-                setSidebarWidth(loadStoredWidth(SIDEBAR_WIDTH_KEY, SIDEBAR_SIZE));
-                setSidebarCollapsed(true);
-              }}
-            />
+        <div className="nav-brand">
+          <span>Kotoba</span>
+          {!fullPage && (
+            <button
+              type="button"
+              className="nav-hide-button"
+              aria-label="Hide sidebar"
+              title="Hide sidebar (b)"
+              aria-expanded={true}
+              onClick={() => setSidebarCollapsed(true)}
+            >
+              <IconSidebar />
+            </button>
           )}
+        </div>
+        <div className="nav-section">Library</div>
+        {tabs.map(({ tab, label, icon }) => (
+          <NavItem
+            key={tab}
+            icon={icon}
+            label={label}
+            action={tab}
+            current={fullPage && sidebarTab === tab}
+            onClick={() => goToTab(tab)}
+          />
+        ))}
+        <div className="nav-section">Other</div>
+        <NavItem icon={<IconNavSettings />} label="Settings" action="settings" onClick={() => setSettingsOpen(true)} />
+        {phoneAvailable && (
+          <NavItem icon={<IconNavPhone />} label="Phone" action="phone" onClick={() => setPhoneOpen(true)} />
+        )}
+        <NavItem
+          icon={<IconNavTrash />}
+          label="Trash"
+          action="trash"
+          current={fullPage && sidebarTab === "trash"}
+          onClick={() => goToTab("trash")}
+        />
+      </nav>
+      <BannerContext.Provider value={banner}>
+        {fullPage ? (
+          <section className="library-view">{tabContent()}</section>
+        ) : (
           <main className="main">
-            <button
-              type="button"
-              className="reader-focus-button"
-              aria-label={focusMode ? "Leave focus mode" : "Focus mode: hide sidebar and chapters"}
-              aria-pressed={focusMode}
-              title={focusMode ? "Leave focus mode (Esc)" : "Focus mode (f)"}
-              onClick={() => setFocusMode(!focusMode)}
-            >
-              {focusMode ? <IconCollapse /> : <IconExpand />}
-            </button>
-            <button
-              type="button"
-              className="reader-close-button"
-              aria-label="Close document"
-              title="Close document"
-              onClick={closeDocumentView}
-            >
-              <IconClose />
-            </button>
-            <Reader />
+            <Reader
+              listenMode={listenMode}
+              onListenModeChange={setListenMode}
+              onClose={closeDocumentView}
+              navToggle={
+                collapsed ? (
+                  <button
+                    type="button"
+                    className="reader-icon-button sidebar-hamburger"
+                    aria-label="Show sidebar"
+                    title="Show sidebar (b)"
+                    aria-expanded={false}
+                    onClick={() => setSidebarCollapsed(false)}
+                  >
+                    <IconMenu />
+                  </button>
+                ) : undefined
+              }
+            />
           </main>
-        </>
+        )}
+      </BannerContext.Provider>
+      {showLibraryPlayer && currentDocId && (
+        <LibraryPlayer docId={currentDocId} inReader={!fullPage} showRecenter={listenMode === "read"} />
       )}
-      {collapsed && (
-        <button
-          type="button"
-          className="sidebar-hamburger"
-          aria-label="Show sidebar"
-          title="Show sidebar (b)"
-          aria-expanded={false}
-          onClick={() => setSidebarCollapsed(false)}
-        >
-          <IconMenu />
-        </button>
-      )}
-      {showLibraryPlayer && currentDocId && <LibraryPlayer docId={currentDocId} />}
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
       {phoneOpen && <PhonePanel onClose={() => setPhoneOpen(false)} />}
     </div>

@@ -116,9 +116,10 @@ export function DownloadsTab({
     }
   }
 
-  function voiceName(engineId: string, voiceId: string): string {
+  /** Display name only; no raw voice ids ("af_heart") in the UI. */
+  function voiceName(engineId: string, voiceId: string): string | null {
     const voice = engines.find((e) => e.id === engineId)?.voices?.find((v) => v.id === voiceId);
-    return voice?.name ?? voiceId;
+    return voice?.name ?? null;
   }
 
   if (!data) {
@@ -146,7 +147,7 @@ export function DownloadsTab({
                   className={`downloads-item${doc.doc_id === currentDocId ? " active" : ""}`}
                 >
                   <div className="downloads-cover">
-                    <CoverThumb src={api.docCoverUrl(doc.doc_id)} hasCover={hasCover} />
+                    <CoverThumb docId={doc.doc_id} src={api.docCoverUrl(doc.doc_id)} hasCover={hasCover} />
                   </div>
                   <div className="downloads-body">
                     <button
@@ -162,9 +163,16 @@ export function DownloadsTab({
                         v.chunks_total > 0
                           ? Math.round((v.chunks_ready / v.chunks_total) * 100)
                           : 0;
+                      const progress =
+                        v.chunks_ready <= 0
+                          ? "Audio not made yet"
+                          : pct >= 100
+                            ? "Audio ready"
+                            : `${pct}% of audio made`;
+                      const name = voiceName(v.engine_id, v.voice_id);
                       return (
                         <div key={`${v.engine_id}/${v.voice_id}`} className="downloads-meta">
-                          {voiceName(v.engine_id, v.voice_id)} · {pct}% synthesized
+                          {name ? `${name} · ${progress}` : progress}
                         </div>
                       );
                     })}

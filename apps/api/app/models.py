@@ -53,6 +53,9 @@ def normalize_gpu_mode(value: object) -> GpuMode:
     return DEFAULT_GPU_MODE
 
 
+AudioMode = Literal["stream", "save", "full"]
+
+
 class Document(BaseModel):
     id: str
     title: str
@@ -101,6 +104,10 @@ class Document(BaseModel):
     # -- no DB column/migration needed, since this is purely a filesystem
     # fact (see `app/services/extraction.py`'s cover-generation code).
     has_cover: bool = False
+    # The cover file's mtime in integer ms (None without a cover); clients
+    # append it as `?v=` to `GET /api/docs/{id}/cover` so the URL is
+    # immutable and cacheable forever.
+    cover_version: int | None = None
     # 0..1 fraction of the document's text the saved reading position is
     # at (see app/services/reading_progress.py); None until a position has
     # been written for this doc. The library grid's "N% read" bar.
@@ -116,6 +123,8 @@ class Document(BaseModel):
     deleted_at: str | None = None
     # "Listen only": discarded (no trash) once closed -- see schema.sql.
     ephemeral: bool = False
+    # Per-book audio mode (ADR 0033): stream | save | full. See schema.sql.
+    audio_mode: AudioMode = "save"
     # Latest extraction progress while `status == "extracting"` -- mirrors
     # the `extract.progress` SSE payload (`{stage, pct}`), persisted so a
     # freshly-loaded library grid shows the current stage immediately
@@ -127,6 +136,10 @@ class Document(BaseModel):
     # `app/services/extraction.py`.
     extract_stage: str | None = None
     extract_pct: float | None = None
+
+
+class AudioModeUpdate(BaseModel):
+    mode: AudioMode
 
 
 class DocumentSettingsUpdate(BaseModel):

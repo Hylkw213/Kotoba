@@ -430,7 +430,11 @@ async function start() {
     if (bail()) return;
     progress("Starting Kotoba…");
     procs = p;
-    schemeCtx = { socketPath: paths.apiSock, distDir: paths.staticDir };
+    schemeCtx = {
+      socketPath: paths.apiSock,
+      distDir: paths.staticDir,
+      coverCache: schemeMod.createCoverCache({ dir: pathsMod.coverCacheDir({ env: process.env, homeDir: os.homedir() }) }),
+    };
     startPhone();
     p.up();
 

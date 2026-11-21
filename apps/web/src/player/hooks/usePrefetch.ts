@@ -9,6 +9,7 @@ import { docEventsUrl, subscribeToEvents } from "../../api/sse";
 import type { ChunkFailedEvent, ChunkReadyEvent, Document } from "../../api/types";
 import { decodedChunks, useAudioStore } from "../../store/audio";
 import { useReaderStore } from "../../store/reader";
+import type { MediaElementEngine } from "../MediaElementEngine";
 import { Prefetcher } from "../Prefetcher";
 import {
   firstPlayableChunk,
@@ -20,6 +21,29 @@ import {
   type PlayerRuntime,
 } from "../playerRuntime";
 import { chunkForSentence } from "../textIndex";
+
+/** Hands a Prefetcher delivery to the engine.
+ *
+ * The delivery is tagged with the engine's CURRENT seek generation, not the
+ * `payload.generation` the fetch was stamped with when it started. The
+ * Prefetcher only ever delivers in document order from the anchor the last
+ * seek set (`resetDeliveryAnchor`), so a delivery reaching this point is by
+ * construction the next chunk of the timeline the engine is building NOW --
+ * whatever generation its fetch began in. Passing the fetch-time generation
+ * made the engine drop every chunk whose fetch was still in flight when a
+ * seek (a word click, a chapter jump, a recovery) bumped the generation, except
+ * the seek target itself: the Prefetcher had already marked those chunks
+ * delivered and never sent them again, so playback ran to the end of the
+ * target chunk and then sat in "buffering" forever, with the next chunk's
+ * audio sitting ready in the decoded cache. */
+export function deliverToEngine(
+  engine: Pick<MediaElementEngine, "appendChunk" | "getGeneration">,
+  chunkId: string,
+  gapBeforeMs: number,
+  payload: { buffer: ArrayBuffer },
+): void {
+  engine.appendChunk({ id: chunkId }, payload.buffer, gapBeforeMs, engine.getGeneration());
+}
 
 /** (Re)creates the Prefetcher for `d`'s current (engine, voice) settings.
  * Idempotent -- a no-op if that key hasn't actually changed.
@@ -90,7 +114,7 @@ export function ensurePrefetcherForSettings(rt: PlayerRuntime, d: Document): voi
       // `appendChunk()` itself drops it if stale and it isn't what's
       // currently wanted (see `MediaElementEngine`'s "Seek generations").
       const chunk = getChunks().find((c) => c.id === chunkId);
-      rt.engine?.appendChunk({ id: chunkId }, payload.buffer, chunk?.gap_before_ms ?? 0, payload.generation);
+      if (rt.engine) deliverToEngine(rt.engine, chunkId, chunk?.gap_before_ms ?? 0, payload);
     },
     onFailed: (chunkId, error) => {
       useAudioStore.getState().markChunkStatus(chunkId, "failed", error);

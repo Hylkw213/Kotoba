@@ -383,3 +383,23 @@ def install() -> types.ModuleType:
             ESPEAK_BIN,
         )
     return module
+
+
+@functools.lru_cache(maxsize=32)
+def _voice_backend(language: str) -> CliEspeakBackend:
+    return CliEspeakBackend(language, preserve_punctuation=True, with_stress=True, tie="^")
+
+
+@functools.lru_cache(maxsize=8192)
+def phonemize_word(word: str, language: str) -> str | None:
+    """Raw espeak IPA (ties as '^', stress marks before the syllable) of one
+    word in the voice for `language` ("tr", "pl", ...), or None when
+    espeak-ng is missing, has no such voice, or fails. Cached per
+    (word, language), so a name repeated through a book runs espeak once.
+    Used by names.py for names with non-English letters."""
+    try:
+        out = _voice_backend(language).phonemize([word])
+    except (RuntimeError, OSError, subprocess.SubprocessError, ValueError) as exc:
+        logger.warning("espeak %s phonemize of %r failed: %s", language, word, exc)
+        return None
+    return out[0].strip() if out else None

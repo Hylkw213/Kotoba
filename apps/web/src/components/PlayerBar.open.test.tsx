@@ -154,3 +154,53 @@ describe("PlayerBar onOpenReader", () => {
     expect(makingAudioLabel({ fraction: 0.456 } as never, undefined)).toBe("Making audio \u00b7 46%");
   });
 });
+
+describe("PlayerBar while a document is opening", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+  beforeEach(() => {
+    useReaderStore.setState({
+      currentDocId: "d9",
+      currentDoc: null,
+      text: null,
+      chunks: [],
+      extraction: null,
+      documents: [{ id: "d9", title: "Opening Book", has_cover: false, status: "ready" }] as never,
+    });
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+  afterEach(() => {
+    useReaderStore.setState({ currentDocId: null, documents: [], extraction: null });
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it("shows the opening book's title and a skeleton instead of 'Nothing playing'", () => {
+    act(() => root.render(<PlayerBar />));
+    expect(container.querySelector(".player-bar-title")!.textContent).toBe("Opening Book");
+    expect(container.textContent).not.toContain("Nothing playing");
+    expect(container.querySelector(".player-bar-sub-skeleton.skeleton")).not.toBeNull();
+    expect(container.querySelector('[role="status"]')!.textContent).toBe("Loading Opening Book\u2026");
+    expect(container.querySelector(".player-bar")!.getAttribute("aria-busy")).toBe("true");
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="Play"]')!.disabled).toBe(true);
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="Next chapter"]')!.disabled).toBe(true);
+    expect(container.querySelector(".player-bar-time-elapsed")!.textContent).toBe("--:--");
+  });
+
+  it("names the extraction stage while the text is being prepared", () => {
+    useReaderStore.setState({
+      documents: [{ id: "d9", title: "Opening Book", has_cover: false, status: "extracting" }] as never,
+      extraction: { stage: "extract", pct: 42 },
+    });
+    act(() => root.render(<PlayerBar />));
+    expect(container.querySelector(".player-bar-sub")!.textContent).toBe("Preparing text\u2026 42%");
+  });
+
+  it("only says 'Nothing playing' with no document at all", () => {
+    useReaderStore.setState({ currentDocId: null, documents: [] });
+    act(() => root.render(<PlayerBar />));
+    expect(container.querySelector(".player-bar-title")!.textContent).toBe("Nothing playing");
+  });
+});

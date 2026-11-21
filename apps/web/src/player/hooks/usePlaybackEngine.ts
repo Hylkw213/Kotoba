@@ -12,6 +12,7 @@ import { toMediaSessionPlaybackState } from "../mediaSession";
 import { walkOnNeedChunk, type NeedChunkDeps } from "../needChunk";
 import { mediaPositionStateFor, wholeDocumentPositionState } from "../playbackMath";
 import { syncChapterForChunk } from "../chapterSync";
+import { StallWatchdog } from "../stallWatchdog";
 import {
   chunkInfoMapFor,
   firstPlayableChunk,
@@ -34,6 +35,53 @@ function getMediaSourceCtor(): typeof MediaSource {
   const ctor = (window as unknown as { MediaSource?: typeof MediaSource }).MediaSource;
   if (!ctor) throw new Error("MediaSource is not supported in this browser");
   return ctor;
+}
+
+const isAudioReady = (status: string | undefined) => status === "ready" || status === "degraded";
+
+/** Why the player looks wedged, or null if it is legitimately waiting.
+ * "Wedged" = the audio the element needs next (the chunk at the playhead,
+ * or the one after it) is ready on the server per the readiness map, yet
+ * we are still buffering. */
+function diagnoseStall(rt: PlayerRuntime): string | null {
+  const engine = rt.engine;
+  const pos = engine?.currentPosition();
+  if (!engine || !pos) return null;
+  const readiness = useAudioStore.getState().readiness;
+  const next = nextPlayableChunkId(pos.chunkId);
+  const buffered = new Set(engine.getBufferedChunkIds());
+  for (const id of [pos.chunkId, next]) {
+    if (!id || !isAudioReady(readiness[id]) || buffered.has(id)) continue;
+    const where = decodedChunks.has(id) ? "cached but never appended" : "not fetched/delivered";
+    return `${id} is ready on the server but ${where}`;
+  }
+  // Everything needed is in the SourceBuffer yet the element is waiting:
+  // a hole in the buffered timeline.
+  if (buffered.has(pos.chunkId) && next && isAudioReady(readiness[next]) && buffered.has(next)) {
+    return `${pos.chunkId} and ${next} are both buffered but the element is waiting (timeline gap?)`;
+  }
+  return null;
+}
+
+/** One recovery attempt: rebuild the engine's buffer from the playhead
+ * (re-delivering whatever is in the decoded cache, via `onNeedChunk`'s
+ * walk) and force-refetch whatever isn't cached, bypassing any
+ * failed/backoff/in-flight state the Prefetcher is stuck in. */
+function recoverFromStall(rt: PlayerRuntime, reason: string): void {
+  const engine = rt.engine;
+  const pos = engine?.currentPosition();
+  if (!engine || !pos) return;
+  console.error(`Kotoba player: recovering from stalled playback at ${pos.chunkId} (${reason})`);
+  // Seek first: it bumps the engine's generation, so the forced fetches
+  // below are stamped with the new one and aren't dropped as stale.
+  engine.seekToChunk(pos.chunkId, pos.offsetS, { force: true });
+  const readiness = useAudioStore.getState().readiness;
+  let id: string | undefined = pos.chunkId;
+  for (let i = 0; i < 3 && id; i++) {
+    if (isAudioReady(readiness[id]) && !decodedChunks.has(id)) rt.prefetcher?.requestChunk(id, { force: true });
+    id = nextPlayableChunkId(id);
+  }
+  rt.prefetcher?.setPlayhead(pos.chunkId);
 }
 
 export function usePlaybackEngine(rt: PlayerRuntime): void {
@@ -81,6 +129,7 @@ export function usePlaybackEngine(rt: PlayerRuntime): void {
     rt.lastPlayheadChunk = null;
 
     rt.highlighter?.stop();
+    rt.stallWatchdog?.stop();
     rt.prefetcher?.destroy();
     rt.engine?.destroy();
 
@@ -132,8 +181,14 @@ export function usePlaybackEngine(rt: PlayerRuntime): void {
         walkOnNeedChunk(chunkId, deps);
       },
     });
+    const watchdog = new StallWatchdog({
+      diagnose: () => diagnoseStall(rt),
+      recover: (reason) => recoverFromStall(rt, reason),
+    });
+    rt.stallWatchdog = watchdog;
     engine.setListener((s) => {
       useAudioStore.getState().setPlaybackState(s);
+      watchdog.onState(s);
       // Tell other tabs to pause the instant playback actually starts (not
       // "loading"/"buffering"/"seeking") -- see `lib/tabLock.ts`.
       if (s === "playing") rt.tabLock?.announcePlay(doc.id);
@@ -281,6 +336,8 @@ export function usePlayerTeardown(rt: PlayerRuntime): void {
   useEffect(() => {
     return () => {
       rt.highlighter?.stop();
+      rt.stallWatchdog?.stop();
+      rt.stallWatchdog = null;
       rt.prefetcher?.destroy();
       rt.engine?.destroy();
       decodedChunks.setOnEvict(undefined);

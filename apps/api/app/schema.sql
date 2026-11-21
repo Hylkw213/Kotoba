@@ -61,6 +61,18 @@ CREATE TABLE IF NOT EXISTS documents (
     -- app/services/scheduler/queue_selection.py::QueueSelector.doc_rank_key, which reads it to rank
     -- queued documents against each other.
     queue_position INTEGER,
+    -- Per-book audio mode (ADR 0033), cycled by the reader's top-bar icon:
+    --   'stream' = listen only: <= BALANCED_BUFFER_S ahead of the playhead,
+    --              audio deleted once another book becomes the playing one
+    --              (and at startup);
+    --   'save'   = same 15-min lookahead, audio kept (normal retention);
+    --   'full'   = in the generation queue, whole book, speed per the
+    --              global gpu_mode.
+    -- 'full' is kept in step with `background_synthesis` / `queue_position`
+    -- by app/services/generation.py (enqueue sets it, an explicit dequeue
+    -- resets it to 'save'; a book that finishes generating stays 'full').
+    -- Distinct from `ephemeral`, which discards the whole document.
+    audio_mode TEXT NOT NULL DEFAULT 'save' CHECK (audio_mode IN ('stream', 'save', 'full')),
     -- How far through the document's text `position_sentence_id` is, as
     -- a 0..1 fraction -- recomputed on every position write (see
     -- app/services/reading_progress.py) so the library grid can show

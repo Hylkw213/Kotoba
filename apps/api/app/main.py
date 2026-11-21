@@ -100,6 +100,13 @@ async def lifespan(app: FastAPI):
     # docstring for why this runs synchronously, before init_pool() below.
     await extraction.backfill_covers(app.state.db, get_docs_dir())
 
+    # Idempotent repair of stored chunks: apostrophe lookalikes (U+02BC etc.)
+    # between letters get U+2019, regnal numerals ("Henry VIII") are spelled
+    # out, and text_hash gets the pronunciation version for chunks with names
+    # the Kokoro names layer changes; changed chunks' cached audio goes stale
+    # and is re-synthesized.
+    await extraction.backfill_normalization_fixes(app.state.db, get_docs_dir())
+
     # One-off idempotent repair for chunks the synthesis guard mislabeled
     # `degraded` while it bounded duration against the source `text`
     # instead of `normalized_text` (see scheduler/__init__.py's GUARD_* comment).
@@ -119,6 +126,12 @@ async def lifespan(app: FastAPI):
     # scheduler never needs to know `generation.py`, or `app`, exist).
     app.state.scheduler.add_completion_listener(
         lambda doc_id: generation.handle_doc_complete(app, doc_id)
+    )
+
+    # Per-book 'stream' audio mode (ADR 0033): drop a stream book's audio as
+    # soon as another book becomes the playing one.
+    app.state.scheduler.add_activation_listener(
+        lambda doc_id: audio_retention.schedule_stream_purge(app, except_doc_id=doc_id)
     )
 
     # Auto-import the configured library folder once at startup, in the
@@ -166,6 +179,10 @@ async def lifespan(app: FastAPI):
         await audio_retention.backfill_last_used(app.state.db)
     except Exception:
         _log.warning("audio_last_used_at backfill failed", exc_info=True)
+    try:
+        await audio_retention.purge_stream_docs(app)  # stream books keep nothing across restarts
+    except Exception:
+        _log.warning("stream audio purge at startup failed", exc_info=True)
     app.state.audio_cleanup_task = asyncio.create_task(audio_retention.cleanup_loop(app))
 
     try:

@@ -2,6 +2,7 @@
  * audio/engine/synthesis endpoints (see the pinned M3 API contract). */
 
 import type {
+  AudioMode,
   Document,
   DocumentSettingsUpdate,
   DocumentText,
@@ -32,7 +33,34 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+/** How long the open-document requests may take before they're abandoned. */
+export const OPEN_TIMEOUT_MS = 30_000;
+
+/** Thrown (as an `ApiError` with status 0) when a request exceeds its timeout. */
+export const TIMEOUT_MESSAGE = "Kotoba's engine didn't respond in time.";
+
+async function request<T>(path: string, init?: RequestInit, timeoutMs?: number): Promise<T> {
+  if (timeoutMs == null) return requestInner<T>(path, init);
+  // The timer covers the body read too: a stream that stalls mid-body must
+  // reject as well. Aborting rejects both fetch() and res.text().
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const outer = init?.signal;
+  if (outer) {
+    if (outer.aborted) controller.abort();
+    else outer.addEventListener("abort", () => controller.abort(), { once: true });
+  }
+  try {
+    return await requestInner<T>(path, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (controller.signal.aborted && !outer?.aborted) throw new ApiError(0, TIMEOUT_MESSAGE);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function requestInner<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
   if (!res.ok) {
     let detail = res.statusText;
@@ -64,7 +92,7 @@ export function listDocuments(): Promise<Document[]> {
 }
 
 export function getDocument(id: string): Promise<Document> {
-  return request<Document>(`/api/docs/${id}`);
+  return request<Document>(`/api/docs/${id}`, undefined, OPEN_TIMEOUT_MS);
 }
 
 export async function deleteDocument(id: string): Promise<void> {
@@ -80,11 +108,11 @@ export function restoreDocument(id: string): Promise<Document> {
 }
 
 export function getDocumentText(id: string): Promise<DocumentText> {
-  return request<DocumentText>(`/api/docs/${id}/text`);
+  return request<DocumentText>(`/api/docs/${id}/text`, undefined, OPEN_TIMEOUT_MS);
 }
 
 export function getDocumentChunks(id: string): Promise<ChunksResponse> {
-  return request<ChunksResponse>(`/api/docs/${id}/chunks`);
+  return request<ChunksResponse>(`/api/docs/${id}/chunks`, undefined, OPEN_TIMEOUT_MS);
 }
 
 export function updateDocumentSettings(
@@ -95,6 +123,14 @@ export function updateDocumentSettings(
     method: "PATCH",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(update),
+  });
+}
+
+export function setAudioMode(id: string, mode: AudioMode): Promise<Document> {
+  return request<Document>(`/api/docs/${id}/audio-mode`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ mode }),
   });
 }
 
@@ -142,8 +178,9 @@ export function docImageUrl(docId: string, imagePath: string | null | undefined)
 /** Just the URL -- point an `<img>` straight at it (same pattern as
  * `enginePreviewUrl`/`exportDownloadUrl`), don't fetch-and-blob it. 404s
  * (no cover) are handled by the `<img>`'s own `onError` in `Library.tsx`. */
-export function docCoverUrl(docId: string): string {
-  return `/api/docs/${encodeURIComponent(docId)}/cover`;
+export function docCoverUrl(docId: string, version?: number | null): string {
+  const base = `/api/docs/${encodeURIComponent(docId)}/cover`;
+  return version != null ? `${base}?v=${version}` : base;
 }
 
 // ---- M3: audio ----

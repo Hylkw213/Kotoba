@@ -7,6 +7,7 @@ import {
   type PhonePairing,
 } from "../lib/desktop";
 import "../settings.css";
+import { IconClose } from "./modalIcons";
 
 /** "just now", "5 min ago", ... for a past epoch-ms timestamp. */
 export function relativeTime(ts: number | null, now: number): string {
@@ -131,9 +132,7 @@ export function PhonePanel({ onClose }: { onClose: () => void }) {
       >
         <div className="modal-header">
           <h2>Phone</h2>
-          <button className="modal-close" aria-label="Close" onClick={onClose}>
-            ×
-          </button>
+          <button className="modal-close" aria-label="Close" onClick={onClose}><IconClose /></button>
         </div>
         <div className="phone-body">
           {error && (
@@ -164,10 +163,16 @@ export function PhonePanel({ onClose }: { onClose: () => void }) {
                   </button>
                 </>
               ) : (
-                <p className="settings-desc" aria-live="off">
-                  Open Kotoba on your phone and scan this. Your phone and computer must be on the
-                  same Wi-Fi. Expires in {formatCountdown(remaining)}.
-                </p>
+                <>
+                  <ol className="phone-steps">
+                    <li>Open Kotoba on your phone.</li>
+                    <li>Make sure your phone and computer are on the same Wi-Fi.</li>
+                    <li>Scan this code.</li>
+                  </ol>
+                  <p className="settings-desc" aria-live="off">
+                    Expires in {formatCountdown(remaining)}.
+                  </p>
+                </>
               )}
               {!expired && searching && (
                 <p className="settings-desc phone-searching" role="status">

@@ -76,11 +76,26 @@ describe("DownloadsTab", () => {
     container.remove();
   });
 
+  it("uses plain language for empty, complete and unknown-voice audio", async () => {
+    const p = payload();
+    p.docs[0].voices = [
+      { engine_id: "kokoro", voice_id: "af_heart", chunks_ready: 0, chunks_total: 400, bytes: 0 },
+      { engine_id: "kokoro", voice_id: "zz_unknown", chunks_ready: 400, chunks_total: 400, bytes: 1 },
+    ];
+    h.getStorageAudio.mockResolvedValue(p);
+    await mount();
+    const metas = [...container.querySelectorAll(".downloads-meta")].map((e) => e.textContent);
+    expect(metas).toContain("Heart · Audio not made yet");
+    expect(metas).toContain("Audio ready");
+    expect(container.textContent).not.toContain("zz_unknown");
+    expect(container.textContent).not.toContain("synthesized");
+  });
+
   it("renders a row per book", async () => {
     await mount();
     const t = container.textContent!;
     expect(t).toContain("Moby Dick");
-    expect(t).toContain("Heart · 30% synthesized");
+    expect(t).toContain("Heart · 30% of audio made");
     expect(t).toContain("4.8 MB");
     expect(t).toContain("Removed in 3 days");
     expect(t).toContain("includes m4b export");

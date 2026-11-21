@@ -27,7 +27,7 @@ export interface PlayerApi {
   play: () => void;
   pause: () => void;
   toggle: () => void;
-  seekToSentence: (sentenceId: string) => void;
+  seekToSentence: (sentenceId: string, charOffset?: number) => void;
   /** Steps one sentence back (-1) or forward (+1) from the currently
    * highlighted sentence (ArrowLeft/ArrowRight shortcuts) — a no-op past
    * either end of the document. */

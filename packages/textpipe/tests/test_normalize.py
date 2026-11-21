@@ -388,3 +388,161 @@ def test_span_tiling_holds_for_years_and_decades(text):
     nt = normalize(text)
     assert "".join(text[s:e] for _, _, s, e in nt.spans) == text
     assert "".join(nt.text[a:b] for a, b, _, _ in nt.spans) == nt.text
+
+
+@pytest.mark.parametrize("ch", ["ʼ", "`", "´", "′", "＇", "‘"])
+def test_apostrophe_lookalike_between_letters_becomes_right_quote(ch):
+    src = f"buy Nasser{ch}s body"
+    nt = normalize(src)
+    assert nt.text == "buy Nasser’s body"
+    assert len(nt.text) == len(src)
+    assert map_norm_to_src(nt, 0, len(nt.text)) == (0, len(src))
+    assert "".join(src[s:e] for _, _, s, e in nt.spans) == src
+
+
+def test_apostrophe_lookalike_unicode_letters():
+    assert normalize("Atatürkʼs").text == "Atatürk’s"
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        "He is x′ y″ tall",
+        "`code` and ‘quoted’ text",
+        "rock `n` roll a ′s",
+    ],
+)
+def test_apostrophe_lookalikes_outside_letter_context_untouched(src):
+    assert normalize(src).text == src
+
+
+def test_apostrophe_fix_coexists_with_other_rewrites():
+    nt = normalize("Dr. Nasserʼs 5% share")
+    assert nt.text == "Doctor Nasser’s five percent share"
+
+
+def test_modifier_letter_quotes_mapped_everywhere():
+    src = "songs like \u02bbI Can\u2019t Look\u02bc, in A Cup; amateurs\u02bc: \u02bbCamp\u02bc and\u02bc"
+    nt = normalize(src)
+    assert nt.text == "songs like \u2018I Can\u2019t Look\u2019, in A Cup; amateurs\u2019: \u2018Camp\u2019 and\u2019"
+    assert len(nt.text) == len(src)
+    assert "".join(src[s:e] for _, _, s, e in nt.spans) == src
+
+
+# --- regnal / section Roman numerals --------------------------------------
+
+import pytest  # noqa: E402
+
+from textpipe.normalize import fix_regnal_numerals  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    "src,expected",
+    [
+        ("Henry VIII", "Henry the Eighth"),
+        ("Pius XII was pope.", "Pius the Twelfth was pope."),
+        ("Abbas II Hilmi", "Abbas the Second Hilmi"),
+        ("King Louis XIV, the Sun King", "King Louis the Fourteenth, the Sun King"),
+        ("under Elizabeth II.", "under Elizabeth the Second."),
+        ("Pius XII’s", "Pius the Twelfth’s"),
+        ("Peter I, tsar of Russia", "Peter the First, tsar of Russia"),
+        ("Mary I Tudor", "Mary the First Tudor"),
+        ("World War II", "World War Two"),
+        ("World War I", "World War One"),
+        ("Chapter II", "Chapter Two"),
+        ("Part II begins", "Part Two begins"),
+        ("Part IV", "Part Four"),
+        ("Chapter X", "Chapter Ten"),
+        ("Alexander XXV", "Alexander the Twenty-fifth"),
+    ],
+)
+def test_regnal_numerals(src, expected):
+    assert normalize(src).text == expected
+    assert fix_regnal_numerals(src) == expected
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        "I went home.",
+        "Then I, too, went home.",
+        "So I think so.",
+        "Malcolm X spoke.",
+        "Planet X",
+        "II",
+        "He said II was enough.",
+        "Henry VIIIth",
+        "Henry XXXI",  # beyond XXX
+        "Henry IIII",
+        "Ali I know",  # "I" followed by a lower-case word
+        "Henry V",  # lone V: ambiguous
+        "Doctor I. Smith",
+    ],
+)
+def test_regnal_false_positives(src):
+    assert normalize(src).text == src
+    assert fix_regnal_numerals(src) == src
+
+
+def test_regnal_spans_still_tile():
+    nt = normalize("Abbas II Hilmi and World War II.")
+    assert nt.text == "Abbas the Second Hilmi and World War Two."
+    assert "".join(nt.text[a:b] for a, b, _, _ in nt.spans) == nt.text
+    src = "Abbas II Hilmi and World War II."
+    assert "".join(src[c:d] for _, _, c, d in nt.spans) == src
+
+
+def test_fix_regnal_is_idempotent():
+    once = fix_regnal_numerals("Henry VIII and Chapter II")
+    assert fix_regnal_numerals(once) == once
+
+
+# --- dashes -----------------------------------------------------------------
+import pytest
+
+from textpipe.normalize import fix_dashes, map_norm_to_src, normalize as _norm
+
+
+@pytest.mark.parametrize(
+    "src,want",
+    [
+        ("tried to reverse Sykes–Picot; the Iraqi", "tried to reverse Sykes-Picot; the Iraqi"),
+        ("the Israel–Palestine conflict", "the Israel-Palestine conflict"),
+        ("Hewlett–Packard", "Hewlett-Packard"),
+        ("fast—too fast", "fast, too fast"),  # unspaced em dash keeps its pause
+        ("Mosaddegh‒Zahedi", "Mosaddegh-Zahedi"),
+        ("from 1914–1918 the war", "from nineteen fourteen to nineteen eighteen the war"),
+        ("1914-18", "nineteen fourteen to eighteen"),
+        ("pages 12–15", "pages twelve to fifteen"),
+        ("pp. 3–7", "pp. three to seven"),
+        ("9:00–17:00", "nine o'clock to seventeen o'clock"),
+        ("peacemakers – from King", "peacemakers ,  from King"),
+        ("word— and", "word,  and"),
+        ("a -5 degree", "a -five degree"),
+        ("2020-01-15", "twenty twenty-one-fifteen"),  # ISO date: no "to"
+    ],
+)
+def test_dashes(src, want):
+    assert _norm(src).text == want
+
+
+def test_dash_not_range():
+    for t in ("978-0-7432-9459-1", "555-1234", "2020-01", "B52–54"):
+        assert " to " not in _norm(t).text, t
+
+
+def test_dash_spans_tile():
+    for src in ("Sykes–Picot said 1914–1918 and pages 12–15 – ok", "x 1914-18 y"):
+        nt = _norm(src)
+        assert nt.spans[0][0] == 0 and nt.spans[0][2] == 0
+        assert nt.spans[-1][1] == len(nt.text) and nt.spans[-1][3] == len(src)
+        for a, b in zip(nt.spans, nt.spans[1:]):
+            assert a[1] == b[0] and a[3] == b[2]
+    nt = _norm("in 1914–18 war")
+    s, e = map_norm_to_src(nt, nt.text.index("to"), nt.text.index("to") + 2)
+    assert "–" in "in 1914–18 war"[s:e]
+
+
+def test_fix_dashes_idempotent():
+    assert fix_dashes("Sykes–Picot, a – b, c—") == "Sykes-Picot, a – b, c—"
+    assert fix_dashes(fix_dashes("A–B")) == "A-B"

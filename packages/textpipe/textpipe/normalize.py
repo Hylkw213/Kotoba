@@ -9,7 +9,8 @@ like ``in 1066``), decades (``1990s``, ``'60s``), simple fractions
 matching either half of a slash-delimited date like ``12/05/2020``, which
 is left untouched), clock times (``5:30pm`` -> "five thirty p m"), other
 numbers, an abbreviation dictionary (``Dr.``, ``Mr.``, ``e.g.``, ...),
-em/en dashes -> ``", "``, and stray markdown residue (``*_#``).
+regnal Roman numerals (``Henry VIII`` -> "Henry the Eighth", ``World War II``
+-> "World War Two"), em/en dashes -> ``", "``, and stray markdown residue (``*_#``).
 
 ``normalize(text) -> NormalizedText`` returns the normalized text plus a
 list of ``(norm_start, norm_end, src_start, src_end)`` spans that fully
@@ -54,6 +55,9 @@ _SCALE_ALT = "thousand|million|billion|trillion"
 # paren), so "see www.x.org." keeps its period (and the sentence boundary).
 _URL_TAIL = r"[^\s)]*[^\s).,;:!?\"']"
 
+# Roman numerals 1-30 as a whole token (see `_regnal_replacement`).
+_REGNAL_PATTERN = r"(?<![\w.'’\-])(?=[IVX])X{0,2}(?:IX|IV|V?I{0,3})(?![\w\-])"
+
 _COMBINED_RE = re.compile(
     r"(?P<url>https?://" + _URL_TAIL + r"|\bwww\." + _URL_TAIL
     # Bare domain/path: the final label must be letters-only (>= 2), so
@@ -74,6 +78,9 @@ _COMBINED_RE = re.compile(
     r"|(?P<time>\b\d{1,2}:\d{2}(?:\s?[AaPp]\.?[Mm]\.?)?)"
     r"|(?P<number>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
     r"|(?P<abbr>" + _ABBREV_ALT + r")"
+    r"|(?P<regnal>" + _REGNAL_PATTERN + r")"
+    r"|(?P<rdash>(?<=\d)[\u2013\u2012-](?=\d))"
+    r"|(?P<ldash>(?<=[^\W\d_])[\u2012\u2013\u2015\u2212](?=[^\W\d_]))"
     r"|(?P<dash>[—–])"
     # Only clear markdown residue: emphasis markers at a word edge and
     # heading `#`s at line start -- not "C#", "snake_case" or "#1".
@@ -227,6 +234,39 @@ def _shorten_url(url: str) -> str:
     return domain
 
 
+_RANGE_SPLIT_RE = re.compile(r"[-\u2012\u2013]")
+_YEAR_LEFT_RE = re.compile(r"(?:1[5-9]|20)\d\d")
+
+
+def _is_number_range(s: str, i: int) -> bool:
+    """True if the unspaced dash/hyphen at s[i] (digit on both sides) joins
+    the two ends of a numeric range ("1914-18", "12\u201315", "9:00\u201317:00")
+    rather than being part of an ISBN / phone number / ISO date / code."""
+    a = i
+    while a > 0 and (s[a - 1].isdigit() or s[a - 1] in ":.,-\u2012\u2013"):
+        a -= 1
+    b = i + 1
+    while b < len(s) and (s[b].isdigit() or s[b] in ":.,-\u2012\u2013"):
+        b += 1
+    chain = s[a:b].strip(":.,-\u2012\u2013")
+    if a > 0 and (s[a - 1].isalnum() or s[a - 1] == "_"):
+        return False  # "B52-54", "ISO-9001-2": part of a code
+    groups = _RANGE_SPLIT_RE.split(chain)
+    if len(groups) != 2:
+        return False  # 3+ groups: ISBN, date, phone
+    left, right = groups
+    if not left or not right or not left[-1].isdigit() or not right[0].isdigit():
+        return False
+    if s[i] == "-":
+        # Hyphen only for year ranges: 1914-18, 1914-1918 (right > left).
+        if not _YEAR_LEFT_RE.fullmatch(left) or not right.isdigit():
+            return False
+        if len(right) == 2:
+            return int(right) > int(left[2:])
+        return len(right) == 4 and int(right) > int(left)
+    return True
+
+
 def _transform(m: re.Match) -> str:
     gd = m.groupdict()
     if gd.get("url"):
@@ -253,6 +293,12 @@ def _transform(m: re.Match) -> str:
         return _number_to_words(gd["number"])
     if gd.get("abbr"):
         return _ABBREVIATIONS[gd["abbr"]]
+    if gd.get("regnal"):
+        return _regnal_replacement(m)
+    if gd.get("rdash") is not None:
+        return " to " if _is_number_range(m.string, m.start()) else m.group(0)
+    if gd.get("ldash") is not None:
+        return "-"
     if gd.get("dash") is not None:
         return ", "
     if gd.get("md") is not None:
@@ -260,14 +306,123 @@ def _transform(m: re.Match) -> str:
     return m.group(0)
 
 
+# Apostrophe lookalikes that EPUBs/OCR use inside words ("Nasser\u02bcs",
+# "don`t", "Nasser\u2018s"). Kokoro's G2P (misaki) treats U+02BC and
+# backticks as letters/junk, so the word goes out-of-vocabulary and is
+# spelled letter by letter; U+2019 is read correctly. Only mapped BETWEEN two
+# letters, so feet/minute primes ("5\u2032 9\u2033"), quote marks and stray
+# backticks are left alone. Every mapping is 1 char -> 1 char, so offsets and
+# the span map are unaffected.
+_APOS_LOOKALIKES = "`\u00b4\u2032\uff07\u2018"
+_APOS_BETWEEN_LETTERS_RE = re.compile(
+    r"(?<=[^\W\d_])[" + _APOS_LOOKALIKES + r"](?=[^\W\d_])"
+)
+
+
+def fix_apostrophes(text: str) -> str:
+    """Map apostrophe/quote lookalikes to the curly quotes G2P handles (same
+    length). U+02BC -> U+2019 and U+02BB -> U+2018 everywhere (modifier
+    letters are never needed as letters in English TTS text, and G2P spells
+    them out whether they are apostrophes or closing/opening quotes); the
+    other lookalikes only between two letters."""
+    text = text.replace("\u02bc", "\u2019").replace("\u02bb", "\u2018")
+    return _APOS_BETWEEN_LETTERS_RE.sub("\u2019", text)
+
+# --- Roman numerals after a name ("Henry VIII", "Abbas II Hilmi") ----------
+# Kokoro reads "II" as the letter "I" twice. A capitalised word followed by a
+# numeral token II-XXX becomes "<Name> the Second ..."; after section words
+# ("Chapter II", "World War II") it becomes a plain cardinal ("Two"). Single
+# "V"/"X" are never regnal ("Malcolm X", "Planet X"), and "I" only when it is
+# unmistakably a regnal "I" (followed by , . ) ] or another capitalised name,
+# after a capitalised word that is not a common sentence opener).
+
+_ROMAN_VALUES = {"I": 1, "V": 5, "X": 10}
+_SECTION_WORDS = frozenset(
+    "war chapter part book volume vol act scene section article appendix table "
+    "figure plate canto stanza phase stage bowl class type level grade tier "
+    "round series season episode title group division schedule annex exhibit "
+    "category".split()
+)
+# Capitalised words that open sentences/clauses: "Then I, too, ..." is not
+# "Then the First".
+_NOT_NAMES = frozenset(
+    "then and but so when while if as since because yet or now here there thus "
+    "perhaps maybe yes no well oh still also even only that what where who how "
+    "why after before though although until once whether instead meanwhile "
+    "finally suddenly today tomorrow yesterday indeed anyway however therefore "
+    "both either neither whatever whenever wherever for nor not just like "
+    "with without within upon into onto over under again later soon never "
+    "always often sometimes first second third last next one two three "
+    "mr mrs ms dr sir lady lord miss mister missus doctor".split()
+)
+_PREV_WORD_RE = re.compile(r"([A-Za-z][A-Za-z'’\-]*) $")
+_NAME_RE = re.compile(r"[A-Z][a-z]+")
+_REGNAL_I_AFTER_RE = re.compile(r"\s*[,.)\]]|\s+[A-Z][a-z]+")
+
+
+def _roman_value(tok: str) -> int:
+    total = 0
+    for i, ch in enumerate(tok):
+        v = _ROMAN_VALUES[ch]
+        total += -v if i + 1 < len(tok) and _ROMAN_VALUES[tok[i + 1]] > v else v
+    return total
+
+
+def _regnal_replacement(m: re.Match) -> str:
+    tok = m.group(0)
+    n = _roman_value(tok)
+    if not 1 <= n <= 30:
+        return tok
+    pm = _PREV_WORD_RE.search(m.string[: m.start()])
+    if not pm:
+        return tok
+    prev = pm.group(1)
+    if prev.lower() in _SECTION_WORDS:
+        return num2words(n).capitalize()
+    if not _NAME_RE.fullmatch(prev) or prev.lower() in _NOT_NAMES:
+        return tok
+    if n == 1:
+        if not _REGNAL_I_AFTER_RE.match(m.string, m.end()):
+            return tok
+    elif len(tok) == 1:
+        return tok  # "Malcolm X", "Planet X", "Vitamin V"
+    return "the " + num2words(n, to="ordinal").capitalize()
+
+
+_REGNAL_RE = re.compile(_REGNAL_PATTERN)
+
+
+def fix_regnal_numerals(text: str) -> str:
+    """Apply only the regnal/section Roman-numeral rewrite to `text`
+    (already-normalized text, e.g. a stored chunk). Idempotent: the output
+    contains no Roman numerals the rule would still rewrite."""
+    return _REGNAL_RE.sub(_regnal_replacement, text)
+
+
+_LDASH_RE = re.compile(r"(?<=[^\W\d_])[\u2012\u2013\u2015\u2212](?=[^\W\d_])")
+
+
+def fix_dashes(text: str) -> str:
+    """Letter-en/figure-dash-letter ("Sykes\u2013Picot") -> plain hyphen, same length, so
+    the compound is read without a pause. Idempotent; spaced dashes and
+    em dashes (unspaced "fast\u2014too" is an ordinary
+    clause break in English prose, so it keeps its pause) are left alone. (Number ranges change length and are
+    handled in `normalize`.)"""
+    return _LDASH_RE.sub("-", text)
+
+
 def normalize(text: str) -> NormalizedText:
+    # Same-length rewrite: the regex below runs on the original `text` (so
+    # match offsets are untouched) while passthrough gaps are copied from
+    # the fixed copy.
+    fixed = fix_apostrophes(text)
     spans: list[tuple[int, int, int, int]] = []
     norm_parts: list[str] = []
     norm_pos = 0
     src_pos = 0
     for m in _COMBINED_RE.finditer(text):
         if m.start() > src_pos:
-            gap = text[src_pos : m.start()]
+            gap = fixed[src_pos : m.start()]
             spans.append((norm_pos, norm_pos + len(gap), src_pos, m.start()))
             norm_parts.append(gap)
             norm_pos += len(gap)
@@ -298,7 +453,7 @@ def normalize(text: str) -> NormalizedText:
         norm_pos += len(replacement)
         src_pos = m.end()
     if src_pos < len(text):
-        gap = text[src_pos:]
+        gap = fixed[src_pos:]
         spans.append((norm_pos, norm_pos + len(gap), src_pos, len(text)))
         norm_parts.append(gap)
         norm_pos += len(gap)

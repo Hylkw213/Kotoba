@@ -7,6 +7,7 @@ import { AVAILABILITY_LABEL, availabilityReason, gpuHint, isEngineSelectable, sh
 import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { useAsyncAction } from "../lib/useAsyncAction";
 import { VoiceManager } from "./VoiceManager";
+import { IconClose, IconCheck, IconChevron, IconPlay, IconStop } from "./modalIcons";
 
 /** The engine card's own status text — distinct from `AVAILABILITY_LABEL`
  * (the terse badge word used elsewhere, e.g. `StatusBanner`): here there's
@@ -201,9 +202,7 @@ export function EngineVoicePicker({
       <div className="modal voice-picker" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h2>Engine &amp; voice</h2>
-          <button className="modal-close" aria-label="Close" onClick={onClose}>
-            ×
-          </button>
+          <button className="modal-close" aria-label="Close" onClick={onClose}><IconClose /></button>
         </div>
 
         <div className="voice-picker-body">
@@ -373,7 +372,7 @@ function VoiceList({
               onClick={() => setExpandedLabel(isOpen ? null : label)}
             >
               <span className="voice-language-caret" aria-hidden="true">
-                {isOpen ? "▾" : "▸"}
+                <IconChevron />
               </span>
               <span className="voice-language-name">{label}</span>
               <span className="voice-language-count">
@@ -409,12 +408,12 @@ function VoiceRow({
         aria-label={`Preview ${voice.name}`}
         onClick={onPreview}
       >
-        {previewing ? "■" : "▶"}
+        {previewing ? <IconStop /> : <IconPlay />}
       </button>
       <button type="button" className="voice-row-select" onClick={onSelect}>
         {selected && (
           <span className="voice-row-check" aria-hidden="true">
-            ✓
+            <IconCheck />
           </span>
         )}
         <span className="voice-row-name">{voice.name}</span>

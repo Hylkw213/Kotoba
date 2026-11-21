@@ -49,6 +49,7 @@ import os
 import uuid
 import wave
 from pathlib import Path
+from collections.abc import Iterable
 from typing import Any, Literal
 
 import aiosqlite
@@ -97,13 +98,60 @@ def padded_path(
     return chunk_audio_dir(doc_id, engine_id, voice_id, speed) / f"{chunk_id}.pad{pad_ms}.{ext}"
 
 
-def _unlink_derived(opath: Path) -> None:
+def _index_derived(names: Iterable[str]) -> dict[str, list[str]]:
+    """`chunk stem -> file names derived from that chunk's `.opus``
+    (`<stem>.webm`, `<stem>.pad<N>.<ext>`), built from ONE directory
+    listing so no caller needs a per-chunk glob."""
+    out: dict[str, list[str]] = {}
+    for name in names:
+        if name.endswith(".webm"):
+            out.setdefault(name[: -len(".webm")], []).append(name)
+        i = name.find(".pad")
+        while i != -1:
+            out.setdefault(name[:i], []).append(name)
+            i = name.find(".pad", i + 1)
+    return out
+
+
+# Single-chunk path cache: dir -> (dir st_mtime_ns when listed, derived index).
+# Valid only while the directory mtime is unchanged (any create/delete bumps
+# it); our own deletions re-stamp it. Keeps `status()` in a loop from
+# re-listing a 10k-file directory once per stale chunk.
+_DERIVED_DIR_CACHE: dict[str, tuple[int, dict[str, list[str]]]] = {}
+
+
+def _unlink_derived(opath: Path, derived: Iterable[str] | None = None) -> None:
     """Drops every on-demand file derived from this `.opus` (padded
-    `.webm`/`.opus`, and the unpadded `.webm` older versions wrote)."""
+    `.webm`/`.opus`, and the unpadded `.webm` older versions wrote).
+    `derived`: the file names already known from a directory index (bulk
+    path); otherwise a mtime-validated cached listing is used."""
     stem = opath.name[: -len(opath.suffix)]
-    opath.with_suffix(".webm").unlink(missing_ok=True)
-    for f in opath.parent.glob(f"{stem}.pad*"):
-        f.unlink(missing_ok=True)
+    d = opath.parent
+    if derived is not None:
+        for name in derived:
+            (d / name).unlink(missing_ok=True)
+        return
+    key = str(d)
+    try:
+        mtime = d.stat().st_mtime_ns
+    except OSError:
+        return
+    cached = _DERIVED_DIR_CACHE.get(key)
+    if cached is not None and cached[0] == mtime:
+        index = cached[1]
+    else:
+        try:
+            index = _index_derived(e.name for e in os.scandir(d))
+        except OSError:
+            return
+        if len(_DERIVED_DIR_CACHE) > 256:
+            _DERIVED_DIR_CACHE.clear()
+    for name in index.pop(stem, ()):
+        (d / name).unlink(missing_ok=True)
+    try:
+        _DERIVED_DIR_CACHE[key] = (d.stat().st_mtime_ns, index)
+    except OSError:
+        _DERIVED_DIR_CACHE.pop(key, None)
 
 
 # -- ffmpeg helpers -------------------------------------------------------
@@ -321,7 +369,8 @@ def _sidecar_fields(jpath: Path, jstat: os.stat_result) -> dict[str, Any] | None
 
 
 def _chunk_ready(
-    chunk: dict[str, Any], speed: float, opath: Path, jpath: Path, jstat: os.stat_result
+    chunk: dict[str, Any], speed: float, opath: Path, jpath: Path, jstat: os.stat_result,
+    derived: Iterable[str] | None = None,
 ) -> bool:
     """Shared ready/stale decision behind both `status()` (single chunk)
     and `_bulk_file_status()` (many chunks against one directory listing) --
@@ -330,13 +379,13 @@ def _chunk_ready(
     speed needs the extra `derived_from` check."""
     fields = _sidecar_fields(jpath, jstat)
     if fields is None:
-        _remove_pair(opath, jpath)
+        _remove_pair(opath, jpath, derived)
         return False
     if fields["text_hash"] != chunk.get("text_hash"):
-        _remove_pair(opath, jpath)
+        _remove_pair(opath, jpath, derived)
         return False
     if speed_key(speed) != speed_key(BASE_SPEED) and fields["derived_from"] != speed_key(BASE_SPEED):
-        _remove_pair(opath, jpath)
+        _remove_pair(opath, jpath, derived)
         return False
     return True
 
@@ -372,18 +421,21 @@ def status(chunk: dict[str, Any], doc_id: str, engine_id: str, voice_id: str, sp
     return "pending"
 
 
-def _list_ready_pairs(doc_id: str, engine_id: str, voice_id: str, speed: float) -> dict[str, os.stat_result]:
+def _list_ready_pairs(
+    doc_id: str, engine_id: str, voice_id: str, speed: float
+) -> tuple[dict[str, os.stat_result], dict[str, list[str]]]:
     """`chunk_id -> that chunk's sidecar `os.stat_result``, for every chunk
     in the (doc, engine, voice, speed) audio directory that currently has
     BOTH a `.opus` and a `.json` file -- one `os.scandir` of the directory
     instead of the 2 `Path.exists()` calls `status()` does per chunk. Used
     by `_bulk_file_status` for the "check every chunk of a document" call
-    sites (`synthesis_summary`/`readiness_map`)."""
+    sites (`synthesis_summary`/`readiness_map`). Also returns the derived-file
+    index (`_index_derived`) from the same listing, for stale-pair cleanup."""
     d = chunk_audio_dir(doc_id, engine_id, voice_id, speed)
     try:
         entries = list(os.scandir(d))
     except OSError:
-        return {}
+        return {}, {}
     opus_stems: set[str] = set()
     json_entries: dict[str, os.DirEntry] = {}
     for entry in entries:
@@ -392,7 +444,14 @@ def _list_ready_pairs(doc_id: str, engine_id: str, voice_id: str, speed: float) 
             opus_stems.add(name[: -len(".opus")])
         elif name.endswith(".json"):
             json_entries[name[: -len(".json")]] = entry
-    return {stem: entry.stat() for stem, entry in json_entries.items() if stem in opus_stems}
+    stats: dict[str, os.stat_result] = {}
+    for stem, entry in json_entries.items():
+        if stem in opus_stems:
+            try:
+                stats[stem] = entry.stat()
+            except OSError:  # vanished concurrently
+                pass
+    return stats, _index_derived(e.name for e in entries)
 
 
 def _bulk_file_status(
@@ -406,7 +465,7 @@ def _bulk_file_status(
     every chunk missing from the sidecar cache -- callers with many chunks
     (`synthesis_summary`/`readiness_map`) must run this off the event loop
     (see their own `asyncio.to_thread` use)."""
-    ready_stats = _list_ready_pairs(doc_id, engine_id, voice_id, speed)
+    ready_stats, derived_index = _list_ready_pairs(doc_id, engine_id, voice_id, speed)
     out: dict[str, FileStatus] = {}
     for chunk in chunks:
         chunk_id = chunk["id"]
@@ -416,7 +475,11 @@ def _bulk_file_status(
             continue
         opath = opus_path(doc_id, engine_id, voice_id, speed, chunk_id)
         jpath = json_path(doc_id, engine_id, voice_id, speed, chunk_id)
-        out[chunk_id] = "ready" if _chunk_ready(chunk, speed, opath, jpath, jstat) else "pending"
+        out[chunk_id] = (
+            "ready"
+            if _chunk_ready(chunk, speed, opath, jpath, jstat, derived_index.pop(chunk_id, ()))
+            else "pending"
+        )
     return out
 
 
@@ -438,10 +501,10 @@ def read_sidecar(doc_id: str, engine_id: str, voice_id: str, speed: float, chunk
         return None
 
 
-def _remove_pair(opath: Path, jpath: Path) -> None:
+def _remove_pair(opath: Path, jpath: Path, derived: Iterable[str] | None = None) -> None:
     opath.unlink(missing_ok=True)
     # The lazy padded files derived from this `.opus` are now stale too.
-    _unlink_derived(opath)
+    _unlink_derived(opath, derived)
     jpath.unlink(missing_ok=True)
 
 

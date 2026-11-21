@@ -1,16 +1,11 @@
-import { memo, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
 import type { Block, Chunk, DocumentText, Sentence, WordTiming } from "../api/types";
 import { useAudioStore } from "../store/audio";
 import { useReaderStore } from "../store/reader";
 import { usePlayer } from "../player/PlayerContext";
-import { chunkForSentence } from "../player/textIndex";
 import { docImageUrl } from "../api/client";
+import { wordRangeAt } from "../lib/wordRange";
 import { BLOCK_INDEX_ATTR, useBlockWindow } from "./useBlockWindow";
-
-/** How long the reader waits, after the last manual scroll signal
- * (wheel/touch), before auto-follow catches back up to the live sentence
- * — see the effect below. Exported for `TextView.autoScroll.test.tsx`. */
-export const RESUME_FOLLOWING_IDLE_MS = 4000;
 
 /** Renders ONLY the given chapter's blocks, one `<span data-sentence-id>`
  * per sentence. The ACTIVE sentence (per the audio store) additionally
@@ -39,8 +34,11 @@ export function TextView({ text, chapterId, docId }: { text: DocumentText; chapt
   useReaderStore((s) => s.settings?.skip_credits);
   const focusMode = useReaderStore((s) => s.focusMode);
   const recenterNonce = useReaderStore((s) => s.recenterNonce);
+  const following = useReaderStore((s) => s.followingPlayback);
+  const setFollowingPlayback = useReaderStore((s) => s.setFollowingPlayback);
   const currentSentenceId = useAudioStore((s) => s.currentSentenceId);
   const currentWordIndex = useAudioStore((s) => s.currentWordIndex);
+  const currentChunkId = useAudioStore((s) => s.currentChunkId);
   const player = usePlayer();
 
   // sentence id -> owning block INDEX, so the render below can hand the
@@ -86,43 +84,49 @@ export function TextView({ text, chapterId, docId }: { text: DocumentText; chapt
   // change during ordinary playback smooth-scrolls instead, and ONLY
   // while `followingRef` is true.
   //
-  // A real user scroll (wheel or touch — the two that can't be confused
-  // with our own `scrollIntoView` calls, which never fire either event)
-  // immediately flips `followingRef` off, so reading ahead/back isn't
-  // fought on every sentence change. Following resumes on its own,
-  // catching back up to the live sentence, after `RESUME_FOLLOWING_IDLE_MS`
-  // of no further manual scrolling — mirroring how Spotify's synced
-  // lyrics view un-pins while you scroll it and snaps back once you stop.
+  // A real user scroll (wheel, touch, or a scrolling key -- the signals
+  // that can't be confused with our own `scrollIntoView` calls) turns
+  // following off, so reading ahead/back isn't fought on every sentence
+  // change. There is NO automatic resume: the reader shows a "Back to
+  // current" button (`RecenterButton`) and following resumes only when it
+  // (or a sentence click, or `player.recenter()`) says so.
   const didInitialScrollRef = useRef<string | null>(null);
-  const followingRef = useRef(true);
-  const resumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const followingRef = useRef(following);
+  followingRef.current = following;
   const currentSentenceIdRef = useRef(currentSentenceId);
   currentSentenceIdRef.current = currentSentenceId;
+  const setFollowing = useCallback(
+    (on: boolean) => {
+      followingRef.current = on;
+      setFollowingPlayback(on);
+    },
+    [setFollowingPlayback],
+  );
 
   useEffect(() => {
     const container = document.querySelector<HTMLElement>(".reader-column-wrap");
     if (!container) return;
 
+    const scrollKeys = new Set(["PageUp", "PageDown", "ArrowUp", "ArrowDown", "Home", "End", " "]);
     function onManualScroll() {
-      followingRef.current = false;
-      if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
-      resumeTimerRef.current = setTimeout(() => {
-        followingRef.current = true;
-        const id = currentSentenceIdRef.current;
-        if (!id) return;
-        const el = document.querySelector<HTMLElement>(`[data-sentence-id="${id}"]`);
-        el?.scrollIntoView({ block: "center", behavior: behaviorFor("smooth") });
-      }, RESUME_FOLLOWING_IDLE_MS);
+      setFollowing(false);
+    }
+    function onKey(e: KeyboardEvent) {
+      if (!scrollKeys.has(e.key) || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "BUTTON" || t.isContentEditable)) return;
+      setFollowing(false);
     }
 
     container.addEventListener("wheel", onManualScroll, { passive: true });
     container.addEventListener("touchmove", onManualScroll, { passive: true });
+    container.addEventListener("keydown", onKey);
     return () => {
       container.removeEventListener("wheel", onManualScroll);
       container.removeEventListener("touchmove", onManualScroll);
-      if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
+      container.removeEventListener("keydown", onKey);
     };
-  }, []);
+  }, [setFollowing]);
 
   useEffect(() => {
     if (!currentSentenceId) return;
@@ -133,14 +137,14 @@ export function TextView({ text, chapterId, docId }: { text: DocumentText; chapt
     if (isInitialLand) {
       // Fresh chapter: always land, and don't carry a manual-scroll pause
       // over from whatever chapter was open before.
-      followingRef.current = true;
+      setFollowing(true);
     } else if (!followingRef.current) {
       return; // user is reading elsewhere in this chapter -- don't fight them
     }
 
     el.scrollIntoView({ block: "center", behavior: isInitialLand ? "auto" : behaviorFor("smooth") });
     didInitialScrollRef.current = chapterId;
-  }, [chapterId, currentSentenceId]);
+  }, [chapterId, currentSentenceId, setFollowing]);
 
   // Entering/leaving focus mode relays out the reader column (the chapter
   // list and library sidebar appear/disappear, so the text reflows to a
@@ -157,8 +161,7 @@ export function TextView({ text, chapterId, docId }: { text: DocumentText; chapt
     lastFocusModeRef.current = focusMode;
     const id = currentSentenceIdRef.current;
     if (!id) return;
-    followingRef.current = true;
-    if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
+    setFollowing(true);
     // One frame late: the layout change is applied by React in the same
     // commit, but the column's new width/wrapping is only measurable after
     // the browser has laid it out again.
@@ -168,10 +171,69 @@ export function TextView({ text, chapterId, docId }: { text: DocumentText; chapt
         ?.scrollIntoView({ block: "center", behavior: "auto" });
     });
     return () => cancelAnimationFrame(raf);
-  }, [focusMode]);
+  }, [focusMode, setFollowing]);
+
+  // Hover underline on any word, without extra spans: the CSS Custom
+  // Highlight API (`::highlight(hover-word)`); silently absent elsewhere.
+  useEffect(() => {
+    const reg = typeof CSS !== "undefined" ? (CSS as unknown as { highlights?: Map<string, unknown> }).highlights : undefined;
+    const HL = (globalThis as unknown as { Highlight?: new (...r: Range[]) => unknown }).Highlight;
+    const col = columnRef.current;
+    if (!reg || !HL || !col) return;
+    let raf = 0;
+    let pt: { x: number; y: number } | null = null;
+    const clear = () => void reg.delete("hover-word");
+    const update = () => {
+      raf = 0;
+      if (!pt) return;
+      const sel = window.getSelection?.();
+      if (sel && !sel.isCollapsed) return clear();
+      const doc = document as Document & {
+        caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+        caretRangeFromPoint?: (x: number, y: number) => Range | null;
+      };
+      let node: Node | null = null;
+      let off = 0;
+      if (doc.caretPositionFromPoint) {
+        const p = doc.caretPositionFromPoint(pt.x, pt.y);
+        if (p) ({ offsetNode: node, offset: off } = p);
+      } else if (doc.caretRangeFromPoint) {
+        const r = doc.caretRangeFromPoint(pt.x, pt.y);
+        if (r) ({ startContainer: node, startOffset: off } = r);
+      }
+      if (!node || node.nodeType !== Node.TEXT_NODE || !col.contains(node) || !node.parentElement?.closest(".sentence")) {
+        return clear();
+      }
+      const r = wordRangeAt(node.textContent ?? "", off);
+      if (!r) return clear();
+      const range = document.createRange();
+      range.setStart(node, r[0]);
+      range.setEnd(node, r[1]);
+      reg.set("hover-word", new HL(range));
+    };
+    const onMove = (e: PointerEvent) => {
+      if (e.pointerType === "touch") return;
+      pt = { x: e.clientX, y: e.clientY };
+      if (!raf) raf = requestAnimationFrame(update);
+    };
+    const onLeave = () => {
+      pt = null;
+      clear();
+    };
+    col.addEventListener("pointermove", onMove);
+    col.addEventListener("pointerleave", onLeave);
+    window.addEventListener("scroll", onLeave, true);
+    return () => {
+      col.removeEventListener("pointermove", onMove);
+      col.removeEventListener("pointerleave", onLeave);
+      window.removeEventListener("scroll", onLeave, true);
+      if (raf) cancelAnimationFrame(raf);
+      clear();
+    };
+  }, [chapterId, blocks.length === 0]);
 
   // ---- explicit "take me back to what's being read" (player-bar button) ----
-  // Same job the resume timer does, but on demand: the reader may have
+  // Takes the reader back on demand: the reader may have
   // scrolled chapters away from the voice, and `player.recenter()` has
   // already switched `chapterId` back if so. Following resumes, because
   // pressing the button IS the user saying they're done reading elsewhere.
@@ -181,8 +243,7 @@ export function TextView({ text, chapterId, docId }: { text: DocumentText; chapt
     lastRecenterNonceRef.current = recenterNonce;
     const id = currentSentenceIdRef.current;
     if (!id) return;
-    followingRef.current = true;
-    if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
+    setFollowing(true);
     // One frame late, for the same reason the focus-mode effect is: when
     // the press also changed chapters, the new chapter's blocks are
     // committed in this render but not yet laid out.
@@ -192,7 +253,22 @@ export function TextView({ text, chapterId, docId }: { text: DocumentText; chapt
         ?.scrollIntoView({ block: "center", behavior: behaviorFor("smooth") });
     });
     return () => cancelAnimationFrame(raf);
-  }, [recenterNonce]);
+  }, [recenterNonce, setFollowing]);
+
+  // Clicking a sentence seeks there, so the reader follows from then on.
+  const seekToSentence = player.seekToSentence;
+  const onSentenceClick = useCallback(
+    (id: string, e?: { clientX: number; clientY: number; currentTarget: Element }, sentenceCharStart?: number) => {
+      // A click that ends a drag-selection is not a seek.
+      const sel = typeof window !== "undefined" ? window.getSelection?.() : null;
+      if (sel && !sel.isCollapsed) return;
+      setFollowing(true);
+      const off = e && sentenceCharStart !== undefined ? clickedCharOffset(e, sentenceCharStart) : null;
+      if (off === null) seekToSentence(id);
+      else seekToSentence(id, off);
+    },
+    [setFollowing, seekToSentence],
+  );
 
   if (blocks.length === 0) {
     return <div className="reader-empty">This chapter has no readable text.</div>;
@@ -229,7 +305,8 @@ export function TextView({ text, chapterId, docId }: { text: DocumentText; chapt
             chunks={chunks}
             currentSentenceId={isActiveBlock ? currentSentenceId : null}
             currentWordIndex={isActiveBlock ? currentWordIndex : null}
-            onSentenceClick={player.seekToSentence}
+            currentChunkId={isActiveBlock ? currentChunkId : null}
+            onSentenceClick={onSentenceClick}
             isSkipped={player.isBlockSkipped(block.id)}
             wordsForChunk={player.wordsForChunk}
             docId={docId}
@@ -251,12 +328,46 @@ export function TextView({ text, chapterId, docId }: { text: DocumentText; chapt
   );
 }
 
+/** Document-global char offset of the click inside the sentence span, via
+ * the browser's caret-from-point API; null where unsupported or the caret
+ * isn't inside the span. Works whether the sentence is one text node or
+ * split into word spans (the Range text length counts across them). */
+export function clickedCharOffset(
+  e: { clientX: number; clientY: number; currentTarget: Element },
+  sentenceCharStart: number,
+): number | null {
+  const doc = document as Document & {
+    caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+    caretRangeFromPoint?: (x: number, y: number) => Range | null;
+  };
+  let node: Node | null = null;
+  let offset = 0;
+  if (doc.caretPositionFromPoint) {
+    const p = doc.caretPositionFromPoint(e.clientX, e.clientY);
+    if (p) ({ offsetNode: node, offset } = p);
+  } else if (doc.caretRangeFromPoint) {
+    const r = doc.caretRangeFromPoint(e.clientX, e.clientY);
+    if (r) ({ startContainer: node, startOffset: offset } = r);
+  }
+  const el = e.currentTarget;
+  if (!node || !el.contains(node)) return null;
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  range.setEnd(node, offset);
+  return sentenceCharStart + range.toString().length;
+}
+
 interface SentencesProps {
   block: Block;
   chunks: Chunk[];
   currentSentenceId: string | null;
   currentWordIndex: number | null;
-  onSentenceClick: (sentenceId: string) => void;
+  currentChunkId: string | null;
+  onSentenceClick: (
+    sentenceId: string,
+    e?: { clientX: number; clientY: number; currentTarget: Element },
+    sentenceCharStart?: number,
+  ) => void;
   wordsForChunk: (chunkId: string) => WordTiming[] | undefined;
 }
 
@@ -310,16 +421,69 @@ export function buildSentenceSegments(
   return segments;
 }
 
+/** One word span's identity: the word index is into the words of ITS OWN
+ * chunk, so a sentence spanning several chunks needs the chunk id too. */
+export interface ChunkedSegment extends SentenceSegment {
+  chunkId: string | null;
+}
+
+/** Segments for a whole (possibly multi-chunk) sentence. Each chunk that
+ * overlaps the sentence contributes the words of ITS OWN timings, resolved
+ * against ITS OWN `char_start`; text no decoded chunk covers stays plain. */
+export function buildChunkedSegments(
+  blockText: string,
+  blockCharStart: number,
+  sentence: { char_start: number; char_end: number },
+  chunks: Chunk[],
+  wordsForChunk: (chunkId: string) => WordTiming[] | undefined,
+): ChunkedSegment[] {
+  const out: ChunkedSegment[] = [];
+  let cursor = sentence.char_start;
+  const plainTo = (to: number) => {
+    if (to > cursor) {
+      out.push({ text: blockText.slice(cursor - blockCharStart, to - blockCharStart), wordIndex: null, chunkId: null });
+      cursor = to;
+    }
+  };
+  const overlapping = chunks
+    .filter((c) => c.char_end > sentence.char_start && c.char_start < sentence.char_end)
+    .sort((x, y) => x.char_start - y.char_start);
+  for (const c of overlapping) {
+    const rangeStart = Math.max(c.char_start, sentence.char_start, cursor);
+    const rangeEnd = Math.min(c.char_end, sentence.char_end);
+    if (rangeStart >= rangeEnd) continue;
+    plainTo(rangeStart);
+    const words = wordsForChunk(c.id);
+    if (!words || words.length === 0) {
+      plainTo(rangeEnd);
+      continue;
+    }
+    const segs = buildSentenceSegments(
+      blockText,
+      blockCharStart,
+      { char_start: rangeStart, char_end: rangeEnd },
+      c.char_start,
+      words,
+    );
+    for (const seg of segs) out.push({ ...seg, chunkId: seg.wordIndex === null ? null : c.id });
+    cursor = rangeEnd;
+  }
+  plainTo(sentence.char_end);
+  return out;
+}
+
 function ActiveSentenceContent({
   block,
   sentence,
   chunks,
+  currentChunkId,
   currentWordIndex,
   wordsForChunk,
 }: {
   block: Block;
   sentence: Sentence;
   chunks: Chunk[];
+  currentChunkId: string | null;
   currentWordIndex: number | null;
   wordsForChunk: (chunkId: string) => WordTiming[] | undefined;
 }): ReactNode {
@@ -327,20 +491,16 @@ function ActiveSentenceContent({
     sentence.char_start - block.char_start,
     sentence.char_end - block.char_start,
   );
-  const chunk = chunkForSentence(chunks, sentence.id);
-  const words = chunk ? wordsForChunk(chunk.id) : undefined;
-  if (!chunk || !words || words.length === 0) return plainText;
-
-  const segments = buildSentenceSegments(block.text, block.char_start, sentence, chunk.char_start, words);
-  if (segments.length === 0) return plainText;
+  const segments = buildChunkedSegments(block.text, block.char_start, sentence, chunks, wordsForChunk);
+  if (!segments.some((seg) => seg.wordIndex !== null)) return plainText;
 
   return segments.map((seg, i) =>
     seg.wordIndex === null ? (
       seg.text
     ) : (
       <span
-        className={`word${seg.wordIndex === currentWordIndex ? " current-word" : ""}`}
-        key={`w-${i}-${seg.wordIndex}`}
+        className={`word${seg.chunkId === currentChunkId && seg.wordIndex === currentWordIndex ? " current-word" : ""}`}
+        key={`w-${i}-${seg.chunkId}-${seg.wordIndex}`}
       >
         {seg.text}
       </span>
@@ -353,6 +513,7 @@ function BlockSentences({
   chunks,
   currentSentenceId,
   currentWordIndex,
+  currentChunkId,
   onSentenceClick,
   wordsForChunk,
 }: SentencesProps): ReactNode {
@@ -370,13 +531,14 @@ function BlockSentences({
         className={`sentence${isActive ? " current-sentence" : ""}`}
         data-sentence-id={sentence.id}
         key={sentence.id}
-        onClick={() => onSentenceClick(sentence.id)}
+        onClick={(e) => onSentenceClick(sentence.id, e, sentence.char_start)}
       >
         {isActive ? (
           <ActiveSentenceContent
             block={block}
             sentence={sentence}
             chunks={chunks}
+            currentChunkId={currentChunkId}
             currentWordIndex={currentWordIndex}
             wordsForChunk={wordsForChunk}
           />
@@ -416,6 +578,7 @@ const BlockView = memo(function BlockView({
   chunks,
   currentSentenceId,
   currentWordIndex,
+  currentChunkId,
   onSentenceClick,
   isSkipped,
   wordsForChunk,
@@ -449,6 +612,7 @@ const BlockView = memo(function BlockView({
       chunks={chunks}
       currentSentenceId={currentSentenceId}
       currentWordIndex={currentWordIndex}
+      currentChunkId={currentChunkId}
       onSentenceClick={onSentenceClick}
       wordsForChunk={wordsForChunk}
     />

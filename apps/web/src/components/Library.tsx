@@ -1,3 +1,4 @@
+import { prefetchCovers } from "../lib/coverCache";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useReaderStore } from "../store/reader";
 import * as api from "../api/client";
@@ -342,6 +343,14 @@ export function Library({
   const enqueueGeneration = useReaderStore((s) => s.enqueueGeneration);
   const dequeueGeneration = useReaderStore((s) => s.dequeueGeneration);
 
+  // Warm the decoded-cover cache for the whole list so covers show at once.
+  useEffect(() => {
+    const urls = documents
+      .filter((d) => d.has_cover && d.cover_version != null)
+      .map((d) => api.docCoverUrl(d.id, d.cover_version));
+    if (urls.length) void prefetchCovers(urls);
+  }, [documents]);
+
   // Per-card hamburger menu (download/re-extract/mark finished/delete) --
   // at most one open at a time, closed on an outside click or Escape.
   const [openMenuDocId, setOpenMenuDocId] = useState<string | null>(null);
@@ -455,7 +464,7 @@ export function Library({
           title={doc.error ?? `${doc.title}\n${libraryItemMeta(doc, engines)}`}
         >
           <div className="library-item-cover-wrap">
-            <CoverThumb src={api.docCoverUrl(doc.id)} hasCover={doc.has_cover} title={doc.title} />
+            <CoverThumb src={api.docCoverUrl(doc.id, doc.cover_version)} hasCover={doc.has_cover} title={doc.title} />
             {STATUS_LABEL[doc.status] && (
               <span className={`cover-status ${doc.status}`}>{STATUS_LABEL[doc.status]}</span>
             )}

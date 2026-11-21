@@ -6,7 +6,7 @@ import * as api from "../api/client";
 import { ExportsPanel, cancelledStageLabel, speedLabel, stageLabel } from "./ExportsPanel";
 import type { JobSnapshot } from "../player/useJobProgress";
 
-vi.mock("../api/client", () => ({ listExports: vi.fn(), cancelExport: vi.fn() }));
+vi.mock("../api/client", () => ({ listExports: vi.fn(), cancelExport: vi.fn(), docCoverUrl: (id: string) => `/cover/${id}` }));
 vi.mock("../api/sse", () => ({
   docEventsUrl: () => "",
   subscribeToEvents: () => ({ close: () => undefined }),

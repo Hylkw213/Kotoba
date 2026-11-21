@@ -1,6 +1,6 @@
 /**
  * Resizable panel widths for the two-column layouts: the app shell
- * (sidebar | main) and the reader (chapter-nav column | text view).
+ * (sidebar | main).
  *
  * The widths are a pure display preference, so they persist to
  * `localStorage` rather than the backend. The clamping below is what keeps
@@ -12,7 +12,6 @@
  */
 
 export const SIDEBAR_WIDTH_KEY = "panels.sidebarWidth";
-export const CHAPTER_NAV_WIDTH_KEY = "panels.chapterNavWidth";
 
 export interface PanelSize {
   /** Width (px) used when nothing is stored yet. */
@@ -29,8 +28,6 @@ export interface PanelSize {
 
 /** The app sidebar ("Documents" / "Library" column). */
 export const SIDEBAR_SIZE: PanelSize = { initial: 280, min: 220, max: 480, minOther: 320 };
-/** The reader's chapter-nav column. */
-export const CHAPTER_NAV_SIZE: PanelSize = { initial: 220, min: 160, max: 480, minOther: 320 };
 
 /**
  * Clamp a candidate width (`startPx` moved by `deltaPx`) for the resizable

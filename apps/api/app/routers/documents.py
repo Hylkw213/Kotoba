@@ -20,7 +20,13 @@ from fastapi import APIRouter, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 
 from app.config import get_docs_dir, get_max_upload_bytes
-from app.models import ChunksResponse, Document, DocumentSettingsUpdate, PositionUpdate
+from app.models import (
+    AudioModeUpdate,
+    ChunksResponse,
+    Document,
+    DocumentSettingsUpdate,
+    PositionUpdate,
+)
 from app.services import audio_store, chunk_store, generation, reading_progress
 from app.services.background import track_acquire, track_background, track_background_task
 from app.services.events import GLOBAL_TOPIC
@@ -72,7 +78,19 @@ def _find_cover_path(doc_id: str) -> Path | None:
     return next(iter((get_docs_dir() / doc_id).glob("cover.*")), None)
 
 
+def _cover_version(cover: Path | None) -> int | None:
+    """The cover file's mtime in integer milliseconds (None: no cover).
+    Clients put it in `?v=` so a cover URL is immutable."""
+    if cover is None:
+        return None
+    try:
+        return int(cover.stat().st_mtime * 1000)
+    except OSError:
+        return None
+
+
 def _row_to_document(row: aiosqlite.Row) -> Document:
+    cover = _find_cover_path(row["id"])
     return Document(
         id=row["id"],
         title=row["title"],
@@ -95,11 +113,13 @@ def _row_to_document(row: aiosqlite.Row) -> Document:
         total_words=row["total_words"],
         library_book_id=row["library_book_id"],
         background_synthesis=bool(row["background_synthesis"]),
-        has_cover=_find_cover_path(row["id"]) is not None,
+        has_cover=cover is not None,
+        cover_version=_cover_version(cover),
         reading_progress=row["reading_progress"],
         finished=bool(row["finished"]),
         deleted_at=row["deleted_at"],
         ephemeral=bool(row["ephemeral"]),
+        audio_mode=row["audio_mode"],
         extract_stage=row["extract_stage"],
         extract_pct=row["extract_pct"],
     )
@@ -501,7 +521,11 @@ async def get_document_cover(doc_id: str, request: Request) -> FileResponse:
     return FileResponse(
         cover_path,
         media_type=media_type,
-        headers={"Cache-Control": "public, max-age=3600"},
+        headers={
+            "Cache-Control": "public, max-age=31536000, immutable"
+            if "v" in request.query_params
+            else "public, max-age=3600"
+        },
     )
 
 
@@ -729,6 +753,18 @@ async def update_document_settings(
         scheduler.retarget(doc_id)
 
     return doc
+
+
+@router.post("/{doc_id}/audio-mode", response_model=Document)
+async def set_audio_mode(doc_id: str, body: AudioModeUpdate, request: Request) -> Document:
+    """Per-book audio mode (ADR 0033): stream | save | full. 'full' puts the
+    book in the generation queue, the others take it out. 422 on any other
+    value."""
+    db: aiosqlite.Connection = request.app.state.db
+    await _fetch_doc_row(db, doc_id)
+    await generation.set_audio_mode(request.app, doc_id, body.mode)
+    await generation.refresh_and_publish(request.app)
+    return _row_to_document(await _fetch_doc_row(db, doc_id))
 
 
 @router.put("/{doc_id}/position", response_model=Document)

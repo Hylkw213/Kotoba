@@ -47,6 +47,7 @@ share one runtime.
 | [misaki](https://github.com/hexgrad/misaki) (`misaki` 0.9.4, without its `[en]` extra) | Apache-2.0 | Kokoro's grapheme-to-phoneme frontend. Its dependency `addict` is MIT. |
 | [spaCy](https://spacy.io/) | MIT | Used by misaki for English tokenization, with its own dependencies (thinc, blis, srsly, catalogue, confection, weasel, typer, ...: MIT / BSD). |
 | [en_core_web_sm](https://huggingface.co/spacy/en_core_web_sm) 3.8.0 | MIT | spaCy's small English pipeline. |
+| [CMU Pronouncing Dictionary](http://www.speech.cs.cmu.edu/cgi-bin/cmudict) 0.7b (via the [`cmudict`](https://github.com/prosegrinder/python-cmudict) package) | BSD-2-Clause | Carnegie Mellon University, copyright 1993-2015. Shipped as a data file (first pronunciation of each alphabetic entry) in `engines/kokoro/data/cmudict.dict` with its license text in `engines/kokoro/data/CMUDICT-LICENSE`; the Kokoro engine uses it for proper-name pronunciations. |
 | [num2words](https://github.com/savoirfairelinux/num2words) 0.5.14 | LGPL-2.1 | Number-to-words for misaki. Unmodified upstream release, imported in-process as a separate Python package; you can replace it with your own build (`uv pip install` over it in the runtime venv). Its dependency `docopt` is MIT. |
 | [attrs](https://github.com/python-attrs/attrs) | MIT | Imported by Kokoro. |
 | [certifi](https://github.com/certifi/python-certifi), [tqdm](https://github.com/tqdm/tqdm) | MPL-2.0, MPL-2.0 AND MIT | Unmodified; pulled in by huggingface_hub / transformers. |

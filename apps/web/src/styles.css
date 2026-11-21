@@ -169,49 +169,7 @@ select optgroup {
   min-height: 0;
 }
 
-/* Width is set inline by App.tsx (`flex: 0 1 <stored-width>px`) so the
- * user-dragged width is the panel's PREFERRED size: it renders exactly at
- * that width on normal viewports but is free to shrink (`min-width: 0`) if
- * the window gets narrower than sidebar-min + main-min, instead of
- * overflowing the page. The border-right moved to `.panel-divider`, which
- * now draws the line between the two panels. */
-.sidebar {
-  background: var(--bg-sidebar);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  /* Collapse/expand slide: App.tsx swaps the inline flex between
-   * `0 1 <w>px` and `0 0 0px`; only the aside transitions and flex moves
-   * the chapter/text column with it. */
-  transition: flex-basis 220ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-/* Content keeps its full width and slides out to the left instead of
- * reflowing as the aside narrows. Scrolls itself so its scroll position
- * survives a collapse/expand cycle (the aside stays mounted). */
-.sidebar-inner {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  width: min(var(--sidebar-w, 100%), calc(100vw - 320px));
-  overflow-y: auto;
-  transform: translateX(0);
-  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.sidebar-hidden .sidebar-inner {
-  transform: translateX(-100%);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .sidebar,
-  .sidebar-inner {
-    transition: none;
-  }
-}
-
-/* ---- resizable panel dividers (sidebar | main, chapter-nav | text) ----
+/* ---- resizable panel divider ----
 
  A 5px drag strip with a 1px visible line in the middle, owned by
  `components/PanelDivider.tsx` (pointer drag + arrow keys; all width math
@@ -252,185 +210,6 @@ body.is-resizing * {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-}
-
-/* Overlaid on the reader pane so it's reachable regardless of the
- * document's load state (loading/extracting/failed/ready) -- closing
- * just clears the `#/doc/<id>` hash (see App.tsx's closeDocumentView),
- * which collapses back to the full-width library grid. */
-.reader-close-button {
-  position: absolute;
-  top: 0.6rem;
-  right: 0.8rem;
-  z-index: 5;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.8rem;
-  height: 1.8rem;
-  background: var(--bg-sidebar);
-  border: 1px solid var(--border);
-  border-radius: 50%;
-  color: var(--text-muted);
-  font-size: 1.2rem;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.reader-close-button:hover {
-  color: var(--text);
-  border-color: var(--text-muted);
-}
-
-/* Focus-mode toggle, sitting just left of the close button (same
- * pill look). Hides sidebar + chapter list -- see App.tsx `focused`. */
-.reader-focus-button {
-  position: absolute;
-  top: 0.6rem;
-  right: 3rem;
-  z-index: 5;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.8rem;
-  height: 1.8rem;
-  background: var(--bg-sidebar);
-  border: 1px solid var(--border);
-  border-radius: 50%;
-  color: var(--text-muted);
-  font-size: 1rem;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.reader-focus-button:hover,
-.reader-focus-button[aria-pressed="true"] {
-  color: var(--text);
-  border-color: var(--text-muted);
-}
-
-/* Focus mode: a little more air and a wider measure for the lone column. */
-.app-focus .listen-only-banner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 0.75rem;
-  padding: 0.5rem 1rem;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-sidebar);
-  font-family: var(--font-ui);
-  font-size: 0.85rem;
-  color: var(--text-muted);
-}
-
-.listen-only-banner button {
-  padding: 0.2rem 0.7rem;
-  border: 1px solid var(--accent);
-  border-radius: 4px;
-  background: transparent;
-  color: var(--accent);
-  font: inherit;
-  cursor: pointer;
-}
-
-.listen-only-banner button:hover {
-  background: var(--accent);
-  color: var(--accent-contrast);
-}
-
-.listen-only-banner-error {
-  color: var(--danger);
-}
-
-/* The wrapping flex-column div in Reader.tsx owns the width (inline
- * `flex: 0 1 <stored-width>px`, resizable via PanelDivider); the nav
- * itself just fills it. The border-right moved to `.panel-divider`. */
-.chapter-nav {
-  width: 100%;
-  overflow-y: auto;
-  padding: 0;
-}
-
-.chapter-nav-header {
-  padding: 0.9rem 1rem 0.5rem;
-  font-size: 0.7rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-}
-
-/* Audible-style rows: full width, divider between, title left, status
- * (check / "94%") right in a muted tabular-nums column. */
-.chapter-nav-item {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  width: 100%;
-  text-align: left;
-  padding: 0.9rem 1rem;
-  border-radius: 0;
-  background: none;
-  border: none;
-  border-top: 1px solid var(--border);
-  color: var(--text);
-  font-size: 0.88rem;
-  font-weight: 500;
-  line-height: 1.3;
-}
-
-.chapter-nav-item:last-child {
-  border-bottom: 1px solid var(--border);
-}
-
-.chapter-nav-item-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow-wrap: anywhere;
-}
-
-.chapter-nav-badge {
-  flex-shrink: 0;
-  min-width: 2.2rem;
-  text-align: right;
-  font-size: 0.78rem;
-  font-weight: 400;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.chapter-nav-badge svg {
-  width: 16px;
-  height: 16px;
-  vertical-align: middle;
-}
-
-.chapter-nav-item:hover {
-  background: color-mix(in srgb, var(--text) 6%, transparent);
-}
-
-.chapter-nav-item.active {
-  background: color-mix(in srgb, var(--accent) 18%, var(--bg));
-  font-weight: 700;
-  box-shadow: inset 3px 0 0 var(--accent);
-}
-
-.chapter-nav-item:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
-.reader-column-wrap {
-  padding-top: 3rem;
-}
-
-.app-focus .reader-column {
-  max-width: 78ch;
 }
 
 /* ---- status banner ---- */
@@ -560,142 +339,6 @@ body.is-resizing * {
 
 /* ---- reader ---- */
 
-.reader {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-}
-
-.reader-column-wrap {
-  flex: 1;
-  overflow-y: auto;
-  padding: 2rem 1.5rem 6rem;
-}
-
-.reader-column {
-  max-width: 72ch;
-  margin: 0 auto;
-  font-family: var(--font-serif);
-  font-size: 1.08rem;
-  line-height: 1.7;
-}
-
-.reader-column h2.block-title,
-.reader-column h3.block-section-header {
-  font-family: var(--font-ui);
-  font-weight: 600;
-  line-height: 1.3;
-}
-
-.reader-column h2.block-title {
-  font-size: 1.6rem;
-  margin: 0 0 1.5rem;
-}
-
-.reader-column h3.block-section-header {
-  font-size: 1.2rem;
-  margin: 2rem 0 0.75rem;
-}
-
-.reader-block {
-  margin: 0 0 1.1rem;
-}
-
-.reader-block.skippable {
-  opacity: 0.65;
-  font-size: 0.92em;
-}
-
-.skippable-label {
-  display: inline-block;
-  font-family: var(--font-ui);
-  font-size: 0.65rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-muted);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 0 0.3rem;
-  margin-right: 0.5rem;
-  vertical-align: middle;
-}
-
-.reader-block.list-item {
-  padding-left: 1.2rem;
-  position: relative;
-}
-
-.reader-block.list-item::before {
-  content: "\2013";
-  position: absolute;
-  left: 0;
-}
-
-.sentence {
-  border-radius: 3px;
-}
-
-.sentence:hover {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  cursor: pointer;
-}
-
-/* The actively-spoken sentence/word — see `TextView.tsx`/`Highlighter.ts`.
- * Word timings (native) put `.current-word` on one `<span>`
- * inside the active sentence; when no word timings exist yet/at all, only
- * `.current-sentence` shows (sentence-level interpolation fallback). */
-.sentence.current-sentence {
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-}
-
-.current-word {
-  background: var(--accent);
-  color: var(--accent-contrast);
-  border-radius: 2px;
-}
-
-.extraction-banner {
-  margin: 0 auto 1.5rem;
-  max-width: 72ch;
-  font-family: var(--font-ui);
-  font-size: 0.85rem;
-  color: var(--text-muted);
-}
-
-.reader-empty,
-.reader-error {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-muted);
-  font-family: var(--font-ui);
-}
-
-.reader-error {
-  color: var(--danger);
-}
-
-/* Embedded images (EPUB/PDF figures) — placed above captions in document
- * order, never chunked/spoken. The <figure> has no caption/figcaption here
- * (those are separate blocks handled normally), just the image itself with
- * lazy loading. Width/height set via inline style (from block metadata) so
- * the browser pre-allocates space and doesn't reflow during load. */
-.reader-figure {
-  margin: 1.5rem auto;
-  padding: 0;
-  max-width: 100%;
-  text-align: center;
-}
-
-.reader-figure img {
-  max-width: 100%;
-  height: auto;
-  border-radius: 6px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
-}
-
 /* Thin track, filled to `--pct` (set inline), thumb only on hover/focus --
  * shared by the scrubber and the volume slider. */
 .player-range {
@@ -753,450 +396,140 @@ body.is-resizing * {
 .player-range:focus-visible::-moz-range-thumb {
   opacity: 1;
 }
+/* ---- reader view ----
+ * Same shell as the library page (nav + main + docked player bar). The main
+ * area is a 52px top bar, an optional notice row, then chapters | text. */
 
-/* ---- keyboard shortcuts help overlay ---- */
-
-.shortcuts-overlay {
-  position: fixed;
-  bottom: 4.5rem;
-  right: 1.5rem;
-  width: 16rem;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: 0 8px 24px color-mix(in srgb, black 25%, transparent);
-  padding: 0.75rem 1rem;
-  font-family: var(--font-ui);
-  font-size: 0.82rem;
-  z-index: 50;
-}
-
-.shortcuts-overlay-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 0.5rem;
-}
-
-.shortcuts-overlay-close {
-  border: none;
-  background: none;
-  font-size: 1.1rem;
-  line-height: 1;
-  cursor: pointer;
-  color: var(--text-muted);
-  width: auto;
-  height: auto;
-}
-
-.shortcuts-overlay-list {
-  margin: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-}
-
-.shortcuts-overlay-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 0.75rem;
-}
-
-.shortcuts-overlay-row dt {
-  font-family: var(--font-mono, monospace);
-  color: var(--text-muted);
-  white-space: nowrap;
-}
-
-.shortcuts-overlay-row dd {
-  margin: 0;
-  text-align: right;
-}
-
-/* ---- export dialog ---- */
-
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  background: color-mix(in srgb, black 45%, transparent);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 100;
-}
-
-.modal {
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 1.25rem 1.5rem 1.5rem;
-  width: 22rem;
-  max-width: calc(100vw - 2rem);
-  font-family: var(--font-ui);
-  box-shadow: 0 8px 32px color-mix(in srgb, black 25%, transparent);
-}
-
-.modal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 0.75rem;
-}
-
-.modal-header h2 {
-  font-size: 1.05rem;
-  margin: 0;
-}
-
-.modal-close {
-  background: none;
-  border: none;
-  font-size: 1.2rem;
-  line-height: 1;
-  color: var(--text-muted);
-  padding: 0.1rem 0.3rem;
-  border-radius: 4px;
-}
-
-.modal-close:hover {
-  color: var(--text);
-}
-
-.export-format {
-  border: none;
-  padding: 0;
-  margin: 0 0 0.75rem;
-}
-
-.export-format legend {
-  font-size: 0.75rem;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  color: var(--text-muted);
-  padding: 0;
-  margin-bottom: 0.3rem;
-}
-
-.export-format label {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: 0.9rem;
-  padding: 0.25rem 0;
-}
-
-.export-settings-note {
-  font-size: 0.82rem;
-  color: var(--text-muted);
-  margin: 0 0 0.75rem;
-}
-
-.export-skippable {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: 0.88rem;
-  margin-bottom: 1rem;
-}
-
-.export-start {
-  width: 100%;
-  padding: 0.55rem;
-  border-radius: 6px;
-  border: none;
-  background: var(--accent);
-  color: var(--accent-contrast);
-  font-weight: 600;
-}
-
-.export-start:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.export-error {
-  margin-top: 0.5rem;
-  font-size: 0.82rem;
-  color: var(--danger);
-}
-
-.voice-picker {
-  width: 30rem;
-  max-height: calc(100vh - 4rem);
-  display: flex;
-  flex-direction: column;
-}
-
-.voice-picker-body {
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
-}
-
-.voice-picker-empty {
-  color: var(--text-muted);
-  font-size: 0.85rem;
-  margin: 0.25rem 0;
-}
-
-.engine-card {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 0.6rem 0.75rem;
-}
-
-.engine-card.current {
-  border-color: var(--accent);
-}
-
-.engine-card.disabled {
-  opacity: 0.55;
-}
-
-.engine-card-header {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  width: 100%;
-  background: none;
-  border: none;
-  padding: 0;
-  text-align: left;
-  font-size: 0.9rem;
-  color: var(--text);
-}
-
-.engine-card-header:disabled {
-  cursor: not-allowed;
-}
-
-.engine-card-avatar {
-  flex-shrink: 0;
-  width: 1.6rem;
-  height: 1.6rem;
-  border-radius: 50%;
-  background: var(--bg-sidebar);
-  color: var(--text-muted);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.75rem;
-  font-weight: 700;
-}
-
-.engine-card.current .engine-card-avatar {
-  background: var(--accent);
-  color: var(--accent-contrast);
-}
-
-.engine-card-name {
-  font-weight: 600;
+.reader-shell {
   flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.reader-topbar {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  height: 52px;
+  padding: 0 16px 0 24px;
+}
+
+.reader-topbar-start {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.reader-topbar-start .reader-icon-button:first-child {
+  margin-left: -8px;
+}
+
+.reader-topbar-start .reader-audio-mode-button {
+  flex: none;
+}
+
+.reader-topbar-title {
+  flex: 0 1 auto;
+  margin: 0;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
   white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
-.engine-card-status {
-  flex-shrink: 0;
+.reader-topbar-end {
+  display: flex;
+  align-items: center;
+  justify-self: end;
+  gap: 4px;
+}
+
+/* 32px icon buttons: muted until hovered, like the nav icons. */
+.reader-icon-button,
+.nav-hide-button {
+  flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  font-size: 0.75rem;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
   color: var(--text-muted);
+  transition: background-color 120ms ease-out, color 120ms ease-out;
 }
 
-.engine-card-current-badge {
-  flex-shrink: 0;
-  font-size: 0.65rem;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  padding: 0.12rem 0.4rem;
-  border-radius: 999px;
-  background: var(--accent);
-  color: var(--accent-contrast);
+.reader-icon-button:hover,
+.reader-icon-button[aria-pressed="true"],
+.nav-hide-button:hover {
+  background: var(--bg-selected);
+  color: var(--text);
 }
 
-.engine-card-reason {
-  margin-top: 0.3rem;
-  font-size: 0.78rem;
-  color: var(--text-muted);
+.reader-icon-button svg,
+.nav-hide-button svg {
+  width: 16px;
+  height: 16px;
 }
 
-.engine-card-meta {
-  margin-top: 0.35rem;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.6rem;
-  font-size: 0.72rem;
-  color: var(--text-muted);
-}
-
-.engine-card-voices {
-  margin-top: 0.6rem;
-  padding-top: 0.6rem;
-  border-top: 1px solid var(--border);
-  display: flex;
+/* Notice row under the top bar -- same quiet style as the library page's. */
+.reader-banner .status-banner {
+  margin: 0;
+  padding: 0 24px 12px;
+  border-bottom: 0;
+  font-size: 13px;
   flex-direction: column;
-  gap: 0.35rem;
+  flex-wrap: nowrap;
+  gap: 4px;
 }
 
-.voice-language-section {
+.reader-banner .status-banner .engine {
   display: flex;
-  flex-direction: column;
-}
-
-.voice-language-header {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
   width: 100%;
-  background: none;
-  border: none;
-  padding: 0.3rem 0.2rem;
-  text-align: left;
-  font-size: 0.8rem;
-  color: var(--text);
-  border-radius: 6px;
+  align-items: flex-start;
+  gap: 8px;
 }
 
-.voice-language-header:hover {
-  background: var(--bg-sidebar);
+.reader-banner .status-banner .status-dot {
+  width: 6px;
+  height: 6px;
+  margin-top: 6px;
 }
 
-.voice-language-caret {
-  flex-shrink: 0;
-  width: 0.9rem;
-  color: var(--text-muted);
-  font-size: 0.7rem;
+.reader-banner .status-banner .status-banner-dismiss {
+  margin-left: auto;
 }
 
-.voice-language-name {
-  font-weight: 600;
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.voice-language-count {
-  flex-shrink: 0;
-  font-size: 0.72rem;
-  color: var(--text-muted);
-}
-
-.voice-language-voices {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  padding: 0.1rem 0 0.3rem 1.3rem;
-}
-
-.voice-row {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.2rem 0;
-}
-
-.voice-row.selected {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  border-radius: 6px;
-}
-
-.voice-row-preview {
-  width: 1.8rem !important;
-  height: 1.8rem !important;
-  flex-shrink: 0;
-  font-size: 0.75rem;
-}
-
-.voice-row-select {
-  flex: 1;
-  /* Without this, this flex item's automatic `min-width: auto` is derived
-   * from `.voice-row-description`'s min-content size below -- and since
-   * that child is `white-space: nowrap`, its min-content width is its
-   * FULL unwrapped text width, not just its widest word. That forced this
-   * button (and the row) wider than the modal, clipping long descriptions
-   * at the modal edge with no ellipsis even though the child's own
-   * `overflow`/`text-overflow` rules were already correct — they never
-   * got a chance to apply because nothing here was ever narrower than the
-   * text. */
-  min-width: 0;
-  display: flex;
-  align-items: baseline;
-  gap: 0.4rem;
-  flex-wrap: wrap;
-  background: none;
-  border: none;
-  padding: 0.2rem 0.3rem;
-  text-align: left;
-  border-radius: 6px;
-  width: auto;
-  height: auto;
-  color: var(--text);
-}
-
-.voice-row-select:hover {
-  background: var(--bg-sidebar);
-}
-
-.voice-row-name {
-  font-size: 0.85rem;
-}
-
-.voice-row-check {
-  flex-shrink: 0;
-  color: var(--accent);
-  font-weight: 700;
-}
-
-.voice-row-gender {
-  font-size: 0.72rem;
-  color: var(--text-muted);
-}
-
-.voice-row-description {
-  /* Forces it onto its own line below name/gender (the row is
-   * `flex-wrap: wrap`) and lets it truncate instead of overflowing past
-   * the row — long descriptions go in `title` for the full text on hover. */
-  flex-basis: 100%;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 0.72rem;
-  color: var(--text-muted);
-}
-
-/* ---- listen / read & listen ---- */
-
+/* Segmented control (Apple style). */
 .listen-mode-tabs {
-  align-self: center;
   display: inline-flex;
-  gap: 0.2rem;
-  margin: 0.75rem 0 0;
-  padding: 0.2rem;
-  border-radius: 999px;
-  background: var(--bg-sidebar);
-  border: 1px solid var(--border);
-  font-family: var(--font-ui);
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--bg-raised);
+  box-shadow: inset 0 0 0 1px var(--border);
 }
 
 .listen-mode-tab {
-  border: none;
-  border-radius: 999px;
-  padding: 0.3rem 0.95rem;
+  height: 28px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 6px;
   background: transparent;
   color: var(--text-muted);
-  font: inherit;
-  font-size: 0.82rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 120ms ease, color 120ms ease;
+  font-size: 13px;
+  white-space: nowrap;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
 }
 
 .listen-mode-tab:hover {
@@ -1204,23 +537,256 @@ body.is-resizing * {
 }
 
 .listen-mode-tab.active {
-  background: var(--bg-elevated);
+  background: var(--bg-selected);
   color: var(--text);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  font-weight: 600;
+}
+
+.reader {
+  flex: 1;
+  min-height: 0;
+  display: flex;
 }
 
 .reader-main {
+  position: relative;
   flex: 1;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  container: reader-main / inline-size;
+}
+
+.listen-only-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 8px 16px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.listen-only-banner button {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.listen-only-banner button:hover {
+  background: var(--bg-selected);
+}
+
+.listen-only-banner-error {
+  color: var(--danger);
+}
+
+/* Text column: serif reading face, ~68ch measure, centred. */
+.reader-column-wrap {
+  flex: 1;
+  overflow-y: auto;
+  padding: 56px 32px 64px;
 }
 
 .reader-column-wrap[hidden] {
   display: none;
 }
 
+/* "Back to current": floating pill over the reading column. The reader
+ * already stops above the docked player (.has-library-player), so 16px
+ * from its bottom is 16px above the player. */
+.recenter-btn {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-raised);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+  opacity: 0;
+  transform: translate(-50%, 8px);
+  transition: opacity 180ms ease-out, transform 180ms ease-out;
+}
+
+@media (prefers-color-scheme: dark) {
+  .recenter-btn {
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+  }
+}
+
+.recenter-btn.is-visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.recenter-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .recenter-btn {
+    transition: none;
+    transform: translate(-50%, 0);
+  }
+}
+
+.reader-column {
+  max-width: 68ch;
+  margin: 0 auto;
+  color: var(--text);
+  font-family: var(--font-serif);
+  font-size: 19px;
+  line-height: 1.65;
+}
+
+.reader-column h2.block-title,
+.reader-column h3.block-section-header {
+  font-family: var(--font-ui);
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+}
+
+.reader-column h2.block-title {
+  font-size: 28px;
+  margin: 0 0 28px;
+}
+
+.reader-column h3.block-section-header {
+  font-size: 20px;
+  margin: 40px 0 12px;
+}
+
+.reader-block {
+  margin: 0 0 1.1em;
+}
+
+.reader-block.skippable {
+  color: var(--text-muted);
+  font-size: 0.92em;
+}
+
+.skippable-label {
+  display: inline-block;
+  margin-right: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--bg-raised);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 1.5;
+  vertical-align: middle;
+}
+
+.reader-block.list-item {
+  padding-left: 1.2rem;
+  position: relative;
+}
+
+.reader-block.list-item::before {
+  content: "\2013";
+  position: absolute;
+  left: 0;
+}
+
+.sentence {
+  border-radius: 3px;
+}
+
+.sentence:hover {
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  cursor: pointer;
+}
+
+/* The spoken sentence gets a neutral tint and the spoken word a 1px
+ * underline, so the highlight never relies on tint alone. See
+ * `TextView.tsx`/`Highlighter.ts`: `.current-word` sits inside the active
+ * sentence when word timings exist. */
+.sentence.current-sentence {
+  background: rgba(0, 0, 0, 0.06);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+@media (prefers-color-scheme: dark) {
+  .sentence.current-sentence {
+    background: rgba(255, 255, 255, 0.09);
+  }
+}
+
+::highlight(hover-word) {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--text-muted);
+  text-underline-offset: 0.2em;
+}
+
+.current-word {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--text-muted);
+  text-underline-offset: 0.2em;
+}
+
+.extraction-banner {
+  margin: 12px auto 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.reader-empty,
+.reader-error {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  color: var(--text-muted);
+  font-size: 14px;
+  text-align: center;
+}
+
+.reader-error {
+  color: var(--danger);
+}
+
+/* Embedded images (EPUB/PDF figures) -- placed in document order, never
+ * chunked/spoken. Width/height come inline from block metadata so the
+ * browser reserves space before the image loads. */
+.reader-figure {
+  margin: 28px auto;
+  padding: 0;
+  max-width: 100%;
+  text-align: center;
+}
+
+.reader-figure img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 4px;
+  background: var(--bg-raised);
+}
+
+/* Listen mode: a now-playing view; the player bar below has the controls. */
 .listen-view {
   flex: 1;
   min-height: 0;
@@ -1228,159 +794,88 @@ body.is-resizing * {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 0.4rem;
-  padding: 1.5rem;
+  gap: 4px;
+  padding: 16px 32px 40px;
   text-align: center;
-  font-family: var(--font-ui);
 }
 
 .listen-view-cover {
-  height: min(52vh, 26rem);
-  aspect-ratio: 2 / 3;
-  max-width: 80%;
-  margin-bottom: 1rem;
-  border-radius: 10px;
+  position: relative;
+  height: min(420px, 44vh);
+  width: fit-content;
+  max-width: 100%;
+  margin-bottom: 28px;
+  border-radius: 8px;
   overflow: hidden;
-  border: 1px solid var(--border);
-  background: var(--bg-sidebar);
-  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.22);
+  background: var(--bg-raised);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.16);
+}
+
+/* Uncropped, like the library: the image sets the width. */
+.listen-view-cover .library-item-cover {
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+}
+
+.listen-view-cover .library-item-cover-placeholder {
+  width: auto;
+  aspect-ratio: 2 / 3;
+}
+
+.listen-view-cover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 12%, transparent);
+  pointer-events: none;
 }
 
 .listen-view-title {
-  font-family: var(--font-serif);
-  font-size: 1.35rem;
-  font-weight: 600;
-  color: var(--text);
+  max-width: 560px;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
 }
 
 .listen-view-chapter {
-  font-size: 0.9rem;
+  max-width: 560px;
+  font-size: 15px;
   color: var(--text-muted);
+  overflow-wrap: anywhere;
 }
 
-/* ---- Voice manager (downloads + blends) ---- */
-.voice-picker-manage,
-.voice-manager-action {
-  align-self: flex-start;
-  padding: 0.25rem 0.6rem;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
-  font-size: 0.8rem;
-  cursor: pointer;
-}
-.voice-picker-manage:hover,
-.voice-manager-action:hover:not(:disabled) {
-  border-color: var(--text-muted);
-}
-.voice-manager-action:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-.voice-manager-group {
-  margin-bottom: 0.8rem;
-}
-.voice-manager-group-name,
-.voice-manager-title {
-  font-size: 0.75rem;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  color: var(--text-muted);
-  margin: 0.4rem 0 0.2rem;
-}
-.voice-manager-name {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: baseline;
-  gap: 0.4rem;
-  flex-wrap: wrap;
-}
-.blend-form {
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-  margin-top: 0.5rem;
-}
-.blend-form-row {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-.blend-form-row input[type="range"] {
-  flex: 1;
-}
-.blend-form-pct {
-  width: 2.8rem;
-  text-align: right;
-  font-size: 0.8rem;
-  color: var(--text-muted);
-}
-.blend-form-name {
-  flex: 1;
-  padding: 0.3rem 0.5rem;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
-  font-size: 0.85rem;
-}
-.blend-form-create {
-  width: auto;
-  margin: 0;
+/* Nav hidden (`b`, focus mode): slides to zero width. */
+.nav {
+  transition: flex-basis 220ms cubic-bezier(0.22, 1, 0.36, 1), padding 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Header button group: "hide sidebar" (document open only) beside "More". */
-.sidebar-header-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
+.nav.nav-hidden {
+  flex-basis: 0;
+  padding-left: 0;
+  padding-right: 0;
+  overflow: hidden;
+  border-right-width: 0;
 }
 
-.sidebar-header-actions .settings-trigger svg {
-  width: 15px;
-  height: 15px;
+.nav.nav-hidden > * {
+  visibility: hidden;
 }
 
-/* Collapsed sidebar (Notion pattern): a hamburger pinned top-left; clicking it
- * slides the sidebar back in. */
-.sidebar-hamburger {
-  position: absolute;
-  top: 0.6rem;
-  left: 0.8rem;
-  z-index: 7;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--text-muted);
-  cursor: pointer;
+@media (prefers-reduced-motion: reduce) {
+  .nav {
+    transition: none;
+  }
 }
 
-.sidebar-hamburger:hover {
-  color: var(--text);
-  border-color: var(--text-muted);
-}
 
-.sidebar-hamburger svg {
-  width: 16px;
-  height: 16px;
-}
-
-/* Hamburger sits over the chapter list header: keep the label clear. */
-.app-sidebar-collapsed .chapter-nav-header {
-  padding: 1.05rem 1rem 0.5rem 3.6rem;
-}
 
 /* =====================================================================
  * Library shell (pass 1 redesign): nav sidebar + library page, covers,
- * reader-mode sidebar. Tokens live in :root above; the player bar's own
+ * reader view. Tokens live in :root above; the player bar's own
  * styles are in player.css.
  * ===================================================================== */
 
@@ -1413,7 +908,12 @@ body.is-resizing * {
 }
 
 .nav-brand {
-  padding: 0 10px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 28px;
+  margin-bottom: 12px;
+  padding: 0 4px 0 10px;
   font-size: 17px;
   font-weight: 700;
   letter-spacing: -0.01em;
@@ -1462,50 +962,6 @@ body.is-resizing * {
 
 .nav-item.active svg {
   color: var(--accent);
-}
-
-/* Beside the reader the same items sit in a compact wrapping row. */
-.sidebar-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 0.25rem 0.75rem 0.6rem;
-}
-
-.sidebar-nav .nav-item {
-  width: auto;
-  height: 28px;
-  font-size: 13px;
-}
-
-.sidebar-header {
-  padding: 1rem 0.75rem 0.5rem 1rem;
-}
-
-.sidebar-header h1 {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-}
-
-.sidebar-header-actions .settings-trigger {
-  border-color: transparent;
-  background: none;
-}
-
-.sidebar-header-actions .settings-trigger:hover,
-.sidebar-header-actions .settings-trigger[aria-pressed="true"] {
-  background: var(--bg-raised);
-  color: var(--text);
-}
-
-.sidebar-subheader {
-  margin: 0;
-  padding: 0.35rem 1rem 0.5rem;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-muted);
 }
 
 /* ---- library page ---- */
@@ -1690,24 +1146,11 @@ body.is-resizing * {
   color: var(--danger);
 }
 
-.sidebar .library-tab-sync-message,
-.sidebar .library-tab-sync-error,
-.sidebar .library-tab-message,
-.sidebar .library-empty,
-.sidebar .library-summary {
-  margin-left: 0.75rem;
-  margin-right: 0.75rem;
-}
-
 .library-tab-empty-state {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 12px;
-}
-
-.sidebar .library-tab-empty-state {
-  margin: 0 0.75rem;
 }
 
 /* ---- upload ---- */
@@ -1759,10 +1202,6 @@ body.is-resizing * {
 .upload-error {
   margin-top: 8px;
   color: var(--danger);
-}
-
-.sidebar .upload-drop {
-  margin: 0.25rem 0.75rem 1rem;
 }
 
 /* ---- book grid ---- */
@@ -1835,11 +1274,6 @@ body.is-resizing * {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
 }
 
-.sidebar .library-item.active .library-item-cover-wrap {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
 .library-item-cover {
   display: block;
   width: 100%;
@@ -1869,10 +1303,6 @@ body.is-resizing * {
   letter-spacing: -0.01em;
   color: var(--text);
   overflow-wrap: anywhere;
-}
-
-.sidebar .library-item-cover-title {
-  font-size: 12px;
 }
 
 .cover-status {
@@ -1963,10 +1393,6 @@ body.is-resizing * {
   line-height: 1.3;
   white-space: nowrap;
   text-overflow: ellipsis;
-}
-
-.sidebar .library-item-title {
-  font-size: 13px;
 }
 
 .library-item-meta,
@@ -2226,23 +1652,6 @@ body.is-resizing * {
   }
 }
 
-.sidebar .continue-row {
-  --continue-cover-w: 96px;
-  --continue-strip-w: 32px;
-  margin: 0 0 12px;
-}
-
-.sidebar .continue-row-heading {
-  margin-bottom: 8px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-muted);
-}
-
-.sidebar .continue-row-scroll {
-  gap: 12px;
-}
-
 /* ---- Downloads ---- */
 
 .downloads-total {
@@ -2346,15 +1755,6 @@ body.is-resizing * {
   color: var(--danger) !important;
 }
 
-.sidebar .downloads-total,
-.sidebar .downloads-list {
-  padding-inline: 0.75rem;
-}
-
-.sidebar .downloads-list {
-  overflow-y: auto;
-}
-
 /* ---- Trash ---- */
 
 .trash-item {
@@ -2365,18 +1765,6 @@ body.is-resizing * {
   align-self: flex-start;
   height: 28px;
   margin-top: 6px;
-}
-
-/* ---- reader chrome icons ---- */
-
-.reader-close-button svg,
-.reader-focus-button svg {
-  width: 14px;
-  height: 14px;
-}
-
-.sidebar-hamburger {
-  background: var(--bg-raised);
 }
 
 /* ---- narrow windows: the nav folds to icons ---- */
@@ -2443,4 +1831,234 @@ body.is-resizing * {
   .page-header-tools {
     width: 100%;
   }
+}
+
+
+/* ---- Chapters popover (reader top bar) ---- */
+
+.chapters-menu {
+  position: relative;
+  flex: none;
+}
+
+.chapters-menu-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 30;
+  width: 320px;
+  max-width: calc(100vw - 32px);
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: 10px;
+  background: var(--bg-raised);
+  color: var(--text);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35), 0 2px 6px rgba(0, 0, 0, 0.2);
+  border: 1px solid var(--border);
+  font-size: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.chapters-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chapters-menu-item:hover {
+  background: color-mix(in srgb, var(--bg-selected) 55%, transparent);
+}
+
+.chapters-menu-item.active {
+  background: var(--bg-selected);
+  font-weight: 600;
+}
+
+.chapters-menu-item.skipped {
+  color: var(--text-muted);
+}
+
+.chapters-menu-item.active.skipped {
+  color: var(--text);
+}
+
+.chapters-menu-item:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.chapters-menu-item-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.chapters-menu-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 16px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.chapters-menu-badge svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* ---- Loading skeletons (one class family) ---- */
+
+.skeleton {
+  --sk-base: var(--bg-selected);
+  --sk-hi: color-mix(in srgb, var(--bg-selected) 70%, var(--bg-raised));
+  background: linear-gradient(100deg, var(--sk-base) 30%, var(--sk-hi) 50%, var(--sk-base) 70%);
+  background-size: 300% 100%;
+  animation: skeleton-sweep 1.4s ease-in-out infinite;
+}
+
+.skeleton-line {
+  display: block;
+  height: 12px;
+  border-radius: 4px;
+}
+
+@keyframes skeleton-sweep {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+    background: var(--bg-selected);
+  }
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.reader-skeleton-title {
+  width: 40%;
+  height: 22px;
+  margin: 0 0 32px;
+}
+
+.reader-skeleton-para {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 28px;
+}
+
+.reader-skeleton-line {
+  height: 14px;
+}
+
+.reader-skeleton-stage {
+  font-family: var(--font-ui);
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.listen-view-cover-skeleton {
+  height: min(420px, 44vh);
+  aspect-ratio: 2 / 3;
+  margin-bottom: 28px;
+  border-radius: 8px;
+}
+
+.listen-view-title-skeleton {
+  width: 220px;
+  height: 20px;
+}
+
+/* Open-document failure panel (Reader): calm, centered, retryable. */
+.reader-open-error {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  text-align: center;
+}
+.reader-open-error h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text);
+}
+.reader-open-error p {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-muted);
+  max-width: 44ch;
+}
+.reader-open-error-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 12px;
+}
+.reader-open-error-primary,
+.reader-open-error-secondary {
+  font: inherit;
+  font-size: 14px;
+  padding: 8px 16px;
+  border-radius: 8px;
+  cursor: pointer;
+  border: 1px solid var(--border, currentColor);
+  background: transparent;
+  color: var(--text);
+}
+.reader-open-error-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-contrast, #fff);
+}
+
+/* Per-book audio mode (ADR 0033): transient caption under the top bar. */
+.reader-audio-caption {
+  padding: 0 24px 10px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.reader-audio-caption.error {
+  color: var(--danger, #c0392b);
 }

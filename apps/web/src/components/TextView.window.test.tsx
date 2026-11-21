@@ -6,7 +6,7 @@ import { TextView } from "./TextView";
 import { buildOffsets, estimateBlockHeight, indexAtOffset, mergeIntervals, visibleRange } from "./virtualWindow";
 
 const state = vi.hoisted(() => ({ currentSentenceId: null as string | null, currentWordIndex: null as number | null }));
-const readerState = vi.hoisted(() => ({ chunks: [] as unknown[], focusMode: false, recenterNonce: 0 }));
+const readerState = vi.hoisted(() => ({ chunks: [] as unknown[], focusMode: false, recenterNonce: 0, followingPlayback: true, setFollowingPlayback: () => {} }));
 const player = vi.hoisted(() => ({
   seekToSentence: vi.fn(),
   isBlockSkipped: (_id: string) => false,

@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import { useReaderStore } from "../store/reader";
 import * as api from "../api/client";
 import type { Document, GenerationItem, GenerationState, SynthesisProgress } from "../api/types";
@@ -14,6 +14,25 @@ import { ProgressBar } from "./ProgressBar";
  * only thing that moves the active item's chunk count/%/ETA between
  * mutations. */
 const GENERATION_POLL_INTERVAL_MS = 3000;
+
+function Icon({ children }: { children: ReactNode }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="16"
+      height="16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {children}
+    </svg>
+  );
+}
 
 function formatCount(n: number): string {
   return n.toLocaleString("en-US");
@@ -100,9 +119,10 @@ function GlobalStateLine({
  * renders a frozen/fabricated progress bar -- absent entirely rather than a
  * 0%-progress placeholder when there's nothing to show. */
 function NowGenerating({ item, note }: { item: GenerationItem; note?: string }) {
-  const pct = Math.round(item.fraction * 100);
-  const parts = [`${formatCount(item.ready)} / ${formatCount(item.total)} chunks`, `${pct}%`];
-  if (item.eta_s != null) parts.push(`~${formatDuration(item.eta_s)} left`);
+  // Only what the backend actually reports: counts always, an ETA only
+  // when `eta_s` is present -- never invented.
+  const parts = [`${formatCount(item.ready)} of ${formatCount(item.total)} chunks`];
+  if (item.eta_s != null) parts.push(`about ${formatDuration(item.eta_s)} left`);
   return (
     <button
       type="button"
@@ -116,7 +136,7 @@ function NowGenerating({ item, note }: { item: GenerationItem; note?: string }) 
             own `onError` fallback to the placeholder covers a book with no
             cover just fine, same as it does for a stale `has_cover` flag
             elsewhere. */}
-        <CoverThumb src={api.docCoverUrl(item.doc_id)} hasCover />
+        <CoverThumb docId={item.doc_id} src={api.docCoverUrl(item.doc_id)} hasCover />
       </div>
       <div className="generation-now-info">
         {/* Only present for the `playing_item` call site -- explains
@@ -161,6 +181,9 @@ function QueueRow({
         aria-label={`Open ${item.title}`}
       >
         <span className="generation-queue-position">#{item.position + 1}</span>
+        <div className="generation-queue-cover">
+          <CoverThumb docId={item.doc_id} src={api.docCoverUrl(item.doc_id)} hasCover />
+        </div>
         <div className="generation-queue-info">
           <span className="generation-queue-title">{item.title}</span>
           {/* Reuses the library card's own thin-progress-bar classes per
@@ -181,34 +204,46 @@ function QueueRow({
           className="generation-queue-btn"
           aria-label={`Move ${item.title} up in the queue`}
           disabled={!canMoveUp}
+          title="Move up"
           onClick={onMoveUp}
         >
-          ↑
+          <Icon>
+            <path d="M8 13V3.5M4 7.2l4-3.9 4 3.9" />
+          </Icon>
         </button>
         <button
           type="button"
           className="generation-queue-btn"
           aria-label={`Move ${item.title} down in the queue`}
           disabled={!canMoveDown}
+          title="Move down"
           onClick={onMoveDown}
         >
-          ↓
+          <Icon>
+            <path d="M8 3v9.5M4 8.8l4 3.9 4-3.9" />
+          </Icon>
         </button>
         <button
           type="button"
           className="generation-queue-btn generation-queue-btn-next"
           aria-label={`Generate ${item.title} next`}
+          title="Generate next"
           onClick={onGenerateNext}
         >
-          Generate next
+          <Icon>
+            <path d="M3 2.5h10M8 14V6M4.6 9l3.4-3.4L11.4 9" />
+          </Icon>
         </button>
         <button
           type="button"
           className="generation-queue-btn generation-queue-btn-remove"
           aria-label={`Remove ${item.title} from the queue`}
+          title="Remove from queue"
           onClick={onRemove}
         >
-          ✕
+          <Icon>
+            <path d="M4 4l8 8M12 4l-8 8" />
+          </Icon>
         </button>
       </div>
     </li>
@@ -278,7 +313,7 @@ function GeneratedBooksSection({
 
   return (
     <div className="generation-generated-section">
-      <h3 className="generation-generated-heading">Generated books</h3>
+      <h3 className="generation-heading generation-generated-heading">Generated books</h3>
       <ul className="generation-queue-list">
         {rows.map(({ doc, progress }) => {
           const pct = Math.round(progress.fraction * 100);
@@ -296,8 +331,8 @@ function GeneratedBooksSection({
                     `GenerationItem` (which doesn't carry `has_cover`), this
                     row has the full `Document`, so no `hasCover` fallback
                     needed. */}
-                <div className="generation-generated-cover">
-                  <CoverThumb src={api.docCoverUrl(doc.id)} hasCover={doc.has_cover} />
+                <div className="generation-queue-cover">
+                  <CoverThumb src={api.docCoverUrl(doc.id, doc.cover_version)} hasCover={doc.has_cover} />
                 </div>
                 <div className="generation-queue-info">
                   <span className="generation-queue-title">{doc.title}</span>
@@ -424,6 +459,9 @@ export function GenerationPanel({ onOpenSettings }: { onOpenSettings: () => void
   return (
     <div className="generation-panel">
       <GlobalStateLine generation={generation} onOpenSettings={onOpenSettings} />
+      {(activeItem || generation.playing_item) && (
+        <h3 className="generation-heading">Now making audio</h3>
+      )}
       {activeItem && <NowGenerating item={activeItem} />}
       {/* The playing-but-unqueued doc (see `GenerationState.playing_item`'s
           docstring) -- a SEPARATE row, not mixed into the queue list below,
@@ -434,10 +472,15 @@ export function GenerationPanel({ onOpenSettings }: { onOpenSettings: () => void
       )}
       {generation.items.length === 0 ? (
         <p className="generation-empty">
-          Nothing queued. Open a book's ⋯ menu and choose <em>Download audiobook</em>.
+          Nothing queued.
+          <span className="generation-empty-hint">
+            Open a book's ⋯ menu and choose <em>Download audiobook</em> to queue one.
+          </span>
         </p>
       ) : (
         queuedItems.length > 0 && (
+          <>
+          <h3 className="generation-heading">Up next</h3>
           <ul className="generation-queue-list">
             {queuedItems.map((item) => {
               const fullIdx = generation.items.findIndex((i) => i.doc_id === item.doc_id);
@@ -455,6 +498,7 @@ export function GenerationPanel({ onOpenSettings }: { onOpenSettings: () => void
               );
             })}
           </ul>
+          </>
         )
       )}
       {/* Independent of the queue's own empty state above -- this section

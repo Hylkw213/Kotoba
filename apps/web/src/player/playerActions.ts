@@ -20,23 +20,98 @@ import {
   type PlayerRuntime,
 } from "./playerRuntime";
 import { walkSeekOffset } from "./playbackMath";
+import { audioUrl } from "../api/client";
+import type { Chunk, WordTiming } from "../api/types";
+import { matchWordAtOffset } from "./wordMatch";
 import { chunkForSentence, offsetForSentenceInChunk, orderedSentenceIds } from "./textIndex";
 
-export function seekToSentence(rt: PlayerRuntime, sentenceId: string): void {
-  const chunk = chunkForSentence(getChunks(), sentenceId);
-  if (!chunk || !rt.engine) return;
+/** Latest-click-wins token: bumped by every `seekToSentence`, so the result
+ * of an earlier in-flight timings fetch is discarded. */
+let seekToken = 0;
+const TIMINGS_FETCH_TIMEOUT_MS = 3000;
+
+/** The chunk containing document-global offset `g` (a sentence can span
+ * several chunks, so this is NOT always the sentence's first chunk). */
+function chunkAtOffset(chunks: ReturnType<typeof getChunks>, g: number) {
+  return chunks.find((c) => g >= c.char_start && g < c.char_end);
+}
+
+/** Word timings for a chunk whose audio isn't decoded yet, straight from the
+ * api's `.json` route (same URL the Prefetcher uses). Null on any failure
+ * (not ready: 404/409/410, timeout, network). */
+async function fetchChunkWords(chunkId: string): Promise<WordTiming[] | null> {
+  const d = getDoc();
+  const key = useAudioStore.getState().settingsKey;
+  if (!d || !key) return null;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), TIMINGS_FETCH_TIMEOUT_MS);
+  try {
+    const res = await fetch(audioUrl(d.id, chunkId, key, "json"), { signal: ctl.signal });
+    if (!res.ok) return null;
+    const meta = (await res.json()) as { words?: WordTiming[] };
+    return meta.words ?? null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** `charOffset` (document-global) is an optional click position inside the
+ * sentence. It is resolved against the chunk that CONTAINS it (a long
+ * sentence spans several chunks) and matched to a word timing there (see
+ * `wordMatch.ts`). If that chunk's timings aren't decoded yet they are
+ * fetched first (<=3 s), and then EXACTLY ONE seek is issued -- never a
+ * seek to the chunk start followed by a refining second seek (that raced
+ * the first seek's MediaSource append and wedged playback in "buffering").
+ * No match / failed fetch: sentence start, or for a click in a later chunk
+ * that chunk's start. A newer call supersedes an unfinished one. */
+export function seekToSentence(rt: PlayerRuntime, sentenceId: string, charOffset?: number): void {
+  const sentenceChunk = chunkForSentence(getChunks(), sentenceId);
+  if (!sentenceChunk || !rt.engine) return;
+  const clickChunk = charOffset !== undefined ? chunkAtOffset(getChunks(), charOffset) : undefined;
+  const chunk = clickChunk ?? sentenceChunk;
+  const token = ++seekToken;
+  const decoded = decodedChunks.get(chunk.id)?.words;
+  if (charOffset === undefined || decoded) {
+    performSeek(rt, sentenceId, sentenceChunk, chunk, charOffset, decoded);
+    return;
+  }
+  void fetchChunkWords(chunk.id).then((words) => {
+    if (token !== seekToken || !rt.engine) return;
+    performSeek(rt, sentenceId, sentenceChunk, chunk, charOffset, words ?? undefined);
+  });
+}
+
+function performSeek(
+  rt: PlayerRuntime,
+  sentenceId: string,
+  sentenceChunk: Chunk,
+  chunk: Chunk,
+  charOffset: number | undefined,
+  words: WordTiming[] | undefined,
+): void {
+  if (!rt.engine) return;
   rt.browsingChapter = nextBrowsingState(rt.browsingChapter, { type: "explicitNav" });
   syncChapterForChunk(rt, chunk.id);
   const wasActive = isActivePlaybackState(rt.engine.getState());
   const sentence = getSentenceMap().get(sentenceId);
-  const words = decodedChunks.get(chunk.id)?.words;
-  const offset = sentence
-    ? offsetForSentenceInChunk(
-        chunk,
-        { id: sentenceId, charStart: sentence.char_start, charEnd: sentence.char_end },
-        words,
-      )
-    : 0;
+  let offset = 0;
+  if (chunk.id === sentenceChunk.id && sentence) {
+    offset = offsetForSentenceInChunk(
+      chunk,
+      { id: sentenceId, charStart: sentence.char_start, charEnd: sentence.char_end },
+      words,
+    );
+  }
+  let wordIndex: number | null = null;
+  if (charOffset !== undefined && words) {
+    const m = matchWordAtOffset(chunk.text, charOffset - chunk.char_start, words);
+    if (m) {
+      offset = m.word.s;
+      wordIndex = m.index;
+    }
+  }
   // Seed the store at the seek target, exactly as the initial prime does.
   // The Highlighter can't name a sentence until this chunk's audio is
   // decoded -- which may never happen, if the seek lands on a chunk that
@@ -44,7 +119,7 @@ export function seekToSentence(rt: PlayerRuntime, sentenceId: string): void {
   // still be the sentence the user just LEFT, and any save in that window
   // (leaving the reader, closing the tab, the 5s tick) would write that
   // stale sentence as the reading position instead of the one they clicked.
-  useAudioStore.getState().setPosition(chunk.id, sentenceId, null, offset);
+  useAudioStore.getState().setPosition(chunk.id, sentenceId, wordIndex, offset);
   useAudioStore.getState().setPositionOffset(offset);
   rt.prefetcher?.resetDeliveryAnchor(chunk.id);
   rt.lastPlayheadChunk = chunk.id;

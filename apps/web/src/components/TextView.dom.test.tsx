@@ -12,8 +12,11 @@ import { TextView } from "./TextView";
 const state = vi.hoisted(() => ({
   currentSentenceId: null as string | null,
   currentWordIndex: null as number | null,
+  currentChunkId: null as string | null,
 }));
-const readerState = vi.hoisted(() => ({ chunks: [] as unknown[], focusMode: false, recenterNonce: 0 }));
+const readerState = vi.hoisted(() => ({ chunks: [] as unknown[], focusMode: false, recenterNonce: 0, followingPlayback: true, setFollowingPlayback: (on: boolean) => {
+    readerState.followingPlayback = on;
+  } }));
 const player = vi.hoisted(() => ({
   seekToSentence: vi.fn(),
   isBlockSkipped: (_id: string) => false,
@@ -80,9 +83,11 @@ describe("TextView DOM behavior", () => {
   beforeEach(() => {
     state.currentSentenceId = null;
     state.currentWordIndex = null;
+    state.currentChunkId = null;
     readerState.chunks = [];
     readerState.focusMode = false;
     readerState.recenterNonce = 0;
+    readerState.followingPlayback = true;
     player.seekToSentence.mockClear();
     player.wordsForChunk = () => undefined;
     container = document.createElement("div");
@@ -115,6 +120,33 @@ describe("TextView DOM behavior", () => {
     expect(player.seekToSentence).toHaveBeenCalledWith("c1-b1-s");
   });
 
+  it("clicking a word seeks with the clicked char offset and follows", async () => {
+    await render();
+    const el = container.querySelector<HTMLElement>('[data-sentence-id="c1-b1-s"]')!;
+    const doc = document as unknown as { caretPositionFromPoint?: unknown };
+    doc.caretPositionFromPoint = () => ({ offsetNode: el.firstChild, offset: 9 });
+    readerState.followingPlayback = false;
+    try {
+      act(() => el.click());
+    } finally {
+      delete doc.caretPositionFromPoint;
+    }
+    // block c1-b1 starts at global offset 21 ("Sentence c1-b0 here." + 1)
+    expect(player.seekToSentence).toHaveBeenCalledWith("c1-b1-s", 30);
+    expect(readerState.followingPlayback).toBe(true);
+  });
+
+  it("ignores a click that ends a text selection", async () => {
+    await render();
+    const el = container.querySelector<HTMLElement>('[data-sentence-id="c1-b1-s"]')!;
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    window.getSelection()!.addRange(range);
+    act(() => el.click());
+    window.getSelection()!.removeAllRanges();
+    expect(player.seekToSentence).not.toHaveBeenCalled();
+  });
+
   it("gives only the active sentence the current-sentence class, and moves it", async () => {
     state.currentSentenceId = "c1-b0-s";
     await render();
@@ -139,9 +171,43 @@ describe("TextView DOM behavior", () => {
     ];
     state.currentSentenceId = "c1-b0-s";
     state.currentWordIndex = 1;
+    state.currentChunkId = "ch0";
     await render();
     expect(container.querySelectorAll(".word").length).toBe(2);
     expect(container.querySelector(".current-word")?.textContent).toBe("c1-b0");
+  });
+
+  it("multi-chunk sentence: highlights the PLAYING chunk's word, not the first chunk's", async () => {
+    const b = text.blocks[0]; // "Sentence c1-b0 here." (one sentence)
+    const mk = (id: string, i: number, cs: number, ce: number) =>
+      ({
+        id, index: i, chapter_id: "c1", block_id: b.id, sentence_ids: ["c1-b0-s"],
+        char_start: cs, char_end: ce, text: b.text.slice(cs - b.char_start, ce - b.char_start),
+        normalized_text: "", text_hash: "h", gap_before_ms: 0, is_heading: false,
+      }) as Chunk;
+    const k1 = mk("k1", 0, b.char_start, b.char_start + 9); // "Sentence "
+    const k2 = mk("k2", 1, b.char_start + 9, b.char_end); // "c1-b0 here."
+    readerState.chunks = [k1, k2];
+    const words: Record<string, unknown[]> = {
+      k1: [{ w: "Sentence", s: 0, e: 1, char_start: 0, char_end: 8 }],
+      k2: [
+        { w: "c1-b0", s: 0, e: 1, char_start: 0, char_end: 5 },
+        { w: "here", s: 1, e: 2, char_start: 6, char_end: 10 },
+      ],
+    };
+    player.wordsForChunk = (id) => words[id];
+    state.currentSentenceId = "c1-b0-s";
+    state.currentChunkId = "k2";
+    state.currentWordIndex = 1;
+    await render();
+    const cur = container.querySelectorAll(".current-word");
+    expect(cur.length).toBe(1);
+    expect(cur[0].textContent).toBe("here");
+    // Same index in the OTHER chunk must not light up.
+    state.currentChunkId = "k1";
+    state.currentWordIndex = 0;
+    await render();
+    expect(container.querySelector(".current-word")?.textContent).toBe("Sentence");
   });
 
   it("auto-scrolls the ACTIVE sentence's element into view, following playback", async () => {

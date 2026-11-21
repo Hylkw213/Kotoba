@@ -101,9 +101,11 @@ function makeFixture(id: string, prefix: string, savedSentence: string | null): 
     total_words: 3,
     library_book_id: null,
     has_cover: false,
+    cover_version: null,
     reading_progress: null,
     last_active_at: null,
     background_synthesis: false,
+    audio_mode: "save",
     finished: false,
     deleted_at: null,
   };

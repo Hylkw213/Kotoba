@@ -61,9 +61,11 @@ function testDoc(overrides: Partial<Document> = {}): Document {
     total_words: null,
     library_book_id: null,
     has_cover: false,
+    cover_version: null,
     reading_progress: null,
     last_active_at: null,
     background_synthesis: false,
+    audio_mode: "save",
     finished: false,
     deleted_at: null,
     ...overrides,
@@ -232,7 +234,7 @@ describe("GenerationPanel", () => {
       render();
       expect(container.querySelector(".generation-now-title")?.textContent).toBe("Book A");
       expect(container.querySelector(".progress-bar-label")?.textContent).toBe(
-        "1,203 / 6,941 chunks · 17% · ~2h 40m left",
+        "1,203 of 6,941 chunks · about 2h 40m left",
       );
     });
 

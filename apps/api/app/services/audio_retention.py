@@ -141,6 +141,55 @@ async def delete_doc_audio(app: FastAPI, doc_id: str) -> None:
     audio_store._SIDECAR_FIELD_CACHE.clear()
 
 
+async def purge_stream_docs(app: FastAPI, *, except_doc_id: str | None = None) -> list[str]:
+    """Per-book 'stream' audio mode (ADR 0033): deletes the synthesized
+    audio (every engine/voice/speed) of each 'stream' document that is not
+    playing, not `except_doc_id`, and not mid-export. Called when another
+    book becomes the playing one, at startup and from the hourly cleanup.
+    Never raises."""
+    deleted: list[str] = []
+    db = app.state.db
+    try:
+        cur = await db.execute(
+            "SELECT id FROM documents WHERE audio_mode = 'stream' AND deleted_at IS NULL"
+        )
+        ids = [r["id"] for r in await cur.fetchall()]
+    except Exception:  # noqa: BLE001
+        _log.warning("stream purge: listing failed", exc_info=True)
+        return deleted
+    for doc_id in ids:
+        if doc_id == except_doc_id:
+            continue
+        try:
+            if await _busy_reason(app, doc_id) is not None:
+                continue
+            if not await asyncio.to_thread(_has_audio_files, get_docs_dir() / doc_id / "audio"):
+                continue
+            await delete_doc_audio(app, doc_id)
+            await db.execute("UPDATE documents SET audio_last_used_at = NULL WHERE id = ?", (doc_id,))
+            await db.commit()
+            _last_bump.pop(doc_id, None)
+            deleted.append(doc_id)
+        except Exception:  # noqa: BLE001
+            _log.warning("stream purge failed for %r", doc_id, exc_info=True)
+    if deleted:
+        await notify_storage_changed(app, "stream-purge")
+    return deleted
+
+
+_purge_tasks: set[asyncio.Task] = set()
+
+
+def schedule_stream_purge(app: FastAPI, except_doc_id: str | None = None) -> None:
+    """Fire-and-forget `purge_stream_docs` (needs a running loop)."""
+    try:
+        task = asyncio.get_running_loop().create_task(purge_stream_docs(app, except_doc_id=except_doc_id))
+    except RuntimeError:
+        return
+    _purge_tasks.add(task)
+    task.add_done_callback(_purge_tasks.discard)
+
+
 async def notify_storage_changed(app: FastAPI, reason: str, doc_id: str | None = None) -> None:
     data: dict[str, Any] = {"reason": reason}
     if doc_id:
@@ -198,6 +247,7 @@ async def cleanup_loop(app: FastAPI) -> None:
     await asyncio.sleep(CLEANUP_STARTUP_DELAY_S)
     while True:
         try:
+            await purge_stream_docs(app)
             result = await cleanup_expired(app)
             if result.deleted or result.errors:
                 _log.info(

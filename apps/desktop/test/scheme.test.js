@@ -307,3 +307,139 @@ test("handleRequest: devServer unreachable gives a 502", async () => {
   const res = await scheme.handleRequest(new Request("kotoba://app/"), { socketPath: "/s", token: "t", distDir: "/d", devServer: "http://127.0.0.1:5173", httpRequest });
   assert.equal(res.status, 502);
 });
+
+// --- cover cache -------------------------------------------------------
+
+const PNG = Buffer.from("89504e470d0a1a0a0000", "hex");
+
+function coverApi(hits, { type = "image/png", status = 200, body = PNG } = {}) {
+  return (req, res) => {
+    hits.push(req.url);
+    res.writeHead(status, { "content-type": type, "cache-control": "public, max-age=3600" }).end(body);
+  };
+}
+
+test("cover cache: versioned miss proxies and caches, hit is served without the api", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kt-cov-"));
+  const hits = [];
+  const cache = scheme.createCoverCache({ dir });
+  await withServer(coverApi(hits), async (socketPath) => {
+    const opts = { socketPath, token: "t", distDir: makeDist(), coverCache: cache };
+    const a = await scheme.handleRequest(new Request("kotoba://app/api/docs/d1/cover?v=5"), opts);
+    assert.equal(a.status, 200);
+    assert.equal(a.headers.get("cache-control"), "public, max-age=31536000, immutable");
+    assert.deepEqual(Buffer.from(await a.arrayBuffer()), PNG);
+    assert.deepEqual(fs.readdirSync(dir), ["d1-5.png"]);
+    const b = await scheme.handleRequest(new Request("kotoba://app/api/docs/d1/cover?v=5"), opts);
+    assert.equal(b.headers.get("content-type"), "image/png");
+    assert.deepEqual(Buffer.from(await b.arrayBuffer()), PNG);
+    assert.equal(hits.length, 1);
+    // A fresh cache object (new launch) still hits the disk file.
+    const c = await scheme.handleRequest(new Request("kotoba://app/api/docs/d1/cover?v=5"), { ...opts, coverCache: scheme.createCoverCache({ dir }) });
+    assert.equal(c.status, 200);
+    assert.equal(hits.length, 1);
+  });
+});
+
+test("cover cache: new version prunes the old file; unversioned and non-200 are not cached", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kt-cov-"));
+  const hits = [];
+  const cache = scheme.createCoverCache({ dir });
+  await withServer(coverApi(hits), async (socketPath) => {
+    const opts = { socketPath, token: "t", distDir: makeDist(), coverCache: cache };
+    await (await scheme.handleRequest(new Request("kotoba://app/api/docs/d1/cover?v=5"), opts)).arrayBuffer();
+    await (await scheme.handleRequest(new Request("kotoba://app/api/docs/d2/cover?v=1"), opts)).arrayBuffer();
+    await (await scheme.handleRequest(new Request("kotoba://app/api/docs/d1/cover?v=6"), opts)).arrayBuffer();
+    assert.deepEqual(fs.readdirSync(dir).sort(), ["d1-6.png", "d2-1.png"]);
+    const plain = await scheme.handleRequest(new Request("kotoba://app/api/docs/d3/cover"), opts);
+    assert.equal(plain.headers.get("cache-control"), "public, max-age=3600");
+    await plain.arrayBuffer();
+    assert.equal(fs.readdirSync(dir).length, 2);
+  });
+  const hits2 = [];
+  const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), "kt-cov-"));
+  await withServer(coverApi(hits2, { status: 404, type: "application/json", body: Buffer.from("{}") }), async (socketPath) => {
+    const res = await scheme.handleRequest(new Request("kotoba://app/api/docs/d1/cover?v=5"), { socketPath, distDir: makeDist(), coverCache: scheme.createCoverCache({ dir: dir2 }) });
+    assert.equal(res.status, 404);
+    await res.arrayBuffer();
+    assert.equal(fs.existsSync(dir2) ? fs.readdirSync(dir2).length : 0, 0);
+  });
+});
+
+test("cover cache: bodies over the size limit are served but not stored; memory LRU evicts", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kt-cov-"));
+  const big = Buffer.alloc(100, 1);
+  const cache = scheme.createCoverCache({ dir, maxBytes: 50 });
+  await cache.put("x", "1", "image/png", big);
+  assert.deepEqual(fs.readdirSync(dir), []);
+  const lru = scheme.createCoverCache({ dir, memBytes: 25 });
+  await lru.put("a", "1", "image/png", Buffer.alloc(20, 1));
+  await lru.put("b", "1", "image/png", Buffer.alloc(20, 2));
+  fs.rmSync(path.join(dir, "a-1.png")); // gone from disk and (evicted) from memory
+  assert.equal(await lru.get("a", "1"), null);
+  assert.ok(await lru.get("b", "1"));
+});
+
+// --- upstream failure modes (the renderer's fetch must always settle) ---
+
+test("proxyToSocket: upstream closing before any response gives a 502", async () => {
+  const { EventEmitter } = require("node:events");
+  const httpRequest = () => {
+    const req = new EventEmitter();
+    req.end = () => setImmediate(() => req.emit("close"));
+    req.destroy = () => {};
+    return req;
+  };
+  const res = await scheme.handleRequest(new Request("kotoba://app/api/docs/x"), { socketPath: "/s", token: "t", distDir: "/d", httpRequest });
+  assert.equal(res.status, 502);
+  assert.match(await res.text(), /closed before a response/);
+});
+
+test("proxyToSocket: a response aborted mid-body errors the body stream", async () => {
+  const { EventEmitter } = require("node:events");
+  const { Readable } = require("node:stream");
+  const httpRequest = () => {
+    const req = new EventEmitter();
+    req.destroy = () => {};
+    req.end = () => {
+      const res = new Readable({ read() {} });
+      res.statusCode = 200;
+      res.statusMessage = "OK";
+      res.headers = { "content-type": "application/json" };
+      res.complete = false;
+      setImmediate(() => {
+        req.emit("response", res);
+        res.push(Buffer.from('{"a":'));
+        setImmediate(() => res.emit("aborted"));
+      });
+    };
+    return req;
+  };
+  const res = await scheme.handleRequest(new Request("kotoba://app/api/docs/x"), { socketPath: "/s", token: "t", distDir: "/d", httpRequest });
+  assert.equal(res.status, 200);
+  await assert.rejects(res.text());
+});
+
+test("proxyToSocket: a healthy response is unaffected by the close handler", async () => {
+  const { EventEmitter } = require("node:events");
+  const { Readable } = require("node:stream");
+  const httpRequest = () => {
+    const req = new EventEmitter();
+    req.destroy = () => {};
+    req.end = () => {
+      const res = Readable.from([Buffer.from("ok")]);
+      res.statusCode = 200;
+      res.statusMessage = "OK";
+      res.headers = {};
+      res.complete = true;
+      setImmediate(() => {
+        req.emit("response", res);
+        res.on("end", () => req.emit("close"));
+      });
+    };
+    return req;
+  };
+  const res = await scheme.handleRequest(new Request("kotoba://app/api/docs/x"), { socketPath: "/s", token: "t", distDir: "/d", httpRequest });
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), "ok");
+});

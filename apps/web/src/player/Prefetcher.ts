@@ -283,10 +283,25 @@ export class Prefetcher {
    * from a seek) — jump the queue for it, and remember it as "explicitly
    * requested" so `_flushDeliverable` delivers it as soon as it decodes
    * even if its block is currently skipped (see that method). */
-  requestChunk(chunkId: string): void {
+  requestChunk(chunkId: string, opts?: { force?: boolean }): void {
     if (this.destroyed) return;
     this.explicitlyRequested.add(chunkId);
     if (!this.armed) return;
+    if (opts?.force && !this.decoded.has(chunkId)) {
+      // Stall recovery: whatever state this chunk is stuck in (given up on,
+      // backing off, a fetch that never settled), start over right now.
+      const timer = this.retryTimers.get(chunkId);
+      if (timer !== undefined) {
+        this.clearTimeoutImpl(timer);
+        this.retryTimers.delete(chunkId);
+      }
+      this.failed.delete(chunkId);
+      this.failedRetryDelayS.delete(chunkId);
+      this.inFlight.delete(chunkId);
+      this._fetchAndDecode(chunkId);
+      this._maybeSendPriority([chunkId]);
+      return;
+    }
     this._ensureFetching(chunkId);
     this._maybeSendPriority([chunkId]);
   }
@@ -304,6 +319,19 @@ export class Prefetcher {
       this.retryTimers.delete(chunkId);
     }
     if (this.failed.delete(chunkId)) this.failedRetryDelayS.delete(chunkId);
+    if (this.decoded.has(chunkId) && this.pendingDelivery.has(chunkId)) {
+      // The server (re)produced this chunk's audio AFTER we fetched it but
+      // BEFORE it was handed to the engine (e.g. a pronunciation-version
+      // bump deleted and regenerated it while we were listening). What we
+      // hold is stale -- its words/duration no longer match what the server
+      // now serves -- so drop it and fetch the new files. Only safe while
+      // the payload is still undelivered: the in-order anchor hasn't passed
+      // it, so the refetch will flow through `_flushDeliverable` normally.
+      // (A chunk already delivered stays as-is: the engine's buffer and the
+      // cached words are at least consistent with each other.)
+      this.pendingDelivery.delete(chunkId);
+      this.decoded.delete(chunkId);
+    }
     if (!this.decoded.has(chunkId)) {
       this._fetchAndDecode(chunkId);
     }

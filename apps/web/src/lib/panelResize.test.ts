@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  CHAPTER_NAV_SIZE,
   SIDEBAR_SIZE,
   clampDividerWidth,
   loadStoredWidth,
@@ -30,7 +29,7 @@ describe("clampDividerWidth", () => {
   });
 
   it("never goes negative even for absurd containers", () => {
-    expect(clampDividerWidth(100, -10_000, CHAPTER_NAV_SIZE, 10)).toBeGreaterThanOrEqual(0);
+    expect(clampDividerWidth(100, -10_000, SIDEBAR_SIZE, 10)).toBeGreaterThanOrEqual(0);
   });
 });
 
@@ -67,7 +66,7 @@ describe("loadStoredWidth", () => {
     vi.spyOn(window.localStorage, "getItem").mockImplementation(() => {
       throw new Error("storage disabled");
     });
-    expect(loadStoredWidth("k", CHAPTER_NAV_SIZE)).toBe(CHAPTER_NAV_SIZE.initial);
+    expect(loadStoredWidth("k", SIDEBAR_SIZE)).toBe(SIDEBAR_SIZE.initial);
   });
 });
 

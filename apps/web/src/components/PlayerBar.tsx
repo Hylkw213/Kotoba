@@ -524,6 +524,11 @@ export function PlayerBar({
   const doc = useReaderStore((s) => s.currentDoc);
   const skipCredits = useReaderStore((s) => s.settings?.skip_credits ?? true);
   const text = useReaderStore((s) => s.text);
+  const extraction = useReaderStore((s) => s.extraction);
+  const openError = useReaderStore((s) => s.openError);
+  const openingDoc = useReaderStore((s) =>
+    s.currentDocId ? (s.documents.find((d) => d.id === s.currentDocId) ?? null) : null,
+  );
   const chunks = useReaderStore((s) => s.chunks);
   const currentChapterId = useReaderStore((s) => s.currentChapterId);
   const engines = useReaderStore((s) => s.engines);
@@ -638,33 +643,89 @@ export function PlayerBar({
   const hasNoReadableText = doc?.status === "ready" && !!text && chunks.length === 0;
 
   if (!doc || hasNoReadableText || !player.isReady) {
+    // The book being opened: `currentDoc` is nulled while a document loads,
+    // so fall back to its row in the documents list.
+    const shown = doc ?? openingDoc;
+    const failed = shown?.status === "failed";
+    const extracting = !!shown && shown.status !== "ready" && !failed;
+    const pct = extraction?.pct ?? shown?.extract_pct ?? null;
+    const subText = hasNoReadableText
+      ? NO_TEXT_LABEL
+      : openError
+        ? "Couldn\u2019t load"
+        : failed
+        ? "Extraction failed"
+        : extracting && pct != null
+          ? `Preparing text\u2026 ${Math.round(pct)}%`
+          : extracting
+            ? "Preparing text\u2026"
+            : null;
+    const busyTitle = shown?.title ?? "document";
     return (
-      <div className="player-bar player-bar-placeholder">
-        <div className="player-bar-now">
-          <div className="player-bar-cover" aria-hidden="true">
-            <div className="library-item-cover library-item-cover-placeholder" />
-          </div>
-          <div className="player-bar-meta">
-            <span className="player-bar-title">{doc?.title ?? "Nothing playing"}</span>
-            <span className="player-bar-sub" role="status">
-              {!doc
-                ? "Loading\u2026"
-                : hasNoReadableText
-                  ? NO_TEXT_LABEL
-                  : doc.status === "extracting"
-                    ? "Extracting\u2026"
-                    : "Loading\u2026"}
-            </span>
+      <div className="player-bar player-bar-placeholder" aria-busy={shown && !failed && !hasNoReadableText && !openError ? true : undefined}>
+        <div className="player-bar-left">
+          <div className="player-bar-now">
+            <div className="player-bar-cover">
+              {shown ? (
+                <CoverThumb src={docCoverUrl(shown.id, shown.cover_version)} hasCover={shown.has_cover} />
+              ) : (
+                <div className="library-item-cover library-item-cover-placeholder" aria-hidden="true" />
+              )}
+            </div>
+            <div className="player-bar-meta">
+              <span className="player-bar-title" title={shown?.title}>
+                {shown?.title ?? "Nothing playing"}
+              </span>
+              {subText ? (
+                <span className="player-bar-sub" role="status">
+                  {subText}
+                </span>
+              ) : shown ? (
+                <>
+                  <span className="skeleton skeleton-line player-bar-sub-skeleton" aria-hidden="true" />
+                  <span className="visually-hidden" role="status">
+                    {`Loading ${busyTitle}\u2026`}
+                  </span>
+                </>
+              ) : null}
+            </div>
           </div>
         </div>
         <div className="player-bar-center">
           <div className="player-bar-transport">
+            <button type="button" className="player-bar-icon" disabled aria-label="Previous chapter">
+              <PrevChapterGlyph />
+            </button>
+            <button type="button" className="player-bar-icon" disabled aria-label="Back one sentence">
+              <SentenceBackGlyph />
+            </button>
             <button type="button" className="player-bar-toggle" disabled aria-label="Play">
               <PlayGlyph size={16} />
             </button>
+            <button type="button" className="player-bar-icon" disabled aria-label="Forward one sentence">
+              <SentenceForwardGlyph />
+            </button>
+            <button type="button" className="player-bar-icon" disabled aria-label="Next chapter">
+              <NextChapterGlyph />
+            </button>
+          </div>
+          <div className="player-bar-progress" aria-hidden="true">
+            <span className="player-bar-time player-bar-time-elapsed">--:--</span>
+            <div className="player-bar-scrub" />
+            <span className="player-bar-time player-bar-time-remaining">--:--</span>
           </div>
         </div>
-        <div className="player-bar-actions" />
+        <div className="player-bar-actions player-bar-actions-disabled">
+          <select className="player-bar-speed" aria-label="Playback speed" disabled value={1}>
+            <option value={1}>{"1.0\u00d7"}</option>
+          </select>
+          <button type="button" className="player-bar-icon" disabled aria-label="More playback options">
+            <MoreGlyph />
+          </button>
+          <div inert>
+            <VolumeControl volume={volume} onChange={() => {}} />
+          </div>
+        </div>
       </div>
     );
   }
@@ -741,7 +802,7 @@ export function PlayerBar({
         const nowContent = (
           <>
             <div className="player-bar-cover">
-              <CoverThumb src={docCoverUrl(doc.id)} hasCover={doc.has_cover} />
+              <CoverThumb src={docCoverUrl(doc.id, doc.cover_version)} hasCover={doc.has_cover} />
             </div>
             <div className="player-bar-meta">
               <span className="player-bar-title" title={doc.title}>

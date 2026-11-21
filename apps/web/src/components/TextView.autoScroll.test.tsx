@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DocumentText } from "../api/types";
-import { RESUME_FOLLOWING_IDLE_MS, TextView } from "./TextView";
+import { TextView } from "./TextView";
 
 // `vi.hoisted` so `state` exists before the hoisted `vi.mock` factories run;
 // tests mutate it directly and re-render to simulate the audio store
@@ -11,7 +11,13 @@ const state = vi.hoisted(() => ({
   currentSentenceId: null as string | null,
   currentWordIndex: null as number | null,
 }));
-const readerState = vi.hoisted(() => ({ chunks: [] as unknown[], focusMode: false, recenterNonce: 0 }));
+const readerState = vi.hoisted(() => ({ chunks: [] as unknown[], focusMode: false,
+  recenterNonce: 0,
+  followingPlayback: true,
+  setFollowingPlayback: (on: boolean) => {
+    readerState.followingPlayback = on;
+  },
+}));
 
 vi.mock("../store/audio", () => ({
   useAudioStore: (selector: (s: typeof state) => unknown) => selector(state),
@@ -73,6 +79,7 @@ describe("TextView auto-scroll-to-follow (Spotify synced-lyrics style)", () => {
     state.currentWordIndex = null;
     readerState.focusMode = false;
     readerState.recenterNonce = 0;
+    readerState.followingPlayback = true;
     // TextView locates its scroll container via `document.querySelector(
     // ".reader-column-wrap")` (the real one is a Reader.tsx-owned parent
     // div it doesn't render itself) -- give it one here.
@@ -120,63 +127,45 @@ describe("TextView auto-scroll-to-follow (Spotify synced-lyrics style)", () => {
     expect(scrollSpy).toHaveBeenCalledWith(expect.objectContaining({ block: "center", behavior: "smooth" }));
   });
 
-  it("stops following after a manual wheel scroll, then catches back up once idle", async () => {
+  it("stops following after a manual wheel scroll, and never resumes on its own", async () => {
     state.currentSentenceId = "s1";
     await act(async () => {
       root.render(<TextView text={makeText()} chapterId="c1" />);
     });
     scrollSpy.mockClear();
 
-    // The user scrolls the reader themselves.
     act(() => {
       container.dispatchEvent(new Event("wheel", { bubbles: true }));
     });
+    expect(readerState.followingPlayback).toBe(false);
 
-    // Playback advances to the next sentence while the user is still
-    // reading elsewhere -- must NOT fight them by scrolling.
     state.currentSentenceId = "s2";
     await act(async () => {
       root.render(<TextView text={makeText()} chapterId="c1" />);
     });
     expect(scrollSpy).not.toHaveBeenCalled();
 
-    // Once the user has been idle for the resume window, following
-    // catches back up to the (still current) sentence on its own.
+    // No idle timer any more: a long wait changes nothing.
     await act(async () => {
-      vi.advanceTimersByTime(RESUME_FOLLOWING_IDLE_MS + 100);
+      vi.advanceTimersByTime(60_000);
     });
-    expect(scrollSpy).toHaveBeenCalledWith(expect.objectContaining({ block: "center", behavior: "smooth" }));
+    expect(scrollSpy).not.toHaveBeenCalled();
+    expect(readerState.followingPlayback).toBe(false);
   });
 
-  it("a fresh wheel scroll before the idle window elapses pushes the resume out further", async () => {
+  it("stops following on scrolling keys, but not on other keys", async () => {
     state.currentSentenceId = "s1";
     await act(async () => {
       root.render(<TextView text={makeText()} chapterId="c1" />);
     });
     act(() => {
-      container.dispatchEvent(new Event("wheel", { bubbles: true }));
+      container.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
     });
-    scrollSpy.mockClear();
-
-    // Half the idle window elapses, then the user scrolls again.
-    await act(async () => {
-      vi.advanceTimersByTime(RESUME_FOLLOWING_IDLE_MS / 2);
-    });
+    expect(readerState.followingPlayback).toBe(true);
     act(() => {
-      container.dispatchEvent(new Event("wheel", { bubbles: true }));
+      container.dispatchEvent(new KeyboardEvent("keydown", { key: "PageDown", bubbles: true }));
     });
-
-    // The original timer's deadline has now passed, but the resume
-    // should NOT have fired yet -- it was pushed out by the second scroll.
-    await act(async () => {
-      vi.advanceTimersByTime(RESUME_FOLLOWING_IDLE_MS / 2 + 50);
-    });
-    expect(scrollSpy).not.toHaveBeenCalled();
-
-    await act(async () => {
-      vi.advanceTimersByTime(RESUME_FOLLOWING_IDLE_MS);
-    });
-    expect(scrollSpy).toHaveBeenCalledWith(expect.objectContaining({ block: "center", behavior: "smooth" }));
+    expect(readerState.followingPlayback).toBe(false);
   });
 
   it("resets following on a fresh chapter even if the previous chapter was paused", async () => {
@@ -265,8 +254,8 @@ describe("TextView auto-scroll-to-follow (Spotify synced-lyrics style)", () => {
       });
       expect(scrollSpy).toHaveBeenCalledWith(expect.objectContaining({ block: "center", behavior: "smooth" }));
 
-      // Following resumed, so ordinary playback follows again immediately
-      // -- without waiting out the rest of the manual-scroll pause.
+      // Following resumed, so ordinary playback follows again immediately.
+      expect(readerState.followingPlayback).toBe(true);
       scrollSpy.mockClear();
       state.currentSentenceId = "s2";
       await act(async () => {

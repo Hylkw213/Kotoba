@@ -162,7 +162,7 @@ export function ContinueRow({
             onClick={() => onSelect(doc.id)}
           >
             <div className="library-item-cover-wrap">
-              <CoverThumb src={api.docCoverUrl(doc.id)} hasCover={doc.has_cover} title={doc.title} />
+              <CoverThumb src={api.docCoverUrl(doc.id, doc.cover_version)} hasCover={doc.has_cover} title={doc.title} />
               <NowPlayingBadge docId={doc.id} />
             </div>
             <ReadingBar fraction={doc.reading_progress} />

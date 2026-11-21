@@ -381,6 +381,42 @@ export function IconClose({ className }: IconProps): React.ReactElement {
   );
 }
 
+/** Bulleted list (chapters). */
+export function IconChapters({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01" />
+    </Svg16>
+  );
+}
+
+/** Broadcast waves (audio mode "Stream": listen only, nothing kept). */
+export function IconAudioStream({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <path d="M8 8.01h.01M5.4 5.4a3.7 3.7 0 0 0 0 5.2M10.6 5.4a3.7 3.7 0 0 1 0 5.2M3.2 3.2a6.8 6.8 0 0 0 0 9.6M12.8 3.2a6.8 6.8 0 0 1 0 9.6" />
+    </Svg16>
+  );
+}
+
+/** Download into a tray (audio mode "Save": audio is kept). */
+export function IconAudioSave({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <path d="M8 2.5v7.5M5 7.3l3 2.9 3-2.9M2.5 10.5v3h11v-3" />
+    </Svg16>
+  );
+}
+
+/** Lightning bolt (audio mode "Full": generate the whole book). */
+export function IconAudioFull({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <path d="M9 1.8L3.8 9h3.6L7 14.2 12.2 7H8.6z" />
+    </Svg16>
+  );
+}
+
 /** Outward corners (enter focus mode). */
 export function IconExpand({ className }: IconProps): React.ReactElement {
   return (
@@ -468,5 +504,26 @@ export function IconChevronRight({ className }: IconProps): React.ReactElement {
     <Svg16 className={className} size={18}>
       <path d="M6 3l5 5-5 5" />
     </Svg16>
+  );
+}
+
+/** 16px crosshair ("locate") for the Back to current button. */
+export function IconLocate({ className }: IconProps): React.ReactElement {
+  return (
+    <svg
+      className={className}
+      width={16}
+      height={16}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.6}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="6" />
+      <path d="M12 2v4M12 18v4M2 12h4M18 12h4" />
+    </svg>
   );
 }

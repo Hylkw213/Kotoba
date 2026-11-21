@@ -238,8 +238,7 @@
   transform: scale(0.97);
 }
 
-.player-bar .player-bar-toggle:disabled,
-.player-bar-placeholder .player-bar-toggle {
+.player-bar .player-bar-toggle:disabled {
   /* disabled / nothing loaded: the whole button dims; glyph colours stay */
   background: var(--play-bg, #fff);
   color: var(--play-fg, #111);
@@ -608,8 +607,33 @@
 
 /* ---------- placeholder ---------- */
 
-.player-bar-placeholder .player-bar-title {
+/* Loading: the real layout at reduced strength, so nothing jumps when the
+ * book finishes opening. Play keeps its normal colours. */
+.player-bar-placeholder .player-bar-transport,
+.player-bar-placeholder .player-bar-progress,
+.player-bar-placeholder .player-bar-actions {
+  opacity: 0.4;
+}
+
+.player-bar-placeholder .player-bar-transport .player-bar-toggle:disabled {
+  opacity: 1;
+}
+
+.player-bar-placeholder .player-bar-icon:disabled,
+.player-bar-placeholder .player-bar-speed:disabled {
+  cursor: default;
+}
+
+.player-bar-placeholder .player-bar-sub {
   color: var(--pb-muted);
+}
+
+.player-bar-sub-skeleton {
+  display: block;
+  width: 120px;
+  height: 10px;
+  margin-top: 5px;
+  border-radius: 4px;
 }
 
 /* ---------- responsive ---------- */

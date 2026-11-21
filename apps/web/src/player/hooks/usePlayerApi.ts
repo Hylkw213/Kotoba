@@ -19,7 +19,7 @@ function createPlayerMethods(rt: PlayerRuntime): PlayerMethods {
     play: () => void play(rt),
     pause: () => pause(rt),
     toggle: () => toggle(rt),
-    seekToSentence: (id) => seekToSentence(rt, id),
+    seekToSentence: (id, charOffset) => seekToSentence(rt, id, charOffset),
     seekRelativeSentence: (dir) => seekRelativeSentence(rt, dir),
     nextChapter: () => chapterNav(rt, 1),
     prevChapter: () => chapterNav(rt, -1),

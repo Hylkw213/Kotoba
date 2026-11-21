@@ -109,9 +109,11 @@ function makeFixture(): { doc: Document; text: DocumentText; chunks: Chunk[] } {
     total_words: 2,
     library_book_id: null,
     has_cover: false,
+    cover_version: null,
     reading_progress: null,
     last_active_at: null,
     background_synthesis: false,
+    audio_mode: "save",
     finished: false,
     deleted_at: null,
   };

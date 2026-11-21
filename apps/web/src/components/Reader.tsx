@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   chapterSynthesisPercent,
   chapterSynthesisStatus,
@@ -11,37 +11,15 @@ import type {
   ChunkReadyEvent,
 } from "../api/types";
 import { TextView } from "./TextView";
-import { PlayerBar } from "./PlayerBar";
+import { RecenterButton } from "./RecenterButton";
+import { BannerSlot } from "./bannerSlot";
 import { KeyboardShortcuts } from "./KeyboardShortcuts";
 import { usePlayer } from "../player/PlayerContext";
-import { PanelDivider } from "./PanelDivider";
-import { CHAPTER_NAV_SIZE, CHAPTER_NAV_WIDTH_KEY, loadStoredWidth, storeWidth } from "../lib/panelResize";
 import { CoverThumb } from "./CoverThumb";
-import { IconCheck } from "./icons";
+import { IconCheck, IconChapters, IconClose, IconCollapse, IconExpand } from "./icons";
 import { docCoverUrl } from "../api/client";
-
-/** "Listen" (cover art, like an audiobook app's now-playing screen) vs
- * "Read & Listen" (the text with the sentence being read highlighted) --
- * a per-viewer preference, remembered across documents and reloads. */
-export type ListenMode = "listen" | "read";
-
-const LISTEN_MODE_KEY = "reader.listenMode";
-
-export function loadListenMode(): ListenMode {
-  try {
-    return localStorage.getItem(LISTEN_MODE_KEY) === "listen" ? "listen" : "read";
-  } catch {
-    return "read";
-  }
-}
-
-function storeListenMode(mode: ListenMode): void {
-  try {
-    localStorage.setItem(LISTEN_MODE_KEY, mode);
-  } catch {
-    // Private mode / blocked storage: the choice just won't survive a reload.
-  }
-}
+import { type ListenMode } from "../lib/listenMode";
+import { AudioModeButton, AudioModeCaption, useAudioModeToggle, type AudioModeToggle } from "./AudioModeButton";
 
 function ListenModeTabs({ mode, onChange }: { mode: ListenMode; onChange: (mode: ListenMode) => void }) {
   return (
@@ -67,6 +45,68 @@ function ListenModeTabs({ mode, onChange }: { mode: ListenMode; onChange: (mode:
   );
 }
 
+/** The reader's top bar: [nav toggle] book title | Listen / Read & Listen |
+ * focus + close. Present in every load state so closing is always possible. */
+function ReaderTopBar({
+  title,
+  leading,
+  mode,
+  onModeChange,
+  onClose,
+  chapters,
+  audioMode,
+}: {
+  title: string;
+  /** Per-book audio mode toggle (right of the title); absent while loading. */
+  audioMode?: AudioModeToggle | null;
+  leading?: ReactNode;
+  /** The Chapters button + popover, once the book's text is loaded. */
+  chapters?: ReactNode;
+  /** `null` while there is nothing to switch between (loading, failed...). */
+  mode: ListenMode | null;
+  onModeChange: (mode: ListenMode) => void;
+  onClose: () => void;
+}) {
+  const focusMode = useReaderStore((s) => s.focusMode);
+  const setFocusMode = useReaderStore((s) => s.setFocusMode);
+  return (
+    <header className="reader-topbar">
+      <div className="reader-topbar-start">
+        {leading}
+        <h1 className="reader-topbar-title" title={title}>
+          {title}
+        </h1>
+        {audioMode && <AudioModeButton toggle={audioMode} />}
+      </div>
+      <div className="reader-topbar-centre">
+        {mode && <ListenModeTabs mode={mode} onChange={onModeChange} />}
+      </div>
+      <div className="reader-topbar-end">
+        {chapters}
+        <button
+          type="button"
+          className="reader-icon-button reader-focus-button"
+          aria-label={focusMode ? "Leave focus mode" : "Focus mode: hide the sidebar"}
+          aria-pressed={focusMode}
+          title={focusMode ? "Leave focus mode (Esc)" : "Focus mode (f)"}
+          onClick={() => setFocusMode(!focusMode)}
+        >
+          {focusMode ? <IconCollapse /> : <IconExpand />}
+        </button>
+        <button
+          type="button"
+          className="reader-icon-button reader-close-button"
+          aria-label="Close document"
+          title="Close document"
+          onClick={onClose}
+        >
+          <IconClose />
+        </button>
+      </div>
+    </header>
+  );
+}
+
 /** Listen mode's now-playing view: big cover, book title, current chapter. */
 function ListenView({ docId, title, hasCover, chapterTitle }: {
   docId: string;
@@ -77,7 +117,7 @@ function ListenView({ docId, title, hasCover, chapterTitle }: {
   return (
     <div className="listen-view">
       <div className="listen-view-cover">
-        <CoverThumb src={docCoverUrl(docId)} hasCover={hasCover} />
+        <CoverThumb docId={docId} src={docCoverUrl(docId)} hasCover={hasCover} />
       </div>
       <div className="listen-view-title">{title}</div>
       {chapterTitle && <div className="listen-view-chapter">{chapterTitle}</div>}
@@ -116,13 +156,13 @@ export function extractionStageLabel(extraction: ExtractionProgress): string {
  * fire one request per chunk. */
 const SYNTHESIS_REFRESH_DEBOUNCE_MS = 2000;
 
-/** The chapter sidebar — a descendant of `PlayerProvider` (mounted in `App.tsx`)
- * so it can call `usePlayer().browseChapter`, which additionally tracks
- * "the user is browsing a chapter other than the one playing" (see
- * `chapterBrowsing.ts`) instead of just calling `setCurrentChapter`
- * directly, which would leave nothing to stop natural-playback sync from
- * immediately snapping the view back to the playing chapter. */
-function ChapterNav({
+/** The Chapters button in the top bar and its popover list. A descendant of
+ * `PlayerProvider` (mounted in `App.tsx`) so it can call
+ * `usePlayer().browseChapter`, which also tracks "the user is browsing a
+ * chapter other than the one playing" (see `chapterBrowsing.ts`) instead of
+ * just calling `setCurrentChapter`, which natural-playback sync would
+ * immediately snap back. */
+function ChaptersMenu({
   chapters,
   activeChapterId,
   chapterProgress,
@@ -135,42 +175,169 @@ function ChapterNav({
   chapterProgress: Record<string, ChapterSynthesisProgress>;
 }) {
   const player = usePlayer();
+  const text = useReaderStore((s) => s.text);
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  // Escape and outside-click close it.
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey, true);
+    };
+  }, [open]);
+
+  // On open: current chapter into view and focused.
+  useEffect(() => {
+    if (!open) return;
+    const cur = listRef.current?.querySelector<HTMLElement>(".chapters-menu-item.active");
+    cur?.scrollIntoView?.({ block: "center" });
+    (cur ?? listRef.current?.querySelector<HTMLElement>(".chapters-menu-item"))?.focus({ preventScroll: true });
+  }, [open]);
+
+  function onListKey(e: React.KeyboardEvent) {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const items = Array.from(listRef.current?.querySelectorAll<HTMLElement>(".chapters-menu-item") ?? []);
+    const i = items.indexOf(document.activeElement as HTMLElement);
+    const next = e.key === "ArrowDown" ? Math.min(items.length - 1, i + 1) : Math.max(0, i - 1);
+    e.preventDefault();
+    items[next]?.focus();
+  }
+
   return (
-    <nav className="chapter-nav" aria-label="Chapters">
-      <div className="chapter-nav-header">Chapters</div>
-      {chapters.map((ch) => {
-        const status = chapterSynthesisStatus(chapterProgress[ch.id]);
-        return (
-          <button
-            key={ch.id}
-            className={`chapter-nav-item${ch.id === activeChapterId ? " active" : ""}`}
-            onClick={() => player.browseChapter(ch.id)}
-            title={ch.title}
-          >
-            <span className="chapter-nav-item-title">{ch.title}</span>
-            {/* Meta column: generation status (no per-chapter duration is
-                available from the API). Empty when not generated. */}
-            {status === "done" && (
-              <span
-                className="chapter-nav-badge chapter-nav-badge-done"
-                title="Fully generated"
-                aria-label="Fully generated"
+    <div className="chapters-menu" ref={rootRef}>
+      <button
+        ref={triggerRef}
+        type="button"
+        className="reader-icon-button reader-chapters-button"
+        aria-label="Chapters"
+        title="Chapters"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <IconChapters />
+      </button>
+      {open && (
+        <div className="chapters-menu-popover" role="menu" aria-label="Chapters" ref={listRef} onKeyDown={onListKey}>
+          {chapters.map((ch) => {
+            const status = chapterSynthesisStatus(chapterProgress[ch.id]);
+            // Front matter etc. that the skip settings jump over while playing.
+            const ids = text?.chapters.find((c) => c.id === ch.id)?.block_ids ?? [];
+            const skipped = ids.length > 0 && ids.every((id) => player.isBlockSkipped(id));
+            const current = ch.id === activeChapterId;
+            return (
+              <button
+                key={ch.id}
+                type="button"
+                role="menuitem"
+                className={`chapters-menu-item${current ? " active" : ""}${skipped ? " skipped" : ""}`}
+                aria-current={current ? "true" : undefined}
+                onClick={() => {
+                  player.browseChapter(ch.id);
+                  setOpen(false);
+                  triggerRef.current?.focus();
+                }}
+                title={ch.title}
               >
-                <IconCheck />
-              </span>
+                <span className="chapters-menu-item-title">{ch.title}</span>
+                {status === "done" && (
+                  <span className="chapters-menu-badge chapters-menu-badge-done" title="Fully generated" aria-label="Fully generated">
+                    <IconCheck />
+                  </span>
+                )}
+                {skipped && status === "none" && (
+                  <span className="chapters-menu-badge" title="Skipped when listening">
+                    Skipped
+                  </span>
+                )}
+                {status === "partial" && (
+                  <span
+                    className="chapters-menu-badge chapters-menu-badge-partial"
+                    title={`${chapterSynthesisPercent(chapterProgress[ch.id])}% generated`}
+                  >
+                    {chapterSynthesisPercent(chapterProgress[ch.id])}%
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Loading placeholder for the reader body: the measure of the text column
+ * (or, in Listen mode, the cover) so nothing jumps when the book arrives. */
+function ReaderSkeleton({
+  title,
+  docId,
+  hasCover,
+  listenMode,
+  stage,
+}: {
+  title: string;
+  docId: string | null;
+  hasCover: boolean;
+  listenMode: ListenMode;
+  stage?: string | null;
+}) {
+  const busyLabel = title ? `Loading ${title}\u2026` : "Loading\u2026";
+  return (
+    <div className="reader" aria-busy="true">
+      <span className="visually-hidden" role="status">
+        {busyLabel}
+      </span>
+      <div className="reader-main">
+        {listenMode === "listen" ? (
+          <div className="listen-view" aria-hidden="true">
+            {docId && hasCover ? (
+              <div className="listen-view-cover">
+                <CoverThumb docId={docId} src={docCoverUrl(docId)} hasCover />
+              </div>
+            ) : (
+              <div className="skeleton listen-view-cover-skeleton" />
             )}
-            {status === "partial" && (
-              <span
-                className="chapter-nav-badge chapter-nav-badge-partial"
-                title={`${chapterSynthesisPercent(chapterProgress[ch.id])}% generated`}
-              >
-                {chapterSynthesisPercent(chapterProgress[ch.id])}%
-              </span>
-            )}
-          </button>
-        );
-      })}
-    </nav>
+            <div className="skeleton skeleton-line listen-view-title-skeleton" />
+            {stage && <div className="listen-view-chapter">{stage}</div>}
+          </div>
+        ) : (
+          <div className="reader-column-wrap" aria-hidden="true">
+            <div className="reader-column reader-skeleton">
+              <div className="skeleton skeleton-line reader-skeleton-title" />
+              {[0, 1, 2].map((p) => (
+                <div className="reader-skeleton-para" key={p}>
+                  {[0, 1, 2, 3].map((l) => (
+                    <div
+                      key={l}
+                      className="skeleton skeleton-line reader-skeleton-line"
+                      style={{ width: l === 3 ? "62%" : `${92 + ((p * 4 + l * 3) % 9)}%` }}
+                    />
+                  ))}
+                </div>
+              ))}
+              {stage && <div className="reader-skeleton-stage">{stage}</div>}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -197,25 +364,32 @@ function ListenOnlyBanner() {
   );
 }
 
-export function Reader() {
+export function Reader({
+  listenMode,
+  onListenModeChange,
+  onClose,
+  navToggle,
+}: {
+  listenMode: ListenMode;
+  onListenModeChange: (mode: ListenMode) => void;
+  onClose: () => void;
+  /** The "show navigation" button, rendered at the top bar's start while the nav is hidden. */
+  navToggle?: ReactNode;
+}) {
   const currentDoc = useReaderStore((s) => s.currentDoc);
   const text = useReaderStore((s) => s.text);
   const chunks = useReaderStore((s) => s.chunks);
   const docLoading = useReaderStore((s) => s.docLoading);
+  const openError = useReaderStore((s) => s.openError);
+  const openDocument = useReaderStore((s) => s.openDocument);
   const extraction = useReaderStore((s) => s.extraction);
   const currentChapterId = useReaderStore((s) => s.currentChapterId);
-  const focusMode = useReaderStore((s) => s.focusMode);
   const refreshSynthesisProgress = useReaderStore((s) => s.refreshSynthesisProgress);
-  const [listenMode, setListenMode] = useState<ListenMode>(loadListenMode);
 
-  // Resizable chapter-nav column — same localStorage persistence as the
-  // app sidebar (see lib/panelResize.ts and the App.tsx comment on the
-  // `flex: 0 1 <width>px` trick).
-  const readerRef = useRef<HTMLDivElement>(null);
-  const chapterRef = useRef<HTMLDivElement>(null);
-  const [chapterNavWidth, setChapterNavWidth] = useState(() =>
-    loadStoredWidth(CHAPTER_NAV_WIDTH_KEY, CHAPTER_NAV_SIZE),
-  );
+  const documents = useReaderStore((s) => s.documents);
+  const currentDocId = useReaderStore((s) => s.currentDocId);
+  // `currentDoc` is nulled while a document loads: the library row stands in.
+  const opening = currentDoc ?? documents.find((d) => d.id === currentDocId) ?? null;
 
   const docId = currentDoc?.id ?? null;
   const synthesisProgress = useReaderStore((s) => (docId ? s.synthesisProgress[docId] : undefined));
@@ -256,22 +430,75 @@ export function Reader() {
     return map;
   }, [synthesisProgress]);
 
+  const audioToggle = useAudioModeToggle(
+    currentDoc && currentDoc.status === "ready" && text ? currentDoc.id : null,
+    currentDoc?.audio_mode,
+  );
+
+  const frame = (mode: ListenMode | null, body: ReactNode, chapters?: ReactNode) => (
+    <div className="reader-shell">
+      <ReaderTopBar
+        chapters={chapters}
+        audioMode={audioToggle}
+        title={opening?.title ?? ""}
+        leading={navToggle}
+        mode={mode}
+        onModeChange={onListenModeChange}
+        onClose={onClose}
+      />
+      <div className="reader-banner">
+        <BannerSlot />
+      </div>
+      <AudioModeCaption caption={audioToggle?.caption ?? null} />
+      {body}
+    </div>
+  );
+
+  if (openError && currentDocId && (!currentDoc || !text)) {
+    return frame(
+      null,
+      <div className="reader-open-error" role="alert">
+        <h2>Couldn&apos;t open this book</h2>
+        <p>{openError}</p>
+        <div className="reader-open-error-actions">
+          <button type="button" className="reader-open-error-primary" onClick={() => void openDocument(currentDocId)}>
+            Try again
+          </button>
+          <button type="button" className="reader-open-error-secondary" onClick={onClose}>
+            Back to library
+          </button>
+        </div>
+      </div>,
+    );
+  }
+
   if (!currentDoc) {
-    return <div className="reader-empty">Loading…</div>;
+    // In-flight state (a failed open is handled above).
+    return frame(
+      listenMode,
+      <ReaderSkeleton
+        title={opening?.title ?? ""}
+        docId={opening?.id ?? null}
+        hasCover={!!opening?.has_cover}
+        listenMode={listenMode}
+      />,
+    );
   }
 
   if (currentDoc.status === "failed") {
-    return <div className="reader-error">Extraction failed: {currentDoc.error ?? "unknown error"}</div>;
+    return frame(null, <div className="reader-error">Extraction failed: {currentDoc.error ?? "unknown error"}</div>);
   }
 
   if (currentDoc.status !== "ready" || !text) {
-    return (
-      <div className="reader-empty">
-        <div>
-          <div>{docLoading ? "Loading…" : "Extracting…"}</div>
-          {extraction && <div className="extraction-banner">{extractionStageLabel(extraction)}</div>}
-        </div>
-      </div>
+    return frame(
+      listenMode,
+      <ReaderSkeleton
+        title={currentDoc.title}
+        docId={currentDoc.id}
+        hasCover={currentDoc.has_cover}
+        listenMode={listenMode}
+        stage={!docLoading && extraction ? extractionStageLabel(extraction) : null}
+      />,
     );
   }
 
@@ -281,70 +508,36 @@ export function Reader() {
   // `PlayerBar` stuck on "Loading…" forever, since it never sees chunks).
   // Say so plainly instead.
   if (chunks.length === 0) {
-    return (
-      <div className="reader">
-        <div className="reader-main">
-          <div className="reader-empty">No readable text in this document</div>
-          <PlayerBar />
-        </div>
-      </div>
-    );
+    return frame(null, <div className="reader-empty">No readable text in this document</div>);
   }
 
   const chapterId = currentChapterId ?? text.chapters[0]?.id;
 
   return (
     <>
-      <div className="reader" ref={readerRef}>
-        {/* Focus mode (store.focusMode, `f`): no chapter column or
-            divider -- App.tsx drops the library sidebar likewise. */}
-        {!focusMode && (
-        <div
-          ref={chapterRef}
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            flex: `0 1 ${chapterNavWidth}px`,
-            minWidth: 0,
-          }}
-        >
-          <ChapterNav chapters={text.chapters} activeChapterId={chapterId} chapterProgress={chapterProgress} />
-        </div>
-        )}
-        {!focusMode && (
-          <PanelDivider
-            panelRef={chapterRef}
-            containerRef={readerRef}
-            size={CHAPTER_NAV_SIZE}
-            onResize={setChapterNavWidth}
-            onDragEnd={(px) => storeWidth(CHAPTER_NAV_WIDTH_KEY, px)}
-          />
-        )}
-        <div className="reader-main">
-          {currentDoc.ephemeral && <ListenOnlyBanner />}
-          <ListenModeTabs
-            mode={listenMode}
-            onChange={(mode) => {
-              setListenMode(mode);
-              storeListenMode(mode);
-            }}
-          />
-          {listenMode === "listen" && (
-            <ListenView
-              docId={currentDoc.id}
-              title={currentDoc.title}
-              hasCover={currentDoc.has_cover}
-              chapterTitle={text.chapters.find((c) => c.id === chapterId)?.title}
-            />
-          )}
-          {/* Stays mounted (just hidden) in Listen mode, so switching back
-              lands on the highlighted sentence without a remount. */}
-          <div className="reader-column-wrap" hidden={listenMode === "listen"}>
-            {chapterId && <TextView text={text} chapterId={chapterId} docId={docId ?? undefined} />}
+      {frame(
+        listenMode,
+        <div className="reader">
+          <div className="reader-main">
+            {currentDoc.ephemeral && <ListenOnlyBanner />}
+            {listenMode === "listen" && (
+              <ListenView
+                docId={currentDoc.id}
+                title={currentDoc.title}
+                hasCover={currentDoc.has_cover}
+                chapterTitle={text.chapters.find((c) => c.id === chapterId)?.title}
+              />
+            )}
+            {/* Stays mounted (just hidden) in Listen mode, so switching back
+                lands on the highlighted sentence without a remount. */}
+            <div className="reader-column-wrap" hidden={listenMode === "listen"}>
+              {chapterId && <TextView text={text} chapterId={chapterId} docId={docId ?? undefined} />}
+            </div>
+            {listenMode !== "listen" && <RecenterButton text={text} chapterId={chapterId} />}
           </div>
-          <PlayerBar showRecenter={listenMode === "read"} />
-        </div>
-      </div>
+        </div>,
+        <ChaptersMenu chapters={text.chapters} activeChapterId={chapterId} chapterProgress={chapterProgress} />,
+      )}
       <KeyboardShortcuts />
     </>
   );

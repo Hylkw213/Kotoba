@@ -384,3 +384,24 @@ async def test_cover_ready_not_published_when_no_cover_found(client, data_dir, m
     names = [name for name, _ in _drain(global_sub)]
     assert "extract.done" in names, names
     assert "cover.ready" not in names, names
+
+
+async def test_cover_version_and_cache_headers(client):
+    doc_id = await _upload_outline(client)
+    await _poll_status(client, doc_id)
+    doc = await _poll_has_cover(client, doc_id)
+    assert isinstance(doc["cover_version"], int) and doc["cover_version"] > 0
+
+    plain = await client.get(f"/api/docs/{doc_id}/cover")
+    assert plain.headers["cache-control"] == "public, max-age=3600"
+    versioned = await client.get(f"/api/docs/{doc_id}/cover?v={doc['cover_version']}")
+    assert versioned.status_code == 200
+    assert versioned.headers["cache-control"] == "public, max-age=31536000, immutable"
+
+
+async def test_cover_version_null_without_cover(client, no_cover_extraction):
+    doc_id = await _upload_outline(client)
+    doc = await _poll_status(client, doc_id)
+    assert doc["cover_version"] is None
+    r = await client.get(f"/api/docs/{doc_id}/cover?v=1")
+    assert r.status_code == 404

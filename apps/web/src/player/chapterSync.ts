@@ -71,5 +71,6 @@ export function recenter(rt: PlayerRuntime): void {
   if (chapterId && chapterId !== reader.currentChapterId) {
     reader.setCurrentChapter(chapterId);
   }
+  reader.setFollowingPlayback(true);
   reader.requestRecenter();
 }

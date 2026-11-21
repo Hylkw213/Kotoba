@@ -93,19 +93,40 @@ async def enqueue(app: FastAPI, doc_id: str, position: int | None = None) -> Non
     else:
         queued.insert(max(position, 0), doc_id)
 
-    await db.execute("UPDATE documents SET background_synthesis = 1 WHERE id = ?", (doc_id,))
+    # Queued == per-book audio mode 'full' (ADR 0033).
+    await db.execute(
+        "UPDATE documents SET background_synthesis = 1, audio_mode = 'full' WHERE id = ?", (doc_id,)
+    )
     await _renormalize(db, queued)
     await db.commit()
 
     app.state.scheduler.retarget(doc_id)
 
 
-async def dequeue(app: FastAPI, doc_id: str) -> None:
+async def set_audio_mode(app: FastAPI, doc_id: str, mode: str) -> None:
+    """Applies a per-book audio mode (ADR 0033): 'full' enqueues (appending,
+    a no-op for a book already queued), 'stream'/'save' dequeue it if
+    queued and store the mode. Wakes the scheduler either way so the new
+    lookahead cap takes effect within one tick."""
+    db: aiosqlite.Connection = app.state.db
+    if mode == "full":
+        await enqueue(app, doc_id)
+    else:
+        await dequeue(app, doc_id)
+        await db.execute("UPDATE documents SET audio_mode = ? WHERE id = ?", (mode, doc_id))
+        await db.commit()
+        app.state.scheduler.retarget(doc_id)
+    app.state.scheduler.wake_all_engines()
+
+
+async def dequeue(app: FastAPI, doc_id: str, *, keep_mode: bool = False) -> None:
     """Turns off background synthesis for `doc_id`, clears its
     `queue_position`, and renormalizes everyone behind it. A no-op write
     (still commits, harmlessly) if `doc_id` wasn't queued to begin with --
     callers (the HTTP router, and `handle_doc_complete` below) don't need
-    to check first."""
+    to check first. A user-driven dequeue drops the book's audio mode from
+    'full' back to 'save' (ADR 0033); `keep_mode=True` (a book that
+    finished generating on its own) leaves it 'full'."""
     db: aiosqlite.Connection = app.state.db
     queued = await _queued_doc_ids(db)
     if doc_id in queued:
@@ -114,6 +135,10 @@ async def dequeue(app: FastAPI, doc_id: str) -> None:
     await db.execute(
         "UPDATE documents SET background_synthesis = 0, queue_position = NULL WHERE id = ?", (doc_id,)
     )
+    if not keep_mode:
+        await db.execute(
+            "UPDATE documents SET audio_mode = 'save' WHERE id = ? AND audio_mode = 'full'", (doc_id,)
+        )
     await _renormalize(db, queued)
     await db.commit()
 
@@ -304,5 +329,5 @@ async def handle_doc_complete(app: FastAPI, doc_id: str) -> None:
     panel then shows it as done via `audio_store.synthesis_summary`
     (through the normal library-card/reader progress bar), not via this
     queue at all."""
-    await dequeue(app, doc_id)
+    await dequeue(app, doc_id, keep_mode=True)
     await refresh_and_publish(app)

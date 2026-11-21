@@ -45,6 +45,9 @@ class Scheduler:
         # doc_id -> time.monotonic() of the last priority()/resume(): the
         # "currently playing" mark (see PLAYING_TTL_S).
         self._playing: dict[str, float] = {}
+        # Called with a doc id when it newly becomes the playing doc (see
+        # `add_activation_listener`).
+        self._activation_listeners: list[Callable[[str], None]] = []
         self._active_order: list[str] = []  # doc_ids, most-recently-touched first
         # doc_id -> the instance currently draining it as its claimed
         # document. The only cross-instance coordination; always empty for
@@ -147,9 +150,26 @@ class Scheduler:
             lst.insert(0, cid)
         if background and self.engines.gpu_mode == "full":
             return
-        self._playing[doc_id] = time.monotonic()
+        self._mark_playing(doc_id)
         self.touch(doc_id)
         self.retarget(doc_id)
+
+    def add_activation_listener(self, cb: Callable[[str], None]) -> None:
+        """`cb(doc_id)` fires (synchronously, inside the request) when a doc
+        newly becomes the playing doc -- it held no playing mark before.
+        Used to purge 'stream'-mode audio of the book that was left
+        (`audio_retention.purge_stream_docs`)."""
+        self._activation_listeners.append(cb)
+
+    def _mark_playing(self, doc_id: str) -> None:
+        newly = not self.is_playing(doc_id)
+        self._playing[doc_id] = time.monotonic()
+        if newly:
+            for cb in self._activation_listeners:
+                try:
+                    cb(doc_id)
+                except Exception:  # noqa: BLE001 - a listener must never break playback
+                    logger.warning("activation listener failed", exc_info=True)
 
     def pause(self, doc_id: str) -> None:
         """The client stopped playing `doc_id`: drop its playing mark. A doc
@@ -159,7 +179,7 @@ class Scheduler:
     def resume(self, doc_id: str) -> None:
         """The client started playing `doc_id`: mark it playing and wake its
         engine."""
-        self._playing[doc_id] = time.monotonic()
+        self._mark_playing(doc_id)
         self.touch(doc_id)
         self.retarget(doc_id)
 

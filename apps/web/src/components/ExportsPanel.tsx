@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useReaderStore } from "../store/reader";
 import * as api from "../api/client";
 import { docEventsUrl, subscribeToEvents } from "../api/sse";
 import { useJobProgress, type JobSnapshot } from "../player/useJobProgress";
 import { ProgressBar } from "./ProgressBar";
+import { CoverThumb } from "./CoverThumb";
 import { phoneBridge, type PhoneDeviceStatus } from "../lib/desktop";
 import type { Engine } from "../api/types";
 import type { ExportListItem, ProgressSnapshot } from "../api/exports";
@@ -204,12 +205,14 @@ function SendToPhone({ exportId, phones }: { exportId: string; phones: PhoneDevi
     <span className="exports-item-phone">
       <button
         type="button"
-        className="exports-item-download"
+        className="exports-icon-btn"
+        title="Send to phone"
         disabled={busy}
         aria-haspopup={phones.length > 1 ? "menu" : undefined}
         onClick={() => (phones.length === 1 ? void send(phones[0]) : setMenuOpen((o) => !o))}
       >
-        Send to phone
+        <IconPhone />
+        <span className="exports-sr">Send to phone</span>
       </button>
       {menuOpen && (
         <ul className="exports-item-phone-menu" role="menu">
@@ -494,40 +497,68 @@ function ExportItemRow({
   const displayProgress = item.status === "running" ? jobProgress : null;
   const [confirmingCancel, setConfirmingCancel] = useState(false);
 
+  const title = [(item.format ?? "?").toUpperCase(), relativeTime(item.created_at) || null]
+    .filter(Boolean)
+    .join(" · ");
+  const meta = [
+    settingsLabel || null,
+    item.status === "done" && !isDelivered(item) && item.size_bytes != null ? formatSize(item.size_bytes) : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const canDownload = item.status === "done" && !isDelivered(item) && !!item.download_url;
+
   return (
     <li className={`exports-item exports-item-${item.status}`}>
-      <div className="exports-item-row">
-        <span className={`exports-badge exports-badge-${item.format ?? "unknown"}`}>
-          {(item.format ?? "?").toUpperCase()}
-        </span>
-        <span className="exports-item-settings">{settingsLabel || "—"}</span>
-        <span className="exports-item-date">{relativeTime(item.created_at)}</span>
-        {confirmingId === item.job_id ? (
-          <span className="exports-item-confirm">
-            Delete?{" "}
+      <div className="exports-item-main">
+        <div className="exports-item-cover">
+          <CoverThumb docId={docId} src={api.docCoverUrl(docId)} hasCover />
+        </div>
+        <div className="exports-item-body">
+          <span className="exports-item-settings">{title}</span>
+          {meta && <span className="exports-item-meta">{meta}</span>}
+        </div>
+        <div className="exports-item-actions">
+          {canDownload && (
+            <a
+              className="exports-icon-btn"
+              href={item.download_url ?? undefined}
+              download
+              title="Download"
+              aria-label="Download"
+            >
+              <IconDownload />
+              <span className="exports-sr">Download</span>
+            </a>
+          )}
+          {canDownload && phones.length > 0 && <SendToPhone exportId={item.job_id} phones={phones} />}
+          {confirmingId === item.job_id ? (
+            <span className="exports-item-confirm">
+              Delete?
+              <button
+                type="button"
+                className="exports-item-confirm-yes"
+                disabled={deletingId === item.job_id}
+                onClick={onDeleteConfirm}
+              >
+                Yes
+              </button>
+              <button type="button" className="exports-item-confirm-no" onClick={onDeleteCancel}>
+                No
+              </button>
+            </span>
+          ) : (
             <button
               type="button"
-              className="exports-item-confirm-yes"
-              disabled={deletingId === item.job_id}
-              onClick={onDeleteConfirm}
+              className="exports-icon-btn exports-item-delete"
+              aria-label="Delete export"
+              title="Delete export"
+              onClick={onDeleteClick}
             >
-              Yes
+              <IconTrash />
             </button>
-            <button type="button" className="exports-item-confirm-no" onClick={onDeleteCancel}>
-              No
-            </button>
-          </span>
-        ) : (
-          <button
-            type="button"
-            className="exports-item-delete"
-            aria-label="Delete export"
-            title="Delete export"
-            onClick={onDeleteClick}
-          >
-            ×
-          </button>
-        )}
+          )}
+        </div>
       </div>
 
       {(item.status === "running" || item.status === "pending") && displayProgress && (
@@ -578,18 +609,6 @@ function ExportItemRow({
         </div>
       )}
 
-      {item.status === "done" && !isDelivered(item) && item.download_url && (
-        <div className="exports-item-done-row">
-          <span className="exports-item-size">
-            {item.size_bytes != null ? formatSize(item.size_bytes) : ""}
-          </span>
-          <a className="exports-item-download" href={item.download_url} download>
-            Download
-          </a>
-          {phones.length > 0 && <SendToPhone exportId={item.job_id} phones={phones} />}
-        </div>
-      )}
-
       {item.status === "missing" && !isDelivered(item) && (
         <div className="exports-item-error-row">
           <span className="exports-item-missing-label">File removed</span>
@@ -635,6 +654,41 @@ function ExportItemRow({
  * `routers/exports.py::start_export`), so a `1.0×` badge on every row
  * would just be noise -- only shown for older jobs from before that
  * change, whose recorded speed differs. */
+function Icon({ children }: { children: ReactNode }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="16"
+      height="16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {children}
+    </svg>
+  );
+}
+const IconDownload = () => (
+  <Icon>
+    <path d="M8 2.5v7.5M4.8 7.2L8 10.4l3.2-3.2M3 13h10" />
+  </Icon>
+);
+const IconPhone = () => (
+  <Icon>
+    <rect x="4.5" y="1.8" width="7" height="12.4" rx="1.6" />
+    <path d="M7 12h2" />
+  </Icon>
+);
+const IconTrash = () => (
+  <Icon>
+    <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M7 7v4M9 7v4" />
+  </Icon>
+);
+
 export function speedLabel(speed: number | null): string | null {
   if (speed == null || speed === 1.0) return null;
   return `${speed.toFixed(1)}×`;

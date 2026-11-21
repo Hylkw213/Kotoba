@@ -1,0 +1,155 @@
+"""backfill_normalization_fixes: fixes stored normalized_text, re-hashes, stales audio."""
+
+import hashlib
+import json
+
+from app.services import audio_store, extraction, pronunciation
+
+H = lambda s: hashlib.sha256(s.encode()).hexdigest()  # noqa: E731
+PH = pronunciation.chunk_hash
+
+
+def _chunk(cid, nt):
+    return {"id": cid, "index": 0, "text": nt, "normalized_text": nt, "text_hash": H(nt)}  # plain hash, as old extractions wrote it
+
+
+def _audio(doc_id, chunk):
+    d = audio_store.chunk_audio_dir(doc_id, "kokoro", "af", audio_store.BASE_SPEED)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{chunk['id']}.opus").write_bytes(b"opus")
+    (d / f"{chunk['id']}.json").write_text(json.dumps({"text_hash": chunk["text_hash"]}))
+
+
+async def test_backfill_normalization_fixes(client, data_dir):
+    db = client.app.state.db
+    doc_id = "doc-apos"
+    doc_dir = data_dir / "docs" / doc_id
+    doc_dir.mkdir(parents=True)
+    bad = _chunk("c0", "buy Nasserʼs body")
+    good = _chunk("c1", "Nothing odd here.")
+    quoted = _chunk("c2", "songs like \u02bbI Can\u2019t Look\u02bc, in A Cup")
+    (doc_dir / "chunks.json").write_text(json.dumps([bad, good, quoted]))
+    await db.execute(
+        "INSERT INTO documents (id, title, filename, status, created_at) "
+        "VALUES (?, 't', 't.epub', 'ready', '2024-01-01T00:00:00Z')", (doc_id,)
+    )
+    await db.commit()
+    old_bad_chunk = dict(bad)
+    _audio(doc_id, bad)
+    _audio(doc_id, good)
+
+    assert await extraction.backfill_normalization_fixes(db, data_dir / "docs") == 2
+
+    chunks = json.loads((doc_dir / "chunks.json").read_text())
+    assert chunks[0]["normalized_text"] == "buy Nasser’s body"
+    assert chunks[0]["text"] == "buy Nasserʼs body"  # displayed text untouched
+    assert chunks[0]["text_hash"] == PH("buy Nasser’s body")
+    assert chunks[1] == good
+    assert chunks[2]["normalized_text"] == "songs like \u2018I Can\u2019t Look\u2019, in A Cup"
+    assert chunks[2]["text_hash"] == PH(chunks[2]["normalized_text"])
+
+    # Old audio for the changed chunk is stale; the other chunk's is untouched.
+    args = (doc_id, "kokoro", "af", audio_store.BASE_SPEED)
+    assert audio_store.status(chunks[1], *args) == "ready"
+    assert audio_store.status(chunks[0], *args) == "pending"
+    assert not audio_store.opus_path(*args, "c0").exists()
+    assert audio_store.opus_path(*args, "c1").exists()
+    assert old_bad_chunk["text_hash"] != chunks[0]["text_hash"]
+
+    # Second run: no-op, file untouched.
+    before = (doc_dir / "chunks.json").read_text()
+    assert await extraction.backfill_normalization_fixes(db, data_dir / "docs") == 0
+    assert (doc_dir / "chunks.json").read_text() == before
+
+
+async def test_backfill_regnal_and_pronunciation_version(client, data_dir):
+    db = client.app.state.db
+    doc_id = "doc-regnal"
+    doc_dir = data_dir / "docs" / doc_id
+    doc_dir.mkdir(parents=True)
+    regnal = _chunk("r0", "Abbas II Hilmi ruled Egypt.")
+    name_only = _chunk("r1", "Then Abbas arrived in Cairo.")  # audio changes, text doesn't
+    plain = _chunk("r2", "The dog barked at the moon.")
+    war = _chunk("r3", "World War II ended; Chapter IV began. I went home.")
+    (doc_dir / "chunks.json").write_text(json.dumps([regnal, name_only, plain, war]))
+    await db.execute(
+        "INSERT INTO documents (id, title, filename, status, created_at) "
+        "VALUES (?, 't', 't.epub', 'ready', '2024-01-01T00:00:00Z')", (doc_id,)
+    )
+    await db.commit()
+    for c in (regnal, name_only, plain, war):
+        _audio(doc_id, c)
+
+    assert pronunciation.has_affected_name("Abbas arrived")
+    assert not pronunciation.has_affected_name("The dog barked at the moon.")
+    assert await extraction.backfill_normalization_fixes(db, data_dir / "docs") == 3
+
+    chunks = json.loads((doc_dir / "chunks.json").read_text())
+    assert chunks[0]["normalized_text"] == "Abbas the Second Hilmi ruled Egypt."
+    assert chunks[1]["normalized_text"] == name_only["normalized_text"]
+    assert chunks[1]["text_hash"] == PH(name_only["normalized_text"]) != H(name_only["normalized_text"])
+    assert chunks[2] == plain  # untouched: no name, no numeral -> audio kept
+    assert chunks[3]["normalized_text"] == "World War Two ended; Chapter Four began. I went home."
+
+    args = (doc_id, "kokoro", "af", audio_store.BASE_SPEED)
+    assert [audio_store.status(c, *args) for c in chunks] == ["pending", "pending", "ready", "pending"]
+
+    before = (doc_dir / "chunks.json").read_text()
+    assert await extraction.backfill_normalization_fixes(db, data_dir / "docs") == 0
+    assert (doc_dir / "chunks.json").read_text() == before
+
+
+def test_pronunciation_non_ascii_names():
+    from app.services import pronunciation as p
+
+    assert p._name_version("Then Abbas arrived") == 1  # ASCII list: generation 1, unchanged
+    assert p._name_version("President Erdoğan spoke.") == p.PRONUNCIATION_VERSION == 2
+    assert p._name_version("Öcalan was held.") == 2
+    assert p._name_version("Dinner at the café.") == 0  # not capitalised
+    assert p._name_version("The dog barked.") == 0
+    assert p.chunk_hash("Then Abbas arrived") == PH("Then Abbas arrived")
+    import hashlib
+
+    assert p.chunk_hash("Erdoğan") == hashlib.sha256("Erdoğan\0pron2".encode()).hexdigest()
+    assert p.chunk_hash("Abbas") == hashlib.sha256("Abbas\0pron1".encode()).hexdigest()
+
+
+async def test_backfill_dashes(client, data_dir):
+    db = client.app.state.db
+    doc_id = "doc-dash"
+    doc_dir = data_dir / "docs" / doc_id
+    doc_dir.mkdir(parents=True)
+
+    def old(cid, text, nt):
+        return {"id": cid, "index": 0, "text": text, "normalized_text": nt, "text_hash": H(nt)}
+
+    pic = old("d0", "reverse Sykes–Picot now", "reverse Sykes, Picot now")
+    yrs = old("d1", "from 1914–1918 war", "from nineteen fourteen, nineteen eighteen war")
+    spaced = old("d2", "peacemakers – from King", "peacemakers ,  from King")
+    plain = _chunk("d3", "Nothing odd here.")
+    (doc_dir / "chunks.json").write_text(json.dumps([pic, yrs, spaced, plain]))
+    await db.execute(
+        "INSERT INTO documents (id, title, filename, status, created_at) "
+        "VALUES (?, 't', 't.epub', 'ready', '2024-01-01T00:00:00Z')", (doc_id,)
+    )
+    await db.commit()
+    for c in (pic, spaced, plain):
+        _audio(doc_id, c)
+
+    # spaced: stored text already matches normalize(); only its hash is the old plain one
+    n = await extraction.backfill_normalization_fixes(db, data_dir / "docs")
+    chunks = json.loads((doc_dir / "chunks.json").read_text())
+    assert chunks[0]["normalized_text"] == "reverse Sykes-Picot now"
+    assert chunks[0]["text_hash"] == PH("reverse Sykes-Picot now")
+    assert chunks[0]["text"] == "reverse Sykes–Picot now"
+    assert chunks[1]["normalized_text"] == "from nineteen fourteen to nineteen eighteen war"
+    assert chunks[2]["normalized_text"] == "peacemakers ,  from King"
+    assert chunks[3] == plain
+    assert n >= 2
+    args = (doc_id, "kokoro", "af", audio_store.BASE_SPEED)
+    assert audio_store.status(chunks[0], *args) == "pending"
+    assert audio_store.status(chunks[3], *args) == "ready"
+
+    before = (doc_dir / "chunks.json").read_text()
+    assert await extraction.backfill_normalization_fixes(db, data_dir / "docs") == 0
+    assert (doc_dir / "chunks.json").read_text() == before

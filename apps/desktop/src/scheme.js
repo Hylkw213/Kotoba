@@ -111,11 +111,29 @@ function proxyToSocket(request, { socketPath, token, url, httpRequest = http.req
     const hasBody = request.body && request.method !== "GET" && request.method !== "HEAD";
     if (hasBody) headers["transfer-encoding"] = "chunked";
     const req = httpRequest({ socketPath, method: request.method, path: url.pathname + url.search, headers });
+    let responded = false;
     const fail = (err) => resolve(new Response(`Kotoba api unreachable: ${err.message}`, { status: 502, headers: { "content-type": "text/plain" } }));
     req.on("error", fail);
+    // The upstream socket closed before any response (api worker restarted):
+    // without this the promise could stay pending and the renderer's fetch
+    // would hang forever. (A no-op after a response: resolve is idempotent.)
+    req.on("close", () => {
+      if (!responded) fail(new Error("connection closed before a response"));
+    });
     req.on("response", (res) => {
+      responded = true;
       const nullBody = request.method === "HEAD" || [101, 204, 205, 304].includes(res.statusCode);
       if (nullBody) res.resume();
+      else {
+        // Mid-body drop: make sure the web stream errors instead of stalling.
+        const abortBody = () => {
+          if (!res.destroyed) res.destroy(new Error("upstream connection aborted"));
+        };
+        res.on("aborted", abortBody);
+        res.on("close", () => {
+          if (!res.complete) abortBody();
+        });
+      }
       const response = new Response(nullBody ? null : Readable.toWeb(res), {
         status: res.statusCode,
         statusText: res.statusMessage,
@@ -196,10 +214,94 @@ async function serveStatic(request, { distDir, url }) {
   });
 }
 
+// ---- cover cache ------------------------------------------------------
+// Responses served through a custom scheme aren't in Chromium's HTTP cache,
+// so versioned covers (`/api/docs/<id>/cover?v=<n>`, immutable by
+// construction) are cached here: on disk as `<id>-<v>.<ext>` plus a small
+// in-memory LRU of buffers.
+const COVER_RE = /^\/api\/docs\/([A-Za-z0-9_-]+)\/cover$/;
+const COVER_EXT = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" };
+const COVER_TYPES = { png: "image/png", jpg: "image/jpeg", webp: "image/webp", gif: "image/gif" };
+const COVER_MAX_BYTES = 5 * 1024 * 1024;
+const COVER_MEM_BYTES = 32 * 1024 * 1024;
+const COVER_CACHE_CONTROL = "public, max-age=31536000, immutable";
+
+function createCoverCache({ dir, fsImpl = fs, memBytes = COVER_MEM_BYTES, maxBytes = COVER_MAX_BYTES }) {
+  const mem = new Map(); // key -> { data, type }; insertion order = LRU order
+  let memUsed = 0;
+  const remember = (key, entry) => {
+    if (mem.has(key)) memUsed -= mem.get(key).data.length;
+    mem.delete(key);
+    mem.set(key, entry);
+    memUsed += entry.data.length;
+    while (memUsed > memBytes && mem.size > 1) {
+      const [oldest, e] = mem.entries().next().value;
+      mem.delete(oldest);
+      memUsed -= e.data.length;
+    }
+  };
+  return {
+    async get(id, v) {
+      const key = `${id}-${v}`;
+      const hit = mem.get(key);
+      if (hit) {
+        remember(key, hit);
+        return hit;
+      }
+      for (const ext of Object.keys(COVER_TYPES)) {
+        try {
+          const data = await fsImpl.promises.readFile(path.join(dir, `${key}.${ext}`));
+          const entry = { data, type: COVER_TYPES[ext] };
+          remember(key, entry);
+          return entry;
+        } catch {
+          /* try the next extension */
+        }
+      }
+      return null;
+    },
+    async put(id, v, type, data) {
+      const ext = COVER_EXT[type];
+      if (!ext || data.length > maxBytes) return;
+      const key = `${id}-${v}`;
+      try {
+        await fsImpl.promises.mkdir(dir, { recursive: true });
+        const final = path.join(dir, `${key}.${ext}`);
+        const tmp = `${final}.${process.pid}.${Date.now()}.tmp`;
+        await fsImpl.promises.writeFile(tmp, data);
+        await fsImpl.promises.rename(tmp, final);
+        // Prune this doc's other versions.
+        const prefix = `${id}-`;
+        for (const name of await fsImpl.promises.readdir(dir)) {
+          if (name.startsWith(prefix) && /^\d+\.(png|jpg|webp|gif)$/.test(name.slice(prefix.length)) && name !== path.basename(final)) {
+            await fsImpl.promises.rm(path.join(dir, name), { force: true });
+            mem.delete(name.replace(/\.[a-z]+$/, ""));
+          }
+        }
+        remember(key, { data, type: COVER_TYPES[ext] });
+      } catch {
+        /* a cache write failure must never break serving */
+      }
+    },
+  };
+}
+
+async function serveCover(request, ctx, cache, id, v) {
+  const headers = (type, len) => ({ "content-type": type, "content-length": String(len), "cache-control": COVER_CACHE_CONTROL });
+  const hit = await cache.get(id, v);
+  if (hit) return new Response(hit.data, { status: 200, headers: headers(hit.type, hit.data.length) });
+  const res = await proxyToSocket(request, ctx);
+  if (res.status !== 200) return res;
+  const data = Buffer.from(await res.arrayBuffer());
+  const rawType = res.headers.get("content-type") || "";
+  await cache.put(id, v, rawType.split(";")[0].trim().toLowerCase(), data);
+  return new Response(data, { status: 200, headers: headers(rawType, data.length) });
+}
+
 // protocol.handle("kotoba", (request) => handleRequest(request, opts))
 // `devServer` (dev mode only) sends everything but /api/* to Vite instead of
 // `distDir`.
-async function handleRequest(request, { socketPath, token, distDir, httpRequest, devServer }) {
+async function handleRequest(request, { socketPath, token, distDir, httpRequest, devServer, coverCache }) {
   let url;
   try {
     url = new URL(request.url);
@@ -207,6 +309,11 @@ async function handleRequest(request, { socketPath, token, distDir, httpRequest,
     return new Response("Bad request", { status: 400 });
   }
   if (url.protocol !== `${SCHEME}:` || url.hostname !== "app") return new Response("Not found", { status: 404 });
+  if (coverCache && request.method === "GET") {
+    const m = COVER_RE.exec(url.pathname);
+    const v = url.searchParams.get("v");
+    if (m && v !== null && /^\d+$/.test(v)) return serveCover(request, { socketPath, token, url, httpRequest }, coverCache, m[1], v);
+  }
   if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
     return proxyToSocket(request, { socketPath, token, url, httpRequest });
   }
@@ -231,4 +338,4 @@ function getOverSocket(socketPath, urlPath, { timeoutMs = 2000, httpRequest = ht
   });
 }
 
-module.exports = { SCHEME, APP_ORIGIN, UPSTREAM_HOST, buildUpstreamRequest, responseHeadersToForward, chooseStaticFile, contentTypeFor, proxyToDevServer, handleRequest, getOverSocket };
+module.exports = { createCoverCache, SCHEME, APP_ORIGIN, UPSTREAM_HOST, buildUpstreamRequest, responseHeadersToForward, chooseStaticFile, contentTypeFor, proxyToDevServer, handleRequest, getOverSocket };

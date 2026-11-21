@@ -79,11 +79,16 @@ async def insert_doc(
     # ranking change) only breaks ties among *playing* docs now -- see
     # `test_queued_docs_ranked_by_queue_position_not_touch` below.
     queue_position=None,
+    # Per-book audio mode (ADR 0033). Defaults to 'full' (uncapped), which is
+    # what these tests were written against; 'stream'/'save' cap the doc's
+    # lookahead.
+    audio_mode="full",
 ):
     await db.execute(
         "INSERT INTO documents (id, title, filename, status, created_at, engine_id, voice_id, speed, "
-        "skip_footnotes, skip_front_matter, position_sentence_id, background_synthesis, queue_position) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "skip_footnotes, skip_front_matter, position_sentence_id, background_synthesis, queue_position, "
+        "audio_mode) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (
             doc_id,
             "t",
@@ -98,6 +103,7 @@ async def insert_doc(
             position_sentence_id,
             int(background_synthesis),
             queue_position,
+            audio_mode,
         ),
     )
     await db.commit()
@@ -3434,3 +3440,76 @@ def test_duration_guard_never_flags_unspeakable_text():
     assert _duration_guard_degraded("  ", audio_store.SILENT_CHUNK_S) is False
     assert _duration_guard_degraded("* * *", audio_store.SILENT_CHUNK_S) is False
     assert _duration_guard_degraded("hi", 30.0) is True
+
+
+# ---- per-book audio mode (ADR 0033): stream/save cap the lookahead ---------
+
+
+async def test_stream_and_save_docs_are_capped_even_in_global_full_mode(data_dir, tmp_path, monkeypatch):
+    """Under global gpu_mode="full", a 'stream'/'save' playing doc still gets
+    only the buffer ahead of the playhead and no whole-book backlog; a 'full'
+    doc is unbounded."""
+    _balanced_units(monkeypatch)  # buffer = 4 chunks, refill below 2
+    for audio_mode in ("stream", "save"):
+        doc_id = f"doc-{audio_mode}"
+        write_doc_files(doc_id, [_balanced_chunk(i) for i in range(10)])
+        kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+        db, bus, mgr, sched = await make_scheduler(tmp_path / audio_mode, [kokoro])
+        try:
+            await insert_doc(db, doc_id, "kokoro", "v1", background_synthesis=False, audio_mode=audio_mode)
+            sched.resume(doc_id)
+            assert mgr.gpu_mode == "full"
+            ids = await _drain_ids(sched)
+            assert ids == [f"chunk-{i:05d}" for i in range(4)]
+        finally:
+            await sched.stop()
+            await mgr.stop()
+            await db.close()
+
+    write_doc_files("doc-full", [_balanced_chunk(i) for i in range(10)])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path / "full", [kokoro])
+    try:
+        await insert_doc(db, "doc-full", "kokoro", "v1", audio_mode="full")
+        sched.resume("doc-full")
+        assert len(await _drain_ids(sched)) == 10
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_capped_doc_does_not_block_queued_full_doc_and_refills_when_low(data_dir, tmp_path, monkeypatch):
+    _balanced_units(monkeypatch)
+    write_doc_files("doc-s", [_balanced_chunk(i) for i in range(10)])
+    write_doc_files("doc-q", [_balanced_chunk(i) for i in range(3)])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-s", "kokoro", "v1", background_synthesis=False, audio_mode="save")
+        await insert_doc(db, "doc-q", "kokoro", "v1", queue_position=0, audio_mode="full")
+        sched.resume("doc-s")
+        ids = await _drain_ids(sched)
+        # 4 chunks of the capped playing doc, then the queued doc's 3.
+        assert len(ids) == 7
+        assert ids[:4] == [f"chunk-{i:05d}" for i in range(4)]
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_global_paused_still_pauses_capped_docs(data_dir, tmp_path, monkeypatch):
+    _balanced_units(monkeypatch)
+    write_doc_files("doc-s", [_balanced_chunk(i) for i in range(4)])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-s", "kokoro", "v1", background_synthesis=False, audio_mode="stream")
+        sched.resume("doc-s")
+        mgr.gpu_mode = "paused"
+        assert await _drain_ids(sched) == []
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()

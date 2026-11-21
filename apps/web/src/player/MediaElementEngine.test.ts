@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { Prefetcher } from "./Prefetcher";
+import { deliverToEngine } from "./hooks/usePrefetch";
+import type { Chunk } from "../api/types";
 import { MediaElementEngine, type ChunkTiming, type TimeRangesLike } from "./MediaElementEngine";
 
 /** Hand-written fakes for `<audio>`/`MediaSource`/`SourceBuffer` -- none of
@@ -695,6 +698,50 @@ describe("MediaElementEngine", () => {
       expect(revoked).toEqual(["blob:fake"]);
       expect(engine.getState()).toBe("idle");
       expect(engine.getChunkTiming(CHUNK_A.id)).toBeUndefined();
+    });
+  });
+
+  describe("Prefetcher deliveries in flight across a seek (mid-sentence stall)", () => {
+    it("appends the chunks after the seek target even though their fetches began before the seek", async () => {
+      const chunks = ["c1", "c2", "c3"].map((id, index) => ({ id, index, block_id: "b", char_start: index * 10, char_end: index * 10 + 10 })) as unknown as Chunk[];
+      const { engine, mediaSource } = setup({ hasMoreAfter: () => true });
+      const gates = new Map<string, () => void>();
+      const fetchImpl = (url: string) =>
+        new Promise<Response>((resolve) => {
+          const done = () =>
+            resolve(
+              url.includes(".webm")
+                ? new Response(new ArrayBuffer(8), { status: 200 })
+                : new Response(JSON.stringify({ words: [], timing_source: "native", duration_s: 1, degraded: false }), { status: 200 }),
+            );
+          if (url.includes(".webm")) gates.set(url.match(/c\d/)![0], done);
+          else done();
+        });
+      const prefetcher = new Prefetcher({
+        docId: "d",
+        settings: { e: "k", v: "v", s: "1.0" },
+        chunks,
+        isChunkSkipped: () => false,
+        audioUrl: (_d, id, _s, ext) => `/${id}.${ext}`,
+        fetchImpl,
+        onDecoded: (id, payload) => deliverToEngine(engine, id, 0, payload),
+        onFailed: () => {},
+        postPriority: async () => {},
+        getGeneration: () => engine.getGeneration(),
+        startChunkId: "c1",
+      });
+      prefetcher.setPlayhead("c1"); // fetches c1..c3 at generation 0
+      await vi.waitFor(() => expect(gates.size).toBe(3));
+      // A seek (word click) lands on c1 while all three fetches are in flight.
+      engine.seekToChunk("c1", 0, { force: true });
+      prefetcher.resetDeliveryAnchor("c1");
+      for (const id of ["c1", "c2", "c3"]) gates.get(id)!();
+      const sb = () => mediaSource.sourceBuffers[0];
+      for (let i = 0; i < 20 && engine.getBufferedChunkIds().length < 3; i++) {
+        await new Promise((r) => setTimeout(r, 5));
+        if (sb()?.updating) sb().completeAppend(1);
+      }
+      expect(engine.getBufferedChunkIds()).toEqual(["c1", "c2", "c3"]);
     });
   });
 });

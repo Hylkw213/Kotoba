@@ -16,6 +16,7 @@ import type { PlaybackState } from "../store/audio";
 import type { MediaElementEngine } from "./MediaElementEngine";
 import type { Prefetcher } from "./Prefetcher";
 import type { Highlighter } from "./Highlighter";
+import type { StallWatchdog } from "./stallWatchdog";
 import type { MediaSessionController } from "./mediaSession";
 import type { TabLock } from "../lib/tabLock";
 import {
@@ -33,6 +34,8 @@ export interface PlayerRuntime {
   prefetcher: Prefetcher | null;
   highlighter: Highlighter | null;
   tabLock: TabLock | null;
+  /** Self-heals a wedged `buffering` state -- see `stallWatchdog.ts`. */
+  stallWatchdog: StallWatchdog | null;
   mediaSession: MediaSessionController | null;
   /** The document the current engine was built for. */
   docId: string | null;
@@ -51,6 +54,7 @@ export function createPlayerRuntime(): PlayerRuntime {
     prefetcher: null,
     highlighter: null,
     tabLock: null,
+    stallWatchdog: null,
     mediaSession: null,
     docId: null,
     lastSettingsKey: null,

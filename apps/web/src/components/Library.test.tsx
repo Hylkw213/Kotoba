@@ -108,9 +108,11 @@ function testDoc(overrides: Partial<Document> = {}): Document {
     total_words: null,
     library_book_id: null,
     has_cover: false,
+    cover_version: null,
     reading_progress: null,
     last_active_at: null,
     background_synthesis: false,
+    audio_mode: "save",
     finished: false,
     deleted_at: null,
     ...overrides,
@@ -265,6 +267,35 @@ describe("Library cover art", () => {
     expect(img?.getAttribute("src")).toBe("/api/docs/doc-a/cover");
     expect(img?.getAttribute("loading")).toBe("lazy");
     expect(container.querySelector(".library-item-cover-placeholder")).toBeNull();
+  });
+
+  it("with a cover_version: placeholder first, then the cached object URL, with no network on remount", async () => {
+    const { _resetCoverCache } = await import("../lib/coverCache");
+    _resetCoverCache();
+    URL.createObjectURL = vi.fn(() => "blob:cover-a");
+    URL.revokeObjectURL = vi.fn();
+    vi.stubGlobal("Image", class { src = ""; decode() { return Promise.resolve(); } });
+    const fetchMock = vi.fn(async () => new Response(new Blob(["x"])));
+    vi.stubGlobal("fetch", fetchMock);
+    documents = [testDoc({ id: "doc-a", has_cover: true, cover_version: 42 })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector("img.library-item-cover")).toBeNull();
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith("/api/docs/doc-a/cover?v=42");
+    expect(container.querySelector("img.library-item-cover")?.getAttribute("src")).toBe("blob:cover-a");
+    act(() => root.unmount());
+    root = createRoot(container);
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector("img.library-item-cover")?.getAttribute("src")).toBe("blob:cover-a");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
   });
 
   it("renders a placeholder box (no <img>) when has_cover is false", () => {

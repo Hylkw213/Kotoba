@@ -18,7 +18,7 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 
 
 async def open_db(db_path: Path) -> aiosqlite.Connection:
@@ -325,6 +325,25 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
         job_cols = await _cols("jobs")
         if job_cols and "delivered_at" not in job_cols:
             await conn.execute("ALTER TABLE jobs ADD COLUMN delivered_at TEXT")
+        await conn.execute("PRAGMA user_version = 19")
+        await conn.commit()
+
+    if version < 20:
+        # Per-book audio mode (ADR 0033): 'stream' | 'save' | 'full'.
+        # Additive and guarded like v18/v19. Documents currently in the
+        # generation queue (`background_synthesis = 1` or a
+        # `queue_position`) become 'full'; everything else keeps 'save'
+        # (today's behaviour: audio kept, whole-book work only when queued).
+        cur = await conn.execute("PRAGMA table_info(documents)")
+        if "audio_mode" not in {r[1] for r in await cur.fetchall()}:
+            await conn.execute(
+                "ALTER TABLE documents ADD COLUMN audio_mode TEXT NOT NULL DEFAULT 'save' "
+                "CHECK (audio_mode IN ('stream', 'save', 'full'))"
+            )
+        await conn.execute(
+            "UPDATE documents SET audio_mode = 'full' "
+            "WHERE background_synthesis = 1 OR queue_position IS NOT NULL"
+        )
         await conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         await conn.commit()
 
@@ -334,4 +353,4 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
     await conn.execute("UPDATE settings SET gpu_mode = 'balanced' WHERE gpu_mode = 'shared'")
     await conn.commit()
 
-    # Future migrations: `if version < 20: ... ALTER TABLE ...`
+    # Future migrations: `if version < 21: ... ALTER TABLE ...`

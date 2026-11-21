@@ -4,6 +4,7 @@ import * as api from "../api/client";
 import type { Engine, EngineVoice } from "../api/types";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { groupVoicesByLanguage, orderLanguageLabels } from "./EngineVoicePicker";
+import { IconClose, IconPlay, IconStop, IconPlus } from "./modalIcons";
 
 const MIN_BLEND = 2;
 const MAX_BLEND = 4;
@@ -90,9 +91,7 @@ export function VoiceManager({ onClose }: { onClose: () => void }) {
       <div className="modal voice-picker voice-manager" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h2>Voices</h2>
-          <button className="modal-close" aria-label="Close" onClick={onClose}>
-            ×
-          </button>
+          <button className="modal-close" aria-label="Close" onClick={onClose}><IconClose /></button>
         </div>
         <div className="voice-picker-body">
           {managed.length === 0 && (
@@ -161,7 +160,7 @@ function EngineVoices({
             aria-label={`Preview ${v.name}`}
             onClick={() => onPreview(engine.id, v.id)}
           >
-            {previewKey === `${engine.id}:${v.id}` ? "■" : "▶"}
+            {previewKey === `${engine.id}:${v.id}` ? <IconStop /> : <IconPlay />}
           </button>
         ) : (
           <span className="voice-row-preview" aria-hidden="true" />
@@ -221,7 +220,7 @@ function EngineVoices({
                 aria-label={`Preview ${b.name}`}
                 onClick={() => onPreview(engine.id, b.id)}
               >
-                {previewKey === `${engine.id}:${b.id}` ? "■" : "▶"}
+                {previewKey === `${engine.id}:${b.id}` ? <IconStop /> : <IconPlay />}
               </button>
               <span className="voice-manager-name">
                 <span className="voice-row-name">{b.name}</span>
@@ -314,7 +313,7 @@ function BlendForm({
               aria-label={`Remove blend voice ${i + 1}`}
               onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}
             >
-              ×
+              <IconClose />
             </button>
           )}
         </div>
@@ -330,6 +329,7 @@ function BlendForm({
             ])
           }
         >
+          <IconPlus />
           Add voice
         </button>
       )}

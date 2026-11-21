@@ -35,6 +35,12 @@ so with both under one lock the GPU idled roughly half of every request.
 espeak-ng (English out-of-vocabulary words, and all of the non-English
 G2P) runs as a separate `espeak-ng` process, not in-process through the
 GPL `phonemizer`/`espeakng-loader` packages -- see `espeak_cli.py`.
+
+Proper names: for the American-English pipeline ("a") `names.install` wraps
+the G2P's lexicon so NNP-tagged capitalised words that misaki doesn't know
+exactly are looked up in the vendored CMU Pronouncing Dictionary first
+(fixes "Abbas" -> "Abba's"); see `names.py`. Only phonemes change, so word
+timings are unaffected.
 """
 
 from __future__ import annotations
@@ -58,7 +64,7 @@ from common.backend import (
 )
 from common.schemas import BlendComponent, InfoResponse, Voice, WordTiming
 
-from . import espeak_cli
+from . import espeak_cli, names
 from .voice_store import VoiceStore, default_voices_dir
 
 logger = logging.getLogger("engine.kokoro")
@@ -282,6 +288,8 @@ class Backend(EngineBackend):
         # use (HF_HOME points at the /models bind mount). No fine-grained
         # progress hook is exposed, so we report coarse before/after stages.
         self.pipeline = KPipeline(lang_code="a", repo_id=REPO_ID, device=device)
+        # Proper names from CMUdict (see names.py); American English only.
+        names.install(self.pipeline.g2p)
         self._pipelines = {"a": self.pipeline}
         self.device = device
         # ROCm workaround: MIOpen's RNN path JIT-compiles a dropout kernel

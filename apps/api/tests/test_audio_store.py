@@ -252,3 +252,54 @@ async def test_rewrite_and_stale_removal_invalidate_cached_padded_files(data_dir
     chunk = {"id": "c1", "text_hash": "h3"}
     assert audio_store.status(chunk, "doc-1", "kokoro", "af_heart", 1.0) == "pending"
     assert not wpath.exists()
+
+
+def _populate_stale_dir(n: int):
+    """n chunks in one dir, odd ones stale (sidecar hash differs), each with
+    pad + webm derived files. Returns (chunks, stale_ids, ready_ids)."""
+    d = audio_store.chunk_audio_dir("doc", "eng", "voice", 1.0)
+    d.mkdir(parents=True)
+    chunks, stale, ready = [], [], []
+    for i in range(n):
+        cid = f"c{i:05d}"
+        (d / f"{cid}.opus").write_bytes(b"o")
+        (d / f"{cid}.json").write_text(json.dumps({"text_hash": "old" if i % 2 else "h"}))
+        (d / f"{cid}.webm").write_bytes(b"w")
+        (d / f"{cid}.pad250.webm").write_bytes(b"w")
+        (d / f"{cid}.pad400.opus").write_bytes(b"w")
+        chunks.append({"id": cid, "text_hash": "h"})
+        (stale if i % 2 else ready).append(cid)
+    return chunks, stale, ready
+
+
+def test_bulk_status_many_stale_chunks_is_not_quadratic(data_dir):
+    import time
+
+    chunks, stale, ready = _populate_stale_dir(2000)
+    d = audio_store.chunk_audio_dir("doc", "eng", "voice", 1.0)
+    t = time.perf_counter()
+    out = audio_store._bulk_file_status(chunks, "doc", "eng", "voice", 1.0)
+    elapsed = time.perf_counter() - t
+    assert elapsed < 2.0, elapsed
+    assert all(out[c] == "pending" for c in stale)
+    assert all(out[c] == "ready" for c in ready)
+    names = {p.name for p in d.iterdir()}
+    for c in stale:
+        assert not any(n.startswith(c + ".") for n in names)
+    for c in ready:
+        assert {f"{c}.opus", f"{c}.json", f"{c}.webm", f"{c}.pad250.webm", f"{c}.pad400.opus"} <= names
+    assert len(names) == 5 * len(ready)
+
+
+def test_single_status_stale_loop_removes_derived_and_is_fast(data_dir):
+    import time
+
+    chunks, stale, ready = _populate_stale_dir(1000)
+    d = audio_store.chunk_audio_dir("doc", "eng", "voice", 1.0)
+    t = time.perf_counter()
+    res = {c["id"]: audio_store.status(c, "doc", "eng", "voice", 1.0) for c in chunks}
+    assert time.perf_counter() - t < 2.0
+    assert all(res[c] == "pending" for c in stale) and all(res[c] == "ready" for c in ready)
+    names = {p.name for p in d.iterdir()}
+    assert len(names) == 5 * len(ready)
+    assert not any(n.startswith(stale[0] + ".") for n in names)

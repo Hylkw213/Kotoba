@@ -6,6 +6,8 @@
 export type DocumentStatus = "uploaded" | "extracting" | "ready" | "failed";
 export type DocumentFormat = "pdf" | "epub";
 
+export type AudioMode = "stream" | "save" | "full";
+
 export interface Document {
   id: string;
   title: string;
@@ -44,6 +46,7 @@ export interface Document {
    * image itself still 404s/fails despite this flag -- don't trust it
    * blindly, see that component's `onError` handler). */
   has_cover: boolean;
+  cover_version: number | null;
   /** How far through the document's text the saved reading position is,
    * as a 0..1 fraction -- kept in step with `position_sentence_id` by the
    * API on every position write, and filled from a KOReader `.sdr`
@@ -62,6 +65,10 @@ export interface Document {
    * while the document is actually playing -- opening a book never
    * starts the GPU. See `apps/api/app/services/scheduler.py`. */
   background_synthesis: boolean;
+  /** Per-book audio mode (ADR 0033), cycled by the reader's top-bar icon:
+   * `stream` = listen only, 15 min ahead, audio not kept; `save` = 15 min
+   * ahead, audio kept; `full` = whole book via the generation queue. */
+  audio_mode: AudioMode;
   /** Explicit "mark as finished" toggle (library card's hamburger menu) --
    * independent of `reading_progress`/`position_sentence_id`, so resuming
    * playback doesn't silently clear it. See `apps/api/app/schema.sql`. */

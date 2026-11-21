@@ -317,6 +317,64 @@ describe("Prefetcher", () => {
     await vi.waitFor(() => expect(decodedPayloads.map(([id]) => id)).toEqual(["c0"]));
   });
 
+  it("chunk.ready for a chunk fetched earlier but not yet delivered refetches the regenerated audio", async () => {
+    // c1 finishes while c0 is still missing, so c1 sits undelivered in
+    // pendingDelivery. The server then regenerates c1 (new duration).
+    let c1Duration = 10;
+    let c0Gate: (() => void) | null = null;
+    const c0Held = new Promise<void>((r) => (c0Gate = r));
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (url.includes("c0.webm")) await c0Held;
+      if (url.includes(".webm")) return jsonResponse(200, {});
+      const dur = url.includes("c1.json") ? c1Duration : 1;
+      return jsonResponse(200, { words: [], timing_source: "native", duration_s: dur, degraded: false });
+    });
+    const p = makePrefetcher({ fetchImpl, aheadCount: 2 });
+    p.setPlayhead("c0");
+    await vi.waitFor(() => expect(fetchImpl.mock.calls.filter(([u]) => String(u).includes("c1.json")).length).toBe(1));
+    c1Duration = 25;
+    p.onChunkReadyEvent("c1");
+    await vi.waitFor(() => expect(fetchImpl.mock.calls.filter(([u]) => String(u).includes("c1.json")).length).toBe(2));
+    c0Gate!();
+    await vi.waitFor(() => expect(decodedPayloads.length).toBeGreaterThanOrEqual(2));
+    const c1 = decodedPayloads.filter(([id]) => id === "c1");
+    expect(c1[c1.length - 1][1].durationS).toBe(25);
+  });
+
+  it("requestChunk({force}) revives a chunk stuck in the failed/backoff state immediately", async () => {
+    let c0Ok = false;
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (!c0Ok) return jsonResponse(410, { error: "boom" });
+      if (url.includes(".webm")) return jsonResponse(200, {});
+      return jsonResponse(200, { words: [], timing_source: "native", duration_s: 1, degraded: false });
+    });
+    const p = makePrefetcher({ fetchImpl, aheadCount: 1 });
+    p.setPlayhead("c0");
+    await vi.waitFor(() => expect(failedChunks.length).toBe(1)); // now backing off for 30s
+    c0Ok = true;
+    p.requestChunk("c0"); // plain request respects the backoff
+    await new Promise((r) => setTimeout(r, 20));
+    expect(decodedPayloads.length).toBe(0);
+    p.requestChunk("c0", { force: true });
+    await vi.waitFor(() => expect(decodedPayloads.map(([id]) => id)).toEqual(["c0"]));
+  });
+
+  it("a chunk that 404s (not ready) is delivered once its chunk.ready arrives, without waiting for the Retry-After", async () => {
+    let ready = false;
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (!ready) return jsonResponse(404, { status: "synthesizing" }, { "Retry-After": "600" });
+      if (url.includes(".webm")) return jsonResponse(200, {});
+      return jsonResponse(200, { words: [], timing_source: "native", duration_s: 1, degraded: false });
+    });
+    const p = makePrefetcher({ fetchImpl, aheadCount: 1 });
+    p.setPlayhead("c0");
+    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(1));
+    await new Promise((r) => setTimeout(r, 10));
+    ready = true;
+    p.onChunkReadyEvent("c0");
+    await vi.waitFor(() => expect(decodedPayloads.map(([id]) => id)).toEqual(["c0"]));
+  });
+
   it("coalesces identical priority requests within the coalesce window", async () => {
     const fetchImpl = vi.fn(async () => jsonResponse(200, {}));
     let now = 0;

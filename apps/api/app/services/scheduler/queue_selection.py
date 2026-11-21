@@ -264,6 +264,15 @@ class QueueSelector:
     # `balanced_fill_limit`. A claimed document (see `next_job_for_claimed_doc`)
     # reuses the same per-document building blocks.
 
+    def is_capped(self, doc: aiosqlite.Row) -> bool:
+        """Per-book audio mode 'stream'/'save' (ADR 0033): this doc only
+        ever gets a `BALANCED_BUFFER_S` lookahead, whatever the global
+        `gpu_mode` ("paused" still stops everything, checked earlier)."""
+        try:
+            return doc["audio_mode"] in ("stream", "save")
+        except (IndexError, KeyError):
+            return False
+
     def _bg_active(self) -> bool:
         """Background priority only counts outside "full" mode: there the
         doc's own queue/backlog order already covers what it asked for."""
@@ -426,7 +435,7 @@ class QueueSelector:
         # only for a docs[0] that is actually being listened to.
         fill_limit: int | None = None
         position_allowed = True
-        if gpu_mode == "balanced":
+        if gpu_mode == "balanced" or self.is_capped(docs[0]):
             if pos_index0 is None or not self._is_playing(docs[0]["id"]):
                 position_allowed = False
             else:
@@ -449,6 +458,8 @@ class QueueSelector:
                 # Per-document drain: doc 0's backlog and skipped chunks
                 # fully, before doc 1's start.
                 for rank_doc, doc in enumerate(docs):
+                    if self.is_capped(doc):
+                        continue  # stream/save books never drain past their lookahead
                     yield from self.backlog_candidates(doc, pos_index0 if rank_doc == 0 else None)
                     yield from self.skipped_candidates(doc)
 

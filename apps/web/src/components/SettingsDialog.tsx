@@ -10,6 +10,7 @@ import { GPU_MODE_OPTIONS } from "./gpuMode";
 import { IconBook, IconChip, IconFolder, IconTextCleanup, IconVoices } from "./icons";
 import type { GpuMode, GpuStatus, SettingsUpdate } from "../api/types";
 import "../settings.css";
+import { IconClose } from "./modalIcons";
 
 // How often the GPU section polls `GET /api/gpu` while the dialog is open
 // (stops the instant it unmounts -- see the `useEffect` cleanup below).
@@ -443,9 +444,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         >
           <div className="modal-header">
             <h2>Settings</h2>
-            <button className="modal-close" aria-label="Close" onClick={onClose}>
-              ×
-            </button>
+            <button className="modal-close" aria-label="Close" onClick={onClose}><IconClose /></button>
           </div>
 
           <div className="settings-layout">
@@ -626,7 +625,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                   <>
                     <SettingsGroup title="Library folder">
                 {desktop ? (
-                  <>
+                  <div className="settings-library-block">
                     <span className="settings-label">Library folder path</span>
                     <div className="settings-library-path-desktop">
                       <span className="settings-library-path-display">
@@ -655,9 +654,9 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                       A folder of PDF/EPUB books, auto-imported into the Library tab. Must be
                       inside your home folder.
                     </p>
-                  </>
+                  </div>
                 ) : (
-                  <>
+                  <div className="settings-library-block">
                     <label className="settings-label" htmlFor="settings-library-path">
                       Library folder path
                     </label>
@@ -681,7 +680,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                       the Library tab. Must be inside that machine&apos;s home directory (mounted
                       automatically; <code>~/</code> works) — see README.
                     </p>
-                  </>
+                  </div>
                 )}
                       {libraryError && <div className="settings-error">{libraryError}</div>}
                     </SettingsGroup>

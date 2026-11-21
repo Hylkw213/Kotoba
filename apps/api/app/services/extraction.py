@@ -101,6 +101,7 @@ import json
 import logging
 import multiprocessing
 import os
+import re
 import shutil
 import time
 import uuid
@@ -112,7 +113,7 @@ from typing import Any
 
 import aiosqlite
 
-from app.services import chunk_store, reading_progress
+from app.services import chunk_store, pronunciation, reading_progress
 from app.services.events import GLOBAL_TOPIC, EventBus
 
 _log = logging.getLogger(__name__)
@@ -268,6 +269,8 @@ def _write_outputs_atomically(document_text: Any, chunks: list[Any], outdir: Pat
 
     tmp_text_path.write_text(document_text.model_dump_json(indent=2), encoding="utf-8")
     chunks_payload = [c.model_dump() for c in chunks]
+    for c in chunks_payload:  # pronunciation-aware cache key, see pronunciation.py
+        c["text_hash"] = pronunciation.chunk_hash(c["normalized_text"])
     tmp_chunks_path.write_text(json.dumps(chunks_payload, indent=2), encoding="utf-8")
 
     tmp_text_path.replace(text_path)
@@ -720,6 +723,82 @@ async def backfill_covers(db: aiosqlite.Connection, docs_dir: Path) -> int:
         if _generate_cover(src, doc_dir) is not None:
             generated += 1
     return generated
+
+
+async def backfill_normalization_fixes(db: aiosqlite.Connection, docs_dir: Path) -> int:
+    """Idempotent repair of stored chunks after textpipe / pronunciation
+    changes. For every chunk it (1) applies each fix in `_TEXT_FIXES` to
+    `normalized_text` (apostrophe lookalikes between letters, which Kokoro's
+    G2P spells out letter by letter; regnal Roman numerals, "Henry VIII" ->
+    "Henry the Eighth") and (2) recomputes `text_hash` with
+    `pronunciation.chunk_hash` -- sha256 of the normalized text, plus the
+    pronunciation version for chunks containing a name the Kokoro names layer
+    pronounces differently. Chunks whose text or hash changes lazily read as
+    pending (cached audio is keyed by the sidecar's `text_hash` vs the
+    chunk's current one: `audio_store.status()` / `_chunk_ready`), so exactly
+    those, and only those, are re-synthesized when next requested or
+    scheduled; a chunk currently being streamed keeps its open file.
+
+    Idempotent: every fix is a pure function whose output it leaves alone,
+    and the hash is a pure function of the text; a doc with nothing to change
+    is skipped after one JSON read. `chunks.json` is rewritten atomically
+    (tmp + replace). Best-effort per doc; never raises. Returns the number
+    of chunks changed."""
+    from textpipe.normalize import (
+        fix_apostrophes,
+        fix_regnal_numerals,
+        normalize,
+    )
+
+    fixes = (fix_apostrophes, fix_regnal_numerals)
+    # Dash rewrites ("Sykes–Picot" -> "Sykes-Picot", "1914–18" -> "... to ...")
+    # can't be applied to already-normalized text (the dash was long since
+    # turned into ", "), so chunks whose DISPLAY text has an unspaced dash
+    # between letters or digits are re-normalized from `text`. normalize() is
+    # deterministic, so this is idempotent, and timings.py requires
+    # normalize(text) == normalized_text anyway.
+    dash_re = re.compile(
+        r"(?<=[^\W_])[\u2012\u2013\u2015\u2212](?=[^\W_])|(?<=\d)-(?=\d)"
+    )
+    cur = await db.execute("SELECT id FROM documents")
+    rows = await cur.fetchall()
+    changed_total = 0
+    for row in rows:
+        doc_dir = docs_dir / row["id"]
+        path = doc_dir / "chunks.json"
+        try:
+            raw = path.read_text(encoding="utf-8")
+            chunks = json.loads(raw)
+            changed = 0
+            for c in chunks:
+                nt = c.get("normalized_text")
+                if not isinstance(nt, str):
+                    continue
+                fixed = nt
+                for fix in fixes:
+                    fixed = fix(fixed)
+                src = c.get("text")
+                if isinstance(src, str) and dash_re.search(src):
+                    fixed = normalize(src).text
+                want = pronunciation.chunk_hash(fixed)
+                if fixed != nt or c.get("text_hash") != want:
+                    c["normalized_text"] = fixed
+                    c["text_hash"] = want
+                    changed += 1
+            if not changed:
+                continue
+            tmp = doc_dir / "chunks.json.tmp"
+            tmp.write_text(json.dumps(chunks, indent=2), encoding="utf-8")
+            tmp.replace(path)
+            chunk_store.invalidate_dir(doc_dir)
+            changed_total += changed
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue
+    return changed_total
+
+
+# Kept for callers/tests that used the old name.
+backfill_apostrophes = backfill_normalization_fixes
 
 
 def delete_doc_dir(doc_dir: Path) -> None:

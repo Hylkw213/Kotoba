@@ -64,6 +64,12 @@ function baseDir({ env, homeDir }) {
   return env.XDG_DATA_HOME ? path.join(env.XDG_DATA_HOME, "kotoba") : path.join(homeDir, ".local", "share", "kotoba");
 }
 
+// Disposable per-user cache (decoded-cover files): $XDG_CACHE_HOME/kotoba/covers
+// if set, else the XDG default cache dir under home.
+function coverCacheDir({ env, homeDir }) {
+  return path.join(env.XDG_CACHE_HOME || path.join(homeDir, ".cache"), "kotoba", "covers");
+}
+
 function logDir({ env, homeDir }) {
   return path.join(baseDir({ env, homeDir }), "logs");
 }
@@ -137,4 +143,4 @@ function firstNotOwned(dirs, uid) {
   return null;
 }
 
-module.exports = { baseDir, logDir, ensureSocketDir, MAX_SOCKET_PATH_BYTES, resolvePaths, linkDevSource, firstNotOwned, PYTHON_PACKAGES };
+module.exports = { baseDir, logDir, coverCacheDir, ensureSocketDir, MAX_SOCKET_PATH_BYTES, resolvePaths, linkDevSource, firstNotOwned, PYTHON_PACKAGES };

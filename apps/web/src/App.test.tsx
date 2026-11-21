@@ -2,7 +2,6 @@ import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
-import { SIDEBAR_WIDTH_KEY } from "./lib/panelResize";
 import { loadStoredSidebarCollapsed, storeSidebarCollapsed } from "./lib/sidebarCollapsed";
 import type { Document, GenerationState, Settings } from "./api/types";
 
@@ -54,6 +53,7 @@ const mockApplyEngineStatus = vi.fn();
 // The mocked store isn't reactive: the setter mirrors the real one's
 // persistence, flips the variable, and tests re-render <App /> to see it.
 let mockSidebarCollapsed = false;
+let mockFocusMode = false;
 const mockSetSidebarCollapsed = vi.fn((on: boolean) => {
   storeSidebarCollapsed(on);
   mockSidebarCollapsed = on;
@@ -82,6 +82,8 @@ vi.mock("./store/reader", () => ({
       loadLibrary: mockLoadLibrary,
       loadSettings: mockLoadSettings,
       openDocument: mockOpenDocument,
+      // Mirrors the real store: a no-op for the already-loaded book.
+      ensureOpen: (id: string) => (mockCurrentDocId === id ? undefined : mockOpenDocument(id)),
       closeDocument: mockCloseDocument,
       onExtractProgress: mockOnExtractProgress,
       onExtractDone: mockOnExtractDone,
@@ -94,6 +96,8 @@ vi.mock("./store/reader", () => ({
       generation: mockGeneration,
       refreshGeneration: mockRefreshGeneration,
       applyGenerationState: mockApplyGenerationState,
+      focusMode: mockFocusMode,
+      setFocusMode: vi.fn(),
       sidebarCollapsed: mockSidebarCollapsed,
       setSidebarCollapsed: mockSetSidebarCollapsed,
     }),
@@ -127,7 +131,14 @@ vi.mock("./components/DownloadsTab", () => ({
   DownloadsTab: () => <div data-testid="downloads-tab" />,
 }));
 vi.mock("./components/Reader", () => ({
-  Reader: () => <div data-testid="reader" />,
+  // The real top bar (title, Listen switch, focus/close) lives in Reader;
+  // the stub keeps the two hooks the shell wires up: close and the nav toggle.
+  Reader: (props: { onClose: () => void; navToggle?: React.ReactNode; listenMode: string }) => (
+    <div data-testid="reader" data-listen-mode={props.listenMode}>
+      {props.navToggle}
+      <button className="reader-close-button" onClick={props.onClose} />
+    </div>
+  ),
 }));
 vi.mock("./components/PlayerBar", async () => {
   const { useShellActions } = await import("./shellActions");
@@ -185,9 +196,11 @@ function testDoc(overrides: Partial<Document> = {}): Document {
     total_words: null,
     library_book_id: null,
     has_cover: false,
+    cover_version: null,
     reading_progress: null,
     last_active_at: null,
     background_synthesis: false,
+    audio_mode: "save",
     finished: false,
     deleted_at: null,
     ...overrides,
@@ -249,16 +262,19 @@ describe("App library page nav (All books / Uploads / Downloads)", () => {
     expect(pageTitle()).toBe("Library");
   });
 
-  it("with a document open, the sidebar is a fixed-width panel beside <main>", async () => {
+  it("with a document open, the same nav sits beside <main> (no sidebar column, no divider)", async () => {
     window.location.hash = "#/doc/doc-1";
     await act(async () => {
       root.render(<App />);
     });
-    const sidebar = container.querySelector<HTMLElement>(".sidebar")!;
-    expect(sidebar.style.flex).toMatch(/^0 1 \d+px$/);
-    expect(container.querySelector('nav[aria-label="Main"]')).toBeNull();
-    expect(container.querySelector(".panel-divider")).toBeTruthy();
+    expect(nav()).toBeTruthy();
+    expect(nav().classList.contains("nav-hidden")).toBe(false);
+    expect(nav().querySelector(".nav-brand")?.textContent).toBe("Kotoba");
+    expect(container.querySelector("aside.sidebar")).toBeNull();
+    expect(container.querySelector(".panel-divider")).toBeNull();
+    expect(container.querySelector(".library-view")).toBeNull();
     expect(container.querySelector("main.main")).toBeTruthy();
+    expect(container.querySelector('[data-testid="reader"]')).toBeTruthy();
   });
 
   it("lists the nav items in two sections and marks the stored Uploads page current", async () => {
@@ -500,35 +516,43 @@ describe("App reader-mode sidebar (compact nav, no emoji glyphs)", () => {
     window.localStorage.clear();
   });
 
-  it("lists All books / Uploads / Downloads as a compact nav and offers Settings and Trash as icon buttons", async () => {
+  const nav = () => container.querySelector<HTMLElement>('nav[aria-label="Main"]')!;
+  const navItem = (label: string) =>
+    Array.from(nav().querySelectorAll<HTMLButtonElement>(".nav-item")).find((b) => b.textContent === label)!;
+
+  it("shows the library nav (both sections, SVG icons) with no page marked current while reading", async () => {
     window.localStorage.setItem("panels.sidebarTab", "documents");
     await act(async () => {
       root.render(<App />);
     });
-    const items = Array.from(container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Library"] button'));
-    expect(items.map((b) => b.textContent)).toEqual(["All books", "Uploads", "Downloads"]);
-    expect(items[1].getAttribute("aria-current")).toBe("page");
-    expect(container.querySelector('.sidebar-header [aria-label="Settings"] svg')).toBeTruthy();
-    expect(container.querySelector('.sidebar-header [aria-label="Trash"] svg')).toBeTruthy();
-    // The reader's focus/close buttons are SVG icons, not glyphs.
-    expect(container.querySelector(".reader-focus-button svg")).toBeTruthy();
-    expect(container.querySelector(".reader-close-button svg")).toBeTruthy();
-    expect(container.querySelector(".reader-close-button")?.textContent).toBe("");
+    const items = Array.from(nav().querySelectorAll<HTMLButtonElement>(".nav-item"));
+    expect(items.map((b) => b.textContent)).toEqual(["All books", "Uploads", "Downloads", "Settings", "Trash"]);
+    expect(items.every((b) => b.querySelector("svg"))).toBe(true);
+    expect(items.some((b) => b.hasAttribute("aria-current"))).toBe(false);
   });
 
-  it("opens Trash and Settings from the header icons", async () => {
+  it("choosing a library page leaves the reader and shows that page", async () => {
     await act(async () => {
       root.render(<App />);
     });
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('.sidebar-header [aria-label="Trash"]')!.click();
+      navItem("Trash").click();
     });
+    expect(window.location.hash).toBe("");
     expect(container.querySelector('[data-testid="trash"]')).toBeTruthy();
-    expect(container.querySelector(".sidebar-subheader")?.textContent).toBe("Trash");
+    expect(navItem("Trash").getAttribute("aria-current")).toBe("page");
+    expect(container.querySelector('[data-testid="reader"]')).toBeNull();
+  });
+
+  it("Settings opens its dialog from the nav without leaving the reader", async () => {
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('.sidebar-header [aria-label="Settings"]')!.click();
+      root.render(<App />);
+    });
+    await act(async () => {
+      navItem("Settings").click();
     });
     expect(container.querySelector('[data-testid="settings-dialog"]')).toBeTruthy();
+    expect(window.location.hash).toBe("#/doc/doc-1");
   });
 });
 
@@ -677,65 +701,21 @@ describe("App Library page (LibraryTab -- real component, store/api mocked)", ()
   });
 });
 
-describe("App sidebar divider (drag to resize)", () => {
-  let root: Root;
-  let container: HTMLDivElement;
-
-  beforeEach(() => {
-    // The divider (and <main>) only render with a document open -- with
-    // no doc the sidebar takes the whole page (see App.tsx `fullPage`).
+describe("App reader shell has no resizable sidebar", () => {
+  it("renders no panel divider in the shell (the chapter divider belongs to Reader)", async () => {
     window.location.hash = "#/doc/doc-1";
     window.localStorage.clear();
-    mockDocuments = [];
-    mockSettings = baseSettings();
-    container = document.createElement("div");
+    const container = document.createElement("div");
     document.body.appendChild(container);
-    root = createRoot(container);
-  });
-
-  afterEach(() => {
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<App />);
+    });
+    expect(container.querySelector(".app > .panel-divider")).toBeNull();
+    expect(container.querySelector(".app > .nav")).toBeTruthy();
     act(() => root.unmount());
     container.remove();
-    window.localStorage.clear();
-    document.body.classList.remove("is-resizing");
-  });
-
-  it("renders a separator between the sidebar and main", async () => {
-    await act(async () => {
-      root.render(<App />);
-    });
-    const divider = container.querySelector(".app > .panel-divider");
-    expect(divider).toBeTruthy();
-    expect(divider?.getAttribute("role")).toBe("separator");
-  });
-
-  it("a drag resizes the sidebar live and persists the width to localStorage", async () => {
-    await act(async () => {
-      root.render(<App />);
-    });
-    const app = container.querySelector(".app")!;
-    const sidebar = container.querySelector<HTMLDivElement>(".sidebar")!;
-    const divider = container.querySelector(".panel-divider")!;
-
-    // jsdom computes no layout — fake the on-screen geometry the divider
-    // measures (panel's rendered width, container's width).
-    let w = 280;
-    sidebar.getBoundingClientRect = () =>
-      ({ width: w, height: 0, top: 0, left: 0, right: w, bottom: 0, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
-    Object.defineProperty(app, "clientWidth", { value: 1200, configurable: true });
-    const pointerAt = (el: Element, type: string, x: number) =>
-      act(() => {
-        el.dispatchEvent(
-          new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, pointerId: 1 }),
-        );
-      });
-
-    pointerAt(divider, "pointerdown", 100);
-    expect(window.localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBeNull(); // not persisted mid-drag
-    pointerAt(divider, "pointermove", 150); // +50 → 330
-    expect(sidebar.style.flex).toBe("0 1 330px");
-    pointerAt(divider, "pointerup", 150);
-    expect(window.localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBe("330");
+    window.location.hash = "";
   });
 });
 
@@ -768,7 +748,7 @@ describe("App sidebar collapse (independent of focus mode)", () => {
       root.render(<App />);
     });
 
-  it("hides the sidebar and divider, shows an expand button, and restores them", async () => {
+  it("hides the nav, shows an expand button, and restores it", async () => {
     await act(async () => {
       root.render(<App />);
     });
@@ -776,22 +756,20 @@ describe("App sidebar collapse (independent of focus mode)", () => {
     expect(hide?.getAttribute("aria-expanded")).toBe("true");
     click(hide);
 
-    const aside = container.querySelector("aside.sidebar")!;
-    expect(aside.classList.contains("sidebar-hidden")).toBe(true);
-    expect(aside.hasAttribute("inert")).toBe(true);
-    expect(aside.getAttribute("aria-hidden")).toBe("true");
+    const nav = container.querySelector("nav.nav")!;
+    expect(nav.classList.contains("nav-hidden")).toBe(true);
+    expect(nav.hasAttribute("inert")).toBe(true);
+    expect(nav.getAttribute("aria-hidden")).toBe("true");
     expect(container.querySelector(".app.app-sidebar-collapsed")).toBeTruthy();
-    expect(container.querySelector(".panel-divider")).toBeNull();
     expect(container.querySelector(".main")).toBeTruthy();
     const show = container.querySelector('button[aria-label="Show sidebar"]');
     expect(show?.getAttribute("aria-expanded")).toBe("false");
     expect(window.localStorage.getItem("panels.sidebarCollapsed")).toBe("1");
 
     click(show);
-    expect(container.querySelector("aside.sidebar")!.classList.contains("sidebar-hidden")).toBe(false);
-    expect(container.querySelector("aside.sidebar")!.hasAttribute("inert")).toBe(false);
+    expect(container.querySelector("nav.nav")!.classList.contains("nav-hidden")).toBe(false);
+    expect(container.querySelector("nav.nav")!.hasAttribute("inert")).toBe(false);
     expect(container.querySelector(".app-sidebar-collapsed")).toBeNull();
-    expect(container.querySelector(".panel-divider")).toBeTruthy();
     expect(container.querySelector('button[aria-label="Show sidebar"]')).toBeNull();
     expect(window.localStorage.getItem("panels.sidebarCollapsed")).toBe("0");
   });
@@ -802,11 +780,11 @@ describe("App sidebar collapse (independent of focus mode)", () => {
     await act(async () => {
       root.render(<App />);
     });
-    expect(container.querySelector("aside.sidebar")!.hasAttribute("inert")).toBe(true);
+    expect(container.querySelector("nav.nav")!.hasAttribute("inert")).toBe(true);
     expect(container.querySelector('button[aria-label="Show sidebar"]')).toBeTruthy();
   });
 
-  it("renders the hamburger when collapsed and clicking it expands the sidebar", async () => {
+  it("renders the hamburger when collapsed and clicking it expands the nav", async () => {
     mockSidebarCollapsed = true;
     await act(async () => {
       root.render(<App />);
@@ -814,34 +792,25 @@ describe("App sidebar collapse (independent of focus mode)", () => {
     const burger = container.querySelector(".sidebar-hamburger");
     expect(burger?.getAttribute("aria-label")).toBe("Show sidebar");
     expect(burger?.getAttribute("title")).toBe("Show sidebar (b)");
+    expect(burger?.querySelector("svg")).toBeTruthy();
     click(burger);
     expect(mockSetSidebarCollapsed).toHaveBeenLastCalledWith(false);
-    expect(container.querySelector("aside.sidebar")!.classList.contains("sidebar-hidden")).toBe(false);
+    expect(container.querySelector("nav.nav")!.classList.contains("nav-hidden")).toBe(false);
     expect(container.querySelector(".sidebar-hamburger")).toBeNull();
   });
 
-  it("dragging the divider below the threshold collapses and keeps the stored width", async () => {
-    window.localStorage.setItem(SIDEBAR_WIDTH_KEY, "300");
-    await act(async () => {
-      root.render(<App />);
-    });
-    const app = container.querySelector(".app")!;
-    const sidebar = container.querySelector<HTMLDivElement>(".sidebar")!;
-    const divider = container.querySelector(".panel-divider")!;
-    sidebar.getBoundingClientRect = () =>
-      ({ width: 300, height: 0, top: 0, left: 0, right: 300, bottom: 0, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
-    Object.defineProperty(app, "clientWidth", { value: 1200, configurable: true });
-    const pointerAt = (el: Element, type: string, x: number) =>
-      act(() => {
-        el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, pointerId: 1 }));
+  it("focus mode hides the nav too, with no hamburger", async () => {
+    mockFocusMode = true;
+    try {
+      await act(async () => {
+        root.render(<App />);
       });
-    pointerAt(divider, "pointerdown", 300);
-    pointerAt(divider, "pointermove", 100); // raw 100 < 140
-    pointerAt(divider, "pointerup", 100);
-    expect(mockSetSidebarCollapsed).toHaveBeenLastCalledWith(true);
-    expect(window.localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBe("300");
-    act(() => root.render(<App />));
-    expect(sidebar.style.flex).toBe("0 0 0px");
+      expect(container.querySelector("nav.nav")!.classList.contains("nav-hidden")).toBe(true);
+      expect(container.querySelector(".app")!.classList.contains("app-focus")).toBe(true);
+      expect(container.querySelector(".sidebar-hamburger")).toBeNull();
+    } finally {
+      mockFocusMode = false;
+    }
   });
 
   it("always shows the nav (without the hide/show sidebar buttons) when no document is open", async () => {
@@ -894,13 +863,17 @@ describe("App player bar / loaded-vs-visible book", () => {
     expect(container.querySelector('[data-testid="player-bar"]')).toBeNull();
   });
 
-  it("hides the player bar while the reader is visible", async () => {
+  it("docks the same full-width player bar in the reader, with recenter and no open-reader hook", async () => {
     mockCurrentDocId = "doc-1";
     window.location.hash = "#/doc/doc-1";
     await act(async () => {
       root.render(<App />);
     });
-    expect(container.querySelector('[data-testid="player-bar"]')).toBeNull();
+    const bar = container.querySelector('[data-testid="player-bar"]')!;
+    expect(bar).not.toBeNull();
+    expect(bar.closest(".library-player-dock")).not.toBeNull();
+    expect(container.querySelector(".app")!.classList.contains("has-library-player")).toBe(true);
+    expect(bar.getAttribute("data-show-recenter")).toBe("true");
   });
 
   it("leaving the reader does not close the document", async () => {

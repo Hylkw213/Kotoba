@@ -14,6 +14,7 @@ import type {
   ChapterSynthesisProgress,
   Chunk,
   ChunkAudioStatus,
+  AudioMode,
   Document,
   DocumentSettingsUpdate,
   DocumentText,
@@ -117,10 +118,17 @@ export interface ReaderState {
    * rather than a boolean flag so repeated presses each fire once and
    * nothing has to be reset afterwards. */
   recenterNonce: number;
+  /** Whether the text view auto-scrolls to keep the spoken sentence in
+   * view. A manual scroll turns it off; "Back to current" (or a sentence
+   * click / recenter) turns it back on. No automatic resume. */
+  followingPlayback: boolean;
   extraction: ExtractionProgress | null;
   engines: Engine[];
   libraryLoading: boolean;
   docLoading: boolean;
+  /** Why opening `currentDocId` failed (timeout, server error); null otherwise.
+   * Reader shows the "Couldn't open this book" panel while it's set. */
+  openError: string | null;
   error: string | null;
   /** App-level defaults applied to newly uploaded documents (see
    * `SettingsDialog.tsx`) -- `null` until `loadSettings` resolves once,
@@ -145,6 +153,9 @@ export interface ReaderState {
   loadTrash: () => Promise<void>;
   uploadAndTrack: (file: File) => Promise<Document>;
   openDocument: (id: string) => Promise<void>;
+  /** Open `id` unless it's already loaded or loading. Re-runs the open when
+   * the previous attempt errored or has been loading longer than the timeout. */
+  ensureOpen: (id: string) => Promise<void>;
   /** Also discards the document being closed if it's "listen only" (see
    * `Document.ephemeral`) -- as does `openDocument` for the one it
    * replaces. */
@@ -168,6 +179,7 @@ export interface ReaderState {
    * need the right chapter open go through `player.recenter()` instead
    * (`PlayerContext`), which switches chapters first. */
   requestRecenter: () => void;
+  setFollowingPlayback: (on: boolean) => void;
   updateSettings: (update: DocumentSettingsUpdate) => Promise<void>;
   /** PUT the *currently open* document's position. Only safe where the
    * caller knows the position it measured belongs to whatever `currentDocId`
@@ -257,6 +269,9 @@ export interface ReaderState {
    * from queue" (the same call either way -- see `Library.tsx`'s menu).
    * Same store-patching as `enqueueGeneration`. */
   dequeueGeneration: (docId: string) => Promise<void>;
+  /** POST /api/docs/{id}/audio-mode (ADR 0033): optimistic, reverts the
+   * document's mode and rethrows if the call fails. */
+  setAudioMode: (docId: string, mode: AudioMode) => Promise<void>;
   /** POST /api/generation/order -- the panel's ↑/↓ reorder controls. */
   reorderGeneration: (docIds: string[]) => Promise<void>;
 
@@ -269,6 +284,20 @@ export interface ReaderState {
    * means the next 10s interval / SSE-triggered refresh tries again) so
    * callers can fire this without their own try/catch. */
   refreshSynthesisProgress: (docId: string) => Promise<void>;
+}
+
+/** A load older than this is treated as stuck (matches the client's request timeout). */
+const OPEN_TIMEOUT_MS = 30_000;
+let openStartedAt = 0;
+
+function openErrorMessage(err: unknown): string {
+  if (err instanceof Error && err.message) return err.message;
+  return "Something went wrong while loading it.";
+}
+
+/** A user dequeue drops 'full' back to 'save' (mirrors the api, ADR 0033). */
+function dequeued(d: Document): Document {
+  return { ...d, background_synthesis: false, audio_mode: d.audio_mode === "full" ? "save" : d.audio_mode };
 }
 
 export const useReaderStore = create<ReaderState>((set, get) => ({
@@ -284,10 +313,12 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   focusMode: loadStoredFocusMode(),
   sidebarCollapsed: loadStoredSidebarCollapsed(),
   recenterNonce: 0,
+  followingPlayback: true,
   extraction: null,
   engines: [],
   libraryLoading: false,
   docLoading: false,
+  openError: null,
   error: null,
   settings: null,
   synthesisProgress: {},
@@ -321,7 +352,8 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
 
   openDocument: async (id: string) => {
     discardIfEphemeral(id);
-    set({ docLoading: true, error: null, currentDocId: id, currentDoc: null, text: null, chunks: [] });
+    openStartedAt = Date.now();
+    set({ docLoading: true, error: null, openError: null, currentDocId: id, currentDoc: null, text: null, chunks: [] });
     try {
       const doc = await api.getDocument(id);
       // Stale-response guard: the user may have clicked another document (or
@@ -354,8 +386,18 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
       }
     } catch (err) {
       if (get().currentDocId !== id) return; // a superseded open's failure is irrelevant
-      set({ error: String(err), docLoading: false });
+      set({ openError: openErrorMessage(err), docLoading: false });
     }
+  },
+
+  ensureOpen: async (id: string) => {
+    const s = get();
+    if (s.currentDocId === id) {
+      const errored = s.openError != null;
+      const stuck = s.docLoading && Date.now() - openStartedAt > OPEN_TIMEOUT_MS;
+      if (!errored && !stuck) return;
+    }
+    await get().openDocument(id);
   },
 
   closeDocument: () => {
@@ -363,6 +405,8 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     set({
       currentDocId: null,
       currentDoc: null,
+      openError: null,
+      docLoading: false,
       text: null,
       chunks: [],
       readiness: {},
@@ -444,6 +488,8 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     storeSidebarCollapsed(on);
     set({ sidebarCollapsed: on });
   },
+
+  setFollowingPlayback: (on: boolean) => set((s) => (s.followingPlayback === on ? s : { followingPlayback: on })),
 
   requestRecenter: () => set((s) => ({ recenterNonce: s.recenterNonce + 1 })),
 
@@ -644,7 +690,11 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     const generation = await api.enqueueGeneration(docId, position);
     set((s) => ({
       generation,
-      documents: s.documents.map((d) => (d.id === docId ? { ...d, background_synthesis: true } : d)),
+      documents: s.documents.map((d) =>
+        d.id === docId ? { ...d, background_synthesis: true, audio_mode: "full" } : d,
+      ),
+      currentDoc:
+        s.currentDoc?.id === docId ? { ...s.currentDoc, background_synthesis: true, audio_mode: "full" } : s.currentDoc,
     }));
   },
 
@@ -652,8 +702,29 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     const generation = await api.dequeueGeneration(docId);
     set((s) => ({
       generation,
-      documents: s.documents.map((d) => (d.id === docId ? { ...d, background_synthesis: false } : d)),
+      documents: s.documents.map((d) => (d.id === docId ? dequeued(d) : d)),
+      currentDoc: s.currentDoc?.id === docId ? dequeued(s.currentDoc) : s.currentDoc,
     }));
+  },
+
+  setAudioMode: async (docId: string, mode: AudioMode) => {
+    const patch = (fn: (d: Document) => Document) =>
+      set((s) => ({
+        documents: s.documents.map((d) => (d.id === docId ? fn(d) : d)),
+        currentDoc: s.currentDoc?.id === docId ? fn(s.currentDoc) : s.currentDoc,
+      }));
+    const previous = [get().currentDoc, ...get().documents].find((d) => d?.id === docId);
+    patch((d) => ({ ...d, audio_mode: mode, background_synthesis: mode === "full" }));
+    try {
+      const doc = await api.setAudioMode(docId, mode);
+      patch(() => doc);
+      void get().refreshGeneration();
+    } catch (err) {
+      if (previous) {
+        patch((d) => ({ ...d, audio_mode: previous.audio_mode, background_synthesis: previous.background_synthesis }));
+      }
+      throw err;
+    }
   },
 
   reorderGeneration: async (docIds: string[]) => {
