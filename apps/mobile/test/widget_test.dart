@@ -87,19 +87,12 @@ void main() {
     expect(find.byTooltip('Send a book'), findsOneWidget);
   });
 
-  testWidgets('searching banner names the desktop and what to check', (
-    tester,
-  ) async {
+  testWidgets('searching shows no banner', (tester) async {
     final deps = await makeDeps(ConnStatus.searching);
     await tester.pumpWidget(KotobaApp(deps: deps));
     await tester.pump();
-    expect(
-      find.text(
-        "Looking for Study PC — make sure Kotoba is open on your computer and you're on the same Wi-Fi",
-      ),
-      findsOneWidget,
-    );
-    expect(find.text('Retry'), findsOneWidget);
+    expect(find.textContaining('Looking for'), findsNothing);
+    expect(find.text('Retry'), findsNothing);
   });
 
   testWidgets('revoked banner offers re-pairing', (tester) async {

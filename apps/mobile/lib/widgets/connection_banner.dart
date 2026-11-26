@@ -3,8 +3,10 @@ import 'package:flutter/material.dart';
 import '../app.dart';
 import '../state/app_state.dart';
 
-/// Connecting to the desktop / looking for it (+ retry). Hidden while
-/// connected (see [ConnectionDot]).
+/// Only shown when this phone was removed on the desktop (revoked): the one
+/// state that needs action, with a button back to pairing. Connecting and
+/// searching are silent (Settings shows the connection status); see also
+/// [ConnectionDot].
 class ConnectionBanner extends StatelessWidget {
   const ConnectionBanner({super.key});
 
@@ -14,54 +16,25 @@ class ConnectionBanner extends StatelessWidget {
     return ListenableBuilder(
       listenable: app,
       builder: (context, _) {
+        if (app.status != ConnStatus.revoked) return const SizedBox.shrink();
         final cs = Theme.of(context).colorScheme;
-        late final String text;
-        late final Color bg, fg;
-        late final Widget trailing;
-        switch (app.status) {
-          case ConnStatus.connecting:
-            text = 'Connecting to ${app.desktop?.name ?? 'desktop'}…';
-            bg = cs.surfaceContainerHighest;
-            fg = cs.onSurfaceVariant;
-            trailing = const SizedBox(
-              width: 16,
-              height: 16,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            );
-          case ConnStatus.connected:
-            // Quiet once connected: the app bars show a small status dot.
-            return const SizedBox.shrink();
-          case ConnStatus.searching:
-            text =
-                app.listenError ??
-                'Looking for ${app.desktop?.name ?? 'your desktop'} — make sure Kotoba is open on your computer and you\'re on the same Wi-Fi';
-            bg = cs.errorContainer;
-            fg = cs.onErrorContainer;
-            trailing = TextButton(
-              onPressed: app.reconnect,
-              child: Text('Retry', style: TextStyle(color: fg)),
-            );
-          case ConnStatus.revoked:
-            text = 'This phone was removed on your computer — pair again';
-            bg = cs.errorContainer;
-            fg = cs.onErrorContainer;
-            trailing = TextButton(
-              onPressed: app.forget, // back to the pairing screen
-              child: Text('Pair', style: TextStyle(color: fg)),
-            );
-          case ConnStatus.unpaired:
-            return const SizedBox.shrink();
-        }
+        final fg = cs.onErrorContainer;
         return Material(
-          color: bg,
+          color: cs.errorContainer,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: Row(
               children: [
                 Expanded(
-                  child: Text(text, style: TextStyle(color: fg)),
+                  child: Text(
+                    'This phone was removed on your computer — pair again',
+                    style: TextStyle(color: fg),
+                  ),
                 ),
-                trailing,
+                TextButton(
+                  onPressed: app.forget, // back to the pairing screen
+                  child: Text('Pair', style: TextStyle(color: fg)),
+                ),
               ],
             ),
           ),
@@ -72,7 +45,7 @@ class ConnectionBanner extends StatelessWidget {
 }
 
 /// Small "connected" status for an app bar: a dot and the desktop's name.
-/// Empty unless connected (the banner covers every other state).
+/// Empty unless connected (Settings shows every other state).
 class ConnectionDot extends StatelessWidget {
   const ConnectionDot({super.key});
 
