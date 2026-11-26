@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../app.dart';
 import '../player/left_off_text.dart';
-import '../player/logic/stream_plan.dart' show readyOnComputerText;
+import '../player/player_controller.dart' show PlayerController;
 import '../player/player_entry.dart';
 import '../logic/history.dart';
 import '../logic/download_text.dart';
@@ -22,6 +22,8 @@ import 'home_shell.dart' show homeTab;
 import '../storage/chunk_store.dart' show BookManifest;
 import '../storage/download.dart';
 import '../widgets/cover.dart';
+import '../widgets/error_state.dart';
+import '../widgets/skeleton.dart';
 
 String formatBytes(int? b) {
   if (b == null) return '';
@@ -270,7 +272,7 @@ class _BookScreenState extends State<BookScreen> {
               if (!have.contains(f))
                 ListTile(
                   key: Key('format-$f'),
-                  leading: const Icon(Icons.audiotrack_outlined),
+                  leading: const Icon(Icons.audiotrack_rounded),
                   title: Text(
                     f == 'm4b'
                         ? 'Save as audiobook file (M4B, with chapters)'
@@ -325,7 +327,10 @@ class _BookScreenState extends State<BookScreen> {
         ListTile(
           key: Key('saved-${d.format}'),
           contentPadding: EdgeInsets.zero,
-          leading: Icon(Icons.check_circle, color: theme.colorScheme.primary),
+          leading: Icon(
+            Icons.check_circle_rounded,
+            color: theme.colorScheme.primary,
+          ),
           title: const Text('Saved on this phone'),
           subtitle: Text(
             '${formatShort(d.format)} · ${formatBytes(d.sizeBytes)}',
@@ -434,28 +439,50 @@ class _BookScreenState extends State<BookScreen> {
     }
     final busy = prep != null || transfers.isNotEmpty;
     final connected = deps.app.isConnected;
-    if (book == null && local.isEmpty && failed == null && !busy) {
+    final canChoose = !busy && have.length < 2;
+    final showDownload =
+        book == null && local.isEmpty && failed == null && !busy;
+    final chooseAction = _creating || _exports == null
+        ? null
+        : () => _chooseFormat(deps, doc, have);
+    if (showDownload) {
       children.add(
-        OutlinedButton.icon(
-          key: const Key('download-offline'),
-          style: OutlinedButton.styleFrom(
-            minimumSize: const Size.fromHeight(48),
-          ),
-          onPressed: connected ? () => _getOffline(deps, doc) : null,
-          icon: const Icon(Icons.download_outlined),
-          label: const Text('Download for offline listening'),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                key: const Key('download-offline'),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                ),
+                onPressed: connected ? () => _getOffline(deps, doc) : null,
+                icon: const Icon(Icons.download_rounded),
+                label: const Text('Download for offline listening'),
+              ),
+            ),
+            if (canChoose) ...[
+              const SizedBox(width: 8),
+              IconButton(
+                key: const Key('other-format'),
+                tooltip: 'Other formats',
+                icon: const Icon(Icons.more_vert_rounded),
+                onPressed: chooseAction,
+              ),
+            ],
+          ],
         ),
       );
-    }
-    if (!busy && have.length < 2) {
+    } else if (canChoose) {
       children.add(
         Align(
           alignment: Alignment.centerLeft,
           child: TextButton(
             key: const Key('other-format'),
-            onPressed: _creating || _exports == null
-                ? null
-                : () => _chooseFormat(deps, doc, have),
+            style: TextButton.styleFrom(
+              padding: EdgeInsets.zero,
+              tapTargetSize: MaterialTapTargetSize.padded,
+            ),
+            onPressed: chooseAction,
             child: Text(
               local.isEmpty && book == null
                   ? 'Other format'
@@ -471,19 +498,63 @@ class _BookScreenState extends State<BookScreen> {
     );
   }
 
+  /// The live controller when this book is the one loaded in the player.
+  PlayerController? _liveFor(Deps deps, DocSummary doc) {
+    final c = deps.player?.current;
+    return c != null && c.download.docId == doc.id ? c : null;
+  }
+
+  /// Pause / Resume (and a way into the full player) for the book that is
+  /// loaded in the player right now.
+  Widget _nowPlaying(PlayerController c) {
+    return ListenableBuilder(
+      listenable: c,
+      builder: (context, _) => Row(
+        children: [
+          Expanded(
+            child: FilledButton.icon(
+              key: const Key('toggle-play'),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(56),
+              ),
+              onPressed: c.togglePlay,
+              icon: Icon(
+                c.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              ),
+              label: Text(c.playing ? 'Pause' : 'Resume'),
+            ),
+          ),
+          const SizedBox(width: 8),
+          IconButton.filledTonal(
+            key: const Key('open-player'),
+            tooltip: 'Open player',
+            onPressed: () => showPlayer(context, c),
+            icon: const Icon(Icons.open_in_full_rounded),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _hero(Deps deps, DocSummary doc, Download? local) {
+    final live = _liveFor(deps, doc);
+    if (live != null) return _nowPlaying(live);
     if (local != null) {
       return FilledButton.icon(
         key: const Key('play-downloaded'),
         style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56)),
         onPressed: () => openPlayer(context, local),
-        icon: const Icon(Icons.play_arrow),
+        icon: const Icon(Icons.play_arrow_rounded),
         label: const Text('Play'),
       );
     }
     if (!doc.isReady || deps.player == null) return const SizedBox.shrink();
     final connected = deps.app.isConnected;
     final saved = deps.downloads.books[doc.id];
+    final theme = Theme.of(context);
+    final caption = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
     if (saved != null && saved.progress.saved > 0) {
       // Part of the book is on the phone: play it from there, streaming the
       // rest from the computer while it is reachable.
@@ -496,7 +567,7 @@ class _BookScreenState extends State<BookScreen> {
               minimumSize: const Size.fromHeight(56),
             ),
             onPressed: _opening ? null : () => _listenNow(doc),
-            icon: const Icon(Icons.play_arrow),
+            icon: const Icon(Icons.play_arrow_rounded),
             label: const Text('Play'),
           ),
           if (!saved.isComplete) ...[
@@ -506,19 +577,15 @@ class _BookScreenState extends State<BookScreen> {
                   ? 'Plays what is saved and streams the rest.'
                   : 'Plays what is saved on this phone.',
               key: const Key('ready-text'),
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
+              style: caption,
             ),
           ],
-          const SizedBox(height: 12),
+          const SizedBox(height: 4),
         ],
       );
     }
     final p = _synth;
     final partial = p != null && p.total > 0 && p.fraction < 1;
-    final theme = Theme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -532,48 +599,22 @@ class _BookScreenState extends State<BookScreen> {
                   height: 18,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : const Icon(Icons.play_arrow),
+              : const Icon(Icons.play_arrow_rounded),
           label: const Text('Listen now'),
         ),
         const SizedBox(height: 8),
-        if (connected && partial) ...[
-          // How much audio exists yet: a thin bar of its own, worded so it
-          // is never mistaken for the reading progress below.
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: Semantics(
-              label: readyOnComputerText(p.fraction),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(1),
-                child: LinearProgressIndicator(
-                  key: const Key('ready-bar'),
-                  value: p.fraction,
-                  minHeight: 2,
-                  color: theme.colorScheme.onSurfaceVariant,
-                  backgroundColor: theme.colorScheme.outlineVariant,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 6),
-        ],
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Text(
-            !connected
-                ? 'Connect to your computer to listen, or download the book to listen offline.'
-                : partial
-                ? 'Audio is still being prepared \u2014 playback waits when it catches up.'
-                : 'Streams from your computer.',
-            key: const Key('ready-text'),
-            textAlign: TextAlign.center,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
+        // Audio readiness is words, not a second bar: the one bar below is
+        // the reading progress.
+        Text(
+          !connected
+              ? 'Connect to your computer to listen, or download the book to listen offline.'
+              : partial
+              ? 'Audio ${(p.fraction * 100).clamp(1, 99).floor()}% ready \u2014 playback waits when it catches up.'
+              : 'Streams from your computer.',
+          key: const Key('ready-text'),
+          style: caption,
         ),
-        // Room before the reading progress, a different thing.
-        const SizedBox(height: 12),
+        const SizedBox(height: 4),
       ],
     );
   }
@@ -593,6 +634,7 @@ class _BookScreenState extends State<BookScreen> {
             deps.downloads,
             deps.tracker,
             deps.app,
+            if (deps.player != null) deps.player!,
           ]),
           builder: (context, _) {
             final local =
@@ -614,15 +656,21 @@ class _BookScreenState extends State<BookScreen> {
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
               children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    CoverImage(doc, width: 120, height: 160, natural: true),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Text(doc.title, style: theme.textTheme.titleLarge),
-                    ),
-                  ],
+                Center(
+                  child: CoverImage(
+                    doc,
+                    width: 180,
+                    height: 270,
+                    natural: true,
+                    shadow: true,
+                  ),
+                ),
+                const SizedBox(height: 20),
+                Text(
+                  doc.title,
+                  style: theme.textTheme.headlineSmall,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                 ),
                 const SizedBox(height: 16),
                 if (doc.isReady) ...[
@@ -635,12 +683,41 @@ class _BookScreenState extends State<BookScreen> {
                     connected: deps.app.isConnected,
                   ),
                   const SizedBox(height: 20),
-                  if (_error != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Text(_error!),
-                    ),
-                  _offlineSection(deps, doc, local),
+                  if (_error != null && _exports == null && local.isEmpty)
+                    ErrorState(
+                      key: const Key('book-error'),
+                      icon: _error!.startsWith("Can't reach")
+                          ? Icons.wifi_off_rounded
+                          : Icons.error_outline_rounded,
+                      title: _error!.startsWith("Can't reach")
+                          ? "Can't reach Kotoba on your computer"
+                          : _error!,
+                      message:
+                          'Make sure Kotoba is open and on the same Wi-Fi.',
+                      onRetry: _refresh,
+                    )
+                  else ...[
+                    if (_error != null)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(
+                          Icons.error_outline_rounded,
+                          color: theme.colorScheme.error,
+                        ),
+                        title: Text(_error!),
+                        trailing: TextButton(
+                          onPressed: _refresh,
+                          child: const Text('Try again'),
+                        ),
+                      ),
+                    if (_exports == null &&
+                        _error == null &&
+                        deps.app.api != null &&
+                        local.isEmpty)
+                      const _ActionsSkeleton()
+                    else
+                      _offlineSection(deps, doc, local),
+                  ],
                 ] else
                   Text(
                     'This book is still being prepared on your computer. '
@@ -654,6 +731,21 @@ class _BookScreenState extends State<BookScreen> {
       ),
     );
   }
+}
+
+/// Placeholder for the download actions while the export list loads.
+class _ActionsSkeleton extends StatelessWidget {
+  const _ActionsSkeleton();
+  @override
+  Widget build(BuildContext context) => const Column(
+    key: Key('book-skeleton'),
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Skeleton(height: 48, radius: 24),
+      SizedBox(height: 12),
+      SkeletonLine(width: 140, height: 14),
+    ],
+  );
 }
 
 class _Prep {
@@ -691,7 +783,9 @@ class _ProgressBlock extends StatelessWidget {
     final hasPlayer = download != null && Deps.of(context).player != null;
     Widget line(int? ms, TimelineMap? map) {
       final listening = ms != null && ms > 0;
-      final started = hasDesktopHistory(doc) || listening;
+      final nowPlaying =
+          Deps.of(context).player?.current?.download.docId == doc.id;
+      final started = hasDesktopHistory(doc) || listening || nowPlaying;
       final chapter = listening ? map?.chapterTitleAt(ms) : null;
       final lead = hasDesktopHistory(doc)
           ? (listening || isFinished(doc) || (doc.readingProgress ?? 0) <= 0
@@ -710,7 +804,7 @@ class _ProgressBlock extends StatelessWidget {
           started
               ? _JoinedLine(
                   key: const Key('progress-line'),
-                  lead: lead,
+                  lead: lead ?? (listening ? null : 'Listening now'),
                   middle: chapter == null || chapter.isEmpty ? null : chapter,
                   tail: listening ? '${formatHms(ms)} in' : null,
                 )
@@ -806,7 +900,7 @@ class _BookDownloadBlock extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.only(right: 8),
                       child: Icon(
-                        Icons.check_circle,
+                        Icons.check_circle_rounded,
                         color: theme.colorScheme.primary,
                       ),
                     ),

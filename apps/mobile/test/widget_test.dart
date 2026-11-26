@@ -83,7 +83,7 @@ void main() {
       find.text('Not started'),
       findsOneWidget,
     ); // Moby Dick has no history
-    expect(find.text('Preparing on your computer…'), findsOneWidget);
+    expect(find.text('Preparing…'), findsOneWidget);
     expect(find.byTooltip('Send a book'), findsOneWidget);
   });
 

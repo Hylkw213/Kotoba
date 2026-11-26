@@ -158,8 +158,11 @@ void main() {
       await t.pumpAndSettle();
     }
 
-    double y(WidgetTester t, String title) =>
-        t.getTopLeft(find.text(title).last).dy;
+    // Books sit in a grid: reading order is row first, then column.
+    double y(WidgetTester t, String title) {
+      final p = t.getTopLeft(find.text(title).last);
+      return p.dy * 1000 + p.dx;
+    }
 
     testWidgets('search filters by title and clears', (t) async {
       final (d, _) = await deps(t, docs: docs);
@@ -341,7 +344,7 @@ void main() {
       await open(t, d, book);
       expect(find.byKey(const Key('listen-now')), findsOneWidget);
       expect(find.text('Download for offline listening'), findsOneWidget);
-      expect(find.text('Other format'), findsOneWidget);
+      expect(find.byTooltip('Other formats'), findsOneWidget);
       expect(find.text('Create m4b export'), findsNothing);
       // The format choice is behind "Other format", in user terms.
       await t.tap(find.byKey(const Key('other-format')));
@@ -398,7 +401,7 @@ void main() {
       d.downloads.books.clear();
     });
 
-    testWidgets('partly synthesized: one plain note, never beside "% read"', (
+    testWidgets('partly synthesized: readiness in words, one bar only', (
       t,
     ) async {
       final book = doc('a', title: 'Alpha');
@@ -410,15 +413,10 @@ void main() {
       await open(t, d, book);
       await t.pump(const Duration(milliseconds: 100));
       final note = t.widget<Text>(find.byKey(const Key('ready-text')));
-      expect(note.data, startsWith('Audio is still being prepared'));
-      expect(find.textContaining('ready on your computer'), findsNothing);
-      expect(find.byKey(const Key('ready-bar')), findsOneWidget);
-      // The note and the reading progress are apart, not adjacent.
-      final noteBottom = t.getRect(find.byKey(const Key('ready-text'))).bottom;
-      final progressTop = t
-          .getRect(find.byKey(const Key('progress-block')))
-          .top;
-      expect(progressTop - noteBottom, greaterThanOrEqualTo(16));
+      expect(note.data, startsWith('Audio 2% ready'));
+      expect(find.byKey(const Key('ready-bar')), findsNothing);
+      // Only the reading-progress bar remains.
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
     });
 
     testWidgets('fully synthesized: no readiness bar or percentage', (t) async {
@@ -498,6 +496,43 @@ void main() {
       expect(find.byType(BookScreen), findsOneWidget);
       expect(find.byKey(const Key('mini-player')), findsOneWidget);
     });
+
+    testWidgets('the playing book shows Pause/Resume, not Listen now', (
+      t,
+    ) async {
+      final book = doc('a', title: 'Alpha');
+      final (d, _) = await deps(t, docs: [book], withPlayer: true);
+      d.downloads.downloads.add(dl('a', 'm4b'));
+      await open(t, d, book);
+      expect(find.byKey(const Key('play-downloaded')), findsOneWidget);
+      await d.player!.open(d.downloads.downloads.first);
+      await t.pump();
+      await t.pump();
+      expect(find.byKey(const Key('play-downloaded')), findsNothing);
+      expect(find.byKey(const Key('listen-now')), findsNothing);
+      expect(find.byKey(const Key('toggle-play')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('progress-block')),
+          matching: find.text('Not started'),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('progress-block')),
+          matching: find.byType(LinearProgressIndicator),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('missing cover: title typeset on the placeholder', (t) async {
+      final book = doc('a', title: 'Alpha');
+      final (d, _) = await deps(t, docs: [book], withPlayer: true);
+      await open(t, d, book);
+      expect(find.byKey(const Key('cover-placeholder-title')), findsOneWidget);
+    });
   });
 
   group('downloads screen', () {
@@ -548,6 +583,7 @@ void main() {
       expect(find.byKey(const Key('reconnect')), findsNothing);
       expect(find.byKey(const Key('fingerprint')), findsNothing);
       expect(find.text('1 book · 3.0 MB'), findsOneWidget);
+      await t.scrollUntilVisible(find.text('Version $appVersion'), 200);
       expect(find.text('Version $appVersion'), findsOneWidget);
       await t.tap(find.byKey(const Key('advanced')));
       await t.pumpAndSettle();

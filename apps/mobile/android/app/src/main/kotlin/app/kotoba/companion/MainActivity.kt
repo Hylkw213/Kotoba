@@ -96,6 +96,15 @@ class MainActivity : AudioServiceActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "deviceName" -> result.success(android.os.Build.MODEL)
+                    "openAppSettings" -> {
+                        startActivity(
+                            Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.fromParts("package", packageName, null)
+                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                        result.success(true)
+                    }
                     "notify" -> {
                         notifyReceived(call.argument<String>("title") ?: "Kotoba", call.argument<String>("body") ?: "")
                         result.success(true)

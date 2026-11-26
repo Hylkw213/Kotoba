@@ -1,12 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../app.dart';
 import '../protocol/models.dart';
 import '../protocol/pair_uri.dart';
 import '../state/app_state.dart';
+import '../widgets/error_state.dart';
 
 /// Onboarding / re-pair: scan the QR in Kotoba's Phone panel, or paste the
 /// `kotoba-pair:` link.
@@ -23,6 +25,8 @@ class _PairScreenState extends State<PairScreen> {
   );
   bool _busy = false;
   bool _showPaste = false;
+  bool _scanning = false;
+  bool _cameraFailed = false;
   String? _error;
   String? _waitingFor;
 
@@ -77,22 +81,61 @@ class _PairScreenState extends State<PairScreen> {
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('Pair with Kotoba')),
+      appBar: AppBar(),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            Text(
-              'On your computer open Kotoba, go to the Phone panel and choose '
-              '"Pair a new phone". Then scan the QR code.',
-              style: t.textTheme.bodyLarge,
+            Center(
+              child: Icon(
+                Icons.qr_code_scanner_rounded,
+                size: 64,
+                color: t.colorScheme.onSurfaceVariant,
+              ),
             ),
             const SizedBox(height: 16),
-            if (!_showPaste)
+            Text(
+              'Pair with Kotoba on your computer',
+              style: t.textTheme.headlineSmall,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+            for (final (i, step) in const [
+              'Open Kotoba on your computer.',
+              'Go to the Phone panel and choose "Pair a new phone".',
+              'Scan the QR code with this phone.',
+            ].indexed)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      width: 28,
+                      child: Text(
+                        '${i + 1}.',
+                        style: t.textTheme.bodyLarge?.copyWith(
+                          color: t.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    Expanded(child: Text(step, style: t.textTheme.bodyLarge)),
+                  ],
+                ),
+              ),
+            const SizedBox(height: 16),
+            if (!_showPaste && !_scanning)
+              FilledButton.icon(
+                key: const Key('scan-code'),
+                onPressed: () => setState(() => _scanning = true),
+                icon: const Icon(Icons.qr_code_scanner_rounded),
+                label: const Text('Scan code'),
+              ),
+            if (!_showPaste && _scanning)
               AspectRatio(
                 aspectRatio: 1,
                 child: ClipRRect(
-                  borderRadius: BorderRadius.circular(20),
+                  borderRadius: BorderRadius.circular(28),
                   child: MobileScanner(
                     controller: _scanner,
                     onDetect: (cap) {
@@ -104,22 +147,26 @@ class _PairScreenState extends State<PairScreen> {
                         }
                       }
                     },
-                    errorBuilder: (context, e) => Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Text(
-                          'Camera unavailable (${e.errorCode.name}). '
-                          'Use "Paste link" instead.',
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
-                    ),
+                    errorBuilder: (context, e) {
+                      // Hide the bottom toggle: the error state has the
+                      // paste-link action itself.
+                      if (!_cameraFailed) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (mounted) setState(() => _cameraFailed = true);
+                        });
+                      }
+                      return cameraErrorState(
+                        e.errorCode,
+                        () => setState(() => _showPaste = true),
+                        onOpenSettings: openAppSettings,
+                      );
+                    },
                   ),
                 ),
               ),
             if (_busy) ...[
               const SizedBox(height: 16),
-              const LinearProgressIndicator(),
+              const LinearProgressIndicator(minHeight: 4),
               const SizedBox(height: 4),
               Text(
                 'Looking for ${_waitingFor ?? 'your computer'}… keep Kotoba open on your computer',
@@ -134,13 +181,19 @@ class _PairScreenState extends State<PairScreen> {
               Text(_error!, style: TextStyle(color: t.colorScheme.error)),
             ],
             const SizedBox(height: 12),
-            TextButton.icon(
-              onPressed: () => setState(() => _showPaste = !_showPaste),
-              icon: Icon(_showPaste ? Icons.qr_code_scanner : Icons.link),
-              label: Text(
-                _showPaste ? 'Scan QR instead' : 'Paste link instead',
+            if (!_cameraFailed || _showPaste)
+              TextButton.icon(
+                key: const Key('toggle-paste'),
+                onPressed: () => setState(() => _showPaste = !_showPaste),
+                icon: Icon(
+                  _showPaste
+                      ? Icons.qr_code_scanner_rounded
+                      : Icons.link_rounded,
+                ),
+                label: Text(
+                  _showPaste ? 'Scan QR instead' : 'Paste link instead',
+                ),
               ),
-            ),
             if (_showPaste) ...[
               TextField(
                 controller: _link,
@@ -162,4 +215,37 @@ class _PairScreenState extends State<PairScreen> {
       ),
     );
   }
+}
+
+/// Plain-language camera failure, with the paste-link action.
+@visibleForTesting
+Widget cameraErrorState(
+  MobileScannerErrorCode code,
+  VoidCallback onPasteLink, {
+  VoidCallback? onOpenSettings,
+}) {
+  final denied = code == MobileScannerErrorCode.permissionDenied;
+  return ErrorState(
+    icon: Icons.no_photography_outlined,
+    actionLabel: denied && onOpenSettings != null ? 'Open settings' : null,
+    onAction: onOpenSettings,
+    title: denied ? 'Camera access is off' : 'Camera unavailable',
+    message: denied
+        ? 'Allow camera access in Android settings to scan the code, or paste the link instead.'
+        : "Paste the link from Kotoba's Phone panel instead.",
+    secondaryLabel: 'Paste link instead',
+    onSecondary: onPasteLink,
+  );
+}
+
+/// Opens this app's Android settings page (camera permission lives there).
+/// Needs the `openAppSettings` handler on the `platform` channel in
+/// MainActivity.kt; a missing handler is ignored.
+@visibleForTesting
+Future<void> openAppSettings() async {
+  try {
+    await const MethodChannel(
+      'app.kotoba.companion/platform',
+    ).invokeMethod<void>('openAppSettings');
+  } catch (_) {}
 }

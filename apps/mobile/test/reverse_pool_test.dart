@@ -144,8 +144,14 @@ void main() {
       await pool.start();
       expect(await desk.dial(pool.port!), isTrue); // 127.0.0.1 is now trusted
       await pool.whenAvailable(const Duration(seconds: 2));
-      expect(await silentDropped(pool.port!, '127.0.0.2'), isFalse); // fills the global cap
-      expect(await silentDropped(pool.port!, '127.0.0.3'), isTrue); // stranger: dropped
+      expect(
+        await silentDropped(pool.port!, '127.0.0.2'),
+        isFalse,
+      ); // fills the global cap
+      expect(
+        await silentDropped(pool.port!, '127.0.0.3'),
+        isTrue,
+      ); // stranger: dropped
       final before = pool.idleCount;
       expect(await desk.dial(pool.port!), isTrue); // trusted: still served
       final deadline = DateTime.now().add(const Duration(seconds: 2));

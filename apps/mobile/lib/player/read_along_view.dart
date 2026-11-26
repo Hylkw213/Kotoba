@@ -8,6 +8,7 @@ import '../protocol/text_models.dart';
 import 'book_image.dart';
 import 'logic/read_along.dart';
 import 'player_controller.dart';
+import 'player_parts.dart';
 import 'read_along_model.dart';
 
 /// The book text under the player: the sentence being read is highlighted
@@ -120,9 +121,7 @@ class _ReadAlongViewState extends State<ReadAlongView> {
       builder: (context, _) {
         switch (m.status) {
           case TextStatus.loading:
-            return const Center(
-              child: CircularProgressIndicator(key: Key('text-loading')),
-            );
+            return const TextSkeleton();
           case TextStatus.unavailable:
             return _Unavailable(
               onRetry: () => m.load(c.map),
@@ -172,8 +171,10 @@ class _ReadAlongViewState extends State<ReadAlongView> {
       _lastSentence = cur.sentence;
     }
     final base =
-        Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.5) ??
-        const TextStyle(height: 1.5);
+        Theme.of(
+          context,
+        ).textTheme.bodyLarge?.copyWith(height: 1.6, color: cs.onSurface) ??
+        const TextStyle(height: 1.6);
     return Column(
       children: [
         Expanded(
@@ -215,7 +216,7 @@ class _ReadAlongViewState extends State<ReadAlongView> {
                 child: ListView.builder(
                   key: const Key('read-along-list'),
                   controller: _scroll,
-                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 40),
+                  padding: const EdgeInsets.fromLTRB(24, 20, 24, 40),
                   itemCount:
                       idx.entries.length + (idx.trailingImages.isEmpty ? 0 : 1),
                   itemBuilder: (context, i) {
@@ -252,8 +253,14 @@ class _ReadAlongViewState extends State<ReadAlongView> {
                                       fontSize: (base.fontSize ?? 16) + 2,
                                     )
                                   : base,
-                              sentenceColor: cs.primaryContainer,
-                              wordColor: cs.primary.withValues(alpha: 0.4),
+                              sentenceColor: cs.onSurface.withValues(
+                                alpha:
+                                    Theme.of(context).brightness ==
+                                        Brightness.dark
+                                    ? 0.09
+                                    : 0.06,
+                              ),
+                              wordColor: cs.onSurfaceVariant,
                               onTapSentence: (s) => _tap(i, s),
                             ),
                           ),
@@ -279,7 +286,7 @@ class _ReadAlongViewState extends State<ReadAlongView> {
                   child: FilledButton.tonalIcon(
                     key: const Key('back-to-current'),
                     onPressed: _backToCurrent,
-                    icon: const Icon(Icons.my_location),
+                    icon: const Icon(Icons.my_location_rounded),
                     label: const Text('Back to current'),
                   ),
                 ),
@@ -304,12 +311,12 @@ class _Unavailable extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.subject, color: cs.onSurfaceVariant, size: 36),
+            Icon(Icons.subject_rounded, color: cs.onSurfaceVariant, size: 36),
             const SizedBox(height: 8),
             Text(
               connectedHint
@@ -319,9 +326,12 @@ class _Unavailable extends StatelessWidget {
                         'Playback is not affected.',
               key: const Key('text-unavailable'),
               textAlign: TextAlign.center,
-              style: TextStyle(color: cs.onSurfaceVariant),
+              style: Theme.of(
+                context,
+              ).textTheme.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
             ),
-            TextButton(
+            const SizedBox(height: 8),
+            FilledButton.tonal(
               key: const Key('text-retry'),
               onPressed: onRetry,
               child: const Text('Try again'),
@@ -459,14 +469,15 @@ class HighlightPainter extends CustomPainter {
     final sp = Paint()..color = sentenceColor;
     for (final r in sentence) {
       canvas.drawRRect(
-        RRect.fromRectAndRadius(r.inflate(3), const Radius.circular(8)),
+        RRect.fromRectAndRadius(r.inflate(3), const Radius.circular(3)),
         sp,
       );
     }
+    // The current word: a 1dp underline (a shape cue, not only colour).
     final wp = Paint()..color = wordColor;
     for (final r in word) {
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(r.inflate(1), const Radius.circular(5)),
+      canvas.drawRect(
+        Rect.fromLTRB(r.left, r.bottom - 1, r.right, r.bottom),
         wp,
       );
     }

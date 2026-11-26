@@ -91,12 +91,27 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
               transfers.isEmpty &&
               preparing.isEmpty &&
               dm.books.isEmpty) {
-            return const Center(
+            final cs = Theme.of(context).colorScheme;
+            return Center(
               child: Padding(
-                padding: EdgeInsets.all(32),
-                child: Text(
-                  'Nothing saved on this phone yet.\nOpen a book and choose "Download for offline listening".',
-                  textAlign: TextAlign.center,
+                padding: const EdgeInsets.all(32),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.download_for_offline_outlined,
+                      size: 32,
+                      color: cs.onSurfaceVariant,
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'Nothing saved on this phone yet.\nOpen a book and choose "Download for offline listening".',
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             );
@@ -115,7 +130,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                   ListTile(
                     key: const Key('background-hint'),
                     dense: true,
-                    leading: const Icon(Icons.info_outline),
+                    leading: const Icon(Icons.info_outline_rounded),
                     title: const Text(
                       'Downloads may pause when the screen is off.',
                     ),
@@ -147,7 +162,12 @@ class _Header extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-    child: Text(text, style: Theme.of(context).textTheme.titleSmall),
+    child: Text(
+      text,
+      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+      ),
+    ),
   );
 }
 
@@ -210,7 +230,7 @@ class _PreparingTile extends StatelessWidget {
       );
       trailing = IconButton(
         tooltip: 'Stop preparing',
-        icon: const Icon(Icons.close),
+        icon: const Icon(Icons.close_rounded),
         onPressed: () async {
           if (await confirmStopExport(
             context,
@@ -258,7 +278,7 @@ class _TransferTile extends StatelessWidget {
               ),
         trailing: IconButton(
           tooltip: failed ? 'Dismiss' : 'Cancel download',
-          icon: const Icon(Icons.close),
+          icon: const Icon(Icons.close_rounded),
           onPressed: () =>
               failed ? dm.dismissFailed(a.exportId) : dm.cancel(a.exportId),
         ),
@@ -369,7 +389,7 @@ class _PartsTile extends StatelessWidget {
                                     hasCover: false,
                                   ),
                             ),
-                            icon: const Icon(Icons.play_arrow),
+                            icon: const Icon(Icons.play_arrow_rounded),
                             label: const Text('Play what is saved'),
                           ),
                         ),
@@ -386,7 +406,7 @@ class _PartsTile extends StatelessWidget {
                     IconButton(
                       key: Key('delete-parts-${b.docId}'),
                       tooltip: 'Delete from this phone',
-                      icon: const Icon(Icons.delete_outline),
+                      icon: const Icon(Icons.delete_outline_rounded),
                       onPressed: () => _confirmDeleteParts(context, dm, b),
                     ),
                   ],
@@ -576,8 +596,10 @@ class _BookTile extends StatelessWidget {
                       for (final d in files)
                         ActionChip(
                           key: Key('chip-${d.format}'),
-                          visualDensity: VisualDensity.compact,
-                          avatar: const Icon(Icons.play_arrow, size: 18),
+                          avatar: const Icon(
+                            Icons.play_arrow_rounded,
+                            size: 18,
+                          ),
                           label: Text(
                             '${formatShort(d.format)} · ${formatBytes(d.sizeBytes)}',
                           ),
@@ -586,8 +608,10 @@ class _BookTile extends StatelessWidget {
                       if (entry.parts != null)
                         ActionChip(
                           key: const Key('chip-parts'),
-                          visualDensity: VisualDensity.compact,
-                          avatar: const Icon(Icons.play_arrow, size: 18),
+                          avatar: const Icon(
+                            Icons.play_arrow_rounded,
+                            size: 18,
+                          ),
                           label: Text(
                             'Saved parts · ${formatBytes(entry.parts!.progress.bytes)}',
                           ),
@@ -601,7 +625,7 @@ class _BookTile extends StatelessWidget {
             IconButton(
               key: Key('more-${main.docId}'),
               tooltip: 'More',
-              icon: const Icon(Icons.more_vert),
+              icon: const Icon(Icons.more_vert_rounded),
               onPressed: () => _showActions(context),
             ),
           ],
@@ -636,11 +660,15 @@ class _BookTile extends StatelessWidget {
             for (final d in files)
               ListTile(
                 key: Key('delete-${d.format}'),
-                leading: const Icon(Icons.delete_outline),
+                leading: Icon(
+                  Icons.delete_outline_rounded,
+                  color: Theme.of(ctx).colorScheme.error,
+                ),
                 title: Text(
                   count == 1
                       ? 'Delete from this phone'
                       : 'Delete ${formatShort(d.format)} from this phone',
+                  style: TextStyle(color: Theme.of(ctx).colorScheme.error),
                 ),
                 subtitle: Text(formatBytes(d.sizeBytes)),
                 onTap: () => Navigator.pop(ctx, d),
@@ -648,7 +676,7 @@ class _BookTile extends StatelessWidget {
             if (parts != null)
               ListTile(
                 key: const Key('delete-parts'),
-                leading: const Icon(Icons.delete_outline),
+                leading: const Icon(Icons.delete_outline_rounded),
                 title: Text(
                   count == 1
                       ? 'Delete from this phone'

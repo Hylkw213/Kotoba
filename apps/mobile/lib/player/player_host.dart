@@ -74,6 +74,21 @@ class PlayerHost extends ChangeNotifier with WidgetsBindingObserver {
 
   PlayerController? current;
   bool _wasConnected = false;
+
+  /// Keeps the phone's listener (and so the desktop's dial-out link) open for
+  /// as long as a book is loaded: the media session / foreground service keeps
+  /// the process alive in the background, and streaming needs the link.
+  void Function()? _releaseListen;
+
+  void _syncListenHold() {
+    if (current != null) {
+      _releaseListen ??= app.holdListening();
+    } else {
+      _releaseListen?.call();
+      _releaseListen = null;
+    }
+  }
+
   Future<void> _opening = Future<void>.value();
 
   /// Registers the lifecycle observer (not done in tests).
@@ -188,6 +203,7 @@ class PlayerHost extends ChangeNotifier with WidgetsBindingObserver {
           app.isConnected ? await app.api!.getDoc(d.docId) : null,
     );
     current = c;
+    _syncListenHold();
     session?.attach(c);
     notifyListeners();
     await c.init();
@@ -274,6 +290,7 @@ class PlayerHost extends ChangeNotifier with WidgetsBindingObserver {
           app.isConnected ? await app.api!.getDoc(doc.id) : null,
     );
     current = c;
+    _syncListenHold();
     session?.attach(c);
     notifyListeners();
     await c.init();
@@ -284,6 +301,7 @@ class PlayerHost extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> close() async {
     final c = current;
     current = null;
+    _syncListenHold();
     session?.attach(null);
     notifyListeners();
     await c?.close();
@@ -292,6 +310,8 @@ class PlayerHost extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void dispose() {
     app.removeListener(_onAppChanged);
+    _releaseListen?.call();
+    _releaseListen = null;
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

@@ -20,6 +20,7 @@ abstract class DownloadApi {
 
   /// Asks the desktop to synthesize the whole book in the background.
   Future<void> synthesizeAll(String docId);
+
   /// [background]: the desktop serves it only in its "balanced" GPU mode,
   /// after any listener's own requests (ignored in "full").
   Future<void> prioritize(

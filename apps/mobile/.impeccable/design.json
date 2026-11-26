@@ -1,0 +1,349 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-26T00:00:00Z",
+  "title": "Design System: Kotoba Companion",
+  "extensions": {
+    "colorMeta": {
+      "light-primary": {
+        "role": "primary",
+        "displayName": "Ink",
+        "canonical": "#1D1D1F",
+        "tonalRamp": [
+          "#1D1D1F",
+          "#48484A",
+          "#6E6E73",
+          "#8E8E93",
+          "#E5E5EA",
+          "#E8E8ED",
+          "#F5F5F7",
+          "#FFFFFF"
+        ]
+      },
+      "dark-primary": {
+        "role": "primary",
+        "displayName": "Pale Ink",
+        "canonical": "#E8E8E8",
+        "tonalRamp": [
+          "#F5F5F7",
+          "#C7C7CC",
+          "#98989D",
+          "#6E6E73",
+          "#3A3A3C",
+          "#2A2A2A",
+          "#1E1E1E",
+          "#111111"
+        ]
+      },
+      "light-surface": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "canonical": "#FFFFFF",
+        "tonalRamp": [
+          "#FFFFFF",
+          "#F5F5F7",
+          "#E8E8ED",
+          "#E5E5EA",
+          "#8E8E93",
+          "#6E6E73",
+          "#48484A",
+          "#1D1D1F"
+        ]
+      },
+      "dark-surface": {
+        "role": "neutral",
+        "displayName": "Charcoal",
+        "canonical": "#1E1E1E",
+        "tonalRamp": [
+          "#111111",
+          "#181818",
+          "#1E1E1E",
+          "#2A2A2A",
+          "#3A3A3C",
+          "#6E6E73",
+          "#98989D",
+          "#F5F5F7"
+        ]
+      },
+      "light-secondary-container": {
+        "role": "secondary",
+        "displayName": "Pill Gray (light)",
+        "canonical": "#E8E8ED",
+        "tonalRamp": [
+          "#48484A",
+          "#6E6E73",
+          "#8E8E93",
+          "#C7C7CC",
+          "#E5E5EA",
+          "#E8E8ED",
+          "#F5F5F7",
+          "#FFFFFF"
+        ]
+      },
+      "dark-secondary-container": {
+        "role": "secondary",
+        "displayName": "Pill Gray (dark)",
+        "canonical": "#3A3A3C",
+        "tonalRamp": [
+          "#111111",
+          "#181818",
+          "#1E1E1E",
+          "#2A2A2A",
+          "#3A3A3C",
+          "#6E6E73",
+          "#98989D",
+          "#F5F5F7"
+        ]
+      },
+      "light-error": {
+        "role": "error",
+        "displayName": "Error Red",
+        "canonical": "#B3261E",
+        "tonalRamp": [
+          "#410E0B",
+          "#601410",
+          "#8C1D18",
+          "#B3261E",
+          "#DC362E",
+          "#E46962",
+          "#F2B8B5",
+          "#F9DEDC"
+        ]
+      },
+      "dark-error": {
+        "role": "error",
+        "displayName": "Soft Error Red",
+        "canonical": "#FF6961",
+        "tonalRamp": [
+          "#410E0B",
+          "#601410",
+          "#8C1D18",
+          "#B3261E",
+          "#DC362E",
+          "#FF6961",
+          "#F2B8B5",
+          "#F9DEDC"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "headline-medium": {
+        "displayName": "Headline Medium",
+        "purpose": "Expanded large app-bar title (Library)."
+      },
+      "headline-small": {
+        "displayName": "Headline Small",
+        "purpose": "Book title, pairing headline, dialog titles."
+      },
+      "title-large": {
+        "displayName": "Title Large",
+        "purpose": "Collapsed app-bar title."
+      },
+      "title-medium": {
+        "displayName": "Title Medium",
+        "purpose": "Section headers, error titles."
+      },
+      "title-small": {
+        "displayName": "Title Small",
+        "purpose": "Book titles under covers, mini-player title, cover placeholder (w600)."
+      },
+      "body-large": {
+        "displayName": "Body Large",
+        "purpose": "List text, steps, read-along base."
+      },
+      "body-medium": {
+        "displayName": "Body Medium",
+        "purpose": "Descriptions and subtitles in onSurfaceVariant."
+      },
+      "body-small": {
+        "displayName": "Body Small",
+        "purpose": "Author/progress captions."
+      },
+      "label-large": {
+        "displayName": "Label Large",
+        "purpose": "Chips and settings section headers."
+      },
+      "label-medium": {
+        "displayName": "Label Medium",
+        "purpose": "Navigation labels and count badges."
+      },
+      "read-along": {
+        "displayName": "Read Along",
+        "purpose": "Player book text at 1.6 line height."
+      }
+    },
+    "shadows": [
+      {
+        "name": "cover-lift",
+        "value": "0 2px 8px rgba(0,0,0,0.18)",
+        "purpose": "Covers in grid, rail and book page (shadow role at 18% alpha)."
+      },
+      {
+        "name": "player-cover",
+        "value": "0 8px 24px rgba(0,0,0,0.28)",
+        "purpose": "Large cover in the full player."
+      }
+    ],
+    "motion": [
+      {
+        "name": "player-route-in",
+        "value": "300ms cubic-bezier(0.215,0.61,0.355,1)",
+        "purpose": "Full player opens (easeOutCubic); 250ms easeInCubic on close."
+      },
+      {
+        "name": "panel-expand",
+        "value": "200ms easeOutCubic",
+        "purpose": "Locate button and player panel reveals."
+      },
+      {
+        "name": "read-along-follow",
+        "value": "300ms ease-out",
+        "purpose": "Auto-scroll to the playing text."
+      },
+      {
+        "name": "skeleton-pulse",
+        "value": "1400ms reverse-repeat",
+        "purpose": "Skeleton fill between surfaceContainerHigh and Highest; static under reduced motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "phone",
+        "value": "<600px (3 grid columns)"
+      },
+      {
+        "name": "wide",
+        "value": ">=600px (width/160, 4-8 columns)"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Cover",
+      "kind": "card",
+      "refersTo": "cover",
+      "description": "Title-typeset placeholder cover; real covers use the same 4px clip and lift.",
+      "html": "<div class=\"ds-cover\"><span>The Odyssey of a Long Title</span></div>",
+      "css": ".ds-cover{width:120px;height:180px;background:#EFEFF2;border-radius:4px;box-shadow:0 2px 8px rgba(0,0,0,.18);padding:12px;box-sizing:border-box;color:#6E6E73;font:600 14px/20px Roboto,sans-serif}"
+    },
+    {
+      "name": "Doc Card",
+      "kind": "card",
+      "refersTo": "doc-card",
+      "description": "Library grid cell: cover, two-line title, muted caption.",
+      "html": "<div class=\"ds-doc\"><div class=\"ds-doc-c\"></div><div class=\"ds-doc-t\">Meditations</div><div class=\"ds-doc-s\">Marcus Aurelius</div></div>",
+      "css": ".ds-doc{width:110px;font-family:Roboto,sans-serif}.ds-doc-c{height:165px;background:#EFEFF2;border-radius:4px;box-shadow:0 2px 8px rgba(0,0,0,.18)}.ds-doc-t{margin-top:8px;font:500 14px/20px Roboto,sans-serif;letter-spacing:.1px;color:#1D1D1F}.ds-doc-s{margin-top:2px;font:400 12px/16px Roboto,sans-serif;letter-spacing:.4px;color:#6E6E73}.ds-doc:hover .ds-doc-c{filter:brightness(.97)}"
+    },
+    {
+      "name": "Mini-player",
+      "kind": "custom",
+      "refersTo": "mini-player",
+      "description": "Docked bar: 2px progress line, 48px cover, title and subtitle, filled play circle.",
+      "html": "<div class=\"ds-mini\"><div class=\"ds-mini-p\"><i></i></div><div class=\"ds-mini-r\"><div class=\"ds-mini-c\"></div><div class=\"ds-mini-m\"><b>Meditations</b><span>Playing · 12:03 · Book 2</span></div><button class=\"ds-mini-b\" aria-label=\"Pause\"><svg viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" fill=\"currentColor\"><path d=\"M8 5v14l11-7z\"/></svg></button></div></div>",
+      "css": ".ds-mini{width:340px;background:#EFEFF2;font-family:Roboto,sans-serif;color:#1D1D1F}.ds-mini-p{height:2px;background:rgba(29,29,31,.12)}.ds-mini-p i{display:block;width:35%;height:100%;background:#1D1D1F}.ds-mini-r{display:flex;align-items:center;gap:12px;padding:7px 4px 7px 8px}.ds-mini-c{width:48px;height:48px;border-radius:4px;background:#E8E8ED}.ds-mini-m{flex:1;display:flex;flex-direction:column}.ds-mini-m b{font:500 14px/20px Roboto,sans-serif}.ds-mini-m span{font:400 12px/16px Roboto,sans-serif;color:#6E6E73}.ds-mini-b{width:48px;height:48px;border-radius:50%;border:0;background:#1D1D1F;color:#fff;display:grid;place-items:center;cursor:pointer}.ds-mini-b:hover{background:#3a3a3c}.ds-mini-b:focus-visible{outline:2px solid #1D1D1F;outline-offset:2px}"
+    },
+    {
+      "name": "Play Button",
+      "kind": "button",
+      "refersTo": "play-button",
+      "description": "Player transport: 72px filled circle in primary/onPrimary.",
+      "html": "<button class=\"ds-play\" aria-label=\"Play\"><svg viewBox=\"0 0 24 24\" width=\"40\" height=\"40\" fill=\"currentColor\"><path d=\"M8 5v14l11-7z\"/></svg></button>",
+      "css": ".ds-play{width:72px;height:72px;border-radius:50%;border:0;background:#1D1D1F;color:#fff;display:grid;place-items:center;cursor:pointer;transition:background .15s}.ds-play:hover{background:#3a3a3c}.ds-play:active{background:#48484A}.ds-play:focus-visible{outline:2px solid #1D1D1F;outline-offset:3px}"
+    },
+    {
+      "name": "Action Chip",
+      "kind": "chip",
+      "refersTo": "chip",
+      "description": "Player chip row item; selected fills secondaryContainer.",
+      "html": "<div class=\"ds-chips\"><span class=\"ds-chip\">1.0x</span><span class=\"ds-chip\">Chapters</span><span class=\"ds-chip ds-chip-on\">Text</span></div>",
+      "css": ".ds-chips{display:flex;gap:8px;font-family:Roboto,sans-serif}.ds-chip{padding:6px 14px;border:1px solid #E5E5EA;border-radius:8px;background:#FAFAFA;color:#1D1D1F;font:500 14px/20px Roboto,sans-serif;letter-spacing:.1px;cursor:pointer}.ds-chip:hover{background:#F5F5F7}.ds-chip:focus-visible{outline:2px solid #1D1D1F}.ds-chip-on{background:#E8E8ED}"
+    },
+    {
+      "name": "Navigation Bar",
+      "kind": "nav",
+      "refersTo": "navigation-bar",
+      "description": "Three destinations, pill indicator in secondaryContainer.",
+      "html": "<nav class=\"ds-nav\"><a class=\"ds-nav-on\"><i></i>Library</a><a><i></i>Downloads</a><a><i></i>Settings</a></nav>",
+      "css": ".ds-nav{display:flex;width:340px;height:72px;background:#F5F5F7;font-family:Roboto,sans-serif}.ds-nav a{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font:500 12px/16px Roboto,sans-serif;letter-spacing:.5px;color:#6E6E73}.ds-nav i{width:64px;height:32px;border-radius:16px;background:transparent}.ds-nav .ds-nav-on{color:#1D1D1F}.ds-nav .ds-nav-on i{background:#E8E8ED}"
+    },
+    {
+      "name": "Settings Group",
+      "kind": "card",
+      "refersTo": "settings-group",
+      "description": "Rounded 16px group on surfaceContainerLow with a muted section label.",
+      "html": "<div class=\"ds-set\"><div class=\"ds-set-l\">Connection</div><div class=\"ds-set-g\"><div><b>Paired computer</b><span>Studio laptop</span></div><div><b>Forget this computer</b><span>Remove pairing</span></div></div></div>",
+      "css": ".ds-set{width:340px;font-family:Roboto,sans-serif}.ds-set-l{padding:24px 16px 8px;font:500 14px/20px Roboto,sans-serif;color:#6E6E73}.ds-set-g{margin:0 16px;background:#FAFAFA;border-radius:16px;overflow:hidden}.ds-set-g div{padding:12px 16px;display:flex;flex-direction:column}.ds-set-g b{font:400 16px/24px Roboto,sans-serif;color:#1D1D1F}.ds-set-g span{font:400 14px/20px Roboto,sans-serif;color:#6E6E73}.ds-set-g div:hover{background:#F5F5F7}"
+    },
+    {
+      "name": "Error State",
+      "kind": "custom",
+      "refersTo": "connection-banner-error",
+      "description": "Centred icon, title, muted message and a filled Try again button.",
+      "html": "<div class=\"ds-err\"><svg viewBox=\"0 0 24 24\" width=\"32\" height=\"32\" fill=\"#6E6E73\"><path d=\"M11 15h2v2h-2zm0-8h2v6h-2zm1-5C6.47 2 2 6.5 2 12s4.47 10 10 10 10-4.5 10-10S17.53 2 12 2zm0 18c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z\"/></svg><b>Can’t reach Kotoba on your computer</b><span>Make sure Kotoba is open and on the same Wi-Fi.</span><button>Try again</button></div>",
+      "css": ".ds-err{width:300px;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;font-family:Roboto,sans-serif}.ds-err b{font:500 16px/24px Roboto,sans-serif;letter-spacing:.15px;color:#1D1D1F;margin-top:8px}.ds-err span{font:400 14px/20px Roboto,sans-serif;color:#6E6E73}.ds-err button{margin-top:16px;min-width:64px;height:48px;padding:0 24px;border:0;border-radius:24px;background:#1D1D1F;color:#fff;font:500 14px Roboto,sans-serif;cursor:pointer}.ds-err button:hover{background:#3a3a3c}.ds-err button:focus-visible{outline:2px solid #1D1D1F;outline-offset:2px}"
+    },
+    {
+      "name": "Skeleton",
+      "kind": "custom",
+      "refersTo": "skeleton",
+      "description": "Pulsing placeholder for covers and lines.",
+      "html": "<div class=\"ds-sk\"><div class=\"ds-sk-c\"></div><div class=\"ds-sk-l\"></div><div class=\"ds-sk-l ds-sk-s\"></div></div>",
+      "css": "@keyframes ds-pulse{from{background:#EFEFF2}to{background:#E8E8ED}}.ds-sk{width:110px}.ds-sk div{animation:ds-pulse 1.4s ease-in-out infinite alternate}.ds-sk-c{height:165px;border-radius:4px}.ds-sk-l{height:12px;border-radius:6px;margin-top:8px}.ds-sk-s{width:60%}@media(prefers-reduced-motion:reduce){.ds-sk div{animation:none;background:#EFEFF2}}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Desktop in Your Pocket",
+    "overview": "The phone app is the desktop Kotoba carried over: the same colourless neutral palette, with book covers as the only colour on screen. It is built from stock Material 3 components (large collapsing app bar, navigation bar with a pill indicator, filled/outlined/text buttons, chips, bottom sheets, ListTiles) so it behaves like a first-class Android app. The brand is expressed through theming, not custom chrome.\n\nThe feel is quiet and utilitarian: a reading-and-listening tool that stays out of the way. Static colour only; no Material You wallpaper colours and no teal seed theme. Depth is tonal (surface-container steps plus hairline outline-variant borders); the only real shadows belong to covers.",
+    "keyCharacteristics": [
+      "Static, achromatic `ColorScheme`, light and dark, near-black / near-white primary.",
+      "Roboto and the stock M3 type scale, no custom display face.",
+      "Covers carry all the colour and the only soft shadows.",
+      "Tonal layering via surface containers; surface tint disabled everywhere.",
+      "Skeletons for waits; every failure names what happened and offers Try again.",
+      "Edge-to-edge, transparent system bars with icon contrast set per theme."
+    ],
+    "rules": [
+      {
+        "name": "The Covers-Only-Colour Rule",
+        "body": "Chroma on screen comes from book covers and error states. Never introduce an accent, seed colour or dynamic colour.",
+        "section": "colors"
+      },
+      {
+        "name": "The Role-Not-Hex Rule",
+        "body": "Widgets use `ColorScheme` roles; hex lives only in the theme file. Known deviation: the Continue-row cover progress bar hard-codes white fill on a black 45% track (it sits over arbitrary cover art), and the `newer` badge hard-codes 12px text.",
+        "section": "colors"
+      },
+      {
+        "name": "The Stock Scale Rule",
+        "body": "Use the M3 styles above; do not invent sizes. Cover placeholder titles are the one local variant: title small at weight 600.",
+        "section": "typography"
+      },
+      {
+        "name": "The Text-Scale Rule",
+        "body": "Grid and rail heights are computed from the active text scaler (`DocCard.extentFor`), so large system font settings never clip titles.",
+        "section": "typography"
+      },
+      {
+        "name": "The Tonal-Depth Rule",
+        "body": "Panels and bars step up through surface containers; shadows are reserved for covers. Never add elevation or tint to a bar, card, sheet or dialog.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** take every colour from a `ColorScheme` role and keep the achromatic palette in both themes.",
+      "**Do** use stock M3 components (large app bar, navigation bar, chips, sheets, ListTiles) and theme them rather than building custom ones.",
+      "**Do** give covers 4px corners and the soft cover shadow; leave every other surface flat.",
+      "**Do** show a skeleton for every wait and an ErrorState with \"Try again\" for every failure, saying what happened.",
+      "**Do** pair a `_rounded` icon for active actions with an `_outlined` one for quiet states.",
+      "**Do** compute list and grid extents from the text scaler and honour reduced-motion settings.",
+      "**Do** keep 48px minimum touch targets and the 16px gutter."
+    ],
+    "donts": [
+      "**Don't** use dynamic or seed-based colour, or add an accent colour.",
+      "**Don't** add elevation, surface tint or shadows to bars, cards, sheets, dialogs or the mini-player.",
+      "**Don't** override `titleTextStyle` on the AppBar theme; it would break the large collapsing title.",
+      "**Don't** hard-code colours in widgets (the Continue-row progress overlay is a known exception, not a precedent).",
+      "**Don't** introduce a display typeface or sizes outside the M3 scale.",
+      "**Don't** signal state by colour alone; read-along keeps the 1px word underline."
+    ]
+  }
+}

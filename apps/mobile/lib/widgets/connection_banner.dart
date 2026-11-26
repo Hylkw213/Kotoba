@@ -99,7 +99,7 @@ class ConnectionDot extends StatelessWidget {
                     width: 8,
                     height: 8,
                     decoration: BoxDecoration(
-                      color: Colors.green.shade400,
+                      color: theme.colorScheme.primary,
                       shape: BoxShape.circle,
                     ),
                   ),

@@ -147,7 +147,6 @@ void main() {
         ),
       );
       expect(find.text('8% · 2 days ago'), findsOneWidget);
-      expect(find.byKey(const Key('doc-progress')), findsOneWidget);
       expect(t.takeException(), isNull);
     });
 

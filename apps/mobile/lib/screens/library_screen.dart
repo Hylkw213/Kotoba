@@ -13,6 +13,8 @@ import '../widgets/connection_banner.dart';
 import '../widgets/cover.dart';
 import '../storage/download.dart';
 import '../widgets/doc_card.dart';
+import '../widgets/error_state.dart';
+import '../widgets/skeleton.dart';
 import 'book_screen.dart';
 
 class LibraryScreen extends StatefulWidget {
@@ -147,6 +149,31 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return out;
   }
 
+  static int _columns(double width) =>
+      width < 600 ? 3 : (width / 160).floor().clamp(4, 8);
+
+  Widget _grid(BuildContext context, List<Widget> Function(double w) cells) {
+    return SliverPadding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+      sliver: SliverLayoutBuilder(
+        builder: (context, c) {
+          final cols = _columns(c.crossAxisExtent + 32);
+          const gap = 12.0;
+          final w = (c.crossAxisExtent - gap * (cols - 1)) / cols;
+          return SliverGrid(
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: cols,
+              mainAxisSpacing: 16,
+              crossAxisSpacing: gap,
+              mainAxisExtent: DocCard.extentFor(context, w),
+            ),
+            delegate: SliverChildListDelegate(cells(w)),
+          );
+        },
+      ),
+    );
+  }
+
   List<Widget> _sections(Deps deps, List<DocSummary> docs) {
     final phone = _phoneTimes(deps);
     final searching = _query.trim().isNotEmpty;
@@ -156,13 +183,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
         : continueDocs(docs, phoneTimes: phone, limit: 10);
     if (searching && shown.isEmpty) {
       return [
-        Padding(
-          padding: const EdgeInsets.all(48),
-          child: Center(
-            child: Text(
-              'No books match "${_query.trim()}".',
-              key: const Key('no-matches'),
-              textAlign: TextAlign.center,
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.all(48),
+            child: Center(
+              child: Text(
+                'No books match "${_query.trim()}".',
+                key: const Key('no-matches'),
+                textAlign: TextAlign.center,
+              ),
             ),
           ),
         ),
@@ -170,13 +199,43 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
     return [
       if (cont.isNotEmpty) ...[
-        const _SectionHeader('Continue'),
-        _ContinueRail(docs: cont, onTap: (d) => _resume(deps, d)),
-        _SectionHeader('All books', trailing: '${docs.length}'),
+        const SliverToBoxAdapter(child: _SectionHeader('Continue')),
+        SliverToBoxAdapter(
+          child: _ContinueRail(docs: cont, onTap: (d) => _resume(deps, d)),
+        ),
+        SliverToBoxAdapter(
+          child: _SectionHeader('All books', trailing: '${docs.length}'),
+        ),
       ],
-      for (final d in shown) _DocTile(d, () => _openBook(d)),
+      _grid(
+        context,
+        (_) => [for (final d in shown) _DocTile(d, () => _openBook(d))],
+      ),
     ];
   }
+
+  /// Placeholder grid shaped like the library while it loads.
+  Widget _skeleton() => SliverMainAxisGroup(
+    slivers: [
+      const SliverToBoxAdapter(child: _SectionHeader('All books')),
+      _grid(
+        context,
+        (w) => [
+          for (var i = 0; i < 9; i++)
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SkeletonCover(width: w),
+                const SizedBox(height: 8),
+                SkeletonLine(width: w * 0.85, height: 14),
+                const SizedBox(height: 6),
+                SkeletonLine(width: w * 0.5),
+              ],
+            ),
+        ],
+      ),
+    ],
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -196,89 +255,126 @@ class _LibraryScreenState extends State<LibraryScreen> {
         _wasConnected = app.isConnected;
         final uploads = deps.uploads.items;
         final docs = _docs;
-        return Scaffold(
-          appBar: AppBar(
-            title: _searching
-                ? TextField(
-                    key: const Key('search-field'),
-                    controller: _searchCtl,
-                    autofocus: true,
-                    textInputAction: TextInputAction.search,
-                    decoration: const InputDecoration(
-                      hintText: 'Search your books',
-                      border: InputBorder.none,
-                    ),
-                    onChanged: (v) => setState(() => _query = v),
-                  )
-                : const Text('Library'),
-            actions: [
-              if (!_searching) const ConnectionDot(),
-              if (!_searching)
-                IconButton(
-                  key: const Key('send-book'),
-                  tooltip: 'Send a book',
-                  icon: const Icon(Icons.upload_file),
-                  onPressed: _pick,
+        final cs = Theme.of(context).colorScheme;
+        final actions = <Widget>[
+          if (!_searching) const ConnectionDot(),
+          if (!_searching)
+            IconButton(
+              key: const Key('send-book'),
+              tooltip: 'Send a book',
+              icon: const Icon(Icons.upload_file_rounded),
+              onPressed: _pick,
+            ),
+          IconButton(
+            key: const Key('search-button'),
+            tooltip: _searching ? 'Close search' : 'Search',
+            icon: Icon(_searching ? Icons.close_rounded : Icons.search_rounded),
+            onPressed: _toggleSearch,
+          ),
+          PopupMenuButton<LibrarySort>(
+            key: const Key('sort-button'),
+            tooltip: 'Sort',
+            icon: const Icon(Icons.sort_rounded),
+            initialValue: _sort,
+            onSelected: (v) => setState(() => _sort = v),
+            itemBuilder: (_) => [
+              for (final v in LibrarySort.values)
+                CheckedPopupMenuItem(
+                  key: Key('sort-${v.name}'),
+                  value: v,
+                  checked: v == _sort,
+                  child: Text(v.label),
                 ),
-              IconButton(
-                key: const Key('search-button'),
-                tooltip: _searching ? 'Close search' : 'Search',
-                icon: Icon(_searching ? Icons.close : Icons.search),
-                onPressed: _toggleSearch,
-              ),
-              PopupMenuButton<LibrarySort>(
-                key: const Key('sort-button'),
-                tooltip: 'Sort',
-                icon: const Icon(Icons.sort),
-                initialValue: _sort,
-                onSelected: (v) => setState(() => _sort = v),
-                itemBuilder: (_) => [
-                  for (final v in LibrarySort.values)
-                    CheckedPopupMenuItem(
-                      key: Key('sort-${v.name}'),
-                      value: v,
-                      checked: v == _sort,
-                      child: Text(v.label),
-                    ),
-                ],
-              ),
             ],
           ),
+        ];
+        final Widget bar = _searching
+            ? SliverAppBar(
+                pinned: true,
+                title: TextField(
+                  key: const Key('search-field'),
+                  controller: _searchCtl,
+                  autofocus: true,
+                  textInputAction: TextInputAction.search,
+                  decoration: const InputDecoration(
+                    hintText: 'Search your books',
+                    border: InputBorder.none,
+                  ),
+                  onChanged: (v) => setState(() => _query = v),
+                ),
+                actions: actions,
+              )
+            : SliverAppBar.large(
+                pinned: true,
+                title: const Text('Library'),
+                actions: actions,
+              );
+        final unreachable =
+            docs == null &&
+            !app.isConnected &&
+            app.status != ConnStatus.connecting;
+        return Scaffold(
           body: RefreshIndicator(
             onRefresh: _load,
-            child: ListView(
+            child: CustomScrollView(
               controller: _scroll,
               physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.only(bottom: 16),
-              children: [
-                if (uploads.isNotEmpty) _UploadsCard(deps.uploads),
-                if (_error != null)
-                  Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Text(_error!),
-                  ),
-                if (docs == null && _error == null)
-                  Padding(
-                    padding: const EdgeInsets.all(48),
-                    child: Center(
-                      child: Text(
-                        app.status == ConnStatus.connecting
-                            ? 'Loading…'
-                            : 'Pull down to refresh once connected.',
-                        textAlign: TextAlign.center,
+              slivers: [
+                bar,
+                if (uploads.isNotEmpty)
+                  SliverToBoxAdapter(child: _UploadsCard(deps.uploads)),
+                if (_error != null && docs != null)
+                  SliverToBoxAdapter(
+                    child: ListTile(
+                      leading: Icon(
+                        Icons.error_outline_rounded,
+                        color: cs.error,
+                      ),
+                      title: Text(_error!),
+                      trailing: TextButton(
+                        onPressed: _load,
+                        child: const Text('Try again'),
                       ),
                     ),
                   ),
-                if (docs != null && docs.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.all(48),
-                    child: Center(
-                      child: Text(
-                        'No books yet. Send one with the button below.',
+                if (unreachable)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: ErrorState(
+                      key: const Key('library-unreachable'),
+                      icon: Icons.wifi_off_rounded,
+                      title: "Can't reach Kotoba on your computer",
+                      message:
+                          'Make sure Kotoba is open and on the same Wi-Fi.',
+                      onRetry: _load,
+                    ),
+                  )
+                else if (docs == null && _error != null)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: ErrorState(
+                      key: const Key('library-error'),
+                      title: _error!,
+                      message: 'Make sure Kotoba is open on your computer.',
+                      onRetry: _load,
+                    ),
+                  )
+                else if (docs == null)
+                  _skeleton()
+                else if (docs.isEmpty)
+                  const SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.all(48),
+                      child: Center(
+                        child: Text(
+                          'No books yet. Send one with the button above.',
+                          textAlign: TextAlign.center,
+                        ),
                       ),
                     ),
-                  ),
-                if (docs != null && docs.isNotEmpty) ..._sections(deps, docs),
+                  )
+                else
+                  ..._sections(deps, docs),
               ],
             ),
           ),
@@ -304,10 +400,10 @@ class _SectionHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
       child: Row(
         children: [
-          Text(text, style: theme.textTheme.titleSmall),
+          Text(text, style: theme.textTheme.titleMedium),
           if (trailing != null) ...[
             const SizedBox(width: 8),
             Text(
@@ -334,8 +430,8 @@ class _ContinueRail extends StatelessWidget {
     final theme = Theme.of(context);
     final scaler = MediaQuery.textScalerOf(context);
     final titleH =
-        scaler.scale(theme.textTheme.labelMedium?.fontSize ?? 12) * 1.4 * 2;
-    final height = 120 + 8 + titleH + 6 + 3 + 8;
+        scaler.scale(theme.textTheme.titleSmall?.fontSize ?? 14) * 1.5;
+    final height = 210 + 8 + titleH * 2 + 4;
     return SizedBox(
       key: const Key('continue-rail'),
       height: height,
@@ -350,7 +446,7 @@ class _ContinueRail extends StatelessWidget {
               ? 1.0
               : (d.readingProgress ?? 0).clamp(0.0, 1.0);
           return SizedBox(
-            width: 84,
+            width: 140,
             child: InkWell(
               key: Key('continue-${d.id}'),
               borderRadius: BorderRadius.circular(8),
@@ -358,21 +454,38 @@ class _ContinueRail extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  CoverImage(d, width: 84, height: 120),
+                  // The progress bar sits on the cover's bottom edge.
+                  Stack(
+                    children: [
+                      CoverImage(d, width: 140, height: 210, shadow: true),
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        child: ClipRRect(
+                          borderRadius: const BorderRadius.vertical(
+                            bottom: Radius.circular(4),
+                          ),
+                          child: LinearProgressIndicator(
+                            value: fraction,
+                            minHeight: 3,
+                            backgroundColor: Colors.black.withValues(
+                              alpha: 0.45,
+                            ),
+                            valueColor: const AlwaysStoppedAnimation(
+                              Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                   const SizedBox(height: 8),
                   Text(
                     d.title,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelMedium,
-                  ),
-                  const Spacer(),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(2),
-                    child: LinearProgressIndicator(
-                      value: fraction,
-                      minHeight: 3,
-                    ),
+                    style: theme.textTheme.titleSmall,
                   ),
                 ],
               ),
@@ -398,10 +511,10 @@ class _UploadsCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                const Expanded(
+                Expanded(
                   child: Text(
                     'Uploads',
-                    style: TextStyle(fontWeight: FontWeight.w600),
+                    style: Theme.of(context).textTheme.titleSmall,
                   ),
                 ),
                 if (items.any((i) => i.status == UploadStatus.done))
@@ -435,18 +548,18 @@ class _UploadsCard extends StatelessWidget {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           IconButton(
-                            icon: const Icon(Icons.refresh),
+                            icon: const Icon(Icons.refresh_rounded),
                             onPressed: () => uploads.retry(i),
                           ),
                           IconButton(
-                            icon: const Icon(Icons.close),
+                            icon: const Icon(Icons.close_rounded),
                             onPressed: () => uploads.remove(i),
                           ),
                         ],
                       )
                     : i.status == UploadStatus.queued
                     ? IconButton(
-                        icon: const Icon(Icons.close),
+                        icon: const Icon(Icons.close_rounded),
                         onPressed: () => uploads.remove(i),
                       )
                     : null,

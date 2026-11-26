@@ -28,6 +28,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     this.helloRetry = const Duration(seconds: 3),
     this.lostGrace = const Duration(seconds: 4),
     this.pairingWait = const Duration(minutes: 2),
+    this.listenRetryMin = const Duration(seconds: 1),
+    this.listenRetryMax = const Duration(seconds: 15),
     this.network,
     this.livenessInterval = const Duration(seconds: 5),
     this.livenessTimeout = const Duration(seconds: 3),
@@ -54,6 +56,14 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// (the desktop redials replacements within a moment).
   final Duration lostGrace;
   final Duration pairingWait;
+
+  /// Backoff (doubling) between attempts to re-open a listener that failed to
+  /// bind or died while it is wanted.
+  final Duration listenRetryMin;
+  final Duration listenRetryMax;
+  Timer? _listenRetry;
+  Duration? _listenBackoff;
+  StreamSubscription<void>? _lostSub;
 
   DesktopRecord? desktop;
   Credentials? credentials;
@@ -120,7 +130,15 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _foreground = v;
     // A platform network event may have been missed while backgrounded.
     if (v) unawaited(_refreshNetwork());
-    unawaited(_syncListening());
+    unawaited(
+      _syncListening().then((_) {
+        // Back on screen and not connected: poll for the desktop again.
+        if (v && !_disposed && isPaired && !isConnected && !_pairing) {
+          _startHelloTimer();
+          if ((pool?.idleCount ?? 0) > 0) unawaited(_tryHello());
+        }
+      }),
+    );
   }
 
   /// Keeps the pool listening while a transfer runs in the background.
@@ -256,15 +274,47 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       if (status != ConnStatus.connected) unawaited(_tryHello());
     });
     _connSub = p.connectedChanges.listen(_onPoolConnected);
+    _lostSub = p.listenerLost.listen((_) {
+      if (identical(pool, p)) {
+        _setStatus(ConnStatus.searching);
+        _scheduleListenRetry();
+      }
+    });
   }
+
+  /// Re-runs [_syncListening] after a doubling delay while a listener is
+  /// wanted but not up (failed bind, socket killed by the OS).
+  void _scheduleListenRetry() {
+    if (_disposed || _listenRetry != null) return;
+    final d = _listenBackoff == null
+        ? listenRetryMin
+        : Duration(
+            milliseconds: (_listenBackoff!.inMilliseconds * 2).clamp(
+              listenRetryMin.inMilliseconds,
+              listenRetryMax.inMilliseconds,
+            ),
+          );
+    _listenBackoff = d;
+    _listenRetry = Timer(d, () {
+      _listenRetry = null;
+      unawaited(_syncListening());
+    });
+  }
+
+  /// Delay before the next listener retry (null: none scheduled yet). Tests.
+  Duration? get listenBackoff => _listenBackoff;
 
   void _unbind() {
     _helloTimer?.cancel();
     _lostTimer?.cancel();
     _arrivalSub?.cancel();
     _connSub?.cancel();
+    _lostSub?.cancel();
+    _listenRetry?.cancel();
+    _listenRetry = null;
+    _listenBackoff = null;
     _helloTimer = _lostTimer = null;
-    _arrivalSub = _connSub = null;
+    _arrivalSub = _connSub = _lostSub = null;
     final old = api;
     api = null;
     // Let transfers still running finish before the client closes.
@@ -285,14 +335,21 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     final p = pool;
     if (p == null) return;
     if (_wantListening) {
-      if (p.isListening) return;
+      if (p.isListening) {
+        _listenBackoff = null;
+        return;
+      }
       try {
         await p.start();
         listenError = null;
+        _listenBackoff = null;
+        _listenRetry?.cancel();
+        _listenRetry = null;
       } on SocketException {
         listenError =
             'Could not listen on ports ${ports.join(', ')}: another app is using them.';
         _setStatus(ConnStatus.searching);
+        _scheduleListenRetry();
         return;
       } on StateError {
         return;
@@ -302,6 +359,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         _startHelloTimer();
       }
     } else if (p.isListening) {
+      _listenRetry?.cancel();
+      _listenRetry = null;
       _helloTimer?.cancel();
       _helloTimer = null;
       _lostTimer?.cancel();

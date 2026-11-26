@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app.dart';
 import '../logic/history.dart';
 import '../protocol/models.dart';
+import '../widgets/cover.dart';
 import 'logic/timeline_map.dart';
 import 'player_controller.dart';
 import 'player_entry.dart';
@@ -39,73 +40,121 @@ class _Bar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
     return ListenableBuilder(
       listenable: c,
       builder: (context, _) {
         final frac = c.durationMs > 0
             ? (c.positionMs / c.durationMs).clamp(0.0, 1.0)
             : 0.0;
-        return Material(
-          key: const Key('mini-player'),
-          color: cs.secondaryContainer,
-          child: SafeArea(
-            top: false,
-            bottom: safeBottom,
-            child: InkWell(
-              onTap: () => showPlayer(context, c),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  LinearProgressIndicator(value: frac, minHeight: 2),
-                  Padding(
-                    padding: const EdgeInsets.only(left: 16),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                c.download.docTitle,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              Text(
-                                miniSubtitle(
-                                  positionMs: c.positionMs,
-                                  playing: c.playing,
-                                  loading: c.loading,
-                                  isStream: c.isStream,
-                                  map: c.map,
-                                  doc: c.knownDoc,
+        final chapter = c.chapterTitle;
+        final sub = (chapter != null && chapter.isNotEmpty && !c.loading)
+            ? chapter
+            : miniSubtitle(
+                positionMs: c.positionMs,
+                playing: c.playing,
+                loading: c.loading,
+                isStream: c.isStream,
+                map: c.map,
+                doc: c.knownDoc,
+              );
+        final busy = c.loading && c.error == null;
+        // Docked flush and full width above the navigation bar.
+        return SafeArea(
+          top: false,
+          bottom: safeBottom,
+          child: Material(
+            key: const Key('mini-player'),
+            color: cs.surfaceContainerHigh,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                LinearProgressIndicator(
+                  key: const Key('mini-progress'),
+                  value: frac,
+                  minHeight: 2,
+                  color: cs.primary,
+                  backgroundColor: cs.onSurface.withValues(alpha: 0.12),
+                ),
+                InkWell(
+                  onTap: () => showPlayer(context, c),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 62),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 7, 4, 7),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            key: const Key('mini-cover'),
+                            width: 48,
+                            height: 48,
+                            child: CoverImage.id(
+                              c.download.docId,
+                              width: 48,
+                              height: 48,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  c.download.docTitle,
+                                  key: const Key('mini-title'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: tt.titleSmall,
                                 ),
-                                key: const Key('mini-subtitle'),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.bodySmall,
-                              ),
-                            ],
+                                Text(
+                                  sub,
+                                  key: const Key('mini-subtitle'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: tt.bodySmall?.copyWith(
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                        IconButton(
-                          key: const Key('mini-play-pause'),
-                          tooltip: c.playing ? 'Pause' : 'Play',
-                          icon: Icon(
-                            c.playing ? Icons.pause : Icons.play_arrow,
+                          IconButton.filled(
+                            key: const Key('mini-play-pause'),
+                            tooltip: c.playing ? 'Pause' : 'Play',
+                            style: IconButton.styleFrom(
+                              minimumSize: const Size(48, 48),
+                              disabledBackgroundColor: cs.primary,
+                              disabledForegroundColor: cs.onPrimary,
+                            ),
+                            icon: busy
+                                ? SizedBox(
+                                    width: 22,
+                                    height: 22,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.5,
+                                      color: cs.onPrimary,
+                                    ),
+                                  )
+                                : Icon(
+                                    c.playing
+                                        ? Icons.pause_rounded
+                                        : Icons.play_arrow_rounded,
+                                  ),
+                            onPressed: c.loading ? null : c.togglePlay,
                           ),
-                          onPressed: c.loading ? null : c.togglePlay,
-                        ),
-                        IconButton(
-                          key: const Key('mini-close'),
-                          tooltip: 'Stop',
-                          icon: const Icon(Icons.close),
-                          onPressed: host.close,
-                        ),
-                      ],
+                          IconButton(
+                            key: const Key('mini-close'),
+                            tooltip: 'Stop',
+                            icon: const Icon(Icons.close_rounded),
+                            onPressed: host.close,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         );

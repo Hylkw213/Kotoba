@@ -76,6 +76,7 @@ class ReversePool {
   final Queue<Completer<SecureSocket>> _waiters = Queue();
   final _connected = StreamController<bool>.broadcast(sync: true);
   final _arrivals = StreamController<void>.broadcast(sync: true);
+  final _listenerLost = StreamController<void>.broadcast(sync: true);
   bool _helloOk = false;
   bool _lastConnected = false;
 
@@ -88,6 +89,10 @@ class ReversePool {
   /// Connected = a hello succeeded over the pool (and nothing failed since), and the pool still
   /// holds at least one live socket (idle or in use).
   bool get isConnected => _helloOk && (_idle.isNotEmpty || _leased.isNotEmpty);
+
+  /// Fires when the listening socket died on its own (the OS closed it);
+  /// [isListening] is false again and [start] may be called.
+  Stream<void> get listenerLost => _listenerLost.stream;
 
   /// Fires each time a new pinned socket joins the pool.
   Stream<void> get arrivals => _arrivals.stream;
@@ -152,7 +157,17 @@ class ReversePool {
           throw StateError('pool is closed');
         }
         _server = s;
-        _sub = s.listen(_onAccept, onError: (_) {}, cancelOnError: false);
+        _sub = s.listen(
+          _onAccept,
+          onError: (_) {},
+          onDone: () {
+            if (!identical(_server, s)) return; // closed by stop()
+            _server = null;
+            _sub = null;
+            if (!_listenerLost.isClosed) _listenerLost.add(null);
+          },
+          cancelOnError: false,
+        );
         return s.port;
       } on SocketException catch (e) {
         last = e;
@@ -206,6 +221,7 @@ class ReversePool {
     _waiters.clear();
     await _connected.close();
     await _arrivals.close();
+    await _listenerLost.close();
   }
 
   static void _inc(Map<String, int> m, String ip) => m[ip] = (m[ip] ?? 0) + 1;

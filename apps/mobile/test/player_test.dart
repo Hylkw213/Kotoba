@@ -156,12 +156,12 @@ void main() {
     expect(find.text('Intro'), findsOneWidget);
     expect(find.text('0:00'), findsOneWidget);
     expect(find.text('-0:30'), findsOneWidget);
-    expect(find.byIcon(Icons.play_arrow), findsOneWidget);
+    expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('play-pause')));
     await tester.pump();
     expect(b.playing, isTrue);
-    expect(find.byIcon(Icons.pause), findsOneWidget);
+    expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
 
     b.emitPosition(12000);
     await tester.pump();

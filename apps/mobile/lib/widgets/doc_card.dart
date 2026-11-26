@@ -4,8 +4,12 @@ import '../logic/history.dart';
 import '../protocol/models.dart';
 import 'cover.dart';
 
-/// A compact library row: cover, title (up to 2 lines), one meta line
-/// ("10% · 15 min ago") and a thin progress bar. About nine fit on a screen.
+/// A library grid cell: 2:3 cover (4dp corners, soft shadow), the title on up
+/// to two lines (titleSmall) and one muted meta line ("10% · 15 min ago";
+/// the api sends no author, so "Not started" is the last-resort line).
+///
+/// Sized by its parent (a grid cell); [DocCard.extentFor] gives the cell
+/// height for a width so text scaling never clips.
 class DocCard extends StatelessWidget {
   const DocCard({super.key, required this.doc, this.now, this.onTap});
   final DocSummary doc;
@@ -13,6 +17,15 @@ class DocCard extends StatelessWidget {
   /// Clock for the relative time (tests); defaults to now.
   final DateTime? now;
   final VoidCallback? onTap;
+
+  /// Height of a cell [width] wide at the current text scale.
+  static double extentFor(BuildContext context, double width) {
+    final tt = Theme.of(context).textTheme;
+    final sc = MediaQuery.textScalerOf(context);
+    final line1 = sc.scale(tt.titleSmall?.fontSize ?? 14) * 1.5 * 2;
+    final line2 = sc.scale(tt.bodySmall?.fontSize ?? 12) * 1.5;
+    return width * 1.5 + 8 + line1 + 2 + line2 + 4;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -23,56 +36,35 @@ class DocCard extends StatelessWidget {
     final String? notReady = doc.isReady
         ? null
         : doc.status == 'error' || doc.status == 'failed'
-        ? 'Could not be prepared on your computer'
-        : 'Preparing on your computer…';
-    final fraction = isFinished(doc)
-        ? 1.0
-        : (doc.readingProgress ?? 0).clamp(0.0, 1.0);
+        ? 'Could not be prepared'
+        : 'Preparing…';
     return InkWell(
       onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
+      borderRadius: BorderRadius.circular(8),
+      child: LayoutBuilder(
+        builder: (context, c) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SizedBox(
-              width: 48,
-              child: Center(
-                child: CoverImage(doc, width: 48, height: 72, natural: true),
-              ),
+            CoverImage(
+              doc,
+              width: c.maxWidth,
+              height: c.maxWidth * 1.5,
+              shadow: true,
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    doc.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    notReady ?? compactHistoryLine(doc, now ?? DateTime.now()),
-                    key: const Key('doc-history'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: muted,
-                  ),
-                  if (notReady == null) ...[
-                    const SizedBox(height: 6),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(2),
-                      child: LinearProgressIndicator(
-                        key: const Key('doc-progress'),
-                        value: fraction,
-                        minHeight: 3,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
+            const SizedBox(height: 8),
+            Text(
+              doc.title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleSmall,
+            ),
+            const SizedBox(height: 2),
+            Text(
+              notReady ?? compactHistoryLine(doc, now ?? DateTime.now()),
+              key: const Key('doc-history'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: muted,
             ),
           ],
         ),

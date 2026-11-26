@@ -1,9 +1,18 @@
-import 'package:flutter/material.dart';
+import 'dart:math' as math;
 
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../app.dart';
 import '../widgets/cover.dart';
+import '../widgets/error_state.dart';
+import '../theme/kotoba_theme.dart' show kotobaOverlayStyle;
+import '../widgets/skeleton.dart';
 import 'logic/stream_plan.dart' show StreamStatus;
 import 'logic/timeline_map.dart';
 import 'player_controller.dart';
+import 'player_entry.dart';
+import 'player_parts.dart';
 import 'read_along_view.dart';
 
 String speedLabel(double s) {
@@ -15,8 +24,12 @@ String speedLabel(double s) {
 }
 
 class PlayerScreen extends StatefulWidget {
-  const PlayerScreen({super.key, required this.controller});
+  const PlayerScreen({super.key, required this.controller, this.onRetry});
   final PlayerController controller;
+
+  /// "Try again" after the book failed to open; by default closes the failed
+  /// player and opens the book again ([retryPlayer]).
+  final VoidCallback? onRetry;
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
 }
@@ -27,6 +40,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// The text is scrolled away from its top: shrink the header to give it room.
   bool _compact = false;
 
+  /// The read-along text is shown (when the book has any) instead of the cover.
+  bool _showText = true;
+
   void _onTextScrolled(bool scrolled) {
     if (scrolled == _compact) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -35,6 +51,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   PlayerController get c => widget.controller;
+
+  void _retry() {
+    final cb = widget.onRetry;
+    if (cb != null) {
+      cb();
+    } else {
+      retryPlayer(context, c);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -47,55 +72,122 @@ class _PlayerScreenState extends State<PlayerScreen> {
           0.0,
           dur > 0 ? dur.toDouble() : 1.0,
         );
-        return Scaffold(
-          body: SafeArea(
-            child: LayoutBuilder(
-              builder: (context, box) {
-                final controls = _controls(context, cs, dur, pos);
-                final text = c.readAlong == null
-                    ? null
-                    : ReadAlongView(controller: c, onScrolled: _onTextScrolled);
-                final header = _header(context, cs);
-                // Short screens (landscape): one scrolling page.
-                if (box.maxHeight < 520) {
-                  return ListView(
-                    padding: const EdgeInsets.fromLTRB(4, 12, 16, 16),
+        final dark = Theme.of(context).brightness == Brightness.dark;
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: kotobaOverlayStyle(dark ? Brightness.dark : Brightness.light),
+          child: Scaffold(
+            appBar: AppBar(
+              backgroundColor: Colors.transparent,
+              scrolledUnderElevation: 0,
+              centerTitle: true,
+              leading: IconButton(
+                key: const Key('player-close'),
+                icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 28),
+                tooltip: 'Close',
+                onPressed: () => Navigator.of(context).maybePop(),
+              ),
+              actions: [
+                PopupMenuButton<String>(
+                  key: const Key('more'),
+                  tooltip: 'More',
+                  icon: const Icon(Icons.more_vert_rounded),
+                  onSelected: (v) async {
+                    if (v == 'stop') {
+                      final host = Deps.maybeOf(context)?.player;
+                      final nav = Navigator.of(context);
+                      await host?.close();
+                      if (nav.mounted) nav.maybePop();
+                    }
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(
+                      key: Key('more-stop'),
+                      value: 'stop',
+                      child: Text('Stop playback'),
+                    ),
+                  ],
+                ),
+                const SizedBox(width: 4),
+              ],
+            ),
+            body: SafeArea(
+              top: false,
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final controls = _controls(context, cs, dur, pos);
+                  final banners = _banners(context);
+                  // Short screens (landscape): one scrolling page.
+                  if (box.maxHeight < 520) {
+                    return ListView(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      children: [
+                        ...banners,
+                        _titleBlock(context, center: false, compact: false),
+                        if (_hasText) SizedBox(height: 260, child: _text()),
+                        ...controls,
+                      ],
+                    );
+                  }
+                  final bigCover = math.min(box.maxWidth - 48, 360.0);
+                  return Column(
                     children: [
-                      header,
-                      if (text != null) SizedBox(height: 260, child: text),
-                      ...controls,
-                    ],
-                  );
-                }
-                return Column(
-                  children: [
-                    // The cover sits flush with the status bar otherwise.
-                    const SizedBox(height: 12),
-                    ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxHeight: box.maxHeight * 0.4,
+                      ...banners,
+                      Expanded(
+                        child: c.error != null
+                            ? SingleChildScrollView(
+                                child: Column(
+                                  children: [
+                                    _titleBlock(
+                                      context,
+                                      center: true,
+                                      compact: false,
+                                    ),
+                                    ErrorState(
+                                      key: const Key('player-retry'),
+                                      title: "Can't play this book",
+                                      message: c.error!,
+                                      onRetry: _retry,
+                                    ),
+                                  ],
+                                ),
+                              )
+                            : _hasText
+                            ? Column(
+                                children: [
+                                  _titleBlock(
+                                    context,
+                                    center: false,
+                                    compact: _compact,
+                                  ),
+                                  Expanded(child: _text()),
+                                ],
+                              )
+                            : SingleChildScrollView(
+                                padding: const EdgeInsets.only(top: 8),
+                                child: Column(
+                                  children: [
+                                    _bigCover(bigCover, box.maxHeight * 0.42),
+                                    const SizedBox(height: 20),
+                                    _titleBlock(
+                                      context,
+                                      center: true,
+                                      compact: false,
+                                    ),
+                                  ],
+                                ),
+                              ),
                       ),
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.fromLTRB(4, 0, 16, 0),
-                        child: header,
-                      ),
-                    ),
-                    Expanded(
-                      child: text ?? Center(child: _Cover(c.download.docId)),
-                    ),
-                    Material(
-                      color: cs.surfaceContainer,
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: controls,
                         ),
                       ),
-                    ),
-                  ],
-                );
-              },
+                    ],
+                  );
+                },
+              ),
             ),
           ),
         );
@@ -103,98 +195,138 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
-  Widget _header(BuildContext context, ColorScheme cs) {
-    final compact = _compact && c.readAlong != null;
+  bool get _hasText => c.readAlong != null && _showText;
+
+  Widget _text() => ReadAlongView(controller: c, onScrolled: _onTextScrolled);
+
+  Widget _bigCover(double width, double maxHeight) {
+    final cs = Theme.of(context).colorScheme;
+    final h = math.max(120.0, math.min(width * 1.5, maxHeight));
+    return DecoratedBox(
+      key: const Key('player-cover'),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(8),
+        boxShadow: [
+          BoxShadow(
+            color: cs.shadow.withValues(alpha: 0.28),
+            blurRadius: 24,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: CoverImage.id(
+        c.download.docId,
+        width: width,
+        height: h,
+        natural: true,
+      ),
+    );
+  }
+
+  /// Inline notices above the player: the desktop's offered position and the
+  /// streaming connection status.
+  List<Widget> _banners(BuildContext context) {
+    final status = c.streamStatus;
+    final msg = switch (status) {
+      StreamStatus.offline => 'Lost connection to Kotoba — retrying…',
+      _ => c.streamMessage,
+    };
+    return [
+      if (c.offer != null)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+          child: _OfferCard(c),
+        ),
+      if (msg != null && c.error == null)
+        PlayerBanner(
+          key: const Key('stream-status'),
+          message: msg,
+          icon: status == StreamStatus.waiting
+              ? Icons.hourglass_empty_rounded
+              : status == StreamStatus.notSaved
+              ? Icons.cloud_off_rounded
+              : Icons.sync_problem_rounded,
+          isError: status == StreamStatus.failed,
+        ),
+    ];
+  }
+
+  /// Book title (headline) and chapter; a skeleton for the chapter while the
+  /// book opens. [compact]: small cover beside the text, for read-along.
+  Widget _titleBlock(
+    BuildContext context, {
+    required bool center,
+    required bool compact,
+  }) {
+    final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    final align = center ? CrossAxisAlignment.center : CrossAxisAlignment.start;
+    final opening = c.loading && c.error == null;
+    final chapter = c.chapterTitle ?? '';
+    final texts = Column(
+      crossAxisAlignment: align,
+      mainAxisSize: MainAxisSize.min,
       children: [
-        if (c.offer != null)
-          Padding(
-            padding: const EdgeInsets.only(left: 12, bottom: 4),
-            child: _OfferCard(c),
-          ),
-        if (c.error != null)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            child: Text(c.error!, style: TextStyle(color: cs.error)),
-          ),
-        if (c.streamMessage != null)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            child: Text(
-              c.streamMessage!,
-              key: const Key('stream-status'),
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color:
-                    (c.streamStatus == StreamStatus.waiting ||
-                        c.streamStatus == StreamStatus.notSaved)
-                    ? cs.primary
-                    : cs.error,
-              ),
-            ),
-          ),
-        AnimatedSize(
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeOutCubic,
-          alignment: Alignment.topLeft,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              IconButton(
-                key: const Key('player-close'),
-                icon: const Icon(Icons.keyboard_arrow_down),
-                tooltip: 'Close',
-                onPressed: () => Navigator.of(context).maybePop(),
-              ),
-              if (c.readAlong != null) ...[
-                CoverImage.id(
-                  c.download.docId,
-                  width: compact ? 28 : 52,
-                  height: compact ? 42 : 76,
-                  natural: true,
-                ),
-                const SizedBox(width: 12),
-              ],
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Book title small, the chapter (the useful part) gets
-                    // the room: neither is cut to one line.
-                    Text(
-                      c.download.docTitle,
-                      key: const Key('player-title'),
-                      maxLines: compact ? 1 : 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-                    ),
-                    if ((c.chapterTitle ?? '').isNotEmpty)
-                      Text(
-                        c.chapterTitle!,
-                        key: const Key('chapter-title'),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: compact ? tt.titleSmall : tt.titleMedium,
-                      ),
-                    if (!compact && c.leftOffLabel != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 2),
-                        child: Text(
-                          'You left off at ${c.leftOffLabel}',
-                          key: const Key('left-off-line'),
-                          style: tt.bodySmall?.copyWith(color: cs.primary),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
+        Text(
+          c.download.docTitle,
+          key: const Key('player-headline'),
+          maxLines: center ? 3 : (compact ? 1 : 2),
+          overflow: TextOverflow.ellipsis,
+          textAlign: center ? TextAlign.center : TextAlign.start,
+          style: center ? tt.headlineSmall : tt.titleMedium,
         ),
         const SizedBox(height: 4),
+        if (chapter.isNotEmpty)
+          Text(
+            chapter,
+            key: const Key('chapter-title'),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            textAlign: center ? TextAlign.center : TextAlign.start,
+            style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+          )
+        else if (opening)
+          const Skeleton(key: Key('chapter-skeleton'), width: 140, height: 16),
+        if (!compact && c.leftOffLabel != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              'You left off at ${c.leftOffLabel}',
+              key: const Key('left-off-line'),
+              textAlign: center ? TextAlign.center : TextAlign.start,
+              style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+            ),
+          ),
       ],
+    );
+    if (center) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: SizedBox(width: double.infinity, child: texts),
+      );
+    }
+    return AnimatedSize(
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 200),
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.topLeft,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 4, 24, 8),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            CoverImage.id(
+              c.download.docId,
+              width: compact ? 32 : 48,
+              height: compact ? 44 : 64,
+              natural: true,
+            ),
+            const SizedBox(width: 12),
+            Expanded(child: texts),
+          ],
+        ),
+      ),
     );
   }
 
@@ -204,15 +336,40 @@ class _PlayerScreenState extends State<PlayerScreen> {
     int dur,
     double pos,
   ) {
-    return [
-      const SizedBox(height: 12),
-      Stack(
+    final tt = Theme.of(context).textTheme;
+    final timeStyle = tt.labelSmall?.copyWith(
+      color: cs.onSurfaceVariant,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    final waiting = c.loading && c.error == null && dur == 0;
+    final busy = c.loading && c.error == null;
+    final seekTheme = SliderTheme.of(context).copyWith(
+      trackHeight: 3,
+      activeTrackColor: cs.primary,
+      inactiveTrackColor: cs.outlineVariant,
+      thumbColor: cs.primary,
+      overlayColor: cs.primary.withValues(alpha: 0.12),
+      trackShape: const RoundedRectSliderTrackShape(),
+      thumbShape: RoundSliderThumbShape(
+        enabledThumbRadius: _drag == null ? 4 : 8,
+        elevation: 0,
+        pressedElevation: 0,
+      ),
+      overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
+    );
+    Widget seek;
+    if (waiting) {
+      seek = const Padding(
+        key: Key('seek-skeleton'),
+        padding: EdgeInsets.symmetric(horizontal: 24, vertical: 22),
+        child: Skeleton(height: 3, radius: 2),
+      );
+    } else {
+      seek = Stack(
         alignment: Alignment.center,
         children: [
           SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
-            ),
+            data: seekTheme,
             child: Slider(
               key: const Key('seek'),
               value: pos,
@@ -237,17 +394,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     return Stack(
                       children: [
                         Positioned(
-                          left: x - 1.5,
-                          top: box.maxHeight / 2 - 11,
+                          left: x - 1,
+                          top: box.maxHeight / 2 - 7,
                           child: Semantics(
                             label: 'Left-off point, ${c.leftOffLabel}',
                             child: Container(
                               key: const Key('left-off-marker'),
-                              width: 3,
-                              height: 22,
+                              width: 2,
+                              height: 14,
                               decoration: BoxDecoration(
-                                color: cs.tertiary,
-                                borderRadius: BorderRadius.circular(2),
+                                color: cs.onSurfaceVariant,
+                                borderRadius: BorderRadius.circular(1),
                               ),
                             ),
                           ),
@@ -259,21 +416,38 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
             ),
         ],
-      ),
+      );
+    }
+    const gap = SizedBox(width: 4);
+    return [
+      Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: seek),
       Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(formatHms(pos.round()), key: const Key('elapsed')),
-            Text(
-              c.isStream
-                  ? approxLeft(dur - pos.round())
-                  : '-${formatHms(dur - pos.round())}',
-              key: const Key('remaining'),
-            ),
-          ],
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: waiting
+            ? const Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Skeleton(width: 32, height: 10),
+                  Skeleton(width: 32, height: 10),
+                ],
+              )
+            : Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    formatHms(pos.round()),
+                    key: const Key('elapsed'),
+                    style: timeStyle,
+                  ),
+                  Text(
+                    c.isStream
+                        ? approxLeft(dur - pos.round())
+                        : '-${formatHms(dur - pos.round())}',
+                    key: const Key('remaining'),
+                    style: timeStyle,
+                  ),
+                ],
+              ),
       ),
       const SizedBox(height: 8),
       Row(
@@ -282,83 +456,112 @@ class _PlayerScreenState extends State<PlayerScreen> {
           IconButton(
             key: const Key('prev-chapter'),
             tooltip: 'Previous chapter',
-            icon: const Icon(Icons.skip_previous),
+            iconSize: 28,
+            style: IconButton.styleFrom(minimumSize: const Size(52, 52)),
+            icon: const Icon(Icons.skip_previous_rounded),
             onPressed: c.hasChapters ? c.previousChapter : null,
           ),
           IconButton(
             key: const Key('back-30'),
             tooltip: 'Back 30 seconds',
-            iconSize: 36,
-            icon: const Icon(Icons.replay_30),
+            iconSize: 32,
+            style: IconButton.styleFrom(minimumSize: const Size(52, 52)),
+            icon: const Icon(Icons.replay_30_rounded),
             onPressed: c.rewind,
           ),
-          const SizedBox(width: 4),
+          gap,
           IconButton.filled(
             key: const Key('play-pause'),
             tooltip: c.playing ? 'Pause' : 'Play',
-            iconSize: 44,
-            icon: c.loading && c.error == null
+            iconSize: 40,
+            style: IconButton.styleFrom(
+              fixedSize: const Size(72, 72),
+              disabledBackgroundColor: busy ? cs.primary : null,
+              disabledForegroundColor: busy ? cs.onPrimary : null,
+            ),
+            icon: busy
                 ? SizedBox(
-                    width: 44,
-                    height: 44,
-                    child: Padding(
-                      padding: const EdgeInsets.all(8),
-                      child: CircularProgressIndicator(
-                        strokeWidth: 3,
-                        color: cs.onPrimary,
-                      ),
+                    width: 32,
+                    height: 32,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 3,
+                      color: cs.onPrimary,
                     ),
                   )
-                : Icon(c.playing ? Icons.pause : Icons.play_arrow),
+                : Icon(
+                    c.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                  ),
             // A streamed book can be paused while it waits.
             onPressed: c.error != null || (c.loading && !c.isStream)
                 ? null
                 : c.togglePlay,
           ),
-          const SizedBox(width: 4),
+          gap,
           IconButton(
             key: const Key('fwd-30'),
             tooltip: 'Forward 30 seconds',
-            iconSize: 36,
-            icon: const Icon(Icons.forward_30),
+            iconSize: 32,
+            style: IconButton.styleFrom(minimumSize: const Size(52, 52)),
+            icon: const Icon(Icons.forward_30_rounded),
             onPressed: c.forward,
           ),
           IconButton(
             key: const Key('next-chapter'),
             tooltip: 'Next chapter',
-            icon: const Icon(Icons.skip_next),
+            iconSize: 28,
+            style: IconButton.styleFrom(minimumSize: const Size(52, 52)),
+            icon: const Icon(Icons.skip_next_rounded),
             onPressed: c.hasChapters ? c.nextChapter : null,
           ),
         ],
       ),
-      const SizedBox(height: 12),
-      Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-        children: [
-          TextButton.icon(
-            key: const Key('speed'),
-            icon: const Icon(Icons.speed),
-            label: Text(speedLabel(c.speed)),
-            onPressed: () => _speedSheet(context),
-          ),
-          if (c.hasChapters)
-            TextButton.icon(
-              key: const Key('chapters'),
-              icon: const Icon(Icons.list),
-              label: const Text('Chapters'),
-              onPressed: () => _chapterSheet(context),
+      const SizedBox(height: 8),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            ActionChip(
+              key: const Key('speed'),
+              avatar: const Icon(Icons.speed_rounded, size: 18),
+              label: Text(speedLabel(c.speed)),
+              onPressed: () => _speedSheet(context),
             ),
-          TextButton.icon(
-            key: const Key('sleep'),
-            icon: Icon(c.sleep.active ? Icons.bedtime : Icons.bedtime_outlined),
-            label: Text(
-              c.sleepRemaining == null
-                  ? 'Sleep'
-                  : formatHms(c.sleepRemaining!.inMilliseconds),
+            if (c.hasChapters)
+              ActionChip(
+                key: const Key('chapters'),
+                avatar: const Icon(Icons.list_rounded, size: 18),
+                label: const Text('Chapters'),
+                onPressed: () => _chapterSheet(context),
+              ),
+            ActionChip(
+              key: const Key('sleep'),
+              avatar: Icon(
+                c.sleep.active ? Icons.bedtime_rounded : Icons.bedtime_outlined,
+                size: 18,
+              ),
+              label: Text(
+                c.sleepRemaining == null
+                    ? 'Sleep'
+                    : formatHms(c.sleepRemaining!.inMilliseconds),
+              ),
+              onPressed: () => _sleepSheet(context),
             ),
-            onPressed: () => _sleepSheet(context),
-          ),
-        ],
+            if (c.readAlong != null)
+              FilterChip(
+                key: const Key('read-along-toggle'),
+                tooltip: _showText ? 'Hide text' : 'Show text',
+                avatar: const Icon(Icons.subject_rounded, size: 18),
+                label: const Text('Text'),
+                selected: _showText,
+                showCheckmark: false,
+                onSelected: (v) => setState(() => _showText = v),
+              ),
+          ],
+        ),
       ),
     ];
   }
@@ -413,7 +616,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 key: Key('chapter-$i'),
                 selected: selected,
                 selectedTileColor: Theme.of(ctx).colorScheme.secondaryContainer,
-                leading: selected ? const Icon(Icons.graphic_eq) : null,
+                leading: selected ? const Icon(Icons.graphic_eq_rounded) : null,
                 title: Text(ch.title),
                 trailing: Text(formatHms(ch.startMs)),
                 onTap: () {
@@ -456,7 +659,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             if (c.sleep.active)
               ListTile(
                 key: const Key('sleep-cancel'),
-                leading: const Icon(Icons.close),
+                leading: const Icon(Icons.close_rounded),
                 title: const Text('Cancel timer'),
                 onTap: () {
                   c.cancelSleep();
@@ -547,14 +750,6 @@ String approxLeft(int leftMs) {
   if (min < 90) return '~$min min left';
   final h = (leftMs / 3600000);
   return h < 10 ? '~${h.toStringAsFixed(1)} h left' : '~${h.round()} h left';
-}
-
-class _Cover extends StatelessWidget {
-  const _Cover(this.docId);
-  final String docId;
-  @override
-  Widget build(BuildContext context) =>
-      CoverImage.id(docId, width: 220, height: 280, natural: true);
 }
 
 /// Row height of the chapters list (fixed so the current chapter's position

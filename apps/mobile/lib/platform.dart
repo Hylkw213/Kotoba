@@ -56,7 +56,9 @@ class PlatformBackgroundAllowance implements BackgroundAllowance {
   @override
   Future<bool> isAllowed() async {
     try {
-      return await _channel.invokeMethod<bool>('isIgnoringBatteryOptimizations') ??
+      return await _channel.invokeMethod<bool>(
+            'isIgnoringBatteryOptimizations',
+          ) ??
           true;
     } on MissingPluginException {
       return true;

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kotoba_companion/platform.dart';
+import 'package:kotoba_companion/theme/kotoba_theme.dart';
 import 'package:kotoba_companion/screens/settings_screen.dart';
 import 'package:kotoba_companion/state/app_state.dart';
 import 'package:kotoba_companion/state/download_manager.dart';
@@ -46,7 +47,11 @@ Future<(DownloadManager, Deps)> make(FakeAllowance fake) async {
     app: app,
     downloads: dm,
     tracker: tracker,
-    uploads: UploadManager(queue: UploadQueue(prefs), app: app, stagingDir: tmp),
+    uploads: UploadManager(
+      queue: UploadQueue(prefs),
+      app: app,
+      stagingDir: tmp,
+    ),
     child: const SizedBox(),
   );
   return (dm, deps);
@@ -62,16 +67,19 @@ const doc = DocSummary(
 );
 
 void main() {
-  test('asks once per install when a download starts and not allowed', () async {
-    final fake = FakeAllowance();
-    final (dm, _) = await make(fake);
-    await dm.startBook(doc);
-    await pumpEventQueue();
-    expect(fake.requests, 1);
-    await dm.startBook(doc);
-    await pumpEventQueue();
-    expect(fake.requests, 1);
-  });
+  test(
+    'asks once per install when a download starts and not allowed',
+    () async {
+      final fake = FakeAllowance();
+      final (dm, _) = await make(fake);
+      await dm.startBook(doc);
+      await pumpEventQueue();
+      expect(fake.requests, 1);
+      await dm.startBook(doc);
+      await pumpEventQueue();
+      expect(fake.requests, 1);
+    },
+  );
 
   test('does not ask when already allowed', () async {
     final fake = FakeAllowance()..allowed = true;
@@ -85,13 +93,15 @@ void main() {
     final fake = FakeAllowance();
     final (dm, deps) = await make(fake);
     await tester.pumpWidget(
-      MaterialApp(home: Deps(
-        app: deps.app,
-        downloads: dm,
-        tracker: deps.tracker,
-        uploads: deps.uploads,
-        child: const SettingsScreen(),
-      )),
+      MaterialApp(
+        home: Deps(
+          app: deps.app,
+          downloads: dm,
+          tracker: deps.tracker,
+          uploads: deps.uploads,
+          child: const SettingsScreen(),
+        ),
+      ),
     );
     await tester.pumpAndSettle();
     expect(find.textContaining('Tap to allow'), findsOneWidget);
@@ -102,5 +112,34 @@ void main() {
     await dm.refreshBackgroundAllowed();
     await tester.pumpAndSettle();
     expect(find.text('Allowed'), findsOneWidget);
+  });
+
+  testWidgets('settings subtitles use onSurfaceVariant, not the title colour', (
+    tester,
+  ) async {
+    final fake = FakeAllowance();
+    final (dm, deps) = await make(fake);
+    final theme = kotobaTheme(Brightness.dark);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: theme,
+        home: Deps(
+          app: deps.app,
+          downloads: dm,
+          tracker: deps.tracker,
+          uploads: deps.uploads,
+          child: const SettingsScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final subStyle = DefaultTextStyle.of(
+      tester.element(find.text('Nothing yet')),
+    ).style;
+    expect(subStyle.color, theme.colorScheme.onSurfaceVariant);
+    final titleStyle = DefaultTextStyle.of(
+      tester.element(find.text('Paired computer')),
+    ).style;
+    expect(titleStyle.color, isNot(theme.colorScheme.onSurfaceVariant));
   });
 }

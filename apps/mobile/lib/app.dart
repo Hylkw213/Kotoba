@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 
 import 'screens/home_shell.dart';
 import 'screens/pair_screen.dart';
@@ -7,6 +8,7 @@ import 'state/download_manager.dart';
 import 'state/export_tracker.dart';
 import 'state/inbox_manager.dart';
 import 'player/player_host.dart';
+import 'theme/kotoba_theme.dart';
 import 'state/upload_manager.dart';
 
 /// Dependency holder available to every screen.
@@ -44,20 +46,6 @@ class Deps extends InheritedWidget {
   bool updateShouldNotify(Deps old) => false;
 }
 
-ThemeData _theme(Brightness b) {
-  final scheme = ColorScheme.fromSeed(
-    seedColor: const Color(0xFF4F7A78), // calm teal-sage
-    brightness: b,
-  );
-  return ThemeData(
-    useMaterial3: true,
-    colorScheme: scheme,
-    cardTheme: const CardThemeData(
-      margin: EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-    ),
-  );
-}
-
 class KotobaApp extends StatelessWidget {
   const KotobaApp({super.key, required this.deps});
   final Deps deps;
@@ -67,8 +55,13 @@ class KotobaApp extends StatelessWidget {
     return deps.wrap(
       MaterialApp(
         title: 'Kotoba',
-        theme: _theme(Brightness.light),
-        darkTheme: _theme(Brightness.dark),
+        theme: kotobaTheme(Brightness.light),
+        darkTheme: kotobaTheme(Brightness.dark),
+        themeMode: ThemeMode.system,
+        builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+          value: kotobaOverlayStyle(Theme.of(context).brightness),
+          child: child ?? const SizedBox.shrink(),
+        ),
         home: const _Root(),
       ),
     );

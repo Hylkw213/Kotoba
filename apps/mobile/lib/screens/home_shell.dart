@@ -62,6 +62,7 @@ class _HomeShellState extends State<HomeShell> {
             destinations: [
               const NavigationDestination(
                 icon: Icon(Icons.library_books_outlined),
+                selectedIcon: Icon(Icons.library_books_rounded),
                 label: 'Library',
               ),
               NavigationDestination(
@@ -77,7 +78,14 @@ class _HomeShellState extends State<HomeShell> {
                       key: const Key('downloads-badge'),
                       isLabelVisible: busy,
                       smallSize: 9,
-                      child: const Icon(Icons.download_done_outlined),
+                      child: ValueListenableBuilder<int>(
+                        valueListenable: homeTab,
+                        builder: (_, tab, _) => Icon(
+                          tab == 1
+                              ? Icons.download_done_rounded
+                              : Icons.download_done_outlined,
+                        ),
+                      ),
                     );
                   },
                 ),
@@ -85,6 +93,7 @@ class _HomeShellState extends State<HomeShell> {
               ),
               const NavigationDestination(
                 icon: Icon(Icons.settings_outlined),
+                selectedIcon: Icon(Icons.settings_rounded),
                 label: 'Settings',
               ),
             ],
