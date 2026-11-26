@@ -46,6 +46,7 @@ def _row_to_settings(row: aiosqlite.Row) -> Settings:
         skip_credits=bool(row["skip_credits"]),
         keep_synthesized_audio=bool(row["keep_synthesized_audio"]),
         audio_retention_days=row["audio_retention_days"],
+        start_at_body=bool(row["start_at_body"]),
     )
 
 
@@ -113,6 +114,7 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         "skip_credits",
         "keep_synthesized_audio",
         "audio_retention_days",
+        "start_at_body",
     ):
         value = getattr(update, name)
         if value is not None:
@@ -170,6 +172,12 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
     # Retention changes shift every Downloads row's expiry: tell clients.
     if update.keep_synthesized_audio is not None or update.audio_retention_days is not None:
         await request.app.state.bus.publish(GLOBAL_TOPIC, "storage.changed", {"reason": "settings"})
+
+    # Every Document's effective start changes: the scheduler re-ranks from
+    # the new start and clients refetch their documents.
+    if update.start_at_body is not None:
+        request.app.state.scheduler.set_start_at_body(update.start_at_body)
+        await request.app.state.bus.publish(GLOBAL_TOPIC, "settings.changed", {"reason": "start_at_body"})
 
     row = await _fetch_row(db)
     return _row_to_settings(row)

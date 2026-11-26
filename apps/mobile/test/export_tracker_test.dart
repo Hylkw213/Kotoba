@@ -479,6 +479,13 @@ void main() {
         final (r, deps) = await pump(t);
         await t.pumpWidget(KotobaApp(deps: deps));
         await t.pumpAndSettle();
+        await t.tap(
+          find.descendant(
+            of: find.byType(NavigationBar),
+            matching: find.text('Library'),
+          ),
+        );
+        await t.pumpAndSettle();
         await t.tap(find.text('Moby Dick').first);
         await t.pumpAndSettle();
         expect(find.byType(BookScreen), findsOneWidget);

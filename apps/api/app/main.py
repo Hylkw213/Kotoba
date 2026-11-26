@@ -27,7 +27,7 @@ from app.db import open_db
 from app.routers import audio, documents, engines, events, exports, library, settings, storage
 from app.routers import generation as generation_router
 from app.security import LocalGuardMiddleware, warn_if_no_token
-from app.services import audio_retention, extraction, generation, library_sync, trash
+from app.services import audio_retention, body_start, extraction, generation, library_sync, trash
 from app.services import shutdown as shutdown_state
 from app.services import export as export_service
 from app.services.engines import EngineManager
@@ -184,6 +184,7 @@ async def lifespan(app: FastAPI):
     except Exception:
         _log.warning("stream audio purge at startup failed", exc_info=True)
     app.state.audio_cleanup_task = asyncio.create_task(audio_retention.cleanup_loop(app))
+    app.state.body_start_task = asyncio.create_task(body_start.run_backfill(app))
 
     try:
         yield
@@ -192,6 +193,8 @@ async def lifespan(app: FastAPI):
         if app.state.library_sync_task is not None:
             app.state.library_sync_task.cancel()
             await asyncio.gather(app.state.library_sync_task, return_exceptions=True)
+        app.state.body_start_task.cancel()
+        await asyncio.gather(app.state.body_start_task, return_exceptions=True)
         app.state.audio_cleanup_task.cancel()
         await asyncio.gather(app.state.audio_cleanup_task, return_exceptions=True)
         app.state.trash_purge_task.cancel()

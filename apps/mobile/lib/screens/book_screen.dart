@@ -18,7 +18,7 @@ import '../state/download_manager.dart';
 import '../state/export_tracker.dart';
 import '../widgets/confirm_stop.dart';
 import '../widgets/export_error.dart';
-import 'home_shell.dart' show homeTab;
+import 'home_shell.dart' show homeTab, kDownloadsTab;
 import '../storage/chunk_store.dart' show BookManifest;
 import '../storage/download.dart';
 import '../widgets/cover.dart';
@@ -135,7 +135,7 @@ class _BookScreenState extends State<BookScreen> {
             label: 'View',
             onPressed: () {
               nav.popUntil((r) => r.isFirst);
-              homeTab.value = 1;
+              homeTab.value = kDownloadsTab;
             },
           ),
         ),

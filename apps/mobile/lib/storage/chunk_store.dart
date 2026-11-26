@@ -17,6 +17,8 @@ class BookManifest {
     required this.engineId,
     required this.voiceId,
     required this.chunks,
+    this.startSentenceId,
+    this.startChapterId,
     Map<String, double>? durations,
     DateTime? createdAt,
   }) : durations = durations ?? {},
@@ -29,6 +31,11 @@ class BookManifest {
 
   /// Every chunk of the book in reading order, skipped ones included.
   final List<StreamChunk> chunks;
+
+  /// The book's start of real content as the desktop reported it when the
+  /// book was saved, so an offline, never-played book starts there too.
+  final String? startSentenceId;
+  final String? startChapterId;
 
   /// Seconds of audio per chunk id, for the chunks saved so far.
   final Map<String, double> durations;
@@ -53,6 +60,8 @@ class BookManifest {
     hasCover: false,
     engineId: engineId,
     voiceId: voiceId,
+    startSentenceId: startSentenceId,
+    startChapterId: startChapterId,
   );
 
   Map<String, dynamic> toJson() => {
@@ -60,6 +69,8 @@ class BookManifest {
     'title': title,
     'engine_id': engineId,
     'voice_id': voiceId,
+    'start_sentence_id': startSentenceId,
+    'start_chapter_id': startChapterId,
     'created_at': createdAt.toIso8601String(),
     'durations': durations,
     'chunks': [
@@ -80,6 +91,8 @@ class BookManifest {
     title: (j['title'] as String?) ?? '',
     engineId: j['engine_id'] as String,
     voiceId: j['voice_id'] as String,
+    startSentenceId: j['start_sentence_id'] as String?,
+    startChapterId: j['start_chapter_id'] as String?,
     createdAt: DateTime.tryParse((j['created_at'] as String?) ?? ''),
     durations: {
       for (final e in ((j['durations'] as Map?) ?? const {}).entries)

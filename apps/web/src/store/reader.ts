@@ -378,7 +378,14 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
           // has nothing to highlight and the reader silently looks like it
           // reset to the start, even though `MediaElementEngine.primeAt()` (see
           // `PlayerContext`) correctly primed the *audio* position.
-          currentChapterId: chapterIdForSentence(text, doc.position_sentence_id) ?? text.chapters[0]?.id ?? null,
+          currentChapterId:
+            chapterIdForSentence(text, doc.position_sentence_id) ??
+            (!doc.position_sentence_id && doc.start_chapter_id &&
+            text.chapters.some((c) => c.id === doc.start_chapter_id)
+              ? doc.start_chapter_id
+              : null) ??
+            text.chapters[0]?.id ??
+            null,
           docLoading: false,
         });
       } else {
@@ -744,6 +751,13 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   saveSettings: async (update: SettingsUpdate) => {
     const settings = await api.updateSettings(update);
     set({ settings });
+    // start_sentence_id/start_chapter_id on every document depend on it.
+    if (update.start_at_body !== undefined) {
+      await get().loadLibrary();
+      const id = get().currentDocId;
+      const fresh = id ? get().documents.find((d) => d.id === id) : undefined;
+      if (fresh) set({ currentDoc: fresh });
+    }
   },
 
   refreshSynthesisProgress: async (docId: string) => {

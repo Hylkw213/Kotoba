@@ -1,0 +1,285 @@
+"""Tests for textpipe.body_start.find_body_start (skip cover/copyright/...)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from textpipe.body_start import classify_title, find_body_start, is_reading_title
+from textpipe.types import Block, Chapter, DocumentText, Sentence
+
+from .epub_builder import Doc, Toc, write_epub
+
+PROSE = (
+    "The morning was cold and the river ran high past the mill. "
+    "Nobody in the village had seen it so full since the winter of the great flood."
+)
+
+
+def prose(n_sentences: int = 4) -> list[str]:
+    return [PROSE] * n_sentences
+
+
+def make_doc(chapters: list[tuple[str, list[str]]], title: str = "A Book", start_pages: list[int] | None = None) -> DocumentText:
+    """chapters: (title, [block text, ...]); one chapter per spine file by default."""
+    blocks: list[Block] = []
+    chs: list[Chapter] = []
+    pos = 0
+    for ci, (ct, texts) in enumerate(chapters):
+        ids = []
+        for ti, t in enumerate(texts):
+            bid = f"b{len(blocks)}"
+            sent = [Sentence(id=f"{bid}:s0", block_id=bid, char_start=pos, char_end=pos + len(t))] if t.strip() else []
+            blocks.append(Block(id=bid, chapter_id=f"ch-{ci}", kind="text", page=ci + 1, text=t, char_start=pos, char_end=pos + len(t), sentences=sent))
+            pos += len(t) + 2
+            ids.append(bid)
+        chs.append(Chapter(id=f"ch-{ci}", index=ci, title=ct, start_page=(start_pages[ci] if start_pages else ci), block_ids=ids))
+    return DocumentText(title=title, page_count=len(chs), chapters=chs, blocks=blocks)
+
+
+def long_body() -> list[str]:
+    return prose(60)
+
+
+# ---- title classifier ------------------------------------------------------
+
+
+def test_title_classifier_packaging_and_reading():
+    for t in ["Cover", "Title Page", "Copyright Page", "Dedication Page", "Epigraph", "Contents", "Table of Contents",
+              "List of Illustrations and Maps", "Also by Jared Diamond", "About the Author", "Praise for X",
+              "Halftitle Page", "Inhoudsopgave", "Titelseite", "Table des matières", "Dedicatoria", "Welcome", "Front matter"]:
+        assert classify_title(t) is not None, t
+    # never substring-match inside real chapter titles
+    for t in ["The Copyright Wars", "Contents of the Mind", "Cover Your Tracks", "Why Dedication Matters", "Chapter 1", "Prologue"]:
+        assert classify_title(t) is None, t
+    assert is_reading_title("Prologue") and is_reading_title("F OREWORD") and is_reading_title("Chapter 4: Foo")
+    assert is_reading_title("12") and not is_reading_title("Cover")
+
+
+def test_title_matching_the_book_title_is_a_title_page():
+    doc = make_doc([("The Great Voyage", ["The Great Voyage", "A. Writer"]), ("Chapter 1", long_body())], title="The Great Voyage: A Tale")
+    bs = find_body_start(doc)
+    assert bs and bs.chapter_id == "ch-1" and bs.skipped_chapter_ids == ["ch-0"]
+
+
+# ---- core scan -------------------------------------------------------------
+
+
+def test_skips_packaging_and_stops_at_reading_title():
+    doc = make_doc([
+        ("Cover", []), ("Title Page", ["A Book"]), ("Copyright", ["© 2020 Someone. All rights reserved. ISBN 123"]),
+        ("Dedication", ["For Mum"]), ("Contents", ["Prologue", "Chapter 1", "Chapter 2"]),
+        ("Prologue", long_body()), ("Chapter 1", long_body()),
+    ])
+    bs = find_body_start(doc)
+    assert bs is not None
+    assert bs.chapter_id == "ch-5"
+    assert bs.skipped_chapter_ids == ["ch-0", "ch-1", "ch-2", "ch-3", "ch-4"]
+    assert bs.block_id == doc.chapters[5].block_ids[0]
+    assert bs.sentence_id == f"{bs.block_id}:s0"
+    assert "titles" in bs.reason
+
+
+def test_first_block_and_sentence_ids_are_of_the_start_chapter():
+    doc = make_doc([("Cover", ["x y"]), ("Preface", ["", "First real paragraph. Second one."]), ("1", long_body())])
+    bs = find_body_start(doc)
+    assert bs and bs.chapter_id == "ch-1"
+    blk = next(b for b in doc.blocks if b.id == bs.block_id)
+    assert blk.text.startswith("First real") and blk.chapter_id == "ch-1"
+    assert bs.sentence_id == blk.sentences[0].id
+
+
+def test_foreword_preface_introduction_are_kept():
+    for title in ["Foreword", "Preface", "Introduction", "Prologue", "Part One", "Chapter 1", "Vorwort", "Inleiding"]:
+        doc = make_doc([("Cover", []), ("Title Page", ["A Book"]), (title, long_body()), ("Chapter 1", long_body())])
+        bs = find_body_start(doc)
+        assert bs and bs.chapter_id == "ch-2", title
+
+
+def test_notes_and_prefaces_are_kept_as_start():
+    for title in ["Author's Note", "Authors\u2019 Note", "Editor's Note", "Translator's Note", "Note to Readers",
+                  "Notes to the Reader", "A Note on the Anniversary Edition", "Prelude"]:
+        doc = make_doc([("Cover", []), ("Copyright Page", ["\u00a9 2020 All rights reserved."]), (title, prose(10)), ("Chapter 1", long_body())])
+        bs = find_body_start(doc)
+        assert bs and bs.chapter_id == "ch-2", title
+
+
+def test_reference_front_matter_is_skipped():
+    for title in ["Acknowledgments", "Acknowledgements", "Cast of Characters", "Characters", "Dramatis Personae",
+                  "Principal Characters", "Who's Who", "Glossary", "Abbreviations", "Timeline", "Chronology", "Key Dates",
+                  "Note on Names", "A Note on Spelling", "Sunni, Shia and transliteration of names", "Pronunciation Guide",
+                  "List of Maps"]:
+        doc = make_doc([("Cover", []), (title, prose(10)), ("Prologue", long_body())])
+        bs = find_body_start(doc)
+        assert bs and bs.chapter_id == "ch-2" and "ch-1" in bs.skipped_chapter_ids, title
+
+
+def test_reference_titles_over_their_cap_are_content():
+    doc = make_doc([("Cover", []), ("Acknowledgments", prose(200)), ("Prologue", long_body())])
+    bs = find_body_start(doc)
+    assert bs and bs.chapter_id == "ch-1"
+
+
+def test_nothing_to_skip_returns_none():
+    assert find_body_start(make_doc([("Chapter 1", long_body()), ("Chapter 2", long_body())])) is None
+    assert find_body_start(make_doc([("Prologue", long_body())])) is None
+
+
+def test_no_chapters_or_no_text_returns_none():
+    assert find_body_start(DocumentText(title="x", page_count=0)) is None
+    assert find_body_start(make_doc([("Cover", []), ("Title Page", [])])) is None
+
+
+def test_unknown_prose_chapter_stops_the_scan():
+    doc = make_doc([("Cover", []), ("Some Strange Title", prose(8)), ("Copyright", ["© 2020 All rights reserved."]), ("Chapter 1", long_body())])
+    bs = find_body_start(doc)
+    assert bs and bs.chapter_id == "ch-1" and bs.skipped_chapter_ids == ["ch-0"]
+
+
+def test_overlong_packaging_titles_are_not_trusted():
+    # a "Dedication" with 1500 words is mis-titled real content
+    doc = make_doc([("Cover", []), ("Title Page", ["A Book"]), ("Dedication", prose(100)), ("Chapter 1", long_body())])
+    bs = find_body_start(doc)
+    assert bs and bs.chapter_id == "ch-2"
+
+
+def test_front_matter_chapter_is_packaging_if_small():
+    doc = make_doc([("Front matter", ["Praise for it", "A. Author", "All rights reserved"]), ("Contents", ["Chapter 1"]), ("Chapter 1", long_body())])
+    bs = find_body_start(doc)
+    assert bs and bs.chapter_id == "ch-2"
+
+
+# ---- content signatures ----------------------------------------------------
+
+
+def test_untitled_copyright_page_by_content():
+    doc = make_doc([
+        ("Cover", []),
+        ("Imprint Details", ["Copyright © 2019 by A. Author", "All rights reserved. ISBN 978-0-00-000000-0", "Library of Congress Cataloging-in-Publication Data"]),
+        ("Chapter 1", long_body()),
+    ])
+    bs = find_body_start(doc)
+    assert bs and bs.chapter_id == "ch-2" and "content" in bs.reason
+
+
+def test_untitled_contents_page_by_content():
+    titles = ["The River", "The Mill", "The Flood", "The Bridge", "The Village"]
+    doc = make_doc(
+        [("Cover", []), ("Inside", [f"{i + 1}. {t}" for i, t in enumerate(titles)])]
+        + [(t, long_body()) for t in titles]
+    )
+    bs = find_body_start(doc)
+    assert bs and bs.chapter_id == "ch-2" and "ch-1" in bs.skipped_chapter_ids
+
+
+def test_tiny_chapter_without_prose_is_packaging_but_real_prose_is_not():
+    doc = make_doc([("Odd Page", ["a logo"]), ("Mystery", prose(2)), ("Chapter 1", long_body())])
+    bs = find_body_start(doc)
+    assert bs and bs.chapter_id == "ch-1"  # Mystery has real sentences: stop
+
+
+# ---- caps and fail-safes ---------------------------------------------------
+
+
+def test_cap_over_20_percent_returns_none():
+    doc = make_doc([("Cover", prose(30)), ("Title Page", ["x"]), ("Chapter 1", prose(30))])
+    # Cover has 50% of the words: do not skip it.
+    assert find_body_start(doc) is None
+
+
+def test_cover_with_modest_words_is_skipped_under_cap():
+    doc = make_doc([("Cover", ["blurb blurb blurb"]), ("Chapter 1", long_body())])
+    assert find_body_start(doc) is not None
+
+
+def test_empty_part_marker_hops_to_next_chapter_with_text():
+    doc = make_doc([("Cover", []), ("Part One", []), ("Chapter 1", long_body())])
+    bs = find_body_start(doc)
+    assert bs and bs.chapter_id == "ch-2" and "ch-1" in bs.skipped_chapter_ids
+
+
+# ---- epub signals ----------------------------------------------------------
+
+
+def _epub(tmp_path: Path, types: list[str | None], *, guide=(), nav_landmarks: str | None = None) -> Path:
+    docs = []
+    for i, t in enumerate(types):
+        attr = f' epub:type="{t}"' if t else ""
+        docs.append(Doc(id=f"d{i}", file_name=f"f{i}.xhtml", body=f"<section{attr}><h1>H{i}</h1><p>{PROSE}</p></section>"))
+    toc = [Toc(href=f"f{i}.xhtml", title=f"H{i}") for i in range(len(types))]
+    extra = {}
+    if nav_landmarks is not None:
+        extra["EPUB/nav.xhtml"] = (
+            '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+            '<nav epub:type="toc"><ol><li><a href="f0.xhtml">x</a></li></ol></nav>'
+            f'<nav epub:type="landmarks"><ol>{nav_landmarks}</ol></nav></body></html>'
+        )
+    return write_epub(tmp_path / "b.epub", docs, toc=toc, guide=guide, extra_files=extra)
+
+
+def test_epub_type_marks_unknown_titles_as_packaging(tmp_path):
+    epub = _epub(tmp_path, ["titlepage", "copyright-page", "dedication", "chapter"])
+    doc = make_doc([("Zorb", prose(3)), ("Blarg", prose(3)), ("Quux", prose(2)), ("Real Stuff", long_body())])
+    # without the EPUB the first unknown prose chapter stops the scan
+    assert find_body_start(doc) is None
+    bs = find_body_start(doc, epub)
+    assert bs and bs.chapter_id == "ch-3" and bs.skipped_chapter_ids == ["ch-0", "ch-1", "ch-2"]
+    assert "epub:type" in bs.reason
+
+
+def test_epub_reading_type_stops_even_with_weird_title(tmp_path):
+    epub = _epub(tmp_path, ["cover", "preface", "chapter"])
+    doc = make_doc([("Zorb", ["x"]), ("Blarg", prose(3)), ("Real Stuff", long_body())])
+    bs = find_body_start(doc, epub)
+    assert bs and bs.chapter_id == "ch-1"
+
+
+def test_epub3_landmarks_bodymatter_is_an_upper_bound(tmp_path):
+    lm = '<li><a epub:type="bodymatter" href="f2.xhtml">Start</a></li>'
+    epub = _epub(tmp_path, [None, None, None], nav_landmarks=lm)
+    # ch-1 "Odd" has only a short unknown snippet... which would be a weak
+    # "tiny" skip; the landmark on ch-2 stops the scan there anyway.
+    doc = make_doc([("Cover", []), ("Odd", ["short bit"]), ("Zzz", prose(10))])
+    bs = find_body_start(doc, epub)
+    assert bs and bs.chapter_id == "ch-2"
+    assert "landmark bodymatter" in bs.reason
+
+
+def test_landmark_pointing_at_a_dedication_is_distrusted(tmp_path):
+    lm = '<li><a epub:type="bodymatter" href="f1.xhtml">Start</a></li>'
+    epub = _epub(tmp_path, [None, None, None], nav_landmarks=lm)
+    doc = make_doc([("Cover", []), ("Dedication", ["For X"]), ("Chapter 1", long_body())])
+    bs = find_body_start(doc, epub)
+    assert bs and bs.chapter_id == "ch-2"
+
+
+def test_landmark_pointing_at_first_chapter_is_distrusted(tmp_path):
+    lm = '<li><a epub:type="bodymatter" href="f0.xhtml">Start</a></li>'
+    epub = _epub(tmp_path, [None, None, None], nav_landmarks=lm)
+    doc = make_doc([("Cover", []), ("Title Page", ["A Book"]), ("Chapter 1", long_body())])
+    bs = find_body_start(doc, epub)
+    assert bs and bs.chapter_id == "ch-2"
+
+
+def test_landmark_behind_30_percent_of_words_is_distrusted(tmp_path):
+    lm = '<li><a epub:type="bodymatter" href="f2.xhtml">Start</a></li>'
+    epub = _epub(tmp_path, [None, None, None], nav_landmarks=lm)
+    # ch-1 is a big unknown-title chapter: scan must stop there, not at the landmark
+    doc = make_doc([("Cover", []), ("Qwerty", prose(40)), ("Chapter 2", prose(10))])
+    bs = find_body_start(doc, epub)
+    assert bs and bs.chapter_id == "ch-1"
+
+
+def test_epub2_guide_text_reference(tmp_path):
+    epub = _epub(tmp_path, [None, None, None], guide=[("text", "f2.xhtml#a")])
+    doc = make_doc([("Cover", []), ("Odd", ["short bit"]), ("Zzz", prose(10))])
+    bs = find_body_start(doc, epub)
+    assert bs and bs.chapter_id == "ch-2" and "guide text" in bs.reason
+
+
+def test_bad_or_missing_source_degrades_gracefully(tmp_path):
+    doc = make_doc([("Cover", []), ("Title Page", ["A Book"]), ("Chapter 1", long_body())])
+    bad = tmp_path / "x.epub"
+    bad.write_bytes(b"not a zip")
+    for src in (None, bad, tmp_path / "missing.epub", tmp_path / "book.pdf"):
+        bs = find_body_start(doc, src)
+        assert bs and bs.chapter_id == "ch-2"

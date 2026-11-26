@@ -211,6 +211,17 @@ class KotobaApi {
     await _json('GET', '/api/docs/$id') as Map<String, dynamic>,
   );
 
+  /// The desktop's "start books at the first chapter" setting
+  /// (`start_at_body`, default true; absent on an older desktop).
+  Future<bool> getStartAtBody() async {
+    final j = await _json('GET', '/api/settings') as Map<String, dynamic>;
+    return (j['start_at_body'] as bool?) ?? true;
+  }
+
+  Future<void> setStartAtBody(bool value) async {
+    await _json('PUT', '/api/settings', jsonBody: {'start_at_body': value});
+  }
+
   /// Cover image bytes, or null when the doc has none (404).
   Future<Uint8List?> cover(String docId) =>
       _imageBytes('/api/docs/$docId/cover');

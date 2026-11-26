@@ -564,6 +564,14 @@ async def _run_extraction_admitted(
             if fraction is not None:
                 set_clause += ", reading_progress = ?"
                 params.append(fraction)
+        from app.services import body_start as body_start_service
+
+        bs = await body_start_service.compute(doc_dir)
+        set_clause += (
+            ", body_start_chapter_id = ?, body_start_sentence_id = ?, body_start_reason = ?, "
+            "body_start_version = ?"
+        )
+        params += [bs.chapter_id, bs.sentence_id, bs.reason, body_start_service.BODY_START_VERSION]
         await db.execute(f"UPDATE documents SET {set_clause} WHERE id = ?", (*params, doc_id))
         await db.execute(
             "UPDATE jobs SET status = 'done', progress = 100, message = ?, finished_at = ? WHERE id = ?",

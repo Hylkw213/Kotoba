@@ -73,6 +73,13 @@ CREATE TABLE IF NOT EXISTS documents (
     -- resets it to 'save'; a book that finishes generating stays 'full').
     -- Distinct from `ephemeral`, which discards the whole document.
     audio_mode TEXT NOT NULL DEFAULT 'save' CHECK (audio_mode IN ('stream', 'save', 'full')),
+    -- Where the book's real content starts (textpipe.body_start); NULL ids =
+    -- nothing to skip. `body_start_version` NULL = not computed yet (see
+    -- app/services/body_start.py::BODY_START_VERSION).
+    body_start_chapter_id TEXT,
+    body_start_sentence_id TEXT,
+    body_start_reason TEXT,
+    body_start_version INTEGER,
     -- How far through the document's text `position_sentence_id` is, as
     -- a 0..1 fraction -- recomputed on every position write (see
     -- app/services/reading_progress.py) so the library grid can show
@@ -251,7 +258,9 @@ CREATE TABLE IF NOT EXISTS settings (
     -- audio unused for `audio_retention_days` days is removed. See db.py's
     -- SCHEMA_VERSION 19 migration.
     keep_synthesized_audio INTEGER NOT NULL DEFAULT 0,
-    audio_retention_days INTEGER NOT NULL DEFAULT 7
+    audio_retention_days INTEGER NOT NULL DEFAULT 7,
+    -- GLOBAL: 1 = books start at their first chapter (documents.body_start_*).
+    start_at_body INTEGER NOT NULL DEFAULT 1
 );
 
 INSERT OR IGNORE INTO settings (id) VALUES (1);

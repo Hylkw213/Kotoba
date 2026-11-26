@@ -207,6 +207,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   // it isn't a new-document default, so it bypasses the Save button.
   const [creditsSaving, setCreditsSaving] = useState(false);
   const [creditsError, setCreditsError] = useState<string | null>(null);
+  const [startSaving, setStartSaving] = useState(false);
+  const [startError, setStartError] = useState<string | null>(null);
 
   // GPU mode applies immediately on click (it's a live system switch, not
   // a "new document" default like everything in `draft`/`handleSave`
@@ -390,6 +392,20 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
       setCreditsError(String(err));
     } finally {
       setCreditsSaving(false);
+    }
+  }
+
+  async function handleStartAtBodyChange(value: boolean): Promise<void> {
+    if (startSaving) return;
+    setStartSaving(true);
+    setStartError(null);
+    try {
+      // The store refetches documents (start_sentence_id depends on this).
+      await saveSettings({ start_at_body: value });
+    } catch (err) {
+      setStartError(String(err));
+    } finally {
+      setStartSaving(false);
     }
   }
 
@@ -786,6 +802,21 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                       onChange={(v) => setDraft({ ...draft, skip_front_matter: v })}
                     />
                   </SettingItem>
+                    </SettingsGroup>
+                    <SettingsGroup title="Where books start">
+                      <SettingItem
+                        label="Start books at the first chapter"
+                        description="Skip the cover, copyright, contents and similar pages when a book starts. They stay in the chapter list."
+                        htmlFor="settings-start-at-body"
+                      >
+                        <Switch
+                          id="settings-start-at-body"
+                          checked={settings?.start_at_body ?? true}
+                          disabled={startSaving}
+                          onChange={(v) => void handleStartAtBodyChange(v)}
+                        />
+                      </SettingItem>
+                      {startError && <div className="settings-error">{startError}</div>}
                     </SettingsGroup>
                   </>
                 ))}

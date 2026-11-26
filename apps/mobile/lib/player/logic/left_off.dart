@@ -78,10 +78,10 @@ int? desktopStartMs({
   required int? localMs,
   required DateTime? localUpdatedAt,
 }) {
-  if (map == null || doc == null || doc.positionSentenceId == null) return null;
+  if (map == null || doc == null || doc.resumeSentenceId == null) return null;
   final ms = map.msForSentenceOrNext(
-    doc.positionSentenceId!,
-    doc.positionOffsetS,
+    doc.resumeSentenceId!,
+    doc.resumeOffsetS,
   );
   if (ms == null) return null;
   if (localMs == null || localMs <= 0 || localUpdatedAt == null) return ms;

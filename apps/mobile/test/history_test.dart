@@ -164,6 +164,13 @@ void main() {
     deps.app.api = _HistApi();
     await t.pumpWidget(KotobaApp(deps: deps));
     await t.pumpAndSettle();
+    await t.tap(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('Library'),
+      ),
+    );
+    await t.pumpAndSettle();
     expect(find.text('Continue'), findsOneWidget);
     expect(find.text('All books'), findsOneWidget);
     // Continue is a horizontal rail: Beta (newer) left of Alpha, both above

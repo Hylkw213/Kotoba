@@ -106,6 +106,8 @@ class QueueSelector:
         # Global `settings.skip_credits`; loaded in Scheduler.start() and
         # refreshed by PUT /api/settings.
         self.skip_credits: bool = True
+        # Global `settings.start_at_body`; loaded in Scheduler.start().
+        self.start_at_body: bool = True
 
     def _status(self, chunk: dict[str, Any], doc_id: str, engine_id: str, voice_id: str, speed: float) -> str:
         fn = self._status_fn or audio_store.status
@@ -184,6 +186,15 @@ class QueueSelector:
             if position_sentence_id in c.get("sentence_ids", ()):
                 return c["index"]
         return 0
+
+    def effective_position_sentence(self, doc_row: aiosqlite.Row) -> str | None:
+        """The saved position, else (setting on) the detected body start, so a
+        never-opened book is synthesized from its first chapter."""
+        if doc_row["position_sentence_id"]:
+            return doc_row["position_sentence_id"]
+        if self.start_at_body and "body_start_sentence_id" in doc_row.keys():
+            return doc_row["body_start_sentence_id"]
+        return None
 
     def is_skipped(self, chunk: dict[str, Any], block_kind: dict[str, str], doc_row: aiosqlite.Row) -> bool:
         kind = block_kind.get(chunk["block_id"])
@@ -429,7 +440,7 @@ class QueueSelector:
         pos_index0: int | None = None
         chunks0, _block_kind0 = self.load_doc_data(docs[0]["id"])
         if chunks0:
-            pos_index0 = self.position_index(docs[0]["position_sentence_id"], chunks0)
+            pos_index0 = self.position_index(self.effective_position_sentence(docs[0]), chunks0)
 
         # "balanced": forward-fill only a buffer ahead of the playhead, and
         # only for a docs[0] that is actually being listened to.

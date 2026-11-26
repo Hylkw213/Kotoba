@@ -73,6 +73,13 @@ void main() {
     final deps = await makeDeps(ConnStatus.connected);
     await tester.pumpWidget(KotobaApp(deps: deps));
     await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('Library'),
+      ),
+    );
+    await tester.pumpAndSettle();
     expect(find.text('Moby Dick'), findsOneWidget);
     expect(find.text('Walden'), findsOneWidget);
     // Connected: no full-width banner, just a small status in the app bar.

@@ -49,6 +49,7 @@ async def test_get_settings_defaults(client):
         "skip_credits": True,
         "keep_synthesized_audio": False,
         "audio_retention_days": 7,
+        "start_at_body": True,
     }
 
 

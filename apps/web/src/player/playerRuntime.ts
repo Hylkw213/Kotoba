@@ -23,6 +23,7 @@ import {
   buildBlockMap,
   buildChunkInfoMap,
   buildSentenceMap,
+  chunkForSentence,
   isBlockSkipped,
   playableChunks,
   type SkipPrefs,
@@ -134,6 +135,21 @@ export function firstPlayableChunk(
 ): Chunk | undefined {
   const ordered = [...chunks].sort((a, b) => a.index - b.index);
   return playableChunks(ordered, blockMap, doc)[0] ?? ordered[0];
+}
+
+/** Where a document with no saved position starts: the api's effective
+ * `start_sentence_id` (first real chapter, after cover/copyright/contents)
+ * when set and resolvable, else `firstPlayableChunk`. */
+export function defaultStartChunk(
+  chunks: Chunk[],
+  blockMap: Map<string, Block>,
+  doc: SkipPrefs & { start_sentence_id?: string | null },
+): Chunk | undefined {
+  if (doc.start_sentence_id) {
+    const c = chunkForSentence(chunks, doc.start_sentence_id);
+    if (c) return c;
+  }
+  return firstPlayableChunk(chunks, blockMap, doc);
 }
 
 /** The next non-skipped chunk after `chunkId` in document order, or

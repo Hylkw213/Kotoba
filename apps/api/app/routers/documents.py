@@ -89,7 +89,13 @@ def _cover_version(cover: Path | None) -> int | None:
         return None
 
 
-def _row_to_document(row: aiosqlite.Row) -> Document:
+async def _start_at_body(db: aiosqlite.Connection) -> bool:
+    cur = await db.execute("SELECT start_at_body FROM settings WHERE id = 1")
+    row = await cur.fetchone()
+    return True if row is None else bool(row["start_at_body"])
+
+
+def _row_to_document(row: aiosqlite.Row, start_at_body: bool = True) -> Document:
     cover = _find_cover_path(row["id"])
     return Document(
         id=row["id"],
@@ -109,6 +115,8 @@ def _row_to_document(row: aiosqlite.Row) -> Document:
         skip_front_matter=bool(row["skip_front_matter"]),
         position_sentence_id=row["position_sentence_id"],
         position_offset_s=row["position_offset_s"],
+        start_sentence_id=row["body_start_sentence_id"] if start_at_body else None,
+        start_chapter_id=row["body_start_chapter_id"] if start_at_body else None,
         last_active_at=row["last_active_at"],
         total_words=row["total_words"],
         library_book_id=row["library_book_id"],
@@ -317,7 +325,7 @@ async def create_document_from_source(
     )
 
     row = await _fetch_doc_row(db, doc_id)
-    return _row_to_document(row)
+    return _row_to_document(row, await _start_at_body(db))
 
 
 async def requeue_interrupted_extractions(app: FastAPI) -> int:
@@ -462,7 +470,7 @@ async def reextract_document(doc_id: str, request: Request) -> Document:
     )
 
     row = await _fetch_doc_row(db, doc_id)
-    return _row_to_document(row)
+    return _row_to_document(row, await _start_at_body(db))
 
 
 @router.get("", response_model=list[Document])
@@ -470,7 +478,8 @@ async def list_documents(request: Request) -> list[Document]:
     db: aiosqlite.Connection = request.app.state.db
     cur = await db.execute("SELECT * FROM documents WHERE deleted_at IS NULL ORDER BY created_at DESC")
     rows = await cur.fetchall()
-    return [_row_to_document(r) for r in rows]
+    sab = await _start_at_body(db)
+    return [_row_to_document(r, sab) for r in rows]
 
 
 @router.get("/trash", response_model=list[Document])
@@ -480,14 +489,15 @@ async def list_trash(request: Request) -> list[Document]:
     db: aiosqlite.Connection = request.app.state.db
     cur = await db.execute("SELECT * FROM documents WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC")
     rows = await cur.fetchall()
-    return [_row_to_document(r) for r in rows]
+    sab = await _start_at_body(db)
+    return [_row_to_document(r, sab) for r in rows]
 
 
 @router.get("/{doc_id}", response_model=Document)
 async def get_document(doc_id: str, request: Request) -> Document:
     db: aiosqlite.Connection = request.app.state.db
     row = await _fetch_doc_row(db, doc_id)
-    return _row_to_document(row)
+    return _row_to_document(row, await _start_at_body(db))
 
 
 _COVER_MEDIA_TYPES = {
@@ -581,7 +591,7 @@ async def restore_document(doc_id: str, request: Request) -> Document:
     # delete_document marked it stopped in the scheduler; undo that or every
     # job for it would be discarded.
     request.app.state.scheduler.resume_document(doc_id)
-    return _row_to_document(await _fetch_doc_row(db, doc_id))
+    return _row_to_document(await _fetch_doc_row(db, doc_id), await _start_at_body(db))
 
 
 @router.get("/{doc_id}/text")
@@ -741,7 +751,7 @@ async def update_document_settings(
         await generation.refresh_and_publish(request.app)
 
     row = await _fetch_doc_row(db, doc_id)
-    doc = _row_to_document(row)
+    doc = _row_to_document(row, await _start_at_body(db))
 
     if doc.engine_id:
         # Acquiring a (possibly cold) engine can take a while (first-run
@@ -764,7 +774,7 @@ async def set_audio_mode(doc_id: str, body: AudioModeUpdate, request: Request) -
     await _fetch_doc_row(db, doc_id)
     await generation.set_audio_mode(request.app, doc_id, body.mode)
     await generation.refresh_and_publish(request.app)
-    return _row_to_document(await _fetch_doc_row(db, doc_id))
+    return _row_to_document(await _fetch_doc_row(db, doc_id), await _start_at_body(db))
 
 
 @router.put("/{doc_id}/position", response_model=Document)
@@ -775,7 +785,7 @@ async def update_document_position(
     await _fetch_doc_row(db, doc_id)
     await _write_position(db, doc_id, update.position_sentence_id, update.position_offset_s)
     row = await _fetch_doc_row(db, doc_id)
-    doc = _row_to_document(row)
+    doc = _row_to_document(row, await _start_at_body(db))
     # Lets every other client (the desktop library card's "N% read" when the
     # phone companion pushes a position) patch this doc without a refetch.
     await request.app.state.bus.publish(

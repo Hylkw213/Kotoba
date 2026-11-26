@@ -82,6 +82,10 @@ class Document(BaseModel):
     skip_front_matter: bool = True
     position_sentence_id: str | None = None
     position_offset_s: float = 0.0
+    # EFFECTIVE start of the book: the detected first-chapter start when the
+    # global `start_at_body` setting is on, else None (start at the top).
+    start_sentence_id: str | None = None
+    start_chapter_id: str | None = None
     # When the position was last written (ISO, UTC; None = never). The
     # phone companion compares it with its own saved position's time.
     last_active_at: str | None = None
@@ -203,6 +207,9 @@ class Settings(BaseModel):
     # `audio_retention_days` is auto-deleted and delivered exports are removed.
     keep_synthesized_audio: bool = False
     audio_retention_days: int = Field(default=7, ge=1, le=365)
+    # GLOBAL: start books at their first chapter instead of the cover /
+    # copyright pages (see Document.start_sentence_id).
+    start_at_body: bool = True
 
 
 class SettingsUpdate(BaseModel):
@@ -231,6 +238,7 @@ class SettingsUpdate(BaseModel):
     # write.
     library_folder_path: str | None = None
     default_ephemeral: bool | None = None
+    start_at_body: bool | None = None
 
 
 class PositionUpdate(BaseModel):

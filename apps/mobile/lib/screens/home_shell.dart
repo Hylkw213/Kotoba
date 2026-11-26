@@ -9,9 +9,12 @@ import 'downloads_screen.dart';
 import 'library_screen.dart';
 import 'settings_screen.dart';
 
-/// Selected bottom tab; screens pushed above the shell switch it (e.g. the
-/// book screen's "View" action jumps to Downloads).
-final ValueNotifier<int> homeTab = ValueNotifier<int>(0);
+/// Bottom tab indices, in display order. Downloads is the default tab.
+const int kDownloadsTab = 0, kLibraryTab = 1, kSettingsTab = 2;
+
+/// Selected bottom tab (one of the k*Tab constants); screens pushed above the
+/// shell switch it (e.g. the book screen's "View" action jumps to Downloads).
+final ValueNotifier<int> homeTab = ValueNotifier<int>(kDownloadsTab);
 
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
@@ -23,7 +26,7 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void initState() {
     super.initState();
-    homeTab.value = 0;
+    homeTab.value = kDownloadsTab;
     homeTab.addListener(_onTab);
   }
 
@@ -39,7 +42,7 @@ class _HomeShellState extends State<HomeShell> {
   @override
   Widget build(BuildContext context) {
     final deps = Deps.of(context);
-    const pages = [LibraryScreen(), DownloadsScreen(), SettingsScreen()];
+    const pages = [DownloadsScreen(), LibraryScreen(), SettingsScreen()];
     return Scaffold(
       body: SafeArea(
         bottom: false,
@@ -60,11 +63,6 @@ class _HomeShellState extends State<HomeShell> {
             selectedIndex: _tab,
             onDestinationSelected: (i) => homeTab.value = i,
             destinations: [
-              const NavigationDestination(
-                icon: Icon(Icons.library_books_outlined),
-                selectedIcon: Icon(Icons.library_books_rounded),
-                label: 'Library',
-              ),
               NavigationDestination(
                 icon: ListenableBuilder(
                   listenable: Listenable.merge([deps.tracker, deps.downloads]),
@@ -81,7 +79,7 @@ class _HomeShellState extends State<HomeShell> {
                       child: ValueListenableBuilder<int>(
                         valueListenable: homeTab,
                         builder: (_, tab, _) => Icon(
-                          tab == 1
+                          tab == kDownloadsTab
                               ? Icons.download_done_rounded
                               : Icons.download_done_outlined,
                         ),
@@ -90,6 +88,11 @@ class _HomeShellState extends State<HomeShell> {
                   },
                 ),
                 label: 'Downloads',
+              ),
+              const NavigationDestination(
+                icon: Icon(Icons.library_books_outlined),
+                selectedIcon: Icon(Icons.library_books_rounded),
+                label: 'Library',
               ),
               const NavigationDestination(
                 icon: Icon(Icons.settings_outlined),

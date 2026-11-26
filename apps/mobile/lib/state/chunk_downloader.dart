@@ -320,7 +320,7 @@ class BookDownloader extends ChangeNotifier {
 
   /// First chunk to fetch: the one holding the desktop's reading position.
   int _startIndex(BookManifest m, DocSummary? doc) {
-    final sid = doc?.positionSentenceId;
+    final sid = doc != null ? doc.resumeSentenceId : m.startSentenceId;
     if (sid == null) return 0;
     final i = m.chunks.indexWhere((c) => c.sentenceIds.contains(sid));
     return i < 0 ? 0 : i;
@@ -384,6 +384,8 @@ class BookDownloader extends ChangeNotifier {
         engineId: e,
         voiceId: v,
         chunks: chunks,
+        startSentenceId: doc.startSentenceId,
+        startChapterId: doc.startChapterId,
       );
       _manifest = m;
       await store.writeManifest(m);

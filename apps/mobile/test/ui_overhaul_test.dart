@@ -13,7 +13,8 @@ import 'package:kotoba_companion/protocol/friendly_error.dart';
 import 'package:kotoba_companion/protocol/models.dart';
 import 'package:kotoba_companion/screens/book_screen.dart';
 import 'package:kotoba_companion/screens/downloads_screen.dart';
-import 'package:kotoba_companion/screens/home_shell.dart' show homeTab;
+import 'package:kotoba_companion/screens/home_shell.dart'
+    show homeTab, kDownloadsTab;
 import 'package:kotoba_companion/screens/settings_screen.dart';
 import 'package:kotoba_companion/logic/download_text.dart';
 import 'package:kotoba_companion/state/app_state.dart';
@@ -156,6 +157,13 @@ void main() {
     Future<void> open(WidgetTester t, Deps d) async {
       await t.pumpWidget(KotobaApp(deps: d));
       await t.pumpAndSettle();
+      await t.tap(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Library'),
+        ),
+      );
+      await t.pumpAndSettle();
     }
 
     // Books sit in a grid: reading order is row first, then column.
@@ -297,6 +305,13 @@ void main() {
     Future<void> open(WidgetTester t, Deps d, DocSummary doc0) async {
       await t.pumpWidget(KotobaApp(deps: d));
       await t.pumpAndSettle();
+      await t.tap(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Library'),
+        ),
+      );
+      await t.pumpAndSettle();
       await t.tap(find.text(doc0.title).last);
       await t.pumpAndSettle();
     }
@@ -392,7 +407,7 @@ void main() {
       await t.pumpAndSettle();
       await t.pumpWidget(KotobaApp(deps: d));
       await t.pumpAndSettle();
-      homeTab.value = 1;
+      homeTab.value = kDownloadsTab;
       await t.pumpAndSettle();
       expect(find.byKey(const Key('parts-text-a')), findsOneWidget);
       expect(find.text(text), findsOneWidget);
@@ -437,6 +452,13 @@ void main() {
       final book = doc('a', title: 'Alpha');
       final (d, _) = await deps(t, docs: [book], withPlayer: true);
       await t.pumpWidget(KotobaApp(deps: d));
+      await t.pumpAndSettle();
+      await t.tap(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Library'),
+        ),
+      );
       await t.pumpAndSettle();
       await t.tap(find.text('Alpha').last);
       await t.pumpAndSettle();

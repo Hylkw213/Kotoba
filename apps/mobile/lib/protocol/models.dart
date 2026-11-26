@@ -52,6 +52,8 @@ class DocSummary {
     this.createdAt,
     this.positionSentenceId,
     this.positionOffsetS = 0,
+    this.startSentenceId,
+    this.startChapterId,
     this.lastActiveAt,
     this.readingProgress,
     this.finished = false,
@@ -68,7 +70,19 @@ class DocSummary {
   final String? createdAt;
   final String? positionSentenceId;
   final double positionOffsetS;
+
+  /// Where the real content starts (after cover / copyright / contents ...)
+  /// when the desktop's "start at the first chapter" setting is on; null
+  /// when it is off, there is nothing to skip, or on an older desktop.
+  final String? startSentenceId;
+  final String? startChapterId;
   final String? lastActiveAt;
+
+  /// Where a listener with no local position begins: the desktop reading
+  /// position, else the start of the real content (offset 0).
+  String? get resumeSentenceId => positionSentenceId ?? startSentenceId;
+  double get resumeOffsetS =>
+      positionSentenceId != null ? positionOffsetS : 0;
 
   /// 0-1 fraction of the text the desktop reading position is at; null until
   /// a position has been written.
@@ -95,6 +109,8 @@ class DocSummary {
     createdAt: j['created_at'] as String?,
     positionSentenceId: j['position_sentence_id'] as String?,
     positionOffsetS: (j['position_offset_s'] as num?)?.toDouble() ?? 0,
+    startSentenceId: j['start_sentence_id'] as String?,
+    startChapterId: j['start_chapter_id'] as String?,
     lastActiveAt: j['last_active_at'] as String?,
     readingProgress: (j['reading_progress'] as num?)?.toDouble(),
     finished: (j['finished'] as bool?) ?? false,

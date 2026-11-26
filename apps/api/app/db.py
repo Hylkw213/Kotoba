@@ -18,7 +18,7 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 20
+SCHEMA_VERSION = 21
 
 
 async def open_db(db_path: Path) -> aiosqlite.Connection:
@@ -344,6 +344,27 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
             "UPDATE documents SET audio_mode = 'full' "
             "WHERE background_synthesis = 1 OR queue_position IS NOT NULL"
         )
+        await conn.execute("PRAGMA user_version = 20")
+        await conn.commit()
+
+    if version < 21:
+        # "Start books at the first chapter": global `settings.start_at_body`
+        # (default on) and the per-document detector result
+        # (`documents.body_start_*`; version NULL = not computed yet, see
+        # app/services/body_start.py). Guarded like v18-v20.
+        cur = await conn.execute("PRAGMA table_info(settings)")
+        if "start_at_body" not in {r[1] for r in await cur.fetchall()}:
+            await conn.execute("ALTER TABLE settings ADD COLUMN start_at_body INTEGER NOT NULL DEFAULT 1")
+        cur = await conn.execute("PRAGMA table_info(documents)")
+        doc_cols = {r[1] for r in await cur.fetchall()}
+        for col, decl in (
+            ("body_start_chapter_id", "TEXT"),
+            ("body_start_sentence_id", "TEXT"),
+            ("body_start_reason", "TEXT"),
+            ("body_start_version", "INTEGER"),
+        ):
+            if col not in doc_cols:
+                await conn.execute(f"ALTER TABLE documents ADD COLUMN {col} {decl}")
         await conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         await conn.commit()
 

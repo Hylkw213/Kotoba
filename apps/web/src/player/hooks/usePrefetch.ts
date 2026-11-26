@@ -12,7 +12,7 @@ import { useReaderStore } from "../../store/reader";
 import type { MediaElementEngine } from "../MediaElementEngine";
 import { Prefetcher } from "../Prefetcher";
 import {
-  firstPlayableChunk,
+  defaultStartChunk,
   getBlockMap,
   getChunks,
   getSkipPrefs,
@@ -22,27 +22,26 @@ import {
 } from "../playerRuntime";
 import { chunkForSentence } from "../textIndex";
 
-/** Hands a Prefetcher delivery to the engine.
+/** Hands a Prefetcher delivery to the engine, tagged with `payload.generation`.
  *
- * The delivery is tagged with the engine's CURRENT seek generation, not the
- * `payload.generation` the fetch was stamped with when it started. The
- * Prefetcher only ever delivers in document order from the anchor the last
- * seek set (`resetDeliveryAnchor`), so a delivery reaching this point is by
- * construction the next chunk of the timeline the engine is building NOW --
- * whatever generation its fetch began in. Passing the fetch-time generation
- * made the engine drop every chunk whose fetch was still in flight when a
- * seek (a word click, a chapter jump, a recovery) bumped the generation, except
- * the seek target itself: the Prefetcher had already marked those chunks
- * delivered and never sent them again, so playback ran to the end of the
- * target chunk and then sat in "buffering" forever, with the next chunk's
- * audio sitting ready in the decoded cache. */
+ * That is the generation the Prefetcher's delivery anchor was set in (the
+ * last seek/re-anchor), stamped at delivery time -- NOT the generation the
+ * fetch started in. Tagging with the fetch-time generation made the engine
+ * drop every chunk whose fetch was in flight across a seek (the Prefetcher
+ * had already marked them delivered, so playback stalled at the next
+ * chunk); tagging with `engine.getGeneration()` (c210f16's workaround)
+ * fixed that but disabled the engine's stale-delivery guard entirely, so a
+ * delivery straddling a voice/settings change could be appended into the
+ * new timeline. Anchor-time stamping gets both: in-flight fetches survive a
+ * re-anchored seek, while a delivery after the generation moved on without
+ * a re-anchor is dropped by `appendChunk`. */
 export function deliverToEngine(
-  engine: Pick<MediaElementEngine, "appendChunk" | "getGeneration">,
+  engine: Pick<MediaElementEngine, "appendChunk">,
   chunkId: string,
   gapBeforeMs: number,
-  payload: { buffer: ArrayBuffer },
+  payload: { buffer: ArrayBuffer; generation: number },
 ): void {
-  engine.appendChunk({ id: chunkId }, payload.buffer, gapBeforeMs, engine.getGeneration());
+  engine.appendChunk({ id: chunkId }, payload.buffer, gapBeforeMs, payload.generation);
 }
 
 /** (Re)creates the Prefetcher for `d`'s current (engine, voice) settings.
@@ -79,7 +78,7 @@ export function ensurePrefetcherForSettings(rt: PlayerRuntime, d: Document): voi
     useAudioStore.getState().setPlaybackState("idle");
   }
 
-  let startChunkId = firstPlayableChunk(getChunks(), getBlockMap(), getSkipPrefs() ?? d)?.id;
+  let startChunkId = defaultStartChunk(getChunks(), getBlockMap(), { ...(getSkipPrefs() ?? d), start_sentence_id: d.start_sentence_id })?.id;
   if (isFirstForDoc && d.position_sentence_id) {
     const savedChunk = chunkForSentence(getChunks(), d.position_sentence_id);
     if (savedChunk) startChunkId = savedChunk.id;

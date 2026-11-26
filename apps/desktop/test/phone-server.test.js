@@ -201,7 +201,12 @@ test("allowlist: exact routes and id validation", () => {
   assert.ok(!isAllowed("DELETE", "/api/exports/e1"));
   assert.ok(!isAllowed("GET", "/api/docs/a.b"));
   assert.ok(!isAllowed("GET", "/api/docs/" + "a".repeat(129)));
-  assert.ok(!isAllowed("GET", "/api/settings"));
+  // Only the one app setting; no other method on it.
+  assert.ok(isAllowed("GET", "/api/settings"));
+  assert.ok(isAllowed("PUT", "/api/settings"));
+  assert.ok(!isAllowed("POST", "/api/settings"));
+  assert.ok(!isAllowed("DELETE", "/api/settings"));
+  assert.ok(!isAllowed("GET", "/api/settings/x"));
   assert.ok(!isAllowed("GET", "/api/docs/abc/events"));
   assert.ok(!isAllowed("GET", "/api/docs/../settings"));
 });
@@ -308,7 +313,7 @@ test("pairing via sweep, hello, allowlisted proxy, Range, 404, 401, last_ip", as
   assert.equal(s.api.seen.at(-1).body.toString(), "hello");
 
   const before = s.api.seen.length;
-  assert.equal((await s.phone.request({ path: "/api/settings", headers: auth })).status, 404);
+  assert.equal((await s.phone.request({ path: "/api/docs/d1/events", headers: auth })).status, 404);
   assert.equal((await s.phone.request({ method: "DELETE", path: "/api/docs/abc", headers: auth })).status, 404);
   assert.equal((await s.phone.request({ path: "/", headers: auth })).status, 404);
   assert.equal((await s.phone.request({ method: "DELETE", path: "/api/exports/e1", headers: auth })).status, 404);

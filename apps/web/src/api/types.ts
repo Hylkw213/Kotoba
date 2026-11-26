@@ -32,6 +32,11 @@ export interface Document {
   skip_front_matter: boolean;
   position_sentence_id: string | null;
   position_offset_s: number;
+  /** Effective start of the book's real content (after cover/copyright/
+   * contents...), or null when `Settings.start_at_body` is off or there is
+   * nothing to skip. Where a book with no saved position starts. */
+  start_sentence_id?: string | null;
+  start_chapter_id?: string | null;
   total_words: number | null;
   /** The imported file's path relative to the configured library folder
    * root (e.g. "Asimov/Foundation/Foundation.epub"), or `null` for a
@@ -519,6 +524,9 @@ export interface Settings {
   /** Days of non-use before audio is removed (1-365, default 7); only
    * used while `keep_synthesized_audio` is false. */
   audio_retention_days?: number;
+  /** GLOBAL: start books at the first chapter (skip cover/copyright/
+   * contents...). Default true. */
+  start_at_body?: boolean;
 }
 
 export interface SettingsUpdate {
@@ -532,6 +540,7 @@ export interface SettingsUpdate {
   gpu_mode?: GpuMode | null;
   vram_reserve_mb?: number | null;
   skip_credits?: boolean | null;
+  start_at_body?: boolean | null;
   /** Omit (or `undefined`) to leave unchanged; `""` clears it to `null`;
    * a non-empty string is validated server-side (see `Settings.
    * library_folder_path` above). */

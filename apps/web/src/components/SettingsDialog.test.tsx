@@ -693,6 +693,21 @@ describe("SettingsDialog", () => {
     expect(container.querySelector(".modal-overlay")).toBeTruthy();
   });
 
+  it("start-at-first-chapter defaults on and toggling saves immediately", async () => {
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+    await selectCategory("Reading defaults");
+    const toggle = container.querySelector<HTMLInputElement>("#settings-start-at-body")!;
+    expect(container.textContent).toContain("Start books at the first chapter");
+    expect(toggle.checked).toBe(true);
+    await act(async () => {
+      toggle.click();
+      await Promise.resolve();
+    });
+    expect(state.saveSettings).toHaveBeenCalledWith({ start_at_body: false });
+  });
+
   it("skip photo credits reflects the stored setting", async () => {
     state.settings = { ...baseSettings(), skip_credits: false };
     await act(async () => {

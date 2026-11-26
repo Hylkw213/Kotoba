@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app.dart';
+import '../protocol/kotoba_api.dart';
 import '../app_info.dart';
 import '../widgets/connection_banner.dart';
 import 'book_screen.dart' show formatBytes;
@@ -97,6 +98,8 @@ class SettingsScreen extends StatelessWidget {
                   ),
                 ],
               ),
+              const _Section('Listening'),
+              _Group(children: [StartAtBodyTile(app: app)]),
               const _Section('Storage'),
               _Group(
                 children: [
@@ -225,5 +228,109 @@ class SettingsScreen extends StatelessWidget {
       ),
     );
     if (ok == true) await app.forget();
+  }
+}
+
+/// "Start books at the first chapter": the desktop's `start_at_body` setting,
+/// read while connected and written back on toggle.
+class StartAtBodyTile extends StatefulWidget {
+  const StartAtBodyTile({
+    super.key,
+    required this.app,
+    this.load,
+    this.save,
+  });
+  final AppState app;
+
+  /// Test seams; default to the connected desktop's api.
+  final Future<bool> Function()? load;
+  final Future<void> Function(bool)? save;
+
+  @override
+  State<StartAtBodyTile> createState() => _StartAtBodyTileState();
+}
+
+class _StartAtBodyTileState extends State<StartAtBodyTile> {
+  bool? _value;
+  bool _saving = false;
+  KotobaApi? _loadedFor;
+  bool _didLoad = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.app.addListener(_maybeLoad);
+    _maybeLoad();
+  }
+
+  @override
+  void dispose() {
+    widget.app.removeListener(_maybeLoad);
+    super.dispose();
+  }
+
+  Future<bool> _doLoad(KotobaApi? a) =>
+      widget.load != null ? widget.load!() : a!.getStartAtBody();
+
+  Future<void> _maybeLoad() async {
+    final a = widget.app.api;
+    if (!widget.app.isConnected || (_didLoad && identical(a, _loadedFor))) {
+      return;
+    }
+    _didLoad = true;
+    _loadedFor = a;
+    try {
+      final v = await _doLoad(a);
+      if (!mounted) return;
+      setState(() => _value = v);
+    } catch (_) {
+      _didLoad = false; // retry on the next connection change
+    }
+  }
+
+  Future<void> _toggle(bool v) async {
+    final old = _value;
+    setState(() {
+      _value = v;
+      _saving = true;
+    });
+    try {
+      if (widget.save != null) {
+        await widget.save!(v);
+      } else {
+        await widget.app.api!.setStartAtBody(v);
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _value = old);
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text("Couldn't change this on your computer")),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.app,
+      builder: (context, _) {
+        final on = widget.app.isConnected && _value != null && !_saving;
+        return SwitchListTile(
+          key: const Key('start-at-body'),
+          title: const Text('Start books at the first chapter'),
+          subtitle: Text(
+            widget.app.isConnected
+                ? 'Skip the cover, copyright, contents and similar pages. '
+                      'Synced with your computer.'
+                : 'Connect to your computer to change this',
+          ),
+          value: _value ?? true,
+          onChanged: on ? _toggle : null,
+        );
+      },
+    );
   }
 }

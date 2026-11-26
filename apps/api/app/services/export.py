@@ -249,6 +249,32 @@ async def read_skip_credits(db: aiosqlite.Connection) -> bool:
     return True if row is None else bool(row["skip_credits"])
 
 
+async def read_start_chapter(db: aiosqlite.Connection, doc_id: str) -> str | None:
+    """The doc's body-start chapter when the global `start_at_body` setting
+    is on, else None (export everything)."""
+    cur = await db.execute(
+        "SELECT d.body_start_chapter_id AS ch, s.start_at_body AS on_ FROM documents d "
+        "LEFT JOIN settings s ON s.id = 1 WHERE d.id = ?",
+        (doc_id,),
+    )
+    row = await cur.fetchone()
+    if row is None or (row["on_"] is not None and not row["on_"]):
+        return None
+    return row["ch"]
+
+
+def skipped_chapter_ids(chapters: list[dict[str, Any]], start_chapter_id: str | None) -> set[str]:
+    """Ids of the chapters BEFORE `start_chapter_id` (by `index`, falling back
+    to list order). Empty when there is no start or it is unknown. Pure."""
+    if not start_chapter_id:
+        return set()
+    ordered = sorted(chapters, key=lambda c: c.get("index", 0))
+    ids = [c["id"] for c in ordered]
+    if start_chapter_id not in ids:
+        return set()
+    return set(ids[: ids.index(start_chapter_id)])
+
+
 def compute_export_plan(
     doc_id: str,
     engine_id: str,
@@ -256,6 +282,7 @@ def compute_export_plan(
     speed: float,
     include_skippable: bool,
     skip_credits: bool = True,
+    start_chapter_id: str | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, dict], dict[str, str]]:
     """Reads `chunks.json`/`text.json` and returns
     `(included, pending, blocks_by_id, chapter_titles)`: `included` is
@@ -286,7 +313,8 @@ def compute_export_plan(
             return include_skippable or not skip_credits
         return include_skippable or not block.get("skippable", False)
 
-    included = [c for c in chunks if _wanted(c)]
+    before_start = skipped_chapter_ids(text_doc.get("chapters", []), start_chapter_id)
+    included = [c for c in chunks if _wanted(c) and c["chapter_id"] not in before_start]
     if not included:
         raise ValueError("no chunks to export (document is empty, or all content is skippable)")
 
@@ -458,7 +486,8 @@ async def _run_export(
         title = doc_row["title"]
 
         included, pending, _blocks_by_id, chapter_titles = compute_export_plan(
-            doc_id, engine_id, voice_id, speed, include_skippable, await read_skip_credits(db)
+            doc_id, engine_id, voice_id, speed, include_skippable, await read_skip_credits(db),
+            await read_start_chapter(db, doc_id),
         )
         pending_ids = {c["id"] for c in pending}
 

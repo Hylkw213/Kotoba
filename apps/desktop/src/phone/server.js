@@ -44,6 +44,9 @@ const ALLOWLIST = [
   ["POST", new RegExp(`^/api/exports/${ID}/delivered$`)],
   ["PUT", new RegExp(`^/api/docs/${ID}/position$`)],
   ["GET", /^\/api\/engines$/],
+  // The one app setting the phone shows (start books at the first chapter).
+  ["GET", /^\/api\/settings$/],
+  ["PUT", /^\/api\/settings$/],
   // Streaming playback (chunk audio while the book is still synthesizing).
   // `durations` has no dot so it can never match the chunk-audio route.
   ["GET", new RegExp(`^/api/docs/${ID}/chunks$`)],

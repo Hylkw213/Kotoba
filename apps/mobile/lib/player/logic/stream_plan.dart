@@ -143,10 +143,10 @@ int streamStartMs(
   int? localMs,
   DateTime? localUpdatedAt,
 }) {
-  final sid = doc?.positionSentenceId;
+  final sid = doc?.resumeSentenceId;
   final desktop = sid == null
       ? null
-      : map.msForSentence(sid, doc!.positionOffsetS);
+      : map.msForSentence(sid, doc!.resumeOffsetS);
   final local = (localMs != null && localMs > 0) ? localMs : null;
   if (local == null) return desktop ?? 0;
   if (desktop == null) return local;

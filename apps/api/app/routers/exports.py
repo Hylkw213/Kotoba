@@ -158,6 +158,7 @@ async def start_export(doc_id: str, body: ExportRequest, request: Request) -> di
         included, pending, _blocks_by_id, _chapter_titles = export.compute_export_plan(
             doc_id, engine_id, voice_id, speed, body.include_skippable,
             await export.read_skip_credits(db),
+            await export.read_start_chapter(db, doc_id),
         )
         resumed_from = {"done": len(included) - len(pending), "total": len(included)}
     except Exception:  # noqa: BLE001 - purely a response hint, never fatal here

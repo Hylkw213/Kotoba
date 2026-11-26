@@ -13,9 +13,10 @@ import { walkOnNeedChunk, type NeedChunkDeps } from "../needChunk";
 import { mediaPositionStateFor, wholeDocumentPositionState } from "../playbackMath";
 import { syncChapterForChunk } from "../chapterSync";
 import { StallWatchdog } from "../stallWatchdog";
+import { classifyStall, isAudioReady } from "../stallDiagnosis";
 import {
   chunkInfoMapFor,
-  firstPlayableChunk,
+  defaultStartChunk,
   getBlockMap,
   getChunks,
   getDoc,
@@ -37,8 +38,6 @@ function getMediaSourceCtor(): typeof MediaSource {
   return ctor;
 }
 
-const isAudioReady = (status: string | undefined) => status === "ready" || status === "degraded";
-
 /** Why the player looks wedged, or null if it is legitimately waiting.
  * "Wedged" = the audio the element needs next (the chunk at the playhead,
  * or the one after it) is ready on the server per the readiness map, yet
@@ -49,16 +48,13 @@ function diagnoseStall(rt: PlayerRuntime): string | null {
   if (!engine || !pos) return null;
   const readiness = useAudioStore.getState().readiness;
   const next = nextPlayableChunkId(pos.chunkId);
-  const buffered = new Set(engine.getBufferedChunkIds());
-  for (const id of [pos.chunkId, next]) {
-    if (!id || !isAudioReady(readiness[id]) || buffered.has(id)) continue;
-    const where = decodedChunks.has(id) ? "cached but never appended" : "not fetched/delivered";
-    return `${id} is ready on the server but ${where}`;
+  const stall = classifyStall(pos.chunkId, next, readiness, new Set(engine.getBufferedChunkIds()));
+  if (stall?.kind === "unappended") {
+    const where = decodedChunks.has(stall.chunkId) ? "cached but never appended" : "not fetched/delivered";
+    return `${stall.chunkId} is ready on the server but ${where}`;
   }
-  // Everything needed is in the SourceBuffer yet the element is waiting:
-  // a hole in the buffered timeline.
-  if (buffered.has(pos.chunkId) && next && isAudioReady(readiness[next]) && buffered.has(next)) {
-    return `${pos.chunkId} and ${next} are both buffered but the element is waiting (timeline gap?)`;
+  if (stall?.kind === "gap") {
+    return `${stall.chunkId} and ${stall.nextId} are both buffered but the element is waiting (timeline gap?)`;
   }
   return null;
 }
@@ -72,6 +68,7 @@ function recoverFromStall(rt: PlayerRuntime, reason: string): void {
   const pos = engine?.currentPosition();
   if (!engine || !pos) return;
   console.error(`Kotoba player: recovering from stalled playback at ${pos.chunkId} (${reason})`);
+  engine.logDiagnostics?.(`watchdog recovery (${reason})`);
   // Seek first: it bumps the engine's generation, so the forced fetches
   // below are stamped with the new one and aren't dropped as stale.
   engine.seekToChunk(pos.chunkId, pos.offsetS, { force: true });
@@ -143,13 +140,28 @@ export function usePlaybackEngine(rt: PlayerRuntime): void {
     });
     useAudioStore.getState().setReadiness(useReaderStore.getState().readiness);
 
-    const engine = new MediaElementEngine({
+    const appendFailures = new Map<string, number>();
+    const engine: MediaElementEngine = new MediaElementEngine({
       elementFactory: () => new Audio(),
       mediaSourceFactory: () => new (getMediaSourceCtor())(),
       hasMoreAfter: (chunkId) => {
         const d = getSkipPrefs();
         if (!d) return false;
         return hasPlayableAfter(getChunks(), getBlockMap(), d, chunkId);
+      },
+      onAppendFailed: (chunkId, err) => {
+        // The Prefetcher already counts this chunk delivered and never
+        // resends it. Rebuild from the playhead (re-delivers from the decoded
+        // cache, refetches what's missing). Deferred: we're inside the
+        // engine's append queue. Bounded so a chunk that can never be
+        // appended (corrupt data) can't loop; the stall watchdog's backoff
+        // keeps retrying beyond that.
+        const n = (appendFailures.get(chunkId) ?? 0) + 1;
+        appendFailures.set(chunkId, n);
+        if (n > 3) return;
+        setTimeout(() => {
+          if (rt.engine === engine) recoverFromStall(rt, `append of ${chunkId} failed: ${String(err)}`);
+        }, 0);
       },
       onNeedChunk: (chunkId) => {
         // The walk logic lives in `walkOnNeedChunk` for testability; see
@@ -280,7 +292,7 @@ export function usePlaybackEngine(rt: PlayerRuntime): void {
     // (see `firstPlayableChunk`).
     const startChunk =
       (doc.position_sentence_id && chunkForSentence(chunks, doc.position_sentence_id)) ||
-      firstPlayableChunk(chunks, blockMap, getSkipPrefs() ?? doc);
+      defaultStartChunk(chunks, blockMap, { ...(getSkipPrefs() ?? doc), start_sentence_id: doc.start_sentence_id });
     if (startChunk) {
       engine.primeAt(startChunk.id, doc.position_sentence_id ? doc.position_offset_s : 0);
       // Seed the store's highlight directly: the Highlighter's rAF loop is
@@ -293,6 +305,7 @@ export function usePlaybackEngine(rt: PlayerRuntime): void {
       // nothing for TextView to scroll to) until real playback starts.
       const initialSentenceId =
         (doc.position_sentence_id && chunkForSentence(chunks, doc.position_sentence_id) && doc.position_sentence_id) ||
+        (doc.start_sentence_id && chunkForSentence(chunks, doc.start_sentence_id)?.id === startChunk.id && doc.start_sentence_id) ||
         sentenceRangesForChunk(startChunk, getSentenceMap())[0]?.id ||
         null;
       useAudioStore
