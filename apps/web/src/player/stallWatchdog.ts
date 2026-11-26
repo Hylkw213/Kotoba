@@ -12,14 +12,14 @@
  * available, calls `recover(reason)` -- the caller re-seeks to the current
  * position, which rebuilds the buffer from the decoded cache and
  * re-requests whatever is missing. Recovery is retried with exponential
- * backoff (up to `maxAttempts`) rather than hammered. Pure scheduling
+ * backoff (capped at `STALL_BACKOFF_CAP_MS`, never giving up) rather than
+ * hammered. Pure scheduling
  * logic: timers and the diagnosis are injected so it needs no DOM/React. */
 
 import type { PlaybackState } from "../store/audio";
 
 export const STALL_THRESHOLD_MS = 4000;
 const STALL_BACKOFF_CAP_MS = 30_000;
-const STALL_MAX_ATTEMPTS = 4;
 
 export interface StallWatchdogDeps {
   /** A reason string if the audio needed to continue is available but
@@ -28,7 +28,6 @@ export interface StallWatchdogDeps {
   diagnose: () => string | null;
   recover: (reason: string) => void;
   thresholdMs?: number;
-  maxAttempts?: number;
   setTimeoutImpl?: typeof setTimeout;
   clearTimeoutImpl?: typeof clearTimeout;
 }
@@ -39,13 +38,11 @@ export class StallWatchdog {
   /** True while the last reported state was buffering/seeking. */
   private waiting = false;
   private readonly thresholdMs: number;
-  private readonly maxAttempts: number;
   private readonly setT: typeof setTimeout;
   private readonly clearT: typeof clearTimeout;
 
   constructor(private deps: StallWatchdogDeps) {
     this.thresholdMs = deps.thresholdMs ?? STALL_THRESHOLD_MS;
-    this.maxAttempts = deps.maxAttempts ?? STALL_MAX_ATTEMPTS;
     this.setT = deps.setTimeoutImpl ?? setTimeout.bind(globalThis);
     this.clearT = deps.clearTimeoutImpl ?? clearTimeout.bind(globalThis);
   }
@@ -57,7 +54,12 @@ export class StallWatchdog {
   onState(state: PlaybackState): void {
     if (state === "buffering" || state === "seeking") {
       this.waiting = true;
-      if (this.timer === null && this.attempts < this.maxAttempts) this.schedule();
+      // Never give up while still waiting: a permanent stall with no further
+      // recovery attempts (the old 4-attempt budget) left the player wedged
+      // until the user intervened. Backoff is capped instead; the attempt
+      // counter resets as soon as the state leaves buffering/seeking
+      // (playback progressed) via `stop()`.
+      if (this.timer === null) this.schedule();
       return;
     }
     this.stop();
@@ -90,7 +92,7 @@ export class StallWatchdog {
       this.attempts++;
       this.deps.recover(reason);
       // If recovery didn't get playback going, check again with backoff.
-      if (this.waiting && this.attempts < this.maxAttempts) this.schedule();
+      if (this.waiting) this.schedule();
     }, delay);
   }
 }

@@ -34,9 +34,9 @@ describe("StallWatchdog", () => {
     expect(recover).not.toHaveBeenCalled();
   });
 
-  it("backs off between attempts, survives buffering->seeking, and gives up after maxAttempts", () => {
+  it("backs off (capped at 30s), survives buffering->seeking, and never gives up", () => {
     const recover = vi.fn();
-    const w = new StallWatchdog({ diagnose: () => "x", recover, maxAttempts: 3 });
+    const w = new StallWatchdog({ diagnose: () => "x", recover });
     w.onState("buffering");
     vi.advanceTimersByTime(4000);
     expect(recover).toHaveBeenCalledTimes(1);
@@ -48,20 +48,24 @@ describe("StallWatchdog", () => {
     expect(recover).toHaveBeenCalledTimes(2);
     vi.advanceTimersByTime(16_000);
     expect(recover).toHaveBeenCalledTimes(3);
+    vi.advanceTimersByTime(30_000); // 4th attempt (capped delay)
+    expect(recover).toHaveBeenCalledTimes(4);
+    // Long after the old 4-attempt budget: still retrying every <= 30 s.
     vi.advanceTimersByTime(300_000);
-    expect(recover).toHaveBeenCalledTimes(3);
+    expect(recover.mock.calls.length).toBeGreaterThanOrEqual(4 + 10);
   });
 
-  it("a successful recovery (playing) resets the attempt budget", () => {
+  it("a successful recovery (playing) resets the backoff", () => {
     const recover = vi.fn();
-    const w = new StallWatchdog({ diagnose: () => "x", recover, maxAttempts: 1 });
+    const w = new StallWatchdog({ diagnose: () => "x", recover });
     w.onState("buffering");
     vi.advanceTimersByTime(4000);
-    expect(recover).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(8000);
+    expect(recover).toHaveBeenCalledTimes(2);
     w.onState("playing");
     w.onState("buffering");
     vi.advanceTimersByTime(4000);
-    expect(recover).toHaveBeenCalledTimes(2);
+    expect(recover).toHaveBeenCalledTimes(3);
   });
 
   it("does not leave an orphan timer when recover() itself reports 'seeking' synchronously", () => {

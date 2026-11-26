@@ -51,7 +51,9 @@ export interface DecodedPayload {
   durationS: number;
   degraded: boolean;
   /** The engine's seek generation (`getGeneration()`) that was live when
-   * this chunk's fetch was *requested* -- not when it finished. The caller
+   * the delivery anchor was last set (the seek this delivery continues),
+   * stamped at delivery time -- NOT when the fetch started (a fetch in
+   * flight across a seek is still valid for the re-anchored timeline). The caller
    * threads this straight through to `MediaElementEngine.appendChunk()`'s
    * `generation` param so a delivery that arrives after the user has since
    * seeked elsewhere can be recognized as stale and dropped there instead
@@ -133,6 +135,15 @@ export class Prefetcher {
    * `failedRetryCapS`; cleared on success or `retryFailed()`. */
   private failedRetryDelayS = new Map<string, number>();
   private deliveredThroughIndex = -1;
+  /** The engine generation current when the delivery anchor was last set
+   * (`resetDeliveryAnchor` / construction). Deliveries are stamped with THIS
+   * (see `_flushDeliverable`), not with the generation a fetch happened to
+   * start in: in-order delivery only ever continues the timeline the last
+   * seek anchored, so a fetch that began before a seek is still valid once
+   * the anchor was re-set after it, whereas a delivery made after the
+   * generation moved on WITHOUT a re-anchor (voice/settings change, engine
+   * teardown) is stale and the engine's guard in `appendChunk` drops it. */
+  private anchorGeneration = 0;
   /** Chunk ids explicitly requested via `requestChunk` (a seek/resume
    * target) that haven't been delivered yet — see `_flushDeliverable`. */
   private explicitlyRequested = new Set<string>();
@@ -188,6 +199,7 @@ export class Prefetcher {
     this.failedRetryBaseS = deps.failedRetryBaseS ?? DEFAULT_FAILED_RETRY_BASE_S;
     this.failedRetryCapS = deps.failedRetryCapS ?? DEFAULT_FAILED_RETRY_CAP_S;
     this.getGeneration = deps.getGeneration ?? (() => 0);
+    this.anchorGeneration = this.getGeneration();
     this.armed = deps.armed ?? true;
     if (deps.startChunkId) this.resetDeliveryAnchor(deps.startChunkId);
   }
@@ -228,6 +240,7 @@ export class Prefetcher {
     const playable = this.orderedPlayableChunks();
     const idx = playable.findIndex((c) => c.id === chunkId);
     if (idx === -1) return;
+    this.anchorGeneration = this.getGeneration();
     // A chunk already in `decoded` AND no longer sitting in
     // `pendingDelivery` was fetched, decoded, and delivered in an earlier
     // pass — its payload is gone (consumed by that delivery) and it will
@@ -332,7 +345,10 @@ export class Prefetcher {
       this.pendingDelivery.delete(chunkId);
       this.decoded.delete(chunkId);
     }
-    if (!this.decoded.has(chunkId)) {
+    // Dedupe: a second `chunk.ready` (or one racing the refetch above) must
+    // not start a parallel fetch of a chunk already being fetched -- two
+    // completions would each mark it decoded / queue a delivery.
+    if (!this.decoded.has(chunkId) && !this.inFlight.has(chunkId)) {
       this._fetchAndDecode(chunkId);
     }
   }
@@ -570,7 +586,7 @@ export class Prefetcher {
       if (!payload) continue;
       this.pendingDelivery.delete(chunkId);
       this.explicitlyRequested.delete(chunkId);
-      this.deps.onDecoded(chunkId, payload);
+      this.deps.onDecoded(chunkId, { ...payload, generation: this.anchorGeneration });
     }
 
     const playable = this.orderedPlayableChunks();
@@ -582,7 +598,7 @@ export class Prefetcher {
       this.pendingDelivery.delete(chunk.id);
       this.deliveredThroughIndex = idx;
       this.explicitlyRequested.delete(chunk.id);
-      this.deps.onDecoded(chunk.id, payload);
+      this.deps.onDecoded(chunk.id, { ...payload, generation: this.anchorGeneration });
       idx++;
     }
   }

@@ -150,6 +150,41 @@ describe("PlayerBar onOpenReader", () => {
     expect(openGeneration).toHaveBeenCalledTimes(1);
   });
 
+  describe("long-buffering status line", () => {
+    const twoChunks = [
+      { id: "k1", index: 0, block_id: "b1", sentence_ids: ["s1"] },
+      { id: "k2", index: 1, block_id: "b1", sentence_ids: ["s2"] },
+    ] as never;
+
+    function bufferLong(readiness: Record<string, string>, buffered: string[]) {
+      vi.useFakeTimers();
+      player.getBufferedChunkIds = () => buffered;
+      useReaderStore.setState({ chunks: twoChunks, text: { chapters: [{ id: "c1", title: "Chapter One" }], blocks: [] } as never });
+      useAudioStore.setState({ playbackState: "buffering", currentChunkId: "k1", readiness: readiness as never });
+      act(() => root.render(<PlayerBar />));
+      act(() => {
+        vi.advanceTimersByTime(21_000);
+      });
+    }
+
+    afterEach(() => {
+      vi.useRealTimers();
+      player.getBufferedChunkIds = () => [];
+    });
+
+    it("says it is waiting for audio (not 'ready') when only the already-played chunk is ready", () => {
+      bufferLong({ k1: "ready" }, ["k1"]);
+      const text = container.querySelector(".player-bar-status")?.textContent ?? "";
+      expect(text).not.toContain("Stalled");
+      expect(text).toContain("Waiting for audio to be made");
+    });
+
+    it("still says stalled when the next chunk is ready but never made it into the buffer", () => {
+      bufferLong({ k1: "ready", k2: "ready" }, ["k1"]);
+      expect(container.querySelector(".player-bar-status")?.textContent).toContain("Stalled");
+    });
+  });
+
   it("makingAudioLabel falls back to a percentage without per-chapter data", () => {
     expect(makingAudioLabel({ fraction: 0.456 } as never, undefined)).toBe("Making audio \u00b7 46%");
   });

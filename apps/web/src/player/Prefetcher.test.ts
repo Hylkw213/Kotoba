@@ -717,4 +717,73 @@ describe("Prefetcher", () => {
       ]);
     });
   });
+  describe("chunk.ready refetch dedupe", () => {
+    function gatedFetch() {
+      const webmCalls: string[] = [];
+      const gates: Array<() => void> = [];
+      const fetchImpl = vi.fn(async (url: string) => {
+        if (url.includes(".webm")) {
+          webmCalls.push(url);
+          await new Promise<void>((r) => gates.push(r));
+          return jsonResponse(200, {});
+        }
+        return jsonResponse(200, { words: [], timing_source: "native", duration_s: 1, degraded: false });
+      });
+      return { fetchImpl, webmCalls, gates };
+    }
+
+    it("does not start a second fetch for a chunk whose fetch is already in flight", async () => {
+      const { fetchImpl, webmCalls } = gatedFetch();
+      const p = makePrefetcher({ fetchImpl, aheadCount: 1 });
+      p.setPlayhead("c0"); // c0 fetch now in flight (gated)
+      await vi.waitFor(() => expect(webmCalls.length).toBe(1));
+      p.onChunkReadyEvent("c0");
+      p.onChunkReadyEvent("c0");
+      await new Promise((r) => setTimeout(r, 0));
+      expect(webmCalls.length).toBe(1);
+    });
+
+    it("a stale decoded-but-undelivered payload is dropped and refetched exactly once", async () => {
+      const { fetchImpl, webmCalls, gates } = gatedFetch();
+      const p = makePrefetcher({ fetchImpl, aheadCount: 2, startChunkId: "c0" });
+      p.setPlayhead("c0"); // c0 + c1 in flight
+      await vi.waitFor(() => expect(webmCalls.length).toBe(2));
+      gates[1](); // c1 decodes while blocked behind c0 -> pendingDelivery
+      await new Promise((r) => setTimeout(r, 5));
+      expect(decodedPayloads).toEqual([]);
+      p.onChunkReadyEvent("c1"); // stale -> refetch (3rd webm fetch)
+      p.onChunkReadyEvent("c1"); // must NOT start a 4th
+      await new Promise((r) => setTimeout(r, 5));
+      expect(webmCalls.length).toBe(3);
+      gates[0](); // c0
+      gates[2](); // the refetched c1
+      await vi.waitFor(() => expect(decodedPayloads.map(([id]) => id)).toEqual(["c0", "c1"]));
+    });
+  });
+
+  describe("delivery generation stamping", () => {
+    it("stamps with the generation the anchor was set in, not the one the fetch started in", async () => {
+      let gen = 0;
+      const gates = new Map<string, () => void>();
+      const fetchImpl = vi.fn(async (url: string) => {
+        if (url.includes(".webm")) {
+          await new Promise<void>((r) => gates.set(url.match(/audio\/(c\d)\./)![1], r));
+          return jsonResponse(200, {});
+        }
+        return jsonResponse(200, { words: [], timing_source: "native", duration_s: 1, degraded: false });
+      });
+      const p = makePrefetcher({ fetchImpl, aheadCount: 2, startChunkId: "c0", getGeneration: () => gen });
+      p.setPlayhead("c0"); // fetches start at generation 0
+      await vi.waitFor(() => expect(gates.size).toBe(2));
+      gen = 1; // a seek bumped the engine generation...
+      p.resetDeliveryAnchor("c0"); // ...and re-anchored the prefetcher
+      gates.get("c0")!();
+      await vi.waitFor(() => expect(decodedPayloads.length).toBe(1));
+      expect(decodedPayloads[0][1].generation).toBe(1);
+      gen = 2; // generation moves on WITHOUT a re-anchor (voice/settings change)
+      gates.get("c1")!();
+      await vi.waitFor(() => expect(decodedPayloads.length).toBe(2));
+      expect(decodedPayloads[1][1].generation).toBe(1); // stale vs. engine's 2 -> dropped by appendChunk
+    });
+  });
 });

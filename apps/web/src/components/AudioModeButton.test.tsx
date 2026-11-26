@@ -63,30 +63,116 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
+function menu(): HTMLElement | null {
+  return container.querySelector('[role="menu"]');
+}
+
+function item(name: string): HTMLButtonElement {
+  return Array.from(container.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')).find((b) =>
+    b.textContent?.startsWith(name),
+  )!;
+}
+
+async function openMenu() {
+  await click();
+}
+
+function modeCalls() {
+  return fetchMock.mock.calls.filter((c) => c[0] === "/api/docs/doc-a/audio-mode");
+}
+
 describe("AudioModeButton", () => {
-  it("describes the current mode and what a click does", () => {
-    expect(button().getAttribute("aria-label")).toBe(
-      "Audio: Stream — listen only, audio isn't kept. Click for Save",
-    );
+  it("labels the button with the current mode and opens a menu", () => {
+    expect(button().getAttribute("aria-label")).toBe("Audio mode: Stream — open menu");
+    expect(button().getAttribute("aria-haspopup")).toBe("menu");
+    expect(button().getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("cycles stream -> save -> full -> stream, calling the api and showing the caption", async () => {
-    for (const next of ["save", "full", "stream"] as const) {
-      respond(next);
-      await click();
-      const call = fetchMock.mock.calls.find(
-        (c) => c[0] === "/api/docs/doc-a/audio-mode" && JSON.parse(String(c[1]?.body)).mode === next,
-      );
-      expect(call).toBeTruthy();
-      expect(call?.[1]?.method).toBe("POST");
-      expect(useReaderStore.getState().currentDoc?.audio_mode).toBe(next);
-      expect(container.querySelector(".reader-audio-caption")?.textContent).toBe(AUDIO_MODE_CAPTION[next]);
-    }
+  it("opens the menu on click without changing the mode", async () => {
+    await openMenu();
+    expect(menu()).not.toBeNull();
+    expect(button().getAttribute("aria-expanded")).toBe("true");
+    expect(modeCalls()).toHaveLength(0);
+    expect(useReaderStore.getState().currentDoc?.audio_mode).toBe("stream");
+    expect(container.querySelector(".reader-audio-caption")).toBeNull();
+    // a second click only closes it
+    await click();
+    expect(menu()).toBeNull();
+    expect(modeCalls()).toHaveLength(0);
+  });
+
+  it("marks the current mode aria-checked", async () => {
+    await openMenu();
+    expect(item("Stream").getAttribute("aria-checked")).toBe("true");
+    expect(item("Save").getAttribute("aria-checked")).toBe("false");
+    expect(item("Full").getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("applies a chosen mode, calls the api, shows the caption and closes", async () => {
+    respond("full");
+    await openMenu();
+    await act(async () => item("Full").click());
+    const call = modeCalls().find((c) => JSON.parse(String(c[1]?.body)).mode === "full");
+    expect(call).toBeTruthy();
+    expect(call?.[1]?.method).toBe("POST");
+    expect(useReaderStore.getState().currentDoc?.audio_mode).toBe("full");
+    expect(container.querySelector(".reader-audio-caption")?.textContent).toBe(AUDIO_MODE_CAPTION.full);
+    expect(menu()).toBeNull();
+  });
+
+  it("choosing Stream from another mode calls the api with stream", async () => {
+    useReaderStore.setState({ currentDoc: { ...doc, audio_mode: "save" } as Document });
+    respond("stream");
+    await openMenu();
+    await act(async () => item("Stream").click());
+    expect(modeCalls().some((c) => JSON.parse(String(c[1]?.body)).mode === "stream")).toBe(true);
+    expect(useReaderStore.getState().currentDoc?.audio_mode).toBe("stream");
+  });
+
+  it("choosing the current mode just closes: no call, no caption", async () => {
+    await openMenu();
+    await act(async () => item("Stream").click());
+    expect(menu()).toBeNull();
+    expect(modeCalls()).toHaveLength(0);
+    expect(container.querySelector(".reader-audio-caption")).toBeNull();
+  });
+
+  it("closes on Escape and returns focus to the button", async () => {
+    await openMenu();
+    await act(async () => {
+      item("Stream").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(button());
+    expect(modeCalls()).toHaveLength(0);
+  });
+
+  it("closes on an outside click", async () => {
+    await openMenu();
+    await act(async () => {
+      document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    });
+    expect(menu()).toBeNull();
+    expect(modeCalls()).toHaveLength(0);
+  });
+
+  it("moves between items with the arrow keys", async () => {
+    await openMenu();
+    expect(document.activeElement).toBe(item("Stream"));
+    await act(async () => {
+      item("Stream").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    });
+    expect(document.activeElement).toBe(item("Save"));
+    await act(async () => {
+      item("Save").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    });
+    expect(document.activeElement).toBe(item("Stream"));
   });
 
   it("hides the caption after ~2.5 s", async () => {
     respond("save");
-    await click();
+    await openMenu();
+    await act(async () => item("Save").click());
     expect(container.querySelector(".reader-audio-caption")).not.toBeNull();
     await act(async () => {
       vi.advanceTimersByTime(2600);
@@ -96,7 +182,8 @@ describe("AudioModeButton", () => {
 
   it("reverts and shows an error notice when the call fails", async () => {
     respond("fail");
-    await click();
+    await openMenu();
+    await act(async () => item("Save").click());
     expect(useReaderStore.getState().currentDoc?.audio_mode).toBe("stream");
     const caption = container.querySelector(".reader-audio-caption");
     expect(caption?.getAttribute("role")).toBe("alert");

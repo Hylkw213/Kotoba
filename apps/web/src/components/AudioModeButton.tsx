@@ -1,18 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AudioMode } from "../api/types";
 import { useReaderStore } from "../store/reader";
-import { IconAudioFull, IconAudioSave, IconAudioStream } from "./icons";
+import { IconAudioFull, IconCheck, IconAudioSave, IconAudioStream } from "./icons";
 
-/** Per-book audio mode (ADR 0033): the reader top-bar icon cycles
- * stream -> save -> full -> stream. */
-const NEXT: Record<AudioMode, AudioMode> = { stream: "save", save: "full", full: "stream" };
+/** Per-book audio mode (ADR 0033): the reader top-bar icon opens a menu with
+ * stream / save / full. Opening it never changes the mode. */
+const MODES: AudioMode[] = ["stream", "save", "full"];
 
 const LABEL: Record<AudioMode, string> = { stream: "Stream", save: "Save", full: "Full" };
 
-const DESCRIPTION: Record<AudioMode, string> = {
-  stream: "listen only, audio isn't kept",
-  save: "keeps audio, 15 min ahead",
-  full: "generates the whole book",
+const MENU_DESCRIPTION: Record<AudioMode, string> = {
+  stream: "Listen only: stays 15 min ahead. This book's audio is deleted when you leave it.",
+  save: "Keeps audio: stays 15 min ahead.",
+  full: "Generates the whole book (speed per Settings → Performance).",
 };
 
 export const AUDIO_MODE_CAPTION: Record<AudioMode, string> = {
@@ -24,17 +24,18 @@ export const AUDIO_MODE_CAPTION: Record<AudioMode, string> = {
 export const AUDIO_MODE_CAPTION_MS = 2500;
 
 export function audioModeTitle(mode: AudioMode): string {
-  return `Audio: ${LABEL[mode]} — ${DESCRIPTION[mode]}. Click for ${LABEL[NEXT[mode]]}`;
+  return `Audio mode: ${LABEL[mode]} — open menu`;
 }
 
 export interface AudioModeToggle {
   mode: AudioMode;
-  cycle: () => void;
+  /** Apply a mode (no-op, no caption, when it is already current). */
+  select: (next: AudioMode) => void;
   /** Transient line shown under the top bar; `null` when nothing to say. */
   caption: { text: string; error: boolean } | null;
 }
 
-/** State + behaviour for the toggle: optimistic cycle, revert + error
+/** State + behaviour for the toggle: optimistic change, revert + error
  * caption on failure, otherwise a ~2.5 s caption describing the new mode. */
 export function useAudioModeToggle(docId: string | null, mode: AudioMode | undefined): AudioModeToggle | null {
   const setAudioMode = useReaderStore((s) => s.setAudioMode);
@@ -60,30 +61,113 @@ export function useAudioModeToggle(docId: string | null, mode: AudioMode | undef
   }, [docId]);
 
   if (!docId || !mode) return null;
-  const cycle = () => {
-    const next = NEXT[mode];
+  const select = (next: AudioMode) => {
+    if (next === mode) return;
     show({ text: AUDIO_MODE_CAPTION[next], error: false });
     setAudioMode(docId, next).catch(() => {
       show({ text: "Couldn't change the audio mode. Try again.", error: true });
     });
   };
-  return { mode, cycle, caption };
+  return { mode, select, caption };
 }
 
+const ICONS = { stream: IconAudioStream, save: IconAudioSave, full: IconAudioFull };
+
 export function AudioModeButton({ toggle }: { toggle: AudioModeToggle }) {
-  const Icon = { stream: IconAudioStream, save: IconAudioSave, full: IconAudioFull }[toggle.mode];
-  const title = audioModeTitle(toggle.mode);
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLSpanElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const Icon = ICONS[toggle.mode];
+  const label = audioModeTitle(toggle.mode);
+
+  const close = useCallback((refocus: boolean) => {
+    setOpen(false);
+    if (refocus) buttonRef.current?.focus();
+  }, []);
+
+  // Focus the current mode's item when the menu opens.
+  useEffect(() => {
+    if (open) itemRefs.current[MODES.indexOf(toggle.mode)]?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [open]);
+
+  const onMenuKeyDown = (e: React.KeyboardEvent) => {
+    const idx = itemRefs.current.findIndex((el) => el === document.activeElement);
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      close(true);
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const step = e.key === "ArrowDown" ? 1 : -1;
+      itemRefs.current[(idx + step + MODES.length) % MODES.length]?.focus();
+    } else if (e.key === "Home" || e.key === "End") {
+      e.preventDefault();
+      itemRefs.current[e.key === "Home" ? 0 : MODES.length - 1]?.focus();
+    } else if (e.key === "Tab") {
+      setOpen(false);
+    }
+  };
+
   return (
-    <button
-      type="button"
-      className="reader-icon-button reader-audio-mode-button"
-      data-audio-mode={toggle.mode}
-      aria-label={title}
-      title={title}
-      onClick={toggle.cycle}
-    >
-      <Icon />
-    </button>
+    <span className="reader-audio-mode" ref={wrapRef}>
+      <button
+        ref={buttonRef}
+        type="button"
+        className="reader-icon-button reader-audio-mode-button"
+        data-audio-mode={toggle.mode}
+        aria-label={label}
+        title={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <Icon />
+      </button>
+      {open && (
+        <div className="reader-audio-mode-menu" role="menu" aria-label="Audio mode" onKeyDown={onMenuKeyDown}>
+          {MODES.map((m, i) => {
+            const ItemIcon = ICONS[m];
+            const current = m === toggle.mode;
+            return (
+              <button
+                key={m}
+                ref={(el) => {
+                  itemRefs.current[i] = el;
+                }}
+                type="button"
+                role="menuitemradio"
+                aria-checked={current}
+                className="reader-audio-mode-item"
+                onClick={() => {
+                  toggle.select(m);
+                  close(true);
+                }}
+              >
+                <ItemIcon className="reader-audio-mode-item-icon" />
+                <span className="reader-audio-mode-item-text">
+                  <span className="reader-audio-mode-item-name">{LABEL[m]}</span>
+                  <span className="reader-audio-mode-item-desc">{MENU_DESCRIPTION[m]}</span>
+                </span>
+                <span className="reader-audio-mode-item-check" aria-hidden="true">
+                  {current && <IconCheck />}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </span>
   );
 }
 

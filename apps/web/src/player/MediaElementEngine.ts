@@ -194,6 +194,53 @@ function readBufferedEndS(buffered: TimeRangesLike): number {
   return buffered.length > 0 ? buffered.end(buffered.length - 1) : 0;
 }
 
+/** Gap jumper: a hole between two buffered ranges no wider than this is
+ * treated as an encoder/codec-delay artifact (Chromium never plays across
+ * one in MSE -- it sits in `waiting` forever) and is jumped. Anything
+ * wider means a chunk is genuinely missing and must NOT be skipped. */
+const GAP_JUMP_MAX_HOLE_S = 0.5;
+/** Only jump once the playhead is this close to (or past) the end of its
+ * buffered range, so a healthy playhead never loses audible audio. */
+const GAP_JUMP_AT_END_S = 0.1;
+/** Land this far inside the next range, past its first-sample rounding. */
+const GAP_JUMP_EPSILON_S = 0.001;
+const GAP_POLL_MS = 250;
+/** Report a wait/stall in the console once it exceeds this. */
+const STALL_LOG_AFTER_MS = 2000;
+const DIAG_MIN_INTERVAL_MS = 1000;
+
+function rangesToString(r: TimeRangesLike | undefined | null): string {
+  if (!r) return "[]";
+  const out: string[] = [];
+  for (let i = 0; i < r.length; i++) out.push(`${r.start(i).toFixed(3)}-${r.end(i).toFixed(3)}`);
+  return `[${out.join(", ")}]`;
+}
+
+/** Where to jump to when `t` is stuck at the end of a range / in a small
+ * hole before the next one; null if no jump applies. Pure. */
+export function planGapJump(
+  buffered: TimeRangesLike,
+  t: number,
+  maxHoleS = GAP_JUMP_MAX_HOLE_S,
+  atEndS = GAP_JUMP_AT_END_S,
+): number | null {
+  let prevEnd = -Infinity;
+  let next = -1;
+  for (let i = 0; i < buffered.length; i++) {
+    if (buffered.start(i) <= t) prevEnd = Math.max(prevEnd, buffered.end(i));
+    else {
+      next = i;
+      break;
+    }
+  }
+  if (next === -1) return null;
+  if (prevEnd > t + 1e-9 && prevEnd - t > atEndS) return null; // comfortably inside a range
+  const holeStart = Math.max(t, prevEnd);
+  const nextStart = buffered.start(next);
+  if (nextStart - holeStart > maxHoleS) return null; // a real gap: missing chunk
+  return nextStart + GAP_JUMP_EPSILON_S;
+}
+
 const DEFAULT_MIME = 'audio/webm; codecs="opus"';
 /** How much buffered audio behind the playhead to retain before
  * `remove()`ing it. 60s is generous enough that a short backward nudge
@@ -201,9 +248,11 @@ const DEFAULT_MIME = 'audio/webm; codecs="opus"';
  * full-reset seek path, while still bounding a 12-hour book's buffer to a
  * small, constant window rather than its whole history. */
 const DEFAULT_BEHIND_WINDOW_S = 60;
+/** Tries per append (the first plus quota-eviction retries) before giving up and reporting. */
+const MAX_APPEND_ATTEMPTS = 3;
 
 type Task =
-  | { kind: "append"; chunkId: string; data: BufferSource }
+  | { kind: "append"; chunkId: string; data: BufferSource; attempts?: number }
   | { kind: "remove"; endS: number; dropCount: number };
 
 export interface MediaElementEngineOptions {
@@ -237,6 +286,12 @@ export interface MediaElementEngineOptions {
   /** Seconds of buffered history behind the playhead to retain before
    * eviction -- see `DEFAULT_BEHIND_WINDOW_S`. */
   behindWindowS?: number;
+  /** Called when an append could not be completed (a non-recoverable
+   * `appendBuffer` throw, or a `QuotaExceededError` that eviction could not
+   * fix). The Prefetcher already marked that chunk delivered and will never
+   * resend it, so the owner MUST re-deliver (e.g. a forced re-seek) -- the
+   * engine never silently drops an append. */
+  onAppendFailed?: (chunkId: string, err: unknown) => void;
 }
 
 export class MediaElementEngine {
@@ -267,6 +322,11 @@ export class MediaElementEngine {
   /** Bumped on every `seekToChunk()`/`destroy()` -- see the module
    * docstring's "Seek generations" section. */
   private generation = 0;
+  private gapPollTimer: ReturnType<typeof setInterval> | null = null;
+  private lastPollTime = -1;
+  private waitTimer: ReturnType<typeof setTimeout> | null = null;
+  private waitingSinceMs = 0;
+  private lastDiagAtMs = -Infinity;
 
   constructor(private opts: MediaElementEngineOptions) {}
 
@@ -348,6 +408,7 @@ export class MediaElementEngine {
 
     element.addEventListener("ended", this._onEnded);
     element.addEventListener("waiting", this._onWaiting);
+    element.addEventListener("stalled", this._onStalled);
     element.addEventListener("playing", this._onPlaying);
     element.addEventListener("timeupdate", this._onTimeUpdate);
     element.addEventListener("error", this._onError);
@@ -430,21 +491,46 @@ export class MediaElementEngine {
         sb.remove(0, task.endS);
       }
     } catch (err) {
-      // A synchronous throw here (e.g. `QuotaExceededError` on append, or
-      // an invalid `remove()` range) leaves `updating` false with no
-      // `updateend` coming -- drop the offending task rather than spin on
-      // it forever. Production hardening for `QuotaExceededError`
-      // specifically (evict harder, then retry the SAME append) is real
-      // browser behavior this unit can't exercise in jsdom; see this
-      // class's test file and the M10.2 report for what's unverified.
+      // A synchronous throw leaves `updating` false with no `updateend`
+      // coming. Never just drop an append: the Prefetcher already marked the
+      // chunk delivered and will not resend it, so a silent drop is a skipped
+      // chunk or a permanent stall.
       console.debug("MediaElementEngine: SourceBuffer operation threw", err);
       this.busy = false;
-      this.queue.shift();
+      if (task.kind === "append") {
+        task.attempts = (task.attempts ?? 0) + 1;
+        const isQuota = (err as { name?: string } | null)?.name === "QuotaExceededError";
+        if (isQuota && task.attempts <= MAX_APPEND_ATTEMPTS && this.element) {
+          // Buffer full: evict everything already played (behind the
+          // playhead), then retry this SAME append once the remove lands.
+          const plan = planEviction(this.entries, this.element.currentTime, 0);
+          if (plan) {
+            this.queue.unshift({ kind: "remove", endS: plan.removeEndS, dropCount: plan.dropCount });
+            this._pump();
+            return;
+          }
+        }
+        this.queue.shift();
+        console.error(`MediaElementEngine: append of ${task.chunkId} failed`, err);
+        this.opts.onAppendFailed?.(task.chunkId, err);
+      } else {
+        this.queue.shift(); // an invalid remove() range: nothing to re-deliver
+      }
       this._pump();
     }
   }
 
   private _onSbUpdateEnd = (): void => {
+    // `SourceBuffer.abort()` on an updating buffer (a forced re-seek / stall
+    // recovery landing mid-append) makes the browser queue an `abort` and then
+    // an `updateend` for the op it cancelled. That event arrives AFTER
+    // `_resetBuffer` already started the next op (the `remove()`), so it must
+    // not be mistaken for that op finishing: it would shift the wrong task off
+    // the queue (e.g. record a queued append as done without ever appending
+    // it -- a phantom zero-length entry, i.e. a skipped chunk or a permanent
+    // stall). A real completion is always reported with `updating === false`
+    // while a task is in flight.
+    if (!this.busy || this.sourceBuffer?.updating) return;
     this.busy = false;
     const task = this.queue.shift();
     const sb = this.sourceBuffer;
@@ -459,6 +545,7 @@ export class MediaElementEngine {
         duration: durationS,
       };
       this.entries.push(entry);
+      this._noteHoleAfterAppend(sb, task.chunkId);
       if (!(this.opts.hasMoreAfter?.(entry.chunkId) ?? false)) {
         // Last chunk of the document just landed -- tell the MediaSource
         // so the element can actually reach a native 'ended' state once
@@ -512,6 +599,7 @@ export class MediaElementEngine {
 
   private _playElement(): void {
     if (!this.element) return;
+    this._startGapPoll();
     const p = this.element.play();
     if (p && typeof p.then === "function") {
       // Autoplay/user-gesture rejection -- surfaced to the user via the
@@ -558,6 +646,8 @@ export class MediaElementEngine {
     const pos = this.currentPosition();
     this.element?.pause();
     this.isPlaying = false;
+    this._stopGapPoll();
+    this._clearWaitTimer();
     if (pos) {
       this.pendingStart = pos;
       this.lastKnown = pos;
@@ -580,12 +670,21 @@ export class MediaElementEngine {
       this.busy = false;
       return;
     }
-    try {
+    // Per the MSE spec `abort()` throws InvalidStateError unless the parent
+    // MediaSource is "open". After `endOfStream()` it is "ended" (a seek after
+    // the last chunk): nothing can be in flight then (`endOfStream()` itself
+    // requires no updating SourceBuffer), so there is nothing to abort, and
+    // the `timestampOffset` assignment below (like any append/remove) is what
+    // re-opens an ended MediaSource. Skip abort() instead of relying on a
+    // swallowed throw.
+    if (this.mediaSource?.readyState !== "ended") {
       // Synchronously cancels whatever's in flight and clears `updating`
       // -- safe to call whether or not anything was actually in progress.
-      sb.abort();
-    } catch {
-      // Not updating -- nothing to abort. Fine.
+      try {
+        sb.abort();
+      } catch {
+        // "closed" (torn down) -- nothing to abort.
+      }
     }
     // 'sequence' mode tracks a "group start timestamp" that a plain
     // `remove()` does NOT reset -- per spec, explicitly setting
@@ -707,6 +806,8 @@ export class MediaElementEngine {
   private _onEnded = (): void => {
     if (!this.isPlaying) return;
     this.isPlaying = false;
+    this._stopGapPoll();
+    this._clearWaitTimer();
     this._setState("ended");
   };
 
@@ -717,15 +818,127 @@ export class MediaElementEngine {
     // the element resumes automatically, from exactly `currentTime`, the
     // instant enough new data is appended (`_onPlaying` reports that).
     if (this.isPlaying) this._setState("buffering");
+    this._onWaitBegin();
+    this._maybeGapJump("waiting");
+  };
+
+  private _onStalled = (): void => {
+    this._onWaitBegin();
+    this._maybeGapJump("stalled");
   };
 
   private _onPlaying = (): void => {
     if (this.isPlaying) this._setState("playing");
+    this._clearWaitTimer();
   };
 
   private _onTimeUpdate = (): void => {
     this._maybeEvict();
+    if (this.waitTimer !== null && this.element && this.element.currentTime !== this.lastPollTime) {
+      // Playhead moved: the wait (if any) is over.
+      this._clearWaitTimer();
+    }
+    this.lastPollTime = this.element?.currentTime ?? -1;
   };
+
+  // --- Gap jumper + diagnostics ------------------------------------------
+
+  private _clearWaitTimer(): void {
+    if (this.waitTimer !== null) clearTimeout(this.waitTimer);
+    this.waitTimer = null;
+  }
+
+  private _onWaitBegin(): void {
+    if (this.waitTimer !== null || !this.isPlaying) return;
+    this.waitingSinceMs = Date.now();
+    const tick = () => {
+      this.waitTimer = null;
+      if (!this.element || !this.isPlaying) return;
+      this._diag(`waiting ${((Date.now() - this.waitingSinceMs) / 1000).toFixed(1)}s`);
+      this.waitTimer = setTimeout(tick, STALL_LOG_AFTER_MS * 2);
+    };
+    this.waitTimer = setTimeout(tick, STALL_LOG_AFTER_MS);
+  }
+
+  private _startGapPoll(): void {
+    if (this.gapPollTimer !== null) return;
+    this.gapPollTimer = setInterval(this._gapPoll, GAP_POLL_MS);
+  }
+
+  private _stopGapPoll(): void {
+    if (this.gapPollTimer !== null) clearInterval(this.gapPollTimer);
+    this.gapPollTimer = null;
+  }
+
+  /** Poll while playing: if the playhead has not advanced since the last
+   * tick (or the element reports < HAVE_FUTURE_DATA) it may be wedged at a
+   * hole -- try the gap jumper. */
+  private _gapPoll = (): void => {
+    const el = this.element;
+    if (!el || el.paused || !this.isPlaying) return;
+    const t = el.currentTime;
+    const stuck = t === this.lastPollTime || (typeof el.readyState === "number" && el.readyState < 3);
+    this.lastPollTime = t;
+    if (stuck) this._maybeGapJump("poll");
+  };
+
+  /** Jump over a tiny hole between buffered ranges (see
+   * `GAP_JUMP_MAX_HOLE_S`). Returns whether it jumped. Never jumps while a
+   * seek is pending or a remove() is in flight (ranges unstable), and never
+   * over a hole wider than the tolerance (a missing chunk). The timeline is
+   * unaffected: the next entry's ctxStart is the previous range's end, so
+   * the landing point is inside the next chunk, a few ms past its start. */
+  private _maybeGapJump(via: string): boolean {
+    const el = this.element;
+    if (!el || !this.isPlaying || this.pendingStart) return false;
+    if ((el as { seeking?: boolean }).seeking) return false;
+    if (this.busy && this.queue[0]?.kind === "remove") return false;
+    const buffered = el.buffered as TimeRangesLike | undefined;
+    if (!buffered || buffered.length < 2) return false;
+    const t = el.currentTime;
+    const target = planGapJump(buffered, t);
+    if (target === null) return false;
+    this._diag(`gap jump via ${via}: ${t.toFixed(3)} -> ${target.toFixed(3)}`, true);
+    el.currentTime = target;
+    this._clearWaitTimer();
+    return true;
+  }
+
+  /** Real-browser evidence for the hole hypothesis: log whenever an append
+   * left a hole in front of the new range. */
+  private _noteHoleAfterAppend(sb: SourceBuffer, chunkId: string): void {
+    const b = sb.buffered as TimeRangesLike;
+    if (b.length < 2) return;
+    const hole = b.start(b.length - 1) - b.end(b.length - 2);
+    if (hole > 0.0005) this._diag(`hole of ${(hole * 1000).toFixed(1)}ms before ${chunkId}`);
+  }
+
+  /** One-line, rate-limited console diagnostic (`force` bypasses the limit
+   * for events that are rare by construction, e.g. a jump). Public so the
+   * stall watchdog's recovery can log the same state. */
+  logDiagnostics(tag: string): void {
+    this._diag(tag, true);
+  }
+
+  private _diag(tag: string, force = false): void {
+    const now = Date.now();
+    if (!force && now - this.lastDiagAtMs < DIAG_MIN_INTERVAL_MS) return;
+    this.lastDiagAtMs = now;
+    const el = this.element;
+    const t = el?.currentTime ?? 0;
+    const idx = findEntryIndexAtTime(this.entries, t);
+    const near = this.entries
+      .slice(Math.max(0, idx - 1), (idx === -1 ? this.entries.length : idx + 2) )
+      .map((e) => `${e.chunkId}@${e.ctxStart.toFixed(3)}+${e.duration.toFixed(3)}`)
+      .join(" ");
+    console.warn(
+      `[kotoba-player] ${tag} | t=${t.toFixed(3)} rate=${el?.playbackRate} readyState=${el?.readyState} ` +
+        `networkState=${el?.networkState} buffered=${rangesToString(el?.buffered as TimeRangesLike | undefined)} ` +
+        `chunk=${idx === -1 ? "none" : this.entries[idx].chunkId} queued=${this.queue.length} ` +
+        `sbUpdating=${this.sourceBuffer?.updating} ms=${this.mediaSource?.readyState} state=${this.state} ` +
+        `timeline=[${near}]`,
+    );
+  }
 
   private _onError = (): void => {
     console.debug("MediaElementEngine: media element error", this.element?.error);
@@ -750,6 +963,8 @@ export class MediaElementEngine {
    * to call even if `play()` was never invoked. */
   destroy(): void {
     this.generation++;
+    this._stopGapPoll();
+    this._clearWaitTimer();
     this.queue = [];
     this.entries = [];
     this.isPlaying = false;
@@ -761,6 +976,7 @@ export class MediaElementEngine {
     if (this.element) {
       this.element.removeEventListener("ended", this._onEnded);
       this.element.removeEventListener("waiting", this._onWaiting);
+      this.element.removeEventListener("stalled", this._onStalled);
       this.element.removeEventListener("playing", this._onPlaying);
       this.element.removeEventListener("timeupdate", this._onTimeUpdate);
       this.element.removeEventListener("error", this._onError);

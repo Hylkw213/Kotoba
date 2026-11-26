@@ -428,8 +428,81 @@ body.is-resizing * {
   margin-left: -8px;
 }
 
-.reader-topbar-start .reader-audio-mode-button {
+.reader-topbar-start .reader-audio-mode {
+  position: relative;
   flex: none;
+  display: inline-flex;
+}
+
+.reader-audio-mode-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 30;
+  width: 340px;
+  max-width: calc(100vw - 32px);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-radius: 10px;
+  background: var(--bg-raised);
+  color: var(--text);
+  border: 1px solid var(--border);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35), 0 2px 6px rgba(0, 0, 0, 0.2);
+}
+
+.reader-audio-mode-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.reader-audio-mode-item:hover,
+.reader-audio-mode-item:focus-visible {
+  background: var(--bg-hover, rgba(127, 127, 127, 0.14));
+  outline: none;
+}
+
+.reader-audio-mode-item-icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--text-muted);
+}
+
+.reader-audio-mode-item-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.reader-audio-mode-item-name {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.reader-audio-mode-item-desc {
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+
+.reader-audio-mode-item-check {
+  flex: none;
+  width: 16px;
+  margin-top: 1px;
+  color: var(--accent, currentColor);
 }
 
 .reader-topbar-title {
@@ -1911,21 +1984,16 @@ body.is-resizing * {
   word-break: normal;
 }
 
-.chapters-menu-badge {
+.chapters-menu-length {
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  min-width: 16px;
+  white-space: nowrap;
   font-size: 12px;
   font-weight: 400;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
-}
-
-.chapters-menu-badge svg {
-  width: 16px;
-  height: 16px;
 }
 
 /* ---- Loading skeletons (one class family) ---- */

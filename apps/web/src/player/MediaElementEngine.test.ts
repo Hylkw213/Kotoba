@@ -57,11 +57,27 @@ class FakeTimeRanges implements TimeRangesLike {
 class FakeSourceBuffer extends FakeEventTarget {
   mode = "segments";
   updating = false;
-  timestampOffset = 0;
   appendedCalls: BufferSource[] = [];
   removeCalls: Array<{ start: number; end: number }> = [];
   private end_ = 0;
   private hasData = false;
+  /** Spec-faithful parent link: abort() requires "open"; append/remove and
+   * a `timestampOffset` write re-open an "ended" MediaSource. */
+  parent: FakeMediaSource | null = null;
+  abortCalls = 0;
+  abortThrows = 0;
+  /** Test hook: the next `appendBuffer()` throws this (then clears). */
+  throwOnAppend: Error[] = [];
+  private tsOffset = 0;
+
+  get timestampOffset(): number {
+    return this.tsOffset;
+  }
+  set timestampOffset(v: number) {
+    if (this.updating) throw new Error("InvalidStateError: timestampOffset while updating");
+    if (this.parent?.readyState === "ended") this.parent.readyState = "open";
+    this.tsOffset = v;
+  }
 
   get buffered(): TimeRangesLike {
     return this.hasData ? new FakeTimeRanges([{ start: 0, end: this.end_ }]) : new FakeTimeRanges([]);
@@ -69,6 +85,9 @@ class FakeSourceBuffer extends FakeEventTarget {
 
   appendBuffer(data: BufferSource): void {
     if (this.updating) throw new Error("InvalidStateError: appendBuffer while updating");
+    const injected = this.throwOnAppend.shift();
+    if (injected) throw injected;
+    if (this.parent?.readyState === "ended") this.parent.readyState = "open";
     this.updating = true;
     this.appendedCalls.push(data);
   }
@@ -84,6 +103,7 @@ class FakeSourceBuffer extends FakeEventTarget {
 
   remove(start: number, end: number): void {
     if (this.updating) throw new Error("InvalidStateError: remove while updating");
+    if (this.parent?.readyState === "ended") this.parent.readyState = "open";
     this.updating = true;
     this.removeCalls.push({ start, end });
   }
@@ -106,6 +126,11 @@ class FakeSourceBuffer extends FakeEventTarget {
    * real-browser-only unknowns, see the engine's `_resetBuffer` comment
    * and the M10.2 report). */
   abort(): void {
+    this.abortCalls++;
+    if (this.parent && this.parent.readyState !== "open") {
+      this.abortThrows++;
+      throw new Error("InvalidStateError: abort() unless the MediaSource is open");
+    }
     this.updating = false;
   }
 }
@@ -117,6 +142,7 @@ class FakeMediaSource extends FakeEventTarget {
 
   addSourceBuffer(_mime: string): FakeSourceBuffer {
     const sb = new FakeSourceBuffer();
+    sb.parent = this;
     this.sourceBuffers.push(sb);
     return sb;
   }
@@ -140,6 +166,8 @@ class FakeAudioElement extends FakeEventTarget {
   playbackRate = 1;
   src = "";
   paused = true;
+  seeking = false;
+  buffered: TimeRangesLike = new FakeTimeRanges([]);
   error: unknown = null;
   playCalls = 0;
   pauseCalls = 0;
@@ -156,7 +184,7 @@ class FakeAudioElement extends FakeEventTarget {
   }
 
   /** Test helpers to simulate real element events. */
-  fireEvent(type: "ended" | "waiting" | "playing" | "timeupdate" | "error"): void {
+  fireEvent(type: "ended" | "waiting" | "stalled" | "playing" | "timeupdate" | "error"): void {
     this.fire(type);
   }
 }
@@ -679,6 +707,79 @@ describe("MediaElementEngine", () => {
     });
   });
 
+  describe("gap jumper (hole between buffered ranges)", () => {
+    function playingAtHole(holeS: number) {
+      const ctx = setup();
+      appendAndComplete(ctx.mediaSource, ctx.engine, CHUNK_A, 12.5);
+      appendAndComplete(ctx.mediaSource, ctx.engine, CHUNK_B, 16);
+      ctx.engine.play();
+      ctx.element.buffered = new FakeTimeRanges([
+        { start: 0, end: 12.5 },
+        { start: 12.5 + holeS, end: 28.5 + holeS },
+      ]);
+      ctx.element.currentTime = 12.5;
+      return ctx;
+    }
+
+    it("jumps a 40 ms hole to the start of the next range on waiting", () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const { engine, element } = playingAtHole(0.04);
+      element.fireEvent("waiting");
+      expect(element.currentTime).toBeCloseTo(12.541, 3);
+      expect(engine.currentPosition()?.chunkId).toBe("c2");
+      expect(warn.mock.calls.some((c) => String(c[0]).includes("[kotoba-player] gap jump"))).toBe(true);
+      warn.mockRestore();
+    });
+
+    it("jumps when the playhead sits in the hole itself (poll, not advancing)", () => {
+      vi.useFakeTimers();
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const { element } = playingAtHole(0.04);
+      element.currentTime = 12.52;
+      vi.advanceTimersByTime(600);
+      expect(element.currentTime).toBeCloseTo(12.541, 3);
+      warn.mockRestore();
+      vi.useRealTimers();
+    });
+
+    it("does not jump a 2 s hole (a missing chunk)", () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const { element } = playingAtHole(2);
+      element.fireEvent("waiting");
+      element.fireEvent("stalled");
+      expect(element.currentTime).toBe(12.5);
+      warn.mockRestore();
+    });
+
+    it("does not jump while healthy mid-range, or while seeking", () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const { element } = playingAtHole(0.04);
+      element.currentTime = 10;
+      element.fireEvent("waiting");
+      expect(element.currentTime).toBe(10);
+      element.currentTime = 12.5;
+      element.seeking = true;
+      element.fireEvent("waiting");
+      expect(element.currentTime).toBe(12.5);
+      warn.mockRestore();
+    });
+
+    it("logs a diagnostic line when waiting for more than 2 s", () => {
+      vi.useFakeTimers();
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const { element } = playingAtHole(2);
+      element.fireEvent("waiting");
+      vi.advanceTimersByTime(2100);
+      const line = String(warn.mock.calls.map((c) => c[0]).find((l) => String(l).includes("waiting")));
+      expect(line).toContain("[kotoba-player]");
+      expect(line).toContain("buffered=[0.000-12.500, 14.500-30.500]");
+      expect(line).toContain("rate=1");
+      expect(line).toContain("timeline=");
+      warn.mockRestore();
+      vi.useRealTimers();
+    });
+  });
+
   describe("destroy", () => {
     it("tears down listeners, pauses, clears src, and revokes the object URL", () => {
       const revoked: string[] = [];
@@ -698,6 +799,102 @@ describe("MediaElementEngine", () => {
       expect(revoked).toEqual(["blob:fake"]);
       expect(engine.getState()).toBe("idle");
       expect(engine.getChunkTiming(CHUNK_A.id)).toBeUndefined();
+    });
+  });
+
+  describe("abort() of an in-flight append (stall recovery / seek while a chunk is being appended)", () => {
+    it("does not let the aborted append's spurious updateend swallow a queued append", () => {
+      const { engine, mediaSource, element } = setup({ hasMoreAfter: () => true });
+      engine.primeAt(CHUNK_A.id, 0);
+      engine.play();
+      appendAndComplete(mediaSource, engine, CHUNK_A, 2); // [0,2)
+      element.currentTime = 1.9;
+      engine.appendChunk(CHUNK_B, new ArrayBuffer(8), 0); // c2 append now IN FLIGHT
+      const sb = mediaSource.sourceBuffers[0];
+      expect(sb.updating).toBe(true);
+      // Per the MSE spec, abort() on an updating SourceBuffer queues `abort`
+      // then `updateend` events -- they arrive AFTER abort() returns.
+      let deliverAbortEvents: () => void = () => {};
+      sb.abort = () => {
+        sb.updating = false;
+        deliverAbortEvents = () => (sb as unknown as { fire(t: string): void }).fire("updateend");
+      };
+      // Watchdog-style recovery: forced re-seek, then the onNeedChunk walk
+      // re-delivers the cached chunks synchronously.
+      engine.seekToChunk(CHUNK_A.id, 1.9, { force: true });
+      engine.appendChunk(CHUNK_A, new ArrayBuffer(8), 0);
+      engine.appendChunk(CHUNK_B, new ArrayBuffer(8), 0);
+      deliverAbortEvents(); // the spurious updateend of the aborted append
+      if (sb.updating) sb.completeRemove(); // the remove() that cleared the old content
+      for (let i = 0; i < 4 && sb.updating; i++) sb.completeAppend(2);
+      if (sb.updating) sb.completeAppend(2);
+      // Every chunk the engine claims to hold must really have been appended,
+      // with a real duration (a phantom zero-length entry means a chunk was
+      // swallowed: playback skips it or sits waiting forever).
+      expect(sb.appendedCalls.length).toBe(engine.getBufferedChunkIds().length + 2 /* the pre-seek c1 + the aborted c2 */);
+      for (const id of engine.getBufferedChunkIds()) {
+        expect(engine.getChunkTiming(id)!.duration).toBeGreaterThan(0);
+      }
+    });
+  });
+
+  describe("appendBuffer failures", () => {
+    const quota = () => Object.assign(new Error("full"), { name: "QuotaExceededError" });
+
+    it("on QuotaExceededError evicts played media and retries the same append", () => {
+      const { engine, mediaSource, element } = setup({ hasMoreAfter: () => true, behindWindowS: 1000 });
+      appendAndComplete(mediaSource, engine, CHUNK_A, 2); // [0,2)
+      appendAndComplete(mediaSource, engine, CHUNK_B, 2); // [2,4)
+      element.currentTime = 3; // c1 is entirely behind the playhead
+      const sb = mediaSource.sourceBuffers[0];
+      sb.throwOnAppend.push(quota());
+      engine.appendChunk(CHUNK_C, new ArrayBuffer(8), 0);
+      expect(sb.removeCalls).toEqual([{ start: 0, end: 2 }]); // evicted instead of dropping
+      sb.completeRemove();
+      expect(sb.appendedCalls.length).toBe(3); // c1, c2, then c3 retried
+      sb.completeAppend(2);
+      expect(engine.getBufferedChunkIds()).toContain("c3");
+    });
+
+    it("reports (never silently drops) an append that cannot be recovered", () => {
+      const failed: string[] = [];
+      const element = new FakeAudioElement();
+      const mediaSource = new FakeMediaSource();
+      const engine = new MediaElementEngine({
+        elementFactory: () => element as unknown as HTMLAudioElement,
+        mediaSourceFactory: () => mediaSource as unknown as MediaSource,
+        createObjectURL: () => "blob:fake",
+        hasMoreAfter: () => true,
+        onAppendFailed: (id) => failed.push(id),
+      });
+      engine.appendChunk(CHUNK_A, new ArrayBuffer(8), 0); // creates the SourceBuffer
+      mediaSource.sourceBuffers[0].completeAppend(2);
+      mediaSource.sourceBuffers[0].throwOnAppend.push(new Error("EncodingError"));
+      engine.appendChunk(CHUNK_B, new ArrayBuffer(8), 0);
+      expect(failed).toEqual(["c2"]);
+      // Quota with nothing evictable behind the playhead also reports.
+      mediaSource.sourceBuffers[0].throwOnAppend.push(quota());
+      engine.appendChunk(CHUNK_C, new ArrayBuffer(8), 0);
+      expect(failed).toEqual(["c2", "c3"]);
+    });
+  });
+
+  describe("seek after the last chunk (MediaSource ended)", () => {
+    it("does not call abort() on an ended MediaSource, re-opens it, and rebuilds cleanly", () => {
+      const { engine, mediaSource, element } = setup({ hasMoreAfter: () => false });
+      appendAndComplete(mediaSource, engine, CHUNK_A, 2); // last chunk -> endOfStream()
+      expect(mediaSource.readyState).toBe("ended");
+      const sb = mediaSource.sourceBuffers[0];
+      element.currentTime = 1.5;
+      engine.seekToChunk(CHUNK_B.id, 0, { force: true }); // full reset on an ended source
+      expect(sb.abortThrows).toBe(0); // no InvalidStateError swallowed
+      expect(mediaSource.readyState).toBe("open");
+      expect(sb.timestampOffset).toBe(0);
+      expect(sb.removeCalls.length).toBe(1);
+      sb.completeRemove();
+      engine.appendChunk(CHUNK_B, new ArrayBuffer(8), 0);
+      sb.completeAppend(3);
+      expect(engine.getChunkTiming(CHUNK_B.id)).toEqual({ ctxStart: 0, duration: 3 });
     });
   });
 
@@ -742,6 +939,46 @@ describe("MediaElementEngine", () => {
         if (sb()?.updating) sb().completeAppend(1);
       }
       expect(engine.getBufferedChunkIds()).toEqual(["c1", "c2", "c3"]);
+    });
+
+    it("does not append a delivery that straddles a voice/settings change (generation moved on, no re-anchor)", async () => {
+      const chunks = ["c1", "c2"].map((id, index) => ({ id, index, block_id: "b", char_start: index * 10, char_end: index * 10 + 10 })) as unknown as Chunk[];
+      const { engine, mediaSource } = setup({ hasMoreAfter: () => true });
+      const gates = new Map<string, () => void>();
+      const fetchImpl = (url: string) =>
+        new Promise<Response>((resolve) => {
+          const done = () =>
+            resolve(
+              url.includes(".webm")
+                ? new Response(new ArrayBuffer(8), { status: 200 })
+                : new Response(JSON.stringify({ words: [], timing_source: "native", duration_s: 1, degraded: false }), { status: 200 }),
+            );
+          if (url.includes(".webm")) gates.set(url.match(/c\d/)![0], done);
+          else done();
+        });
+      const prefetcher = new Prefetcher({
+        docId: "d",
+        settings: { e: "k", v: "v", s: "1.0" },
+        chunks,
+        isChunkSkipped: () => false,
+        audioUrl: (_d, id, _s, ext) => `/${id}.${ext}`,
+        fetchImpl,
+        onDecoded: (id, payload) => deliverToEngine(engine, id, 0, payload),
+        onFailed: () => {},
+        postPriority: async () => {},
+        getGeneration: () => engine.getGeneration(),
+        startChunkId: "c1",
+      });
+      prefetcher.setPlayhead("c1");
+      await vi.waitFor(() => expect(gates.size).toBe(2));
+      // Voice change: the engine is force-reset (generation bump) but this
+      // (old) Prefetcher is never re-anchored -- its deliveries are for the
+      // OLD voice and must not land in the new timeline.
+      engine.seekToChunk("other", 0, { force: true });
+      for (const id of ["c1", "c2"]) gates.get(id)!();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(mediaSource.sourceBuffers[0]?.appendedCalls.length ?? 0).toBe(0);
+      expect(engine.getBufferedChunkIds()).toEqual([]);
     });
   });
 });

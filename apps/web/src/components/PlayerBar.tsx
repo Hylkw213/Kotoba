@@ -3,6 +3,8 @@ import { useAsyncAction } from "../lib/useAsyncAction";
 import { useReaderStore } from "../store/reader";
 import { useAudioStore } from "../store/audio";
 import { usePlayer } from "../player/PlayerContext";
+import { classifyStall } from "../player/stallDiagnosis";
+import { nextPlayableChunkId } from "../player/playerRuntime";
 import type { PlayerApi } from "../player/PlayerContext";
 import { SPEED_MIN, SPEED_MAX, SPEED_STEP } from "../player/constants";
 import { ExportDialog } from "./ExportDialog";
@@ -76,6 +78,7 @@ const NO_TEXT_LABEL = "No readable text in this document";
  * LONG_BUFFERING_MS it's a stall, not a load. */
 const BUFFERING_READY_LABEL = "Buffering…";
 const BUFFERING_STALLED_LABEL = "Stalled — audio is ready but playback hasn't resumed";
+const BUFFERING_WAITING_LABEL = "Waiting for audio to be made…";
 
 const STATE_LABEL: Record<PlaybackState, string> = {
   idle: "Not started",
@@ -128,6 +131,29 @@ export interface ClockEstimate {
  * Returns `hasUnknownDurations: true` if any chunk in the range [0, chunkIndex)
  * is unknown, or if there are chunks after the current one that are still
  * unknown — this signals the UI to show an "≈" indicator. */
+/** Base-speed seconds `computeClock` assumes for a chunk with no known
+ * duration: the average known duration once 20+ are known, else the 155 WPM
+ * share of the whole document. Exported so per-chapter lengths (chapters
+ * menu) use the identical estimate. */
+export function unknownChunkEstimateS(
+  totalWords: number,
+  chunkCount: number,
+  durations?: (number | null)[],
+): number {
+  const wpmTotalS = totalWords > 0 ? (totalWords / WORDS_PER_MINUTE) * 60 : 0;
+  const perChunkWpm = chunkCount > 0 ? wpmTotalS / chunkCount : 0;
+  if (!durations || durations.length === 0) return perChunkWpm;
+  let knownCount = 0;
+  let knownSum = 0;
+  for (const d of durations) {
+    if (d !== null) {
+      knownCount++;
+      knownSum += d;
+    }
+  }
+  return knownCount >= 20 ? knownSum / knownCount : perChunkWpm;
+}
+
 export function computeClock(
   totalWords: number,
   speed: number,
@@ -174,18 +200,11 @@ export function computeClock(
   }
 
   // Estimate the average pace for unknown chunks
-  let unknownChunkEstimateS: number;
-  if (knownCount >= 20) {
-    // Use average of known chunks
-    unknownChunkEstimateS = knownSum / knownCount;
-  } else {
-    // Fall back to WPM estimate per chunk (or 0 if no chunks)
-    unknownChunkEstimateS = chunkCount > 0 ? wpmTotalS / chunkCount : 0;
-  }
+  const unknownEstS = unknownChunkEstimateS(totalWords, chunkCount, durations);
 
   // Compute total duration: sum of known + estimate for unknown (all at base speed)
   const unknownCount = durations.length - knownCount;
-  const totalAtBaseSpeed = knownSum + unknownCount * unknownChunkEstimateS;
+  const totalAtBaseSpeed = knownSum + unknownCount * unknownEstS;
   const totalAtSpeed = totalAtBaseSpeed / effectiveSpeed;
 
   // Compute elapsed: sum known chunks before current + estimate for unknown + current chunk offset
@@ -197,7 +216,7 @@ export function computeClock(
     if (dur !== null) {
       elapsedAtBaseSpeed += dur;
     } else {
-      elapsedAtBaseSpeed += unknownChunkEstimateS;
+      elapsedAtBaseSpeed += unknownEstS;
     }
   }
 
@@ -205,7 +224,7 @@ export function computeClock(
   // seconds (M10.3), the same units as `durations[]` -- clamp it to the
   // current chunk's own BASE duration and sum it into the base-speed
   // elapsed total before dividing by speed (see this function's docstring).
-  let currentChunkDurationS = unknownChunkEstimateS;
+  let currentChunkDurationS = unknownEstS;
   if (chunkIndex < durations.length && durations[chunkIndex] !== null) {
     currentChunkDurationS = durations[chunkIndex];
   }
@@ -766,14 +785,29 @@ export function PlayerBar({
   let notice: string | null = null;
   let noticeTitle: string | undefined;
 
-  if (!currentChunkFailed && playbackState === "buffering" && currentChunkAudioReady) {
-    // The server already has this chunk's audio, so nothing is being
-    // synthesized for it -- the player is just loading it. If that drags
-    // on, say so plainly instead of blaming synthesis.
-    if (longBuffering) {
-      notice = BUFFERING_STALLED_LABEL;
-      noticeTitle = "This audio is already synthesized, but playback hasn't resumed";
-    }
+  // The chunk at the playhead is the one just played, so it is nearly always
+  // "ready" -- that says nothing about why playback is waiting. Classify by
+  // the NEXT playable chunk (same logic as the stall watchdog).
+  const stall =
+    !currentChunkFailed && playbackState === "buffering" && longBuffering && currentChunkId
+      ? classifyStall(
+          currentChunkId,
+          nextPlayableChunkId(currentChunkId),
+          readiness,
+          new Set(player.getBufferedChunkIds?.() ?? []),
+        )
+      : null;
+
+  if (stall && stall.kind !== "waiting") {
+    // The server already has the audio the element needs, so nothing is
+    // being synthesized for it -- the player is just loading it. Say so
+    // plainly instead of blaming synthesis.
+    notice = BUFFERING_STALLED_LABEL;
+    noticeTitle = "This audio is already synthesized, but playback hasn't resumed";
+  } else if (stall && !engineUnreachable) {
+    // Generation is behind playback: honest wait, not a player fault.
+    notice = BUFFERING_WAITING_LABEL;
+    noticeTitle = "The next chunk hasn't been synthesized yet";
   } else if (
     !currentChunkFailed &&
     playbackState === "buffering" &&

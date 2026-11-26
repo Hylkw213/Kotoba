@@ -1,13 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  chapterSynthesisPercent,
-  chapterSynthesisStatus,
   useReaderStore,
   type ExtractionProgress,
 } from "../store/reader";
 import { docEventsUrl, subscribeToEvents } from "../api/sse";
 import type {
-  ChapterSynthesisProgress,
   ChunkReadyEvent,
 } from "../api/types";
 import { TextView } from "./TextView";
@@ -16,7 +13,9 @@ import { BannerSlot } from "./bannerSlot";
 import { KeyboardShortcuts } from "./KeyboardShortcuts";
 import { usePlayer } from "../player/PlayerContext";
 import { CoverThumb } from "./CoverThumb";
-import { IconCheck, IconChapters, IconClose, IconCollapse, IconExpand } from "./icons";
+import { IconChapters, IconClose, IconCollapse, IconExpand } from "./icons";
+import { useAudioStore } from "../store/audio";
+import { chapterLengthsS, formatChapterLength } from "./chapterLengths";
 import { docCoverUrl } from "../api/client";
 import { type ListenMode } from "../lib/listenMode";
 import { AudioModeButton, AudioModeCaption, useAudioModeToggle, type AudioModeToggle } from "./AudioModeButton";
@@ -165,18 +164,21 @@ const SYNTHESIS_REFRESH_DEBOUNCE_MS = 2000;
 function ChaptersMenu({
   chapters,
   activeChapterId,
-  chapterProgress,
 }: {
   chapters: Array<{ id: string; title: string }>;
   activeChapterId: string | undefined;
-  /** Per-chapter synthesis coverage, keyed by chapter id -- absent for a
-   * chapter with no coverage data yet (treated as "none", see
-   * `chapterSynthesisStatus`). */
-  chapterProgress: Record<string, ChapterSynthesisProgress>;
 }) {
   const player = usePlayer();
   const text = useReaderStore((s) => s.text);
+  const chunks = useReaderStore((s) => s.chunks);
+  const doc = useReaderStore((s) => s.currentDoc);
+  const durations = useAudioStore((s) => s.chunkDurationsS);
   const [open, setOpen] = useState(false);
+  // Full length at 1x (not speed-adjusted); only computed while open.
+  const lengthsS = useMemo(
+    () => (open ? chapterLengthsS(chunks, durations, doc?.total_words ?? 0) : {}),
+    [open, chunks, durations, doc?.total_words],
+  );
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -236,7 +238,7 @@ function ChaptersMenu({
       {open && (
         <div className="chapters-menu-popover" role="menu" aria-label="Chapters" ref={listRef} onKeyDown={onListKey}>
           {chapters.map((ch) => {
-            const status = chapterSynthesisStatus(chapterProgress[ch.id]);
+            const lengthS = lengthsS[ch.id];
             // Front matter etc. that the skip settings jump over while playing.
             const ids = text?.chapters.find((c) => c.id === ch.id)?.block_ids ?? [];
             const skipped = ids.length > 0 && ids.every((id) => player.isBlockSkipped(id));
@@ -256,24 +258,7 @@ function ChaptersMenu({
                 title={ch.title}
               >
                 <span className="chapters-menu-item-title">{ch.title}</span>
-                {status === "done" && (
-                  <span className="chapters-menu-badge chapters-menu-badge-done" title="Fully generated" aria-label="Fully generated">
-                    <IconCheck />
-                  </span>
-                )}
-                {skipped && status === "none" && (
-                  <span className="chapters-menu-badge" title="Skipped when listening">
-                    Skipped
-                  </span>
-                )}
-                {status === "partial" && (
-                  <span
-                    className="chapters-menu-badge chapters-menu-badge-partial"
-                    title={`${chapterSynthesisPercent(chapterProgress[ch.id])}% generated`}
-                  >
-                    {chapterSynthesisPercent(chapterProgress[ch.id])}%
-                  </span>
-                )}
+                {lengthS != null && <span className="chapters-menu-length">{formatChapterLength(lengthS)}</span>}
               </button>
             );
           })}
@@ -392,7 +377,6 @@ export function Reader({
   const opening = currentDoc ?? documents.find((d) => d.id === currentDocId) ?? null;
 
   const docId = currentDoc?.id ?? null;
-  const synthesisProgress = useReaderStore((s) => (docId ? s.synthesisProgress[docId] : undefined));
 
   // Refresh synthesis coverage whenever a different document opens ("on
   // open" — see the Library's own 10s poll for the ongoing/background
@@ -423,12 +407,6 @@ export function Reader({
       if (debounceTimer) clearTimeout(debounceTimer);
     };
   }, [docId, refreshSynthesisProgress]);
-
-  const chapterProgress = useMemo(() => {
-    const map: Record<string, ChapterSynthesisProgress> = {};
-    for (const c of synthesisProgress?.per_chapter ?? []) map[c.chapter_id] = c;
-    return map;
-  }, [synthesisProgress]);
 
   const audioToggle = useAudioModeToggle(
     currentDoc && currentDoc.status === "ready" && text ? currentDoc.id : null,
@@ -536,7 +514,7 @@ export function Reader({
             {listenMode !== "listen" && <RecenterButton text={text} chapterId={chapterId} />}
           </div>
         </div>,
-        <ChaptersMenu chapters={text.chapters} activeChapterId={chapterId} chapterProgress={chapterProgress} />,
+        <ChaptersMenu chapters={text.chapters} activeChapterId={chapterId} />,
       )}
       <KeyboardShortcuts />
     </>

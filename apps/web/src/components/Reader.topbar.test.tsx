@@ -17,6 +17,8 @@ vi.mock("../player/PlayerContext", () => ({
 }));
 
 import { Reader } from "./Reader";
+import { formatChapterLength } from "./chapterLengths";
+import { useAudioStore } from "../store/audio";
 
 const doc = {
   id: "d1",
@@ -93,7 +95,9 @@ describe("Reader top bar and chapter list", () => {
     const start = container.querySelector(".reader-topbar-start")!;
     const kids = Array.from(start.children);
     expect(kids[kids.length - 2].classList.contains("reader-topbar-title")).toBe(true);
-    expect(kids[kids.length - 1].classList.contains("reader-audio-mode-button")).toBe(true);
+    const last = kids[kids.length - 1];
+    expect(last.classList.contains("reader-audio-mode")).toBe(true);
+    expect(last.querySelector(".reader-audio-mode-button")).not.toBeNull();
     expect(container.querySelector(".reader-topbar-end .reader-audio-mode-button")).toBeNull();
   });
 
@@ -124,10 +128,54 @@ describe("Reader top bar and chapter list", () => {
     const items = Array.from(container.querySelectorAll<HTMLElement>(".chapters-menu-item"));
     expect(items.map((i) => i.querySelector(".chapters-menu-item-title")?.textContent)).toEqual(["Cover", "One"]);
     expect(items[0].classList.contains("skipped")).toBe(true);
-    expect(items[0].querySelector(".chapters-menu-badge")?.getAttribute("title")).toBe("Skipped when listening");
+    expect(container.querySelector(".chapters-menu-badge")).toBeNull();
+    expect(container.querySelector(".chapters-menu-item svg")).toBeNull();
+    expect(container.querySelector(".chapters-menu-popover")?.textContent).not.toMatch(/%|Skipped/);
     expect(items[1].classList.contains("active")).toBe(true);
     expect(items[1].getAttribute("aria-current")).toBe("true");
-    expect(items[1].querySelector(".chapters-menu-badge-done svg")).toBeTruthy();
+  });
+
+  it("shows each chapter's length in minutes from the chunk durations", () => {
+    useReaderStore.setState({
+      chunks: [
+        { id: "k0", chapter_id: "c-front" },
+        { id: "k1", chapter_id: "c1" },
+        { id: "k2", chapter_id: "c1" },
+      ] as never,
+    });
+    useAudioStore.setState({ chunkDurationsS: [20, 360, 360] });
+    render();
+    openChapters();
+    const lens = Array.from(container.querySelectorAll(".chapters-menu-item")).map(
+      (i) => i.querySelector(".chapters-menu-length")?.textContent,
+    );
+    expect(lens).toEqual(["<1 min", "12 min"]);
+    useAudioStore.setState({ chunkDurationsS: null });
+  });
+
+  it("chapter lengths are full 1x lengths, unaffected by the doc speed", () => {
+    useReaderStore.setState({
+      currentDoc: { ...(doc as object), speed: 1.5 } as never,
+      chunks: [
+        { id: "k0", chapter_id: "c-front" },
+        { id: "k1", chapter_id: "c1" },
+        { id: "k2", chapter_id: "c1" },
+      ] as never,
+    });
+    useAudioStore.setState({ chunkDurationsS: [20, 360, 360] });
+    render();
+    openChapters();
+    const lens = Array.from(container.querySelectorAll(".chapters-menu-item")).map(
+      (i) => i.querySelector(".chapters-menu-length")?.textContent,
+    );
+    expect(lens).toEqual(["<1 min", "12 min"]);
+    useAudioStore.setState({ chunkDurationsS: null });
+  });
+
+  it("formats lengths", () => {
+    expect(formatChapterLength(30)).toBe("<1 min");
+    expect(formatChapterLength(12 * 60)).toBe("12 min");
+    expect(formatChapterLength(65 * 60)).toBe("1 h 05 min");
   });
 
   it("clicking a chapter jumps there and closes the popover; Escape closes too", () => {
