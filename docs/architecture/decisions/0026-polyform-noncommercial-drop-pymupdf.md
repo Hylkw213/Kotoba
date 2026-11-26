@@ -4,7 +4,7 @@ Date: 2026-10-16
 
 ## Status
 
-Accepted (2026-10-18). The license choice and the "nothing published
+Accepted (2026-10-18); license part superseded by ADR 34. The license choice and the "nothing published
 until PyMuPDF is gone" rule were decided by the owner in a design
 interview on 2026-10-16; the spike's outcome (2026-10-17) and the second
 corpus run (2026-10-18) are recorded below, and the owner accepted the

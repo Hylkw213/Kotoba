@@ -30,7 +30,7 @@ pkgrel=1
 pkgdesc="Local, offline text-to-speech audiobooks from PDF and EPUB"
 arch=('x86_64')
 url="https://github.com/Hylkw213/Kotoba"
-license=('LicenseRef-PolyForm-Noncommercial-1.0.0')
+license=('AGPL-3.0-or-later')
 # ffmpeg, espeak-ng, tesseract + English data: programs the app runs as
 # subprocesses (namcap can't see that dependency). Then what
 # the bundled Electron needs from the system: apps/desktop/electron-builder.yml's

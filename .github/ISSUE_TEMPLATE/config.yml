@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/Hylkw213/Kotoba/security/advisories/new
+    about: Please report vulnerabilities privately here, not in a public issue.
+  - name: Questions and discussion
+    url: https://github.com/Hylkw213/Kotoba/discussions
+    about: Ask how to use Kotoba, share ideas, or get help.

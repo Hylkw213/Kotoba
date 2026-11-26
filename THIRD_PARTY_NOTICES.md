@@ -1,7 +1,7 @@
 # Third-party notices
 
-Kotoba's own code is licensed under the PolyForm Noncommercial License
-1.0.0 (see `LICENSE`). Kotoba ships with, and on first run installs,
+Kotoba's own code is licensed under the GNU Affero General Public License
+v3.0 or later (see `LICENSE`). Kotoba ships with, and on first run installs,
 third-party software that is **not** covered by that license: each
 component below stays under its own license, listed here. Nothing in
 `LICENSE` restricts your rights under these components' licenses.

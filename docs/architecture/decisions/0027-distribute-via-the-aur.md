@@ -20,7 +20,8 @@ Options for Arch:
 
 - **Arch's official repositories**: need a Trusted User to adopt the
   package, and only take open-source licenses; PolyForm Noncommercial
-  (ADR 26) isn't one. Not available.
+  (ADR 26) isn't one. Not available. (Note: Kotoba is AGPL-3.0-or-later
+  since ADR 34, which is open source, but the AUR stays the chosen route.)
 - **A self-hosted pacman repository**: needs hosting, signing keys and a
   `pacman.conf` edit by every user. Too much for one app.
 - **The AUR**: free, the normal place for third-party Arch software,

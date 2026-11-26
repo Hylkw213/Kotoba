@@ -11,7 +11,7 @@ code is spike quality.
 > that select a backend are kept as a record of how the comparison was run; they
 > no longer work. Open follow-ups are tracked in `docs/known-gaps-pdf.md`.
 
-**Why:** Kotoba is moving to PolyForm Noncommercial. PyMuPDF, pymupdf4llm and
+**Why:** At the time, Kotoba was moving to PolyForm Noncommercial (since replaced by AGPL-3.0-or-later, ADR 34). PyMuPDF, pymupdf4llm and
 pymupdf-layout are all "AGPL-3.0 or Artifex commercial", which that license can't
 include. This spike asks whether a lightweight permissive stack (pypdfium2 +
 pytesseract + our own layout heuristics) can replace them at the

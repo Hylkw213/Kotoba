@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Publish guard: fails if anything that can't be distributed under Kotoba's
-# license (PolyForm Noncommercial, see LICENSE and ADR 0026) is still a
-# dependency of what the release would ship.
+# Publish guard: fails if a dependency we deliberately removed (or that is
+# proprietary) has crept back into what the release would ship.
 #
 #   ./scripts/check-publishable.sh     # exit 0 = OK to publish, 1 = not
 #
@@ -12,21 +11,23 @@
 # dependency trees in apps/api/uv.lock and packages/textpipe/uv.lock, and
 # the desktop app's runtime lock files (apps/desktop/runtime/*.txt, what
 # users' machines install) for:
-#   pymupdf, pymupdf4llm, pymupdf-layout  AGPL-3.0 / proprietary; replaced
-#                                         by pypdfium2 (ADR 0026)
-#   ebooklib                              AGPL-3.0 too (EPUB import);
-#                                         replaced by textpipe's own
-#                                         epub_reader.py (ADR 0026)
-# Both are gone from the tree; they stay blocked so they can't creep back.
-# AGPL forbids adding restrictions such as "noncommercial only", so none of
-# these may ship in a release. Remove a name from BLOCKED below only once
-# it's gone from all of these files, never to get a release out.
+#   pymupdf-layout                        proprietary (not open source at all);
+#                                         must never ship
+#   pymupdf, pymupdf4llm                  AGPL-3.0 / Artifex commercial; replaced
+#                                         by pypdfium2 (ADR 0026). Compatible
+#                                         with Kotoba's AGPL since ADR 0034, but
+#                                         kept blocked so we don't churn back.
+#   ebooklib                              AGPL-3.0 (EPUB import); replaced by
+#                                         textpipe's own epub_reader.py (same)
+# All are gone from the tree; they stay blocked so they can't creep back.
+# Remove a name from BLOCKED below only once it's gone from all of these
+# files and the change is deliberate, never to get a release out.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 case "${1:-}" in
-    -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     "") ;;
     *) echo "FAIL: unknown argument $1 (--help for usage)" >&2; exit 1 ;;
 esac
@@ -67,12 +68,12 @@ for req in sorted((root / "apps/desktop/runtime").glob("requirements-*.txt")):
             found.append(f"{norm(m.group(1))}  ({req.relative_to(root)}: {line.rstrip(' \\')})")
 
 if found:
-    print("FAIL: refusing to publish: these dependencies can't be distributed under Kotoba's", file=sys.stderr)
-    print("      PolyForm Noncommercial license (AGPL / proprietary; see ADR 0026 and", file=sys.stderr)
-    print("      THIRD_PARTY_NOTICES.md):", file=sys.stderr)
+    print("FAIL: refusing to publish: these dependencies are blocked (pymupdf-layout is", file=sys.stderr)
+    print("      proprietary; the others were replaced on purpose, see ADR 0026 and", file=sys.stderr)
+    print("      ADR 0034):", file=sys.stderr)
     for line in found:
         print(f"        {line}", file=sys.stderr)
-    print("      Nothing goes public until they're replaced.", file=sys.stderr)
+    print("      Remove them before publishing.", file=sys.stderr)
     sys.exit(1)
-print("==> publish guard: no AGPL/proprietary dependencies found")
+print("==> publish guard: no blocked dependencies found")
 EOF

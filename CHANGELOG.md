@@ -4,6 +4,7 @@ Notable changes, kept by hand. Newest entry first.
 
 ## Unreleased -- local API locked to the desktop app (ADR 29), no TCP port (ADR 30)
 
+- Relicensed from PolyForm Noncommercial 1.0.0 to AGPL-3.0-or-later (ADR 34).
 - Removed `voice_kind` from the engine `/info` contract (both schema files, the
   api's engine status, tests, web types) and the dead `timing_source == "aligned"`
   branch in `engines/common/guard.py`; Kokoro is the only engine.

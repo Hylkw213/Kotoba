@@ -1,0 +1,100 @@
+name: Bug report
+description: Something in Kotoba does not work as expected
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please do not report security vulnerabilities here; use the private advisory link on the issue chooser page instead.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues and did not find this bug.
+          required: true
+  - type: input
+    id: version
+    attributes:
+      label: Kotoba version
+      description: "The package version from your package manager (e.g. `pacman -Q kotoba-audiobooks-bin`, `dpkg -s kotoba-audiobooks`), the AppImage file name, or `version` in `apps/desktop/package.json` if built from source."
+      placeholder: "0.2.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Install method
+      options:
+        - AUR
+        - AppImage
+        - .deb
+        - tar.gz
+        - From source
+        - Docker compose (dev stack)
+    validations:
+      required: true
+  - type: input
+    id: distro
+    attributes:
+      label: Linux distribution and version
+      placeholder: "Arch Linux, Ubuntu 24.04, ..."
+    validations:
+      required: true
+  - type: dropdown
+    id: gpu
+    attributes:
+      label: GPU
+      options:
+        - None (CPU only)
+        - AMD (ROCm)
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Desktop app
+        - Reader / web UI
+        - PDF / EPUB extraction
+        - TTS / audio
+        - Export (M4B / MP3)
+        - Phone companion
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Click ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: |
+        For extraction problems (wrong text, missing pages, bad chapter splits), please attach a public-domain sample PDF or EPUB if you can. Do not attach copyrighted books.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Desktop app logs are in `~/.local/share/kotoba/logs/` (`api.log`, `engine.log`, `renderer.log`). Per-document extraction logs are in `data/docs/<doc_id>/extract.log` under the data directory. Remove anything private before pasting.
+      render: shell
+    validations:
+      required: false

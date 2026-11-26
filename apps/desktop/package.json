@@ -7,7 +7,7 @@
   "description": "Local, offline text-to-speech audiobooks",
   "homepage": "https://github.com/Hylkw213/Kotoba",
   "author": "gurb <59799442+Hylkw213@users.noreply.github.com>",
-  "license": "PolyForm-Noncommercial-1.0.0",
+  "license": "AGPL-3.0-or-later",
   "main": "main.js",
   "scripts": {
     "start": "electron .",

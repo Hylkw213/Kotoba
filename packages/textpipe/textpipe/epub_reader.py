@@ -1,7 +1,7 @@
 """A small, read-only EPUB container reader (EPUB 2 and EPUB 3).
 
-Replaces EbookLib (AGPL-3.0+, incompatible with Kotoba's PolyForm
-Noncommercial license). Only what ``epub.py``/``covers.py`` and the API's
+Replaces EbookLib (AGPL-3.0+; Kotoba was PolyForm Noncommercial when this
+was written, and is AGPL-3.0-or-later now, ADR 34). Only what ``epub.py``/``covers.py`` and the API's
 KOReader sidecar actually use is implemented:
 
 - ``META-INF/container.xml`` -> the OPF package document,

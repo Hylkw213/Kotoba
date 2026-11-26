@@ -32,8 +32,9 @@ WORKDIR /app
 #
 #    lxml is built from source against Debian's shared libxml2/libxslt
 #    (MIT) instead of installed as a binary wheel: the manylinux wheel
-#    statically links GNU libiconv (LGPL-2.1), which doesn't sit well with
-#    Kotoba's noncommercial license (ADR 26). Built this way it uses
+#    statically links GNU libiconv (LGPL-2.1), which would need relinking
+#    provisions to ship; avoiding that keeps the license story simple
+#    (ADR 26). Built this way it uses
 #    glibc's iconv, dynamically linked like any other program's. The
 #    build tools are purged in the same layer (the shared libs are marked
 #    manual first so they survive), and the check fails the build if a

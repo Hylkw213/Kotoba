@@ -1,7 +1,7 @@
 # Known gaps: PDF extraction (pypdfium2 backend)
 
 Follow-ups from replacing PyMuPDF/pymupdf4llm with `pdf_heuristic.py`
-(ADR 0026, `docs/architecture/decisions/0026-polyform-noncommercial-drop-pymupdf.md`).
+(ADR 0026, `docs/architecture/decisions/0026-polyform-noncommercial-drop-pymupdf.md`; the license half was later superseded by ADR 34).
 Evidence and examples for each: the "Open issues" sections of the
 "Corpus regression run" and "Second corpus run" in
 `packages/textpipe/SPIKE-pdfium-heuristic.md`.

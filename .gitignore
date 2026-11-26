@@ -20,3 +20,8 @@ apps/web/test-results/
 # Structurizr Lite writes these next to docs/architecture/workspace.dsl
 docs/architecture/workspace.json
 docs/architecture/.structurizr/
+
+# Local agent / scratch state
+.scratch/
+.claude/settings.local.json
+.claude/worktrees/

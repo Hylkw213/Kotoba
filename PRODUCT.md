@@ -61,7 +61,7 @@ Usage, from most to least common:
   progress/buffering states are common and long-lived.
 - The phone companion keeps its own look for now; it will adopt the
   desktop design system later.
-- License: PolyForm Noncommercial.
+- License: AGPL-3.0-or-later.
 
 ## Brand Commitments
 
