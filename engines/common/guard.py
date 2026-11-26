@@ -35,6 +35,26 @@ from typing import Callable, Protocol
 MAX_S_PER_CHAR = 1 / 6
 MIN_S_PER_CHAR = 1 / 60
 DEFAULT_COVERAGE_THRESHOLD = 0.85
+# Native-timing engines: share of the words the engine received that must
+# come back timed (i.e. were actually synthesized). A chunk missing a stretch
+# of audio (a dropped/over-long phoneme segment) fails this even when its
+# duration is within bounds. Tiny chunks are exempt to avoid flakiness.
+WORD_COUNT_THRESHOLD = 0.8
+WORD_COUNT_MIN_WORDS = 8
+
+
+def words_coverage_ok(
+    n_words: int,
+    expected_words: int | None,
+    threshold: float = WORD_COUNT_THRESHOLD,
+    min_words: int = WORD_COUNT_MIN_WORDS,
+) -> bool:
+    """True when enough of the expected words were timed. `expected_words`
+    None (no native timings, e.g. the espeak path) or below `min_words`
+    skips the check."""
+    if expected_words is None or expected_words < min_words:
+        return True
+    return n_words >= threshold * expected_words
 
 
 def duration_in_bounds(duration_s: float, n_chars: int) -> bool:
@@ -107,6 +127,7 @@ class SynthAttempt:
     audio_len: int
     sample_rate: int
     words: list[_HasCharSpan] | None
+    expected_words: int | None = None
 
 
 @dataclass
@@ -153,8 +174,13 @@ def synthesize_with_guard(
         dur_ok = duration_in_bounds(duration_s, n_chars)
 
         coverage: float | None = None
+        words_ok = True
+        if attempt.expected_words:
+            n_words = len(attempt.words or [])
+            coverage = n_words / attempt.expected_words
+            words_ok = words_coverage_ok(n_words, attempt.expected_words)
 
-        ok = dur_ok
+        ok = dur_ok and words_ok
         outcome = GuardOutcome(
             result=result,
             gen_time_s=gen_time_s,
@@ -164,7 +190,7 @@ def synthesize_with_guard(
             coverage=coverage,
         )
 
-        score = _score(dur_ok, coverage)
+        score = _score(dur_ok and words_ok, coverage)
         if best is None or score > best_score:
             best, best_score = outcome, score
 

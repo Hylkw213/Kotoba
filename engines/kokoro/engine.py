@@ -134,6 +134,50 @@ def _lang_code_for_voice(voice_id: str) -> str:
     return code
 
 
+def _split_segment(graphemes: str, phonemes: str, tokens: list) -> list[tuple[str, str, list]]:
+    """Split one over-long (> MAX_PHONEMES) segment into several that fit,
+    at token (word) boundaries, instead of truncating the tail.
+
+    A token's slice of the phoneme string is `token.phonemes` plus one space
+    if it has trailing whitespace (how `en_tokenize` joins them and how
+    `join_timestamps` walks them), so tokens are packed greedily by that
+    length and each piece's phonemes are rebuilt from its tokens. Without
+    tokens, splits the phoneme string at spaces. A single word longer than
+    the limit is still hard-cut (nothing better to do)."""
+    if not tokens:
+        pieces, cur = [], ""
+        for w in phonemes.split(" "):
+            w = w[:MAX_PHONEMES]
+            if cur and len(cur) + 1 + len(w) > MAX_PHONEMES:
+                pieces.append(cur)
+                cur = w
+            else:
+                cur = f"{cur} {w}" if cur else w
+        if cur:
+            pieces.append(cur)
+        return [(graphemes if i == 0 else "", p, []) for i, p in enumerate(pieces)]
+
+    groups: list[list] = [[]]
+    size = 0
+    for t in tokens:
+        n = len(t.phonemes or "") + (1 if t.whitespace else 0)
+        if groups[-1] and size + n > MAX_PHONEMES + 1:  # +1: trailing space is stripped
+            groups.append([])
+            size = 0
+        groups[-1].append(t)
+        size += n
+    out = []
+    for g in groups:
+        ps = "".join((t.phonemes or "") + (" " if t.whitespace else "") for t in g).strip()
+        if len(ps) > MAX_PHONEMES:
+            ps = ps[:MAX_PHONEMES]
+        if not ps:
+            continue
+        gs = "".join((t.text or "") + (t.whitespace or "") for t in g)
+        out.append((gs, ps, g))
+    return out
+
+
 def _has_alnum(text: str) -> bool:
     return bool(_WORDISH.search(text))
 
@@ -378,9 +422,14 @@ class Backend(EngineBackend):
                 if not phonemes:
                     continue
                 if len(phonemes) > MAX_PHONEMES:
-                    logger.warning("truncating phonemes: %d > %d", len(phonemes), MAX_PHONEMES)
-                    phonemes = phonemes[:MAX_PHONEMES]
-                segments.append((graphemes, phonemes, tks))
+                    pieces = _split_segment(graphemes, phonemes, tks)
+                    logger.warning(
+                        "phoneme segment too long (%d > %d); split into %d pieces: %.80r",
+                        len(phonemes), MAX_PHONEMES, len(pieces), graphemes,
+                    )
+                    segments.extend(pieces)
+                else:
+                    segments.append((graphemes, phonemes, tks))
         else:
             # `pipeline` is model-less, so KPipeline never loads `voice`
             # (no HF fetch even for a blend id); it only phonemizes/chunks.
@@ -415,9 +464,17 @@ class Backend(EngineBackend):
         time_offset = 0.0
         text = prepared.text
 
-        for _graphemes, phonemes, tokens in prepared.segments:
+        expected_words = 0
+        dropped = 0
+        for graphemes, phonemes, tokens in prepared.segments:
+            n_seg_words = sum(1 for t in tokens if _has_alnum(t.text or ""))
+            expected_words += n_seg_words
             output = KPipeline.infer(model, phonemes, pack, prepared.speed)
             if output is None or output.audio is None:
+                dropped += 1
+                logger.warning(
+                    "segment produced no audio (chunk %.60r; segment %.80r)", text, graphemes
+                )
                 continue
             audio_f32 = output.audio.detach().to("cpu").numpy().astype(np.float32)
             chunk_duration = len(audio_f32) / SAMPLE_RATE
@@ -464,6 +521,7 @@ class Backend(EngineBackend):
             words=words,
             seed=seed,
             retries=0,
+            expected_words=expected_words if prepared.lang_code in "ab" else None,
         )
 
     def synth(

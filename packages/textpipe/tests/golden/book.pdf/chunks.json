@@ -298,24 +298,16 @@
   {
     "chapter_id": "ch-1",
     "block_id": "b10",
-    "text": "The next thing was to get the money; and where do you think he carried us but to that place with the door?—",
-    "normalized_text": "The next thing was to get the money; and where do you think he carried us but to that place with the door?, ",
+    "text": "The next thing was to get the money; and where do you think he carried us but to that place with the door?—whipped out a key, went in,",
+    "normalized_text": "The next thing was to get the money; and where do you think he carried us but to that place with the door?, whipped out a key, went in,",
     "gap_before_ms": 0,
     "is_heading": false
   },
   {
     "chapter_id": "ch-1",
     "block_id": "b10",
-    "text": "whipped out a key, went in, and presently came back with the matter of ten pounds in gold and a cheque for the balance on Coutts’s, drawn payable to bearer and signed with a name that I can’t mention, though it’s one of the points of my story, but",
-    "normalized_text": "whipped out a key, went in, and presently came back with the matter of ten pounds in gold and a cheque for the balance on Coutts’s, drawn payable to bearer and signed with a name that I can’t mention, though it’s one of the points of my story, but",
-    "gap_before_ms": 0,
-    "is_heading": false
-  },
-  {
-    "chapter_id": "ch-1",
-    "block_id": "b10",
-    "text": "it was a name at least very well known and often printed.",
-    "normalized_text": "it was a name at least very well known and often printed.",
+    "text": "and presently came back with the matter of ten pounds in gold and a cheque for the balance on Coutts’s, drawn payable to bearer and signed with a name that I can’t mention, though it’s one of the points of my story, but it was a name at least very well known and often printed.",
+    "normalized_text": "and presently came back with the matter of ten pounds in gold and a cheque for the balance on Coutts’s, drawn payable to bearer and signed with a name that I can’t mention, though it’s one of the points of my story, but it was a name at least very well known and often printed.",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -618,40 +610,32 @@
   {
     "chapter_id": "ch-2",
     "block_id": "b32",
-    "text": "it provided not only that, in case of the decease of Henry Jekyll, M.D., D.C.L., L.L.D., F.R.S., etc., all his possessions were to pass into the hands of his “friend and benefactor Edward Hyde,” but that in case of Dr. Jekyll’s “disappearance or unexplained absence for any period exceeding",
-    "normalized_text": "it provided not only that, in case of the decease of Henry Jekyll, M.D., D.C.L., L.L.D., F.R.S., et cetera, all his possessions were to pass into the hands of his “friend and benefactor Edward Hyde,” but that in case of Doctor Jekyll’s “disappearance or unexplained absence for any period exceeding",
+    "text": "it provided not only that, in case of the decease of Henry Jekyll, M.D., D.C.L., L.L.D., F.R.S., etc., all his possessions were to pass into the hands of his “friend and benefactor Edward Hyde,” but that in case of Dr. Jekyll’s “disappearance or unexplained absence",
+    "normalized_text": "it provided not only that, in case of the decease of Henry Jekyll, M.D., D.C.L., L.L.D., F.R.S., et cetera, all his possessions were to pass into the hands of his “friend and benefactor Edward Hyde,” but that in case of Doctor Jekyll’s “disappearance or unexplained absence",
     "gap_before_ms": 0,
     "is_heading": false
   },
   {
     "chapter_id": "ch-2",
     "block_id": "b32",
-    "text": "three calendar months,” the said Edward Hyde should step",
-    "normalized_text": "three calendar months,” the said Edward Hyde should step",
+    "text": "for any period exceeding three calendar months,” the said Edward Hyde should step into the said Henry Jekyll’s shoes without further delay and free from any burthen or obligation beyond the payment of a few small sums to the members of the doctor’s household.",
+    "normalized_text": "for any period exceeding three calendar months,” the said Edward Hyde should step into the said Henry Jekyll’s shoes without further delay and free from any burthen or obligation beyond the payment of a few small sums to the members of the doctor’s household.",
     "gap_before_ms": 0,
     "is_heading": false
   },
   {
     "chapter_id": "ch-2",
     "block_id": "b32",
-    "text": "into the said Henry Jekyll’s shoes without further delay and free from any burthen or obligation beyond the payment of a few small sums to the members of the doctor’s household. This document had long been the lawyer’s eyesore.",
-    "normalized_text": "into the said Henry Jekyll’s shoes without further delay and free from any burthen or obligation beyond the payment of a few small sums to the members of the doctor’s household. This document had long been the lawyer’s eyesore.",
+    "text": "This document had long been the lawyer’s eyesore. It offended him both as a lawyer and as a lover of the sane and customary sides of life, to whom the fanciful was the immodest.",
+    "normalized_text": "This document had long been the lawyer’s eyesore. It offended him both as a lawyer and as a lover of the sane and customary sides of life, to whom the fanciful was the immodest.",
     "gap_before_ms": 0,
     "is_heading": false
   },
   {
     "chapter_id": "ch-2",
     "block_id": "b32",
-    "text": "It offended him both as a lawyer and as a lover of the sane and customary sides of life, to whom the fanciful was the immodest. And hitherto it was his ignorance of Mr. Hyde that had swelled his indignation; now, by a sudden turn, it was his knowledge.",
-    "normalized_text": "It offended him both as a lawyer and as a lover of the sane and customary sides of life, to whom the fanciful was the immodest. And hitherto it was his ignorance of Mister Hyde that had swelled his indignation; now, by a sudden turn, it was his knowledge.",
-    "gap_before_ms": 0,
-    "is_heading": false
-  },
-  {
-    "chapter_id": "ch-2",
-    "block_id": "b32",
-    "text": "It was already bad enough when the name was but a name of which he could learn no more.",
-    "normalized_text": "It was already bad enough when the name was but a name of which he could learn no more.",
+    "text": "And hitherto it was his ignorance of Mr. Hyde that had swelled his indignation; now, by a sudden turn, it was his knowledge. It was already bad enough when the name was but a name of which he could learn no more.",
+    "normalized_text": "And hitherto it was his ignorance of Mister Hyde that had swelled his indignation; now, by a sudden turn, it was his knowledge. It was already bad enough when the name was but a name of which he could learn no more.",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -826,24 +810,16 @@
   {
     "chapter_id": "ch-2",
     "block_id": "b44",
-    "text": "there would stand by his side a figure to whom power was given, and even at that dead hour, he must rise and do its bidding.",
-    "normalized_text": "there would stand by his side a figure to whom power was given, and even at that dead hour, he must rise and do its bidding.",
+    "text": "there would stand by his side a figure to whom power was given, and even at that dead hour, he must rise and do its bidding. The figure in these two phases haunted the lawyer all night; and if at any time he dozed over, it was but to see it glide more stealthily through sleeping houses,",
+    "normalized_text": "there would stand by his side a figure to whom power was given, and even at that dead hour, he must rise and do its bidding. The figure in these two phases haunted the lawyer all night; and if at any time he dozed over, it was but to see it glide more stealthily through sleeping houses,",
     "gap_before_ms": 0,
     "is_heading": false
   },
   {
     "chapter_id": "ch-2",
     "block_id": "b44",
-    "text": "The figure in these two phases haunted the lawyer all night;",
-    "normalized_text": "The figure in these two phases haunted the lawyer all night;",
-    "gap_before_ms": 0,
-    "is_heading": false
-  },
-  {
-    "chapter_id": "ch-2",
-    "block_id": "b44",
-    "text": "and if at any time he dozed over, it was but to see it glide more stealthily through sleeping houses, or move the more swiftly and still the more swiftly, even to dizziness, through wider labyrinths of lamplighted city, and at every street corner crush a child and leave her screaming.",
-    "normalized_text": "and if at any time he dozed over, it was but to see it glide more stealthily through sleeping houses, or move the more swiftly and still the more swiftly, even to dizziness, through wider labyrinths of lamplighted city, and at every street corner crush a child and leave her screaming.",
+    "text": "or move the more swiftly and still the more swiftly, even to dizziness, through wider labyrinths of lamplighted city, and at every street corner crush a child and leave her screaming.",
+    "normalized_text": "or move the more swiftly and still the more swiftly, even to dizziness, through wider labyrinths of lamplighted city, and at every street corner crush a child and leave her screaming.",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -1226,16 +1202,8 @@
   {
     "chapter_id": "ch-2",
     "block_id": "b73",
-    "text": "and in the gloom of his spirits, he seemed to read a menace in the flickering of the firelight on the polished cabinets and the uneasy starting of the shadow on the roof.",
-    "normalized_text": "and in the gloom of his spirits, he seemed to read a menace in the flickering of the firelight on the polished cabinets and the uneasy starting of the shadow on the roof.",
-    "gap_before_ms": 0,
-    "is_heading": false
-  },
-  {
-    "chapter_id": "ch-2",
-    "block_id": "b73",
-    "text": "He was ashamed of his relief, when Poole presently returned to announce that Dr. Jekyll was gone out.",
-    "normalized_text": "He was ashamed of his relief, when Poole presently returned to announce that Doctor Jekyll was gone out.",
+    "text": "and in the gloom of his spirits, he seemed to read a menace in the flickering of the firelight on the polished cabinets and the uneasy starting of the shadow on the roof. He was ashamed of his relief, when Poole presently returned to announce that Dr. Jekyll was gone out.",
+    "normalized_text": "and in the gloom of his spirits, he seemed to read a menace in the flickering of the firelight on the polished cabinets and the uneasy starting of the shadow on the roof. He was ashamed of his relief, when Poole presently returned to announce that Doctor Jekyll was gone out.",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -1810,16 +1778,16 @@
   {
     "chapter_id": "ch-4",
     "block_id": "b111",
-    "text": "The dismal quarter of Soho seen under these changing glimpses, with its muddy ways, and slatternly passengers, and its lamps, which",
-    "normalized_text": "The dismal quarter of Soho seen under these changing glimpses, with its muddy ways, and slatternly passengers, and its lamps, which",
+    "text": "The dismal quarter of Soho seen under these changing glimpses, with its muddy ways, and slatternly passengers, and its lamps,",
+    "normalized_text": "The dismal quarter of Soho seen under these changing glimpses, with its muddy ways, and slatternly passengers, and its lamps,",
     "gap_before_ms": 0,
     "is_heading": false
   },
   {
     "chapter_id": "ch-4",
     "block_id": "b111",
-    "text": "had never been extinguished or had been kindled afresh to combat this mournful reinvasion of darkness, seemed, in the lawyer’s eyes, like a district of some city in a nightmare.",
-    "normalized_text": "had never been extinguished or had been kindled afresh to combat this mournful reinvasion of darkness, seemed, in the lawyer’s eyes, like a district of some city in a nightmare.",
+    "text": "which had never been extinguished or had been kindled afresh to combat this mournful reinvasion of darkness, seemed, in the lawyer’s eyes, like a district of some city in a nightmare.",
+    "normalized_text": "which had never been extinguished or had been kindled afresh to combat this mournful reinvasion of darkness, seemed, in the lawyer’s eyes, like a district of some city in a nightmare.",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -1834,24 +1802,24 @@
   {
     "chapter_id": "ch-4",
     "block_id": "b112",
-    "text": "As the cab drew up before the address indicated, the fog lifted a little and showed him a dingy street, a gin palace, a low French eating house, a shop for the retail of penny numbers and twopenny salads, many ragged children huddled in the doorways, and",
-    "normalized_text": "As the cab drew up before the address indicated, the fog lifted a little and showed him a dingy street, a gin palace, a low French eating house, a shop for the retail of penny numbers and twopenny salads, many ragged children huddled in the doorways, and",
+    "text": "As the cab drew up before the address indicated, the fog lifted a little and showed him a dingy street, a gin palace, a low French eating house, a shop for the retail of penny numbers and twopenny salads, many ragged children huddled in the doorways,",
+    "normalized_text": "As the cab drew up before the address indicated, the fog lifted a little and showed him a dingy street, a gin palace, a low French eating house, a shop for the retail of penny numbers and twopenny salads, many ragged children huddled in the doorways,",
     "gap_before_ms": 400,
     "is_heading": false
   },
   {
     "chapter_id": "ch-4",
     "block_id": "b112",
-    "text": "many women of many different nationalities passing out, key in hand, to have a morning glass;",
-    "normalized_text": "many women of many different nationalities passing out, key in hand, to have a morning glass;",
+    "text": "and many women of many different nationalities passing out, key in hand, to have a morning glass; and the next moment the fog settled down again upon that part, as brown as umber, and cut him off from his blackguardly surroundings.",
+    "normalized_text": "and many women of many different nationalities passing out, key in hand, to have a morning glass; and the next moment the fog settled down again upon that part, as brown as umber, and cut him off from his blackguardly surroundings.",
     "gap_before_ms": 0,
     "is_heading": false
   },
   {
     "chapter_id": "ch-4",
     "block_id": "b112",
-    "text": "and the next moment the fog settled down again upon that part, as brown as umber, and cut him off from his blackguardly surroundings. This was the home of Henry Jekyll’s favourite; of a man who was heir to a quarter of a million sterling.",
-    "normalized_text": "and the next moment the fog settled down again upon that part, as brown as umber, and cut him off from his blackguardly surroundings. This was the home of Henry Jekyll’s favourite; of a man who was heir to a quarter of a million sterling.",
+    "text": "This was the home of Henry Jekyll’s favourite; of a man who was heir to a quarter of a million sterling.",
+    "normalized_text": "This was the home of Henry Jekyll’s favourite; of a man who was heir to a quarter of a million sterling.",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -1978,48 +1946,40 @@
   {
     "chapter_id": "ch-5",
     "block_id": "b121",
-    "text": "It was late in the afternoon, when Mr. Utterson found his way to Dr. Jekyll’s door, where he was at once admitted by Poole, and",
-    "normalized_text": "It was late in the afternoon, when Mister Utterson found his way to Doctor Jekyll’s door, where he was at once admitted by Poole, and",
+    "text": "It was late in the afternoon, when Mr. Utterson found his way to Dr. Jekyll’s door, where he was at once admitted by Poole,",
+    "normalized_text": "It was late in the afternoon, when Mister Utterson found his way to Doctor Jekyll’s door, where he was at once admitted by Poole,",
     "gap_before_ms": 400,
     "is_heading": false
   },
   {
     "chapter_id": "ch-5",
     "block_id": "b121",
-    "text": "carried down by the kitchen offices and across a yard which had once been a garden, to the building which was indifferently known as the laboratory or dissecting rooms.",
-    "normalized_text": "carried down by the kitchen offices and across a yard which had once been a garden, to the building which was indifferently known as the laboratory or dissecting rooms.",
+    "text": "and carried down by the kitchen offices and across a yard which had once been a garden, to the building which was indifferently known as the laboratory or dissecting rooms.",
+    "normalized_text": "and carried down by the kitchen offices and across a yard which had once been a garden, to the building which was indifferently known as the laboratory or dissecting rooms.",
     "gap_before_ms": 0,
     "is_heading": false
   },
   {
     "chapter_id": "ch-5",
     "block_id": "b121",
-    "text": "The doctor had bought the house from the heirs of a celebrated surgeon; and his own tastes being rather chemical than anatomical, had changed the destination of the block at the bottom of the garden. It was the first time that the lawyer had been received in that part of his friend’s quarters;",
-    "normalized_text": "The doctor had bought the house from the heirs of a celebrated surgeon; and his own tastes being rather chemical than anatomical, had changed the destination of the block at the bottom of the garden. It was the first time that the lawyer had been received in that part of his friend’s quarters;",
+    "text": "The doctor had bought the house from the heirs of a celebrated surgeon; and his own tastes being rather chemical than anatomical, had changed the destination of the block at the bottom of the garden.",
+    "normalized_text": "The doctor had bought the house from the heirs of a celebrated surgeon; and his own tastes being rather chemical than anatomical, had changed the destination of the block at the bottom of the garden.",
     "gap_before_ms": 0,
     "is_heading": false
   },
   {
     "chapter_id": "ch-5",
     "block_id": "b121",
-    "text": "and he eyed the dingy, windowless structure with curiosity, and",
-    "normalized_text": "and he eyed the dingy, windowless structure with curiosity, and",
+    "text": "It was the first time that the lawyer had been received in that part of his friend’s quarters; and he eyed the dingy, windowless structure with curiosity, and gazed round with a distasteful sense of strangeness as he crossed the theatre,",
+    "normalized_text": "It was the first time that the lawyer had been received in that part of his friend’s quarters; and he eyed the dingy, windowless structure with curiosity, and gazed round with a distasteful sense of strangeness as he crossed the theatre,",
     "gap_before_ms": 0,
     "is_heading": false
   },
   {
     "chapter_id": "ch-5",
     "block_id": "b121",
-    "text": "gazed round with a distasteful sense of strangeness as he crossed the theatre, once crowded with eager students and now lying gaunt and silent, the tables laden with chemical apparatus, the floor strewn with crates and littered with packing straw, and",
-    "normalized_text": "gazed round with a distasteful sense of strangeness as he crossed the theatre, once crowded with eager students and now lying gaunt and silent, the tables laden with chemical apparatus, the floor strewn with crates and littered with packing straw, and",
-    "gap_before_ms": 0,
-    "is_heading": false
-  },
-  {
-    "chapter_id": "ch-5",
-    "block_id": "b121",
-    "text": "the light falling dimly through the foggy cupola.",
-    "normalized_text": "the light falling dimly through the foggy cupola.",
+    "text": "once crowded with eager students and now lying gaunt and silent, the tables laden with chemical apparatus, the floor strewn with crates and littered with packing straw, and the light falling dimly through the foggy cupola.",
+    "normalized_text": "once crowded with eager students and now lying gaunt and silent, the tables laden with chemical apparatus, the floor strewn with crates and littered with packing straw, and the light falling dimly through the foggy cupola.",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -2146,16 +2106,16 @@
   {
     "chapter_id": "ch-5",
     "block_id": "b131",
-    "text": "The letter was written in an odd, upright hand and signed “Edward Hyde”:",
-    "normalized_text": "The letter was written in an odd, upright hand and signed “Edward Hyde”:",
+    "text": "The letter was written in an odd, upright hand and signed “Edward Hyde”: and it signified, briefly enough, that the writer’s benefactor, Dr. Jekyll,",
+    "normalized_text": "The letter was written in an odd, upright hand and signed “Edward Hyde”: and it signified, briefly enough, that the writer’s benefactor, Doctor Jekyll,",
     "gap_before_ms": 400,
     "is_heading": false
   },
   {
     "chapter_id": "ch-5",
     "block_id": "b131",
-    "text": "and it signified, briefly enough, that the writer’s benefactor, Dr. Jekyll, whom he had long so unworthily repaid for a thousand generosities, need labour under no alarm for his safety, as he had means of escape on which he placed a sure dependence.",
-    "normalized_text": "and it signified, briefly enough, that the writer’s benefactor, Doctor Jekyll, whom he had long so unworthily repaid for a thousand generosities, need labour under no alarm for his safety, as he had means of escape on which he placed a sure dependence.",
+    "text": "whom he had long so unworthily repaid for a thousand generosities, need labour under no alarm for his safety, as he had means of escape on which he placed a sure dependence.",
+    "normalized_text": "whom he had long so unworthily repaid for a thousand generosities, need labour under no alarm for his safety, as he had means of escape on which he placed a sure dependence.",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -2746,32 +2706,32 @@
   {
     "chapter_id": "ch-6",
     "block_id": "b172",
-    "text": "He went to call indeed; but he was perhaps relieved to be denied admittance;",
-    "normalized_text": "He went to call indeed; but he was perhaps relieved to be denied admittance;",
+    "text": "He went to call indeed; but he was perhaps relieved to be denied admittance; perhaps, in his heart, he preferred to speak with Poole upon the doorstep and surrounded by the air and sounds of the open city,",
+    "normalized_text": "He went to call indeed; but he was perhaps relieved to be denied admittance; perhaps, in his heart, he preferred to speak with Poole upon the doorstep and surrounded by the air and sounds of the open city,",
     "gap_before_ms": 0,
     "is_heading": false
   },
   {
     "chapter_id": "ch-6",
     "block_id": "b172",
-    "text": "perhaps, in his heart, he preferred to speak with Poole upon the doorstep and surrounded by the air and sounds of the open city, rather than to be admitted into that house of voluntary bondage, and to sit and speak with its inscrutable recluse.",
-    "normalized_text": "perhaps, in his heart, he preferred to speak with Poole upon the doorstep and surrounded by the air and sounds of the open city, rather than to be admitted into that house of voluntary bondage, and to sit and speak with its inscrutable recluse.",
+    "text": "rather than to be admitted into that house of voluntary bondage, and to sit and speak with its inscrutable recluse. Poole had, indeed, no very pleasant news to communicate.",
+    "normalized_text": "rather than to be admitted into that house of voluntary bondage, and to sit and speak with its inscrutable recluse. Poole had, indeed, no very pleasant news to communicate.",
     "gap_before_ms": 0,
     "is_heading": false
   },
   {
     "chapter_id": "ch-6",
     "block_id": "b172",
-    "text": "Poole had, indeed, no very pleasant news to communicate. The doctor, it appeared, now more than ever confined himself to the cabinet over the laboratory, where he would sometimes even sleep;",
-    "normalized_text": "Poole had, indeed, no very pleasant news to communicate. The doctor, it appeared, now more than ever confined himself to the cabinet over the laboratory, where he would sometimes even sleep;",
+    "text": "The doctor, it appeared, now more than ever confined himself to the cabinet over the laboratory, where he would sometimes even sleep; he was out of spirits, he had grown very silent, he did not read; it seemed as if he had something on his mind.",
+    "normalized_text": "The doctor, it appeared, now more than ever confined himself to the cabinet over the laboratory, where he would sometimes even sleep; he was out of spirits, he had grown very silent, he did not read; it seemed as if he had something on his mind.",
     "gap_before_ms": 0,
     "is_heading": false
   },
   {
     "chapter_id": "ch-6",
     "block_id": "b172",
-    "text": "he was out of spirits, he had grown very silent, he did not read; it seemed as if he had something on his mind. Utterson became so used to the unvarying character of these reports, that he fell off little by little in the frequency of his visits.",
-    "normalized_text": "he was out of spirits, he had grown very silent, he did not read; it seemed as if he had something on his mind. Utterson became so used to the unvarying character of these reports, that he fell off little by little in the frequency of his visits.",
+    "text": "Utterson became so used to the unvarying character of these reports, that he fell off little by little in the frequency of his visits.",
+    "normalized_text": "Utterson became so used to the unvarying character of these reports, that he fell off little by little in the frequency of his visits.",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -3986,16 +3946,8 @@
   {
     "chapter_id": "ch-8",
     "block_id": "b276",
-    "text": "but in place of the name of Edward Hyde, the lawyer, with indescribable amazement read the name of Gabriel John Utterson.",
-    "normalized_text": "but in place of the name of Edward Hyde, the lawyer, with indescribable amazement read the name of Gabriel John Utterson.",
-    "gap_before_ms": 0,
-    "is_heading": false
-  },
-  {
-    "chapter_id": "ch-8",
-    "block_id": "b276",
-    "text": "He looked at Poole, and then back at the paper, and last of all at the dead malefactor stretched upon the carpet.",
-    "normalized_text": "He looked at Poole, and then back at the paper, and last of all at the dead malefactor stretched upon the carpet.",
+    "text": "but in place of the name of Edward Hyde, the lawyer, with indescribable amazement read the name of Gabriel John Utterson. He looked at Poole, and then back at the paper, and last of all at the dead malefactor stretched upon the carpet.",
+    "normalized_text": "but in place of the name of Edward Hyde, the lawyer, with indescribable amazement read the name of Gabriel John Utterson. He looked at Poole, and then back at the paper, and last of all at the dead malefactor stretched upon the carpet.",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -4194,17 +4146,9 @@
   {
     "chapter_id": "ch-9",
     "block_id": "b293",
-    "text": "“That is the first part of the service: now for the second.",
-    "normalized_text": "“That is the first part of the service: now for the second.",
+    "text": "“That is the first part of the service: now for the second. You should be back, if you set out at once on the receipt of this, long before midnight;",
+    "normalized_text": "“That is the first part of the service: now for the second. You should be back, if you set out at once on the receipt of this, long before midnight;",
     "gap_before_ms": 400,
-    "is_heading": false
-  },
-  {
-    "chapter_id": "ch-9",
-    "block_id": "b293",
-    "text": "You should be back, if you set out at once on the receipt of this, long before midnight;",
-    "normalized_text": "You should be back, if you set out at once on the receipt of this, long before midnight;",
-    "gap_before_ms": 0,
     "is_heading": false
   },
   {
@@ -4906,16 +4850,16 @@
   {
     "chapter_id": "ch-10",
     "block_id": "b325",
-    "text": "too evident, my discoveries were incomplete. Enough then, that I not only recognised my natural body from the mere aura and effulgence of certain of the powers that made up my spirit, but managed to compound a drug by which these powers should be dethroned from their supremacy, and",
-    "normalized_text": "too evident, my discoveries were incomplete. Enough then, that I not only recognised my natural body from the mere aura and effulgence of certain of the powers that made up my spirit, but managed to compound a drug by which these powers should be dethroned from their supremacy, and",
+    "text": "too evident, my discoveries were incomplete. Enough then, that I not only recognised my natural body from the mere aura and effulgence of certain of the powers that made up my spirit, but managed to compound a drug by which these powers should be dethroned from their supremacy,",
+    "normalized_text": "too evident, my discoveries were incomplete. Enough then, that I not only recognised my natural body from the mere aura and effulgence of certain of the powers that made up my spirit, but managed to compound a drug by which these powers should be dethroned from their supremacy,",
     "gap_before_ms": 0,
     "is_heading": false
   },
   {
     "chapter_id": "ch-10",
     "block_id": "b325",
-    "text": "a second form and countenance substituted, none the less natural to me because they were the expression, and bore the stamp, of lower elements in my soul.",
-    "normalized_text": "a second form and countenance substituted, none the less natural to me because they were the expression, and bore the stamp, of lower elements in my soul.",
+    "text": "and a second form and countenance substituted, none the less natural to me because they were the expression, and bore the stamp, of lower elements in my soul.",
+    "normalized_text": "and a second form and countenance substituted, none the less natural to me because they were the expression, and bore the stamp, of lower elements in my soul.",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -5002,17 +4946,9 @@
   {
     "chapter_id": "ch-10",
     "block_id": "b328",
-    "text": "There was no mirror, at that date, in my room; that which stands beside me as I write, was brought there later on and for the very purpose of these transformations.",
-    "normalized_text": "There was no mirror, at that date, in my room; that which stands beside me as I write, was brought there later on and for the very purpose of these transformations.",
+    "text": "There was no mirror, at that date, in my room; that which stands beside me as I write, was brought there later on and for the very purpose of these transformations. The night however, was far gone into the morning—the morning, black as it was, was nearly ripe for the conception of the day—",
+    "normalized_text": "There was no mirror, at that date, in my room; that which stands beside me as I write, was brought there later on and for the very purpose of these transformations. The night however, was far gone into the morning, the morning, black as it was, was nearly ripe for the conception of the day, ",
     "gap_before_ms": 400,
-    "is_heading": false
-  },
-  {
-    "chapter_id": "ch-10",
-    "block_id": "b328",
-    "text": "The night however, was far gone into the morning—the morning, black as it was, was nearly ripe for the conception of the day—",
-    "normalized_text": "The night however, was far gone into the morning, the morning, black as it was, was nearly ripe for the conception of the day, ",
-    "gap_before_ms": 0,
     "is_heading": false
   },
   {
@@ -5474,24 +5410,16 @@
   {
     "chapter_id": "ch-10",
     "block_id": "b339",
-    "text": "but Hyde was indifferent to Jekyll, or but remembered him as the mountain bandit remembers the cavern in which he conceals himself from pursuit.",
-    "normalized_text": "but Hyde was indifferent to Jekyll, or but remembered him as the mountain bandit remembers the cavern in which he conceals himself from pursuit.",
+    "text": "but Hyde was indifferent to Jekyll, or but remembered him as the mountain bandit remembers the cavern in which he conceals himself from pursuit. Jekyll had more than a father’s interest; Hyde had more than a son’s indifference.",
+    "normalized_text": "but Hyde was indifferent to Jekyll, or but remembered him as the mountain bandit remembers the cavern in which he conceals himself from pursuit. Jekyll had more than a father’s interest; Hyde had more than a son’s indifference.",
     "gap_before_ms": 0,
     "is_heading": false
   },
   {
     "chapter_id": "ch-10",
     "block_id": "b339",
-    "text": "Jekyll had more than a father’s interest; Hyde had more than a son’s indifference. To cast in my lot with Jekyll, was to die to those appetites which I had long secretly indulged and had of late begun to pamper.",
-    "normalized_text": "Jekyll had more than a father’s interest; Hyde had more than a son’s indifference. To cast in my lot with Jekyll, was to die to those appetites which I had long secretly indulged and had of late begun to pamper.",
-    "gap_before_ms": 0,
-    "is_heading": false
-  },
-  {
-    "chapter_id": "ch-10",
-    "block_id": "b339",
-    "text": "To cast it in with Hyde, was to die to a thousand interests and aspirations, and to become, at a blow and forever, despised and friendless.",
-    "normalized_text": "To cast it in with Hyde, was to die to a thousand interests and aspirations, and to become, at a blow and forever, despised and friendless.",
+    "text": "To cast in my lot with Jekyll, was to die to those appetites which I had long secretly indulged and had of late begun to pamper. To cast it in with Hyde, was to die to a thousand interests and aspirations, and to become, at a blow and forever, despised and friendless.",
+    "normalized_text": "To cast in my lot with Jekyll, was to die to those appetites which I had long secretly indulged and had of late begun to pamper. To cast it in with Hyde, was to die to a thousand interests and aspirations, and to become, at a blow and forever, despised and friendless.",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -5858,16 +5786,8 @@
   {
     "chapter_id": "ch-10",
     "block_id": "b347",
-    "text": "and thence, when the night was fully come, he set forth in the corner of a closed cab, and was driven to and fro about the streets of the city.",
-    "normalized_text": "and thence, when the night was fully come, he set forth in the corner of a closed cab, and was driven to and fro about the streets of the city.",
-    "gap_before_ms": 0,
-    "is_heading": false
-  },
-  {
-    "chapter_id": "ch-10",
-    "block_id": "b347",
-    "text": "He, I say—I cannot say, I. That child of Hell had nothing human; nothing lived in him but fear and hatred.",
-    "normalized_text": "He, I say, I cannot say, I. That child of Hell had nothing human; nothing lived in him but fear and hatred.",
+    "text": "and thence, when the night was fully come, he set forth in the corner of a closed cab, and was driven to and fro about the streets of the city. He, I say—I cannot say, I. That child of Hell had nothing human; nothing lived in him but fear and hatred.",
+    "normalized_text": "and thence, when the night was fully come, he set forth in the corner of a closed cab, and was driven to and fro about the streets of the city. He, I say, I cannot say, I. That child of Hell had nothing human; nothing lived in him but fear and hatred.",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -5962,56 +5882,40 @@
   {
     "chapter_id": "ch-10",
     "block_id": "b349",
-    "text": "Under the strain of this continually impending doom and by the sleeplessness to which I now condemned myself, ay, even beyond what I had thought possible to man, I became, in my own person, a creature eaten up and emptied by fever, languidly weak both in body and mind, and",
-    "normalized_text": "Under the strain of this continually impending doom and by the sleeplessness to which I now condemned myself, ay, even beyond what I had thought possible to man, I became, in my own person, a creature eaten up and emptied by fever, languidly weak both in body and mind, and",
+    "text": "Under the strain of this continually impending doom and by the sleeplessness to which I now condemned myself, ay, even beyond what I had thought possible to man,",
+    "normalized_text": "Under the strain of this continually impending doom and by the sleeplessness to which I now condemned myself, ay, even beyond what I had thought possible to man,",
     "gap_before_ms": 0,
     "is_heading": false
   },
   {
     "chapter_id": "ch-10",
     "block_id": "b349",
-    "text": "solely occupied by one thought:",
-    "normalized_text": "solely occupied by one thought:",
+    "text": "I became, in my own person, a creature eaten up and emptied by fever, languidly weak both in body and mind, and solely occupied by one thought: the horror of my other self.",
+    "normalized_text": "I became, in my own person, a creature eaten up and emptied by fever, languidly weak both in body and mind, and solely occupied by one thought: the horror of my other self.",
     "gap_before_ms": 0,
     "is_heading": false
   },
   {
     "chapter_id": "ch-10",
     "block_id": "b349",
-    "text": "the horror of my other self.",
-    "normalized_text": "the horror of my other self.",
+    "text": "But when I slept, or when the virtue of the medicine wore off, I would leap almost without transition (for the pangs of transformation grew daily less marked) into the possession of a fancy brimming with images of terror,",
+    "normalized_text": "But when I slept, or when the virtue of the medicine wore off, I would leap almost without transition (for the pangs of transformation grew daily less marked) into the possession of a fancy brimming with images of terror,",
     "gap_before_ms": 0,
     "is_heading": false
   },
   {
     "chapter_id": "ch-10",
     "block_id": "b349",
-    "text": "But when I slept, or when the virtue of the medicine wore off, I would leap almost without transition (for the pangs of transformation grew daily less marked) into the possession of a fancy brimming with images of terror, a soul boiling with causeless hatreds, and",
-    "normalized_text": "But when I slept, or when the virtue of the medicine wore off, I would leap almost without transition (for the pangs of transformation grew daily less marked) into the possession of a fancy brimming with images of terror, a soul boiling with causeless hatreds, and",
+    "text": "a soul boiling with causeless hatreds, and a body that seemed not strong enough to contain the raging energies of life. The powers of Hyde seemed to have grown with the sickliness of Jekyll. And certainly the hate that now divided them was equal on each side.",
+    "normalized_text": "a soul boiling with causeless hatreds, and a body that seemed not strong enough to contain the raging energies of life. The powers of Hyde seemed to have grown with the sickliness of Jekyll. And certainly the hate that now divided them was equal on each side.",
     "gap_before_ms": 0,
     "is_heading": false
   },
   {
     "chapter_id": "ch-10",
     "block_id": "b349",
-    "text": "a body that seemed not strong enough to contain the raging energies of life.",
-    "normalized_text": "a body that seemed not strong enough to contain the raging energies of life.",
-    "gap_before_ms": 0,
-    "is_heading": false
-  },
-  {
-    "chapter_id": "ch-10",
-    "block_id": "b349",
-    "text": "The powers of Hyde seemed to have grown with the sickliness of Jekyll. And certainly the hate that now divided them was equal on each side. With Jekyll, it was a thing of vital instinct.",
-    "normalized_text": "The powers of Hyde seemed to have grown with the sickliness of Jekyll. And certainly the hate that now divided them was equal on each side. With Jekyll, it was a thing of vital instinct.",
-    "gap_before_ms": 0,
-    "is_heading": false
-  },
-  {
-    "chapter_id": "ch-10",
-    "block_id": "b349",
-    "text": "He had now seen the full deformity of that creature that shared with him some of the phenomena of consciousness, and was co-heir with him to death:",
-    "normalized_text": "He had now seen the full deformity of that creature that shared with him some of the phenomena of consciousness, and was co-heir with him to death:",
+    "text": "With Jekyll, it was a thing of vital instinct. He had now seen the full deformity of that creature that shared with him some of the phenomena of consciousness, and was co-heir with him to death:",
+    "normalized_text": "With Jekyll, it was a thing of vital instinct. He had now seen the full deformity of that creature that shared with him some of the phenomena of consciousness, and was co-heir with him to death:",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -6130,40 +6034,24 @@
   {
     "chapter_id": "ch-10",
     "block_id": "b351",
-    "text": "And indeed the doom that is closing on us both has already changed and crushed him.",
-    "normalized_text": "And indeed the doom that is closing on us both has already changed and crushed him.",
+    "text": "And indeed the doom that is closing on us both has already changed and crushed him. Half an hour from now, when I shall again and forever reindue that hated personality, I know how I shall sit shuddering and weeping in my chair,",
+    "normalized_text": "And indeed the doom that is closing on us both has already changed and crushed him. Half an hour from now, when I shall again and forever reindue that hated personality, I know how I shall sit shuddering and weeping in my chair,",
     "gap_before_ms": 0,
     "is_heading": false
   },
   {
     "chapter_id": "ch-10",
     "block_id": "b351",
-    "text": "Half an hour from now, when I shall again and forever reindue that hated personality, I know how I shall sit shuddering and weeping in my chair, or continue, with the most strained and fearstruck ecstasy of listening, to pace up and down this room (my last earthly refuge) and give ear to every",
-    "normalized_text": "Half an hour from now, when I shall again and forever reindue that hated personality, I know how I shall sit shuddering and weeping in my chair, or continue, with the most strained and fearstruck ecstasy of listening, to pace up and down this room (my last earthly refuge) and give ear to every",
+    "text": "or continue, with the most strained and fearstruck ecstasy of listening, to pace up and down this room (my last earthly refuge) and give ear to every sound of menace. Will Hyde die upon the scaffold? or will he find courage to release himself at the last moment?",
+    "normalized_text": "or continue, with the most strained and fearstruck ecstasy of listening, to pace up and down this room (my last earthly refuge) and give ear to every sound of menace. Will Hyde die upon the scaffold? or will he find courage to release himself at the last moment?",
     "gap_before_ms": 0,
     "is_heading": false
   },
   {
     "chapter_id": "ch-10",
     "block_id": "b351",
-    "text": "sound of menace.",
-    "normalized_text": "sound of menace.",
-    "gap_before_ms": 0,
-    "is_heading": false
-  },
-  {
-    "chapter_id": "ch-10",
-    "block_id": "b351",
-    "text": "Will Hyde die upon the scaffold? or will he find courage to release himself at the last moment? God knows; I am careless; this is my true hour of death, and what is to follow concerns another than myself.",
-    "normalized_text": "Will Hyde die upon the scaffold? or will he find courage to release himself at the last moment? God knows; I am careless; this is my true hour of death, and what is to follow concerns another than myself.",
-    "gap_before_ms": 0,
-    "is_heading": false
-  },
-  {
-    "chapter_id": "ch-10",
-    "block_id": "b351",
-    "text": "Here then, as I lay down the pen and proceed to seal up my confession, I bring the life of that unhappy Henry Jekyll to an end.",
-    "normalized_text": "Here then, as I lay down the pen and proceed to seal up my confession, I bring the life of that unhappy Henry Jekyll to an end.",
+    "text": "God knows; I am careless; this is my true hour of death, and what is to follow concerns another than myself. Here then, as I lay down the pen and proceed to seal up my confession, I bring the life of that unhappy Henry Jekyll to an end.",
+    "normalized_text": "God knows; I am careless; this is my true hour of death, and what is to follow concerns another than myself. Here then, as I lay down the pen and proceed to seal up my confession, I bring the life of that unhappy Henry Jekyll to an end.",
     "gap_before_ms": 0,
     "is_heading": false
   }

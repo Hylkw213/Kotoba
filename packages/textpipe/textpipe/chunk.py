@@ -6,10 +6,12 @@ Rules (from the plan):
 - Minimum ~``min_chunk_chars`` (default 60): short sentences get packed
   with their neighbours; a leftover short tail chunk gets merged into the
   previous chunk when that doesn't blow the packing budget too far.
-- A sentence longer than 350 chars is split (it would otherwise force an
-  oversized, unsplittable chunk): first at ``; : —``, then at the nearest
-  ``, and|, but|, which`` to the midpoint, then a hard word-boundary wrap.
-  Each fragment keeps the original sentence's id, so a chunk whose
+- A sentence whose normalized length exceeds ``max_chunk_chars`` is split
+  into N = ceil(len/budget) roughly equal fragments (never a max-sized piece
+  plus a tiny orphan). Cut preference: ``; : — –`` / spaced hyphen, then a
+  comma before and/but/which/or/so/..., then any comma or ellipsis, then a
+  word boundary that doesn't leave a function word (the, of, for...) dangling.
+  Fragments tile the sentence range exactly (no text lost). Each fragment keeps the original sentence's id, so a chunk whose
   ``sentence_ids`` repeats an id already used by the previous chunk is
   implicitly a continuation of that split sentence.
 - ``gap_before_ms``: 1000 before a heading block's first chunk, 400 before
@@ -31,8 +33,19 @@ from .types import Block, Chunk, PipelineOptions
 
 _HEADING_KINDS = {"title", "section-header"}
 
-_STAGE1_RE = re.compile(r"[;:—]\s*")
-_STAGE2_RE = re.compile(r",\s+(?:and|but|which)\b")
+# Cut-point tiers for split_long_text, best first. Each regex's match END is
+# the cut offset (the left piece keeps the punctuation).
+_CUT_TIERS = [
+    re.compile(r"[;:\u2014\u2013]\s*|\s+-\s+"),
+    re.compile(r",\s+(?=(?:and|but|which|or|so|yet|because|while|although|though|whereas)\b)"),
+    re.compile(r",\s+|(?:\.\.\.|\u2026)\s*"),
+]
+# A cut must leave each side at least this fraction of the ideal piece size.
+_MIN_SIDE = 0.5
+# Never end a piece on one of these ("for | the blood-spattered guilt").
+_FUNCTION_WORDS = frozenset(
+    "the a an of for to in on with and or but at by from as that".split()
+)
 
 
 @dataclass
@@ -54,49 +67,83 @@ def _norm_len(text: str) -> int:
     return len(normalize(text).text)
 
 
-def _best_cut(text: str, candidates: list[int]) -> int | None:
-    if not candidates:
+def _nearest(
+    candidates: list[int], target: float, length: int, lo: float, hi: float, max_len: int, parts: int
+) -> int | None:
+    # the cut must not force an extra piece (ceil on each side sums to `parts`)
+    ok = [
+        c
+        for c in candidates
+        if 0 < c < length
+        and lo <= c <= hi
+        and -(-c // max_len) + -(-(length - c) // max_len) <= parts
+    ]
+    if not ok:
         return None
-    mid = len(text) / 2
-    # avoid degenerate cuts that leave an empty side
-    candidates = [c for c in candidates if 0 < c < len(text)]
-    if not candidates:
-        return None
-    return min(candidates, key=lambda c: abs(c - mid))
+    return min(ok, key=lambda c: abs(c - target))
 
 
-def _word_boundary_cut(text: str, max_len: int) -> int:
-    idx = text.rfind(" ", 0, max_len)
-    if idx <= 0:
-        return min(max_len, len(text))
-    return idx + 1
+def _word_cut(text: str, target: float) -> int:
+    """Word-boundary cut nearest `target`, moved back so the left piece
+    doesn't end on a dangling function word."""
+    spaces = [m.end() for m in re.finditer(r"\s+", text) if 0 < m.end() < len(text)]
+    if not spaces:
+        return max(1, min(int(target), len(text) - 1))
+    cut = min(spaces, key=lambda c: abs(c - target))
+    while True:
+        left = text[:cut].rstrip()
+        j = left.rfind(" ")
+        if j <= 0:
+            break
+        last = left[j + 1 :].lower().strip("\"'()[]")
+        if last not in _FUNCTION_WORDS:
+            break
+        prev = [c for c in spaces if c <= j + 1 and c < cut]
+        if not prev:
+            break
+        cut = max(prev)
+    return cut
 
 
 def split_long_text(text: str, max_len: int = 350) -> list[tuple[int, int]]:
-    """Split text into (start, end) sub-ranges each <= max_len, cutting at
-    the best available boundary. Ranges tile [0, len(text)) exactly."""
-    if len(text) <= max_len:
-        return [(0, len(text))]
+    """Split text into (start, end) sub-ranges each <= max_len. Ranges tile
+    [0, len(text)) exactly.
 
-    cut = _best_cut(text, [m.end() for m in _STAGE1_RE.finditer(text)])
+    Aims for N = ceil(len/max_len) roughly equal pieces: the first cut goes
+    nearest len/N, at the best boundary available (``; : - -`` and spaced
+    hyphen, then comma before a conjunction, then any comma/ellipsis, then
+    a word boundary that avoids stranding a function word), and the rest is
+    split recursively."""
+    n = len(text)
+    if n <= max_len:
+        return [(0, n)]
+    parts = -(-n // max_len)
+    target = n / parts
+    lo, hi = target * _MIN_SIDE, target * (2 - _MIN_SIDE)
+    cut = None
+    for rx in _CUT_TIERS:
+        cut = _nearest([m.end() for m in rx.finditer(text)], target, n, lo, hi, max_len, parts)
+        if cut is not None:
+            break
     if cut is None:
-        cut = _best_cut(text, [m.end() for m in _STAGE2_RE.finditer(text)])
-    if cut is None:
-        cut = _word_boundary_cut(text, max_len)
-    cut = max(1, min(cut, len(text) - 1))
-
-    left = text[:cut]
-    right = text[cut:]
-    left_ranges = split_long_text(left, max_len)
-    right_ranges = [(s + cut, e + cut) for s, e in split_long_text(right, max_len)]
+        cut = _word_cut(text, target)
+    cut = max(1, min(cut, n - 1))
+    left_ranges = split_long_text(text[:cut], max_len)
+    right_ranges = [(s + cut, e + cut) for s, e in split_long_text(text[cut:], max_len)]
     return left_ranges + right_ranges
 
 
-def _sentence_to_pieces(sentence_id: str, start: int, end: int, text: str) -> list[Piece]:
-    if len(text) <= 350:
+def _sentence_to_pieces(
+    sentence_id: str, start: int, end: int, text: str, max_chunk_chars: int = 300
+) -> list[Piece]:
+    norm = _norm_len(text)
+    if norm <= max_chunk_chars:
         return [Piece(sentence_id, start, end, text)]
+    # budget in SOURCE chars, shrunk by the normalization expansion ratio
+    ratio = max(1.0, norm / max(1, len(text)))
+    src_budget = max(40, int(max_chunk_chars / ratio))
     pieces = []
-    for s, e in split_long_text(text, 350):
+    for s, e in split_long_text(text, src_budget):
         frag = text[s:e].strip()
         if not frag:
             continue
@@ -223,7 +270,9 @@ def chunk_block(document_text: str, block: Block, opts: PipelineOptions) -> list
         text = document_text[sentence.char_start : sentence.char_end]
         if not text.strip():
             continue
-        all_pieces.extend(_sentence_to_pieces(sentence.id, sentence.char_start, sentence.char_end, text))
+        all_pieces.extend(_sentence_to_pieces(
+            sentence.id, sentence.char_start, sentence.char_end, text, opts.max_chunk_chars
+        ))
 
     if not all_pieces:
         return []

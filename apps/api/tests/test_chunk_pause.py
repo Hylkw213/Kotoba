@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.services.chunk_pause import CHUNK_PAUSE_MS, tail_pauses_ms
+from app.services.chunk_pause import CHUNK_PAUSE_MS, CONTINUATION_PAUSE_MS, tail_pauses_ms
 
 
 def _c(i: int, gap: int = 0) -> dict:
@@ -31,3 +31,27 @@ def test_unsorted_input_and_trailing_skipped_chunk():
     p = tail_pauses_ms([_c(2, 400), _c(0), _c(1, 400)], skipped_ids={"c2"})
     assert p["c0"] == CHUNK_PAUSE_MS + 400
     assert p["c1"] == CHUNK_PAUSE_MS  # nothing played after it
+
+
+def _s(i: int, sids: list[str], gap: int = 0) -> dict:
+    return {"id": f"c{i}", "index": i, "gap_before_ms": gap, "sentence_ids": sids}
+
+
+def test_continuation_chunk_gets_small_pause():
+    p = tail_pauses_ms([_s(0, ["a", "b"]), _s(1, ["b", "c"]), _s(2, ["d"])])
+    assert p["c0"] == CONTINUATION_PAUSE_MS
+    assert p["c1"] == CHUNK_PAUSE_MS
+    assert p["c2"] == CHUNK_PAUSE_MS
+
+
+def test_continuation_ignores_gap_and_spans_skipped_chunk():
+    p = tail_pauses_ms([_s(0, ["a"]), _s(1, ["x"], 400), _s(2, ["a", "b"], 400)], skipped_ids={"c1"})
+    assert p["c0"] == CONTINUATION_PAUSE_MS
+    # skipped chunk itself still decided by the next played chunk
+    assert p["c1"] == CHUNK_PAUSE_MS + 400
+
+
+def test_sentence_and_paragraph_boundaries_unchanged():
+    p = tail_pauses_ms([_s(0, ["a"]), _s(1, ["b"]), _s(2, ["c"], 400)])
+    assert p["c0"] == CHUNK_PAUSE_MS
+    assert p["c1"] == CHUNK_PAUSE_MS + 400

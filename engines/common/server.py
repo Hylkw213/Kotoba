@@ -263,6 +263,7 @@ class _EngineState:
                     audio_len=len(result.audio),
                     sample_rate=result.sample_rate,
                     words=result.words,
+                    expected_words=getattr(result, "expected_words", None),
                 ),
             )
 

@@ -25,6 +25,7 @@ are right for a single process (the CLI, tests).
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 _PACKAGE_DIR = Path(__file__).resolve().parent
@@ -142,12 +143,34 @@ def _split_punkt(text: str) -> list[tuple[int, int]]:
     return list(tok.span_tokenize(text))
 
 
+_ELLIPSIS_GLUED_RE = re.compile(r"(?:\.\.\.|\u2026)(?=[A-Z])")
+
+
+def _split_glued_ellipses(text: str, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """"past...It" has no space after the ellipsis so neither backend breaks
+    there; treat ellipsis + capital letter as a boundary. Offsets into
+    ``text`` are unchanged: a span is just cut in two."""
+    out: list[tuple[int, int]] = []
+    for s, e in spans:
+        pos = s
+        for m in _ELLIPSIS_GLUED_RE.finditer(text, s, e):
+            if m.end() < e:
+                out.append((pos, m.end()))
+                pos = m.end()
+        out.append((pos, e))
+    return out
+
+
 def split_sentences(text: str) -> list[tuple[int, int]]:
     """Return non-overlapping, monotonically increasing (start, end) char
     offsets into ``text``, one per detected sentence, trimmed of
     surrounding whitespace. Empty/whitespace-only input returns []."""
     if not text or not text.strip():
         return []
+    return _split_glued_ellipses(text, _split_backend(text))
+
+
+def _split_backend(text: str) -> list[tuple[int, int]]:
     backend = get_backend()
     if backend == "wtpsplit":
         try:

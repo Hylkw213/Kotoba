@@ -159,3 +159,93 @@ def test_normalized_length_respects_budget():
             f"(> {opts.max_chunk_chars}): {c.normalized_text!r}"
         )
         assert len(normalize(c.text).text) == len(c.normalized_text)
+
+
+# ---- long-sentence splitting (balanced, phrase-aware) ----
+
+_LONG = (
+    "Some critics argue that the cultural prominence of violence in modern fiction is "
+    "functioning as a form of societal therapy – perhaps to compensate for the bloodless "
+    "comfort of Western life or for the blood-spattered guilt of the Western past and a great "
+    "many other things that observers of every persuasion have pointed to over the decades "
+    "with varying degrees of confidence in their own conclusions about it all."
+)
+
+
+def _frags(text, max_len):
+    return [text[s:e].strip() for s, e in split_long_text(text, max_len)]
+
+
+def _long_block(text):
+    block = Block(
+        id="b1", chapter_id="c", kind="text", page=0, skippable=False, text=text,
+        char_start=0, char_end=len(text),
+        sentences=[Sentence(id="s1", block_id="b1", char_start=0, char_end=len(text))],
+    )
+    return block
+
+
+def test_en_dash_is_a_cut_point():
+    text = ("alpha beta gamma delta epsilon " * 4).strip() + " – " + ("zeta eta theta iota kappa " * 4).strip()
+    frags = _frags(text, len(text) - 20)
+    assert len(frags) == 2
+    assert frags[0].endswith("–")
+
+
+def test_spaced_hyphen_is_a_cut_point():
+    text = ("alpha beta gamma delta epsilon " * 4).strip() + " - " + ("zeta eta theta iota kappa " * 4).strip()
+    frags = _frags(text, len(text) - 20)
+    assert len(frags) == 2
+    assert frags[0].endswith("-")
+
+
+def test_no_orphan_fragment_for_436_char_sentence():
+    text = _LONG + "..."  # ~436 chars
+    block = _long_block(text)
+    chunks = chunk_block(text, block, PipelineOptions())
+    assert len(chunks) == 2
+    assert all(c.sentence_ids == ["s1"] for c in chunks)
+    assert all(len(c.text) >= 80 for c in chunks)
+    assert all(len(c.normalized_text) <= 300 for c in chunks)
+
+
+def test_no_dangling_function_word_at_cut():
+    # no punctuation anywhere: the midpoint lands right after "for"
+    words = ("word " * 20 + "for the " + "word " * 20).split()
+    for pad in range(0, 6):
+        text = " ".join(["pad"] * pad + words)
+        for frag in _frags(text, len(text) // 2 + 10)[:-1]:
+            assert frag.split()[-1] not in {"for", "the", "a", "an", "of", "to", "in", "on", "with", "and", "or", "but", "at", "by", "from", "as", "that"}
+
+
+def test_conjunction_cut_is_before_the_conjunction():
+    text = ("one two three four five six seven eight nine ten " * 3).strip() + ", and " + ("a1 b2 c3 d4 e5 f6 g7 h8 " * 4).strip()
+    frags = _frags(text, len(text) - 20)
+    assert frags[0].endswith(",")
+    assert frags[1].startswith("and ")
+
+
+def test_fuzz_fragments_tile_and_fit():
+    import random
+
+    rng = random.Random(1234)
+    vocab = ["the", "of", "for", "cat", "walked", "slowly", "–", ";", "and", "but", "a", "extraordinarily", "x"]
+    for _ in range(300):
+        n = rng.randint(30, 400)
+        parts = []
+        for _ in range(n):
+            w = rng.choice(vocab)
+            if rng.random() < 0.08:
+                w += ","
+            if rng.random() < 0.02:
+                w += "..."
+            parts.append(w)
+        text = " ".join(parts)
+        max_len = rng.randint(60, 300)
+        ranges = split_long_text(text, max_len)
+        assert ranges[0][0] == 0 and ranges[-1][1] == len(text)
+        for (s1, e1), (s2, _) in zip(ranges, ranges[1:]):
+            assert e1 == s2
+        assert all(e - s <= max_len for s, e in ranges)
+        assert "".join(text[s:e] for s, e in ranges) == text
+        assert "".join(_frags(text, max_len)).replace(" ", "") == text.replace(" ", "")

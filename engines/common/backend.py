@@ -58,6 +58,11 @@ class SynthResult:
     words: list[WordTiming] | None
     seed: int | None = None
     retries: int = 0
+    # How many spoken words the backend expected to produce timings for
+    # (what it actually received after its own normalization), or None when
+    # it has no native word timings -- the guard's word-coverage check is
+    # skipped for None.
+    expected_words: int | None = None
 
 
 class EngineBackend(ABC):

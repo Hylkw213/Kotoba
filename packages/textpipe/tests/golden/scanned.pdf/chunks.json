@@ -18,24 +18,16 @@
   {
     "chapter_id": "ch-0",
     "block_id": "b0",
-    "text": "The next thing was to get the money; and where do you think he carried us but to that place with the door?—",
-    "normalized_text": "The next thing was to get the money; and where do you think he carried us but to that place with the door?, ",
+    "text": "The next thing was to get the money; and where do you think he carried us but to that place with the door?—whipped out a key, went in,",
+    "normalized_text": "The next thing was to get the money; and where do you think he carried us but to that place with the door?, whipped out a key, went in,",
     "gap_before_ms": 0,
     "is_heading": false
   },
   {
     "chapter_id": "ch-0",
     "block_id": "b0",
-    "text": "whipped out a key, went in, and presently came back with the matter of ten pounds in gold and a cheque for the balance on Coutts’s, drawn payable to bearer and signed with a name that I can’t mention, though it’s one of the points of my story, but",
-    "normalized_text": "whipped out a key, went in, and presently came back with the matter of ten pounds in gold and a cheque for the balance on Coutts’s, drawn payable to bearer and signed with a name that I can’t mention, though it’s one of the points of my story, but",
-    "gap_before_ms": 0,
-    "is_heading": false
-  },
-  {
-    "chapter_id": "ch-0",
-    "block_id": "b0",
-    "text": "it was a name at least very well known and often printed.",
-    "normalized_text": "it was a name at least very well known and often printed.",
+    "text": "and presently came back with the matter of ten pounds in gold and a cheque for the balance on Coutts’s, drawn payable to bearer and signed with a name that I can’t mention, though it’s one of the points of my story, but it was a name at least very well known and often printed.",
+    "normalized_text": "and presently came back with the matter of ten pounds in gold and a cheque for the balance on Coutts’s, drawn payable to bearer and signed with a name that I can’t mention, though it’s one of the points of my story, but it was a name at least very well known and often printed.",
     "gap_before_ms": 0,
     "is_heading": false
   },

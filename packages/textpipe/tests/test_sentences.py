@@ -61,3 +61,16 @@ def test_text_without_any_token_does_not_crash(text):
     PDF glyphs, zero-width spaces) must not fail the whole import."""
     for s, e in split_sentences(text):
         assert 0 <= s < e <= len(text)
+
+
+def test_ellipsis_glued_to_capital_is_a_boundary():
+    from textpipe.sentences import split_sentences
+
+    text = "He waited for years and years...It was a strange idea. Then he left…Nobody noticed."
+    spans = split_sentences(text)
+    pieces = [text[s:e] for s, e in spans]
+    assert "He waited for years and years..." in pieces
+    assert any(p.startswith("It was a strange idea") for p in pieces)
+    assert any(p.startswith("Nobody noticed") for p in pieces)
+    assert all(a[1] <= b[0] for a, b in zip(spans, spans[1:]))
+    assert "".join(pieces).replace(" ", "") == text.replace(" ", "")
