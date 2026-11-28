@@ -1,0 +1,435 @@
+/* "Playing on <phone>" strip, docked above the player bar: a full remote for
+ * the phone's player (Kotoba Connect). */
+.now-playing-dock {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: var(--library-player-h, 0px);
+  z-index: 39;
+}
+
+.now-playing {
+  /* Same tokens as the player bar, so the shared scrubber styles apply. */
+  --pb-bg: var(--bg-player, #181818);
+  --pb-raised: var(--bg-raised, #2c2c2e);
+  --pb-border: var(--border, #3a3a3c);
+  --pb-text: var(--text, #f5f5f7);
+  --pb-muted: var(--text-muted, #98989d);
+  --pb-accent: var(--accent, #e8e8e8);
+  --pb-track: var(--track, #4d4d4d);
+  --pb-focus: var(--focus, #8ab4ff);
+
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 20px;
+  background: var(--pb-bg);
+  border-top: 1px solid var(--pb-border);
+  color: var(--pb-text);
+  font-size: 13px;
+}
+
+.np-cover {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--pb-raised);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+}
+
+.np-cover:disabled {
+  cursor: default;
+}
+
+.np-cover .library-item-cover,
+.np-cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  aspect-ratio: auto;
+  margin: 0;
+}
+
+.np-cover-blank {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.now-playing-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 0;
+  line-height: 16px;
+}
+
+/* One line, fixed height: the inline message swaps in without moving the bar. */
+.now-playing-device {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 16px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--pb-text);
+}
+
+.now-playing-phone {
+  flex: none;
+}
+
+.now-playing-device-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.now-playing-message {
+  font-weight: 500;
+  color: var(--danger, #ff6961);
+}
+
+.np-title {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--pb-text);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button.np-title {
+  cursor: pointer;
+}
+
+button.np-title:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.now-playing-chapter {
+  font-weight: 400;
+  color: var(--pb-muted);
+}
+
+/* centre: transport over the seek bar */
+.now-playing-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  flex: 2 1 0;
+  min-width: 0;
+  max-width: 560px;
+}
+
+.now-playing-transport {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.now-playing-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+  color: var(--pb-muted);
+  font-size: 11px;
+}
+
+.now-playing-time {
+  flex: none;
+  min-width: 36px;
+  text-align: center;
+}
+
+.now-playing-scrub .player-range:disabled {
+  cursor: default;
+}
+
+/* right: speed, play here */
+.now-playing-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.np-btn,
+.np-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: none;
+  color: var(--pb-muted);
+  cursor: pointer;
+  padding: 0;
+}
+
+.np-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+}
+
+.np-btn:hover {
+  color: var(--pb-text);
+  background: color-mix(in srgb, var(--pb-text) 10%, transparent);
+}
+
+.np-toggle {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--play-bg, #fff);
+  color: var(--play-fg, #111);
+}
+
+.np-toggle:hover {
+  background: color-mix(in srgb, var(--play-bg, #fff) 88%, var(--play-fg, #111));
+}
+
+.np-btn:focus-visible,
+.np-toggle:focus-visible,
+.np-speed:focus-visible,
+.np-cover:focus-visible,
+.np-title:focus-visible,
+.now-playing-here:focus-visible,
+.devices-item:focus-visible {
+  outline: 2px solid var(--pb-focus);
+  outline-offset: 1px;
+}
+
+.np-speed {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
+  background: none;
+  color: var(--pb-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 6px;
+}
+
+.np-speed:hover {
+  color: var(--pb-text);
+  background: color-mix(in srgb, var(--pb-text) 10%, transparent);
+}
+
+.np-speed option {
+  background: var(--pb-raised);
+  color: var(--pb-text);
+}
+
+.now-playing-here {
+  flex: none;
+  padding: 5px 14px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--play-bg, #fff);
+  color: var(--play-fg, #111);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.now-playing-here:hover {
+  background: color-mix(in srgb, var(--play-bg, #fff) 88%, var(--play-fg, #111));
+}
+
+/* Stacked under the desktop player: a slim single-row strip. */
+.now-playing-compact {
+  gap: 10px;
+  padding: 6px 20px;
+  min-height: 40px;
+  box-sizing: border-box;
+}
+
+.now-playing-compact .np-cover {
+  width: 24px;
+  height: 24px;
+  border-radius: 2px;
+}
+
+.now-playing-compact .np-toggle {
+  width: 28px;
+  height: 28px;
+}
+
+.now-playing-compact .now-playing-device {
+  flex: none;
+  max-width: 55%;
+}
+
+.now-playing-strip-text {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 0;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.now-playing-compact .np-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--pb-muted);
+}
+
+.now-playing-sep {
+  flex: none;
+  color: var(--pb-muted);
+}
+
+/* ---------- devices button + popover (desktop bar and phone bar) ---------- */
+
+.devices-root {
+  position: relative;
+  display: inline-flex;
+}
+
+.devices-popover {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 12px);
+  z-index: 60;
+  min-width: 260px;
+  padding: 6px;
+  border: 1px solid var(--border, #3a3a3c);
+  border-radius: 10px;
+  background: var(--bg-raised, #2c2c2e);
+  color: var(--text, #f5f5f7);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  font-size: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.devices-heading {
+  padding: 8px 12px 6px;
+  font-size: 12px;
+  color: var(--text-muted, #98989d);
+}
+
+.devices-item {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) 16px;
+  align-items: center;
+  column-gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.devices-item:hover {
+  background: color-mix(in srgb, var(--text, #f5f5f7) 10%, transparent);
+}
+
+.devices-item-icon {
+  display: inline-flex;
+  color: var(--text-muted, #98989d);
+}
+
+.devices-item-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.devices-item-hint {
+  font-size: 12px;
+  color: var(--text-muted, #98989d);
+}
+
+.devices-item-check {
+  display: inline-flex;
+  color: var(--text, #f5f5f7);
+}
+
+.devices-item.active .devices-item-label {
+  font-weight: 600;
+}
+
+.devices-item.active .devices-item-icon {
+  color: var(--text, #f5f5f7);
+}
+
+.devices-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border, #3a3a3c);
+}
+
+.devices-stop {
+  display: block;
+  color: var(--text-muted, #98989d);
+}
+
+.devices-stop:hover {
+  color: var(--text-muted, #98989d);
+}
+
+.devices-message {
+  padding: 6px 12px 4px;
+  font-size: 12px;
+  color: var(--danger, #ff6961);
+}
+
+@media (max-width: 900px) {
+  .now-playing-center {
+    flex-basis: 0;
+  }
+  .now-playing-text {
+    flex-basis: 80px;
+  }
+}
+
+@media (max-width: 720px) {
+  .now-playing-progress {
+    display: none;
+  }
+}
+
+.phone-bar-on .app {
+  padding-bottom: calc(var(--library-player-h, 0px) + var(--phone-bar-h, 0px));
+  box-sizing: border-box;
+}

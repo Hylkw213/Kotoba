@@ -44,6 +44,15 @@ const ALLOWLIST = [
   ["POST", new RegExp(`^/api/exports/${ID}/delivered$`)],
   ["PUT", new RegExp(`^/api/docs/${ID}/position$`)],
   ["GET", /^\/api\/engines$/],
+  // "Playing on your phone": what the phone is playing, shown in the desktop UI.
+  ["PUT", /^\/api\/phone\/now-playing$/],
+  ["DELETE", /^\/api\/phone\/now-playing$/],
+  // Kotoba Connect: the desktop's playback state, commands to the desktop
+  // player, and the long-lived SSE stream the phone reads its commands from
+  // (the api pings every 15 s, well inside STREAM_IDLE_MS).
+  ["GET", /^\/api\/desktop\/now-playing$/],
+  ["POST", /^\/api\/desktop\/command$/],
+  ["GET", /^\/api\/phone\/remote$/],
   // The one app setting the phone shows (start books at the first chapter).
   ["GET", /^\/api\/settings$/],
   ["PUT", /^\/api\/settings$/],
@@ -252,6 +261,12 @@ function createPhoneServer({ identity, devices, pairing, inbox, exportWatch = nu
       return;
     }
     const headers = buildUpstreamRequest(req.headers, apiToken);
+    // Who is calling: set by us (never trusted from the phone) so the api can
+    // label "Playing on <phone>" and clear only that phone's state.
+    delete headers["x-kotoba-device-name"];
+    delete headers["x-kotoba-device-id"];
+    if (device.name) headers["x-kotoba-device-name"] = encodeURIComponent(String(device.name));
+    headers["x-kotoba-device-id"] = device.id;
     if (hasBody) {
       if (Number.isFinite(declared)) headers["content-length"] = String(declared);
       else headers["transfer-encoding"] = "chunked";
@@ -266,6 +281,7 @@ function createPhoneServer({ identity, devices, pairing, inbox, exportWatch = nu
     const exportDoc = exportWatch && req.method === "POST" ? EXPORT_START_RE.exec(url.pathname) : null;
     upstream.on("response", (up) => {
       res.writeHead(up.statusCode, Object.fromEntries(responseHeadersToForward(up.headers)));
+      res.flushHeaders(); // SSE: the phone sees the stream open before the first event
       if (exportDoc && up.statusCode >= 200 && up.statusCode < 300) {
         // Peek (tee) at this one small JSON body; it is still streamed through.
         const chunks = [];

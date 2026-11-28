@@ -35,6 +35,7 @@ async function fakeApi() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kotoba-phone-api-"));
   const sock = path.join(dir, "api.sock");
   const seen = [];
+  const sseClosed = { count: 0 };
   const exportsOf = { d1: [{ job_id: "e1", status: "done", format: "m4b", size_bytes: 4242 }, { job_id: "e2", status: "running", format: "mp3", size_bytes: null }] };
   const json = (res, status, body) => {
     res.writeHead(status, { "content-type": "application/json" });
@@ -67,6 +68,18 @@ async function fakeApi() {
         res.writeHead(200, { "content-type": "audio/ogg", "cache-control": "public, max-age=31536000, immutable" });
         return res.end(data);
       }
+      if (req.url === "/api/phone/remote") {
+        // SSE: snapshot now, then a ping + event every 100 ms until the proxy hangs up.
+        res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+        res.write("event: desktop_now_playing\ndata: null\n\n");
+        let n = 0;
+        const iv = setInterval(() => res.write(n++ % 2 ? `event: command\ndata: {"id":"c${n}"}\n\n` : ": ping\n\n"), 100);
+        res.on("close", () => {
+          clearInterval(iv);
+          sseClosed.count++;
+        });
+        return;
+      }
       if (req.url.startsWith("/api/docs/d1/audio/chunk-00002.opus")) return json(res, 404, { status: "pending" });
       if (req.url.endsWith("/download")) {
         const data = Buffer.from("0123456789");
@@ -85,7 +98,7 @@ async function fakeApi() {
     });
   });
   await new Promise((r) => server.listen(sock, r));
-  return { sock, seen, server, close: () => new Promise((r) => server.close(r)) };
+  return { sock, seen, sseClosed, server, close: () => new Promise((r) => server.close(r)) };
 }
 
 // The phone: listens on a test port; TLS client over each accepted socket.
@@ -651,4 +664,85 @@ test("the desktop never listens: no listen() outside the fake phone and fake api
   assert.equal(stray.length, 0, "unexpected listen()");
   assert.ok(listened.length >= 2);
   assert.equal(s.svc.server.server.listening, false);
+});
+
+test("allowlist: now-playing is PUT/DELETE/GET-able on exactly that path", () => {
+  assert.ok(isAllowed("PUT", "/api/phone/now-playing"));
+  assert.ok(isAllowed("DELETE", "/api/phone/now-playing"));
+  assert.ok(!isAllowed("GET", "/api/phone/now-playing")); // the phone has no reason to read it
+  assert.ok(!isAllowed("PUT", "/api/phone/now-playing/x"));
+  assert.ok(!isAllowed("DELETE", "/api/phone/other"));
+});
+
+test("now-playing: proxied with the desktop's own device headers; a disconnect clears it", async (t) => {
+  const s = await setup(t);
+  await s.svc.start();
+  const { res: paired } = await s.pair("Pixel 8");
+  const auth = authOf(paired.json);
+  const body = JSON.stringify({ doc_id: "d1", playing: true, position_ms: 1, speed: 1 });
+  const r = await s.phone.request({ method: "PUT", path: "/api/phone/now-playing", headers: { ...auth, "content-type": "application/json", "content-length": String(Buffer.byteLength(body)), "x-kotoba-device-name": "spoofed", "x-kotoba-device-id": "spoofed" }, body });
+  assert.equal(r.status, 200);
+  const seen = s.api.seen.at(-1);
+  assert.equal(seen.method, "PUT");
+  assert.equal(seen.url, "/api/phone/now-playing");
+  assert.equal(decodeURIComponent(seen.headers["x-kotoba-device-name"]), "Pixel 8");
+  assert.equal(seen.headers["x-kotoba-device-id"], paired.json.device_id);
+  assert.equal(JSON.parse(seen.body.toString()).doc_id, "d1");
+
+  // Phone goes away -> the desktop DELETEs it, naming the device.
+  assert.equal(s.svc.revokeDevice(paired.json.device_id), true);
+  s.svc._emit({ type: "disconnected", deviceId: "dev-x" });
+  await until(() => s.api.seen.some((x) => x.method === "DELETE" && x.url === "/api/phone/now-playing" && x.headers["x-kotoba-device-id"] === "dev-x"), 3000, "DELETE now-playing");
+});
+
+test("allowlist: Kotoba Connect routes", () => {
+  assert.ok(isAllowed("GET", "/api/phone/remote"));
+  assert.ok(!isAllowed("POST", "/api/phone/remote"));
+  assert.ok(isAllowed("POST", "/api/desktop/command"));
+  assert.ok(!isAllowed("GET", "/api/desktop/command"));
+  assert.ok(isAllowed("GET", "/api/desktop/now-playing"));
+  assert.ok(!isAllowed("PUT", "/api/desktop/now-playing"));
+  assert.ok(!isAllowed("DELETE", "/api/desktop/now-playing"));
+  assert.ok(!isAllowed("POST", "/api/phone/command"));
+  assert.ok(!isAllowed("GET", "/api/phone/remote-status"));
+});
+
+test("SSE /api/phone/remote streams through the proxy unbuffered and survives past the idle timeout", async (t) => {
+  // streamIdleMs 300 ms: the stream lives ~900 ms, so only the api's 100 ms
+  // traffic (the 15 s ping in production vs the 120 s default) keeps it open.
+  const s = await setup(t, { serviceOpts: { timeouts: { streamIdleMs: 300 } } });
+  await s.svc.start();
+  const { res: paired } = await s.pair("Pixel");
+  const auth = authOf(paired.json);
+  const sock = await until(() => s.phone.idle.shift(), 5000, "an idle pooled socket");
+  const got = await new Promise((resolve, reject) => {
+    const agent = new http.Agent({ keepAlive: false });
+    agent.createConnection = () => sock;
+    const t0 = Date.now();
+    let text = "";
+    let firstAt = null;
+    const req = http.request({ agent, host: "kotoba-desktop", path: "/api/phone/remote", headers: auth }, (res) => {
+      res.setEncoding("utf8");
+      res.on("data", (c) => {
+        if (firstAt === null) firstAt = Date.now() - t0;
+        text += c;
+        if (Date.now() - t0 > 900 && text.includes("event: command")) {
+          resolve({ status: res.statusCode, type: res.headers["content-type"], text, firstAt });
+          req.destroy();
+        }
+      });
+      res.on("end", () => reject(new Error("stream ended early: " + text)));
+    });
+    req.on("error", (e) => text && e.code === "ECONNRESET" ? null : reject(e));
+    req.end();
+  });
+  assert.equal(got.status, 200);
+  assert.equal(got.type, "text/event-stream");
+  assert.ok(got.text.startsWith("event: desktop_now_playing\ndata: null\n\n"), got.text);
+  assert.ok(got.text.includes(": ping"));
+  assert.ok(got.firstAt < 90, `first event should not wait for a buffer to fill (${got.firstAt} ms)`);
+  assert.equal(s.api.seen.at(-1).url, "/api/phone/remote");
+  assert.equal(decodeURIComponent(s.api.seen.at(-1).headers["x-kotoba-device-name"]), "Pixel");
+  // phone hang-up propagates to the api so it can publish the disconnect
+  await until(() => s.api.sseClosed.count === 1, 3000, "upstream closed");
 });

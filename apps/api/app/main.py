@@ -24,7 +24,7 @@ from starlette.middleware.gzip import GZipMiddleware
 
 from app.config import get_api_token, get_db_path, get_docs_dir, load_engine_configs
 from app.db import open_db
-from app.routers import audio, documents, engines, events, exports, library, settings, storage
+from app.routers import audio, documents, engines, events, exports, library, phone, settings, storage
 from app.routers import generation as generation_router
 from app.security import LocalGuardMiddleware, warn_if_no_token
 from app.services import audio_retention, body_start, extraction, generation, library_sync, trash
@@ -87,6 +87,7 @@ async def lifespan(app: FastAPI):
     warn_if_no_token(get_api_token())
     app.state.db = await open_db(get_db_path())
     app.state.bus = EventBus()
+    app.state.now_playing = None
     app.state.background_tasks = set()
 
     # One-off idempotent backfill: docs extracted before documents.title
@@ -252,6 +253,8 @@ app.include_router(engines.router)
 app.include_router(documents.router)
 app.include_router(audio.router)
 app.include_router(events.router)
+app.include_router(phone.router)
+app.include_router(phone.desktop_router)
 app.include_router(exports.router)
 app.include_router(storage.router)
 app.include_router(settings.router)

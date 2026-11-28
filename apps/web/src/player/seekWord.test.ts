@@ -20,7 +20,7 @@ vi.mock("./playerRuntime", () => ({
   getDoc: () => ({ id: "doc1" }),
   getText: vi.fn(),
   getSentenceMap: () => new Map([["s1", { char_start: 0, char_end: 40 }]]),
-  isActivePlaybackState: () => true,
+  isActivePlaybackState: (s: string) => s === "playing",
   isChunkSkipped: vi.fn(),
 }));
 
@@ -37,6 +37,15 @@ describe("seekToSentence word clicks", () => {
     h.decoded.clear();
   });
   const rt = () => ({ engine: { getState: () => "playing", seekToChunk: vi.fn(), play: vi.fn() }, prefetcher: null }) as never;
+
+  it("keepPaused: a seek while paused moves the spot but does not start playback", () => {
+    const r = { engine: { getState: () => "paused", seekToChunk: vi.fn(), play: vi.fn() }, prefetcher: null };
+    seekToSentence(r as never, "s1", undefined, { keepPaused: true });
+    expect(r.engine.seekToChunk).toHaveBeenCalled();
+    expect(r.engine.play).not.toHaveBeenCalled();
+    seekToSentence(r as never, "s1"); // a plain click still starts playback
+    expect(r.engine.play).toHaveBeenCalledTimes(1);
+  });
 
   it("seeks within the second chunk of a multi-chunk sentence", () => {
     h.decoded.set("k2", {

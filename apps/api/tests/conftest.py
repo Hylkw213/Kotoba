@@ -58,6 +58,7 @@ async def read_sse(
     we've seen enough, which is exactly what a real client disconnecting
     would do.
     """
+    path, _, query = path.partition("?")
     scope = {
         "type": "http",
         "asgi": {"version": "3.0"},
@@ -69,7 +70,7 @@ async def read_sse(
         "scheme": "http",
         "path": path,
         "raw_path": path.encode(),
-        "query_string": b"",
+        "query_string": query.encode(),
         "server": ("test", 80),
         "client": ("test", 123),
         "root_path": "",

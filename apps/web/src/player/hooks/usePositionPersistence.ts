@@ -35,25 +35,43 @@ export function persistPositionNow(
   opts?: { keepalive?: boolean },
 ): void {
   const targetId = docId ?? getDoc()?.id;
-  if (!targetId || !rt.engine) return;
-  const audio = useAudioStore.getState();
-  if (audio.docId !== targetId) return;
-  const pos = rt.engine.currentPosition();
-  const sentenceId = audio.currentSentenceId;
-  if (!pos || !sentenceId) return;
-  // `position_offset_s` is an offset INTO THE SAVED SENTENCE'S CHUNK --
-  // that's how it's read back. The engine's offset is into whatever chunk
-  // the engine is on, and at a chunk boundary the (2 Hz) sentence and the
-  // (live) engine chunk can be one chunk apart -- pairing those two numbers
-  // would restore a spot that never existed. Save the offset only while
-  // they agree.
-  const sentenceChunk = chunkForSentence(getChunks(), sentenceId);
-  const offsetS = sentenceChunk && sentenceChunk.id === pos.chunkId ? pos.offsetS : 0;
+  if (!targetId) return;
+  const spot = currentSpot(rt, targetId);
+  if (!spot) return;
   void useReaderStore.getState().updateDocumentPositionById(
     targetId,
-    { position_sentence_id: sentenceId, position_offset_s: offsetS },
+    { position_sentence_id: spot.sentenceId, position_offset_s: spot.offsetS },
     opts,
   );
+}
+
+/** The (sentence id, offset) pair the player would save for `docId` right
+ * now -- also what the Connect reporter sends as `sentence_id`/`offset_s`.
+ * Null when the engine/sentence don't describe `docId` yet.
+ *
+ * `offsetS` is an offset INTO THE SAVED SENTENCE'S CHUNK -- that's how it's
+ * read back. The engine's offset is into whatever chunk the engine is on,
+ * and at a chunk boundary the (2 Hz) sentence and the (live) engine chunk
+ * can be one chunk apart -- pairing those two numbers would restore a spot
+ * that never existed. The offset is used only while they agree.
+ *
+ * The `audio.docId` check guards the other side: the sentence id comes from
+ * the audio store, which is re-initialised per document (`initForDoc`), so
+ * a mismatch means the engine and the sentence describe different books and
+ * there is nothing truthful to save. */
+export function currentSpot(
+  rt: PlayerRuntime,
+  docId: string,
+): { sentenceId: string; offsetS: number } | null {
+  if (!rt.engine) return null;
+  const audio = useAudioStore.getState();
+  if (audio.docId !== docId) return null;
+  const pos = rt.engine.currentPosition();
+  const sentenceId = audio.currentSentenceId;
+  if (!pos || !sentenceId) return null;
+  const sentenceChunk = chunkForSentence(getChunks(), sentenceId);
+  const offsetS = sentenceChunk && sentenceChunk.id === pos.chunkId ? pos.offsetS : 0;
+  return { sentenceId, offsetS };
 }
 
 /** Re-primes the engine at a saved position -- `position_offset_s` is an

@@ -11,6 +11,7 @@ import { browseChapter, recenter } from "../chapterSync";
 import { chapterNav, pause, play, seekRelativeSentence, seekToSentence, toggle } from "../playerActions";
 import { getBlockMap, getSkipPrefs, type PlayerRuntime } from "../playerRuntime";
 import { isBlockSkipped } from "../textIndex";
+import { transferHere, transferToPhone } from "../../connect/transfer";
 
 type PlayerMethods = Omit<PlayerApi, "isReady" | "volume">;
 
@@ -36,6 +37,8 @@ function createPlayerMethods(rt: PlayerRuntime): PlayerMethods {
     wordsForChunk: (chunkId) => decodedChunks.get(chunkId)?.words,
     timingSourceForChunk: (chunkId) => decodedChunks.get(chunkId)?.timingSource,
     getBufferedChunkIds: () => rt.engine?.getBufferedChunkIds() ?? [],
+    transferHere: () => transferHere(rt),
+    transferToPhone: () => transferToPhone(rt),
     setVolume: (v) => {
       // The store clamps and persists; the engine just follows it.
       useAudioStore.getState().setVolume(v);

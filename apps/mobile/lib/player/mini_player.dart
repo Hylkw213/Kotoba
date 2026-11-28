@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app.dart';
+import '../connect/connect_ui.dart';
 import '../logic/history.dart';
 import '../protocol/models.dart';
 import '../widgets/cover.dart';
@@ -18,13 +19,18 @@ class MiniPlayer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final host = Deps.of(context).player;
+    final deps = Deps.of(context);
+    final host = deps.player;
     if (host == null) return const SizedBox.shrink();
     return ListenableBuilder(
-      listenable: host,
+      listenable: Listenable.merge([host, ?deps.connect]),
       builder: (context, _) {
         final c = host.current;
         if (c == null) return const SizedBox.shrink();
+        // The desktop is the active device: its bar takes this one's place.
+        if (deps.connect?.desktopActive ?? false) {
+          return const SizedBox.shrink();
+        }
         return _Bar(host: host, c: c, safeBottom: safeBottom);
       },
     );
@@ -119,6 +125,7 @@ class _Bar extends StatelessWidget {
                               ],
                             ),
                           ),
+                          const DevicesButton(),
                           IconButton.filled(
                             key: const Key('mini-play-pause'),
                             tooltip: c.playing ? 'Pause' : 'Play',

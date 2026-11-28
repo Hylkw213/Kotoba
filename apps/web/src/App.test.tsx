@@ -113,6 +113,11 @@ vi.mock("./api/client", () => ({
   syncLibrary: (...args: unknown[]) => mockSyncLibrary(...args),
 }));
 
+vi.mock("./components/NowPlayingBar", () => ({
+  NowPlayingBar: () => null,
+  useNowPlaying: () => null,
+}));
+
 vi.mock("./components/StatusBanner", () => ({
   StatusBanner: () => <div data-testid="status-banner" />,
 }));

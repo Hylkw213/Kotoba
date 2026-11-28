@@ -21,6 +21,9 @@ import { useTabLock } from "./hooks/useTabLock";
 import { useMediaSessionSync } from "./hooks/useMediaSessionSync";
 import { useScreenOverlay } from "./hooks/useScreenOverlay";
 import { usePlayerApi } from "./hooks/usePlayerApi";
+import { useConnectSync } from "../connect/useConnectSync";
+import { useDesktopReporter } from "../connect/useDesktopReporter";
+import type { TransferResult } from "../connect/transfer";
 
 export interface PlayerApi {
   isReady: boolean;
@@ -65,6 +68,11 @@ export interface PlayerApi {
    * right now, no fetch needed). A cheap snapshot -- not reactive; callers
    * poll it (the player bar does, at 2 Hz). */
   getBufferedChunkIds: () => string[];
+  /** Kotoba Connect: "Play here" -- pause the phone, then continue its book
+   * on this computer at its spot. False when the phone has nothing loaded. */
+  transferHere: () => Promise<boolean>;
+  /** Kotoba Connect: pause here and hand the book to the phone at this spot. */
+  transferToPhone: () => Promise<TransferResult>;
 }
 
 const PlayerCtx = createContext<PlayerApi | null>(null);
@@ -104,6 +112,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   useTabLock(rt);
   useMediaSessionSync(rt);
   useScreenOverlay();
+  useConnectSync(rt);
+  useDesktopReporter(rt);
 
   const value = usePlayerApi(rt);
   return <PlayerCtx.Provider value={value}>{children}</PlayerCtx.Provider>;

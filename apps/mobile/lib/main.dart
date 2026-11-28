@@ -15,6 +15,7 @@ import 'state/app_state.dart';
 import 'state/download_manager.dart';
 import 'state/export_tracker.dart';
 import 'state/inbox_manager.dart';
+import 'connect/connect_service.dart';
 import 'state/share_receiver.dart';
 import 'state/upload_manager.dart';
 import 'storage/stores.dart';
@@ -80,7 +81,17 @@ Future<void> main() async {
     session: handler,
     chunkStore: downloads.chunkStore,
     findDownload: downloads.forExport,
+    downloadsFor: (docId) => [
+      for (final d in downloads.downloads)
+        if (d.docId == docId) d,
+    ],
   )..attachLifecycle();
+  final connect = ConnectService.forApp(
+    app: app,
+    player: player,
+    resendState: player.nowPlaying.onConnected,
+  )..start();
+  player.onStartedPlaying = connect.phoneStartedPlaying;
   final deps = Deps(
     app: app,
     downloads: downloads,
@@ -88,6 +99,7 @@ Future<void> main() async {
     tracker: tracker,
     inbox: inbox,
     player: player,
+    connect: connect,
     child: const SizedBox(),
   );
 

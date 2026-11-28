@@ -7,6 +7,7 @@ import 'state/app_state.dart';
 import 'state/download_manager.dart';
 import 'state/export_tracker.dart';
 import 'state/inbox_manager.dart';
+import 'connect/connect_service.dart';
 import 'player/player_host.dart';
 import 'theme/kotoba_theme.dart';
 import 'state/upload_manager.dart';
@@ -21,6 +22,7 @@ class Deps extends InheritedWidget {
     required this.tracker,
     this.inbox,
     this.player,
+    this.connect,
     required super.child,
   });
   final AppState app;
@@ -35,6 +37,9 @@ class Deps extends InheritedWidget {
 
   /// The audio player host (null in tests that do not need it).
   final PlayerHost? player;
+
+  /// Kotoba Connect: the desktop's session and remote control (null in tests).
+  final ConnectService? connect;
 
   static Deps? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<Deps>();
@@ -76,6 +81,7 @@ extension on Deps {
     tracker: tracker,
     inbox: inbox,
     player: player,
+    connect: connect,
     child: child,
   );
 }

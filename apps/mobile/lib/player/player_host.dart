@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 
+import '../connect/connect_player.dart';
 import '../protocol/book_text_loader.dart';
 import '../protocol/models.dart';
 import '../state/app_state.dart';
@@ -12,6 +13,7 @@ import '../storage/download.dart';
 import '../protocol/stream_source.dart';
 import 'audio_backend.dart';
 import 'stream_backend.dart';
+import 'now_playing_reporter.dart';
 import 'player_controller.dart';
 import 'player_store.dart';
 import 'text_source.dart';
@@ -37,7 +39,9 @@ abstract class MediaSession {
 /// Owns the single active [PlayerController]; the mini player and the player
 /// screen both read it. Also flushes pending position syncs when the
 /// connection comes back and persists on app background.
-class PlayerHost extends ChangeNotifier with WidgetsBindingObserver {
+class PlayerHost extends ChangeNotifier
+    with WidgetsBindingObserver
+    implements ConnectPlayer {
   PlayerHost({
     required this.app,
     required this.store,
@@ -46,6 +50,7 @@ class PlayerHost extends ChangeNotifier with WidgetsBindingObserver {
     this.session,
     this.chunkStore,
     this.findDownload,
+    this.downloadsFor,
   }) : _backendFactory = backendFactory ?? JustAudioBackend.new,
        _streamFactory = streamBackendFactory,
        syncer = PositionSyncer(
@@ -53,6 +58,10 @@ class PlayerHost extends ChangeNotifier with WidgetsBindingObserver {
          api: () => app.isConnected ? app.api : null,
          onTransportError: app.noteTransportError,
          onPushed: app.bumpLibrary,
+       ),
+       nowPlaying = NowPlayingReporter(
+         api: () => app.isConnected ? app.api : null,
+         deviceName: () => app.deviceName,
        ) {
     app.addListener(_onAppChanged);
     app.onPairingReset = store.clearAllPending;
@@ -67,11 +76,21 @@ class PlayerHost extends ChangeNotifier with WidgetsBindingObserver {
   final ChunkStore? chunkStore;
   final PositionSyncer syncer;
 
+  /// Tells the desktop what is playing (shared by every controller).
+  final NowPlayingReporter nowPlaying;
+
   /// Looks a saved audiobook file up by export id (for [resumeLast]).
   final Download? Function(String exportId)? findDownload;
+
+  /// All saved audiobook files of a document (for Connect's `open`).
+  final List<Download> Function(String docId)? downloadsFor;
+
+  /// Set by the Connect layer: called when any loaded book starts playing.
+  void Function()? onStartedPlaying;
   final AudioBackend Function() _backendFactory;
   final StreamingAudioBackend Function(DocSummary doc)? _streamFactory;
 
+  @override
   PlayerController? current;
   bool _wasConnected = false;
 
@@ -107,13 +126,17 @@ class PlayerHost extends ChangeNotifier with WidgetsBindingObserver {
 
   void _onAppChanged() {
     final c = app.isConnected;
-    if (c && !_wasConnected) unawaited(syncer.flush());
+    if (c && !_wasConnected) {
+      unawaited(syncer.flush());
+      nowPlaying.onConnected();
+    }
     _wasConnected = c;
   }
 
   /// Opens the book that was played last, at its saved position, and starts
   /// it (headset play button / media resumption with the app not running).
   /// False when there is nothing to resume or it cannot be opened.
+  @override
   Future<bool> resumeLast() async {
     try {
       final last = store.lastPlayed();
@@ -189,6 +212,8 @@ class PlayerHost extends ChangeNotifier with WidgetsBindingObserver {
       store: store,
       timeline: tl,
       syncer: syncer,
+      nowPlaying: nowPlaying,
+      onStartedPlaying: () => onStartedPlaying?.call(),
       textSource: ApiTextSource(
         api: () => app.isConnected ? app.api : null,
         docId: d.docId,
@@ -274,6 +299,8 @@ class PlayerHost extends ChangeNotifier with WidgetsBindingObserver {
       backend: backend,
       store: store,
       syncer: syncer,
+      nowPlaying: nowPlaying,
+      onStartedPlaying: () => onStartedPlaying?.call(),
       textSource: ApiTextSource(
         api: () => app.isConnected ? app.api : null,
         docId: doc.id,
@@ -297,7 +324,26 @@ class PlayerHost extends ChangeNotifier with WidgetsBindingObserver {
     return c;
   }
 
+  @override
+  Future<PlayerController?> openDoc(String docId) async {
+    try {
+      final cur = current;
+      if (cur != null && cur.download.docId == docId) return cur;
+      final saved = [...?downloadsFor?.call(docId)]
+        ..sort((a, b) => b.downloadedAt.compareTo(a.downloadedAt));
+      if (saved.isNotEmpty) return await open(saved.first);
+      final doc =
+          await _fetchDoc(docId) ??
+          await chunkStore?.manifest(docId).then((m) => m?.toDoc());
+      if (doc == null) return null;
+      return await openStream(doc);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Stops playback and removes the mini player / notification.
+  @override
   Future<void> close() async {
     final c = current;
     current = null;
@@ -312,6 +358,7 @@ class PlayerHost extends ChangeNotifier with WidgetsBindingObserver {
     app.removeListener(_onAppChanged);
     _releaseListen?.call();
     _releaseListen = null;
+    nowPlaying.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

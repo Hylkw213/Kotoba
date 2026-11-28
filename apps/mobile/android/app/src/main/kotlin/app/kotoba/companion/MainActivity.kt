@@ -77,6 +77,19 @@ class MainActivity : AudioServiceActivity() {
         }
     }
 
+    // The name the user gave the phone ("Hylkw's A72"), else the model.
+    private fun deviceName(): String {
+        for (key in listOf("device_name", "bluetooth_name")) {
+            try {
+                val n = Settings.Global.getString(contentResolver, key)
+                    ?: Settings.Secure.getString(contentResolver, key)
+                if (!n.isNullOrBlank()) return n.trim()
+            } catch (_: Exception) {
+            }
+        }
+        return android.os.Build.MODEL
+    }
+
     override fun onDestroy() {
         netCallback?.let {
             try {
@@ -95,7 +108,7 @@ class MainActivity : AudioServiceActivity() {
         MethodChannel(messenger, "app.kotoba.companion/platform")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "deviceName" -> result.success(android.os.Build.MODEL)
+                    "deviceName" -> result.success(deviceName())
                     "openAppSettings" -> {
                         startActivity(
                             Intent(

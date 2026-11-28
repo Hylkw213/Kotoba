@@ -416,7 +416,12 @@ class BookDownloader extends ChangeNotifier {
       final d = i < dur.length ? dur[i] : null;
       if (d != null) {
         ready.add(book.chunks[i].id);
-        if (!book.durations.containsKey(book.chunks[i].id)) {
+        // Refresh known durations too: the desktop's figure includes the
+        // pause it appends to each chunk (and changes with the chunk list),
+        // and the saved-parts total in the Downloads list is built from
+        // these, so a stale one would disagree with the player's.
+        final old = book.durations[book.chunks[i].id];
+        if (old == null || (old - d).abs() > 0.005) {
           book.durations[book.chunks[i].id] = d;
           _dirty = true;
         }

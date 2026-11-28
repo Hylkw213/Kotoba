@@ -127,6 +127,37 @@ export const VolumeMutedGlyph = (p: P) => (
     <path d="m16 9.5 5 5M21 9.5l-5 5" />
   </Stroke>
 );
+/** "Connect to a device": a speaker with a small screen, Spotify-style. */
+export const DevicesGlyph = (p: P) => (
+  <Stroke {...p} size={p.size ?? 18}>
+    <rect x="3" y="4" width="18" height="12" rx="2" />
+    <path d="M8 20h8M12 16v4" />
+    <circle cx="12" cy="10" r="1.8" />
+  </Stroke>
+);
+export const BackSecondsGlyph = ({ seconds = 15, ...p }: P & { seconds?: number }) => (
+  <Stroke {...p} size={p.size ?? 20}>
+    <path d="M5 9.5A8 8 0 1 1 4 13" />
+    <path d="M5 4.5v5h5" />
+    <text x="12" y="16" textAnchor="middle" fontSize="7.5" fontWeight="600" fill="currentColor" stroke="none">
+      {seconds}
+    </text>
+  </Stroke>
+);
+export const ForwardSecondsGlyph = ({ seconds = 30, ...p }: P & { seconds?: number }) => (
+  <Stroke {...p} size={p.size ?? 20}>
+    <path d="M19 9.5A8 8 0 1 0 20 13" />
+    <path d="M19 4.5v5h-5" />
+    <text x="12" y="16" textAnchor="middle" fontSize="7.5" fontWeight="600" fill="currentColor" stroke="none">
+      {seconds}
+    </text>
+  </Stroke>
+);
+export const CloseGlyph = (p: P) => (
+  <Stroke {...p} size={p.size ?? 16}>
+    <path d="m6 6 12 12M18 6 6 18" />
+  </Stroke>
+);
 export function Spinner({ size = 16 }: P): React.ReactElement {
   return (
     <svg className="pb-spinner" width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">

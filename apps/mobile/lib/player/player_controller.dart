@@ -13,6 +13,7 @@ import 'logic/position_guard.dart';
 import 'logic/sleep_timer.dart';
 import 'logic/sync_decision.dart';
 import 'logic/timeline_map.dart';
+import 'now_playing_reporter.dart';
 import 'player_store.dart';
 import 'read_along_model.dart';
 import 'text_source.dart';
@@ -41,6 +42,8 @@ class PlayerController extends ChangeNotifier {
     this.syncer,
     this.fetchDoc,
     this.knownDoc,
+    this.nowPlaying,
+    this.onStartedPlaying,
     TextSource? textSource,
     DateTime Function()? now,
     this.saveEvery = const Duration(seconds: 5),
@@ -60,6 +63,12 @@ class PlayerController extends ChangeNotifier {
   final PlayerStore store;
   final Timeline? timeline;
   final PositionSyncer? syncer;
+
+  /// Reports what is playing to the desktop (null: not reported).
+  final NowPlayingReporter? nowPlaying;
+
+  /// Called when playback starts (the one-player rule: pause the desktop).
+  final void Function()? onStartedPlaying;
 
   /// Fetches the desktop's view of this document (null when offline).
   final Future<DocSummary?> Function()? fetchDoc;
@@ -174,6 +183,7 @@ class PlayerController extends ChangeNotifier {
     }
     _lastChapter = chapterIndex;
     notifyListeners();
+    _reportNowPlaying();
     _checkDesktop(doc);
   }
 
@@ -225,6 +235,7 @@ class PlayerController extends ChangeNotifier {
     if (ms > 0) leftOffMs = ms;
     await backend.seek(Duration(milliseconds: ms));
     notifyListeners();
+    _reportNowPlaying();
   }
 
   // ---- backend events -------------------------------------------------
@@ -263,7 +274,10 @@ class PlayerController extends ChangeNotifier {
     if (c != _lastChapter) {
       final had = _lastChapter != -1;
       _lastChapter = c;
-      if (had) _pushPosition();
+      if (had) {
+        _pushPosition();
+        _reportNowPlaying();
+      }
     }
   }
 
@@ -272,6 +286,7 @@ class PlayerController extends ChangeNotifier {
     playing = p;
     if (p) {
       _userMoved = true;
+      onStartedPlaying?.call();
       _saveTimer ??= Timer.periodic(saveEvery, (_) => _savePosition());
     } else {
       _saveTimer?.cancel();
@@ -279,6 +294,7 @@ class PlayerController extends ChangeNotifier {
       _savePosition();
       _pushPosition();
     }
+    _reportNowPlaying();
     notifyListeners();
   }
 
@@ -288,6 +304,7 @@ class PlayerController extends ChangeNotifier {
     if (s == BackendState.completed) {
       _savePosition();
       _pushPosition();
+      _reportNowPlaying();
     }
     notifyListeners();
   }
@@ -310,6 +327,7 @@ class PlayerController extends ChangeNotifier {
     _userMoved = true;
     await backend.seek(Duration(milliseconds: positionMs));
     _afterPositionChange(userSeek: true);
+    _reportNowPlaying();
     notifyListeners();
   }
 
@@ -336,6 +354,7 @@ class PlayerController extends ChangeNotifier {
     speed = v;
     await backend.setSpeed(v);
     await store.saveSpeed(download.exportId, v);
+    _reportNowPlaying();
     notifyListeners();
   }
 
@@ -395,6 +414,37 @@ class PlayerController extends ChangeNotifier {
           atMs: _now().millisecondsSinceEpoch,
         ),
       ),
+    );
+  }
+
+  /// Tells the desktop the current state (see [NowPlayingReporter]).
+  void _reportNowPlaying() {
+    if (_closed) return;
+    nowPlaying?.report(this, _nowPlayingState);
+  }
+
+  /// The state a transfer to another device starts from (null: nothing
+  /// meaningful, e.g. the player failed to open).
+  NowPlaying? get snapshot => _nowPlayingState();
+
+  NowPlaying? _nowPlayingState() {
+    if (_closed || error != null) return null;
+    final hit = map?.locate(_savableMs);
+    return NowPlaying(
+      docId: download.docId,
+      exportId: isStream ? null : download.exportId,
+      title: download.docTitle,
+      chapterTitle: chapterTitle,
+      playing: playing,
+      // Same sample as sentence/offset below: the raw positionMs can hold a
+      // neighbouring chunk's glitch value that the jump filter rejected.
+      positionMs: _savableMs,
+      durationMs: durationMs > 0 ? durationMs : null,
+      speed: speed,
+      sentenceId: hit?.segment.sentenceId,
+      offsetS: hit == null
+          ? null
+          : math.max(0, _savableMs - hit.segment.startMs) / 1000,
     );
   }
 
@@ -467,6 +517,7 @@ class PlayerController extends ChangeNotifier {
     _savePosition();
     _pushPosition();
     _closed = true;
+    nowPlaying?.clear(this);
     _saveTimer?.cancel();
     _sleepTimer?.cancel();
     for (final s in _subs) {

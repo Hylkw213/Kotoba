@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app.dart';
 import '../state/download_manager.dart';
 
+import '../connect/connect_ui.dart';
 import '../player/mini_player.dart';
 import '../widgets/connection_banner.dart';
 import 'downloads_screen.dart';
@@ -58,6 +59,7 @@ class _HomeShellState extends State<HomeShell> {
       bottomNavigationBar: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          const DesktopBar(),
           const MiniPlayer(),
           NavigationBar(
             selectedIndex: _tab,

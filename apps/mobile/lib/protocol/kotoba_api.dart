@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import '../connect/sse_parser.dart';
 import 'book_text.dart';
 import 'models.dart';
 import 'reverse_pool.dart';
@@ -481,6 +482,65 @@ class KotobaApi {
         'position_offset_s': offsetS,
       },
     );
+  }
+
+  /// Tells the desktop what this phone is playing ("Playing on your phone").
+  Future<void> putNowPlaying(Map<String, Object?> body) =>
+      _json('PUT', '/api/phone/now-playing', jsonBody: body, retry: false);
+
+  /// The phone stopped playing.
+  Future<void> clearNowPlaying() =>
+      _json('DELETE', '/api/phone/now-playing', retry: false);
+
+  // --- Kotoba Connect (docs/kotoba-connect.md) ---
+
+  /// `GET /api/phone/remote`: the long-lived SSE stream of the desktop's
+  /// commands and now-playing. Rides one pool socket for as long as it is
+  /// open (the desktop dials a replacement idle socket, as for the inbox
+  /// long-poll). The desktop sends `: ping` about every 15 s; [idle] without
+  /// any bytes ends the stream with a [TimeoutException]. Cancelling the
+  /// subscription closes the socket. [onOpen] fires once the 200 arrives.
+  Stream<SseEvent> remoteEvents({
+    Duration idle = const Duration(seconds: 45),
+    void Function(String comment)? onComment,
+    void Function()? onOpen,
+    String? deviceName,
+  }) async* {
+    final name = deviceName?.trim();
+    final res = await _send(
+      'GET',
+      '/api/phone/remote',
+      query: name != null && name.isNotEmpty ? {'device_name': name} : null,
+      headers: {HttpHeaders.acceptHeader: 'text/event-stream'},
+      timeout: const Duration(seconds: 20),
+      retry: false,
+    );
+    if (res.statusCode != 200) {
+      final body = await _readBody(res, idle: const Duration(seconds: 5));
+      throw ApiException(res.statusCode, body);
+    }
+    onOpen?.call();
+    yield* SseParser.parse(res.timeout(idle), onComment: onComment);
+  }
+
+  /// `POST /api/desktop/command`: a command for the desktop's web player.
+  /// Throws [ApiException] / I/O errors; the caller shows a quiet message.
+  Future<void> postDesktopCommand(Map<String, Object?> command) => _json(
+    'POST',
+    '/api/desktop/command',
+    jsonBody: command,
+    retry: false,
+    timeout: const Duration(seconds: 8),
+  );
+
+  /// `GET /api/desktop/now-playing`: the desktop player's state (null: none).
+  Future<Map<String, dynamic>?> getDesktopNowPlaying() async {
+    final j = await _json(
+      'GET',
+      '/api/desktop/now-playing',
+      timeout: const Duration(seconds: 8),
+    );
+    return j is Map<String, dynamic> ? j : null;
   }
 
   /// Downloads `/api/exports/{id}/download` to [dest], resuming a leftover

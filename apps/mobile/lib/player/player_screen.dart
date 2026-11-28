@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app.dart';
+import '../connect/connect_ui.dart';
 import '../widgets/cover.dart';
 import '../widgets/error_state.dart';
 import '../theme/kotoba_theme.dart' show kotobaOverlayStyle;
@@ -87,6 +88,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 onPressed: () => Navigator.of(context).maybePop(),
               ),
               actions: [
+                const DevicesButton(),
                 PopupMenuButton<String>(
                   key: const Key('more'),
                   tooltip: 'More',

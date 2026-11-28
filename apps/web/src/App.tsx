@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useReaderStore } from "./store/reader";
+import { useAudioStore } from "./store/audio";
 import { docEventsUrl, globalEventsUrl, subscribeToEvents } from "./api/sse";
 import type {
   CoverReadyEvent,
@@ -37,21 +38,14 @@ import { PlayerBar } from "./components/PlayerBar";
 import { PlayerProvider, usePlayer } from "./player/PlayerContext";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { PhonePanel } from "./components/PhonePanel";
+import { NowPlayingBar, useNowPlaying } from "./components/NowPlayingBar";
+import { activeDevice, showPhoneBar, useConnectStore } from "./connect/connectStore";
+import { isActivePlaybackState } from "./player/playerRuntime";
 import { phoneBridge } from "./lib/desktop";
+import { navigateToDoc, parseDocIdFromHash } from "./lib/navigate";
 import { loadStoredSidebarTab, storeSidebarTab, type SidebarTab } from "./lib/sidebarTab";
 import "./settings.css";
 import "./generation.css";
-
-function parseDocIdFromHash(hash: string): string | null {
-  const m = hash.match(/^#\/doc\/([^/]+)$/);
-  return m ? decodeURIComponent(m[1]) : null;
-}
-
-function navigateToDoc(docId: string) {
-  // Same hash => no hashchange; re-clicking a stuck/errored book must retry.
-  if (parseDocIdFromHash(window.location.hash) === docId) void useReaderStore.getState().ensureOpen(docId);
-  window.location.hash = `#/doc/${encodeURIComponent(docId)}`;
-}
 
 /** The full player bar, docked at the bottom of the window (library and
  * reader alike) while a book is loaded (the `PlayerProvider` sits above both views). Publishes its
@@ -86,6 +80,54 @@ function LibraryPlayer({ docId, inReader, showRecenter }: { docId: string; inRea
           }}
         />
       )}
+    </div>
+  );
+}
+
+/** The "playing on your phone" strip, docked above the player bar (or at the
+ * bottom when no book is loaded here). Publishes its height as
+ * `--phone-bar-h` so the layout pads for it. */
+function PhoneNowPlaying({ compact }: { compact: boolean }) {
+  const received = useNowPlaying();
+  const player = usePlayer();
+  const desktopPlaying = useAudioStore((s) => isActivePlaybackState(s.playbackState));
+  const desktopLoaded = useReaderStore((s) => s.currentDoc !== null);
+  const phonePlaying = !!received && received.state.playing;
+  const phonePlayedAt = useConnectStore((s) => s.phonePlayedAt);
+  const desktopPlayedAt = useConnectStore((s) => s.desktopPlayedAt);
+  const devices = { desktopPlaying, phonePlaying, desktopLoaded, desktopPlayedAt, phonePlayedAt };
+  const ref = useRef<HTMLDivElement>(null);
+  const shown = received !== null && showPhoneBar(devices);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !shown) return;
+    const root = document.documentElement;
+    const publish = () => root.style.setProperty("--phone-bar-h", `${el.offsetHeight}px`);
+    publish();
+    root.classList.add("phone-bar-on");
+    const cleanup = () => {
+      root.classList.remove("phone-bar-on");
+      root.style.removeProperty("--phone-bar-h");
+    };
+    if (typeof ResizeObserver === "undefined") return cleanup;
+    const ro = new ResizeObserver(publish);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      cleanup();
+    };
+  }, [shown]);
+  if (!received || !shown) return null;
+  return (
+    <div className="now-playing-dock" ref={ref}>
+      <NowPlayingBar
+        received={received}
+        compact={compact}
+        onOpen={navigateToDoc}
+        onPlayHere={() => player.transferHere()}
+        onPickPhone={() => player.transferToPhone()}
+        current={activeDevice(devices)}
+      />
     </div>
   );
 }
@@ -449,6 +491,7 @@ export default function App() {
       {showLibraryPlayer && currentDocId && (
         <LibraryPlayer docId={currentDocId} inReader={!fullPage} showRecenter={listenMode === "read"} />
       )}
+      <PhoneNowPlaying compact={showLibraryPlayer} />
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
       {phoneOpen && <PhonePanel onClose={() => setPhoneOpen(false)} />}
     </div>

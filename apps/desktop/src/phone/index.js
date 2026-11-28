@@ -85,7 +85,20 @@ class PhoneService extends EventEmitter {
   }
 
   _emit(evt) {
+    // A phone that drops off is no longer "playing on another device".
+    if (evt && evt.type === "disconnected" && evt.deviceId) this._clearNowPlaying(evt.deviceId);
     this.emit("status", evt);
+  }
+
+  // Best effort: the api only clears it if this phone is the one that set it.
+  _clearNowPlaying(deviceId) {
+    try {
+      const req = this.httpRequest({ socketPath: this.apiSocket, method: "DELETE", path: "/api/phone/now-playing", headers: { host: "kotoba", authorization: `Bearer ${this.apiToken}`, "x-kotoba-device-id": deviceId, "accept-encoding": "identity" } });
+      req.setTimeout(5000, () => req.destroy());
+      req.on("error", () => {});
+      req.on("response", (res) => res.resume());
+      req.end();
+    } catch {}
   }
 
   get running() {

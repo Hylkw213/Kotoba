@@ -751,3 +751,63 @@ export interface GenerationState {
  * `GenerationPanel.tsx`). Aliased like `EngineStatusEvent` since the
  * payload IS the resting shape, not a bespoke event body. */
 export type GenerationQueueEvent = GenerationState;
+
+// ---- phone "now playing" (`/api/phone/now-playing`, SSE `now_playing`) ----
+
+/** What the phone companion is playing. The SSE event `now_playing` carries
+ * this, or `null` when nothing is loaded any more. */
+export interface NowPlaying {
+  doc_id: string | null;
+  export_id: string | null;
+  title: string | null;
+  chapter_title: string | null;
+  playing: boolean;
+  position_ms: number;
+  duration_ms: number | null;
+  speed: number;
+  sentence_id: string | null;
+  /** Offset into `sentence_id`'s chunk, same meaning as a saved position's
+   * `position_offset_s`. */
+  offset_s?: number | null;
+  updated_at: string;
+  device_name: string | null;
+}
+
+/** What the desktop web player reports about itself
+ * (`PUT /api/desktop/now-playing`); see docs/kotoba-connect.md. */
+export interface DesktopPlaybackState {
+  doc_id: string;
+  title: string | null;
+  chapter_title: string | null;
+  playing: boolean;
+  position_ms: number;
+  duration_ms: number | null;
+  speed: number;
+  sentence_id: string | null;
+  offset_s: number | null;
+}
+
+/** A command for a player (`POST /api/phone/command`, or the SSE
+ * `desktop_command` event the desktop receives). */
+export interface ConnectCommand {
+  id?: string;
+  action: "play" | "pause" | "toggle" | "seek" | "skip" | "chapter" | "speed" | "stop" | "open";
+  /** seek: absolute. */
+  position_ms?: number;
+  /** skip: relative, e.g. -15000 / +30000. */
+  delta_ms?: number;
+  /** chapter: previous / next. */
+  delta?: -1 | 1;
+  speed?: number;
+  /** open: load this book at this spot. */
+  doc_id?: string;
+  sentence_id?: string | null;
+  offset_s?: number | null;
+  autoplay?: boolean;
+}
+
+/** `GET /api/phone/remote-status` and SSE `phone_remote`. */
+export interface PhoneRemoteStatus {
+  connected: boolean;
+  device_name: string | null;
+}

@@ -4,6 +4,10 @@
 import type {
   AudioMode,
   Document,
+  NowPlaying,
+  ConnectCommand,
+  DesktopPlaybackState,
+  PhoneRemoteStatus,
   DocumentSettingsUpdate,
   DocumentText,
   ChunksResponse,
@@ -435,4 +439,35 @@ export function getStorageAudio(): Promise<StorageAudio> {
 /** 409 (ApiError.status) while the doc is playing. */
 export async function deleteDocAudio(docId: string): Promise<void> {
   await request<void>(`/api/docs/${encodeURIComponent(docId)}/audio`, { method: "DELETE" });
+}
+
+export function getPhoneNowPlaying(): Promise<NowPlaying | null> {
+  return request<NowPlaying | null>("/api/phone/now-playing");
+}
+
+export function getPhoneRemoteStatus(): Promise<PhoneRemoteStatus> {
+  return request<PhoneRemoteStatus>("/api/phone/remote-status");
+}
+
+/** Queues a command for the phone's player. 409 (`ApiError.status`) when no
+ * phone has the remote stream open. */
+export async function postPhoneCommand(command: ConnectCommand): Promise<void> {
+  await request<unknown>("/api/phone/command", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(command),
+  });
+}
+
+/** The desktop web player's own state, for the phone's remote. */
+export async function putDesktopNowPlaying(state: DesktopPlaybackState): Promise<void> {
+  await request<unknown>("/api/desktop/now-playing", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(state),
+  });
+}
+
+export async function deleteDesktopNowPlaying(opts?: { keepalive?: boolean }): Promise<void> {
+  await request<unknown>("/api/desktop/now-playing", { method: "DELETE", keepalive: opts?.keepalive });
 }
