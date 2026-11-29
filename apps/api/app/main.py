@@ -24,10 +24,10 @@ from starlette.middleware.gzip import GZipMiddleware
 
 from app.config import get_api_token, get_db_path, get_docs_dir, load_engine_configs
 from app.db import open_db
-from app.routers import audio, documents, engines, events, exports, library, phone, settings, storage
+from app.routers import audio, bookmarks, collections, documents, engines, events, exports, library, phone, settings, stats, storage
 from app.routers import generation as generation_router
 from app.security import LocalGuardMiddleware, warn_if_no_token
-from app.services import audio_retention, body_start, extraction, generation, library_sync, trash
+from app.services import audio_retention, body_start, book_details, extraction, generation, library_sync, trash
 from app.services import shutdown as shutdown_state
 from app.services import export as export_service
 from app.services.engines import EngineManager
@@ -100,6 +100,14 @@ async def lifespan(app: FastAPI):
     # already-stored source.pdf/source.epub -- see backfill_covers'
     # docstring for why this runs synchronously, before init_pool() below.
     await extraction.backfill_covers(app.state.db, get_docs_dir())
+
+    # One-off idempotent backfill of author / series metadata for books
+    # extracted before those columns existed (reads only the stored source
+    # file's metadata, no extraction).
+    try:
+        await book_details.backfill(app.state.db, get_docs_dir())
+    except Exception:
+        _log.warning("author/series metadata backfill failed", exc_info=True)
 
     # Idempotent repair of stored chunks: apostrophe lookalikes (U+02BC etc.)
     # between letters get U+2019, regnal numerals ("Henry VIII") are spelled
@@ -259,6 +267,9 @@ app.include_router(exports.router)
 app.include_router(storage.router)
 app.include_router(settings.router)
 app.include_router(library.router)
+app.include_router(bookmarks.router)
+app.include_router(collections.router)
+app.include_router(stats.router)
 app.include_router(generation_router.router)
 
 

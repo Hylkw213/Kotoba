@@ -5,10 +5,15 @@ import * as api from "../api/client";
 import type { Document, Engine, GenerationItem, GenerationState, SynthesisProgress } from "../api/types";
 import { formatRelativeDate } from "../lib/relativeDate";
 import { CoverThumb } from "./CoverThumb";
+import { EditDetailsDialog } from "./EditDetailsDialog";
+import { AddToCollectionDialog } from "./AddToCollectionDialog";
+import { sectionsFor, seriesLabel, type LibrarySort } from "../lib/libraryGrouping";
 import { useAudioStore } from "../store/audio";
 import {
   IconCheck,
   IconClose,
+  IconEdit,
+  IconFolder,
   IconEllipsis,
   IconMoveUp,
   IconPauseMini,
@@ -312,6 +317,7 @@ export function Library({
   emptyMessage = "No documents yet — upload a PDF or EPUB to get started.",
   header,
   heading,
+  sort = "recent",
 }: {
   currentDocId: string | null;
   onSelect: (docId: string) => void;
@@ -330,6 +336,9 @@ export function Library({
   /** A section heading ("All books") rendered above the cards, after
    * `header`, spanning every column. */
   heading?: string;
+  /** Ordering / grouping: "recent" keeps the API's newest-first order;
+   * "author" and "series" add section headers (`lib/libraryGrouping.ts`). */
+  sort?: LibrarySort;
 }) {
   const allDocuments = useReaderStore((s) => s.documents);
   const documents = filter ? allDocuments.filter(filter) : allDocuments;
@@ -354,6 +363,8 @@ export function Library({
   // Per-card hamburger menu (download/re-extract/mark finished/delete) --
   // at most one open at a time, closed on an outside click or Escape.
   const [openMenuDocId, setOpenMenuDocId] = useState<string | null>(null);
+  const [editingDocId, setEditingDocId] = useState<string | null>(null);
+  const [collectingDocId, setCollectingDocId] = useState<string | null>(null);
   const openMenuRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!openMenuDocId) return;
@@ -442,7 +453,15 @@ export function Library({
       <div className="library">
       {header && <div className="library-header">{header}</div>}
       {heading && <h2 className="section-heading library-heading">{heading}</h2>}
-      {sortForGrid(documents).map((doc) => {
+      {sectionsFor(sortForGrid(documents), sort).flatMap((section) => [
+        ...(section.heading != null
+          ? [
+              <h3 key={`h:${section.key}`} className="library-section-heading" data-section={section.heading}>
+                {section.heading}
+              </h3>,
+            ]
+          : []),
+        ...section.docs.map((doc) => {
         const queueItem = generationQueueItem(generation, doc.id);
         const download =
           doc.status === "ready" && isDownloadOptIn(doc, queueItem)
@@ -461,7 +480,7 @@ export function Library({
               onSelect(doc.id);
             }
           }}
-          title={doc.error ?? `${doc.title}\n${libraryItemMeta(doc, engines)}`}
+          title={doc.error ?? `${doc.title}${doc.author ? ` — ${doc.author}` : ""}\n${libraryItemMeta(doc, engines)}`}
         >
           <div className="library-item-cover-wrap">
             <CoverThumb src={api.docCoverUrl(doc.id, doc.cover_version)} hasCover={doc.has_cover} title={doc.title} />
@@ -597,6 +616,34 @@ export function Library({
                 <button
                   type="button"
                   className="library-item-menu-item"
+                  data-action="edit-details"
+                  onClick={() => {
+                    setOpenMenuDocId(null);
+                    setEditingDocId(doc.id);
+                  }}
+                >
+                  <span className="library-item-menu-item-icon" aria-hidden="true">
+                    <IconEdit />
+                  </span>
+                  Edit details
+                </button>
+                <button
+                  type="button"
+                  className="library-item-menu-item"
+                  data-action="add-to-collection"
+                  onClick={() => {
+                    setOpenMenuDocId(null);
+                    setCollectingDocId(doc.id);
+                  }}
+                >
+                  <span className="library-item-menu-item-icon" aria-hidden="true">
+                    <IconFolder />
+                  </span>
+                  Add to collection…
+                </button>
+                <button
+                  type="button"
+                  className="library-item-menu-item"
                   data-action="reextract"
                   disabled={doc.status === "extracting"}
                   onClick={() => {
@@ -666,12 +713,26 @@ export function Library({
           </div>
           <div className="library-item-info">
             <span className="library-item-title">{doc.title}</span>
+            {seriesLabel(doc) && <span className="library-item-series">{seriesLabel(doc)}</span>}
             {cardMeta(doc, download, waitingPositionById.get(doc.id), waitingCount)}
           </div>
         </div>
         );
-      })}
+        }),
+      ])}
       </div>
+      {editingDocId != null && documents.find((d) => d.id === editingDocId) && (
+        <EditDetailsDialog
+          doc={documents.find((d) => d.id === editingDocId)!}
+          onClose={() => setEditingDocId(null)}
+        />
+      )}
+      {collectingDocId != null && allDocuments.find((d) => d.id === collectingDocId) && (
+        <AddToCollectionDialog
+          doc={allDocuments.find((d) => d.id === collectingDocId)!}
+          onClose={() => setCollectingDocId(null)}
+        />
+      )}
     </>
   );
 }

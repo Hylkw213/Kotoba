@@ -1,6 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../app.dart';
+import '../player/logic/listening_session.dart';
+import '../state/listening_repository.dart';
 import '../protocol/kotoba_api.dart';
 import '../app_info.dart';
 import '../widgets/connection_banner.dart';
@@ -99,7 +103,17 @@ class SettingsScreen extends StatelessWidget {
                 ],
               ),
               const _Section('Listening'),
-              _Group(children: [StartAtBodyTile(app: app)]),
+              _Group(
+                children: [
+                  StartAtBodyTile(app: app),
+                  AutoRewindTile(app: app),
+                  SkipIntervalTile(app: app, forward: false),
+                  SkipIntervalTile(app: app, forward: true),
+                  ShakeToExtendTile(app: app),
+                  if (deps.player?.listening != null)
+                    ListeningStatsTile(repository: deps.player!.listening!),
+                ],
+              ),
               const _Section('Storage'),
               _Group(
                 children: [
@@ -234,12 +248,7 @@ class SettingsScreen extends StatelessWidget {
 /// "Start books at the first chapter": the desktop's `start_at_body` setting,
 /// read while connected and written back on toggle.
 class StartAtBodyTile extends StatefulWidget {
-  const StartAtBodyTile({
-    super.key,
-    required this.app,
-    this.load,
-    this.save,
-  });
+  const StartAtBodyTile({super.key, required this.app, this.load, this.save});
   final AppState app;
 
   /// Test seams; default to the connected desktop's api.
@@ -304,7 +313,9 @@ class _StartAtBodyTileState extends State<StartAtBodyTile> {
       if (mounted) {
         setState(() => _value = old);
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(content: Text("Couldn't change this on your computer")),
+          const SnackBar(
+            content: Text("Couldn't change this on your computer"),
+          ),
         );
       }
     } finally {
@@ -329,6 +340,222 @@ class _StartAtBodyTileState extends State<StartAtBodyTile> {
           ),
           value: _value ?? true,
           onChanged: on ? _toggle : null,
+        );
+      },
+    );
+  }
+}
+
+/// "Shake to extend": while a sleep timer runs, shaking the phone resets it.
+/// Phone-only (local prefs, never synced to the desktop), so it works offline.
+class ShakeToExtendTile extends StatelessWidget {
+  const ShakeToExtendTile({super.key, required this.app});
+  final AppState app;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: app,
+      builder: (context, _) => SwitchListTile(
+        key: const Key('shake-to-extend'),
+        title: const Text('Shake to extend'),
+        subtitle: const Text(
+          'While a sleep timer runs, shake the phone to start it over.',
+        ),
+        value: app.shakeToExtend,
+        onChanged: (v) => unawaited(app.setShakeToExtend(v)),
+      ),
+    );
+  }
+}
+
+/// "Rewind a little when resuming": the desktop's `auto_rewind` setting. The
+/// value is cached on the phone ([AppState.autoRewind]) so it applies, and is
+/// shown, offline; changing it needs the desktop (it is global).
+class AutoRewindTile extends StatefulWidget {
+  const AutoRewindTile({super.key, required this.app, this.save});
+  final AppState app;
+
+  /// Test seam; defaults to [AppState.setAutoRewind].
+  final Future<void> Function(bool)? save;
+
+  @override
+  State<AutoRewindTile> createState() => _AutoRewindTileState();
+}
+
+class _AutoRewindTileState extends State<AutoRewindTile> {
+  bool _saving = false;
+
+  Future<void> _toggle(bool v) async {
+    setState(() => _saving = true);
+    try {
+      await (widget.save ?? widget.app.setAutoRewind)(v);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(
+            content: Text("Couldn't change this on your computer"),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.app,
+      builder: (context, _) {
+        final on = widget.app.isConnected && !_saving;
+        return SwitchListTile(
+          key: const Key('auto-rewind'),
+          title: const Text('Rewind a little when resuming'),
+          subtitle: Text(
+            widget.app.isConnected
+                ? 'After a pause, jump back to the start of the sentence a '
+                      'few seconds earlier. Synced with your computer.'
+                : 'Connect to your computer to change this',
+          ),
+          value: widget.app.autoRewind,
+          onChanged: on ? _toggle : null,
+        );
+      },
+    );
+  }
+}
+
+/// "Skip back" / "Skip forward": the desktop's `skip_back_s` / `skip_forward_s`
+/// (10, 15, 30, 45 or 60 s). Cached on the phone ([AppState.skipBackS] /
+/// [AppState.skipForwardS]) so they apply, and are shown, offline; changing
+/// them needs the desktop (they are global).
+class SkipIntervalTile extends StatefulWidget {
+  const SkipIntervalTile({
+    super.key,
+    required this.app,
+    required this.forward,
+    this.save,
+  });
+  final AppState app;
+  final bool forward;
+
+  /// Test seam; defaults to [AppState.setSkipBackS] / [AppState.setSkipForwardS].
+  final Future<void> Function(int)? save;
+
+  static const options = [10, 15, 30, 45, 60];
+
+  @override
+  State<SkipIntervalTile> createState() => _SkipIntervalTileState();
+}
+
+class _SkipIntervalTileState extends State<SkipIntervalTile> {
+  bool _saving = false;
+
+  Future<void> _pick(int? v) async {
+    if (v == null) return;
+    setState(() => _saving = true);
+    try {
+      await (widget.save ??
+          (widget.forward
+              ? widget.app.setSkipForwardS
+              : widget.app.setSkipBackS))(v);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(
+            content: Text("Couldn't change this on your computer"),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.app,
+      builder: (context, _) {
+        final on = widget.app.isConnected && !_saving;
+        final value = widget.forward
+            ? widget.app.skipForwardS
+            : widget.app.skipBackS;
+        return ListTile(
+          title: Text(widget.forward ? 'Skip forward' : 'Skip back'),
+          subtitle: widget.app.isConnected
+              ? null
+              : const Text('Connect to your computer to change this'),
+          trailing: DropdownButton<int>(
+            key: Key(widget.forward ? 'skip-forward-pick' : 'skip-back-pick'),
+            value: SkipIntervalTile.options.contains(value) ? value : null,
+            onChanged: on ? _pick : null,
+            items: [
+              for (final s in SkipIntervalTile.options)
+                DropdownMenuItem(value: s, child: Text('$s seconds')),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Today / this week of listening on this phone, with a button that clears
+/// it (item 9 of the listening-features plan). Sessions sync to the desktop's
+/// Stats page; clearing here only forgets this phone's copy.
+class ListeningStatsTile extends StatelessWidget {
+  const ListeningStatsTile({super.key, required this.repository});
+  final ListeningRepository repository;
+
+  Future<void> _clear(BuildContext context) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Clear listening history?'),
+        content: const Text(
+          'This forgets the listening time kept on this phone. '
+          'Your computer keeps its own history.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            key: const Key('listening-clear-confirm'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Clear'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) await repository.clear();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: repository,
+      builder: (context, _) {
+        final s = repository.summary;
+        return ListTile(
+          key: const Key('listening-stats'),
+          title: const Text('Listened on this phone'),
+          subtitle: Text(
+            s.isEmpty
+                ? 'Nothing yet this week'
+                : 'Today ${formatListening(s.todayS)} · '
+                      'Last 7 days ${formatListening(s.weekS)}',
+          ),
+          trailing: s.isEmpty && !repository.hasPending
+              ? null
+              : TextButton(
+                  key: const Key('listening-clear'),
+                  onPressed: () => _clear(context),
+                  child: const Text('Clear'),
+                ),
         );
       },
     );

@@ -5,18 +5,17 @@ import 'package:flutter/material.dart';
 import '../app.dart';
 import '../player/logic/timeline_map.dart' show formatHms;
 import '../widgets/cover.dart';
+import '../player/logic/speed.dart';
 import 'connect_service.dart';
 
-/// The desktop player supports 0.8-3.0 in 0.1 steps.
-const _remoteMinSpeed = 0.8;
-const _remoteMaxSpeed = 3.0;
+/// The desktop player supports the same 0.5-3.5 range; the remote buttons
+/// move 0.1 per tap like the desktop's arrow keys.
+const _remoteMinSpeed = speedMin;
+const _remoteMaxSpeed = speedMax;
 
-String _speedText(double s) => '${s.toStringAsFixed(1)}\u00d7';
+String _speedText(double s) => speedMultiplierText(s);
 
-double _stepSpeed(double s, int dir) {
-  final tenths = (s * 10).round() + dir;
-  return (tenths.clamp(8, 30)) / 10.0;
-}
+double _stepSpeed(double s, int dir) => snapSpeed(s + dir * 0.1);
 
 /// Rebuilds [builder] about once a second while mounted (interpolated
 /// progress). Only built while the desktop session is shown.

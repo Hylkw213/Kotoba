@@ -29,6 +29,7 @@ import {
   type SkipPrefs,
 } from "./textIndex";
 import type { HighlightChunkInfo } from "./Highlighter";
+import type { ResumeState } from "./autoRewind";
 
 export interface PlayerRuntime {
   engine: MediaElementEngine | null;
@@ -47,6 +48,8 @@ export interface PlayerRuntime {
    * field: nothing renders differently off it, it only gates whether
    * natural playback may call `setCurrentChapter`. */
   browsingChapter: boolean;
+  /** Pause/seek bookkeeping for auto-rewind on resume -- see `autoRewind.ts`. */
+  resume: ResumeState;
 }
 
 export function createPlayerRuntime(): PlayerRuntime {
@@ -61,6 +64,7 @@ export function createPlayerRuntime(): PlayerRuntime {
     lastSettingsKey: null,
     lastPlayheadChunk: null,
     browsingChapter: false,
+    resume: { kind: "new" },
   };
 }
 

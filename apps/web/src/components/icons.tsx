@@ -345,6 +345,15 @@ export function IconNavPhone({ className }: IconProps): React.ReactElement {
   );
 }
 
+/** Three bars (Stats). */
+export function IconNavStats({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <path d="M3 13.5v-4M8 13.5v-9M13 13.5v-6M2 13.5h12" />
+    </Svg16>
+  );
+}
+
 export function IconNavTrash({ className }: IconProps): React.ReactElement {
   return (
     <Svg16 className={className}>
@@ -471,6 +480,14 @@ export function IconRefresh({ className }: IconProps): React.ReactElement {
   return (
     <Svg16 className={className}>
       <path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5v3h-3" />
+    </Svg16>
+  );
+}
+
+export function IconEdit({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <path d="M10.5 3.5l2 2L6 12l-3 1 1-3 6.5-6.5z" />
     </Svg16>
   );
 }

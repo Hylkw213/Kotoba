@@ -47,6 +47,9 @@ def _row_to_settings(row: aiosqlite.Row) -> Settings:
         keep_synthesized_audio=bool(row["keep_synthesized_audio"]),
         audio_retention_days=row["audio_retention_days"],
         start_at_body=bool(row["start_at_body"]),
+        auto_rewind=bool(row["auto_rewind"]),
+        skip_back_s=row["skip_back_s"],
+        skip_forward_s=row["skip_forward_s"],
     )
 
 
@@ -115,15 +118,18 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         "keep_synthesized_audio",
         "audio_retention_days",
         "start_at_body",
+        "auto_rewind",
+        "skip_back_s",
+        "skip_forward_s",
     ):
         value = getattr(update, name)
         if value is not None:
             fields[name] = int(value) if isinstance(value, bool) else value
     if update.default_speed is not None:
-        # Range (0.5-3.0) validated by SettingsUpdate's Field constraint
-        # (422 outside it); quantized to 0.1 here -- same rounding
+        # Range (0.5-3.5) validated by SettingsUpdate's Field constraint
+        # (422 outside it); quantized to 0.05 here -- same rounding
         # `update_document_settings` applies to a document's own speed.
-        fields["default_speed"] = round(update.default_speed, 1)
+        fields["default_speed"] = round(update.default_speed * 20) / 20
 
     if update.library_folder_path is not None:
         # Unlike every other field above, `None` isn't "leave unchanged"

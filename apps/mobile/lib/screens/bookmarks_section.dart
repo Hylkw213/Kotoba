@@ -1,0 +1,129 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../app.dart';
+import '../player/player_entry.dart';
+import '../protocol/bookmark.dart';
+import '../protocol/models.dart';
+import '../state/bookmark_repository.dart';
+import '../widgets/bookmark_note_sheet.dart';
+
+/// The book screen's list of bookmarks and notes: tap one to play from there.
+/// Reads the phone's own copy, so it shows (and edits) offline too.
+class BookmarksSection extends StatelessWidget {
+  const BookmarksSection({super.key, required this.doc});
+  final DocSummary doc;
+
+  @override
+  Widget build(BuildContext context) {
+    final repo = Deps.of(context).player?.bookmarks;
+    if (repo == null) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: repo,
+      builder: (context, _) {
+        final items = repo.forDoc(doc.id);
+        if (items.isEmpty) return const SizedBox.shrink();
+        final theme = Theme.of(context);
+        return Column(
+          key: const Key('bookmarks-section'),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 20),
+            Text('Bookmarks', style: theme.textTheme.titleMedium),
+            for (final b in items)
+              _BookmarkTile(
+                bookmark: b,
+                onTap: () => jumpToBookmark(context, b),
+                onEdit: () => showBookmarkNoteSheet(context, repo, b),
+                onDelete: () => _delete(context, repo, b),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  void _delete(BuildContext context, BookmarkRepository repo, PhoneBookmark b) {
+    repo.remove(b.id);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(const SnackBar(content: Text('Bookmark deleted')));
+  }
+}
+
+class _BookmarkTile extends StatelessWidget {
+  const _BookmarkTile({
+    required this.bookmark,
+    required this.onTap,
+    required this.onEdit,
+    required this.onDelete,
+  });
+  final PhoneBookmark bookmark;
+  final VoidCallback onTap, onEdit, onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final b = bookmark;
+    final theme = Theme.of(context);
+    final sub = [
+      if (b.lost) "Can't find this passage",
+      if (!b.lost && (b.chapterTitle ?? '').isNotEmpty) b.chapterTitle!,
+    ].join(' · ');
+    return ListTile(
+      key: Key('bookmark-${b.id}'),
+      contentPadding: EdgeInsets.zero,
+      leading: const Icon(Icons.bookmark_rounded),
+      title: Text(
+        b.quote.isEmpty ? 'Bookmark' : b.quote,
+        maxLines: 3,
+        overflow: TextOverflow.ellipsis,
+      ),
+      subtitle: (b.hasNote || sub.isNotEmpty)
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (b.hasNote)
+                  Text(
+                    b.note!,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                if (sub.isNotEmpty) Text(sub),
+              ],
+            )
+          : null,
+      onTap: b.lost ? null : onTap,
+      trailing: PopupMenuButton<String>(
+        key: Key('bookmark-menu-${b.id}'),
+        onSelected: (v) => v == 'edit' ? onEdit() : onDelete(),
+        itemBuilder: (_) => const [
+          PopupMenuItem(value: 'edit', child: Text('Edit note')),
+          PopupMenuItem(value: 'delete', child: Text('Delete')),
+        ],
+      ),
+    );
+  }
+}
+
+/// Plays [b]'s book from the bookmark: opens it (a saved copy first, else
+/// streaming), seeks to the sentence and starts, then shows the player.
+Future<void> jumpToBookmark(BuildContext context, PhoneBookmark b) async {
+  final host = Deps.of(context).player;
+  if (host == null) return;
+  final messenger = ScaffoldMessenger.of(context);
+  var c = host.current;
+  if (c == null || c.download.docId != b.docId) c = await host.openDoc(b.docId);
+  if (c == null || c.error != null) {
+    messenger.showSnackBar(
+      const SnackBar(content: Text('Could not open this book')),
+    );
+    return;
+  }
+  final ms = c.map?.msForSentenceOrNext(b.sentenceId, b.offsetS);
+  if (ms != null) await c.seekTo(ms);
+  unawaited(c.play());
+  if (!context.mounted) return;
+  await showPlayer(context, c);
+}

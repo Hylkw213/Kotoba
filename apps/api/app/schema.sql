@@ -108,6 +108,11 @@ CREATE TABLE IF NOT EXISTS documents (
     -- only another explicit toggle changes it. See app/db.py's
     -- SCHEMA_VERSION 10 migration.
     finished INTEGER NOT NULL DEFAULT 0,
+    -- When the book was finished: set when `finished` flips on or playback
+    -- reaches the end (a listening session with `reached_end`), cleared when
+    -- `finished` flips off or the listening history is cleared. NULL = not
+    -- finished. Feeds "books finished" in /api/stats (schema v27).
+    finished_at TEXT,
     -- NULL = active. Set to "now" (UTC isoformat, like every other
     -- timestamp column here) by `DELETE /api/docs/{id}` instead of
     -- actually removing the row -- the document disappears from every
@@ -147,7 +152,25 @@ CREATE TABLE IF NOT EXISTS documents (
     -- for app/services/audio_retention.py's auto-cleanup. NULL = no audio
     -- (or not yet backfilled at startup). See db.py's SCHEMA_VERSION 19
     -- migration and docs/audio-retention-plan.md.
-    audio_last_used_at TEXT
+    audio_last_used_at TEXT,
+    -- Bibliographic metadata read from the source file (textpipe.metadata):
+    -- author(s) joined with ", ", series name and index within it. The
+    -- *_override columns hold the user's manual edits ("Edit details"); a
+    -- re-extract rewrites only the detected columns, so a fix survives.
+    -- An override of '' (series_index_override: -1) means "cleared on
+    -- purpose" and beats a detected value. NULL override = use detected.
+    -- `title` itself stays the displayed title; `title_override` just stops
+    -- a re-extract from replacing a hand-edited one.
+    -- `metadata_version` NULL = the one-off backfill from the stored source
+    -- file hasn't run yet (see extraction.backfill_metadata).
+    author TEXT,
+    series TEXT,
+    series_index REAL,
+    title_override TEXT,
+    author_override TEXT,
+    series_override TEXT,
+    series_index_override REAL,
+    metadata_version INTEGER
 );
 
 -- Per-(engine, voice, speed) synthesis status for each chunk. Unused until
@@ -260,7 +283,74 @@ CREATE TABLE IF NOT EXISTS settings (
     keep_synthesized_audio INTEGER NOT NULL DEFAULT 0,
     audio_retention_days INTEGER NOT NULL DEFAULT 7,
     -- GLOBAL: 1 = books start at their first chapter (documents.body_start_*).
-    start_at_body INTEGER NOT NULL DEFAULT 1
+    start_at_body INTEGER NOT NULL DEFAULT 1,
+    -- GLOBAL: 1 = playback resumes a few seconds back (apps' auto-rewind).
+    auto_rewind INTEGER NOT NULL DEFAULT 1,
+    -- GLOBAL: skip back / forward button seconds (10/15/30/45/60).
+    skip_back_s INTEGER NOT NULL DEFAULT 15,
+    skip_forward_s INTEGER NOT NULL DEFAULT 30
 );
 
 INSERT OR IGNORE INTO settings (id) VALUES (1);
+
+-- "Bookmarks and notes" (listening-features-plan item 6). Ids are created on
+-- the client (the phone works offline). `sentence_id` is positional, so a
+-- re-extract re-anchors each bookmark by `quote`/`context_hash`
+-- (services/bookmarks.py); `lost` = "can't find this passage" after that.
+-- Deletes are soft (`deleted_at`) so the phone's sync sees them.
+CREATE TABLE IF NOT EXISTS bookmarks (
+    id TEXT PRIMARY KEY,
+    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    sentence_id TEXT NOT NULL,
+    offset_s REAL NOT NULL DEFAULT 0,
+    end_sentence_id TEXT,          -- optional range end; NULL = a point
+    quote TEXT NOT NULL,           -- the sentence text(s) at creation time
+    context_hash TEXT NOT NULL,    -- hash of quote + the next sentence
+    chapter_title TEXT,
+    note TEXT,
+    lost INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,      -- client-supplied; last-write-wins only
+    deleted_at TEXT,
+    synced_at TEXT                 -- SERVER clock of the last write; the sync cursor
+);
+CREATE INDEX IF NOT EXISTS idx_bookmarks_doc ON bookmarks (document_id, deleted_at);
+CREATE INDEX IF NOT EXISTS idx_bookmarks_updated ON bookmarks (updated_at);
+CREATE INDEX IF NOT EXISTS idx_bookmarks_synced ON bookmarks (synced_at);
+
+-- "Collections" (listening-features-plan item 7). A book can be in any
+-- number of collections. Trashing a book keeps its rows (the listing
+-- filters on documents.deleted_at); a restore brings it back.
+CREATE TABLE IF NOT EXISTS collections (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS collection_items (
+    collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    added_at TEXT NOT NULL,
+    PRIMARY KEY (collection_id, document_id)
+);
+CREATE INDEX IF NOT EXISTS idx_collection_items_doc ON collection_items (document_id);
+
+-- "Listening stats" (listening-features-plan item 9). One row per listening
+-- session (not per tick); `id` is a client uuid so a resync upserts instead of
+-- double counting. `listened_s` is wall-clock playing time, `content_s` the
+-- book time covered (1 h at 2x = 2 h). `device` is 'desktop' or
+-- 'phone:<pair id>'. Sessions outlive nothing: deleting the book cascades.
+CREATE TABLE IF NOT EXISTS listening_sessions (
+    id TEXT PRIMARY KEY,
+    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    device TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    ended_at TEXT NOT NULL,
+    listened_s REAL NOT NULL DEFAULT 0,
+    content_s REAL NOT NULL DEFAULT 0,
+    start_sentence_id TEXT,
+    end_sentence_id TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_listening_sessions_started ON listening_sessions (started_at);
+CREATE INDEX IF NOT EXISTS idx_listening_sessions_doc ON listening_sessions (document_id);

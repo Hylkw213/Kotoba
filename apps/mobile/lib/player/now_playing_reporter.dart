@@ -68,6 +68,7 @@ class NowPlayingReporter {
 
   /// The connected api, or null when offline.
   final KotobaApi? Function() api;
+
   /// The phone's current name, sent with every report so the desktop shows it
   /// even when it paired under an older one.
   final String? Function()? deviceName;

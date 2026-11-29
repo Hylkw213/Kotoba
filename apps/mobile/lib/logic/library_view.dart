@@ -6,11 +6,54 @@ import 'history.dart';
 enum LibrarySort {
   recent('Recent'),
   title('Title'),
-  progress('Progress');
+  progress('Progress'),
+  author('Author'),
+  series('Series');
 
   const LibrarySort(this.label);
   final String label;
 }
+
+/// The library's shelf filter: `null` = all books, a smart shelf key, or
+/// `c:<collection id>`. Smart shelves are derived, not stored (same rules as
+/// the desktop).
+const shelfInProgress = 'in-progress';
+const shelfFinished = 'finished';
+const shelfNotStarted = 'not-started';
+
+const smartShelves = <(String, String)>[
+  (shelfInProgress, 'In progress'),
+  (shelfFinished, 'Finished'),
+  (shelfNotStarted, 'Not started'),
+];
+
+String collectionShelf(String id) => 'c:$id';
+
+bool inShelf(DocSummary d, String? shelf) {
+  if (shelf == null) return true;
+  final started =
+      (d.readingProgress ?? 0) > 0 ||
+      (d.readingProgress == null && d.positionSentenceId != null);
+  switch (shelf) {
+    case shelfInProgress:
+      return started && !isFinished(d);
+    case shelfFinished:
+      return isFinished(d);
+    case shelfNotStarted:
+      return !started && !isFinished(d);
+    default:
+      return shelf.startsWith('c:') &&
+          d.collectionIds.contains(shelf.substring(2));
+  }
+}
+
+List<DocSummary> filterShelf(List<DocSummary> docs, String? shelf) =>
+    shelf == null
+    ? docs
+    : [
+        for (final d in docs)
+          if (inShelf(d, shelf)) d,
+      ];
 
 /// Books whose title or file name contains every word of [query].
 List<DocSummary> filterDocs(List<DocSummary> docs, String query) {
@@ -25,7 +68,9 @@ List<DocSummary> filterDocs(List<DocSummary> docs, String query) {
       if (words.every(
         (w) =>
             d.title.toLowerCase().contains(w) ||
-            d.filename.toLowerCase().contains(w),
+            d.filename.toLowerCase().contains(w) ||
+            (d.author ?? '').toLowerCase().contains(w) ||
+            (d.series ?? '').toLowerCase().contains(w),
       ))
         d,
   ];
@@ -89,5 +134,83 @@ List<DocSummary> sortDocs(
         return pos[a.id]!.compareTo(pos[b.id]!);
       });
       return [...l, ...rest];
+    case LibrarySort.author:
+    case LibrarySort.series:
+      // The grouped sorts: flattened order here, headers via [groupDocs].
+      return [for (final s in groupDocs(docs, sort)) ...s.docs];
   }
+}
+
+/// "Book 2 of Saga" (null without a series; just the series when the
+/// book has no number).
+String? seriesLabel(DocSummary d) {
+  final s = d.series;
+  if (s == null || s.isEmpty) return null;
+  final i = d.seriesIndex;
+  if (i == null) return s;
+  final n = i == i.roundToDouble() ? i.toInt().toString() : i.toString();
+  return 'Book $n of $s';
+}
+
+const unknownAuthor = 'Unknown author';
+const noSeries = 'Not in a series';
+
+class DocGroup {
+  const DocGroup(this.heading, this.docs);
+  final String heading;
+  final List<DocSummary> docs;
+}
+
+int _cmp(String a, String b) => a.toLowerCase().compareTo(b.toLowerCase());
+
+int _bySeriesOrder(DocSummary a, DocSummary b) {
+  final ai = a.seriesIndex ?? double.infinity;
+  final bi = b.seriesIndex ?? double.infinity;
+  if (ai != bi) return ai < bi ? -1 : 1;
+  return _cmp(a.title, b.title);
+}
+
+int _byAuthorOrder(DocSummary a, DocSummary b) {
+  final sa = a.series != null && a.series!.isNotEmpty;
+  final sb = b.series != null && b.series!.isNotEmpty;
+  if (sa != sb) return sa ? -1 : 1;
+  if (sa) {
+    final c = _cmp(a.series!, b.series!);
+    if (c != 0) return c;
+    return _bySeriesOrder(a, b);
+  }
+  return _cmp(a.title, b.title);
+}
+
+/// Sections for the author / series sorts: by author (then series, then
+/// number) or by series (then number). Books with no author / series go in a
+/// last section; books still being prepared go there too, after the rest.
+List<DocGroup> groupDocs(List<DocSummary> docs, LibrarySort sort) {
+  final byAuthor = sort == LibrarySort.author;
+  String? keyOf(DocSummary d) {
+    final v = byAuthor ? d.author : d.series;
+    return (v == null || v.trim().isEmpty) ? null : v.trim();
+  }
+
+  final groups = <String, List<DocSummary>>{};
+  final unknown = <DocSummary>[];
+  for (final d in docs) {
+    final k = keyOf(d);
+    if (k == null) {
+      unknown.add(d);
+    } else {
+      (groups[k] ??= []).add(d);
+    }
+  }
+  final order = byAuthor ? _byAuthorOrder : _bySeriesOrder;
+  final keys = groups.keys.toList()..sort(_cmp);
+  return [
+    for (final k in keys) DocGroup(k, groups[k]!..sort(order)),
+    if (unknown.isNotEmpty)
+      DocGroup(
+        byAuthor ? unknownAuthor : noSeries,
+        unknown
+          ..sort(byAuthor ? _byAuthorOrder : (a, b) => _cmp(a.title, b.title)),
+      ),
+  ];
 }

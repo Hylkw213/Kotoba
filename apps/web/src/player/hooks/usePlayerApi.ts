@@ -8,9 +8,10 @@ import { decodedChunks, useAudioStore } from "../../store/audio";
 import { useReaderStore } from "../../store/reader";
 import type { PlayerApi } from "../PlayerContext";
 import { browseChapter, recenter } from "../chapterSync";
-import { chapterNav, pause, play, seekRelativeSentence, seekToSentence, toggle } from "../playerActions";
+import { chapterNav, pause, play, seekRelativeSentence, seekToSentence, skipByInterval, toggle } from "../playerActions";
 import { getBlockMap, getSkipPrefs, type PlayerRuntime } from "../playerRuntime";
 import { isBlockSkipped } from "../textIndex";
+import { bookmarkCurrentSpot } from "../bookmarkActions";
 import { transferHere, transferToPhone } from "../../connect/transfer";
 
 type PlayerMethods = Omit<PlayerApi, "isReady" | "volume">;
@@ -22,6 +23,8 @@ function createPlayerMethods(rt: PlayerRuntime): PlayerMethods {
     toggle: () => toggle(rt),
     seekToSentence: (id, charOffset) => seekToSentence(rt, id, charOffset),
     seekRelativeSentence: (dir) => seekRelativeSentence(rt, dir),
+    skip: (dir) => skipByInterval(rt, dir),
+    bookmarkHere: () => void bookmarkCurrentSpot(rt),
     nextChapter: () => chapterNav(rt, 1),
     prevChapter: () => chapterNav(rt, -1),
     browseChapter: (id) => browseChapter(rt, id),
@@ -43,6 +46,10 @@ function createPlayerMethods(rt: PlayerRuntime): PlayerMethods {
       // The store clamps and persists; the engine just follows it.
       useAudioStore.getState().setVolume(v);
       rt.engine?.setGain(useAudioStore.getState().volume);
+    },
+    setFadeGain: (m) => {
+      // Engine only (the store keeps the user's real volume).
+      rt.engine?.setGain(useAudioStore.getState().volume * Math.min(1, Math.max(0, m)));
     },
   };
 }

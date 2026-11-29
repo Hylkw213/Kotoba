@@ -11,9 +11,12 @@ import { syncChapterForChunk, playingChunkChapterId } from "./chapterSync";
 import { ensurePrefetcherForSettings } from "./hooks/usePrefetch";
 import { persistPositionNow } from "./hooks/usePositionPersistence";
 import {
+  defaultStartChunk,
+  getBlockMap,
   getChunks,
   getDoc,
   getSentenceMap,
+  getSkipPrefs,
   getText,
   isActivePlaybackState,
   isChunkSkipped,
@@ -23,7 +26,21 @@ import { walkSeekOffset } from "./playbackMath";
 import { audioUrl } from "../api/client";
 import type { Chunk, WordTiming } from "../api/types";
 import { matchWordAtOffset } from "./wordMatch";
-import { chunkForSentence, offsetForSentenceInChunk, orderedSentenceIds } from "./textIndex";
+import {
+  chapterIdForChunk,
+  chunkForSentence,
+  offsetForSentenceInChunk,
+  orderedSentenceIds,
+} from "./textIndex";
+import { skipBackS, skipForwardS } from "./skipIntervals";
+import { applyRewind, rewindForResume, snapToSentenceStart } from "./autoRewind";
+
+/** A seek, skip or position change by the user cancels a pending
+ * auto-rewind (they chose a spot). Leaves "playing" alone: the next pause
+ * records its own time. */
+function markMoved(rt: PlayerRuntime): void {
+  if (rt.resume?.kind !== "playing") rt.resume = { kind: "moved" };
+}
 
 /** Latest-click-wins token: bumped by every `seekToSentence`, so the result
  * of an earlier in-flight timings fetch is discarded. */
@@ -74,6 +91,7 @@ export function seekToSentence(
 ): void {
   const sentenceChunk = chunkForSentence(getChunks(), sentenceId);
   if (!sentenceChunk || !rt.engine) return;
+  markMoved(rt);
   const clickChunk = charOffset !== undefined ? chunkAtOffset(getChunks(), charOffset) : undefined;
   const chunk = clickChunk ?? sentenceChunk;
   const token = ++seekToken;
@@ -98,6 +116,7 @@ function performSeek(
   keepPaused = false,
 ): void {
   if (!rt.engine) return;
+  markMoved(rt);
   rt.browsingChapter = nextBrowsingState(rt.browsingChapter, { type: "explicitNav" });
   syncChapterForChunk(rt, chunk.id);
   const wasActive = isActivePlaybackState(rt.engine.getState());
@@ -187,6 +206,7 @@ export function seekByOffset(rt: PlayerRuntime, deltaS: number): void {
   if (!result) return;
   const targetChunk = chunks.find((c) => c.id === result.chunkId);
   if (!targetChunk) return;
+  markMoved(rt);
   rt.browsingChapter = nextBrowsingState(rt.browsingChapter, { type: "explicitNav" });
   syncChapterForChunk(rt, targetChunk.id);
   const wasActive = isActivePlaybackState(engine.getState());
@@ -195,6 +215,14 @@ export function seekByOffset(rt: PlayerRuntime, deltaS: number): void {
   engine.seekToChunk(targetChunk.id, result.offsetS);
   rt.prefetcher?.setPlayhead(targetChunk.id);
   if (!wasActive) engine.play();
+}
+
+/** The skip back / forward button, J/L keys and Media Session default:
+ * `seekByOffset` by the CURRENT `skip_back_s` / `skip_forward_s` setting
+ * (read at call time, so a settings change applies without reopening). */
+export function skipByInterval(rt: PlayerRuntime, dir: 1 | -1): void {
+  const settings = useReaderStore.getState().settings;
+  seekByOffset(rt, dir < 0 ? -skipBackS(settings) : skipForwardS(settings));
 }
 
 /** Shift+ArrowLeft/Right (also the sidebar's implicit prev/next). Relative
@@ -230,10 +258,60 @@ export async function play(rt: PlayerRuntime): Promise<void> {
     const fresh = useReaderStore.getState().currentDoc;
     if (fresh) ensurePrefetcherForSettings(rt, fresh);
   }
+  maybeAutoRewind(rt);
+  rt.resume = { kind: "playing" };
   rt.engine?.play();
 }
 
+/** Auto-rewind on resume (`autoRewind.ts`): called right before `play()`,
+ * while the engine is still paused, so the seek lands silently. Does nothing
+ * when the setting is off, playback is already running or finished, the
+ * user moved the spot while paused, or the spot is the very start of the
+ * book (new session). */
+function maybeAutoRewind(rt: PlayerRuntime): void {
+  const engine = rt.engine;
+  if (!engine || useReaderStore.getState().settings?.auto_rewind === false) return;
+  if (isActivePlaybackState(engine.getState()) || engine.getState() === "ended") return;
+  const state = rt.resume ?? ({ kind: "new" } as const);
+  const wallMs = rewindForResume(state, Date.now());
+  if (wallMs <= 0) return;
+  const pos = engine.currentPosition();
+  const doc = getDoc();
+  const prefs = getSkipPrefs();
+  if (!pos || !doc || !prefs) return;
+  const chunks = getChunks();
+  const blockMap = getBlockMap();
+  if (state.kind === "new") {
+    // A saved position at the very start of the book needs no rewind.
+    const start = defaultStartChunk(chunks, blockMap, { ...prefs, start_sentence_id: doc.start_sentence_id });
+    if (start && start.id === pos.chunkId && pos.offsetS < 0.5) return;
+  }
+  const ordered = [...chunks].sort((a, b) => a.index - b.index).filter((c) => !isChunkSkipped(c));
+  const orderedIds = ordered.map((c) => c.id);
+  const here = chunks.find((c) => c.id === pos.chunkId);
+  const chapterId = chapterIdForChunk(here, blockMap);
+  const chapterStart = chapterId ? ordered.find((c) => chapterIdForChunk(c, blockMap) === chapterId) : undefined;
+  // Wall-clock seconds of listening are `speed` times as many media seconds.
+  const rewindS = (wallMs / 1000) * (doc.speed > 0 ? doc.speed : 1);
+  const sentenceMap = getSentenceMap();
+  const target = applyRewind(pos, rewindS, {
+    orderedChunkIds: orderedIds,
+    durationS: (id) => decodedChunks.get(id)?.durationS,
+    chapterStartChunkId: chapterStart?.id ?? null,
+    snap: (spot) => {
+      const chunk = chunks.find((c) => c.id === spot.chunkId);
+      if (!chunk) return { ...spot, sentenceId: null };
+      const snapped = snapToSentenceStart(chunk, decodedChunks.get(chunk.id)?.words, spot.offsetS, sentenceMap);
+      return { chunkId: chunk.id, ...snapped };
+    },
+  });
+  if (target) seekToChunkOffset(rt, target.chunkId, target.offsetS, target.sentenceId ?? undefined);
+}
+
 export function pause(rt: PlayerRuntime): void {
+  // Remember when an ACTIVE playback was paused (a pause of an already
+  // paused player must not reset the clock, nor undo a cancelled rewind).
+  if (rt.engine && isActivePlaybackState(rt.engine.getState())) rt.resume = { kind: "paused", at: Date.now() };
   useAudioStore.getState().setPositionOffset(0);
   rt.engine?.pause();
   persistPositionNow(rt);
@@ -251,13 +329,14 @@ export function toggle(rt: PlayerRuntime): void {
  * the player is playing (a remote seek while paused must not start audio --
  * unlike `seekToSentence`). Seeds the audio store like the initial prime, so
  * a paused player reports/saves the new spot. */
-export function seekToChunkOffset(rt: PlayerRuntime, chunkId: string, offsetS: number): void {
+export function seekToChunkOffset(rt: PlayerRuntime, chunkId: string, offsetS: number, sentenceId?: string): void {
   const chunk = getChunks().find((c) => c.id === chunkId);
   if (!chunk || !rt.engine) return;
+  markMoved(rt);
   rt.browsingChapter = nextBrowsingState(rt.browsingChapter, { type: "explicitNav" });
   syncChapterForChunk(rt, chunk.id);
-  const sentenceId = chunk.sentence_ids[0] ?? useAudioStore.getState().currentSentenceId;
-  useAudioStore.getState().setPosition(chunk.id, sentenceId, null, offsetS);
+  const sentence = sentenceId ?? chunk.sentence_ids[0] ?? useAudioStore.getState().currentSentenceId;
+  useAudioStore.getState().setPosition(chunk.id, sentence, null, offsetS);
   useAudioStore.getState().setPositionOffset(offsetS);
   rt.prefetcher?.resetDeliveryAnchor(chunk.id);
   rt.lastPlayheadChunk = chunk.id;

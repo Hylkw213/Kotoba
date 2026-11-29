@@ -11,6 +11,8 @@ import { TextView } from "./TextView";
 import { RecenterButton } from "./RecenterButton";
 import { BannerSlot } from "./bannerSlot";
 import { KeyboardShortcuts } from "./KeyboardShortcuts";
+import { BookmarksHost } from "./BookmarksHost";
+import { BookmarksMenu } from "./BookmarksMenu";
 import { usePlayer } from "../player/PlayerContext";
 import { CoverThumb } from "./CoverThumb";
 import { IconChapters, IconClose, IconCollapse, IconExpand } from "./icons";
@@ -514,9 +516,13 @@ export function Reader({
             {listenMode !== "listen" && <RecenterButton text={text} chapterId={chapterId} />}
           </div>
         </div>,
-        <ChaptersMenu chapters={text.chapters} activeChapterId={chapterId} />,
+        <>
+          <BookmarksMenu />
+          <ChaptersMenu chapters={text.chapters} activeChapterId={chapterId} />
+        </>,
       )}
       <KeyboardShortcuts />
+      <BookmarksHost />
     </>
   );
 }

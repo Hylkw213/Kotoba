@@ -244,4 +244,28 @@ void main() {
     },
     skip: hasSsl ? false : opensslSkip,
   );
+
+  test(
+    'an abandoned request does not leak an uncaught SocketException',
+    () async {
+      final pool = ReversePool(
+        fingerprint: 'ab',
+        ports: const [0],
+        takeTimeout: const Duration(milliseconds: 50),
+      );
+      addTearDown(pool.close);
+      final uncaught = <Object>[];
+      await runZonedGuarded(() async {
+        final client = pool.createHttpClient();
+        // A request that gives up (its own timeout) before a socket arrives.
+        await client
+            .getUrl(Uri.parse('http://kotoba/x'))
+            .timeout(const Duration(milliseconds: 20))
+            .then<void>((_) {}, onError: (Object _) {});
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        client.close(force: true);
+      }, (e, _) => uncaught.add(e));
+      expect(uncaught, isEmpty);
+    },
+  );
 }

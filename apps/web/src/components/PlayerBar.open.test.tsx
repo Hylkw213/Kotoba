@@ -14,6 +14,8 @@ const player = {
   setVolume: vi.fn(),
   setSpeed: vi.fn(),
   seekRelativeSentence: vi.fn(),
+  skip: vi.fn(),
+  bookmarkHere: vi.fn(),
   seekToSentence: vi.fn(),
   prevChapter: vi.fn(),
   nextChapter: vi.fn(),

@@ -1,0 +1,127 @@
+/* Stats page. Colourless like the rest of the redesign: the bars use --accent
+ * (near-black in light, near-white in dark), empty days a --track stub. */
+
+.stats {
+  max-width: 720px;
+}
+
+.stats-period {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  margin-bottom: 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.stats-period-option {
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.stats-period-option:hover {
+  color: var(--text);
+}
+
+.stats-period-option.selected {
+  background: var(--bg-selected);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.stats-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+  margin: 0 0 20px;
+}
+
+.stats-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-raised);
+}
+
+.stats-card dt {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.stats-card dd {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.stats-card-note {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.stats-chart {
+  margin: 0 0 24px;
+}
+
+.stats-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.stats-bar {
+  fill: var(--accent);
+}
+
+.stats-bar:hover {
+  opacity: 0.75;
+}
+
+.stats-bar-empty {
+  fill: var(--track);
+}
+
+.stats-axis {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.stats-tick {
+  fill: var(--text-muted);
+  font-size: 12px;
+  font-family: var(--font-ui);
+}
+
+.stats-heading {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.stats-error {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--danger);
+}
+
+.stats-privacy {
+  margin-top: 28px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.stats-privacy p {
+  margin: 0;
+}

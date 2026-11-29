@@ -37,6 +37,7 @@ class ReversePool {
     this.maxPendingPerIp = 4,
     this.maxStuckPerIp = 8,
     this.maxIdle = 8,
+    this.takeTimeout = const Duration(seconds: 10),
   }) : _fp = fingerprint.toLowerCase();
 
   final String _fp;
@@ -57,6 +58,9 @@ class ReversePool {
 
   /// Cap on parked idle sockets; the oldest is closed beyond it.
   final int maxIdle;
+
+  /// How long an HTTP request waits for a socket from the desktop.
+  final Duration takeTimeout;
 
   String get fingerprint => _fp;
 
@@ -389,8 +393,14 @@ class ReversePool {
     final c = HttpClient();
     c.findProxy = (_) => 'DIRECT';
     c.autoUncompress = false;
-    c.connectionFactory = (uri, proxyHost, proxyPort) =>
-        Future.value(ConnectionTask.fromSocket(take(), () {}));
+    c.connectionFactory = (uri, proxyHost, proxyPort) {
+      final socket = take(timeout: takeTimeout);
+      // A request that gave up (its own timeout, a cancel) never listens to
+      // this future; without this its "No connection from the desktop"
+      // error would escape as an uncaught exception.
+      socket.ignore();
+      return Future.value(ConnectionTask.fromSocket(socket, () {}));
+    };
     return c;
   }
 }

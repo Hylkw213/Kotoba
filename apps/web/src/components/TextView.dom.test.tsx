@@ -251,7 +251,7 @@ describe("TextView DOM behavior", () => {
   it("keyboard shortcuts keep working while the view is mounted (document-level)", async () => {
     await render();
     const actions = {
-      toggle: vi.fn(), seekRelativeSentence: vi.fn(), prevChapter: vi.fn(), nextChapter: vi.fn(),
+      toggle: vi.fn(), seekRelativeSentence: vi.fn(), skip: vi.fn(), bookmark: vi.fn(), prevChapter: vi.fn(), nextChapter: vi.fn(),
       getSpeed: () => 1, setSpeed: vi.fn(), toggleHelp: vi.fn(), isHelpOpen: () => false, closeHelp: vi.fn(),
       toggleFocus: vi.fn(), isFocusMode: () => false, exitFocus: vi.fn(), toggleSidebar: vi.fn(),
     };

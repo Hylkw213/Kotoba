@@ -169,6 +169,9 @@ vi.mock("./player/PlayerContext", () => ({
   },
   usePlayer: () => ({ recenter: mockRecenter }),
 }));
+vi.mock("./components/StatsTab", () => ({
+  StatsTab: () => <div data-testid="stats" />,
+}));
 vi.mock("./components/Trash", () => ({
   Trash: () => <div data-testid="trash" />,
 }));
@@ -299,6 +302,7 @@ describe("App library page nav (All books / Uploads / Downloads)", () => {
       "Uploads",
       "Downloads",
       "Settings",
+      "Stats",
       "Trash",
     ]);
     expect(navItem("Uploads").getAttribute("aria-current")).toBe("page");
@@ -332,6 +336,19 @@ describe("App library page nav (All books / Uploads / Downloads)", () => {
     });
     expect(container.querySelector('[data-testid="trash"]')).toBeNull();
     expect(navItem("All books").getAttribute("aria-current")).toBe("page");
+  });
+
+  it("opens Stats from the nav (current while open, not remembered as a library page)", async () => {
+    await act(async () => {
+      root.render(<App />);
+    });
+    await act(async () => {
+      click(navItem("Stats"));
+    });
+    expect(container.querySelector('[data-testid="stats"]')).toBeTruthy();
+    expect(pageTitle()).toBe("Stats");
+    expect(navItem("Stats").getAttribute("aria-current")).toBe("page");
+    expect(window.localStorage.getItem("panels.sidebarTab")).not.toBe("stats");
   });
 
   it("opens Settings from the nav", async () => {
@@ -531,7 +548,7 @@ describe("App reader-mode sidebar (compact nav, no emoji glyphs)", () => {
       root.render(<App />);
     });
     const items = Array.from(nav().querySelectorAll<HTMLButtonElement>(".nav-item"));
-    expect(items.map((b) => b.textContent)).toEqual(["All books", "Uploads", "Downloads", "Settings", "Trash"]);
+    expect(items.map((b) => b.textContent)).toEqual(["All books", "Uploads", "Downloads", "Settings", "Stats", "Trash"]);
     expect(items.every((b) => b.querySelector("svg"))).toBe(true);
     expect(items.some((b) => b.hasAttribute("aria-current"))).toBe(false);
   });

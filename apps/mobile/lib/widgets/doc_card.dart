@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../logic/history.dart';
+import '../logic/library_view.dart' show seriesLabel;
 import '../protocol/models.dart';
 import 'cover.dart';
 
@@ -11,12 +12,22 @@ import 'cover.dart';
 /// Sized by its parent (a grid cell); [DocCard.extentFor] gives the cell
 /// height for a width so text scaling never clips.
 class DocCard extends StatelessWidget {
-  const DocCard({super.key, required this.doc, this.now, this.onTap});
+  const DocCard({
+    super.key,
+    required this.doc,
+    this.now,
+    this.onTap,
+    this.showSeries = false,
+  });
   final DocSummary doc;
 
   /// Clock for the relative time (tests); defaults to now.
   final DateTime? now;
   final VoidCallback? onTap;
+
+  /// In the author / series groupings the meta line says "Book 2 of Saga"
+  /// for books in a series.
+  final bool showSeries;
 
   /// Height of a cell [width] wide at the current text scale.
   static double extentFor(BuildContext context, double width) {
@@ -60,7 +71,9 @@ class DocCard extends StatelessWidget {
             ),
             const SizedBox(height: 2),
             Text(
-              notReady ?? compactHistoryLine(doc, now ?? DateTime.now()),
+              notReady ??
+                  (showSeries ? seriesLabel(doc) : null) ??
+                  compactHistoryLine(doc, now ?? DateTime.now()),
               key: const Key('doc-history'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,

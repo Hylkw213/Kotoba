@@ -85,3 +85,59 @@ async def test_v18_gets_audio_retention_columns(tmp_path):
         assert "delivered_at" in {r[1] for r in await cur.fetchall()}
     finally:
         await migrated.close()
+
+
+async def test_v26_gets_listening_stats(tmp_path):
+    """Schema 27: sessions table + documents.finished_at, with already
+    finished books dated from their last activity."""
+    path = tmp_path / "v26.sqlite"
+    conn = await open_db(path)
+    try:
+        await conn.execute(
+            "INSERT INTO documents (id, title, filename, status, created_at, finished, last_active_at) "
+            "VALUES ('d', 'T', 'f.pdf', 'ready', '2026-01-01T00:00:00+00:00', 1, '2026-02-02T00:00:00+00:00')"
+        )
+        await conn.execute("DROP TABLE listening_sessions")
+        await conn.execute("ALTER TABLE documents DROP COLUMN finished_at")
+        await conn.execute("PRAGMA user_version = 26")
+        await conn.commit()
+    finally:
+        await conn.close()
+
+    migrated = await open_db(path)
+    try:
+        cur = await migrated.execute("SELECT finished_at FROM documents WHERE id = 'd'")
+        assert (await cur.fetchone())["finished_at"] == "2026-02-02T00:00:00+00:00"
+        cur = await migrated.execute("SELECT COUNT(*) FROM listening_sessions")
+        assert (await cur.fetchone())[0] == 0
+    finally:
+        await migrated.close()
+
+
+async def test_v27_gets_bookmark_synced_at(tmp_path):
+    """Schema 28: bookmarks.synced_at (server-clock sync cursor), backfilled
+    from updated_at."""
+    path = tmp_path / "v27.sqlite"
+    conn = await open_db(path)
+    try:
+        await conn.execute(
+            "INSERT INTO documents (id, title, filename, status, created_at) "
+            "VALUES ('d', 'T', 'f.pdf', 'ready', '2026-01-01T00:00:00+00:00')"
+        )
+        await conn.execute("DROP INDEX idx_bookmarks_synced")
+        await conn.execute("ALTER TABLE bookmarks DROP COLUMN synced_at")
+        await conn.execute(
+            "INSERT INTO bookmarks (id, document_id, sentence_id, quote, context_hash, created_at, updated_at) "
+            "VALUES ('b1', 'd', 's', 'q', 'h', '2026-01-01T00:00:00+00:00', '2026-03-03T00:00:00+00:00')"
+        )
+        await conn.execute("PRAGMA user_version = 27")
+        await conn.commit()
+    finally:
+        await conn.close()
+
+    migrated = await open_db(path)
+    try:
+        cur = await migrated.execute("SELECT synced_at FROM bookmarks WHERE id = 'b1'")
+        assert (await cur.fetchone())["synced_at"] == "2026-03-03T00:00:00+00:00"
+    finally:
+        await migrated.close()

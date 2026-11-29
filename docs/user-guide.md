@@ -40,6 +40,42 @@ itself off disk. A deleted Library book stays out of future syncs
 (`library_ignored`) whether or not it has been purged yet, and Restore
 un-ignores it too.
 
+### Author, series and Edit details
+
+Kotoba reads each book's author and series from the file: an EPUB's author
+and Calibre series (or EPUB3 collection) with the book's number in it, a
+PDF's author field. Books added before this feature get the same details
+filled in once at startup, without re-extracting. In the Library tab, the
+select next to **Rescan folder** switches between **Sort: Recently added**,
+**Group: Title / Author / Series**. Author grouping gives each author a
+header with their series in book order and then their standalone books;
+books with no author go under **Unknown author**. A book in a series shows
+"Book 2 of Saga" under its title, and search matches author and series too.
+
+If a file has the wrong or missing details, open the card's **...** menu and
+choose **Edit details** to set title, author, series and book number. Your
+edits are kept when you re-extract the book. The phone's library has the same
+**Author** and **Series** options in its sort menu (editing is desktop only).
+
+### Collections
+
+Above the library grid is a row of chips: **All**, three built-in shelves
+(**In progress**, **Finished**, **Not started**, worked out from your reading
+progress and "Mark as finished"), and your own collections. Click a chip to
+show only those books; click it again to go back to all. The filter works
+together with search and with **Sort / Group**, so you can show one
+collection grouped by author.
+
+To make a collection, click **New collection** (or **Manage**) in the chip
+row. A book can be in any number of collections: open its card menu and
+choose **Add to collection...**, then tick the collections (or create one
+there). **Manage** lets you rename, reorder (arrows) and delete collections.
+Deleting a collection never deletes the books in it. A book you move to the
+Trash drops out of its collections and returns to them if you restore it.
+
+The phone shows the same chips on its library screen. Collections are edited
+on the desktop only.
+
 ### Re-extract
 
 Each Library item has a re-extract button that re-runs text extraction
@@ -57,7 +93,7 @@ The item shows `EXTRACTING` until it finishes.
 ## Reading and playback
 
 **Skip toggles**: the player bar has "Skip: Captions / Footnotes / Tables /
-Front matter" checkboxes next to the speed selector. Each toggles a
+Front matter" checkboxes next to the speed control. Each toggles a
 per-document setting (`PATCH /api/docs/{id}/settings`) that excludes blocks
 of that kind from playback. Toggling one mid-playback doesn't stop or
 rebuffer audio, it just takes effect from the next chunk onward. "Front
@@ -73,11 +109,36 @@ isn't in a text field):
 |---|---|
 | `Space` | Play / pause |
 | `←` / `→` | Previous / next sentence |
+| `J` / `L` | Skip back / forward by the skip interval (15 s / 30 s by default) |
 | `Shift+←` / `Shift+→` | Previous / next chapter |
-| `↑` / `↓` | Speed up / down (0.1 steps) |
+| `B` | Bookmark the sentence being played (`Shift+B` hides / shows the sidebar) |
+| `↑` / `↓` | Speed up / down (0.1 per press, `Shift` for 0.05) |
 | `?` | Toggle this shortcut list |
 
-**OS media controls**: play/pause/chapter-skip/seek±10s also work from
+**Playback speed**: 0.5x to 3.5x in 0.05 steps, the same on the phone. Click
+the speed button in the player bar for a slider with − / + buttons and
+quick-pick chips (1.0, 1.25, 1.5, 2.0); on the phone the speed chip opens the
+same controls. Speed is applied while playing and never changes the
+synthesized audio or exports.
+
+**Sleep timer**: the moon button in the player bar (next to the speed
+button) opens a list: 5, 10, 15, 30, 45, 60 or 90 minutes, or the end of the
+chapter. While it runs the button shows the time left ("12:04", or "End of
+ch."). The last 10 seconds fade the volume out, then playback pauses and
+your volume setting comes back as it was. Pressing a key or clicking
+anywhere while a minute or less is left starts a timed timer over, so you
+don't fall asleep to silence by accident; "Off" in the same list cancels it.
+The timer is not kept when you close the window.
+
+**Shake to extend (phone)**: while the phone's sleep timer runs, shaking the
+phone (two firm shakes) starts it over: a timed timer goes back to its full
+length, "end of chapter" moves to the end of the next chapter. You get a
+vibration and a short "Sleep timer extended" message. Turn it off in
+Settings > Listening > Shake to extend (on by default; this is a phone-only
+setting). The phone only listens for shakes while a sleep timer is running.
+It has not yet been checked whether shaking works with the screen off.
+
+**OS media controls**: play/pause/chapter-skip/seek back and forward (by your skip intervals) also work from
 hardware media keys, a Bluetooth headset, and Linux MPRIS (`playerctl`), via
 the browser's Media Session API.
 
@@ -85,7 +146,7 @@ the browser's Media Session API.
 Heart` at 1.0x, front matter skipped, out of the box) from `GET
 /api/settings`, applied once at upload time. Change the defaults from the
 Settings button in the sidebar header (`PUT /api/settings`): a voice picker
-for the default engine/voice, a default speed selector, and default skip
+for the default engine/voice, a default speed selector (0.5x to 3.5x), and default skip
 toggles, all applied only to documents uploaded *after* the change. A
 document you're already reading keeps its own settings, changeable as
 always from the player bar.
@@ -95,6 +156,96 @@ Balanced / Paused), applied immediately, unlike the defaults above. See
 [GPU sharing](configuration.md#gpu-sharing) for what each mode does. When
 `paused`, a sticky notice appears in the sidebar ("Synthesis paused - GPU
 free for other apps") with a one-click Resume.
+
+**Auto-rewind**: when you resume after a pause, playback jumps back a
+little so you pick up the thread: nothing after under 10 seconds, 3 s after
+10 seconds to 5 minutes, 10 s after 5 minutes to an hour, 20 s after more
+than an hour. Reopening a book and pressing play also rewinds 20 s (unless
+you are at the very start). The desktop lands on the start of the sentence it
+falls in; the phone does too once that chunk's word timings are loaded, else
+it rewinds by plain time. It never goes back past the start of the chapter,
+and if you seek, skip a sentence or chapter, or otherwise move the spot while
+paused, nothing is rewound. It applies to Space, the play button, the
+media keys, the lock screen and Bluetooth buttons alike. Turn it off with
+**Rewind a little when resuming** in Settings (Reading defaults on the
+desktop, Listening on the phone); it is one global setting (`auto_rewind`),
+cached on the phone so it works offline.
+
+**Skip buttons**: the player bar has a skip-back and a skip-forward button
+either side of play/pause (the arrow shows the number of seconds), and the
+phone player has the same pair; `J` / `L` do the same on the desktop. The
+notification, lock screen, Bluetooth buttons and the OS media keys use them too. Choose
+10, 15, 30, 45 or 60 seconds for each direction (defaults 15 back, 30
+forward) under **Skip back** / **Skip forward** in Settings (Reading defaults
+on the desktop, Listening on the phone). They are global settings
+(`skip_back_s`, `skip_forward_s`), applied at once, and cached on the phone
+so they work offline. Skipping moves by seconds of real listening time, so
+at 2x a 30 s skip covers a minute of the book.
+
+## Bookmarks and notes
+
+Bookmark a sentence to come back to it, optionally with a note. A bookmark
+keeps the sentence's text, not just a time, so it still makes sense in the
+list.
+
+**On the desktop**
+- Press `B` (or the bookmark button in the player bar) to bookmark the
+  sentence being played. Right-click any sentence in the text for
+  **Bookmark** or **Bookmark with note...**; select several sentences first
+  and right-click inside the selection to bookmark them as one passage.
+- Bookmarked sentences are underlined and get a small ribbon in the left
+  margin; click the ribbon to edit the note or delete the bookmark.
+- The **Bookmarks** button in the top bar (next to Chapters) lists the whole
+  book's bookmarks in reading order with quote, note, chapter and date.
+  Click one to jump there; **Edit** / **Delete** change it. **Export notes**
+  saves quotes and notes, grouped by chapter, as a Markdown file.
+
+**On the phone**
+- The **Bookmark** chip on the player screen saves a bookmark at once (it
+  works offline); **Add note** in the confirmation opens a note sheet.
+- The book screen lists the book's bookmarks. Tap one to play from there; the
+  menu on each row edits the note or deletes it.
+- Bookmarks are kept on the phone and sync with the desktop whenever they are
+  connected, in both directions (the most recent change to a bookmark wins;
+  deletes sync too). A bookmark made offline gets its quote from the desktop
+  the next time it syncs if the phone did not have the text at hand.
+
+**After a re-extract**: sentence numbers can change when a book is
+re-extracted, so Kotoba looks each bookmark's passage up again (same place if
+the text is unchanged, otherwise the nearest identical sentence, otherwise a
+close match). A passage that can't be found is kept and marked "Can't find
+this passage" instead of being dropped.
+
+Out of scope for now: audio clips and sharing.
+
+## Listening stats
+
+Kotoba keeps a private record of how much you listen: per day, per book,
+books finished and your current streak. No badges, no goals. It is local
+data like everything else.
+
+**On the desktop**, **Stats** in the sidebar (under Other) shows, for the
+last 7 or 30 days: the time listened (and, when you listen faster than 1x,
+how much book that covered: an hour at 2x is two hours of book), a bar
+chart with one bar per day (hover a bar for the exact time), a list of books
+by time listened, the number of books finished this year and the current
+streak (consecutive days with at least a minute of listening; today doesn't
+break it until the day is over). **Clear listening history** at the bottom
+(it asks first) deletes every session and forgets when books were finished.
+
+**On the phone**, Settings > Listening shows today and the last 7 days of
+listening on that phone, with a **Clear** button for the phone's copy.
+Sessions are recorded offline and sent to the desktop whenever it is
+connected, so they also appear in the desktop's Stats. Clearing the desktop
+history does not clear a phone's own copy, and the reverse.
+
+How it is counted: a listening session is one stretch with one book. It ends
+after more than 2 minutes of pause, when you switch books, when a sleep
+timer stops playback, when the book ends, or when the app closes. It is
+saved every minute while playing, so a crash loses at most a minute, and each
+session has a unique id, so syncing twice never counts it twice. Stretches
+under 5 seconds are ignored. A book counts as finished when you mark it
+finished or when playback reaches its end.
 
 ## When audio gets generated
 

@@ -439,9 +439,74 @@
   color: var(--pb-text);
 }
 
-.player-bar-speed option {
-  background: var(--pb-raised);
+.player-bar-speed-wrap {
+  position: relative;
+  flex: none;
+}
+
+.player-bar-speed-popover {
+  right: 50%;
+  transform: translateX(50%);
+  min-width: 260px;
+  gap: 8px;
+  padding: 12px;
+}
+
+.player-bar-speed-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.player-bar-speed-slider {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--pb-accent);
+}
+
+.player-bar-speed-nudge,
+.player-bar-speed-chip {
+  border: 1px solid var(--pb-border);
+  border-radius: 6px;
+  background: none;
   color: var(--pb-text);
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+.player-bar-speed-nudge {
+  width: 28px;
+  height: 28px;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.player-bar-speed-nudge:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.player-bar-speed-value {
+  text-align: center;
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.player-bar-speed-presets {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+}
+
+.player-bar-speed-chip {
+  padding: 4px 10px;
+  font-size: 13px;
+}
+
+.player-bar-speed-chip[aria-pressed="true"] {
+  background: var(--pb-accent);
+  color: var(--pb-bg);
 }
 
 .player-bar-volume {
@@ -691,4 +756,29 @@
   .player-bar-icon {
     transition: none;
   }
+}
+
+/* Sleep timer (moon button + remaining time) */
+.player-bar-sleep {
+  width: auto;
+  border-radius: 16px;
+  gap: 4px;
+  padding: 0 6px;
+}
+.player-bar-sleep.active {
+  color: var(--pb-accent);
+}
+.player-bar-sleep-time {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.player-bar-sleep-popover {
+  right: 50%;
+  transform: translateX(50%);
+  min-width: 160px;
+}
+.player-bar-sleep-popover .player-bar-menu-item[aria-pressed="true"] {
+  font-weight: 600;
+  color: var(--pb-accent);
 }

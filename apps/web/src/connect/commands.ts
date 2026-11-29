@@ -69,6 +69,8 @@ export async function openAt(
   if (sameDoc && p.sentenceId) {
     applyPositionToRuntime(rt, { position_sentence_id: p.sentenceId, position_offset_s: p.offsetS ?? 0 });
   }
+  // The caller picked this exact spot (a handover): resume there, no rewind.
+  if (p.sentenceId) rt.resume = { kind: "moved" };
   if (p.autoplay) await play(rt);
   return true;
 }

@@ -82,7 +82,8 @@ final _manifestMaps = <String, (double, TimelineMap)>{};
 TimelineMap _mapForManifest(BookManifest m) {
   // Keyed by what the map is built from (how many durations and their sum):
   // a count alone would miss a duration that was refreshed in place.
-  final key = m.durations.length + m.durations.values.fold<double>(0, (a, b) => a + b);
+  final key =
+      m.durations.length + m.durations.values.fold<double>(0, (a, b) => a + b);
   final c = _manifestMaps[m.docId];
   if (c != null && c.$1 == key) return c.$2;
   final map = streamMapFor(m.chunks, m.durationList);

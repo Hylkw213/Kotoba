@@ -3,11 +3,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
+import 'package:sensors_plus/sensors_plus.dart';
 
 import '../connect/connect_player.dart';
 import '../protocol/book_text_loader.dart';
 import '../protocol/models.dart';
 import '../state/app_state.dart';
+import '../state/bookmark_repository.dart';
+import '../state/listening_repository.dart';
 import '../storage/chunk_store.dart';
 import '../storage/download.dart';
 import '../protocol/stream_source.dart';
@@ -15,6 +18,7 @@ import 'audio_backend.dart';
 import 'stream_backend.dart';
 import 'now_playing_reporter.dart';
 import 'player_controller.dart';
+import 'logic/shake_detector.dart';
 import 'player_store.dart';
 import 'text_source.dart';
 
@@ -29,6 +33,11 @@ Future<Timeline?> loadTimeline(String? path) async {
     return null; // unreadable sidecar: no chapters / sync
   }
 }
+
+/// The real accelerometer, ~50 Hz. Only subscribed while a sleep timer runs.
+Stream<AccelSample> _accelerometer() => accelerometerEventStream(
+  samplingPeriod: SensorInterval.gameInterval,
+).map((e) => AccelSample(e.x, e.y, e.z));
 
 /// Bridge to the OS media session (notification, lock screen, headset
 /// buttons). Implemented on audio_service; tests pass null.
@@ -51,6 +60,9 @@ class PlayerHost extends ChangeNotifier
     this.chunkStore,
     this.findDownload,
     this.downloadsFor,
+    this.bookmarks,
+    this.listening,
+    this.bookmarkPollEvery = const Duration(seconds: 60),
   }) : _backendFactory = backendFactory ?? JustAudioBackend.new,
        _streamFactory = streamBackendFactory,
        syncer = PositionSyncer(
@@ -64,7 +76,11 @@ class PlayerHost extends ChangeNotifier
          deviceName: () => app.deviceName,
        ) {
     app.addListener(_onAppChanged);
-    app.onPairingReset = store.clearAllPending;
+    app.onPairingReset = () async {
+      await store.clearAllPending();
+      await bookmarks?.clear();
+      await listening?.clear();
+    };
   }
 
   final AppState app;
@@ -75,6 +91,18 @@ class PlayerHost extends ChangeNotifier
   /// streamed, saved chunks play from disk (see [LocalFirstChunkSource]).
   final ChunkStore? chunkStore;
   final PositionSyncer syncer;
+
+  /// Bookmarks and notes (null in tests that do not need them).
+  final BookmarkRepository? bookmarks;
+
+  /// Listening sessions for the stats (null in tests that do not need them).
+  final ListeningRepository? listening;
+
+  /// How often bookmarks are pulled while connected and in the foreground
+  /// (bookmarks made on the desktop show up without a reconnect).
+  final Duration bookmarkPollEvery;
+  Timer? _bookmarkPoll;
+  bool _foreground = true;
 
   /// Tells the desktop what is playing (shared by every controller).
   final NowPlayingReporter nowPlaying;
@@ -114,10 +142,23 @@ class PlayerHost extends ChangeNotifier
   void attachLifecycle() {
     WidgetsBinding.instance.addObserver(this);
     unawaited(syncer.flush());
+    unawaited(bookmarks?.sync() ?? Future<void>.value());
+    unawaited(listening?.sync() ?? Future<void>.value());
+    _bookmarkPoll?.cancel();
+    _bookmarkPoll = Timer.periodic(bookmarkPollEvery, (_) {
+      if (_foreground && app.isConnected) unawaited(bookmarks?.sync());
+    });
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _foreground = true;
+      if (app.isConnected) unawaited(bookmarks?.sync());
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _foreground = false;
+    }
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
       current?.onBackground();
@@ -128,6 +169,8 @@ class PlayerHost extends ChangeNotifier
     final c = app.isConnected;
     if (c && !_wasConnected) {
       unawaited(syncer.flush());
+      unawaited(bookmarks?.sync() ?? Future<void>.value());
+      unawaited(listening?.sync() ?? Future<void>.value());
       nowPlaying.onConnected();
     }
     _wasConnected = c;
@@ -214,6 +257,11 @@ class PlayerHost extends ChangeNotifier
       syncer: syncer,
       nowPlaying: nowPlaying,
       onStartedPlaying: () => onStartedPlaying?.call(),
+      autoRewindEnabled: () => app.autoRewind,
+      skipBackSeconds: () => app.skipBackS,
+      skipForwardSeconds: () => app.skipForwardS,
+      shakeToExtendEnabled: () => app.shakeToExtend,
+      accelerometer: _accelerometer,
       textSource: ApiTextSource(
         api: () => app.isConnected ? app.api : null,
         docId: d.docId,
@@ -301,6 +349,11 @@ class PlayerHost extends ChangeNotifier
       syncer: syncer,
       nowPlaying: nowPlaying,
       onStartedPlaying: () => onStartedPlaying?.call(),
+      autoRewindEnabled: () => app.autoRewind,
+      skipBackSeconds: () => app.skipBackS,
+      skipForwardSeconds: () => app.skipForwardS,
+      shakeToExtendEnabled: () => app.shakeToExtend,
+      accelerometer: _accelerometer,
       textSource: ApiTextSource(
         api: () => app.isConnected ? app.api : null,
         docId: doc.id,
@@ -356,6 +409,7 @@ class PlayerHost extends ChangeNotifier
   @override
   void dispose() {
     app.removeListener(_onAppChanged);
+    _bookmarkPoll?.cancel();
     _releaseListen?.call();
     _releaseListen = null;
     nowPlaying.dispose();

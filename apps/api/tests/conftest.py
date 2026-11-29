@@ -13,6 +13,18 @@ OUTLINE_PDF = SAMPLES_DIR / "outline.pdf"
 PAPER_PDF = SAMPLES_DIR / "paper.pdf"
 
 
+@pytest.fixture(autouse=True)
+def _hermetic_vram_sysfs(request, monkeypatch):
+    """Never read the real /sys/class/drm: a busy host GPU would make the
+    VRAM governor refuse loads in unrelated tests. Pin a nonexistent card so
+    `VramReader.read()` returns None (governor disabled). test_vram.py
+    exercises the reader itself and passes explicit cards / drm roots."""
+    if request.module.__name__.rsplit(".", 1)[-1] == "test_vram":
+        monkeypatch.delenv("GPU_SYSFS_CARD", raising=False)
+    else:
+        monkeypatch.setenv("GPU_SYSFS_CARD", "card-nonexistent")
+
+
 @pytest.fixture
 def data_dir(tmp_path, monkeypatch):
     d = tmp_path / "data"

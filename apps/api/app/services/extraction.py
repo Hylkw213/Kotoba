@@ -214,14 +214,17 @@ def source_path(doc_dir: Path) -> Path:
     raise FileNotFoundError(f"no source.pdf or source.epub in {doc_dir}")
 
 
-def resolve_title(current_title: str, extracted_title: str) -> str:
+def resolve_title(current_title: str, extracted_title: str, title_override: str | None = None) -> str:
     """`documents.title` starts out as the upload filename stem (set by the
     upload endpoint before extraction has even run). Once extraction
     finishes, prefer textpipe's title -- PDF `/Title` metadata, or its own
     first-heading-box fallback, see `textpipe.pipeline._guess_title` --
     whenever it's non-empty and actually different from what's already
     stored. Shared with `app.main`'s startup backfill migration so both
-    apply the exact same rule to old and new documents alike."""
+    apply the exact same rule to old and new documents alike. A title the
+    user edited by hand (`title_override`) always wins."""
+    if title_override:
+        return title_override
     extracted_title = (extracted_title or "").strip()
     if extracted_title and extracted_title != current_title:
         return extracted_title
@@ -532,11 +535,13 @@ async def _run_extraction_admitted(
 
     if error is None and result is not None:
         row_cur = await db.execute(
-            "SELECT title, position_sentence_id, library_book_id FROM documents WHERE id = ?", (doc_id,)
+            "SELECT title, title_override, position_sentence_id, library_book_id FROM documents WHERE id = ?", (doc_id,)
         )
         doc_row = await row_cur.fetchone()
         current_title = doc_row["title"] if doc_row else ""
-        new_title = resolve_title(current_title, result["title"])
+        new_title = resolve_title(
+            current_title, result["title"], doc_row["title_override"] if doc_row else None
+        )
 
         # A saved reading position may name a sentence id that no longer
         # exists in the freshly-(re)written chunks.json -- see the module
@@ -548,6 +553,14 @@ async def _run_extraction_admitted(
         old_position = doc_row["position_sentence_id"] if doc_row else None
         if old_position and not _position_sentence_exists(old_position, doc_dir):
             clear_position = True
+
+        # Bookmarks anchor on those same positional ids: re-resolve them.
+        try:
+            from app.services import bookmarks as bookmarks_service
+
+            await bookmarks_service.reanchor(db, doc_id, doc_dir)
+        except Exception:
+            _log.warning("bookmark re-anchoring failed for document %s", doc_id, exc_info=True)
 
         set_clause = (
             "status = 'ready', title = ?, page_count = ?, total_words = ?, error = NULL, "
@@ -578,6 +591,10 @@ async def _run_extraction_admitted(
             (f"extracted in {elapsed:.2f}s", finished_at, job_id),
         )
         await db.commit()
+        # Author / series from the source file (overrides stay untouched).
+        from app.services import book_details
+
+        await book_details.store_detected(db, doc_id, source_file_path)
         done_payload = {
             "doc_id": doc_id,
             "title": new_title,

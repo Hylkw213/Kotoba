@@ -89,6 +89,15 @@ export interface Document {
    * deletes it for good, skipping the trash (see `store/reader.ts`'s
    * `openDocument`/`closeDocument`). Absent = `false`. */
   ephemeral?: boolean;
+  /** Live bookmarks/notes in this book (see `Bookmark`). */
+  bookmark_count?: number;
+  /** Ids of the collections (user shelves) this book is in. */
+  collection_ids?: string[];
+  /** Effective author / series (a manual override, else detected from the
+   * file); `null` = unknown. `series_index` is `null` without a series. */
+  author?: string | null;
+  series?: string | null;
+  series_index?: number | null;
   /** Latest extraction progress while `status === "extracting"` -- one of
    * textpipe's pipeline stages (`extract`/`ocr`/`structure`/`blocks`/
    * `chunk`) or `"starting"`, mirrored from the `extract.progress` SSE
@@ -527,6 +536,13 @@ export interface Settings {
   /** GLOBAL: start books at the first chapter (skip cover/copyright/
    * contents...). Default true. */
   start_at_body?: boolean;
+  /** GLOBAL: jump back a few seconds when playback resumes after a pause.
+   * Default true. */
+  auto_rewind?: boolean;
+  /** GLOBAL: skip back / forward button seconds (10, 15, 30, 45 or 60).
+   * Defaults 15 / 30. */
+  skip_back_s?: number;
+  skip_forward_s?: number;
 }
 
 export interface SettingsUpdate {
@@ -541,6 +557,9 @@ export interface SettingsUpdate {
   vram_reserve_mb?: number | null;
   skip_credits?: boolean | null;
   start_at_body?: boolean | null;
+  auto_rewind?: boolean | null;
+  skip_back_s?: number | null;
+  skip_forward_s?: number | null;
   /** Omit (or `undefined`) to leave unchanged; `""` clears it to `null`;
    * a non-empty string is validated server-side (see `Settings.
    * library_folder_path` above). */
@@ -810,4 +829,103 @@ export interface ConnectCommand {
 export interface PhoneRemoteStatus {
   connected: boolean;
   device_name: string | null;
+}
+
+/** A bookmark or note (`apps/api/app/routers/bookmarks.py`). `end_sentence_id`
+ * makes it a range; `lost` = a re-extract couldn't find the passage again. */
+export interface Bookmark {
+  id: string;
+  document_id: string;
+  sentence_id: string;
+  offset_s: number;
+  end_sentence_id: string | null;
+  quote: string;
+  chapter_title: string | null;
+  note: string | null;
+  lost: boolean;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
+export interface BookmarkCreate {
+  sentence_id: string;
+  end_sentence_id?: string | null;
+  offset_s?: number;
+  note?: string | null;
+}
+
+/** SSE `bookmarks.changed` (global topic): a bookmark was created, edited or
+ * deleted, here or by the phone. */
+export interface BookmarksChangedEvent {
+  doc_id: string;
+  id: string;
+}
+
+/** `PATCH /api/docs/{id}/details` ("Edit details"): only the keys present
+ * are applied; blank/null author, series or index clears it. */
+export interface DocumentDetailsUpdate {
+  title?: string;
+  author?: string | null;
+  series?: string | null;
+  series_index?: number | null;
+}
+
+/** A user shelf (`GET /api/collections`). `document_ids` are the live
+ * (not trashed) books in shelf order. */
+export interface Collection {
+  id: string;
+  name: string;
+  sort_order: number;
+  created_at: string;
+  book_count: number;
+  document_ids: string[];
+}
+
+// ---- Listening stats (`apps/api/app/routers/stats.py`) ----
+
+export interface ListeningSessionPayload {
+  id: string;
+  document_id: string;
+  device: "desktop";
+  started_at: string;
+  ended_at: string;
+  listened_s: number;
+  content_s: number;
+  start_sentence_id: string | null;
+  end_sentence_id: string | null;
+  reached_end: boolean;
+}
+
+export interface StatsDay {
+  date: string; // local day, YYYY-MM-DD
+  listened_s: number;
+  content_s: number;
+}
+
+export interface StatsBook {
+  document_id: string;
+  title: string;
+  listened_s: number;
+  content_s: number;
+  sessions: number;
+  last_listened_at: string;
+}
+
+export interface StatsFinished {
+  document_id: string;
+  title: string;
+  finished_at: string;
+}
+
+export interface Stats {
+  from_date: string;
+  to_date: string;
+  days: StatsDay[];
+  books: StatsBook[];
+  total_listened_s: number;
+  total_content_s: number;
+  finished: StatsFinished[];
+  finished_this_year: number;
+  streak_days: number;
 }

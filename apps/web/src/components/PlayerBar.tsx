@@ -6,8 +6,11 @@ import { usePlayer } from "../player/PlayerContext";
 import { classifyStall } from "../player/stallDiagnosis";
 import { isActivePlaybackState, nextPlayableChunkId } from "../player/playerRuntime";
 import type { PlayerApi } from "../player/PlayerContext";
-import { SPEED_MIN, SPEED_MAX, SPEED_STEP } from "../player/constants";
+import { skipBackS, skipForwardS } from "../player/skipIntervals";
+import { SpeedControl } from "./SpeedControl";
+import { SleepTimerControl } from "./SleepTimerControl";
 import { ExportDialog } from "./ExportDialog";
+import { BookmarkButton } from "./BookmarkButton";
 import { EngineVoicePicker } from "./EngineVoicePicker";
 import { availabilityReason, shortReason } from "./engineAvailability";
 import {
@@ -21,6 +24,8 @@ import {
   RecenterGlyph,
   SentenceBackGlyph,
   SentenceForwardGlyph,
+  SkipBackGlyph,
+  SkipForwardGlyph,
   SlidersGlyph,
   Spinner,
   VoiceGlyph,
@@ -91,14 +96,6 @@ const STATE_LABEL: Record<PlaybackState, string> = {
   seeking: "Seeking…",
   ended: "Finished",
 };
-
-function speedOptions(): number[] {
-  const out: number[] = [];
-  for (let s = SPEED_MIN; s <= SPEED_MAX + 1e-9; s += SPEED_STEP) {
-    out.push(Math.round(s * 10) / 10);
-  }
-  return out;
-}
 
 export { chunkIndexAtFraction };
 
@@ -403,6 +400,8 @@ export function PlayerBar({
   const player = usePlayer();
   const doc = useReaderStore((s) => s.currentDoc);
   const skipCredits = useReaderStore((s) => s.settings?.skip_credits ?? true);
+  const skipBack = useReaderStore((s) => skipBackS(s.settings));
+  const skipForward = useReaderStore((s) => skipForwardS(s.settings));
   const text = useReaderStore((s) => s.text);
   const extraction = useReaderStore((s) => s.extraction);
   const openError = useReaderStore((s) => s.openError);
@@ -587,8 +586,14 @@ export function PlayerBar({
             <button type="button" className="player-bar-icon" disabled aria-label="Back one sentence">
               <SentenceBackGlyph />
             </button>
+            <button type="button" className="player-bar-icon player-bar-skip-btn" disabled aria-label={`Back ${skipBack} seconds`}>
+              <SkipBackGlyph seconds={skipBack} />
+            </button>
             <button type="button" className="player-bar-toggle" disabled aria-label="Play">
               <PlayGlyph size={16} />
+            </button>
+            <button type="button" className="player-bar-icon player-bar-skip-btn" disabled aria-label={`Forward ${skipForward} seconds`}>
+              <SkipForwardGlyph seconds={skipForward} />
             </button>
             <button type="button" className="player-bar-icon" disabled aria-label="Forward one sentence">
               <SentenceForwardGlyph />
@@ -781,6 +786,15 @@ export function PlayerBar({
           </button>
           <button
             type="button"
+            className="player-bar-icon player-bar-skip-btn"
+            aria-label={`Back ${skipBack} seconds`}
+            title={`Back ${skipBack} seconds (J)`}
+            onClick={() => player.skip(-1)}
+          >
+            <SkipBackGlyph seconds={skipBack} />
+          </button>
+          <button
+            type="button"
             aria-label={isPlaying ? "Pause" : "Play"}
             aria-busy={isBusy || undefined}
             title={isBusy ? busyLabel : undefined}
@@ -788,6 +802,15 @@ export function PlayerBar({
             onClick={() => player.toggle()}
           >
             {isBusy ? <Spinner size={18} /> : isPlaying ? <PauseGlyph size={16} /> : <PlayGlyph size={16} />}
+          </button>
+          <button
+            type="button"
+            className="player-bar-icon player-bar-skip-btn"
+            aria-label={`Forward ${skipForward} seconds`}
+            title={`Forward ${skipForward} seconds (L)`}
+            onClick={() => player.skip(1)}
+          >
+            <SkipForwardGlyph seconds={skipForward} />
           </button>
           <button
             type="button"
@@ -831,19 +854,8 @@ export function PlayerBar({
       </div>
 
       <div className="player-bar-actions">
-        <select
-          className="player-bar-speed"
-          aria-label="Playback speed"
-          title="Playback speed"
-          value={doc.speed}
-          onChange={(e) => void player.setSpeed(Number(e.target.value))}
-        >
-          {speedOptions().map((s) => (
-            <option key={s} value={s}>
-              {s.toFixed(1)}×
-            </option>
-          ))}
-        </select>
+        <SpeedControl speed={doc.speed} onChange={(v) => void player.setSpeed(v)} />
+        <SleepTimerControl />
 
         <MoreMenu
           doc={doc}
@@ -869,6 +881,8 @@ export function PlayerBar({
             onStopPhone={phoneReport ? () => void postPhoneCommand({ action: "stop" }).catch(() => {}) : undefined}
           />
         )}
+
+        <BookmarkButton />
 
         <VolumeControl volume={volume} onChange={setStoreVolume} />
       </div>

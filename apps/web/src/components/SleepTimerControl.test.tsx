@@ -1,0 +1,156 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SleepTimerControl, formatSleepRemaining } from "./SleepTimerControl";
+import { useReaderStore } from "../store/reader";
+import { useAudioStore } from "../store/audio";
+import { SLEEP_FADE_MS } from "../player/sleepTimer";
+
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
+
+const player = { pause: vi.fn(), setFadeGain: vi.fn() };
+vi.mock("../player/PlayerContext", () => ({ usePlayer: () => player }));
+const endSession = vi.fn();
+vi.mock("../player/hooks/useListeningSessions", () => ({
+  endListeningSession: () => endSession(),
+}));
+
+describe("formatSleepRemaining", () => {
+  it("formats m:ss and h:mm:ss", () => {
+    expect(formatSleepRemaining(12 * 60_000 + 4_000)).toBe("12:04");
+    expect(formatSleepRemaining(61_000 * 60)).toBe("1:01:00");
+    expect(formatSleepRemaining(0)).toBe("0:00");
+  });
+});
+
+describe("SleepTimerControl", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  const q = (sel: string) => container.querySelector<HTMLElement>(sel)!;
+  const click = (el: Element) =>
+    act(
+      () => void el.dispatchEvent(new MouseEvent("click", { bubbles: true })),
+    );
+  const item = (name: string) =>
+    [
+      ...container.querySelectorAll<HTMLButtonElement>(
+        ".player-bar-sleep-popover button",
+      ),
+    ].find((b) => b.textContent === name)!;
+  const advance = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    player.pause.mockReset();
+    player.setFadeGain.mockReset();
+    endSession.mockReset();
+    useReaderStore.setState({
+      currentDoc: { id: "d", speed: 1, total_words: 100 } as never,
+      chunks: [
+        { id: "k1", chapter_id: "c1" },
+        { id: "k2", chapter_id: "c1" },
+        { id: "k3", chapter_id: "c2" },
+      ] as never,
+      currentChapterId: "c1",
+    });
+    useAudioStore.setState({
+      volume: 0.6,
+      currentChunkId: "k1",
+      positionOffsetS: 0,
+      chunkDurationsS: [10, 10, 10],
+    });
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => root.render(<SleepTimerControl />));
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    vi.useRealTimers();
+  });
+
+  it("opens a popover with the presets, end of chapter, and no Off while idle", () => {
+    expect(q(".player-bar-sleep-time")).toBeNull();
+    click(q(".player-bar-sleep"));
+    const names = [
+      ...container.querySelectorAll(".player-bar-sleep-popover button"),
+    ].map((b) => b.textContent);
+    expect(names).toEqual([
+      "5 min",
+      "10 min",
+      "15 min",
+      "30 min",
+      "45 min",
+      "60 min",
+      "90 min",
+      "End of chapter",
+    ]);
+  });
+
+  it("shows the remaining time on the button while active and counts down", () => {
+    click(q(".player-bar-sleep"));
+    click(item("10 min"));
+    expect(q(".player-bar-sleep-time").textContent).toBe("10:00");
+    advance(5_000);
+    expect(q(".player-bar-sleep-time").textContent).toBe("9:55");
+    click(q(".player-bar-sleep"));
+    click(item("Off"));
+    expect(q(".player-bar-sleep-time")).toBeNull();
+    advance(60_000);
+    expect(player.pause).not.toHaveBeenCalled();
+  });
+
+  it("fades, then pauses, ends the listening session and restores the volume", () => {
+    click(q(".player-bar-sleep"));
+    click(item("5 min"));
+    advance(5 * 60_000 - SLEEP_FADE_MS - 500);
+    expect(player.setFadeGain).not.toHaveBeenCalled();
+    advance(5_000); // 5 s into the 10 s fade
+    const last = player.setFadeGain.mock.calls.at(-1)![0];
+    expect(last).toBeGreaterThan(0.4);
+    expect(last).toBeLessThan(0.6);
+    expect(player.pause).not.toHaveBeenCalled();
+    advance(5_500);
+    expect(player.pause).toHaveBeenCalledTimes(1);
+    expect(endSession).toHaveBeenCalledTimes(1);
+    expect(player.setFadeGain.mock.calls.at(-1)).toEqual([1]);
+    // The user's volume setting is never touched by the fade.
+    expect(useAudioStore.getState().volume).toBe(0.6);
+    expect(q(".player-bar-sleep-time")).toBeNull();
+  });
+
+  it("an interaction during the fade resets the timer and undoes the fade", () => {
+    click(q(".player-bar-sleep"));
+    click(item("5 min"));
+    advance(5 * 60_000 - 5_000);
+    expect(player.setFadeGain.mock.calls.at(-1)![0]).toBeLessThan(0.6);
+    act(
+      () =>
+        void document.dispatchEvent(new KeyboardEvent("keydown", { key: " " })),
+    );
+    advance(300);
+    expect(player.setFadeGain.mock.calls.at(-1)).toEqual([1]);
+    advance(60_000);
+    expect(player.pause).not.toHaveBeenCalled();
+    expect(q(".player-bar-sleep-time").textContent).toBe("4:00");
+  });
+
+  it("end of chapter pauses when playback reaches the chapter end", () => {
+    click(q(".player-bar-sleep"));
+    click(item("End of chapter"));
+    expect(q(".player-bar-sleep-time").textContent).toBe("End of ch.");
+    // Chapter c1 is 20 s long; play 12 s in.
+    act(() =>
+      useAudioStore.setState({ currentChunkId: "k2", positionOffsetS: 2 }),
+    );
+    advance(300);
+    expect(player.pause).not.toHaveBeenCalled();
+    act(() => useAudioStore.setState({ positionOffsetS: 9.9 }));
+    advance(300);
+    expect(player.pause).toHaveBeenCalledTimes(1);
+    expect(player.setFadeGain.mock.calls.at(-1)).toEqual([1]);
+  });
+});

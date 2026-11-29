@@ -24,6 +24,8 @@ class ConnectService extends ChangeNotifier {
     this.desktopName,
     this.deviceName,
     this.resendState,
+    this.onBookmarksChanged,
+    this.bookmarkDebounce = const Duration(milliseconds: 500),
     this.backoffMin = const Duration(seconds: 1),
     this.backoffMax = const Duration(seconds: 30),
     Future<void> Function(Duration)? delay,
@@ -38,6 +40,7 @@ class ConnectService extends ChangeNotifier {
     required AppState app,
     required ConnectPlayer player,
     void Function()? resendState,
+    void Function()? onBookmarksChanged,
   }) => ConnectService(
     api: () => app.isConnected ? app.api : null,
     isConnected: () => app.isConnected,
@@ -46,6 +49,7 @@ class ConnectService extends ChangeNotifier {
     player: player,
     deviceName: () => app.deviceName,
     resendState: resendState,
+    onBookmarksChanged: onBookmarksChanged,
   );
 
   final KotobaApi? Function() api;
@@ -62,6 +66,12 @@ class ConnectService extends ChangeNotifier {
   /// the remote stream opens (the desktop may have restarted and forgotten
   /// everything) and after every command.
   final void Function()? resendState;
+
+  /// Called (debounced by [bookmarkDebounce]) when the desktop reports a
+  /// bookmark change: the app pulls bookmarks.
+  final void Function()? onBookmarksChanged;
+  final Duration bookmarkDebounce;
+  Timer? _bookmarkTimer;
   final Duration backoffMin;
   final Duration backoffMax;
   final Future<void> Function(Duration) _delay;
@@ -246,6 +256,11 @@ class ConnectService extends ChangeNotifier {
           _desktopPlayedAt = _desktopAt;
         }
         notifyListeners();
+      case 'bookmarks.changed':
+        _bookmarkTimer?.cancel();
+        _bookmarkTimer = Timer(bookmarkDebounce, () {
+          if (!_disposed) onBookmarksChanged?.call();
+        });
     }
   }
 
@@ -368,6 +383,7 @@ class ConnectService extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _bookmarkTimer?.cancel();
     connectionChanges?.removeListener(_check);
     _stop();
     super.dispose();

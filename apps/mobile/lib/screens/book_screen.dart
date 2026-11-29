@@ -24,6 +24,7 @@ import '../storage/download.dart';
 import '../widgets/cover.dart';
 import '../widgets/error_state.dart';
 import '../widgets/skeleton.dart';
+import 'bookmarks_section.dart';
 
 String formatBytes(int? b) {
   if (b == null) return '';
@@ -57,7 +58,13 @@ class _BookScreenState extends State<BookScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _refresh());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _refresh();
+      // Bookmarks made on the desktop since the last pull.
+      final repo = Deps.maybeOf(context)?.player?.bookmarks;
+      if (repo != null) unawaited(repo.sync());
+    });
     // Keep "N% ready on your computer" and the export list current while the
     // screen is open (cheap: three small requests every few seconds).
     _poll = Timer.periodic(const Duration(seconds: 6), (_) {
@@ -718,6 +725,7 @@ class _BookScreenState extends State<BookScreen> {
                     else
                       _offlineSection(deps, doc, local),
                   ],
+                  BookmarksSection(doc: doc),
                 ] else
                   Text(
                     'This book is still being prepared on your computer. '

@@ -16,6 +16,7 @@ import type {
   ChunkAudioStatus,
   AudioMode,
   Document,
+  DocumentDetailsUpdate,
   DocumentSettingsUpdate,
   DocumentText,
   DocPositionEvent,
@@ -171,6 +172,7 @@ export interface ReaderState {
    * doc to be the open one. Keeps `currentDoc` in step if it is. */
   updateDocumentSettingsById: (id: string, update: DocumentSettingsUpdate) => Promise<void>;
   reextractDocument: (id: string) => Promise<void>;
+  updateDocumentDetails: (id: string, update: DocumentDetailsUpdate) => Promise<void>;
   setCurrentChapter: (chapterId: string) => void;
   setFocusMode: (on: boolean) => void;
   setSidebarCollapsed: (on: boolean) => void;
@@ -512,6 +514,14 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
 
   updateDocumentSettingsById: async (id: string, update: DocumentSettingsUpdate) => {
     const doc = await api.updateDocumentSettings(id, update);
+    set((s) => ({
+      currentDoc: s.currentDocId === id ? doc : s.currentDoc,
+      documents: s.documents.map((d) => (d.id === id ? doc : d)),
+    }));
+  },
+
+  updateDocumentDetails: async (id: string, update: DocumentDetailsUpdate) => {
+    const doc = await api.updateDocumentDetails(id, update);
     set((s) => ({
       currentDoc: s.currentDocId === id ? doc : s.currentDoc,
       documents: s.documents.map((d) => (d.id === id ? doc : d)),

@@ -32,6 +32,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
   bool _searching = false;
   String _query = '';
   LibrarySort _sort = LibrarySort.recent;
+  List<PhoneCollection> _collections = const [];
+  String? _shelf;
   final _scroll = ScrollController();
   final _searchCtl = TextEditingController();
 
@@ -70,6 +72,30 @@ class _LibraryScreenState extends State<LibraryScreen> {
         }
       }
     }
+    if (deps.player != null && dl == null && d.isReady) {
+      final saved = deps.downloads.books[d.id];
+      if (saved == null || saved.progress.saved <= 0) {
+        // Not on this phone and the computer is out of reach: say so rather
+        // than opening a player that can only spin.
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Not downloaded — connect to your computer to listen',
+              ),
+              persist: false,
+            ),
+          );
+        return;
+      }
+      try {
+        return await openStreamPlayer(context, d);
+      } catch (e) {
+        deps.app.noteTransportError(e);
+        return;
+      }
+    }
     _openBook(d);
   }
 
@@ -88,9 +114,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _loading = true;
     try {
       final docs = await app.api!.listDocs();
+      // Collections are optional: an older desktop has no such route.
+      var collections = _collections;
+      try {
+        collections = await app.api!.listCollections();
+      } catch (_) {}
       if (mounted) {
         setState(() {
           _docs = docs;
+          _collections = collections;
           _error = null;
         });
       }
@@ -152,6 +184,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
   static int _columns(double width) =>
       width < 600 ? 3 : (width / 160).floor().clamp(4, 8);
 
+  /// The selected shelf, or null when it is gone (a collection deleted on
+  /// the desktop).
+  String? get _activeShelf {
+    final s = _shelf;
+    if (s != null &&
+        s.startsWith('c:') &&
+        !_collections.any((c) => collectionShelf(c.id) == s)) {
+      return null;
+    }
+    return s;
+  }
+
+  bool get _grouped =>
+      _sort == LibrarySort.author || _sort == LibrarySort.series;
+
   Widget _grid(BuildContext context, List<Widget> Function(double w) cells) {
     return SliverPadding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
@@ -177,8 +224,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
   List<Widget> _sections(Deps deps, List<DocSummary> docs) {
     final phone = _phoneTimes(deps);
     final searching = _query.trim().isNotEmpty;
-    final shown = sortDocs(filterDocs(docs, _query), _sort, phoneTimes: phone);
-    final cont = searching
+    final shelf = _activeShelf;
+    final inView = filterShelf(docs, shelf);
+    final shown = sortDocs(
+      filterDocs(inView, _query),
+      _sort,
+      phoneTimes: phone,
+    );
+    final cont = searching || shelf != null
         ? const <DocSummary>[]
         : continueDocs(docs, phoneTimes: phone, limit: 10);
     if (searching && shown.isEmpty) {
@@ -198,6 +251,27 @@ class _LibraryScreenState extends State<LibraryScreen> {
       ];
     }
     return [
+      SliverToBoxAdapter(
+        child: _ShelfChips(
+          docs: docs,
+          collections: _collections,
+          value: shelf,
+          onChanged: (v) => setState(() => _shelf = v),
+        ),
+      ),
+      if (shelf != null && inView.isEmpty)
+        const SliverToBoxAdapter(
+          child: Padding(
+            padding: EdgeInsets.all(48),
+            child: Center(
+              child: Text(
+                'No books on this shelf.',
+                key: Key('empty-shelf'),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ),
+        ),
       if (cont.isNotEmpty) ...[
         const SliverToBoxAdapter(child: _SectionHeader('Continue')),
         SliverToBoxAdapter(
@@ -207,10 +281,24 @@ class _LibraryScreenState extends State<LibraryScreen> {
           child: _SectionHeader('All books', trailing: '${docs.length}'),
         ),
       ],
-      _grid(
-        context,
-        (_) => [for (final d in shown) _DocTile(d, () => _openBook(d))],
-      ),
+      if (_grouped)
+        for (final g in groupDocs(shown, _sort)) ...[
+          SliverToBoxAdapter(
+            child: _SectionHeader(g.heading, trailing: '${g.docs.length}'),
+          ),
+          _grid(
+            context,
+            (_) => [
+              for (final d in g.docs)
+                DocCard(doc: d, showSeries: true, onTap: () => _openBook(d)),
+            ],
+          ),
+        ]
+      else
+        _grid(
+          context,
+          (_) => [for (final d in shown) _DocTile(d, () => _openBook(d))],
+        ),
     ];
   }
 
@@ -380,6 +468,50 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
         );
       },
+    );
+  }
+}
+
+/// Horizontal chip row: All, the built-in smart shelves, the desktop's
+/// collections. Tapping the selected chip clears it.
+class _ShelfChips extends StatelessWidget {
+  const _ShelfChips({
+    required this.docs,
+    required this.collections,
+    required this.value,
+    required this.onChanged,
+  });
+  final List<DocSummary> docs;
+  final List<PhoneCollection> collections;
+  final String? value;
+  final ValueChanged<String?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget chip(String? key, String label) {
+      final n = filterShelf(docs, key).length;
+      return Padding(
+        padding: const EdgeInsets.only(right: 8),
+        child: ChoiceChip(
+          key: Key('shelf-${key ?? 'all'}'),
+          label: Text('$label  $n'),
+          selected: value == key,
+          onSelected: (_) => onChanged(value == key ? null : key),
+        ),
+      );
+    }
+
+    return SizedBox(
+      height: 48,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+        children: [
+          chip(null, 'All'),
+          for (final (key, label) in smartShelves) chip(key, label),
+          for (final c in collections) chip(collectionShelf(c.id), c.name),
+        ],
+      ),
     );
   }
 }

@@ -7,9 +7,11 @@ import { useReaderStore } from "../store/reader";
 
 vi.mock("./TextView", () => ({ TextView: () => <div data-testid="text-view" /> }));
 vi.mock("./KeyboardShortcuts", () => ({ KeyboardShortcuts: () => null }));
+vi.mock("./BookmarksHost", () => ({ BookmarksHost: () => null }));
 vi.mock("../api/sse", () => ({
   subscribeToEvents: () => ({ close: () => {} }),
   docEventsUrl: (id: string) => `/api/docs/${id}/events`,
+  globalEventsUrl: () => "/api/events",
 }));
 const browseChapter = vi.hoisted(() => vi.fn());
 vi.mock("../player/PlayerContext", () => ({
@@ -112,12 +114,13 @@ describe("Reader top bar and chapter list", () => {
     const end = container.querySelector(".reader-topbar-end")!;
     const btns = Array.from(end.querySelectorAll("button"));
     expect(btns.map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Bookmarks (0)",
       "Chapters",
       "Focus mode: hide the sidebar",
       "Close document",
     ]);
-    expect(btns[0].getAttribute("aria-haspopup")).toBe("menu");
-    expect(btns[0].getAttribute("aria-expanded")).toBe("false");
+    expect(btns[1].getAttribute("aria-haspopup")).toBe("menu");
+    expect(btns[1].getAttribute("aria-expanded")).toBe("false");
     expect(container.querySelector(".chapter-nav, .panel-divider")).toBeNull();
   });
 

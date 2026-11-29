@@ -8,7 +8,7 @@ import {
   useConnectStore,
   type NowPlayingReceived,
 } from "../connect/connectStore";
-import { SPEED_MAX, SPEED_MIN, SPEED_STEP } from "../player/constants";
+import { formatSpeedValue, speedSteps } from "../player/constants";
 import { CoverThumb } from "./CoverThumb";
 import { DevicesButton, PhoneGlyph } from "./DevicesButton";
 import {
@@ -63,8 +63,7 @@ export function useNowPlaying(): NowPlayingReceived | null {
 }
 
 function speedChoices(current: number): number[] {
-  const out: number[] = [];
-  for (let s = SPEED_MIN; s <= SPEED_MAX + 1e-9; s += SPEED_STEP) out.push(Math.round(s * 10) / 10);
+  const out = speedSteps();
   const cur = Math.round(current * 100) / 100;
   if (cur > 0 && !out.includes(cur)) out.push(cur);
   return out.sort((a, b) => a - b);
@@ -291,7 +290,7 @@ export function NowPlayingBar({
         >
           {speedChoices(speed).map((s) => (
             <option key={s} value={s}>
-              {s.toFixed(1)}×
+              {formatSpeedValue(s)}×
             </option>
           ))}
         </select>

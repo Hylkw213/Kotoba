@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -12,6 +13,11 @@ import 'player/cover_art.dart';
 import 'player/player_host.dart';
 import 'player/player_store.dart';
 import 'state/app_state.dart';
+import 'state/bookmark_repository.dart';
+import 'storage/bookmark_store.dart';
+import 'storage/listening_store.dart';
+import 'state/listening_repository.dart';
+import 'player/listening_watcher.dart';
 import 'state/download_manager.dart';
 import 'state/export_tracker.dart';
 import 'state/inbox_manager.dart';
@@ -81,15 +87,31 @@ Future<void> main() async {
     session: handler,
     chunkStore: downloads.chunkStore,
     findDownload: downloads.forExport,
+    bookmarks: BookmarkRepository(
+      store: BookmarkStore(prefs),
+      api: () => app.isConnected ? app.api : null,
+      onTransportError: app.noteTransportError,
+    ),
+    listening: ListeningRepository(
+      store: ListeningStore(prefs),
+      api: () => app.isConnected ? app.api : null,
+      onTransportError: app.noteTransportError,
+    ),
     downloadsFor: (docId) => [
       for (final d in downloads.downloads)
         if (d.docId == docId) d,
     ],
   )..attachLifecycle();
+  ListeningWatcher(
+    host: player,
+    repository: player.listening!,
+    deviceId: () => app.credentials?.deviceId,
+  ).start();
   final connect = ConnectService.forApp(
     app: app,
     player: player,
     resendState: player.nowPlaying.onConnected,
+    onBookmarksChanged: () => unawaited(player.bookmarks?.sync()),
   )..start();
   player.onStartedPlaying = connect.phoneStartedPlaying;
   final deps = Deps(

@@ -105,6 +105,7 @@ export function applyPositionToRuntime(
   if (cur && cur.chunkId === chunk.id && Math.abs(cur.offsetS - offset) < 0.5) return; // already there
   useAudioStore.getState().setPosition(chunk.id, pos.position_sentence_id, null, offset);
   useAudioStore.getState().setPositionOffset(offset);
+  if (rt.resume?.kind !== "playing") rt.resume = { kind: "moved" }; // the spot changed: no rewind
   rt.prefetcher?.resetDeliveryAnchor(chunk.id);
   rt.lastPlayheadChunk = chunk.id;
   rt.engine.seekToChunk(chunk.id, offset);

@@ -18,6 +18,7 @@ import { Upload } from "./components/Upload";
 import { Library } from "./components/Library";
 import { LibraryTab } from "./components/LibraryTab";
 import { DownloadsTab } from "./components/DownloadsTab";
+import { StatsTab } from "./components/StatsTab";
 import { Trash } from "./components/Trash";
 import { GenerationPanel } from "./components/GenerationPanel";
 import {
@@ -26,6 +27,7 @@ import {
   IconNavDownloads,
   IconNavPhone,
   IconNavSettings,
+  IconNavStats,
   IconNavTrash,
   IconNavUploads,
   IconSidebar,
@@ -45,6 +47,7 @@ import { phoneBridge } from "./lib/desktop";
 import { navigateToDoc, parseDocIdFromHash } from "./lib/navigate";
 import { loadStoredSidebarTab, storeSidebarTab, type SidebarTab } from "./lib/sidebarTab";
 import "./settings.css";
+import "./bookmarks.css";
 import "./generation.css";
 
 /** The full player bar, docked at the bottom of the window (library and
@@ -377,6 +380,13 @@ export default function App() {
             <DownloadsTab currentDocId={hashDocId} onSelect={(docId) => navigateToDoc(docId)} />
           </>
         );
+      case "stats":
+        return (
+          <>
+            <PageHeader title="Stats" />
+            <StatsTab onSelect={(docId) => navigateToDoc(docId)} />
+          </>
+        );
       case "generation":
         return (
           <>
@@ -453,6 +463,13 @@ export default function App() {
         {phoneAvailable && (
           <NavItem icon={<IconNavPhone />} label="Phone" action="phone" onClick={() => setPhoneOpen(true)} />
         )}
+        <NavItem
+          icon={<IconNavStats />}
+          label="Stats"
+          action="stats"
+          current={fullPage && sidebarTab === "stats"}
+          onClick={() => goToTab("stats")}
+        />
         <NavItem
           icon={<IconNavTrash />}
           label="Trash"

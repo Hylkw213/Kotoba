@@ -98,6 +98,10 @@ export interface MediaSessionControllerOptions {
   /** Default offset (seconds) for `seekbackward`/`seekforward` when the OS
    * doesn't supply `details.seekOffset` -- see the Media Session spec. */
   seekOffsetS?: number;
+  /** Live per-direction defaults (read at event time, so a settings change
+   * applies immediately); take precedence over `seekOffsetS`. */
+  getSeekBackwardS?: () => number;
+  getSeekForwardS?: () => number;
 }
 
 const DEFAULT_SEEK_OFFSET_S = 10;
@@ -156,7 +160,7 @@ export class MediaSessionController {
     if (!ms) return;
     this.attached = true;
 
-    const seekOffsetDefault = this.opts.seekOffsetS ?? DEFAULT_SEEK_OFFSET_S;
+    const fixedDefault = () => this.opts.seekOffsetS ?? DEFAULT_SEEK_OFFSET_S;
     const handlers: Array<[string, (details: unknown) => void]> = [
       ["play", () => this.deps.onPlay()],
       ["pause", () => this.deps.onPause()],
@@ -165,11 +169,11 @@ export class MediaSessionController {
       ["nexttrack", () => this.deps.onNextTrack()],
       [
         "seekbackward",
-        (details) => this.deps.onSeekBackward(seekOffsetOf(details) ?? seekOffsetDefault),
+        (details) => this.deps.onSeekBackward(seekOffsetOf(details) ?? this.opts.getSeekBackwardS?.() ?? fixedDefault()),
       ],
       [
         "seekforward",
-        (details) => this.deps.onSeekForward(seekOffsetOf(details) ?? seekOffsetDefault),
+        (details) => this.deps.onSeekForward(seekOffsetOf(details) ?? this.opts.getSeekForwardS?.() ?? fixedDefault()),
       ],
       // Deliberately no "seekto" handler: this app can only seek to chunk
       // boundaries (plus a within-chunk offset derived from word timings),

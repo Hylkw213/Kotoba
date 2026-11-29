@@ -9,6 +9,7 @@ import { useReaderStore } from "../../store/reader";
 import { MediaSessionController } from "../mediaSession";
 import { chapterNav, pause, play, seekByOffset } from "../playerActions";
 import { blockMapFor, type PlayerRuntime } from "../playerRuntime";
+import { skipBackS, skipForwardS } from "../skipIntervals";
 import { chapterIdForChunk } from "../textIndex";
 
 export function useMediaSessionSync(rt: PlayerRuntime): void {
@@ -30,6 +31,10 @@ export function useMediaSessionSync(rt: PlayerRuntime): void {
       onNextTrack: () => chapterNav(rt, 1),
       onSeekBackward: (offsetS) => seekByOffset(rt, -offsetS),
       onSeekForward: (offsetS) => seekByOffset(rt, offsetS),
+    }, {
+      // Read the live setting at event time -- no re-attach needed when it changes.
+      getSeekBackwardS: () => skipBackS(useReaderStore.getState().settings),
+      getSeekForwardS: () => skipForwardS(useReaderStore.getState().settings),
     });
     controller.attach();
     rt.mediaSession = controller;

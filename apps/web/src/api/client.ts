@@ -3,11 +3,17 @@
 
 import type {
   AudioMode,
+  Bookmark,
+  ListeningSessionPayload,
+  Stats,
+  BookmarkCreate,
+  Collection,
   Document,
   NowPlaying,
   ConnectCommand,
   DesktopPlaybackState,
   PhoneRemoteStatus,
+  DocumentDetailsUpdate,
   DocumentSettingsUpdate,
   DocumentText,
   ChunksResponse,
@@ -95,6 +101,36 @@ export function listDocuments(): Promise<Document[]> {
   return request<Document[]>("/api/docs");
 }
 
+const JSON_HEADERS = { "content-type": "application/json" };
+
+export function listCollections(): Promise<Collection[]> {
+  return request<Collection[]>("/api/collections");
+}
+
+export function createCollection(name: string): Promise<Collection> {
+  return request<Collection>("/api/collections", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ name }) });
+}
+
+export function renameCollection(id: string, name: string): Promise<Collection> {
+  return request<Collection>(`/api/collections/${id}`, { method: "PATCH", headers: JSON_HEADERS, body: JSON.stringify({ name }) });
+}
+
+export async function deleteCollection(id: string): Promise<void> {
+  await request<void>(`/api/collections/${id}`, { method: "DELETE" });
+}
+
+export function reorderCollections(ids: string[]): Promise<Collection[]> {
+  return request<Collection[]>("/api/collections/order", { method: "PUT", headers: JSON_HEADERS, body: JSON.stringify({ ids }) });
+}
+
+export function addToCollection(id: string, docId: string): Promise<Collection> {
+  return request<Collection>(`/api/collections/${id}/items/${docId}`, { method: "PUT" });
+}
+
+export function removeFromCollection(id: string, docId: string): Promise<Collection> {
+  return request<Collection>(`/api/collections/${id}/items/${docId}`, { method: "DELETE" });
+}
+
 export function getDocument(id: string): Promise<Document> {
   return request<Document>(`/api/docs/${id}`, undefined, OPEN_TIMEOUT_MS);
 }
@@ -124,6 +160,14 @@ export function updateDocumentSettings(
   update: DocumentSettingsUpdate,
 ): Promise<Document> {
   return request<Document>(`/api/docs/${id}/settings`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(update),
+  });
+}
+
+export function updateDocumentDetails(id: string, update: DocumentDetailsUpdate): Promise<Document> {
+  return request<Document>(`/api/docs/${id}/details`, {
     method: "PATCH",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(update),
@@ -470,4 +514,55 @@ export async function putDesktopNowPlaying(state: DesktopPlaybackState): Promise
 
 export async function deleteDesktopNowPlaying(opts?: { keepalive?: boolean }): Promise<void> {
   await request<unknown>("/api/desktop/now-playing", { method: "DELETE", keepalive: opts?.keepalive });
+}
+
+// ---- Bookmarks and notes ----
+
+export function listBookmarks(docId: string): Promise<Bookmark[]> {
+  return request<Bookmark[]>(`/api/docs/${docId}/bookmarks`);
+}
+
+export function createBookmark(docId: string, body: BookmarkCreate): Promise<Bookmark> {
+  return request<Bookmark>(`/api/docs/${docId}/bookmarks`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export function updateBookmark(id: string, update: { note: string | null }): Promise<Bookmark> {
+  return request<Bookmark>(`/api/bookmarks/${id}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(update),
+  });
+}
+
+export async function deleteBookmark(id: string): Promise<void> {
+  await request<void>(`/api/bookmarks/${id}`, { method: "DELETE" });
+}
+
+// ---- Listening stats ----
+
+export async function postListeningSession(
+  body: ListeningSessionPayload,
+  opts?: { keepalive?: boolean },
+): Promise<void> {
+  await request<unknown>("/api/stats/sessions", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+    keepalive: opts?.keepalive,
+  });
+}
+
+/** `from`/`to`: inclusive local days (YYYY-MM-DD). Days are bucketed in the
+ * browser's time zone. */
+export function getStats(from: string, to: string): Promise<Stats> {
+  const tz = -new Date().getTimezoneOffset();
+  return request<Stats>(`/api/stats?from=${from}&to=${to}&tz_offset=${tz}`);
+}
+
+export async function clearListeningHistory(): Promise<void> {
+  await request<void>("/api/stats", { method: "DELETE" });
 }

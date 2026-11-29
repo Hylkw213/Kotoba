@@ -12,6 +12,7 @@ let loadedDocId: string | null = null;
 const removeDocument = vi.fn();
 const reextractDocument = vi.fn();
 const updateDocumentSettingsById = vi.fn(async () => {});
+const updateDocumentDetails = vi.fn(async () => {});
 const refreshSynthesisProgress = vi.fn();
 const enqueueGeneration = vi.fn();
 const dequeueGeneration = vi.fn();
@@ -32,6 +33,7 @@ vi.mock("../store/reader", () => {
       reextractDocument,
       refreshSynthesisProgress,
       updateDocumentSettingsById,
+      updateDocumentDetails,
       enqueueGeneration,
       dequeueGeneration,
     };
@@ -1171,5 +1173,73 @@ describe("Library pending summary", () => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
     expect(container.querySelector(".library-summary")).toBeNull();
+  });
+});
+
+describe("Library author / series grouping and Edit details", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    updateDocumentDetails.mockClear();
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    documents = [];
+  });
+
+  it("groups by author with series in order, 'Book N of', and Unknown author last", () => {
+    documents = [
+      testDoc({ id: "x", title: "Orphan" }),
+      testDoc({ id: "b2", title: "Second", author: "Isaac Asimov", series: "Foundation", series_index: 2 }),
+      testDoc({ id: "b1", title: "First", author: "Isaac Asimov", series: "Foundation", series_index: 1 }),
+      testDoc({ id: "a", title: "Alpha", author: "Ann Aardvark" }),
+    ];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} sort="author" />);
+    });
+    const heads = [...container.querySelectorAll(".library-section-heading")].map((h) => h.textContent);
+    expect(heads).toEqual(["Ann Aardvark", "Isaac Asimov", "Unknown author"]);
+    const ids = [...container.querySelectorAll<HTMLElement>(".library-item")].map((c) => c.dataset.docId);
+    expect(ids).toEqual(["a", "b1", "b2", "x"]);
+    expect(container.querySelector('[data-doc-id="b2"]')!.textContent).toContain("Book 2 of Foundation");
+  });
+
+  it("has no section headers in the default order", () => {
+    documents = [testDoc({ id: "a", author: "Zed" })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-section-heading")).toBeNull();
+  });
+
+  it("Edit details saves only the changed fields", () => {
+    documents = [testDoc({ id: "a", title: "Old", author: "Ann", series: "S", series_index: 1 })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    const menu = openMenu(container, "a");
+    act(() => menu.querySelector<HTMLButtonElement>('[data-action="edit-details"]')!.click());
+    const dialog = document.querySelector<HTMLElement>('[aria-label="Edit details"]')!;
+    expect(dialog).not.toBeNull();
+    const inputs = dialog.querySelectorAll<HTMLInputElement>("input");
+    const setValue = (el: HTMLInputElement, v: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      act(() => {
+        setter.call(el, v);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    setValue(inputs[0], "New title");
+    setValue(inputs[3], "2");
+    act(() => {
+      dialog.querySelector<HTMLButtonElement>(".edit-details-save")!.click();
+    });
+    expect(updateDocumentDetails).toHaveBeenCalledWith("a", { title: "New title", series_index: 2 });
   });
 });

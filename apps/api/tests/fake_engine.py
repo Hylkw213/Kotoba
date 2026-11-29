@@ -79,7 +79,9 @@ class FakeEngine:
         force_degraded: bool = False,
         slow_synthesize: bool = False,
         vram_used_mb: float = 0.0,
+        device: str = "cuda",
     ) -> None:
+        self.device = device
         self.engine_id = engine_id
         self.base_url = base_url.rstrip("/")
         self.voices = voices or [
@@ -126,7 +128,7 @@ class FakeEngine:
     def health(self) -> dict[str, Any]:
         return {
             "engine_id": self.engine_id, "status": self.status, "loaded": self.loaded,
-            "warm": self.warm, "device": "cpu",
+            "warm": self.warm, "device": self.device,
             "vram_used_mb": self.vram_used_mb if self.loaded else 0.0,
             "progress": None, "error": None,
         }

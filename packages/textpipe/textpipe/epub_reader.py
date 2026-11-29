@@ -358,6 +358,9 @@ class EpubBook:
     def _load_metadata(self, opf) -> None:
         self.dc: dict[str, list[str]] = {}
         self.cover_meta_ids: list[str] = []
+        # Every OPF <meta> as (attributes, text), for series info
+        # (calibre:series, EPUB3 belongs-to-collection) -- see metadata.py.
+        self.meta_elements: list[tuple[dict[str, str], str]] = []
         metadata = next((el for el in opf if _local(el.tag) == "metadata"), None)
         if metadata is None:
             return
@@ -368,8 +371,10 @@ class EpubBook:
                 continue
             if el.tag.startswith("{" + _NS_DC + "}"):
                 self.dc.setdefault(_local(el.tag), []).append(el.text or "")
-            elif _local(el.tag) == "meta" and el.get("name") == "cover" and el.get("content"):
-                self.cover_meta_ids.append(el.get("content"))
+            elif _local(el.tag) == "meta":
+                self.meta_elements.append((dict(el.attrib), (el.text or "").strip()))
+                if el.get("name") == "cover" and el.get("content"):
+                    self.cover_meta_ids.append(el.get("content"))
 
     def metadata_values(self, name: str) -> list[str]:
         """Raw text of every ``<dc:{name}>`` element, in document order."""

@@ -66,6 +66,23 @@ class DesktopStore {
   Future<void> save(DesktopRecord r) =>
       _prefs.setString(_key, jsonEncode(r.toJson()));
   Future<void> clear() => _prefs.remove(_key);
+
+  /// The desktop's global `auto_rewind` setting, cached so it applies while
+  /// offline (default on until the desktop says otherwise).
+  bool get autoRewind => _prefs.getBool('auto_rewind') ?? true;
+  Future<void> saveAutoRewind(bool v) => _prefs.setBool('auto_rewind', v);
+
+  /// The desktop's global skip back / forward seconds (10/15/30/45/60),
+  /// cached so the buttons, notification and lock screen work offline.
+  int get skipBackS => _prefs.getInt('skip_back_s') ?? 15;
+  int get skipForwardS => _prefs.getInt('skip_forward_s') ?? 30;
+  Future<void> saveSkipBackS(int v) => _prefs.setInt('skip_back_s', v);
+  Future<void> saveSkipForwardS(int v) => _prefs.setInt('skip_forward_s', v);
+
+  /// Phone-only (never synced): a shake extends the running sleep timer.
+  bool get shakeToExtend => _prefs.getBool('shake_to_extend') ?? true;
+  Future<void> saveShakeToExtend(bool v) =>
+      _prefs.setBool('shake_to_extend', v);
 }
 
 enum UploadStatus { queued, uploading, done, failed }

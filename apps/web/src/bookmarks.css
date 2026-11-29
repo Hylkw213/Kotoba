@@ -1,0 +1,189 @@
+/* Bookmarks and notes: margin markers, right-click menu, note dialog, panel.
+ * Tokens come from the top of styles.css. */
+
+/* ---- reader text ---- */
+.reader-column .reader-block,
+.reader-column h2.block-title,
+.reader-column h3.block-section-header {
+  position: relative;
+}
+
+.sentence.bookmarked {
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--text-muted) 60%, transparent);
+}
+
+/* Hangs in the left margin, on the line the bookmarked sentence starts. */
+.bookmark-marker {
+  position: absolute;
+  left: -1.7em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-top: 0.15em;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+.bookmark-marker:hover,
+.bookmark-marker:focus-visible {
+  color: var(--text);
+  background: var(--bg-selected);
+}
+
+.sentence-menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 200px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-raised);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35), 0 2px 6px rgba(0, 0, 0, 0.2);
+}
+.sentence-menu button {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sentence-menu button:hover,
+.sentence-menu button:focus-visible {
+  background: var(--bg-selected);
+}
+
+/* ---- note dialog ---- */
+.bookmark-dialog { width: 30rem; }
+.bookmark-dialog-body { padding: 0 24px 20px; display: flex; flex-direction: column; gap: 12px; }
+.bookmark-quote {
+  margin: 0;
+  padding: 2px 0 2px 12px;
+  border-left: 3px solid var(--border);
+  color: var(--text-muted);
+  font-family: var(--font-serif);
+  font-size: 15px;
+  line-height: 1.5;
+  max-height: 9em;
+  overflow-y: auto;
+}
+.bookmark-note-input {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+.bookmark-error { margin: 0; color: var(--danger); font-size: 13px; }
+.bookmark-dialog-actions { display: flex; align-items: center; gap: 8px; }
+.bookmark-dialog-spacer { flex: 1; }
+.bookmark-cancel,
+.bookmark-delete {
+  min-height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+}
+.bookmark-delete { color: var(--danger); }
+.bookmark-cancel:hover,
+.bookmark-delete:hover { background: var(--bg-selected); }
+
+/* ---- panel (top bar) ---- */
+.reader-bookmarks-button { position: relative; }
+.bookmarks-count {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-width: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--play-bg);
+  color: var(--play-fg);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 14px;
+  text-align: center;
+}
+.bookmarks-panel { width: 380px; }
+.bookmarks-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px 8px;
+}
+.bookmarks-export {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+.bookmarks-export:disabled { opacity: 0.5; cursor: default; }
+.bookmarks-export:hover:not(:disabled) { background: var(--bg-selected); }
+.bookmarks-empty { margin: 0; padding: 4px 8px 10px; color: var(--text-muted); font-size: 13px; }
+.bookmarks-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.bookmark-row { display: flex; flex-direction: column; border-radius: 8px; }
+.bookmark-row:hover { background: color-mix(in srgb, var(--bg-selected) 55%, transparent); }
+.bookmark-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 8px 10px 4px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.bookmark-row-main:disabled { cursor: default; }
+.bookmark-row.lost .bookmark-row-quote { color: var(--text-muted); }
+.bookmark-row-quote {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-family: var(--font-serif);
+  font-size: 14px;
+  line-height: 1.4;
+}
+.bookmark-row-note { font-size: 13px; white-space: pre-wrap; }
+.bookmark-row-meta { font-size: 11px; color: var(--text-muted); }
+.bookmark-row-actions { display: flex; gap: 4px; padding: 0 8px 6px; }
+.bookmark-row-actions button {
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+.bookmark-row-actions button:hover { color: var(--text); background: var(--bg-selected); }

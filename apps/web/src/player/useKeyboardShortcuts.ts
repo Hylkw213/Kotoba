@@ -14,6 +14,8 @@ export function useKeyboardShortcuts(actions: KeyboardShortcutActions, enabled: 
     return attachKeyboardShortcuts(document, {
       toggle: () => actionsRef.current.toggle(),
       seekRelativeSentence: (dir) => actionsRef.current.seekRelativeSentence(dir),
+      skip: (dir) => actionsRef.current.skip(dir),
+      bookmark: () => actionsRef.current.bookmark(),
       prevChapter: () => actionsRef.current.prevChapter(),
       nextChapter: () => actionsRef.current.nextChapter(),
       getSpeed: () => actionsRef.current.getSpeed(),

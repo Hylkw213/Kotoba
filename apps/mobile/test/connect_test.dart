@@ -291,6 +291,32 @@ void main() {
       ]);
     });
 
+    test(
+      'bookmarks.changed pulls once per burst; unknown events ignored',
+      () async {
+        var pulls = 0;
+        svc = ConnectService(
+          api: () => api,
+          isConnected: () => true,
+          player: player,
+          bookmarkDebounce: const Duration(milliseconds: 20),
+          onBookmarksChanged: () => pulls++,
+          delay: (d) async => delays.add(d),
+        );
+        addTearDown(svc.dispose);
+        svc.start();
+        await settle();
+        api.send('something.else', {'x': 1});
+        api.send('bookmarks.changed', {'doc_id': 'd1', 'id': 'b1'});
+        api.send('bookmarks.changed', {'doc_id': 'd1', 'id': 'b2'});
+        api.send('bookmarks.changed', {'doc_id': 'd1', 'id': 'b3'});
+        await settle();
+        expect(pulls, 0); // still debouncing
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        expect(pulls, 1);
+      },
+    );
+
     test('a dropped stream reconnects and clears the stale state', () async {
       await up();
       api.send('desktop_now_playing', {'doc_id': 'd1', 'playing': true});

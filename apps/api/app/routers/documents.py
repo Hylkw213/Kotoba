@@ -24,9 +24,11 @@ from app.models import (
     AudioModeUpdate,
     ChunksResponse,
     Document,
+    DocumentDetailsUpdate,
     DocumentSettingsUpdate,
     PositionUpdate,
 )
+from app.services import book_details
 from app.services import audio_store, chunk_store, generation, reading_progress
 from app.services.background import track_acquire, track_background, track_background_task
 from app.services.events import GLOBAL_TOPIC
@@ -95,8 +97,22 @@ async def _start_at_body(db: aiosqlite.Connection) -> bool:
     return True if row is None else bool(row["start_at_body"])
 
 
+# `SELECT *` plus the live bookmark count (`Document.bookmark_count`).
+_DOC_COLS = (
+    "d.*, (SELECT COUNT(*) FROM bookmarks b WHERE b.document_id = d.id "
+    "AND b.deleted_at IS NULL) AS bookmark_count, "
+    "(SELECT group_concat(ci.collection_id) FROM collection_items ci WHERE ci.document_id = d.id) "
+    "AS collection_ids_csv"
+)
+
+
+def _split_ids(csv: str | None) -> list[str]:
+    return csv.split(",") if csv else []
+
+
 def _row_to_document(row: aiosqlite.Row, start_at_body: bool = True) -> Document:
     cover = _find_cover_path(row["id"])
+    details = book_details.effective(row)
     return Document(
         id=row["id"],
         title=row["title"],
@@ -128,8 +144,11 @@ def _row_to_document(row: aiosqlite.Row, start_at_body: bool = True) -> Document
         deleted_at=row["deleted_at"],
         ephemeral=bool(row["ephemeral"]),
         audio_mode=row["audio_mode"],
+        bookmark_count=row["bookmark_count"] if "bookmark_count" in row.keys() else 0,
+        collection_ids=_split_ids(row["collection_ids_csv"] if "collection_ids_csv" in row.keys() else None),
         extract_stage=row["extract_stage"],
         extract_pct=row["extract_pct"],
+        **details,
     )
 
 
@@ -141,7 +160,7 @@ async def _fetch_doc_row(
     that's currently in the trash (`deleted_at` set), so every other
     endpoint treats a soft-deleted document as gone, same as before it
     had a recycle bin at all."""
-    cur = await db.execute("SELECT * FROM documents WHERE id = ?", (doc_id,))
+    cur = await db.execute(f"SELECT {_DOC_COLS} FROM documents d WHERE d.id = ?", (doc_id,))
     row = await cur.fetchone()
     if row is None or (row["deleted_at"] is not None and not include_deleted):
         raise HTTPException(404, f"document {doc_id!r} not found")
@@ -476,7 +495,7 @@ async def reextract_document(doc_id: str, request: Request) -> Document:
 @router.get("", response_model=list[Document])
 async def list_documents(request: Request) -> list[Document]:
     db: aiosqlite.Connection = request.app.state.db
-    cur = await db.execute("SELECT * FROM documents WHERE deleted_at IS NULL ORDER BY created_at DESC")
+    cur = await db.execute(f"SELECT {_DOC_COLS} FROM documents d WHERE d.deleted_at IS NULL ORDER BY d.created_at DESC")
     rows = await cur.fetchall()
     sab = await _start_at_body(db)
     return [_row_to_document(r, sab) for r in rows]
@@ -487,7 +506,7 @@ async def list_trash(request: Request) -> list[Document]:
     """Registered ahead of `GET /{doc_id}` below -- a path-parameter route
     would otherwise swallow this literal `/trash` segment."""
     db: aiosqlite.Connection = request.app.state.db
-    cur = await db.execute("SELECT * FROM documents WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC")
+    cur = await db.execute(f"SELECT {_DOC_COLS} FROM documents d WHERE d.deleted_at IS NOT NULL ORDER BY d.deleted_at DESC")
     rows = await cur.fetchall()
     sab = await _start_at_body(db)
     return [_row_to_document(r, sab) for r in rows]
@@ -726,17 +745,26 @@ async def update_document_settings(
         if value is not None:
             fields[name] = int(value) if isinstance(value, bool) else value
     if update.speed is not None:
-        # Range (0.5-3.0) is validated by DocumentSettingsUpdate's Field
-        # constraint (422 outside it); quantized to 0.1 here -- cached audio
+        # Range (0.5-3.5) is validated by DocumentSettingsUpdate's Field
+        # constraint (422 outside it); quantized to 0.05 here -- cached audio
         # is keyed by this rendered string (`audio_store.speed_key`), so
         # every write path must agree on the same rounding.
-        fields["speed"] = round(update.speed, 1)
+        fields["speed"] = round(update.speed * 20) / 20
 
     if fields:
         set_clause = ", ".join(f"{k} = ?" for k in fields)
         await db.execute(
             f"UPDATE documents SET {set_clause} WHERE id = ?", (*fields.values(), doc_id)
         )
+        if update.finished is not None:
+            # Listening stats: remember *when* it flipped on (keeping an
+            # earlier date), or forget it when it flips off.
+            await db.execute(
+                "UPDATE documents SET finished_at = "
+                + ("COALESCE(finished_at, ?)" if update.finished else "NULL")
+                + " WHERE id = ?",
+                ((_now_iso(), doc_id) if update.finished else (doc_id,)),
+            )
         await db.commit()
 
     # `background_synthesis` is NOT a bare column write like the fields
@@ -763,6 +791,20 @@ async def update_document_settings(
         scheduler.retarget(doc_id)
 
     return doc
+
+
+@router.patch("/{doc_id}/details", response_model=Document)
+async def update_document_details(doc_id: str, update: DocumentDetailsUpdate, request: Request) -> Document:
+    """"Edit details": title, author, series, series index. Stored as
+    overrides so a re-extract never undoes them."""
+    db: aiosqlite.Connection = request.app.state.db
+    await _fetch_doc_row(db, doc_id)
+    fields = {k: getattr(update, k) for k in update.model_fields_set}
+    if "title" in fields and not (fields["title"] or "").strip():
+        raise HTTPException(400, "title can't be empty")
+    await book_details.apply_details(db, doc_id, fields)
+    row = await _fetch_doc_row(db, doc_id)
+    return _row_to_document(row, await _start_at_body(db))
 
 
 @router.post("/{doc_id}/audio-mode", response_model=Document)

@@ -122,6 +122,7 @@ export function usePlaybackEngine(rt: PlayerRuntime): void {
     if (!doc || doc.status !== "ready" || !text || chunkCount === 0) return;
     if (rt.docId === doc.id && rt.engine) return;
     rt.docId = doc.id;
+    rt.resume = { kind: "new" };
     rt.lastSettingsKey = null;
     rt.lastPlayheadChunk = null;
 

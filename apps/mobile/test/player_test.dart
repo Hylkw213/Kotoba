@@ -121,10 +121,14 @@ Future<PlayerController> makeController(
   Future<DocSummary?> Function()? fetchDoc,
   Timeline? tl = timeline,
   Map<String, Object> prefsInit = const {},
+  int Function()? skipBackSeconds,
+  int Function()? skipForwardSeconds,
 }) async {
   SharedPreferences.setMockInitialValues(prefsInit);
   final store = PlayerStore(await SharedPreferences.getInstance());
   final c = PlayerController(
+    skipBackSeconds: skipBackSeconds,
+    skipForwardSeconds: skipForwardSeconds,
     download: download,
     backend: b,
     store: store,
@@ -176,12 +180,16 @@ void main() {
 
   testWidgets('skip +-30 s and chapter buttons', (tester) async {
     final b = FakeBackend();
-    final c = await makeController(b);
+    final c = await makeController(
+      b,
+      skipBackSeconds: () => 30,
+      skipForwardSeconds: () => 30,
+    );
     await openScreen(tester, c);
-    await tester.tap(find.byKey(const Key('fwd-30')));
+    await tester.tap(find.byKey(const Key('skip-fwd')));
     await tester.pump();
     expect(b.position, const Duration(seconds: 30)); // clamped to duration
-    await tester.tap(find.byKey(const Key('back-30')));
+    await tester.tap(find.byKey(const Key('skip-back')));
     await tester.pump();
     expect(b.position, Duration.zero);
     await tester.tap(find.byKey(const Key('next-chapter')));
@@ -207,6 +215,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(b.speed, 1.5);
     expect(find.text('1.5×'), findsOneWidget);
+    // The slider's − / + nudge by 0.05.
+    await tester.tap(find.byKey(const Key('speed')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('speed-up')));
+    await tester.pumpAndSettle();
+    expect(b.speed, 1.55);
+    await tester.tap(find.byKey(const Key('speed-down')));
+    await tester.tap(find.byKey(const Key('speed-down')));
+    await tester.pumpAndSettle();
+    expect(b.speed, 1.45);
+    await tester.tap(find.byKey(const Key('speed-1.5')));
+    await tester.pumpAndSettle();
+    expect(b.speed, 1.5);
     await tester.pumpWidget(const SizedBox());
     // A second controller for the same book restores it.
     final prefs = await SharedPreferences.getInstance();

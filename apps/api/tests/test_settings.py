@@ -50,6 +50,9 @@ async def test_get_settings_defaults(client):
         "keep_synthesized_audio": False,
         "audio_retention_days": 7,
         "start_at_body": True,
+        "auto_rewind": True,
+        "skip_back_s": 15,
+        "skip_forward_s": 30,
     }
 
 
@@ -70,7 +73,7 @@ async def test_put_settings_unreachable_engine_skips_voice_check(client):
     body = r.json()
     assert body["default_engine_id"] == "kokoro"
     assert body["default_voice_id"] == "af_bella"
-    assert body["default_speed"] == 1.5  # quantized to 0.1, same as document speed
+    assert body["default_speed"] == 1.55  # quantized to 0.05, same as document speed
     assert body["default_skip_captions"] is True
     # Untouched fields keep their prior values.
     assert body["default_skip_footnotes"] is False
@@ -90,7 +93,7 @@ async def test_put_settings_unknown_engine_400(client):
     assert r.json()["default_engine_id"] == "kokoro"
 
 
-@pytest.mark.parametrize("speed", [0.4, 3.1])
+@pytest.mark.parametrize("speed", [0.4, 3.6])
 async def test_put_settings_speed_out_of_range_422(client, speed):
     r = await client.put("/api/settings", json={"default_speed": speed})
     assert r.status_code == 422
@@ -493,3 +496,26 @@ async def test_put_settings_skip_credits_roundtrip_and_wakes_scheduler(client):
     assert (await client.get("/api/settings")).json()["gpu_mode"] == "balanced"
     r = await client.put("/api/settings", json={"skip_credits": True})
     assert r.json()["skip_credits"] is True
+
+
+async def test_auto_rewind_defaults_on_and_updates(client):
+    assert (await client.get("/api/settings")).json()["auto_rewind"] is True
+    r = await client.put("/api/settings", json={"auto_rewind": False})
+    assert r.status_code == 200, r.text
+    assert r.json()["auto_rewind"] is False
+    assert (await client.get("/api/settings")).json()["auto_rewind"] is False
+    r = await client.put("/api/settings", json={"default_speed": 1.2})
+    assert r.json()["auto_rewind"] is False  # untouched by other updates
+
+
+async def test_skip_intervals_defaults_update_and_validation(client):
+    body = (await client.get("/api/settings")).json()
+    assert (body["skip_back_s"], body["skip_forward_s"]) == (15, 30)
+    r = await client.put("/api/settings", json={"skip_back_s": 10, "skip_forward_s": 60})
+    assert r.status_code == 200, r.text
+    assert (r.json()["skip_back_s"], r.json()["skip_forward_s"]) == (10, 60)
+    r = await client.put("/api/settings", json={"default_speed": 1.2})
+    assert (r.json()["skip_back_s"], r.json()["skip_forward_s"]) == (10, 60)
+    for bad in (20, 0, 90):
+        assert (await client.put("/api/settings", json={"skip_back_s": bad})).status_code == 422
+        assert (await client.put("/api/settings", json={"skip_forward_s": bad})).status_code == 422

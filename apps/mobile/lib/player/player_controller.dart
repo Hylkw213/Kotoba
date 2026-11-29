@@ -2,14 +2,18 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show HapticFeedback;
 
 import '../protocol/models.dart';
 import '../storage/download.dart';
 import 'audio_backend.dart';
+import 'logic/auto_rewind.dart';
+import 'logic/bookmark_anchor.dart';
 import 'logic/stream_plan.dart';
 import 'stream_backend.dart';
 import 'logic/left_off.dart';
 import 'logic/position_guard.dart';
+import 'logic/shake_detector.dart';
 import 'logic/sleep_timer.dart';
 import 'logic/sync_decision.dart';
 import 'logic/timeline_map.dart';
@@ -17,9 +21,6 @@ import 'now_playing_reporter.dart';
 import 'player_store.dart';
 import 'read_along_model.dart';
 import 'text_source.dart';
-
-const speedSteps = <double>[0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5];
-const skipInterval = Duration(seconds: 30);
 
 /// "Continue from desktop position?" offer.
 class DesktopOffer {
@@ -44,6 +45,11 @@ class PlayerController extends ChangeNotifier {
     this.knownDoc,
     this.nowPlaying,
     this.onStartedPlaying,
+    this.autoRewindEnabled,
+    this.skipBackSeconds,
+    this.skipForwardSeconds,
+    this.shakeToExtendEnabled,
+    this.accelerometer,
     TextSource? textSource,
     DateTime Function()? now,
     this.saveEvery = const Duration(seconds: 5),
@@ -69,6 +75,38 @@ class PlayerController extends ChangeNotifier {
 
   /// Called when playback starts (the one-player rule: pause the desktop).
   final void Function()? onStartedPlaying;
+
+  /// Whether to jump back a little when playback resumes (the global
+  /// `auto_rewind` setting, cached on the phone). Null: off.
+  final bool Function()? autoRewindEnabled;
+
+  /// The skip back / forward intervals in seconds (the global settings,
+  /// cached on the phone), read at each skip so a change applies at once.
+  /// Null: the defaults, 15 back / 30 forward.
+  final int Function()? skipBackSeconds;
+  final int Function()? skipForwardSeconds;
+
+  /// Whether a shake extends the sleep timer (the phone-only "Shake to
+  /// extend" setting), read live. Null: off.
+  final bool Function()? shakeToExtendEnabled;
+
+  /// Accelerometer samples (m/s^2, gravity included). Injectable so tests can
+  /// feed a fake stream; subscribed only while a sleep timer is active and
+  /// the setting is on. Null: no shake detection.
+  final Stream<AccelSample> Function()? accelerometer;
+
+  /// How many times a shake has extended the sleep timer; the player screen
+  /// shows a toast when it changes.
+  int shakeExtensions = 0;
+  StreamSubscription<AccelSample>? _shakeSub;
+  final _shakeDetector = ShakeDetector();
+
+  Duration get skipBack => Duration(seconds: skipBackSeconds?.call() ?? 15);
+  Duration get skipForward =>
+      Duration(seconds: skipForwardSeconds?.call() ?? 30);
+
+  /// Pause/seek bookkeeping for auto-rewind; see [_applyAutoRewind].
+  final _resume = ResumeTracker();
 
   /// Fetches the desktop's view of this document (null when offline).
   final Future<DocSummary?> Function()? fetchDoc;
@@ -286,9 +324,11 @@ class PlayerController extends ChangeNotifier {
     playing = p;
     if (p) {
       _userMoved = true;
+      _resume.playing();
       onStartedPlaying?.call();
       _saveTimer ??= Timer.periodic(saveEvery, (_) => _savePosition());
     } else {
+      _resume.paused(_now());
       _saveTimer?.cancel();
       _saveTimer = null;
       _savePosition();
@@ -312,8 +352,50 @@ class PlayerController extends ChangeNotifier {
   // ---- transport ------------------------------------------------------
 
   Future<void> play() async {
-    if (state == BackendState.completed) await seekTo(0);
+    if (state == BackendState.completed) {
+      await seekTo(0);
+    } else {
+      await _applyAutoRewind();
+    }
     await backend.play();
+  }
+
+  /// Auto-rewind on resume: jumps back before playback restarts (the player
+  /// is still paused, so nothing audible plays at the old spot). Every play
+  /// entry (UI, notification, lock screen, Bluetooth, the desktop's remote
+  /// play) goes through [play]. Skipped when the setting is off, when
+  /// already playing, when the user moved the spot while paused, and for a
+  /// freshly opened book that is still at its very start.
+  Future<void> _applyAutoRewind() async {
+    if (playing || _closed || !(autoRewindEnabled?.call() ?? false)) return;
+    if (_resume.isFresh && positionMs <= 500) return;
+    final wall = _resume.rewindMs(_now());
+    if (wall <= 0) return;
+    final m = map;
+    final ci = chapterIndex;
+    final target = rewindTargetMs(
+      positionMs: positionMs,
+      // Wall-clock listening time is `speed` times as much audio time.
+      rewindMs: (wall * (speed > 0 ? speed : 1.0)).round(),
+      chapterStartMs: m != null && ci >= 0 ? m.chapters[ci].startMs : null,
+      snap: _snapToSentenceStart,
+    );
+    if (target != null) await seekTo(target);
+  }
+
+  /// The start of the sentence containing [ms], from the read-along word
+  /// timings, when those are already loaded for that chunk (else [ms]).
+  int _snapToSentenceStart(int ms) {
+    final ra = readAlong, idx = ra?.index, m = map;
+    if (ra == null || idx == null || m == null) return ms;
+    final hit = m.locate(ms);
+    if (hit == null) return ms;
+    final words = ra.wordsFor(hit.segment.chunkId);
+    if (words == null || words.isEmpty) return ms;
+    final point = idx.locate(m, ms, words: words);
+    if (point == null) return ms;
+    final start = idx.seekMs(m, point.entry, point.sentence, words: words);
+    return start == null ? ms : math.min(start, ms);
   }
 
   Future<void> pause() => backend.pause();
@@ -325,6 +407,7 @@ class PlayerController extends ChangeNotifier {
     positionMs = ms.clamp(0, max);
     _resetSavable();
     _userMoved = true;
+    _resume.moved(); // the user picked a spot: no rewind on the next play
     await backend.seek(Duration(milliseconds: positionMs));
     _afterPositionChange(userSeek: true);
     _reportNowPlaying();
@@ -332,8 +415,8 @@ class PlayerController extends ChangeNotifier {
   }
 
   Future<void> skipBy(Duration d) => seekTo(positionMs + d.inMilliseconds);
-  Future<void> forward() => skipBy(skipInterval);
-  Future<void> rewind() => skipBy(-skipInterval);
+  Future<void> forward() => skipBy(skipForward);
+  Future<void> rewind() => skipBy(-skipBack);
 
   Future<void> nextChapter() async {
     final t = map?.nextChapterStartMs(positionMs);
@@ -417,6 +500,21 @@ class PlayerController extends ChangeNotifier {
     );
   }
 
+  /// Where a bookmark made right now would anchor in the book (null when the
+  /// book has no timeline yet).
+  BookmarkAnchor? bookmarkAnchor() {
+    final m = map;
+    if (m == null) return null;
+    final ra = readAlong;
+    final hit = m.locate(positionMs);
+    return anchorAt(
+      m,
+      positionMs,
+      index: ra?.index,
+      words: hit == null ? null : ra?.wordsFor(hit.segment.chunkId),
+    );
+  }
+
   /// Tells the desktop the current state (see [NowPlayingReporter]).
   void _reportNowPlaying() {
     if (_closed) return;
@@ -465,6 +563,50 @@ class PlayerController extends ChangeNotifier {
     _startSleep(SleepTimerState.endOfChapter(end));
   }
 
+  /// A shake while the timer runs: back to the original duration (end of
+  /// chapter: the end of the next chapter), fade undone, haptic tick.
+  void extendSleepByShake() {
+    if (_closed || !sleep.active) return;
+    final SleepTimerState next;
+    if (sleep.mode == SleepMode.duration) {
+      next = SleepTimerState.after(sleep.duration!, _now());
+    } else {
+      final end = sleep.chapterEndMs!;
+      final nextEnd = map?.chapterEndMsAt(end + 1);
+      if (nextEnd == null || nextEnd <= end) return; // already the last chapter
+      next = SleepTimerState.endOfChapter(nextEnd);
+    }
+    shakeExtensions++;
+    _setVolume(1.0);
+    _startSleep(next);
+    unawaited(HapticFeedback.mediumImpact().catchError((Object _) {}));
+    notifyListeners();
+  }
+
+  /// Listens to the accelerometer only while a timer runs and the setting is
+  /// on (battery); re-checked on every sleep tick so toggling applies live.
+  void _syncShake() {
+    final want =
+        sleep.active &&
+        accelerometer != null &&
+        (shakeToExtendEnabled?.call() ?? false);
+    if (want && _shakeSub == null) {
+      _shakeSub = accelerometer!().listen((s) {
+        if (_shakeDetector.addSample(
+          s.x,
+          s.y,
+          s.z,
+          _now().millisecondsSinceEpoch,
+        )) {
+          extendSleepByShake();
+        }
+      }, onError: (Object _) {});
+    } else if (!want && _shakeSub != null) {
+      unawaited(_shakeSub!.cancel());
+      _shakeSub = null;
+    }
+  }
+
   void _startSleep(SleepTimerState s) {
     sleep = s;
     _sleepTimer?.cancel();
@@ -480,18 +622,21 @@ class PlayerController extends ChangeNotifier {
     _sleepTimer = null;
     sleep = const SleepTimerState.off();
     sleepRemaining = null;
+    _syncShake();
     _setVolume(1.0);
     notifyListeners();
   }
 
   void _sleepTick() {
     if (_closed) return;
+    _syncShake();
     final t = sleep.tick(now: _now(), positionMs: positionMs, speed: speed);
     if (t.expired) {
       _sleepTimer?.cancel();
       _sleepTimer = null;
       sleep = const SleepTimerState.off();
       sleepRemaining = null;
+      _syncShake();
       unawaited(pause().then((_) => _setVolume(1.0)));
       notifyListeners();
       return;
@@ -520,6 +665,8 @@ class PlayerController extends ChangeNotifier {
     nowPlaying?.clear(this);
     _saveTimer?.cancel();
     _sleepTimer?.cancel();
+    await _shakeSub?.cancel();
+    _shakeSub = null;
     for (final s in _subs) {
       await s.cancel();
     }

@@ -54,6 +54,8 @@ def normalize_gpu_mode(value: object) -> GpuMode:
 
 
 AudioMode = Literal["stream", "save", "full"]
+# Allowed skip button intervals (seconds); anything else 422s.
+SkipInterval = Literal[10, 15, 30, 45, 60]
 
 
 class Document(BaseModel):
@@ -127,6 +129,15 @@ class Document(BaseModel):
     deleted_at: str | None = None
     # "Listen only": discarded (no trash) once closed -- see schema.sql.
     ephemeral: bool = False
+    # Live (not deleted) bookmarks/notes of this book (`routers/bookmarks.py`).
+    bookmark_count: int = 0
+    collection_ids: list[str] = []
+    # Effective author / series (a manual "Edit details" override, else the
+    # value detected from the file) -- see services/book_details.py. None =
+    # unknown; `series_index` is None without a series.
+    author: str | None = None
+    series: str | None = None
+    series_index: float | None = None
     # Per-book audio mode (ADR 0033): stream | save | full. See schema.sql.
     audio_mode: AudioMode = "save"
     # Latest extraction progress while `status == "extracting"` -- mirrors
@@ -150,10 +161,10 @@ class DocumentSettingsUpdate(BaseModel):
     engine_id: str | None = None
     voice_id: str | None = None
     background_synthesis: bool | None = None
-    # UI's own range is 0.8-3.0; server allows a bit wider (0.5-3.0) and
-    # rejects anything outside it with a 422 rather than silently clamping
-    # (see routers/documents.py::update_settings, which rounds to 1 decimal).
-    speed: float | None = Field(default=None, ge=0.5, le=3.0)
+    # Range 0.5-3.5 (same as the web/phone UIs); anything outside it is a
+    # 422 rather than silently clamped. Quantized to 0.05 by the routers
+    # (see routers/documents.py::update_settings).
+    speed: float | None = Field(default=None, ge=0.5, le=3.5)
     skip_captions: bool | None = None
     skip_footnotes: bool | None = None
     skip_tables: bool | None = None
@@ -162,6 +173,16 @@ class DocumentSettingsUpdate(BaseModel):
     # Only `false` is accepted ("Keep this book") -- a kept document can't
     # be turned back into a listen-only one (400, see update_settings).
     ephemeral: bool | None = None
+
+
+class DocumentDetailsUpdate(BaseModel):
+    """`PATCH /api/docs/{id}/details`: only the fields sent are applied; a
+    blank/null author, series or series_index clears it."""
+
+    title: str | None = Field(default=None, max_length=500)
+    author: str | None = Field(default=None, max_length=500)
+    series: str | None = Field(default=None, max_length=500)
+    series_index: float | None = Field(default=None, ge=0, le=100000)
 
 
 class Settings(BaseModel):
@@ -210,13 +231,18 @@ class Settings(BaseModel):
     # GLOBAL: start books at their first chapter instead of the cover /
     # copyright pages (see Document.start_sentence_id).
     start_at_body: bool = True
+    # GLOBAL: players jump back a few seconds when playback resumes after a pause.
+    auto_rewind: bool = True
+    # GLOBAL: skip back / forward button intervals, in seconds (SkipInterval).
+    skip_back_s: SkipInterval = 15
+    skip_forward_s: SkipInterval = 30
 
 
 class SettingsUpdate(BaseModel):
     default_engine_id: str | None = None
     default_voice_id: str | None = None
     # Same range/rounding contract as DocumentSettingsUpdate.speed above.
-    default_speed: float | None = Field(default=None, ge=0.5, le=3.0)
+    default_speed: float | None = Field(default=None, ge=0.5, le=3.5)
     default_skip_captions: bool | None = None
     default_skip_footnotes: bool | None = None
     default_skip_tables: bool | None = None
@@ -239,6 +265,9 @@ class SettingsUpdate(BaseModel):
     library_folder_path: str | None = None
     default_ephemeral: bool | None = None
     start_at_body: bool | None = None
+    auto_rewind: bool | None = None
+    skip_back_s: SkipInterval | None = None
+    skip_forward_s: SkipInterval | None = None
 
 
 class PositionUpdate(BaseModel):
@@ -360,3 +389,124 @@ class ChunksResponse(BaseModel):
 
     chunks: list[dict]
     readiness: dict[str, ChunkAudioStatus]
+
+
+class Bookmark(BaseModel):
+    """A bookmark/note (see services/bookmarks.py). `end_sentence_id` makes it
+    a range; `lost` = re-extract couldn't find the passage again. Deleted rows
+    (`deleted_at`) only appear in `updated_since` listings, for phone sync."""
+
+    id: str
+    document_id: str
+    sentence_id: str
+    offset_s: float = 0.0
+    end_sentence_id: str | None = None
+    quote: str
+    chapter_title: str | None = None
+    note: str | None = None
+    lost: bool = False
+    created_at: str
+    updated_at: str
+    deleted_at: str | None = None
+    # Server-clock time of the last write: the `updated_since` cursor.
+    synced_at: str | None = None
+
+
+class BookmarkCreate(BaseModel):
+    # Client-made uuid (the phone creates offline). Re-posting an existing id
+    # is an upsert: the newer `updated_at` wins.
+    id: str | None = Field(default=None, min_length=8, max_length=64)
+    sentence_id: str
+    end_sentence_id: str | None = None
+    offset_s: float = Field(default=0.0, ge=0)
+    # Fallbacks for when the api can't read the book's text itself.
+    quote: str | None = None
+    chapter_title: str | None = None
+    note: str | None = Field(default=None, max_length=10000)
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+class BookmarkUpdate(BaseModel):
+    note: str | None = Field(default=None, max_length=10000)
+    offset_s: float | None = Field(default=None, ge=0)
+    updated_at: str | None = None
+
+
+class Collection(BaseModel):
+    """A user shelf of books (`routers/collections.py`). `book_count`
+    counts live (not trashed) books only."""
+
+    id: str
+    name: str
+    sort_order: int
+    created_at: str
+    book_count: int = 0
+    # Live book ids in shelf order.
+    document_ids: list[str] = []
+
+
+class CollectionCreate(BaseModel):
+    name: str
+
+
+class CollectionUpdate(BaseModel):
+    name: str
+
+
+class IdList(BaseModel):
+    """An ordered list of ids (reorder collections / reorder items)."""
+
+    ids: list[str]
+
+
+class ListeningSession(BaseModel):
+    """One listening session (`routers/stats.py`). The client makes the id
+    and re-posts the same session as it grows (a flush every minute), so the
+    api upserts."""
+
+    id: str = Field(min_length=8, max_length=64)
+    document_id: str
+    # 'desktop' or 'phone:<pair id>'.
+    device: str = Field(pattern=r"^(desktop|phone:[A-Za-z0-9_.-]{1,64})$")
+    started_at: str
+    ended_at: str
+    listened_s: float = Field(ge=0, le=86400)
+    content_s: float = Field(default=0.0, ge=0, le=7 * 86400)
+    start_sentence_id: str | None = None
+    end_sentence_id: str | None = None
+    # Playback ran off the end of the book: sets `documents.finished_at`.
+    reached_end: bool = False
+
+
+class StatsDay(BaseModel):
+    date: str  # local day, YYYY-MM-DD
+    listened_s: float
+    content_s: float
+
+
+class StatsBook(BaseModel):
+    document_id: str
+    title: str
+    listened_s: float
+    content_s: float
+    sessions: int
+    last_listened_at: str
+
+
+class StatsFinished(BaseModel):
+    document_id: str
+    title: str
+    finished_at: str
+
+
+class Stats(BaseModel):
+    from_date: str
+    to_date: str
+    days: list[StatsDay]  # one per day in the range, zero-filled
+    books: list[StatsBook]  # most listened first
+    total_listened_s: float
+    total_content_s: float
+    finished: list[StatsFinished]  # finished within the range
+    finished_this_year: int  # calendar year of `to_date`
+    streak_days: int  # consecutive days up to today with listening

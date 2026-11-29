@@ -57,6 +57,7 @@ from .epub_reader import (
     resolve_href,
 )
 from .extract import Box, Line, Page, RawDocument, Span
+from .metadata import epub_series
 
 _log = logging.getLogger(__name__)
 
@@ -926,6 +927,7 @@ def extract_epub(path: str | Path) -> RawDocument:
             "authors": authors,
             "language": _first_metadata(book, "language"),
         }
+        metadata["series"], metadata["series_index"] = epub_series(book)
     if toc_anchors:
         metadata["toc_anchors"] = toc_anchors
 

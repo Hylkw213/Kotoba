@@ -14,15 +14,13 @@ import 'logic/timeline_map.dart';
 import 'player_controller.dart';
 import 'player_entry.dart';
 import 'player_parts.dart';
+import 'logic/speed.dart';
+import 'skip_icon.dart';
 import 'read_along_view.dart';
+import '../widgets/top_snack_bar.dart';
+import 'bookmark_button.dart';
 
-String speedLabel(double s) {
-  final t = s
-      .toStringAsFixed(2)
-      .replaceFirst(RegExp(r'0+$'), '')
-      .replaceFirst(RegExp(r'\.$'), '');
-  return '$t×';
-}
+String speedLabel(double s) => speedMultiplierText(s);
 
 class PlayerScreen extends StatefulWidget {
   const PlayerScreen({super.key, required this.controller, this.onRetry});
@@ -53,6 +51,43 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   PlayerController get c => widget.controller;
 
+  int _shakeSeen = 0;
+
+  void _onShakeExtended() {
+    if (c.shakeExtensions == _shakeSeen) return;
+    _shakeSeen = c.shakeExtensions;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      playerSnackBar(
+        context,
+        'Sleep timer extended',
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _shakeSeen = c.shakeExtensions;
+    c.addListener(_onShakeExtended);
+  }
+
+  @override
+  void didUpdateWidget(PlayerScreen old) {
+    super.didUpdateWidget(old);
+    if (old.controller != widget.controller) {
+      old.controller.removeListener(_onShakeExtended);
+      _shakeSeen = c.shakeExtensions;
+      c.addListener(_onShakeExtended);
+    }
+  }
+
+  @override
+  void dispose() {
+    c.removeListener(_onShakeExtended);
+    super.dispose();
+  }
+
   void _retry() {
     final cb = widget.onRetry;
     if (cb != null) {
@@ -65,8 +100,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    // Also rebuild when the app state changes: the skip intervals live there.
+    final app = Deps.maybeOf(context)?.app;
     return ListenableBuilder(
-      listenable: c,
+      listenable: app == null ? c : Listenable.merge([c, app]),
       builder: (context, _) {
         final dur = c.durationMs;
         final pos = (_drag ?? c.positionMs.toDouble()).clamp(
@@ -464,11 +501,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
             onPressed: c.hasChapters ? c.previousChapter : null,
           ),
           IconButton(
-            key: const Key('back-30'),
-            tooltip: 'Back 30 seconds',
+            key: const Key('skip-back'),
+            tooltip: 'Back ${c.skipBack.inSeconds} seconds',
             iconSize: 32,
             style: IconButton.styleFrom(minimumSize: const Size(52, 52)),
-            icon: const Icon(Icons.replay_30_rounded),
+            icon: SkipIcon(seconds: c.skipBack.inSeconds, forward: false),
             onPressed: c.rewind,
           ),
           gap,
@@ -500,11 +537,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
           ),
           gap,
           IconButton(
-            key: const Key('fwd-30'),
-            tooltip: 'Forward 30 seconds',
+            key: const Key('skip-fwd'),
+            tooltip: 'Forward ${c.skipForward.inSeconds} seconds',
             iconSize: 32,
             style: IconButton.styleFrom(minimumSize: const Size(52, 52)),
-            icon: const Icon(Icons.forward_30_rounded),
+            icon: SkipIcon(seconds: c.skipForward.inSeconds, forward: true),
             onPressed: c.forward,
           ),
           IconButton(
@@ -562,6 +599,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 showCheckmark: false,
                 onSelected: (v) => setState(() => _showText = v),
               ),
+            BookmarkChip(controller: c),
           ],
         ),
       ),
@@ -574,21 +612,66 @@ class _PlayerScreenState extends State<PlayerScreen> {
       builder: (ctx) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(16),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final s in speedSteps)
-                ChoiceChip(
-                  key: Key('speed-$s'),
-                  label: Text(speedLabel(s)),
-                  selected: c.speed == s,
-                  onSelected: (_) {
-                    c.setSpeed(s);
-                    Navigator.pop(ctx);
-                  },
+          child: ListenableBuilder(
+            listenable: c,
+            builder: (ctx, _) => Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  speedLabel(c.speed),
+                  key: const Key('speed-value'),
+                  style: Theme.of(ctx).textTheme.headlineSmall,
                 ),
-            ],
+                Row(
+                  children: [
+                    IconButton.outlined(
+                      key: const Key('speed-down'),
+                      tooltip: 'Slower',
+                      icon: const Icon(Icons.remove_rounded),
+                      onPressed: c.speed <= speedMin + 1e-6
+                          ? null
+                          : () => c.setSpeed(snapSpeed(c.speed - speedStep)),
+                    ),
+                    Expanded(
+                      child: Slider(
+                        key: const Key('speed-slider'),
+                        min: speedMin,
+                        max: speedMax,
+                        divisions: speedDivisions,
+                        value: snapSpeed(c.speed),
+                        label: speedLabel(c.speed),
+                        onChanged: (v) => c.setSpeed(snapSpeed(v)),
+                      ),
+                    ),
+                    IconButton.outlined(
+                      key: const Key('speed-up'),
+                      tooltip: 'Faster',
+                      icon: const Icon(Icons.add_rounded),
+                      onPressed: c.speed >= speedMax - 1e-6
+                          ? null
+                          : () => c.setSpeed(snapSpeed(c.speed + speedStep)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final s in speedPresets)
+                      ChoiceChip(
+                        key: Key('speed-$s'),
+                        label: Text(speedLabel(s)),
+                        selected: (c.speed - s).abs() < 1e-6,
+                        onSelected: (_) {
+                          c.setSpeed(s);
+                          Navigator.pop(ctx);
+                        },
+                      ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),

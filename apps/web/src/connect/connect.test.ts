@@ -168,11 +168,10 @@ describe("executeDesktopCommand", () => {
     const closeDocument = vi.fn();
     useReaderStore.setState({ updateSettings: updateSettings as never, closeDocument: closeDocument as never });
     await executeDesktopCommand(rt, { action: "speed", speed: 9 });
-    expect(updateSettings).toHaveBeenCalledWith({ speed: 3 });
-    // The web player only supports 0.1 steps (settings PATCH, speed <select>):
-    // 1.25 snaps to the nearest step, 1.3.
-    await executeDesktopCommand(rt, { action: "speed", speed: 1.25 });
-    expect(updateSettings).toHaveBeenLastCalledWith({ speed: 1.3 });
+    expect(updateSettings).toHaveBeenCalledWith({ speed: 3.5 });
+    // The web player supports 0.05 steps (settings PATCH): 1.27 snaps to 1.25.
+    await executeDesktopCommand(rt, { action: "speed", speed: 1.27 });
+    expect(updateSettings).toHaveBeenLastCalledWith({ speed: 1.25 });
     await executeDesktopCommand(rt, { action: "stop" });
     expect(actions.pause).toHaveBeenCalled();
     expect(closeDocument).toHaveBeenCalled();

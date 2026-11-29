@@ -117,7 +117,8 @@ describe.each([
       return new Response(JSON.stringify(doc), { status: 200 });
     }) as unknown as typeof fetch;
     window.localStorage.clear();
-    useReaderStore.setState({ currentDocId: "d1", currentDoc: doc, text, chunks, readiness: {}, engines: [] });
+    // Auto-rewind off: this test plays from a saved spot and asserts exact positions.
+    useReaderStore.setState({ currentDocId: "d1", currentDoc: doc, text, chunks, readiness: {}, engines: [], settings: { auto_rewind: false } as never });
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);

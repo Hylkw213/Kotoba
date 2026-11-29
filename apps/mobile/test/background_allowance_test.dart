@@ -104,7 +104,13 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('background-allowance')),
+      200,
+    );
     expect(find.textContaining('Tap to allow'), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('background-allowance')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('background-allowance')));
     await tester.pumpAndSettle();
     expect(fake.requests, 1);
@@ -133,13 +139,14 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final subStyle = DefaultTextStyle.of(
-      tester.element(find.text('Nothing yet')),
-    ).style;
-    expect(subStyle.color, theme.colorScheme.onSurfaceVariant);
     final titleStyle = DefaultTextStyle.of(
       tester.element(find.text('Paired computer')),
     ).style;
     expect(titleStyle.color, isNot(theme.colorScheme.onSurfaceVariant));
+    await tester.scrollUntilVisible(find.text('Nothing yet'), 200);
+    final subStyle = DefaultTextStyle.of(
+      tester.element(find.text('Nothing yet')),
+    ).style;
+    expect(subStyle.color, theme.colorScheme.onSurfaceVariant);
   });
 }

@@ -71,6 +71,15 @@ const ALLOWLIST = [
   // Progressive download: synthesize the whole book in the background
   // (idempotent enqueue; no body, no reordering of other books).
   ["POST", new RegExp(`^/api/docs/${ID}/synthesis/all$`)],
+  // Bookmarks and notes: the phone syncs its offline copy (list changes since,
+  // create/update by id, soft delete).
+  ["GET", /^\/api\/bookmarks$/],
+  // Collections (shelves): read-only on the phone.
+  ["GET", /^\/api\/collections$/],
+  ["POST", new RegExp(`^/api/docs/${ID}/bookmarks$`)],
+  ["DELETE", new RegExp(`^/api/bookmarks/${ID}$`)],
+  // Listening stats: the phone syncs its offline sessions (upsert by uuid).
+  ["POST", /^\/api\/stats\/sessions$/],
 ];
 
 function isAllowed(method, pathname) {

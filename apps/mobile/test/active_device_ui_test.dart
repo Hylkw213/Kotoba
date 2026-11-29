@@ -166,13 +166,13 @@ void main() {
       'doc_id': 'd1',
       'title': 'Moby',
       'playing': true,
-      'speed': 0.8,
+      'speed': 0.5,
     });
     await t.runAsync(settle);
     await t.pump();
     expect(
       t.widget<Text>(find.byKey(const Key('remote-speed'))).data,
-      '0.8\u00d7',
+      '0.5\u00d7',
     );
     expect(
       t

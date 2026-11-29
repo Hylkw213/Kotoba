@@ -568,6 +568,14 @@ describe("MediaElementEngine", () => {
       expect(engine.getState()).toBe("playing");
     });
 
+    it("a seek into a not-yet-synthesized chunk while playing shows a loading state and doesn't throw", () => {
+      const { engine, mediaSource } = setup();
+      appendAndComplete(mediaSource, engine, CHUNK_A, 2);
+      engine.play();
+      expect(() => engine.seekToChunk(CHUNK_C.id, 0)).not.toThrow();
+      expect(["seeking", "buffering"]).toContain(engine.getState());
+    });
+
     it("a reset seek bumps the generation and re-anchors timestampOffset to 0", () => {
       const { engine, mediaSource } = setup();
       appendAndComplete(mediaSource, engine, CHUNK_A, 2);

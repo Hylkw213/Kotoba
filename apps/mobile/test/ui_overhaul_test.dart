@@ -255,6 +255,39 @@ void main() {
       await t.pump(const Duration(seconds: 30));
     });
 
+    testWidgets('Continue: not downloaded and offline says so, no spinner', (
+      t,
+    ) async {
+      final (d, _) = await deps(
+        t,
+        docs: [
+          doc(
+            'a',
+            title: 'Alpha',
+            progress: .1,
+            active: '2026-11-01T00:00:00Z',
+          ),
+        ],
+        withPlayer: true,
+      );
+      await open(t, d);
+      d.app.status = ConnStatus.searching;
+      d.app.notifyListeners();
+      await t.pump();
+      await t.tap(find.byKey(const Key('continue-a')));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 300));
+      expect(
+        find.text('Not downloaded — connect to your computer to listen'),
+        findsOneWidget,
+      );
+      expect(find.byType(PlayerScreen), findsNothing);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(d.player!.current, isNull);
+      await t.runAsync(() => d.player!.close());
+      await t.pump(const Duration(seconds: 30));
+    });
+
     testWidgets('Continue: without a player it opens the book screen', (
       t,
     ) async {
@@ -604,6 +637,7 @@ void main() {
       expect(find.byType(SettingsScreen), findsOneWidget);
       expect(find.byKey(const Key('reconnect')), findsNothing);
       expect(find.byKey(const Key('fingerprint')), findsNothing);
+      await t.scrollUntilVisible(find.text('1 book · 3.0 MB'), 200);
       expect(find.text('1 book · 3.0 MB'), findsOneWidget);
       await t.scrollUntilVisible(find.text('Version $appVersion'), 200);
       expect(find.text('Version $appVersion'), findsOneWidget);

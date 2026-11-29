@@ -708,6 +708,39 @@ describe("SettingsDialog", () => {
     expect(state.saveSettings).toHaveBeenCalledWith({ start_at_body: false });
   });
 
+  it("auto-rewind defaults on and toggling saves immediately", async () => {
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+    await selectCategory("Reading defaults");
+    const toggle = container.querySelector<HTMLInputElement>("#settings-auto-rewind")!;
+    expect(toggle.checked).toBe(true);
+    await act(async () => {
+      toggle.click();
+      await Promise.resolve();
+    });
+    expect(state.saveSettings).toHaveBeenCalledWith({ auto_rewind: false });
+  });
+
+  it("skip intervals default to 15 / 30 and saving a change sends just that field", async () => {
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+    await selectCategory("Reading defaults");
+    const back = container.querySelector<HTMLSelectElement>("#settings-skip-back")!;
+    const fwd = container.querySelector<HTMLSelectElement>("#settings-skip-forward")!;
+    expect(back.value).toBe("15");
+    expect(fwd.value).toBe("30");
+    expect([...back.options].map((o) => o.value)).toEqual(["10", "15", "30", "45", "60"]);
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+      setter.call(fwd, "45");
+      fwd.dispatchEvent(new Event("change", { bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(state.saveSettings).toHaveBeenCalledWith({ skip_forward_s: 45 });
+  });
+
   it("skip photo credits reflects the stored setting", async () => {
     state.settings = { ...baseSettings(), skip_credits: false };
     await act(async () => {

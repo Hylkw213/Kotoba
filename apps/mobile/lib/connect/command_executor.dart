@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../player/logic/speed.dart';
 import '../player/player_controller.dart';
 import 'connect_player.dart';
 import 'models.dart';
@@ -83,7 +84,9 @@ class CommandExecutor {
         }
       case CommandAction.speed:
         final v = cmd.speed;
-        if (v != null && v >= 0.25 && v <= 4) await c.setSpeed(v);
+        if (v != null && v >= speedMin && v <= speedMax) {
+          await c.setSpeed(snapSpeed(v));
+        }
       default:
         return;
     }

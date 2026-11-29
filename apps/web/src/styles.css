@@ -1043,6 +1043,10 @@ body.is-resizing * {
   flex: 1;
   min-width: 0;
   overflow-y: auto;
+  /* The Continue row's scroller and edge strips bleed into the page gutters
+   * by 44px (> the 32px padding); without this they make the page scroll
+   * sideways whenever a classic scrollbar narrows the content box. */
+  overflow-x: hidden;
   padding: 32px;
 }
 
@@ -1177,6 +1181,16 @@ body.is-resizing * {
 .library-tab-search-input {
   flex: 1;
   min-width: 0;
+}
+
+.library-tab-sort {
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
 }
 
 .library-tab-rescan,
@@ -1466,6 +1480,111 @@ body.is-resizing * {
   line-height: 1.3;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.library-item-series {
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Author / series group header: spans the whole grid. */
+.library-section-heading {
+  grid-column: 1 / -1;
+  margin: 12px 0 -8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.library-section-heading:first-child {
+  margin-top: 0;
+}
+
+/* "Edit details" dialog */
+.edit-details-dialog {
+  width: 26rem;
+}
+
+.edit-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px 24px 8px;
+}
+
+.edit-details-row {
+  display: flex;
+  gap: 12px;
+}
+
+.edit-details-series {
+  flex: 1;
+}
+
+.edit-details-index {
+  width: 7rem;
+}
+
+.edit-details-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.edit-details-field input {
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+}
+
+.edit-details-error {
+  margin: 0;
+  font-size: 13px;
+  color: var(--danger);
+}
+
+.edit-details-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 24px;
+  border-top: 1px solid var(--border);
+}
+
+.edit-details-cancel,
+.edit-details-save {
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.edit-details-cancel {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+}
+
+.edit-details-save {
+  border: 0;
+  background: var(--play-bg);
+  color: var(--play-fg);
+}
+
+.edit-details-save:disabled {
+  opacity: 0.5;
 }
 
 .library-item-meta,
@@ -2129,4 +2248,105 @@ body.is-resizing * {
 
 .reader-audio-caption.error {
   color: var(--danger, #c0392b);
+}
+
+/* Collections (listening-features-plan #7) */
+.collection-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0 10px;
+}
+
+.collection-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.collection-chip.active {
+  background: var(--accent, #3b82f6);
+  border-color: var(--accent, #3b82f6);
+  color: #fff;
+}
+
+.collection-chip.manage {
+  border-style: dashed;
+  color: var(--text-muted);
+}
+
+.collection-chip-count {
+  font-size: 11px;
+  opacity: 0.7;
+}
+
+.collection-chips-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--border);
+  margin: 0 4px;
+}
+
+.collections-dialog {
+  width: 28rem;
+}
+
+.collections-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 24px 20px;
+}
+
+.collections-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.collections-row,
+.collections-new,
+.collections-rename {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.collections-name,
+.collections-rename input,
+.collections-new input {
+  flex: 1;
+  min-width: 0;
+}
+
+.collections-count,
+.collections-empty,
+.collections-book {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin: 0;
+}
+
+.collections-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.collections-error {
+  color: var(--danger, #d33);
+  font-size: 12px;
+  margin: 0;
 }

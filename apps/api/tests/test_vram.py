@@ -400,3 +400,41 @@ async def test_get_api_gpu_endpoint_shape(client):
     assert isinstance(body["reserve_mb"], int)
     assert isinstance(body["engines"], dict)
     assert isinstance(body["pressure"], bool)
+
+
+# -- CPU engines are never gated by the governor ------------------------------
+
+
+async def test_cpu_device_engine_loads_even_with_zero_vram_free():
+    cpu = FakeEngine("cpuk", "http://cpuk.test", coresident=False, device="cpu")
+    reader = FakeVramReader(VramUsage(used_mb=20000, total_mb=20000))  # 0 MB free
+    mgr = EngineManager(
+        EventBus(), _configs(cpu, expected_vram_mb={"cpuk": 1200}),
+        transport=make_transport([cpu]), vram_reader=reader, vram_reserve_mb=4096,
+    )
+    try:
+        await mgr._refresh(mgr.configs["cpuk"])  # learn the device from /health
+        await mgr.acquire("cpuk")
+        assert cpu.load_calls == 1
+        await mgr._vram_tick()
+        assert mgr.vram_pressure is False
+    finally:
+        await mgr.stop()
+
+
+async def test_gpu_device_engine_still_waits_with_zero_vram_free():
+    gpu = FakeEngine("gpuk", "http://gpuk.test", coresident=False, device="cuda")
+    reader = FakeVramReader(VramUsage(used_mb=20000, total_mb=20000))
+    mgr = EngineManager(
+        EventBus(), _configs(gpu, expected_vram_mb={"gpuk": 1200}),
+        transport=make_transport([gpu]), vram_reader=reader, vram_reserve_mb=4096,
+    )
+    try:
+        await mgr._refresh(mgr.configs["gpuk"])
+        with pytest.raises(EngineVramWaitError):
+            await mgr.acquire("gpuk")
+        assert gpu.load_calls == 0
+        await mgr._vram_tick()
+        assert mgr.vram_pressure is True
+    finally:
+        await mgr.stop()

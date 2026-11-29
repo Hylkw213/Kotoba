@@ -18,7 +18,67 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 21
+SCHEMA_VERSION = 28
+
+
+# Same statements as the bookmarks block in schema.sql (kept here so a
+# migration doesn't have to re-run the whole schema file).
+_BOOKMARKS_DDL = """
+CREATE TABLE IF NOT EXISTS bookmarks (
+    id TEXT PRIMARY KEY,
+    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    sentence_id TEXT NOT NULL,
+    offset_s REAL NOT NULL DEFAULT 0,
+    end_sentence_id TEXT,
+    quote TEXT NOT NULL,
+    context_hash TEXT NOT NULL,
+    chapter_title TEXT,
+    note TEXT,
+    lost INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_bookmarks_doc ON bookmarks (document_id, deleted_at);
+CREATE INDEX IF NOT EXISTS idx_bookmarks_updated ON bookmarks (updated_at);
+"""
+
+
+# "Listening stats": same statements as the listening_sessions block in schema.sql.
+_STATS_DDL = """
+CREATE TABLE IF NOT EXISTS listening_sessions (
+    id TEXT PRIMARY KEY,
+    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    device TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    ended_at TEXT NOT NULL,
+    listened_s REAL NOT NULL DEFAULT 0,
+    content_s REAL NOT NULL DEFAULT 0,
+    start_sentence_id TEXT,
+    end_sentence_id TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_listening_sessions_started ON listening_sessions (started_at);
+CREATE INDEX IF NOT EXISTS idx_listening_sessions_doc ON listening_sessions (document_id);
+"""
+
+
+# "Collections": same statements as the collections block in schema.sql.
+_COLLECTIONS_DDL = """
+CREATE TABLE IF NOT EXISTS collections (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS collection_items (
+    collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    added_at TEXT NOT NULL,
+    PRIMARY KEY (collection_id, document_id)
+);
+CREATE INDEX IF NOT EXISTS idx_collection_items_doc ON collection_items (document_id);
+"""
 
 
 async def open_db(db_path: Path) -> aiosqlite.Connection:
@@ -365,7 +425,80 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
         ):
             if col not in doc_cols:
                 await conn.execute(f"ALTER TABLE documents ADD COLUMN {col} {decl}")
-        await conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        await conn.execute("PRAGMA user_version = 21")
+        await conn.commit()
+
+    if version < 22:
+        # "Auto-rewind on resume": global `settings.auto_rewind` (default on).
+        cur = await conn.execute("PRAGMA table_info(settings)")
+        if "auto_rewind" not in {r[1] for r in await cur.fetchall()}:
+            await conn.execute("ALTER TABLE settings ADD COLUMN auto_rewind INTEGER NOT NULL DEFAULT 1")
+        await conn.execute("PRAGMA user_version = 22")
+        await conn.commit()
+
+    if version < 23:
+        # "Configurable skip intervals": global skip back / forward seconds.
+        cur = await conn.execute("PRAGMA table_info(settings)")
+        cols = {r[1] for r in await cur.fetchall()}
+        for col, default in (("skip_back_s", 15), ("skip_forward_s", 30)):
+            if col not in cols:
+                await conn.execute(f"ALTER TABLE settings ADD COLUMN {col} INTEGER NOT NULL DEFAULT {default}")
+        await conn.execute("PRAGMA user_version = 23")
+        await conn.commit()
+
+    if version < 24:
+        # "Bookmarks and notes": see schema.sql.
+        await conn.executescript(_BOOKMARKS_DDL)
+        await conn.execute("PRAGMA user_version = 24")
+        await conn.commit()
+
+    if version < 25:
+        # "Group by author / series": detected metadata + user overrides.
+        cur = await conn.execute("PRAGMA table_info(documents)")
+        doc_cols = {r[1] for r in await cur.fetchall()}
+        for col, decl in (
+            ("author", "TEXT"),
+            ("series", "TEXT"),
+            ("series_index", "REAL"),
+            ("title_override", "TEXT"),
+            ("author_override", "TEXT"),
+            ("series_override", "TEXT"),
+            ("series_index_override", "REAL"),
+            ("metadata_version", "INTEGER"),
+        ):
+            if col not in doc_cols:
+                await conn.execute(f"ALTER TABLE documents ADD COLUMN {col} {decl}")
+        await conn.execute("PRAGMA user_version = 25")
+        await conn.commit()
+
+    if version < 26:
+        # "Collections": see schema.sql.
+        await conn.executescript(_COLLECTIONS_DDL)
+        await conn.execute("PRAGMA user_version = 26")
+        await conn.commit()
+
+    if version < 27:
+        # "Listening stats": the sessions table + `documents.finished_at`.
+        cur = await conn.execute("PRAGMA table_info(documents)")
+        if "finished_at" not in {r[1] for r in await cur.fetchall()}:
+            await conn.execute("ALTER TABLE documents ADD COLUMN finished_at TEXT")
+            # Books already marked finished get a date so they count somewhere.
+            await conn.execute(
+                "UPDATE documents SET finished_at = COALESCE(last_active_at, created_at) WHERE finished = 1"
+            )
+        await conn.executescript(_STATS_DDL)
+        await conn.execute("PRAGMA user_version = 27")
+        await conn.commit()
+
+    if version < 28:
+        # Bookmark sync cursor on the SERVER clock (`synced_at`), so a phone
+        # with a fast clock can't push `updated_at` past later desktop edits.
+        cur = await conn.execute("PRAGMA table_info(bookmarks)")
+        if "synced_at" not in {r[1] for r in await cur.fetchall()}:
+            await conn.execute("ALTER TABLE bookmarks ADD COLUMN synced_at TEXT")
+        await conn.execute("UPDATE bookmarks SET synced_at = updated_at WHERE synced_at IS NULL")
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_bookmarks_synced ON bookmarks (synced_at)")
+        await conn.execute("PRAGMA user_version = 28")
         await conn.commit()
 
     # Idempotent: an older build running against an already-migrated DB can

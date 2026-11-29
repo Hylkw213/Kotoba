@@ -6,6 +6,10 @@ import { usePlayer } from "../player/PlayerContext";
 import { docImageUrl } from "../api/client";
 import { wordRangeAt } from "../lib/wordRange";
 import { BLOCK_INDEX_ATTR, useBlockWindow } from "./useBlockWindow";
+import { useBookmarksStore } from "../store/bookmarks";
+import { coveredSentenceIds, sentenceOrder } from "../lib/bookmarks";
+import { BookmarkGlyph } from "./BookmarkIcons";
+import { useSentenceContextMenu } from "./SentenceContextMenu";
 
 /** Renders ONLY the given chapter's blocks, one `<span data-sentence-id>`
  * per sentence. The ACTIVE sentence (per the audio store) additionally
@@ -51,10 +55,34 @@ export function TextView({ text, chapterId, docId }: { text: DocumentText; chapt
     });
     return map;
   }, [blocks]);
+  // Bookmark margin markers: per block, the sentences a bookmark covers and
+  // the ones a marker button hangs on (the first of each bookmark).
+  const bookmarkItems = useBookmarksStore((s) => s.items);
+  const { bookmarksByBlock, bookmarkBySentence } = useMemo(() => {
+    const byBlock = new Map<string, { covered: Set<string>; starts: Map<string, string> }>();
+    const bySentence = new Map<string, string>();
+    if (bookmarkItems.length === 0) return { bookmarksByBlock: byBlock, bookmarkBySentence: bySentence };
+    const order = sentenceOrder(text);
+    for (const bm of bookmarkItems) {
+      if (bm.lost) continue;
+      for (const id of coveredSentenceIds(bm, text, order)) {
+        const bi = blockIndexForSentence.get(id);
+        if (bi === undefined) continue;
+        const blockId = blocks[bi].id;
+        let entry = byBlock.get(blockId);
+        if (!entry) byBlock.set(blockId, (entry = { covered: new Set(), starts: new Map() }));
+        entry.covered.add(id);
+        if (id === bm.sentence_id) entry.starts.set(id, bm.id);
+        if (!bySentence.has(id)) bySentence.set(id, bm.id);
+      }
+    }
+    return { bookmarksByBlock: byBlock, bookmarkBySentence: bySentence };
+  }, [bookmarkItems, text, blocks, blockIndexForSentence]);
+  const columnRef = useRef<HTMLDivElement>(null);
+  const { onContextMenu, menu: contextMenu } = useSentenceContextMenu(columnRef, bookmarkBySentence);
   const activeBlockIndex = currentSentenceId ? blockIndexForSentence.get(currentSentenceId) : undefined;
   const activeBlockId = activeBlockIndex !== undefined ? blocks[activeBlockIndex].id : undefined;
 
-  const columnRef = useRef<HTMLDivElement>(null);
   const { intervals, offsets, inViewportWindow, leadFor } = useBlockWindow(
     blocks,
     [activeBlockIndex],
@@ -310,6 +338,7 @@ export function TextView({ text, chapterId, docId }: { text: DocumentText; chapt
             isSkipped={player.isBlockSkipped(block.id)}
             wordsForChunk={player.wordsForChunk}
             docId={docId}
+            bookmarks={bookmarksByBlock.get(block.id)}
           />
         </div>,
       );
@@ -322,8 +351,9 @@ export function TextView({ text, chapterId, docId }: { text: DocumentText; chapt
   // blocks above the viewport are measured; the browser's own anchoring
   // would apply the same correction twice.
   return (
-    <div className="reader-column" ref={columnRef} style={{ overflowAnchor: "none" }}>
+    <div className="reader-column" ref={columnRef} style={{ overflowAnchor: "none" }} onContextMenu={onContextMenu}>
       {out}
+      {contextMenu}
     </div>
   );
 }
@@ -369,6 +399,16 @@ interface SentencesProps {
     sentenceCharStart?: number,
   ) => void;
   wordsForChunk: (chunkId: string) => WordTiming[] | undefined;
+  /** This block's bookmarked sentences (undefined = none; keeps `BlockView`'s
+   * memo intact for blocks without any). */
+  bookmarks?: BlockBookmarks;
+}
+
+/** Bookmark state of one block: sentences a bookmark covers, and the
+ * sentence -> bookmark id for those carrying a margin marker. */
+export interface BlockBookmarks {
+  covered: ReadonlySet<string>;
+  starts: ReadonlyMap<string, string>;
 }
 
 export interface SentenceSegment {
@@ -516,6 +556,7 @@ function BlockSentences({
   currentChunkId,
   onSentenceClick,
   wordsForChunk,
+  bookmarks,
 }: SentencesProps): ReactNode {
   const parts: ReactNode[] = [];
   let cursor = 0;
@@ -526,9 +567,10 @@ function BlockSentences({
       parts.push(block.text.slice(cursor, start));
     }
     const isActive = sentence.id === currentSentenceId;
+    const markerFor = bookmarks?.starts.get(sentence.id);
     parts.push(
       <span
-        className={`sentence${isActive ? " current-sentence" : ""}`}
+        className={`sentence${isActive ? " current-sentence" : ""}${bookmarks?.covered.has(sentence.id) ? " bookmarked" : ""}`}
         data-sentence-id={sentence.id}
         key={sentence.id}
         onClick={(e) => onSentenceClick(sentence.id, e, sentence.char_start)}
@@ -544,6 +586,20 @@ function BlockSentences({
           />
         ) : (
           block.text.slice(start, end)
+        )}
+        {markerFor && (
+          <button
+            type="button"
+            className="bookmark-marker"
+            aria-label="Bookmark: edit note"
+            title="Bookmark: edit note"
+            onClick={(e) => {
+              e.stopPropagation();
+              useBookmarksStore.getState().openEditor({ mode: "edit", id: markerFor });
+            }}
+          >
+            <BookmarkGlyph filled width={14} height={14} />
+          </button>
         )}
       </span>,
     );
@@ -583,6 +639,7 @@ const BlockView = memo(function BlockView({
   isSkipped,
   wordsForChunk,
   docId,
+  bookmarks,
 }: BlockViewProps) {
   // Image blocks are rendered as <figure> with the image and optional caption
   if (block.kind === "image") {
@@ -615,6 +672,7 @@ const BlockView = memo(function BlockView({
       currentChunkId={currentChunkId}
       onSentenceClick={onSentenceClick}
       wordsForChunk={wordsForChunk}
+      bookmarks={bookmarks}
     />
   );
 

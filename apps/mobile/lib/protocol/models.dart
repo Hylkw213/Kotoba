@@ -59,6 +59,10 @@ class DocSummary {
     this.finished = false,
     this.engineId,
     this.voiceId,
+    this.author,
+    this.series,
+    this.seriesIndex,
+    this.collectionIds = const [],
   });
   final String id;
   final String title;
@@ -81,8 +85,7 @@ class DocSummary {
   /// Where a listener with no local position begins: the desktop reading
   /// position, else the start of the real content (offset 0).
   String? get resumeSentenceId => positionSentenceId ?? startSentenceId;
-  double get resumeOffsetS =>
-      positionSentenceId != null ? positionOffsetS : 0;
+  double get resumeOffsetS => positionSentenceId != null ? positionOffsetS : 0;
 
   /// 0-1 fraction of the text the desktop reading position is at; null until
   /// a position has been written.
@@ -95,6 +98,16 @@ class DocSummary {
   /// streaming audio routes take as `e` / `v`); null on old desktops.
   final String? engineId;
   final String? voiceId;
+
+  /// Author / series as the desktop has them (its manual edits win over what
+  /// the file said); null when unknown or on an older desktop.
+  final String? author;
+  final String? series;
+  final double? seriesIndex;
+
+  /// Ids of the desktop collections this book is in (empty on an older
+  /// desktop).
+  final List<String> collectionIds;
 
   bool get isReady => status == 'ready';
 
@@ -116,7 +129,23 @@ class DocSummary {
     finished: (j['finished'] as bool?) ?? false,
     engineId: j['engine_id'] as String?,
     voiceId: j['voice_id'] as String?,
+    author: j['author'] as String?,
+    series: j['series'] as String?,
+    seriesIndex: (j['series_index'] as num?)?.toDouble(),
+    collectionIds: [
+      for (final c in (j['collection_ids'] as List?) ?? const []) c as String,
+    ],
   );
+}
+
+/// A desktop collection (shelf); the phone only reads them.
+class PhoneCollection {
+  const PhoneCollection({required this.id, required this.name});
+  final String id;
+  final String name;
+
+  factory PhoneCollection.fromJson(Map<String, dynamic> j) =>
+      PhoneCollection(id: j['id'] as String, name: j['name'] as String);
 }
 
 /// One entry of `GET /api/docs/{id}/chunks` -- what streaming playback needs.

@@ -5,6 +5,16 @@ import { ContinueRow } from "./ContinueRow";
 import { Library } from "./Library";
 import { BannerSlot } from "./bannerSlot";
 import { SearchField } from "./SearchField";
+import { CollectionChips } from "./CollectionChips";
+import { globalEventsUrl, subscribeToEvents } from "../api/sse";
+import { useCollectionsStore } from "../store/collections";
+import { loadStoredShelf, matchesShelf, storeShelf, type ShelfSelection } from "../lib/collections";
+import {
+  LIBRARY_SORT_LABELS,
+  loadStoredSort,
+  storeSort,
+  type LibrarySort,
+} from "../lib/libraryGrouping";
 
 /** "Library" sidebar tab: the auto-imported contents of the folder
  * configured in Settings (`settings.library_folder_path`) -- every
@@ -38,6 +48,9 @@ export function LibraryTab({
   const documents = useReaderStore((s) => s.documents);
 
   const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<LibrarySort>(loadStoredSort);
+  const [shelf, setShelf] = useState<ShelfSelection>(loadStoredShelf);
+  const collections = useCollectionsStore((s) => s.collections);
   const [syncing, setSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -45,6 +58,19 @@ export function LibraryTab({
   useEffect(() => {
     if (!settings) void loadSettings();
   }, [settings, loadSettings]);
+
+  // Collections are edited here and on this device only, but the event
+  // keeps a second window honest.
+  useEffect(() => {
+    void useCollectionsStore.getState().load();
+    const sub = subscribeToEvents(globalEventsUrl(), {
+      "collections.changed": () => {
+        void useCollectionsStore.getState().load();
+        void useReaderStore.getState().loadLibrary();
+      },
+    });
+    return () => sub.close();
+  }, []);
 
   async function handleRescan(): Promise<void> {
     if (syncing) return;
@@ -101,11 +127,36 @@ export function LibraryTab({
     );
   }
 
+  // A selected collection that no longer exists (deleted) shows everything.
+  const activeShelf: ShelfSelection =
+    shelf?.startsWith("c:") && !collections.some((c) => `c:${c.id}` === shelf) ? null : shelf;
   const libraryFolderPath = settings.library_folder_path;
   const ql = query.trim().toLowerCase();
   const emptyMessage = ql
     ? "No books match your search."
-    : `No books found in ${libraryFolderPath} — add PDF/EPUB files there and Rescan.`;
+    : activeShelf
+      ? "No books on this shelf."
+      : `No books found in ${libraryFolderPath} — add PDF/EPUB files there and Rescan.`;
+
+  const sortSelect = (
+    <select
+      className="library-tab-sort"
+      aria-label="Sort library"
+      value={sort}
+      onChange={(e) => {
+        const next = e.target.value as LibrarySort;
+        setSort(next);
+        storeSort(next);
+      }}
+    >
+      {(Object.keys(LIBRARY_SORT_LABELS) as LibrarySort[]).map((k) => (
+        <option key={k} value={k}>
+          {k === "recent" ? "Sort: " : "Group: "}
+          {LIBRARY_SORT_LABELS[k]}
+        </option>
+      ))}
+    </select>
+  );
 
   const rescan = (
     <button
@@ -125,6 +176,7 @@ export function LibraryTab({
         <div className="page-header">
           <h1 className="page-title">Library</h1>
           <div className="page-header-tools">
+            {sortSelect}
             {rescan}
             <SearchField value={query} onChange={setQuery} label="Search library" />
           </div>
@@ -141,6 +193,7 @@ export function LibraryTab({
             onChange={(e) => setQuery(e.target.value)}
             aria-label="Search library"
           />
+          {sortSelect}
           {rescan}
         </div>
       )}
@@ -149,14 +202,27 @@ export function LibraryTab({
       ) : syncMessage ? (
         <p className="library-tab-sync-message">{syncMessage}</p>
       ) : null}
+      <CollectionChips
+        docs={documents.filter((d) => d.library_book_id != null)}
+        value={activeShelf}
+        onChange={(sel) => {
+          setShelf(sel);
+          storeShelf(sel);
+        }}
+      />
       <Library
         currentDocId={currentDocId}
         onSelect={onSelect}
-        filter={(d) => d.library_book_id != null && (!ql || d.title.toLowerCase().includes(ql))}
+        filter={(d) => d.library_book_id != null && matchesShelf(d, activeShelf) && (!ql || matchesQuery(d, ql))}
         emptyMessage={emptyMessage}
-        header={<ContinueRow docs={documents} currentDocId={currentDocId} onSelect={onSelect} hidden={ql !== ""} />}
+        header={<ContinueRow docs={documents} currentDocId={currentDocId} onSelect={onSelect} hidden={ql !== "" || activeShelf != null} />}
         heading={fullPage ? "All books" : undefined}
+        sort={sort}
       />
     </div>
   );
+}
+
+function matchesQuery(d: { title: string; author?: string | null; series?: string | null }, ql: string): boolean {
+  return [d.title, d.author, d.series].some((v) => v?.toLowerCase().includes(ql));
 }

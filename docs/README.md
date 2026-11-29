@@ -31,4 +31,8 @@ and may describe work that has since changed.
 - [Desktop app plan](desktop-app-plan.md)
 - [Phone companion plan](phone-companion-plan.md)
 - [Audio retention plan](audio-retention-plan.md)
+- [Listening features plan](listening-features-plan.md): bookmarks,
+  sleep timer, skip/speed, collections, stats (all nine items
+  implemented 2026-11-29, desktop + phone; device-only checks are listed in
+  the plan)
 - [Known PDF extraction gaps](known-gaps-pdf.md)

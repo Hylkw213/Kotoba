@@ -9,6 +9,8 @@ import { VoiceManager } from "./VoiceManager";
 import { GPU_MODE_OPTIONS } from "./gpuMode";
 import { IconBook, IconChip, IconFolder, IconTextCleanup, IconVoices } from "./icons";
 import type { GpuMode, GpuStatus, SettingsUpdate } from "../api/types";
+import { formatSpeedValue, speedSteps } from "../player/constants";
+import { SKIP_INTERVAL_OPTIONS, skipBackS, skipForwardS } from "../player/skipIntervals";
 import "../settings.css";
 import { IconClose } from "./modalIcons";
 
@@ -25,15 +27,9 @@ function engineLabel(engines: { id: string; display_name: string }[], id: string
   return engines.find((e) => e.id === id)?.display_name ?? id;
 }
 
-/** Speed options for the "Default speed" `<select>`: 0.5-3.0 in 0.1 steps
- * (same range `SettingsUpdate.default_speed`/`DocumentSettingsUpdate.speed`
- * accept server-side — see `apps/api/app/models.py`). */
-function buildSpeedOptions(): number[] {
-  const out: number[] = [];
-  for (let tenths = 5; tenths <= 30; tenths++) out.push(tenths / 10);
-  return out;
-}
-const SPEED_OPTIONS = buildSpeedOptions();
+/** Speed options for the "Default speed" `<select>`: the full player range
+ * (0.5-3.5 in 0.05 steps, same as `SettingsUpdate.default_speed` accepts). */
+const SPEED_OPTIONS = speedSteps();
 
 type CategoryId = "voices" | "performance" | "library" | "reading" | "cleanup" | "storage";
 
@@ -209,6 +205,10 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const [creditsError, setCreditsError] = useState<string | null>(null);
   const [startSaving, setStartSaving] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
+  const [rewindSaving, setRewindSaving] = useState(false);
+  const [rewindError, setRewindError] = useState<string | null>(null);
+  const [skipSaving, setSkipSaving] = useState(false);
+  const [skipError, setSkipError] = useState<string | null>(null);
 
   // GPU mode applies immediately on click (it's a live system switch, not
   // a "new document" default like everything in `draft`/`handleSave`
@@ -392,6 +392,32 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
       setCreditsError(String(err));
     } finally {
       setCreditsSaving(false);
+    }
+  }
+
+  async function handleSkipChange(field: "skip_back_s" | "skip_forward_s", value: number): Promise<void> {
+    if (skipSaving) return;
+    setSkipSaving(true);
+    setSkipError(null);
+    try {
+      await saveSettings({ [field]: value });
+    } catch (err) {
+      setSkipError(String(err));
+    } finally {
+      setSkipSaving(false);
+    }
+  }
+
+  async function handleAutoRewindChange(value: boolean): Promise<void> {
+    if (rewindSaving) return;
+    setRewindSaving(true);
+    setRewindError(null);
+    try {
+      await saveSettings({ auto_rewind: value });
+    } catch (err) {
+      setRewindError(String(err));
+    } finally {
+      setRewindSaving(false);
     }
   }
 
@@ -744,12 +770,12 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                         <select
                           id="settings-default-speed"
                           className="settings-speed-select"
-                          value={draft.speed.toFixed(1)}
+                          value={formatSpeedValue(draft.speed)}
                           onChange={(e) => setDraft({ ...draft, speed: Number(e.target.value) })}
                         >
                           {SPEED_OPTIONS.map((s) => (
-                            <option key={s} value={s.toFixed(1)}>
-                              {s.toFixed(1)}×
+                            <option key={s} value={formatSpeedValue(s)}>
+                              {formatSpeedValue(s)}×
                             </option>
                           ))}
                         </select>
@@ -817,6 +843,60 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                         />
                       </SettingItem>
                       {startError && <div className="settings-error">{startError}</div>}
+                    </SettingsGroup>
+                    <SettingsGroup title="Resuming">
+                      <SettingItem
+                        label="Rewind a little when resuming"
+                        description="After a pause, playback jumps back to the start of the sentence a few seconds earlier: 3 s after 10 seconds, 10 s after 5 minutes, 20 s after an hour or when you reopen a book. Moving the spot yourself skips it."
+                        htmlFor="settings-auto-rewind"
+                      >
+                        <Switch
+                          id="settings-auto-rewind"
+                          checked={settings?.auto_rewind ?? true}
+                          disabled={rewindSaving}
+                          onChange={(v) => void handleAutoRewindChange(v)}
+                        />
+                      </SettingItem>
+                      {rewindError && <div className="settings-error">{rewindError}</div>}
+                      <SettingItem
+                        label="Skip back"
+                        description="How far the skip-back button and the J key jump."
+                        htmlFor="settings-skip-back"
+                      >
+                        <select
+                          id="settings-skip-back"
+                          className="settings-speed-select"
+                          value={skipBackS(settings)}
+                          disabled={skipSaving}
+                          onChange={(e) => void handleSkipChange("skip_back_s", Number(e.target.value))}
+                        >
+                          {SKIP_INTERVAL_OPTIONS.map((s) => (
+                            <option key={s} value={s}>
+                              {s} seconds
+                            </option>
+                          ))}
+                        </select>
+                      </SettingItem>
+                      <SettingItem
+                        label="Skip forward"
+                        description="How far the skip-forward button and the L key jump. The phone uses both too."
+                        htmlFor="settings-skip-forward"
+                      >
+                        <select
+                          id="settings-skip-forward"
+                          className="settings-speed-select"
+                          value={skipForwardS(settings)}
+                          disabled={skipSaving}
+                          onChange={(e) => void handleSkipChange("skip_forward_s", Number(e.target.value))}
+                        >
+                          {SKIP_INTERVAL_OPTIONS.map((s) => (
+                            <option key={s} value={s}>
+                              {s} seconds
+                            </option>
+                          ))}
+                        </select>
+                      </SettingItem>
+                      {skipError && <div className="settings-error">{skipError}</div>}
                     </SettingsGroup>
                   </>
                 ))}

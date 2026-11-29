@@ -49,7 +49,7 @@ async def test_migration_adds_extract_progress_columns(tmp_path):
     on the current SCHEMA_VERSION."""
     schema_text = SCHEMA_PATH.read_text(encoding="utf-8")
     schema_v14 = re.sub(
-        r"    last_active_at TEXT,\n(?:.*\n)*?    extract_pct REAL\n\);",
+        r"    last_active_at TEXT,\n(?:.*\n)*?\);",
         "    last_active_at TEXT\n);",
         schema_text,
         count=1,

@@ -20,6 +20,7 @@ import { usePositionPersistence } from "./hooks/usePositionPersistence";
 import { useTabLock } from "./hooks/useTabLock";
 import { useMediaSessionSync } from "./hooks/useMediaSessionSync";
 import { useScreenOverlay } from "./hooks/useScreenOverlay";
+import { useListeningSessions } from "./hooks/useListeningSessions";
 import { usePlayerApi } from "./hooks/usePlayerApi";
 import { useConnectSync } from "../connect/useConnectSync";
 import { useDesktopReporter } from "../connect/useDesktopReporter";
@@ -35,6 +36,11 @@ export interface PlayerApi {
    * highlighted sentence (ArrowLeft/ArrowRight shortcuts) — a no-op past
    * either end of the document. */
   seekRelativeSentence: (dir: 1 | -1) => void;
+  /** Skip back (-1) / forward (+1) by the `skip_back_s` / `skip_forward_s`
+   * setting (the player bar's skip buttons, J / L). */
+  skip: (dir: 1 | -1) => void;
+  /** Bookmark the sentence being played (the `B` key, player bar button). */
+  bookmarkHere: () => void;
   nextChapter: () => void;
   prevChapter: () => void;
   /** Sidebar chapter click (`Reader.tsx`) — browses to `chapterId` without
@@ -64,6 +70,10 @@ export interface PlayerApi {
    * thereafter (a doc switch tears down and recreates it). */
   volume: number;
   setVolume: (v: number) => void;
+  /** Temporary volume multiplier 0-1 on top of `volume` (the sleep timer's
+   * fade). Applied to the engine only: never stored or persisted, so
+   * `setFadeGain(1)` puts the user's volume back exactly. */
+  setFadeGain: (multiplier: number) => void;
   /** Ids of the chunks currently appended to the media element (playable
    * right now, no fetch needed). A cheap snapshot -- not reactive; callers
    * poll it (the player bar does, at 2 Hz). */
@@ -112,6 +122,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   useTabLock(rt);
   useMediaSessionSync(rt);
   useScreenOverlay();
+  useListeningSessions();
   useConnectSync(rt);
   useDesktopReporter(rt);
 

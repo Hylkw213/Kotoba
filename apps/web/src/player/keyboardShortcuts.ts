@@ -8,8 +8,11 @@
  * Bindings:
  *   Space              play/pause
  *   ArrowLeft/Right    previous/next sentence
+ *   j / l              skip back / forward by the skip setting (10-60 s)
+ *   b                  bookmark the current sentence
+ *   Shift+b            hide / show the sidebar
  *   Shift+Arrow(L/R)   previous/next chapter
- *   ArrowUp/Down       speed +/- 0.1 (clamped, see `constants.ts`)
+ *   ArrowUp/Down       speed +/- 0.1, Shift 0.05 (clamped, see `constants.ts`)
  *   ?                  toggle the shortcuts help overlay
  *   f                  toggle focus mode (text + player only)
  *   b                  hide/show the app sidebar (chapter list stays)
@@ -27,11 +30,13 @@
  */
 
 import { isModalOpen } from "../lib/modalState";
-import { SPEED_STEP, clampSpeed } from "./constants";
+import { SPEED_KEY_STEP, SPEED_STEP, clampSpeed } from "./constants";
 
 export interface KeyboardShortcutActions {
   toggle: () => void;
   seekRelativeSentence: (dir: 1 | -1) => void;
+  skip: (dir: 1 | -1) => void;
+  bookmark: () => void;
   prevChapter: () => void;
   nextChapter: () => void;
   getSpeed: () => number;
@@ -77,9 +82,23 @@ export function handleShortcutKeydown(e: KeyboardEvent, actions: KeyboardShortcu
       e.preventDefault();
       actions.toggleFocus();
       return;
-    case "b":
-    case "B":
+    case "j":
+    case "J":
       if (e.shiftKey) return;
+      e.preventDefault();
+      actions.skip(-1);
+      return;
+    case "l":
+    case "L":
+      if (e.shiftKey) return;
+      e.preventDefault();
+      actions.skip(1);
+      return;
+    case "b":
+      e.preventDefault();
+      actions.bookmark();
+      return;
+    case "B": // Shift+b (bookmarking took plain b)
       e.preventDefault();
       actions.toggleSidebar();
       return;
@@ -104,11 +123,11 @@ export function handleShortcutKeydown(e: KeyboardEvent, actions: KeyboardShortcu
       return;
     case "ArrowUp":
       e.preventDefault();
-      actions.setSpeed(clampSpeed(actions.getSpeed() + SPEED_STEP));
+      actions.setSpeed(clampSpeed(actions.getSpeed() + (e.shiftKey ? SPEED_STEP : SPEED_KEY_STEP)));
       return;
     case "ArrowDown":
       e.preventDefault();
-      actions.setSpeed(clampSpeed(actions.getSpeed() - SPEED_STEP));
+      actions.setSpeed(clampSpeed(actions.getSpeed() - (e.shiftKey ? SPEED_STEP : SPEED_KEY_STEP)));
       return;
     default:
       return;

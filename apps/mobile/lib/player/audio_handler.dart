@@ -67,8 +67,6 @@ class KotobaAudioHandler extends BaseAudioHandler implements MediaSession {
       androidNotificationChannelId: 'app.kotoba.companion.playback',
       androidNotificationChannelName: 'Kotoba playback',
       androidNotificationIcon: 'drawable/ic_stat_kotoba',
-      fastForwardInterval: skipInterval,
-      rewindInterval: skipInterval,
     ),
   );
 
@@ -236,6 +234,9 @@ class KotobaAudioHandler extends BaseAudioHandler implements MediaSession {
   @override
   Future<void> seek(Duration position) async =>
       _c?.seekTo(position.inMilliseconds);
+  // The notification, lock-screen and Bluetooth skip actions all land here;
+  // the controller reads the current skip settings at each call, so the
+  // config's fixed intervals (unused, these are overridden) don't matter.
   @override
   Future<void> fastForward() async => _c?.forward();
   @override

@@ -359,7 +359,7 @@ async def test_patch_settings_rejects_speed_out_of_range(client):
     r = await client.patch(f"/api/docs/{doc_id}/settings", json={"speed": 0.05})
     assert r.status_code == 422, r.text
 
-    # server allows a bit wider than the UI's own 0.8-3.0 range
+    # the full 0.5-3.5 range is accepted
     r = await client.patch(f"/api/docs/{doc_id}/settings", json={"speed": 0.5})
     assert r.status_code == 200, r.text
     assert r.json()["speed"] == 0.5
@@ -368,15 +368,22 @@ async def test_patch_settings_rejects_speed_out_of_range(client):
     assert r.status_code == 200, r.text
     assert r.json()["speed"] == 3.0
 
+    r = await client.patch(f"/api/docs/{doc_id}/settings", json={"speed": 3.5})
+    assert r.status_code == 200, r.text
+    assert r.json()["speed"] == 3.5
 
-async def test_patch_settings_rounds_speed_to_one_decimal(client):
+    r = await client.patch(f"/api/docs/{doc_id}/settings", json={"speed": 3.55})
+    assert r.status_code == 422, r.text
+
+
+async def test_patch_settings_rounds_speed_to_0_05(client):
     with OUTLINE_PDF.open("rb") as f:
         r = await client.post("/api/docs", files={"file": ("outline.pdf", f, "application/pdf")})
     doc_id = r.json()["id"]
 
     r = await client.patch(f"/api/docs/{doc_id}/settings", json={"speed": 1.23})
     assert r.status_code == 200, r.text
-    assert r.json()["speed"] == 1.2
+    assert r.json()["speed"] == 1.25
 
 
 async def _upload_and_configure(client) -> tuple[str, str]:

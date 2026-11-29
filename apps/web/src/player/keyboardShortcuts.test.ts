@@ -7,6 +7,8 @@ function makeActions(overrides: Partial<KeyboardShortcutActions> = {}): Keyboard
   return {
     toggle: vi.fn(),
     seekRelativeSentence: vi.fn(),
+    skip: vi.fn(),
+    bookmark: vi.fn(),
     prevChapter: vi.fn(),
     nextChapter: vi.fn(),
     getSpeed: vi.fn(() => 1.0),
@@ -57,12 +59,34 @@ describe("keyboardShortcuts", () => {
     expect(actions.seekRelativeSentence).toHaveBeenNthCalledWith(2, -1);
   });
 
+  it("J / L skip back / forward (either case), but not with Shift, modifiers or in a text field", () => {
+    dispatch("j");
+    dispatch("L");
+    expect(actions.skip).toHaveBeenNthCalledWith(1, -1);
+    expect(actions.skip).toHaveBeenNthCalledWith(2, 1);
+    dispatch("J", { shiftKey: true });
+    dispatch("l", { ctrlKey: true });
+    dispatch("j", {}, input);
+    expect(actions.skip).toHaveBeenCalledTimes(2);
+    expect(actions.seekRelativeSentence).not.toHaveBeenCalled();
+  });
+
   it("Shift+ArrowRight/Left navigates chapters instead of sentences", () => {
     dispatch("ArrowRight", { shiftKey: true });
     dispatch("ArrowLeft", { shiftKey: true });
     expect(actions.nextChapter).toHaveBeenCalledTimes(1);
     expect(actions.prevChapter).toHaveBeenCalledTimes(1);
     expect(actions.seekRelativeSentence).not.toHaveBeenCalled();
+  });
+
+  it("Shift+ArrowUp/ArrowDown adjust speed by 0.05", () => {
+    actions = makeActions({ getSpeed: () => 1.0 });
+    detach();
+    detach = attachKeyboardShortcuts(document, actions);
+    dispatch("ArrowUp", { shiftKey: true });
+    expect(actions.setSpeed).toHaveBeenCalledWith(1.05);
+    dispatch("ArrowDown", { shiftKey: true });
+    expect(actions.setSpeed).toHaveBeenLastCalledWith(0.95);
   });
 
   it("ArrowUp/ArrowDown adjust speed by 0.1, clamped to SPEED_MIN/MAX", () => {
@@ -109,12 +133,17 @@ describe("keyboardShortcuts", () => {
     expect(actions.toggleFocus).toHaveBeenCalledTimes(1);
   });
 
-  it("b toggles the sidebar; Shift+B is left alone and typing in an input is ignored", () => {
+  it("b bookmarks and Shift+B toggles the sidebar; typing in an input is ignored", () => {
     const prevented = !dispatch("b");
-    expect(actions.toggleSidebar).toHaveBeenCalledTimes(1);
+    expect(actions.bookmark).toHaveBeenCalledTimes(1);
+    expect(actions.toggleSidebar).not.toHaveBeenCalled();
     expect(prevented).toBe(true);
     dispatch("B", { shiftKey: true });
+    expect(actions.toggleSidebar).toHaveBeenCalledTimes(1);
+    expect(actions.bookmark).toHaveBeenCalledTimes(1);
     dispatch("b", {}, input);
+    dispatch("B", { shiftKey: true }, input);
+    expect(actions.bookmark).toHaveBeenCalledTimes(1);
     expect(actions.toggleSidebar).toHaveBeenCalledTimes(1);
   });
 

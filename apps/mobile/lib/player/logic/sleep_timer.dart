@@ -16,14 +16,17 @@ class SleepTick {
 class SleepTimerState {
   const SleepTimerState.off()
     : mode = SleepMode.off,
+      duration = null,
       endsAt = null,
       chapterEndMs = null;
   SleepTimerState.after(Duration d, DateTime now)
     : mode = SleepMode.duration,
+      duration = d,
       endsAt = now.add(d),
       chapterEndMs = null;
   const SleepTimerState.endOfChapter(int this.chapterEndMs)
     : mode = SleepMode.endOfChapter,
+      duration = null,
       endsAt = null;
 
   static const fade = Duration(seconds: 10);
@@ -33,6 +36,9 @@ class SleepTimerState {
 
   final SleepMode mode;
   final DateTime? endsAt;
+
+  /// The originally requested duration (duration mode only).
+  final Duration? duration;
   final int? chapterEndMs;
 
   bool get active => mode != SleepMode.off;

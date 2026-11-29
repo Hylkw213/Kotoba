@@ -166,3 +166,37 @@ export function Spinner({ size = 16 }: P): React.ReactElement {
     </svg>
   );
 }
+
+/** Circular arrow with the skip length in its centre (`seconds` = 10-60). */
+function SkipGlyph({ seconds, flip, ...p }: P & { seconds: number; flip?: boolean }): React.ReactElement {
+  return (
+    <Stroke size={22} {...p}>
+      <g transform={flip ? "translate(24 0) scale(-1 1)" : undefined}>
+        <path d="M5.2 8.2A8.5 8.5 0 1 1 3.8 13" />
+        <path d="M5.4 3.6v4.8h4.8" />
+      </g>
+      <text
+        x="12"
+        y="15.6"
+        textAnchor="middle"
+        fontSize="8"
+        fontWeight="600"
+        fill="currentColor"
+        stroke="none"
+        fontFamily="inherit"
+      >
+        {seconds}
+      </text>
+    </Stroke>
+  );
+}
+export const SkipBackGlyph = ({ seconds, ...p }: P & { seconds: number }) => <SkipGlyph seconds={seconds} {...p} />;
+export const SkipForwardGlyph = ({ seconds, ...p }: P & { seconds: number }) => (
+  <SkipGlyph seconds={seconds} flip {...p} />
+);
+
+export const MoonGlyph = (p: P) => (
+  <Stroke {...p}>
+    <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" />
+  </Stroke>
+);

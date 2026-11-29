@@ -572,6 +572,17 @@ class EngineManager:
             self._vram_last_usage = usage
         return usage
 
+    @staticmethod
+    def _is_cpu_instance(instance: EngineInstance) -> bool:
+        """True when the engine reports (via /health `device`) that it runs
+        on the CPU -- it uses no VRAM, so the governor never gates it."""
+        device = (instance.cache or {}).get("device")
+        return isinstance(device, str) and device.lower().startswith("cpu")
+
+    def _all_cpu(self) -> bool:
+        insts = [i for cfg in self.configs.values() for i in self._pool(cfg)]
+        return bool(insts) and all(self._is_cpu_instance(i) for i in insts)
+
     def _budget_mb(self) -> float:
         if self.vram_budget_override_mb is not None:
             return float(self.vram_budget_override_mb)
@@ -709,6 +720,8 @@ class EngineManager:
                     continue
                 if self._inflight_synth.get(inst.instance_id, 0) > 0:
                     continue
+                if self._is_cpu_instance(inst):
+                    continue  # frees no VRAM
                 candidates.append((self._last_activity.get(inst.instance_id, 0.0), cfg, inst))
         if not candidates:
             return None
@@ -727,7 +740,7 @@ class EngineManager:
         (it unloads via `_unload_instance_and_wait` directly, not
         `unload_instance()`, to avoid re-entering the lock) — same
         contract as the pre-pools `_vram_admit` this replaces."""
-        if self.vram_reader is None:
+        if self.vram_reader is None or self._is_cpu_instance(instance):
             return True
         usage = self._read_vram()
         if usage is None:
@@ -776,6 +789,10 @@ class EngineManager:
                 logger.exception("VRAM governor tick failed")
 
     async def _vram_tick(self) -> None:
+        if self._all_cpu():
+            # Every engine runs on CPU: card usage is none of our business.
+            self.vram_pressure = False
+            return
         usage = self._read_vram()
         if usage is None:
             return

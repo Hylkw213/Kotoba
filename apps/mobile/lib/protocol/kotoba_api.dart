@@ -6,6 +6,8 @@ import 'dart:typed_data';
 
 import '../connect/sse_parser.dart';
 import 'book_text.dart';
+import 'bookmark.dart';
+import 'listening_session.dart';
 import 'models.dart';
 import 'reverse_pool.dart';
 import 'text_models.dart';
@@ -68,6 +70,9 @@ class KotobaApi {
   }) async {
     final canRetry = retry ?? (method == 'GET' || method == 'PUT');
     HttpClientRequest? req;
+    // Set once the caller stopped waiting (timeout): the abandoned attempt
+    // must not retry on a fresh socket nor keep a request alive.
+    var abandoned = false;
     Future<HttpClientResponse> attempt() async {
       req = await _http.openUrl(method, _uri(path, query));
       if (cancel?.isCancelled ?? false) {
@@ -97,6 +102,7 @@ class KotobaApi {
         } catch (e) {
           if (_isIo(e)) pool?.purgeIdle();
           if (!canRetry ||
+              abandoned ||
               n >= 3 ||
               !_isIo(e) ||
               (cancel?.isCancelled ?? false)) {
@@ -110,11 +116,15 @@ class KotobaApi {
     final off = cancel?.listen(() => req?.abort(TransferCancelled()));
     try {
       final f = go();
+      // If the timeout wins, `f` is abandoned and may still fail later
+      // (the pool giving up on its connect); nobody awaits it then.
+      f.ignore();
       return await (timeout == null
           ? f
           : f.timeout(
               timeout,
               onTimeout: () {
+                abandoned = true;
                 req?.abort();
                 throw TimeoutException('Desktop did not answer', timeout);
               },
@@ -208,6 +218,14 @@ class KotobaApi {
     return [for (final d in j) DocSummary.fromJson(d as Map<String, dynamic>)];
   }
 
+  /// The desktop's collections, in its order (read-only on the phone).
+  Future<List<PhoneCollection>> listCollections() async {
+    final j = await _json('GET', '/api/collections') as List;
+    return [
+      for (final c in j) PhoneCollection.fromJson(c as Map<String, dynamic>),
+    ];
+  }
+
   Future<DocSummary> getDoc(String id) async => DocSummary.fromJson(
     await _json('GET', '/api/docs/$id') as Map<String, dynamic>,
   );
@@ -221,6 +239,35 @@ class KotobaApi {
 
   Future<void> setStartAtBody(bool value) async {
     await _json('PUT', '/api/settings', jsonBody: {'start_at_body': value});
+  }
+
+  /// The desktop's "rewind a little when resuming" setting (`auto_rewind`,
+  /// default true; absent on an older desktop).
+  Future<bool> getAutoRewind() async {
+    final j = await _json('GET', '/api/settings') as Map<String, dynamic>;
+    return (j['auto_rewind'] as bool?) ?? true;
+  }
+
+  Future<void> setAutoRewind(bool value) async {
+    await _json('PUT', '/api/settings', jsonBody: {'auto_rewind': value});
+  }
+
+  /// The desktop's skip button intervals (`skip_back_s` default 15,
+  /// `skip_forward_s` default 30; absent on an older desktop).
+  Future<({int back, int forward})> getSkipIntervals() async {
+    final j = await _json('GET', '/api/settings') as Map<String, dynamic>;
+    return (
+      back: (j['skip_back_s'] as num?)?.toInt() ?? 15,
+      forward: (j['skip_forward_s'] as num?)?.toInt() ?? 30,
+    );
+  }
+
+  Future<void> setSkipInterval({int? back, int? forward}) async {
+    await _json(
+      'PUT',
+      '/api/settings',
+      jsonBody: {'skip_back_s': ?back, 'skip_forward_s': ?forward},
+    );
   }
 
   /// Cover image bytes, or null when the doc has none (404).
@@ -483,6 +530,46 @@ class KotobaApi {
       },
     );
   }
+
+  // --- bookmarks and notes ---
+
+  /// Bookmarks of every book changed since [updatedSince] (all when null),
+  /// deleted ones included (they carry `deleted_at`).
+  Future<List<PhoneBookmark>> listBookmarks({String? updatedSince}) async {
+    final j =
+        await _json(
+              'GET',
+              '/api/bookmarks',
+              query: {'updated_since': ?updatedSince},
+            )
+            as List;
+    return [
+      for (final e in j) PhoneBookmark.fromApi(e as Map<String, dynamic>),
+    ];
+  }
+
+  /// Creates or updates a bookmark (an upsert by its id; the newer
+  /// `updated_at` wins). Returns what the desktop now has.
+  Future<PhoneBookmark> putBookmark(PhoneBookmark b) async {
+    final j =
+        await _json(
+              'POST',
+              '/api/docs/${b.docId}/bookmarks',
+              jsonBody: b.toApiBody(),
+            )
+            as Map<String, dynamic>;
+    return PhoneBookmark.fromApi(j);
+  }
+
+  Future<void> deleteBookmark(String id, {String? deletedAt}) =>
+      _json('DELETE', '/api/bookmarks/$id', query: {'deleted_at': ?deletedAt});
+
+  // --- listening stats ---
+
+  /// Sends a listening session (an upsert by its id, so a growing session or
+  /// a retry never double counts).
+  Future<void> postListeningSession(PhoneSession s) =>
+      _json('POST', '/api/stats/sessions', jsonBody: s.toApiBody());
 
   /// Tells the desktop what this phone is playing ("Playing on your phone").
   Future<void> putNowPlaying(Map<String, Object?> body) =>

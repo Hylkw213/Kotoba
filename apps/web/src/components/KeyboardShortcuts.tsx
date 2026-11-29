@@ -12,10 +12,12 @@ import { useKeyboardShortcuts } from "../player/useKeyboardShortcuts";
 const SHORTCUT_ROWS: Array<[string, string]> = [
   ["Space", "Play / pause"],
   ["← / →", "Previous / next sentence"],
+  ["J / L", "Skip back / forward (set in Settings)"],
   ["Shift + ← / →", "Previous / next chapter"],
-  ["↑ / ↓", "Speed up / down"],
+  ["↑ / ↓", "Speed up / down (0.1; Shift 0.05)"],
   ["F", "Toggle focus mode (Esc leaves it)"],
-  ["B", "Hide / show the sidebar"],
+  ["B", "Bookmark this sentence"],
+  ["Shift + B", "Hide / show the sidebar"],
   ["?", "Toggle this help"],
 ];
 
@@ -32,6 +34,8 @@ export function KeyboardShortcuts() {
     {
       toggle: () => player.toggle(),
       seekRelativeSentence: (dir) => player.seekRelativeSentence(dir),
+      skip: (dir) => player.skip(dir),
+      bookmark: () => player.bookmarkHere(),
       prevChapter: () => player.prevChapter(),
       nextChapter: () => player.nextChapter(),
       getSpeed: () => doc?.speed ?? 1,
