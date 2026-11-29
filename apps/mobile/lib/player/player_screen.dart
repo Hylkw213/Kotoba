@@ -719,39 +719,43 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _sleepSheet(BuildContext context) {
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final m in const [15, 30, 45, 60])
-              ListTile(
-                key: Key('sleep-$m'),
-                title: Text('$m minutes'),
-                onTap: () {
-                  c.setSleepAfter(Duration(minutes: m));
-                  Navigator.pop(ctx);
-                },
-              ),
-            if (c.hasChapters)
-              ListTile(
-                key: const Key('sleep-eoc'),
-                title: const Text('End of chapter'),
-                onTap: () {
-                  c.setSleepEndOfChapter();
-                  Navigator.pop(ctx);
-                },
-              ),
-            if (c.sleep.active)
-              ListTile(
-                key: const Key('sleep-cancel'),
-                leading: const Icon(Icons.close_rounded),
-                title: const Text('Cancel timer'),
-                onTap: () {
-                  c.cancelSleep();
-                  Navigator.pop(ctx);
-                },
-              ),
-          ],
+        // Eight presets plus cancel outgrow a small screen: scroll.
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final m in const [5, 10, 15, 30, 45, 60, 90])
+                ListTile(
+                  key: Key('sleep-$m'),
+                  title: Text('$m minutes'),
+                  onTap: () {
+                    c.setSleepAfter(Duration(minutes: m));
+                    Navigator.pop(ctx);
+                  },
+                ),
+              if (c.hasChapters)
+                ListTile(
+                  key: const Key('sleep-eoc'),
+                  title: const Text('End of chapter'),
+                  onTap: () {
+                    c.setSleepEndOfChapter();
+                    Navigator.pop(ctx);
+                  },
+                ),
+              if (c.sleep.active)
+                ListTile(
+                  key: const Key('sleep-cancel'),
+                  leading: const Icon(Icons.close_rounded),
+                  title: const Text('Cancel timer'),
+                  onTap: () {
+                    c.cancelSleep();
+                    Navigator.pop(ctx);
+                  },
+                ),
+            ],
+          ),
         ),
       ),
     );

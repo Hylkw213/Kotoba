@@ -44,8 +44,18 @@ describe("bookmark helpers", () => {
       bm({ id: "3", sentence_id: "b0:s1", quote: "Bb two.", lost: true, chapter_title: null }),
     ], order);
     expect(md).toBe(
-      "# My Book\n\n## One\n\n> Aa one.\n\n> Cc three.\n\ngood one\n\n> Bb two.\n\n_(This passage could not be found after the book was re-extracted.)_\n",
+      "# My Book\n\n## One\n\n> Aa one.\n\n> Cc three.\n\ngood one\n\n## Passages not found\n\n> Bb two.\n\n_(This passage could not be found after the book was re-extracted.)_\n",
     );
+  });
+  it("keeps a lost bookmark inside its chapter without repeating the heading", () => {
+    const md = bookmarksToMarkdown("B", [
+      bm({ id: "1", sentence_id: "b0:s0" }),
+      bm({ id: "2", sentence_id: "b0:s1", quote: "Lost.", lost: true }),
+      bm({ id: "3", sentence_id: "b1:s0", quote: "Cc three.", chapter_title: "Two" }),
+    ], order);
+    expect(md.match(/## One/g)).toHaveLength(1);
+    expect(md.indexOf("> Lost.")).toBeLessThan(md.indexOf("## Two"));
+    expect(md).not.toContain("Passages not found");
   });
   it("makes a safe file name", () => {
     expect(notesFileName('A/B: "C"')).toBe("A B C - notes.md");

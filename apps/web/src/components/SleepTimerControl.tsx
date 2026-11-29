@@ -61,6 +61,8 @@ export function SleepTimerControl() {
   timerRef.current = timer;
   // The chapter an end-of-chapter timer is aiming at.
   const targetChapterRef = useRef<string | null>(null);
+  // Chunk index seen at the previous evaluation (-1 = none).
+  const lastIdxRef = useRef(-1);
   const fadedRef = useRef(false);
 
   const restoreVolume = useCallback(() => {
@@ -88,6 +90,10 @@ export function SleepTimerControl() {
       const pos = readChapterPosition(null);
       if (!pos) return;
       targetChapterRef.current = pos.chapterId;
+      const cur = useAudioStore.getState().currentChunkId;
+      lastIdxRef.current = cur
+        ? useReaderStore.getState().chunks.findIndex((c) => c.id === cur)
+        : -1;
       setLabel("End of ch.");
       return apply(endOfChapterTimer(pos.endS * 1000));
     }
@@ -99,27 +105,50 @@ export function SleepTimerControl() {
   const active = isSleepActive(timer);
   const mode = timer.mode;
 
-  // Tick while active.
+  // Evaluate an active timer: on a 250 ms tick, and immediately whenever the
+  // playing chunk changes (so an end-of-chapter timer pauses at the boundary
+  // before the next chapter's first chunk gets going).
   useEffect(() => {
     if (!active) return;
-    const id = setInterval(() => {
+    const evaluate = () => {
       let state = timerRef.current;
       const now = Date.now();
       let posMs = 0;
+      let crossed = false;
       if (state.mode === "endOfChapter") {
-        const pos = readChapterPosition(targetChapterRef.current);
-        if (!pos) return;
-        if (pos.chapterId !== targetChapterRef.current) {
-          // The listener moved to another chapter: aim at the end of that one.
-          targetChapterRef.current = pos.chapterId;
+        const r = useReaderStore.getState();
+        const a = useAudioStore.getState();
+        const idx = a.currentChunkId
+          ? r.chunks.findIndex((c) => c.id === a.currentChunkId)
+          : -1;
+        const target = targetChapterRef.current;
+        if (idx >= 0 && target && r.chunks[idx].chapter_id !== target) {
+          let lastTarget = -1;
+          r.chunks.forEach((c, i) => {
+            if (c.chapter_id === target) lastTarget = i;
+          });
+          // Natural advance: we were on the target's last chunk and playback
+          // moved on. Anything else is the user jumping: re-aim.
+          if (lastTarget >= 0 && idx > lastTarget && lastIdxRef.current === lastTarget)
+            crossed = true;
+          else targetChapterRef.current = r.chunks[idx].chapter_id;
         }
-        // Durations fill in as chapters get synthesized: keep the end fresh.
-        state = { ...state, chapterEndMs: pos.endS * 1000 };
-        timerRef.current = state;
-        posMs = pos.positionS * 1000;
+        lastIdxRef.current = idx;
+        if (!crossed) {
+          const pos = readChapterPosition(targetChapterRef.current);
+          if (!pos) return;
+          if (pos.chapterId !== targetChapterRef.current)
+            targetChapterRef.current = pos.chapterId;
+          // Durations fill in as chapters get synthesized: keep the end fresh.
+          state = { ...state, chapterEndMs: pos.endS * 1000 };
+          timerRef.current = state;
+          posMs = pos.positionS * 1000;
+        }
       }
       const speed = useReaderStore.getState().currentDoc?.speed ?? 1;
-      const tick = tickSleepTimer(state, now, posMs, speed);
+      const tick = crossed
+        ? { expired: true, remaining: 0, volume: 0 }
+        : tickSleepTimer(state, now, posMs, speed);
       if (tick.expired) {
         playerRef.current.pause();
         restoreVolume();
@@ -135,8 +164,18 @@ export function SleepTimerControl() {
       } else {
         restoreVolume();
       }
-    }, SLEEP_TICK_MS);
-    return () => clearInterval(id);
+    };
+    const id = setInterval(evaluate, SLEEP_TICK_MS);
+    const unsub =
+      mode === "endOfChapter"
+        ? useAudioStore.subscribe((s, prev) => {
+            if (s.currentChunkId !== prev.currentChunkId) evaluate();
+          })
+        : undefined;
+    return () => {
+      clearInterval(id);
+      unsub?.();
+    };
   }, [active, mode, apply, restoreVolume]);
 
   // Any interaction extends a nearly-expired duration timer.

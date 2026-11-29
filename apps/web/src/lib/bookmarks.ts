@@ -54,20 +54,39 @@ function quoted(text: string): string {
 }
 
 /** Markdown for the "Export notes" button: the book title, then per chapter
- * (in book order) each quote as a blockquote with its note beneath. */
+ * (in book order) each quote as a blockquote with its note beneath. A lost
+ * bookmark goes under its chapter's heading when that chapter has found
+ * bookmarks, otherwise into a final "Passages not found" section, so a
+ * chapter heading never repeats. */
 export function bookmarksToMarkdown(title: string, items: Bookmark[], order: Map<string, number>): string {
   const lines: string[] = [`# ${title}`, ""];
-  let chapter: string | null | undefined;
-  for (const b of sortByPosition(items, order)) {
-    const ch = b.chapter_title ?? null;
-    if (ch !== chapter) {
-      chapter = ch;
-      if (ch) lines.push(`## ${ch}`, "");
-    }
+  const sorted = sortByPosition(items, order);
+  const groups = new Map<string, Bookmark[]>();
+  const loose: Bookmark[] = [];
+  for (const b of sorted) {
+    if (b.lost) continue;
+    const key = b.chapter_title ?? "";
+    groups.set(key, [...(groups.get(key) ?? []), b]);
+  }
+  for (const b of sorted) {
+    if (!b.lost) continue;
+    const g = b.chapter_title ? groups.get(b.chapter_title) : undefined;
+    if (g) g.push(b);
+    else loose.push(b);
+  }
+  const emit = (b: Bookmark) => {
     lines.push(quoted(b.quote), "");
     const note = (b.note ?? "").trim();
     if (note) lines.push(note, "");
     if (b.lost) lines.push("_(This passage could not be found after the book was re-extracted.)_", "");
+  };
+  for (const [ch, group] of groups) {
+    if (ch) lines.push(`## ${ch}`, "");
+    group.forEach(emit);
+  }
+  if (loose.length) {
+    lines.push("## Passages not found", "");
+    loose.forEach(emit);
   }
   return lines.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd() + "\n";
 }

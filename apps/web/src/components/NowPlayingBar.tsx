@@ -16,9 +16,11 @@ import {
   PauseGlyph,
   PlayGlyph,
   PrevChapterGlyph,
-  SentenceBackGlyph,
-  SentenceForwardGlyph,
+  SkipBackGlyph,
+  SkipForwardGlyph,
 } from "./playerIcons";
+import { useReaderStore } from "../store/reader";
+import { skipBackS, skipForwardS } from "../player/skipIntervals";
 import "../player.css";
 import "./nowPlaying.css";
 
@@ -90,6 +92,8 @@ export function NowPlayingBar({
 }) {
   const { state } = received;
   const remote = useConnectStore((s) => s.remote);
+  const skipBack = useReaderStore((s) => skipBackS(s.settings));
+  const skipForward = useReaderStore((s) => skipForwardS(s.settings));
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     setNow(Date.now());
@@ -241,12 +245,12 @@ export function NowPlayingBar({
           <button type="button" className="np-btn" aria-label="Previous chapter" title="Previous chapter" onClick={() => void send({ action: "chapter", delta: -1 })}>
             <PrevChapterGlyph />
           </button>
-          <button type="button" className="np-btn" aria-label="Back 15 seconds" title="Back 15 seconds" onClick={() => void send({ action: "skip", delta_ms: -15000 })}>
-            <SentenceBackGlyph />
+          <button type="button" className="np-btn" aria-label={`Back ${skipBack} seconds`} title={`Back ${skipBack} seconds`} onClick={() => void send({ action: "skip", delta_ms: -skipBack * 1000 })}>
+            <SkipBackGlyph seconds={skipBack} />
           </button>
           {toggle}
-          <button type="button" className="np-btn" aria-label="Forward 30 seconds" title="Forward 30 seconds" onClick={() => void send({ action: "skip", delta_ms: 30000 })}>
-            <SentenceForwardGlyph />
+          <button type="button" className="np-btn" aria-label={`Forward ${skipForward} seconds`} title={`Forward ${skipForward} seconds`} onClick={() => void send({ action: "skip", delta_ms: skipForward * 1000 })}>
+            <SkipForwardGlyph seconds={skipForward} />
           </button>
           <button type="button" className="np-btn" aria-label="Next chapter" title="Next chapter" onClick={() => void send({ action: "chapter", delta: 1 })}>
             <NextChapterGlyph />

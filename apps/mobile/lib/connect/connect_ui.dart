@@ -6,6 +6,7 @@ import '../app.dart';
 import '../player/logic/timeline_map.dart' show formatHms;
 import '../widgets/cover.dart';
 import '../player/logic/speed.dart';
+import '../player/skip_icon.dart';
 import 'connect_service.dart';
 
 /// The desktop player supports the same 0.5-3.5 range; the remote buttons
@@ -71,6 +72,7 @@ class DesktopBar extends StatelessWidget {
 
   Widget _bar(BuildContext context, ConnectService connect) {
     final d = connect.desktop!;
+    final fwd = Deps.of(context).app.skipForwardS;
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final pos = connect.desktopPositionMs();
@@ -164,11 +166,11 @@ class DesktopBar extends StatelessWidget {
                     ),
                     IconButton(
                       key: const Key('desktop-skip'),
-                      tooltip: 'Forward 30 seconds',
-                      icon: const Icon(Icons.forward_30_rounded),
+                      tooltip: 'Forward $fwd seconds',
+                      icon: SkipIcon(seconds: fwd, forward: true),
                       onPressed: () => connect.sendToDesktop({
                         'action': 'skip',
-                        'delta_ms': 30000,
+                        'delta_ms': fwd * 1000,
                       }),
                     ),
                   ],
@@ -219,6 +221,9 @@ class _RemoteSheetState extends State<_RemoteSheet> {
           });
           return const SizedBox.shrink();
         }
+        final app = Deps.of(context).app;
+        final back = app.skipBackS;
+        final fwd = app.skipForwardS;
         final cs = Theme.of(context).colorScheme;
         final tt = Theme.of(context).textTheme;
         return _Ticking(
@@ -297,11 +302,11 @@ class _RemoteSheetState extends State<_RemoteSheet> {
                         ),
                         IconButton(
                           key: const Key('remote-back'),
-                          tooltip: 'Back 30 seconds',
-                          icon: const Icon(Icons.replay_30_rounded),
+                          tooltip: 'Back $back seconds',
+                          icon: SkipIcon(seconds: back, forward: false),
                           onPressed: () => _c.sendToDesktop({
                             'action': 'skip',
-                            'delta_ms': -30000,
+                            'delta_ms': -back * 1000,
                           }),
                         ),
                         IconButton.filled(
@@ -321,11 +326,11 @@ class _RemoteSheetState extends State<_RemoteSheet> {
                         ),
                         IconButton(
                           key: const Key('remote-forward'),
-                          tooltip: 'Forward 30 seconds',
-                          icon: const Icon(Icons.forward_30_rounded),
+                          tooltip: 'Forward $fwd seconds',
+                          icon: SkipIcon(seconds: fwd, forward: true),
                           onPressed: () => _c.sendToDesktop({
                             'action': 'skip',
-                            'delta_ms': 30000,
+                            'delta_ms': fwd * 1000,
                           }),
                         ),
                         IconButton(

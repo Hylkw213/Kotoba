@@ -109,7 +109,7 @@ export function BookmarksMenu() {
                   {b.note && <span className="bookmark-row-note">{b.note}</span>}
                   <span className="bookmark-row-meta">
                     {b.lost ? "Can't find this passage" : (b.chapter_title ?? "")}
-                    {!b.lost && b.chapter_title ? " · " : ""}
+                    {b.lost || b.chapter_title ? " · " : ""}
                     {formatDate(b.created_at)}
                   </span>
                 </button>

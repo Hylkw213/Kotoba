@@ -149,8 +149,9 @@ void main() {
     await t.tap(find.byKey(const Key('desktop-title')));
     await t.pumpAndSettle();
     expect(find.byKey(const Key('remote-play-here')), findsOneWidget);
+    // Default back interval is 15 s: the remote shows the same skip icon.
+    expect(find.byTooltip('Back 15 seconds'), findsOneWidget);
     expect(find.byKey(const Key('remote-stop')), findsOneWidget);
-    expect(find.byIcon(Icons.replay_30_rounded), findsOneWidget);
     expect(find.byType(ChoiceChip), findsNothing);
     expect(
       t.widget<Text>(find.byKey(const Key('remote-speed'))).data,

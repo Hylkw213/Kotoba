@@ -10,6 +10,7 @@ import {
 } from "./NowPlayingBar";
 import type { NowPlaying } from "../api/types";
 import { ApiError } from "../api/client";
+import { useReaderStore } from "../store/reader";
 import { useConnectStore } from "../connect/connectStore";
 
 const postPhoneCommand = vi.fn();
@@ -116,6 +117,21 @@ describe("NowPlayingBar", () => {
       { action: "chapter", delta: 1 },
       { action: "speed", speed: 1.5 },
     ]);
+  });
+
+  it("uses the configured skip intervals for labels and commands", async () => {
+    useReaderStore.setState({ settings: { skip_back_s: 10, skip_forward_s: 45 } as never });
+    try {
+      act(() => root.render(<NowPlayingBar received={rec()} onOpen={() => {}} />));
+      await click("Back 10 seconds");
+      await click("Forward 45 seconds");
+      expect(postPhoneCommand.mock.calls.map((c) => c[0])).toEqual([
+        { action: "skip", delta_ms: -10000 },
+        { action: "skip", delta_ms: 45000 },
+      ]);
+    } finally {
+      useReaderStore.setState({ settings: null as never });
+    }
   });
 
   it("offers Play when paused", async () => {

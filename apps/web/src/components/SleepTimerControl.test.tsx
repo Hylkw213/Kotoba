@@ -153,4 +153,49 @@ describe("SleepTimerControl", () => {
     expect(player.pause).toHaveBeenCalledTimes(1);
     expect(player.setFadeGain.mock.calls.at(-1)).toEqual([1]);
   });
+
+  it("pauses when playback naturally crosses into the next chapter, even past the slack window", () => {
+    act(() => useAudioStore.setState({ currentChunkId: "k2", positionOffsetS: 1 }));
+    click(q(".player-bar-sleep"));
+    click(item("End of chapter"));
+    // Last chunk of c1 nearly done (position well inside, tick misses the window)...
+    act(() => useAudioStore.setState({ positionOffsetS: 5 }));
+    advance(250);
+    expect(player.pause).not.toHaveBeenCalled();
+    // ...then the player rolls straight into c2 between ticks.
+    act(() => useAudioStore.setState({ currentChunkId: "k3", positionOffsetS: 0 }));
+    expect(player.pause).toHaveBeenCalledTimes(1);
+    expect(q(".player-bar-sleep-time")).toBeNull();
+  });
+
+  it("pauses on a short heading chunk at the boundary", () => {
+    useReaderStore.setState({
+      chunks: [
+        { id: "k1", chapter_id: "c1" },
+        { id: "kh", chapter_id: "c2" },
+        { id: "k3", chapter_id: "c2" },
+      ] as never,
+    });
+    useAudioStore.setState({ currentChunkId: "k1", chunkDurationsS: [10, 0.1, 10] });
+    click(q(".player-bar-sleep"));
+    click(item("End of chapter"));
+    advance(250);
+    act(() => useAudioStore.setState({ currentChunkId: "kh", positionOffsetS: 0 }));
+    advance(250);
+    expect(player.pause).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-targets when the user jumps to another chapter", () => {
+    click(q(".player-bar-sleep"));
+    click(item("End of chapter"));
+    // Jump from mid c1 (not its last chunk) into c2.
+    act(() => useAudioStore.setState({ currentChunkId: "k3", positionOffsetS: 1 }));
+    advance(300);
+    expect(player.pause).not.toHaveBeenCalled();
+    expect(q(".player-bar-sleep-time").textContent).toBe("End of ch.");
+    // c2 ends at 30 s of book time; reaching it pauses.
+    act(() => useAudioStore.setState({ positionOffsetS: 9.9 }));
+    advance(300);
+    expect(player.pause).toHaveBeenCalledTimes(1);
+  });
 });

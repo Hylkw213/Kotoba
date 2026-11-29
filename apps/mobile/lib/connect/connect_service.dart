@@ -165,7 +165,10 @@ class ConnectService extends ChangeNotifier {
   void _stop() {
     _gen++;
     _running = false;
-    _sub?.cancel();
+    // Cancelling while the stream is still connecting makes the cancel
+    // future carry the connect failure ("No connection from the desktop");
+    // nobody awaits it here, so it must not surface as an uncaught error.
+    _sub?.cancel().ignore();
     _sub = null;
     final d = _done;
     if (d != null && !d.isCompleted) d.complete();
@@ -212,7 +215,9 @@ class ConnectService extends ChangeNotifier {
         await done.future;
       } catch (_) {}
       if (gen != _gen) return; // superseded; the new loop owns the state
-      await _sub?.cancel();
+      try {
+        await _sub?.cancel();
+      } catch (_) {}
       _sub = null;
       if (_streamUp || _desktop != null) {
         _streamUp = false;
