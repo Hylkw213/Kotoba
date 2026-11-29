@@ -79,10 +79,7 @@ int? desktopStartMs({
   required DateTime? localUpdatedAt,
 }) {
   if (map == null || doc == null || doc.resumeSentenceId == null) return null;
-  final ms = map.msForSentenceOrNext(
-    doc.resumeSentenceId!,
-    doc.resumeOffsetS,
-  );
+  final ms = map.msForSentenceOrNext(doc.resumeSentenceId!, doc.resumeOffsetS);
   if (ms == null) return null;
   if (localMs == null || localMs <= 0 || localUpdatedAt == null) return ms;
   final active = parseDesktopTime(doc.lastActiveAt);

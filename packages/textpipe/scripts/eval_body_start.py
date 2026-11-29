@@ -53,7 +53,7 @@ def main() -> int:
         n_skip = len(skipped)
         if not args.q:
             print(f"   => start: {start_title!r}  skipped={n_skip}  reason: {reason}\n")
-        rows.append((text.title.split(":")[0][:42], f"{start_title[:55]} (skip {n_skip})", reason))
+        rows.append((text.title.split(":")[0][:42], f"{start_title[:50]} [{bs.block_id if bs else '-'}] (skip {n_skip})", reason))
 
     print("\n=== summary ===")
     for t, s, r in rows:

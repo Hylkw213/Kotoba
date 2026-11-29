@@ -8,7 +8,7 @@ import json
 from app import config
 from app.db import open_db
 from app.services import body_start
-from app.services.export import skipped_chapter_ids
+from app.services.export import chunks_from_start, skipped_chapter_ids
 from app.services.scheduler.queue_selection import QueueSelector
 
 PROSE = "It was a bright cold day in April, and the clocks were striking thirteen. " * 10
@@ -133,3 +133,45 @@ def test_skipped_chapter_ids_pure():
     assert skipped_chapter_ids(chs, "a") == set()
     assert skipped_chapter_ids(chs, None) == set()
     assert skipped_chapter_ids(chs, "zzz") == set()
+
+
+def test_chunks_from_start_in_chapter_and_at_chapter_start():
+    chs = [{"id": "a", "index": 0}, {"id": "b", "index": 1}, {"id": "c", "index": 2}]
+    chunks = [
+        {"index": 0, "chapter_id": "a", "sentence_ids": ["a0"]},
+        {"index": 1, "chapter_id": "b", "sentence_ids": ["b0"]},
+        {"index": 2, "chapter_id": "b", "sentence_ids": ["b1", "b2"]},
+        {"index": 3, "chapter_id": "b", "sentence_ids": ["b3"]},
+        {"index": 4, "chapter_id": "c", "sentence_ids": ["c0"]},
+    ]
+    idx = lambda *a: [c["index"] for c in chunks_from_start(chunks, chs, *a)]  # noqa: E731
+    # inside chapter b: its chunks before the start sentence's chunk go too
+    assert idx("b", "b2") == [2, 3, 4]
+    # start at the chapter's first sentence: only earlier chapters dropped
+    assert idx("b", "b0") == [1, 2, 3, 4]
+    # chapter only / unknown sentence / nothing
+    assert idx("b", None) == [1, 2, 3, 4]
+    assert idx("b", "zzz") == [1, 2, 3, 4]
+    assert idx(None, None) == [0, 1, 2, 3, 4]
+
+
+def test_compute_export_plan_in_chapter_start(data_dir):
+    from app.services import export
+
+    d = config.get_docs_dir() / "plan"
+    d.mkdir(parents=True)
+    chapters = [
+        {"id": "ch-0", "index": 0, "title": "One", "level": 1, "start_page": 1, "block_ids": ["b0", "b1"]},
+        {"id": "ch-1", "index": 1, "title": "Two", "level": 1, "start_page": 2, "block_ids": ["b2"]},
+    ]
+    blocks = [{"id": f"b{i}", "chapter_id": "ch-0" if i < 2 else "ch-1", "kind": "text", "page": 1,
+               "skippable": False} for i in range(3)]
+    chunks = [{"id": f"c{i}", "index": i, "block_id": f"b{i}", "chapter_id": blocks[i]["chapter_id"],
+               "sentence_ids": [f"s{i}"], "text": "x", "normalized_text": "x", "text_hash": "h",
+               "char_start": 0, "char_end": 1} for i in range(3)]
+    (d / "chunks.json").write_text(json.dumps(chunks))
+    (d / "text.json").write_text(json.dumps({"title": "t", "page_count": 1, "chapters": chapters, "blocks": blocks}))
+    ids = lambda *a: [c["id"] for c in export.compute_export_plan("plan", "k", "v", 1.0, False, True, *a)[0]]  # noqa: E731
+    assert ids() == ["c0", "c1", "c2"]
+    assert ids("ch-0", "s1") == ["c1", "c2"]
+    assert ids("ch-1", "s2") == ["c2"]

@@ -103,9 +103,10 @@ _TITLE_RULES: dict[str, tuple[int, list[str]]] = {
     "praise": (1500, [
         r"praise", r"praise for .*", r"advance praise.*", r"reviews?", r"endorsements?",
         r"what (?:people|critics|readers) (?:are )?say(?:ing)?.*", r"lof voor .*", r"pressestimmen",
-        r"from the pages of .*", r"critical acclaim", r"acclaim for .*", r"lob f[uü]r .*",
+        r"critical acclaim", r"acclaim for .*", r"lob f[uü]r .*",
         r"[eé]loges?", r"elogios?",
     ]),
+    "excerpts": (3000, [r"from the pages of .*", r"selections from .*", r"in praise of .*"]),
     "about": (1500, [
         r"about the (?:author|authors|book|publisher|series|editor|editors)", r"about this book",
         r"about the author and (?:the )?book", r"the author", r"over de (?:auteur|schrijver|schrijfster)",
@@ -210,7 +211,7 @@ def _title_variants(title: str) -> list[str]:
     return out
 
 
-def classify_title(title: str, doc_title: str = "") -> tuple[str, int] | None:
+def classify_title(title: str, doc_title: str = "", authors: list[str] | None = None) -> tuple[str, int] | None:
     """``(category, word_cap)`` if the chapter title is a known packaging
     title, else ``None``."""
     for v in _title_variants(title):
@@ -222,6 +223,15 @@ def classify_title(title: str, doc_title: str = "") -> tuple[str, int] | None:
             for p in pats:
                 if p.match(v):
                     return (cat, cap)
+    # EPUB-metadata author: a chapter named just like the author is the
+    # about-the-author page; "The World of <author>..." is a chronology/background.
+    if authors:
+        ct = normalize_title(title)
+        for form in _author_forms(authors):
+            if ct == form:
+                return ("about", 1500)
+            if ct.startswith("the world of " + form) and len(ct) <= len(form) + 80:
+                return ("reference", 3000)
     # chapter named like the book itself (half-title/title page)
     if doc_title:
         ct = normalize_title(title)
@@ -229,6 +239,20 @@ def classify_title(title: str, doc_title: str = "") -> tuple[str, int] | None:
             if len(ct) >= 8 and (ct == dt or dt.startswith(ct) or ct.startswith(dt)) and len(dt) >= 8:
                 return ("title", 150)
     return None
+
+
+def _author_forms(authors: list[str]) -> list[str]:
+    forms: list[str] = []
+    for a in authors:
+        n = normalize_title(a)
+        if len(n) < 4:
+            continue
+        forms.append(n)
+        if "," in n:  # "Last, First"
+            last, _, first = n.partition(",")
+            if first.strip():
+                forms.append(f"{first.strip()} {last.strip()}")
+    return forms
 
 
 def _doc_title_forms(doc_title: str) -> list[str]:
@@ -298,6 +322,7 @@ class _EpubInfo:
         self.ok = False
         self.spine_paths: list[str] = []
         self.landmarks: list[tuple[str, int]] = []  # (label, spine index)
+        self.creators: list[str] = []
         self._types: dict[int, set[str]] = {}
         self._book = None
         try:
@@ -309,6 +334,7 @@ class _EpubInfo:
             self._items = spine_content_items(self._book)
             self.spine_paths = [it.path for it in self._items]
             index = {p: i for i, p in enumerate(self.spine_paths)}
+            self.creators = [c.strip() for c in self._book.metadata_values("creator") if c and c.strip()]
             self._load_landmarks(index, resolve_href, parse_html_document)
             self.ok = True
         except Exception as exc:  # unreadable EPUB / PDF source: fewer signals, not an error
@@ -447,6 +473,8 @@ class _Verdict:
     packaging: bool
     strength: str = STRONG
     why: str = ""
+    block: Block | None = None  # start inside the chapter at this block
+    inner_skipped_words: int = 0
 
 
 def _build_chaps(text: DocumentText) -> list[_Chap]:
@@ -461,6 +489,91 @@ def _build_chaps(text: DocumentText) -> list[_Chap]:
     return out
 
 
+_NUMBER_WORDS = "one|two|three|four|five|six|seven|eight|nine|ten|first"
+_HEADING_START_RE = re.compile(
+    r"^(?:(?:an?\s+|the\s+|author'?s?\s+)?(?:foreword|preface|introduction|prologue|prelude|proem|preamble|"
+    r"vorwort|einleitung|voorwoord|inleiding|proloog|pr[eé]face|avant-propos|prefacio|introducci[oó]n)"
+    rf"|part\s+(?:{_NUMBER_WORDS}|[ivx]+|\d+)|chapter\s+(?:{_NUMBER_WORDS}|[ivx]+|\d+))\b.*"
+    rf"|^(?:{_NUMBER_WORDS})$"
+)
+RESCUE_MAX_WORDS_BEFORE = 400
+RESCUE_MAX_HEADING_WORDS = 12
+INNER_SKIP_MAX_WORDS = 1500
+
+
+def _alpha_ratio(t: str) -> float:
+    chars = [ch for ch in t if not ch.isspace()]
+    return sum(ch.isalpha() for ch in chars) / len(chars) if chars else 0.0
+
+
+def _text_blocks(c: _Chap) -> list[Block]:
+    return [b for b in c.blocks if b.kind not in ("image", "credit") and b.text.strip()]
+
+
+def _rescue_inside(c: _Chap, cat: str) -> tuple[Block, int] | None:
+    """A packaging-titled chapter that is far over its word cap is
+    mis-titled content. Look inside for where the reading material begins:
+    (a) a short heading block ("Preface...", "Chapter 1"...) preceded by only
+    a little text; (b) for a Contents-titled chapter, the first run of real
+    prose, backed up over the few clean short blocks (title/epigraph)
+    right before it. Returns ``(start block, words skipped inside)``."""
+    blocks = _text_blocks(c)
+    before = 0
+    for b in blocks:
+        n = len(b.text.split())
+        if (
+            before > 0
+            and n <= RESCUE_MAX_HEADING_WORDS
+            and before <= RESCUE_MAX_WORDS_BEFORE
+            and any(_HEADING_START_RE.match(v) for v in _title_variants(b.text))
+        ):
+            return b, before
+        before += n
+        if before > RESCUE_MAX_WORDS_BEFORE:
+            break
+    if cat != "toc":
+        return None
+    # (b) first run of >=2 consecutive prose blocks
+    pre = 0
+    for k in range(len(blocks) - 1):
+        a, b2 = blocks[k], blocks[k + 1]
+        if _proseish(a.text) and _proseish(b2.text):
+            start = k
+            for _ in range(3):
+                if start == 0:
+                    break
+                prev = blocks[start - 1]
+                if len(prev.text.split()) <= 30 and _alpha_ratio(prev.text) >= 0.7 and not _is_prose_garbage(prev.text):
+                    start -= 1
+                else:
+                    break
+            skipped_w = sum(len(x.text.split()) for x in blocks[:start])
+            if skipped_w > INNER_SKIP_MAX_WORDS:
+                return None
+            return blocks[start], skipped_w
+        pre += len(a.text.split())
+        if pre > INNER_SKIP_MAX_WORDS + 600:
+            break
+    return None
+
+
+def _proseish(t: str) -> bool:
+    """A long, mostly-alphabetic, mostly lower-case paragraph (tolerates a
+    missing final period from OCR page splits / trailing footnote digits)."""
+    words = t.split()
+    if len(words) < 25 or _alpha_ratio(t) < 0.8:
+        return False
+    lower = sum(1 for w in words if w[:1].islower())
+    return lower / len(words) >= 0.6
+
+
+def _is_prose_garbage(t: str) -> bool:
+    """OCR noise: a lone symbol, or a 'word' of mixed junk characters."""
+    words = t.split()
+    odd = sum(1 for w in words if re.search(r"[^\w\s.,;:'\"“”‘’!?()\-–—]", w))
+    return odd / max(len(words), 1) > 0.3
+
+
 def _classify(
     idx: int,
     chaps: list[_Chap],
@@ -473,11 +586,15 @@ def _classify(
     title = c.chapter.title
 
     # 1. title classifier (strong), guarded by a word cap
-    hit = classify_title(title, doc_title)
+    hit = classify_title(title, doc_title, epub.creators if epub is not None and epub.ok else None)
     if hit is not None:
         cat, cap = hit
         if c.words <= cap:
             return _Verdict(True, STRONG, f"title:{cat}")
+        inner = _rescue_inside(c, cat)
+        if inner is not None:
+            blk, skipped_w = inner
+            return _Verdict(False, STRONG, f"title:{cat} over cap, real start inside chapter", blk, skipped_w)
         return _Verdict(False, STRONG, f"title:{cat} but {c.words} words (over cap {cap})")
 
     # 2. positively-reading title wins over everything weaker
@@ -579,34 +696,36 @@ def _find(text: DocumentText, chaps: list[_Chap], total_words: int, epub: _EpubI
     reasons: list[str] = []
     stop = None
     stop_why = ""
+    stop_verdict: _Verdict | None = None
     for i in range(min(len(chaps), MAX_SCAN_CHAPTERS)):
         v = _classify(i, chaps, text.title, other_titles, epub, file_owner)
         if landmark_idx is not None and i >= landmark_idx:
-            stop, stop_why = i, f"epub {landmark_label}"
+            stop, stop_why, stop_verdict = i, f"epub {landmark_label}", v
             break
         if v.packaging:
             skipped.append(i)
             reasons.append(v.why)
             continue
-        stop, stop_why = i, v.why
+        stop, stop_why, stop_verdict = i, v.why, v
         break
-    if stop is None or not skipped:
+    inner = stop_verdict.block if stop_verdict is not None else None
+    if stop is None or not (skipped or inner is not None):
         return None
 
     # Land on a chapter with readable text (a bare "Part One" marker has none).
     target = stop
-    while target < len(chaps) and chaps[target].readable is None:
+    while inner is None and target < len(chaps) and chaps[target].readable is None:
         skipped.append(target)
         target += 1
     if target >= len(chaps):
         return None
 
-    skipped_words = sum(chaps[i].words for i in skipped)
+    skipped_words = sum(chaps[i].words for i in skipped) + (stop_verdict.inner_skipped_words if inner is not None else 0)
     if skipped_words > MAX_SKIP_FRACTION * total_words:
         return None
 
     chap = chaps[target]
-    block = chap.readable
+    block = inner if inner is not None else chap.readable
     assert block is not None
     kinds = []
     if any(r.startswith("title") for r in reasons):

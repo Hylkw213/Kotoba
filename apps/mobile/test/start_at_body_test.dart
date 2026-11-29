@@ -99,8 +99,9 @@ void main() {
     expect(back.startSentenceId, 's1a');
     expect(back.toDoc().resumeSentenceId, 's1a');
     expect(
-      BookManifest.fromJson({...m.toJson()}..remove('start_sentence_id'))
-          .startSentenceId,
+      BookManifest.fromJson(
+        {...m.toJson()}..remove('start_sentence_id'),
+      ).startSentenceId,
       isNull,
     );
   });

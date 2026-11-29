@@ -249,18 +249,41 @@ async def read_skip_credits(db: aiosqlite.Connection) -> bool:
     return True if row is None else bool(row["skip_credits"])
 
 
-async def read_start_chapter(db: aiosqlite.Connection, doc_id: str) -> str | None:
-    """The doc's body-start chapter when the global `start_at_body` setting
-    is on, else None (export everything)."""
+async def read_start(db: aiosqlite.Connection, doc_id: str) -> tuple[str | None, str | None]:
+    """The doc's `(body-start chapter id, sentence id)` when the global
+    `start_at_body` setting is on, else `(None, None)` (export everything)."""
     cur = await db.execute(
-        "SELECT d.body_start_chapter_id AS ch, s.start_at_body AS on_ FROM documents d "
+        "SELECT d.body_start_chapter_id AS ch, d.body_start_sentence_id AS sent, s.start_at_body AS on_ FROM documents d "
         "LEFT JOIN settings s ON s.id = 1 WHERE d.id = ?",
         (doc_id,),
     )
     row = await cur.fetchone()
     if row is None or (row["on_"] is not None and not row["on_"]):
-        return None
-    return row["ch"]
+        return None, None
+    return row["ch"], row["sent"]
+
+
+def chunks_from_start(
+    chunks: list[dict[str, Any]],
+    chapters: list[dict[str, Any]],
+    start_chapter_id: str | None,
+    start_sentence_id: str | None,
+) -> list[dict[str, Any]]:
+    """`chunks` (ascending by index) from the body start on: drops chunks in
+    chapters before `start_chapter_id`, and (when the start is inside its
+    chapter) that chapter's chunks before the chunk holding
+    `start_sentence_id`. Pure. Unknown ids filter nothing."""
+    before = skipped_chapter_ids(chapters, start_chapter_id)
+    out = [c for c in chunks if c["chapter_id"] not in before]
+    if start_chapter_id and start_sentence_id:
+        first = next(
+            (c["index"] for c in out
+             if c["chapter_id"] == start_chapter_id and start_sentence_id in c.get("sentence_ids", ())),
+            None,
+        )
+        if first is not None:
+            out = [c for c in out if c["chapter_id"] != start_chapter_id or c["index"] >= first]
+    return out
 
 
 def skipped_chapter_ids(chapters: list[dict[str, Any]], start_chapter_id: str | None) -> set[str]:
@@ -283,6 +306,7 @@ def compute_export_plan(
     include_skippable: bool,
     skip_credits: bool = True,
     start_chapter_id: str | None = None,
+    start_sentence_id: str | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, dict], dict[str, str]]:
     """Reads `chunks.json`/`text.json` and returns
     `(included, pending, blocks_by_id, chapter_titles)`: `included` is
@@ -313,8 +337,10 @@ def compute_export_plan(
             return include_skippable or not skip_credits
         return include_skippable or not block.get("skippable", False)
 
-    before_start = skipped_chapter_ids(text_doc.get("chapters", []), start_chapter_id)
-    included = [c for c in chunks if _wanted(c) and c["chapter_id"] not in before_start]
+    # Filter by the start BEFORE the skippable filter, so the start
+    # sentence's chunk is found even if it would be skipped itself.
+    from_start = chunks_from_start(chunks, text_doc.get("chapters", []), start_chapter_id, start_sentence_id)
+    included = [c for c in from_start if _wanted(c)]
     if not included:
         raise ValueError("no chunks to export (document is empty, or all content is skippable)")
 
@@ -487,7 +513,7 @@ async def _run_export(
 
         included, pending, _blocks_by_id, chapter_titles = compute_export_plan(
             doc_id, engine_id, voice_id, speed, include_skippable, await read_skip_credits(db),
-            await read_start_chapter(db, doc_id),
+            *await read_start(db, doc_id),
         )
         pending_ids = {c["id"] for c in pending}
 

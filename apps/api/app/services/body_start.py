@@ -21,7 +21,7 @@ import aiosqlite
 
 from app.services.events import GLOBAL_TOPIC
 
-BODY_START_VERSION = 1
+BODY_START_VERSION = 2
 
 _log = logging.getLogger(__name__)
 

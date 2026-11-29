@@ -200,7 +200,7 @@ def test_empty_part_marker_hops_to_next_chapter_with_text():
 # ---- epub signals ----------------------------------------------------------
 
 
-def _epub(tmp_path: Path, types: list[str | None], *, guide=(), nav_landmarks: str | None = None) -> Path:
+def _epub(tmp_path: Path, types: list[str | None], *, guide=(), nav_landmarks: str | None = None, authors=("Test Author",)) -> Path:
     docs = []
     for i, t in enumerate(types):
         attr = f' epub:type="{t}"' if t else ""
@@ -213,7 +213,7 @@ def _epub(tmp_path: Path, types: list[str | None], *, guide=(), nav_landmarks: s
             '<nav epub:type="toc"><ol><li><a href="f0.xhtml">x</a></li></ol></nav>'
             f'<nav epub:type="landmarks"><ol>{nav_landmarks}</ol></nav></body></html>'
         )
-    return write_epub(tmp_path / "b.epub", docs, toc=toc, guide=guide, extra_files=extra)
+    return write_epub(tmp_path / "b.epub", docs, toc=toc, guide=guide, extra_files=extra, authors=authors)
 
 
 def test_epub_type_marks_unknown_titles_as_packaging(tmp_path):
@@ -283,3 +283,89 @@ def test_bad_or_missing_source_degrades_gracefully(tmp_path):
     for src in (None, bad, tmp_path / "missing.epub", tmp_path / "book.pdf"):
         bs = find_body_start(doc, src)
         assert bs and bs.chapter_id == "ch-2"
+
+
+# ---- generic rescue / author rules ------------------------------------------
+
+
+def test_over_cap_dedication_with_reading_heading_inside_starts_at_the_heading():
+    doc = make_doc([
+        ("Cover", []),
+        ("Dedication", ["For Jennifer", "Is not the pastness of the past the more profound? A. WRITER", "Preface & Acknowledgements"] + prose(100)),
+        ("Introduction", long_body()),
+    ])
+    bs = find_body_start(doc)
+    assert bs is not None
+    assert bs.chapter_id == "ch-1" and bs.block_id == doc.chapters[1].block_ids[2]
+    assert bs.sentence_id == f"{bs.block_id}:s0"
+    assert bs.skipped_chapter_ids == ["ch-0"]
+
+
+def test_over_cap_dedication_without_heading_keeps_failsafe():
+    doc = make_doc([("Cover", []), ("Dedication", ["For Jennifer", "More words here"] + prose(100)), ("Introduction", long_body())])
+    bs = find_body_start(doc)
+    assert bs and bs.chapter_id == "ch-1" and bs.block_id == doc.chapters[1].block_ids[0]
+
+
+def test_heading_too_far_into_over_cap_chapter_is_not_used():
+    doc = make_doc([("Cover", []), ("Dedication", prose(30) + ["Preface"] + prose(100)), ("Introduction", long_body())])
+    bs = find_body_start(doc)
+    assert bs and bs.block_id == doc.chapters[1].block_ids[0]
+
+
+def _toc_book(garbage: bool = True, with_prose: bool = True):
+    lines = [f"Chapter number {n}: Some Title {n}  {n * 10}" for n in range(1, 14)]
+    blocks = ["Contents"] + lines + ["Tell her we done the best we could,", "but the cards were against us.", "-J.D. MOORE, JUNE 9, 1917"]
+    if garbage:
+        blocks += ["CROSS SECTION OF SHAFTS", "Rwwibtefaninptooe", "$", "To High Or\u00a9 Mine", "/ // Door otTjtQTlty open but \u25a0' Posed, \"\u00abfa\u00abWr-^ ? cloeod",
+                   "Fresh ew forced through ttinch canve L \u2014 < (H ly fan on 3d00 steflon"]
+    blocks += ['"There Is a Sign"', "There is a sign that appears to point persistently to a terrible explosion.", "-HOROSCOPE PRINTED IN THE STANDARD, JUNE 5, 1917"]
+    if with_prose:
+        blocks += prose(200)
+    else:
+        blocks += [f"Heading {i}" for i in range(2500)]
+    return make_doc([("Front Cover", []), ("Table of Contents", blocks), ("Chapter Two", long_body())])
+
+
+def test_oversized_contents_chapter_starts_at_title_before_first_prose_run():
+    doc = _toc_book()
+    bs = find_body_start(doc)
+    assert bs is not None and bs.chapter_id == "ch-1"
+    blk = next(b for b in doc.blocks if b.id == bs.block_id)
+    assert blk.text == '"There Is a Sign"'
+
+
+def test_oversized_contents_chapter_without_prose_keeps_failsafe():
+    doc = _toc_book(with_prose=False)
+    bs = find_body_start(doc)
+    assert bs and bs.chapter_id == "ch-1" and bs.block_id == doc.chapters[1].block_ids[0]
+
+
+def test_from_the_pages_of_is_packaging_without_epub():
+    doc = make_doc([("Cover", []), ("FROM THE PAGES OF THE HISTORY", prose(8)), ("Introduction", long_body())])
+    bs = find_body_start(doc)
+    assert bs and bs.chapter_id == "ch-2" and "ch-1" in bs.skipped_chapter_ids
+
+
+def test_author_name_chapter_and_world_of_chapter_are_packaging(tmp_path):
+    epub = _epub(tmp_path, [None] * 5, authors=("Thucydides",))
+    doc = make_doc([
+        ("Cover", []), ("THUCYDIDES", prose(5)), ("THE WORLD OF THUCYDIDES AND THE HISTORY OF THE WAR", prose(8)),
+        ("Introduction", long_body()), ("Chapter 1", long_body()),
+    ])
+    bs = find_body_start(doc, epub)
+    assert bs and bs.chapter_id == "ch-3" and bs.skipped_chapter_ids == ["ch-0", "ch-1", "ch-2"]
+    # no source -> no author name -> the bio is unknown prose and stops the scan
+    bs2 = find_body_start(doc)
+    assert bs2 and bs2.chapter_id == "ch-1"
+
+
+def test_author_name_rule_does_not_hit_real_chapters(tmp_path):
+    epub = _epub(tmp_path, [None] * 4, authors=("Thucydides",))
+    doc = make_doc([("Cover", []), ("Thucydides and the Plague", prose(20)), ("Introduction", long_body()), ("Chapter 1", long_body())])
+    bs = find_body_start(doc, epub)
+    assert bs and bs.chapter_id == "ch-1"
+    # over its cap, an author-named chapter is real content
+    doc2 = make_doc([("Cover", []), ("THUCYDIDES", prose(80)), ("Introduction", long_body()), ("Chapter 1", long_body())])
+    bs2 = find_body_start(doc2, epub)
+    assert bs2 and bs2.chapter_id == "ch-1"
