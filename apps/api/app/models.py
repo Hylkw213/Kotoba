@@ -140,6 +140,11 @@ class Document(BaseModel):
     series_index: float | None = None
     # Per-book audio mode (ADR 0033): stream | save | full. See schema.sql.
     audio_mode: AudioMode = "save"
+    # When the book finished preparing from the queue (ISO, UTC); None =
+    # never / audio since removed. Read by the Queue page's Completed list;
+    # lives on Document (already in the web store) rather than the storage
+    # listing, which scans the audio tree on every call.
+    prepared_at: str | None = None
     # Latest extraction progress while `status == "extracting"` -- mirrors
     # the `extract.progress` SSE payload (`{stage, pct}`), persisted so a
     # freshly-loaded library grid shows the current stage immediately

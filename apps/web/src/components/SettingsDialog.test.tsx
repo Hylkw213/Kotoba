@@ -57,6 +57,13 @@ vi.mock("../api/client", async (importOriginal) => {
   };
 });
 
+// The stats pane's own behavior is covered by StatsTab.test.tsx.
+vi.mock("./StatsTab", () => ({
+  StatsTab: ({ onSelect }: { onSelect: (docId: string) => void }) => (
+    <button type="button" data-testid="stats" onClick={() => onSelect("doc-1")} />
+  ),
+}));
+
 function baseSettings(): Settings {
   return {
     default_engine_id: "kokoro",
@@ -152,6 +159,23 @@ describe("SettingsDialog", () => {
     expect(voiceButton.textContent).toBe("Kokoro · Heart");
     const speedSelect = container.querySelector("#settings-default-speed") as HTMLSelectElement;
     expect(speedSelect.value).toBe("1.0");
+  });
+
+  it("shows listening stats as a category, without the Save footer, and opens a clicked book", async () => {
+    const onOpenBook = vi.fn();
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} onOpenBook={onOpenBook} />);
+    });
+    await selectCategory("Listening stats");
+
+    const stats = container.querySelector<HTMLButtonElement>('[data-testid="stats"]');
+    expect(stats).toBeTruthy();
+    expect(container.querySelector(".settings-footer")).toBeNull();
+    await act(async () => {
+      stats!.click();
+    });
+    expect(onOpenBook).toHaveBeenCalledWith("doc-1");
+    await selectCategory("Performance"); // the last category is remembered across opens
   });
 
   it("fetches settings on open when the store hasn't loaded them yet", async () => {
@@ -644,7 +668,7 @@ describe("SettingsDialog", () => {
     });
     const tabs = Array.from(container.querySelectorAll('[role="tab"]')).map((t) => t.textContent);
     // No engine supports voice management in the fixture -> no Voices tab.
-    expect(tabs).toEqual(["Performance", "Library", "Reading defaults", "Text cleanup", "Storage"]);
+    expect(tabs).toEqual(["Performance", "Library", "Reading defaults", "Text cleanup", "Storage", "Listening stats"]);
     expect(container.querySelector("#settings-default-speed")).toBeNull();
 
     await selectCategory("Reading defaults");

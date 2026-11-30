@@ -270,6 +270,8 @@ export interface ReaderState {
   /** POST /api/generation/queue/batch -- download several books at once
    * (`position` null/omitted appends, `0` puts them first). */
   enqueueGenerationBatch: (docIds: string[], position?: number | null) => Promise<void>;
+  /** POST /api/generation/retry/{id} -- re-arm a book's failed parts. */
+  retryGeneration: (docId: string) => Promise<void>;
   /** PUT /api/generation/paused -- "Pause all" / "Resume" downloads. */
   setDownloadsPaused: (paused: boolean) => Promise<void>;
   /** DELETE /api/generation/queue/{docId} -- "Stop generating" / "Remove
@@ -304,7 +306,7 @@ function openErrorMessage(err: unknown): string {
 
 /** A user dequeue drops 'full' back to 'save' (mirrors the api, ADR 0033). */
 function dequeued(d: Document): Document {
-  return { ...d, background_synthesis: false, audio_mode: d.audio_mode === "full" ? "save" : d.audio_mode };
+  return { ...d, background_synthesis: false, audio_mode: d.audio_mode === "full" ? "save" : d.audio_mode, prepared_at: d.audio_mode === "full" ? null : d.prepared_at };
 }
 
 export const useReaderStore = create<ReaderState>((set, get) => ({
@@ -734,6 +736,11 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
 
   setDownloadsPaused: async (paused: boolean) => {
     const generation = await api.setDownloadsPaused(paused);
+    set({ generation });
+  },
+
+  retryGeneration: async (docId: string) => {
+    const generation = await api.retryGeneration(docId);
     set({ generation });
   },
 

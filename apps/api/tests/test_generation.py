@@ -647,3 +647,42 @@ async def test_delete_audio_of_queued_doc_dequeues_and_sets_save(client):
     assert not (get_docs_dir() / "a" / "audio").exists()
     # Remaining queue renormalized.
     assert (await client.get("/api/generation")).json()["items"][0]["position"] == 0
+
+
+async def test_completion_sets_prepared_at_and_removal_clears_it(client):
+    from app.services import generation
+
+    db = client.app.state.db
+    await _seed_doc(db, "a")
+    await client.post("/api/generation/queue", json={"doc_id": "a"})
+    await generation.handle_doc_complete(client.app, "a")
+
+    assert await _queue_ids(client) == []
+    docs = {d["id"]: d for d in (await client.get("/api/docs")).json()}
+    assert docs["a"]["prepared_at"] is not None
+    assert docs["a"]["audio_mode"] == "full"
+
+    await client.delete("/api/docs/a/audio")
+    docs = {d["id"]: d for d in (await client.get("/api/docs")).json()}
+    assert docs["a"]["prepared_at"] is None
+
+
+async def test_retry_resets_failed_chunks_to_pending(client):
+    db = client.app.state.db
+    await _seed_doc(db, "a")
+    await client.post("/api/generation/queue", json={"doc_id": "a"})
+    for cid in ("chunk-00000", "chunk-00001"):
+        await audio_store.set_status(db, "a", cid, "kokoro", "af_heart", 1.0, "failed", attempts=3, error="boom")
+    items = (await client.get("/api/generation")).json()["items"]
+    assert items[0]["failed"] == 2
+
+    r = await client.post("/api/generation/retry/a")
+    assert r.status_code == 200
+    assert r.json()["items"][0]["failed"] == 0
+    cur = await db.execute("SELECT status, attempts, error FROM chunk_audio WHERE doc_id = 'a'")
+    rows = await cur.fetchall()
+    assert rows and all((x["status"], x["attempts"], x["error"]) == ("pending", 0, None) for x in rows)
+
+
+async def test_retry_unknown_doc_404(client):
+    assert (await client.post("/api/generation/retry/nope")).status_code == 404

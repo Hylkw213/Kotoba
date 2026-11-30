@@ -144,6 +144,7 @@ def _row_to_document(row: aiosqlite.Row, start_at_body: bool = True) -> Document
         deleted_at=row["deleted_at"],
         ephemeral=bool(row["ephemeral"]),
         audio_mode=row["audio_mode"],
+        prepared_at=row["prepared_at"],
         bookmark_count=row["bookmark_count"] if "bookmark_count" in row.keys() else 0,
         collection_ids=_split_ids(row["collection_ids_csv"] if "collection_ids_csv" in row.keys() else None),
         extract_stage=row["extract_stage"],

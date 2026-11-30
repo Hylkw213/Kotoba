@@ -113,6 +113,10 @@ CREATE TABLE IF NOT EXISTS documents (
     -- `finished` flips off or the listening history is cleared. NULL = not
     -- finished. Feeds "books finished" in /api/stats (schema v27).
     finished_at TEXT,
+    -- When a queued book finished preparing (set by services/generation.py::
+    -- handle_doc_complete, cleared when its audio is removed / it leaves the
+    -- queue by hand). Feeds the Queue page's Completed list (schema v30).
+    prepared_at TEXT,
     -- NULL = active. Set to "now" (UTC isoformat, like every other
     -- timestamp column here) by `DELETE /api/docs/{id}` instead of
     -- actually removing the row -- the document disappears from every

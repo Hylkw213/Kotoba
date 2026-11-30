@@ -40,6 +40,7 @@ settings` already does after any other settings change.
 
 from __future__ import annotations
 
+import datetime
 from typing import Literal
 
 import aiosqlite
@@ -199,7 +200,8 @@ async def dequeue(app: FastAPI, doc_id: str, *, keep_mode: bool = False) -> None
     )
     if not keep_mode:
         await db.execute(
-            "UPDATE documents SET audio_mode = 'save' WHERE id = ? AND audio_mode = 'full'", (doc_id,)
+            "UPDATE documents SET audio_mode = 'save', prepared_at = NULL WHERE id = ? AND audio_mode = 'full'",
+            (doc_id,),
         )
     await _renormalize(db, queued)
     await db.commit()
@@ -398,4 +400,33 @@ async def handle_doc_complete(app: FastAPI, doc_id: str) -> None:
     (through the normal library-card/reader progress bar), not via this
     queue at all."""
     await dequeue(app, doc_id, keep_mode=True)
+    await app.state.db.execute(
+        "UPDATE documents SET prepared_at = ? WHERE id = ?",
+        (datetime.datetime.now(datetime.timezone.utc).isoformat(), doc_id),
+    )
+    await app.state.db.commit()
     await refresh_and_publish(app)
+
+
+async def retry_failed(app: FastAPI, doc_id: str) -> int:
+    """Resets every `failed` chunk of `doc_id` (any engine/voice/speed) to
+    `pending` with zero attempts so the scheduler picks them up again, then
+    wakes it. Returns how many chunks were reset. The "Retry" button on the
+    Queue page."""
+    db: aiosqlite.Connection = app.state.db
+    cur = await db.execute(
+        "SELECT chunk_id FROM chunk_audio WHERE doc_id = ? AND status = 'failed'", (doc_id,)
+    )
+    chunk_ids = [r["chunk_id"] for r in await cur.fetchall()]
+    await db.execute(
+        "UPDATE chunk_audio SET status = 'pending', attempts = 0, error = NULL "
+        "WHERE doc_id = ? AND status = 'failed'",
+        (doc_id,),
+    )
+    await db.commit()
+    for chunk_id in chunk_ids:
+        app.state.scheduler.forget_chunk(doc_id, chunk_id)
+    if chunk_ids:
+        app.state.scheduler.retarget(doc_id)
+        app.state.scheduler.wake_all_engines()
+    return len(chunk_ids)

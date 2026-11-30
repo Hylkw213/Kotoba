@@ -74,6 +74,8 @@ export interface Document {
    * `stream` = listen only, 15 min ahead, audio not kept; `save` = 15 min
    * ahead, audio kept; `full` = whole book via the generation queue. */
   audio_mode: AudioMode;
+  /** When the book finished preparing from the queue (ISO, UTC); absent/null = never or audio removed. */
+  prepared_at?: string | null;
   /** Explicit "mark as finished" toggle (library card's hamburger menu) --
    * independent of `reading_progress`/`position_sentence_id`, so resuming
    * playback doesn't silently clear it. See `apps/api/app/schema.sql`. */

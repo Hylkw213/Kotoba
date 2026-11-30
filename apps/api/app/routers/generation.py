@@ -82,6 +82,14 @@ async def dequeue_generation(doc_id: str, request: Request) -> GenerationState:
     return await generation.refresh_and_publish(request.app)
 
 
+@router.post("/retry/{doc_id}", response_model=GenerationState)
+async def retry_generation(doc_id: str, request: Request) -> GenerationState:
+    """Re-arms the book's failed chunks (the Queue page's "Retry")."""
+    await _fetch_doc_row(request.app.state.db, doc_id)
+    await generation.retry_failed(request.app, doc_id)
+    return await generation.refresh_and_publish(request.app)
+
+
 @router.post("/order", response_model=GenerationState)
 async def reorder_generation(body: ReorderRequest, request: Request) -> GenerationState:
     # No per-id 404 here, deliberately: `services/generation.py::reorder`

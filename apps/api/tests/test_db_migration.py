@@ -159,6 +159,36 @@ async def test_v28_gets_downloads_paused_default_off(tmp_path):
         cur = await migrated.execute("SELECT downloads_paused FROM settings WHERE id = 1")
         assert (await cur.fetchone())["downloads_paused"] == 0
         cur = await migrated.execute("PRAGMA user_version")
-        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 29
+        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 30
+    finally:
+        await migrated.close()
+
+
+async def test_v29_gets_prepared_at_backfilled_for_prepared_books(tmp_path):
+    """Schema 30: documents.prepared_at; prepared ('full', unqueued) books are
+    backfilled, everything else stays NULL."""
+    path = tmp_path / "v29.sqlite"
+    conn = await open_db(path)
+    try:
+        for doc_id, mode, qpos in (("a", "full", None), ("b", "full", 0), ("c", "save", None)):
+            await conn.execute(
+                "INSERT INTO documents (id, title, filename, status, created_at, audio_mode, queue_position, "
+                "audio_last_used_at) VALUES (?, 't', 'f.pdf', 'ready', '2026-01-01T00:00:00+00:00', ?, ?, "
+                "'2026-02-02T00:00:00+00:00')",
+                (doc_id, mode, qpos),
+            )
+        await conn.execute("ALTER TABLE documents DROP COLUMN prepared_at")
+        await conn.execute("PRAGMA user_version = 29")
+        await conn.commit()
+    finally:
+        await conn.close()
+
+    migrated = await open_db(path)
+    try:
+        cur = await migrated.execute("SELECT id, prepared_at FROM documents ORDER BY id")
+        got = {r["id"]: r["prepared_at"] for r in await cur.fetchall()}
+        assert got == {"a": "2026-02-02T00:00:00+00:00", "b": None, "c": None}
+        cur = await migrated.execute("PRAGMA user_version")
+        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 30
     finally:
         await migrated.close()

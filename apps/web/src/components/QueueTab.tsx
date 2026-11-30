@@ -4,7 +4,7 @@ import * as api from "../api/client";
 import type { GenerationItem } from "../api/types";
 import { useReaderStore } from "../store/reader";
 import { CoverThumb } from "./CoverThumb";
-import { IconEllipsis } from "./icons";
+import { IconEllipsis, IconPause, IconPlay } from "./icons";
 
 /** "12 min left", "1 h 5 min left", "less than a minute left"; null = unknown. */
 export function formatEta(seconds: number | null): string | null {
@@ -146,42 +146,159 @@ function RowMenu({ title, actions }: { title: string; actions: MenuAction[] }) {
   );
 }
 
-function Section({ title, count, children }: { title: string; count: number; children: React.ReactNode }) {
-  const id = useId();
+const WORDS_PER_MINUTE = 150;
+const CLEARED_KEY = "kotoba.queue.completedClearedBefore";
+const COMPLETED_LIMIT = 20;
+const DURATIONS_REFRESH_MS = 10_000;
+
+/** "1 h 43 min", "12 min", "under a minute"; null = unknown. */
+export function formatSpan(seconds: number | null): string | null {
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return null;
+  const mins = Math.round(seconds / 60);
+  if (mins < 1) return "under a minute";
+  if (mins < 60) return `${mins} min`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return m === 0 ? `${h} h` : `${h} h ${m} min`;
+}
+
+/** "Prepared today 12:13", "Prepared yesterday 18:02", "Prepared 28 Nov". */
+export function formatPrepared(iso: string, now: Date = new Date()): string {
+  const t = new Date(iso);
+  if (Number.isNaN(t.getTime())) return "Prepared";
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diffDays = Math.round((day(now) - day(t)) / 86_400_000);
+  const time = t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  if (diffDays === 0) return `Prepared today ${time}`;
+  if (diffDays === 1) return `Prepared yesterday ${time}`;
+  const date = t.toLocaleDateString([], {
+    day: "numeric",
+    month: "short",
+    ...(t.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
+  });
+  return `Prepared ${date}`;
+}
+
+function readCleared(): number {
+  try {
+    const v = Number(window.localStorage.getItem(CLEARED_KEY));
+    return Number.isFinite(v) ? v : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeCleared(ms: number): void {
+  try {
+    window.localStorage.setItem(CLEARED_KEY, String(ms));
+  } catch {
+    // Private mode etc.: the list just comes back next visit.
+  }
+}
+
+function partsText(n: number): string {
+  return `${n} ${n === 1 ? "part" : "parts"} couldn't be prepared`;
+}
+
+/** Steam-style section header: title, quiet count, hairline to the right,
+ * optional action at the end. */
+function SectionHeader({ title, count, action }: { title: string; count: number; action?: React.ReactNode }) {
   return (
-    <section className="dl-section" aria-labelledby={id}>
-      <h2 className="dl-section-title" id={id}>
+    <div className="dl-section-head">
+      <h2 className="dl-section-title">
         {title} <span className="dl-count">{count}</span>
       </h2>
-      <ul className="dl-list">{children}</ul>
-    </section>
+      <span className="dl-rule" aria-hidden="true" />
+      {action}
+    </div>
+  );
+}
+
+interface Made {
+  /** Audio seconds prepared so far, and the whole book's estimate. */
+  madeS: number;
+  totalS: number | null;
+  avgChunkS: number;
+}
+
+/** Real durations of the parts prepared so far (cheap to refetch, throttled);
+ * the total is extrapolated from the average part. */
+function useMade(item: GenerationItem | null): Made | null {
+  const [made, setMade] = useState<{ id: string; value: Made } | null>(null);
+  const last = useRef(0);
+  const id = item?.doc_id ?? null;
+  const engine = item?.engine_id ?? null;
+  const voice = item?.voice_id ?? null;
+  const ready = item?.ready ?? 0;
+  const total = item?.total ?? 0;
+
+  useEffect(() => {
+    if (!id || !engine || !voice || ready === 0) return;
+    const wait = made?.id === id ? DURATIONS_REFRESH_MS - (Date.now() - last.current) : 0;
+    let cancelled = false;
+    const timer = setTimeout(
+      () => {
+        last.current = Date.now();
+        void (async () => {
+          try {
+            const res = await api.getChunkDurations(id, engine, voice);
+            if (cancelled) return;
+            const known = res.durations.filter((d): d is number => typeof d === "number");
+            if (known.length === 0) return;
+            const madeS = known.reduce((a, b) => a + b, 0);
+            const avg = madeS / known.length;
+            setMade({ id, value: { madeS, avgChunkS: avg, totalS: total > 0 ? avg * total : null } });
+          } catch {
+            // Totals are a nicety; the part counts still show.
+          }
+        })();
+      },
+      Math.max(0, wait),
+    );
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+    // `made` is read only for the throttle; re-running on it would loop.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, engine, voice, ready, total]);
+
+  return made && made.id === id ? made.value : null;
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="dl-stat">
+      <div className="dl-stat-label">{label}</div>
+      <div className="dl-stat-value">{value}</div>
+    </div>
   );
 }
 
 function Row({
   docId,
   title,
-  author,
+  meta,
   hasCover,
   current,
   onOpen,
-  status,
-  progress,
   error,
+  failedText,
+  onRetry,
   trailing,
   menu,
 }: {
   docId: string;
   title: string;
-  author?: string | null;
+  meta: string;
   hasCover: boolean;
   current: boolean;
   onOpen: () => void;
-  status: string;
-  progress?: { pct: number; text: string };
   error?: string | null;
+  failedText?: string | null;
+  onRetry?: () => void;
   trailing?: React.ReactNode;
-  menu: React.ReactNode;
+  menu?: React.ReactNode;
 }) {
   return (
     <li className={`dl-row${current ? " active" : ""}`} data-doc-id={docId}>
@@ -192,17 +309,17 @@ function Row({
         <button type="button" className="dl-title" title={title} onClick={onOpen}>
           {title}
         </button>
-        {author && <div className="dl-author">{author}</div>}
-        {progress && (
-          <progress
-            className="dl-progress"
-            max={100}
-            value={progress.pct}
-            aria-label={`Preparing progress for ${title}`}
-            aria-valuetext={progress.text}
-          />
+        {meta && <div className="dl-meta">{meta}</div>}
+        {failedText && (
+          <div className="dl-failed">
+            {failedText}
+            {onRetry && (
+              <button type="button" className="dl-link" onClick={onRetry}>
+                Retry
+              </button>
+            )}
+          </div>
         )}
-        <div className="dl-status">{status}</div>
         {error && (
           <div className="dl-error" role="alert">
             {error}
@@ -215,8 +332,9 @@ function Row({
   );
 }
 
-/** The Queue page: books being prepared and the ones up next. Finished
- * audio lives in the Library (Prepared) and in Settings → Storage. */
+/** The Queue page, laid out like Steam's Downloads: a banner for the book
+ * being prepared, Up next, and Completed. Finished audio itself lives in the
+ * Library (Prepared) and in Settings → Storage. */
 export function QueueTab({
   currentDocId,
   onSelect,
@@ -232,16 +350,22 @@ export function QueueTab({
   const enqueueBatch = useReaderStore((s) => s.enqueueGenerationBatch);
   const dequeue = useReaderStore((s) => s.dequeueGeneration);
   const reorder = useReaderStore((s) => s.reorderGeneration);
+  const retry = useReaderStore((s) => s.retryGeneration);
   const setPaused = useReaderStore((s) => s.setDownloadsPaused);
   const refreshGeneration = useReaderStore((s) => s.refreshGeneration);
+  const loadLibrary = useReaderStore((s) => s.loadLibrary);
   const saveSettings = useReaderStore((s) => s.saveSettings);
 
   const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null);
   const [announcement, setAnnouncement] = useState("");
+  const [clearedBefore, setClearedBefore] = useState(readCleared);
   const mounted = useRef(true);
 
   const items = generation?.items ?? [];
   const busy = items.length > 0;
+  const pausedAll = generation?.downloads_paused ?? false;
+  const gpuPaused = generation?.paused ?? false;
+  const balanced = !gpuPaused && generation?.gpu_mode === "balanced";
 
   useEffect(() => {
     mounted.current = true;
@@ -251,7 +375,16 @@ export function QueueTab({
     };
   }, [refreshGeneration]);
 
-  // Announce books that left the queue because they finished (not removed).
+  // The SSE event covers queue changes; the moving numbers need a poll.
+  const polling = busy && !pausedAll && !gpuPaused;
+  useEffect(() => {
+    if (!polling) return;
+    const t = setInterval(() => void refreshGeneration?.(), 3000);
+    return () => clearInterval(t);
+  }, [polling, refreshGeneration]);
+
+  // Announce books that left the queue because they finished (not removed),
+  // and reload the library so their "prepared at" time shows up.
   const prevItems = useRef<Map<string, string>>(new Map());
   const removed = useRef<Set<string>>(new Set());
   useEffect(() => {
@@ -261,9 +394,10 @@ export function QueueTab({
       if (now.has(id)) continue;
       if (removed.current.delete(id)) continue;
       setAnnouncement(`Finished preparing: ${title}`);
+      void loadLibrary?.();
     }
     prevItems.current = now;
-  }, [generation]);
+  }, [generation, loadLibrary]);
 
   function fail(docId: string, err: unknown): void {
     if (!mounted.current) return;
@@ -299,38 +433,36 @@ export function QueueTab({
 
   const docInfo = (id: string) => documents.find((d) => d.id === id);
 
-  const pausedAll = generation?.downloads_paused ?? false;
-  const gpuPaused = generation?.paused ?? false;
+  // The banner shows the book being prepared; when none is, the first one up
+  // next (held by a pause or Balanced mode).
+  const hero = items.find((i) => i.state === "generating") ?? items[0] ?? null;
+  const upNext = items.filter((i) => i !== hero);
+  const heroActive = hero?.state === "generating";
+  const made = useMade(hero);
 
-  // Failed books need a look; the rest are in the normal flow.
-  const attention = items.filter((i) => i.failed > 0);
-  const flow = items.filter((i) => i.failed === 0);
-  const preparing = flow.filter((i) => i.state === "generating");
-  const upNext = flow.filter((i) => i.state !== "generating");
+  const inQueue = new Set(items.map((i) => i.doc_id));
+  const completed = documents
+    .filter((d) => d.prepared_at && !inQueue.has(d.id))
+    .map((d) => ({ doc: d, at: Date.parse(d.prepared_at as string) }))
+    .filter((x) => Number.isFinite(x.at) && x.at > clearedBefore)
+    .sort((a, b) => b.at - a.at)
+    .slice(0, COMPLETED_LIMIT);
 
-  const summary: string[] = [];
-  if (pausedAll && busy) summary.push("Paused");
-  if (preparing.length > 0) summary.push(`${preparing.length} preparing`);
-  if (upNext.length > 0) summary.push(`${upNext.length} up next`);
+  function clearCompleted(): void {
+    const now = Date.now();
+    writeCleared(now);
+    setClearedBefore(now);
+  }
 
-  function queueRow(item: GenerationItem) {
-    const index = items.findIndex((i) => i.doc_id === item.doc_id);
-    const info = docInfo(item.doc_id);
-    const pct = percent(item);
-    const eta = formatEta(item.eta_s);
+  function lengthText(id: string): string | null {
+    const words = docInfo(id)?.total_words;
+    if (!words || words <= 0) return null;
+    const s = formatSpan((words / WORDS_PER_MINUTE) * 60);
+    return s ? `about ${s}` : null;
+  }
+
+  function menuFor(item: GenerationItem, index: number) {
     const isActive = item.state === "generating";
-    const stalled = !isActive && (pausedAll || gpuPaused);
-    let status: string;
-    if (item.failed > 0) {
-      status = `${item.failed} ${item.failed === 1 ? "section" : "sections"} couldn't be made`;
-    } else if (isActive) {
-      status = eta ? `${pct}% · ${eta}` : `${pct}%`;
-    } else if (stalled) {
-      status = pct > 0 ? `Paused · ${pct}%` : "Paused";
-    } else {
-      status = `#${index + 1}`;
-    }
-    const showBar = item.failed === 0 && (isActive || pct > 0);
     const actions: MenuAction[] = [];
     if (!isActive) {
       actions.push({
@@ -357,27 +489,157 @@ export function QueueTab({
         void run(item.doc_id, () => dequeue(item.doc_id));
       },
     });
+    return <RowMenu title={item.title} actions={actions} />;
+  }
+
+  function upNextRow(item: GenerationItem) {
+    const index = items.indexOf(item);
+    const info = docInfo(item.doc_id);
+    const pct = percent(item);
+    const second = pct > 0 ? `${pct}% prepared` : lengthText(item.doc_id);
+    const meta = [info?.author, second].filter(Boolean).join(" · ");
     return (
       <Row
         key={item.doc_id}
         docId={item.doc_id}
         title={item.title}
-        author={info?.author}
+        meta={meta}
         hasCover={info?.has_cover ?? false}
         current={item.doc_id === currentDocId}
         onOpen={() => onSelect(item.doc_id)}
-        status={status}
-        progress={
-          showBar
-            ? {
-                pct,
-                text: `${pct} percent${eta ? `, ${eta}` : ""}`,
-              }
-            : undefined
-        }
+        failedText={item.failed > 0 ? partsText(item.failed) : null}
+        onRetry={() => void run(item.doc_id, () => retry(item.doc_id))}
         error={rowError?.id === item.doc_id ? rowError.message : null}
-        menu={<RowMenu title={item.title} actions={actions} />}
+        trailing={<span className="dl-position">#{index + 1}</span>}
+        menu={menuFor(item, index)}
       />
+    );
+  }
+
+  function banner(item: GenerationItem) {
+    const info = docInfo(item.doc_id);
+    const pct = percent(item);
+    const eta = formatSpan(item.eta_s);
+    const coverUrl = info?.has_cover
+      ? `${api.docCoverUrl(item.doc_id)}${info.cover_version != null ? `?v=${info.cover_version}` : ""}`
+      : null;
+
+    let label = "Preparing";
+    let reason: string | null = null;
+    if (pausedAll) label = "Paused";
+    else if (gpuPaused) {
+      label = "Paused";
+      reason = generation?.vram_pressure
+        ? "Waiting for another app to free up the graphics card."
+        : "Preparing is paused in Settings.";
+    } else if (!heroActive && balanced) {
+      label = "Waiting for Full GPU mode";
+      reason = "Books are only prepared in Full GPU mode. Balanced mode prepares just what you’re playing.";
+    }
+    const held = label !== "Preparing";
+
+    const stats: { label: string; value: string }[] = [];
+    if (made?.totalS != null) {
+      const a = formatSpan(made.madeS);
+      const b = formatSpan(made.totalS);
+      if (a && b) stats.push({ label: "Prepared", value: `${a} of ${b}` });
+    }
+    if (stats.length === 0 && item.total > 0) {
+      stats.push({
+        label: "Prepared",
+        value: `${item.ready.toLocaleString()} of ${item.total.toLocaleString()} parts`,
+      });
+    }
+    if (eta && heroActive && !held) stats.push({ label: "Time left", value: eta });
+    const rate = generation?.rate_chunks_per_s;
+    if (made && rate && heroActive && !held) {
+      const x = rate * made.avgChunkS;
+      if (Number.isFinite(x) && x > 0) stats.push({ label: "Speed", value: `${x.toFixed(1)}× real time` });
+    }
+
+    return (
+      <section className={`dl-hero${coverUrl ? " has-cover" : ""}`} aria-label="Preparing now" data-doc-id={item.doc_id}>
+        {coverUrl && (
+          <span className="dl-hero-bgwrap" aria-hidden="true">
+            <img className="dl-hero-bg" src={coverUrl} alt="" />
+          </span>
+        )}
+        <div className="dl-hero-main">
+          <div className="dl-hero-cover">
+            <CoverThumb docId={item.doc_id} src={api.docCoverUrl(item.doc_id)} hasCover={info?.has_cover ?? false} />
+          </div>
+          <div className="dl-hero-text">
+            <button type="button" className="dl-hero-title" title={item.title} onClick={() => onSelect(item.doc_id)}>
+              {item.title}
+            </button>
+            {info?.author && <div className="dl-hero-author">{info.author}</div>}
+            {item.failed > 0 && (
+              <div className="dl-failed">
+                {partsText(item.failed)}
+                <button type="button" className="dl-link" onClick={() => void run(item.doc_id, () => retry(item.doc_id))}>
+                  Retry
+                </button>
+              </div>
+            )}
+            {rowError?.id === item.doc_id && (
+              <div className="dl-error" role="alert">
+                {rowError.message}
+              </div>
+            )}
+          </div>
+          {stats.length > 0 && (
+            <div className="dl-stats">
+              {stats.map((s) => (
+                <Stat key={s.label} label={s.label} value={s.value} />
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="dl-hero-bar">
+          <div className="dl-hero-bar-row">
+            <span className="dl-hero-state">{label}</span>
+            <span className="dl-hero-pct">{pct}%</span>
+          </div>
+          <progress
+            className="dl-progress"
+            max={100}
+            value={pct}
+            aria-label={`Preparing progress for ${item.title}`}
+            aria-valuetext={`${pct} percent${eta ? `, ${eta} left` : ""}`}
+          />
+          {reason && (
+            <div className="dl-hero-reason">
+              <span>{reason}</span>
+              {label === "Waiting for Full GPU mode" && (
+                <button
+                  type="button"
+                  className="dl-link"
+                  onClick={() =>
+                    void run("", async () => {
+                      await saveSettings({ gpu_mode: "full" });
+                      await refreshGeneration?.();
+                    })
+                  }
+                >
+                  Use Full mode
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+        <div className="dl-hero-actions">
+          {menuFor(item, items.indexOf(item))}
+          <button
+            type="button"
+            className="dl-hero-pause"
+            aria-label={pausedAll ? "Resume preparing" : "Pause preparing"}
+            title={pausedAll ? "Resume" : "Pause all"}
+            onClick={() => void run("", () => setPaused(!pausedAll))}
+          >
+            {pausedAll ? <IconPlay /> : <IconPause />}
+          </button>
+        </div>
+      </section>
     );
   }
 
@@ -387,13 +649,10 @@ export function QueueTab({
   return (
     <div className="library-panel dl-page">
       <div className="dl-toolbar">
-        <p className="dl-summary">{summary.join(" · ")}</p>
+        <p className="dl-summary">
+          {busy ? `${items.length} in the queue${pausedAll ? " · Paused" : ""}` : ""}
+        </p>
         <div className="dl-toolbar-actions">
-          {busy && (
-            <button type="button" className="dl-ghost" onClick={() => void run("", () => setPaused(!pausedAll))}>
-              {pausedAll ? "Resume" : "Pause all"}
-            </button>
-          )}
           <button type="button" className="dl-ghost" onClick={chooseBooks}>
             Choose books
           </button>
@@ -404,50 +663,19 @@ export function QueueTab({
         {announcement}
       </div>
 
-      {busy && !pausedAll && gpuPaused && (
-        <p className="dl-note">
-          {generation?.vram_pressure
-            ? "Waiting for another app to free up the graphics card."
-            : "Preparing is paused in Settings."}
-        </p>
-      )}
-
-      {busy && !gpuPaused && generation?.gpu_mode === "balanced" && (
-        <p className="dl-note dl-note-action">
-          <span>Books are only prepared in Full GPU mode. Balanced mode prepares just what you&rsquo;re playing.</span>
-          <button
-            type="button"
-            className="dl-ghost"
-            onClick={() =>
-              void run("", async () => {
-                await saveSettings({ gpu_mode: "full" });
-                await refreshGeneration?.();
-              })
-            }
-          >
-            Use Full mode
-          </button>
-        </p>
-      )}
-
       {!loaded && <p className="library-tab-message">Loading…</p>}
 
-      {attention.length > 0 && (
-        <Section title="Needs attention" count={attention.length}>
-          {attention.map(queueRow)}
-        </Section>
-      )}
+      {hero && banner(hero)}
 
-      {preparing.length > 0 && (
-        <Section title="Preparing" count={preparing.length}>
-          {preparing.map(queueRow)}
-        </Section>
-      )}
-
-      {upNext.length > 0 && (
-        <Section title="Up next" count={upNext.length}>
-          {upNext.map(queueRow)}
-        </Section>
+      {busy && (
+        <section className="dl-section" aria-label="Up next">
+          <SectionHeader title="Up next" count={upNext.length} />
+          {upNext.length > 0 ? (
+            <ul className="dl-list">{upNext.map(upNextRow)}</ul>
+          ) : (
+            <p className="dl-none">Nothing up next</p>
+          )}
+        </section>
       )}
 
       {nothing && (
@@ -458,6 +686,41 @@ export function QueueTab({
             Choose books
           </button>
         </div>
+      )}
+
+      {completed.length > 0 && (
+        <section className="dl-section" aria-label="Completed">
+          <SectionHeader
+            title="Completed"
+            count={completed.length}
+            action={
+              <button type="button" className="dl-link" onClick={clearCompleted}>
+                Clear all
+              </button>
+            }
+          />
+          <ul className="dl-list">
+            {completed.map(({ doc }) => (
+              <Row
+                key={doc.id}
+                docId={doc.id}
+                title={doc.title}
+                meta={doc.author ?? ""}
+                hasCover={doc.has_cover}
+                current={doc.id === currentDocId}
+                onOpen={() => onSelect(doc.id)}
+                trailing={
+                  <>
+                    <span className="dl-prepared">{formatPrepared(doc.prepared_at as string)}</span>
+                    <button type="button" className="dl-ghost dl-listen" onClick={() => onSelect(doc.id)}>
+                      Listen
+                    </button>
+                  </>
+                }
+              />
+            ))}
+          </ul>
+        </section>
       )}
     </div>
   );

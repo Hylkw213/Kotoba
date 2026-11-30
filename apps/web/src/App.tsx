@@ -18,7 +18,6 @@ import { Upload } from "./components/Upload";
 import { Library } from "./components/Library";
 import { LibraryTab } from "./components/LibraryTab";
 import { QueueTab } from "./components/QueueTab";
-import { StatsTab } from "./components/StatsTab";
 import { Trash } from "./components/Trash";
 import {
   IconMenu,
@@ -26,7 +25,6 @@ import {
   IconNavQueue,
   IconNavPhone,
   IconNavSettings,
-  IconNavStats,
   IconNavTrash,
   IconNavUploads,
   IconSidebar,
@@ -393,13 +391,6 @@ export default function App() {
             />
           </>
         );
-      case "stats":
-        return (
-          <>
-            <PageHeader title="Stats" />
-            <StatsTab onSelect={(docId) => navigateToDoc(docId)} />
-          </>
-        );
       default:
         return (
           <>
@@ -428,7 +419,7 @@ export default function App() {
   const goToTabRef = useRef(goToTab);
   goToTabRef.current = goToTab;
   useEffect(() => {
-    const known: SidebarTab[] = ["documents", "library", "queue", "trash", "stats"];
+    const known: SidebarTab[] = ["documents", "library", "queue", "trash"];
     const onGoto = (e: Event) => {
       const detail = (e as CustomEvent).detail as string;
       // "downloads" is the old name of the queue tab.
@@ -488,13 +479,6 @@ export default function App() {
           <NavItem icon={<IconNavPhone />} label="Phone" action="phone" onClick={() => setPhoneOpen(true)} />
         )}
         <NavItem
-          icon={<IconNavStats />}
-          label="Stats"
-          action="stats"
-          current={fullPage && sidebarTab === "stats"}
-          onClick={() => goToTab("stats")}
-        />
-        <NavItem
           icon={<IconNavTrash />}
           label="Trash"
           action="trash"
@@ -533,7 +517,15 @@ export default function App() {
         <LibraryPlayer docId={currentDocId} inReader={!fullPage} showRecenter={listenMode === "read"} />
       )}
       <PhoneNowPlaying compact={showLibraryPlayer} />
-      {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
+      {settingsOpen && (
+        <SettingsDialog
+          onClose={() => setSettingsOpen(false)}
+          onOpenBook={(docId) => {
+            setSettingsOpen(false);
+            navigateToDoc(docId);
+          }}
+        />
+      )}
       {phoneOpen && <PhonePanel onClose={() => setPhoneOpen(false)} />}
     </div>
     </ShellActionsContext.Provider>

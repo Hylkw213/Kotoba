@@ -302,7 +302,6 @@ describe("App library page nav (All books / Uploads / Queue)", () => {
       "Uploads",
       "Queue",
       "Settings",
-      "Stats",
       "Trash",
     ]);
     expect(navItem("Uploads").getAttribute("aria-current")).toBe("page");
@@ -338,17 +337,11 @@ describe("App library page nav (All books / Uploads / Queue)", () => {
     expect(navItem("All books").getAttribute("aria-current")).toBe("page");
   });
 
-  it("opens Stats from the nav (current while open, not remembered as a library page)", async () => {
+  it("has no Stats page in the nav (it lives in Settings)", async () => {
     await act(async () => {
       root.render(<App />);
     });
-    await act(async () => {
-      click(navItem("Stats"));
-    });
-    expect(container.querySelector('[data-testid="stats"]')).toBeTruthy();
-    expect(pageTitle()).toBe("Stats");
-    expect(navItem("Stats").getAttribute("aria-current")).toBe("page");
-    expect(window.localStorage.getItem("panels.sidebarTab")).not.toBe("stats");
+    expect(navItem("Stats")).toBeFalsy();
   });
 
   it("opens Settings from the nav", async () => {
@@ -566,7 +559,7 @@ describe("App reader-mode sidebar (compact nav, no emoji glyphs)", () => {
       root.render(<App />);
     });
     const items = Array.from(nav().querySelectorAll<HTMLButtonElement>(".nav-item"));
-    expect(items.map((b) => b.textContent)).toEqual(["All books", "Uploads", "Queue", "Settings", "Stats", "Trash"]);
+    expect(items.map((b) => b.textContent)).toEqual(["All books", "Uploads", "Queue", "Settings", "Trash"]);
     expect(items.every((b) => b.querySelector("svg"))).toBe(true);
     expect(items.some((b) => b.hasAttribute("aria-current"))).toBe(false);
   });

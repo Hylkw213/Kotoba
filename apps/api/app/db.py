@@ -18,7 +18,7 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 29
+SCHEMA_VERSION = 30
 
 
 # Same statements as the bookmarks block in schema.sql (kept here so a
@@ -509,6 +509,20 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
         if "downloads_paused" not in {r[1] for r in await cur.fetchall()}:
             await conn.execute("ALTER TABLE settings ADD COLUMN downloads_paused INTEGER NOT NULL DEFAULT 0")
         await conn.execute("PRAGMA user_version = 29")
+        await conn.commit()
+
+    if version < 30:
+        # `documents.prepared_at`: when a queued book finished preparing (the
+        # Queue page's "Completed" list). Books already prepared ("full" audio
+        # mode, no longer queued) get their last-used time so they show up.
+        cur = await conn.execute("PRAGMA table_info(documents)")
+        if "prepared_at" not in {r[1] for r in await cur.fetchall()}:
+            await conn.execute("ALTER TABLE documents ADD COLUMN prepared_at TEXT")
+            await conn.execute(
+                "UPDATE documents SET prepared_at = COALESCE(audio_last_used_at, created_at) "
+                "WHERE audio_mode = 'full' AND queue_position IS NULL"
+            )
+        await conn.execute("PRAGMA user_version = 30")
         await conn.commit()
 
     # Idempotent: an older build running against an already-migrated DB can

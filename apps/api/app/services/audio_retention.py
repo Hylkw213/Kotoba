@@ -156,6 +156,7 @@ async def delete_doc_audio(app: FastAPI, doc_id: str) -> None:
     await asyncio.to_thread(shutil.rmtree, audio_dir, True)
     db = app.state.db
     await db.execute("DELETE FROM chunk_audio WHERE doc_id = ?", (doc_id,))
+    await db.execute("UPDATE documents SET prepared_at = NULL WHERE id = ?", (doc_id,))
     await db.commit()
     app.state.scheduler.invalidate_doc(doc_id)
     audio_store._SIDECAR_FIELD_CACHE.clear()

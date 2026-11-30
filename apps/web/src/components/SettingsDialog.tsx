@@ -8,7 +8,8 @@ import { EngineVoicePicker } from "./EngineVoicePicker";
 import { VoiceManager } from "./VoiceManager";
 import { StorageAudioList } from "./StorageAudioList";
 import { GPU_MODE_OPTIONS } from "./gpuMode";
-import { IconBook, IconChip, IconFolder, IconTextCleanup, IconVoices } from "./icons";
+import { IconBook, IconChip, IconFolder, IconNavStats, IconTextCleanup, IconVoices } from "./icons";
+import { StatsTab } from "./StatsTab";
 import type { GpuMode, GpuStatus, SettingsUpdate } from "../api/types";
 import { formatSpeedValue, speedSteps } from "../player/constants";
 import { SKIP_INTERVAL_OPTIONS, skipBackS, skipForwardS } from "../player/skipIntervals";
@@ -32,7 +33,7 @@ function engineLabel(engines: { id: string; display_name: string }[], id: string
  * (0.5-3.5 in 0.05 steps, same as `SettingsUpdate.default_speed` accepts). */
 const SPEED_OPTIONS = speedSteps();
 
-type CategoryId = "voices" | "performance" | "library" | "reading" | "cleanup" | "storage";
+type CategoryId = "voices" | "performance" | "library" | "reading" | "cleanup" | "storage" | "stats";
 
 const CATEGORIES: Array<{
   id: CategoryId;
@@ -83,6 +84,13 @@ const CATEGORIES: Array<{
     title: "Storage",
     subtitle: "The audio kept on this computer, and how long it stays.",
     Icon: IconFolder,
+  },
+  {
+    id: "stats",
+    label: "Listening stats",
+    title: "Listening stats",
+    subtitle: "How much you listened, per day and per book.",
+    Icon: IconNavStats,
   },
 ];
 
@@ -179,7 +187,14 @@ interface SettingsDraft {
  * currently open document) — opened as a second, nested overlay so its own
  * card/voice-list UI doesn't need duplicating here.
  */
-export function SettingsDialog({ onClose }: { onClose: () => void }) {
+export function SettingsDialog({
+  onClose,
+  onOpenBook,
+}: {
+  onClose: () => void;
+  /** A book title clicked in the stats pane: close Settings and open it. */
+  onOpenBook?: (docId: string) => void;
+}) {
   const settings = useReaderStore((s) => s.settings);
   const engines = useReaderStore((s) => s.engines);
   const loadSettings = useReaderStore((s) => s.loadSettings);
@@ -923,6 +938,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                   </SettingsGroup>
                 ))}
 
+              {active.id === "stats" && <StatsTab onSelect={(docId) => onOpenBook?.(docId)} />}
+
               {active.id === "storage" &&
                 (!settings ? (
                   <p className="settings-loading">Loading…</p>
@@ -982,6 +999,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             </div>
           </div>
 
+          {active.id !== "stats" && (
           <div className="settings-footer">
             <span className="settings-footer-note">
               Voice, speed, skip and upload options need Save; other settings apply immediately.
@@ -996,6 +1014,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
               {saving ? "Saving…" : "Save"}
             </button>
           </div>
+          )}
         </div>
       </div>
 

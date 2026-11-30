@@ -486,6 +486,11 @@ export function dequeueGeneration(docId: string): Promise<GenerationState> {
 /** Full reorder (the panel's ↑/↓ controls) -- ids not currently queued are
  * ignored server-side, and currently-queued ids left out of `docIds` keep
  * their relative order at the end (see `services/generation.py::reorder`). */
+/** "Retry": re-arms the book's failed parts. */
+export function retryGeneration(docId: string): Promise<GenerationState> {
+  return request<GenerationState>(`/api/generation/retry/${encodeURIComponent(docId)}`, { method: "POST" });
+}
+
 export function reorderGeneration(docIds: string[]): Promise<GenerationState> {
   return request<GenerationState>("/api/generation/order", {
     method: "POST",
