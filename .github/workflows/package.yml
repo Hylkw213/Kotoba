@@ -1,0 +1,87 @@
+name: Package
+
+# Builds the desktop app's install packages (AppImage, .deb, .pacman and
+# the .tar.gz the AUR package repackages) on every push to main, with the
+# same script a manual release uses (scripts/release-app.sh), and uploads
+# each one as a workflow artifact. Download them from the run's
+# "Artifacts" section; `gh run download` works too.
+#
+# This doesn't publish a GitHub Release or touch the AUR: that stays a
+# manual step (scripts/release-app.sh + scripts/release-aur.sh).
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      # release-app.sh runs scripts/lock-desktop-runtime.sh --check
+      # (needs uv) and check-publishable.sh (python3 >= 3.11, which the
+      # runner has).
+      - uses: astral-sh/setup-uv@v7
+
+      # Node 26, as in ci.yml: assemble-desktop-resources.sh builds apps/web.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: |
+            apps/web/package-lock.json
+            apps/desktop/package-lock.json
+
+      # bsdtar: electron-builder's pacman target (fpm) needs it.
+      - name: Host programs
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libarchive-tools
+
+      - name: Build packages
+        run: scripts/release-app.sh
+
+      - name: Name
+        id: name
+        run: |
+          version="$(node -p 'require("./apps/desktop/package.json").version')"
+          echo "suffix=${version}-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      # One artifact per format, so you only download the one you install.
+      # ~120-150 MB each; short retention keeps the storage quota in check.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Kotoba-${{ steps.name.outputs.suffix }}-AppImage
+          path: apps/desktop/dist/*.AppImage
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Kotoba-${{ steps.name.outputs.suffix }}-deb
+          path: apps/desktop/dist/*.deb
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Kotoba-${{ steps.name.outputs.suffix }}-pacman
+          path: apps/desktop/dist/*.pacman
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Kotoba-${{ steps.name.outputs.suffix }}-tar.gz
+          path: apps/desktop/dist/*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
