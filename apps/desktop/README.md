@@ -26,6 +26,7 @@ apps/desktop/
   src/paths.js            data/models/runtime dirs, where the Python source lives
   src/runtime.js          build/verify/clean up the uv venv for a flavor
   src/procs.js            start/stop the engine + api, stale-process cleanup, logs
+  src/scaler.js           grows/shrinks the engine pool from the api's `desired`
   runtime/                pinned, hashed lock files (scripts/lock-desktop-runtime.sh)
   resources/              generated, gitignored (scripts/assemble-desktop-resources.sh)
   test/*.test.js          node:test unit tests (spawn/fs injected)
@@ -34,6 +35,19 @@ apps/desktop/
 `src/*` has no dependency on `electron`, only Node built-ins, so it runs
 under plain `node --test` with no Electron runtime involved. Every spawn
 goes through an injected function, so tests never start a real process.
+
+## Engine pool (more books at once)
+
+The launch starts ONE Kokoro engine. On the GPU flavor `src/scaler.js` then
+polls `GET /api/engines/pool` every 3 s: the api decides `desired` from free
+video memory and the queue (`apps/api/app/services/engine_scaler.py`; the
+"Prepare up to" setting is only an upper limit, empty = 24). More engines
+start as `engine-K` on `engine-K.sock` (K = lowest free, 2..24, only with
+>= 1.5 GB free RAM) and join the api's pool with
+`PUT /api/engines/kokoro/pool` once they answer `/health`. To shrink, the
+api is told first (it hands the engine's book back to the queue), then the
+process is stopped. The CPU flavor never scales. `procs.down()` stops every
+engine when the window closes.
 
 ## How a launch goes
 

@@ -234,6 +234,8 @@ class JobRunner:
             except Exception:
                 logger.exception("generation-queue completion check failed for doc %s", doc_id)
         except asyncio.CancelledError:
+            if instance_id in s._retired_instances:
+                await self._requeue_cancelled(doc_id, chunk_id, engine_id, voice_id, speed)
             raise
         except audio_store.DocumentDeleted:
             # Document was deleted while this job was in-flight; discard the result
@@ -264,6 +266,19 @@ class JobRunner:
         finally:
             reserved.discard(job["key"])
             s._wake_instance(instance_id)
+
+    async def _requeue_cancelled(
+        self, doc_id: str, chunk_id: str, engine_id: str, voice_id: str, speed: float
+    ) -> None:
+        """A job cancelled because its engine instance was deliberately
+        removed (scale-down): put the chunk back to `pending` WITHOUT
+        touching its attempt counter, so another instance simply redoes it."""
+        try:
+            await asyncio.shield(
+                audio_store.set_status(self._s.db, doc_id, chunk_id, engine_id, voice_id, speed, "pending")
+            )
+        except BaseException:  # noqa: BLE001 - best effort during cancellation/shutdown
+            pass
 
     async def record_transient_failure(
         self, doc_id: str, chunk_id: str, instance_id: str, voice_id: str, speed: float, exc: Exception

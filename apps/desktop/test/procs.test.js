@@ -5,7 +5,7 @@ const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { createProcs, processSpecs, ROCM_ENV } = require("../src/procs");
+const { createProcs, processSpecs, engineSpec, ROCM_ENV } = require("../src/procs");
 
 // A ChildProcess stand-in: stdout/stderr emitters, a pid, and exit() to
 // end it. `onSignal` decides what a kill() does to it.
@@ -240,27 +240,49 @@ test("procs: down gives up waiting after SIGKILL when a process never exits", as
   assert.deepEqual(kills.map(([, s]) => s), ["SIGTERM", "SIGTERM", "SIGKILL", "SIGKILL"]);
 });
 
-test("procs: parallel engines -- one process and socket each, api gets the socket list", async () => {
-  const socks = ["/r/engine.sock", "/r/engine-2.sock", "/r/engine-3.sock"];
-  const specs = processSpecs({ python: "/py", apiSock: "/r/api.sock", engineSocks: socks, pythonPath: "/s", flavor: "rocm", dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h", token: "tok" });
-  assert.deepEqual(specs.map((s) => s.name), ["engine", "engine-2", "engine-3", "api"]);
-  assert.deepEqual(specs.slice(0, 3).map((s) => s.env.ENGINE_UDS), socks);
-  for (const s of specs.slice(0, 3)) {
-    assert.equal(s.env.ENGINE_TOKEN, "tok");
-    assert.equal(s.env.ENGINE_DEVICE, "cuda");
-  }
-  const api = specs[3];
-  assert.equal(api.env.ENGINE_UDS_KOKORO, socks.join(","));
-  assert.equal(api.env.ENGINE_UDS, socks[0]);
-  assert.equal(api.env.ENGINE_URL_KOKORO, "http://kotoba");
+test("procs: launch is ONE engine; the api starts with that one socket as its pool", () => {
+  const specs = processSpecs({ python: "/py", apiSock: "/r/api.sock", engineSock: "/r/engine.sock", pythonPath: "/s", flavor: "rocm", dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h", token: "tok" });
+  assert.deepEqual(specs.map((s) => s.name), ["engine", "api"]);
+  assert.equal(specs[1].env.ENGINE_UDS_KOKORO, "/r/engine.sock");
+  assert.equal(specs[0].env.ENGINE_TOKEN, "tok");
+});
 
-  // up/down handle all of them: spawn 4, signal 4, remove every socket.
+test("procs: engineSpec builds engine-K on its own socket with the GPU env", () => {
+  const spec = engineSpec({ python: "/py", sock: "/r/engine-3.sock", name: "engine-3", pythonPath: "/s", flavor: "rocm", dataDir: "/d", modelsDir: "/m", homeDir: "/h", token: "tok" });
+  assert.equal(spec.name, "engine-3");
+  assert.equal(spec.env.ENGINE_UDS, "/r/engine-3.sock");
+  assert.equal(spec.env.ENGINE_DEVICE, "cuda");
+  assert.equal(spec.env.ENGINE_TOKEN, "tok");
+});
+
+test("procs: extra engines -- startExtra/stopExtra on demand, no crash screen, down stops all", async () => {
+  const { procs, children, kills, crashes, pidFile } = setup();
+  const extraExits = [];
+  procs.up();
+  const spec = engineSpec({ python: "/py", sock: "/r/engine-2.sock", name: "engine-2", pythonPath: "/s", flavor: "cpu", dataDir: "/d", modelsDir: "/m", homeDir: "/h" });
+  procs.startExtra(spec);
+  assert.equal(children.length, 3);
+  assert.equal(procs.isRunning("engine-2"), true);
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(pidFile, "utf8"))).sort(), ["api", "engine", "engine-2"]);
+  await procs.stopExtra("engine-2", 1000);
+  assert.equal(procs.isRunning("engine-2"), false);
+  assert.deepEqual(kills.map(([, sig]) => sig), ["SIGTERM"]);
+  assert.deepEqual(crashes, [], "a deliberate stop of an extra engine isn't a crash");
+  // a second one, stopped by down()
+  procs.startExtra({ ...spec, name: "engine-3" });
+  await procs.down(1000);
+  assert.equal(procs.isRunning("engine-3"), false);
+  assert.throws(() => procs.startExtra({ ...spec, name: "engine-4" }), /stopping/, "no spawning once stopping");
+  void extraExits;
+});
+
+test("procs: an extra engine dying on its own is reported through onExtraExit, not onCrash", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kotoba-procs-test-"));
-  const all = ["api.sock", "engine.sock", "engine-2.sock", "engine-3.sock", "engine-4.sock"].map((n) => path.join(dir, n));
   const children = [];
-  const kills = [];
+  const exits = [];
+  const crashes = [];
   const procs = createProcs({
-    specs,
+    specs: [],
     venvDir: "/v",
     logDir: path.join(dir, "logs"),
     pidFile: path.join(dir, "pids.json"),
@@ -269,20 +291,42 @@ test("procs: parallel engines -- one process and socket each, api gets the socke
       children.push(c);
       return c;
     },
-    kill: (pid, sig) => {
-      kills.push([pid, sig]);
-      const hit = children.find((c) => c.pid === -pid);
-      if (hit) setImmediate(() => hit.exit(null, sig));
-    },
-    apiSock: all[0],
-    engineSocks: all.slice(1),
+    apiSock: "/x",
+    engineSock: "/y",
+    onCrash: (n) => crashes.push(n),
+    onExtraExit: (n, code) => exits.push([n, code]),
   });
-  for (const f of all) fs.writeFileSync(f, "");
-  procs.up();
-  assert.equal(children.length, 4);
-  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(dir, "pids.json"), "utf8"))).sort(), ["api", "engine", "engine-2", "engine-3"]);
-  assert.ok(all.every((f) => !fs.existsSync(f)), "stale sockets of every possible engine are removed");
-  await procs.down(1000);
-  assert.equal(kills.length, 4);
-  assert.ok(kills.every(([, sig]) => sig === "SIGTERM"));
+  fs.mkdirSync(path.join(dir, "logs"), { recursive: true });
+  procs.startExtra(engineSpec({ python: "/py", sock: path.join(dir, "e2.sock"), name: "engine-2", pythonPath: "/s", flavor: "cpu", dataDir: "/d", modelsDir: "/m", homeDir: "/h" }));
+  children[0].exit(1);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(exits, [["engine-2", 1]]);
+  assert.deepEqual(crashes, []);
+});
+
+test("procs: waitEngineHealthy -- true once /health answers, false when the process died", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kotoba-procs-test-"));
+  const children = [];
+  let calls = 0;
+  const procs = createProcs({
+    specs: [],
+    venvDir: "/v",
+    logDir: path.join(dir, "logs"),
+    pidFile: path.join(dir, "pids.json"),
+    spawn: () => {
+      const c = fakeChild();
+      children.push(c);
+      return c;
+    },
+    apiSock: "/x",
+    engineSock: "/y",
+    engineHealthGet: async () => ({ status: ++calls < 3 ? 503 : 200 }),
+  });
+  fs.mkdirSync(path.join(dir, "logs"), { recursive: true });
+  const spec = engineSpec({ python: "/py", sock: path.join(dir, "e2.sock"), name: "engine-2", pythonPath: "/s", flavor: "cpu", dataDir: "/d", modelsDir: "/m", homeDir: "/h" });
+  procs.startExtra(spec);
+  assert.equal(await procs.waitEngineHealthy("engine-2", "/s", 5000, 1), true);
+  children[0].exit(1);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(await procs.waitEngineHealthy("engine-2", "/s", 5000, 1), false);
 });

@@ -33,9 +33,10 @@ const PYTHON_PACKAGES = {
 // extraResources); in dev it's ignored in favour of `repoDir`.
 // Linux's sockaddr_un.sun_path holds 108 bytes including the trailing NUL.
 const MAX_SOCKET_PATH_BYTES = 107;
-// Parallel prepare starts up to MAX_PARALLEL engine processes, each on its
-// own socket (engine.sock, engine-2.sock, ...).
-const MAX_PARALLEL = 4;
+// The engine pool grows on demand (src/scaler.js) up to MAX_PARALLEL
+// engine processes, each on its own socket (engine.sock, engine-2.sock,
+// ... engine-24.sock); all of them count for the socket path-length check.
+const MAX_PARALLEL = 24;
 const ENGINE_SOCKET_NAMES = Array.from({ length: MAX_PARALLEL }, (_, i) => (i === 0 ? "engine.sock" : `engine-${i + 1}.sock`));
 const SOCKET_NAMES = ["api.sock", ...ENGINE_SOCKET_NAMES];
 
@@ -64,18 +65,6 @@ function ensureSocketDir({ env, base, uid = process.getuid(), tmpDir = "/tmp" })
   return fallback;
 }
 
-// The api mirrors settings it needs before it runs to <dataDir>/launch.json
-// (apps/api/app/services/launch_settings.py). Returns the requested number
-// of parallel books, 1 when the file is missing or unreadable.
-function readParallelPrepare(dataDir) {
-  try {
-    const n = Number(JSON.parse(fs.readFileSync(path.join(dataDir, "launch.json"), "utf8")).parallel_prepare);
-    return Number.isInteger(n) ? Math.min(Math.max(n, 1), MAX_PARALLEL) : 1;
-  } catch {
-    return 1;
-  }
-}
-
 function baseDir({ env, homeDir }) {
   return env.XDG_DATA_HOME ? path.join(env.XDG_DATA_HOME, "kotoba") : path.join(homeDir, ".local", "share", "kotoba");
 }
@@ -102,7 +91,7 @@ function resolvePaths({ env, homeDir, resourcesDir, dev = false, repoDir, uid, t
     socketDir,
     apiSock: path.join(socketDir, "api.sock"),
     engineSock: path.join(socketDir, "engine.sock"),
-    // Every possible engine socket (for cleanup); the first N are used.
+    // Every possible engine socket (for cleanup and the scaler).
     engineSocks: ENGINE_SOCKET_NAMES.map((n) => path.join(socketDir, n)),
     dataDir,
     modelsDir,
@@ -161,4 +150,4 @@ function firstNotOwned(dirs, uid) {
   return null;
 }
 
-module.exports = { MAX_PARALLEL, ENGINE_SOCKET_NAMES, readParallelPrepare, baseDir, logDir, coverCacheDir, ensureSocketDir, MAX_SOCKET_PATH_BYTES, resolvePaths, linkDevSource, firstNotOwned, PYTHON_PACKAGES };
+module.exports = { MAX_PARALLEL, ENGINE_SOCKET_NAMES, baseDir, logDir, coverCacheDir, ensureSocketDir, MAX_SOCKET_PATH_BYTES, resolvePaths, linkDevSource, firstNotOwned, PYTHON_PACKAGES };

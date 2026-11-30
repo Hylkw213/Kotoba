@@ -18,7 +18,7 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 31
+SCHEMA_VERSION = 32
 
 
 # Same statements as the bookmarks block in schema.sql (kept here so a
@@ -534,6 +534,20 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
         if "parallel_prepare" not in {r[1] for r in await cur.fetchall()}:
             await conn.execute("ALTER TABLE settings ADD COLUMN parallel_prepare INTEGER NOT NULL DEFAULT 1")
         await conn.execute("PRAGMA user_version = 31")
+        await conn.commit()
+
+    if version < 32:
+        # `parallel_prepare` stopped being a fixed engine count (1-4, default
+        # 1) and became an optional upper LIMIT on the automatic engine pool
+        # (1-24, NULL = no limit, the default). Every existing row carries
+        # the v31 default 1, which was never a user's choice (the setting
+        # shipped the same day), so all rows reset to NULL. The column was
+        # NOT NULL DEFAULT 1; rebuild it nullable.
+        cur = await conn.execute("PRAGMA table_info(settings)")
+        if "parallel_prepare" in {r[1] for r in await cur.fetchall()}:
+            await conn.execute("ALTER TABLE settings DROP COLUMN parallel_prepare")
+        await conn.execute("ALTER TABLE settings ADD COLUMN parallel_prepare INTEGER")
+        await conn.execute("PRAGMA user_version = 32")
         await conn.commit()
 
     # Idempotent: an older build running against an already-migrated DB can

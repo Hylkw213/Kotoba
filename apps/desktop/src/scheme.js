@@ -338,4 +338,39 @@ function getOverSocket(socketPath, urlPath, { timeoutMs = 2000, httpRequest = ht
   });
 }
 
-module.exports = { createCoverCache, SCHEME, APP_ORIGIN, UPSTREAM_HOST, buildUpstreamRequest, responseHeadersToForward, chooseStaticFile, contentTypeFor, proxyToDevServer, handleRequest, getOverSocket };
+// Any request over the api's socket with the launch token; resolves
+// { status, body } (body parsed as JSON when it is JSON) or rejects. Used by
+// the engine scaler (src/scaler.js), which talks to the api from the main
+// process, not through the window.
+function requestOverSocket(socketPath, { method = "GET", path: urlPath, token, json, timeoutMs = 5000, httpRequest = http.request }) {
+  return new Promise((resolve, reject) => {
+    const payload = json === undefined ? null : JSON.stringify(json);
+    const headers = { host: UPSTREAM_HOST };
+    if (token) headers.authorization = `Bearer ${token}`;
+    if (payload !== null) {
+      headers["content-type"] = "application/json";
+      headers["content-length"] = Buffer.byteLength(payload);
+    }
+    const req = httpRequest({ socketPath, method, path: urlPath, headers, timeout: timeoutMs }, (res) => {
+      let body = "";
+      res.setEncoding("utf8");
+      res.on("data", (c) => (body += c));
+      res.on("end", () => {
+        let parsed = body;
+        try {
+          parsed = JSON.parse(body);
+        } catch {
+          // not JSON: hand back the text
+        }
+        resolve({ status: res.statusCode, body: parsed });
+      });
+      res.on("error", reject);
+    });
+    req.on("timeout", () => req.destroy(new Error("timeout")));
+    req.on("error", reject);
+    if (payload !== null) req.write(payload);
+    req.end();
+  });
+}
+
+module.exports = { requestOverSocket, createCoverCache, SCHEME, APP_ORIGIN, UPSTREAM_HOST, buildUpstreamRequest, responseHeadersToForward, chooseStaticFile, contentTypeFor, proxyToDevServer, handleRequest, getOverSocket };

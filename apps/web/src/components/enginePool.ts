@@ -1,0 +1,34 @@
+import type { EnginePool } from "../api/types";
+
+/** The hard cap on engines (and so on the "Prepare up to" setting). */
+export const MAX_PARALLEL_BOOKS = 24;
+
+/** Parses the "Prepare up to" field: empty = no limit (`null`), a whole
+ * number 1-24 = that limit, anything else = `"invalid"`. */
+export function parseParallel(text: string): number | null | "invalid" {
+  const t = text.trim();
+  if (t === "") return null;
+  if (!/^\d+$/.test(t)) return "invalid";
+  const n = Number(t);
+  return n >= 1 && n <= MAX_PARALLEL_BOOKS ? n : "invalid";
+}
+
+function books(n: number): string {
+  return n === 1 ? "1 book at a time" : `${n} books at once`;
+}
+
+/** The live status line under "Prepare up to". */
+export function poolStatusLine(pool: EnginePool | null): string {
+  if (!pool) return "";
+  if (!pool.auto_available) {
+    if (pool.reason === "cpu") return "1 book at a time on this computer";
+    if (pool.reason === "gpu_mode") return "Only in Full GPU mode";
+    return "1 book at a time";
+  }
+  if (pool.running > 1) {
+    const gb = pool.per_engine_mb ? ` · ${((pool.running * pool.per_engine_mb) / 1024).toFixed(1)} GB of video memory` : "";
+    return `Now: ${books(pool.running)}${gb}`;
+  }
+  if (pool.reason === "low_vram") return "1 book at a time — not enough free video memory";
+  return "Now: 1 book at a time";
+}

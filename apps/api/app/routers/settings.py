@@ -24,7 +24,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from app import config
 from app.models import Settings, SettingsUpdate, normalize_gpu_mode
-from app.services import generation, launch_settings, library_scan
+from app.services import generation, library_scan
 from app.services.events import GLOBAL_TOPIC
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
@@ -124,7 +124,6 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         "skip_back_s",
         "skip_forward_s",
         "downloads_paused",
-        "parallel_prepare",
     ):
         value = getattr(update, name)
         if value is not None:
@@ -134,6 +133,10 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         # (422 outside it); quantized to 0.05 here -- same rounding
         # `update_document_settings` applies to a document's own speed.
         fields["default_speed"] = round(update.default_speed * 20) / 20
+
+    if "parallel_prepare" in update.model_fields_set:
+        # null clears the limit (automatic); a number sets it.
+        fields["parallel_prepare"] = update.parallel_prepare
 
     if update.library_folder_path is not None:
         # Unlike every other field above, `None` isn't "leave unchanged"
@@ -196,7 +199,12 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         request.app.state.scheduler.set_downloads_paused(update.downloads_paused)
         await generation.refresh_and_publish(request.app)
 
+    # The engine pool's limit is live: the scaler re-reads it on its next
+    # tick; nudge it so the change shows up within a moment.
+    if "parallel_prepare" in update.model_fields_set:
+        scaler = getattr(request.app.state, "scaler", None)
+        if scaler is not None:
+            scaler.wake()
+
     row = await _fetch_row(db)
-    if update.parallel_prepare is not None:
-        launch_settings.write(row["parallel_prepare"])
     return _row_to_settings(row)

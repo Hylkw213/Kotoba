@@ -442,6 +442,7 @@ export function QueueTab({
   // With parallel preparing, the other books being prepared get their own
   // list right under the banner; the rest wait in Up next.
   const alsoPreparing = items.filter((i) => i !== hero && i.state === "generating");
+  const atOnce = items.filter((i) => i.state === "generating").length;
   const upNext = items.filter((i) => i !== hero && i.state !== "generating");
   const heroActive = hero?.state === "generating";
   const made = useMade(hero);
@@ -706,7 +707,7 @@ export function QueueTab({
     <div className="library-panel dl-page">
       <div className="dl-toolbar">
         <p className="dl-summary">
-          {busy ? `${items.length} in the queue${pausedAll ? " · Paused" : ""}` : ""}
+          {busy ? `${items.length} in the queue${pausedAll ? " · Paused" : atOnce > 1 ? ` · ${atOnce} at once` : ""}` : ""}
         </p>
         <div className="dl-toolbar-actions">
           <button type="button" className="dl-ghost" onClick={chooseBooks}>

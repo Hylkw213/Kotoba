@@ -61,45 +61,49 @@ const ROCM_ENV = {
   ROCBLAS_USE_HIPBLASLT: "0",
 };
 
-// The two process specs. `baseEnv` is the app's own environment, so
-// things like HSA_OVERRIDE_GFX_VERSION or HF_TOKEN a user has set still
-// reach the engine. `reload` (dev mode only) is `{ apiDirs }`: the api then
-// runs under `uvicorn --reload`, restarting on changes in those dirs (the
-// engine isn't reloaded: that would drop its loaded model). A reload also
-// passes `--timeout-graceful-shutdown 1`, since the window's endless SSE
-// stream would otherwise block the api restart forever.
-//
-// `engineSocks` is the list of sockets of the engine processes to start
-// (parallel prepare: one Kokoro process per book prepared at once, each
-// with its own socket; the first is replica 0, which the api keeps free for
-// playback). `engineSock` alone is the one-engine form. The processes are
-// named "engine", "engine-2", ... and the api gets the list as
-// `ENGINE_UDS_KOKORO` (one pool member per socket, in order).
-function processSpecs({ python, apiSock, engineSock, engineSocks = [engineSock], pythonPath, flavor, dataDir, modelsDir, staticDir, homeDir, token, baseEnv = {}, reload = null }) {
-  const common = {
-    ...baseEnv,
-    PYTHONPATH: pythonPath,
-    PYTHONUNBUFFERED: "1",
-    HF_HOME: path.join(modelsDir, "hf"),
-    // Per-launch secret (ADR 0029): the api requires it from the app window,
-    // the engine requires it from the api.
-    ...(token ? { ENGINE_TOKEN: token } : {}),
-  };
-  const engines = engineSocks.map((sock, i) => ({
-    name: i === 0 ? "engine" : `engine-${i + 1}`,
+// The engine process spec for one socket. The first engine is "engine"; the
+// scaler's extra ones (src/scaler.js) are "engine-2", "engine-3", ...
+function engineSpec({ python, sock, name = "engine", pythonPath, flavor, dataDir, modelsDir, homeDir, token, baseEnv = {} }) {
+  return {
+    name,
     cmd: python,
     args: ["-m", "common.run"],
     env: {
-      ...common,
+      ...baseEnv,
+      PYTHONPATH: pythonPath,
+      HF_HOME: path.join(modelsDir, "hf"),
+      // Same token as the api's: the api sends it with every engine request,
+      // the engine requires it from the api.
+      ...(token ? { ENGINE_TOKEN: token } : {}),
       ENGINE_MODULE: "engine_kokoro.engine",
       ENGINE_UDS: sock,
       // The api's engine client sends `Host: kotoba` (see ENGINE_URL_KOKORO).
       ENGINE_ALLOWED_HOSTS: UPSTREAM_HOST,
       ...(flavor === "rocm" ? ROCM_ENV : { ENGINE_DEVICE: "cpu" }),
     },
-  }));
+  };
+}
+
+// The two process specs at launch: ONE engine and the api. `baseEnv` is the
+// app's own environment, so things like HSA_OVERRIDE_GFX_VERSION or HF_TOKEN
+// a user has set still reach the engine. `reload` (dev mode only) is
+// `{ apiDirs }`: the api then runs under `uvicorn --reload` watching those
+// directories (the engine isn't reloaded: that would drop its loaded model).
+// A reload also passes `--timeout-graceful-shutdown 1`, since the window's
+// endless SSE stream would otherwise block the api restart forever.
+//
+// More engines (one per book prepared at once, GPU flavor only) are started
+// and stopped while the app runs by the scaler (src/scaler.js); the api
+// learns each change through `PUT /api/engines/kokoro/pool`.
+function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir, modelsDir, staticDir, homeDir, token, baseEnv = {}, reload = null }) {
+  const common = {
+    ...baseEnv,
+    PYTHONPATH: pythonPath,
+    HF_HOME: path.join(modelsDir, "hf"),
+    ...(token ? { ENGINE_TOKEN: token } : {}),
+  };
   return [
-    ...engines,
+    engineSpec({ python, sock: engineSock, pythonPath, flavor, dataDir, modelsDir, homeDir, token, baseEnv }),
     {
       name: "api",
       cmd: python,
@@ -109,8 +113,9 @@ function processSpecs({ python, apiSock, engineSock, engineSocks = [engineSock],
         ...(token ? { KOTOBA_API_TOKEN: token } : {}),
         // The scheme handler proxies with `Host: kotoba`.
         KOTOBA_ALLOWED_HOSTS: UPSTREAM_HOST,
-        ENGINE_UDS: engineSocks[0],
-        ENGINE_UDS_KOKORO: engineSocks.join(","),
+        ENGINE_UDS: engineSock,
+        // The pool starts as this one socket; the scaler adds/removes more.
+        ENGINE_UDS_KOKORO: engineSock,
         DATA_DIR: dataDir,
         MODELS_DIR: modelsDir,
         STATIC_DIR: staticDir,
@@ -139,10 +144,14 @@ function createProcs({
   apiSock,
   engineSock,
   engineSocks = [engineSock],
+  engineHealthGet = (sock) => getOverSocket(sock, "/health"),
   onCrash = () => {},
+  onExtraExit = () => {},
 }) {
   const running = new Map(); // name -> { child, exited: Promise }
   const tails = new Map(); // name -> last LOG_LINES lines
+  const stoppingExtras = new Set(); // extra engines being stopped on purpose
+  const extraNames = new Set(); // engines started after launch (src/scaler.js)
   let stopping = false;
 
   function remember(name, line) {
@@ -193,57 +202,120 @@ function createProcs({
     for (const sock of [apiSock, ...engineSocks]) if (sock) fs.rmSync(sock, { force: true });
   }
 
+  // Starts one process: its own process group (detached, so down() can
+  // signal uvicorn and anything it spawned in one go via the negative pid),
+  // its log file, and the crash report.
+  function launch(spec) {
+    tails.set(spec.name, []);
+    const logStream = fs.createWriteStream(path.join(logDir, `${spec.name}.log`), { flags: "w" });
+    const child = spawn(spec.cmd, spec.args, { env: spec.env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    // Don't let a log-file error (disk full, dir removed) become an
+    // uncaught exception in the main process.
+    logStream.on("error", (err) => console.error(`[kotoba] ${spec.name} log: ${err.message}`));
+    // One partial-line buffer per stream, so a half line on stderr isn't
+    // glued to the next chunk of stdout.
+    const partials = { stdout: "", stderr: "" };
+    const onData = (which) => (chunk) => {
+      const text = chunk.toString();
+      if (!logStream.writableEnded) logStream.write(text);
+      const lines = (partials[which] + text).split(/\r?\n/);
+      partials[which] = lines.pop();
+      for (const line of lines) remember(spec.name, line);
+    };
+    child.stdout.on("data", onData("stdout"));
+    child.stderr.on("data", onData("stderr"));
+    let logClosed = false;
+    // Output can still arrive after "exit" (a crashing python's last
+    // traceback), so the log ends on "close" (stdio drained), not "exit".
+    const closeLog = () => {
+      if (logClosed) return;
+      logClosed = true;
+      for (const which of ["stdout", "stderr"]) if (partials[which]) remember(spec.name, partials[which]);
+      logStream.end();
+    };
+    const exited = new Promise((resolve) => {
+      child.on("error", (err) => {
+        remember(spec.name, String(err));
+        closeLog();
+        resolve(-1);
+      });
+      child.on("exit", (code, signal) => resolve(code ?? signal));
+      child.on("close", closeLog);
+    });
+    exited.then((codeOrSignal) => {
+      running.delete(spec.name);
+      if (extraNames.has(spec.name)) {
+        // A scaled engine: its exit is the scaler's business, never the
+        // "Kotoba stopped unexpectedly" screen.
+        const deliberate = stoppingExtras.delete(spec.name);
+        extraNames.delete(spec.name);
+        if (!stopping && !deliberate) onExtraExit(spec.name, codeOrSignal);
+      } else if (!stopping) onCrash(spec.name, codeOrSignal);
+    });
+    running.set(spec.name, { child, exited });
+  }
+
   function up() {
     stopping = false;
     // A stale socket file (previous run killed hard) would make bind fail.
     removeSockets();
     fs.mkdirSync(logDir, { recursive: true });
-    for (const spec of specs) {
-      tails.set(spec.name, []);
-      const logStream = fs.createWriteStream(path.join(logDir, `${spec.name}.log`), { flags: "w" });
-      // Own process group (detached), so down() can signal uvicorn and
-      // anything it spawned in one go via the negative pid.
-      const child = spawn(spec.cmd, spec.args, { env: spec.env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
-      // Don't let a log-file error (disk full, dir removed) become an
-      // uncaught exception in the main process.
-      logStream.on("error", (err) => console.error(`[kotoba] ${spec.name} log: ${err.message}`));
-      // One partial-line buffer per stream, so a half line on stderr isn't
-      // glued to the next chunk of stdout.
-      const partials = { stdout: "", stderr: "" };
-      const onData = (which) => (chunk) => {
-        const text = chunk.toString();
-        if (!logStream.writableEnded) logStream.write(text);
-        const lines = (partials[which] + text).split(/\r?\n/);
-        partials[which] = lines.pop();
-        for (const line of lines) remember(spec.name, line);
-      };
-      child.stdout.on("data", onData("stdout"));
-      child.stderr.on("data", onData("stderr"));
-      let logClosed = false;
-      // Output can still arrive after "exit" (a crashing python's last
-      // traceback), so the log ends on "close" (stdio drained), not "exit".
-      const closeLog = () => {
-        if (logClosed) return;
-        logClosed = true;
-        for (const which of ["stdout", "stderr"]) if (partials[which]) remember(spec.name, partials[which]);
-        logStream.end();
-      };
-      const exited = new Promise((resolve) => {
-        child.on("error", (err) => {
-          remember(spec.name, String(err));
-          closeLog();
-          resolve(-1);
-        });
-        child.on("exit", (code, signal) => resolve(code ?? signal));
-        child.on("close", closeLog);
-      });
-      exited.then((codeOrSignal) => {
-        running.delete(spec.name);
-        if (!stopping) onCrash(spec.name, codeOrSignal);
-      });
-      running.set(spec.name, { child, exited });
-    }
+    for (const spec of specs) launch(spec);
     writePids();
+  }
+
+  // Scaler API: start one more engine while the app runs. Throws once the
+  // app is stopping, so a late spawn can't outlive down().
+  function startExtra(spec) {
+    if (stopping) throw new Error("stopping");
+    fs.rmSync(spec.env.ENGINE_UDS, { force: true });
+    extraNames.add(spec.name);
+    launch(spec);
+    writePids();
+  }
+
+  function isRunning(name) {
+    return running.has(name);
+  }
+
+  // Scaler API: stop one extra engine on purpose (SIGTERM to its group,
+  // SIGKILL after `graceMs`), no crash report. Resolves once it is gone.
+  async function stopExtra(name, graceMs = 10_000, killMs = 5_000) {
+    const entry = running.get(name);
+    if (!entry) return;
+    stoppingExtras.add(name);
+    const signal = (sig) => {
+      try {
+        kill(-entry.child.pid, sig);
+      } catch {
+        // already gone
+      }
+    };
+    const timeout = (ms) => new Promise((resolve) => setTimeout(() => resolve("timeout"), ms).unref?.());
+    signal("SIGTERM");
+    if ((await Promise.race([entry.exited, timeout(graceMs)])) === "timeout") {
+      signal("SIGKILL");
+      await Promise.race([entry.exited, timeout(killMs)]);
+    }
+    stoppingExtras.delete(name);
+    writePids();
+  }
+
+  // True once an extra engine answers /health on its socket; false on timeout
+  // or as soon as it has exited.
+  async function waitEngineHealthy(name, sock, timeoutMs, pollMs = 500) {
+    const until = Date.now() + timeoutMs;
+    while (true) {
+      if (!running.has(name)) return false;
+      try {
+        const res = await engineHealthGet(sock);
+        if (res.status === 200) return true;
+      } catch {
+        // not listening yet
+      }
+      if (Date.now() >= until) return false;
+      await sleep(Math.min(pollMs, until - Date.now()));
+    }
   }
 
   // True once the api answers /api/health; false on timeout or as soon
@@ -306,7 +378,7 @@ function createProcs({
       .slice(-4000);
   }
 
-  return { killStale, up, waitHealthy, down, logs };
+  return { killStale, up, waitHealthy, down, logs, startExtra, stopExtra, isRunning, waitEngineHealthy };
 }
 
-module.exports = { createProcs, processSpecs, ROCM_ENV };
+module.exports = { createProcs, processSpecs, engineSpec, ROCM_ENV };

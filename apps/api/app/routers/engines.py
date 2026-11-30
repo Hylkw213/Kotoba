@@ -87,6 +87,41 @@ async def get_gpu(request: Request) -> dict:
     return mgr.vram_status()
 
 
+@router.get("/api/engines/pool")
+async def get_pool(request: Request) -> dict:
+    """The engine pool's automatic size (`services/engine_scaler.py`):
+    `desired` (what the desktop should run), `running` (the api's pool),
+    `limit` (the effective cap, the `parallel_prepare` setting or 24),
+    `per_engine_mb`, `vram_free_mb`, `reserve_mb`, `auto_available`,
+    `reason` and the current `sockets`."""
+    return request.app.state.scaler.snapshot()
+
+
+class PoolSockets(BaseModel):
+    sockets: list[str] = Field(min_length=1, max_length=24)
+
+
+@router.put("/api/engines/{engine_id}/pool")
+async def put_pool(engine_id: str, body: PoolSockets, request: Request) -> dict:
+    """The desktop reports the engine processes it runs (all healthy), as an
+    ordered list of unix sockets, first = replica 0. New sockets become pool
+    members; missing ones are removed (their claimed book returns to the
+    queue, in-flight chunks are cancelled without costing an attempt)."""
+    mgr: EngineManager = request.app.state.engines
+    if engine_id not in mgr.configs:
+        raise HTTPException(404, f"unknown engine {engine_id!r}")
+    if any(not p.startswith("/") for p in body.sockets):
+        raise HTTPException(400, "sockets must be absolute paths")
+    try:
+        added, removed = await mgr.set_pool_sockets(engine_id, body.sockets)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
+    await request.app.state.scheduler.sync_pool(engine_id, [i.instance_id for i in removed])
+    scaler = request.app.state.scaler
+    await scaler.publish()
+    return scaler.snapshot()
+
+
 @router.post("/api/engines/{engine_id}/load", status_code=202)
 async def load_engine(engine_id: str, request: Request) -> dict:
     mgr: EngineManager = request.app.state.engines

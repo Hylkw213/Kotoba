@@ -200,6 +200,10 @@ class EngineVramWaitError(EngineUnreachableError):
     rather than teaching the scheduler a second transient-failure shape."""
 
 
+# Hard cap on a replica pool's size (engine scaling, services/engine_scaler.py).
+MAX_POOL_SIZE = 24
+
+
 @dataclass
 class EngineInstance:
     """One replica in a logical engine's pool (see the module docstring's
@@ -449,6 +453,58 @@ class EngineManager:
                 for inst in pool:
                     self._expected_vram_mb.setdefault(inst.instance_id, float(cfg.expected_vram_mb))
         return pool
+
+    async def set_pool_sockets(
+        self, engine_id: str, sockets: list[str]
+    ) -> tuple[list[EngineInstance], list[EngineInstance]]:
+        """Replaces `engine_id`'s pool membership at runtime (desktop
+        engine scaling: `PUT /api/engines/{id}/pool`). `sockets` is the
+        full ordered list of unix sockets; the first MUST be replica 0's
+        (never removed). Instances are matched by socket, so a survivor keeps
+        its instance id (and so its dispatch loop, backoff and claim); a new
+        socket gets the lowest unused index >= 1. Returns `(added, removed)`.
+        Removed instances' per-instance bookkeeping is dropped and their
+        socket client closed; the caller (`Scheduler.sync_pool`) cancels
+        their loops."""
+        cfg = self.configs.get(engine_id)
+        if cfg is None:
+            raise KeyError(f"unknown engine {engine_id!r}")
+        pool = self._pool(cfg)
+        if not pool[0].uds:
+            raise ValueError(f"engine {engine_id!r} is not served over unix sockets")
+        if not sockets or sockets[0] != pool[0].uds:
+            raise ValueError(f"the first socket must be replica 0's ({pool[0].uds})")
+        if len(set(sockets)) != len(sockets) or len(sockets) > MAX_POOL_SIZE:
+            raise ValueError(f"sockets must be unique and at most {MAX_POOL_SIZE}")
+        by_uds = {i.uds: i for i in pool}
+        used = {by_uds[s].index for s in sockets if s in by_uds}
+        added: list[EngineInstance] = []
+        new_pool: list[EngineInstance] = []
+        for sock in sockets:
+            inst = by_uds.get(sock)
+            if inst is None:
+                idx = next(i for i in range(1, MAX_POOL_SIZE + 1) if i not in used)
+                used.add(idx)
+                inst = EngineInstance(engine_id=engine_id, index=idx, url=cfg.url, uds=sock)
+                if cfg.expected_vram_mb is not None:
+                    self._expected_vram_mb.setdefault(inst.instance_id, float(cfg.expected_vram_mb))
+                added.append(inst)
+            new_pool.append(inst)
+        removed = [i for i in pool if i.uds not in set(sockets)]
+        pool[:] = new_pool  # in place: `_pool()` hands out this same list
+        cfg.uds_paths = list(sockets)
+        cfg.replica_urls = [cfg.url] * (len(sockets) - 1)
+        for inst in removed:
+            iid = inst.instance_id
+            for d in (self._last_activity, self._inflight_synth, self._vram_wait_reason, self._expected_vram_mb):
+                d.pop(iid, None)
+            client = self._uds_clients.pop(inst.uds, None) if inst.uds else None
+            if client is not None:
+                try:
+                    await asyncio.wait_for(client.aclose(), timeout=5.0)
+                except (asyncio.TimeoutError, Exception):
+                    pass
+        return added, removed
 
     def _primary(self, cfg: EngineConfig) -> EngineInstance:
         """Replica 0 — what every single-instance-shaped method (`acquire`,

@@ -22,6 +22,7 @@ import type {
   BlendComponent,
   ExportRequest,
   GenerationState,
+  EnginePool,
   GpuStatus,
   Job,
   LibrarySyncResult,
@@ -327,6 +328,11 @@ export function listEngines(): Promise<Engine[]> {
  * while it's open. */
 export function getGpuStatus(): Promise<GpuStatus> {
   return request<GpuStatus>("/api/gpu");
+}
+
+/** Automatic engine pool state (`GET /api/engines/pool`). */
+export function getEnginePool(): Promise<EnginePool> {
+  return request<EnginePool>("/api/engines/pool");
 }
 
 export function installVoice(engineId: string, voiceId: string): Promise<EngineVoice> {

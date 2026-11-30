@@ -159,7 +159,7 @@ async def test_v28_gets_downloads_paused_default_off(tmp_path):
         cur = await migrated.execute("SELECT downloads_paused FROM settings WHERE id = 1")
         assert (await cur.fetchone())["downloads_paused"] == 0
         cur = await migrated.execute("PRAGMA user_version")
-        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 31
+        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 32
     finally:
         await migrated.close()
 
@@ -189,6 +189,31 @@ async def test_v29_gets_prepared_at_backfilled_for_prepared_books(tmp_path):
         got = {r["id"]: r["prepared_at"] for r in await cur.fetchall()}
         assert got == {"a": "2026-02-02T00:00:00+00:00", "b": None, "c": None}
         cur = await migrated.execute("PRAGMA user_version")
-        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 31
+        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 32
+    finally:
+        await migrated.close()
+
+
+async def test_v31_parallel_prepare_resets_to_null_limit(tmp_path):
+    """Schema 32: parallel_prepare (NOT NULL DEFAULT 1 in v31) becomes a
+    nullable limit; the old default 1 was never a user's choice -> NULL."""
+    path = tmp_path / "v31.sqlite"
+    conn = await open_db(path)
+    try:
+        await conn.execute("ALTER TABLE settings DROP COLUMN parallel_prepare")
+        await conn.execute("ALTER TABLE settings ADD COLUMN parallel_prepare INTEGER NOT NULL DEFAULT 1")
+        await conn.execute("UPDATE settings SET parallel_prepare = 3")
+        await conn.execute("PRAGMA user_version = 31")
+        await conn.commit()
+    finally:
+        await conn.close()
+
+    migrated = await open_db(path)
+    try:
+        cur = await migrated.execute("SELECT parallel_prepare FROM settings WHERE id = 1")
+        assert (await cur.fetchone())["parallel_prepare"] is None
+        await migrated.execute("UPDATE settings SET parallel_prepare = NULL")  # nullable now
+        cur = await migrated.execute("PRAGMA user_version")
+        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 32
     finally:
         await migrated.close()

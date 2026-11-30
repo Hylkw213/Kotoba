@@ -246,9 +246,11 @@ class Settings(BaseModel):
     # lookahead); the queue itself is untouched. Also settable through
     # `PUT /api/generation/paused`.
     downloads_paused: bool = False
-    # GLOBAL: how many books to prepare at once (= engine processes the
-    # desktop app starts; applied at the next launch, GPU flavor only).
-    parallel_prepare: int = Field(default=1, ge=1, le=4)
+    # GLOBAL: upper LIMIT on how many books are prepared at once (1-24).
+    # None (the default; an empty field in Settings) = no limit: the engine
+    # pool grows and shrinks on its own with free video memory
+    # (services/engine_scaler.py), capped internally at 24 engines.
+    parallel_prepare: int | None = Field(default=None, ge=1, le=24)
 
 
 class SettingsUpdate(BaseModel):
@@ -282,7 +284,10 @@ class SettingsUpdate(BaseModel):
     skip_back_s: SkipInterval | None = None
     skip_forward_s: SkipInterval | None = None
     downloads_paused: bool | None = None
-    parallel_prepare: int | None = Field(default=None, ge=1, le=4)
+    # Nullable AND clearable: an explicit `null` clears the limit (back to
+    # automatic); absent leaves it unchanged (see `model_fields_set` in
+    # routers/settings.py::update_settings).
+    parallel_prepare: int | None = Field(default=None, ge=1, le=24)
 
 
 class PositionUpdate(BaseModel):

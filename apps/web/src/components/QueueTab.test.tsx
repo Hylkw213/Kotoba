@@ -185,6 +185,16 @@ describe("QueueTab", () => {
     expect([...upNext.querySelectorAll(".dl-title")].map((e) => e.textContent)).toEqual(["Waiting"]);
   });
 
+  it("shows '3 at once' in the toolbar only when several books are prepared", async () => {
+    const three = [1, 2, 3].map((n) => item({ doc_id: `g${n}`, title: `G${n}`, state: "generating", position: n }));
+    setGen(gen(three));
+    await mount();
+    expect(container.querySelector(".dl-summary")!.textContent).toContain("3 at once");
+    setGen(gen([three[0]]));
+    await rerender();
+    expect(container.querySelector(".dl-summary")!.textContent).not.toContain("at once");
+  });
+
   it("has no Preparing list when only one book is being prepared", async () => {
     setGen(gen([item({ doc_id: "g1", state: "generating" }), item({ doc_id: "w1", title: "W" })]));
     await mount();

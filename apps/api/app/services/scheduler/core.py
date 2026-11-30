@@ -53,6 +53,10 @@ class Scheduler:
         # document. The only cross-instance coordination; always empty for
         # a pool of 1.
         self._claimed_docs: dict[str, str] = {}
+        # Instance ids removed from the pool at runtime (engine scaling): a
+        # job cancelled on one of them is a deliberate scale-down, not a
+        # failure (see `JobRunner.run_job`).
+        self._retired_instances: set[str] = set()
 
         self._queue = QueueSelector(
             db, engines,
@@ -301,6 +305,33 @@ class Scheduler:
 
     def _ensure_engine_task(self, engine_id: str) -> None:
         self._dispatcher.ensure_engine_task(engine_id)
+
+    async def sync_pool(self, engine_id: str, removed_instance_ids: list[str]) -> None:
+        """Applies a runtime pool change (`EngineManager.set_pool_sockets`):
+        cancels the loops of removed instances (their in-flight chunks are
+        cancelled without counting an attempt; their claimed book goes back
+        to the queue) and starts loops for new ones."""
+        tasks = []
+        for iid in removed_instance_ids:
+            self._retired_instances.add(iid)
+            task = self._background_tasks.pop(iid, None)
+            if task is not None:
+                task.cancel()
+                tasks.append(task)
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        for iid in removed_instance_ids:
+            # Belt and braces: a claim still pointing at a dead instance
+            # would make that book unclaimable.
+            for doc_id in [d for d, i in self._claimed_docs.items() if i == iid]:
+                del self._claimed_docs[doc_id]
+            for d in (self._wake, self._reserved, self._engine_backoff_until, self._engine_backoff_delay):
+                d.pop(iid, None)
+        # An index can be reused by a later instance: it is live again.
+        for inst in self.engines._pool(self.engines.configs[engine_id]):
+            self._retired_instances.discard(inst.instance_id)
+        self._ensure_engine_task(engine_id)
+        self._dispatcher.wake_all()
 
     def _wake_instance(self, instance_id: str) -> None:
         self._dispatcher.wake_instance(instance_id)

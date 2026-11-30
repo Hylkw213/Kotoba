@@ -770,3 +770,9 @@ button.voice-row-preview:hover { background: var(--bg-selected); color: var(--te
 .storage-audio-btn { padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--text); font-size: 12px; cursor: pointer; }
 .storage-audio-btn:hover { background: var(--bg-hover, var(--bg-selected)); }
 .storage-audio-danger { color: var(--danger); }
+
+.settings-pool-status {
+  margin: 0 0 0.75rem;
+  font-size: 0.85rem;
+  color: var(--muted, inherit);
+}

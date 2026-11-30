@@ -545,10 +545,10 @@ export interface Settings {
    * Defaults 15 / 30. */
   skip_back_s?: number;
   skip_forward_s?: number;
-  /** GLOBAL: how many books the desktop app prepares at once (1-4, default
-   * 1). It is the number of engine processes, so it applies at the next
-   * launch, and only on a GPU. */
-  parallel_prepare?: number;
+  /** GLOBAL: upper limit (1-24) on how many books are prepared at once.
+   * `null`/absent = no limit: the engine pool grows and shrinks with free
+   * video memory (live, no restart). */
+  parallel_prepare?: number | null;
 }
 
 export interface SettingsUpdate {
@@ -942,4 +942,24 @@ export interface Stats {
   finished: StatsFinished[];
   finished_this_year: number;
   streak_days: number;
+}
+
+/** `GET /api/engines/pool` (and the `engines.pool` SSE event): the
+ * automatic engine pool (`services/engine_scaler.py`). */
+export interface EnginePool {
+  /** How many engines the api wants running. */
+  desired: number;
+  /** How many are in the pool right now. */
+  running: number;
+  /** Effective cap: the `parallel_prepare` limit, or 24. */
+  limit: number;
+  limit_setting?: number | null;
+  /** VRAM one engine holds (measured, else the expected figure). */
+  per_engine_mb: number | null;
+  vram_free_mb: number | null;
+  reserve_mb: number;
+  /** False on the CPU, outside Full GPU mode, or without VRAM info. */
+  auto_available: boolean;
+  /** available | cpu | gpu_mode | no_vram_info | downloads_paused | low_vram | limit */
+  reason?: string;
 }

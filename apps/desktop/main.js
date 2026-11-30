@@ -29,6 +29,7 @@ const overlayMod = require("./src/overlay");
 const pathsMod = require("./src/paths");
 const procsMod = require("./src/procs");
 const rendererLogMod = require("./src/rendererlog");
+const scalerMod = require("./src/scaler");
 const runMod = require("./src/run");
 const runtimeMod = require("./src/runtime");
 const schemeMod = require("./src/scheme");
@@ -92,6 +93,7 @@ function logRenderer(win, label) {
 
 let splashWin = null; // shows progress/errors; gets the preload bridge
 let appWin = null; // shows the loaded Kotoba app; gets app-preload.js only
+let engineScaler = null; // src/scaler.js: grows/shrinks the engine pool while the app runs
 let procs = null; // the object src/procs.js's createProcs() returns, once started
 let quitting = false;
 let overlay = null; // src/overlay.js writer for the screen-overlay file, once paths are known
@@ -320,6 +322,7 @@ async function start() {
     if (appWin && !appWin.isDestroyed() && !appWin.isVisible()) appWin.destroy();
     if (procs) {
       // Retry after a crash or a failed start: stop whatever's left first.
+      if (engineScaler) engineScaler.stop();
       await procs.down();
       procs = null;
       if (bail()) return;
@@ -398,17 +401,11 @@ async function start() {
     await prefetch(runtime.python, paths.modelsDir);
     if (bail()) return;
 
-    // "Prepare up to N books at once" (Settings -> Performance): one engine
-    // process per book, GPU flavor only. Read from the file the api mirrors
-    // the setting to; a change takes effect at the next launch.
-    const engineN = gpuMod.engineCount({ flavor: gpuInfo.flavor, requested: pathsMod.readParallelPrepare(paths.dataDir) });
-    console.log(`[kotoba] starting ${engineN} engine process${engineN === 1 ? "" : "es"}`);
     const p = procsMod.createProcs({
       specs: procsMod.processSpecs({
         python: runtime.python,
         apiSock: paths.apiSock,
         engineSock: paths.engineSock,
-        engineSocks: paths.engineSocks.slice(0, engineN),
         pythonPath: paths.pythonPath,
         flavor: gpuInfo.flavor,
         dataDir: paths.dataDir,
@@ -429,6 +426,17 @@ async function start() {
       pidFile: paths.pidFile,
       spawn,
       onCrash: (name, code) => handleCrash(p, name, code),
+    });
+    // The engine pool grows/shrinks with free video memory (GPU flavor).
+    const engineEnv = { python: runtime.python, pythonPath: paths.pythonPath, flavor: gpuInfo.flavor, dataDir: paths.dataDir, modelsDir: paths.modelsDir, homeDir: os.homedir(), token: TOKEN, baseEnv: childBaseEnv() };
+    engineScaler = scalerMod.createEngineScaler({
+      procs: p,
+      specFor: (name, sock) => procsMod.engineSpec({ ...engineEnv, name, sock }),
+      socketFor: (k) => paths.engineSocks[k - 1],
+      apiRequest: (opts) => schemeMod.requestOverSocket(paths.apiSock, { ...opts, token: TOKEN }),
+      flavor: gpuInfo.flavor,
+      freemem: os.freemem,
+      log: (m) => console.log(`[kotoba] ${m}`),
     });
 
     progress("Checking for leftover processes…");
@@ -470,6 +478,7 @@ async function start() {
     if (bail() || win.isDestroyed()) return;
     win.show();
     if (splashWin && !splashWin.isDestroyed()) splashWin.destroy();
+    engineScaler.start();
     console.log("[kotoba] ready");
   } catch (err) {
     if (bail()) return; // errors from a killed child / closed window on the way out
@@ -537,6 +546,7 @@ async function shutdown() {
   if (procs) {
     console.log("[kotoba] stopping processes…");
     showStoppingOverlay();
+    if (engineScaler) engineScaler.stop();
     try {
       await procs.down();
       console.log("[kotoba] processes stopped");

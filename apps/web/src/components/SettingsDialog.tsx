@@ -8,6 +8,8 @@ import { EngineVoicePicker } from "./EngineVoicePicker";
 import { VoiceManager } from "./VoiceManager";
 import { StorageAudioList } from "./StorageAudioList";
 import { GPU_MODE_OPTIONS } from "./gpuMode";
+import { MAX_PARALLEL_BOOKS, parseParallel, poolStatusLine } from "./enginePool";
+import { useEnginePool } from "../lib/useEnginePool";
 import { IconBook, IconChip, IconFolder, IconNavStats, IconTextCleanup, IconVoices } from "./icons";
 import { StatsTab } from "./StatsTab";
 import type { GpuMode, GpuStatus, SettingsUpdate } from "../api/types";
@@ -253,6 +255,8 @@ export function SettingsDialog({
   // `gpu_mode`'s own saving/error state above, with its own local draft so
   // typing doesn't fight the poll's periodic `settings` refresh.
   const [parallelSaving, setParallelSaving] = useState(false);
+  const [parallelDraft, setParallelDraft] = useState<string | null>(null);
+  const pool = useEnginePool();
   const [parallelError, setParallelError] = useState<string | null>(null);
   const [gpuStatus, setGpuStatus] = useState<GpuStatus | null>(null);
   const [reserveDraft, setReserveDraft] = useState<number | null>(null);
@@ -327,6 +331,10 @@ export function SettingsDialog({
   useEffect(() => {
     if (settings && reserveDraft === null) setReserveDraft(settings.vram_reserve_mb);
   }, [settings, reserveDraft]);
+
+  useEffect(() => {
+    if (settings && parallelDraft === null) setParallelDraft(settings.parallel_prepare == null ? "" : String(settings.parallel_prepare));
+  }, [settings, parallelDraft]);
 
   useEffect(() => {
     if (settings && libraryPathDraft === null) {
@@ -427,12 +435,22 @@ export function SettingsDialog({
     }
   }
 
-  async function handleParallelChange(value: number): Promise<void> {
-    if (parallelSaving) return;
+  // Empty = no limit (saved as null). Typed values must be whole numbers
+  // 1-24; anything else is rejected here without a request.
+  const parallelInvalid = parallelDraft != null && parallelDraft.trim() !== "" && parseParallel(parallelDraft) === "invalid";
+
+  async function handleParallelCommit(text: string): Promise<void> {
+    if (!settings || parallelSaving) return;
+    const parsed = parseParallel(text);
+    if (parsed === "invalid") {
+      setParallelError(`Enter a whole number from 1 to ${MAX_PARALLEL_BOOKS}, or leave it empty for no limit.`);
+      return;
+    }
+    if (parsed === (settings.parallel_prepare ?? null)) return;
     setParallelSaving(true);
     setParallelError(null);
     try {
-      await saveSettings({ parallel_prepare: value });
+      await saveSettings({ parallel_prepare: parsed });
     } catch (err) {
       setParallelError(String(err));
     } finally {
@@ -624,39 +642,42 @@ export function SettingsDialog({
 
                     </SettingsGroup>
                     <SettingsGroup title="Preparing books" id="settings-preparing-books">
-                      {(() => {
-                        const canParallel = settings.gpu_mode === "full" && gpuStatus?.available === true;
-                        return (
-                          <>
-                            <SettingItem
-                              label="Prepare up to"
-                              description={
-                                canParallel
-                                  ? "Each extra book uses more video memory. Takes effect after restarting Kotoba."
-                                  : "Needs Full GPU mode on a computer with a supported graphics card. Takes effect after restarting Kotoba."
-                              }
-                              htmlFor="settings-parallel-prepare"
-                            >
-                              <select
-                                id="settings-parallel-prepare"
-                                className="settings-speed-select"
-                                value={settings.parallel_prepare ?? 1}
-                                disabled={!canParallel || parallelSaving}
-                                onChange={(e) => void handleParallelChange(Number(e.target.value))}
-                              >
-                                {[1, 2, 3, 4].map((n) => (
-                                  <option key={n} value={n}>
-                                    {n === 1 ? "1 book at a time" : `${n} books at once`}
-                                  </option>
-                                ))}
-                              </select>
-                            </SettingItem>
-                            {parallelError && <div className="settings-error">{parallelError}</div>}
-                          </>
-                        );
-                      })()}
-                    </SettingsGroup>
-                    <SettingsGroup title="Video memory">
+                      <SettingItem
+                        label="Prepare up to"
+                        description="Kotoba starts on another book whenever there's video memory to spare, and gives it back as soon as another app — a game, say — needs it."
+                        htmlFor="settings-parallel-prepare"
+                      >
+                        <span className="settings-gpu-reserve-input-group">
+                          <input
+                            id="settings-parallel-prepare"
+                            type="number"
+                            className="settings-vram-reserve-input"
+                            min={1}
+                            max={MAX_PARALLEL_BOOKS}
+                            step={1}
+                            placeholder="No limit"
+                            aria-label="Prepare up to this many books at once"
+                            aria-invalid={parallelInvalid}
+                            value={parallelDraft ?? ""}
+                            disabled={parallelSaving}
+                            onChange={(e) => {
+                              setParallelDraft(e.target.value);
+                              setParallelError(null);
+                            }}
+                            onBlur={() => {
+                              if (parallelDraft != null) void handleParallelCommit(parallelDraft);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                            }}
+                          />
+                          <span className="settings-gpu-reserve-unit">books at once</span>
+                        </span>
+                      </SettingItem>
+                      {parallelError && <div className="settings-error">{parallelError}</div>}
+                      <p className="settings-pool-status" id="settings-pool-status" role="status">
+                        {poolStatusLine(pool)}
+                      </p>
                   <SettingItem
                     label="VRAM to keep free for other apps"
                     description="Synthesis backs off when free video memory drops below this."
@@ -686,6 +707,8 @@ export function SettingsDialog({
                     </span>
                   </SettingItem>
                   {reserveError && <div className="settings-error">{reserveError}</div>}
+                    </SettingsGroup>
+                    <SettingsGroup title="Video memory">
                 {gpuStatus && !gpuStatus.available && (
                   <p className="settings-gpu-budget-unavailable">
                     VRAM info isn't available on this host — the governor is disabled; synthesis

@@ -57,8 +57,8 @@ class InstanceDispatcher:
         cfg = s.engines.configs.get(engine_id)
         if cfg is None:
             return
-        for i in range(1, 1 + len(cfg.replica_urls)):
-            instance_id = f"{engine_id}#{i}"
+        for inst in s.engines._pool(cfg)[1:]:
+            instance_id = inst.instance_id
             bg_task = s._background_tasks.get(instance_id)
             if bg_task is None or bg_task.done():
                 s._wake.setdefault(instance_id, asyncio.Event())
@@ -74,13 +74,14 @@ class InstanceDispatcher:
         cfg = self._s.engines.configs.get(engine_id)
         if cfg is None:
             return [engine_id]
-        return [engine_id] + [f"{engine_id}#{i}" for i in range(1, 1 + len(cfg.replica_urls))]
+        return [inst.instance_id for inst in self._s.engines._pool(cfg)]
 
     def pool_size(self, engine_id: str) -> int:
-        """1 + the number of configured `replica_urls` (static config, not a
-        live availability count). Falls back to 1 for an unknown engine."""
+        """The current number of pool members (config, not a live
+        availability count; it changes at runtime when the desktop scales
+        the engine pool). Falls back to 1 for an unknown engine."""
         cfg = self._s.engines.configs.get(engine_id)
-        return 1 + len(cfg.replica_urls) if cfg is not None else 1
+        return len(self._s.engines._pool(cfg)) if cfg is not None else 1
 
     def wake_instance(self, instance_id: str) -> None:
         ev = self._s._wake.get(instance_id)
@@ -162,7 +163,6 @@ class InstanceDispatcher:
         instead of sitting frozen behind a dead replica's timer."""
         s = self._s
         is_reserved = instance_id == engine_id
-        pool_size = self.pool_size(engine_id)
         concurrency = tunables.ENGINE_CONCURRENCY.get(engine_id, tunables.DEFAULT_CONCURRENCY)
         wake = s._wake[instance_id]
         reserved = s._reserved[instance_id]
@@ -211,12 +211,14 @@ class InstanceDispatcher:
                         release()
                     if assigned_doc_id is None:
                         assigned_doc_id = await s._claim_next_document(engine_id, instance_id)
-                elif pool_size > 1 and assigned_doc_id is not None:
+                elif assigned_doc_id is not None:
                     # The reserved instance's own claimed fallback: hand back
                     # a doc that started playing, and release on a
                     # mode/pressure change rather than hold a claim that
                     # dispatch refuses to touch anyway.
-                    if s.is_playing(assigned_doc_id) or dispatch_gated():
+                    # (A pool that shrank back to 1 never claims: hand the
+                    # claim back so the whole-queue path sees the doc.)
+                    if self.pool_size(engine_id) <= 1 or s.is_playing(assigned_doc_id) or dispatch_gated():
                         release()
 
                 while (
@@ -232,13 +234,13 @@ class InstanceDispatcher:
                         # instance, so it never dispatches a chunk a
                         # background instance is already draining.
                         job = await s._next_job(
-                            instance_id, reserved, priority_position_only=pool_size > 1
+                            instance_id, reserved, priority_position_only=self.pool_size(engine_id) > 1
                         )
                         # Don't spend a `_claim_next_document` round trip (or
                         # hold a claim) in modes where it could never dispatch.
                         if (
                             job is None
-                            and pool_size > 1
+                            and self.pool_size(engine_id) > 1
                             and s.engines.gpu_mode not in ("paused", "balanced")
                             and not s.engines.vram_pressure
                         ):

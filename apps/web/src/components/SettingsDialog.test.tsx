@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Engine, GpuStatus, Settings } from "../api/types";
+import type { Engine, EnginePool, GpuStatus, Settings } from "../api/types";
 import { SettingsDialog } from "./SettingsDialog";
 
 // Same `vi.hoisted` + mutable-fixture pattern `EngineVoicePicker.test.tsx`
@@ -44,15 +44,21 @@ const getGpuStatus = vi.fn<() => Promise<GpuStatus>>(async () => ({
   engines: {},
   pressure: false,
 }));
+const sse = vi.hoisted(() => ({ handlers: {} as Record<string, (d: unknown) => void> }));
+const getEnginePool = vi.fn<() => Promise<EnginePool>>();
 vi.mock("../api/sse", () => ({
   globalEventsUrl: () => "/api/events",
-  subscribeToEvents: () => ({ close: () => undefined }),
+  subscribeToEvents: (_url: string, handlers: Record<string, (d: unknown) => void>) => {
+    sse.handlers = handlers;
+    return { close: () => undefined };
+  },
 }));
 vi.mock("../api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/client")>();
   return {
     ...actual,
     getGpuStatus: () => getGpuStatus(),
+    getEnginePool: () => getEnginePool(),
     getStorageAudio: async () => ({ total_bytes: 0, keep_synthesized_audio: false, audio_retention_days: 7, docs: [] }),
   };
 });
@@ -76,6 +82,13 @@ function baseSettings(): Settings {
     gpu_mode: "full",
     vram_reserve_mb: 4096,
     library_folder_path: null,
+  };
+}
+
+function pool(over: Partial<EnginePool> = {}): EnginePool {
+  return {
+    desired: 1, running: 1, limit: 24, limit_setting: null, per_engine_mb: 1600, vram_free_mb: 9000,
+    reserve_mb: 4096, auto_available: true, reason: "available", ...over,
   };
 }
 
@@ -123,6 +136,8 @@ describe("SettingsDialog", () => {
     state.engines = [kokoroEngine()];
     state.loadSettings = vi.fn();
     state.saveSettings = vi.fn(async () => baseSettings());
+    getEnginePool.mockReset();
+    getEnginePool.mockImplementation(async () => pool());
     getGpuStatus.mockReset();
     getGpuStatus.mockImplementation(async () => ({
       available: false,
@@ -426,44 +441,82 @@ describe("SettingsDialog", () => {
   });
 
   describe("parallel prepare", () => {
-    const gpuOn = () =>
-      getGpuStatus.mockImplementation(async () => ({
-        available: true, total_mb: 20000, used_mb: 5000, budget_mb: 16000, reserve_mb: 4000,
-        others_mb: 0, engines: {}, pressure: false,
-      }));
-
-    async function open(): Promise<HTMLSelectElement> {
+    async function open(): Promise<HTMLInputElement> {
       await act(async () => {
         root.render(<SettingsDialog onClose={() => {}} />);
         await Promise.resolve();
         await Promise.resolve();
       });
       await selectCategory("Performance");
-      return container.querySelector<HTMLSelectElement>("#settings-parallel-prepare")!;
+      return container.querySelector<HTMLInputElement>("#settings-parallel-prepare")!;
     }
-
-    it("is enabled in Full mode on a GPU and saves the chosen count, with the restart note", async () => {
-      gpuOn();
-      const select = await open();
-      expect(select.disabled).toBe(false);
-      expect(select.value).toBe("1");
-      expect(container.textContent).toContain("Takes effect after restarting Kotoba.");
-      expect(container.textContent).toContain("Each extra book uses more video memory.");
+    async function type(input: HTMLInputElement, value: string): Promise<void> {
       await act(async () => {
-        select.value = "3";
-        select.dispatchEvent(new Event("change", { bubbles: true }));
+        const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+        set.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
+    async function blur(input: HTMLInputElement): Promise<void> {
+      await act(async () => {
+        input.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
         await Promise.resolve();
       });
-      expect(state.saveSettings).toHaveBeenCalledWith({ parallel_prepare: 3 });
+    }
+
+    it("is a number input 1-24, empty (placeholder 'No limit') by default, with the new description", async () => {
+      const input = await open();
+      expect(input.type).toBe("number");
+      expect([input.min, input.max, input.step]).toEqual(["1", "24", "1"]);
+      expect(input.value).toBe("");
+      expect(input.placeholder).toBe("No limit");
+      expect(container.textContent).toContain("Kotoba starts on another book whenever there's video memory to spare");
+      expect(container.textContent).not.toContain("Takes effect after restarting");
+      // the VRAM reserve field sits in the same group, right below
+      const group = container.querySelector("#settings-preparing-books")!;
+      expect(group.querySelector("#settings-vram-reserve")).toBeTruthy();
     });
 
-    it("is disabled without a GPU, or outside Full GPU mode", async () => {
-      expect((await open()).disabled).toBe(true); // default mock: no VRAM info
-      act(() => root.unmount());
-      root = createRoot(container);
-      gpuOn();
-      state.settings = { ...baseSettings(), gpu_mode: "balanced" };
-      expect((await open()).disabled).toBe(true);
+    it("saves a typed limit on blur and null when the field is cleared", async () => {
+      state.settings = { ...baseSettings(), parallel_prepare: null };
+      const input = await open();
+      await type(input, "3");
+      await blur(input);
+      expect(state.saveSettings).toHaveBeenCalledWith({ parallel_prepare: 3 });
+      state.settings = { ...baseSettings(), parallel_prepare: 3 };
+      state.saveSettings.mockClear();
+      await type(input, "");
+      await blur(input);
+      expect(state.saveSettings).toHaveBeenCalledWith({ parallel_prepare: null });
+    });
+
+    it("rejects 0, 25 and non-whole numbers without saving", async () => {
+      const input = await open();
+      for (const bad of ["0", "25", "2.5", "-1"]) {
+        await type(input, bad);
+        await blur(input);
+        expect(container.textContent).toContain("Enter a whole number from 1 to 24");
+      }
+      expect(state.saveSettings).not.toHaveBeenCalled();
+    });
+
+    it("does not save an unchanged empty field", async () => {
+      const input = await open();
+      await blur(input);
+      expect(state.saveSettings).not.toHaveBeenCalled();
+    });
+
+    it("shows the live status line for each state, updated by the engines.pool event", async () => {
+      getEnginePool.mockImplementation(async () => pool({ running: 3, desired: 3, per_engine_mb: 1600 }));
+      await open();
+      const status = () => container.querySelector("#settings-pool-status")!.textContent;
+      expect(status()).toBe("Now: 3 books at once · 4.7 GB of video memory");
+      await act(async () => sse.handlers["engines.pool"](pool({ running: 1, reason: "low_vram" })));
+      expect(status()).toBe("1 book at a time — not enough free video memory");
+      await act(async () => sse.handlers["engines.pool"](pool({ running: 1, auto_available: false, reason: "cpu" })));
+      expect(status()).toBe("1 book at a time on this computer");
+      await act(async () => sse.handlers["engines.pool"](pool({ running: 1, auto_available: false, reason: "gpu_mode" })));
+      expect(status()).toBe("Only in Full GPU mode");
     });
   });
 

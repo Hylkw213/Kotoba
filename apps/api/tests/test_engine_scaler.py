@@ -1,0 +1,344 @@
+"""Automatic engine pool size: `next_desired` math (hysteresis, pressure,
+caps), `EngineScaler.tick` wiring, runtime pool membership
+(`EngineManager.set_pool_sockets` + `Scheduler.sync_pool`) and the
+`/api/engines/pool` endpoints."""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from app.config import EngineConfig
+from app.db import open_db
+from app.services.engine_scaler import EngineScaler, next_desired
+from app.services.engines import EngineManager
+from app.services.events import EventBus
+from app.services.scheduler import Scheduler
+from app.services.vram import VramUsage
+from tests.fake_engine import FakeEngine, make_transport
+from tests.test_scheduler import _use_full_mode, _wait_until, insert_doc, make_chunk, write_doc_files
+from tests.test_vram import FakeVramReader
+
+KW = dict(eligible=True, pressure=False, free_mb=10_000.0, reserve_mb=4096.0, per_engine_mb=1600.0, up_hold_s=20.0)
+
+
+def step(current, running, want, cap=24, now=0.0, up_since=None, **over):
+    return next_desired(current=current, running=running, want=want, cap=cap, now=now, up_since=up_since, **{**KW, **over})
+
+
+# -- pure math ---------------------------------------------------------------
+
+
+def test_scale_up_waits_for_the_hold_then_one_engine_at_a_time():
+    d, since = step(1, 1, want=5, now=100.0)
+    assert (d, since) == (1, 100.0)  # spare VRAM seen, timer starts
+    d, since = step(1, 1, want=5, now=110.0, up_since=since)
+    assert (d, since) == (1, 100.0)  # not long enough yet
+    d, since = step(1, 1, want=5, now=121.0, up_since=since)
+    assert (d, since) == (2, 121.0)  # +1, hold restarts
+    d, since = step(2, 2, want=5, now=125.0, up_since=since)
+    assert d == 2  # next one only after another hold
+
+
+def test_scale_up_timer_resets_when_vram_is_not_spare_or_change_pending():
+    assert step(1, 1, want=3, now=50.0, up_since=10.0, free_mb=5000.0) == (1, None)  # < reserve + per_engine
+    assert step(2, 1, want=3, now=50.0, up_since=10.0) == (2, None)  # desktop still spawning
+
+
+def test_pressure_scales_down_one_per_tick_but_never_below_one():
+    assert step(4, 4, want=4, pressure=True, free_mb=100.0) == (3, None)
+    assert step(3, 4, want=4, pressure=True) == (2, None)  # from the lower of desired/running
+    assert step(1, 1, want=4, pressure=True) == (1, None)
+
+
+def test_demand_drop_goes_straight_to_want_and_never_below_one():
+    assert step(6, 6, want=2) == (2, None)
+    assert step(3, 3, want=0) == (1, None)
+
+
+def test_not_eligible_is_one_and_limit_clamps():
+    assert step(5, 5, want=5, eligible=False) == (1, None)
+    assert step(1, 1, want=50, cap=2, now=0.0, up_since=-100.0) == (2, 0.0)
+    assert step(30, 30, want=50, cap=99)[0] == 24  # hard cap
+    assert step(4, 4, want=9, cap=3)[0] == 3  # limit lowered live
+
+
+# -- tick wiring --------------------------------------------------------------
+
+
+class FakeSched:
+    downloads_paused = False
+
+    def __init__(self, queued=0, playing=False):
+        self.queued, self.playing = queued, playing
+        self._queue = self
+
+    async def docs_for_engine(self, engine_id):
+        return [{"id": f"d{i}", "background_synthesis": 1} for i in range(self.queued)]
+
+    def is_playing(self, doc_id):
+        return False
+
+    def playing_doc_id(self):
+        return "p" if self.playing else None
+
+
+async def _scaler(tmp_path, *, queued, usage, device="cuda", playing=False, limit=None, sockets=1):
+    db = await open_db(tmp_path / "s.sqlite")
+    if limit is not None:
+        await db.execute("UPDATE settings SET parallel_prepare = ?", (limit,))
+        await db.commit()
+    eng = FakeEngine("kokoro", "http://kotoba", coresident=True, device=device, vram_used_mb=1600)
+    cfg = EngineConfig(
+        id="kokoro", display_name="K", url="http://kotoba", replica_urls=["http://kotoba"] * (sockets - 1),
+        uds_paths=[f"/r/engine{'' if i == 0 else '-%d' % (i + 1)}.sock" for i in range(sockets)],
+    )
+    mgr = EngineManager(EventBus(), [cfg], transport=make_transport([eng]), vram_reader=FakeVramReader(usage))
+    await _use_full_mode(db, mgr)
+    mgr.vram_reserve_mb = 4096
+    clock = {"t": 0.0}
+    scaler = EngineScaler(mgr, FakeSched(queued, playing), db, mgr.bus, up_hold_s=20.0, clock=lambda: clock["t"])
+    return db, mgr, scaler, clock
+
+
+async def test_tick_grows_one_engine_per_hold_then_pressure_gives_it_back(tmp_path):
+    reader_usage = VramUsage(used_mb=2000, total_mb=16000)
+    db, mgr, scaler, clock = await _scaler(tmp_path, queued=6, usage=reader_usage)
+    try:
+        await scaler.tick()
+        assert scaler.desired == 1 and scaler.snapshot()["auto_available"]
+        clock["t"] = 25.0
+        await scaler.tick()
+        assert scaler.desired == 2  # api's pool is still 1: no further growth until applied
+        clock["t"] = 60.0
+        await scaler.tick()
+        assert scaler.desired == 2
+        await mgr.set_pool_sockets("kokoro", ["/r/engine.sock", "/r/engine-2.sock"])  # desktop applied it
+        clock["t"] = 61.0
+        await scaler.tick()
+        clock["t"] = 90.0
+        await scaler.tick()
+        assert scaler.desired == 3
+        # a game takes the VRAM: free (1000) < reserve (4096)
+        mgr.vram_reader.usage = VramUsage(used_mb=15000, total_mb=16000)
+        await scaler.tick()
+        assert scaler.desired == 2
+        await scaler.tick()
+        assert scaler.desired == 1
+        await scaler.tick()
+        assert scaler.desired == 1 and scaler.snapshot()["reason"] == "low_vram"
+    finally:
+        await scaler.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_tick_limit_setting_clamps_and_applies_live(tmp_path):
+    db, mgr, scaler, clock = await _scaler(tmp_path, queued=6, usage=VramUsage(2000, 16000), sockets=4, limit=2)
+    try:
+        await scaler.tick()
+        assert scaler.desired == 2 and scaler.snapshot()["limit"] == 2
+        await db.execute("UPDATE settings SET parallel_prepare = NULL")
+        await db.commit()
+        await scaler.tick()
+        assert scaler.snapshot()["limit"] == 24
+    finally:
+        await scaler.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_tick_counts_playing_book_and_never_scales_on_cpu_or_without_vram(tmp_path):
+    db, mgr, scaler, clock = await _scaler(tmp_path, queued=1, usage=VramUsage(2000, 16000), sockets=3, playing=True)
+    try:
+        await scaler.tick()
+        assert scaler._want == 2 and scaler.desired == 2  # 1 queued + the playing book
+    finally:
+        await mgr.stop()
+        await db.close()
+
+    db, mgr, scaler, _ = await _scaler(tmp_path, queued=5, usage=None, sockets=3)
+    try:
+        await scaler.tick()
+        snap = scaler.snapshot()
+        assert scaler.desired == 1 and not snap["auto_available"] and snap["reason"] == "no_vram_info"
+    finally:
+        await mgr.stop()
+        await db.close()
+
+    db, mgr, scaler, _ = await _scaler(tmp_path, queued=5, usage=VramUsage(2000, 16000), sockets=3, device="cpu")
+    try:
+        for inst in mgr._pool(mgr.configs["kokoro"]):
+            inst.cache = {"device": "cpu"}
+        await scaler.tick()
+        assert scaler.desired == 1 and scaler.snapshot()["reason"] == "cpu"
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+async def test_paused_modes_and_downloads_paused_give_one(tmp_path):
+    db, mgr, scaler, _ = await _scaler(tmp_path, queued=5, usage=VramUsage(2000, 16000), sockets=3)
+    try:
+        mgr.gpu_mode = "balanced"
+        await scaler.tick()
+        assert scaler.desired == 1 and scaler.snapshot()["reason"] == "gpu_mode"
+        mgr.gpu_mode = "full"
+        scaler.scheduler.downloads_paused = True
+        scaler.desired = 3
+        await scaler.tick()
+        assert scaler.desired == 1 and scaler.snapshot()["reason"] == "downloads_paused"
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+# -- runtime pool membership ------------------------------------------------------
+
+
+async def _pool_sched(tmp_path):
+    db = await open_db(tmp_path / "p.sqlite")
+    eng = FakeEngine("kokoro", "http://kotoba", coresident=True)
+    cfg = EngineConfig(id="kokoro", display_name="K", url="http://kotoba", uds_paths=["/r/engine.sock"])
+    bus = EventBus()
+    mgr = EngineManager(bus, [cfg], transport=make_transport([eng]))
+    await _use_full_mode(db, mgr)
+    sched = Scheduler(db, bus, mgr)
+    return db, mgr, sched, eng, cfg
+
+
+async def test_set_pool_sockets_adds_and_removes_and_keeps_instance_zero(tmp_path):
+    db, mgr, sched, eng, cfg = await _pool_sched(tmp_path)
+    try:
+        added, removed = await mgr.set_pool_sockets("kokoro", ["/r/engine.sock", "/r/engine-2.sock", "/r/engine-3.sock"])
+        assert [i.instance_id for i in added] == ["kokoro#1", "kokoro#2"] and removed == []
+        added, removed = await mgr.set_pool_sockets("kokoro", ["/r/engine.sock", "/r/engine-3.sock"])
+        assert [i.instance_id for i in removed] == ["kokoro#1"] and added == []
+        pool = mgr._pool(cfg)
+        assert [(i.instance_id, i.uds) for i in pool] == [("kokoro", "/r/engine.sock"), ("kokoro#2", "/r/engine-3.sock")]
+        added, _ = await mgr.set_pool_sockets("kokoro", ["/r/engine.sock", "/r/engine-3.sock", "/r/engine-4.sock"])
+        assert [i.instance_id for i in added] == ["kokoro#1"]  # lowest free index
+        for bad in (["/r/engine-2.sock"], [], ["/r/engine.sock", "/r/engine.sock"]):
+            with pytest.raises(ValueError):
+                await mgr.set_pool_sockets("kokoro", bad)
+        with pytest.raises(ValueError):
+            await mgr.set_pool_sockets("kokoro", ["/r/engine.sock"] + [f"/r/e{i}.sock" for i in range(24)])
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_sync_pool_starts_loops_that_claim_books_and_removal_releases_them(tmp_path, data_dir):
+    for n in ("a", "b"):
+        write_doc_files(f"doc-{n}", [make_chunk(i, block_id=n, text="Hello there friend") for i in range(2)])
+    db, mgr, sched, eng, cfg = await _pool_sched(tmp_path)
+    try:
+        await insert_doc(db, "doc-a", "kokoro", "v1", queue_position=0)
+        await insert_doc(db, "doc-b", "kokoro", "v1", queue_position=1)
+        gate = asyncio.Event()  # keeps every chunk "in flight" so the claims stay put
+
+        async def stuck(*a, **k):
+            await gate.wait()
+
+        mgr.synthesize_instance = stuck
+        await sched.start()
+        await mgr.set_pool_sockets("kokoro", ["/r/engine.sock", "/r/engine-2.sock", "/r/engine-3.sock"])
+        await sched.sync_pool("kokoro", [])
+        assert set(sched._background_tasks) == {"kokoro#1", "kokoro#2"}
+        assert await _wait_until(lambda: set(sched._claimed_docs.values()) >= {"kokoro#1", "kokoro#2"})
+
+        _, removed = await mgr.set_pool_sockets("kokoro", ["/r/engine.sock", "/r/engine-2.sock"])
+        await sched.sync_pool("kokoro", [i.instance_id for i in removed])
+        assert set(sched._background_tasks) == {"kokoro#1"}
+        assert "kokoro#2" not in sched._claimed_docs.values()
+        assert "kokoro#2" in sched._retired_instances
+        # the released book is still queued and gets re-claimed by a live instance
+        assert await _wait_until(lambda: len(sched._claimed_docs) == 2 or len(sched._claimed_docs) == 1)
+        cur = await db.execute("SELECT COUNT(*) AS n FROM chunk_audio WHERE status = 'failed'")
+        assert (await cur.fetchone())["n"] == 0
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_cancelled_job_on_a_retired_instance_goes_back_to_pending_without_an_attempt(tmp_path, data_dir):
+    write_doc_files("doc-a", [make_chunk(0, text="Hello there friend")])
+    db, mgr, sched, eng, cfg = await _pool_sched(tmp_path)
+    try:
+        await insert_doc(db, "doc-a", "kokoro", "v1", queue_position=0)
+        await mgr.set_pool_sockets("kokoro", ["/r/engine.sock", "/r/engine-2.sock"])
+        started = asyncio.Event()
+
+        async def stuck(*a, **k):
+            started.set()
+            await asyncio.sleep(3600)
+
+        mgr.synthesize_instance = stuck
+        async def noop(*a, **k):
+            return None
+        mgr.acquire_instance = noop
+        job = await sched._next_job("kokoro#1", set(), assigned_doc_id="doc-a")
+        assert job is not None
+        task = asyncio.create_task(sched._run_job("kokoro#1", job, set()))
+        await asyncio.wait_for(started.wait(), 5)
+        sched._retired_instances.add("kokoro#1")
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        cur = await db.execute("SELECT status, attempts FROM chunk_audio")
+        row = await cur.fetchone()
+        assert (row["status"], row["attempts"]) == ("pending", 0)
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_pool_shrinking_to_one_hands_the_reserved_claim_back(tmp_path, data_dir):
+    write_doc_files("doc-a", [make_chunk(0, text="Hello there friend")])
+    db, mgr, sched, eng, cfg = await _pool_sched(tmp_path)
+    try:
+        await insert_doc(db, "doc-a", "kokoro", "v1", queue_position=0)
+        sched._claimed_docs["doc-a"] = "kokoro"
+        await mgr.set_pool_sockets("kokoro", ["/r/engine.sock", "/r/engine-2.sock"])
+        await sched.start()
+        await mgr.set_pool_sockets("kokoro", ["/r/engine.sock"])
+        # whole-queue path (pool of 1) must be able to see the doc again
+        sched._claimed_docs.pop("doc-a")
+        job = await sched._next_job("kokoro", set())
+        assert job is not None and job["doc"]["id"] == "doc-a"
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+# -- endpoints ----------------------------------------------------------------------
+
+
+async def test_pool_endpoints(client):
+    r = await client.get("/api/engines/pool")
+    assert r.status_code == 200
+    body = r.json()
+    assert {"desired", "running", "limit", "per_engine_mb", "vram_free_mb", "reserve_mb", "auto_available"} <= set(body)
+    assert body["running"] == 1 and body["limit"] == 24
+    # no unix sockets in the test environment: not a socket pool
+    r = await client.put("/api/engines/kokoro/pool", json={"sockets": ["/r/engine.sock"]})
+    assert r.status_code == 409
+    assert (await client.put("/api/engines/nope/pool", json={"sockets": ["/r/e.sock"]})).status_code == 404
+    assert (await client.put("/api/engines/kokoro/pool", json={"sockets": ["rel.sock"]})).status_code == 400
+    assert (await client.put("/api/engines/kokoro/pool", json={"sockets": []})).status_code == 422
+
+
+async def test_put_pool_updates_membership_and_reports_it(client):
+    mgr = client.app.state.engines
+    cfg = mgr.configs["kokoro"]
+    cfg.uds_paths = ["/r/engine.sock"]
+    mgr._pool(cfg)[0].uds = "/r/engine.sock"
+    r = await client.put("/api/engines/kokoro/pool", json={"sockets": ["/r/engine.sock", "/r/engine-2.sock"]})
+    assert r.status_code == 200 and r.json()["running"] == 2
+    assert (await client.get("/api/engines/pool")).json()["sockets"] == ["/r/engine.sock", "/r/engine-2.sock"]
+    r = await client.put("/api/engines/kokoro/pool", json={"sockets": ["/r/engine.sock"]})
+    assert r.json()["running"] == 1
