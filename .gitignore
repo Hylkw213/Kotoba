@@ -25,3 +25,6 @@ docs/architecture/.structurizr/
 .scratch/
 .claude/settings.local.json
 .claude/worktrees/
+.claude/skills/
+.agents/
+skills-lock.json
