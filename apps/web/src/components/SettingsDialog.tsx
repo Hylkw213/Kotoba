@@ -7,14 +7,14 @@ import { loadStoredScreenOverlay, storeScreenOverlay } from "../lib/screenOverla
 import { EngineVoicePicker } from "./EngineVoicePicker";
 import { VoiceManager } from "./VoiceManager";
 import { StorageAudioList } from "./StorageAudioList";
-import { GPU_MODE_OPTIONS } from "./gpuMode";
 import { MAX_PARALLEL_BOOKS, parseParallel, poolStatusLine } from "./enginePool";
 import { useEnginePool } from "../lib/useEnginePool";
 import { IconBook, IconChip, IconFolder, IconNavStats, IconTextCleanup, IconVoices } from "./icons";
 import { StatsTab } from "./StatsTab";
-import type { GpuMode, GpuStatus, SettingsUpdate } from "../api/types";
+import type { GpuStatus, SettingsUpdate } from "../api/types";
 import { formatSpeedValue, speedSteps } from "../player/constants";
 import { SKIP_INTERVAL_OPTIONS, skipBackS, skipForwardS } from "../player/skipIntervals";
+import { QUEUE_SPEED_STAT_OPTIONS, type QueueSpeedStat, loadQueueSpeedStat, storeQueueSpeedStat } from "../lib/queueSpeedStat";
 import "../settings.css";
 import { IconClose } from "./modalIcons";
 
@@ -29,6 +29,11 @@ const GPU_POLL_INTERVAL_MS = 3000;
  * never crash over it). */
 function engineLabel(engines: { id: string; display_name: string }[], id: string): string {
   return engines.find((e) => e.id === id)?.display_name ?? id;
+}
+
+/** "3.7 GB" for the video memory meter. */
+function formatGb(mb: number): string {
+  return `${(mb / 1024).toFixed(1)} GB`;
 }
 
 /** Speed options for the "Default speed" `<select>`: the full player range
@@ -106,11 +111,14 @@ function SettingItem({
   description,
   htmlFor,
   stacked = false,
+  status,
   children,
 }: {
   label: string;
   description?: string;
   htmlFor?: string;
+  /** A live line under the description (what the setting is doing now). */
+  status?: { id: string; text: string };
   /** Control goes under the text instead of beside it (wide controls). */
   stacked?: boolean;
   children?: React.ReactNode;
@@ -126,6 +134,11 @@ function SettingItem({
           <span className="settings-label">{label}</span>
         )}
         {description && <p className="settings-desc">{description}</p>}
+        {status && (
+          <p className="settings-status" id={status.id} role="status">
+            {status.text}
+          </p>
+        )}
       </div>
       {children && <div className="settings-item-control">{children}</div>}
     </div>
@@ -242,17 +255,10 @@ export function SettingsDialog({
   const [skipSaving, setSkipSaving] = useState(false);
   const [skipError, setSkipError] = useState<string | null>(null);
 
-  // GPU mode applies immediately on click (it's a live system switch, not
-  // a "new document" default like everything in `draft`/`handleSave`
-  // below) -- its own tiny saving/error state, independent of the rest of
-  // this dialog's Save button.
-  const [gpuSaving, setGpuSaving] = useState(false);
-  const [gpuError, setGpuError] = useState<string | null>(null);
-
   // `GET /api/gpu`'s live budget numbers (`EngineManager.vram_status`) --
   // polled only while this dialog is mounted, per the plan's "while open"
-  // brief; `vram_reserve_mb` is a second live switch, same shape as
-  // `gpu_mode`'s own saving/error state above, with its own local draft so
+  // brief; `vram_reserve_mb` is a live switch with its own saving/error
+  // state and its own local draft so
   // typing doesn't fight the poll's periodic `settings` refresh.
   const [parallelSaving, setParallelSaving] = useState(false);
   const [parallelDraft, setParallelDraft] = useState<string | null>(null);
@@ -277,6 +283,7 @@ export function SettingsDialog({
   // paths, so there's nothing to pick there).
   const desktop = getDesktopBridge();
   const [overlayOn, setOverlayOn] = useState(loadStoredScreenOverlay);
+  const [speedStat, setSpeedStat] = useState<QueueSpeedStat>(loadQueueSpeedStat);
 
   useEscapeToClose(onClose);
 
@@ -408,19 +415,6 @@ export function SettingsDialog({
       ? `${engine.display_name} · ${voice?.name ?? draft.voice_id}`
       : `${draft.engine_id} · ${draft.voice_id}`
     : "";
-
-  async function handleGpuModeChange(mode: GpuMode): Promise<void> {
-    if (!settings || settings.gpu_mode === mode || gpuSaving) return;
-    setGpuSaving(true);
-    setGpuError(null);
-    try {
-      await saveSettings({ gpu_mode: mode });
-    } catch (err) {
-      setGpuError(String(err));
-    } finally {
-      setGpuSaving(false);
-    }
-  }
 
   async function handleSkipCreditsChange(value: boolean): Promise<void> {
     if (creditsSaving) return;
@@ -602,50 +596,12 @@ export function SettingsDialog({
                   <p className="settings-loading">Loading…</p>
                 ) : (
                   <>
-                    <SettingsGroup title="GPU mode">
-                <div className="settings-gpu-modes" role="radiogroup" aria-label="GPU mode">
-                  {GPU_MODE_OPTIONS.map((opt) => (
-                    <label
-                      key={opt.value}
-                      className={`settings-gpu-mode${settings.gpu_mode === opt.value ? " selected" : ""}`}
-                    >
-                      <input
-                        type="radio"
-                        name="gpu-mode"
-                        value={opt.value}
-                        checked={settings.gpu_mode === opt.value}
-                        disabled={gpuSaving}
-                        onChange={() => void handleGpuModeChange(opt.value)}
-                      />
-                      <span className="settings-gpu-mode-label">{opt.label}</span>
-                      <span className="settings-gpu-mode-description">{opt.description}</span>
-                    </label>
-                  ))}
-                </div>
-                {gpuError && <div className="settings-error">{gpuError}</div>}
-
-                {engines.some((e) => e.loaded) && (
-                  <div className="settings-gpu-vram" aria-label="VRAM currently held">
-                    <span className="settings-gpu-vram-label">VRAM held:</span>
-                    {engines
-                      .filter((e) => e.loaded)
-                      .map((e) => (
-                        <span className="settings-gpu-vram-entry" key={e.id}>
-                          {e.display_name}
-                          {typeof e.vram_used_mb === "number"
-                            ? ` ${Math.round(e.vram_used_mb)} MB`
-                            : " —"}
-                        </span>
-                      ))}
-                  </div>
-                )}
-
-                    </SettingsGroup>
                     <SettingsGroup title="Preparing books" id="settings-preparing-books">
                       <SettingItem
                         label="Prepare up to"
                         description="Kotoba starts on another book whenever there's video memory to spare, and gives it back as soon as another app — a game, say — needs it."
                         htmlFor="settings-parallel-prepare"
+                        status={{ id: "settings-pool-status", text: poolStatusLine(pool) }}
                       >
                         <span className="settings-gpu-reserve-input-group">
                           <input
@@ -658,6 +614,7 @@ export function SettingsDialog({
                             placeholder="No limit"
                             aria-label="Prepare up to this many books at once"
                             aria-invalid={parallelInvalid}
+                            aria-describedby="settings-pool-status"
                             value={parallelDraft ?? ""}
                             disabled={parallelSaving}
                             onChange={(e) => {
@@ -675,12 +632,20 @@ export function SettingsDialog({
                         </span>
                       </SettingItem>
                       {parallelError && <div className="settings-error">{parallelError}</div>}
-                      <p className="settings-pool-status" id="settings-pool-status" role="status">
-                        {poolStatusLine(pool)}
-                      </p>
+                      <SettingItem
+                        label="Learn how many books fit"
+                        description="Remembers how many books held at once before, so Kotoba gets back there quickly. It keeps only that number and how much video memory other apps used, never which apps. Turning this off deletes it."
+                        htmlFor="settings-learn-pool"
+                      >
+                        <Switch
+                          id="settings-learn-pool"
+                          checked={settings.learn_pool_size ?? true}
+                          onChange={(v) => void saveSettings({ learn_pool_size: v })}
+                        />
+                      </SettingItem>
                   <SettingItem
-                    label="VRAM to keep free for other apps"
-                    description="Synthesis backs off when free video memory drops below this."
+                    label="Video memory to keep free"
+                    description="Kotoba backs off when free video memory drops below this, leaving room for other apps."
                     htmlFor="settings-vram-reserve"
                   >
                     <span className="settings-gpu-reserve-input-group">
@@ -707,6 +672,28 @@ export function SettingsDialog({
                     </span>
                   </SettingItem>
                   {reserveError && <div className="settings-error">{reserveError}</div>}
+                      <SettingItem
+                        label="Show speed"
+                        description="Shows how fast the book is being prepared on the Queue page."
+                        htmlFor="settings-queue-speed"
+                      >
+                        <select
+                          id="settings-queue-speed"
+                          className="settings-speed-select"
+                          value={speedStat}
+                          onChange={(e) => {
+                            const v = e.target.value as QueueSpeedStat;
+                            setSpeedStat(v);
+                            storeQueueSpeedStat(v);
+                          }}
+                        >
+                          {QUEUE_SPEED_STAT_OPTIONS.map((o) => (
+                            <option key={o.value} value={o.value}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                      </SettingItem>
                     </SettingsGroup>
                     <SettingsGroup title="Video memory">
                 {gpuStatus && !gpuStatus.available && (
@@ -716,47 +703,65 @@ export function SettingsDialog({
                   </p>
                 )}
 
-                {gpuStatus?.available && gpuStatus.total_mb && (
-                  <div className="settings-gpu-budget">
-                    <div
-                      className="settings-gpu-budget-bar"
-                      role="img"
-                      aria-label={`${Math.round(gpuStatus.used_mb ?? 0)} of ${Math.round(
-                        gpuStatus.total_mb,
-                      )} MB VRAM used, budget ${Math.round(gpuStatus.budget_mb ?? 0)} MB`}
-                    >
-                      {Object.entries(gpuStatus.engines).map(([id, mb]) => (
+                {gpuStatus?.available && gpuStatus.total_mb && (() => {
+                  const total = gpuStatus.total_mb;
+                  const kotobaMb = Object.values(gpuStatus.engines).reduce((a, b) => a + b, 0);
+                  const pct = (mb: number) => `${Math.min(100, Math.max(0, (mb / total) * 100))}%`;
+                  return (
+                    <div className="settings-gpu-budget">
+                      <div className="settings-gpu-budget-head">
+                        <span>
+                          {formatGb(gpuStatus.used_mb ?? 0)} of {formatGb(total)} in use
+                        </span>
+                        {gpuStatus.pressure && (
+                          <span className="settings-gpu-budget-pressure">Short on video memory</span>
+                        )}
+                      </div>
+                      <div
+                        className="settings-gpu-budget-bar"
+                        role="img"
+                        aria-label={`${Math.round(gpuStatus.used_mb ?? 0)} of ${Math.round(
+                          total,
+                        )} MB video memory in use; ${Math.round(gpuStatus.reserve_mb)} MB kept free`}
+                      >
+                        {Object.entries(gpuStatus.engines).map(([id, mb]) => (
+                          <span
+                            key={id}
+                            className="settings-gpu-budget-seg settings-gpu-budget-seg-engine"
+                            style={{ width: pct(mb) }}
+                            title={`${engineLabel(engines, id)}: ${Math.round(mb)} MB`}
+                          />
+                        ))}
+                        {gpuStatus.others_mb != null && gpuStatus.others_mb > 0 && (
+                          <span
+                            className="settings-gpu-budget-seg settings-gpu-budget-seg-others"
+                            style={{ width: pct(gpuStatus.others_mb) }}
+                            title={`Other apps: ${Math.round(gpuStatus.others_mb)} MB`}
+                          />
+                        )}
                         <span
-                          key={id}
-                          className="settings-gpu-budget-seg settings-gpu-budget-seg-engine"
-                          style={{ width: `${(mb / gpuStatus.total_mb!) * 100}%` }}
-                          title={`${engineLabel(engines, id)}: ${Math.round(mb)} MB`}
+                          className="settings-gpu-budget-reserve-marker"
+                          style={{ left: pct(total - gpuStatus.reserve_mb) }}
+                          title={`Kept free: ${gpuStatus.reserve_mb} MB`}
                         />
-                      ))}
-                      {gpuStatus.others_mb != null && gpuStatus.others_mb > 0 && (
-                        <span
-                          className="settings-gpu-budget-seg settings-gpu-budget-seg-others"
-                          style={{ width: `${(gpuStatus.others_mb / gpuStatus.total_mb) * 100}%` }}
-                          title={`Other apps: ${Math.round(gpuStatus.others_mb)} MB`}
-                        />
-                      )}
-                      <span
-                        className="settings-gpu-budget-reserve-marker"
-                        style={{
-                          left: `${((gpuStatus.total_mb - gpuStatus.reserve_mb) / gpuStatus.total_mb) * 100}%`,
-                        }}
-                        title={`Reserve: ${gpuStatus.reserve_mb} MB kept free`}
-                      />
+                      </div>
+                      <ul className="settings-gpu-budget-legend">
+                        <li>
+                          <span className="settings-gpu-swatch settings-gpu-swatch-engine" aria-hidden="true" />
+                          Kotoba <span className="settings-gpu-budget-num">{formatGb(kotobaMb)}</span>
+                        </li>
+                        <li>
+                          <span className="settings-gpu-swatch settings-gpu-swatch-others" aria-hidden="true" />
+                          Other apps <span className="settings-gpu-budget-num">{formatGb(gpuStatus.others_mb ?? 0)}</span>
+                        </li>
+                        <li>
+                          <span className="settings-gpu-swatch settings-gpu-swatch-reserve" aria-hidden="true" />
+                          Kept free <span className="settings-gpu-budget-num">{formatGb(gpuStatus.reserve_mb)}</span>
+                        </li>
+                      </ul>
                     </div>
-                    <div className="settings-gpu-budget-legend">
-                      {Math.round(gpuStatus.used_mb ?? 0)} / {Math.round(gpuStatus.budget_mb ?? 0)} MB
-                      budget ({Math.round(gpuStatus.total_mb)} MB total)
-                      {gpuStatus.pressure && (
-                        <span className="settings-gpu-budget-pressure"> — VRAM pressure</span>
-                      )}
-                    </div>
-                  </div>
-                )}
+                  );
+                })()}
                     </SettingsGroup>
                   </>
                 ))}

@@ -11,6 +11,9 @@ contextBridge.exposeInMainWorld("kotobaDesktop", {
   // Resolves to an absolute path, or null if the user cancelled (or the
   // main process rejected the choice -- see main.js's handler).
   pickFolder: (defaultPath) => ipcRenderer.invoke("kotoba:pick-folder", defaultPath),
+  // Opens the app's log folder in the system file manager (no path is
+  // passed; the main process knows the directory). Resolves "" or an error.
+  openLogFolder: () => ipcRenderer.invoke("kotoba:open-logs"),
   // {visible, text, title}; fire and forget, validated in the main process.
   setOverlay: (state) => ipcRenderer.send("kotoba:overlay", state),
   // The Phone panel: pairing, status, revoking, and "send to phone". The

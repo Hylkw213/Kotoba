@@ -79,7 +79,6 @@ function baseSettings(): Settings {
     default_skip_footnotes: false,
     default_skip_tables: false,
     default_skip_front_matter: true,
-    gpu_mode: "full",
     vram_reserve_mb: 4096,
     library_folder_path: null,
   };
@@ -330,62 +329,6 @@ describe("SettingsDialog", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("renders the three GPU mode options with the current one selected", async () => {
-    await act(async () => {
-      root.render(<SettingsDialog onClose={() => {}} />);
-    });
-    await selectCategory("Performance");
-
-    const radios = Array.from(
-      container.querySelectorAll<HTMLInputElement>('input[name="gpu-mode"]'),
-    );
-    expect(radios.map((r) => r.value)).toEqual(["full", "balanced", "paused"]);
-    expect(radios.find((r) => r.value === "full")?.checked).toBe(true);
-    expect(radios.find((r) => r.value === "balanced")?.checked).toBe(false);
-  });
-
-  it("clicking a GPU mode saves it immediately, independent of the Save button", async () => {
-    await act(async () => {
-      root.render(<SettingsDialog onClose={() => {}} />);
-    });
-    await selectCategory("Performance");
-
-    const balancedRadio = container.querySelector<HTMLInputElement>(
-      'input[name="gpu-mode"][value="balanced"]',
-    )!;
-    await act(async () => {
-      balancedRadio.click();
-      await Promise.resolve();
-    });
-
-    expect(state.saveSettings).toHaveBeenCalledWith({ gpu_mode: "balanced" });
-    // The dialog must NOT have closed and must not have touched the
-    // per-document-default draft fields (that's the separate Save button).
-    expect(container.querySelector(".modal-overlay")).toBeTruthy();
-  });
-
-  it("shows live VRAM for loaded engines", async () => {
-    state.engines = [{ ...kokoroEngine(), vram_used_mb: 812.4 }];
-    await act(async () => {
-      root.render(<SettingsDialog onClose={() => {}} />);
-    });
-    await selectCategory("Performance");
-
-    const vram = container.querySelector(".settings-gpu-vram");
-    expect(vram?.textContent).toContain("Kokoro");
-    expect(vram?.textContent).toContain("812 MB");
-  });
-
-  it("does not show a VRAM row when no engine is loaded", async () => {
-    state.engines = [{ ...kokoroEngine(), loaded: false, vram_used_mb: null }];
-    await act(async () => {
-      root.render(<SettingsDialog onClose={() => {}} />);
-    });
-    await selectCategory("Performance");
-
-    expect(container.querySelector(".settings-gpu-vram")).toBeFalsy();
-  });
-
   it("renders a budget bar with per-engine segments once GET /api/gpu resolves", async () => {
     getGpuStatus.mockImplementation(async () => ({
       available: true,
@@ -410,7 +353,7 @@ describe("SettingsDialog", () => {
     expect(bar?.querySelectorAll(".settings-gpu-budget-seg-engine")).toHaveLength(1);
     expect(bar?.querySelector(".settings-gpu-budget-seg-others")).toBeTruthy();
     expect(container.querySelector(".settings-gpu-budget-legend")?.textContent).toContain(
-      "5000 / 16000 MB",
+      "Other apps 3.9 GB",
     );
   });
 
@@ -435,7 +378,6 @@ describe("SettingsDialog", () => {
       root.render(<SettingsDialog onClose={() => {}} initialCategory="performance" scrollTo="settings-preparing-books" />);
       await Promise.resolve();
     });
-    expect(container.querySelector(".settings-gpu-modes")).toBeTruthy();
     expect(container.querySelector("#settings-preparing-books")).toBeTruthy();
     expect(scroll).toHaveBeenCalled();
   });
@@ -515,8 +457,15 @@ describe("SettingsDialog", () => {
       expect(status()).toBe("1 book at a time — not enough free video memory");
       await act(async () => sse.handlers["engines.pool"](pool({ running: 1, auto_available: false, reason: "cpu" })));
       expect(status()).toBe("1 book at a time on this computer");
-      await act(async () => sse.handlers["engines.pool"](pool({ running: 1, auto_available: false, reason: "gpu_mode" })));
-      expect(status()).toBe("Only in Full GPU mode");
+    });
+
+    it("has a learn-pool-size switch, on by default, that saves immediately", async () => {
+      await open();
+      const sw = container.querySelector<HTMLInputElement>("#settings-learn-pool")!;
+      expect(sw.checked).toBe(true);
+      expect(container.textContent).toContain("never which apps");
+      await act(async () => sw.click());
+      expect(state.saveSettings).toHaveBeenCalledWith({ learn_pool_size: false });
     });
   });
 
@@ -781,7 +730,6 @@ describe("SettingsDialog", () => {
     await selectCategory("Reading defaults");
     expect(container.querySelector(".settings-pane-title")?.textContent).toBe("Reading defaults");
     expect(container.querySelector("#settings-default-speed")).toBeTruthy();
-    expect(container.querySelector('input[name="gpu-mode"]')).toBeNull();
 
     // Reopening in the same session lands on the last-opened category.
     await act(async () => {

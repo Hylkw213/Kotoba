@@ -63,29 +63,14 @@ function openDoc(docId: string): void {
 /** Top-of-panel status line: paused (and why), or the overall "N books · M
  * chunks left · ~ETA" summary, plus a note when a playing document is
  * jumping the queue. */
-function GlobalStateLine({
-  generation,
-  onOpenSettings,
-}: {
-  generation: GenerationState;
-  onOpenSettings: () => void;
-}) {
+function GlobalStateLine({ generation }: { generation: GenerationState }) {
   if (generation.paused) {
+    // vram_pressure: the governor paused synthesis on its own -- there's
+    // nothing to click here, it clears itself once the other app's VRAM use
+    // drops (see `GpuStatus.pressure`).
     return (
       <div className="generation-status generation-status-paused">
-        {generation.gpu_mode === "paused" ? (
-          <>
-            <span>Generation paused.</span>
-            <button type="button" className="library-tab-open-settings" onClick={onOpenSettings}>
-              Open Settings
-            </button>
-          </>
-        ) : (
-          // vram_pressure: the governor paused synthesis on its own, not the
-          // user -- there's nothing to click here, it clears itself once the
-          // other app's VRAM use drops (see `GpuStatus.pressure`).
-          <span>Generation paused -- another app is using the GPU; it resumes automatically.</span>
-        )}
+        <span>Generation paused -- another app is using the GPU; it resumes automatically.</span>
       </div>
     );
   }
@@ -395,12 +380,8 @@ function GeneratedBooksSection({
  * state, the book being generated right now with its %, the rest of the
  * queue in order with reorder/remove controls, and chunk counts/ETAs that
  * always agree with the library card and Reader (same `synthesis_summary`
- * numbers underneath, see `api/types.ts`'s `GenerationItem`).
- *
- * `onOpenSettings` mirrors `LibraryTab`'s prop of the same name -- the
- * "explicitly paused" state's only actionable control is "go change
- * `gpu_mode` in Settings". */
-export function GenerationPanel({ onOpenSettings }: { onOpenSettings: () => void }) {
+ * numbers underneath, see `api/types.ts`'s `GenerationItem`). */
+export function GenerationPanel() {
   const generation = useReaderStore((s) => s.generation);
   const refreshGeneration = useReaderStore((s) => s.refreshGeneration);
   const enqueueGeneration = useReaderStore((s) => s.enqueueGeneration);
@@ -458,7 +439,7 @@ export function GenerationPanel({ onOpenSettings }: { onOpenSettings: () => void
 
   return (
     <div className="generation-panel">
-      <GlobalStateLine generation={generation} onOpenSettings={onOpenSettings} />
+      <GlobalStateLine generation={generation} />
       {(activeItem || generation.playing_item) && (
         <h3 className="generation-heading">Now making audio</h3>
       )}

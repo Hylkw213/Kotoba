@@ -411,6 +411,8 @@ async function start() {
         dataDir: paths.dataDir,
         modelsDir: paths.modelsDir,
         staticDir: paths.staticDir,
+        logDir: paths.logDir,
+        appVersion: app.getVersion(),
         homeDir: os.homedir(),
         token: TOKEN,
         baseEnv: childBaseEnv(),
@@ -618,6 +620,19 @@ ipcMain.handle("kotoba:pick-folder", async (event, defaultPath) => {
   }
   return chosen;
 });
+
+// Queue -> "Couldn't finish" details -> "Open log folder": always the fixed
+// log directory, never a renderer-supplied path (src/openlogs.js).
+ipcMain.handle("kotoba:open-logs", (event) =>
+  require("./src/openlogs").openLogFolder({
+    senderUrl: event.sender.getURL(),
+    appUrl: APP_URL,
+    logDir: pathsMod.logDir({ env: process.env, homeDir: os.homedir() }),
+    isAppUrl: securityMod.isAppUrl,
+    openPath: (p) => shell.openPath(p),
+    mkdir: (p) => fs.mkdirSync(p, { recursive: true }),
+  }),
+);
 
 // Phone companion (ADR 0032): window.kotobaDesktop.phone in app-preload.js.
 // The service runs for the app's lifetime from the moment the api socket is

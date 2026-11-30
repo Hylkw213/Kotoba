@@ -2,7 +2,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GenerationItem, GenerationState } from "../api/types";
-import { QueueTab, formatEta, formatPrepared, formatSpan } from "./QueueTab";
+import { storeQueueSpeedStat } from "../lib/queueSpeedStat";
+import { QueueTab, formatAudioPerMinute, formatEta, formatPrepared, formatSpan } from "./QueueTab";
 
 const h = vi.hoisted(() => ({
   enqueueBatch: vi.fn(),
@@ -11,6 +12,7 @@ const h = vi.hoisted(() => ({
   setPaused: vi.fn(),
   retry: vi.fn(),
   durations: vi.fn(),
+  failures: vi.fn(),
   handlers: {} as Record<string, () => void>,
   state: {} as Record<string, unknown>,
 }));
@@ -18,6 +20,8 @@ const h = vi.hoisted(() => ({
 vi.mock("../api/client", () => ({
   docCoverUrl: (id: string) => `/api/docs/${id}/cover`,
   getChunkDurations: (...a: unknown[]) => h.durations(...a),
+  getSynthesisFailures: (...a: unknown[]) => h.failures(...a),
+  getLogsLocation: () => Promise.resolve({ dir: "/logs", files: ["api.log"], version: "1.2.3" }),
 }));
 vi.mock("../api/sse", () => ({
   globalEventsUrl: () => "/api/events",
@@ -91,6 +95,9 @@ describe("QueueTab", () => {
       saveSettings: vi.fn().mockResolvedValue(undefined),
     };
     h.durations.mockReset().mockRejectedValue(new Error("none"));
+    h.failures.mockReset().mockResolvedValue([
+      { chunk_id: "c7", index: 6, chapter_title: "Chapter 2", text: "Some text that broke.", error: "RuntimeError: boom", attempts: 5, updated_at: "2026-11-30T10:00:00+00:00" },
+    ]);
     window.localStorage.clear();
     onSelect.mockClear();
     onChooseBooks.mockClear();
@@ -152,7 +159,8 @@ describe("QueueTab", () => {
     expect(hero.textContent).toContain("Time left");
     expect(hero.textContent).toContain("12 min");
     expect(hero.textContent).toContain("38 of 100 parts");
-    expect(hero.querySelector(".dl-hero-bg")!.getAttribute("src")).toBe("/api/docs/g1/cover?v=3");
+    // A neutral surface from the theme: no cover-derived colour.
+    expect(hero.querySelector(".dl-hero-bg")).toBeNull();
     expect(sections()).toEqual(["Up next 2"]);
     const rows = [...container.querySelectorAll(".dl-row")].map((r) => r.querySelector(".dl-title")!.textContent);
     expect(rows).toEqual(["Waiting A", "Waiting B"]);
@@ -161,7 +169,7 @@ describe("QueueTab", () => {
     expect(container.textContent).not.toContain("Needs attention");
   });
 
-  it("lists the other books being prepared under the banner, each with its own progress", async () => {
+  it("puts several books being prepared in one banner, totals on top and a row per book", async () => {
     setGen(
       gen([
         item({ doc_id: "g1", title: "First", position: 0, state: "generating", fraction: 0.5, eta_s: 600, ready: 50, total: 100 }),
@@ -171,18 +179,43 @@ describe("QueueTab", () => {
       ]),
     );
     await mount();
-    expect(container.querySelector(".dl-hero")!.getAttribute("data-doc-id")).toBe("g1");
-    expect(sections()).toEqual(["Preparing 2", "Up next 1"]);
-    const preparing = container.querySelector('section[aria-label="Preparing"]')!;
-    const rows = [...preparing.querySelectorAll(".dl-row")];
-    expect(rows.map((r) => r.querySelector(".dl-title")!.textContent)).toEqual(["Second", "Third"]);
-    expect(rows[0].querySelector("progress")!.getAttribute("value")).toBe("25");
-    expect(rows[0].textContent).toContain("25%");
-    expect(rows[0].textContent).toContain("30 min left");
-    expect(rows[1].textContent).toContain("10%");
-    expect(rows[1].textContent).not.toContain("left");
+    // No one book owns the banner: it sums up all three and holds their rows.
+    const hero = container.querySelector(".dl-hero")!;
+    expect(hero.getAttribute("data-doc-id")).toBeNull();
+    expect(hero.querySelector(".dl-hero-title")!.textContent).toBe("Preparing 3");
+    // No combined bar or group total: the set of books changes as each one
+    // finishes, so a total over it would jump backwards. Rows carry the bars.
+    const head = hero.querySelector(".dl-group-head")!;
+    expect(head.querySelector("progress")).toBeNull();
+    expect(head.textContent).not.toMatch(/parts|Time left|Prepared|done in|%/);
+    expect(hero.querySelectorAll("progress")).toHaveLength(3);
+    expect(sections()).toEqual(["Up next 1"]);
+    const rows = [...hero.querySelectorAll(".dl-hero-list .dl-row")];
+    expect(rows.map((r) => r.querySelector(".dl-title")!.textContent)).toEqual(["First", "Second", "Third"]);
+    expect(rows[1].querySelector("progress")!.getAttribute("value")).toBe("25");
+    expect(rows[1].textContent).toContain("25%");
+    expect(rows[1].textContent).toContain("30 min left");
+    expect(rows[2].textContent).toContain("10%");
+    expect(rows[2].textContent).not.toContain("left");
+    expect(rows.every((r) => r.querySelector('[aria-label^="More actions"]'))).toBe(true);
     const upNext = container.querySelector('section[aria-label="Up next"]')!;
     expect([...upNext.querySelectorAll(".dl-title")].map((e) => e.textContent)).toEqual(["Waiting"]);
+  });
+
+  it("says when a group of books is held, without a combined bar", async () => {
+    setGen(
+      gen(
+        [
+          item({ doc_id: "g1", title: "A", position: 0, state: "generating" }),
+          item({ doc_id: "g2", title: "B", position: 1, state: "generating" }),
+        ],
+        { downloads_paused: true },
+      ),
+    );
+    await mount();
+    const head = container.querySelector(".dl-group-head")!;
+    expect(head.querySelector(".dl-hero-title")!.textContent).toBe("Paused 2");
+    expect(head.querySelector("progress")).toBeNull();
   });
 
   it("shows '3 at once' in the toolbar only when several books are prepared", async () => {
@@ -201,7 +234,7 @@ describe("QueueTab", () => {
     expect(container.querySelector('section[aria-label="Preparing"]')).toBeNull();
   });
 
-  it("the cog opens queue settings, on the banner or (empty queue) in the toolbar", async () => {
+  it("the cog opens queue settings from the toolbar, never from the banner", async () => {
     const open = vi.fn();
     const mountWith = async () => {
       await act(async () => {
@@ -210,14 +243,29 @@ describe("QueueTab", () => {
     };
     setGen(gen([item({ doc_id: "g1", state: "generating" })]));
     await mountWith();
-    const inHero = container.querySelector<HTMLButtonElement>('.dl-hero [aria-label="Queue settings"]')!;
-    await act(async () => inHero.click());
+    expect(container.querySelector('.dl-hero [aria-label="Queue settings"]')).toBeNull();
+    await act(async () => container.querySelector<HTMLButtonElement>('.dl-toolbar [aria-label="Queue settings"]')!.click());
     expect(open).toHaveBeenCalledTimes(1);
     setGen(gen([]));
     await mountWith();
-    expect(container.querySelector(".dl-hero")).toBeNull();
     await act(async () => container.querySelector<HTMLButtonElement>('.dl-toolbar [aria-label="Queue settings"]')!.click());
     expect(open).toHaveBeenCalledTimes(2);
+  });
+
+  it("puts the tools in the page header when given one", async () => {
+    setGen(gen([]));
+    await act(async () => {
+      root.render(
+        <QueueTab
+          currentDocId={null}
+          onSelect={onSelect}
+          onOpenQueueSettings={() => {}}
+          header={(tools) => <header className="test-header">{tools}</header>}
+        />,
+      );
+    });
+    expect(container.querySelector(".test-header [aria-label=\"Queue settings\"]")).not.toBeNull();
+    expect(container.querySelector(".dl-toolbar")).toBeNull();
   });
 
   it("derives prepared audio length and speed from the chunk durations", async () => {
@@ -233,8 +281,25 @@ describe("QueueTab", () => {
     });
     const hero = container.querySelector(".dl-hero")!;
     expect(hero.textContent).toContain("3 min of 10 min");
-    expect(hero.textContent).toContain("Speed");
-    expect(hero.textContent).toContain("3.0\u00d7 real time");
+    expect(hero.textContent).not.toContain("per minute");
+    expect(hero.textContent).not.toContain("real time");
+
+    for (const [stat, text] of [
+      ["audio", "Audio per minute3.0 min"],
+      ["realtime", "3.0\u00d7 real time"],
+      ["parts", "Parts per minute3.0"],
+    ] as const) {
+      await act(async () => storeQueueSpeedStat(stat));
+      expect(hero.textContent).toContain(text);
+    }
+    await act(async () => storeQueueSpeedStat("off"));
+  });
+
+  it("scales audio per minute like a download rate", () => {
+    expect(formatAudioPerMinute(0.5)).toBe("30 s");
+    expect(formatAudioPerMinute(3)).toBe("3.0 min");
+    expect(formatAudioPerMinute(26.1)).toBe("26 min");
+    expect(formatAudioPerMinute(90)).toBe("1.5 h");
   });
 
   it("pauses and resumes from the banner button", async () => {
@@ -349,34 +414,63 @@ describe("QueueTab", () => {
     expect(container.querySelector('[role="status"]')!.textContent).toBe("");
   });
 
+  describe("Couldn't finish", () => {
+    const stuck = () =>
+      item({ doc_id: "f1", title: "The Cauldron", position: 1, state: "failed", failed: 3, ready: 97, total: 100, fraction: 0.97, remaining: 3 });
+
+    it("lists failed books in their own section after Up next, outside banner and lists", async () => {
+      setGen(gen([item({ doc_id: "g1", title: "Active", position: 0, state: "generating", fraction: 0.5 }), stuck()]));
+      await mount();
+      expect(sections()).toEqual(["Up next 0", "Couldn't finish 1"]);
+      expect(container.querySelector(".dl-hero")!.textContent).toContain("Active");
+      expect(container.querySelector(".dl-hero")!.textContent).not.toContain("The Cauldron");
+      const row = container.querySelector('[data-doc-id="f1"]')!;
+      expect(row.closest('[aria-label="Couldn\'t finish"]')).not.toBeNull();
+      expect(row.textContent).toContain("3 parts couldn't be prepared · 97% prepared");
+      expect(container.querySelector(".dl-summary")!.textContent).toContain("1 in the queue");
+    });
+
+    it("never takes the banner when it is the only queued book, and is not the empty state", async () => {
+      setGen(gen([stuck()]));
+      await mount();
+      expect(container.querySelector(".dl-hero")).toBeNull();
+      expect(sections()).toEqual(["Couldn't finish 1"]);
+      expect(container.textContent).not.toContain("Nothing in the queue");
+    });
+
+    it("Retry, Listen anyway and Remove from queue act on the book", async () => {
+      setGen(gen([stuck()]));
+      await mount();
+      const row = container.querySelector<HTMLElement>('[data-doc-id="f1"]')!;
+      const inRow = (t: string) => [...row.querySelectorAll("button")].find((b) => b.textContent === t)!;
+      await act(async () => inRow("Retry").click());
+      expect(h.retry).toHaveBeenCalledWith("f1");
+      await act(async () => inRow("Listen anyway").click());
+      expect(onSelect).toHaveBeenCalledWith("f1");
+      await openMenu("The Cauldron");
+      await act(async () => menuItem("Remove from queue").click());
+      expect(h.dequeue).toHaveBeenCalledWith("f1");
+    });
+
+    it("Details opens the failed-parts dialog and Escape closes it", async () => {
+      setGen(gen([stuck()]));
+      await mount();
+      await act(async () => btn("Details").click());
+      const dialog = document.querySelector('[role="dialog"]')!;
+      expect(dialog.textContent).toContain("Chapter 2, part 7");
+      expect(dialog.textContent).toContain("RuntimeError: boom");
+      expect(dialog.textContent).toContain("5 attempts");
+      await act(async () => {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      });
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+    });
+  });
+
   it("formats eta", () => {
     expect(formatEta(20)).toBe("less than a minute left");
     expect(formatEta(65 * 60)).toBe("1 h 5 min left");
     expect(formatEta(null)).toBeNull();
-  });
-
-  it("holds the first up-next book in the banner in Balanced mode and offers Full mode", async () => {
-    setGen(gen([item({ doc_id: "g1" })], { gpu_mode: "balanced" } as Partial<GenerationState>));
-    await mount();
-    expect(container.querySelector(".dl-hero-state")!.textContent).toBe("Waiting for Full GPU mode");
-    expect(container.textContent).toContain("Balanced mode prepares just what you\u2019re playing.");
-    await act(async () => btn("Use Full mode").click());
-    expect(h.state.saveSettings).toHaveBeenCalledWith({ gpu_mode: "full" });
-    expect(h.state.refreshGeneration).toHaveBeenCalled();
-  });
-
-  it("shows no balanced notice in Full mode, while generating, or when paused in settings", async () => {
-    const notice = "Waiting for Full GPU mode";
-    setGen(gen([item({})], { gpu_mode: "full" } as Partial<GenerationState>));
-    await mount();
-    expect(container.textContent).not.toContain(notice);
-    setGen(gen([item({ state: "generating" })], { gpu_mode: "balanced" } as Partial<GenerationState>));
-    await mount();
-    expect(container.textContent).not.toContain(notice);
-    setGen(gen([item({})], { gpu_mode: "balanced", paused: true } as Partial<GenerationState>));
-    await mount();
-    expect(container.textContent).not.toContain(notice);
-    expect(container.textContent).toContain("Preparing is paused in Settings.");
   });
 
   it("lists Completed most recent first, Listen opens the book, Clear all hides them", async () => {
@@ -391,7 +485,8 @@ describe("QueueTab", () => {
     expect(sections()).toEqual(["Completed 2"]);
     expect([...container.querySelectorAll(".dl-row .dl-title")].map((e) => e.textContent)).toEqual(["New", "Old"]);
     expect(container.querySelector(".dl-prepared")!.textContent).toMatch(/^Prepared today \d\d:\d\d$/);
-    await act(async () => btn("Listen").click());
+    expect(btn("Listen")).toBeUndefined(); // the book itself opens it
+    await act(async () => btn("New").click());
     expect(onSelect).toHaveBeenCalledWith("c2");
     await act(async () => btn("Clear all").click());
     expect(container.textContent).not.toContain("Completed");

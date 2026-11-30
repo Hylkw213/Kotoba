@@ -65,7 +65,7 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
                     audioRouter = component "Audio API" "Serves a chunk's .opus/.webm/.json, accepts priority synthesis requests, pauses/resumes the playing mark." "FastAPI router"
                     enginesRouter = component "Engines & GPU API" "Engine catalog with live status, load/unload, voice preview, GET /api/gpu (the governor's live numbers)." "FastAPI router"
                     exportsRouter = component "Exports API" "Starts, lists, cancels and deletes M4B/MP3 exports; job polling." "FastAPI router"
-                    settingsRouter = component "Settings API" "App-level defaults for new documents, plus the live gpu_mode and VRAM reserve switches." "FastAPI router"
+                    settingsRouter = component "Settings API" "App-level defaults for new documents, plus live switches such as the VRAM reserve and Pause all downloads." "FastAPI router"
                     libraryRouter = component "Library API" "Folder sync and the Generate-all / Stop-all batch toggle." "FastAPI router"
                     generationRouter = component "Generation Queue API" "Read, enqueue, dequeue and reorder the explicit background-generation queue." "FastAPI router"
                     eventsRouter = component "Events API (SSE)" "GET /api/events and GET /api/docs/{id}/events -- text/event-stream with a keepalive comment every 15s." "FastAPI router"
@@ -74,7 +74,7 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
 
                 group "Orchestration" {
                     scheduler = component "Synthesis Scheduler" "One asyncio task per engine-pool INSTANCE, pulling from a queue DERIVED every tick from documents + chunk_audio + the on-disk cache -- never persisted, so nothing is lost or corrupted on restart. Tiers: priority requests, forward-fill from the reading position, exports, then queued books by queue_position." "Python / asyncio"
-                    engineManager = component "Engine Manager" "The API's client to the engine contract, plus GPU arbitration under one lock: polls health/info/voices every 10s, unloads other non-coresident engines before a load, retries transient synthesis failures, owns gpu_mode, and runs the VRAM governor (admission control + LRU pressure shedding)." "Python / httpx"
+                    engineManager = component "Engine Manager" "The API's client to the engine contract, plus GPU arbitration under one lock: polls health/info/voices every 10s, unloads other non-coresident engines before a load, retries transient synthesis failures, unloads idle engines, and runs the VRAM governor (admission control + LRU pressure shedding)." "Python / httpx"
                     vramReader = component "VRAM Reader" "Reads whole-card VRAM from host sysfs (/sys/class/drm/card*/device/mem_info_vram_*) -- so the governor sees the compositor and any game on the card, not just this app's engines. Returns None and disables the governor where that sysfs isn't readable." "Python"
                     generationQueue = component "Generation Queue" "The one owner of documents.queue_position, maintaining the invariant background_synthesis=1 <=> queue_position IS NOT NULL. Replaced an implicit, racy most-recently-touched order." "Python"
                     eventBus = component "Event Bus" "In-process pub/sub fanned out to per-subscriber asyncio queues on a doc:<id> or global topic; the only path from a background task to a connected browser." "Python / asyncio"
@@ -181,7 +181,7 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
         kotoba.spa -> kotoba.api.spaHost "Loads the bundle from" "HTTPS"
         kotoba.spa.apiClient -> kotoba.api.documentsRouter "Uploads and edits documents" "JSON/HTTPS"
         kotoba.spa.apiClient -> kotoba.api.enginesRouter "Reads engine status, previews voices" "JSON/HTTPS"
-        kotoba.spa.apiClient -> kotoba.api.settingsRouter "Reads and writes defaults and gpu_mode" "JSON/HTTPS"
+        kotoba.spa.apiClient -> kotoba.api.settingsRouter "Reads and writes defaults and live switches" "JSON/HTTPS"
         kotoba.spa.apiClient -> kotoba.api.generationRouter "Enqueues and reorders books" "JSON/HTTPS"
         kotoba.spa.apiClient -> kotoba.api.exportsRouter "Starts and polls exports" "JSON/HTTPS"
         kotoba.spa.apiClient -> kotoba.api.libraryRouter "Triggers a folder sync" "JSON/HTTPS"

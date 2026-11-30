@@ -6,6 +6,8 @@
   --bg-sidebar: #f5f5f7;
   --bg-player: #fafafa;
   --bg-raised: #ffffff;
+  /* Queue banner: one step off the page, like the sidebar. */
+  --bg-banner: #f5f5f7;
   --bg-selected: #e8e8ed;
   --border: #e5e5ea;
   --text: #1d1d1f;
@@ -36,6 +38,7 @@
     --bg-sidebar: #2a2a2a;
     --bg-player: #181818;
     --bg-raised: #2c2c2e;
+    --bg-banner: #2a2a2c;
     --bg-selected: #3a3a3c;
     --border: #3a3a3c;
     --text: #f5f5f7;
@@ -277,22 +280,9 @@ body.is-resizing * {
   background: var(--badge-failed);
 }
 
-/* gpu_mode="paused" notice (StatusBanner.tsx) — "dismissible-but-sticky":
- * distinguished from the plain engine-status entries above with an accent
- * left border so it reads as an active user choice, not a transient
- * error. */
-.gpu-paused-notice {
-  padding-left: 0.5rem;
-  border-left: 2px solid var(--accent);
-  /* Text below can span multiple lines (see .gpu-paused-text) — align the
-   * Resume/dismiss buttons to the top of it rather than the vertical
-   * center of the whole (potentially multi-line) notice. */
-  align-items: flex-start;
-}
-
 /* Unlike the per-engine .status-banner-text (deliberately truncated to one
  * line — full text lives in that span's `title`), this is a short,
- * important sentence next to the Resume button with no `title` fallback:
+ * important sentence with no `title` fallback:
  * it must always be fully readable, so let it wrap instead of ellipsizing. */
 .gpu-paused-text {
   overflow: visible;
@@ -301,33 +291,12 @@ body.is-resizing * {
   max-width: none;
 }
 
-.gpu-paused-resume {
-  flex-shrink: 0;
-  padding: 0.1rem 0.5rem;
-  border-radius: 999px;
-  border: 1px solid var(--accent);
-  background: none;
-  color: var(--accent);
-  font-size: 0.75rem;
-  cursor: pointer;
-}
-
-.gpu-paused-resume:hover {
-  background: var(--accent);
-  color: var(--accent-contrast);
-}
-
-.gpu-paused-resume:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
 /* VRAM-pressure notice (StatusBanner.tsx, `GET /api/gpu`'s `pressure`
- * flag) — same "dismissible-but-sticky" shape as .gpu-paused-notice, but
+ * flag) — "dismissible-but-sticky", with
  * an amber accent (not the calm --accent brown, not full --danger red):
  * it's the governor reacting to something outside the app (another
- * process grabbing VRAM), self-clearing once that resolves, not a user
- * choice or a hard failure. */
+ * process grabbing VRAM), self-clearing once that resolves, not a hard
+ * failure. */
 .gpu-pressure-notice {
   padding-left: 0.5rem;
   border-left: 2px solid var(--badge-extracting);
@@ -1875,8 +1844,9 @@ body.is-resizing * {
   margin: 0 0 8px;
 }
 
+/* The summary sits right under the page title, above the banner. */
 .dl-summary {
-  margin: 0;
+  margin: -16px 0 0;
   font-size: 13px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
@@ -1927,6 +1897,10 @@ body.is-resizing * {
   margin-top: 28px;
 }
 
+.dl-page > .dl-section:first-child {
+  margin-top: 0;
+}
+
 .dl-section-head {
   display: flex;
   align-items: center;
@@ -1969,12 +1943,17 @@ body.is-resizing * {
   list-style: none;
 }
 
+/* One row grid for every Queue list, inside the banner and out: a 16px
+ * content inset, a 40px cover, the title column, a trailing column (bar,
+ * position, date, actions) and the 32px menu column, so covers, titles and
+ * right edges line up from the banner down to Completed. */
 .dl-row {
+  --row-inset: 16px;
   display: flex;
   align-items: center;
   gap: 16px;
-  min-height: 72px;
-  padding: 10px 4px;
+  min-height: 80px;
+  padding: 10px var(--row-inset);
   border-radius: 8px;
 }
 
@@ -1983,8 +1962,12 @@ body.is-resizing * {
 }
 
 .dl-cover {
-  flex: 0 0 48px;
-  width: 48px;
+  flex: 0 0 40px;
+  width: 40px;
+}
+
+.dl-menu-spacer {
+  flex: 0 0 32px;
 }
 
 .dl-cover .library-item-cover,
@@ -2060,22 +2043,21 @@ body.is-resizing * {
 .dl-preparing-progress {
   flex: 0 0 220px;
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  align-items: center;
+  gap: 12px;
 }
 
-.dl-preparing-stats {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 12px;
+.dl-preparing-pct {
+  flex: 0 0 4ch;
+  text-align: right;
+  font-size: 13px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 
 @media (max-width: 640px) {
   .dl-preparing-progress {
-    flex-basis: 120px;
+    flex-basis: 128px;
   }
 }
 
@@ -2109,10 +2091,6 @@ body.is-resizing * {
   color: var(--text-muted);
 }
 
-.dl-listen {
-  flex: none;
-}
-
 /* ---- Banner: the book being prepared ---- */
 
 .dl-hero {
@@ -2124,60 +2102,13 @@ body.is-resizing * {
   gap: 14px;
   min-height: 170px;
   margin-top: 12px;
-  padding: 20px 24px 18px;
+  padding: 16px;
   border-radius: 12px;
-  background: var(--bg-raised);
-  box-shadow: 0 0 0 1px var(--border);
+  /* Elevation is the fill step alone: no border, no shadow. The covers
+   * inside are the only colour. */
+  background: var(--bg-banner);
   color: var(--hero-fg);
   isolation: isolate;
-}
-
-.dl-hero.has-cover {
-  --hero-fg: #f5f5f7;
-  --hero-fg-muted: rgba(245, 245, 247, 0.72);
-  background: #1e1e1e;
-  box-shadow: none;
-}
-
-/* The cover, blurred and darkened, is the band's only colour. */
-.dl-hero-bgwrap {
-  position: absolute;
-  inset: 0;
-  z-index: -2;
-  border-radius: inherit;
-  overflow: hidden;
-}
-
-.dl-hero-bg {
-  position: absolute;
-  inset: -40px;
-  width: calc(100% + 80px);
-  height: calc(100% + 80px);
-  object-fit: cover;
-  filter: blur(32px) saturate(0.9) brightness(0.5);
-}
-
-.dl-hero.has-cover::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  background: rgba(20, 20, 20, 0.42);
-}
-
-@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  .dl-hero-bgwrap,
-  .dl-hero.has-cover::after {
-    display: none;
-  }
-
-  .dl-hero.has-cover {
-    --hero-fg: var(--text);
-    --hero-fg-muted: var(--text-muted);
-    background: var(--bg-raised);
-    box-shadow: 0 0 0 1px var(--border);
-  }
 }
 
 .dl-hero-main {
@@ -2197,6 +2128,120 @@ body.is-resizing * {
   aspect-ratio: 2 / 3;
   border-radius: 3px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+}
+
+/* Several books at once: a one-line header, then each book on the shared
+ * row grid. The card's 8px inset plus the rows' 8px puts covers, titles and
+ * the menu column exactly where the Up next rows below have them, and keeps
+ * a row's hover inside the card with an even margin. */
+.dl-hero-group {
+  gap: 4px;
+  min-height: 0;
+  padding: 8px;
+}
+
+.dl-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px 24px;
+  min-height: 48px;
+  /* Content edge on the rows' 16px; the pause button lines up with the
+   * menu column's 32px. */
+  padding: 8px 8px 0;
+}
+
+.dl-group-heading {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+}
+
+/* Same level as the "Up next" and "Completed" headings below the card. */
+.dl-hero-title.dl-hero-group-title {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.dl-group-head .dl-stats {
+  padding-top: 0;
+}
+
+.dl-group-head .dl-stat {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.dl-group-head .dl-stat-label {
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.dl-group-head .dl-stat-value {
+  margin-top: 0;
+  font-size: 13px;
+}
+
+.dl-group-head .dl-hero-pause {
+  flex: none;
+}
+
+.dl-hero-reason.dl-group-held {
+  flex-basis: 100%;
+  margin-top: 0;
+}
+
+.dl-hero-group-title .dl-count {
+  margin-left: 2px;
+}
+
+
+.dl-hero-list .dl-row {
+  --row-inset: 8px;
+}
+
+.dl-hero-list .dl-row:hover,
+.dl-hero-list .dl-row.active {
+  background: color-mix(in srgb, var(--hero-fg) 7%, transparent);
+}
+
+.dl-hero-list .dl-cover .library-item-cover,
+.dl-hero-list .dl-cover .library-item-cover-placeholder {
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+
+.dl-hero-list .dl-title {
+  color: var(--hero-fg);
+}
+
+.dl-hero-list .dl-meta,
+.dl-hero-list .dl-preparing-pct {
+  color: var(--hero-fg-muted);
+}
+
+/* Row menus open downward inside the banner (the single-book banner's open
+ * upward from its bottom corner). */
+.dl-hero.dl-hero-group .dl-menu {
+  top: 100%;
+  bottom: auto;
+}
+
+@media (max-width: 720px) {
+  .dl-group-head {
+    flex-wrap: wrap;
+  }
+
+  .dl-group-head .dl-stats {
+    order: 3;
+    flex-basis: 100%;
+  }
 }
 
 .dl-hero-text {
@@ -2323,6 +2368,16 @@ body.is-resizing * {
   cursor: pointer;
 }
 
+.dl-cog:focus-visible,
+.dl-ghost:focus-visible,
+.dl-link:focus-visible,
+.dl-title:focus-visible,
+.dl-menu-button:focus-visible,
+.dl-hero-pause:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .dl-cog:hover {
   background: var(--bg-selected);
   color: var(--text);
@@ -2333,22 +2388,10 @@ body.is-resizing * {
   height: 18px;
 }
 
-.dl-hero-cog {
-  position: absolute;
-  top: 12px;
-  right: 16px;
-  color: var(--hero-fg-muted);
-}
-
-.dl-hero-cog:hover {
-  background: color-mix(in srgb, var(--hero-fg) 16%, transparent);
-  color: var(--hero-fg);
-}
-
 .dl-hero-actions {
   position: absolute;
-  right: 20px;
-  bottom: 14px;
+  right: 16px;
+  bottom: 16px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2373,17 +2416,18 @@ body.is-resizing * {
 .dl-hero-pause {
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
+  padding: 0;
   border: 0;
   border-radius: 50%;
   background: var(--play-bg);
   color: var(--play-fg);
 }
 
-.dl-hero.has-cover .dl-hero-pause {
-  background: #f5f5f7;
-  color: #1d1d1f;
+.dl-hero-pause svg {
+  width: 16px;
+  height: 16px;
 }
 
 .dl-hero-pause:hover {
@@ -2861,10 +2905,14 @@ body.is-resizing * {
   cursor: pointer;
 }
 
+/* Selected like the sidebar's active item and the listen-mode tabs: the
+   quiet selection fill, never the (near-white in dark) accent with white
+   text, which was unreadable. */
 .collection-chip.active {
-  background: var(--accent, #3b82f6);
-  border-color: var(--accent, #3b82f6);
-  color: #fff;
+  background: var(--bg-selected);
+  border-color: var(--bg-selected);
+  color: var(--text);
+  font-weight: 600;
 }
 
 .collection-chip.manage {
@@ -3241,3 +3289,92 @@ body.is-resizing * {
   background: var(--bg-selected);
 }
 /* end Library selection */
+
+/* ---- Queue: "Couldn't finish" section and its details dialog ---- */
+
+.dl-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.modal.failed-parts-dialog {
+  width: 40rem;
+  display: flex;
+  flex-direction: column;
+}
+
+.failed-parts-body {
+  padding: 0 24px 8px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.failed-parts-lead {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.failed-parts-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.failed-part {
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+
+.failed-part-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.failed-part-attempts {
+  font-weight: 400;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.failed-part-text,
+.failed-part-error {
+  margin: 4px 0 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.failed-part-text {
+  color: var(--text-muted);
+}
+
+.failed-part-error {
+  color: var(--text);
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+.failed-parts-status {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.failed-parts-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 24px 18px;
+}
+
+.failed-parts-actions .dl-ghost:focus-visible,
+.dl-row-actions .dl-ghost:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}

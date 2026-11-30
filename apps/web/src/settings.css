@@ -183,7 +183,7 @@ button:focus-visible,
   color: var(--text);
   border-color: var(--text-muted);
 }
-/* -- GPU section (gpu_mode: full|shared|paused) ------------------------- */
+/* -- GPU section ------------------------------------------------------- */
 
 .settings-gpu-section {
   border: none;
@@ -198,70 +198,6 @@ button:focus-visible,
   color: var(--text-muted);
   padding: 0;
   margin-bottom: 0.4rem;
-}
-
-.settings-gpu-modes {
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-}
-
-.settings-gpu-mode {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  column-gap: 0.5rem;
-  align-items: baseline;
-  padding: 0.4rem 0.55rem;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  cursor: pointer;
-}
-
-.settings-gpu-mode:hover {
-  border-color: var(--text-muted);
-}
-
-.settings-gpu-mode.selected {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 8%, var(--bg));
-}
-
-.settings-gpu-mode input[type="radio"] {
-  grid-row: 1 / span 2;
-  margin: 0.15rem 0 0;
-}
-
-.settings-gpu-mode-label {
-  font-size: 0.88rem;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.settings-gpu-mode-description {
-  grid-column: 2;
-  font-size: 0.78rem;
-  color: var(--text-muted);
-  line-height: 1.3;
-}
-
-.settings-gpu-vram {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem;
-  margin-top: 0.6rem;
-  font-size: 0.78rem;
-  color: var(--text-muted);
-}
-
-.settings-gpu-vram-label {
-  font-weight: 600;
-}
-
-.settings-gpu-vram-entry {
-  padding: 0.1rem 0.45rem;
-  border-radius: 999px;
-  border: 1px solid var(--border);
 }
 
 /* -- VRAM governor (vram_reserve_mb + GET /api/gpu budget bar) ---------- */
@@ -714,33 +650,9 @@ button.voice-row-preview:hover { background: var(--bg-selected); color: var(--te
 .phone-steps { margin: 0; padding-left: 20px; text-align: left; font-size: 14px; line-height: 1.6; }
 .phone-steps li::marker { color: var(--text-muted); }
 
-/* GPU mode: three radio rows inside one group, hairline separated. */
-.settings-group-body > .settings-gpu-modes { padding: 0; display: flex; flex-direction: column; gap: 0; }
-.settings-gpu-mode {
-  display: grid;
-  grid-template-columns: 18px minmax(0, 1fr);
-  column-gap: 12px;
-  align-items: start;
-  padding: 12px 0;
-  border: none;
-  border-bottom: 1px solid var(--border);
-  border-radius: 0;
-  background: none;
-  cursor: pointer;
-}
-.settings-gpu-mode:last-child { border-bottom: none; }
-.settings-gpu-mode:hover { background: none; }
-.settings-gpu-mode.selected { background: none; border-color: var(--border); }
-.settings-gpu-mode input[type="radio"] { margin: 1px 0 0; accent-color: var(--accent); width: 16px; height: 16px; }
-.settings-gpu-mode-label { grid-column: 2; font-size: 14px; font-weight: 500; color: var(--text); }
-.settings-gpu-mode.selected .settings-gpu-mode-label { font-weight: 600; }
-.settings-gpu-mode-description { grid-column: 2; font-size: 12.5px; line-height: 1.4; color: var(--text-muted); }
 .settings-gpu-budget-bar { height: 4px; border: none; background: var(--track); }
 .settings-gpu-budget-seg-engine { background: var(--accent); }
 .settings-gpu-budget-seg-others { background: var(--text-muted); }
-.settings-gpu-budget-legend { font-size: 12.5px; color: var(--text-muted); margin-top: 8px; }
-.settings-gpu-vram { font-size: 12.5px; margin-top: 0; }
-.settings-gpu-vram-entry { border-radius: 999px; }
 
 .settings-library-block { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; }
 .settings-library-caption { margin: 0; font-size: 12.5px; line-height: 1.4; color: var(--text-muted); }
@@ -752,7 +664,6 @@ button.voice-row-preview:hover { background: var(--bg-selected); color: var(--te
   border-radius: 8px; font-size: 13px;
 }
 .settings-group-body > .settings-gpu-budget { padding: 12px 0; margin: 0; }
-.settings-group-body > .settings-gpu-vram { padding: 12px 0; }
 .settings-retention-input:disabled { opacity: 0.6; }
 
 /* Settings -> Storage: audio kept per book */
@@ -771,8 +682,71 @@ button.voice-row-preview:hover { background: var(--bg-selected); color: var(--te
 .storage-audio-btn:hover { background: var(--bg-hover, var(--bg-selected)); }
 .storage-audio-danger { color: var(--danger); }
 
-.settings-pool-status {
-  margin: 0 0 0.75rem;
-  font-size: 0.85rem;
-  color: var(--muted, inherit);
+/* Live line under a setting's description ("Now: 2 books at once"). */
+.settings-status {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
 }
+
+/* Number fields with a unit: same field width, units in one column, so the
+ * fields line up down the group. */
+.settings-gpu-reserve-input-group .settings-vram-reserve-input {
+  width: 6.5rem;
+  font-variant-numeric: tabular-nums;
+}
+.settings-gpu-reserve-unit {
+  min-width: 6.5em;
+  font-size: 12.5px;
+}
+
+/* Video memory meter: one line of totals, a 6px bar, a legend with swatches.
+ * Kotoba solid, other apps muted, the kept-free tail a tinted zone. */
+.settings-gpu-budget-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+  font-size: 13px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.settings-group-body > .settings-gpu-budget { padding: 14px 0 12px; }
+.settings-gpu-budget-bar { height: 6px; border-radius: 3px; }
+.settings-gpu-budget-seg-engine + .settings-gpu-budget-seg-engine { border-left: 1px solid var(--bg-raised); }
+.settings-gpu-budget-reserve-marker {
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: auto;
+  border-left: 2px solid var(--bg-raised);
+}
+/* Kept free: hatched, like reserved space in a disk-usage meter. */
+.settings-gpu-budget-reserve-marker,
+.settings-gpu-swatch-reserve {
+  background: repeating-linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--text-muted) 70%, transparent) 0 1.5px,
+    transparent 1.5px 4px
+  );
+}
+.settings-gpu-budget-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+.settings-gpu-budget-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.settings-gpu-budget-num { color: var(--text); font-variant-numeric: tabular-nums; }
+.settings-gpu-swatch { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+.settings-gpu-swatch-engine { background: var(--accent); }
+.settings-gpu-swatch-others { background: var(--text-muted); }
+.settings-gpu-swatch-reserve { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-muted) 70%, transparent); }
+.settings-gpu-budget-pressure { color: var(--text); font-weight: 600; }
+

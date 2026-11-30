@@ -65,7 +65,6 @@ const baseSettings = {
   default_skip_footnotes: false,
   default_skip_tables: false,
   default_skip_front_matter: true,
-  gpu_mode: "full" as const,
   vram_reserve_mb: 4096,
 };
 
@@ -876,8 +875,7 @@ describe("generation queue (M11)", () => {
 
   function testGenerationState(overrides: Partial<GenerationState> = {}): GenerationState {
     return {
-      gpu_mode: "full" as const,
-      paused: false,
+          paused: false,
       vram_pressure: false,
       active_doc_id: "doc-a",
       playing_doc_id: null,

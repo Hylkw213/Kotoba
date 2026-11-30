@@ -60,7 +60,6 @@ function generationWith(
   item: { doc_id: string; position: number; state?: "generating" | "queued" } | null,
 ): GenerationState {
   return {
-    gpu_mode: "full",
     paused: false,
     vram_pressure: false,
     active_doc_id: item ? item.doc_id : null,
@@ -1382,20 +1381,6 @@ describe("Library selection mode", () => {
     expect(toast.textContent).toContain("View queue");
     act(() => void vi.advanceTimersByTime(6100));
     expect(container.querySelector(".toast")).toBeNull();
-  });
-
-  it("toast says books start in Full GPU mode when balanced", async () => {
-    setDocs(2);
-    generation = { items: [], gpu_mode: "balanced", paused: false, vram_pressure: false } as unknown as GenerationState;
-    render();
-    enter();
-    key("a", { ctrlKey: true });
-    await act(async () => {
-      btn("Prepare").click();
-    });
-    const toast = container.querySelector(".toast-region")!;
-    expect(toast.textContent).toContain("Preparing 2 books. They'll start in Full GPU mode.");
-    expect(toast.textContent).toContain("View queue");
   });
 
   it("Prepare next sends every unprepared selected book (queued too) to the front", async () => {

@@ -108,7 +108,6 @@ function testItem(overrides: Partial<GenerationItem> = {}): GenerationItem {
 
 function testState(overrides: Partial<GenerationState> = {}): GenerationState {
   return {
-    gpu_mode: "full",
     paused: false,
     vram_pressure: false,
     active_doc_id: null,
@@ -161,9 +160,9 @@ describe("GenerationPanel", () => {
     window.location.hash = "";
   });
 
-  function render(onOpenSettings: () => void = () => {}): void {
+  function render(): void {
     act(() => {
-      root.render(<GenerationPanel onOpenSettings={onOpenSettings} />);
+      root.render(<GenerationPanel />);
     });
   }
 
@@ -179,20 +178,8 @@ describe("GenerationPanel", () => {
   });
 
   describe("paused state", () => {
-    it('an explicit pause (gpu_mode "paused") shows an Open Settings button', () => {
-      generation = testState({ paused: true, gpu_mode: "paused" });
-      const onOpenSettings = vi.fn();
-      render(onOpenSettings);
-
-      expect(container.textContent).toContain("Generation paused");
-      const button = container.querySelector<HTMLButtonElement>(".library-tab-open-settings");
-      expect(button).toBeTruthy();
-      act(() => button?.click());
-      expect(onOpenSettings).toHaveBeenCalledOnce();
-    });
-
     it("VRAM pressure shows the auto-resume message with no action button", () => {
-      generation = testState({ paused: true, gpu_mode: "full", vram_pressure: true });
+      generation = testState({ paused: true, vram_pressure: true });
       render();
 
       expect(container.textContent).toContain("another app is using the GPU");

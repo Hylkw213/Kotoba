@@ -12,6 +12,7 @@
 
 import type { Block, Chunk, Document, DocumentText, Sentence } from "../api/types";
 import { useReaderStore } from "../store/reader";
+import { useAudioStore } from "../store/audio";
 import type { PlaybackState } from "../store/audio";
 import type { MediaElementEngine } from "./MediaElementEngine";
 import type { Prefetcher } from "./Prefetcher";
@@ -122,7 +123,11 @@ export function getSkipPrefs(): SkipPrefs | null {
 export function isChunkSkipped(chunk: Chunk): boolean {
   const d = getSkipPrefs();
   if (!d) return false;
-  return isBlockSkipped(getBlockMap().get(chunk.block_id), d);
+  if (isBlockSkipped(getBlockMap().get(chunk.block_id), d)) return true;
+  // "Listen anyway" on a book the Queue page lists under "Couldn't finish":
+  // its failed parts are left out instead of stalling playback on them.
+  const queued = useReaderStore.getState().generation?.items.find((i) => i.doc_id === getDoc()?.id);
+  return queued?.state === "failed" && useAudioStore.getState().readiness[chunk.id] === "failed";
 }
 
 /** The first PLAYABLE chunk in document order, or the literal first chunk

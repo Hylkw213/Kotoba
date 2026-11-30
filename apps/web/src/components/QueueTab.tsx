@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
-import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import * as api from "../api/client";
 import type { GenerationItem } from "../api/types";
+import { loadQueueSpeedStat, subscribeQueueSpeedStat } from "../lib/queueSpeedStat";
 import { useReaderStore } from "../store/reader";
 import { CoverThumb } from "./CoverThumb";
+import { FailedPartsDialog } from "./FailedPartsDialog";
 import { IconEllipsis, IconNavSettings, IconPause, IconPlay } from "./icons";
 
 /** "12 min left", "1 h 5 min left", "less than a minute left"; null = unknown. */
@@ -266,6 +268,14 @@ function useMade(item: GenerationItem | null): Made | null {
   return made && made.id === id ? made.value : null;
 }
 
+/** Speed as how much audio gets prepared each minute, scaled like a download rate (s, min, h). */
+export function formatAudioPerMinute(realtimeFactor: number): string {
+  const s = realtimeFactor * 60;
+  if (s < 60) return `${Math.round(s)} s`;
+  if (s < 3600) return `${(s / 60).toFixed(s < 600 ? 1 : 0)} min`;
+  return `${(s / 3600).toFixed(1)} h`;
+}
+
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div className="dl-stat">
@@ -285,6 +295,7 @@ function Row({
   error,
   failedText,
   onRetry,
+  onDetails,
   trailing,
   menu,
 }: {
@@ -297,6 +308,8 @@ function Row({
   error?: string | null;
   failedText?: string | null;
   onRetry?: () => void;
+  /** Inline "Details" link after `failedText` (the Couldn't finish rows). */
+  onDetails?: () => void;
   trailing?: React.ReactNode;
   menu?: React.ReactNode;
 }) {
@@ -318,6 +331,11 @@ function Row({
                 Retry
               </button>
             )}
+            {onDetails && (
+              <button type="button" className="dl-link" onClick={onDetails}>
+                Details
+              </button>
+            )}
           </div>
         )}
         {error && (
@@ -327,7 +345,9 @@ function Row({
         )}
       </div>
       {trailing}
-      {menu}
+      {/* Rows without a menu keep its column, so every row's trailing
+       * content ends on the same right edge. */}
+      {menu ?? <span className="dl-menu-spacer" aria-hidden="true" />}
     </li>
   );
 }
@@ -340,6 +360,7 @@ export function QueueTab({
   onSelect,
   onChooseBooks,
   onOpenQueueSettings,
+  header,
 }: {
   currentDocId: string | null;
   onSelect: (docId: string) => void;
@@ -347,6 +368,9 @@ export function QueueTab({
   onChooseBooks?: () => void;
   /** Open Settings on Performance, at the queue-related groups. */
   onOpenQueueSettings?: () => void;
+  /** Wraps the page tools (Choose books, the cog) in the app's page header,
+   * so they sit on the title row. Without it they get a toolbar row. */
+  header?: (tools: ReactNode) => ReactNode;
 }) {
   const documents = useReaderStore((s) => s.documents);
   const generation = useReaderStore((s) => s.generation);
@@ -357,18 +381,22 @@ export function QueueTab({
   const setPaused = useReaderStore((s) => s.setDownloadsPaused);
   const refreshGeneration = useReaderStore((s) => s.refreshGeneration);
   const loadLibrary = useReaderStore((s) => s.loadLibrary);
-  const saveSettings = useReaderStore((s) => s.saveSettings);
+  const speedStat = useSyncExternalStore(subscribeQueueSpeedStat, loadQueueSpeedStat);
 
   const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const [clearedBefore, setClearedBefore] = useState(readCleared);
   const mounted = useRef(true);
 
-  const items = generation?.items ?? [];
+  const allItems = generation?.items ?? [];
+  // A book whose remaining parts all failed ("failed") sits in its own
+  // section: it never holds the banner, the lists or the sidebar count.
+  const items = allItems.filter((i) => i.state !== "failed");
+  const failedItems = allItems.filter((i) => i.state === "failed");
+  const [detailsFor, setDetailsFor] = useState<string | null>(null);
   const busy = items.length > 0;
   const pausedAll = generation?.downloads_paused ?? false;
   const gpuPaused = generation?.paused ?? false;
-  const balanced = !gpuPaused && generation?.gpu_mode === "balanced";
 
   useEffect(() => {
     mounted.current = true;
@@ -437,17 +465,18 @@ export function QueueTab({
   const docInfo = (id: string) => documents.find((d) => d.id === id);
 
   // The banner shows the book being prepared; when none is, the first one up
-  // next (held by a pause or Balanced mode).
-  const hero = items.find((i) => i.state === "generating") ?? items[0] ?? null;
-  // With parallel preparing, the other books being prepared get their own
-  // list right under the banner; the rest wait in Up next.
-  const alsoPreparing = items.filter((i) => i !== hero && i.state === "generating");
-  const atOnce = items.filter((i) => i.state === "generating").length;
+  // next (held by a pause). With several books being
+  // prepared at once (one per engine) no one book is special: the banner
+  // sums them all up and holds every one of them as a row.
+  const preparing = items.filter((i) => i.state === "generating");
+  const atOnce = preparing.length;
+  const group = atOnce > 1;
+  const hero = preparing[0] ?? items[0] ?? null;
   const upNext = items.filter((i) => i !== hero && i.state !== "generating");
   const heroActive = hero?.state === "generating";
   const made = useMade(hero);
 
-  const inQueue = new Set(items.map((i) => i.doc_id));
+  const inQueue = new Set(allItems.map((i) => i.doc_id));
   const completed = documents
     .filter((d) => d.prepared_at && !inQueue.has(d.id))
     .map((d) => ({ doc: d, at: Date.parse(d.prepared_at as string) }))
@@ -523,10 +552,9 @@ export function QueueTab({
     );
   }
 
-  function preparingRow(item: GenerationItem) {
+  function failedRow(item: GenerationItem) {
     const info = docInfo(item.doc_id);
-    const pct = percent(item);
-    const eta = formatEta(item.eta_s);
+    const status = [partsText(item.failed), `${percent(item)}% prepared`].join(" · ");
     return (
       <Row
         key={item.doc_id}
@@ -536,10 +564,57 @@ export function QueueTab({
         hasCover={info?.has_cover ?? false}
         current={item.doc_id === currentDocId}
         onOpen={() => onSelect(item.doc_id)}
+        failedText={status}
+        onDetails={() => setDetailsFor(item.doc_id)}
+        error={rowError?.id === item.doc_id ? rowError.message : null}
+        trailing={
+          <div className="dl-row-actions">
+            <button type="button" className="dl-ghost" onClick={() => onSelect(item.doc_id)}>
+              Listen anyway
+            </button>
+            <button type="button" className="dl-ghost" onClick={() => void run(item.doc_id, () => retry(item.doc_id))}>
+              Retry
+            </button>
+          </div>
+        }
+        menu={
+          <RowMenu
+            title={item.title}
+            actions={[
+              {
+                label: "Remove from queue",
+                onSelect: () => {
+                  removed.current.add(item.doc_id);
+                  void run(item.doc_id, () => dequeue(item.doc_id));
+                },
+              },
+            ]}
+          />
+        }
+      />
+    );
+  }
+
+  function preparingRow(item: GenerationItem) {
+    const info = docInfo(item.doc_id);
+    const pct = percent(item);
+    const eta = formatEta(item.eta_s);
+    return (
+      <Row
+        key={item.doc_id}
+        docId={item.doc_id}
+        title={item.title}
+        meta={[info?.author, eta].filter(Boolean).join(" · ")}
+        hasCover={info?.has_cover ?? false}
+        current={item.doc_id === currentDocId}
+        onOpen={() => onSelect(item.doc_id)}
         failedText={item.failed > 0 ? partsText(item.failed) : null}
         onRetry={() => void run(item.doc_id, () => retry(item.doc_id))}
         error={rowError?.id === item.doc_id ? rowError.message : null}
         trailing={
+          // Time left reads in the meta line (like Up next's "% prepared");
+          // the trailing column holds the bar and its percent on one line,
+          // ending on the same edge as Up next's "#n".
           <div className="dl-preparing-progress">
             <progress
               className="dl-progress"
@@ -548,10 +623,7 @@ export function QueueTab({
               aria-label={`Preparing progress for ${item.title}`}
               aria-valuetext={`${pct} percent${eta ? `, ${eta}` : ""}`}
             />
-            <div className="dl-preparing-stats">
-              <span className="dl-preparing-pct">{pct}%</span>
-              {eta && <span className="dl-preparing-eta">{eta}</span>}
-            </div>
+            <span className="dl-preparing-pct">{pct}%</span>
           </div>
         }
         menu={menuFor(item, items.indexOf(item))}
@@ -559,26 +631,114 @@ export function QueueTab({
     );
   }
 
+  /** "Preparing" or why the queue is held, plus the reason line under the bar. */
+  function heldState(): { label: string; reason: string | null } {
+    if (pausedAll) return { label: "Paused", reason: null };
+    if (gpuPaused) return { label: "Paused", reason: "Waiting for another app to free up the graphics card." };
+    return { label: "Preparing", reason: null };
+  }
+
+  /** The speed stat (per the setting), or null. `made` scales parts to audio. */
+  function speedStatFor(rate: number | null | undefined): { label: string; value: string } | null {
+    if (speedStat === "off" || !rate || rate <= 0) return null;
+    if (speedStat === "parts") {
+      const perMin = rate * 60;
+      return { label: "Parts per minute", value: perMin < 10 ? perMin.toFixed(1) : String(Math.round(perMin)) };
+    }
+    if (!made) return null;
+    const x = rate * made.avgChunkS;
+    if (!Number.isFinite(x) || x <= 0) return null;
+    return speedStat === "audio"
+      ? { label: "Audio per minute", value: formatAudioPerMinute(x) }
+      : { label: "Speed", value: `${x.toFixed(1)}× real time` };
+  }
+
+  function bannerBar(pct: number, eta: string | null, label: string, reason: string | null, what: string) {
+    return (
+      <div className="dl-hero-bar">
+        <div className="dl-hero-bar-row">
+          <span className="dl-hero-state">{label}</span>
+          <span className="dl-hero-pct">{pct}%</span>
+        </div>
+        <progress
+          className="dl-progress"
+          max={100}
+          value={pct}
+          aria-label={`Preparing progress for ${what}`}
+          aria-valuetext={`${pct} percent${eta ? `, ${eta} left` : ""}`}
+        />
+        {reason && (
+          <div className="dl-hero-reason">
+            <span>{reason}</span>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  function pauseButton() {
+    return (
+      <button
+        type="button"
+        className="dl-hero-pause"
+        aria-label={pausedAll ? "Resume preparing" : "Pause preparing"}
+        title={pausedAll ? "Resume" : "Pause all"}
+        onClick={() => void run("", () => setPaused(!pausedAll))}
+      >
+        {pausedAll ? <IconPlay /> : <IconPause />}
+      </button>
+    );
+  }
+
+
+  /** Several books at once: one banner holding all of them. A one-line
+   * header (name, held state, optional speed, pause-all), then every book's
+   * own row (progress, time left, retry, menu) on the page's row grid. */
+  function groupBanner(books: GenerationItem[]) {
+    const { label, reason } = heldState();
+    const held = label !== "Preparing";
+
+    // No combined bar or "all done in" here: the set of books being prepared
+    // changes as each one finishes and the next starts at 0%, so any total
+    // over it jumps backwards. Each row's own bar is the stable measure; the
+    // header only names the group and says when it's held.
+    const n = books.length;
+    const stats: { label: string; value: string }[] = [];
+    const speed = held ? null : speedStatFor(generation?.rate_chunks_per_s);
+    if (speed) stats.push(speed);
+
+    return (
+      <section className="dl-hero dl-hero-group" aria-label="Preparing now">
+        <div className="dl-group-head">
+          <div className="dl-group-heading">
+            {/* Reads like the sections below it ("Up next 7"): the banner is
+                the Preparing section, raised. */}
+            <h2 className="dl-hero-title dl-hero-group-title" aria-label={`${held ? label : "Preparing"}, ${n} books`}>
+              {held ? label : "Preparing"} <span className="dl-count">{n}</span>
+            </h2>
+            {reason && <div className="dl-hero-reason dl-group-held">{reason}</div>}
+          </div>
+          {stats.length > 0 && (
+            <div className="dl-stats">
+              {stats.map((st) => (
+                <Stat key={st.label} label={st.label} value={st.value} />
+              ))}
+            </div>
+          )}
+          {pauseButton()}
+        </div>
+        <ul className="dl-list dl-hero-list" aria-label="Books being prepared">
+          {books.map(preparingRow)}
+        </ul>
+      </section>
+    );
+  }
+
   function banner(item: GenerationItem) {
     const info = docInfo(item.doc_id);
     const pct = percent(item);
     const eta = formatSpan(item.eta_s);
-    const coverUrl = info?.has_cover
-      ? `${api.docCoverUrl(item.doc_id)}${info.cover_version != null ? `?v=${info.cover_version}` : ""}`
-      : null;
-
-    let label = "Preparing";
-    let reason: string | null = null;
-    if (pausedAll) label = "Paused";
-    else if (gpuPaused) {
-      label = "Paused";
-      reason = generation?.vram_pressure
-        ? "Waiting for another app to free up the graphics card."
-        : "Preparing is paused in Settings.";
-    } else if (!heroActive && balanced) {
-      label = "Waiting for Full GPU mode";
-      reason = "Books are only prepared in Full GPU mode. Balanced mode prepares just what you’re playing.";
-    }
+    const { label, reason } = heldState();
     const held = label !== "Preparing";
 
     const stats: { label: string; value: string }[] = [];
@@ -594,19 +754,11 @@ export function QueueTab({
       });
     }
     if (eta && heroActive && !held) stats.push({ label: "Time left", value: eta });
-    const rate = generation?.rate_chunks_per_s;
-    if (made && rate && heroActive && !held) {
-      const x = rate * made.avgChunkS;
-      if (Number.isFinite(x) && x > 0) stats.push({ label: "Speed", value: `${x.toFixed(1)}× real time` });
-    }
+    const speed = heroActive && !held ? speedStatFor(generation?.rate_chunks_per_s) : null;
+    if (speed) stats.push(speed);
 
     return (
-      <section className={`dl-hero${coverUrl ? " has-cover" : ""}`} aria-label="Preparing now" data-doc-id={item.doc_id}>
-        {coverUrl && (
-          <span className="dl-hero-bgwrap" aria-hidden="true">
-            <img className="dl-hero-bg" src={coverUrl} alt="" />
-          </span>
-        )}
+      <section className="dl-hero" aria-label="Preparing now" data-doc-id={item.doc_id}>
         <div className="dl-hero-main">
           <div className="dl-hero-cover">
             <CoverThumb docId={item.doc_id} src={api.docCoverUrl(item.doc_id)} hasCover={info?.has_cover ?? false} />
@@ -638,84 +790,49 @@ export function QueueTab({
             </div>
           )}
         </div>
-        <div className="dl-hero-bar">
-          <div className="dl-hero-bar-row">
-            <span className="dl-hero-state">{label}</span>
-            <span className="dl-hero-pct">{pct}%</span>
-          </div>
-          <progress
-            className="dl-progress"
-            max={100}
-            value={pct}
-            aria-label={`Preparing progress for ${item.title}`}
-            aria-valuetext={`${pct} percent${eta ? `, ${eta} left` : ""}`}
-          />
-          {reason && (
-            <div className="dl-hero-reason">
-              <span>{reason}</span>
-              {label === "Waiting for Full GPU mode" && (
-                <button
-                  type="button"
-                  className="dl-link"
-                  onClick={() =>
-                    void run("", async () => {
-                      await saveSettings({ gpu_mode: "full" });
-                      await refreshGeneration?.();
-                    })
-                  }
-                >
-                  Use Full mode
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-        {cog("dl-cog dl-hero-cog")}
+        {bannerBar(pct, eta, label, reason, item.title)}
         <div className="dl-hero-actions">
           {menuFor(item, items.indexOf(item))}
-          <button
-            type="button"
-            className="dl-hero-pause"
-            aria-label={pausedAll ? "Resume preparing" : "Pause preparing"}
-            title={pausedAll ? "Resume" : "Pause all"}
-            onClick={() => void run("", () => setPaused(!pausedAll))}
-          >
-            {pausedAll ? <IconPlay /> : <IconPause />}
-          </button>
+          {pauseButton()}
         </div>
       </section>
     );
   }
 
-  const cog = (className: string) =>
-    onOpenQueueSettings ? (
-      <button
-        type="button"
-        className={className}
-        aria-label="Queue settings"
-        title="Queue settings"
-        onClick={onOpenQueueSettings}
-      >
-        <IconNavSettings />
-      </button>
-    ) : null;
 
   const loaded = generation != null;
-  const nothing = loaded && items.length === 0;
+  const nothing = loaded && allItems.length === 0;
+  const detailsItem = failedItems.find((i) => i.doc_id === detailsFor) ?? null;
+
+  const tools = (
+    <div className="dl-toolbar-actions">
+      <button type="button" className="dl-ghost" onClick={chooseBooks}>
+        Choose books
+      </button>
+      {onOpenQueueSettings && (
+        <button
+          type="button"
+          className="dl-cog"
+          aria-label="Queue settings"
+          title="Queue settings"
+          onClick={onOpenQueueSettings}
+        >
+          <IconNavSettings />
+        </button>
+      )}
+    </div>
+  );
 
   return (
+    <>
+    {header?.(tools)}
     <div className="library-panel dl-page">
-      <div className="dl-toolbar">
+      {!header && <div className="dl-toolbar">{tools}</div>}
+      {busy && (
         <p className="dl-summary">
-          {busy ? `${items.length} in the queue${pausedAll ? " · Paused" : atOnce > 1 ? ` · ${atOnce} at once` : ""}` : ""}
+          {`${items.length} in the queue${pausedAll ? " · Paused" : atOnce > 1 ? ` · ${atOnce} at once` : ""}`}
         </p>
-        <div className="dl-toolbar-actions">
-          <button type="button" className="dl-ghost" onClick={chooseBooks}>
-            Choose books
-          </button>
-          {!hero && cog("dl-cog")}
-        </div>
-      </div>
+      )}
 
       <div className="visually-hidden" role="status" aria-live="polite">
         {announcement}
@@ -723,14 +840,7 @@ export function QueueTab({
 
       {!loaded && <p className="library-tab-message">Loading…</p>}
 
-      {hero && banner(hero)}
-
-      {alsoPreparing.length > 0 && (
-        <section className="dl-section" aria-label="Preparing">
-          <SectionHeader title="Preparing" count={alsoPreparing.length} />
-          <ul className="dl-list">{alsoPreparing.map(preparingRow)}</ul>
-        </section>
-      )}
+      {group ? groupBanner(preparing) : hero && banner(hero)}
 
       {busy && (
         <section className="dl-section" aria-label="Up next">
@@ -742,6 +852,15 @@ export function QueueTab({
           )}
         </section>
       )}
+
+      {failedItems.length > 0 && (
+        <section className="dl-section" aria-label="Couldn't finish">
+          <SectionHeader title="Couldn't finish" count={failedItems.length} />
+          <ul className="dl-list">{failedItems.map(failedRow)}</ul>
+        </section>
+      )}
+
+      {detailsItem && <FailedPartsDialog item={detailsItem} onClose={() => setDetailsFor(null)} />}
 
       {nothing && (
         <div className="dl-empty">
@@ -774,19 +893,13 @@ export function QueueTab({
                 hasCover={doc.has_cover}
                 current={doc.id === currentDocId}
                 onOpen={() => onSelect(doc.id)}
-                trailing={
-                  <>
-                    <span className="dl-prepared">{formatPrepared(doc.prepared_at as string)}</span>
-                    <button type="button" className="dl-ghost dl-listen" onClick={() => onSelect(doc.id)}>
-                      Listen
-                    </button>
-                  </>
-                }
+                trailing={<span className="dl-prepared">{formatPrepared(doc.prepared_at as string)}</span>}
               />
             ))}
           </ul>
         </section>
       )}
     </div>
+    </>
   );
 }

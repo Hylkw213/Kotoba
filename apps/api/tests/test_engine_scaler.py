@@ -17,7 +17,7 @@ from app.services.events import EventBus
 from app.services.scheduler import Scheduler
 from app.services.vram import VramUsage
 from tests.fake_engine import FakeEngine, make_transport
-from tests.test_scheduler import _use_full_mode, _wait_until, insert_doc, make_chunk, write_doc_files
+from tests.test_scheduler import _wait_until, insert_doc, make_chunk, write_doc_files
 from tests.test_vram import FakeVramReader
 
 KW = dict(eligible=True, pressure=False, free_mb=10_000.0, reserve_mb=4096.0, per_engine_mb=1600.0, up_hold_s=20.0)
@@ -46,6 +46,17 @@ def test_scale_up_timer_resets_when_vram_is_not_spare_or_change_pending():
     assert step(2, 1, want=3, now=50.0, up_since=10.0) == (2, None)  # desktop still spawning
 
 
+def test_scale_up_needs_headroom_for_a_working_engine_not_just_an_idle_one():
+    # spare 1904 MB: fits one idle engine (1600) but not 1.5x that
+    assert step(1, 1, want=3, now=50.0, free_mb=6000.0) == (1, None)
+    assert step(1, 1, want=3, now=50.0, free_mb=6000.0, up_margin=1.0) == (1, 50.0)
+
+
+def test_no_growth_during_cool_down():
+    assert step(1, 1, want=3, now=50.0, up_since=10.0, blocked_until=100.0) == (1, None)
+    assert step(1, 1, want=3, now=100.0, blocked_until=100.0) == (1, 100.0)  # over: timer starts
+
+
 def test_pressure_scales_down_one_per_tick_but_never_below_one():
     assert step(4, 4, want=4, pressure=True, free_mb=100.0) == (3, None)
     assert step(3, 4, want=4, pressure=True) == (2, None)  # from the lower of desired/running
@@ -70,12 +81,16 @@ def test_not_eligible_is_one_and_limit_clamps():
 class FakeSched:
     downloads_paused = False
 
-    def __init__(self, queued=0, playing=False):
-        self.queued, self.playing = queued, playing
+    def __init__(self, queued=0, playing=False, stuck=0):
+        self.queued, self.playing, self.stuck = queued, playing, stuck
         self._queue = self
 
     async def docs_for_engine(self, engine_id):
         return [{"id": f"d{i}", "background_synthesis": 1} for i in range(self.queued)]
+
+    async def is_stuck(self, doc):
+        # the last `stuck` queued books have only failed parts left
+        return int(doc["id"][1:]) >= self.queued - self.stuck
 
     def is_playing(self, doc_id):
         return False
@@ -95,7 +110,6 @@ async def _scaler(tmp_path, *, queued, usage, device="cuda", playing=False, limi
         uds_paths=[f"/r/engine{'' if i == 0 else '-%d' % (i + 1)}.sock" for i in range(sockets)],
     )
     mgr = EngineManager(EventBus(), [cfg], transport=make_transport([eng]), vram_reader=FakeVramReader(usage))
-    await _use_full_mode(db, mgr)
     mgr.vram_reserve_mb = 4096
     clock = {"t": 0.0}
     scaler = EngineScaler(mgr, FakeSched(queued, playing), db, mgr.bus, up_hold_s=20.0, clock=lambda: clock["t"])
@@ -128,6 +142,41 @@ async def test_tick_grows_one_engine_per_hold_then_pressure_gives_it_back(tmp_pa
         assert scaler.desired == 1
         await scaler.tick()
         assert scaler.desired == 1 and scaler.snapshot()["reason"] == "low_vram"
+    finally:
+        await scaler.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_tick_does_not_flap_after_losing_an_engine_to_pressure(tmp_path):
+    """+1, the new engine pushes free VRAM under the reserve, -1: the pool
+    must not grow again 20 s later. It waits out a cool-down, and a second
+    flap doubles it."""
+    from app.services import engine_scaler as es
+
+    db, mgr, scaler, clock = await _scaler(tmp_path, queued=6, usage=VramUsage(2000, 16000))
+    try:
+        await scaler.tick()
+        clock["t"] = 25.0
+        await scaler.tick()
+        assert scaler.desired == 2
+        await mgr.set_pool_sockets("kokoro", ["/r/engine.sock", "/r/engine-2.sock"])
+        mgr.vram_reader.usage = VramUsage(used_mb=13000, total_mb=16000)  # 3000 free < 4096 reserve
+        clock["t"] = 30.0
+        await scaler.tick()
+        assert scaler.desired == 1
+        await mgr.set_pool_sockets("kokoro", ["/r/engine.sock"])
+        mgr.vram_reader.usage = VramUsage(used_mb=2000, total_mb=16000)  # room again
+        for t in (60.0, 100.0, 200.0):
+            clock["t"] = t
+            await scaler.tick()
+            assert scaler.desired == 1  # cooling down, not flapping back up
+        assert scaler._cooldown_s == es.BASE_COOLDOWN_S * 2  # added then lost within the flap window
+        clock["t"] = 30.0 + scaler._cooldown_s + 1
+        await scaler.tick()  # cool-down over: the hold timer starts
+        clock["t"] += 21.0
+        await scaler.tick()
+        assert scaler.desired == 2
     finally:
         await scaler.stop()
         await mgr.stop()
@@ -178,13 +227,9 @@ async def test_tick_counts_playing_book_and_never_scales_on_cpu_or_without_vram(
         await db.close()
 
 
-async def test_paused_modes_and_downloads_paused_give_one(tmp_path):
+async def test_downloads_paused_gives_one(tmp_path):
     db, mgr, scaler, _ = await _scaler(tmp_path, queued=5, usage=VramUsage(2000, 16000), sockets=3)
     try:
-        mgr.gpu_mode = "balanced"
-        await scaler.tick()
-        assert scaler.desired == 1 and scaler.snapshot()["reason"] == "gpu_mode"
-        mgr.gpu_mode = "full"
         scaler.scheduler.downloads_paused = True
         scaler.desired = 3
         await scaler.tick()
@@ -203,7 +248,6 @@ async def _pool_sched(tmp_path):
     cfg = EngineConfig(id="kokoro", display_name="K", url="http://kotoba", uds_paths=["/r/engine.sock"])
     bus = EventBus()
     mgr = EngineManager(bus, [cfg], transport=make_transport([eng]))
-    await _use_full_mode(db, mgr)
     sched = Scheduler(db, bus, mgr)
     return db, mgr, sched, eng, cfg
 
@@ -342,3 +386,117 @@ async def test_put_pool_updates_membership_and_reports_it(client):
     assert (await client.get("/api/engines/pool")).json()["sockets"] == ["/r/engine.sock", "/r/engine-2.sock"]
     r = await client.put("/api/engines/kokoro/pool", json={"sockets": ["/r/engine.sock"]})
     assert r.json()["running"] == 1
+
+
+async def test_count_want_ignores_books_with_only_failed_parts(tmp_path):
+    db, mgr, scaler, clock = await _scaler(tmp_path, queued=5, usage=VramUsage(used_mb=2000, total_mb=16000))
+    try:
+        scaler.scheduler.stuck = 3
+        assert await scaler._count_want() == 2
+    finally:
+        await db.close()
+
+
+# -- learned pool size (pool_history.py) ---------------------------------------
+
+
+def test_learned_size_grows_fast_up_to_it_then_cautiously():
+    # below the learned size: short hold, headroom for one engine is enough
+    d, since = step(1, 1, want=6, now=0.0, learned=4, free_mb=6000.0)  # spare 1904 >= 1600
+    assert (d, since) == (1, 0.0)
+    assert step(1, 1, want=6, now=6.0, up_since=0.0, learned=4, free_mb=6000.0)[0] == 2
+    # at the learned size: back to the cautious 1.5x / long hold
+    assert step(4, 4, want=6, now=6.0, up_since=0.0, learned=4, free_mb=6000.0) == (4, None)
+    # never past demand, and the cool-down still wins
+    assert step(1, 1, want=1, now=6.0, up_since=0.0, learned=4)[0] == 1
+    assert step(1, 1, want=6, now=6.0, up_since=0.0, learned=4, blocked_until=100.0) == (1, None)
+
+
+def test_pool_history_predicts_the_usual_size_for_similar_vram(tmp_path):
+    from app.services.pool_history import PoolHistory
+
+    path = tmp_path / "h.json"
+    h = PoolHistory(path)
+    assert h.predict(3000.0) is None  # nothing learned yet
+    for size, others in [(4, 3000), (4, 3200), (3, 2900), (2, 9000)]:
+        h.record(size, others)
+    assert h.predict(3100.0) == 4  # most samples near 3 GB of other apps say 4
+    assert h.predict(9500.0) == 2  # a game running: what held then
+    assert h.predict(20000.0) is None  # never seen anything like it
+    assert PoolHistory(path).predict(3100.0) == 4  # persisted
+    path.write_text("not json")
+    assert PoolHistory(path).predict(3100.0) is None  # a broken file is just no prediction
+
+
+async def test_tick_learns_a_size_that_held_and_returns_to_it_fast(tmp_path):
+    from app.services import pool_history as ph
+
+    # A size held without pressure for SAMPLE_EVERY_S is recorded.
+    db, mgr, scaler, clock = await _scaler(tmp_path, queued=1, usage=VramUsage(2000, 16000))
+    scaler.history = ph.PoolHistory(tmp_path / "hist.json")
+    try:
+        await scaler.tick()
+        clock["t"] = ph.SAMPLE_EVERY_S + 1
+        await scaler.tick()
+        assert [s["size"] for s in scaler.history.samples] == [1]
+    finally:
+        await scaler.stop()
+        await mgr.stop()
+        await db.close()
+
+    # A later session with plenty queued and the same other-app usage goes
+    # back to the learned size fast: seconds per engine, not the 60 s hold.
+    (tmp_path / "b").mkdir()
+    db, mgr, scaler, clock = await _scaler(tmp_path / "b", queued=6, usage=VramUsage(2000, 16000))
+    scaler.history = ph.PoolHistory(None)
+    try:
+        await scaler.tick()  # first VRAM reading
+        scaler.history.record(3, scaler._others_mb())
+        clock["t"] = 1.0
+        await scaler.tick()  # learned size known: fast hold timer starts
+        clock["t"] = 8.0
+        await scaler.tick()
+        assert scaler.desired == 2 and scaler.snapshot()["learned"] == 3
+    finally:
+        await scaler.stop()
+        await mgr.stop()
+        await db.close()
+
+
+def test_pool_history_keeps_only_size_and_coarse_vram(tmp_path):
+    """Privacy: a sample is the pool size and other apps' VRAM rounded to
+    512 MB, nothing else; old files with more fields are scrubbed on load."""
+    import json as _json
+
+    from app.services.pool_history import PoolHistory
+
+    path = tmp_path / "h.json"
+    path.write_text(_json.dumps({"samples": [{"size": 2, "others_mb": 1024, "at": 1764500000.0, "app": "x"}]}))
+    h = PoolHistory(path)
+    h.record(4, 3333.3)
+    saved = _json.loads(path.read_text())["samples"]
+    assert saved == [{"size": 2, "others_mb": 1024}, {"size": 4, "others_mb": 3584}]
+    h.clear()
+    assert not path.exists() and h.predict(3584) is None
+
+
+async def test_learning_off_records_and_predicts_nothing(tmp_path):
+    from app.services import pool_history as ph
+
+    db, mgr, scaler, clock = await _scaler(tmp_path, queued=1, usage=VramUsage(2000, 16000))
+    scaler.history = ph.PoolHistory(tmp_path / "hist.json")
+    try:
+        await scaler.tick()
+        scaler.history.record(3, scaler._others_mb())
+        await db.execute("UPDATE settings SET learn_pool_size = 0")
+        await db.commit()
+        await scaler.tick()  # sees the setting off: forgets
+        assert not (tmp_path / "hist.json").exists()
+        clock["t"] = ph.SAMPLE_EVERY_S * 3
+        await scaler.tick()
+        await scaler.tick()
+        assert scaler.history.samples == [] and scaler.snapshot()["learned"] is None
+    finally:
+        await scaler.stop()
+        await mgr.stop()
+        await db.close()

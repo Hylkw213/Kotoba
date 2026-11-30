@@ -4,7 +4,8 @@ Date: 2026-09-16
 
 ## Status
 
-Accepted
+Accepted. The `gpu_mode` layer (2.) is superseded by ADR 35: the mode is
+gone, its idle unload now always runs.
 
 ## Context
 

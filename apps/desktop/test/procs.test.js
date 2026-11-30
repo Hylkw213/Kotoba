@@ -330,3 +330,13 @@ test("procs: waitEngineHealthy -- true once /health answers, false when the proc
   await new Promise((r) => setImmediate(r));
   assert.equal(await procs.waitEngineHealthy("engine-2", "/s", 5000, 1), false);
 });
+
+test("procs: the api gets KOTOBA_LOG_DIR and KOTOBA_APP_VERSION when given", () => {
+  const [, api] = processSpecs({
+    python: "/py", apiSock: "/a.sock", engineSock: "/e.sock", pythonPath: "/src", flavor: "cpu",
+    dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h", token: "t",
+    logDir: "/logs", appVersion: "9.9.9",
+  });
+  assert.equal(api.env.KOTOBA_LOG_DIR, "/logs");
+  assert.equal(api.env.KOTOBA_APP_VERSION, "9.9.9");
+});

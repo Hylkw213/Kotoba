@@ -24,6 +24,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
 
+from app.config import get_docs_dir
 from app.routers.documents import _fetch_doc_row, _with_skipped
 from app.services import audio_retention, audio_store, chunk_pause, chunk_store, generation
 from app.services.background import track_acquire
@@ -282,6 +283,69 @@ async def get_synthesis_progress(
     )
 
 
+class FailedPart(BaseModel):
+    chunk_id: str
+    index: int
+    chapter_title: str | None = None
+    text: str  # the first ~300 characters of the part
+    error: str | None = None
+    attempts: int = 0
+    updated_at: str | None = None
+
+
+def _chapter_titles(doc_id: str) -> dict[str, str | None]:
+    try:
+        data = json.loads((get_docs_dir() / doc_id / "text.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {c["id"]: c.get("title") for c in data.get("chapters", []) if "id" in c}
+
+
+@router.get("/synthesis/failures")
+async def get_synthesis_failures(
+    doc_id: str,
+    request: Request,
+    e: str | None = Depends(valid_engine_opt),
+    v: str | None = Depends(valid_voice_opt),
+) -> list[FailedPart]:
+    """The parts of this document that gave up (`failed`) for its current
+    (or the given) engine/voice, in reading order, with the stored error
+    text: the Queue page's "Couldn't finish" details and copyable report."""
+    db = request.app.state.db
+    row = await _fetch_doc_row(db, doc_id)
+    engine_id = e or row["engine_id"] or ""
+    voice_id = v or row["voice_id"] or ""
+    cur = await db.execute(
+        "SELECT chunk_id, error, attempts, updated_at FROM chunk_audio "
+        "WHERE doc_id=? AND engine_id=? AND voice_id=? AND speed=? AND status='failed'",
+        (doc_id, engine_id, voice_id, audio_store.BASE_SPEED),
+    )
+    failed = {r["chunk_id"]: r for r in await cur.fetchall()}
+    if not failed:
+        return []
+    try:
+        chunks = await chunk_store.load_chunks(doc_id)
+    except FileNotFoundError:
+        chunks = []
+    titles = await asyncio.to_thread(_chapter_titles, doc_id)
+    out: list[FailedPart] = []
+    for chunk in chunks:
+        r = failed.get(chunk["id"])
+        if r is None:
+            continue
+        out.append(FailedPart(
+            chunk_id=chunk["id"],
+            index=chunk["index"],
+            chapter_title=titles.get(chunk.get("chapter_id", "")),
+            text=(chunk.get("text") or "")[:300],
+            error=_strip_transient_tag(r["error"]),
+            attempts=r["attempts"],
+            updated_at=r["updated_at"],
+        ))
+    out.sort(key=lambda p: p.index)
+    return out
+
+
 @router.get("/audio/{chunk_id}.opus")
 async def get_chunk_opus(
     doc_id: str,
@@ -352,8 +416,8 @@ async def get_chunk_timings(
 
 class PriorityRequest(BaseModel):
     chunk_ids: list[str]
-    # The phone's download manager: served after foreground priorities in
-    # "balanced", ignored in "full". Old clients omit it (= foreground).
+    # The phone's download manager, for a book it already queued: accepted
+    # and ignored (the queue order covers it). Old clients omit it.
     background: bool = False
 
 
@@ -381,21 +445,47 @@ async def synthesize_whole_book(doc_id: str, request: Request) -> dict:
     generation queue (idempotent -- a book already queued keeps its place)
     unless every chunk already has audio. A queued document is never swept
     by the audio-retention cleanup, and this also restarts that clock, so
-    audio the phone has not fetched yet survives until it has."""
+    audio the phone has not fetched yet survives until it has.
+
+    `added` says whether THIS call put the book in the queue (it was not
+    there before). The phone remembers that and only undoes it (`DELETE`)
+    for a book it queued itself -- one the desktop user queued stays."""
     db = request.app.state.db
     row = await _fetch_doc_row(db, doc_id)
     if not row["engine_id"] or not row["voice_id"]:
         raise HTTPException(status_code=409, detail="This book has no voice selected yet.")
+    # Rows that say `ready` for audio that is gone would make the book look
+    # done (never queued) while the phone waits for those parts forever.
+    try:
+        chunks = await chunk_store.load_chunks(doc_id)
+    except FileNotFoundError:
+        chunks = []
+    if chunks:
+        stale = await audio_store.reset_missing_audio(db, chunks, doc_id, row["engine_id"], row["voice_id"])
+        for chunk_id in stale:
+            request.app.state.scheduler.forget_chunk(doc_id, chunk_id)
     summary = await audio_store.synthesis_summary(db, doc_id, row["engine_id"], row["voice_id"])
     remaining = summary["counts"]["pending"] + summary["counts"]["synthesizing"]
+    added = False
     if remaining > 0:
-        await generation.enqueue(request.app, doc_id)
+        added = await generation.enqueue(request.app, doc_id)
         # Nobody has the book open on the computer: the engine must be
         # brought up here or the queue would wait for it forever.
         track_acquire(request, row["engine_id"])
         await generation.refresh_and_publish(request.app)
     await audio_retention.touch(db, doc_id)
-    return {"queued": remaining > 0, "remaining": remaining}
+    return {"queued": remaining > 0, "remaining": remaining, "added": added}
+
+
+@router.delete("/synthesis/all")
+async def stop_whole_book(doc_id: str, request: Request) -> dict:
+    """Undoes `POST /synthesis/all`: takes the book out of the generation
+    queue (the phone deleted its download, so nobody is waiting for the
+    rest). Audio already made stays; a book not queued is a no-op."""
+    await _fetch_doc_row(request.app.state.db, doc_id)
+    await generation.dequeue(request.app, doc_id)
+    await generation.refresh_and_publish(request.app)
+    return {"queued": False}
 
 
 @router.post("/synthesis/pause")

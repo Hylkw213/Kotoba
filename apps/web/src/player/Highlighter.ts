@@ -179,7 +179,7 @@ export class Highlighter {
     // another workspace, a background tab) while audio keeps playing. Every
     // playhead-driven side effect rides on `tick` -- the Prefetcher's window
     // and priority requests, the saved reading position -- so with rAF alone
-    // they all freeze mid-book: gpu_mode="balanced" (which only synthesizes
+    // they all freeze mid-book: a stream/save book (which only synthesizes
     // a buffer ahead of the reported position) never refills, and playback
     // dies at the end of the buffer with nothing asking for more. A timer
     // keeps running (throttled to ~1 Hz, but not suspended, for a tab that

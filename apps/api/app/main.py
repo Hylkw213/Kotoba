@@ -33,7 +33,7 @@ from app.services import export as export_service
 from app.services.engine_scaler import EngineScaler
 from app.services.engines import EngineManager
 from app.services.events import EventBus
-from app.services.scheduler import Scheduler, reclassify_stale_degraded_chunks
+from app.services.scheduler import Scheduler, reclassify_stale_degraded_chunks, reconcile_stale_synthesizing
 
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", str(Path(__file__).parent.parent / "static")))
 
@@ -121,11 +121,16 @@ async def lifespan(app: FastAPI):
     # `degraded` while it bounded duration against the source `text`
     # instead of `normalized_text` (see scheduler/__init__.py's GUARD_* comment).
     await reclassify_stale_degraded_chunks(app.state.db)
+    # Rows a previous run left "synthesizing" (see the function's docstring).
+    await reconcile_stale_synthesizing(app.state.db)
 
     extraction.init_pool()
 
     app.state.engines = EngineManager(app.state.bus, load_engine_configs())
     await app.state.engines.start()
+
+    # The Queue page's "waiting for another app" banner follows VRAM pressure.
+    app.state.engines.on_pressure_change = lambda: generation.refresh_and_publish(app)
 
     app.state.scheduler = Scheduler(app.state.db, app.state.bus, app.state.engines)
     await app.state.scheduler.start()
@@ -140,6 +145,13 @@ async def lifespan(app: FastAPI):
     app.state.scheduler.add_completion_listener(
         lambda doc_id: generation.handle_doc_complete(app, doc_id)
     )
+    # Queued books already fully prepared (e.g. their last chunk's status
+    # was only just repaired above) complete now instead of sitting in the
+    # queue at 100% forever: completion otherwise only fires as a chunk lands.
+    await app.state.scheduler.complete_finished_queued_docs()
+
+    # A queued book whose last remaining parts failed shows up as "failed".
+    app.state.scheduler.add_stuck_listener(lambda doc_id: generation.refresh_and_publish(app))
 
     # Per-book 'stream' audio mode (ADR 0033): drop a stream book's audio as
     # soon as another book becomes the playing one.

@@ -438,3 +438,28 @@ async def test_gpu_device_engine_still_waits_with_zero_vram_free():
         assert mgr.vram_pressure is True
     finally:
         await mgr.stop()
+
+
+async def test_pressure_flip_notifies_listener_once_per_change():
+    gpu = FakeEngine("gpuk", "http://gpuk.test", coresident=False, device="cuda")
+    reader = FakeVramReader(VramUsage(used_mb=20000, total_mb=20000))
+    mgr = EngineManager(
+        EventBus(), _configs(gpu, expected_vram_mb={"gpuk": 1200}),
+        transport=make_transport([gpu]), vram_reader=reader, vram_reserve_mb=4096,
+    )
+    calls: list[bool] = []
+
+    async def on_change() -> None:
+        calls.append(mgr.vram_pressure)
+
+    mgr.on_pressure_change = on_change
+    try:
+        await mgr._refresh(mgr.configs["gpuk"])
+        await mgr._vram_tick()
+        await mgr._vram_tick()  # still pressured: no second notification
+        assert calls == [True]
+        reader.usage = VramUsage(used_mb=1000, total_mb=20000)
+        await mgr._vram_tick()
+        assert calls == [True, False]
+    finally:
+        await mgr.stop()

@@ -22,7 +22,6 @@ export function poolStatusLine(pool: EnginePool | null): string {
   if (!pool) return "";
   if (!pool.auto_available) {
     if (pool.reason === "cpu") return "1 book at a time on this computer";
-    if (pool.reason === "gpu_mode") return "Only in Full GPU mode";
     return "1 book at a time";
   }
   if (pool.running > 1) {

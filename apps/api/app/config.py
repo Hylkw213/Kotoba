@@ -87,8 +87,7 @@ def get_gpu_sysfs_card() -> str | None:
 # `settings.vram_reserve_mb` column (see models.py/schema.sql) and always
 # wins once the DB is up; this env var seeds that column's default and is
 # also `EngineManager`'s own fallback before the settings row has been
-# read (defensive only -- `Scheduler.start()` restores it from the DB the
-# same way it restores `gpu_mode`).
+# read (defensive only -- `Scheduler.start()` restores it from the DB).
 def get_gpu_vram_reserve_mb_default() -> int:
     return int(os.environ.get("GPU_VRAM_RESERVE_MB", "4096"))
 

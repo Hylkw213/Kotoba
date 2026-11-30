@@ -42,7 +42,6 @@ async def test_get_settings_defaults(client):
         "default_skip_footnotes": False,
         "default_skip_tables": False,
         "default_skip_front_matter": True,
-        "gpu_mode": "balanced",
         "vram_reserve_mb": 4096,
         "library_folder_path": None,
         "default_ephemeral": False,
@@ -55,6 +54,7 @@ async def test_get_settings_defaults(client):
         "skip_forward_s": 30,
         "downloads_paused": False,
         "parallel_prepare": None,
+        "learn_pool_size": True,
     }
 
 
@@ -223,7 +223,7 @@ async def test_settings_migration_adds_row_to_existing_db(tmp_path):
         assert row["default_speed"] == 1.0
         assert row["default_skip_captions"] == 0
         assert row["default_skip_front_matter"] == 1
-        assert row["gpu_mode"] == "balanced"
+        assert "gpu_mode" not in row.keys()  # dropped by v35
         assert row["vram_reserve_mb"] == 4096
 
         # Pre-existing data untouched by the migration; v8 defaults the new
@@ -243,11 +243,10 @@ async def test_settings_migration_adds_row_to_existing_db(tmp_path):
         await conn.close()
 
 
-async def test_settings_migration_adds_gpu_mode_to_v4_db(tmp_path):
-    """A DB already at SCHEMA_VERSION 4 (has the `settings` table, but not
-    yet `gpu_mode`) picks up the new column without disturbing whatever the
-    row already held -- defaulted to `'full'` by v5, which v16 then moves
-    to `'balanced'`."""
+async def test_settings_migration_from_v4_db(tmp_path):
+    """A DB at SCHEMA_VERSION 4 (has the `settings` table) migrates all the
+    way up -- v5 adds `gpu_mode`, v35 drops it again -- without disturbing
+    whatever the row already held."""
     db_path = tmp_path / "v4.sqlite"
     conn = await aiosqlite.connect(db_path)
     try:
@@ -292,129 +291,57 @@ async def test_settings_migration_adds_gpu_mode_to_v4_db(tmp_path):
         (version,) = await cur.fetchone()
         assert version == SCHEMA_VERSION
 
-        cur = await conn.execute("SELECT default_voice_id, gpu_mode, vram_reserve_mb FROM settings WHERE id = 1")
+        cur = await conn.execute("SELECT * FROM settings WHERE id = 1")
         row = await cur.fetchone()
         assert row["default_voice_id"] == "af_bella"  # untouched by this migration
-        assert row["gpu_mode"] == "balanced"
+        assert "gpu_mode" not in row.keys()
         assert row["vram_reserve_mb"] == 4096
+        assert row["downloads_paused"] == 0
     finally:
         await conn.close()
 
 
-@pytest.mark.parametrize(("stored", "expected"), [("shared", "balanced"), ("full", "balanced"), ("paused", "paused")])
-async def test_settings_migration_v16_moves_gpu_mode_to_balanced(tmp_path, stored, expected):
-    """v16 replaced "shared" with "balanced" and made it the default: a
-    stored "shared" or (column-default) "full" moves to "balanced", while
-    an explicit "paused" is kept."""
-    db_path = tmp_path / "v15.sqlite"
+@pytest.mark.parametrize(("stored", "paused"), [("balanced", 0), ("full", 0), ("paused", 1)])
+async def test_settings_migration_v35_drops_gpu_mode(tmp_path, stored, paused):
+    """v35 drops `gpu_mode` (ADR 35); a stored "paused" carries over as
+    `downloads_paused`, the one pause left."""
+    db_path = tmp_path / "v34.sqlite"
     conn = await open_db(db_path)
     try:
+        await conn.execute("ALTER TABLE settings ADD COLUMN gpu_mode TEXT NOT NULL DEFAULT 'balanced'")
         await conn.execute("UPDATE settings SET gpu_mode = ? WHERE id = 1", (stored,))
-        await conn.execute("PRAGMA user_version = 15")
+        await conn.execute("PRAGMA user_version = 34")
         await conn.commit()
     finally:
         await conn.close()
 
     conn = await open_db(db_path)
     try:
-        cur = await conn.execute("SELECT gpu_mode FROM settings WHERE id = 1")
-        assert (await cur.fetchone())["gpu_mode"] == expected
+        cur = await conn.execute("SELECT * FROM settings WHERE id = 1")
+        row = await cur.fetchone()
+        assert "gpu_mode" not in row.keys()
+        assert row["downloads_paused"] == paused
     finally:
         await conn.close()
 
 
-async def test_open_db_fixes_legacy_shared_at_current_version(tmp_path):
-    """An older build can write "shared" back after v16 already ran."""
-    db_path = tmp_path / "v16.sqlite"
-    conn = await open_db(db_path)
-    try:
-        await conn.execute("UPDATE settings SET gpu_mode = 'shared' WHERE id = 1")
-        await conn.commit()
-    finally:
-        await conn.close()
-    conn = await open_db(db_path)
-    try:
-        cur = await conn.execute("SELECT gpu_mode FROM settings WHERE id = 1")
-        assert (await cur.fetchone())["gpu_mode"] == "balanced"
-    finally:
-        await conn.close()
-
-
-@pytest.mark.parametrize(("stored", "expected"), [("shared", "balanced"), ("bogus", "balanced"), ("paused", "paused")])
-async def test_get_settings_normalises_legacy_gpu_mode(client, stored, expected):
-    """A legacy/unknown stored gpu_mode must never 500 GET /api/settings."""
-    db = client.app.state.db
-    await db.execute("UPDATE settings SET gpu_mode = ? WHERE id = 1", (stored,))
-    await db.commit()
-    r = await client.get("/api/settings")
-    assert r.status_code == 200, r.text
-    assert r.json()["gpu_mode"] == expected
-
-
-async def test_put_settings_gpu_mode_shared_still_422(client):
-    r = await client.put("/api/settings", json={"gpu_mode": "shared"})
-    assert r.status_code == 422
-
-
-# ---- gpu_mode ("free the GPU") -------------------------------------------
-
-
-async def test_put_settings_gpu_mode_invalid_value_422(client):
-    r = await client.put("/api/settings", json={"gpu_mode": "turbo"})
-    assert r.status_code == 422
-
-
-async def test_put_settings_gpu_mode_paused_unloads_loaded_engine(client):
-    """PUT gpu_mode="paused" takes effect immediately -- a currently-loaded
-    (coresident, even) engine is unloaded as part of the same request, not
-    on some later poll tick."""
+async def test_put_settings_ignores_retired_gpu_mode(client):
+    """An old client still sending `gpu_mode` gets a normal 200: the field
+    is ignored like any unknown one, and nothing is unloaded."""
     kokoro = FakeEngine("kokoro", KOKORO_URL, coresident=True, initially_loaded=True)
     mgr = EngineManager(client.app.state.bus, load_engine_configs(), transport=make_transport([kokoro]))
     original_mgr = client.app.state.engines
     client.app.state.engines = mgr
     try:
-        r = await client.put("/api/settings", json={"gpu_mode": "paused"})
+        r = await client.put("/api/settings", json={"gpu_mode": "paused", "default_speed": 1.4})
         assert r.status_code == 200, r.text
-        assert r.json()["gpu_mode"] == "paused"
-        assert kokoro.loaded is False
-        assert kokoro.unload_calls == 1
-        assert mgr.gpu_mode == "paused"
-
-        r = await client.get("/api/settings")
-        assert r.json()["gpu_mode"] == "paused"
-    finally:
-        client.app.state.engines = original_mgr
-        await mgr.stop()
-
-
-async def test_put_settings_gpu_mode_balanced_does_not_unload_immediately(client):
-    """"balanced" only caps future dispatch/idle-unloads over time (see
-    services/scheduler/, services/engines.py) -- it must not itself
-    unload an already-loaded engine synchronously the way "paused" does."""
-    kokoro = FakeEngine("kokoro", KOKORO_URL, coresident=True, initially_loaded=True)
-    mgr = EngineManager(client.app.state.bus, load_engine_configs(), transport=make_transport([kokoro]))
-    original_mgr = client.app.state.engines
-    client.app.state.engines = mgr
-    try:
-        r = await client.put("/api/settings", json={"gpu_mode": "balanced"})
-        assert r.status_code == 200, r.text
-        assert r.json()["gpu_mode"] == "balanced"
+        body = r.json()
+        assert "gpu_mode" not in body
+        assert body["default_speed"] == 1.4
         assert kokoro.unload_calls == 0
-        assert kokoro.loaded is True
-        assert mgr.gpu_mode == "balanced"
     finally:
         client.app.state.engines = original_mgr
         await mgr.stop()
-
-
-async def test_put_settings_gpu_mode_back_to_full_leaves_other_fields_untouched(client):
-    r = await client.put("/api/settings", json={"default_speed": 1.4})
-    assert r.status_code == 200
-    r = await client.put("/api/settings", json={"gpu_mode": "full"})
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["gpu_mode"] == "full"
-    assert body["default_speed"] == 1.4  # untouched by the gpu_mode-only write
 
 
 # ---- library_folder_path ---------------------------------------------
@@ -494,8 +421,6 @@ async def test_put_settings_skip_credits_roundtrip_and_wakes_scheduler(client):
     assert r.status_code == 200
     assert r.json()["skip_credits"] is False
     assert (await client.get("/api/settings")).json()["skip_credits"] is False
-    # Other fields untouched; the cached scheduler copy follows.
-    assert (await client.get("/api/settings")).json()["gpu_mode"] == "balanced"
     r = await client.put("/api/settings", json={"skip_credits": True})
     assert r.json()["skip_credits"] is True
 
@@ -536,3 +461,18 @@ async def test_parallel_prepare_is_an_optional_limit_1_to_24_null_clears(client)
     assert (await client.get("/api/settings")).json()["parallel_prepare"] == 3
     r = await client.put("/api/settings", json={"parallel_prepare": None})
     assert r.status_code == 200 and r.json()["parallel_prepare"] is None
+
+
+async def test_learn_pool_size_defaults_on_and_turning_it_off_forgets(client):
+    """The engine pool's learned size is opt-out: on by default, and
+    switching it off deletes what was recorded (pool_history.py)."""
+    r = await client.get("/api/settings")
+    assert r.json()["learn_pool_size"] is True
+    scaler = client.app.state.scaler
+    scaler.history.record(3, 2000)
+    assert scaler.history.path.exists()
+    r = await client.put("/api/settings", json={"learn_pool_size": False})
+    assert r.status_code == 200 and r.json()["learn_pool_size"] is False
+    assert not scaler.history.path.exists() and scaler.history.samples == []
+    r = await client.put("/api/settings", json={"learn_pool_size": True})
+    assert r.json()["learn_pool_size"] is True

@@ -174,7 +174,7 @@ describe("Highlighter", () => {
     // Chromium stops rAF entirely for a hidden or occluded window, but the
     // audio keeps playing. The playhead updates that drive the Prefetcher's
     // priority requests and the saved reading position ride on this tick,
-    // so it must not depend on rAF alone -- otherwise gpu_mode="balanced"
+    // so it must not depend on rAF alone -- otherwise a stream/save book
     // never hears about the playhead moving and never refills.
     vi.useFakeTimers();
     const updates: string[] = [];

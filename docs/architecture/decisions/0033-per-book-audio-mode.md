@@ -31,7 +31,9 @@ the reader's top bar (stream, then save, then full, then stream).
 - **save**: the same 15-minute lookahead; the audio is kept under the normal
   retention rules.
 - **full**: the book is in the generation queue; speed is governed by the
-  global `gpu_mode` exactly as for any queued book.
+  global `gpu_mode` exactly as for any queued book. (ADR 35 removed
+  `gpu_mode`; a queued book is now limited only by the engine pool and the
+  VRAM governor.)
 
 The lookahead cap for stream/save is **per book, on top of the global mode**:
 `QueueSelector` applies the balanced fill limit to a capped playing book and

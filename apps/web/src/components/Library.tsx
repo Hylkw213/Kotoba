@@ -232,7 +232,9 @@ function prepareState(
   const title = `${generated.toLocaleString("en-US")} / ${progress.total.toLocaleString("en-US")} chunks prepared`;
   if (pct >= 100) return { pct: 100, done: true, label: "Prepared", title };
   const label =
-    queueItem != null && paused
+    queueItem?.state === "failed"
+      ? "Couldn't finish"
+      : queueItem != null && paused
       ? "Paused"
       : queueItem?.state === "queued"
         ? `Up next · #${queueItem.position + 1}`
@@ -523,10 +525,7 @@ export function Library({
     exitSelection();
     const noun = ids.length === 1 ? "1 book" : `${ids.length} books`;
     setToast({
-      text:
-        generation?.gpu_mode === "balanced"
-          ? `Preparing ${noun}. They'll start in Full GPU mode.`
-          : `Preparing ${noun}`,
+      text: `Preparing ${noun}`,
       action: {
         label: "View queue",
         onClick: () => window.dispatchEvent(new CustomEvent("kotoba:goto-tab", { detail: "queue" })),

@@ -5,8 +5,8 @@ import type { GpuStatus, Settings } from "../api/types";
 import { StatusBanner } from "./StatusBanner";
 
 // Same `vi.hoisted` + mutable-fixture pattern `SettingsDialog.test.tsx`
-// uses -- `StatusBanner` reads `settings`/`loadSettings`/`saveSettings`
-// from `useReaderStore` for the gpu_mode="paused" notice, on top of the
+// uses -- `StatusBanner` reads `settings`/`loadSettings` from
+// `useReaderStore` (it does the app's first settings fetch), on top of the
 // `engines`/`activeEngineId` it already took as props.
 const state = vi.hoisted(() => ({
   settings: null as Settings | null,
@@ -40,7 +40,6 @@ function baseSettings(): Settings {
     default_skip_footnotes: false,
     default_skip_tables: false,
     default_skip_front_matter: true,
-    gpu_mode: "full",
     vram_reserve_mb: 4096,
   };
 }
@@ -67,7 +66,7 @@ describe("StatusBanner", () => {
     container.remove();
   });
 
-  it("renders nothing when there are no notable engines and gpu_mode is full", async () => {
+  it("renders nothing when there are no notable engines", async () => {
     await act(async () => {
       root.render(<StatusBanner engines={[]} activeEngineId={null} />);
     });
@@ -80,68 +79,6 @@ describe("StatusBanner", () => {
       root.render(<StatusBanner engines={[]} activeEngineId={null} />);
     });
     expect(state.loadSettings).toHaveBeenCalledTimes(1);
-  });
-
-  it("shows a sticky paused notice with a Resume button when gpu_mode is paused", async () => {
-    state.settings = { ...baseSettings(), gpu_mode: "paused" };
-    await act(async () => {
-      root.render(<StatusBanner engines={[]} activeEngineId={null} />);
-    });
-
-    const notice = container.querySelector(".gpu-paused-notice");
-    expect(notice?.textContent).toContain("Synthesis paused — GPU free for other apps");
-    expect(notice?.querySelector(".gpu-paused-resume")).toBeTruthy();
-  });
-
-  it("the paused notice's text gets a wrap-enabling class distinct from the truncating per-engine strip", async () => {
-    state.settings = { ...baseSettings(), gpu_mode: "paused" };
-    await act(async () => {
-      root.render(<StatusBanner engines={[]} activeEngineId={null} />);
-    });
-
-    // .status-banner-text alone is styled `white-space: nowrap` + ellipsis
-    // (correct for the per-engine reason strip, which has a `title`
-    // fallback) -- the paused notice has no such fallback and must wrap,
-    // so its text span needs the `gpu-paused-text` override class too.
-    const noticeText = container.querySelector(".gpu-paused-notice .status-banner-text");
-    expect(noticeText?.classList.contains("gpu-paused-text")).toBe(true);
-  });
-
-  it("Resume calls saveSettings with gpu_mode=balanced and the notice disappears once it resolves", async () => {
-    state.settings = { ...baseSettings(), gpu_mode: "paused" };
-    state.saveSettings = vi.fn(async (update: { gpu_mode?: string }) => {
-      state.settings = { ...state.settings!, gpu_mode: (update.gpu_mode as "balanced") ?? state.settings!.gpu_mode };
-      return state.settings;
-    });
-    await act(async () => {
-      root.render(<StatusBanner engines={[]} activeEngineId={null} />);
-    });
-
-    const resumeButton = container.querySelector(".gpu-paused-resume") as HTMLButtonElement;
-    await act(async () => {
-      resumeButton.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-      await Promise.resolve();
-    });
-
-    expect(state.saveSettings).toHaveBeenCalledWith({ gpu_mode: "balanced" });
-    expect(container.querySelector(".gpu-paused-notice")).toBeFalsy();
-  });
-
-  it("dismissing the paused notice hides it without changing gpu_mode", async () => {
-    state.settings = { ...baseSettings(), gpu_mode: "paused" };
-    await act(async () => {
-      root.render(<StatusBanner engines={[]} activeEngineId={null} />);
-    });
-
-    const dismissButton = container.querySelector(
-      '[aria-label="Dismiss GPU-paused notice"]',
-    ) as HTMLButtonElement;
-    await act(async () => {
-      dismissButton.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-    });
-
-    expect(container.querySelector(".gpu-paused-notice")).toBeFalsy();
-    expect(state.saveSettings).not.toHaveBeenCalled();
   });
 
   it("shows a sticky VRAM-pressure notice once GET /api/gpu reports pressure=true", async () => {

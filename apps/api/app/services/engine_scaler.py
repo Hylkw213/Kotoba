@@ -9,8 +9,8 @@ tells the api the resulting socket list (`PUT /api/engines/kokoro/pool`).
 
 Algorithm (`next_desired`, pure, unit-tested):
 
-- Not eligible -> 1. Eligible = a GPU with readable VRAM, `gpu_mode ==
-  "full"`, downloads not paused, and the engines not on the CPU.
+- Not eligible -> 1. Eligible = a GPU with readable VRAM, downloads not
+  paused, and the engines not on the CPU.
 - `want` = queued books (background synthesis, not playing) + 1 if
   something is playing (replica 0 serves playback), clamped to
   `[1, cap]`; `cap` = the `parallel_prepare` limit (NULL = 24) <= 24.
@@ -18,9 +18,23 @@ Algorithm (`next_desired`, pure, unit-tested):
   extra instance refused admission): scale DOWN one engine per tick.
 - Otherwise, `want` below the current size: drop to `want` at once.
 - `want` above the current size: +1, but only after free VRAM has stayed
-  >= reserve + per_engine_mb for `up_hold_s` (and the previous change has
-  been applied, i.e. running == desired); the hold restarts after each step
-  so the new engine can load before the next is judged.
+  >= reserve + `up_margin` x per_engine_mb for `up_hold_s` (and the
+  previous change has been applied, i.e. running == desired); the hold
+  restarts after each step so the new engine can load before the next is
+  judged. The margin is there because `per_engine_mb` is what a loaded
+  engine holds at rest; one that is synthesizing holds more.
+- Learned size (`pool_history.py`): when the pool has held a size before
+  with other apps using about as much VRAM as now, growth up to that size
+  is fast (`FAST_HOLD_S` per engine, just long enough to see the room is
+  there, and headroom for one engine rather than `up_margin`): the machine
+  has already shown it works. Past the learned size the cautious rule
+  above applies.
+- Cool-down: after a pressure scale-down, no growth until `blocked_until`
+  (the scaler's state, not this function's). An engine that is added and
+  then lost to pressure within `FLAP_WINDOW_S` doubles the cool-down (up to
+  `MAX_COOLDOWN_S`); `STABLE_RESET_S` without a pressure drop resets it.
+  Without this the pool flapped: +1, the new engine starts working, free
+  VRAM dips under the reserve, -1, VRAM frees up, +1 again 20 s later.
 
 `per_engine_mb` is measured (mean `vram_used_mb` of the loaded instances),
 falling back to the engine's expected VRAM.
@@ -35,14 +49,22 @@ from typing import Any
 
 import aiosqlite
 
+from app.config import get_data_dir
 from app.services.engines import MAX_POOL_SIZE, EngineManager
+from app.services.pool_history import FILE_NAME, SAMPLE_EVERY_S, PoolHistory
 from app.services.events import GLOBAL_TOPIC, EventBus
 
 logger = logging.getLogger(__name__)
 
 ENGINE_ID = "kokoro"
 DEFAULT_INTERVAL_S = 3.0
-DEFAULT_UP_HOLD_S = 20.0
+DEFAULT_UP_HOLD_S = 60.0
+DEFAULT_UP_MARGIN = 1.5
+FAST_HOLD_S = 6.0
+BASE_COOLDOWN_S = 300.0
+MAX_COOLDOWN_S = 1800.0
+FLAP_WINDOW_S = 600.0
+STABLE_RESET_S = 1800.0
 
 
 def next_desired(
@@ -59,6 +81,10 @@ def next_desired(
     now: float,
     up_since: float | None,
     up_hold_s: float = DEFAULT_UP_HOLD_S,
+    up_margin: float = DEFAULT_UP_MARGIN,
+    blocked_until: float | None = None,
+    learned: int | None = None,
+    fast_hold_s: float = FAST_HOLD_S,
 ) -> tuple[int, float | None]:
     """One scaling step; returns `(desired, up_since)`. See the module
     docstring."""
@@ -74,12 +100,18 @@ def next_desired(
     if want < current:
         return want, None
     if want > current:
-        spare = free_mb is not None and free_mb - reserve_mb >= per_engine_mb
-        if not spare or running != current:
+        # Up to a size this machine has held before (with other apps using
+        # about as much VRAM), grow fast; past it, cautiously.
+        fast = learned is not None and current < learned
+        margin = 1.0 if fast else up_margin
+        hold = fast_hold_s if fast else up_hold_s
+        spare = free_mb is not None and free_mb - reserve_mb >= per_engine_mb * margin
+        cooling = blocked_until is not None and now < blocked_until
+        if not spare or running != current or cooling:
             return current, None
         if up_since is None:
             return current, now
-        if now - up_since >= up_hold_s:
+        if now - up_since >= hold:
             return current + 1, now
         return current, up_since
     return current, None
@@ -96,7 +128,9 @@ class EngineScaler:
         engine_id: str = ENGINE_ID,
         interval_s: float = DEFAULT_INTERVAL_S,
         up_hold_s: float = DEFAULT_UP_HOLD_S,
+        up_margin: float = DEFAULT_UP_MARGIN,
         clock=time.monotonic,
+        history: PoolHistory | None = None,
     ) -> None:
         self.engines = engines
         self.scheduler = scheduler
@@ -105,6 +139,19 @@ class EngineScaler:
         self.engine_id = engine_id
         self.interval_s = interval_s
         self.up_hold_s = up_hold_s
+        self.up_margin = up_margin
+        # Cool-down after a pressure scale-down (see the module docstring).
+        self._cooldown_s = BASE_COOLDOWN_S
+        self._blocked_until: float | None = None
+        self._last_up_at: float | None = None
+        self._last_pressure_down_at: float | None = None
+        # What size has held before (see pool_history.py), and since when
+        # the current size has been holding without pressure.
+        self.history = history if history is not None else PoolHistory(get_data_dir() / FILE_NAME)
+        self._stable_size: int | None = None
+        self._stable_since: float | None = None
+        self._learned: int | None = None
+        self._learning = True  # settings.learn_pool_size, read each tick
         self._clock = clock
         self.desired: int | None = None  # None until the first tick: starts at `running`
         self._up_since: float | None = None
@@ -159,12 +206,38 @@ class EngineScaler:
         pool = self._pool()
         return float(self.engines._expected_for(pool[0].instance_id)) if pool else None
 
+    def _others_mb(self) -> float | None:
+        """VRAM in use by everything except Kokoro's engines."""
+        usage = self.engines._vram_last_usage
+        if usage is None:
+            return None
+        ours = sum(
+            float(i.cache["vram_used_mb"])
+            for i in self._pool()
+            if i.cache and i.cache.get("loaded") and i.cache.get("vram_used_mb")
+        )
+        return max(0.0, usage.used_mb - ours)
+
+    def _note_stability(
+        self, desired: int, running: int, pressure: bool, eligible: bool, others: float | None, now: float
+    ) -> None:
+        """Records a history sample for every `SAMPLE_EVERY_S` the pool
+        holds one size (applied, no pressure). Any change or pressure
+        restarts the clock."""
+        if not self._learning or not eligible or pressure or desired != running or others is None:
+            self._stable_size = self._stable_since = None
+            return
+        if self._stable_size != desired or self._stable_since is None:
+            self._stable_size, self._stable_since = desired, now
+            return
+        if now - self._stable_since >= SAMPLE_EVERY_S:
+            self.history.record(desired, others)
+            self._stable_since = now
+
     def _eligibility(self) -> tuple[bool, str]:
         eng = self.engines
         if eng._all_cpu():
             return False, "cpu"
-        if eng.gpu_mode != "full":
-            return False, "gpu_mode"
         if getattr(self.scheduler, "downloads_paused", False):
             return False, "downloads_paused"
         if not eng._vram_available or eng._vram_last_usage is None:
@@ -172,14 +245,37 @@ class EngineScaler:
         return True, "available"
 
     async def _read_limit(self) -> int | None:
-        cur = await self.db.execute("SELECT parallel_prepare FROM settings WHERE id = 1")
+        cur = await self.db.execute("SELECT parallel_prepare, learn_pool_size FROM settings WHERE id = 1")
         row = await cur.fetchone()
-        return row["parallel_prepare"] if row is not None else None
+        if row is None:
+            return None
+        learning = bool(row["learn_pool_size"])
+        if not learning and (self._learning or (self.history.path and self.history.path.exists())):
+            self.set_learning(False)  # off however it got there: nothing kept
+        self._learning = learning
+        return row["parallel_prepare"]
+
+    def set_learning(self, on: bool) -> None:
+        """The `learn_pool_size` setting changed. Off forgets everything
+        learned (deletes the history file) right away."""
+        self._learning = on
+        if not on:
+            self.history.clear()
+            self._learned = None
+            self._stable_size = self._stable_since = None
+        self.wake()
 
     async def _count_want(self) -> int:
         sched = self.scheduler
         docs = await sched._queue.docs_for_engine(self.engine_id)
-        queued = sum(1 for d in docs if d["background_synthesis"] and not sched.is_playing(d["id"]))
+        queued = 0
+        for d in docs:
+            if not d["background_synthesis"] or sched.is_playing(d["id"]):
+                continue
+            # A book with only failed parts left has nothing to prepare.
+            if await sched._queue.is_stuck(d):
+                continue
+            queued += 1
         playing = sched.playing_doc_id() is not None
         return queued + (1 if playing else 0)
 
@@ -201,12 +297,34 @@ class EngineScaler:
         pressure = eligible and (
             eng.vram_pressure or waiting or (free is not None and free < eng.vram_reserve_mb)
         )
+        now = self._clock()
+        if (
+            self._last_pressure_down_at is not None
+            and now - self._last_pressure_down_at >= STABLE_RESET_S
+        ):
+            self._cooldown_s = BASE_COOLDOWN_S
+            self._last_pressure_down_at = None
+        others = self._others_mb()
+        self._learned = self.history.predict(others) if eligible and self._learning else None
         new, self._up_since = next_desired(
             current=self.desired, running=running, want=self._want, cap=cap,
             eligible=eligible, pressure=bool(pressure), free_mb=free,
             reserve_mb=float(eng.vram_reserve_mb), per_engine_mb=per_engine,
-            now=self._clock(), up_since=self._up_since, up_hold_s=self.up_hold_s,
+            now=now, up_since=self._up_since, up_hold_s=self.up_hold_s,
+            up_margin=self.up_margin, blocked_until=self._blocked_until,
+            learned=self._learned,
         )
+        if new > self.desired:
+            self._last_up_at = now
+        elif pressure and new < self.desired:
+            # Lost an engine to another app: hold off growing again, longer
+            # each time one we just added is the one that gets lost.
+            if self._last_up_at is not None and now - self._last_up_at < FLAP_WINDOW_S:
+                self._cooldown_s = min(self._cooldown_s * 2, MAX_COOLDOWN_S)
+            self._blocked_until = now + self._cooldown_s
+            self._last_pressure_down_at = now
+            logger.info("engine pool: VRAM pressure, no growth for %.0f s", self._cooldown_s)
+        self._note_stability(new, running, bool(pressure), eligible, others, now)
         if eligible and reason == "available" and pressure and new <= 1:
             reason = "low_vram"
         elif eligible and cap == 1 and self._limit_setting == 1:
@@ -233,6 +351,7 @@ class EngineScaler:
             "reserve_mb": eng.vram_reserve_mb,
             "auto_available": eligible,
             "reason": self._reason,
+            "learned": self._learned,
             "sockets": [i.uds for i in pool if i.uds],
         }
 

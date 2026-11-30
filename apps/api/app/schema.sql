@@ -62,12 +62,11 @@ CREATE TABLE IF NOT EXISTS documents (
     -- queued documents against each other.
     queue_position INTEGER,
     -- Per-book audio mode (ADR 0033), cycled by the reader's top-bar icon:
-    --   'stream' = listen only: <= BALANCED_BUFFER_S ahead of the playhead,
+    --   'stream' = listen only: <= LOOKAHEAD_BUFFER_S ahead of the playhead,
     --              audio deleted once another book becomes the playing one
     --              (and at startup);
     --   'save'   = same 15-min lookahead, audio kept (normal retention);
-    --   'full'   = in the generation queue, whole book, speed per the
-    --              global gpu_mode.
+    --   'full'   = in the generation queue, whole book.
     -- 'full' is kept in step with `background_synthesis` / `queue_position`
     -- by app/services/generation.py (enqueue sets it, an explicit dequeue
     -- resets it to 'save'; a book that finishes generating stays 'full').
@@ -192,6 +191,9 @@ CREATE TABLE IF NOT EXISTS chunk_audio (
     attempts INTEGER NOT NULL DEFAULT 0,
     error TEXT,
     path TEXT,
+    -- Last status change (UTC ISO); shown in the failed-parts list. Added in
+    -- SCHEMA_VERSION 33; NULL for rows written before that.
+    updated_at TEXT,
     PRIMARY KEY (doc_id, chunk_id, engine_id, voice_id, speed)
 );
 
@@ -244,12 +246,6 @@ CREATE TABLE IF NOT EXISTS library_ignored (
 -- via `PUT /api/settings` never touches existing documents' own
 -- engine_id/voice_id/speed/skip_* -- those are copied onto each document
 -- at upload time and from then on are that document's own settings.
--- `gpu_mode` ("full"|"balanced"|"paused") is the "free the GPU" control (see
--- app/services/engines.py::EngineManager.set_gpu_mode and app/services/
--- scheduler/queue_selection.py's gpu_mode branches in `next_job`) -- unlike every other
--- column here it is NOT a per-document default: it's a live, global
--- switch that takes effect immediately on `PUT /api/settings` (unloads
--- engines / retargets the scheduler), independent of any document.
 CREATE TABLE IF NOT EXISTS settings (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     default_engine_id TEXT NOT NULL DEFAULT 'kokoro',
@@ -259,9 +255,8 @@ CREATE TABLE IF NOT EXISTS settings (
     default_skip_footnotes INTEGER NOT NULL DEFAULT 0,
     default_skip_tables INTEGER NOT NULL DEFAULT 0,
     default_skip_front_matter INTEGER NOT NULL DEFAULT 1,
-    gpu_mode TEXT NOT NULL DEFAULT 'balanced',
     -- VRAM (MB) the governor keeps free for the desktop/games (see
-    -- app/services/vram.py) -- a live switch like gpu_mode, not a
+    -- app/services/vram.py) -- a live, global switch, not a
     -- per-document default; default mirrors GPU_VRAM_RESERVE_MB's own
     -- default (config.py), see db.py's SCHEMA_VERSION 6 migration.
     vram_reserve_mb INTEGER NOT NULL DEFAULT 4096,
@@ -299,7 +294,11 @@ CREATE TABLE IF NOT EXISTS settings (
     downloads_paused INTEGER NOT NULL DEFAULT 0,
     -- GLOBAL: "Prepare up to N books at once" (1-24), an upper LIMIT on the
     -- automatic engine pool. NULL (default) = no limit. SCHEMA_VERSION 31/32.
-    parallel_prepare INTEGER
+    parallel_prepare INTEGER,
+    -- GLOBAL: 1 = the engine pool learns which size held before and returns
+    -- to it fast (services/pool_history.py: pool size + VRAM used by other
+    -- apps, nothing else). 0 = off, history deleted. SCHEMA_VERSION 34.
+    learn_pool_size INTEGER NOT NULL DEFAULT 1
 );
 
 INSERT OR IGNORE INTO settings (id) VALUES (1);

@@ -27,6 +27,23 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def describe_exc(exc: BaseException) -> str:
+    """What the failed-parts list and the copied report show: the exception
+    type and message, plus (for an HTTP error from the engine) the status and
+    the start of the response body, which is where the engine's own error
+    detail lives."""
+    text = f"{type(exc).__name__}: {exc}"
+    response = getattr(exc, "response", None)
+    if isinstance(exc, httpx.HTTPStatusError) and response is not None:
+        try:
+            body = response.text.strip()
+        except Exception:  # noqa: BLE001 - streaming response, already closed
+            body = ""
+        if body:
+            text += f" | engine said: {body[:500]}"
+    return text
+
+
 def _rearm_delay_s(rounds: int) -> float:
     return min(tunables.REARM_BASE_DELAY_S * (2**rounds), tunables.REARM_CAP_DELAY_S)
 
@@ -114,6 +131,89 @@ async def reclassify_stale_degraded_chunks(db: aiosqlite.Connection) -> int:
     return fixed
 
 
+def _landed_from_disk(
+    chunk: dict[str, Any], doc_id: str, engine_id: str, voice_id: str, speed: float
+) -> dict[str, Any] | None:
+    """The final status a chunk whose audio is already on disk (and
+    current) should be recorded with, read from its sidecar by the same
+    rules as a landed job; None when its audio isn't there."""
+    sidecar = audio_store.read_sidecar(doc_id, engine_id, voice_id, speed, chunk["id"])
+    duration_s = (sidecar or {}).get("duration_s")
+    if sidecar is None or duration_s is None:
+        return None
+    if audio_store.status(chunk, doc_id, engine_id, voice_id, speed) != "ready":
+        return None
+    normalized_text = chunk.get("normalized_text") or chunk.get("text") or ""
+    degraded = bool((sidecar.get("meta") or {}).get("degraded")) or _duration_guard_degraded(
+        normalized_text, duration_s
+    )
+    return {
+        "status": "degraded" if degraded else "ready",
+        "duration_s": duration_s,
+        "timing_source": sidecar.get("timing_source"),
+        "path": str(audio_store.opus_path(doc_id, engine_id, voice_id, speed, chunk["id"])),
+    }
+
+
+async def reconcile_stale_synthesizing(db: aiosqlite.Connection) -> tuple[int, int]:
+    """Idempotent startup repair: at startup nothing is being synthesized,
+    so every `synthesizing` row is left over from a job the previous
+    process never finished recording (app closed, or a job cancelled
+    mid-flight). If the chunk's audio is on disk and current, the row
+    becomes `ready`/`degraded` (from the sidecar, same rules as a landed
+    job); otherwise `pending`, so the scheduler picks it up again. Without
+    this a book whose audio is all on disk shows 100% yet never completes
+    (completion reads the DB, progress reads the files). Called once from
+    `app.main`'s lifespan before the scheduler starts.
+
+    `pending` rows whose audio is on disk are repaired the same way: a job
+    cancelled by a scale-down right after its audio was written used to be
+    put back to `pending` (see `JobRunner._requeue_cancelled`), and the
+    scheduler never redoes a chunk whose file exists. A `pending` row
+    without audio is left alone. Returns (marked ready/degraded,
+    `synthesizing` reset to pending)."""
+    cur = await db.execute(
+        "SELECT doc_id, chunk_id, engine_id, voice_id, speed, status FROM chunk_audio "
+        "WHERE status IN ('synthesizing', 'pending')"
+    )
+    rows = await cur.fetchall()
+    if not rows:
+        return (0, 0)
+
+    chunk_cache: dict[str, dict[str, dict[str, Any]]] = {}
+
+    def _chunks_for(doc_id: str) -> dict[str, dict[str, Any]]:
+        if doc_id not in chunk_cache:
+            try:
+                chunk_cache[doc_id] = chunk_store.chunk_index_sync(doc_id)
+            except (OSError, ValueError):
+                chunk_cache[doc_id] = {}
+        return chunk_cache[doc_id]
+
+    landed = reset = 0
+    for row in rows:
+        doc_id, chunk_id, engine_id, voice_id, speed = (
+            row["doc_id"], row["chunk_id"], row["engine_id"], row["voice_id"], row["speed"],
+        )
+        chunk = _chunks_for(doc_id).get(chunk_id)
+        on_disk = _landed_from_disk(chunk, doc_id, engine_id, voice_id, speed) if chunk else None
+        if on_disk is not None:
+            await audio_store.set_status(
+                db, doc_id, chunk_id, engine_id, voice_id, speed, on_disk["status"],
+                duration_s=on_disk["duration_s"], timing_source=on_disk["timing_source"], path=on_disk["path"],
+            )
+            landed += 1
+        elif row["status"] == "synthesizing":
+            await audio_store.set_status(db, doc_id, chunk_id, engine_id, voice_id, speed, "pending")
+            reset += 1
+    if landed or reset:
+        logger.info(
+            "repaired %d stale 'synthesizing' chunk(s): %d had audio (now ready), %d reset to pending",
+            landed + reset, landed, reset,
+        )
+    return (landed, reset)
+
+
 class JobRunner:
     def __init__(self, sched: Scheduler) -> None:
         self._s = sched
@@ -129,21 +229,22 @@ class JobRunner:
         doc = job["doc"]
         chunk = job["chunk"]
         doc_id, chunk_id, voice_id, speed = doc["id"], chunk["id"], job["voice_id"], job["speed"]
+        # Set once the audio is on disk: the final status this chunk gets.
+        # A cancel after that point must still record it (see the
+        # CancelledError handler), or the row says "synthesizing" while the
+        # file says ready, and the book can never complete.
+        landed: dict[str, Any] | None = None
         try:
             # A document deleted while this job was queued/running must not
             # have its result written back into the deleted directory.
             if doc_id in s._deleted_docs:
                 logger.debug("discarding synthesis result for deleted document %s", doc_id)
                 return
-            # `next_job` stops handing out jobs while paused / under VRAM
-            # pressure; this covers a job already dispatched when that
-            # flipped, so it doesn't reload the engine `set_gpu_mode` just
-            # unloaded.
-            if s.engines.gpu_mode == "paused" or s.engines.vram_pressure:
-                logger.debug(
-                    "discarding job for %s/%s: gpu_mode=%s vram_pressure=%s",
-                    doc_id, chunk_id, s.engines.gpu_mode, s.engines.vram_pressure,
-                )
+            # `next_job` stops handing out jobs under VRAM pressure; this
+            # covers a job already dispatched when that flipped, so it
+            # doesn't reload the engine the governor just unloaded.
+            if s.engines.vram_pressure:
+                logger.debug("discarding job for %s/%s: vram_pressure", doc_id, chunk_id)
                 return
 
             await audio_store.set_status(s.db, doc_id, chunk_id, engine_id, voice_id, speed, "synthesizing")
@@ -190,6 +291,10 @@ class JobRunner:
             duration_s = synth.duration_s
 
             final_status = "degraded" if degraded else "ready"
+            landed = {
+                "status": final_status, "duration_s": duration_s,
+                "timing_source": timing_source_out, "path": str(opath),
+            }
             # Re-check if document was deleted right before the final status update/publish
             if doc_id in s._deleted_docs:
                 logger.debug("discarding status update and publish for deleted document %s", doc_id)
@@ -234,8 +339,13 @@ class JobRunner:
             except Exception:
                 logger.exception("generation-queue completion check failed for doc %s", doc_id)
         except asyncio.CancelledError:
-            if instance_id in s._retired_instances:
-                await self._requeue_cancelled(doc_id, chunk_id, engine_id, voice_id, speed)
+            if landed is not None:
+                # The audio is already written: record it as landed rather
+                # than requeueing (the scheduler sees the file and would
+                # never redo the chunk, leaving it pending forever).
+                await self._record_landed_on_cancel(doc_id, chunk_id, engine_id, voice_id, speed, landed)
+            elif instance_id in s._retired_instances:
+                await self._requeue_cancelled(doc_id, chunk, engine_id, voice_id, speed)
             raise
         except audio_store.DocumentDeleted:
             # Document was deleted while this job was in-flight; discard the result
@@ -249,15 +359,20 @@ class JobRunner:
             # attempts-based path.
             permanent = exc.response is not None and exc.response.status_code < 500
             if permanent:
-                logger.error("synthesis permanently failed for %s/%s: %s", doc_id, chunk_id, exc)
+                error_text = describe_exc(exc)
+                logger.warning(
+                    "part failed permanently: doc=%s chunk=%s engine=%s voice=%s: %s",
+                    doc_id, chunk_id, engine_id, voice_id, error_text,
+                )
                 await audio_store.set_status(
                     s.db, doc_id, chunk_id, engine_id, voice_id, speed, "failed",
-                    error=str(exc), attempts=tunables.MAX_ATTEMPTS,
+                    error=error_text, attempts=tunables.MAX_ATTEMPTS,
                 )
                 await s.bus.publish(
                     f"doc:{doc_id}", "chunk.failed",
-                    {"chunk_id": chunk_id, "engine_id": engine_id, "voice_id": voice_id, "speed": speed, "error": str(exc)},
+                    {"chunk_id": chunk_id, "engine_id": engine_id, "voice_id": voice_id, "speed": speed, "error": error_text},
                 )
+                await s._notify_doc_stuck_if_settled(doc_id, engine_id, voice_id)
             else:
                 await self.record_transient_failure(doc_id, chunk_id, instance_id, voice_id, speed, exc)
         except Exception as exc:  # noqa: BLE001
@@ -268,14 +383,41 @@ class JobRunner:
             s._wake_instance(instance_id)
 
     async def _requeue_cancelled(
-        self, doc_id: str, chunk_id: str, engine_id: str, voice_id: str, speed: float
+        self, doc_id: str, chunk: dict[str, Any], engine_id: str, voice_id: str, speed: float
     ) -> None:
         """A job cancelled because its engine instance was deliberately
         removed (scale-down): put the chunk back to `pending` WITHOUT
-        touching its attempt counter, so another instance simply redoes it."""
+        touching its attempt counter, so another instance simply redoes it.
+
+        Unless its audio made it to disk anyway: `audio_store.write` runs in
+        a worker thread that a cancel doesn't stop, so the files can land
+        after `landed` was last checked. The scheduler never redoes a chunk
+        whose file exists, so a `pending` row there would keep its book
+        from ever completing; record it as landed instead."""
+        chunk_id = chunk["id"]
+        try:
+            on_disk = _landed_from_disk(chunk, doc_id, engine_id, voice_id, speed)
+        except Exception:  # noqa: BLE001 - fall back to a plain requeue
+            on_disk = None
+        if on_disk is not None:
+            await self._record_landed_on_cancel(doc_id, chunk_id, engine_id, voice_id, speed, on_disk)
+            return
         try:
             await asyncio.shield(
                 audio_store.set_status(self._s.db, doc_id, chunk_id, engine_id, voice_id, speed, "pending")
+            )
+        except BaseException:  # noqa: BLE001 - best effort during cancellation/shutdown
+            pass
+
+    async def _record_landed_on_cancel(
+        self, doc_id: str, chunk_id: str, engine_id: str, voice_id: str, speed: float, landed: dict[str, Any]
+    ) -> None:
+        try:
+            await asyncio.shield(
+                audio_store.set_status(
+                    self._s.db, doc_id, chunk_id, engine_id, voice_id, speed, landed["status"],
+                    duration_s=landed["duration_s"], timing_source=landed["timing_source"], path=landed["path"],
+                )
             )
         except BaseException:  # noqa: BLE001 - best effort during cancellation/shutdown
             pass
@@ -309,8 +451,13 @@ class JobRunner:
             return
 
         attempts = await audio_store.increment_attempts(s.db, doc_id, chunk_id, engine_id, voice_id, speed)
-        error_text = f"{tunables.TRANSIENT_ERROR_PREFIX}{exc}" if engine_side else str(exc)
+        described = describe_exc(exc)
+        error_text = f"{tunables.TRANSIENT_ERROR_PREFIX}{described}" if engine_side else described
         if attempts >= tunables.MAX_ATTEMPTS:
+            logger.warning(
+                "part failed after %d attempts: doc=%s chunk=%s engine=%s voice=%s: %s",
+                attempts, doc_id, chunk_id, engine_id, voice_id, error_text,
+            )
             await audio_store.set_status(
                 s.db, doc_id, chunk_id, engine_id, voice_id, speed, "failed", error=error_text
             )
@@ -318,6 +465,7 @@ class JobRunner:
                 f"doc:{doc_id}", "chunk.failed",
                 {"chunk_id": chunk_id, "engine_id": engine_id, "voice_id": voice_id, "speed": speed, "error": error_text},
             )
+            await s._notify_doc_stuck_if_settled(doc_id, engine_id, voice_id)
         else:
             await audio_store.set_status(
                 s.db, doc_id, chunk_id, engine_id, voice_id, speed, "pending", error=error_text

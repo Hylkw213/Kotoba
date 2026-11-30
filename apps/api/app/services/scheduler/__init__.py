@@ -56,13 +56,14 @@ on a failed chunk, deleted or dequeued, starts being played (the reserved
 instance takes over), or its instance backs off. A shrinking pool slows the
 queue down but never stalls it.
 
-`EngineManager.gpu_mode` gates dispatch: "paused" hands out no jobs;
-"balanced" keeps `BALANCED_BUFFER_S` of audio ahead of the playhead for the
-playing document only, refilling in one burst once it falls below
-`BALANCED_REFILL_BELOW_S`, and never dispatches to background instances;
-"full" forward-fills without limit and drains every queued document.
-`EngineManager.vram_pressure` gates dispatch like "paused" without touching
-the stored `gpu_mode`.
+How far ahead a playing document is filled is its own `audio_mode` (ADR
+33): "stream"/"save" keep `LOOKAHEAD_BUFFER_S` of audio ahead of the
+playhead, refilling in one burst once it falls below
+`LOOKAHEAD_REFILL_BELOW_S`; "full" forward-fills without limit, and every
+queued document is drained. `EngineManager.vram_pressure` stops all
+dispatch; "Pause all downloads" (`downloads_paused`) stops queue work but
+not the playing document's lookahead. (A global `gpu_mode` used to gate
+this too; ADR 35 removed it.)
 
 Layout
 ------
@@ -94,14 +95,14 @@ IDLE_POLL_S = 2.0
 # long without a refresh (a playing client re-posts priority every chunk).
 PLAYING_TTL_S = 15 * 60
 
-# `gpu_mode="balanced"` forward-fills this much audio ahead of the playhead,
-# then stops until the buffer plays down below `BALANCED_REFILL_BELOW_S`,
+# A "stream"/"save" book forward-fills this much audio ahead of the playhead,
+# then stops until the buffer plays down below `LOOKAHEAD_REFILL_BELOW_S`,
 # then refills all the way back in one burst. The gap lets the GPU go idle
-# long enough for `BALANCED_IDLE_UNLOAD_S` (services/engines.py) to unload
+# long enough for `IDLE_UNLOAD_S` (services/engines.py) to unload
 # the engine. Measured in estimated seconds of *listening* (speech length
 # divided by the document's playback speed), not chunks.
-BALANCED_BUFFER_S = 15 * 60.0
-BALANCED_REFILL_BELOW_S = 5 * 60.0
+LOOKAHEAD_BUFFER_S = 15 * 60.0
+LOOKAHEAD_REFILL_BELOW_S = 5 * 60.0
 # Speech-rate estimate for a chunk not synthesized yet:
 # `len(normalized_text) / this` seconds (Kokoro at 1.0x is ~14-16 chars/s).
 ESTIMATED_CHARS_PER_S = 15.0
@@ -151,12 +152,14 @@ from app.services.scheduler.core import Scheduler  # noqa: E402
 from app.services.scheduler.job_runner import (  # noqa: E402
     _duration_guard_degraded,
     reclassify_stale_degraded_chunks,
+    reconcile_stale_synthesizing,
 )
 from app.services.scheduler.queue_selection import _ReadyCache  # noqa: E402
 
 __all__ = [
     "Scheduler",
     "reclassify_stale_degraded_chunks",
+    "reconcile_stale_synthesizing",
     "TRANSIENT_ERROR_PREFIX",
     "MAX_ATTEMPTS",
     "MAX_REARM_ROUNDS",

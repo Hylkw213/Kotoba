@@ -622,48 +622,6 @@
   accent-color: var(--pb-accent);
 }
 
-.player-bar-popover-section {
-  padding: 12px 8px 4px;
-}
-
-.player-bar-popover-heading {
-  margin-bottom: 6px;
-  font-size: 12px;
-  color: var(--pb-muted);
-}
-
-.player-bar-gpu-mode {
-  display: flex;
-  gap: 4px;
-  flex-wrap: wrap;
-}
-
-.player-bar-gpu-pill {
-  padding: 4px 10px;
-  border: 1px solid var(--pb-border);
-  border-radius: 999px;
-  background: none;
-  color: var(--pb-muted);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.player-bar-gpu-pill:hover:not(:disabled) {
-  color: var(--pb-text);
-}
-
-.player-bar-gpu-pill.active {
-  background: var(--pb-accent);
-  border-color: var(--pb-accent);
-  color: var(--play-fg, #111);
-  font-weight: 600;
-}
-
-.player-bar-gpu-pill:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
 .player-bar .settings-error {
   padding: 4px 8px;
   font-size: 12px;

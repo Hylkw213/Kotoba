@@ -159,7 +159,7 @@ async def test_v28_gets_downloads_paused_default_off(tmp_path):
         cur = await migrated.execute("SELECT downloads_paused FROM settings WHERE id = 1")
         assert (await cur.fetchone())["downloads_paused"] == 0
         cur = await migrated.execute("PRAGMA user_version")
-        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 32
+        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 35
     finally:
         await migrated.close()
 
@@ -189,7 +189,7 @@ async def test_v29_gets_prepared_at_backfilled_for_prepared_books(tmp_path):
         got = {r["id"]: r["prepared_at"] for r in await cur.fetchall()}
         assert got == {"a": "2026-02-02T00:00:00+00:00", "b": None, "c": None}
         cur = await migrated.execute("PRAGMA user_version")
-        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 32
+        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 35
     finally:
         await migrated.close()
 
@@ -214,6 +214,32 @@ async def test_v31_parallel_prepare_resets_to_null_limit(tmp_path):
         assert (await cur.fetchone())["parallel_prepare"] is None
         await migrated.execute("UPDATE settings SET parallel_prepare = NULL")  # nullable now
         cur = await migrated.execute("PRAGMA user_version")
-        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 32
+        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 35
+    finally:
+        await migrated.close()
+
+
+async def test_v32_gets_chunk_audio_updated_at(tmp_path):
+    """Schema 33: chunk_audio.updated_at (nullable); existing rows keep NULL."""
+    path = tmp_path / "v32.sqlite"
+    conn = await open_db(path)
+    try:
+        await conn.execute("ALTER TABLE chunk_audio DROP COLUMN updated_at")
+        await conn.execute(
+            "INSERT INTO chunk_audio (doc_id, chunk_id, engine_id, voice_id, speed, status, error) "
+            "VALUES ('d','c','e','v',1.0,'failed','boom')"
+        )
+        await conn.execute("PRAGMA user_version = 32")
+        await conn.commit()
+    finally:
+        await conn.close()
+
+    migrated = await open_db(path)
+    try:
+        cur = await migrated.execute("SELECT error, updated_at FROM chunk_audio")
+        row = await cur.fetchone()
+        assert (row["error"], row["updated_at"]) == ("boom", None)
+        cur = await migrated.execute("PRAGMA user_version")
+        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 35
     finally:
         await migrated.close()

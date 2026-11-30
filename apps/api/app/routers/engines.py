@@ -14,6 +14,7 @@ arbitration.
 from __future__ import annotations
 
 import base64
+import os
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -72,6 +73,18 @@ async def get_health(request: Request) -> dict:
     mgr: EngineManager = request.app.state.engines
     entries = await mgr.catalog()
     return {"status": "ok", "engines": {e["id"]: e["availability"] for e in entries}}
+
+
+@router.get("/api/logs/location")
+async def get_logs_location() -> dict:
+    """Where the desktop app writes `api.log` / `engine.log` / `renderer.log`
+    (`KOTOBA_LOG_DIR`, set by apps/desktop), and the app version, for the
+    Queue page's failure report. `dir` is null outside the desktop app."""
+    return {
+        "dir": os.environ.get("KOTOBA_LOG_DIR") or None,
+        "files": ["api.log", "engine.log", "renderer.log"],
+        "version": os.environ.get("KOTOBA_APP_VERSION") or None,
+    }
 
 
 @router.get("/api/gpu")

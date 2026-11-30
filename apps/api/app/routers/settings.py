@@ -10,11 +10,12 @@ cached status, same speed range) — changing these defaults is the same
 shape of write as changing one document's own settings, just against a
 different table.
 
-`gpu_mode` and `vram_reserve_mb` are the two fields here that AREN'T a
-per-document default: both are live, global switches (see `GpuMode` and
-`Settings.vram_reserve_mb`'s docstrings in `app/models.py`) applied
-immediately to `app.state.engines`/`app.state.scheduler` on write, not
-just persisted for future uploads.
+Several fields here AREN'T a per-document default but live, global
+switches (`vram_reserve_mb`, `skip_credits`, `downloads_paused`, ...; see
+their docstrings in `app/models.py`), applied immediately to
+`app.state.engines`/`app.state.scheduler` on write, not just persisted for
+future uploads. (`gpu_mode` is gone, ADR 35; an old client sending it is
+ignored like any unknown field.)
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ import aiosqlite
 from fastapi import APIRouter, HTTPException, Request
 
 from app import config
-from app.models import Settings, SettingsUpdate, normalize_gpu_mode
+from app.models import Settings, SettingsUpdate
 from app.services import generation, library_scan
 from app.services.events import GLOBAL_TOPIC
 
@@ -39,7 +40,6 @@ def _row_to_settings(row: aiosqlite.Row) -> Settings:
         default_skip_footnotes=bool(row["default_skip_footnotes"]),
         default_skip_tables=bool(row["default_skip_tables"]),
         default_skip_front_matter=bool(row["default_skip_front_matter"]),
-        gpu_mode=normalize_gpu_mode(row["gpu_mode"]),
         vram_reserve_mb=row["vram_reserve_mb"],
         library_folder_path=row["library_folder_path"],
         default_ephemeral=bool(row["default_ephemeral"]),
@@ -52,6 +52,7 @@ def _row_to_settings(row: aiosqlite.Row) -> Settings:
         skip_forward_s=row["skip_forward_s"],
         downloads_paused=bool(row["downloads_paused"]),
         parallel_prepare=row["parallel_prepare"],
+        learn_pool_size=bool(row["learn_pool_size"]),
     )
 
 
@@ -113,7 +114,6 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         "default_skip_footnotes",
         "default_skip_tables",
         "default_skip_front_matter",
-        "gpu_mode",
         "vram_reserve_mb",
         "default_ephemeral",
         "skip_credits",
@@ -124,6 +124,7 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         "skip_back_s",
         "skip_forward_s",
         "downloads_paused",
+        "learn_pool_size",
     ):
         value = getattr(update, name)
         if value is not None:
@@ -159,17 +160,6 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         await db.execute(f"UPDATE settings SET {set_clause} WHERE id = 1", tuple(fields.values()))
         await db.commit()
 
-    # `gpu_mode` is a live switch, not a per-document default (see
-    # `Settings.gpu_mode`'s docstring in app/models.py) -- apply it to the
-    # running system immediately rather than waiting for the next document
-    # to touch the scheduler. `set_gpu_mode` itself unloads every loaded
-    # engine right away for "paused"; `wake_all_engines` covers "balanced"
-    # (retarget to the buffered forward-fill) and "full" (resume unbounded
-    # prefetch) without waiting out `IDLE_POLL_S`.
-    if update.gpu_mode is not None:
-        await engines_mgr.set_gpu_mode(update.gpu_mode)
-        request.app.state.scheduler.wake_all_engines()
-
     # `skip_credits` is global too: refresh the scheduler's cached copy and
     # wake every loop so skipped/unskipped credit chunks are re-ranked now.
     if update.skip_credits is not None:
@@ -192,7 +182,7 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         request.app.state.scheduler.set_start_at_body(update.start_at_body)
         await request.app.state.bus.publish(GLOBAL_TOPIC, "settings.changed", {"reason": "start_at_body"})
 
-    # `downloads_paused` is a live switch like `gpu_mode`: the scheduler's
+    # `downloads_paused` is a live switch: the scheduler's
     # cached copy flips and every loop wakes now; the queue panel hears it
     # through the same `generation.queue` event the dedicated endpoint sends.
     if update.downloads_paused is not None:
@@ -205,6 +195,12 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         scaler = getattr(request.app.state, "scaler", None)
         if scaler is not None:
             scaler.wake()
+
+    # Turning pool learning off forgets what was learned, right away.
+    if update.learn_pool_size is not None:
+        scaler = getattr(request.app.state, "scaler", None)
+        if scaler is not None:
+            scaler.set_learning(update.learn_pool_size)
 
     row = await _fetch_row(db)
     return _row_to_settings(row)

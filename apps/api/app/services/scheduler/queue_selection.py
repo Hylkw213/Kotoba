@@ -4,7 +4,7 @@
 a handful of in-memory structures, with every dependency passed in
 explicitly so it can be exercised without a running `Scheduler`:
 
-- `db`, `engines`: the documents table and `gpu_mode` / `vram_pressure`.
+- `db`, `engines`: the documents table and `vram_pressure`.
 - `is_playing(doc_id)`: owns the clock and the playing marks.
 - `priority`, `active_order`, `claimed_docs`: mutable containers owned by
   the caller and shared by reference (explicit priority lists, touch
@@ -30,6 +30,7 @@ from app.config import get_docs_dir
 from app.services import audio_store, chunk_store
 from app.services import scheduler as tunables  # tunables are read at call time
 from app.services.engines import EngineManager
+from app.services.scheduler.completion import doc_settled_with_failures
 
 
 class _ReadyCache:
@@ -73,7 +74,6 @@ class QueueSelector:
         *,
         is_playing: Callable[[str], bool],
         priority: dict[str, list[str]],
-        priority_bg: dict[str, list[str]] | None = None,
         active_order: list[str],
         claimed_docs: dict[str, str],
         status_fn: Callable[..., str] | None = None,
@@ -83,9 +83,6 @@ class QueueSelector:
         self.engines = engines
         self._is_playing = is_playing
         self._priority = priority
-        # Background priority (the phone's download manager): served after
-        # every doc's foreground list in "balanced", ignored in "full".
-        self._priority_bg = priority_bg if priority_bg is not None else {}
         self._active_order = active_order
         self._claimed_docs = claimed_docs
         self._status_fn = status_fn
@@ -100,9 +97,9 @@ class QueueSelector:
         # Job keys already confirmed `ready`: avoids a disk stat + sidecar
         # parse per ready chunk on every dispatch call.
         self.ready_cache = _ReadyCache()
-        # `gpu_mode="balanced"`: docs whose buffer fell below
-        # `BALANCED_REFILL_BELOW_S` and are refilling to `BALANCED_BUFFER_S`.
-        self.balanced_refilling: set[str] = set()
+        # Stream/save books (`is_capped`): docs whose buffer fell below
+        # `LOOKAHEAD_REFILL_BELOW_S` and are refilling to `LOOKAHEAD_BUFFER_S`.
+        self.lookahead_refilling: set[str] = set()
         # Global `settings.skip_credits`; loaded in Scheduler.start() and
         # refreshed by PUT /api/settings.
         self.skip_credits: bool = True
@@ -120,11 +117,11 @@ class QueueSelector:
 
     def invalidate_doc(self, doc_id: str) -> None:
         """Drops everything cached about `doc_id` (chunk list, ready memo,
-        balanced-refill state)."""
+        lookahead-refill state)."""
         self.doc_cache.pop(doc_id, None)
         self._chunk_by_id_cache.pop(doc_id, None)
         self.ready_cache.discard_doc(doc_id)
-        self.balanced_refilling.discard(doc_id)
+        self.lookahead_refilling.discard(doc_id)
         chunk_store.invalidate(doc_id)
 
     def forget_chunk(self, doc_id: str, chunk_id: str) -> None:
@@ -259,6 +256,14 @@ class QueueSelector:
             and (self._is_playing(r["id"]) or (r["background_synthesis"] and not paused))
         ]
 
+    async def is_stuck(self, doc: aiosqlite.Row) -> bool:
+        """The doc has failed parts and nothing else left to synthesize (see
+        `completion.doc_settled_with_failures`): it has no work to offer."""
+        if not doc["voice_id"]:
+            return False
+        chunks, _kinds = self.load_doc_data(doc["id"])
+        return await doc_settled_with_failures(self.db, chunks, doc["id"], doc["engine_id"], doc["voice_id"])
+
     async def failed_chunk_ids(self, doc_id: str, engine_id: str, voice_id: str, speed: float) -> set[str]:
         """Chunks that gave up (`failed`). `audio_store.status` only reports
         ready/pending from files on disk, so without this a permanently
@@ -282,34 +287,23 @@ class QueueSelector:
     #       by that SAME doc's skippable-and-currently-skipped chunks,
     #       before the next doc starts.
     #
-    # In `gpu_mode="balanced"` the backlog/skipped passes are dead and the
-    # position pass runs only for a docs[0] that is playing, up to
-    # `balanced_fill_limit`. A claimed document (see `next_job_for_claimed_doc`)
+    # For a stream/save docs[0] (`is_capped`) the position pass runs only
+    # while it is playing, up to `lookahead_fill_limit`, and its backlog/
+    # skipped passes are dead. A claimed document (see `next_job_for_claimed_doc`)
     # reuses the same per-document building blocks.
 
     def is_capped(self, doc: aiosqlite.Row) -> bool:
         """Per-book audio mode 'stream'/'save' (ADR 0033): this doc only
-        ever gets a `BALANCED_BUFFER_S` lookahead, whatever the global
-        `gpu_mode` ("paused" still stops everything, checked earlier)."""
+        ever gets a `LOOKAHEAD_BUFFER_S` lookahead."""
         try:
             return doc["audio_mode"] in ("stream", "save")
         except (IndexError, KeyError):
             return False
 
-    def _bg_active(self) -> bool:
-        """Background priority only counts outside "full" mode: there the
-        doc's own queue/backlog order already covers what it asked for."""
-        return self.engines.gpu_mode != "full"
-
     def _pri_ids(self, doc_id: str) -> list[str]:
         """The chunk ids backlog/position/skipped passes must leave to the
-        priority pass: foreground always, background only while it is served."""
-        pri = self._priority.get(doc_id, [])
-        if self._bg_active():
-            bg = self._priority_bg.get(doc_id)
-            if bg:
-                return pri + bg
-        return pri
+        priority pass."""
+        return self._priority.get(doc_id, [])
 
     def priority_candidates(self, docs: list[aiosqlite.Row]):
         for doc in docs:
@@ -322,25 +316,11 @@ class QueueSelector:
                 chunk = chunk_by_id.get(chunk_id)
                 if chunk is not None:
                     yield doc, chunk
-        if not self._bg_active():
-            return
-        # Background lists come after the foreground ones of ALL docs.
-        for doc in docs:
-            doc_id = doc["id"]
-            bg_list = self._priority_bg.get(doc_id, [])
-            if not bg_list:
-                continue
-            fg = self._priority.get(doc_id, ())
-            chunk_by_id = self.chunk_by_id(doc_id)
-            for chunk_id in bg_list:
-                chunk = chunk_by_id.get(chunk_id)
-                if chunk is not None and chunk_id not in fg:
-                    yield doc, chunk
 
     def position_candidates(self, docs: list[aiosqlite.Row], limit: int | None, pos_index0: int | None):
         """`docs[0]` only: forward-fill from the reading position, ascending
-        index, stopping before chunk index `limit` if given (the balanced
-        buffer)."""
+        index, stopping before chunk index `limit` if given (the stream/save
+        lookahead)."""
         if not docs or pos_index0 is None:
             return
         doc = docs[0]
@@ -420,18 +400,12 @@ class QueueSelector:
           background instance is already draining.
         """
         engine_id = instance_id.split("#", 1)[0]
-        gpu_mode = self.engines.gpu_mode
-        if gpu_mode == "paused":
-            return None
         # The VRAM governor's "another process alone exceeds the budget"
-        # flag gates dispatch like "paused", without touching `gpu_mode`.
+        # flag stops all dispatch.
         if self.engines.vram_pressure:
             return None
 
         if assigned_doc_id is not None:
-            # "balanced" never does claimed/background work.
-            if gpu_mode == "balanced":
-                return None
             return await self.next_job_for_claimed_doc(engine_id, assigned_doc_id, reserved)
 
         docs = await self.docs_for_engine(engine_id)
@@ -454,15 +428,15 @@ class QueueSelector:
         if chunks0:
             pos_index0 = self.position_index(self.effective_position_sentence(docs[0]), chunks0)
 
-        # "balanced": forward-fill only a buffer ahead of the playhead, and
+        # Stream/save: forward-fill only a buffer ahead of the playhead, and
         # only for a docs[0] that is actually being listened to.
         fill_limit: int | None = None
         position_allowed = True
-        if gpu_mode == "balanced" or self.is_capped(docs[0]):
+        if self.is_capped(docs[0]):
             if pos_index0 is None or not self._is_playing(docs[0]["id"]):
                 position_allowed = False
             else:
-                fill_limit = await self.balanced_fill_limit(engine_id, docs[0], pos_index0)
+                fill_limit = await self.lookahead_fill_limit(engine_id, docs[0], pos_index0)
                 position_allowed = fill_limit is not None
 
         def candidates():
@@ -477,14 +451,13 @@ class QueueSelector:
                 yield from self.position_candidates(docs, fill_limit, pos_index0)
             if priority_position_only:
                 return
-            if gpu_mode != "balanced":
-                # Per-document drain: doc 0's backlog and skipped chunks
-                # fully, before doc 1's start.
-                for rank_doc, doc in enumerate(docs):
-                    if self.is_capped(doc):
-                        continue  # stream/save books never drain past their lookahead
-                    yield from self.backlog_candidates(doc, pos_index0 if rank_doc == 0 else None)
-                    yield from self.skipped_candidates(doc)
+            # Per-document drain: doc 0's backlog and skipped chunks fully,
+            # before doc 1's start.
+            for rank_doc, doc in enumerate(docs):
+                if self.is_capped(doc):
+                    continue  # stream/save books never drain past their lookahead
+                yield from self.backlog_candidates(doc, pos_index0 if rank_doc == 0 else None)
+                yield from self.skipped_candidates(doc)
 
         return await self.first_eligible(engine_id, reserved, candidates())
 
@@ -526,8 +499,8 @@ class QueueSelector:
 
         return await self.first_eligible(engine_id, reserved, candidates())
 
-    async def balanced_fill_limit(self, engine_id: str, doc: aiosqlite.Row, pos_index0: int) -> int | None:
-        """`gpu_mode="balanced"`'s refill threshold for the playing `doc`:
+    async def lookahead_fill_limit(self, engine_id: str, doc: aiosqlite.Row, pos_index0: int) -> int | None:
+        """A stream/save book's refill threshold for the playing `doc`:
         the chunk index the position pass may fill up to (exclusive), or
         `None` for "the buffer is healthy, synthesize nothing ahead".
 
@@ -536,10 +509,10 @@ class QueueSelector:
         divided by the doc's playback speed, so both thresholds are
         wall-clock listening time. Skipped chunks don't count (never
         played) and neither do permanently failed ones (they would hold the
-        buffer at zero forever). At or above `BALANCED_BUFFER_S` the doc
-        stops refilling; below `BALANCED_REFILL_BELOW_S` it starts; in
-        between it keeps doing whichever it was doing (`balanced_refilling`).
-        While refilling, the limit is where `BALANCED_BUFFER_S` of speech
+        buffer at zero forever). At or above `LOOKAHEAD_BUFFER_S` the doc
+        stops refilling; below `LOOKAHEAD_REFILL_BELOW_S` it starts; in
+        between it keeps doing whichever it was doing (`lookahead_refilling`).
+        While refilling, the limit is where `LOOKAHEAD_BUFFER_S` of speech
         from the reading position ends, so one burst tops the buffer up
         and the GPU then idles. A seek lands on an empty buffer and starts
         refilling at once; explicit priority is never gated by this."""
@@ -550,7 +523,7 @@ class QueueSelector:
         start = bisect_left(chunks, pos_index0, key=lambda c: c["index"])
         playback_speed = doc["speed"] if doc["speed"] and doc["speed"] > 0 else 1.0
 
-        buffer_s = tunables.BALANCED_BUFFER_S
+        buffer_s = tunables.LOOKAHEAD_BUFFER_S
         buffered_s = 0.0
         planned_s = 0.0
         limit: int | None = None
@@ -578,10 +551,10 @@ class QueueSelector:
 
         if buffered_s >= buffer_s or (counting and limit is None):
             # Topped up, or ready all the way to the end of the document.
-            self.balanced_refilling.discard(doc_id)
-        elif buffered_s < tunables.BALANCED_REFILL_BELOW_S:
-            self.balanced_refilling.add(doc_id)
-        if doc_id not in self.balanced_refilling:
+            self.lookahead_refilling.discard(doc_id)
+        elif buffered_s < tunables.LOOKAHEAD_REFILL_BELOW_S:
+            self.lookahead_refilling.add(doc_id)
+        if doc_id not in self.lookahead_refilling:
             return None
         return limit if limit is not None else chunks[-1]["index"] + 1
 
@@ -608,7 +581,7 @@ class QueueSelector:
                 failed_ids_cache[doc_id] = await self.failed_chunk_ids(doc_id, engine_id, voice_id, speed)
             if chunk["id"] in failed_ids_cache[doc_id]:
                 continue
-            if chunk["id"] in self._priority.get(doc_id, ()) or chunk["id"] in self._priority_bg.get(doc_id, ()):
+            if chunk["id"] in self._priority.get(doc_id, ()):
                 if self.cached_ready(key):  # explicit requests are re-verified on disk
                     continue
             elif key in self.ready_cache:

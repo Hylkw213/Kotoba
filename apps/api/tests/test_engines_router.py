@@ -169,9 +169,6 @@ async def test_audio_route_serves_chunk_rearmed_with_no_health_transition(client
     await insert_doc(db, doc_id, REF_ENGINE_ID, "v1")
     sched = client.app.state.scheduler
     sched.touch(doc_id)
-    # The default gpu_mode is "balanced", which only forward-fills a doc that
-    # is actually *playing*; this test drives a merely-touched doc, so pin "full".
-    client.app.state.engines.gpu_mode = "full"
 
     for _ in range(3):  # MAX_ATTEMPTS
         job = await sched._next_job(REF_ENGINE_ID, set())
@@ -235,9 +232,6 @@ async def test_audio_route_410s_after_max_rearm_rounds_without_recovery(client, 
     await insert_doc(db, doc_id, REF_ENGINE_ID, "v1")
     sched = client.app.state.scheduler
     sched.touch(doc_id)
-    # The default gpu_mode is "balanced", which only forward-fills a doc that
-    # is actually *playing*; this test drives a merely-touched doc, so pin "full".
-    client.app.state.engines.gpu_mode = "full"
 
     for _ in range(3):
         job = await sched._next_job(REF_ENGINE_ID, set())

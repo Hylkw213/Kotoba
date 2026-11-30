@@ -68,7 +68,6 @@ function baseSettings(): Settings {
     default_skip_footnotes: false,
     default_skip_tables: false,
     default_skip_front_matter: true,
-    gpu_mode: "full",
     vram_reserve_mb: 4096,
     library_folder_path: null,
   };
@@ -133,7 +132,12 @@ vi.mock("./components/Library", () => ({
   },
 }));
 vi.mock("./components/QueueTab", () => ({
-  QueueTab: () => <div data-testid="queue-tab" />,
+  QueueTab: ({ header }: { header?: (tools: React.ReactNode) => React.ReactNode }) => (
+    <>
+      {header?.(null)}
+      <div data-testid="queue-tab" />
+    </>
+  ),
 }));
 vi.mock("./components/Reader", () => ({
   // The real top bar (title, Listen switch, focus/close) lives in Reader;

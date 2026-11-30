@@ -53,7 +53,7 @@ Usage, from most to least common:
 - Tabs/areas today: Documents, Library (folder of PDF/EPUB, rescan),
   Downloads/exports; reader with synced highlighting; player bar (seek,
   volume, speed); generation queue/panel; engine & voice picker;
-  settings (GPU mode, library folder, EPUB options); phone pairing panel;
+  settings (video memory, preparing books, library folder, EPUB options); phone pairing panel;
   trash (soft delete).
 - Stack: React 19 + Vite + TypeScript, zustand, plain CSS
   (`apps/web/src/*.css`); no component library.

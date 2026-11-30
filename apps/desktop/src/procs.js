@@ -95,7 +95,7 @@ function engineSpec({ python, sock, name = "engine", pythonPath, flavor, dataDir
 // More engines (one per book prepared at once, GPU flavor only) are started
 // and stopped while the app runs by the scaler (src/scaler.js); the api
 // learns each change through `PUT /api/engines/kokoro/pool`.
-function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir, modelsDir, staticDir, homeDir, token, baseEnv = {}, reload = null }) {
+function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir, modelsDir, staticDir, homeDir, token, baseEnv = {}, reload = null, logDir = null, appVersion = null }) {
   const common = {
     ...baseEnv,
     PYTHONPATH: pythonPath,
@@ -119,6 +119,9 @@ function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir
         DATA_DIR: dataDir,
         MODELS_DIR: modelsDir,
         STATIC_DIR: staticDir,
+        // Where api.log / engine.log go (GET /api/logs/location reports it).
+        ...(logDir ? { KOTOBA_LOG_DIR: logDir } : {}),
+        ...(appVersion ? { KOTOBA_APP_VERSION: appVersion } : {}),
         // Natively the api sees the real filesystem, so the "library must
         // be under HOST_HOME" rule (library_scan.py) is just "under $HOME".
         HOST_HOME: homeDir,

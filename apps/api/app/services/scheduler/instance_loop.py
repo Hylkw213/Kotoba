@@ -92,7 +92,7 @@ class InstanceDispatcher:
         """Wakes every instance loop of `engine_id`. The reserved instance
         is the one priority/position work must interrupt promptly; waking
         the background instances is a cheap no-op when they have nothing
-        new, and matters for a `gpu_mode` flip (they must release or start
+        new, and matters for a pause/resume (they must release or start
         claiming without waiting out `IDLE_POLL_S`)."""
         for instance_id in self.instance_ids_for_engine(engine_id):
             self.wake_instance(instance_id)
@@ -123,9 +123,15 @@ class InstanceDispatcher:
         docs = await s._queue.docs_for_engine(engine_id)
         queued = [d for d in docs if d["background_synthesis"] and not s.is_playing(d["id"])]
         queued.sort(key=s._queue.doc_rank_key)
+        # A book whose only remaining parts have failed has nothing to offer;
+        # claiming it would keep it ahead of the next book forever. Computed
+        # BEFORE the claim loop: no await may sit between the "already
+        # claimed?" check and the claim itself, or two instances race to the
+        # same book.
+        stuck = {d["id"] for d in queued if d["id"] not in s._claimed_docs and await s._queue.is_stuck(d)}
         for doc in queued:
             doc_id = doc["id"]
-            if doc_id in s._claimed_docs:
+            if doc_id in s._claimed_docs or doc_id in stuck:
                 continue
             s._claimed_docs[doc_id] = instance_id
             logger.debug("instance %r claimed queued document %r", instance_id, doc_id)
@@ -180,9 +186,9 @@ class InstanceDispatcher:
                 assigned_doc_id = None
 
         def dispatch_gated() -> bool:
-            # Same gate as `QueueSelector.next_job`'s top: no background work
-            # in "paused" / "balanced" mode or under VRAM pressure.
-            return s.engines.gpu_mode in ("paused", "balanced") or s.engines.vram_pressure
+            # Same gate as `QueueSelector.next_job`'s top: no work under
+            # VRAM pressure.
+            return s.engines.vram_pressure
 
         try:
             while not s._stopping:
@@ -196,10 +202,7 @@ class InstanceDispatcher:
                     continue
 
                 if not is_reserved:
-                    # A background instance does no work outside "full" mode:
-                    # "balanced" caps the app to the playing doc's buffered
-                    # forward-fill, and speculative queue draining is exactly
-                    # what it opts out of.
+                    # A background instance does no work under VRAM pressure.
                     if dispatch_gated():
                         release()
                         await _wait_for_wake(wake, tunables.IDLE_POLL_S)
@@ -214,7 +217,7 @@ class InstanceDispatcher:
                 elif assigned_doc_id is not None:
                     # The reserved instance's own claimed fallback: hand back
                     # a doc that started playing, and release on a
-                    # mode/pressure change rather than hold a claim that
+                    # pressure change rather than hold a claim that
                     # dispatch refuses to touch anyway.
                     # (A pool that shrank back to 1 never claims: hand the
                     # claim back so the whole-queue path sees the doc.)
@@ -237,13 +240,8 @@ class InstanceDispatcher:
                             instance_id, reserved, priority_position_only=self.pool_size(engine_id) > 1
                         )
                         # Don't spend a `_claim_next_document` round trip (or
-                        # hold a claim) in modes where it could never dispatch.
-                        if (
-                            job is None
-                            and self.pool_size(engine_id) > 1
-                            and s.engines.gpu_mode not in ("paused", "balanced")
-                            and not s.engines.vram_pressure
-                        ):
+                        # hold a claim) while it could never dispatch.
+                        if job is None and self.pool_size(engine_id) > 1 and not dispatch_gated():
                             if assigned_doc_id is None:
                                 assigned_doc_id = await s._claim_next_document(engine_id, instance_id)
                             if assigned_doc_id is not None:

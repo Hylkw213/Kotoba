@@ -3,7 +3,6 @@ import * as api from "../api/client";
 import type { Engine, GpuStatus } from "../api/types";
 import { availabilityReason, bannerEngines, detailedReason, shortReason } from "./engineAvailability";
 import { useReaderStore } from "../store/reader";
-import { useAsyncAction } from "../lib/useAsyncAction";
 
 // How often the banner polls `GET /api/gpu` for `pressure` while mounted
 // (i.e. always -- see the module docstring below) -- `pressure` isn't part
@@ -45,19 +44,10 @@ export function StatusBanner({
 
   const settings = useReaderStore((s) => s.settings);
   const loadSettings = useReaderStore((s) => s.loadSettings);
-  const saveSettings = useReaderStore((s) => s.saveSettings);
-  // "dismissible-but-sticky": a manual × hides the notice for as long as
-  // gpu_mode stays "paused" (no auto re-showing mid-session), but it comes
-  // back the next time the app pauses again -- reset the moment gpu_mode
-  // leaves "paused" (whether via the notice's own "Resume" button or the
-  // Settings dialog), so re-pausing later shows it fresh.
-  const [pausedNoticeDismissed, setPausedNoticeDismissed] = useState(false);
-  const { run: runResume, pending: resuming, error: resumeError } = useAsyncAction();
-
-  // VRAM pressure: same "dismissible-but-sticky" shape as the paused
-  // notice above, but driven by `GET /api/gpu` polling rather than the
-  // settings store (`pressure` clears itself automatically -- there's no
-  // "Resume" action to take, so the dismiss just resets the moment
+  // VRAM pressure: "dismissible-but-sticky", a manual × hides the notice
+  // until it next starts again. Driven by `GET /api/gpu` polling
+  // (`pressure` clears itself automatically -- there's no "Resume" action
+  // to take, so the dismiss just resets the moment
   // pressure actually clears, letting a future pressure event show fresh).
   const [gpuStatus, setGpuStatus] = useState<GpuStatus | null>(null);
   const [pressureNoticeDismissed, setPressureNoticeDismissed] = useState(false);
@@ -92,15 +82,6 @@ export function StatusBanner({
     if (!settings) void loadSettings();
   }, [settings, loadSettings]);
 
-  useEffect(() => {
-    if (settings?.gpu_mode !== "paused") setPausedNoticeDismissed(false);
-  }, [settings?.gpu_mode]);
-
-  async function handleResume(): Promise<void> {
-    await runResume(() => saveSettings({ gpu_mode: "balanced" }));
-  }
-
-  const showPausedNotice = settings?.gpu_mode === "paused" && !pausedNoticeDismissed;
   const showPressureNotice = Boolean(gpuStatus?.pressure) && !pressureNoticeDismissed;
   const pressureText =
     gpuStatus?.pressure && gpuStatus.others_mb != null
@@ -110,7 +91,7 @@ export function StatusBanner({
   const notable = bannerEngines(engines, activeEngineId).filter(
     (e) => dismissed[e.id] !== (availabilityReason(e) ?? ""),
   );
-  if (notable.length === 0 && !showPausedNotice && !showPressureNotice) return null;
+  if (notable.length === 0 && !showPressureNotice) return null;
 
   return (
     <div className="status-banner" role="status">
@@ -122,28 +103,6 @@ export function StatusBanner({
             className="status-banner-dismiss"
             aria-label="Dismiss VRAM-pressure notice"
             onClick={() => setPressureNoticeDismissed(true)}
-          >
-            <DismissIcon />
-          </button>
-        </span>
-      )}
-      {showPausedNotice && (
-        <span className="engine gpu-paused-notice">
-          <span className="status-banner-text gpu-paused-text">Synthesis paused — GPU free for other apps</span>
-          <button
-            type="button"
-            className="gpu-paused-resume"
-            disabled={resuming}
-            onClick={() => void handleResume()}
-          >
-            {resuming ? "Resuming…" : "Resume"}
-          </button>
-          {resumeError && <span className="settings-error">{resumeError}</span>}
-          <button
-            type="button"
-            className="status-banner-dismiss"
-            aria-label="Dismiss GPU-paused notice"
-            onClick={() => setPausedNoticeDismissed(true)}
           >
             <DismissIcon />
           </button>

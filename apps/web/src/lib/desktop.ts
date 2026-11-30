@@ -17,6 +17,10 @@ export interface KotobaDesktopBridge {
    * `integrations/omarchy/kotoba.overlay`). Optional so a newer web build
    * still runs inside an older desktop shell that lacks it. */
   setOverlay?(state: OverlayState): void;
+  /** Opens the app's log folder in the system file manager. The main
+   * process knows the directory; no path is passed. Resolves "" or an error
+   * message. Optional like `setOverlay`. */
+  openLogFolder?(): Promise<string>;
   /** Phone-companion bridge (see docs/phone-companion-plan.md). Optional
    * so a newer web build still runs inside an older desktop shell. */
   phone?: PhoneBridge;

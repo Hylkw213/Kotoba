@@ -151,11 +151,11 @@ toggles, all applied only to documents uploaded *after* the change. A
 document you're already reading keeps its own settings, changeable as
 always from the player bar.
 
-**GPU sharing**: the same Settings dialog has a **GPU** section (Full /
-Balanced / Paused), applied immediately, unlike the defaults above. See
-[GPU sharing](configuration.md#gpu-sharing) for what each mode does. When
-`paused`, a sticky notice appears in the sidebar ("Synthesis paused - GPU
-free for other apps") with a one-click Resume.
+**GPU sharing**: there is no GPU mode to pick. Each book's audio mode
+decides how far ahead it is made, Kotoba prepares more books at once only
+while there is spare video memory, and it backs off when another app needs
+the GPU. See [GPU sharing](configuration.md#gpu-sharing). To stop
+background work, use **Pause all downloads** on the Queue page.
 
 **Auto-rewind**: when you resume after a pause, playback jumps back a
 little so you pick up the thread: nothing after under 10 seconds, 3 s after
@@ -264,7 +264,7 @@ generated in exactly two situations:
   Library tab has **Generate all** / **Stop all** (`POST
   /api/library/background-synthesis`) for every ready library book. The
   scheduler then works through those books whether or not anyone is
-  reading, at the pace the GPU mode allows. The card's "N% generated" bar
+  reading, as fast as free video memory allows. The card's "N% generated" bar
   tracks progress; the button disappears at 100%.
 
 Newer builds also have a per-book **audio mode** control in the reader's

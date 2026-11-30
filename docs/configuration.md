@@ -40,7 +40,7 @@ automatically for `${VAR}` substitution in `docker-compose.yml`.
 | Var | Default | Effect |
 |---|---|---|
 | `ENGINE_DEVICE` | `cuda` | `"cuda"` (ROCm reports itself as the CUDA device API; this is correct, not a typo) or `"cpu"`. Forwarded to every engine container via `x-engine-common`'s `environment:` block (the GPU overlay in `compose.gpu.yml` overrides to `cuda` on a detected ROCm host). |
-| `ENGINE_IDLE_UNLOAD_S` | `900` | Seconds of inactivity before an engine unloads its model (`0` = never). Read by each container's own watchdog (`engines/common/server.py::_EngineState._idle_watchdog`); forwarded to every engine container via `x-engine-common`'s `environment:` block. This is a *per-container* timer keyed off `/synthesize` calls, not a `coresident`-aware one: `coresident` (`apps/api/app/engines.yaml`) only affects the API's own arbitration (`EngineManager.acquire`: which *other* loaded engine to evict), never this watchdog, so Kokoro unloads on 900s of inactivity exactly like every other engine. See [GPU sharing](#gpu-sharing) for `gpu_mode`, the app-level control that is aware of Kokoro/coresident. |
+| `ENGINE_IDLE_UNLOAD_S` | `900` | Seconds of inactivity before an engine unloads its model (`0` = never). Read by each container's own watchdog (`engines/common/server.py::_EngineState._idle_watchdog`); forwarded to every engine container via `x-engine-common`'s `environment:` block. This is a *per-container* timer keyed off `/synthesize` calls, not a `coresident`-aware one: `coresident` (`apps/api/app/engines.yaml`) only affects the API's own arbitration (`EngineManager.acquire`: which *other* loaded engine to evict), never this watchdog, so Kokoro unloads on 900s of inactivity exactly like every other engine. See [GPU sharing](#gpu-sharing) for the app-level idle unload, which also covers Kokoro. |
 | `HF_HUB_OFFLINE` | `0` | Set to `1` after `just models` has pre-pulled everything, to stop Hugging Face Hub calls at load time. Forwarded to every engine container via `x-engine-common`'s `environment:` block. The `api` container is unaffected either way: its own `Dockerfile` hardcodes `HF_HUB_OFFLINE=1` at build time, after prefetching `textpipe`'s sentence-splitter weights, and never touches this var. |
 | `HF_TOKEN` | (empty) | Optional; every engine uses fully public weights. Only raises Hugging Face's download rate limits. Forwarded to every engine container. |
 
@@ -52,38 +52,35 @@ that name.
 
 ## GPU sharing
 
-How hard the app works the GPU is set by Settings, **GPU** (also the Full,
-Balanced and Paused pills in the player bar), `PUT /api/settings
-{"gpu_mode": ...}` under the hood (default `"balanced"`). Switching modes
-takes effect immediately (no restart), and the Settings dialog shows each
-loaded engine's live VRAM usage.
+There is no global GPU mode (ADR 35). How much the app uses the GPU follows
+from four things:
 
-- **`full`**: unbounded synthesis: the rest of the playing document plus
-  every book set to *Generate* (see the user guide's
-  [When audio gets generated](user-guide.md#when-audio-gets-generated)), on
-  every engine replica; engines unloaded only per `ENGINE_IDLE_UNLOAD_S`.
-  For when you want whole books ready, e.g. before a trip.
-- **`balanced`**: the default. Keeps about 15 minutes of audio ready ahead
-  of the reading position, only for the document actually playing (books
-  set to *Generate* wait until you switch to `full`), on a single replica.
-  Once the buffer is full synthesis stops; it starts again only when the
-  buffer has played down below about 5 minutes, then tops it back up in one
-  burst. Between bursts every engine, Kokoro included, unloads after ~60s
-  with no synthesis activity, so the GPU is mostly idle while you listen. A
-  seek outside the buffer starts a refill right away.
-- **`paused`**: no synthesis at all; every loaded engine unloads
-  immediately (this is what gets Kokoro to unload right away, unlike
-  waiting out `ENGINE_IDLE_UNLOAD_S`). Already-cached audio keeps playing.
-  The "I'm gaming *now*" switch: flip it before a session starts if you
-  want zero chance of a chunk generating mid-game.
+- **Each book's audio mode** (ADR 33): *stream* and *save* keep about 15
+  minutes of audio ready ahead of the reading position, only while the book
+  is playing. Synthesis stops once that buffer is full and starts again when
+  it has played down below about 5 minutes, topping it back up in one burst.
+  *Full* books are in the queue and are made to the end.
+- **The engine pool** (Settings, *Preparing books*): Kotoba prepares
+  another queued book whenever there is spare video memory, and gives an
+  engine back as soon as another app needs the room. *Prepare up to* caps
+  how many it prepares at once.
+- **The VRAM governor** (Settings, *Video memory*): keeps
+  `vram_reserve_mb` free for the desktop and games, refuses to load an
+  engine that would eat into it, unloads idle engines when another app
+  needs the memory, and stops all synthesis while other apps alone leave
+  too little.
+- **Idle unload**: every engine, Kokoro included, unloads after ~60 s with
+  no synthesis activity, so between bursts the GPU is idle. This runs on
+  top of each engine's own `ENGINE_IDLE_UNLOAD_S` watchdog.
+
+**Pause all downloads** (Queue page) stops queued books; the book you are
+listening to keeps its lookahead.
 
 **None of this is a hard reservation.** ROCm gives this app no QoS or
-preemption over a game sharing the same device: `balanced`/`full` only
+preemption over a game sharing the same device: the mechanisms above only
 control whether the API *chooses* to run a `/synthesize` call, and while
 one is running it competes for the same compute units a game is using for
-as long as that call takes (seconds, not idle-timer minutes). `paused` is
-the only mode that guarantees zero contention, because no synthesis call is
-ever issued.
+as long as that call takes (seconds, not idle-timer minutes).
 
 ## Model downloads
 

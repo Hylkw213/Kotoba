@@ -25,7 +25,7 @@ import time
 
 from fastapi import FastAPI, HTTPException, Response
 
-from common import guard
+from common import guard, vram
 from common.audio import pcm16_to_wav_b64, trim_silence
 from common.backend import EngineBackend, VoiceManagementError
 from common.guard import SynthAttempt
@@ -238,6 +238,14 @@ class _EngineState:
         finally:
             with self._state_lock:
                 self._inflight -= 1
+                idle = self._inflight == 0
+            if idle:
+                # Between requests, hand the allocator's cache back so the
+                # engine's footprint (and `vram_used_mb`) is what it needs
+                # at rest, not its largest chunk's peak. Under the synth
+                # lock so it never races a synthesis in this process.
+                with self._synth_lock:
+                    vram.release_cached()
             self._touch()  # idle clock starts when the request ends
             self._run_pending_unload()  # deferred unload, now that we may be idle
 
@@ -275,14 +283,7 @@ class _EngineState:
 
 
 def _vram_used_mb() -> float | None:
-    try:
-        import torch
-
-        if torch.cuda.is_available():
-            return torch.cuda.memory_allocated() / (1024 * 1024)
-    except Exception:  # noqa: BLE001
-        pass
-    return None
+    return vram.vram_used_mb()
 
 
 def _idle_unload_s_from_env() -> float:

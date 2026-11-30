@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import datetime
 import io
 import json
 import os
@@ -491,6 +492,35 @@ async def file_status_map(
     return await asyncio.to_thread(_bulk_file_status, chunks, doc_id, engine_id, voice_id, speed)
 
 
+async def reset_missing_audio(
+    db: aiosqlite.Connection,
+    chunks: list[dict[str, Any]],
+    doc_id: str,
+    engine_id: str,
+    voice_id: str,
+) -> list[str]:
+    """Puts every base-speed `ready`/`degraded` row of `chunks` whose audio
+    is not on disk (deleted, or a stale pair removed after a re-extraction
+    changed its text) back to `pending`, so the scheduler makes it again and
+    completion (which reads these rows) waits for it. Returns the chunk ids
+    reset. Rows for chunk ids no longer in `chunks` are left alone."""
+    files = await file_status_map(chunks, doc_id, engine_id, voice_id, BASE_SPEED)
+    cur = await db.execute(
+        "SELECT chunk_id FROM chunk_audio WHERE doc_id=? AND engine_id=? AND voice_id=? AND speed=? "
+        "AND status IN ('ready','degraded')",
+        (doc_id, engine_id, voice_id, BASE_SPEED),
+    )
+    stale = [r["chunk_id"] for r in await cur.fetchall() if files.get(r["chunk_id"]) == "pending"]
+    if stale:
+        await db.executemany(
+            "UPDATE chunk_audio SET status='pending', attempts=0, error=NULL "
+            "WHERE doc_id=? AND chunk_id=? AND engine_id=? AND voice_id=? AND speed=?",
+            [(doc_id, cid, engine_id, voice_id, BASE_SPEED) for cid in stale],
+        )
+        await db.commit()
+    return stale
+
+
 def read_sidecar(doc_id: str, engine_id: str, voice_id: str, speed: float, chunk_id: str) -> dict[str, Any] | None:
     jpath = json_path(doc_id, engine_id, voice_id, speed, chunk_id)
     if not jpath.exists():
@@ -571,17 +601,18 @@ async def set_status(
     attempts: int | None = None,
 ) -> None:
     row = await get_chunk_audio(db, doc_id, chunk_id, engine_id, voice_id, speed)
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat()
     if row is None:
         await db.execute(
             "INSERT INTO chunk_audio (doc_id, chunk_id, engine_id, voice_id, speed, status, "
-            "duration_s, timing_source, attempts, error, path) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            "duration_s, timing_source, attempts, error, path, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 doc_id, chunk_id, engine_id, voice_id, speed, new_status,
-                duration_s, timing_source, attempts or 0, error, path,
+                duration_s, timing_source, attempts or 0, error, path, now,
             ),
         )
     else:
-        fields: dict[str, Any] = {"status": new_status, "error": error}
+        fields: dict[str, Any] = {"status": new_status, "error": error, "updated_at": now}
         if duration_s is not None:
             fields["duration_s"] = duration_s
         if timing_source is not None:
@@ -718,7 +749,10 @@ async def synthesis_summary(
                 resolved = "degraded" if db_status.get(c["id"]) == "degraded" else "ready"
             else:
                 resolved = db_status.get(c["id"], "pending")
-                if resolved not in counts:
+                # A `ready`/`degraded` row without its audio (deleted, or
+                # stale after a re-extraction changed the text) has nothing
+                # to play: it is still to be made.
+                if resolved not in counts or resolved in ("ready", "degraded"):
                     resolved = "pending"
             _record(c, resolved)
 

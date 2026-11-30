@@ -139,20 +139,18 @@ async def test_priority_pause_resume_endpoints(client):
     assert r.json() == {"paused": False}
 
 
-async def test_priority_background_flag_is_optional_and_stored_separately(client):
+async def test_priority_background_flag_is_optional_and_ignored(client):
     await _seed_doc(client)
     sched = client.app.state.scheduler
     r = await client.post(f"/api/docs/{DOC_ID}/synthesis/priority", json={"chunk_ids": [CHUNK["id"]]})
     assert r.status_code == 202
     assert sched._priority[DOC_ID] == [CHUNK["id"]]  # old shape = foreground
-    assert DOC_ID not in sched._priority_bg
     sched._priority.clear()
     r = await client.post(
         f"/api/docs/{DOC_ID}/synthesis/priority", json={"chunk_ids": [CHUNK["id"]], "background": True}
     )
     assert r.status_code == 202
-    assert sched._priority_bg[DOC_ID] == [CHUNK["id"]]
-    assert DOC_ID not in sched._priority
+    assert DOC_ID not in sched._priority  # the queue already covers it
 
 
 async def test_audio_endpoints_404_for_missing_document(client):
@@ -456,21 +454,77 @@ async def test_synthesize_whole_book_queues_once_and_skips_finished(client):
     await db.commit()
     r = await client.post(f"/api/docs/{DOC_ID}/synthesis/all")
     assert r.status_code == 200
-    assert r.json() == {"queued": True, "remaining": 1}
+    assert r.json() == {"queued": True, "remaining": 1, "added": True}
     cur = await db.execute("SELECT background_synthesis, queue_position FROM documents WHERE id=?", (DOC_ID,))
     row = await cur.fetchone()
     assert row["background_synthesis"] == 1 and row["queue_position"] == 0
-    # idempotent: the place in the queue is kept
-    assert (await client.post(f"/api/docs/{DOC_ID}/synthesis/all")).json()["queued"] is True
+    # idempotent: the place in the queue is kept, and this call added nothing
+    again = (await client.post(f"/api/docs/{DOC_ID}/synthesis/all")).json()
+    assert again["queued"] is True and again["added"] is False
 
     await db.execute("UPDATE documents SET background_synthesis=0, queue_position=NULL WHERE id=?", (DOC_ID,))
     await db.commit()
     await _mark_ready(client, CHUNK["id"], text_hash=CHUNK["text_hash"])
     r = await client.post(f"/api/docs/{DOC_ID}/synthesis/all")
-    assert r.json() == {"queued": False, "remaining": 0}
+    assert r.json() == {"queued": False, "remaining": 0, "added": False}
     cur = await db.execute("SELECT background_synthesis FROM documents WHERE id=?", (DOC_ID,))
     assert (await cur.fetchone())["background_synthesis"] == 0
 
 
 async def test_synthesize_whole_book_404_for_missing_document(client):
     assert (await client.post("/api/docs/nope/synthesis/all")).status_code == 404
+
+
+async def test_synthesize_whole_book_remakes_parts_whose_audio_is_gone(client):
+    """A `ready` row whose audio file is gone (deleted, or a stale pair
+    removed after a re-extraction changed the text) made the book look done:
+    `synthesis/all` never queued it and a phone waited for those parts
+    forever. The row goes back to `pending` and the book is queued."""
+    await _seed_doc(client)
+    db = client.app.state.db
+    await db.execute("UPDATE documents SET engine_id='kokoro', voice_id='af_heart' WHERE id=?", (DOC_ID,))
+    await db.commit()
+    await _mark_ready(client, CHUNK["id"], text_hash=CHUNK["text_hash"])
+    for path in (
+        audio_store.opus_path(DOC_ID, "kokoro", "af_heart", 1.0, CHUNK["id"]),
+        audio_store.json_path(DOC_ID, "kokoro", "af_heart", 1.0, CHUNK["id"]),
+    ):
+        path.unlink()
+    # The progress no longer counts it as made.
+    s = (await client.get(f"/api/docs/{DOC_ID}/synthesis", params={"e": "kokoro", "v": "af_heart"})).json()
+    assert s["ready"] == 0 and s["pending"] == 1
+
+    r = await client.post(f"/api/docs/{DOC_ID}/synthesis/all")
+    assert r.json() == {"queued": True, "remaining": 1, "added": True}
+    row = await audio_store.get_chunk_audio(db, DOC_ID, CHUNK["id"], "kokoro", "af_heart", 1.0)
+    assert row["status"] == "pending"
+    cur = await db.execute("SELECT background_synthesis FROM documents WHERE id=?", (DOC_ID,))
+    assert (await cur.fetchone())["background_synthesis"] == 1
+
+
+async def test_stop_whole_book_takes_it_out_of_the_queue(client):
+    await _seed_doc(client)
+    db = client.app.state.db
+    await db.execute("UPDATE documents SET engine_id='kokoro', voice_id='af_heart' WHERE id=?", (DOC_ID,))
+    await db.commit()
+    assert (await client.post(f"/api/docs/{DOC_ID}/synthesis/all")).json()["queued"] is True
+    r = await client.delete(f"/api/docs/{DOC_ID}/synthesis/all")
+    assert r.status_code == 200 and r.json() == {"queued": False}
+    cur = await db.execute("SELECT background_synthesis, queue_position FROM documents WHERE id=?", (DOC_ID,))
+    row = await cur.fetchone()
+    assert row["background_synthesis"] == 0 and row["queue_position"] is None
+    # Not queued: still fine.
+    assert (await client.delete(f"/api/docs/{DOC_ID}/synthesis/all")).status_code == 200
+    assert (await client.delete("/api/docs/nope/synthesis/all")).status_code == 404
+
+
+async def test_synthesize_whole_book_added_is_false_for_a_book_already_queued(client):
+    """A book the desktop user queued is not the phone's to dequeue: the
+    phone's `synthesis/all` reports `added: false` for it."""
+    await _seed_doc(client)
+    db = client.app.state.db
+    await db.execute("UPDATE documents SET engine_id='kokoro', voice_id='af_heart' WHERE id=?", (DOC_ID,))
+    await db.commit()
+    assert (await client.post("/api/generation/queue", json={"doc_id": DOC_ID})).status_code < 300
+    r = (await client.post(f"/api/docs/{DOC_ID}/synthesis/all")).json()
+    assert r["queued"] is True and r["added"] is False

@@ -1,0 +1,163 @@
+"""A chunk whose audio is on disk but whose `chunk_audio` row still says
+`synthesizing` (a job cancelled after writing its audio, or the app closed
+mid-job) made a queued book show 100% forever without completing: progress
+reads the files, completion reads the rows, and the scheduler never redoes
+a chunk whose file exists. Covers the startup repair, the completion sweep
+and the cancel path that caused it."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import shutil
+
+import pytest
+
+from app.services import audio_store
+from app.services.scheduler import reconcile_stale_synthesizing
+from tests.fake_engine import FakeEngine
+from tests.test_scheduler import insert_doc, make_chunk, make_scheduler, write_doc_files
+from app.db import open_db
+
+
+def _sidecar(doc_id: str, chunk_id: str, duration_s: float) -> None:
+    jpath = audio_store.json_path(doc_id, "kokoro", "v1", 1.0, chunk_id)
+    jpath.parent.mkdir(parents=True, exist_ok=True)
+    jpath.write_text(json.dumps({"chunk_id": chunk_id, "duration_s": duration_s, "timing_source": "native", "meta": {}}))
+
+
+async def test_startup_repair_marks_landed_audio_ready_and_resets_the_rest(data_dir, tmp_path, monkeypatch):
+    doc_id = "doc-1"
+    chunks = [make_chunk(0), make_chunk(1)]
+    write_doc_files(doc_id, chunks)
+    db = await open_db(tmp_path / "test.sqlite")
+    try:
+        await insert_doc(db, doc_id, "kokoro", "v1")
+        for c in chunks:
+            await audio_store.set_status(db, doc_id, c["id"], "kokoro", "v1", 1.0, "synthesizing")
+        # chunk 0's audio landed on disk; chunk 1 never got that far.
+        _sidecar(doc_id, "chunk-00000", 1.6)
+        monkeypatch.setattr(
+            audio_store, "status", lambda chunk, *a, **k: "ready" if chunk["id"] == "chunk-00000" else "pending"
+        )
+
+        assert await reconcile_stale_synthesizing(db) == (1, 1)
+        row0 = await audio_store.get_chunk_audio(db, doc_id, "chunk-00000", "kokoro", "v1", 1.0)
+        row1 = await audio_store.get_chunk_audio(db, doc_id, "chunk-00001", "kokoro", "v1", 1.0)
+        assert row0["status"] == "ready" and row0["duration_s"] == 1.6
+        assert row1["status"] == "pending"
+        assert await reconcile_stale_synthesizing(db) == (0, 0)  # idempotent
+    finally:
+        await db.close()
+
+
+async def test_completion_sweep_finishes_only_fully_prepared_queued_books(data_dir, tmp_path):
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, _bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        for doc_id, statuses in (("done", ["ready", "degraded"]), ("busy", ["ready", "pending"])):
+            write_doc_files(doc_id, [make_chunk(0), make_chunk(1)])
+            await insert_doc(db, doc_id, "kokoro", "v1")
+            for i, st in enumerate(statuses):
+                await audio_store.set_status(db, doc_id, f"chunk-{i:05d}", "kokoro", "v1", 1.0, st)
+        completed: list[str] = []
+
+        async def on_complete(doc_id: str) -> None:
+            completed.append(doc_id)
+
+        sched.add_completion_listener(on_complete)
+        assert await sched.complete_finished_queued_docs() == ["done"]
+        assert completed == ["done"]
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not available on this host")
+async def test_cancel_after_audio_written_still_records_it(data_dir, tmp_path, monkeypatch):
+    """A cancel that lands between writing the audio and recording its final
+    status must still record it, not leave the row `synthesizing`."""
+    write_doc_files("doc-1", [make_chunk(0, text="Hello there friend")])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True, initially_loaded=True)
+    db, _bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1")
+        sched.touch("doc-1")
+        job = await sched._next_job("kokoro", set())
+        assert job is not None
+
+        real_set_status = audio_store.set_status
+        cancelled = False
+
+        async def cancel_on_final(db_, doc_id, chunk_id, engine_id, voice_id, speed, status, **kw):
+            nonlocal cancelled
+            if status in ("ready", "degraded") and not cancelled:
+                cancelled = True
+                raise asyncio.CancelledError()
+            return await real_set_status(db_, doc_id, chunk_id, engine_id, voice_id, speed, status, **kw)
+
+        monkeypatch.setattr(audio_store, "set_status", cancel_on_final)
+        with pytest.raises(asyncio.CancelledError):
+            await sched._run_job("kokoro", job, set())
+        assert cancelled
+        row = await audio_store.get_chunk_audio(db, "doc-1", "chunk-00000", "kokoro", "v1", 1.0)
+        assert row["status"] in ("ready", "degraded")
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+async def test_startup_repair_heals_pending_rows_whose_audio_landed(data_dir, tmp_path, monkeypatch):
+    """A scale-down cancel used to put a chunk back to `pending` after its
+    audio was already written; startup repairs that row too, and leaves a
+    `pending` row without audio alone."""
+    doc_id = "doc-1"
+    chunks = [make_chunk(0), make_chunk(1)]
+    write_doc_files(doc_id, chunks)
+    db = await open_db(tmp_path / "test.sqlite")
+    try:
+        await insert_doc(db, doc_id, "kokoro", "v1")
+        for c in chunks:
+            await audio_store.set_status(db, doc_id, c["id"], "kokoro", "v1", 1.0, "pending")
+        _sidecar(doc_id, "chunk-00000", 1.6)
+        monkeypatch.setattr(
+            audio_store, "status", lambda chunk, *a, **k: "ready" if chunk["id"] == "chunk-00000" else "pending"
+        )
+
+        assert await reconcile_stale_synthesizing(db) == (1, 0)
+        row0 = await audio_store.get_chunk_audio(db, doc_id, "chunk-00000", "kokoro", "v1", 1.0)
+        row1 = await audio_store.get_chunk_audio(db, doc_id, "chunk-00001", "kokoro", "v1", 1.0)
+        assert row0["status"] == "ready"
+        assert row1["status"] == "pending"
+        assert await reconcile_stale_synthesizing(db) == (0, 0)
+    finally:
+        await db.close()
+
+
+async def test_scale_down_cancel_after_audio_written_records_it(data_dir, tmp_path, monkeypatch):
+    """The scale-down requeue (`_requeue_cancelled`) must not reset a chunk
+    whose audio already reached disk: the scheduler would never redo it and
+    its book would never complete."""
+    doc_id = "doc-1"
+    chunks = [make_chunk(0), make_chunk(1)]
+    write_doc_files(doc_id, chunks)
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, _bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, doc_id, "kokoro", "v1")
+        for c in chunks:
+            await audio_store.set_status(db, doc_id, c["id"], "kokoro", "v1", 1.0, "synthesizing")
+        _sidecar(doc_id, "chunk-00000", 1.6)
+        monkeypatch.setattr(
+            audio_store, "status", lambda chunk, *a, **k: "ready" if chunk["id"] == "chunk-00000" else "pending"
+        )
+
+        for c in chunks:
+            await sched._runner._requeue_cancelled(doc_id, c, "kokoro", "v1", 1.0)
+        row0 = await audio_store.get_chunk_audio(db, doc_id, "chunk-00000", "kokoro", "v1", 1.0)
+        row1 = await audio_store.get_chunk_audio(db, doc_id, "chunk-00001", "kokoro", "v1", 1.0)
+        assert row0["status"] == "ready" and row0["duration_s"] == 1.6
+        assert row1["status"] == "pending" and row1["attempts"] == 0
+    finally:
+        await mgr.stop()
+        await db.close()

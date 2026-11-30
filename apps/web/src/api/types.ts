@@ -362,7 +362,7 @@ export interface Engine {
   /** VRAM currently held by this engine's process, in MB — `null` when
    * unloaded, unreachable, or the engine couldn't report it (e.g. no
    * `torch.cuda` device). Surfaced in `SettingsDialog`'s GPU section so
-   * the user can see what's held before switching `gpu_mode`. */
+   * the user can see what it holds. */
   vram_used_mb?: number | null;
   progress?: EngineProgress | null;
   /** Short, human-readable reason (e.g. "engine not reachable — is the
@@ -480,27 +480,12 @@ export interface ExportCancelledEvent {
 
 // ---- App-level settings (defaults for newly uploaded documents) ----
 
-/** Mirrors `apps/api/app/models.py::GpuMode`. Unlike every other
- * `Settings`/`SettingsUpdate` field, `gpu_mode` is NOT a per-document
- * default — it's a live, global "free the GPU" switch applied immediately
- * on `PUT /api/settings` (see `SettingsDialog.tsx`'s GPU section and
- * `StatusBanner.tsx`'s "paused" notice).
- *   full     - unbounded synthesis: to the end of the playing document,
- *              plus every book set to Generate, on every replica.
- *   balanced - the default: keeps ~15 min of audio buffered ahead of the
- *              playhead for only the actively-playing document, refilling
- *              in one burst once it drops below ~5 min; engines (including
- *              Kokoro) self-unload while idle between bursts.
- *   paused   - no synthesis at all; every loaded engine unloads immediately.
- *              Already-cached audio still plays. The "I'm gaming now" switch.
- */
-export type GpuMode = "full" | "balanced" | "paused";
-
 /** Mirrors `apps/api/app/models.py::Settings` -- the singleton `GET/PUT
  * /api/settings` row. Applied to a document only at upload time (see
  * `apps/api/app/routers/documents.py::upload_document`); changing these
- * later never touches documents that already exist. `gpu_mode` is the one
- * exception -- see the `GpuMode` docstring above. */
+ * later never touches documents that already exist -- except the live,
+ * global switches (`vram_reserve_mb`, `skip_credits`, `downloads_paused`,
+ * ...), applied immediately. */
 export interface Settings {
   default_engine_id: string;
   default_voice_id: string;
@@ -509,9 +494,8 @@ export interface Settings {
   default_skip_footnotes: boolean;
   default_skip_tables: boolean;
   default_skip_front_matter: boolean;
-  gpu_mode: GpuMode;
   /** VRAM (MB) the governor always keeps free for the desktop/games (see
-   * `apps/api/app/services/vram.py`) — live like `gpu_mode`: applied to
+   * `apps/api/app/services/vram.py`) — live: applied to
    * the running governor immediately on `PUT /api/settings`, not just
    * persisted. Mirrors `apps/api/app/models.py::Settings.vram_reserve_mb`. */
   vram_reserve_mb: number;
@@ -527,7 +511,7 @@ export interface Settings {
    * ephemeral`) -- discarded once closed. Library imports never are. */
   default_ephemeral?: boolean;
   /** GLOBAL (not per-document): don't read photo-credit lines ("credit"
-   * blocks). Live like `gpu_mode`; absent/true = on (the default). */
+   * blocks). Live; absent/true = on (the default). */
   skip_credits?: boolean;
   /** GLOBAL: keep synthesized audio on this computer forever (nothing is
    * auto-deleted). Default false. See `docs/audio-retention-plan.md`. */
@@ -549,6 +533,10 @@ export interface Settings {
    * `null`/absent = no limit: the engine pool grows and shrinks with free
    * video memory (live, no restart). */
   parallel_prepare?: number | null;
+  /** GLOBAL: remember which pool size held before (pool size and video
+   * memory used by other apps, nothing else) and return to it fast. Off
+   * deletes what was learned. Default true. */
+  learn_pool_size?: boolean;
 }
 
 export interface SettingsUpdate {
@@ -559,7 +547,6 @@ export interface SettingsUpdate {
   default_skip_footnotes?: boolean | null;
   default_skip_tables?: boolean | null;
   default_skip_front_matter?: boolean | null;
-  gpu_mode?: GpuMode | null;
   vram_reserve_mb?: number | null;
   skip_credits?: boolean | null;
   start_at_body?: boolean | null;
@@ -567,6 +554,7 @@ export interface SettingsUpdate {
   skip_back_s?: number | null;
   skip_forward_s?: number | null;
   parallel_prepare?: number | null;
+  learn_pool_size?: boolean | null;
   /** Omit (or `undefined`) to leave unchanged; `""` clears it to `null`;
    * a non-empty string is validated server-side (see `Settings.
    * library_folder_path` above). */
@@ -650,8 +638,8 @@ export interface GpuStatus {
   engines: Record<string, number>;
   /** `true` while synthesis is paused because even unloading every engine
    * couldn't bring usage back under budget (some other process alone
-   * exceeds it) — see `StatusBanner`'s sticky notice. Independent of the
-   * user's stored `gpu_mode`; clears itself automatically. */
+   * exceeds it) — see `StatusBanner`'s sticky notice. Clears itself
+   * automatically. */
   pressure: boolean;
 }
 
@@ -707,7 +695,9 @@ export interface GenerationItem {
   doc_id: string;
   title: string;
   position: number;
-  state: "generating" | "queued";
+  /** `"failed"`: every part is ready or failed and some failed, so the book
+   * can never finish on its own (the Queue page's "Couldn't finish"). */
+  state: "generating" | "queued" | "failed";
   engine_id: string | null;
   voice_id: string | null;
   total: number;
@@ -731,11 +721,8 @@ export interface GenerationItem {
  * too -- callers never need a follow-up GET after a mutation, they just
  * take the response straight into the store (see `store/reader.ts`). */
 export interface GenerationState {
-  gpu_mode: GpuMode;
-  /** `gpu_mode === "paused"` (the user paused it in Settings) OR
-   * `vram_pressure` (another app is hogging the GPU) -- `GenerationPanel`
-   * distinguishes the two for its own wording, since only the first has a
-   * "go fix this in Settings" action. */
+  /** Nothing is synthesized at all -- today only `vram_pressure` (another
+   * app is hogging the GPU). "Pause all downloads" is `downloads_paused`. */
   paused: boolean;
   vram_pressure: boolean;
   /** "Pause all downloads": queued books aren't synthesized in the
@@ -958,8 +945,31 @@ export interface EnginePool {
   per_engine_mb: number | null;
   vram_free_mb: number | null;
   reserve_mb: number;
-  /** False on the CPU, outside Full GPU mode, or without VRAM info. */
+  /** False on the CPU, while downloads are paused, or without VRAM info. */
   auto_available: boolean;
-  /** available | cpu | gpu_mode | no_vram_info | downloads_paused | low_vram | limit */
+  /** available | cpu | no_vram_info | downloads_paused | low_vram | limit */
   reason?: string;
+  /** Pool size that has held before with other apps using about as much
+   * video memory as now (`pool_history.py`); growth to it is fast. */
+  learned?: number | null;
+}
+
+/** One part that gave up, from `GET /api/docs/{id}/synthesis/failures`. */
+export interface FailedPart {
+  chunk_id: string;
+  /** 0-based; show `index + 1`. */
+  index: number;
+  chapter_title: string | null;
+  /** The first ~300 characters of the part. */
+  text: string;
+  error: string | null;
+  attempts: number;
+  updated_at: string | null;
+}
+
+/** `GET /api/logs/location`: where the desktop app keeps its logs. */
+export interface LogsLocation {
+  dir: string | null;
+  files: string[];
+  version: string | null;
 }

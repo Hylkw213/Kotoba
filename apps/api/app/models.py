@@ -8,7 +8,6 @@ served as-is (see `routers/documents.py`), not re-modeled here.
 
 from __future__ import annotations
 
-import logging
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -18,41 +17,6 @@ JobStatus = Literal["pending", "running", "done", "failed", "cancelled"]
 JobKind = Literal["extract", "export"]
 ChunkAudioStatus = Literal["pending", "synthesizing", "ready", "failed", "degraded"]
 DocumentFormat = Literal["pdf", "epub"]
-# "Free the GPU" / GPU-sharing mode (see `app/services/engines.py::
-# EngineManager.set_gpu_mode` and `app/services/scheduler/`'s gpu_mode
-# branches in `_next_job`):
-#   full     - unbounded prefetch to the end of the playing document plus
-#              every book set to Generate, every replica in the pool;
-#              engines unload only per `ENGINE_IDLE_UNLOAD_S`.
-#   balanced - the default: keeps a buffer of ~15 min of audio ahead of the
-#              playhead for only the actively-playing document, refilling
-#              in one burst once it drops below ~5 min (scheduler/__init__.py's
-#              BALANCED_* constants), one replica only; engines (Kokoro
-#              included) self-unload after a short idle window, which the
-#              refill threshold leaves room for between bursts.
-#   paused   - no synthesis at all; every loaded engine is unloaded
-#              immediately. Already-cached audio still plays.
-GpuMode = Literal["full", "balanced", "paused"]
-DEFAULT_GPU_MODE: GpuMode = "balanced"
-_GPU_MODES = ("full", "balanced", "paused")
-_log = logging.getLogger(__name__)
-
-
-def normalize_gpu_mode(value: object) -> GpuMode:
-    """Maps any stored `gpu_mode` onto a valid `GpuMode`. Used wherever the
-    value is read back from the DB (the models above are strict, so a
-    legacy value -- e.g. "shared", re-written by an older build after the v16
-    migration already ran -- would otherwise 500 every endpoint that
-    serialises it). "shared" -> "balanced" (what v16 does); anything else
-    unrecognised -> the default, with a warning. Writes stay strict (the
-    `SettingsUpdate` Literal still 422s)."""
-    if value in _GPU_MODES:
-        return value  # type: ignore[return-value]
-    if value != "shared":
-        _log.warning("unknown stored gpu_mode %r; using %r", value, DEFAULT_GPU_MODE)
-    return DEFAULT_GPU_MODE
-
-
 AudioMode = Literal["stream", "save", "full"]
 # Allowed skip button intervals (seconds); anything else 422s.
 SkipInterval = Literal[10, 15, 30, 45, 60]
@@ -203,13 +167,10 @@ class Settings(BaseModel):
     default_skip_footnotes: bool = False
     default_skip_tables: bool = False
     default_skip_front_matter: bool = True
-    # NOT a per-document default like the fields above -- a live, global
-    # switch (see the GpuMode docstring above) that takes effect
-    # immediately on write, independent of any document's own settings.
-    gpu_mode: GpuMode = "balanced"
     # VRAM (MB) the governor always keeps free for the desktop compositor /
     # games / anything else on the card -- see `app/services/vram.py` and
-    # `EngineManager`'s governor docstring. Live like `gpu_mode`: applied to
+    # `EngineManager`'s governor docstring. NOT a per-document default like
+    # the fields above -- a live, global switch: applied to
     # `app.state.engines` immediately on write (`routers/settings.py`), not
     # just persisted for later. Default mirrors `GPU_VRAM_RESERVE_MB`'s own
     # default (see `config.get_gpu_vram_reserve_mb_default`).
@@ -225,7 +186,7 @@ class Settings(BaseModel):
     # `Document.ephemeral`) -- a per-upload default like the ones above.
     default_ephemeral: bool = False
     # GLOBAL, not per-document: skip photo-credit ("credit") blocks in
-    # playback/synthesis/export. Live like `gpu_mode` (see
+    # playback/synthesis/export. Live like `vram_reserve_mb` (see
     # routers/settings.py).
     skip_credits: bool = True
     # GLOBAL audio retention (docs/audio-retention-plan.md). When
@@ -251,6 +212,9 @@ class Settings(BaseModel):
     # pool grows and shrinks on its own with free video memory
     # (services/engine_scaler.py), capped internally at 24 engines.
     parallel_prepare: int | None = Field(default=None, ge=1, le=24)
+    # GLOBAL: remember which engine pool size held before (pool size and
+    # VRAM used by other apps only) and go back to it fast. Off deletes it.
+    learn_pool_size: bool = True
 
 
 class SettingsUpdate(BaseModel):
@@ -262,7 +226,6 @@ class SettingsUpdate(BaseModel):
     default_skip_footnotes: bool | None = None
     default_skip_tables: bool | None = None
     default_skip_front_matter: bool | None = None
-    gpu_mode: GpuMode | None = None
     skip_credits: bool | None = None
     keep_synthesized_audio: bool | None = None
     audio_retention_days: int | None = Field(default=None, ge=1, le=365)
@@ -288,6 +251,7 @@ class SettingsUpdate(BaseModel):
     # automatic); absent leaves it unchanged (see `model_fields_set` in
     # routers/settings.py::update_settings).
     parallel_prepare: int | None = Field(default=None, ge=1, le=24)
+    learn_pool_size: bool | None = None
 
 
 class PositionUpdate(BaseModel):
@@ -339,7 +303,13 @@ class GenerationItem(BaseModel):
     # is not the playing doc always reads "queued" (no new enum value: the
     # panel pairs it with `downloads_paused` to say "paused"), even inside
     # the grace window after its last chunk finished.
-    state: Literal["generating", "queued"]
+    # "failed": the book is still in the queue table (so Retry works) but
+    # every part is either ready or failed and at least one failed -- it can
+    # never finish on its own. The scheduler gives it no work and the engine
+    # pool no demand; it never blocks the next book, and the Queue page shows
+    # it in its own "Couldn't finish" section. Not counted in
+    # `GenerationState.remaining_total`.
+    state: Literal["generating", "queued", "failed"]
     engine_id: str | None
     voice_id: str | None
     total: int  # chunks, at base speed 1.0 (see synthesis_summary's docstring)
@@ -362,12 +332,12 @@ class GenerationState(BaseModel):
     listener). Built fresh on every read, never cached -- the queue is a
     handful of documents at most."""
 
-    gpu_mode: GpuMode
-    paused: bool  # gpu_mode == "paused" or vram_pressure
+    # Nothing is being synthesized at all (today: only `vram_pressure`).
+    paused: bool
     vram_pressure: bool
     # "Pause all downloads" (`settings.downloads_paused`): queued books are
     # not being synthesized in the background; only the playing doc is.
-    # Independent of `paused` (the GPU switch), which stops everything.
+    # Independent of `paused`, which stops everything.
     downloads_paused: bool = False
     # A SINGLE primary doc, for a caller that only looks at one field
     # (kept for backward compat / simple readers -- prefer `items[*].state`

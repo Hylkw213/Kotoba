@@ -240,7 +240,7 @@ export default function App() {
   const applyEngineStatus = useReaderStore((s) => s.applyEngineStatus);
   const engines = useReaderStore((s) => s.engines);
   const refreshGeneration = useReaderStore((s) => s.refreshGeneration);
-  const queueCount = useReaderStore((s) => s.generation?.items.length ?? 0);
+  const queueCount = useReaderStore((s) => s.generation?.items.filter((i) => i.state !== "failed").length ?? 0);
   const applyGenerationState = useReaderStore((s) => s.applyGenerationState);
   const currentDocId = useReaderStore((s) => s.currentDocId);
   const loadedDocIdRef = useRef(currentDocId);
@@ -383,9 +383,8 @@ export default function App() {
         );
       case "queue":
         return (
-          <>
-            <PageHeader title="Queue" />
-            <QueueTab
+          <QueueTab
+              header={(tools) => <PageHeader title="Queue">{tools}</PageHeader>}
               currentDocId={hashDocId}
               onSelect={(docId) => navigateToDoc(docId)}
               onChooseBooks={() => selectSidebarTab("library")}
@@ -394,7 +393,6 @@ export default function App() {
                 setSettingsOpen(true);
               }}
             />
-          </>
         );
       default:
         return (

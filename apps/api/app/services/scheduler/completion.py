@@ -53,6 +53,31 @@ async def doc_fully_synthesized(
     return all(c["id"] in done_ids for c in chunks)
 
 
+async def doc_settled_with_failures(
+    db: aiosqlite.Connection,
+    chunks: list[dict[str, Any]],
+    doc_id: str,
+    engine_id: str,
+    voice_id: str,
+) -> bool:
+    """True when every chunk is `ready`/`degraded`/`failed` and at least one
+    is `failed`: nothing is left for the scheduler to do, yet the document
+    can never complete on its own. Such a queued book is shown as "failed"
+    by the generation queue and must not hold an engine claim or count as
+    demand for the engine pool."""
+    if not chunks:
+        return False
+    cur = await db.execute(
+        "SELECT chunk_id, status FROM chunk_audio WHERE doc_id=? AND engine_id=? AND voice_id=? AND speed=? "
+        "AND status IN ('ready','degraded','failed')",
+        (doc_id, engine_id, voice_id, audio_store.BASE_SPEED),
+    )
+    status = {row["chunk_id"]: row["status"] for row in await cur.fetchall()}
+    if not all(c["id"] in status for c in chunks):
+        return False
+    return any(status[c["id"]] == "failed" for c in chunks)
+
+
 class CompletionListeners:
     """Callbacks awaited when a queued document finishes. A plain callback
     list so the scheduler never imports `services/generation.py` (which

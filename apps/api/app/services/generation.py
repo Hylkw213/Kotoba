@@ -73,7 +73,7 @@ async def _renormalize(db: aiosqlite.Connection, doc_ids_in_order: list[str]) ->
         await db.execute("UPDATE documents SET queue_position = ? WHERE id = ?", (position, doc_id))
 
 
-async def enqueue(app: FastAPI, doc_id: str, position: int | None = None) -> None:
+async def enqueue(app: FastAPI, doc_id: str, position: int | None = None) -> bool:
     """Turns on background synthesis for `doc_id` and gives it a
     `queue_position`. `position=None` (the default -- "Generate this
     book") appends to the end; `position=0` ("Generate next") puts it
@@ -81,13 +81,15 @@ async def enqueue(app: FastAPI, doc_id: str, position: int | None = None) -> Non
     already queued and `position=None`: its place is left alone, so
     re-clicking "Download audiobook" on a book already in the queue can't
     silently reorder it. An explicit `position` always moves it there,
-    queued or not."""
+    queued or not. Returns True when the doc was not queued before (this
+    call added it), False when it only kept or moved its place."""
     db: aiosqlite.Connection = app.state.db
     queued = await _queued_doc_ids(db)
 
-    if doc_id in queued:
+    added = doc_id not in queued
+    if not added:
         if position is None:
-            return  # already queued, no explicit reorder requested -- no-op
+            return False  # already queued, no explicit reorder requested -- no-op
         queued.remove(doc_id)
 
     if position is None or position >= len(queued):
@@ -103,6 +105,7 @@ async def enqueue(app: FastAPI, doc_id: str, position: int | None = None) -> Non
     await db.commit()
 
     app.state.scheduler.retarget(doc_id)
+    return added
 
 
 async def enqueue_many(app: FastAPI, doc_ids: list[str], position: int | None = None) -> list[str]:
@@ -243,7 +246,7 @@ async def _generation_item(
     db: aiosqlite.Connection,
     row: aiosqlite.Row,
     position: int,
-    state: Literal["generating", "queued"],
+    state: Literal["generating", "queued", "failed"],
     rate: float | None,
 ) -> GenerationItem:
     """Shared per-doc row builder for both `items` entries and
@@ -258,6 +261,10 @@ async def _generation_item(
     # Same "a doc with no chunks is 100%" rule as get_synthesis_progress.
     fraction = 1.0 if total == 0 else ready / total
     remaining = max(total - ready, 0)
+    # Nothing pending or synthesizing, but some parts failed: stuck for good
+    # (until the user retries), so don't hold the queue.
+    if counts["failed"] > 0 and remaining == counts["failed"]:
+        state = "failed"
     return GenerationItem(
         doc_id=row["id"],
         title=row["title"],
@@ -320,7 +327,8 @@ async def queue_state(app: FastAPI) -> GenerationState:
         generating = row["id"] in active_ids and (not downloads_paused or row["id"] == playing_doc_id)
         state = "generating" if generating else "queued"
         item = await _generation_item(db, row, position, state, rate)
-        remaining_total += item.remaining
+        if item.state != "failed":
+            remaining_total += item.remaining
         items.append(item)
 
     # `playing_item`: the playing doc's own row, built ONLY when it's
@@ -359,10 +367,8 @@ async def queue_state(app: FastAPI) -> GenerationState:
     else:
         active_doc_id = next((item.doc_id for item in items if item.state == "generating"), None)
 
-    gpu_mode = engines.gpu_mode
     return GenerationState(
-        gpu_mode=gpu_mode,
-        paused=gpu_mode == "paused" or engines.vram_pressure,
+        paused=engines.vram_pressure,
         vram_pressure=engines.vram_pressure,
         downloads_paused=downloads_paused,
         active_doc_id=active_doc_id,

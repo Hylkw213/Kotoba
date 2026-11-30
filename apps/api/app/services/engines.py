@@ -13,17 +13,13 @@ One instance lives on `app.state.engines`, created in the lifespan. It:
   wait for the target to report `warm=true`.
 - Wraps `/synthesize` with a small retry policy (503 "still loading" /
   connection errors -> retry with backoff).
-- Owns `gpu_mode` (`GpuMode` in `app/models.py`; set via `set_gpu_mode`,
-  called from `PUT /api/settings`) — "balanced" (default; a
-  background `_balanced_idle_loop` unloads any engine, coresident included,
-  after `BALANCED_IDLE_UNLOAD_S` with no `acquire()`/`synthesize()`
-  activity; `Scheduler._next_job` also reads this to limit forward-fill to
-  a time-based buffer for the actively-playing document only), "full"
-  (unbounded prefetch, every replica) or
-  "paused" (`unload_all()` fires
-  immediately and `Scheduler._next_job` dispatches nothing while it's
-  set). This stacks with, rather than replaces, each engine container's
-  own `ENGINE_IDLE_UNLOAD_S` watchdog (`engines/common/server.py`).
+- Hands VRAM back when there's nothing to do: a background
+  `_idle_unload_loop` unloads any engine replica, coresident included,
+  after `IDLE_UNLOAD_S` with no `acquire()`/`synthesize()` activity. This
+  stacks with, rather than replaces, each engine container's own
+  `ENGINE_IDLE_UNLOAD_S` watchdog (`engines/common/server.py`). (There used
+  to be a global `gpu_mode` -- full/balanced/paused -- here; ADR 35 removed
+  it: per-book audio modes, the pool scaler and this idle unload cover it.)
 - Runs the VRAM governor: a background `_vram_governor_loop` ticks every
   `_vram_governor_interval_s` (~3s), reading the WHOLE card's VRAM usage
   from `app/services/vram.py::VramReader` (host sysfs — sees the desktop
@@ -45,8 +41,7 @@ One instance lives on `app.state.engines`, created in the lifespan. It:
       unloads loaded engines LRU-first while `used_total > budget`; if
       even unloading everything isn't enough (`others` alone exceeds the
       budget), sets `vram_pressure = True`, which `Scheduler._next_job`/
-      `_run_job` gate on exactly like `gpu_mode == "paused"` (without
-      touching the user's actual stored `gpu_mode`). Clears automatically,
+      `_run_job` gate on to stop dispatching. Clears automatically,
       with hysteresis, once `used_total` again leaves headroom for the
       smallest configured engine.
   Every governor-triggered load refusal or unload publishes `engine.status`
@@ -125,7 +120,7 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 
 import httpx
 
@@ -139,8 +134,8 @@ from app.config import (
     get_gpu_vram_reserve_mb_default,
 )
 from app.engine_schemas import HealthResponse, InfoResponse, SynthesizeResponse, Voice
-from app.models import normalize_gpu_mode
 from app.services.events import GLOBAL_TOPIC, EventBus
+from app.services import synth_split
 from app.services.vram import VramReader, VramUsage
 
 logger = logging.getLogger(__name__)
@@ -151,15 +146,16 @@ LOAD_TIMEOUT_S = 15 * 60.0  # first-run model downloads can be slow
 UNLOAD_TIMEOUT_S = 60.0
 SYNTH_RETRIES = 3
 
-# `gpu_mode="balanced"` idle-unload window (see `set_gpu_mode`/`_balanced_idle_
-# loop` below) -- deliberately much shorter than `ENGINE_IDLE_UNLOAD_S`
-# (900s default; see engines/common/server.py's own per-container
-# watchdog, which this layer is independent of and stacks with) and,
-# unlike that watchdog, applied to EVERY engine including coresident ones
-# (e.g. Kokoro) -- "balanced" mode means "actively hand VRAM back the moment
-# nothing is being synthesized", not "keep Kokoro warm forever".
-BALANCED_IDLE_UNLOAD_S = 60.0
-BALANCED_IDLE_CHECK_INTERVAL_S = 5.0
+# Idle-unload window (see `_idle_unload_loop` below) -- deliberately much
+# shorter than `ENGINE_IDLE_UNLOAD_S` (900s default; see engines/common/
+# server.py's own per-container watchdog, which this layer is independent of
+# and stacks with) and, unlike that watchdog, applied to EVERY engine
+# including coresident ones (e.g. Kokoro): hand VRAM back the moment nothing
+# is being synthesized, rather than keep Kokoro warm forever. A stream/save
+# book's lookahead refills in bursts (scheduler `LOOKAHEAD_*`) with room for
+# this window in between.
+IDLE_UNLOAD_S = 60.0
+IDLE_CHECK_INTERVAL_S = 5.0
 
 # VRAM governor tick interval — see the module docstring's "Runs the VRAM
 # governor" section. 3s per the plan: quick enough to react to a game
@@ -274,8 +270,8 @@ class EngineManager:
         configs: list[EngineConfig],
         transport: httpx.AsyncBaseTransport | None = None,
         *,
-        balanced_idle_unload_s: float = BALANCED_IDLE_UNLOAD_S,
-        balanced_idle_check_interval_s: float = BALANCED_IDLE_CHECK_INTERVAL_S,
+        idle_unload_s: float = IDLE_UNLOAD_S,
+        idle_check_interval_s: float = IDLE_CHECK_INTERVAL_S,
         vram_reader: VramReader | None = None,
         vram_reserve_mb: int | None = None,
         vram_budget_override_mb: int | None = None,
@@ -283,9 +279,9 @@ class EngineManager:
     ) -> None:
         """`transport` is exposed purely for tests — `httpx.MockTransport`
         wired to a `FakeEngine` (see `tests/fake_engine.py`) lets scheduler/
-        acquire tests run without a real engine container. `balanced_idle_
-        unload_s`/`balanced_idle_check_interval_s` are overridable for the
-        same reason — a test exercising `_balanced_idle_loop` shouldn't have
+        acquire tests run without a real engine container. `idle_
+        unload_s`/`idle_check_interval_s` are overridable for the
+        same reason — a test exercising `_idle_unload_loop` shouldn't have
         to sleep 60 real seconds to observe it fire.
 
         `vram_reader` defaults to a real `VramReader` reading
@@ -295,7 +291,7 @@ class EngineManager:
         `GPU_VRAM_BUDGET_MB` env vars (see `app/config.py`); the former is
         also live-updatable via `set_vram_reserve_mb` (restored from the
         persisted `settings.vram_reserve_mb` row by `Scheduler.start()`,
-        same pattern as `gpu_mode`). `vram_governor_interval_s` is
+        on startup). `vram_governor_interval_s` is
         overridable so a test doesn't have to wait out a real 3s tick."""
         self.bus = bus
         self.configs: dict[str, EngineConfig] = {c.id: c for c in configs}
@@ -347,21 +343,15 @@ class EngineManager:
         # reachable (idle/loading/ready).
         self._recovery_listeners: list[Callable[[str], Any]] = []
 
-        # -- "free the GPU" / GPU-sharing mode (see `set_gpu_mode`) --------
-        # `gpu_mode` is read directly by `Scheduler._next_job` (capping
-        # lookahead / restricting to the active doc in "balanced", refusing
-        # to dispatch anything in "paused") and by `_balanced_idle_loop`
-        # below. Plain attribute, not behind a lock -- every reader/writer
-        # already runs on the single asyncio event loop thread.
-        self.gpu_mode: str = "balanced"
+        # -- idle unload (see `_idle_unload_loop`) -------------------------
         # Keyed by INSTANCE id (see `EngineInstance.instance_id`) -- for any
         # engine that has never had more than one replica, instance id ==
         # bare engine id, so this (and every other dict below keyed the
         # same way) is unchanged from before pools existed.
         self._last_activity: dict[str, float] = {}
-        self._balanced_idle_unload_s = balanced_idle_unload_s
-        self._balanced_idle_check_interval_s = balanced_idle_check_interval_s
-        self._balanced_idle_task: asyncio.Task | None = None
+        self._idle_unload_s = idle_unload_s
+        self._idle_check_interval_s = idle_check_interval_s
+        self._idle_unload_task: asyncio.Task | None = None
 
         # -- VRAM governor (see the module docstring) -----------------------
         self.vram_reader: VramReader = vram_reader if vram_reader is not None else VramReader(
@@ -379,9 +369,12 @@ class EngineManager:
         self._vram_last_usage: VramUsage | None = None
         # Set by the governor when even unloading every engine can't bring
         # `used_total` back under budget (some OTHER process alone exceeds
-        # it) -- read by `Scheduler` to pause dispatch, same shape as
-        # `gpu_mode == "paused"` but independent of the user's stored mode.
+        # it) -- read by `Scheduler` to pause dispatch.
         self.vram_pressure: bool = False
+        # Awaited whenever `vram_pressure` flips, so the Queue banner
+        # ("waiting for another app...") updates at once. Wired in main.py to
+        # `generation.refresh_and_publish`; None in tests that don't care.
+        self.on_pressure_change: Callable[[], Awaitable[None]] | None = None
         # Per-INSTANCE "why acquire() last refused to load this replica" --
         # cleared the moment admission next succeeds for it; merged onto
         # the owning engine's status by `catalog()`/`get_status()` (see
@@ -530,7 +523,7 @@ class EngineManager:
         raise KeyError(f"unknown instance {instance_id!r} for engine {engine_id!r}")
 
     def note_activity(self, engine_id: str) -> None:
-        """Resets `engine_id`'s idle clock for `_balanced_idle_loop` — called
+        """Resets `engine_id`'s idle clock for `_idle_unload_loop` — called
         on every `acquire()`/`synthesize()` so a freshly-loaded or actively
         synthesizing engine is never unloaded out from under an in-flight
         job just because dispatch happened to land right after the
@@ -571,7 +564,7 @@ class EngineManager:
         # startup on 4 HTTP round-trips (possibly to unreachable hosts)
         # keeps `/api/events` connectable immediately.
         self._poll_task = asyncio.create_task(self._poll_loop())
-        self._balanced_idle_task = asyncio.create_task(self._balanced_idle_loop())
+        self._idle_unload_task = asyncio.create_task(self._idle_unload_loop())
         self._vram_governor_task = asyncio.create_task(self._vram_governor_loop())
 
     async def _poll_loop(self) -> None:
@@ -582,33 +575,17 @@ class EngineManager:
                 logger.exception("engine health poll failed")
             await asyncio.sleep(POLL_INTERVAL_S)
 
-    async def _balanced_idle_loop(self) -> None:
-        """Background watchdog for `gpu_mode="balanced"`: every `_balanced_
-        idle_check_interval_s`, unloads any loaded REPLICA (coresident or
-        not — see the `BALANCED_IDLE_UNLOAD_S` comment) that's had no
-        `acquire()`/`synthesize()` activity for `_balanced_idle_unload_s`.
-        A no-op outside "balanced" mode ("full" leaves engines loaded per the
-        container's own `ENGINE_IDLE_UNLOAD_S`; "paused" already unloaded
-        everything via `set_gpu_mode` and `Scheduler` never dispatches a
-        job that would reload one).
-
-        M12 Phase 2 update (Phase 1 left this exact note): now iterates
-        every instance in `self._pool(cfg)`, not just replica 0 -- Phase 2's
-        scheduler DOES now load other Kokoro replicas (as background
-        instances, in "full" mode), so this needs to actually reach them.
-        In practice a background instance never gets loaded in "balanced"
-        mode to begin with (`Scheduler._instance_loop` never dispatches to
-        one there — see `services/scheduler/__init__.py`'s docstring), so
-        this mostly matters for a replica that was loaded while in "full"
-        mode and is still warm when the user switches to "balanced" --
-        exactly the case "balanced" (minimal footprint) needs to claw back.
-        Keyed by INSTANCE id throughout (`_last_activity`/`unload_
+    async def _idle_unload_loop(self) -> None:
+        """Background watchdog: every `_idle_check_interval_s`, unloads any
+        loaded REPLICA (coresident or not — see the `IDLE_UNLOAD_S` comment)
+        that's had no `acquire()`/`synthesize()` activity for
+        `_idle_unload_s`. Iterates every instance in `self._pool(cfg)`, so a
+        background replica left loaded after its book finished is reclaimed
+        too. Keyed by INSTANCE id throughout (`_last_activity`/`unload_
         instance`), same convention as everywhere else in this module."""
         while True:
             try:
-                await asyncio.sleep(self._balanced_idle_check_interval_s)
-                if self.gpu_mode != "balanced":
-                    continue
+                await asyncio.sleep(self._idle_check_interval_s)
                 now = time.monotonic()
                 for cfg in list(self.configs.values()):
                     for instance in self._pool(cfg):
@@ -624,17 +601,17 @@ class EngineManager:
                         # instead read as "just active" on every single
                         # check forever, never idle-unloading.
                         last = self._last_activity.setdefault(instance.instance_id, now)
-                        if now - last > self._balanced_idle_unload_s:
+                        if now - last > self._idle_unload_s:
                             logger.info(
-                                "gpu_mode=balanced: unloading %r after %.0fs idle",
-                                instance.instance_id, self._balanced_idle_unload_s,
+                                "unloading %r after %.0fs idle",
+                                instance.instance_id, self._idle_unload_s,
                             )
                             await self.unload_instance(instance.instance_id)
                             self._last_activity.pop(instance.instance_id, None)
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.exception("balanced-mode idle unload check failed")
+                logger.exception("idle unload check failed")
 
     # -- VRAM governor -----------------------------------------------------
 
@@ -642,7 +619,7 @@ class EngineManager:
         """Live-updates the reserve (see `Settings.vram_reserve_mb` in
         `app/models.py`) — the next governor tick (<=`_vram_governor_
         interval_s`) picks up the new budget on its own; nothing else to
-        wake, unlike `set_gpu_mode`, since the governor already polls."""
+        wake, since the governor already polls."""
         self.vram_reserve_mb = mb
 
     def _read_vram(self) -> VramUsage | None:
@@ -871,7 +848,7 @@ class EngineManager:
     async def _vram_tick(self) -> None:
         if self._all_cpu():
             # Every engine runs on CPU: card usage is none of our business.
-            self.vram_pressure = False
+            await self._set_pressure(False)
             return
         usage = self._read_vram()
         if usage is None:
@@ -890,7 +867,19 @@ class EngineManager:
                 logger.info(
                     "VRAM pressure cleared (%.0f MB used, %.0f MB budget)", usage.used_mb, budget
                 )
-                self.vram_pressure = False
+                await self._set_pressure(False)
+
+    async def _set_pressure(self, value: bool) -> None:
+        """Sets `vram_pressure`; on a flip, tells `on_pressure_change` (the
+        generation queue's `paused` field derives from it)."""
+        if self.vram_pressure == value:
+            return
+        self.vram_pressure = value
+        if self.on_pressure_change is not None:
+            try:
+                await self.on_pressure_change()
+            except Exception:
+                logger.exception("vram pressure change notification failed")
 
     async def _shed_for_pressure(self, budget: float) -> None:
         """`used_total > budget` right now (e.g. a game just started) --
@@ -910,11 +899,11 @@ class EngineManager:
                     return
                 victim = self._lru_unloadable_instance()
                 if victim is None:
-                    self.vram_pressure = True
                     logger.warning(
                         "VRAM pressure: %.0f MB used > %.0f MB budget with nothing left to unload "
                         "-- pausing synthesis", usage.used_mb, budget,
                     )
+                    await self._set_pressure(True)
                     return
                 victim_cfg, victim_inst = victim
                 reason = f"unloaded to keep {self.vram_reserve_mb / 1024:.1f} GB free for other apps"
@@ -929,7 +918,7 @@ class EngineManager:
         # coroutine, not the executor thread, and aclose() can then wait on
         # it; harmless for one real shutdown, but a per-test EngineManager
         # makes it hang the suite.
-        for task in (self._poll_task, self._balanced_idle_task, self._vram_governor_task):
+        for task in (self._poll_task, self._idle_unload_task, self._vram_governor_task):
             if task is None:
                 continue
             task.cancel()
@@ -950,58 +939,9 @@ class EngineManager:
             except (asyncio.TimeoutError, Exception):
                 pass
 
-    # -- GPU-sharing mode ------------------------------------------------
-
-    async def set_gpu_mode(self, mode: str) -> None:
-        """Applies a new `gpu_mode` immediately (see `GpuMode` in
-        `app/models.py`) — called from `PUT /api/settings`. `"paused"`
-        unloads every loaded engine right away rather than waiting for the
-        scheduler to notice; `"balanced"` similarly unloads every non-
-        reserved (background) replica right away (see `_unload_
-        background_instances`) rather than leaving it loaded for
-        `_balanced_idle_loop`'s watchdog to eventually notice. `Scheduler.
-        _next_job` reads `self.gpu_mode` fresh on every dispatch tick, so
-        "balanced"'s buffered forward-fill for the reserved instance and "full"'s
-        return to unbounded prefetch need no extra wiring here beyond
-        that — only a wake-up (see `Scheduler.wake_all_engines`, called by
-        the same router handler) so it doesn't wait out `IDLE_POLL_S`."""
-        mode = normalize_gpu_mode(mode)
-        self.gpu_mode = mode
-        if mode == "paused":
-            await self.unload_all()
-        elif mode == "balanced":
-            await self._unload_background_instances()
-
-    async def _unload_background_instances(self) -> None:
-        """`gpu_mode="balanced"`'s own proactive unload, the background-
-        instance counterpart of `unload_all` above (which "paused" already
-        uses to free the GPU synchronously rather than waiting for the
-        scheduler to notice). Before this, switching to "balanced" left every
-        already-loaded background replica loaded for up to `_balanced_idle_
-        unload_s` (~65s), relying entirely on `_balanced_idle_loop`'s
-        watchdog to eventually claw it back -- meanwhile doing nothing
-        useful with that VRAM, since `Scheduler._instance_loop` never
-        dispatches to a background instance in "balanced" mode at all (see
-        `services/scheduler/__init__.py`'s docstring, `gpu_mode` paragraph).
-        "balanced"'s whole point is minimal footprint, so it should reclaim
-        that VRAM the moment the mode is actually chosen, exactly like
-        "paused" does -- just scoped to non-reserved replicas (index != 0)
-        only, since the reserved instance is precisely the one "balanced"
-        keeps working."""
-        async with self._lock:
-            for cfg in self.configs.values():
-                if self._cache.get(cfg.id) is None:
-                    await self._refresh(cfg)
-                for instance in self._pool(cfg):
-                    if instance.index == 0:
-                        continue
-                    if instance.cache and instance.cache.get("loaded"):
-                        await self._unload_instance_and_wait(instance, cfg)
-
     async def unload_all(self) -> None:
         """Unloads every currently-loaded engine, coresident included, EVERY
-        replica of it — the "paused"/gaming-now switch, and available
-        standalone for any future caller that needs a hard "give the GPU
+        replica of it — for any caller that needs a hard "give the GPU
         back now". `_refresh(cfg)` (not a per-instance refresh) up front
         when nothing's cached yet so every instance in the pool has a known
         status before the loop below decides what to unload — matching the
@@ -1497,6 +1437,52 @@ class EngineManager:
         return await self._synthesize_at(instance, instance_id, text, voice, speed, seed)
 
     async def _synthesize_at(
+        self, instance: EngineInstance, instance_id: str, text: str, voice: str, speed: float, seed: int | None
+    ) -> SynthesizeResponse:
+        """`_synthesize_one`, except that text longer than the engine's
+        `max_chars` (see `synth_split`'s docstring for how a stored chunk
+        gets there) is synthesized in pieces and joined. The limit comes
+        from the instance's cached `/info`; when that isn't known yet, the
+        engine's own "text exceeds max_chars" 400 names it and the call is
+        redone split."""
+        limit = (instance.cache or {}).get("max_chars")
+        if isinstance(limit, int) and limit > 0 and len(text) > limit:
+            return await self._synthesize_split(instance, instance_id, text, voice, speed, seed, limit)
+        try:
+            return await self._synthesize_one(instance, instance_id, text, voice, speed, seed)
+        except httpx.HTTPStatusError as exc:
+            limit = (
+                synth_split.max_chars_from_error(exc.response.text)
+                if exc.response is not None and exc.response.status_code == 400
+                else None
+            )
+            if limit is None or limit <= 0 or len(text) <= limit:
+                raise
+            return await self._synthesize_split(instance, instance_id, text, voice, speed, seed, limit)
+
+    async def _synthesize_split(
+        self,
+        instance: EngineInstance,
+        instance_id: str,
+        text: str,
+        voice: str,
+        speed: float,
+        seed: int | None,
+        limit: int,
+    ) -> SynthesizeResponse:
+        ranges = synth_split.split_for_engine(text, limit)
+        logger.info(
+            "text of %d chars exceeds %s's max_chars %d; synthesizing in %d pieces",
+            len(text), instance_id, limit, len(ranges),
+        )
+        pieces = []
+        for start, end in ranges:
+            pieces.append(
+                (start, await self._synthesize_one(instance, instance_id, text[start:end], voice, speed, seed))
+            )
+        return synth_split.join_synths(pieces, seed)
+
+    async def _synthesize_one(
         self, instance: EngineInstance, instance_id: str, text: str, voice: str, speed: float, seed: int | None
     ) -> SynthesizeResponse:
         """Shared retry/in-flight-tracking body behind `synthesize()`/

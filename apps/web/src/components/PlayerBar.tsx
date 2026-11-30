@@ -39,10 +39,9 @@ import { useShellActions } from "../shellActions";
 import "../player.css";
 import { CoverThumb } from "./CoverThumb";
 import { docCoverUrl, postPhoneCommand } from "../api/client";
-import { GPU_MODE_OPTIONS } from "./gpuMode";
 import { aheadSeconds, chunkRunsToFractions, indicesToRuns } from "./bufferLayers";
 import type { PlaybackState } from "../store/audio";
-import type { Chunk, DocumentSettingsUpdate, GpuMode, GenerationItem, SynthesisProgress } from "../api/types";
+import type { Chunk, DocumentSettingsUpdate, GenerationItem, SynthesisProgress } from "../api/types";
 
 /** How long `buffering` has to persist before the bar names the reason
  * instead of the generic label — the doc's active engine reporting
@@ -112,60 +111,8 @@ function hasVolumeApi(player: PlayerApi): player is PlayerApiWithVolume {
   return "setVolume" in player && typeof (player as PlayerApiWithVolume).setVolume === "function";
 }
 
-/** Compact "Full · Balanced · Paused" segmented control -- the player-bar
- * counterpart to `SettingsDialog.tsx`'s GPU section (same `GPU_MODE_
- * OPTIONS` labels/tooltips, same `PUT /api/settings` write via the
- * shared `useReaderStore` `settings`/`saveSettings` slice, so the two
- * stay in sync automatically: `saveSettings` replaces the store's
- * `settings` object, and every component reading it via `useReaderStore`
- * re-renders, no reload or extra plumbing needed). Kept as its own
- * component (rather than inlined in `PlayerBar`) so its `pending`/mount
- * effect don't add noise to the already-large parent. */
-export function GpuModeControl() {
-  const gpuMode = useReaderStore((s) => s.settings?.gpu_mode ?? "balanced");
-  const settingsLoaded = useReaderStore((s) => s.settings !== null);
-  const loadSettings = useReaderStore((s) => s.loadSettings);
-  const saveSettings = useReaderStore((s) => s.saveSettings);
-  const [pending, setPending] = useState<GpuMode | null>(null);
-  const { run, error } = useAsyncAction();
-
-  useEffect(() => {
-    if (!settingsLoaded) void loadSettings();
-  }, [settingsLoaded, loadSettings]);
-
-  async function handleChange(mode: GpuMode): Promise<void> {
-    if (mode === gpuMode || pending) return;
-    setPending(mode);
-    try {
-      await run(() => saveSettings({ gpu_mode: mode }));
-    } finally {
-      setPending(null);
-    }
-  }
-
-  return (
-    <div className="player-bar-gpu-mode" role="radiogroup" aria-label="GPU mode">
-      {GPU_MODE_OPTIONS.map((opt) => (
-        <button
-          key={opt.value}
-          type="button"
-          role="radio"
-          aria-checked={gpuMode === opt.value}
-          className={`player-bar-gpu-pill gpu-mode-${opt.value}${gpuMode === opt.value ? " active" : ""}`}
-          title={opt.description}
-          disabled={pending !== null}
-          onClick={() => void handleChange(opt.value)}
-        >
-          {opt.label}
-        </button>
-      ))}
-      {error && <div className="settings-error">{error}</div>}
-    </div>
-  );
-}
-
 /** The single "More playback options" popover: voice, playback settings
- * (skip toggles + GPU mode, a sub-view), scroll-to-sentence and export.
+ * (skip toggles, a sub-view), scroll-to-sentence and export.
  * Closes on outside click or Escape; Escape in the sub-view goes back to
  * the menu first. */
 function MoreMenu({
@@ -284,10 +231,6 @@ function MoreMenu({
             ))}
           </fieldset>
           {skipError && <div className="settings-error">{skipError}</div>}
-          <div className="player-bar-popover-section">
-            <div className="player-bar-popover-heading">GPU</div>
-            <GpuModeControl />
-          </div>
         </div>
       )}
     </div>

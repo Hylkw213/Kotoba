@@ -219,6 +219,12 @@ class FakeEngine:
             # anything to be tested against.
             if not body["text"].strip():
                 return httpx.Response(400, json={"detail": "text must not be empty"})
+            # Same limit check (and wording) as the real server.
+            if len(body["text"]) > self.max_chars:
+                return httpx.Response(
+                    400,
+                    json={"detail": f"text exceeds max_chars ({len(body['text'])} > {self.max_chars})"},
+                )
             result = self.do_synthesize(body["text"], body["voice"], body.get("speed", 1.0))
             return httpx.Response(200, json=result)
         return httpx.Response(404, json={"detail": f"no such route {path!r}"})

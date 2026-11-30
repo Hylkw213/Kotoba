@@ -277,7 +277,6 @@ async def test_get_generation_shape_ordering_and_counts(client):
     assert r.status_code == 200
     body = r.json()
 
-    assert body["gpu_mode"] == "balanced"
     assert body["paused"] is False
     assert body["vram_pressure"] is False
     assert body["active_doc_id"] == "doc-1"
@@ -377,15 +376,14 @@ async def test_get_generation_position_zero_alone_does_not_imply_generating(clie
 
 async def test_get_generation_reads_queued_not_generating_while_paused(client):
     """End-to-end version of the same bug, via the REAL (unmocked)
-    `Scheduler.active_doc_ids()` and a real `gpu_mode="paused"` -- nothing
+    `Scheduler.active_doc_ids()` and real VRAM pressure -- nothing
     can be "generating" while dispatch itself is halted, no matter the
     queue position."""
     db = client.app.state.db
     await _seed_doc(db, "doc-1")
     await client.post("/api/generation/queue", json={"doc_id": "doc-1"})
 
-    r = await client.put("/api/settings", json={"gpu_mode": "paused"})
-    assert r.status_code == 200
+    client.app.state.engines.vram_pressure = True
 
     r = await client.get("/api/generation")
     body = r.json()
@@ -669,6 +667,9 @@ async def test_completion_sets_prepared_at_and_removal_clears_it(client):
 
 async def test_retry_resets_failed_chunks_to_pending(client):
     db = client.app.state.db
+    # Keep the real scheduler from re-dispatching (and re-failing, against
+    # the unreachable engine) the reset chunks before we look.
+    client.app.state.scheduler.set_downloads_paused(True)
     await _seed_doc(db, "a")
     await client.post("/api/generation/queue", json={"doc_id": "a"})
     for cid in ("chunk-00000", "chunk-00001"):
@@ -686,3 +687,120 @@ async def test_retry_resets_failed_chunks_to_pending(client):
 
 async def test_retry_unknown_doc_404(client):
     assert (await client.post("/api/generation/retry/nope")).status_code == 404
+
+
+# ---- "failed" state, failures endpoint, log location -------------------------
+
+
+async def _fail(db, doc_id, cid, error="RuntimeError: boom"):
+    await audio_store.set_status(db, doc_id, cid, "kokoro", "af_heart", 1.0, "failed", attempts=5, error=error)
+
+
+async def test_queued_doc_with_only_failed_parts_left_reads_failed_and_is_not_remaining(client):
+    db = client.app.state.db
+    await _seed_doc(db, "stuck", n_chunks=3)
+    await _seed_doc(db, "ok", n_chunks=3)
+    await client.post("/api/generation/queue", json={"doc_id": "stuck"})
+    await client.post("/api/generation/queue", json={"doc_id": "ok"})
+    await _mark_ready(db, "stuck", "chunk-00000")
+    await _mark_ready(db, "stuck", "chunk-00001")
+    await _fail(db, "stuck", "chunk-00002")
+
+    state = (await client.get("/api/generation")).json()
+    by = {i["doc_id"]: i for i in state["items"]}
+    assert by["stuck"]["state"] == "failed" and by["stuck"]["failed"] == 1
+    assert by["ok"]["state"] == "queued"
+    assert state["remaining_total"] == 3  # only "ok"'s parts
+    assert [i["position"] for i in state["items"]] == [0, 1]  # still in the queue table
+
+    # one part still pending -> not failed yet
+    await _seed_doc(db, "partial", n_chunks=3)
+    await client.post("/api/generation/queue", json={"doc_id": "partial"})
+    await _fail(db, "partial", "chunk-00000")
+    by = {i["doc_id"]: i for i in (await client.get("/api/generation")).json()["items"]}
+    assert by["partial"]["state"] == "queued"
+
+
+async def test_stuck_book_is_not_claimed_and_does_not_block_the_next(client):
+    db = client.app.state.db
+    sched = client.app.state.scheduler
+    await _seed_doc(db, "stuck", n_chunks=2)
+    await _seed_doc(db, "next", n_chunks=2)
+    await client.post("/api/generation/queue", json={"doc_id": "stuck"})
+    await client.post("/api/generation/queue", json={"doc_id": "next"})
+    await _mark_ready(db, "stuck", "chunk-00000")
+    await _fail(db, "stuck", "chunk-00001")
+
+    assert await sched._claim_next_document("kokoro", "kokoro#2") == "next"
+
+
+async def test_failures_endpoint_lists_failed_parts_with_error_and_updated_at(client):
+    db = client.app.state.db
+    await _seed_doc(db, "a", n_chunks=4)
+    await _fail(db, "a", "chunk-00002", "HTTPStatusError: 400 | engine said: text too long")
+    await _fail(db, "a", "chunk-00001", "[transient] boom")
+    r = await client.get("/api/docs/a/synthesis/failures")
+    assert r.status_code == 200
+    body = r.json()
+    assert [p["chunk_id"] for p in body] == ["chunk-00001", "chunk-00002"]
+    assert body[0]["index"] == 1 and body[0]["error"] == "boom"  # internal tag stripped
+    assert body[1]["error"].endswith("text too long") and body[1]["attempts"] == 5
+    assert body[1]["text"].startswith("Hello there friend number 2")
+    assert body[1]["updated_at"]
+    assert (await client.get("/api/docs/nope/synthesis/failures")).status_code == 404
+
+
+async def test_failures_endpoint_empty_when_nothing_failed(client):
+    await _seed_doc(client.app.state.db, "a")
+    assert (await client.get("/api/docs/a/synthesis/failures")).json() == []
+
+
+async def test_logs_location_reports_env(client, monkeypatch):
+    monkeypatch.setenv("KOTOBA_LOG_DIR", "/x/logs")
+    monkeypatch.setenv("KOTOBA_APP_VERSION", "1.2.3")
+    body = (await client.get("/api/logs/location")).json()
+    assert body["dir"] == "/x/logs" and body["version"] == "1.2.3" and "api.log" in body["files"]
+
+
+async def test_describe_exc_includes_type_and_engine_body():
+    import httpx
+    from app.services.scheduler.job_runner import describe_exc
+
+    req = httpx.Request("POST", "http://kotoba/synthesize")
+    resp = httpx.Response(400, request=req, text="text exceeds max_chars")
+    text = describe_exc(httpx.HTTPStatusError("bad request", request=req, response=resp))
+    assert text.startswith("HTTPStatusError: bad request") and "engine said: text exceeds max_chars" in text
+
+
+async def test_pressure_flip_publishes_generation_queue(client):
+    mgr = client.app.state.engines
+
+    async def _flip_shortly() -> None:
+        await asyncio.sleep(0.1)
+        await mgr._set_pressure(True)
+
+    task = asyncio.create_task(_flip_shortly())
+    try:
+        _status, events = await read_sse(client.app, "/api/events", stop_events={"generation.queue"}, timeout=10.0)
+    finally:
+        await task
+    payload = json.loads([d for e, d in events if e == "generation.queue"][0])
+    assert payload["vram_pressure"] is True and payload["paused"] is True
+    await mgr._set_pressure(False)
+
+
+async def test_stuck_listener_publishes_queue_when_last_part_fails(client):
+    db = client.app.state.db
+    sched = client.app.state.scheduler
+    await _seed_doc(db, "a", n_chunks=2)
+    await client.post("/api/generation/queue", json={"doc_id": "a"})
+    await _mark_ready(db, "a", "chunk-00000")
+    await _fail(db, "a", "chunk-00001")
+    seen: list[str] = []
+
+    async def cb(doc_id: str) -> None:
+        seen.append(doc_id)
+
+    sched.add_stuck_listener(cb)
+    await sched._notify_doc_stuck_if_settled("a", "kokoro", "af_heart")
+    assert seen == ["a"]

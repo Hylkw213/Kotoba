@@ -18,7 +18,7 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 32
+SCHEMA_VERSION = 35
 
 
 # Same statements as the bookmarks block in schema.sql (kept here so a
@@ -326,9 +326,11 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
         # stored "full" almost always means "never touched", not "chose
         # unbounded prefetch" -- a one-time switch, re-selectable in
         # Settings. "paused" is an explicit choice and is kept.
-        await conn.execute(
-            "UPDATE settings SET gpu_mode = 'balanced' WHERE gpu_mode IN ('shared', 'full')"
-        )
+        cur = await conn.execute("PRAGMA table_info(settings)")
+        if "gpu_mode" in {r[1] for r in await cur.fetchall()}:  # v35 drops it again
+            await conn.execute(
+                "UPDATE settings SET gpu_mode = 'balanced' WHERE gpu_mode IN ('shared', 'full')"
+            )
         await conn.execute("PRAGMA user_version = 16")
         await conn.commit()
 
@@ -550,10 +552,37 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
         await conn.execute("PRAGMA user_version = 32")
         await conn.commit()
 
-    # Idempotent: an older build running against an already-migrated DB can
-    # write the retired "shared" back; the readers normalise it too, but
-    # fix the row at open as well.
-    await conn.execute("UPDATE settings SET gpu_mode = 'balanced' WHERE gpu_mode = 'shared'")
-    await conn.commit()
+    if version < 33:
+        # `chunk_audio.updated_at`: when a chunk's status last changed, for the
+        # Queue page's "Couldn't finish" details (failed parts). NULL for
+        # existing rows.
+        cur = await conn.execute("PRAGMA table_info(chunk_audio)")
+        if "updated_at" not in {r[1] for r in await cur.fetchall()}:
+            await conn.execute("ALTER TABLE chunk_audio ADD COLUMN updated_at TEXT")
+        await conn.execute("PRAGMA user_version = 33")
+        await conn.commit()
+
+    if version < 34:
+        # `settings.learn_pool_size`: whether the engine pool remembers what
+        # size held before (services/pool_history.py). On by default; off
+        # stops recording and deletes the history file.
+        cur = await conn.execute("PRAGMA table_info(settings)")
+        if "learn_pool_size" not in {r[1] for r in await cur.fetchall()}:
+            await conn.execute("ALTER TABLE settings ADD COLUMN learn_pool_size INTEGER NOT NULL DEFAULT 1")
+        await conn.execute("PRAGMA user_version = 34")
+        await conn.commit()
+
+    if version < 35:
+        # `settings.gpu_mode` (full/balanced/paused) is gone (ADR 35): each
+        # book's audio mode sets its lookahead, the engine pool scaler and
+        # the idle unload give VRAM back, and "Pause all downloads" is the
+        # one pause. A stored "paused" carries over as `downloads_paused`,
+        # the closest remaining switch.
+        cur = await conn.execute("PRAGMA table_info(settings)")
+        if "gpu_mode" in {r[1] for r in await cur.fetchall()}:
+            await conn.execute("UPDATE settings SET downloads_paused = 1 WHERE gpu_mode = 'paused'")
+            await conn.execute("ALTER TABLE settings DROP COLUMN gpu_mode")
+        await conn.execute("PRAGMA user_version = 35")
+        await conn.commit()
 
     # Future migrations: `if version < 21: ... ALTER TABLE ...`

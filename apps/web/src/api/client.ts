@@ -32,6 +32,8 @@ import type {
   StorageAudio,
   SynthesisPriorityResponse,
   SynthesisProgress,
+  FailedPart,
+  LogsLocation,
 } from "./types";
 import type { ExportListItem, ResumedFrom } from "./exports";
 
@@ -495,6 +497,15 @@ export function dequeueGeneration(docId: string): Promise<GenerationState> {
 /** "Retry": re-arms the book's failed parts. */
 export function retryGeneration(docId: string): Promise<GenerationState> {
   return request<GenerationState>(`/api/generation/retry/${encodeURIComponent(docId)}`, { method: "POST" });
+}
+
+/** The parts of a book that gave up, with their stored error text. */
+export function getSynthesisFailures(docId: string): Promise<FailedPart[]> {
+  return request<FailedPart[]>(`/api/docs/${encodeURIComponent(docId)}/synthesis/failures`);
+}
+
+export function getLogsLocation(): Promise<LogsLocation> {
+  return request<LogsLocation>("/api/logs/location");
 }
 
 export function reorderGeneration(docIds: string[]): Promise<GenerationState> {

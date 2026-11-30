@@ -12,12 +12,11 @@ from typing import Any, Awaitable, Callable
 
 import aiosqlite
 
-from app.models import normalize_gpu_mode
 from app.services import audio_store
 from app.services import scheduler as tunables  # tunables are read at call time
 from app.services.engines import EngineManager
 from app.services.events import EventBus
-from app.services.scheduler.completion import CompletionListeners, doc_fully_synthesized
+from app.services.scheduler.completion import CompletionListeners, doc_fully_synthesized, doc_settled_with_failures
 from app.services.scheduler.instance_loop import InstanceDispatcher
 from app.services.scheduler.job_runner import JobRunner, _duration_guard_degraded
 from app.services.scheduler.queue_selection import QueueSelector
@@ -40,8 +39,6 @@ class Scheduler:
         self._wake: dict[str, asyncio.Event] = {}
         self._reserved: dict[str, set[tuple]] = {}  # instance_id -> in-flight job keys
         self._priority: dict[str, list[str]] = {}  # doc_id -> chunk_ids, most-recent-first
-        # Same shape, for `priority(background=True)` (see QueueSelector).
-        self._priority_bg: dict[str, list[str]] = {}
         # doc_id -> time.monotonic() of the last priority()/resume(): the
         # "currently playing" mark (see PLAYING_TTL_S).
         self._playing: dict[str, float] = {}
@@ -62,7 +59,6 @@ class Scheduler:
             db, engines,
             is_playing=self.is_playing,
             priority=self._priority,
-            priority_bg=self._priority_bg,
             active_order=self._active_order,
             claimed_docs=self._claimed_docs,
             is_deleted=lambda doc_id: doc_id in self._deleted_docs,
@@ -71,6 +67,9 @@ class Scheduler:
         self._dispatcher = InstanceDispatcher(self)
         self._runner = JobRunner(self)
         self._completion = CompletionListeners()
+        # Fired when a document's last non-ready part fails (see
+        # `completion.doc_settled_with_failures`), so the queue republishes.
+        self._stuck = CompletionListeners()
 
         # Insertion-ordered (dict used as an ordered set) so eviction is oldest-first.
         self._deleted_docs: dict[str, None] = {}
@@ -97,20 +96,17 @@ class Scheduler:
     # -- lifecycle -----------------------------------------------------
 
     async def start(self) -> None:
-        """Restores persisted `gpu_mode` and `vram_reserve_mb` (the engine
+        """Restores persisted `vram_reserve_mb` (the engine
         manager otherwise starts from its in-memory defaults on every
         restart) and creates dispatch tasks for every engine already
         referenced by a document. Reads the `settings` row directly since
         `routers/settings.py` only runs in response to a request."""
-        cur = await self.db.execute("SELECT gpu_mode, vram_reserve_mb, skip_credits, start_at_body, downloads_paused FROM settings WHERE id = 1")
+        cur = await self.db.execute("SELECT vram_reserve_mb, skip_credits, start_at_body, downloads_paused FROM settings WHERE id = 1")
         row = await cur.fetchone()
         if row is not None:
             self._queue.skip_credits = bool(row["skip_credits"])
             self._queue.start_at_body = bool(row["start_at_body"])
             self._queue.downloads_paused = bool(row["downloads_paused"])
-            stored_mode = normalize_gpu_mode(row["gpu_mode"])
-            if stored_mode != self.engines.gpu_mode:
-                await self.engines.set_gpu_mode(stored_mode)
         if row is not None and row["vram_reserve_mb"] != self.engines.vram_reserve_mb:
             self.engines.set_vram_reserve_mb(row["vram_reserve_mb"])
 
@@ -141,21 +137,20 @@ class Scheduler:
 
     def priority(self, doc_id: str, chunk_ids: list[str], background: bool = False) -> None:
         """Marks `chunk_ids` as wanted next. `background=True` (the phone's
-        download manager) goes in a separate list: served after every
-        foreground priority in "balanced", ignored in "full" (where it must
-        not mark the doc playing or touched either, or it would outrank the
-        queue)."""
+        download manager, for a book it already queued via `synthesis/all`)
+        is ignored: the queue order already covers it, and marking the doc
+        playing or touched would let it outrank the queue."""
+        if background:
+            return
         # An explicit request must never be skipped because of a stale
         # "already ready" memo (the file may be gone).
         for cid in chunk_ids:
             self.forget_chunk(doc_id, cid)
-        lst = (self._priority_bg if background else self._priority).setdefault(doc_id, [])
+        lst = self._priority.setdefault(doc_id, [])
         for cid in reversed(chunk_ids):
             if cid in lst:
                 lst.remove(cid)
             lst.insert(0, cid)
-        if background and self.engines.gpu_mode == "full":
-            return
         self._mark_playing(doc_id)
         self.touch(doc_id)
         self.retarget(doc_id)
@@ -216,7 +211,6 @@ class Scheduler:
     def invalidate_doc(self, doc_id: str) -> None:
         self._queue.invalidate_doc(doc_id)
         self._priority.pop(doc_id, None)
-        self._priority_bg.pop(doc_id, None)
         if doc_id in self._active_order:
             self._active_order.remove(doc_id)
         self._rearm_rounds = {k: v for k, v in self._rearm_rounds.items() if k[0] != doc_id}
@@ -341,8 +335,7 @@ class Scheduler:
 
     def wake_all_engines(self) -> None:
         """Wakes every existing instance loop, reserved and background, for
-        every engine. `PUT /api/settings` calls it after a `gpu_mode` change
-        so the new mode takes effect within one tick. A no-op for an engine
+        every engine, so a settings change takes effect within one tick. A no-op for an engine
         with no task yet; `retarget()` creates one on demand."""
         self._dispatcher.wake_all()
 
@@ -398,8 +391,8 @@ class Scheduler:
             assigned_doc_id=assigned_doc_id, priority_position_only=priority_position_only,
         )
 
-    async def _balanced_fill_limit(self, engine_id: str, doc: aiosqlite.Row, pos_index0: int) -> int | None:
-        return await self._queue.balanced_fill_limit(engine_id, doc, pos_index0)
+    async def _lookahead_fill_limit(self, engine_id: str, doc: aiosqlite.Row, pos_index0: int) -> int | None:
+        return await self._queue.lookahead_fill_limit(engine_id, doc, pos_index0)
 
     # -- running a job and completion (see job_runner, completion) ------------
 
@@ -418,12 +411,50 @@ class Scheduler:
         panel's SSE event."""
         self._completion.add(cb)
 
+    def add_stuck_listener(self, cb: Callable[[str], Awaitable[None]]) -> None:
+        """`cb(doc_id)` is awaited when a document ends up with failed parts
+        and nothing left to synthesize (it will show as "failed" in the
+        generation queue)."""
+        self._stuck.add(cb)
+
+    async def _notify_doc_stuck_if_settled(self, doc_id: str, engine_id: str, voice_id: str) -> None:
+        try:
+            chunks, _block_kind = self._queue.load_doc_data(doc_id)
+            if await doc_settled_with_failures(self.db, chunks, doc_id, engine_id, voice_id):
+                await self._stuck.notify(doc_id)
+        except Exception:
+            logger.exception("stuck-document check failed for doc %s", doc_id)
+
     async def _doc_fully_synthesized(self, doc_id: str, engine_id: str, voice_id: str) -> bool:
         chunks, _block_kind = self._queue.load_doc_data(doc_id)
         return await doc_fully_synthesized(self.db, chunks, doc_id, engine_id, voice_id)
 
     async def _notify_doc_complete(self, doc_id: str) -> None:
         await self._completion.notify(doc_id)
+
+    async def complete_finished_queued_docs(self) -> list[str]:
+        """Fires completion for every queued document whose chunks are all
+        `ready`/`degraded` already. Completion is normally triggered by a
+        chunk landing, so a book that became complete any other way (a
+        status repaired at startup) would otherwise never leave the queue.
+        Called once from `app.main` after the completion listeners are
+        registered. Returns the doc ids completed."""
+        cur = await self.db.execute(
+            "SELECT id, engine_id, voice_id FROM documents "
+            "WHERE background_synthesis = 1 AND deleted_at IS NULL "
+            "AND engine_id IS NOT NULL AND voice_id IS NOT NULL"
+        )
+        done: list[str] = []
+        for row in await cur.fetchall():
+            try:
+                if await self._doc_fully_synthesized(row["id"], row["engine_id"], row["voice_id"]):
+                    await self._notify_doc_complete(row["id"])
+                    done.append(row["id"])
+            except Exception:  # noqa: BLE001 - one bad doc must not stop the sweep
+                logger.exception("completion sweep failed for doc %s", row["id"])
+        if done:
+            logger.info("completed %d already-prepared queued book(s)", len(done))
+        return done
 
     # -- observed state, for the generation panel --------------------------
 
@@ -440,7 +471,7 @@ class Scheduler:
         Returns an empty set outright while paused or under vram_pressure
         (the conditions that stop dispatch), so a queue slot never reads
         "generating" after dispatch has actually stopped."""
-        if self.engines.gpu_mode == "paused" or self.engines.vram_pressure:
+        if self.engines.vram_pressure:
             return set()
         now = time.monotonic()
         active = {key[0] for reserved in self._reserved.values() for key in reserved}
