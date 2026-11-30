@@ -12,13 +12,13 @@ const LABEL: Record<AudioMode, string> = { stream: "Stream", save: "Save", full:
 const MENU_DESCRIPTION: Record<AudioMode, string> = {
   stream: "Listen only: stays 15 min ahead. This book's audio is deleted when you leave it.",
   save: "Keeps audio: stays 15 min ahead.",
-  full: "Generates the whole book (speed per Settings → Performance).",
+  full: "Prepares the whole book (speed per Settings → Performance).",
 };
 
 export const AUDIO_MODE_CAPTION: Record<AudioMode, string> = {
   stream: "Stream — listen only, audio isn't kept · 15 min ahead",
   save: "Save — audio is kept · 15 min ahead",
-  full: "Full — generating the whole book (speed per Settings → Performance)",
+  full: "Full — preparing the whole book (speed per Settings → Performance)",
 };
 
 export const AUDIO_MODE_CAPTION_MS = 2500;

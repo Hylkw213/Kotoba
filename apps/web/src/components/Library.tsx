@@ -208,21 +208,20 @@ function readingLabel(doc: Document): string | null {
   return pct >= 100 ? "Finished" : `${pct}% read`;
 }
 
-/** Whether the user opted this book into full generation ("Download
- * audiobook"): it holds a generation-queue slot, or carries the persisted
+/** Whether the user opted this book into preparing the whole book ("Prepare"): it holds a generation-queue slot, or carries the persisted
  * `background_synthesis` flag (which outlives the queue slot once the book
  * finishes). Audio that merely exists because the book was listened to
  * never counts -- a card says nothing about generation for those. */
-function isDownloadOptIn(doc: Document, queueItem: GenerationItem | undefined): boolean {
+function isPrepareOptIn(doc: Document, queueItem: GenerationItem | undefined): boolean {
   return queueItem != null || doc.background_synthesis;
 }
 
-/** What the download indicator shows for an opted-in book: `pct` 0-100,
- * `done` at 100%, and for an unfinished one `label` -- "Queued" while it
+/** What the prepare indicator shows for an opted-in book: `pct` 0-100,
+ * `done` at 100%, and for an unfinished one `label` -- "Up next" while it
  * waits behind another book, "Paused" while the whole queue is held (GPU
- * mode / VRAM pressure), else "Downloading N%". `null` when there's no
+ * mode / VRAM pressure), else "Preparing N%". `null` when there's no
  * coverage data yet (or a doc with no chunks) so nothing flickers. */
-function downloadState(
+function prepareState(
   progress: SynthesisProgress | undefined,
   queueItem: GenerationItem | undefined,
   paused: boolean,
@@ -230,26 +229,26 @@ function downloadState(
   if (!progress || progress.total === 0) return null;
   const pct = Math.min(100, Math.round(progress.fraction * 100));
   const generated = progress.ready + progress.degraded;
-  const title = `${generated.toLocaleString("en-US")} / ${progress.total.toLocaleString("en-US")} chunks generated`;
-  if (pct >= 100) return { pct: 100, done: true, label: "Downloaded", title };
+  const title = `${generated.toLocaleString("en-US")} / ${progress.total.toLocaleString("en-US")} chunks prepared`;
+  if (pct >= 100) return { pct: 100, done: true, label: "Prepared", title };
   const label =
     queueItem != null && paused
       ? "Paused"
       : queueItem?.state === "queued"
-        ? "Queued"
-        : `Downloading ${pct}%`;
+        ? `Up next · #${queueItem.position + 1}`
+        : `Preparing ${pct}%`;
   return { pct, done: false, label, title };
 }
 
 /** Small progress ring in the cover's bottom-left corner while this book's
- * audio is being made (the generation queue's own `fraction`, the same
- * number the Generation panel shows). */
+ * audio is being prepared (the queue's own `fraction`, the same
+ * number the Queue page shows). */
 function MakingRing({ pct }: { pct: number }) {
   const r = 8;
   const c = 2 * Math.PI * r;
   const shown = Math.max(0, Math.min(100, Math.round(pct)));
   return (
-    <span className="making-ring" role="img" aria-label={`Making audio, ${shown}%`}>
+    <span className="making-ring" role="img" aria-label={`Preparing, ${shown}%`}>
       <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
         <circle className="making-ring-track" cx="10" cy="10" r={r} />
         <circle
@@ -280,11 +279,11 @@ export function NowPlayingBadge({ docId }: { docId: string }) {
 }
 
 /** The single muted line under a card's title: what needs attention first
- * (extraction, a failure, an active download), then reading position, then
- * "Downloaded", and the file format as the quiet fallback. */
+ * (extraction, a failure, an active preparation), then reading position, then
+ * "Prepared", and the file format as the quiet fallback. */
 function cardMeta(
   doc: Document,
-  download: ReturnType<typeof downloadState>,
+  prepared: ReturnType<typeof prepareState>,
   waitingPosition: number | undefined,
   waitingTotal: number,
 ) {
@@ -294,19 +293,19 @@ function cardMeta(
   if (doc.status === "failed") {
     return <span className="library-item-meta library-item-meta-failed">Extraction failed</span>;
   }
-  if (download && !download.done) {
+  if (prepared && !prepared.done) {
     return (
-      <span className="library-item-meta library-item-download" title={download.title}>
-        {download.label}
+      <span className="library-item-meta library-item-download" title={prepared.title}>
+        {prepared.label}
       </span>
     );
   }
   const reading = readingLabel(doc);
   if (reading) return <span className="library-item-meta library-item-reading">{reading}</span>;
-  if (download?.done) {
+  if (prepared?.done) {
     return (
-      <span className="library-item-meta library-item-download done" title={download.title}>
-        {download.label}
+      <span className="library-item-meta library-item-download done" title={prepared.title}>
+        {prepared.label}
       </span>
     );
   }
@@ -388,14 +387,14 @@ export function Library({
     [onSelectingChange],
   );
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [confirmingLarge, setConfirmingLarge] = useState<"download" | "next" | null>(null);
+  const [confirmingLarge, setConfirmingLarge] = useState<"prepare" | "next" | null>(null);
   const [bulkCollecting, setBulkCollecting] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const anchorIdRef = useRef<string | null>(null);
   const closeToast = useCallback(() => setToast(null), []);
 
   // Grid order (what you see, section by section). Only ready books can be
-  // selected: nothing else can be downloaded.
+  // selected: nothing else can be prepared.
   const sections = sectionsFor(sortForGrid(documents), sort);
   const orderedReady = sections.flatMap((sec) => sec.docs).filter((d) => d.status === "ready");
   const orderedReadyRef = useRef(orderedReady);
@@ -404,9 +403,12 @@ export function Library({
   // chip change can't leave hidden books selected.
   const visibleIds = new Set(orderedReady.map((d) => d.id));
   const selectedList = orderedReady.filter((d) => selectedIds.has(d.id));
-  const isAlreadyDownloaded = (d: Document) =>
-    generationQueueItem(generation, d.id) != null || (synthesisProgress[d.id]?.fraction ?? 0) >= 1;
-  const toDownload = selectedList.filter((d) => !isAlreadyDownloaded(d));
+  // Fully prepared = the audio is complete. Queued books are not prepared yet,
+  // but Prepare skips them (already in line); Prepare next moves them forward.
+  const isPreparedDoc = (d: Document) => (synthesisProgress[d.id]?.fraction ?? 0) >= 1;
+  const isQueuedDoc = (d: Document) => generationQueueItem(generation, d.id) != null;
+  const toPrepare = selectedList.filter((d) => !isPreparedDoc(d) && !isQueuedDoc(d));
+  const toPrepareNext = selectedList.filter((d) => !isPreparedDoc(d));
 
   function exitSelection(): void {
     setSelecting(false);
@@ -506,15 +508,16 @@ export function Library({
     );
   }
 
-  const LARGE_DOWNLOAD = 20;
-  async function runDownload(position: number | null): Promise<void> {
-    const ids = toDownload.map((d) => d.id);
+  const LARGE_PREPARE = 20;
+  async function runPrepare(position: number | null): Promise<void> {
+    // Prepare next sends the whole selection (grid order) to the front.
+    const ids = (position === 0 ? toPrepareNext : toPrepare).map((d) => d.id);
     if (ids.length === 0) return;
     setConfirmingLarge(null);
     try {
       await enqueueGenerationBatch(ids, position);
     } catch {
-      setToast({ text: "Couldn't add those books to Downloads. Try again." });
+      setToast({ text: "Couldn't add those books to the queue. Try again." });
       return;
     }
     exitSelection();
@@ -522,17 +525,18 @@ export function Library({
     setToast({
       text:
         generation?.gpu_mode === "balanced"
-          ? `${noun} added to Downloads. They'll start in Full GPU mode.`
-          : `${noun} added to Downloads`,
+          ? `Preparing ${noun}. They'll start in Full GPU mode.`
+          : `Preparing ${noun}`,
       action: {
-        label: "View",
-        onClick: () => window.dispatchEvent(new CustomEvent("kotoba:goto-tab", { detail: "downloads" })),
+        label: "View queue",
+        onClick: () => window.dispatchEvent(new CustomEvent("kotoba:goto-tab", { detail: "queue" })),
       },
     });
   }
-  function requestDownload(kind: "download" | "next"): void {
-    if (toDownload.length > LARGE_DOWNLOAD) setConfirmingLarge(kind);
-    else void runDownload(kind === "next" ? 0 : null);
+  function requestPrepare(kind: "prepare" | "next"): void {
+    const count = kind === "next" ? toPrepareNext.length : toPrepare.length;
+    if (count > LARGE_PREPARE) setConfirmingLarge(kind);
+    else void runPrepare(kind === "next" ? 0 : null);
   }
 
   async function markSelectedFinished(): Promise<void> {
@@ -555,7 +559,7 @@ export function Library({
     if (urls.length) void prefetchCovers(urls);
   }, [documents]);
 
-  // Per-card hamburger menu (download/re-extract/mark finished/delete) --
+  // Per-card hamburger menu (prepare/re-extract/mark finished/delete) --
   // at most one open at a time, closed on an outside click or Escape.
   const [openMenuDocId, setOpenMenuDocId] = useState<string | null>(null);
   const [editingDocId, setEditingDocId] = useState<string | null>(null);
@@ -675,9 +679,9 @@ export function Library({
           : []),
         ...section.docs.map((doc) => {
         const queueItem = generationQueueItem(generation, doc.id);
-        const download =
-          doc.status === "ready" && isDownloadOptIn(doc, queueItem)
-            ? downloadState(synthesisProgress[doc.id], queueItem, generation?.paused ?? false)
+        const prepared =
+          doc.status === "ready" && isPrepareOptIn(doc, queueItem)
+            ? prepareState(synthesisProgress[doc.id], queueItem, generation?.paused ?? false)
             : null;
         return (
         <div
@@ -706,10 +710,10 @@ export function Library({
                 being worked on right now gets the ring; one still waiting
                 says so in a chip. */}
             {doc.status === "ready" && queueItem?.state === "generating" && (
-              <MakingRing pct={download?.pct ?? queueItem.fraction * 100} />
+              <MakingRing pct={prepared?.pct ?? queueItem.fraction * 100} />
             )}
             {doc.status === "ready" && queueItem != null && queueItem.state === "queued" && (
-              <span className="cover-status queued">#{queueItem.position + 1} queued</span>
+              <span className="cover-status queued">Up next · #{queueItem.position + 1}</span>
             )}
             <NowPlayingBadge docId={doc.id} />
             {selecting && (
@@ -756,7 +760,7 @@ export function Library({
                     type="button"
                     className="library-item-menu-item"
                     data-action="dequeue"
-                    title="Clear the downloaded mark (the generated audio is kept)"
+                    title="Clear the Prepared mark (the audio is kept)"
                     onClick={() => {
                       setOpenMenuDocId(null);
                       void dequeueGeneration(doc.id);
@@ -765,7 +769,7 @@ export function Library({
                     <span className="library-item-menu-item-icon" aria-hidden="true">
 <IconClose />
 </span>
-                    Remove download
+                    Remove from Prepared
                   </button>
                 )}
                 {doc.status === "ready" && (synthesisProgress[doc.id]?.fraction ?? 0) < 1 && (
@@ -774,7 +778,7 @@ export function Library({
                       type="button"
                       className="library-item-menu-item"
                       data-action="generate"
-                      title="Download this book's full audiobook to disk"
+                      title="Prepare this book's full audio"
                       onClick={() => {
                         setOpenMenuDocId(null);
                         void enqueueGeneration(doc.id);
@@ -783,14 +787,14 @@ export function Library({
                       <span className="library-item-menu-item-icon" aria-hidden="true">
 <IconPlayMini />
 </span>
-                      Download audiobook
+                      Prepare
                     </button>
                   ) : queueItem.state === "generating" ? (
                     <button
                       type="button"
                       className="library-item-menu-item"
                       data-action="generate"
-                      title="Cancel this download (audio generated so far is kept)"
+                      title="Remove this book from the queue (audio prepared so far is kept)"
                       onClick={() => {
                         setOpenMenuDocId(null);
                         void dequeueGeneration(doc.id);
@@ -799,7 +803,7 @@ export function Library({
                       <span className="library-item-menu-item-icon" aria-hidden="true">
 <IconStopMini />
 </span>
-                      Cancel download
+                      Remove from queue
                     </button>
                   ) : (
                     <>
@@ -807,7 +811,7 @@ export function Library({
                         type="button"
                         className="library-item-menu-item"
                         data-action="generate-next"
-                        title="Move this download to the front of the queue"
+                        title="Move this book to the front of the queue"
                         onClick={() => {
                           setOpenMenuDocId(null);
                           void enqueueGeneration(doc.id, 0);
@@ -816,13 +820,13 @@ export function Library({
                         <span className="library-item-menu-item-icon" aria-hidden="true">
 <IconMoveUp />
 </span>
-                        Download next
+                        Prepare next
                       </button>
                       <button
                         type="button"
                         className="library-item-menu-item"
                         data-action="dequeue"
-                        title="Cancel this download (audio generated so far is kept)"
+                        title="Remove this book from the queue (audio prepared so far is kept)"
                         onClick={() => {
                           setOpenMenuDocId(null);
                           void dequeueGeneration(doc.id);
@@ -831,7 +835,7 @@ export function Library({
                         <span className="library-item-menu-item-icon" aria-hidden="true">
 <IconClose />
 </span>
-                        Cancel download
+                        Remove from queue
                       </button>
                     </>
                   )
@@ -938,7 +942,7 @@ export function Library({
           <div className="library-item-info">
             <span className="library-item-title">{doc.title}</span>
             {seriesLabel(doc) && <span className="library-item-series">{seriesLabel(doc)}</span>}
-            {cardMeta(doc, download, waitingPositionById.get(doc.id), waitingCount)}
+            {cardMeta(doc, prepared, waitingPositionById.get(doc.id), waitingCount)}
           </div>
         </div>
         );
@@ -948,12 +952,14 @@ export function Library({
       {selecting && (
         <SelectionBar
           selected={selectedList.length}
-          alreadyDownloaded={selectedList.length - toDownload.length}
-          downloadable={toDownload.length}
+          skipped={selectedList.length - toPrepare.length}
+          preparable={toPrepare.length}
+          nextable={toPrepareNext.length}
+          confirmCount={confirmingLarge === "next" ? toPrepareNext.length : toPrepare.length}
           confirming={confirmingLarge != null}
-          onDownload={() => requestDownload("download")}
-          onDownloadNext={() => requestDownload("next")}
-          onConfirm={() => void runDownload(confirmingLarge === "next" ? 0 : null)}
+          onPrepare={() => requestPrepare("prepare")}
+          onPrepareNext={() => requestPrepare("next")}
+          onConfirm={() => void runPrepare(confirmingLarge === "next" ? 0 : null)}
           onCancelConfirm={() => setConfirmingLarge(null)}
           onAddToCollection={() => setBulkCollecting(true)}
           onMarkFinished={() => void markSelectedFinished()}

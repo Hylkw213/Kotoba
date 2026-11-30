@@ -17,13 +17,13 @@ import { StatusBanner } from "./components/StatusBanner";
 import { Upload } from "./components/Upload";
 import { Library } from "./components/Library";
 import { LibraryTab } from "./components/LibraryTab";
-import { DownloadsTab } from "./components/DownloadsTab";
+import { QueueTab } from "./components/QueueTab";
 import { StatsTab } from "./components/StatsTab";
 import { Trash } from "./components/Trash";
 import {
   IconMenu,
   IconNavBooks,
-  IconNavDownloads,
+  IconNavQueue,
   IconNavPhone,
   IconNavSettings,
   IconNavStats,
@@ -146,7 +146,7 @@ function NavItem({
   icon: ReactNode;
   label: string;
   current?: boolean;
-  /** Quiet count on the right (e.g. books still downloading). */
+  /** Quiet count on the right (e.g. books being prepared or waiting). */
   badge?: { count: number; label: string };
   onClick: () => void;
   action: string;
@@ -156,13 +156,14 @@ function NavItem({
       type="button"
       className={`nav-item${current ? " active" : ""}`}
       aria-current={current ? "page" : undefined}
+      aria-label={badge && badge.count > 0 ? `${label}, ${badge.label}` : undefined}
       data-action={action}
       onClick={onClick}
     >
       {icon}
       <span className="nav-label">{label}</span>
       {badge && badge.count > 0 && (
-        <span className="nav-badge" role="img" aria-label={badge.label}>
+        <span className="nav-badge" aria-hidden="true">
           {badge.count}
         </span>
       )}
@@ -211,10 +212,10 @@ export default function App() {
   // stable state setters, so the value never changes identity.
   const shellActions = useMemo(
     () => ({
-      openGeneration: () => {
+      openQueue: () => {
         window.location.hash = "";
         setHashDocId(null);
-        setSidebarTab("downloads");
+        setSidebarTab("queue");
       },
     }),
     [],
@@ -253,7 +254,7 @@ export default function App() {
   useEffect(() => {
     void loadLibrary();
     void loadEngines();
-    // Seeds the library cards' "Making audio" rings before the user ever
+    // Seeds the library cards' "Preparing" rings before the user ever
     // opens the Generation view -- the panel's own poll (see
     // `GenerationPanel.tsx`) only starts once it's mounted.
     void refreshGeneration();
@@ -381,11 +382,11 @@ export default function App() {
             fullPage
           />
         );
-      case "downloads":
+      case "queue":
         return (
           <>
-            <PageHeader title="Downloads" />
-            <DownloadsTab
+            <PageHeader title="Queue" />
+            <QueueTab
               currentDocId={hashDocId}
               onSelect={(docId) => navigateToDoc(docId)}
               onChooseBooks={() => selectSidebarTab("library")}
@@ -414,7 +415,7 @@ export default function App() {
   const tabs: { tab: SidebarTab; label: string; icon: ReactNode }[] = [
     { tab: "library", label: "All books", icon: <IconNavBooks /> },
     { tab: "documents", label: "Uploads", icon: <IconNavUploads /> },
-    { tab: "downloads", label: "Downloads", icon: <IconNavDownloads /> },
+    { tab: "queue", label: "Queue", icon: <IconNavQueue /> },
   ];
 
   // Picking a library page from beside an open book leaves the reader.
@@ -427,9 +428,11 @@ export default function App() {
   const goToTabRef = useRef(goToTab);
   goToTabRef.current = goToTab;
   useEffect(() => {
-    const known: SidebarTab[] = ["documents", "library", "downloads", "trash", "stats"];
+    const known: SidebarTab[] = ["documents", "library", "queue", "trash", "stats"];
     const onGoto = (e: Event) => {
-      const tab = (e as CustomEvent).detail as SidebarTab;
+      const detail = (e as CustomEvent).detail as string;
+      // "downloads" is the old name of the queue tab.
+      const tab = (detail === "downloads" ? "queue" : detail) as SidebarTab;
       if (known.includes(tab)) goToTabRef.current(tab);
     };
     window.addEventListener("kotoba:goto-tab", onGoto);
@@ -472,8 +475,8 @@ export default function App() {
             action={tab}
             current={fullPage && sidebarTab === tab}
             badge={
-              tab === "downloads"
-                ? { count: queueCount, label: `${queueCount} ${queueCount === 1 ? "book" : "books"} downloading or waiting` }
+              tab === "queue"
+                ? { count: queueCount, label: `${queueCount} ${queueCount === 1 ? "book" : "books"}` }
                 : undefined
             }
             onClick={() => goToTab(tab)}

@@ -318,11 +318,11 @@ export function IconNavUploads({ className }: IconProps): React.ReactElement {
   );
 }
 
-/** Tray with an arrow coming out (Downloads). */
-export function IconNavDownloads({ className }: IconProps): React.ReactElement {
+/** Three lines with a play mark at the top (Queue). */
+export function IconNavQueue({ className }: IconProps): React.ReactElement {
   return (
     <Svg16 className={className}>
-      <path d="M8 2.5V10M5 7.3l3 2.7 3-2.7M2.5 10v3h11v-3" />
+      <path d="M2.5 4.5h6M2.5 8h6M2.5 11.5h4M11 8.6V13l3-2.2z" />
     </Svg16>
   );
 }

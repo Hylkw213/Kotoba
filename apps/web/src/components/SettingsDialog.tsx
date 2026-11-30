@@ -6,6 +6,7 @@ import { getDesktopBridge } from "../lib/desktop";
 import { loadStoredScreenOverlay, storeScreenOverlay } from "../lib/screenOverlay";
 import { EngineVoicePicker } from "./EngineVoicePicker";
 import { VoiceManager } from "./VoiceManager";
+import { StorageAudioList } from "./StorageAudioList";
 import { GPU_MODE_OPTIONS } from "./gpuMode";
 import { IconBook, IconChip, IconFolder, IconTextCleanup, IconVoices } from "./icons";
 import type { GpuMode, GpuStatus, SettingsUpdate } from "../api/types";
@@ -80,7 +81,7 @@ const CATEGORIES: Array<{
     id: "storage",
     label: "Storage",
     title: "Storage",
-    subtitle: "How long synthesized audio stays on this computer.",
+    subtitle: "The audio kept on this computer, and how long it stays.",
     Icon: IconFolder,
   },
 ];
@@ -926,10 +927,11 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                 (!settings ? (
                   <p className="settings-loading">Loading…</p>
                 ) : (
+                  <>
                   <SettingsGroup title="Audio made while listening">
                     <SettingItem
                       label="Keep audio made while listening"
-                      description="Downloaded books are always kept. Audio made just by listening is removed after a while to save disk space, and made again if you play it again."
+                      description="Prepared books are always kept. Audio made just by listening is removed after a while to save disk space, and made again if you play it again."
                       htmlFor="settings-keep-audio"
                     >
                       <Switch
@@ -941,7 +943,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                     </SettingItem>
                     <SettingItem
                       label="Remove unused audio after"
-                      description="Days without listening before audio made while listening is removed (1–365). Downloaded books are not affected."
+                      description="Days without listening before audio made while listening is removed (1–365). Prepared books are not affected."
                       htmlFor="settings-retention-days"
                     >
                       <span className="settings-retention">
@@ -972,6 +974,10 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                     </SettingItem>
                     {storageError && <div className="settings-error">{storageError}</div>}
                   </SettingsGroup>
+                  <SettingsGroup title="Audio on this computer">
+                    <StorageAudioList />
+                  </SettingsGroup>
+                  </>
                 ))}
             </div>
           </div>

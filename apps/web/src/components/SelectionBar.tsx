@@ -3,14 +3,16 @@ import { IconEllipsis } from "./icons";
 
 /** The Library's selection-mode action bar: sticks to the bottom of the
  * library pane (so it sits above the docked player), says what is selected
- * and offers the one verb, Download, plus a few neighbours. */
+ * and offers the one verb, Prepare, plus a few neighbours. */
 export function SelectionBar({
   selected,
-  alreadyDownloaded,
-  downloadable,
+  skipped,
+  preparable,
+  nextable,
   confirming,
-  onDownload,
-  onDownloadNext,
+  confirmCount,
+  onPrepare,
+  onPrepareNext,
   onConfirm,
   onCancelConfirm,
   onAddToCollection,
@@ -19,14 +21,19 @@ export function SelectionBar({
 }: {
   /** Books selected. */
   selected: number;
-  /** Of those, how many are already downloaded or queued (skipped). */
-  alreadyDownloaded: number;
-  /** Books a Download would actually add. */
-  downloadable: number;
-  /** A large download awaits confirmation (`downloadable` books). */
+  /** Of those, how many are already prepared or queued (Prepare skips them). */
+  skipped: number;
+  /** Books Prepare would add to the queue. */
+  preparable: number;
+  /** Books Prepare next would move to the front: everything not yet prepared,
+   * including books that are already queued. */
+  nextable: number;
+  /** A large batch awaits confirmation. */
   confirming: boolean;
-  onDownload: () => void;
-  onDownloadNext: () => void;
+  /** How many books the awaited action covers. */
+  confirmCount: number;
+  onPrepare: () => void;
+  onPrepareNext: () => void;
   onConfirm: () => void;
   onCancelConfirm: () => void;
   onAddToCollection: () => void;
@@ -38,13 +45,13 @@ export function SelectionBar({
 
   if (confirming) {
     return (
-      <div className="selection-bar selection-bar-confirm" role="group" aria-label="Confirm download">
+      <div className="selection-bar selection-bar-confirm" role="group" aria-label="Confirm preparing">
         <p className="selection-bar-confirm-text">
-          That&rsquo;s a lot of audio to make on this computer &mdash; it can take hours. Download {downloadable} books?
+          Preparing {confirmCount} books can take hours on this computer. Prepare them?
         </p>
         <div className="selection-bar-actions">
           <button type="button" className="selection-primary" onClick={onConfirm}>
-            Download
+            Prepare
           </button>
           <button type="button" className="selection-secondary" onClick={onCancelConfirm}>
             Cancel
@@ -58,27 +65,27 @@ export function SelectionBar({
     <div className="selection-bar" role="toolbar" aria-label="Selection actions">
       <span className="selection-bar-count">
         {selected} selected
-        {alreadyDownloaded > 0 && <span className="selection-bar-note"> · {alreadyDownloaded} already in Downloads</span>}
+        {skipped > 0 && <span className="selection-bar-note"> · {skipped} already prepared or queued</span>}
       </span>
       <div className="selection-bar-actions">
         <button
           type="button"
           className="selection-primary"
-          disabled={downloadable === 0}
-          onClick={onDownload}
+          disabled={preparable === 0}
+          onClick={onPrepare}
           title={
-            !none && downloadable === 0
-              ? "Everything selected is already downloaded or queued"
-              : alreadyDownloaded > 0
-                ? "Books that are already downloaded or queued are skipped"
+            !none && preparable === 0
+              ? "Everything selected is already prepared or queued"
+              : skipped > 0
+                ? "Books that are already prepared or queued are skipped"
                 : undefined
           }
         >
-          {alreadyDownloaded > 0 && downloadable > 0 ? `Download ${downloadable}` : "Download"}
+          {skipped > 0 && preparable > 0 ? `Prepare ${preparable}` : "Prepare"}
         </button>
         <div className={`selection-extra${moreOpen ? " open" : ""}`}>
-          <button type="button" className="selection-secondary" disabled={downloadable === 0} onClick={onDownloadNext}>
-            Download next
+          <button type="button" className="selection-secondary" disabled={nextable === 0} onClick={onPrepareNext}>
+            Prepare next
           </button>
           <button type="button" className="selection-secondary" disabled={none} onClick={onAddToCollection}>
             Add to collection…

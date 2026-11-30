@@ -4,8 +4,8 @@ import { createContext, useContext } from "react";
  * component that lives under the shell (the player bar, say) can switch
  * the page without knowing about its tab state. `null` outside the shell. */
 export interface ShellActions {
-  /** Leaves any open book and shows the Generation view in the library page. */
-  openGeneration: () => void;
+  /** Leaves any open book and shows the Queue page. */
+  openQueue: () => void;
 }
 
 export const ShellActionsContext = createContext<ShellActions | null>(null);

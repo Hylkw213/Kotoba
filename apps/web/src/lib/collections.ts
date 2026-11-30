@@ -3,9 +3,9 @@
  * progress / `finished`, never stored. Composes with the sort/group of
  * `libraryGrouping.ts`: this decides which books, that decides the order. */
 
-import type { Document } from "../api/types";
+import type { Document, SynthesisProgress } from "../api/types";
 
-export type SmartShelf = "in-progress" | "finished" | "not-started";
+export type SmartShelf = "in-progress" | "finished" | "not-started" | "prepared";
 
 /** `null` = All books, a smart shelf, or a collection id. */
 export type ShelfSelection = null | SmartShelf | `c:${string}`;
@@ -14,7 +14,34 @@ export const SMART_SHELVES: { id: SmartShelf; label: string }[] = [
   { id: "in-progress", label: "In progress" },
   { id: "finished", label: "Finished" },
   { id: "not-started", label: "Not started" },
+  { id: "prepared", label: "Prepared" },
 ];
+
+/** What "Prepared" needs beyond the document itself. */
+export interface ShelfContext {
+  /** Ids of books currently in the preparation queue. */
+  queuedIds: ReadonlySet<string>;
+  /** Per-book synthesis coverage (the store's `synthesisProgress`). */
+  progress: Record<string, SynthesisProgress | undefined>;
+}
+
+/** A book is Prepared when the user chose to prepare it (`audio_mode ===
+ * "full"`), it has left the queue, and its audio is complete.
+ *
+ * Why these three: `audio_mode` says the whole book was asked for (audio made
+ * just by listening never sets it, and `background_synthesis` mirrors it);
+ * the queue entry disappears the moment the book finishes, so "not queued"
+ * excludes books still waiting or running; and coverage `fraction >= 1`
+ * (ready + degraded chunks over total) is the only signal that the audio is
+ * actually all there, e.g. after "Delete audio" the mode can still read
+ * "full" while coverage has dropped below 1. The storage listing's
+ * `downloaded` flag is a per-book disk fact that needs a separate request,
+ * so the Library chips (which already hold coverage) don't use it. */
+export function isPrepared(d: Document, ctx: ShelfContext): boolean {
+  if (d.status !== "ready" || d.audio_mode !== "full" || ctx.queuedIds.has(d.id)) return false;
+  const p = ctx.progress[d.id];
+  return !!p && p.total > 0 && p.fraction >= 1;
+}
 
 /** Same "has been started" test as the Continue row (`ContinueRow.tsx`). */
 function started(d: Document): boolean {
@@ -28,7 +55,7 @@ export function isFinished(d: Document): boolean {
   return !!d.finished || (d.reading_progress != null && d.reading_progress >= 0.99);
 }
 
-export function matchesShelf(d: Document, sel: ShelfSelection): boolean {
+export function matchesShelf(d: Document, sel: ShelfSelection, ctx?: ShelfContext): boolean {
   if (sel == null) return true;
   switch (sel) {
     case "in-progress":
@@ -37,6 +64,8 @@ export function matchesShelf(d: Document, sel: ShelfSelection): boolean {
       return isFinished(d);
     case "not-started":
       return !started(d) && !isFinished(d);
+    case "prepared":
+      return ctx != null && isPrepared(d, ctx);
     default:
       return (d.collection_ids ?? []).includes(sel.slice(2));
   }
@@ -49,7 +78,7 @@ const KEY = "library.shelf";
 export function loadStoredShelf(): ShelfSelection {
   try {
     const v = window.localStorage.getItem(KEY);
-    if (v === "in-progress" || v === "finished" || v === "not-started") return v;
+    if (v === "in-progress" || v === "finished" || v === "not-started" || v === "prepared") return v;
     if (v?.startsWith("c:")) return v as ShelfSelection;
   } catch {
     /* display preference only */

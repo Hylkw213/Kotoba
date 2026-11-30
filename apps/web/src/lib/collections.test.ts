@@ -5,6 +5,26 @@ import { sectionsFor } from "./libraryGrouping";
 
 const doc = (o: Partial<Document>): Document => ({ id: "x", title: "T", ...o }) as Document;
 
+describe("Prepared shelf", () => {
+  const full = (o: Partial<Document>) => doc({ status: "ready", audio_mode: "full", ...o });
+  const cov = (fraction: number) => ({ fraction, ready: 1, degraded: 0, total: 1 }) as never;
+  const ctx = {
+    queuedIds: new Set(["queued"]),
+    progress: { done: cov(1), queued: cov(1), partial: cov(0.5), save: cov(1) },
+  };
+  it("needs full mode, complete audio, and no queue entry", () => {
+    const m = (d: Document) => matchesShelf(d, "prepared", ctx);
+    expect(m(full({ id: "done" }))).toBe(true);
+    expect(m(full({ id: "queued" }))).toBe(false);
+    expect(m(full({ id: "partial" }))).toBe(false);
+    expect(m(full({ id: "none" }))).toBe(false);
+    expect(m(full({ id: "save", audio_mode: "save" }))).toBe(false);
+  });
+  it("is empty without context", () => {
+    expect(matchesShelf(full({ id: "done" }), "prepared")).toBe(false);
+  });
+});
+
 describe("matchesShelf", () => {
   const fresh = doc({ id: "a", reading_progress: null, position_sentence_id: null });
   const mid = doc({ id: "b", reading_progress: 0.4 });

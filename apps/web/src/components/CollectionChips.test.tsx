@@ -37,7 +37,7 @@ describe("CollectionChips", () => {
     const onChange = vi.fn();
     act(() => root.render(<CollectionChips docs={docs} value={null} onChange={onChange} />));
     const chips = [...container.querySelectorAll("button.collection-chip")].map((b) => b.textContent);
-    expect(chips).toEqual(["All2", "In progress1", "Finished0", "Not started1", "Sci-fi1", "Manage"]);
+    expect(chips).toEqual(["All2", "In progress1", "Finished0", "Not started1", "Prepared0", "Sci-fi1", "Manage"]);
     const sci = [...container.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Sci-fi"))!;
     act(() => sci.click());
     expect(onChange).toHaveBeenCalledWith("c:k");

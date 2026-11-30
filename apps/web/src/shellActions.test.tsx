@@ -18,20 +18,20 @@ describe("ShellActions context", () => {
     act(() => root.unmount());
   });
 
-  it("hands descendants openGeneration", () => {
-    const openGeneration = vi.fn();
+  it("hands descendants openQueue", () => {
+    const openQueue = vi.fn();
     let value: ReturnType<typeof useShellActions> = null;
     const el = document.createElement("div");
     const root = createRoot(el);
     act(() =>
       root.render(
-        <ShellActionsContext.Provider value={{ openGeneration }}>
+        <ShellActionsContext.Provider value={{ openQueue }}>
           <Probe onValue={(v) => (value = v)} />
         </ShellActionsContext.Provider>,
       ),
     );
-    value!.openGeneration();
-    expect(openGeneration).toHaveBeenCalledTimes(1);
+    value!.openQueue();
+    expect(openQueue).toHaveBeenCalledTimes(1);
     act(() => root.unmount());
   });
 });

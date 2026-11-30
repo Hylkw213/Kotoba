@@ -8,7 +8,7 @@ import { SearchField } from "./SearchField";
 import { CollectionChips } from "./CollectionChips";
 import { globalEventsUrl, subscribeToEvents } from "../api/sse";
 import { useCollectionsStore } from "../store/collections";
-import { loadStoredShelf, matchesShelf, storeShelf, type ShelfSelection } from "../lib/collections";
+import { loadStoredShelf, matchesShelf, storeShelf, type ShelfContext, type ShelfSelection } from "../lib/collections";
 import {
   LIBRARY_SORT_LABELS,
   loadStoredSort,
@@ -46,6 +46,8 @@ export function LibraryTab({
   const loadSettings = useReaderStore((s) => s.loadSettings);
   const loadLibrary = useReaderStore((s) => s.loadLibrary);
   const documents = useReaderStore((s) => s.documents);
+  const generation = useReaderStore((s) => s.generation);
+  const synthesisProgress = useReaderStore((s) => s.synthesisProgress);
 
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<LibrarySort>(loadStoredSort);
@@ -127,6 +129,11 @@ export function LibraryTab({
       </>
     );
   }
+
+  const shelfContext: ShelfContext = {
+    queuedIds: new Set((generation?.items ?? []).map((i) => i.doc_id)),
+    progress: synthesisProgress,
+  };
 
   // A selected collection that no longer exists (deleted) shows everything.
   const activeShelf: ShelfSelection =
@@ -217,6 +224,7 @@ export function LibraryTab({
         <p className="library-tab-sync-message">{syncMessage}</p>
       ) : null}
       <CollectionChips
+        context={shelfContext}
         docs={documents.filter((d) => d.library_book_id != null)}
         value={activeShelf}
         onChange={(sel) => {
@@ -227,7 +235,7 @@ export function LibraryTab({
       <Library
         currentDocId={currentDocId}
         onSelect={onSelect}
-        filter={(d) => d.library_book_id != null && matchesShelf(d, activeShelf) && (!ql || matchesQuery(d, ql))}
+        filter={(d) => d.library_book_id != null && matchesShelf(d, activeShelf, shelfContext) && (!ql || matchesQuery(d, ql))}
         emptyMessage={emptyMessage}
         header={<ContinueRow docs={documents} currentDocId={currentDocId} onSelect={onSelect} hidden={ql !== "" || activeShelf != null} />}
         heading={fullPage ? "All books" : undefined}

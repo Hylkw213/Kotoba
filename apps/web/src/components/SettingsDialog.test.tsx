@@ -44,9 +44,17 @@ const getGpuStatus = vi.fn<() => Promise<GpuStatus>>(async () => ({
   engines: {},
   pressure: false,
 }));
+vi.mock("../api/sse", () => ({
+  globalEventsUrl: () => "/api/events",
+  subscribeToEvents: () => ({ close: () => undefined }),
+}));
 vi.mock("../api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/client")>();
-  return { ...actual, getGpuStatus: () => getGpuStatus() };
+  return {
+    ...actual,
+    getGpuStatus: () => getGpuStatus(),
+    getStorageAudio: async () => ({ total_bytes: 0, keep_synthesized_audio: false, audio_retention_days: 7, docs: [] }),
+  };
 });
 
 function baseSettings(): Settings {

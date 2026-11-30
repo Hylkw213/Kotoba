@@ -754,3 +754,19 @@ button.voice-row-preview:hover { background: var(--bg-selected); color: var(--te
 .settings-group-body > .settings-gpu-budget { padding: 12px 0; margin: 0; }
 .settings-group-body > .settings-gpu-vram { padding: 12px 0; }
 .settings-retention-input:disabled { opacity: 0.6; }
+
+/* Settings -> Storage: audio kept per book */
+.storage-audio-total { margin: 0 0 8px; font-size: 13px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.storage-audio-empty { margin: 0; font-size: 13px; color: var(--text-muted); }
+.storage-audio-list { list-style: none; margin: 0; padding: 0; }
+.storage-audio-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--border); }
+.storage-audio-row:first-child { border-top: 0; }
+.storage-audio-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.storage-audio-title { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.storage-audio-detail { font-size: 12px; color: var(--text-muted); }
+.storage-audio-size { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.storage-audio-confirm { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; max-width: 280px; }
+.storage-audio-question { font-size: 12px; font-weight: 600; }
+.storage-audio-btn { padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--text); font-size: 12px; cursor: pointer; }
+.storage-audio-btn:hover { background: var(--bg-hover, var(--bg-selected)); }
+.storage-audio-danger { color: var(--danger); }

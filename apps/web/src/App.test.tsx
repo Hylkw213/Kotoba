@@ -132,8 +132,8 @@ vi.mock("./components/Library", () => ({
     return <div data-testid="library" />;
   },
 }));
-vi.mock("./components/DownloadsTab", () => ({
-  DownloadsTab: () => <div data-testid="downloads-tab" />,
+vi.mock("./components/QueueTab", () => ({
+  QueueTab: () => <div data-testid="queue-tab" />,
 }));
 vi.mock("./components/Reader", () => ({
   // The real top bar (title, Listen switch, focus/close) lives in Reader;
@@ -153,7 +153,7 @@ vi.mock("./components/PlayerBar", async () => {
       return (
         <div data-testid="player-bar" data-show-recenter={String(props.showRecenter)}>
           <button data-testid="player-bar-open" onClick={props.onOpenReader} />
-          <button data-testid="player-open-generation" onClick={() => shell?.openGeneration()} />
+          <button data-testid="player-open-generation" onClick={() => shell?.openQueue()} />
         </div>
       );
     },
@@ -215,7 +215,7 @@ function testDoc(overrides: Partial<Document> = {}): Document {
   };
 }
 
-describe("App library page nav (All books / Uploads / Downloads)", () => {
+describe("App library page nav (All books / Uploads / Queue)", () => {
   let root: Root;
   let container: HTMLDivElement;
 
@@ -300,7 +300,7 @@ describe("App library page nav (All books / Uploads / Downloads)", () => {
     expect(Array.from(nav().querySelectorAll("button")).map((b) => b.textContent)).toEqual([
       "All books",
       "Uploads",
-      "Downloads",
+      "Queue",
       "Settings",
       "Stats",
       "Trash",
@@ -384,7 +384,7 @@ describe("App library page nav (All books / Uploads / Downloads)", () => {
     }
   });
 
-  it("has no Generation nav item; the player's 'making' link opens Downloads", async () => {
+  it("has no Generation nav item; the player's 'making' link opens Queue", async () => {
     mockCurrentDocId = "doc-x";
     await act(async () => {
       root.render(<App />);
@@ -393,9 +393,9 @@ describe("App library page nav (All books / Uploads / Downloads)", () => {
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="player-open-generation"]')!.click();
     });
-    expect(container.querySelector('[data-testid="downloads-tab"]')).toBeTruthy();
-    expect(pageTitle()).toBe("Downloads");
-    expect(navItem("Downloads").getAttribute("aria-current")).toBe("page");
+    expect(container.querySelector('[data-testid="queue-tab"]')).toBeTruthy();
+    expect(pageTitle()).toBe("Queue");
+    expect(navItem("Queue").getAttribute("aria-current")).toBe("page");
   });
 
   it("switches pages on a kotoba:goto-tab event and ignores unknown tabs", async () => {
@@ -403,23 +403,24 @@ describe("App library page nav (All books / Uploads / Downloads)", () => {
       root.render(<App />);
     });
     await act(async () => {
-      window.dispatchEvent(new CustomEvent("kotoba:goto-tab", { detail: "downloads" }));
+      window.dispatchEvent(new CustomEvent("kotoba:goto-tab", { detail: "queue" }));
     });
-    expect(pageTitle()).toBe("Downloads");
+    expect(pageTitle()).toBe("Queue");
     await act(async () => {
       window.dispatchEvent(new CustomEvent("kotoba:goto-tab", { detail: "nonsense" }));
     });
-    expect(pageTitle()).toBe("Downloads");
+    expect(pageTitle()).toBe("Queue");
   });
 
-  it("shows a quiet count badge on Downloads while the queue is non-empty", async () => {
+  it("shows a quiet count badge on Queue while the queue is non-empty", async () => {
     mockGeneration = { items: [{ doc_id: "a" }, { doc_id: "b" }, { doc_id: "c" }] } as unknown as GenerationState;
     await act(async () => {
       root.render(<App />);
     });
-    const badge = nav().querySelector('[data-action="downloads"] .nav-badge')!;
+    const badge = nav().querySelector('[data-action="queue"] .nav-badge')!;
     expect(badge.textContent).toBe("3");
-    expect(badge.getAttribute("aria-label")).toBe("3 books downloading or waiting");
+    expect(badge.getAttribute("aria-hidden")).toBe("true");
+    expect(nav().querySelector('[data-action="queue"]')!.getAttribute("aria-label")).toBe("Queue, 3 books");
   });
 
   it("does not persist the trash view across reloads", async () => {
@@ -451,18 +452,18 @@ describe("App library page nav (All books / Uploads / Downloads)", () => {
     );
   });
 
-  it('switching to "Downloads" shows the Downloads view and hides Upload', async () => {
+  it('switching to "Queue" shows the Queue view and hides Upload', async () => {
     await act(async () => {
       root.render(<App />);
     });
     await act(async () => {
-      click(navItem("Downloads"));
+      click(navItem("Queue"));
     });
-    expect(container.querySelector('[data-testid="downloads-tab"]')).toBeTruthy();
+    expect(container.querySelector('[data-testid="queue-tab"]')).toBeTruthy();
     expect(container.querySelector('[data-testid="upload"]')).toBeNull();
-    expect(navItem("Downloads").getAttribute("aria-current")).toBe("page");
-    expect(pageTitle()).toBe("Downloads");
-    expect(window.localStorage.getItem("panels.sidebarTab")).toBe("downloads");
+    expect(navItem("Queue").getAttribute("aria-current")).toBe("page");
+    expect(pageTitle()).toBe("Queue");
+    expect(window.localStorage.getItem("panels.sidebarTab")).toBe("queue");
   });
 
   it('switching back to "Uploads" restores upload + the Library grid', async () => {
@@ -565,7 +566,7 @@ describe("App reader-mode sidebar (compact nav, no emoji glyphs)", () => {
       root.render(<App />);
     });
     const items = Array.from(nav().querySelectorAll<HTMLButtonElement>(".nav-item"));
-    expect(items.map((b) => b.textContent)).toEqual(["All books", "Uploads", "Downloads", "Settings", "Stats", "Trash"]);
+    expect(items.map((b) => b.textContent)).toEqual(["All books", "Uploads", "Queue", "Settings", "Stats", "Trash"]);
     expect(items.every((b) => b.querySelector("svg"))).toBe(true);
     expect(items.some((b) => b.hasAttribute("aria-current"))).toBe(false);
   });

@@ -520,7 +520,7 @@ describe("Library status badge and the queue-aware generate menu (M11)", () => {
   // claimed "generating" for every opted-in book regardless of whether the
   // scheduler had actually gotten to it yet.
 
-  it('not queued: menu offers "Download audiobook" and shows no badge', () => {
+  it('not queued: menu offers "Prepare" and shows no badge', () => {
     documents = [testDoc({ id: "doc-a", status: "ready" })];
     synthesisProgress = { "doc-a": { total: 10, ready: 2, degraded: 0, fraction: 0.2 } as never };
     generation = generationWith(null);
@@ -535,12 +535,12 @@ describe("Library status badge and the queue-aware generate menu (M11)", () => {
     expect(menu.querySelector('[data-action="generate-next"]')).toBeNull();
     expect(menu.querySelector('[data-action="dequeue"]')).toBeNull();
     const btn = menu.querySelector<HTMLButtonElement>('[data-action="generate"]')!;
-    expect(btn.textContent).toContain("Download audiobook");
+    expect(btn.textContent).toContain("Prepare");
     act(() => btn.click());
     expect(enqueueGeneration).toHaveBeenCalledWith("doc-a");
   });
 
-  it('queued behind others (position > 0): shows "#N queued" and offers "Download next" + "Cancel download"', () => {
+  it('queued behind others (position > 0): shows "#N queued" and offers "Prepare next" + "Remove from queue"', () => {
     documents = [testDoc({ id: "doc-a", status: "ready" })];
     synthesisProgress = { "doc-a": { total: 10, ready: 2, degraded: 0, fraction: 0.2 } as never };
     generation = generationWith({ doc_id: "doc-a", position: 1 });
@@ -548,13 +548,13 @@ describe("Library status badge and the queue-aware generate menu (M11)", () => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
 
-    expect(container.querySelector(".cover-status.queued")?.textContent).toBe("#2 queued");
+    expect(container.querySelector(".cover-status.queued")?.textContent).toBe("Up next · #2");
     expect(container.querySelector(".making-ring")).toBeNull();
 
     let menu = openMenu(container, "doc-a");
     expect(menu.querySelector('[data-action="generate"]')).toBeNull();
     const next = menu.querySelector<HTMLButtonElement>('[data-action="generate-next"]')!;
-    expect(next.textContent).toContain("Download next");
+    expect(next.textContent).toContain("Prepare next");
     act(() => next.click());
     expect(enqueueGeneration).toHaveBeenCalledWith("doc-a", 0);
 
@@ -562,12 +562,12 @@ describe("Library status badge and the queue-aware generate menu (M11)", () => {
     // for the second action.
     menu = openMenu(container, "doc-a");
     const remove = menu.querySelector<HTMLButtonElement>('[data-action="dequeue"]')!;
-    expect(remove.textContent).toContain("Cancel download");
+    expect(remove.textContent).toContain("Remove from queue");
     act(() => remove.click());
     expect(dequeueGeneration).toHaveBeenCalledWith("doc-a");
   });
 
-  it('at the front of the queue (position 0): shows the making-audio ring and offers only "Cancel download"', () => {
+  it('at the front of the queue (position 0): shows the making-audio ring and offers only "Remove from queue"', () => {
     documents = [testDoc({ id: "doc-a", status: "ready" })];
     synthesisProgress = { "doc-a": { total: 10, ready: 2, degraded: 0, fraction: 0.2 } as never };
     generation = generationWith({ doc_id: "doc-a", position: 0 });
@@ -575,14 +575,14 @@ describe("Library status badge and the queue-aware generate menu (M11)", () => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
 
-    expect(container.querySelector(".making-ring")?.getAttribute("aria-label")).toBe("Making audio, 20%");
+    expect(container.querySelector(".making-ring")?.getAttribute("aria-label")).toBe("Preparing, 20%");
     expect(container.querySelector(".cover-status.queued")).toBeNull();
 
     const menu = openMenu(container, "doc-a");
     expect(menu.querySelector('[data-action="generate-next"]')).toBeNull();
     expect(menu.querySelector('[data-action="dequeue"]')).toBeNull();
     const btn = menu.querySelector<HTMLButtonElement>('[data-action="generate"]')!;
-    expect(btn.textContent).toContain("Cancel download");
+    expect(btn.textContent).toContain("Remove from queue");
     act(() => btn.click());
     expect(dequeueGeneration).toHaveBeenCalledWith("doc-a");
   });
@@ -601,16 +601,16 @@ describe("Library status badge and the queue-aware generate menu (M11)", () => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
 
-    expect(container.querySelector(".making-ring")?.getAttribute("aria-label")).toBe("Making audio, 20%");
+    expect(container.querySelector(".making-ring")?.getAttribute("aria-label")).toBe("Preparing, 20%");
     expect(container.querySelector(".cover-status.queued")).toBeNull();
 
     const menu = openMenu(container, "doc-a");
     expect(menu.querySelector('[data-action="generate-next"]')).toBeNull();
     const btn = menu.querySelector<HTMLButtonElement>('[data-action="generate"]')!;
-    expect(btn.textContent).toContain("Cancel download");
+    expect(btn.textContent).toContain("Remove from queue");
   });
 
-  it('queued at position 0 but NOT actually dispatching (e.g. paused): still reads "#1 queued", not "generating"', () => {
+  it('queued at position 0 but NOT actually dispatching (e.g. paused): still reads "Up next · #1", not "generating"', () => {
     // The other half of the same bug: position 0 alone never means
     // "generating" now -- only an OBSERVED state="generating" does.
     documents = [testDoc({ id: "doc-a", status: "ready" })];
@@ -621,7 +621,7 @@ describe("Library status badge and the queue-aware generate menu (M11)", () => {
     });
 
     expect(container.querySelector(".making-ring")).toBeNull();
-    expect(container.querySelector(".cover-status.queued")?.textContent).toBe("#1 queued");
+    expect(container.querySelector(".cover-status.queued")?.textContent).toBe("Up next · #1");
   });
 
   it("hides the generate menu entirely once a book is fully generated, and for docs that aren't ready", () => {
@@ -839,7 +839,7 @@ describe("Library synthesis progress bar", () => {
       });
       expect(container.querySelector(".making-ring")).toBeNull();
       expect(container.querySelector(".library-item-download")).toBeNull();
-      expect(container.textContent).not.toMatch(/generated|Downloading|Downloaded/);
+      expect(container.textContent).not.toMatch(/generated|Downloading|Prepared/);
     }
   });
 
@@ -851,12 +851,12 @@ describe("Library synthesis progress bar", () => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
     const label = container.querySelector(".library-item-download")!;
-    expect(label.textContent).toBe("Downloading 50%");
-    expect(label.getAttribute("title")).toBe("50 / 100 chunks generated");
+    expect(label.textContent).toBe("Preparing 50%");
+    expect(label.getAttribute("title")).toBe("50 / 100 chunks prepared");
     // The making-audio ring carries the same percentage, with an accessible name.
     const ring = container.querySelector(".making-ring")!;
     expect(ring.getAttribute("role")).toBe("img");
-    expect(ring.getAttribute("aria-label")).toBe("Making audio, 50%");
+    expect(ring.getAttribute("aria-label")).toBe("Preparing, 50%");
     expect(ring.querySelector(".making-ring-fill")).not.toBeNull();
   });
 
@@ -867,7 +867,7 @@ describe("Library synthesis progress bar", () => {
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector(".library-item-download")?.textContent).toBe("Downloading 17%");
+    expect(container.querySelector(".library-item-download")?.textContent).toBe("Preparing 17%");
   });
 
   it("queued behind another book reads 'Queued', not a stuck percentage", () => {
@@ -877,7 +877,7 @@ describe("Library synthesis progress bar", () => {
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector(".library-item-download")?.textContent).toBe("Queued");
+    expect(container.querySelector(".library-item-download")?.textContent).toBe("Up next · #3");
   });
 
   it("a paused queue reads 'Paused'", () => {
@@ -890,19 +890,19 @@ describe("Library synthesis progress bar", () => {
     expect(container.querySelector(".library-item-download")?.textContent).toBe("Paused");
   });
 
-  it("downloaded: no ring, 'Downloaded' at 100%, and the menu offers 'Remove download'", () => {
+  it("downloaded: no ring, 'Prepared' at 100%, and the menu offers 'Remove from Prepared'", () => {
     documents = [testDoc({ background_synthesis: true })];
     generation = generationWith(null);
     synthesisProgress = { "doc-a": testProgress({ fraction: 1, ready: 100 }) };
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector(".library-item-download")?.textContent).toBe("Downloaded");
+    expect(container.querySelector(".library-item-download")?.textContent).toBe("Prepared");
     expect(container.querySelector(".library-item-download")?.classList.contains("done")).toBe(true);
     expect(container.querySelector(".making-ring")).toBeNull();
     const menu = openMenu(container, "doc-a");
     const btn = menu.querySelector<HTMLButtonElement>('[data-action="dequeue"]')!;
-    expect(btn.textContent).toContain("Remove download");
+    expect(btn.textContent).toContain("Remove from Prepared");
     act(() => btn.click());
     expect(dequeueGeneration).toHaveBeenCalledWith("doc-a");
   });
@@ -968,7 +968,7 @@ describe("Library synthesis progress bar", () => {
     act(() => {
       root.render(<Library currentDocId={null} onSelect={() => {}} />);
     });
-    expect(container.querySelector(".library-item-download")?.textContent).toBe("Downloading 17%");
+    expect(container.querySelector(".library-item-download")?.textContent).toBe("Preparing 17%");
     expect(container.querySelector(".library-item-reading")).toBeNull();
     expect(container.querySelectorAll(".library-item-info > *").length).toBe(2); // title + one line
   });
@@ -1326,7 +1326,7 @@ describe("Library selection mode", () => {
     expect(container.querySelector(".selection-bar-count")!.textContent).toContain("1 selected");
     click(check("b01"));
     expect(check("b01").checked).toBe(false);
-    expect(btn("Download").disabled).toBe(true);
+    expect(btn("Prepare").disabled).toBe(true);
   });
 
   it("shift-click selects the range from the last click", () => {
@@ -1363,65 +1363,80 @@ describe("Library selection mode", () => {
     expect(check("b00")).toBeNull();
   });
 
-  it("Download sends the not-yet-downloaded ids in grid order, exits, and toasts", async () => {
+  it("Prepare sends the not-yet-prepared ids in grid order, exits, and toasts", async () => {
     setDocs(4);
     synthesisProgress = { b01: { fraction: 1, ready: 5, degraded: 0, total: 5 } as SynthesisProgress };
     render();
     enter();
     key("a", { ctrlKey: true });
-    expect(container.querySelector(".selection-bar-note")!.textContent).toContain("1 already in Downloads");
-    expect(btn("Download 3")).toBeTruthy();
+    expect(container.querySelector(".selection-bar-note")!.textContent).toContain("1 already prepared or queued");
+    expect(btn("Prepare 3")).toBeTruthy();
     await act(async () => {
-      btn("Download 3").click();
+      btn("Prepare 3").click();
     });
     expect(enqueueGenerationBatch).toHaveBeenCalledWith(["b00", "b02", "b03"], null);
     expect(bar()).toBeNull();
     const toast = container.querySelector(".toast-region")!;
     expect(toast.getAttribute("aria-live")).toBe("polite");
-    expect(toast.textContent).toContain("3 books added to Downloads");
-    expect(toast.textContent).toContain("View");
+    expect(toast.textContent).toContain("Preparing 3 books");
+    expect(toast.textContent).toContain("View queue");
     act(() => void vi.advanceTimersByTime(6100));
     expect(container.querySelector(".toast")).toBeNull();
   });
 
-  it("toast says downloads start in Full GPU mode when balanced", async () => {
+  it("toast says books start in Full GPU mode when balanced", async () => {
     setDocs(2);
     generation = { items: [], gpu_mode: "balanced", paused: false, vram_pressure: false } as unknown as GenerationState;
     render();
     enter();
     key("a", { ctrlKey: true });
     await act(async () => {
-      btn("Download").click();
+      btn("Prepare").click();
     });
     const toast = container.querySelector(".toast-region")!;
-    expect(toast.textContent).toContain("2 books added to Downloads. They'll start in Full GPU mode.");
-    expect(toast.textContent).toContain("View");
+    expect(toast.textContent).toContain("Preparing 2 books. They'll start in Full GPU mode.");
+    expect(toast.textContent).toContain("View queue");
   });
 
-  it("Download next puts them first", async () => {
+  it("Prepare next sends every unprepared selected book (queued too) to the front", async () => {
+    setDocs(4);
+    synthesisProgress = { b03: { fraction: 1, ready: 5, degraded: 0, total: 5 } as SynthesisProgress };
+    generation = generationWith({ doc_id: "b02", position: 0, state: "queued" });
+    render();
+    enter();
+    key("a", { ctrlKey: true });
+    expect(container.querySelector(".selection-bar-note")!.textContent).toContain("2 already prepared or queued");
+    expect(btn("Prepare 2")).toBeTruthy();
+    await act(async () => {
+      btn("Prepare next").click();
+    });
+    expect(enqueueGenerationBatch).toHaveBeenCalledWith(["b00", "b01", "b02"], 0);
+  });
+
+  it("Prepare next puts them first", async () => {
     setDocs(2);
     render();
     enter();
     key("a", { ctrlKey: true });
     await act(async () => {
-      btn("Download next").click();
+      btn("Prepare next").click();
     });
     expect(enqueueGenerationBatch).toHaveBeenCalledWith(["b00", "b01"], 0);
   });
 
-  it("asks first when more than 20 books would be downloaded", async () => {
+  it("asks first when more than 20 books would be prepared", async () => {
     setDocs(25);
     render();
     enter();
     key("a", { ctrlKey: true });
-    click(btn("Download"));
+    click(btn("Prepare"));
     expect(enqueueGenerationBatch).not.toHaveBeenCalled();
-    expect(container.querySelector(".selection-bar-confirm-text")!.textContent).toContain("Download 25 books?");
+    expect(container.querySelector(".selection-bar-confirm-text")!.textContent).toContain("Preparing 25 books can take hours on this computer. Prepare them?");
     click(btn("Cancel"));
     expect(enqueueGenerationBatch).not.toHaveBeenCalled();
-    click(btn("Download"));
+    click(btn("Prepare"));
     await act(async () => {
-      btn("Download").click();
+      btn("Prepare").click();
     });
     expect(enqueueGenerationBatch).toHaveBeenCalledTimes(1);
     expect((enqueueGenerationBatch.mock.calls[0] as unknown[])[0]).toHaveLength(25);

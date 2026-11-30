@@ -21,7 +21,7 @@ export const GPU_MODE_OPTIONS: GpuModeOption[] = [
     value: "full",
     label: "Full",
     description:
-      "Uses the GPU freely — generates the rest of whatever is playing, plus any book set to Generate in the background.",
+      "Uses the GPU freely — prepares the rest of whatever is playing, plus any book you chose to prepare, in the background.",
   },
   {
     value: "balanced",

@@ -127,7 +127,7 @@ describe("PlayerBar onOpenReader", () => {
   });
 
   it("shows the making-audio line from generation data and opens the generation panel", () => {
-    const openGeneration = vi.fn();
+    const openQueue = vi.fn();
     useReaderStore.setState({
       generation: {
         items: [{ doc_id: "d1", state: "generating", total: 10, ready: 3, fraction: 0.3 }],
@@ -141,15 +141,15 @@ describe("PlayerBar onOpenReader", () => {
     });
     act(() =>
       root.render(
-        <ShellActionsContext.Provider value={{ openGeneration }}>
+        <ShellActionsContext.Provider value={{ openQueue }}>
           <PlayerBar />
         </ShellActionsContext.Provider>,
       ),
     );
     const line = container.querySelector<HTMLButtonElement>(".player-bar-making")!;
-    expect(line.textContent).toBe("Making audio \u00b7 1 of 2 chapters");
+    expect(line.textContent).toBe("Preparing \u00b7 1 of 2 chapters");
     act(() => line.click());
-    expect(openGeneration).toHaveBeenCalledTimes(1);
+    expect(openQueue).toHaveBeenCalledTimes(1);
   });
 
   describe("long-buffering status line", () => {
@@ -188,7 +188,7 @@ describe("PlayerBar onOpenReader", () => {
   });
 
   it("makingAudioLabel falls back to a percentage without per-chapter data", () => {
-    expect(makingAudioLabel({ fraction: 0.456 } as never, undefined)).toBe("Making audio \u00b7 46%");
+    expect(makingAudioLabel({ fraction: 0.456 } as never, undefined)).toBe("Preparing \u00b7 46%");
   });
 });
 

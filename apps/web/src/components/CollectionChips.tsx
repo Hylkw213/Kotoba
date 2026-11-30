@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Document } from "../api/types";
-import { SMART_SHELVES, collectionSelection, matchesShelf, type ShelfSelection } from "../lib/collections";
+import { SMART_SHELVES, collectionSelection, matchesShelf, type ShelfContext, type ShelfSelection } from "../lib/collections";
 import { useCollectionsStore } from "../store/collections";
 import { CollectionsDialog } from "./CollectionsDialog";
 
@@ -9,10 +9,13 @@ import { CollectionsDialog } from "./CollectionsDialog";
  * are over `docs` (the library books), so they match the grid. */
 export function CollectionChips({
   docs,
+  context,
   value,
   onChange,
 }: {
   docs: Document[];
+  /** Queue and coverage, for the Prepared chip. */
+  context?: ShelfContext;
   value: ShelfSelection;
   onChange: (sel: ShelfSelection) => void;
 }) {
@@ -20,7 +23,7 @@ export function CollectionChips({
   const [managing, setManaging] = useState(false);
 
   const chip = (sel: ShelfSelection, label: string) => {
-    const count = docs.filter((d) => matchesShelf(d, sel)).length;
+    const count = docs.filter((d) => matchesShelf(d, sel, context)).length;
     return (
       <button
         key={sel ?? "all"}

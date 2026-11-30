@@ -65,16 +65,16 @@ const SKIP_TOGGLES: Array<{ field: SkipField; label: string }> = [
 /** Same cadence as GenerationPanel's own poll. */
 const GENERATION_POLL_MS = 3000;
 
-/** "Making audio · 3 of 12 chapters" from per-chapter coverage when the
+/** "Preparing · 3 of 12 chapters" from per-chapter coverage when the
  * server has reported it, else the queue item's own percentage. Only real
  * numbers: nothing is shown until one of the two exists. */
 export function makingAudioLabel(item: GenerationItem, progress: SynthesisProgress | undefined): string {
   const chapters = progress?.per_chapter.filter((c) => c.total > 0) ?? [];
   if (chapters.length > 0) {
     const done = chapters.filter((c) => c.ready >= c.total).length;
-    return `Making audio \u00b7 ${done} of ${chapters.length} chapters`;
+    return `Preparing \u00b7 ${done} of ${chapters.length} chapters`;
   }
-  return `Making audio \u00b7 ${Math.round(item.fraction * 100)}%`;
+  return `Preparing \u00b7 ${Math.round(item.fraction * 100)}%`;
 }
 
 const NO_TEXT_LABEL = "No readable text in this document";
@@ -372,7 +372,7 @@ const BufferLayers = memo(function BufferLayers({
   const sp = speed > 0 ? speed : 1;
   const memAhead = aheadSeconds(memoryRuns, currentChunkIndex, durations ?? undefined, offsetS) / sp;
   const genAhead = aheadSeconds(generatedRuns, currentChunkIndex, durations ?? undefined, offsetS) / sp;
-  const tip = `In memory: ${formatClock(memAhead)} ahead · Generated: ${formatClock(genAhead)} ahead`;
+  const tip = `In memory: ${formatClock(memAhead)} ahead · Prepared: ${formatClock(genAhead)} ahead`;
 
   const seg = (cls: string) => ([a, b]: [number, number], i: number) => (
     <div
@@ -453,7 +453,7 @@ export function PlayerBar({
   const failedReason = useAudioStore((s) => s.failedReason);
   const chunkDurationsS = useAudioStore((s) => s.chunkDurationsS);
 
-  // "Making audio" line: same data GenerationPanel shows -- the doc's entry
+  // "Preparing" line: same data GenerationPanel shows -- the doc's entry
   // in the generation queue (or the playing-but-unqueued `playing_item`),
   // plus per-chapter synthesis coverage for the chapter count.
   const docId = doc?.id ?? null;
@@ -754,7 +754,7 @@ export function PlayerBar({
       ) : makingAudio && genItem ? (
         <div className="player-bar-status state-making">
           {shell ? (
-            <button type="button" className="player-bar-making" onClick={() => shell.openGeneration()}>
+            <button type="button" className="player-bar-making" onClick={() => shell.openQueue()}>
               {makingAudioLabel(genItem, synthesisProgress)}
             </button>
           ) : (

@@ -65,7 +65,7 @@ function estimateExportMinutes(
   return Math.max(1, minutes);
 }
 
-/** "Download audiobook" modal, opened from `PlayerBar` and from `Reader`'s
+/** "Export audiobook" modal, opened from `PlayerBar` and from `Reader`'s
  * header button. Top section starts a new export
  * (`POST /api/docs/{id}/exports`), tracking progress purely from the doc's
  * SSE topic (`export.progress`/`export.done`/`export.failed`) — the initial
@@ -181,11 +181,11 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
         className="modal export-dialog export-dialog-wide"
         role="dialog"
         aria-modal="true"
-        aria-label="Download audiobook"
+        aria-label="Export audiobook"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
-          <h2>Download audiobook</h2>
+          <h2>Export audiobook</h2>
           <button className="modal-close" aria-label="Close" onClick={onClose}>
             <IconClose />
           </button>
@@ -272,7 +272,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           )}
 
           {showExportButton && estimateMinutes != null && (
-            <p className="export-estimate">About {estimateMinutes} min to generate</p>
+            <p className="export-estimate">About {estimateMinutes} min to export</p>
           )}
 
           {job && !isSettled && <p className="export-estimate">Export started — progress below</p>}
@@ -293,7 +293,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           </button>
           {!job && matchingExport && !forceNew && matchingExport.status === "done" && matchingExport.download_url ? (
             <a className="export-start" href={matchingExport.download_url} download>
-              Download
+              Export
             </a>
           ) : (
             <button
