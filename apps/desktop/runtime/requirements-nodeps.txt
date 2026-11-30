@@ -1,4 +1,4 @@
 kokoro==0.9.4 \
     --hash=sha256:a129dc6364a286bd6a92c396e9862459d3d3e45f2c15596ed5a94dcee5789efd \
     --hash=sha256:fbf633262797f8cf46fdac3315cf9cade67dc8b762c0feccf334892772fb9ac4
-    # via -r /tmp/tmp.tY4GmkMwQU/nodeps.in
+    # via -r nodeps.in

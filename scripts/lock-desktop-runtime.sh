@@ -66,20 +66,21 @@ EOF
 echo "kokoro==0.9.4" > "$work/nodeps.in"
 
 compile() {  # compile IN OUT TORCH_BACKEND
-    # --no-header keeps the output independent of the temp path, so --check
-    # can diff it; --custom-compile-command says how to regenerate.
-    uv pip compile "$1" -o "$2" --quiet --python-version 3.12 \
+    # Runs inside $work with relative names, so uv's "# via -r requirements.in"
+    # annotations don't embed the temp path; --no-header drops the header that
+    # would also carry it. That keeps the output stable for --check's diff.
+    (cd "$work" && uv pip compile "$1" -o "$2" --quiet --python-version 3.12 \
         --python-platform x86_64-manylinux_2_28 --generate-hashes \
-        --torch-backend "$3" --no-header
+        --torch-backend "$3" --no-header)
 }
 
 echo "==> resolving cpu"
-compile "$work/requirements.in" "$work/requirements-cpu.txt" cpu
+compile requirements.in requirements-cpu.txt cpu
 echo "==> resolving rocm6.4"
-compile "$work/requirements.in" "$work/requirements-rocm.txt" rocm6.4
+compile requirements.in requirements-rocm.txt rocm6.4
 echo "==> resolving kokoro (no deps)"
-uv pip compile "$work/nodeps.in" -o "$work/requirements-nodeps.txt" --quiet --python-version 3.12 \
-    --python-platform x86_64-manylinux_2_28 --generate-hashes --no-deps --no-header
+(cd "$work" && uv pip compile nodeps.in -o requirements-nodeps.txt --quiet --python-version 3.12 \
+    --python-platform x86_64-manylinux_2_28 --generate-hashes --no-deps --no-header)
 
 FILES=(requirements-cpu.txt requirements-rocm.txt requirements-nodeps.txt)
 if [ "$CHECK" -eq 1 ]; then
