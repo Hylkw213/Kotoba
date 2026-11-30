@@ -4,7 +4,7 @@ import * as api from "../api/client";
 import type { GenerationItem } from "../api/types";
 import { useReaderStore } from "../store/reader";
 import { CoverThumb } from "./CoverThumb";
-import { IconEllipsis, IconPause, IconPlay } from "./icons";
+import { IconEllipsis, IconNavSettings, IconPause, IconPlay } from "./icons";
 
 /** "12 min left", "1 h 5 min left", "less than a minute left"; null = unknown. */
 export function formatEta(seconds: number | null): string | null {
@@ -339,11 +339,14 @@ export function QueueTab({
   currentDocId,
   onSelect,
   onChooseBooks,
+  onOpenQueueSettings,
 }: {
   currentDocId: string | null;
   onSelect: (docId: string) => void;
   /** Navigate to All books; the page then asks the library to start selecting. */
   onChooseBooks?: () => void;
+  /** Open Settings on Performance, at the queue-related groups. */
+  onOpenQueueSettings?: () => void;
 }) {
   const documents = useReaderStore((s) => s.documents);
   const generation = useReaderStore((s) => s.generation);
@@ -436,7 +439,10 @@ export function QueueTab({
   // The banner shows the book being prepared; when none is, the first one up
   // next (held by a pause or Balanced mode).
   const hero = items.find((i) => i.state === "generating") ?? items[0] ?? null;
-  const upNext = items.filter((i) => i !== hero);
+  // With parallel preparing, the other books being prepared get their own
+  // list right under the banner; the rest wait in Up next.
+  const alsoPreparing = items.filter((i) => i !== hero && i.state === "generating");
+  const upNext = items.filter((i) => i !== hero && i.state !== "generating");
   const heroActive = hero?.state === "generating";
   const made = useMade(hero);
 
@@ -512,6 +518,42 @@ export function QueueTab({
         error={rowError?.id === item.doc_id ? rowError.message : null}
         trailing={<span className="dl-position">#{index + 1}</span>}
         menu={menuFor(item, index)}
+      />
+    );
+  }
+
+  function preparingRow(item: GenerationItem) {
+    const info = docInfo(item.doc_id);
+    const pct = percent(item);
+    const eta = formatEta(item.eta_s);
+    return (
+      <Row
+        key={item.doc_id}
+        docId={item.doc_id}
+        title={item.title}
+        meta={info?.author ?? ""}
+        hasCover={info?.has_cover ?? false}
+        current={item.doc_id === currentDocId}
+        onOpen={() => onSelect(item.doc_id)}
+        failedText={item.failed > 0 ? partsText(item.failed) : null}
+        onRetry={() => void run(item.doc_id, () => retry(item.doc_id))}
+        error={rowError?.id === item.doc_id ? rowError.message : null}
+        trailing={
+          <div className="dl-preparing-progress">
+            <progress
+              className="dl-progress"
+              max={100}
+              value={pct}
+              aria-label={`Preparing progress for ${item.title}`}
+              aria-valuetext={`${pct} percent${eta ? `, ${eta}` : ""}`}
+            />
+            <div className="dl-preparing-stats">
+              <span className="dl-preparing-pct">{pct}%</span>
+              {eta && <span className="dl-preparing-eta">{eta}</span>}
+            </div>
+          </div>
+        }
+        menu={menuFor(item, items.indexOf(item))}
       />
     );
   }
@@ -627,6 +669,7 @@ export function QueueTab({
             </div>
           )}
         </div>
+        {cog("dl-cog dl-hero-cog")}
         <div className="dl-hero-actions">
           {menuFor(item, items.indexOf(item))}
           <button
@@ -643,6 +686,19 @@ export function QueueTab({
     );
   }
 
+  const cog = (className: string) =>
+    onOpenQueueSettings ? (
+      <button
+        type="button"
+        className={className}
+        aria-label="Queue settings"
+        title="Queue settings"
+        onClick={onOpenQueueSettings}
+      >
+        <IconNavSettings />
+      </button>
+    ) : null;
+
   const loaded = generation != null;
   const nothing = loaded && items.length === 0;
 
@@ -656,6 +712,7 @@ export function QueueTab({
           <button type="button" className="dl-ghost" onClick={chooseBooks}>
             Choose books
           </button>
+          {!hero && cog("dl-cog")}
         </div>
       </div>
 
@@ -666,6 +723,13 @@ export function QueueTab({
       {!loaded && <p className="library-tab-message">Loading…</p>}
 
       {hero && banner(hero)}
+
+      {alsoPreparing.length > 0 && (
+        <section className="dl-section" aria-label="Preparing">
+          <SectionHeader title="Preparing" count={alsoPreparing.length} />
+          <ul className="dl-list">{alsoPreparing.map(preparingRow)}</ul>
+        </section>
+      )}
 
       {busy && (
         <section className="dl-section" aria-label="Up next">

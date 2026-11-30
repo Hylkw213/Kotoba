@@ -545,6 +545,10 @@ export interface Settings {
    * Defaults 15 / 30. */
   skip_back_s?: number;
   skip_forward_s?: number;
+  /** GLOBAL: how many books the desktop app prepares at once (1-4, default
+   * 1). It is the number of engine processes, so it applies at the next
+   * launch, and only on a GPU. */
+  parallel_prepare?: number;
 }
 
 export interface SettingsUpdate {
@@ -562,6 +566,7 @@ export interface SettingsUpdate {
   auto_rewind?: boolean | null;
   skip_back_s?: number | null;
   skip_forward_s?: number | null;
+  parallel_prepare?: number | null;
   /** Omit (or `undefined`) to leave unchanged; `""` clears it to `null`;
    * a non-empty string is validated server-side (see `Settings.
    * library_folder_path` above). */

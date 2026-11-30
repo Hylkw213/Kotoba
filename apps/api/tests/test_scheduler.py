@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import time
 import json
+import pytest
 
 from app.config import EngineConfig, get_docs_dir
 from app.db import open_db
@@ -3557,6 +3558,50 @@ async def test_scheduler_start_restores_persisted_downloads_paused(data_dir, tmp
         assert sched.downloads_paused is False
         await sched.start()
         assert sched.downloads_paused is True
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+@pytest.mark.parametrize("gate", ["paused", "vram_pressure", "downloads_paused"])
+async def test_background_instances_stay_idle_while_gated_then_claim_distinct_books(data_dir, tmp_path, gate):
+    """Parallel prepare sanity: with a pool of 3 in "full" mode, "paused",
+    vram_pressure and downloads_paused each keep every background instance
+    (and the reserved one) from claiming a queued book; lifting the gate
+    makes the two background instances claim two DIFFERENT books."""
+    chunks_a = [make_chunk(i, block_id="a", text="Hello there friend") for i in range(2)]
+    chunks_b = [make_chunk(i, block_id="b", text="Hello there friend") for i in range(2)]
+    write_doc_files("doc-a", chunks_a)
+    write_doc_files("doc-b", chunks_b)
+    r0 = FakeEngine("kokoro", "http://kokoro-0.test", coresident=True)
+    r1 = FakeEngine("kokoro", "http://kokoro-1.test", coresident=True)
+    r2 = FakeEngine("kokoro", "http://kokoro-2.test", coresident=True)
+    db, bus, mgr, sched = await make_pool_scheduler(tmp_path, [r0, r1, r2])
+    try:
+        await insert_doc(db, "doc-a", "kokoro", "v1", queue_position=0)
+        await insert_doc(db, "doc-b", "kokoro", "v1", queue_position=1)
+        await sched.start()
+        if gate == "paused":
+            mgr.gpu_mode = "paused"  # plain attribute: no await between start() and the gate
+        elif gate == "vram_pressure":
+            mgr.vram_pressure = True
+        else:
+            sched.set_downloads_paused(True)
+        await asyncio.sleep(0.4)
+        assert sched._claimed_docs == {}
+        assert r0.synth_calls == r1.synth_calls == r2.synth_calls == []
+
+        if gate == "paused":
+            mgr.gpu_mode = "full"
+        elif gate == "vram_pressure":
+            mgr.vram_pressure = False
+        else:
+            sched.set_downloads_paused(False)
+        sched.wake_all_engines()
+
+        assert await _wait_until(lambda: len(set(sched._claimed_docs.values())) == 2, timeout=10.0)
+        assert set(sched._claimed_docs) == {"doc-a", "doc-b"}
     finally:
         await sched.stop()
         await mgr.stop()

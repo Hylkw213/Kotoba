@@ -1,7 +1,7 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { detect, permissionHelp } = require("../src/gpu");
+const { detect, engineCount, permissionHelp } = require("../src/gpu");
 
 // A host described as data: which paths exist and which this user can open.
 function host({ exists = [], access = [], renderNodes = ["/dev/dri/renderD128"] } = {}) {
@@ -55,4 +55,13 @@ test("gpu: unknown KOTOBA_FLAVOR value is ignored", () => {
 
 test("gpu: permissionHelp names both groups", () => {
   assert.match(permissionHelp().command, /usermod -aG render,video/);
+});
+
+test("gpu: engineCount -- the requested number on rocm (clamped 1-4), always 1 on cpu", () => {
+  assert.equal(engineCount({ flavor: "rocm", requested: 3 }), 3);
+  assert.equal(engineCount({ flavor: "rocm", requested: 9 }), 4);
+  assert.equal(engineCount({ flavor: "rocm", requested: 0 }), 1);
+  assert.equal(engineCount({ flavor: "rocm", requested: undefined }), 1);
+  assert.equal(engineCount({ flavor: "cpu", requested: 4 }), 1);
+  assert.equal(engineCount({ flavor: "rocm-no-access", requested: 4 }), 1);
 });

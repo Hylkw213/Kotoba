@@ -246,6 +246,9 @@ class Settings(BaseModel):
     # lookahead); the queue itself is untouched. Also settable through
     # `PUT /api/generation/paused`.
     downloads_paused: bool = False
+    # GLOBAL: how many books to prepare at once (= engine processes the
+    # desktop app starts; applied at the next launch, GPU flavor only).
+    parallel_prepare: int = Field(default=1, ge=1, le=4)
 
 
 class SettingsUpdate(BaseModel):
@@ -279,6 +282,7 @@ class SettingsUpdate(BaseModel):
     skip_back_s: SkipInterval | None = None
     skip_forward_s: SkipInterval | None = None
     downloads_paused: bool | None = None
+    parallel_prepare: int | None = Field(default=None, ge=1, le=4)
 
 
 class PositionUpdate(BaseModel):

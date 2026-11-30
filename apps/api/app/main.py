@@ -27,7 +27,7 @@ from app.db import open_db
 from app.routers import audio, bookmarks, collections, documents, engines, events, exports, library, phone, settings, stats, storage
 from app.routers import generation as generation_router
 from app.security import LocalGuardMiddleware, warn_if_no_token
-from app.services import audio_retention, body_start, book_details, extraction, generation, library_sync, trash
+from app.services import audio_retention, body_start, book_details, extraction, generation, launch_settings, library_sync, trash
 from app.services import shutdown as shutdown_state
 from app.services import export as export_service
 from app.services.engines import EngineManager
@@ -122,6 +122,8 @@ async def lifespan(app: FastAPI):
     await reclassify_stale_degraded_chunks(app.state.db)
 
     extraction.init_pool()
+
+    await launch_settings.mirror_from_db(app.state.db)
 
     app.state.engines = EngineManager(app.state.bus, load_engine_configs())
     await app.state.engines.start()

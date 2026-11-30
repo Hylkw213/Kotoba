@@ -296,7 +296,10 @@ CREATE TABLE IF NOT EXISTS settings (
     -- GLOBAL: 1 = "Pause all downloads": queued ("full" audio mode) books
     -- are not synthesized; the playing book still is. See db.py's
     -- SCHEMA_VERSION 29 migration and QueueSelector.downloads_paused.
-    downloads_paused INTEGER NOT NULL DEFAULT 0
+    downloads_paused INTEGER NOT NULL DEFAULT 0,
+    -- GLOBAL: "Prepare up to N books at once" (1-4): how many engine
+    -- processes the desktop app starts (needs a restart). SCHEMA_VERSION 31.
+    parallel_prepare INTEGER NOT NULL DEFAULT 1
 );
 
 INSERT OR IGNORE INTO settings (id) VALUES (1);

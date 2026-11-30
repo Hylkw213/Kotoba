@@ -24,7 +24,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from app import config
 from app.models import Settings, SettingsUpdate, normalize_gpu_mode
-from app.services import generation, library_scan
+from app.services import generation, launch_settings, library_scan
 from app.services.events import GLOBAL_TOPIC
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
@@ -51,6 +51,7 @@ def _row_to_settings(row: aiosqlite.Row) -> Settings:
         skip_back_s=row["skip_back_s"],
         skip_forward_s=row["skip_forward_s"],
         downloads_paused=bool(row["downloads_paused"]),
+        parallel_prepare=row["parallel_prepare"],
     )
 
 
@@ -123,6 +124,7 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         "skip_back_s",
         "skip_forward_s",
         "downloads_paused",
+        "parallel_prepare",
     ):
         value = getattr(update, name)
         if value is not None:
@@ -195,4 +197,6 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         await generation.refresh_and_publish(request.app)
 
     row = await _fetch_row(db)
+    if update.parallel_prepare is not None:
+        launch_settings.write(row["parallel_prepare"])
     return _row_to_settings(row)

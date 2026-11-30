@@ -239,3 +239,50 @@ test("procs: down gives up waiting after SIGKILL when a process never exits", as
   await procs.down(10, 20);
   assert.deepEqual(kills.map(([, s]) => s), ["SIGTERM", "SIGTERM", "SIGKILL", "SIGKILL"]);
 });
+
+test("procs: parallel engines -- one process and socket each, api gets the socket list", async () => {
+  const socks = ["/r/engine.sock", "/r/engine-2.sock", "/r/engine-3.sock"];
+  const specs = processSpecs({ python: "/py", apiSock: "/r/api.sock", engineSocks: socks, pythonPath: "/s", flavor: "rocm", dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h", token: "tok" });
+  assert.deepEqual(specs.map((s) => s.name), ["engine", "engine-2", "engine-3", "api"]);
+  assert.deepEqual(specs.slice(0, 3).map((s) => s.env.ENGINE_UDS), socks);
+  for (const s of specs.slice(0, 3)) {
+    assert.equal(s.env.ENGINE_TOKEN, "tok");
+    assert.equal(s.env.ENGINE_DEVICE, "cuda");
+  }
+  const api = specs[3];
+  assert.equal(api.env.ENGINE_UDS_KOKORO, socks.join(","));
+  assert.equal(api.env.ENGINE_UDS, socks[0]);
+  assert.equal(api.env.ENGINE_URL_KOKORO, "http://kotoba");
+
+  // up/down handle all of them: spawn 4, signal 4, remove every socket.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kotoba-procs-test-"));
+  const all = ["api.sock", "engine.sock", "engine-2.sock", "engine-3.sock", "engine-4.sock"].map((n) => path.join(dir, n));
+  const children = [];
+  const kills = [];
+  const procs = createProcs({
+    specs,
+    venvDir: "/v",
+    logDir: path.join(dir, "logs"),
+    pidFile: path.join(dir, "pids.json"),
+    spawn: () => {
+      const c = fakeChild();
+      children.push(c);
+      return c;
+    },
+    kill: (pid, sig) => {
+      kills.push([pid, sig]);
+      const hit = children.find((c) => c.pid === -pid);
+      if (hit) setImmediate(() => hit.exit(null, sig));
+    },
+    apiSock: all[0],
+    engineSocks: all.slice(1),
+  });
+  for (const f of all) fs.writeFileSync(f, "");
+  procs.up();
+  assert.equal(children.length, 4);
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(dir, "pids.json"), "utf8"))).sort(), ["api", "engine", "engine-2", "engine-3"]);
+  assert.ok(all.every((f) => !fs.existsSync(f)), "stale sockets of every possible engine are removed");
+  await procs.down(1000);
+  assert.equal(kills.length, 4);
+  assert.ok(kills.every(([, sig]) => sig === "SIGTERM"));
+});

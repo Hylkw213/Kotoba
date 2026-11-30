@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { resolvePaths, baseDir, logDir, ensureSocketDir, MAX_SOCKET_PATH_BYTES, linkDevSource, firstNotOwned, PYTHON_PACKAGES } = require("../src/paths");
+const { resolvePaths, baseDir, logDir, ensureSocketDir, MAX_SOCKET_PATH_BYTES, linkDevSource, firstNotOwned, PYTHON_PACKAGES, readParallelPrepare } = require("../src/paths");
 
 // Uses a real temp dir (not a mocked fs) -- resolvePaths' job is exactly
 // "create these real directories", so faking fs would test nothing.
@@ -116,4 +116,24 @@ test("paths: baseDir/logDir honour XDG_DATA_HOME, else the home default", () => 
   assert.equal(baseDir({ env: {}, homeDir: "/h" }), path.join("/h", ".local", "share", "kotoba"));
   assert.equal(baseDir({ env: { XDG_DATA_HOME: "/x" }, homeDir: "/h" }), "/x/kotoba");
   assert.equal(logDir({ env: { XDG_DATA_HOME: "/x" }, homeDir: "/h" }), "/x/kotoba/logs");
+});
+
+test("paths: engineSocks lists every possible engine socket and all fit the length limit", () => {
+  const r = resolvePaths({ env: { XDG_RUNTIME_DIR: tmpHome() }, homeDir: tmpHome(), resourcesDir: "/x" });
+  assert.deepEqual(r.engineSocks.map((p) => path.basename(p)), ["engine.sock", "engine-2.sock", "engine-3.sock", "engine-4.sock"]);
+  assert.equal(r.engineSocks[0], r.engineSock);
+});
+
+test("paths: readParallelPrepare reads launch.json, clamped, defaulting to 1", () => {
+  const dir = tmpHome();
+  assert.equal(readParallelPrepare(dir), 1); // missing
+  const write = (v) => fs.writeFileSync(path.join(dir, "launch.json"), v);
+  write('{"parallel_prepare": 3}');
+  assert.equal(readParallelPrepare(dir), 3);
+  write('{"parallel_prepare": 99}');
+  assert.equal(readParallelPrepare(dir), 4);
+  write("not json");
+  assert.equal(readParallelPrepare(dir), 1);
+  write('{"parallel_prepare": "x"}');
+  assert.equal(readParallelPrepare(dir), 1);
 });

@@ -227,6 +227,9 @@ class EngineInstance:
     # `None` until the first refresh, same "fill on demand" convention as
     # the rest of this module.
     cache: dict[str, Any] | None = None
+    # This replica's own unix socket (`ENGINE_UDS_<ID>`), or None to use
+    # the manager's shared client.
+    uds: str | None = None
 
     @property
     def instance_id(self) -> str:
@@ -294,6 +297,7 @@ class EngineManager:
         self.configs: dict[str, EngineConfig] = {c.id: c for c in configs}
         engine_token = get_engine_token()
         engine_uds = get_engine_uds()
+        self._shared_transport = transport  # only ever a test-injected one
         if transport is None and engine_uds:
             # Desktop app (ADR 0030): the engine listens on a unix socket,
             # not a TCP port. The URL's host is ignored by the transport
@@ -304,6 +308,10 @@ class EngineManager:
             transport=transport,
             headers={"Authorization": f"Bearer {engine_token}"} if engine_token else None,
         )
+        # Injected (test) transports serve every instance; otherwise an
+        # instance with its own `uds` gets a lazily-built client (`_http`).
+        self._uds_clients: dict[str, httpx.AsyncClient] = {}
+        self._engine_token = engine_token
         self._lock = asyncio.Lock()  # arbitration lock (acquire/unload serialized)
         # Best-known "VRAM this REPLICA will use once loaded" -- seeded (by
         # `_pool()`, called just below) from its engine's `EngineConfig.
@@ -385,6 +393,21 @@ class EngineManager:
         # bookkeeping. Keyed by instance_id, same convention as above.
         self._inflight_synth: dict[str, int] = {}
 
+    def _http(self, instance: EngineInstance | None) -> httpx.AsyncClient:
+        """The client for `instance`: its own unix-socket client when it has
+        a `uds` (and no test transport is injected), else the shared one."""
+        if instance is None or not instance.uds or self._shared_transport is not None:
+            return self._client
+        client = self._uds_clients.get(instance.uds)
+        if client is None:
+            client = httpx.AsyncClient(
+                timeout=httpx.Timeout(10.0),
+                transport=httpx.AsyncHTTPTransport(uds=instance.uds),
+                headers={"Authorization": f"Bearer {self._engine_token}"} if self._engine_token else None,
+            )
+            self._uds_clients[instance.uds] = client
+        return client
+
     # -- replica pools (see the module docstring) ---------------------------
 
     def _pool(self, cfg: EngineConfig) -> list[EngineInstance]:
@@ -406,9 +429,10 @@ class EngineManager:
         filling the status cache on demand rather than requiring `start()`
         to have run first."""
         urls = [cfg.url, *cfg.replica_urls]
+        udss = [cfg.uds_paths[i] if i < len(cfg.uds_paths) else None for i in range(len(urls))]
         pool = self._instances.get(cfg.id)
-        if pool is None or [inst.url for inst in pool] != urls:
-            pool = [EngineInstance(engine_id=cfg.id, index=i, url=u) for i, u in enumerate(urls)]
+        if pool is None or [(inst.url, inst.uds) for inst in pool] != list(zip(urls, udss)):
+            pool = [EngineInstance(engine_id=cfg.id, index=i, url=u, uds=udss[i]) for i, u in enumerate(urls)]
             self._instances[cfg.id] = pool
             # Only seed an explicit `expected_vram_mb` (mirrors the
             # pre-pools `__init__`'s `{c.id: ... for c in configs if
@@ -864,6 +888,11 @@ class EngineManager:
             await asyncio.wait_for(self._client.aclose(), timeout=5.0)
         except (asyncio.TimeoutError, Exception):
             pass
+        for client in self._uds_clients.values():
+            try:
+                await asyncio.wait_for(client.aclose(), timeout=5.0)
+            except (asyncio.TimeoutError, Exception):
+                pass
 
     # -- GPU-sharing mode ------------------------------------------------
 
@@ -952,10 +981,11 @@ class EngineManager:
             default_voice=cfg.default_voice,
         )
         try:
+            http = self._http(instance)
             health_r, info_r, voices_r = await asyncio.gather(
-                self._client.get(f"{instance.url}/health"),
-                self._client.get(f"{instance.url}/info"),
-                self._client.get(f"{instance.url}/voices"),
+                http.get(f"{instance.url}/health"),
+                http.get(f"{instance.url}/info"),
+                http.get(f"{instance.url}/voices"),
             )
             health_r.raise_for_status()
             info_r.raise_for_status()
@@ -1158,8 +1188,9 @@ class EngineManager:
         router passes error statuses through); raises `httpx.HTTPError`
         only if the engine is unreachable."""
         cfg = self.configs[engine_id]
-        url = self._primary(cfg).url
-        r = await self._client.request(
+        primary = self._primary(cfg)
+        url = primary.url
+        r = await self._http(primary).request(
             method, f"{url}{path}", json=json, timeout=httpx.Timeout(120.0)
         )
         await self._refresh(cfg)
@@ -1304,7 +1335,7 @@ class EngineManager:
         self, instance: EngineInstance, cfg: EngineConfig, timeout: float = UNLOAD_TIMEOUT_S
     ) -> None:
         try:
-            await self._client.post(f"{instance.url}/unload")
+            await self._http(instance).post(f"{instance.url}/unload")
         except httpx.HTTPError as exc:
             logger.warning("unload request to %s failed: %s", instance.instance_id, exc)
             return
@@ -1320,7 +1351,7 @@ class EngineManager:
         self, instance: EngineInstance, cfg: EngineConfig, timeout: float = LOAD_TIMEOUT_S
     ) -> None:
         try:
-            await self._client.post(f"{instance.url}/load")
+            await self._http(instance).post(f"{instance.url}/load")
         except httpx.HTTPError as exc:
             raise EngineUnreachableError(
                 f"could not reach engine {cfg.id!r} ({instance.instance_id}) to load it: {exc}"
@@ -1391,7 +1422,7 @@ class EngineManager:
         cfg = self.configs.get(engine_id)
         if cfg is None:
             raise KeyError(f"unknown engine {engine_id!r}")
-        return await self._synthesize_at(cfg.url, engine_id, text, voice, speed, seed)
+        return await self._synthesize_at(self._primary(cfg), engine_id, text, voice, speed, seed)
 
     async def synthesize_instance(
         self,
@@ -1407,10 +1438,10 @@ class EngineManager:
         engine id to replica 0. `Scheduler._run_job` (M12 Phase 2) is the
         first real caller."""
         _cfg, instance = self._resolve_instance(instance_id)
-        return await self._synthesize_at(instance.url, instance_id, text, voice, speed, seed)
+        return await self._synthesize_at(instance, instance_id, text, voice, speed, seed)
 
     async def _synthesize_at(
-        self, url: str, instance_id: str, text: str, voice: str, speed: float, seed: int | None
+        self, instance: EngineInstance, instance_id: str, text: str, voice: str, speed: float, seed: int | None
     ) -> SynthesizeResponse:
         """Shared retry/in-flight-tracking body behind `synthesize()`/
         `synthesize_instance()` — byte-for-byte the pre-pools `synthesize`,
@@ -1431,8 +1462,8 @@ class EngineManager:
             last_exc: Exception | None = None
             for attempt in range(SYNTH_RETRIES):
                 try:
-                    r = await self._client.post(
-                        f"{url}/synthesize", json=payload, timeout=httpx.Timeout(1800.0)
+                    r = await self._http(instance).post(
+                        f"{instance.url}/synthesize", json=payload, timeout=httpx.Timeout(1800.0)
                     )
                     if r.status_code == 503:
                         last_exc = EngineUnreachableError(f"engine {instance_id!r} busy/loading: {r.text}")

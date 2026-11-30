@@ -166,3 +166,43 @@ async def test_engine_manager_uses_uds_transport_when_engine_uds_set(monkeypatch
     mgr = EngineManager(EventBus(), cfg)
     assert mgr._client._transport._pool._uds is None
     await mgr._client.aclose()
+
+
+# -- per-replica unix sockets (desktop parallel prepare) ---------------------
+
+
+def test_engine_uds_env_sizes_pool_and_maps_sockets_one_to_one(monkeypatch):
+    from app.config import load_engine_configs
+
+    monkeypatch.setenv("ENGINE_URL_KOKORO", "http://kotoba")
+    monkeypatch.setenv("ENGINE_UDS_KOKORO", "/r/engine.sock, /r/engine-2.sock,/r/engine-3.sock")
+    kokoro = next(c for c in load_engine_configs() if c.id == "kokoro")
+    assert kokoro.uds_paths == ["/r/engine.sock", "/r/engine-2.sock", "/r/engine-3.sock"]
+    assert [kokoro.url, *kokoro.replica_urls] == ["http://kotoba"] * 3
+
+    monkeypatch.delenv("ENGINE_UDS_KOKORO")
+    kokoro = next(c for c in load_engine_configs() if c.id == "kokoro")
+    assert kokoro.uds_paths == []
+
+
+async def test_each_pool_instance_uses_its_own_socket_transport(monkeypatch):
+    from app.config import EngineConfig
+    from app.services.engines import EngineManager
+    from app.services.events import EventBus
+
+    monkeypatch.setenv("ENGINE_UDS", "/tmp/kotoba-test-engine.sock")
+    cfg = EngineConfig(
+        id="kokoro", display_name="K", url="http://kotoba", replica_urls=["http://kotoba"],
+        uds_paths=["/tmp/kotoba-test-engine.sock", "/tmp/kotoba-test-engine-2.sock"],
+    )
+    mgr = EngineManager(EventBus(), [cfg])
+    try:
+        pool = mgr._pool(cfg)
+        assert [i.instance_id for i in pool] == ["kokoro", "kokoro#1"]
+        c0, c1 = mgr._http(pool[0]), mgr._http(pool[1])
+        assert c0 is not c1
+        assert c0._transport._pool._uds == "/tmp/kotoba-test-engine.sock"
+        assert c1._transport._pool._uds == "/tmp/kotoba-test-engine-2.sock"
+        assert mgr._http(pool[1]) is c1  # cached per socket
+    finally:
+        await mgr.stop()

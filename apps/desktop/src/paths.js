@@ -33,7 +33,11 @@ const PYTHON_PACKAGES = {
 // extraResources); in dev it's ignored in favour of `repoDir`.
 // Linux's sockaddr_un.sun_path holds 108 bytes including the trailing NUL.
 const MAX_SOCKET_PATH_BYTES = 107;
-const SOCKET_NAMES = ["api.sock", "engine.sock"];
+// Parallel prepare starts up to MAX_PARALLEL engine processes, each on its
+// own socket (engine.sock, engine-2.sock, ...).
+const MAX_PARALLEL = 4;
+const ENGINE_SOCKET_NAMES = Array.from({ length: MAX_PARALLEL }, (_, i) => (i === 0 ? "engine.sock" : `engine-${i + 1}.sock`));
+const SOCKET_NAMES = ["api.sock", ...ENGINE_SOCKET_NAMES];
 
 // Directory for the api's and engine's unix sockets (ADR 0030), created
 // 0700 so the kernel keeps every other user out. $XDG_RUNTIME_DIR/kotoba
@@ -58,6 +62,18 @@ function ensureSocketDir({ env, base, uid = process.getuid(), tmpDir = "/tmp" })
   }
   fs.chmodSync(fallback, 0o700);
   return fallback;
+}
+
+// The api mirrors settings it needs before it runs to <dataDir>/launch.json
+// (apps/api/app/services/launch_settings.py). Returns the requested number
+// of parallel books, 1 when the file is missing or unreadable.
+function readParallelPrepare(dataDir) {
+  try {
+    const n = Number(JSON.parse(fs.readFileSync(path.join(dataDir, "launch.json"), "utf8")).parallel_prepare);
+    return Number.isInteger(n) ? Math.min(Math.max(n, 1), MAX_PARALLEL) : 1;
+  } catch {
+    return 1;
+  }
 }
 
 function baseDir({ env, homeDir }) {
@@ -86,6 +102,8 @@ function resolvePaths({ env, homeDir, resourcesDir, dev = false, repoDir, uid, t
     socketDir,
     apiSock: path.join(socketDir, "api.sock"),
     engineSock: path.join(socketDir, "engine.sock"),
+    // Every possible engine socket (for cleanup); the first N are used.
+    engineSocks: ENGINE_SOCKET_NAMES.map((n) => path.join(socketDir, n)),
     dataDir,
     modelsDir,
     runtimeDir,
@@ -143,4 +161,4 @@ function firstNotOwned(dirs, uid) {
   return null;
 }
 
-module.exports = { baseDir, logDir, coverCacheDir, ensureSocketDir, MAX_SOCKET_PATH_BYTES, resolvePaths, linkDevSource, firstNotOwned, PYTHON_PACKAGES };
+module.exports = { MAX_PARALLEL, ENGINE_SOCKET_NAMES, readParallelPrepare, baseDir, logDir, coverCacheDir, ensureSocketDir, MAX_SOCKET_PATH_BYTES, resolvePaths, linkDevSource, firstNotOwned, PYTHON_PACKAGES };

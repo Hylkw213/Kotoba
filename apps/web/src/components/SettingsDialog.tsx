@@ -130,9 +130,9 @@ function SettingItem({
   );
 }
 
-function SettingsGroup({ title, children }: { title?: string; children: React.ReactNode }) {
+function SettingsGroup({ title, id, children }: { title?: string; id?: string; children: React.ReactNode }) {
   return (
-    <section className="settings-group">
+    <section className="settings-group" id={id}>
       {title && <h4 className="settings-group-title">{title}</h4>}
       <div className="settings-group-body">{children}</div>
     </section>
@@ -190,8 +190,14 @@ interface SettingsDraft {
 export function SettingsDialog({
   onClose,
   onOpenBook,
+  initialCategory,
+  scrollTo,
 }: {
   onClose: () => void;
+  /** Open on this category instead of the last-used one. */
+  initialCategory?: CategoryId;
+  /** Element id to scroll into view once the category has rendered. */
+  scrollTo?: string;
   /** A book title clicked in the stats pane: close Settings and open it. */
   onOpenBook?: (docId: string) => void;
 }) {
@@ -209,11 +215,19 @@ export function SettingsDialog({
   const [storageSaving, setStorageSaving] = useState(false);
   const [storageError, setStorageError] = useState<string | null>(null);
   const [retentionDraft, setRetentionDraft] = useState<string | null>(null);
-  const [category, setCategoryState] = useState<CategoryId>(lastCategory);
+  const [category, setCategoryState] = useState<CategoryId>(initialCategory ?? lastCategory);
   function setCategory(id: CategoryId): void {
     lastCategory = id;
     setCategoryState(id);
   }
+
+  useEffect(() => {
+    if (initialCategory && scrollTo && settings) {
+      document.getElementById(scrollTo)?.scrollIntoView?.({ block: "start" });
+    }
+    // Once, when the settings first load (the group isn't rendered before).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [!!settings]);
 
   // Global "skip photo credits" applies immediately (like the GPU mode):
   // it isn't a new-document default, so it bypasses the Save button.
@@ -238,6 +252,8 @@ export function SettingsDialog({
   // brief; `vram_reserve_mb` is a second live switch, same shape as
   // `gpu_mode`'s own saving/error state above, with its own local draft so
   // typing doesn't fight the poll's periodic `settings` refresh.
+  const [parallelSaving, setParallelSaving] = useState(false);
+  const [parallelError, setParallelError] = useState<string | null>(null);
   const [gpuStatus, setGpuStatus] = useState<GpuStatus | null>(null);
   const [reserveDraft, setReserveDraft] = useState<number | null>(null);
   const [reserveSaving, setReserveSaving] = useState(false);
@@ -408,6 +424,19 @@ export function SettingsDialog({
       setCreditsError(String(err));
     } finally {
       setCreditsSaving(false);
+    }
+  }
+
+  async function handleParallelChange(value: number): Promise<void> {
+    if (parallelSaving) return;
+    setParallelSaving(true);
+    setParallelError(null);
+    try {
+      await saveSettings({ parallel_prepare: value });
+    } catch (err) {
+      setParallelError(String(err));
+    } finally {
+      setParallelSaving(false);
     }
   }
 
@@ -593,6 +622,39 @@ export function SettingsDialog({
                   </div>
                 )}
 
+                    </SettingsGroup>
+                    <SettingsGroup title="Preparing books" id="settings-preparing-books">
+                      {(() => {
+                        const canParallel = settings.gpu_mode === "full" && gpuStatus?.available === true;
+                        return (
+                          <>
+                            <SettingItem
+                              label="Prepare up to"
+                              description={
+                                canParallel
+                                  ? "Each extra book uses more video memory. Takes effect after restarting Kotoba."
+                                  : "Needs Full GPU mode on a computer with a supported graphics card. Takes effect after restarting Kotoba."
+                              }
+                              htmlFor="settings-parallel-prepare"
+                            >
+                              <select
+                                id="settings-parallel-prepare"
+                                className="settings-speed-select"
+                                value={settings.parallel_prepare ?? 1}
+                                disabled={!canParallel || parallelSaving}
+                                onChange={(e) => void handleParallelChange(Number(e.target.value))}
+                              >
+                                {[1, 2, 3, 4].map((n) => (
+                                  <option key={n} value={n}>
+                                    {n === 1 ? "1 book at a time" : `${n} books at once`}
+                                  </option>
+                                ))}
+                              </select>
+                            </SettingItem>
+                            {parallelError && <div className="settings-error">{parallelError}</div>}
+                          </>
+                        );
+                      })()}
                     </SettingsGroup>
                     <SettingsGroup title="Video memory">
                   <SettingItem

@@ -161,6 +161,55 @@ describe("QueueTab", () => {
     expect(container.textContent).not.toContain("Needs attention");
   });
 
+  it("lists the other books being prepared under the banner, each with its own progress", async () => {
+    setGen(
+      gen([
+        item({ doc_id: "g1", title: "First", position: 0, state: "generating", fraction: 0.5, eta_s: 600, ready: 50, total: 100 }),
+        item({ doc_id: "g2", title: "Second", position: 1, state: "generating", fraction: 0.25, eta_s: 1800, ready: 25, total: 100 }),
+        item({ doc_id: "g3", title: "Third", position: 2, state: "generating", fraction: 0.1, eta_s: null, ready: 10, total: 100 }),
+        item({ doc_id: "w1", title: "Waiting", position: 3 }),
+      ]),
+    );
+    await mount();
+    expect(container.querySelector(".dl-hero")!.getAttribute("data-doc-id")).toBe("g1");
+    expect(sections()).toEqual(["Preparing 2", "Up next 1"]);
+    const preparing = container.querySelector('section[aria-label="Preparing"]')!;
+    const rows = [...preparing.querySelectorAll(".dl-row")];
+    expect(rows.map((r) => r.querySelector(".dl-title")!.textContent)).toEqual(["Second", "Third"]);
+    expect(rows[0].querySelector("progress")!.getAttribute("value")).toBe("25");
+    expect(rows[0].textContent).toContain("25%");
+    expect(rows[0].textContent).toContain("30 min left");
+    expect(rows[1].textContent).toContain("10%");
+    expect(rows[1].textContent).not.toContain("left");
+    const upNext = container.querySelector('section[aria-label="Up next"]')!;
+    expect([...upNext.querySelectorAll(".dl-title")].map((e) => e.textContent)).toEqual(["Waiting"]);
+  });
+
+  it("has no Preparing list when only one book is being prepared", async () => {
+    setGen(gen([item({ doc_id: "g1", state: "generating" }), item({ doc_id: "w1", title: "W" })]));
+    await mount();
+    expect(container.querySelector('section[aria-label="Preparing"]')).toBeNull();
+  });
+
+  it("the cog opens queue settings, on the banner or (empty queue) in the toolbar", async () => {
+    const open = vi.fn();
+    const mountWith = async () => {
+      await act(async () => {
+        root.render(<QueueTab currentDocId={null} onSelect={onSelect} onChooseBooks={onChooseBooks} onOpenQueueSettings={open} />);
+      });
+    };
+    setGen(gen([item({ doc_id: "g1", state: "generating" })]));
+    await mountWith();
+    const inHero = container.querySelector<HTMLButtonElement>('.dl-hero [aria-label="Queue settings"]')!;
+    await act(async () => inHero.click());
+    expect(open).toHaveBeenCalledTimes(1);
+    setGen(gen([]));
+    await mountWith();
+    expect(container.querySelector(".dl-hero")).toBeNull();
+    await act(async () => container.querySelector<HTMLButtonElement>('.dl-toolbar [aria-label="Queue settings"]')!.click());
+    expect(open).toHaveBeenCalledTimes(2);
+  });
+
   it("derives prepared audio length and speed from the chunk durations", async () => {
     h.durations.mockResolvedValue({ base_speed: 1, durations: [60, 60, 60, null, null] });
     setGen(

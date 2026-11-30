@@ -134,6 +134,11 @@ class EngineConfig(BaseModel):
     # replicated (everything except Kokoro today) -- `EngineManager` treats
     # that identically to "a pool of size 1", not as a special case.
     replica_urls: list[str] = Field(default_factory=list)
+    # Per-replica unix socket paths (desktop app, ADR 0030 + parallel
+    # prepare), index-aligned with `[url, *replica_urls]`; from the
+    # `ENGINE_UDS_<ID>` env override. Empty means every replica uses the
+    # global `ENGINE_UDS` transport (or plain TCP).
+    uds_paths: list[str] = Field(default_factory=list)
 
 
 def load_engine_configs(path: Path = ENGINES_CONFIG_PATH) -> list[EngineConfig]:
@@ -160,10 +165,17 @@ def load_engine_configs(path: Path = ENGINES_CONFIG_PATH) -> list[EngineConfig]:
       than the narrower ("just move replica 0"). Comma-separated, blank
       entries ignored, matching this file's existing one-var-per-value env
       convention rather than inventing a nested/JSON shape for one field.
+    - `ENGINE_UDS_<ID>` (e.g. `ENGINE_UDS_KOKORO=/run/k/engine.sock,
+      /run/k/engine-2.sock`): one unix socket per pool member, in order
+      (desktop app's parallel prepare). Sizes the pool to the list (every
+      member reuses `cfg.url`, whose host is only the `Host` header) and
+      gives each `EngineInstance` its own transport; replaces any
+      replica URLs. Unset keeps the single global `ENGINE_UDS` behavior.
     """
     data = yaml.safe_load(path.read_text())
     configs = [EngineConfig(**e) for e in data.get("engines", [])]
     for cfg in configs:
+        uds_override = os.environ.get(f"ENGINE_UDS_{cfg.id.upper()}")
         urls_override = os.environ.get(f"ENGINE_URLS_{cfg.id.upper()}")
         if urls_override:
             urls = [u.strip() for u in urls_override.split(",") if u.strip()]
@@ -174,6 +186,13 @@ def load_engine_configs(path: Path = ENGINES_CONFIG_PATH) -> list[EngineConfig]:
             override = os.environ.get(f"ENGINE_URL_{cfg.id.upper()}")
             if override:
                 cfg.url = override
+        if uds_override:
+            paths = [p.strip() for p in uds_override.split(",") if p.strip()]
+            if paths:
+                # One pool member per socket. The URL (just a Host header
+                # over a socket) is shared, so size the pool to the list.
+                cfg.uds_paths = paths
+                cfg.replica_urls = [cfg.url] * (len(paths) - 1)
         if cfg.expected_vram_mb is None:
             cfg.expected_vram_mb = DEFAULT_EXPECTED_VRAM_MB.get(cfg.id)
     return configs

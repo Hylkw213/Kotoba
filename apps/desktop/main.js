@@ -398,11 +398,17 @@ async function start() {
     await prefetch(runtime.python, paths.modelsDir);
     if (bail()) return;
 
+    // "Prepare up to N books at once" (Settings -> Performance): one engine
+    // process per book, GPU flavor only. Read from the file the api mirrors
+    // the setting to; a change takes effect at the next launch.
+    const engineN = gpuMod.engineCount({ flavor: gpuInfo.flavor, requested: pathsMod.readParallelPrepare(paths.dataDir) });
+    console.log(`[kotoba] starting ${engineN} engine process${engineN === 1 ? "" : "es"}`);
     const p = procsMod.createProcs({
       specs: procsMod.processSpecs({
         python: runtime.python,
         apiSock: paths.apiSock,
         engineSock: paths.engineSock,
+        engineSocks: paths.engineSocks.slice(0, engineN),
         pythonPath: paths.pythonPath,
         flavor: gpuInfo.flavor,
         dataDir: paths.dataDir,
@@ -417,6 +423,7 @@ async function start() {
       }),
       apiSock: paths.apiSock,
       engineSock: paths.engineSock,
+      engineSocks: paths.engineSocks,
       venvDir: runtime.venvDir,
       logDir: paths.logDir,
       pidFile: paths.pidFile,

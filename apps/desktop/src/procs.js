@@ -68,7 +68,14 @@ const ROCM_ENV = {
 // engine isn't reloaded: that would drop its loaded model). A reload also
 // passes `--timeout-graceful-shutdown 1`, since the window's endless SSE
 // stream would otherwise block the api restart forever.
-function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir, modelsDir, staticDir, homeDir, token, baseEnv = {}, reload = null }) {
+//
+// `engineSocks` is the list of sockets of the engine processes to start
+// (parallel prepare: one Kokoro process per book prepared at once, each
+// with its own socket; the first is replica 0, which the api keeps free for
+// playback). `engineSock` alone is the one-engine form. The processes are
+// named "engine", "engine-2", ... and the api gets the list as
+// `ENGINE_UDS_KOKORO` (one pool member per socket, in order).
+function processSpecs({ python, apiSock, engineSock, engineSocks = [engineSock], pythonPath, flavor, dataDir, modelsDir, staticDir, homeDir, token, baseEnv = {}, reload = null }) {
   const common = {
     ...baseEnv,
     PYTHONPATH: pythonPath,
@@ -78,20 +85,21 @@ function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir
     // the engine requires it from the api.
     ...(token ? { ENGINE_TOKEN: token } : {}),
   };
-  return [
-    {
-      name: "engine",
-      cmd: python,
-      args: ["-m", "common.run"],
-      env: {
-        ...common,
-        ENGINE_MODULE: "engine_kokoro.engine",
-        ENGINE_UDS: engineSock,
-        // The api's engine client sends `Host: kotoba` (see ENGINE_URL_KOKORO).
-        ENGINE_ALLOWED_HOSTS: UPSTREAM_HOST,
-        ...(flavor === "rocm" ? ROCM_ENV : { ENGINE_DEVICE: "cpu" }),
-      },
+  const engines = engineSocks.map((sock, i) => ({
+    name: i === 0 ? "engine" : `engine-${i + 1}`,
+    cmd: python,
+    args: ["-m", "common.run"],
+    env: {
+      ...common,
+      ENGINE_MODULE: "engine_kokoro.engine",
+      ENGINE_UDS: sock,
+      // The api's engine client sends `Host: kotoba` (see ENGINE_URL_KOKORO).
+      ENGINE_ALLOWED_HOSTS: UPSTREAM_HOST,
+      ...(flavor === "rocm" ? ROCM_ENV : { ENGINE_DEVICE: "cpu" }),
     },
+  }));
+  return [
+    ...engines,
     {
       name: "api",
       cmd: python,
@@ -101,7 +109,8 @@ function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir
         ...(token ? { KOTOBA_API_TOKEN: token } : {}),
         // The scheme handler proxies with `Host: kotoba`.
         KOTOBA_ALLOWED_HOSTS: UPSTREAM_HOST,
-        ENGINE_UDS: engineSock,
+        ENGINE_UDS: engineSocks[0],
+        ENGINE_UDS_KOKORO: engineSocks.join(","),
         DATA_DIR: dataDir,
         MODELS_DIR: modelsDir,
         STATIC_DIR: staticDir,
@@ -129,6 +138,7 @@ function createProcs({
   healthGet = (sock) => getOverSocket(sock, "/api/health"),
   apiSock,
   engineSock,
+  engineSocks = [engineSock],
   onCrash = () => {},
 }) {
   const running = new Map(); // name -> { child, exited: Promise }
@@ -180,7 +190,7 @@ function createProcs({
   }
 
   function removeSockets() {
-    for (const sock of [apiSock, engineSock]) if (sock) fs.rmSync(sock, { force: true });
+    for (const sock of [apiSock, ...engineSocks]) if (sock) fs.rmSync(sock, { force: true });
   }
 
   function up() {

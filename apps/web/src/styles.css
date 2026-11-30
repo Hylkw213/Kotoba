@@ -2057,6 +2057,28 @@ body.is-resizing * {
   background: var(--accent);
 }
 
+.dl-preparing-progress {
+  flex: 0 0 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dl-preparing-stats {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 640px) {
+  .dl-preparing-progress {
+    flex-basis: 120px;
+  }
+}
+
 .dl-position,
 .dl-prepared {
   flex: none;
@@ -2285,6 +2307,42 @@ body.is-resizing * {
   font-size: 12px;
   color: var(--hero-fg-muted);
   text-wrap: pretty;
+}
+
+.dl-cog {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.dl-cog:hover {
+  background: var(--bg-selected);
+  color: var(--text);
+}
+
+.dl-cog svg {
+  width: 18px;
+  height: 18px;
+}
+
+.dl-hero-cog {
+  position: absolute;
+  top: 12px;
+  right: 16px;
+  color: var(--hero-fg-muted);
+}
+
+.dl-hero-cog:hover {
+  background: color-mix(in srgb, var(--hero-fg) 16%, transparent);
+  color: var(--hero-fg);
 }
 
 .dl-hero-actions {

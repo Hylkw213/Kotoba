@@ -18,7 +18,7 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 30
+SCHEMA_VERSION = 31
 
 
 # Same statements as the bookmarks block in schema.sql (kept here so a
@@ -523,6 +523,17 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
                 "WHERE audio_mode = 'full' AND queue_position IS NULL"
             )
         await conn.execute("PRAGMA user_version = 30")
+        await conn.commit()
+
+    if version < 31:
+        # "Prepare up to N books at once": global `settings.parallel_prepare`
+        # (1-4). The desktop app reads it at launch (mirrored to
+        # `launch.json`, see services/launch_settings.py) to decide how many
+        # engine processes to start.
+        cur = await conn.execute("PRAGMA table_info(settings)")
+        if "parallel_prepare" not in {r[1] for r in await cur.fetchall()}:
+            await conn.execute("ALTER TABLE settings ADD COLUMN parallel_prepare INTEGER NOT NULL DEFAULT 1")
+        await conn.execute("PRAGMA user_version = 31")
         await conn.commit()
 
     # Idempotent: an older build running against an already-migrated DB can

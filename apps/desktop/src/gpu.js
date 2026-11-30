@@ -34,6 +34,15 @@ function permissionHelp() {
   };
 }
 
+// How many engine processes to start for `requested` parallel books. Only
+// the GPU flavor runs more than one: on the CPU, extra processes just fight
+// over the same cores.
+function engineCount({ flavor, requested }) {
+  if (flavor !== "rocm") return 1;
+  const n = Number(requested);
+  return Number.isInteger(n) ? Math.min(Math.max(n, 1), 4) : 1;
+}
+
 function nodeExists(p) {
   return fs.existsSync(p);
 }
@@ -62,4 +71,4 @@ function detectHost({ env = process.env, preferCpu = false } = {}) {
   return detect({ exists: nodeExists, canAccess: nodeCanAccess, renderNodes: nodeRenderNodes, env, preferCpu });
 }
 
-module.exports = { detect, detectHost, permissionHelp };
+module.exports = { engineCount, detect, detectHost, permissionHelp };

@@ -413,6 +413,60 @@ describe("SettingsDialog", () => {
     expect(container.querySelector(".settings-gpu-budget-bar")).toBeFalsy();
   });
 
+  it("opens on the requested category and group, else the last-used one", async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} initialCategory="performance" scrollTo="settings-preparing-books" />);
+      await Promise.resolve();
+    });
+    expect(container.querySelector(".settings-gpu-modes")).toBeTruthy();
+    expect(container.querySelector("#settings-preparing-books")).toBeTruthy();
+    expect(scroll).toHaveBeenCalled();
+  });
+
+  describe("parallel prepare", () => {
+    const gpuOn = () =>
+      getGpuStatus.mockImplementation(async () => ({
+        available: true, total_mb: 20000, used_mb: 5000, budget_mb: 16000, reserve_mb: 4000,
+        others_mb: 0, engines: {}, pressure: false,
+      }));
+
+    async function open(): Promise<HTMLSelectElement> {
+      await act(async () => {
+        root.render(<SettingsDialog onClose={() => {}} />);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      await selectCategory("Performance");
+      return container.querySelector<HTMLSelectElement>("#settings-parallel-prepare")!;
+    }
+
+    it("is enabled in Full mode on a GPU and saves the chosen count, with the restart note", async () => {
+      gpuOn();
+      const select = await open();
+      expect(select.disabled).toBe(false);
+      expect(select.value).toBe("1");
+      expect(container.textContent).toContain("Takes effect after restarting Kotoba.");
+      expect(container.textContent).toContain("Each extra book uses more video memory.");
+      await act(async () => {
+        select.value = "3";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+        await Promise.resolve();
+      });
+      expect(state.saveSettings).toHaveBeenCalledWith({ parallel_prepare: 3 });
+    });
+
+    it("is disabled without a GPU, or outside Full GPU mode", async () => {
+      expect((await open()).disabled).toBe(true); // default mock: no VRAM info
+      act(() => root.unmount());
+      root = createRoot(container);
+      gpuOn();
+      state.settings = { ...baseSettings(), gpu_mode: "balanced" };
+      expect((await open()).disabled).toBe(true);
+    });
+  });
+
   it("blurring the VRAM-reserve input commits it via saveSettings", async () => {
     await act(async () => {
       root.render(<SettingsDialog onClose={() => {}} />);

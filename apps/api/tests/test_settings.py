@@ -54,6 +54,7 @@ async def test_get_settings_defaults(client):
         "skip_back_s": 15,
         "skip_forward_s": 30,
         "downloads_paused": False,
+        "parallel_prepare": 1,
     }
 
 
@@ -520,3 +521,14 @@ async def test_skip_intervals_defaults_update_and_validation(client):
     for bad in (20, 0, 90):
         assert (await client.put("/api/settings", json={"skip_back_s": bad})).status_code == 422
         assert (await client.put("/api/settings", json={"skip_forward_s": bad})).status_code == 422
+
+
+async def test_parallel_prepare_persists_validates_and_mirrors_to_launch_file(client, data_dir):
+    import json
+
+    assert (await client.put("/api/settings", json={"parallel_prepare": 5})).status_code == 422
+    assert (await client.put("/api/settings", json={"parallel_prepare": 0})).status_code == 422
+    r = await client.put("/api/settings", json={"parallel_prepare": 3})
+    assert r.status_code == 200 and r.json()["parallel_prepare"] == 3
+    assert (await client.get("/api/settings")).json()["parallel_prepare"] == 3
+    assert json.loads((data_dir / "launch.json").read_text()) == {"parallel_prepare": 3}

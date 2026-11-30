@@ -159,7 +159,7 @@ async def test_v28_gets_downloads_paused_default_off(tmp_path):
         cur = await migrated.execute("SELECT downloads_paused FROM settings WHERE id = 1")
         assert (await cur.fetchone())["downloads_paused"] == 0
         cur = await migrated.execute("PRAGMA user_version")
-        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 30
+        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 31
     finally:
         await migrated.close()
 
@@ -189,6 +189,6 @@ async def test_v29_gets_prepared_at_backfilled_for_prepared_books(tmp_path):
         got = {r["id"]: r["prepared_at"] for r in await cur.fetchall()}
         assert got == {"a": "2026-02-02T00:00:00+00:00", "b": None, "c": None}
         cur = await migrated.execute("PRAGMA user_version")
-        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 30
+        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 31
     finally:
         await migrated.close()
