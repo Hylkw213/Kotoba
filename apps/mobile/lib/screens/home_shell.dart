@@ -19,6 +19,7 @@ final ValueNotifier<int> homeTab = ValueNotifier<int>(kDownloadsTab);
 
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
+
   @override
   State<HomeShell> createState() => _HomeShellState();
 }
@@ -40,22 +41,46 @@ class _HomeShellState extends State<HomeShell> {
   void _onTab() => setState(() {});
   int get _tab => homeTab.value;
 
+  /// The Downloads tab's icon: a dot while something is being prepared or
+  /// downloaded ("busy", so neutral, not error red: the covers are the only
+  /// colour).
+  Widget _downloadsIcon(Deps deps, {required bool selected}) =>
+      ListenableBuilder(
+        listenable: Listenable.merge([deps.tracker, deps.downloads]),
+        builder: (context, _) {
+          final busy =
+              deps.tracker.hasRunning ||
+              deps.downloads.active.values.any(
+                (a) => a.status == ActiveStatus.running,
+              );
+          return Badge(
+            key: const Key('downloads-badge'),
+            isLabelVisible: busy,
+            smallSize: 9,
+            backgroundColor: Theme.of(context).colorScheme.primary,
+            child: Icon(
+              selected
+                  ? Icons.download_done_rounded
+                  : Icons.download_done_outlined,
+            ),
+          );
+        },
+      );
+
   @override
   Widget build(BuildContext context) {
     final deps = Deps.of(context);
     const pages = [DownloadsScreen(), LibraryScreen(), SettingsScreen()];
-    return Scaffold(
-      body: SafeArea(
-        bottom: false,
-        child: Column(
-          children: [
-            const ConnectionBanner(),
-            Expanded(
-              child: IndexedStack(index: _tab, children: pages),
-            ),
-          ],
+    final content = Column(
+      children: [
+        const ConnectionBanner(),
+        Expanded(
+          child: IndexedStack(index: _tab, children: pages),
         ),
-      ),
+      ],
+    );
+    return Scaffold(
+      body: SafeArea(bottom: false, child: content),
       bottomNavigationBar: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -66,29 +91,7 @@ class _HomeShellState extends State<HomeShell> {
             onDestinationSelected: (i) => homeTab.value = i,
             destinations: [
               NavigationDestination(
-                icon: ListenableBuilder(
-                  listenable: Listenable.merge([deps.tracker, deps.downloads]),
-                  builder: (context, _) {
-                    final busy =
-                        deps.tracker.hasRunning ||
-                        deps.downloads.active.values.any(
-                          (a) => a.status == ActiveStatus.running,
-                        );
-                    return Badge(
-                      key: const Key('downloads-badge'),
-                      isLabelVisible: busy,
-                      smallSize: 9,
-                      child: ValueListenableBuilder<int>(
-                        valueListenable: homeTab,
-                        builder: (_, tab, _) => Icon(
-                          tab == kDownloadsTab
-                              ? Icons.download_done_rounded
-                              : Icons.download_done_outlined,
-                        ),
-                      ),
-                    );
-                  },
-                ),
+                icon: _downloadsIcon(deps, selected: _tab == kDownloadsTab),
                 label: 'Downloads',
               ),
               const NavigationDestination(

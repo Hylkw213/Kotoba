@@ -44,10 +44,48 @@ class ConnectionBanner extends StatelessWidget {
   }
 }
 
+/// A quiet line at the top of the Library while the computer is out of
+/// reach: what is shown, and that it is fine.
+class OfflineStrip extends StatelessWidget {
+  const OfflineStrip({
+    super.key,
+    this.text = 'Offline · showing books on this phone',
+  });
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
+    return Semantics(
+      liveRegion: true,
+      child: Padding(
+        key: const Key('offline-strip'),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+        child: Row(
+          children: [
+            Icon(Icons.cloud_off_rounded, size: 16, color: muted),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                text,
+                style: theme.textTheme.bodySmall?.copyWith(color: muted),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Small "connected" status for an app bar: a dot and the desktop's name.
 /// Empty unless connected (Settings shows every other state).
 class ConnectionDot extends StatelessWidget {
-  const ConnectionDot({super.key});
+  const ConnectionDot({super.key, this.showName = true});
+
+  /// False on narrow screens: the dot alone (the name is still spoken).
+  final bool showName;
 
   @override
   Widget build(BuildContext context) {
@@ -76,17 +114,19 @@ class ConnectionDot extends StatelessWidget {
                       shape: BoxShape.circle,
                     ),
                   ),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
+                  if (showName) ...[
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
                       ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),

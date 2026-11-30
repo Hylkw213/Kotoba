@@ -94,6 +94,8 @@ void main() {
     expect(progressText(doc('a', progress: 0.001)), '<1% read');
     expect(progressText(doc('a', finished: true)), 'Finished');
     expect(progressText(doc('a', pos: 's')), 'In progress');
+    expect(shortProgress(doc('a', progress: 0.001)), '');
+    expect(shortProgress(doc('a', progress: 0.08)), '8%');
   });
 
   test('continueDocs orders by newest activity, phone vs desktop', () {
@@ -126,10 +128,7 @@ void main() {
             uploads: deps.uploads,
             tracker: deps.tracker,
             child: Scaffold(
-              body: SizedBox(
-                width: 320,
-                child: DocCard(doc: d, now: now),
-              ),
+              body: SizedBox(width: 320, child: DocCard(doc: d)),
             ),
           ),
         ),
@@ -146,7 +145,7 @@ void main() {
           title: 'A very long book title ' * 6,
         ),
       );
-      expect(find.text('8% · 2 days ago'), findsOneWidget);
+      expect(find.text('8%'), findsOneWidget);
       expect(t.takeException(), isNull);
     });
 

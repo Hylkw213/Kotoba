@@ -11,7 +11,13 @@ import 'player_screen.dart';
 
 /// The Downloads screen's "Play" action: loads [download] into the player
 /// (playback continues in the background) and pushes the player screen.
-Future<void> openPlayer(BuildContext context, Download download) async {
+/// [autoplay] false opens the book where you left off, paused (a tap in
+/// the Library); true starts it right away.
+Future<void> openPlayer(
+  BuildContext context,
+  Download download, {
+  bool autoplay = true,
+}) async {
   final host = Deps.of(context).player;
   if (host == null) {
     await Navigator.of(context).push(
@@ -25,19 +31,23 @@ Future<void> openPlayer(BuildContext context, Download download) async {
     return;
   }
   final fresh = host.current?.download.exportId != download.exportId;
-  final c = await host.open(download);
-  if (fresh) unawaited(c.play()); // opening a book from the list starts it
+  final c = await host.open(download, preview: !autoplay);
+  if (fresh && autoplay) unawaited(c.play());
   if (!context.mounted) return;
   return showPlayer(context, c);
 }
 
 /// The Book screen's "Listen now": streams [doc] from the desktop.
-Future<void> openStreamPlayer(BuildContext context, DocSummary doc) async {
+Future<void> openStreamPlayer(
+  BuildContext context,
+  DocSummary doc, {
+  bool autoplay = true,
+}) async {
   final host = Deps.of(context).player;
   if (host == null) return;
   final fresh = host.current?.download.exportId != PlayerHost.streamId(doc.id);
-  final c = await host.openStream(doc);
-  if (fresh) unawaited(c.play()); // "Listen now" starts listening now
+  final c = await host.openStream(doc, preview: !autoplay);
+  if (fresh && autoplay) unawaited(c.play());
   if (!context.mounted) return;
   return showPlayer(context, c);
 }
@@ -84,10 +94,15 @@ Future<void> retryPlayer(BuildContext context, PlayerController failed) async {
   if (host == null) return;
   final nav = Navigator.of(context);
   final doc = failed.knownDoc;
-  await host.close();
+  final wasPreview = host.preview == failed;
+  if (wasPreview) {
+    await host.dropPreview(failed);
+  } else {
+    await host.close();
+  }
   final c = failed.isStream && doc != null
-      ? await host.openStream(doc)
-      : await host.open(failed.download);
+      ? await host.openStream(doc, preview: wasPreview)
+      : await host.open(failed.download, preview: wasPreview);
   if (c.error == null) unawaited(c.play());
   if (!nav.mounted) return;
   unawaited(nav.pushReplacement(playerRoute(c)));
@@ -108,5 +123,8 @@ Download streamDownloadFor(DocSummary doc) => Download(
 
 /// Plays a book saved chunk by chunk: from the phone as far as it is saved,
 /// then from the computer when it is reachable.
-Future<void> openSavedParts(BuildContext context, DocSummary doc) =>
-    openStreamPlayer(context, doc);
+Future<void> openSavedParts(
+  BuildContext context,
+  DocSummary doc, {
+  bool autoplay = true,
+}) => openStreamPlayer(context, doc, autoplay: autoplay);

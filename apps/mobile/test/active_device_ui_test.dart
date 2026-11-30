@@ -56,6 +56,7 @@ void main() {
     await t.runAsync(settle);
     await t.pump();
     await t.runAsync(() => host.open(download));
+    host.current!.hasPlayed = true; // played earlier, paused now
     await t.pump();
     await t.pump();
     // Phone has a paused book, desktop nothing: mini player only.

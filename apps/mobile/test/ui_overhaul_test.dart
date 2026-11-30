@@ -11,7 +11,6 @@ import 'package:kotoba_companion/player/player_screen.dart';
 import 'package:kotoba_companion/player/player_store.dart';
 import 'package:kotoba_companion/protocol/friendly_error.dart';
 import 'package:kotoba_companion/protocol/models.dart';
-import 'package:kotoba_companion/screens/book_screen.dart';
 import 'package:kotoba_companion/screens/downloads_screen.dart';
 import 'package:kotoba_companion/screens/home_shell.dart'
     show homeTab, kDownloadsTab;
@@ -33,6 +32,23 @@ class _Api extends FakeApi {
   final List<DocSummary> docs;
   final List<ExportItem> exports;
   SynthesisProgress? synth;
+  DesktopQueue queue = const DesktopQueue();
+  @override
+  Future<DesktopQueue> desktopQueue() async => queue;
+  @override
+  Future<JobInfo> getJob(String jobId) async =>
+      JobInfo(id: jobId, docId: 'b', status: 'running', progress: 10);
+
+  final started = <(String, String)>[];
+  @override
+  Future<String> startExport(String docId, String format) async {
+    started.add((docId, format));
+    return 'new1';
+  }
+
+  final stopped = <String>[];
+  @override
+  Future<void> stopSynthesizeAll(String docId) async => stopped.add(docId);
   @override
   Future<SynthesisProgress> synthesisProgress(
     String docId, {
@@ -226,7 +242,7 @@ void main() {
       expect(find.byTooltip('Send a book'), findsOneWidget);
     });
 
-    testWidgets('Continue: downloaded book resumes playback directly', (
+    testWidgets('Continue: a downloaded book opens in the player, paused', (
       t,
     ) async {
       final (d, backend) = await deps(
@@ -249,8 +265,8 @@ void main() {
       await t.pump(const Duration(milliseconds: 500));
       await t.pump(const Duration(milliseconds: 500));
       expect(find.byType(PlayerScreen), findsOneWidget);
-      expect(find.byType(BookScreen), findsNothing);
-      expect(backend.playing, isTrue);
+      expect(backend.playing, isFalse); // opening is not starting
+      expect(d.player!.current?.download.docId, 'b');
       await t.runAsync(() => d.player!.close());
       await t.pump(const Duration(seconds: 30));
     });
@@ -274,6 +290,12 @@ void main() {
       d.app.status = ConnStatus.searching;
       d.app.notifyListeners();
       await t.pump();
+      // Offline the Library shows the books on this phone; "All" shows the
+      // rest too.
+      expect(find.byKey(const Key('offline-strip')), findsOneWidget);
+      expect(find.byKey(const Key('continue-a')), findsNothing);
+      await t.tap(find.byKey(const Key('shelf-all')));
+      await t.pump();
       await t.tap(find.byKey(const Key('continue-a')));
       await t.pump();
       await t.pump(const Duration(milliseconds: 300));
@@ -288,9 +310,25 @@ void main() {
       await t.pump(const Duration(seconds: 30));
     });
 
-    testWidgets('Continue: without a player it opens the book screen', (
+    testWidgets('a book still being prepared says so instead of opening', (
       t,
     ) async {
+      final (d, _) = await deps(
+        t,
+        docs: [doc('p', title: 'Pending', status: 'extracting')],
+        withPlayer: true,
+      );
+      await open(t, d);
+      await t.tap(find.text('Pending').last);
+      await t.pump();
+      expect(
+        find.text('Still being prepared on your computer'),
+        findsOneWidget,
+      );
+      expect(find.byType(PlayerScreen), findsNothing);
+    });
+
+    testWidgets('holding a Continue book starts selecting', (t) async {
       final (d, _) = await deps(
         t,
         docs: [
@@ -303,39 +341,102 @@ void main() {
         ],
       );
       await open(t, d);
-      await t.tap(find.byKey(const Key('continue-a')));
+      await t.longPress(find.byKey(const Key('continue-a')));
       await t.pumpAndSettle();
-      expect(find.byType(BookScreen), findsOneWidget);
+      expect(find.byKey(const Key('selection-bar')), findsOneWidget);
+      expect(find.text('1 selected'), findsOneWidget);
     });
 
-    testWidgets('tapping a book in All books opens the book screen', (t) async {
+    testWidgets('select books: long-press, tap to toggle, select all', (
+      t,
+    ) async {
       final (d, _) = await deps(t, docs: docs);
       await open(t, d);
-      await t.tap(find.text('Mango'));
+      await t.longPress(find.text('Mango').last);
       await t.pumpAndSettle();
-      expect(find.byType(BookScreen), findsOneWidget);
+      expect(find.byKey(const Key('selection-bar')), findsOneWidget);
+      expect(find.text('1 selected'), findsOneWidget);
+      // In selection mode a tap toggles instead of opening the book.
+      await t.tap(find.text('Apple Pie').last);
+      await t.pumpAndSettle();
+      expect(find.byType(PlayerScreen), findsNothing);
+      expect(find.byKey(const Key('cannot-play')), findsNothing);
+      expect(find.text('2 selected'), findsOneWidget);
+      await t.tap(find.text('Apple Pie').last);
+      await t.pumpAndSettle();
+      expect(find.text('1 selected'), findsOneWidget);
+      await t.tap(find.byKey(const Key('select-all')));
+      await t.pumpAndSettle();
+      expect(find.text('3 selected'), findsOneWidget);
+      await t.tap(find.byKey(const Key('select-all'))); // all -> none
+      await t.pumpAndSettle();
+      expect(find.text('Select books'), findsOneWidget);
+      final download = t.widget<IconButton>(
+        find.byKey(const Key('download-selected')),
+      );
+      expect(download.onPressed, isNull);
+      await t.tap(find.byKey(const Key('selection-close')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('selection-bar')), findsNothing);
+    });
+
+    testWidgets('Download saves every selected book, skipping ones here', (
+      t,
+    ) async {
+      final (d, _) = await deps(t, docs: docs);
+      // A started download keeps a progress indicator moving, so this test
+      // pumps fixed frames instead of pumpAndSettle.
+      Future<void> settle() async {
+        for (var i = 0; i < 5; i++) {
+          await t.pump(const Duration(milliseconds: 100));
+        }
+      }
+
+      await open(t, d);
+      await t.runAsync(() => d.downloads.startBook(docs[0])); // already here
+      await settle();
+      await t.tap(find.byKey(const Key('select-button')));
+      await settle();
+      await t.tap(find.byKey(const Key('select-all')));
+      await settle();
+      await t.runAsync(() async {
+        await t.tap(find.byKey(const Key('download-selected')));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await settle(); // the snackbar slides in
+      expect(d.downloads.books.keys, containsAll(['a', 'b', 'c']));
+      expect(
+        find.text('Downloading 2 books · 1 already on this phone'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('selection-bar')), findsNothing);
+      await t.tap(find.text('View'));
+      await t.pump();
+      expect(homeTab.value, kDownloadsTab);
+      await t.runAsync(() async {
+        for (final id in ['a', 'b', 'c']) {
+          await d.downloads.deleteBook(id);
+        }
+      });
+      await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('the Select action enters selection mode', (t) async {
+      final (d, _) = await deps(t, docs: docs);
+      await open(t, d);
+      await t.tap(find.byKey(const Key('select-button')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('selection-bar')), findsOneWidget);
+      expect(find.byKey(const Key('select-badge-a')), findsOneWidget);
+      // Back leaves selection mode rather than the screen.
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('selection-bar')), findsNothing);
     });
   });
 
-  group('book screen', () {
-    ExportItem ex(
-      String id,
-      String status, {
-      String format = 'm4b',
-      String created = '2026-11-10T00:00:00',
-      bool present = true,
-      String? message,
-    }) => ExportItem(
-      jobId: id,
-      status: status,
-      progress: status == 'done' ? 100 : 0,
-      format: format,
-      createdAt: created,
-      message: message,
-      filePresent: present,
-    );
-
-    Future<void> open(WidgetTester t, Deps d, DocSummary doc0) async {
+  group('player menu', () {
+    Future<void> open(WidgetTester t, Deps d) async {
       await t.pumpWidget(KotobaApp(deps: d));
       await t.pumpAndSettle();
       await t.tap(
@@ -344,256 +445,59 @@ void main() {
           matching: find.text('Library'),
         ),
       );
-      await t.pumpAndSettle();
-      await t.tap(find.text(doc0.title).last);
       await t.pumpAndSettle();
     }
 
-    testWidgets('downloaded: Play is the hero, progress is one line', (
-      t,
-    ) async {
-      final book = doc(
-        'a',
-        title: 'Alpha',
-        progress: .1,
-        active: '2026-11-01T00:00:00Z',
-      );
+    testWidgets('offers bookmarks and the formats not yet on the phone; '
+        'Save as MP3 starts preparing it', (t) async {
       final (d, _) = await deps(
         t,
-        docs: [book],
-        withPlayer: true,
-        exports: [
-          ex('e1', 'done', created: '2026-11-10T00:00:00'),
-          ex('e2', 'cancelled', created: '2026-11-09T00:00:00'),
-          ex('e3', 'cancelled', created: '2026-11-08T00:00:00'),
+        docs: [
+          doc('b', title: 'Beta', progress: .5, active: '2026-11-10T00:00:00Z'),
         ],
+        withPlayer: true,
       );
-      d.downloads.downloads.add(dl('a', 'm4b'));
-      await open(t, d, book);
-      expect(find.byKey(const Key('play-downloaded')), findsOneWidget);
-      expect(find.byKey(const Key('listen-now')), findsNothing);
-      expect(find.text('Play'), findsOneWidget);
-      expect(find.byKey(const Key('progress-line')), findsOneWidget);
-      expect(find.textContaining('On the desktop'), findsNothing);
-      // Cancelled attempts and format jargon stay out of the way.
-      expect(find.textContaining('cancel'), findsNothing);
-      expect(find.textContaining('chunks'), findsNothing);
-      expect(find.textContaining('EPUB'), findsNothing);
-      expect(find.textContaining('xport'), findsNothing);
-      expect(find.byKey(const Key('saved-m4b')), findsOneWidget);
-      expect(find.byKey(const Key('download-offline')), findsNothing);
-    });
-
-    testWidgets('not downloaded: Listen now hero + one download action', (
-      t,
-    ) async {
-      final book = doc('a', title: 'Alpha');
-      final (d, _) = await deps(t, docs: [book], withPlayer: true);
-      await open(t, d, book);
-      expect(find.byKey(const Key('listen-now')), findsOneWidget);
-      expect(find.text('Download for offline listening'), findsOneWidget);
-      expect(find.byTooltip('Other formats'), findsOneWidget);
-      expect(find.text('Create m4b export'), findsNothing);
-      // The format choice is behind "Other format", in user terms.
-      await t.tap(find.byKey(const Key('other-format')));
-      await t.pumpAndSettle();
+      d.downloads.downloads.add(dl('b', 'm4b'));
+      await open(t, d);
+      await t.tap(find.byKey(const Key('continue-b')));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+      await t.pump(const Duration(milliseconds: 500));
+      expect(find.byType(PlayerScreen), findsOneWidget);
+      await t.tap(find.byKey(const Key('more')));
+      for (var i = 0; i < 4; i++) {
+        await t.pump(const Duration(milliseconds: 300)); // menu opens
+      }
+      // (No bookmark store in this test host, so no Bookmarks entry.)
+      expect(find.byKey(const Key('more-bookmarks')), findsNothing);
+      // The M4B is already here; nothing to download part by part either.
+      expect(find.byKey(const Key('more-saveM4b')), findsNothing);
+      expect(find.byKey(const Key('more-download')), findsNothing);
+      expect(find.byKey(const Key('more-saveMp3')), findsOneWidget);
+      await t.tap(find.byKey(const Key('more-saveMp3')));
+      await t.pump(const Duration(milliseconds: 400)); // menu closes, fires
+      await t.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await t.pump(const Duration(milliseconds: 400));
+      expect((d.app.api! as _Api).started, [('b', 'mp3')]);
+      expect(d.tracker.byJob('new1'), isNotNull);
       expect(
-        find.text('Save as audiobook file (M4B, with chapters)'),
+        find.text('Preparing your audiobook — follow it in Downloads'),
         findsOneWidget,
       );
-      expect(find.text('Save as MP3'), findsOneWidget);
-    });
-
-    testWidgets('saving parts: progress text on the book and Downloads screens', (
-      t,
-    ) async {
-      final book = doc('a', title: 'Alpha');
-      final (d, _) = await deps(t, docs: [book], withPlayer: true);
-      final dir = Directory.systemTemp.createTempSync('kotoba_parts');
-      addTearDown(() => dir.deleteSync(recursive: true));
-      final b = BookDownloader(
-        docId: 'a',
-        title: 'Alpha',
-        store: ChunkStore(dir),
-        api: () => null, // never reaches the desktop in this test
-      );
-      b.progress = const ChunkProgress(
-        saved: 1240,
-        total: 5510,
-        bytes: 210 * 1024 * 1024,
-        preparing: 3100,
-      );
-      b.status = BookDownloadStatus.waiting;
-      d.downloads.books['a'] = b;
-      const text =
-          'Saved 1,240 of 5,510 parts · 210 MB · computer is still preparing 3,100 parts';
-      await open(t, d, book);
-      expect(find.byKey(const Key('parts-text')), findsOneWidget);
-      expect(find.text(text), findsOneWidget);
-      // Part of the book is on the phone: Play (not Listen now), no export.
-      expect(find.byKey(const Key('play-saved-parts')), findsOneWidget);
-      expect(find.byKey(const Key('listen-now')), findsNothing);
-      expect(find.byKey(const Key('download-offline')), findsNothing);
-      expect(d.downloads.totalBytes, 210 * 1024 * 1024);
-
-      await t.pageBack();
-      await t.pumpAndSettle();
-      await t.pumpWidget(KotobaApp(deps: d));
-      await t.pumpAndSettle();
-      homeTab.value = kDownloadsTab;
-      await t.pumpAndSettle();
-      expect(find.byKey(const Key('parts-text-a')), findsOneWidget);
-      expect(find.text(text), findsOneWidget);
-      expect(find.byKey(const Key('play-parts-a')), findsOneWidget);
-      b.dispose();
-      d.downloads.books.clear();
-    });
-
-    testWidgets('partly synthesized: readiness in words, one bar only', (
-      t,
-    ) async {
-      final book = doc('a', title: 'Alpha');
-      final (d, _) = await deps(t, docs: [book], withPlayer: true);
-      (d.app.api! as _Api).synth = const SynthesisProgress(
-        total: 100,
-        ready: 2,
-      );
-      await open(t, d, book);
-      await t.pump(const Duration(milliseconds: 100));
-      final note = t.widget<Text>(find.byKey(const Key('ready-text')));
-      expect(note.data, startsWith('Audio 2% ready'));
-      expect(find.byKey(const Key('ready-bar')), findsNothing);
-      // Only the reading-progress bar remains.
-      expect(find.byType(LinearProgressIndicator), findsOneWidget);
-    });
-
-    testWidgets('fully synthesized: no readiness bar or percentage', (t) async {
-      final book = doc('a', title: 'Alpha');
-      final (d, _) = await deps(t, docs: [book], withPlayer: true);
-      await open(t, d, book);
-      await t.pump(const Duration(milliseconds: 100));
-      expect(find.byKey(const Key('ready-bar')), findsNothing);
-      expect(
-        t.widget<Text>(find.byKey(const Key('ready-text'))).data,
-        'Streams from your computer.',
-      );
-    });
-
-    testWidgets('disconnected: Listen now is disabled with the reason', (
-      t,
-    ) async {
-      final book = doc('a', title: 'Alpha');
-      final (d, _) = await deps(t, docs: [book], withPlayer: true);
-      await t.pumpWidget(KotobaApp(deps: d));
-      await t.pumpAndSettle();
-      await t.tap(
-        find.descendant(
-          of: find.byType(NavigationBar),
-          matching: find.text('Library'),
-        ),
-      );
-      await t.pumpAndSettle();
-      await t.tap(find.text('Alpha').last);
-      await t.pumpAndSettle();
-      d.app.status = ConnStatus.searching;
-      d.app.notifyListeners();
-      await t.pumpAndSettle();
-      final btn = t.widget<FilledButton>(find.byKey(const Key('listen-now')));
-      expect(btn.onPressed, isNull);
-      expect(find.textContaining('Connect to your computer'), findsOneWidget);
-    });
-
-    testWidgets('only a failed newest attempt shows, with Try again', (
-      t,
-    ) async {
-      final book = doc('a', title: 'Alpha');
-      final (d, _) = await deps(
-        t,
-        docs: [book],
-        withPlayer: true,
-        exports: [
-          ex('e1', 'failed', message: 'ffmpeg exploded'),
-          ex('e0', 'cancelled', created: '2026-11-01T00:00:00'),
-        ],
-      );
-      await open(t, d, book);
-      expect(find.byKey(const Key('last-attempt-failed')), findsOneWidget);
-      expect(find.textContaining('ffmpeg'), findsNothing);
-      expect(find.text('Try again'), findsOneWidget);
-    });
-
-    testWidgets('an older failure is hidden once a newer attempt exists', (
-      t,
-    ) async {
-      final book = doc('a', title: 'Alpha');
-      final (d, _) = await deps(
-        t,
-        docs: [book],
-        withPlayer: true,
-        exports: [
-          ex('e1', 'done', created: '2026-11-11T00:00:00'),
-          ex('e0', 'failed', created: '2026-11-01T00:00:00'),
-        ],
-      );
-      await open(t, d, book);
-      expect(find.byKey(const Key('last-attempt-failed')), findsNothing);
-    });
-
-    testWidgets('mini player stays visible on the book screen', (t) async {
-      final book = doc('a', title: 'Alpha');
-      final (d, _) = await deps(t, docs: [book], withPlayer: true);
-      d.downloads.downloads.add(dl('a', 'm4b'));
-      await open(t, d, book);
-      expect(find.byKey(const Key('mini-player')), findsNothing);
-      await d.player!.open(d.downloads.downloads.first);
-      await t.pump();
-      await t.pump();
-      expect(find.byType(BookScreen), findsOneWidget);
-      expect(find.byKey(const Key('mini-player')), findsOneWidget);
-    });
-
-    testWidgets('the playing book shows Pause/Resume, not Listen now', (
-      t,
-    ) async {
-      final book = doc('a', title: 'Alpha');
-      final (d, _) = await deps(t, docs: [book], withPlayer: true);
-      d.downloads.downloads.add(dl('a', 'm4b'));
-      await open(t, d, book);
-      expect(find.byKey(const Key('play-downloaded')), findsOneWidget);
-      await d.player!.open(d.downloads.downloads.first);
-      await t.pump();
-      await t.pump();
-      expect(find.byKey(const Key('play-downloaded')), findsNothing);
-      expect(find.byKey(const Key('listen-now')), findsNothing);
-      expect(find.byKey(const Key('toggle-play')), findsOneWidget);
-      expect(
-        find.descendant(
-          of: find.byKey(const Key('progress-block')),
-          matching: find.text('Not started'),
-        ),
-        findsNothing,
-      );
-      expect(
-        find.descendant(
-          of: find.byKey(const Key('progress-block')),
-          matching: find.byType(LinearProgressIndicator),
-        ),
-        findsOneWidget,
-      );
-    });
-
-    testWidgets('missing cover: title typeset on the placeholder', (t) async {
-      final book = doc('a', title: 'Alpha');
-      final (d, _) = await deps(t, docs: [book], withPlayer: true);
-      await open(t, d, book);
-      expect(find.byKey(const Key('cover-placeholder-title')), findsOneWidget);
+      await t.tap(find.byKey(const Key('player-close')));
+      await t.pump(const Duration(milliseconds: 500));
+      await t.runAsync(() => d.player!.close());
+      await t.pump(const Duration(seconds: 30));
+      d.tracker.dispose(); // stops polling the export it started
+      await t.pumpWidget(const SizedBox());
     });
   });
 
   group('downloads screen', () {
-    testWidgets('formats of one book share a row; storage total on top', (
-      t,
-    ) async {
+    testWidgets('one row per downloaded book: time and size, no format '
+        'chips; Play and Delete behind the check button', (t) async {
       final (d, _) = await deps(t, withPlayer: true);
       d.downloads.downloads
         ..add(dl('a', 'm4b', size: 5 * 1024 * 1024))
@@ -607,21 +511,153 @@ void main() {
       expect(find.byKey(const Key('book-a')), findsOneWidget);
       expect(find.byKey(const Key('book-b')), findsOneWidget);
       expect(find.text('Title a'), findsOneWidget); // one row, one title
-      expect(find.byKey(const Key('chip-m4b')), findsNWidgets(2));
-      expect(find.byKey(const Key('chip-mp3')), findsOneWidget);
-      expect(find.text('Audiobook · 5.0 MB'), findsOneWidget);
+      expect(find.byType(ActionChip), findsNothing);
+      expect(find.textContaining('parts'), findsNothing);
+      expect(find.text('6.0 MB'), findsOneWidget); // both files of a
+      expect(find.text('2.0 MB'), findsOneWidget);
       expect(find.byKey(const Key('storage-total')), findsOneWidget);
       expect(find.text('2 books · 8.0 MB'), findsOneWidget);
-      expect(find.text('Not started'), findsNWidgets(2));
-      // No delete button next to Play: it is behind the overflow menu.
-      expect(find.byTooltip('Delete'), findsNothing);
       await t.tap(find.byKey(const Key('more-a')));
       await t.pumpAndSettle();
+      expect(find.byKey(const Key('sheet-play')), findsOneWidget);
       expect(find.byKey(const Key('delete-m4b')), findsOneWidget);
       expect(find.byKey(const Key('delete-mp3')), findsOneWidget);
       await t.tap(find.byKey(const Key('delete-mp3')));
       await t.pumpAndSettle();
       expect(find.text('Delete from this phone?'), findsOneWidget); // confirm
+    });
+
+    testWidgets('deleting an unfinished download the phone queued takes it '
+        "out of the computer's queue; a finished one, or one the desktop "
+        "user queued, doesn't", (t) async {
+      final (d, _) = await deps(t, docs: [doc('a'), doc('b'), doc('c')]);
+      final dir = Directory.systemTemp.createTempSync('kotoba-del');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      for (final (id, st, mine) in [
+        ('a', BookDownloadStatus.waiting, true),
+        ('b', BookDownloadStatus.complete, true),
+        ('c', BookDownloadStatus.waiting, false),
+      ]) {
+        d.downloads.books[id] = BookDownloader(
+          docId: id,
+          title: id,
+          store: ChunkStore(dir),
+          api: () => null,
+          queuedByPhone: mine,
+        )..status = st;
+      }
+      await t.runAsync(() async {
+        await d.downloads.deleteBook('a');
+        await d.downloads.deleteBook('b');
+        await d.downloads.deleteBook('c');
+      });
+      expect((d.app.api! as _Api).stopped, ['a']);
+    });
+
+    testWidgets('sections: downloading vs preparing on the computer, with '
+        "the computer's queue", (t) async {
+      final (d, _) = await deps(
+        t,
+        docs: [
+          doc('a', title: 'Alpha'),
+          doc('b', title: 'Beta'),
+          doc('q', title: 'Queued Only'),
+        ],
+      );
+      (d.app.api! as _Api).queue = const DesktopQueue(
+        items: [
+          DesktopQueueItem(
+            docId: 'b',
+            title: 'Beta',
+            position: 0,
+            state: 'generating',
+            total: 200,
+            ready: 90,
+            etaS: 600,
+          ),
+          DesktopQueueItem(
+            docId: 'q',
+            title: 'Queued Only',
+            position: 1,
+            state: 'queued',
+            total: 100,
+            ready: 0,
+          ),
+        ],
+      );
+      final dir = Directory.systemTemp.createTempSync('kotoba-sections');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      BookDownloader book(String id, String title, BookDownloadStatus st) {
+        final b = BookDownloader(
+          docId: id,
+          title: title,
+          store: ChunkStore(dir),
+          api: () => null,
+        );
+        b.progress = const ChunkProgress(
+          saved: 10,
+          total: 200,
+          bytes: 1024 * 1024,
+          preparing: 110,
+        );
+        b.status = st;
+        d.downloads.books[id] = b;
+        addTearDown(b.dispose);
+        return b;
+      }
+
+      // a: parts are coming to the phone; b: the computer is still making it.
+      book('a', 'Alpha', BookDownloadStatus.transferring);
+      book('b', 'Beta', BookDownloadStatus.waiting);
+      await t.pumpWidget(KotobaApp(deps: d));
+      await t.pump();
+      homeTab.value = kDownloadsTab;
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 100));
+
+      double y(Finder f) => t.getTopLeft(f).dy;
+      // Like the desktop's Queue: what the computer is making now in a
+      // card, then what arrives on the phone, then the rest of the line.
+      expect(find.text('Preparing'), findsOneWidget);
+      expect(find.text('Downloading'), findsOneWidget);
+      expect(find.text('Up next'), findsOneWidget);
+      final card = find.byKey(const Key('preparing-card'));
+      expect(
+        find.descendant(of: card, matching: find.byKey(const Key('parts-b'))),
+        findsOneWidget,
+      );
+      final downloadingY = y(find.text('Downloading'));
+      final upNextY = y(find.text('Up next'));
+      expect(y(find.byKey(const Key('parts-b'))), lessThan(downloadingY));
+      expect(y(find.byKey(const Key('parts-a'))), greaterThan(downloadingY));
+      expect(y(find.byKey(const Key('parts-a'))), lessThan(upNextY));
+      // The computer's side for b on its quiet line; the phone's is the ring.
+      expect(
+        find.text(timeLeftText(const Duration(minutes: 10))),
+        findsOneWidget,
+      );
+      expect(find.text('45%'), findsOneWidget);
+      expect(find.byKey(const Key('parts-text-b')), findsOneWidget);
+      // a and b have the same copy on the phone.
+      expect(find.text('1.0 MB · your computer is 45% done'), findsNWidgets(2));
+      expect(find.textContaining('parts'), findsNothing);
+      // A queued book this phone isn't downloading shows too, with its place.
+      expect(y(find.byKey(const Key('queue-q'))), greaterThan(upNextY));
+      expect(find.text('#2'), findsOneWidget);
+      expect(find.byKey(const Key('queue-b')), findsNothing); // shown once
+      // Netflix-style circles: the phone's copy as a ring on its books, a
+      // download button on the one that isn't coming to the phone.
+      expect(find.byKey(const Key('ring-a')), findsOneWidget);
+      expect(find.byKey(const Key('ring-b')), findsOneWidget);
+      expect(find.byTooltip('Pause download'), findsNWidgets(2));
+      await t.tap(find.byKey(const Key('download-q')));
+      await t.pump();
+      expect(d.downloads.books.containsKey('q'), isTrue);
+      // Stopped in the test's own zone (its loop runs on fake time).
+      d.downloads.books.remove('q')!.dispose();
+      await t.pump();
+      d.downloads.books.clear();
+      await t.pumpWidget(const SizedBox());
     });
   });
 

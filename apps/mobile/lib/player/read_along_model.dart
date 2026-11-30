@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 
@@ -55,16 +56,23 @@ class ReadAlongModel extends ChangeNotifier {
       );
       if (_closed) return;
       book = b;
-      final idx = ReadAlongIndex(chunks, onlyIds: ids, book: b);
+      final idx = await buildReadAlongIndex(chunks, onlyIds: ids, book: b);
+      if (_closed) return;
       if (idx.entries.isEmpty) throw TextUnavailable();
       index = idx;
       status = TextStatus.ready;
       if (b == null) {
         unawaited(
-          bookF.then((late) {
+          bookF.then((late) async {
             if (late == null || _closed) return;
+            final better = await buildReadAlongIndex(
+              chunks,
+              onlyIds: ids,
+              book: late,
+            );
+            if (_closed) return;
             book = late;
-            index = ReadAlongIndex(chunks, onlyIds: ids, book: late);
+            index = better;
             notifyListeners();
           }),
         );
@@ -114,4 +122,23 @@ class ReadAlongModel extends ChangeNotifier {
     _closed = true;
     super.dispose();
   }
+}
+
+/// Books with more chunks than this get their text index built on a helper
+/// isolate (sentence splitting for thousands of chunks takes several
+/// frames).
+const kOffloadChunks = 800;
+
+/// [ReadAlongIndex] for [chunks], off the UI isolate for a big book.
+Future<ReadAlongIndex> buildReadAlongIndex(
+  List<TextChunk> chunks, {
+  Set<String>? onlyIds,
+  BookText? book,
+}) {
+  if (chunks.length < kOffloadChunks) {
+    return Future.value(ReadAlongIndex(chunks, onlyIds: onlyIds, book: book));
+  }
+  return Isolate.run(
+    () => ReadAlongIndex(chunks, onlyIds: onlyIds, book: book),
+  );
 }

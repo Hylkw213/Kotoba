@@ -67,4 +67,13 @@ void main() {
     expect(g.map((x) => x.heading), ['X']);
     expect(filterShelf(docs, collectionShelf('zzz')), isEmpty);
   });
+
+  test('"On this phone" holds the books that play without the computer', () {
+    final docs = [d('a'), d('b'), d('c')];
+    expect(
+      filterShelf(docs, shelfOnPhone, onPhone: {'b', 'c'}).map((e) => e.id),
+      ['b', 'c'],
+    );
+    expect(filterShelf(docs, shelfOnPhone), isEmpty);
+  });
 }

@@ -19,10 +19,15 @@ abstract class DownloadApi {
   Future<SynthesisProgress> synthesisProgress(String docId, String e, String v);
 
   /// Asks the desktop to synthesize the whole book in the background.
-  Future<void> synthesizeAll(String docId);
+  /// True when this call put the book in the computer's queue, false when
+  /// it was queued already (or is finished), null when the desktop does not
+  /// say (older desktops). Only a book the phone queued itself is taken out
+  /// of the queue again when its download is deleted.
+  Future<bool?> synthesizeAll(String docId);
 
-  /// [background]: the desktop serves it only in its "balanced" GPU mode,
-  /// after any listener's own requests (ignored in "full").
+  /// [background]: current desktops ignore it (the book is already queued
+  /// by [synthesizeAll]); older ones in "balanced" GPU mode served it after
+  /// any listener's own requests.
   Future<void> prioritize(
     String docId,
     List<String> chunkIds, {
@@ -103,7 +108,7 @@ class KotobaDownloadApi implements DownloadApi {
       api.docImage(docId, name);
 
   @override
-  Future<void> synthesizeAll(String docId) async {
+  Future<bool?> synthesizeAll(String docId) async {
     final pool = api.pool;
     final cred = api.credentials;
     if (pool == null || cred == null) {
@@ -137,8 +142,13 @@ class KotobaDownloadApi implements DownloadApi {
         for (final c in all)
           if (!c.skipped) c.id,
       ]);
-      return;
+      return null;
     }
     if (status >= 300) throw ApiException(status, body);
+    try {
+      final j = jsonDecode(body);
+      if (j is Map && j['added'] is bool) return j['added'] as bool;
+    } catch (_) {}
+    return null;
   }
 }

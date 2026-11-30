@@ -75,9 +75,15 @@ abstract class ChunkSource {
   Future<void> prioritize(List<String> chunkIds);
 }
 
+/// A [ChunkSource] that knows which voice its audio is in (`engine/voice`),
+/// once opened; null before that.
+abstract interface class VoicedSource {
+  String? get voice;
+}
+
 /// [ChunkSource] over the (pooled, bearer-authenticated) [KotobaApi]. The api
 /// is looked up per call so a reconnect (new api object) is picked up.
-class ApiChunkSource implements ChunkSource {
+class ApiChunkSource implements ChunkSource, VoicedSource {
   ApiChunkSource({
     required this.api,
     required this.doc,
@@ -92,6 +98,9 @@ class ApiChunkSource implements ChunkSource {
   final DocSummary doc;
   final void Function(Object error)? onTransportError;
   String? _e, _v;
+
+  @override
+  String? get voice => _e == null || _v == null ? null : '$_e/$_v';
 
   /// Every chunk of the book, skipped ones included (durations are indexed
   /// by position in this list).
@@ -136,6 +145,17 @@ class ApiChunkSource implements ChunkSource {
 
   @override
   Future<StreamBook> open() => _guard((a) async {
+    // The voice may have changed on the computer since [doc] was read (or
+    // [doc] came from a saved copy): the computer's current one counts.
+    try {
+      final fresh = await a.getDoc(doc.id);
+      if (fresh.engineId != null && fresh.voiceId != null) {
+        _e = fresh.engineId;
+        _v = fresh.voiceId;
+      }
+    } on ApiException {
+      // _engine below decides
+    }
     await _engine(a);
     final chunks = await a.getChunks(doc.id);
     final d = await a.getDurations(doc.id, _e!, _v!);
@@ -202,6 +222,10 @@ class LocalFirstChunkSource implements ChunkSource {
   List<StreamChunk> _chunks = const [];
   bool _remoteOpened = false;
 
+  /// False when the computer's voice for the book is no longer the one the
+  /// saved parts were made in: they are not played then (mixing voices).
+  bool _savedUsable = true;
+
   Future<BookManifest> _manifest() async {
     final m = _m ?? await store.manifest(docId);
     if (m == null) throw StreamOffline('no saved copy');
@@ -249,6 +273,9 @@ class LocalFirstChunkSource implements ChunkSource {
         final b = await r.open();
         _chunks = b.chunks;
         _remoteOpened = true;
+        final v = r is VoicedSource ? (r as VoicedSource).voice : null;
+        _savedUsable = v == null || v == '${m.engineId}/${m.voiceId}';
+        if (!_savedUsable) return b;
         return StreamBook(_chunks, await _merge(b.durationsS));
       } on StreamOffline {
         // fall through to the saved copy
@@ -266,7 +293,8 @@ class LocalFirstChunkSource implements ChunkSource {
     // Only a desktop list that was opened lines up with [_chunks].
     if (r != null && _remoteOpened) {
       try {
-        return _merge(await r.durations());
+        final d = await r.durations();
+        return _savedUsable ? _merge(d) : d;
       } on StreamOffline {
         // saved ones only
       } on ApiException {
@@ -281,7 +309,7 @@ class LocalFirstChunkSource implements ChunkSource {
 
   @override
   Future<Uint8List?> chunkAudio(String chunkId) async {
-    final saved = await store.readOpus(docId, chunkId);
+    final saved = _savedUsable ? await store.readOpus(docId, chunkId) : null;
     if (saved != null) return saved;
     final r = remote;
     if (r == null) throw ChunkNotSaved(chunkId);
@@ -299,7 +327,7 @@ class LocalFirstChunkSource implements ChunkSource {
     final idx = await store.savedIndex(docId);
     final missing = [
       for (final id in chunkIds)
-        if (!idx.ids.contains(id)) id,
+        if (!_savedUsable || !idx.ids.contains(id)) id,
     ];
     if (missing.isEmpty) return;
     try {

@@ -89,6 +89,8 @@ class _NoteSheetState extends State<_NoteSheet> {
                 ),
                 onPressed: () {
                   widget.repo.remove(b.id);
+                  // The sheet's own context is gone once it closes.
+                  showBookmarkDeleted(context, widget.repo, b);
                   Navigator.pop(context);
                 },
                 child: const Text('Delete bookmark'),
@@ -108,4 +110,24 @@ class _NoteSheetState extends State<_NoteSheet> {
       ),
     );
   }
+}
+
+/// "Bookmark deleted" with Undo, which brings [b] back as it was.
+void showBookmarkDeleted(
+  BuildContext context,
+  BookmarkRepository repo,
+  PhoneBookmark b,
+) {
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: const Text('Bookmark deleted'),
+        action: SnackBarAction(
+          key: const Key('bookmark-undo'),
+          label: 'Undo',
+          onPressed: () => repo.restore(b),
+        ),
+      ),
+    );
 }

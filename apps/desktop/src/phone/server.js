@@ -71,6 +71,11 @@ const ALLOWLIST = [
   // Progressive download: synthesize the whole book in the background
   // (idempotent enqueue; no body, no reordering of other books).
   ["POST", new RegExp(`^/api/docs/${ID}/synthesis/all$`)],
+  // ...and its undo, when the phone deletes that download.
+  ["DELETE", new RegExp(`^/api/docs/${ID}/synthesis/all$`)],
+  // The desktop's preparation queue, read-only: the phone's Downloads tab
+  // shows what the computer is still preparing (no reordering from here).
+  ["GET", /^\/api\/generation$/],
   // Bookmarks and notes: the phone syncs its offline copy (list changes since,
   // create/update by id, soft delete).
   ["GET", /^\/api\/bookmarks$/],

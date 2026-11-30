@@ -51,7 +51,7 @@ class LeftOffText extends StatelessWidget {
             Widget text() {
               final ms =
                   live?.positionMs ??
-                  host.store.position(download.exportId)?.ms;
+                  host.store.position(download.exportId)?.msOn(snap.data);
               return Text(
                 prefix +
                     (listening
@@ -134,7 +134,7 @@ class ListeningState extends StatelessWidget {
                 isStream: isStream,
                 map: map,
                 doc: doc,
-                localMs: saved?.ms,
+                localMs: saved?.msOn(map),
                 localUpdatedAt: saved?.updatedAt,
               );
           return builder(context, ms, map);

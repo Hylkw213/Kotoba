@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -32,6 +33,13 @@ class FakeDesktop implements DownloadApi {
   final String? position;
   final fetched = <String>[];
   int synthesizeAllCalls = 0;
+
+  /// The book is in the computer's queue (so `synthesis/all` adds nothing).
+  bool queued = false;
+  String voice = 'af';
+
+  /// When set, [chunkAudio] waits for it (a part "in flight").
+  Completer<void>? holdAudio;
   final prioritized = <List<String>>[];
   final prioritizedBackground = <bool>[];
   bool down = false;
@@ -51,7 +59,7 @@ class FakeDesktop implements DownloadApi {
       status: 'ready',
       hasCover: false,
       engineId: 'kokoro',
-      voiceId: 'af',
+      voiceId: voice,
       positionSentenceId: position,
     );
   }
@@ -85,9 +93,12 @@ class FakeDesktop implements DownloadApi {
   }
 
   @override
-  Future<void> synthesizeAll(String docId) async {
+  Future<bool?> synthesizeAll(String docId) async {
     _check();
     synthesizeAllCalls++;
+    final added = !queued;
+    queued = true;
+    return added;
   }
 
   @override
@@ -106,6 +117,9 @@ class FakeDesktop implements DownloadApi {
     _check();
     final i = chunks.indexWhere((c) => c.id == id);
     if (!ready.contains(i)) return null;
+    final h = holdAudio;
+    if (h != null) await h.future;
+    if (v != voice) return null;
     fetched.add(id);
     return Uint8List.fromList(List.filled(1000, i));
   }
@@ -178,6 +192,13 @@ class _CountingStore extends ChunkStore {
   _CountingStore(super.root);
   int scans = 0;
   int manifestWrites = 0;
+  int listings = 0;
+
+  @override
+  Future<Set<String>> savedIds(String docId) {
+    listings++;
+    return super.savedIds(docId);
+  }
 
   @override
   Future<int> sizeBytes(String docId) {
@@ -220,10 +241,7 @@ void main() {
         bytes: 210 * 1024 * 1024,
         preparing: 3100,
       );
-      expect(
-        chunkProgressText(p),
-        'Saved 1,240 of 5,510 parts · 210 MB · computer is still preparing 3,100 parts',
-      );
+      expect(chunkProgressText(p), '210 MB · your computer is 44% done');
     });
 
     test('speed and time left only while transferring', () {
@@ -239,7 +257,7 @@ void main() {
       final t = chunkProgressText(p);
       expect(t, contains('1.2 MB/s'));
       expect(t, contains('left'));
-      expect(t, isNot(contains('still preparing')));
+      expect(t, isNot(contains('your computer is')));
       expect(
         timeLeftText(const Duration(seconds: 20)),
         'less than a minute left',
@@ -270,15 +288,12 @@ void main() {
       expect(bookDownloadHint(keepsGoing: true), contains('keeps going'));
       final h = bookDownloadHint(keepsGoing: false);
       expect(h, isNot(contains('keeps going')));
-      expect(h, contains('play without a connection'));
+      expect(h, contains('plays without a connection'));
     });
 
-    test('notification text uses thousands separators', () {
+    test('notification text says how much is saved', () {
       const p = ChunkProgress(saved: 1773, total: 9394, bytes: 0, preparing: 0);
-      expect(
-        keepAliveText('Native Nations', p),
-        'Saving Native Nations · 1,773 of 9,394 parts',
-      );
+      expect(keepAliveText('Native Nations', p), 'Saving Native Nations · 19%');
     });
 
     test('speed meter averages over its window', () {
@@ -396,6 +411,73 @@ void main() {
       },
     );
 
+    test(
+      'stop(discard) waits for a part in flight and writes nothing after',
+      () async {
+        final chunks = [for (var i = 0; i < 3; i++) ch(i)];
+        final d = FakeDesktop(chunks, ready: {0, 1, 2});
+        final hold = d.holdAudio = Completer<void>();
+        final b = downloader(d)..start();
+        await until(() => b.status == BookDownloadStatus.transferring);
+        var stopped = false;
+        final s = b.stop(discard: true).then((_) => stopped = true);
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        expect(stopped, isFalse); // the part in flight is waited for
+        hold.complete();
+        await s;
+        await store.deleteBook('doc1');
+        b.dispose();
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        expect(store.bookDir('doc1').existsSync(), isFalse);
+        expect(store.hasBook('doc1'), isFalse);
+      },
+    );
+
+    test('remembers whether it put the book in the queue', () async {
+      final chunks = [for (var i = 0; i < 2; i++) ch(i)];
+      final mine = FakeDesktop(chunks, ready: {0});
+      var saved = 0;
+      final b = BookDownloader(
+        docId: 'doc1',
+        title: 'Book',
+        store: store,
+        api: () => mine,
+        poll: const Duration(milliseconds: 20),
+        onQueuedByPhone: () => saved++,
+      )..start();
+      await until(() => b.progress.saved == 1);
+      expect(b.queuedByPhone, isTrue);
+      expect(saved, 1);
+      await b.stop();
+      b.dispose();
+
+      final theirs = FakeDesktop(chunks, ready: {0})..queued = true;
+      final c = downloader(theirs, id: 'doc2')..start();
+      await until(() => c.progress.saved == 1);
+      expect(c.queuedByPhone, isFalse);
+      c.dispose();
+    });
+
+    test(
+      'a new voice on the computer drops the saved parts and starts over',
+      () async {
+        final chunks = [for (var i = 0; i < 3; i++) ch(i)];
+        final d = FakeDesktop(chunks, ready: {0});
+        final b = downloader(d)..start();
+        await until(() => b.progress.saved == 1);
+        expect(b.manifest!.voiceId, 'af');
+
+        d.voice = 'bf';
+        d.fetched.clear();
+        d.ready.addAll({1, 2});
+        await until(() => b.isComplete);
+        expect(b.manifest!.voiceId, 'bf');
+        expect(d.fetched.toSet(), {cid(0), cid(1), cid(2)}); // 0 fetched again
+        expect((await store.manifest('doc1'))!.voiceId, 'bf');
+        b.dispose();
+      },
+    );
+
     test('pause stops fetching, resume continues', () async {
       final chunks = [for (var i = 0; i < 4; i++) ch(i)];
       final d = FakeDesktop(chunks, ready: {0});
@@ -469,10 +551,11 @@ void main() {
     });
 
     test('restoring a book folder deletes stale .tmp files', () async {
-      final chunks = [for (var i = 0; i < 2; i++) ch(i)];
+      final chunks = [for (var i = 0; i < 3; i++) ch(i)];
       final d = FakeDesktop(chunks, ready: {0, 1});
       final first = downloader(d)..start();
-      await until(() => first.isComplete);
+      await until(() => first.progress.saved == 2);
+      await first.stop();
       first.dispose();
       final stale = File('${store.bookDir('doc1').path}/chunk-00001.opus.tmp')
         ..writeAsBytesSync([1, 2, 3]);
@@ -530,6 +613,30 @@ void main() {
       expect(b.progress.saved, 3);
       b.dispose();
     });
+
+    test('a complete book restores without listing its part files', () async {
+      final chunks = [for (var i = 0; i < 3; i++) ch(i)];
+      final d = FakeDesktop(chunks, ready: {0, 1, 2});
+      final first = downloader(d)..start();
+      await until(() => first.isComplete);
+      await first.stop();
+      first.dispose();
+
+      final counting = _CountingStore(tmp);
+      final b = BookDownloader(
+        docId: 'doc1',
+        title: 'Book',
+        store: counting,
+        api: () => d,
+      );
+      await b.restorePaused();
+      expect(b.isComplete, isTrue);
+      expect(b.progress.saved, 3);
+      expect(b.progress.bytes, greaterThan(3000));
+      expect(counting.listings, 0);
+      expect(counting.scans, 0);
+      b.dispose();
+    });
   });
 
   group('big books: cached size and throttled book.json', () {
@@ -559,12 +666,13 @@ void main() {
     );
 
     test('a stale or missing cache falls back to the full scan', () async {
-      final chunks = [for (var i = 0; i < 3; i++) ch(i)];
+      // (Not finished: a finished book trusts its cache, see below.)
+      final chunks = [for (var i = 0; i < 4; i++) ch(i)];
       final d = FakeDesktop(chunks, ready: {0, 1, 2});
       final first = downloader(d)..start();
-      await until(() => first.isComplete);
+      await until(() => first.progress.saved == 3);
+      await first.stop();
       first.dispose();
-      await Future<void>.delayed(const Duration(milliseconds: 50));
       final real = first.progress.bytes;
 
       // A part saved after the cache was last written (app killed).
@@ -712,6 +820,25 @@ void main() {
       },
     );
 
+    test('saved parts in another voice are not played', () async {
+      await saveSome([0, 1]);
+      final remote = _FakeRemote(chunks, {
+        0: 7,
+        1: 7,
+        2: 7,
+      }, voice: 'kokoro/bf');
+      final src = LocalFirstChunkSource(
+        store: store,
+        docId: 'doc1',
+        remote: remote,
+      );
+      final book = await src.open();
+      expect(book.durationsS, [2.0, 2.0, 2.0, null]); // the desktop's only
+      expect(await src.chunkAudio(cid(0)), [7]);
+      await src.prioritize([cid(0)]);
+      expect(remote.prioritized, [cid(0)]);
+    });
+
     test('without any desktop (no pairing) it behaves the same', () async {
       await saveSome([0]);
       final src = LocalFirstChunkSource(store: store, docId: 'doc1');
@@ -728,8 +855,15 @@ void main() {
   });
 }
 
-class _FakeRemote implements ChunkSource {
-  _FakeRemote(this.chunks, this.audio, {this.offline = false});
+class _FakeRemote implements ChunkSource, VoicedSource {
+  _FakeRemote(
+    this.chunks,
+    this.audio, {
+    this.offline = false,
+    this.voice = 'kokoro/af',
+  });
+  @override
+  final String? voice;
   final List<StreamChunk> chunks;
   final Map<int, int> audio; // chunk index -> byte value (ready on the desktop)
   final bool offline;

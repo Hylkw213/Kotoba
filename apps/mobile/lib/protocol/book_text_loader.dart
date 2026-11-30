@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'book_text.dart';
 import 'kotoba_api.dart';
+import '../storage/json_file.dart';
 
 /// Loads a book's [BookText] once (the desktop's text.json is large): from
 /// the on-disk copy when there is one, else from the desktop (and saved for
@@ -30,9 +31,7 @@ class BookTextLoader {
       try {
         final f = File(path);
         if (await f.exists()) {
-          final b = BookText.fromJson(
-            jsonDecode(await f.readAsString()) as Map<String, dynamic>,
-          );
+          final b = await readJsonFile(path, _bookTextFromJson);
           if (!b.isEmpty) {
             // A copy from before pictures were kept is refreshed when the
             // desktop is there; else it still serves chapters and sentences.
@@ -60,3 +59,6 @@ class BookTextLoader {
     }
   }
 }
+
+BookText _bookTextFromJson(Object? j) =>
+    BookText.fromJson(j as Map<String, dynamic>);

@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show HapticFeedback;
 
+import '../protocol/friendly_error.dart';
 import '../protocol/models.dart';
 import '../storage/download.dart';
 import 'audio_backend.dart';
@@ -45,6 +46,7 @@ class PlayerController extends ChangeNotifier {
     this.knownDoc,
     this.nowPlaying,
     this.onStartedPlaying,
+    this.beforeFirstPlay,
     this.autoRewindEnabled,
     this.skipBackSeconds,
     this.skipForwardSeconds,
@@ -75,6 +77,12 @@ class PlayerController extends ChangeNotifier {
 
   /// Called when playback starts (the one-player rule: pause the desktop).
   final void Function()? onStartedPlaying;
+
+  /// Awaited once, before this book's first [play]: a book only looked at
+  /// from the Library becomes the loaded one (mini player, headset button,
+  /// "last played") then, not when it was opened.
+  final Future<void> Function()? beforeFirstPlay;
+  bool _firstPlayDone = false;
 
   /// Whether to jump back a little when playback resumes (the global
   /// `auto_rewind` setting, cached on the phone). Null: off.
@@ -131,9 +139,19 @@ class PlayerController extends ChangeNotifier {
   final _saveGuard = PositionJumpFilter();
   int durationMs = 0;
   bool playing = false;
+
+  /// Whether this book has played at all since it was opened. A book opened
+  /// from the Library starts paused; the mini player only appears once it
+  /// has actually played.
+  bool hasPlayed = false;
   BackendState state = BackendState.idle;
   double speed = 1.0;
+
+  /// Why the book can't play, in words a person can act on.
   String? error;
+
+  /// The raw error behind [error] (the player's "Details").
+  String? errorDetails;
   DesktopOffer? offer;
 
   /// Where the book was when it opened at a restored position (null when it
@@ -186,7 +204,8 @@ class PlayerController extends ChangeNotifier {
       final d = await backend.load(download.path);
       durationMs = d?.inMilliseconds ?? timeline?.durationMs ?? 0;
     } catch (e) {
-      error = 'Could not open ${download.filename}: $e';
+      error = downloadUnreadableText;
+      errorDetails = '${download.filename}: $e';
       notifyListeners();
       return;
     }
@@ -248,8 +267,9 @@ class PlayerController extends ChangeNotifier {
       durationMs = d?.inMilliseconds ?? 0;
     } catch (e) {
       error = e is ApiException
-          ? 'Could not stream this book (${e.status}).'
+          ? computerErrorText
           : 'Could not reach your computer to stream this book.';
+      errorDetails = '$e';
       notifyListeners();
       return;
     }
@@ -265,7 +285,7 @@ class PlayerController extends ChangeNotifier {
     final ms = streamStartMs(
       m,
       doc,
-      localMs: saved?.ms,
+      localMs: saved?.msOn(m),
       localUpdatedAt: saved?.updatedAt,
     );
     positionMs = ms;
@@ -323,6 +343,7 @@ class PlayerController extends ChangeNotifier {
     if (_closed || p == playing) return;
     playing = p;
     if (p) {
+      hasPlayed = true;
       _userMoved = true;
       _resume.playing();
       onStartedPlaying?.call();
@@ -352,6 +373,12 @@ class PlayerController extends ChangeNotifier {
   // ---- transport ------------------------------------------------------
 
   Future<void> play() async {
+    final first = beforeFirstPlay;
+    if (first != null && !_firstPlayDone) {
+      _firstPlayDone = true;
+      await first();
+      if (_closed) return;
+    }
     if (state == BackendState.completed) {
       await seekTo(0);
     } else {
@@ -480,7 +507,20 @@ class PlayerController extends ChangeNotifier {
 
   void _savePosition() {
     if (!_userMoved || (_closed && positionMs == 0)) return;
-    unawaited(store.savePosition(download.exportId, _savableMs, _now()));
+    // A stream's timeline shifts as estimates become real durations: keep
+    // the place in the text too (like [_pushPosition]).
+    final hit = isStream ? map?.locate(_savableMs) : null;
+    unawaited(
+      store.savePosition(
+        download.exportId,
+        _savableMs,
+        _now(),
+        sentenceId: hit?.segment.sentenceId,
+        offsetS: hit == null
+            ? 0
+            : math.max(0, _savableMs - hit.segment.startMs) / 1000,
+      ),
+    );
   }
 
   void _pushPosition() {

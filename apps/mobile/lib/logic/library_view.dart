@@ -21,6 +21,11 @@ const shelfInProgress = 'in-progress';
 const shelfFinished = 'finished';
 const shelfNotStarted = 'not-started';
 
+/// Books that play without the computer (downloaded, or partly saved).
+/// Not a desktop shelf: it depends on this phone, so it takes the set of
+/// such books ([filterShelf]'s `onPhone`).
+const shelfOnPhone = 'on-phone';
+
 const smartShelves = <(String, String)>[
   (shelfInProgress, 'In progress'),
   (shelfFinished, 'Finished'),
@@ -29,8 +34,9 @@ const smartShelves = <(String, String)>[
 
 String collectionShelf(String id) => 'c:$id';
 
-bool inShelf(DocSummary d, String? shelf) {
+bool inShelf(DocSummary d, String? shelf, {Set<String> onPhone = const {}}) {
   if (shelf == null) return true;
+  if (shelf == shelfOnPhone) return onPhone.contains(d.id);
   final started =
       (d.readingProgress ?? 0) > 0 ||
       (d.readingProgress == null && d.positionSentenceId != null);
@@ -47,12 +53,15 @@ bool inShelf(DocSummary d, String? shelf) {
   }
 }
 
-List<DocSummary> filterShelf(List<DocSummary> docs, String? shelf) =>
-    shelf == null
+List<DocSummary> filterShelf(
+  List<DocSummary> docs,
+  String? shelf, {
+  Set<String> onPhone = const {},
+}) => shelf == null
     ? docs
     : [
         for (final d in docs)
-          if (inShelf(d, shelf)) d,
+          if (inShelf(d, shelf, onPhone: onPhone)) d,
       ];
 
 /// Books whose title or file name contains every word of [query].

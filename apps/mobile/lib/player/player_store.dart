@@ -6,11 +6,32 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../protocol/kotoba_api.dart';
 import '../protocol/models.dart';
 import 'logic/sync_decision.dart';
+import 'logic/timeline_map.dart';
 
 class SavedPosition {
-  const SavedPosition(this.ms, this.updatedAt);
+  const SavedPosition(
+    this.ms,
+    this.updatedAt, {
+    this.sentenceId,
+    this.offsetS = 0,
+  });
   final int ms;
   final DateTime updatedAt;
+
+  /// Where in the text [ms] was (a streamed book): its timeline is built
+  /// from estimates until the real durations arrive, so the same number of
+  /// milliseconds points elsewhere later. Null for files (fixed timeline).
+  final String? sentenceId;
+
+  /// Seconds into [sentenceId]'s chunk, as the desktop stores positions.
+  final double offsetS;
+
+  /// [ms] mapped onto [map] through [sentenceId] when known; [ms] otherwise.
+  int msOn(TimelineMap? map) {
+    final sid = sentenceId;
+    if (sid == null || map == null) return ms;
+    return map.msForSentence(sid, offsetS) ?? ms;
+  }
 }
 
 /// Local persistence: position + speed per exportId, pending desktop syncs.
@@ -26,17 +47,29 @@ class PlayerStore {
       return SavedPosition(
         (j['ms'] as num).toInt(),
         DateTime.fromMillisecondsSinceEpoch((j['at'] as num).toInt()),
+        sentenceId: j['sid'] as String?,
+        offsetS: (j['off'] as num?)?.toDouble() ?? 0,
       );
     } catch (_) {
       return null;
     }
   }
 
-  Future<void> savePosition(String exportId, int ms, DateTime now) =>
-      _prefs.setString(
-        'player.pos.$exportId',
-        jsonEncode({'ms': ms, 'at': now.millisecondsSinceEpoch}),
-      );
+  Future<void> savePosition(
+    String exportId,
+    int ms,
+    DateTime now, {
+    String? sentenceId,
+    double offsetS = 0,
+  }) => _prefs.setString(
+    'player.pos.$exportId',
+    jsonEncode({
+      'ms': ms,
+      'at': now.millisecondsSinceEpoch,
+      'sid': ?sentenceId,
+      if (sentenceId != null) 'off': offsetS,
+    }),
+  );
 
   /// What was last opened for playback: `stream` (id = doc id) or
   /// `download` (id = export id). Null before anything was played.

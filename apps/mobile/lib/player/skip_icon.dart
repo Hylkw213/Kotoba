@@ -36,6 +36,9 @@ class SkipIcon extends StatelessWidget {
           child: Text(
             '$seconds',
             key: const Key('skip-icon-number'),
+            // Sized to the icon, not the reader's font size: it must fit
+            // inside the arrow's circle.
+            textScaler: TextScaler.noScaling,
             style: TextStyle(
               fontSize: size * 0.34,
               fontWeight: FontWeight.w700,

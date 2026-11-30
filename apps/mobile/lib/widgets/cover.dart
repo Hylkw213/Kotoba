@@ -5,24 +5,56 @@ import 'package:flutter/material.dart';
 import '../app.dart';
 import '../protocol/models.dart';
 
-final Map<String, Uint8List?> _coverCache = {};
+/// Cover bytes by doc id, least recently used first; at most
+/// [_coverCacheMax] bytes are kept (a big library would otherwise keep
+/// every cover it ever showed).
+final _coverCache = <String, Uint8List?>{}; // insertion-ordered
 final Map<String, Future<Uint8List?>> _coverLoading = {};
+final Map<String, Future<Uint8List?>> _coverDone = {};
+const _coverCacheMax = 24 * 1024 * 1024;
+int _coverCacheBytes = 0;
+
+void _remember(String docId, Uint8List? bytes) {
+  _forget(docId);
+  _coverCache[docId] = bytes;
+  _coverCacheBytes += bytes?.length ?? 0;
+  while (_coverCacheBytes > _coverCacheMax && _coverCache.length > 1) {
+    _forget(_coverCache.keys.first);
+  }
+}
+
+void _forget(String docId) {
+  if (!_coverCache.containsKey(docId)) return;
+  _coverCacheBytes -= _coverCache.remove(docId)?.length ?? 0;
+  _coverDone.remove(docId);
+}
 
 /// Cover bytes already fetched for [docId] (null if not cached / no cover).
-Uint8List? cachedCover(String docId) => _coverCache[docId];
+Uint8List? cachedCover(String docId) {
+  if (!_coverCache.containsKey(docId)) return null;
+  final b = _coverCache.remove(docId);
+  _coverCache[docId] = b; // most recently used
+  return b;
+}
 
 /// Looks the cover up in memory, then in the copy saved with a download (so
 /// it works offline), then on the desktop; a cover fetched for a downloaded
-/// book is saved for next time. Failures are not cached.
+/// book is saved for next time. Failures are not cached. The same future is
+/// returned while the cover stays cached, so a rebuild doesn't restart a
+/// [FutureBuilder].
 Future<Uint8List?> loadCover(Deps deps, String docId) {
-  if (_coverCache.containsKey(docId)) return Future.value(_coverCache[docId]);
+  if (_coverCache.containsKey(docId)) {
+    final b = cachedCover(docId);
+    return _coverDone[docId] ??= Future.value(b);
+  }
   return _coverLoading.putIfAbsent(docId, () async {
     var ok = false;
     try {
       final saved = await deps.downloads.savedCover(docId);
       if (saved != null) {
         ok = true;
-        return _coverCache[docId] = saved;
+        _remember(docId, saved);
+        return saved;
       }
       final api = deps.app.api;
       if (api == null) return null;
@@ -31,12 +63,13 @@ Future<Uint8List?> loadCover(Deps deps, String docId) {
       if (b != null && deps.downloads.hasDownloadFor(docId)) {
         await deps.downloads.saveCover(docId, b);
       }
-      return _coverCache[docId] = b;
+      _remember(docId, b);
+      return b;
     } catch (_) {
       return null;
     } finally {
       _coverLoading.remove(docId);
-      if (!ok) _coverCache.remove(docId);
+      if (!ok) _forget(docId);
     }
   });
 }
@@ -124,7 +157,11 @@ class CoverImage extends StatelessWidget {
                       key: const Key('cover-placeholder-title'),
                       maxLines: 5,
                       overflow: TextOverflow.ellipsis,
-                      textScaler: MediaQuery.textScalerOf(context),
+                      // Grows a little with the font size, never past the
+                      // cover (it's decoration; the real title is beside it).
+                      textScaler: MediaQuery.textScalerOf(
+                        context,
+                      ).clamp(maxScaleFactor: 1.3),
                       text: TextSpan(
                         text: title!.trim(),
                         style: Theme.of(context).textTheme.titleSmall?.copyWith(
@@ -142,8 +179,13 @@ class CoverImage extends StatelessWidget {
     final deps = Deps.maybeOf(context);
     if (deps == null) return placeholder;
     final future = loadCover(deps, docId);
+    // Decoded at the size it is shown, not the file's (a 1600px cover in a
+    // 140dp cell would hold ~10 MB of pixels).
+    final decodeH = (height * MediaQuery.devicePixelRatioOf(context)).round();
     return FutureBuilder<Uint8List?>(
       future: future,
+      // A cached cover shows on the first frame, no placeholder flash.
+      initialData: cachedCover(docId),
       builder: (context, snap) {
         final bytes = snap.data;
         if (bytes == null) return placeholder;
@@ -156,6 +198,7 @@ class CoverImage extends StatelessWidget {
                 child: Image.memory(
                   bytes,
                   height: height,
+                  cacheHeight: decodeH,
                   fit: BoxFit.contain,
                   gaplessPlayback: true,
                 ),
@@ -170,6 +213,7 @@ class CoverImage extends StatelessWidget {
               bytes,
               width: width,
               height: height,
+              cacheHeight: decodeH,
               fit: BoxFit.cover,
               gaplessPlayback: true,
             ),

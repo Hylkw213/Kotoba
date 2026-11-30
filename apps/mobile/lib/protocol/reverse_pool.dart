@@ -62,6 +62,11 @@ class ReversePool {
   /// How long an HTTP request waits for a socket from the desktop.
   final Duration takeTimeout;
 
+  /// Connections one [createHttpClient] client opens at most. Below the
+  /// desktop's 8 per phone, leaving room for the remote-control stream and
+  /// short-lived clients (e.g. `synthesis/all`).
+  static const maxClientConnections = 6;
+
   String get fingerprint => _fp;
 
   ServerSocket? _server;
@@ -389,8 +394,16 @@ class ReversePool {
 
   /// An [HttpClient] whose connections are pool sockets. The pool sockets are
   /// already TLS, so the URLs are plain `http://`.
+  ///
+  /// At most [maxClientConnections] connections at once: the desktop keeps
+  /// at most 8 sockets per phone (`maxPerEndpoint` in
+  /// `apps/desktop/src/phone/dialer.js`), and a request whose [take] asks
+  /// for a socket beyond that waits for one that never comes and fails after
+  /// [takeTimeout] (seen with several books downloading at once). Past the
+  /// cap, requests wait inside the client for one of its own connections.
   HttpClient createHttpClient() {
     final c = HttpClient();
+    c.maxConnectionsPerHost = maxClientConnections;
     c.findProxy = (_) => 'DIRECT';
     c.autoUncompress = false;
     c.connectionFactory = (uri, proxyHost, proxyPort) {

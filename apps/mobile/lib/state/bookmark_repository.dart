@@ -110,6 +110,20 @@ class BookmarkRepository extends ChangeNotifier {
     );
   }
 
+  /// Undoes [remove]: [b] (as it was before) comes back, newer than the
+  /// delete so the desktop revives it too, even if the delete already
+  /// reached it.
+  void restore(PhoneBookmark b) {
+    final back = b.copyWith(
+      clearDeleted: true,
+      updatedAt: _stamp(),
+      dirty: true,
+    );
+    final i = _all.indexWhere((x) => x.id == b.id);
+    _all = i < 0 ? [..._all, back] : ([..._all]..[i] = back);
+    _changed();
+  }
+
   void _replace(String id, PhoneBookmark Function(PhoneBookmark) f) {
     final i = _all.indexWhere((b) => b.id == id);
     if (i < 0) return;

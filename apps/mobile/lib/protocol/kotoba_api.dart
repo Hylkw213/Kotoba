@@ -226,6 +226,23 @@ class KotobaApi {
     ];
   }
 
+  /// Undoes the whole-book request a download made: takes the book out of
+  /// the computer's queue (the phone deleted its download). A 404/405 from
+  /// an older desktop is an [ApiException] the caller may ignore.
+  Future<void> stopSynthesizeAll(String docId) async {
+    await _json(
+      'DELETE',
+      '/api/docs/$docId/synthesis/all',
+      timeout: const Duration(seconds: 15),
+    );
+  }
+
+  /// The desktop's preparation queue (read-only on the phone). Throws
+  /// [ApiException] 404 on a desktop too old to share it.
+  Future<DesktopQueue> desktopQueue() async => DesktopQueue.fromJson(
+    await _json('GET', '/api/generation') as Map<String, dynamic>,
+  );
+
   Future<DocSummary> getDoc(String id) async => DocSummary.fromJson(
     await _json('GET', '/api/docs/$id') as Map<String, dynamic>,
   );

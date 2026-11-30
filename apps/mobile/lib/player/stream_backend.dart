@@ -132,7 +132,6 @@ class JustAudioStreamBackend implements StreamingAudioBackend {
       ..add(_p.positionStream.listen(_emitPos))
       ..add(_p.currentIndexStream.listen((_) => _emitPos()))
       ..add(_p.playerStateStream.listen(_onPlayerState));
-    _durTimer = Timer.periodic(durationRefresh, (_) => _refreshDurations());
     _emitState();
     unawaited(_loadChapters());
     return Duration(milliseconds: _tl.totalMs);
@@ -333,7 +332,19 @@ class JustAudioStreamBackend implements StreamingAudioBackend {
     if (_runDry) _kick();
   }
 
+  /// Durations are refreshed only while playback is wanted (a paused book
+  /// doesn't need them, and the requests keep the radio awake).
+  void _syncDurTimer() {
+    if (_want && _opened && !_disposed) {
+      _durTimer ??= Timer.periodic(durationRefresh, (_) => _refreshDurations());
+    } else {
+      _durTimer?.cancel();
+      _durTimer = null;
+    }
+  }
+
   void _emitState() {
+    _syncDurTimer();
     if (_disposed || _state.isClosed) return;
     final st = _blocked ? _pumpStatus : StreamStatus.ok;
     if (st != _status) {

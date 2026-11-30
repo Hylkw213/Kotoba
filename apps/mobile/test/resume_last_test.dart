@@ -1,4 +1,5 @@
 import 'package:audio_service/audio_service.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kotoba_companion/player/audio_handler.dart';
 import 'package:kotoba_companion/player/player_controller.dart';
@@ -122,6 +123,83 @@ void main() {
     expect(await h.getChildren(AudioService.browsableRootId), isEmpty);
     h.lastBook = () async => null;
     expect(await h.getChildren(AudioService.recentRootId), isEmpty);
+  });
+
+  test('a book opened paused from the Library keeps the playing one loaded '
+      'until it is played', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final store = PlayerStore(prefs);
+    final backends = <FakeBackend>[];
+    final host = PlayerHost(
+      app: AppState(
+        desktopStore: DesktopStore(prefs),
+        credentialStore: MemoryCredentialStore(),
+      ),
+      store: store,
+      backendFactory: () {
+        final f = FakeBackend();
+        backends.add(f);
+        return f;
+      },
+    );
+    addTearDown(host.close);
+    final a = await host.open(_dl('a'));
+    await a.play();
+    await Future<void>.delayed(Duration.zero);
+    expect(store.lastPlayed(), (kind: 'download', id: 'a'));
+
+    // Only looked at: a stays the loaded (and playing) book.
+    final b = await host.open(_dl('b'), preview: true);
+    expect(host.current, a);
+    expect(host.preview, b);
+    expect(backends.first.playing, isTrue);
+    expect(store.lastPlayed(), (kind: 'download', id: 'a'));
+
+    // Closing its screen without playing lets it go; a is untouched.
+    await host.dropPreview(b);
+    expect(host.preview, isNull);
+    expect(host.current, a);
+    expect(backends.first.disposed, isFalse);
+
+    // Played: it takes a's place.
+    final c = await host.open(_dl('c'), preview: true);
+    await c.play();
+    await Future<void>.delayed(Duration.zero);
+    expect(host.current, c);
+    expect(host.preview, isNull);
+    expect(backends.first.disposed, isTrue);
+    expect(store.lastPlayed(), (kind: 'download', id: 'c'));
+  });
+
+  test('a book paused in the background lets the link go after a while; '
+      'play takes it again', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final app = AppState(
+      desktopStore: DesktopStore(prefs),
+      credentialStore: MemoryCredentialStore(),
+    );
+    final host = PlayerHost(
+      app: app,
+      store: PlayerStore(prefs),
+      backendFactory: FakeBackend.new,
+      listenGrace: const Duration(milliseconds: 30),
+    );
+    addTearDown(host.close);
+    final c = await host.open(_dl('a'));
+    await c.play();
+    await Future<void>.delayed(Duration.zero);
+    expect(app.listenHolds, 1);
+    await c.pause();
+    await Future<void>.delayed(Duration.zero);
+    host.didChangeAppLifecycleState(AppLifecycleState.paused);
+    expect(app.listenHolds, 1); // a short pause keeps it
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(app.listenHolds, 0);
+    await c.play();
+    await Future<void>.delayed(Duration.zero);
+    expect(app.listenHolds, 1);
   });
 
   test('PlayerHost.lastBook reads the last played download', () async {

@@ -5,7 +5,7 @@
 
 version:
   revision: "e1fd963c6f6922bd32afde2e9698a363cd0406d2"
-  channel: "stable"
+  channel: "[user-branch]"
 
 project_type: app
 
@@ -15,7 +15,7 @@ migration:
     - platform: root
       create_revision: e1fd963c6f6922bd32afde2e9698a363cd0406d2
       base_revision: e1fd963c6f6922bd32afde2e9698a363cd0406d2
-    - platform: android
+    - platform: linux
       create_revision: e1fd963c6f6922bd32afde2e9698a363cd0406d2
       base_revision: e1fd963c6f6922bd32afde2e9698a363cd0406d2
 

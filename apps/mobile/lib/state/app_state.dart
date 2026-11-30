@@ -46,7 +46,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   final DesktopStore desktopStore;
   final CredentialStore credentialStore;
-  final String deviceName;
+
+  /// Shown on the desktop for this phone; looked up after the first frame
+  /// (it is not needed before pairing).
+  String deviceName;
 
   /// Ports the pool tries (tests inject `[0]` for an ephemeral one).
   final List<int> ports;
@@ -80,6 +83,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   bool _foreground = true;
   int _holds = 0;
+
+  /// How many [holdListening] holds are out (tests).
+  @visibleForTesting
+  int get listenHolds => _holds;
   bool _pairing = false;
   bool _helloInFlight = false;
   bool _disposed = false;
@@ -449,8 +456,19 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
+  /// In the background (a download or a loaded book keeps the link up)
+  /// the desktop is looked for this often instead of every [helloRetry]:
+  /// each try wakes the radio.
+  static const backgroundHelloEvery = Duration(seconds: 30);
+  DateTime _helloTriedAt = DateTime.fromMillisecondsSinceEpoch(0);
+
   void _startHelloTimer() {
     _helloTimer ??= Timer.periodic(helloRetry, (_) {
+      if (!_foreground &&
+          DateTime.now().difference(_helloTriedAt) < backgroundHelloEvery) {
+        return;
+      }
+      _helloTriedAt = DateTime.now();
       if (!networkUp) unawaited(_refreshNetwork());
       if (status == ConnStatus.connected || !(pool?.isListening ?? false)) {
         return;

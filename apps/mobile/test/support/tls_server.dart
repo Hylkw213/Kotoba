@@ -123,6 +123,15 @@ class FakeDesktop {
 
   /// Keep this many idle sockets dialed at the phone (replace used ones).
   int idleTarget = 0;
+
+  /// Like the real desktop's `maxPerEndpoint`: never more than this many
+  /// sockets open at the phone at once (null = no cap).
+  int? maxSockets;
+
+  /// Delays GET /api/docs (to hold requests in flight together).
+  Duration docsDelay = Duration.zero;
+
+  bool get _atCap => maxSockets != null && liveConnections >= maxSockets!;
   int _dialPort = 0;
   bool _stopped = false;
   final List<Socket> _sockets = [];
@@ -164,7 +173,7 @@ class FakeDesktop {
         if (!used) {
           used = true;
           usedConnections++;
-          if (idleTarget > 0 && !_stopped) {
+          if (idleTarget > 0 && !_stopped && !_atCap) {
             dial(_dialPort).catchError((_) => false);
           }
         }
@@ -174,7 +183,7 @@ class FakeDesktop {
         liveConnections--;
         local.destroy();
         // Like the real desktop: an idle socket that closed is replaced.
-        if (!used && idleTarget > 0 && !_stopped) {
+        if ((!used || maxSockets != null) && idleTarget > 0 && !_stopped) {
           dial(_dialPort).catchError((_) => false);
         }
       },
@@ -264,6 +273,7 @@ class FakeDesktop {
       case ('POST', '/api/docs/d1/exports'):
         return json(202, {'job_id': nextExportId});
       case ('GET', '/api/docs'):
+        if (docsDelay > Duration.zero) await Future<void>.delayed(docsDelay);
         return json(200, [
           {
             'id': 'd1',

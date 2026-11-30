@@ -37,12 +37,17 @@ class PairUri {
       );
     }
     if (q['v'] != '2') {
-      throw FormatException('Unsupported pairing version: ${q['v']}');
+      throw const FormatException(
+        'This code is from a newer Kotoba. Update this app, then scan again.',
+      );
     }
     String need(String key) {
       final v = q[key];
       if (v == null || v.isEmpty) {
-        throw FormatException('Pairing link is missing "$key"');
+        throw const FormatException(
+          "That isn't a complete pairing link. Copy it again from Kotoba's "
+          'Phone panel.',
+        );
       }
       return v;
     }

@@ -231,7 +231,12 @@ double progressToFraction(num? percent) {
 String percentLabel(double fraction) =>
     '${(fraction.clamp(0.0, 1.0) * 100).round()}%';
 
-/// Human text for an export's state, e.g. "Synthesizing (42%)".
+double? _countFraction(RegExpMatch m) {
+  final a = int.tryParse(m.group(1)!), b = int.tryParse(m.group(2)!);
+  return a == null || b == null || b == 0 ? null : a / b;
+}
+
+/// Human text for an export's state, e.g. "Generating audio (42%)".
 String exportProgressText({
   String? stage,
   String? message,
@@ -241,9 +246,7 @@ String exportProgressText({
   String base;
   switch (stage) {
     case 'synthesizing':
-      base = counts == null
-          ? 'Generating audio'
-          : 'Generating audio: ${counts.group(1)} of ${counts.group(2)} parts';
+      base = 'Generating audio';
     case 'decoding':
     case 'encoding':
       base = 'Putting the file together';
@@ -256,8 +259,11 @@ String exportProgressText({
                 ? 'Working'
                 : '${stage[0].toUpperCase()}${stage.substring(1)}');
   }
-  if (stage == 'synthesizing' && counts != null) return base;
-  return '$base (${percentLabel(fraction)})';
+  // The job's own "120/541" count is the truer figure while synthesizing.
+  final done = stage == 'synthesizing' && counts != null
+      ? _countFraction(counts) ?? fraction
+      : fraction;
+  return '$base (${percentLabel(done)})';
 }
 
 class ExportItem {
@@ -549,5 +555,82 @@ class InboxItem {
     title: (j['title'] ?? 'Audiobook').toString(),
     format: j['format'] as String?,
     sizeBytes: (j['size_bytes'] as num?)?.toInt(),
+  );
+}
+
+/// One book in the desktop's preparation queue (`GET /api/generation`
+/// `items[]`): the computer is making its audio, or it is waiting its turn.
+class DesktopQueueItem {
+  const DesktopQueueItem({
+    required this.docId,
+    required this.title,
+    required this.position,
+    required this.state,
+    required this.total,
+    required this.ready,
+    this.failed = 0,
+    this.etaS,
+  });
+  final String docId;
+  final String title;
+
+  /// 0-based place in the queue.
+  final int position;
+
+  /// `generating`, `queued` or `failed`.
+  final String state;
+  final int total;
+  final int ready;
+  final int failed;
+
+  /// Seconds until the computer has prepared it; null when unknown.
+  final double? etaS;
+
+  bool get isGenerating => state == 'generating';
+  bool get isFailed => state == 'failed';
+  double get fraction => total == 0 ? 0 : (ready / total).clamp(0.0, 1.0);
+
+  factory DesktopQueueItem.fromJson(Map<String, dynamic> j) => DesktopQueueItem(
+    docId: j['doc_id'] as String,
+    title: (j['title'] as String?) ?? '',
+    position: (j['position'] as num?)?.toInt() ?? 0,
+    state: (j['state'] as String?) ?? 'queued',
+    total: (j['total'] as num?)?.toInt() ?? 0,
+    ready: (j['ready'] as num?)?.toInt() ?? 0,
+    failed: (j['failed'] as num?)?.toInt() ?? 0,
+    etaS: (j['eta_s'] as num?)?.toDouble(),
+  );
+}
+
+/// The desktop's preparation queue: which books the computer is making audio
+/// for, in order, and whether it is held back.
+class DesktopQueue {
+  const DesktopQueue({
+    this.items = const [],
+    this.paused = false,
+    this.downloadsPaused = false,
+  });
+  final List<DesktopQueueItem> items;
+
+  /// Nothing is being prepared: another app needs the graphics card.
+  final bool paused;
+
+  /// "Pause all downloads" is on in the desktop's Queue.
+  final bool downloadsPaused;
+
+  DesktopQueueItem? itemFor(String docId) {
+    for (final i in items) {
+      if (i.docId == docId) return i;
+    }
+    return null;
+  }
+
+  factory DesktopQueue.fromJson(Map<String, dynamic> j) => DesktopQueue(
+    items: [
+      for (final i in (j['items'] as List?) ?? const [])
+        DesktopQueueItem.fromJson(i as Map<String, dynamic>),
+    ],
+    paused: (j['paused'] as bool?) ?? false,
+    downloadsPaused: (j['downloads_paused'] as bool?) ?? false,
   );
 }

@@ -40,7 +40,8 @@ const ColorScheme _light = ColorScheme(
   onErrorContainer: Color(0xFF410E0B),
   surface: Color(0xFFFFFFFF),
   onSurface: Color(0xFF1D1D1F),
-  onSurfaceVariant: Color(0xFF6E6E73),
+  // 4.5:1 on surfaceContainerHigh too (#6E6E73 was 4.42:1).
+  onSurfaceVariant: Color(0xFF68686D),
   surfaceDim: Color(0xFFE5E5EA),
   surfaceBright: Color(0xFFFFFFFF),
   surfaceContainerLowest: Color(0xFFFFFFFF),
@@ -209,28 +210,42 @@ ThemeData kotobaTheme(Brightness b) {
       backgroundColor: cs.surface,
       surfaceTintColor: clear,
     ),
+    // Disabled switches fade (M3: 38% content, 12% container), so they
+    // don't look like they can be flipped.
     switchTheme: SwitchThemeData(
-      thumbColor: WidgetStateProperty.resolveWith(
-        (s) => s.contains(WidgetState.selected) ? cs.onPrimary : cs.outline,
-      ),
-      trackColor: WidgetStateProperty.resolveWith(
-        (s) => s.contains(WidgetState.selected)
-            ? cs.primary
-            : cs.surfaceContainerHighest,
-      ),
-      trackOutlineColor: WidgetStateProperty.resolveWith(
-        (s) => s.contains(WidgetState.selected) ? clear : cs.outline,
-      ),
+      thumbColor: WidgetStateProperty.resolveWith((s) {
+        final on = s.contains(WidgetState.selected);
+        if (s.contains(WidgetState.disabled)) {
+          return on ? cs.surface : cs.onSurface.withValues(alpha: 0.38);
+        }
+        return on ? cs.onPrimary : cs.outline;
+      }),
+      trackColor: WidgetStateProperty.resolveWith((s) {
+        final on = s.contains(WidgetState.selected);
+        if (s.contains(WidgetState.disabled)) {
+          return on
+              ? cs.onSurface.withValues(alpha: 0.12)
+              : cs.surfaceContainerHighest.withValues(alpha: 0.12);
+        }
+        return on ? cs.primary : cs.surfaceContainerHighest;
+      }),
+      trackOutlineColor: WidgetStateProperty.resolveWith((s) {
+        if (s.contains(WidgetState.selected)) return clear;
+        return s.contains(WidgetState.disabled)
+            ? cs.onSurface.withValues(alpha: 0.12)
+            : cs.outline;
+      }),
     ),
+    // Inactive tracks: outlineVariant was 1.26:1 against the surface.
     sliderTheme: SliderThemeData(
       activeTrackColor: cs.primary,
-      inactiveTrackColor: cs.outlineVariant,
+      inactiveTrackColor: inactiveTrack(cs),
       thumbColor: cs.primary,
     ),
     progressIndicatorTheme: ProgressIndicatorThemeData(
       color: cs.primary,
-      linearTrackColor: cs.outlineVariant,
-      circularTrackColor: cs.outlineVariant,
+      linearTrackColor: inactiveTrack(cs),
+      circularTrackColor: inactiveTrack(cs),
     ),
     chipTheme: ChipThemeData(
       backgroundColor: cs.surfaceContainerLow,
@@ -246,3 +261,7 @@ ThemeData kotobaTheme(Brightness b) {
     ),
   );
 }
+
+/// The unfilled part of a slider or progress bar: visible against the
+/// surface (3:1 for a graphical element).
+Color inactiveTrack(ColorScheme cs) => cs.outline.withValues(alpha: 0.4);

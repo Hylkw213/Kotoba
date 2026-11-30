@@ -12,6 +12,20 @@ class FriendlyError {
 
 const _generic = 'The audiobook could not be prepared on your computer.';
 
+/// Any 4xx/5xx from the desktop that has no better explanation.
+const computerErrorText =
+    "Kotoba on your computer couldn't do that. Try again; if it keeps "
+    'happening, restart Kotoba on your computer.';
+
+/// A saved audiobook file that the phone's player can't open.
+const downloadUnreadableText =
+    "This download couldn't be opened. Delete it and download it again.";
+
+/// Pairing failed for a reason the person can't fix more precisely.
+const pairFailedText =
+    "Couldn't pair. Keep Kotoba open on your computer, on the same Wi-Fi, "
+    'and scan the code again.';
+
 /// Maps a raw export job error/message to something a person can act on.
 FriendlyError friendlyExportError(String? raw) {
   final text = raw?.trim();

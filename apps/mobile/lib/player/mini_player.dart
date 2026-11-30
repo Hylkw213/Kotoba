@@ -47,9 +47,12 @@ class _Bar extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
+    // One listener on the controller (it ticks ~10 times a second).
     return ListenableBuilder(
       listenable: c,
       builder: (context, _) {
+        // A book that was only opened (never played) doesn't dock a bar.
+        if (!c.hasPlayed) return const SizedBox.shrink();
         final frac = c.durationMs > 0
             ? (c.positionMs / c.durationMs).clamp(0.0, 1.0)
             : 0.0;

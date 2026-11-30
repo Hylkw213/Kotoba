@@ -4,6 +4,78 @@ Notable changes, kept by hand. Newest entry first.
 
 ## Unreleased -- local API locked to the desktop app (ADR 29), no TCP port (ADR 30)
 
+- The global GPU mode (Full / Balanced / Paused) is gone (ADR 35). Each
+  book's audio mode, the engine pool scaler and the VRAM governor cover what
+  it did; idle engines now always unload after ~60 s; "Pause all downloads"
+  is the one pause. Queued books are prepared without switching to Full
+  first. Schema 35 drops `settings.gpu_mode` (a stored "paused" becomes
+  `downloads_paused`); `gpu_mode` is gone from `GET /api/settings` and
+  `GET /api/generation`, and `PUT /api/settings` ignores it.
+- Phone: select several books in the Library and download them all at once.
+  Long-press a book (or tap the Select action) to start selecting; Select all
+  takes every book in the current view; Download saves each one like its own
+  "Download for offline listening", skipping books already on the phone.
+- Phone: the Downloads tab is laid out like the desktop's Queue (cover rows
+  under "Downloading", "Preparing on your computer", "Paused" and "On this
+  phone", each with a count). A book whose parts are coming to the phone is
+  under Downloading; one the computer is still making audio for is under
+  Preparing, with the computer's progress, time left and place in line. The
+  desktop's queue shows there too, read through a new read-only phone route,
+  `GET /api/generation`.
+- Phone: "On this phone" in Downloads is one row per book, like a video
+  app's downloads: cover with how far you are along its bottom edge, title,
+  author, "18 h 11 m left · 399 MB". Tap opens it; the check button has
+  Play and Delete download. No more "Saved parts" / format chips.
+- Phone: the book page is gone. Tapping a book opens it in the player, paused
+  where you left off (the saved copy, else streaming from the computer); a
+  book that can't play yet says why. The Linux dev build (`just
+  mobile-linux`) plays audio through libmpv (`just_audio_media_kit`). The
+  player's ⋮ menu has Bookmarks, Download to this phone, and Save as
+  audiobook file (M4B) / MP3; download progress lives in Downloads. Holding a
+  book (also in the Continue row) starts selecting books.
+- Phone: deleting a book that was still downloading also takes it out of the
+  computer's queue (new `DELETE /api/docs/{id}/synthesis/all`, allowed for
+  the phone), but only if the phone's download put it there: `POST
+  synthesis/all` now returns `added`, and a book the desktop user queued
+  stays queued.
+- Fixed phone downloads of a book whose audio was partly gone on the computer
+  (e.g. parts made stale by a re-extraction) waiting forever: the computer
+  still counted those parts as made, so it never queued the book.
+  `synthesis/all` now puts such parts back to be made, and the progress
+  counts a part as made only when its audio is really there.
+- Fixed phone downloads failing with "No connection from the desktop" when
+  several books download at once: the phone asked for more connections than
+  the desktop opens (8), now it keeps to 6.
+- Fixed a fully prepared book staying in the queue forever. When the pool
+  scaler removed an engine just as a part's audio was being written, the part
+  was reset to "pending" although its audio was on disk, so it was never redone
+  and the book never completed. The scale-down requeue now records such a part
+  as ready, and the startup repair also heals `pending` rows whose audio
+  landed.
+- Phone fixes from an app audit (`docs/mobile-audit-2026-11-30.md`):
+  deleting a book mid-download no longer brings its files back; looking at a
+  book in the Library no longer stops the one playing; changing a book's
+  voice on the desktop no longer stalls its phone download or mixes voices;
+  a streamed book reopens where you were (position saved per sentence, not
+  in milliseconds); landscape read-along no longer scrolls the controls off
+  screen; failed file downloads have Retry; cancelling a finished export's
+  transfer no longer leaves a stuck row or leaked files; Back closes Library
+  search instead of the app; deleting a bookmark offers Undo.
+- Phone: clearer wording. Errors go through friendly messages instead of
+  raw exceptions and status codes; uploads say "send" throughout; progress
+  shows percentages ("your computer is 44% done") instead of part counts;
+  the empty Downloads and Library pages say how to get books there.
+- Phone: TalkBack labels for icon buttons, sliders, chips and Library
+  selection; headers and live regions; layouts hold up at 2x text; better
+  contrast (light `onSurfaceVariant` #68686D, slider tracks, read-along
+  highlight); "Remove animations" respected in read-along. Offline, the
+  Library marks and shelves the books on this phone.
+- Phone: faster and lighter. Hidden tabs no longer rebuild on download
+  ticks; covers decode at display size with a bounded cache; the player
+  rebuilds only what changes; startup runs independent steps in parallel;
+  big JSON parsing moved off the UI isolate; polls and timers stop while
+  paused or in the background.
+
 - Relicensed from PolyForm Noncommercial 1.0.0 to AGPL-3.0-or-later (ADR 34).
 - Removed `voice_kind` from the engine `/info` contract (both schema files, the
   api's engine status, tests, web types) and the dead `timing_source == "aligned"`

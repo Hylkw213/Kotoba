@@ -222,7 +222,16 @@ class ExportTracker extends ChangeNotifier with WidgetsBindingObserver {
 
   void dismiss(String jobId) {
     exports.removeWhere((e) => e.jobId == jobId);
+    _handing.remove(jobId);
     _changed();
+  }
+
+  /// The user cancelled the transfer of a finished export to this phone:
+  /// it is not downloaded again (not even after a restart), and its partial
+  /// file is deleted.
+  void cancelDownload(String jobId) {
+    downloads.cancel(jobId);
+    if (byJob(jobId)?.isDone ?? false) dismiss(jobId);
   }
 
   Future<void> cancel(String jobId) async {

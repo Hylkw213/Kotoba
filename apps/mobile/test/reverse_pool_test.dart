@@ -268,4 +268,40 @@ void main() {
       expect(uncaught, isEmpty);
     },
   );
+
+  test(
+    'more requests at once than the desktop has sockets all succeed',
+    () async {
+      // The desktop dials at most 8 sockets per phone. Many books downloading
+      // together used to ask it for a 9th that never came ("No connection
+      // from the desktop within 10s").
+      final pool = ReversePool(
+        fingerprint: cert.fingerprint,
+        ports: const [0],
+        takeTimeout: const Duration(seconds: 2),
+      );
+      addTearDown(pool.close);
+      await pool.start();
+      desk
+        ..maxSockets = 8
+        ..docsDelay = const Duration(milliseconds: 300);
+      await desk.keepDialing(pool.port!, n: 2);
+      await pool.whenAvailable(const Duration(seconds: 2));
+      final api = KotobaApi(
+        pool: pool,
+        credentials: const Credentials('dev1', 'sekret'),
+      );
+      addTearDown(api.close);
+      final results = await Future.wait([
+        for (var i = 0; i < 20; i++) api.listDocs(),
+      ]);
+      expect(results, hasLength(20));
+      expect(
+        desk.maxConcurrentRequests,
+        lessThanOrEqualTo(ReversePool.maxClientConnections),
+      );
+    },
+    skip: hasSsl ? false : opensslSkip,
+    timeout: const Timeout(Duration(seconds: 30)),
+  );
 }

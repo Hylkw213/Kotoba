@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -7,12 +8,14 @@ import '../app.dart';
 import '../connect/connect_ui.dart';
 import '../widgets/cover.dart';
 import '../widgets/error_state.dart';
-import '../theme/kotoba_theme.dart' show kotobaOverlayStyle;
+import '../theme/kotoba_theme.dart' show inactiveTrack, kotobaOverlayStyle;
 import '../widgets/skeleton.dart';
 import 'logic/stream_plan.dart' show StreamStatus;
 import 'logic/timeline_map.dart';
+import 'book_actions.dart';
 import 'player_controller.dart';
 import 'player_entry.dart';
+import 'player_host.dart';
 import 'player_parts.dart';
 import 'logic/speed.dart';
 import 'skip_icon.dart';
@@ -21,6 +24,24 @@ import '../widgets/top_snack_bar.dart';
 import 'bookmark_button.dart';
 
 String speedLabel(double s) => speedMultiplierText(s);
+
+/// What TalkBack says for the speed chip: "Playback speed, 1.25 times".
+String speedSemantics(double s) {
+  final n = s
+      .toStringAsFixed(2)
+      .replaceFirst(RegExp(r'0+$'), '')
+      .replaceFirst(RegExp(r'\.$'), '');
+  return 'Playback speed, $n times';
+}
+
+/// What TalkBack says for the sleep chip: "Sleep timer, 12 minutes left".
+String sleepSemantics({required bool active, Duration? remaining}) {
+  if (remaining != null) {
+    final m = (remaining.inSeconds / 60).ceil();
+    return 'Sleep timer, $m minute${m == 1 ? '' : 's'} left';
+  }
+  return active ? 'Sleep timer, on' : 'Sleep timer, off';
+}
 
 class PlayerScreen extends StatefulWidget {
   const PlayerScreen({super.key, required this.controller, this.onRetry});
@@ -51,6 +72,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   PlayerController get c => widget.controller;
 
+  /// Fires when anything but the position changed (the screen's frame,
+  /// buttons, chapter, banners); the seek bar listens to [c] itself.
+  late final _structure = _StructureOf(() => c);
+
   int _shakeSeen = 0;
 
   void _onShakeExtended() {
@@ -76,15 +101,29 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void didUpdateWidget(PlayerScreen old) {
     super.didUpdateWidget(old);
     if (old.controller != widget.controller) {
+      _structure.rebind();
       old.controller.removeListener(_onShakeExtended);
       _shakeSeen = c.shakeExtensions;
       c.addListener(_onShakeExtended);
     }
   }
 
+  PlayerHost? _host;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _host = Deps.maybeOf(context)?.player;
+  }
+
   @override
   void dispose() {
+    _structure.dispose();
     c.removeListener(_onShakeExtended);
+    // A book only looked at (never played) while another one stays loaded
+    // is let go with its screen.
+    final h = _host;
+    if (h != null && h.preview == c) unawaited(h.dropPreview(c));
     super.dispose();
   }
 
@@ -103,13 +142,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // Also rebuild when the app state changes: the skip intervals live there.
     final app = Deps.maybeOf(context)?.app;
     return ListenableBuilder(
-      listenable: app == null ? c : Listenable.merge([c, app]),
+      // Not every position tick: see [_structure].
+      listenable: app == null
+          ? _structure
+          : Listenable.merge([_structure, app]),
       builder: (context, _) {
-        final dur = c.durationMs;
-        final pos = (_drag ?? c.positionMs.toDouble()).clamp(
-          0.0,
-          dur > 0 ? dur.toDouble() : 1.0,
-        );
         final dark = Theme.of(context).brightness == Brightness.dark;
         return AnnotatedRegion<SystemUiOverlayStyle>(
           value: kotobaOverlayStyle(dark ? Brightness.dark : Brightness.light),
@@ -126,25 +163,57 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
               actions: [
                 const DevicesButton(),
-                PopupMenuButton<String>(
+                PopupMenuButton<Object>(
                   key: const Key('more'),
                   tooltip: 'More',
                   icon: const Icon(Icons.more_vert_rounded),
                   onSelected: (v) async {
-                    if (v == 'stop') {
+                    if (v is BookAction) {
+                      await runBookAction(context, c, v);
+                    } else if (v == 'stop') {
                       final host = Deps.maybeOf(context)?.player;
                       final nav = Navigator.of(context);
                       await host?.close();
                       if (nav.mounted) nav.maybePop();
                     }
                   },
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(
-                      key: Key('more-stop'),
-                      value: 'stop',
-                      child: Text('Stop playback'),
-                    ),
-                  ],
+                  itemBuilder: (context) {
+                    final connected =
+                        Deps.maybeOf(context)?.app.isConnected ?? false;
+                    final actions = bookActionsFor(context, c);
+                    return [
+                      for (final a in actions)
+                        if (connected || !bookActionNeedsComputer(a))
+                          PopupMenuItem<Object>(
+                            key: Key('more-${a.name}'),
+                            value: a,
+                            child: Text(bookActionLabel(a)),
+                          )
+                        else
+                          PopupMenuItem<Object>(
+                            key: Key('more-${a.name}'),
+                            value: a,
+                            enabled: false,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(bookActionLabel(a)),
+                                Text(
+                                  'Needs your computer',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ],
+                            ),
+                          ),
+                      if (actions.isNotEmpty) const PopupMenuDivider(),
+                      const PopupMenuItem<Object>(
+                        key: Key('more-stop'),
+                        value: 'stop',
+                        child: Text('Stop playback'),
+                      ),
+                    ];
+                  },
                 ),
                 const SizedBox(width: 4),
               ],
@@ -153,7 +222,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               top: false,
               child: LayoutBuilder(
                 builder: (context, box) {
-                  final controls = _controls(context, cs, dur, pos);
+                  final controls = _controls(context, cs);
                   final banners = _banners(context);
                   // Short screens (landscape): one scrolling page.
                   if (box.maxHeight < 520) {
@@ -185,6 +254,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                       key: const Key('player-retry'),
                                       title: "Can't play this book",
                                       message: c.error!,
+                                      details: c.errorDetails,
                                       onRetry: _retry,
                                     ),
                                   ],
@@ -201,19 +271,38 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                   Expanded(child: _text()),
                                 ],
                               )
-                            : SingleChildScrollView(
-                                padding: const EdgeInsets.only(top: 8),
-                                child: Column(
-                                  children: [
-                                    _bigCover(bigCover, box.maxHeight * 0.42),
-                                    const SizedBox(height: 20),
-                                    _titleBlock(
-                                      context,
-                                      center: true,
-                                      compact: false,
+                            // No text: cover and title sit in the middle
+                            // of the space above the controls.
+                            : LayoutBuilder(
+                                builder: (context, area) =>
+                                    SingleChildScrollView(
+                                      padding: const EdgeInsets.only(top: 8),
+                                      child: ConstrainedBox(
+                                        constraints: BoxConstraints(
+                                          minHeight: math.max(
+                                            0,
+                                            area.maxHeight - 8,
+                                          ),
+                                        ),
+                                        child: Center(
+                                          child: Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              _bigCover(
+                                                bigCover,
+                                                box.maxHeight * 0.42,
+                                              ),
+                                              const SizedBox(height: 20),
+                                              _titleBlock(
+                                                context,
+                                                center: true,
+                                                compact: false,
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
                                     ),
-                                  ],
-                                ),
                               ),
                       ),
                       Padding(
@@ -266,10 +355,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// streaming connection status.
   List<Widget> _banners(BuildContext context) {
     final status = c.streamStatus;
-    final msg = switch (status) {
-      StreamStatus.offline => 'Lost connection to Kotoba — retrying…',
-      _ => c.streamMessage,
-    };
+    final msg = c.streamMessage;
     return [
       if (c.offer != null)
         Padding(
@@ -369,23 +455,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
-  List<Widget> _controls(
-    BuildContext context,
-    ColorScheme cs,
-    int dur,
-    double pos,
-  ) {
+  /// The seek bar and the times under it: the only part of the player that
+  /// follows the ~10 Hz position ticks (the rest rebuilds on real changes).
+  Widget _seekAndTimes(BuildContext context, ColorScheme cs) {
+    final dur = c.durationMs;
+    final pos = (_drag ?? c.positionMs.toDouble()).clamp(
+      0.0,
+      dur > 0 ? dur.toDouble() : 1.0,
+    );
     final tt = Theme.of(context).textTheme;
     final timeStyle = tt.labelSmall?.copyWith(
       color: cs.onSurfaceVariant,
       fontFeatures: const [FontFeature.tabularFigures()],
     );
     final waiting = c.loading && c.error == null && dur == 0;
-    final busy = c.loading && c.error == null;
     final seekTheme = SliderTheme.of(context).copyWith(
       trackHeight: 3,
       activeTrackColor: cs.primary,
-      inactiveTrackColor: cs.outlineVariant,
+      inactiveTrackColor: inactiveTrack(cs),
       thumbColor: cs.primary,
       overlayColor: cs.primary.withValues(alpha: 0.12),
       trackShape: const RoundedRectSliderTrackShape(),
@@ -394,7 +481,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         elevation: 0,
         pressedElevation: 0,
       ),
-      overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
+      // A 48dp touch target around the thin track.
+      overlayShape: const RoundSliderOverlayShape(overlayRadius: 24),
     );
     Widget seek;
     if (waiting) {
@@ -413,6 +501,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
               key: const Key('seek'),
               value: pos,
               max: dur > 0 ? dur.toDouble() : 1.0,
+              semanticFormatterCallback: (v) =>
+                  '${formatHms(v.round())} of ${formatHms(dur)}',
               onChanged: dur > 0 ? (v) => setState(() => _drag = v) : null,
               onChangeEnd: (v) async {
                 await c.seekTo(v.round());
@@ -425,7 +515,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               child: IgnorePointer(
                 child: LayoutBuilder(
                   builder: (context, box) {
-                    const inset = 16.0;
+                    const inset = 24.0; // the slider's overlay radius
                     final x =
                         inset +
                         (c.leftOffMs! / dur).clamp(0.0, 1.0) *
@@ -457,36 +547,52 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ],
       );
     }
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: seek,
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: waiting
+              ? const Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Skeleton(width: 32, height: 10),
+                    Skeleton(width: 32, height: 10),
+                  ],
+                )
+              : Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      formatHms(pos.round()),
+                      key: const Key('elapsed'),
+                      style: timeStyle,
+                    ),
+                    Text(
+                      c.isStream
+                          ? approxLeft(dur - pos.round())
+                          : '-${formatHms(dur - pos.round())}',
+                      key: const Key('remaining'),
+                      style: timeStyle,
+                    ),
+                  ],
+                ),
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _controls(BuildContext context, ColorScheme cs) {
+    final busy = c.loading && c.error == null;
     const gap = SizedBox(width: 4);
     return [
-      Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: seek),
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24),
-        child: waiting
-            ? const Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Skeleton(width: 32, height: 10),
-                  Skeleton(width: 32, height: 10),
-                ],
-              )
-            : Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    formatHms(pos.round()),
-                    key: const Key('elapsed'),
-                    style: timeStyle,
-                  ),
-                  Text(
-                    c.isStream
-                        ? approxLeft(dur - pos.round())
-                        : '-${formatHms(dur - pos.round())}',
-                    key: const Key('remaining'),
-                    style: timeStyle,
-                  ),
-                ],
-              ),
+      ListenableBuilder(
+        listenable: c,
+        builder: (context, _) => _seekAndTimes(context, cs),
       ),
       const SizedBox(height: 8),
       Row(
@@ -566,7 +672,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ActionChip(
               key: const Key('speed'),
               avatar: const Icon(Icons.speed_rounded, size: 18),
-              label: Text(speedLabel(c.speed)),
+              label: Text(
+                speedLabel(c.speed),
+                semanticsLabel: speedSemantics(c.speed),
+              ),
               onPressed: () => _speedSheet(context),
             ),
             if (c.hasChapters)
@@ -586,6 +695,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 c.sleepRemaining == null
                     ? 'Sleep'
                     : formatHms(c.sleepRemaining!.inMilliseconds),
+                semanticsLabel: sleepSemantics(
+                  active: c.sleep.active,
+                  remaining: c.sleepRemaining,
+                ),
               ),
               onPressed: () => _sleepSheet(context),
             ),
@@ -640,6 +753,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         divisions: speedDivisions,
                         value: snapSpeed(c.speed),
                         label: speedLabel(c.speed),
+                        semanticFormatterCallback: (v) =>
+                            speedLabel(snapSpeed(v)),
                         onChanged: (v) => c.setSpeed(snapSpeed(v)),
                       ),
                     ),
@@ -689,10 +804,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
         builder: (ctx, scroll) => _ScrollToCurrent(
           controller: scroll,
           index: cur,
-          extent: _kChapterRowExtent,
+          extent: chapterRowExtent(ctx),
           child: ListView.builder(
             controller: scroll,
-            itemExtent: _kChapterRowExtent,
+            itemExtent: chapterRowExtent(ctx),
             itemCount: c.chapters.length,
             itemBuilder: (ctx, i) {
               final ch = c.chapters[i];
@@ -702,7 +817,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 selected: selected,
                 selectedTileColor: Theme.of(ctx).colorScheme.secondaryContainer,
                 leading: selected ? const Icon(Icons.graphic_eq_rounded) : null,
-                title: Text(ch.title),
+                title: Text(
+                  ch.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
                 trailing: Text(formatHms(ch.startMs)),
                 onTap: () {
                   c.jumpToChapter(i);
@@ -842,8 +961,10 @@ String approxLeft(int leftMs) {
 }
 
 /// Row height of the chapters list (fixed so the current chapter's position
-/// is known without laying out the rows above it).
-const _kChapterRowExtent = 72.0;
+/// is known without laying out the rows above it), grown with the text size
+/// so two lines of a large font still fit.
+double chapterRowExtent(BuildContext context) =>
+    math.max(72.0, MediaQuery.textScalerOf(context).scale(72));
 
 /// Scrolls [controller]'s list so row [index] is in view (centered when
 /// there is room) once, right after the first layout.
@@ -880,4 +1001,56 @@ class _ScrollToCurrentState extends State<_ScrollToCurrent> {
 
   @override
   Widget build(BuildContext context) => widget.child;
+}
+
+/// Forwards a [PlayerController]'s notifications except those that only
+/// moved the position (they come ~10 times a second while playing).
+class _StructureOf extends ChangeNotifier {
+  _StructureOf(this._controller) {
+    rebind();
+  }
+  final PlayerController Function() _controller;
+  PlayerController? _bound;
+  int _sig = 0;
+
+  void rebind() {
+    _bound?.removeListener(_changed);
+    final c = _bound = _controller();
+    c.addListener(_changed);
+    _sig = _signature(c);
+    notifyListeners();
+  }
+
+  static int _signature(PlayerController c) => Object.hashAll([
+    c.playing,
+    c.state,
+    c.error,
+    c.errorDetails,
+    c.durationMs,
+    c.chapterIndex,
+    c.streamStatus,
+    c.speed,
+    c.sleep.active,
+    c.sleepRemaining?.inSeconds,
+    identityHashCode(c.offer),
+    c.leftOffMs,
+    c.hasPlayed,
+    identityHashCode(c.map),
+    identityHashCode(c.knownDoc),
+    identityHashCode(c.readAlong),
+    c.shakeExtensions,
+  ]);
+
+  void _changed() {
+    final s = _signature(_bound!);
+    if (s == _sig) return;
+    _sig = s;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _bound?.removeListener(_changed);
+    super.dispose();
+  }
 }

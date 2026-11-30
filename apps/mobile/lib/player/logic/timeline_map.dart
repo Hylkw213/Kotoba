@@ -91,11 +91,18 @@ class TimelineMap {
   /// Index of the chapter containing [ms] (clamped), -1 without chapters.
   int chapterIndexAt(int ms) {
     if (chapters.isEmpty) return -1;
-    var idx = 0;
-    for (var i = 0; i < chapters.length; i++) {
-      if (chapters[i].startMs <= ms) idx = i;
+    // The last chapter starting at or before [ms] (0 before the first);
+    // a binary search, asked on every position tick.
+    var lo = 0, hi = chapters.length - 1;
+    while (lo < hi) {
+      final mid = (lo + hi + 1) >> 1;
+      if (chapters[mid].startMs <= ms) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
     }
-    return idx;
+    return lo;
   }
 
   String? chapterTitleAt(int ms) {

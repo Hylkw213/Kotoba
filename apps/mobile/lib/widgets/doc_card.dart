@@ -6,7 +6,7 @@ import '../protocol/models.dart';
 import 'cover.dart';
 
 /// A library grid cell: 2:3 cover (4dp corners, soft shadow), the title on up
-/// to two lines (titleSmall) and one muted meta line ("10% · 15 min ago";
+/// to two lines (titleSmall) and one muted meta line ("10%";
 /// the api sends no author, so "Not started" is the last-resort line).
 ///
 /// Sized by its parent (a grid cell); [DocCard.extentFor] gives the cell
@@ -15,15 +15,23 @@ class DocCard extends StatelessWidget {
   const DocCard({
     super.key,
     required this.doc,
-    this.now,
     this.onTap,
+    this.onLongPress,
     this.showSeries = false,
+    this.selected,
+    this.onPhone = false,
   });
   final DocSummary doc;
 
-  /// Clock for the relative time (tests); defaults to now.
-  final DateTime? now;
+  /// The book plays without the computer: a small badge on the cover.
+  final bool onPhone;
+
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+
+  /// Non-null while the library is in selection mode: a check badge on the
+  /// cover, filled when this book is selected.
+  final bool? selected;
 
   /// In the author / series groupings the meta line says "Book 2 of Saga"
   /// for books in a series.
@@ -49,18 +57,72 @@ class DocCard extends StatelessWidget {
         : doc.status == 'error' || doc.status == 'failed'
         ? 'Could not be prepared'
         : 'Preparing…';
-    return InkWell(
+    final cs = theme.colorScheme;
+    final sel = selected;
+    final still = MediaQuery.disableAnimationsOf(context);
+    final card = InkWell(
       onTap: onTap,
+      onLongPress: onLongPress,
       borderRadius: BorderRadius.circular(8),
       child: LayoutBuilder(
         builder: (context, c) => Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            CoverImage(
-              doc,
-              width: c.maxWidth,
-              height: c.maxWidth * 1.5,
-              shadow: true,
+            Stack(
+              children: [
+                AnimatedScale(
+                  scale: sel == true ? 0.9 : 1,
+                  duration: still
+                      ? Duration.zero
+                      : const Duration(milliseconds: 120),
+                  child: CoverImage(
+                    doc,
+                    width: c.maxWidth,
+                    height: c.maxWidth * 1.5,
+                    shadow: true,
+                  ),
+                ),
+                if (onPhone)
+                  Positioned(
+                    left: 6,
+                    bottom: 6,
+                    child: Semantics(
+                      label: 'On this phone',
+                      child: Container(
+                        key: Key('on-phone-${doc.id}'),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: cs.surface.withValues(alpha: 0.92),
+                        ),
+                        padding: const EdgeInsets.all(3),
+                        child: Icon(
+                          Icons.download_done_rounded,
+                          size: 16,
+                          color: cs.onSurface,
+                        ),
+                      ),
+                    ),
+                  ),
+                if (sel != null)
+                  Positioned(
+                    top: 6,
+                    right: 6,
+                    child: Container(
+                      key: Key('select-badge-${doc.id}'),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: sel ? cs.primary : Colors.black38,
+                        border: Border.all(color: Colors.white, width: 2),
+                      ),
+                      padding: const EdgeInsets.all(2),
+                      child: Icon(
+                        Icons.check_rounded,
+                        size: 18,
+                        color: sel ? cs.onPrimary : Colors.transparent,
+                      ),
+                    ),
+                  ),
+              ],
             ),
             const SizedBox(height: 8),
             Text(
@@ -73,7 +135,7 @@ class DocCard extends StatelessWidget {
             Text(
               notReady ??
                   (showSeries ? seriesLabel(doc) : null) ??
-                  compactHistoryLine(doc, now ?? DateTime.now()),
+                  shortProgress(doc),
               key: const Key('doc-history'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -82,6 +144,20 @@ class DocCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+    // While selecting, TalkBack hears "selected / not selected" and what a
+    // tap does; otherwise the card is a plain button.
+    return Semantics(
+      button: true,
+      selected: sel,
+      checked: sel,
+      onTapHint: sel == null
+          ? 'open'
+          : sel
+          ? 'remove from selection'
+          : 'add to selection',
+      onLongPressHint: sel == null ? 'select books' : null,
+      child: card,
     );
   }
 }

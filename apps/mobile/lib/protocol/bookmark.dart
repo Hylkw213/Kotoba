@@ -58,6 +58,7 @@ class PhoneBookmark {
     bool clearNote = false,
     String? updatedAt,
     String? deletedAt,
+    bool clearDeleted = false,
     bool? dirty,
   }) => PhoneBookmark(
     id: id,
@@ -71,7 +72,7 @@ class PhoneBookmark {
     lost: lost,
     createdAt: createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
-    deletedAt: deletedAt ?? this.deletedAt,
+    deletedAt: clearDeleted ? null : (deletedAt ?? this.deletedAt),
     syncedAt: syncedAt,
     dirty: dirty ?? this.dirty,
   );

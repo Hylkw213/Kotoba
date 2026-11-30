@@ -3,11 +3,13 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app.dart';
 import 'platform.dart';
+import 'protocol/pair_uri.dart';
 import 'player/audio_handler.dart';
 import 'player/cover_art.dart';
 import 'player/player_host.dart';
@@ -28,17 +30,20 @@ import 'storage/stores.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // just_audio has no Linux backend of its own; the Linux dev build
+  // (`just mobile-linux`) plays through libmpv. Android is unaffected.
+  if (Platform.isLinux) JustAudioMediaKit.ensureInitialized(linux: true);
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-  final prefs = await SharedPreferences.getInstance();
-  // App-specific external storage: no storage permission needed.
-  final Directory base =
-      (await getExternalStorageDirectory()) ??
-      await getApplicationDocumentsDirectory();
+  // Independent lookups run together; what the first frame doesn't need
+  // (device name, media session) waits until after it.
+  final (prefs, base) = await (
+    SharedPreferences.getInstance(),
+    _baseDir(),
+  ).wait;
 
   final app = AppState(
     desktopStore: DesktopStore(prefs),
     credentialStore: SecureCredentialStore(),
-    deviceName: await deviceName(),
     network: PlatformNetworkWatcher(),
   );
   final keepAlive = HoldingKeepAlive(ForegroundKeepAlive(), app.holdListening);
@@ -55,19 +60,6 @@ Future<void> main() async {
     stagingDir: Directory('${base.path}/outbox'),
     keepAlive: keepAlive,
   );
-  KotobaAudioHandler? handler;
-  try {
-    handler = await KotobaAudioHandler.init(
-      coverArt: (docId) => coverArtUri(
-        docId: docId,
-        saved: downloads.coverFile(docId),
-        cacheDir: Directory('${base.path}/art'),
-        api: () => app.isConnected ? app.api : null,
-      ),
-    );
-  } catch (_) {
-    // No media session (e.g. unsupported platform): in-app playback only.
-  }
   final notifier = PlatformNotifier();
   final tracker = ExportTracker(
     prefs: prefs,
@@ -84,7 +76,6 @@ Future<void> main() async {
   final player = PlayerHost(
     app: app,
     store: PlayerStore(prefs),
-    session: handler,
     chunkStore: downloads.chunkStore,
     findDownload: downloads.forExport,
     bookmarks: BookmarkRepository(
@@ -127,10 +118,65 @@ Future<void> main() async {
 
   app.attachLifecycle();
   await app.loadStored();
-  // Headset / media-button play with the app not running resumes the last book.
-  handler?.resumeLast = player.resumeLast;
-  handler?.lastBook = player.lastBook;
   runApp(KotobaApp(deps: deps));
+  final (name, handler) = await (
+    deviceName(),
+    _mediaSession(base, downloads, app),
+  ).wait;
+  app.deviceName = name;
+  if (handler != null) {
+    // Headset / media-button play with the app not running resumes the last
+    // book (the handler waits for these if a press came first).
+    handler
+      ..resumeLast = player.resumeLast
+      ..lastBook = player.lastBook;
+    player.attachSession(handler);
+  }
   await app.init();
   ShareReceiver(uploads).start();
+  unawaited(_devAutoPair(app));
+}
+
+/// Android: app-specific external storage (no storage permission needed).
+/// Elsewhere (the Linux dev build) the app-support dir, not ~/Documents.
+Future<Directory> _baseDir() async => Platform.isAndroid
+    ? (await getExternalStorageDirectory()) ??
+          await getApplicationDocumentsDirectory()
+    : await getApplicationSupportDirectory();
+
+/// The OS media session (notification, lock screen, headset); null where
+/// there is none (in-app playback only).
+Future<KotobaAudioHandler?> _mediaSession(
+  Directory base,
+  DownloadManager downloads,
+  AppState app,
+) async {
+  try {
+    return await KotobaAudioHandler.init(
+      coverArt: (docId) => coverArtUri(
+        docId: docId,
+        saved: downloads.coverFile(docId),
+        cacheDir: Directory('${base.path}/art'),
+        api: () => app.isConnected ? app.api : null,
+      ),
+    );
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Dev builds only (`scripts/mobile-linux.sh` passes it): pairs with the
+/// desktop in `--dart-define=KOTOBA_PAIR_URI=kotoba-pair:?...` unless this
+/// app is already paired with that desktop, so a dev run never starts on the
+/// pairing screen. Unset in every release build.
+Future<void> _devAutoPair(AppState app) async {
+  const raw = String.fromEnvironment('KOTOBA_PAIR_URI');
+  if (raw.isEmpty) return;
+  try {
+    final uri = PairUri.parse(raw);
+    if (app.isPaired && app.desktop?.fp == uri.fp) return;
+    await app.pair(uri);
+  } catch (e) {
+    debugPrint('dev auto-pair failed: $e');
+  }
 }

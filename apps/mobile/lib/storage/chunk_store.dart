@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 
 import '../protocol/models.dart';
 import '../protocol/text_models.dart';
+import 'json_file.dart';
 
 /// One book's chunk list as saved next to its audio, so the book can be
 /// opened (and played, as far as it is saved) with no connection at all.
@@ -40,9 +41,10 @@ class BookManifest {
   /// Seconds of audio per chunk id, for the chunks saved so far.
   final Map<String, double> durations;
   final DateTime createdAt;
+  DocSummary? _doc;
 
-  /// The chunks that are played (not skipped).
-  List<StreamChunk> get playable => [
+  /// The chunks that are played (not skipped); worked out once.
+  late final List<StreamChunk> playable = [
     for (final c in chunks)
       if (!c.skipped) c,
   ];
@@ -51,7 +53,8 @@ class BookManifest {
   /// reports them in.
   List<double?> get durationList => [for (final c in chunks) durations[c.id]];
 
-  DocSummary toDoc() => DocSummary(
+  /// The book as the player opens it (made once: list rows ask per build).
+  DocSummary toDoc() => _doc ??= DocSummary(
     id: docId,
     title: title,
     filename: '',
@@ -261,9 +264,7 @@ class ChunkStore {
     try {
       final f = _file(docId, 'book.json');
       if (!await f.exists()) return null;
-      return BookManifest.fromJson(
-        jsonDecode(await f.readAsString()) as Map<String, dynamic>,
-      );
+      return await readJsonFile(f.path, _manifestFromJson);
     } catch (_) {
       return null;
     }
@@ -303,6 +304,16 @@ class ChunkStore {
         }
       }
     } catch (_) {}
+  }
+
+  /// Removes the `.tmp` leftovers of the files [names] only (no listing).
+  Future<void> deleteTemps(String docId, List<String> names) async {
+    for (final n in names) {
+      try {
+        final f = File('${_file(docId, n).path}.tmp');
+        if (await f.exists()) await f.delete();
+      } catch (_) {}
+    }
   }
 
   /// Saves one chunk; returns the bytes written.
@@ -433,6 +444,21 @@ class ChunkStore {
     }
   }
 
+  /// The cached byte total and part count as written, without checking
+  /// them against the folder; null when there is none.
+  Future<({int bytes, int parts})?> sizeCache(String docId) async {
+    try {
+      final f = _sizeFile(docId);
+      if (!await f.exists()) return null;
+      final j = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+      final b = (j['bytes'] as num?)?.toInt();
+      final n = (j['parts'] as num?)?.toInt();
+      return b == null || n == null ? null : (bytes: b, parts: n);
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> writeSizeCache(String docId, int bytes, int parts) async {
     final f = _sizeFile(docId);
     await f.parent.create(recursive: true);
@@ -440,6 +466,25 @@ class ChunkStore {
       f,
       utf8.encode(jsonEncode({'bytes': bytes, 'parts': parts})),
     );
+  }
+
+  /// Removes the saved parts [chunkIds] (audio and timings) of a book and
+  /// keeps the rest of it (chunk list, text, pictures).
+  Future<void> deleteParts(String docId, Iterable<String> chunkIds) async {
+    final idx = _index[docId];
+    for (final id in chunkIds) {
+      idx?.ids.remove(id);
+      idx?.durations.remove(id);
+      idx?.metaRead.remove(id);
+      for (final f in [opusFile(docId, id), jsonFile(docId, id)]) {
+        try {
+          await f.delete();
+        } catch (_) {}
+      }
+    }
+    try {
+      await _sizeFile(docId).delete();
+    } catch (_) {}
   }
 
   Future<void> deleteBook(String docId) async {
@@ -452,6 +497,9 @@ class ChunkStore {
     } catch (_) {}
   }
 }
+
+BookManifest _manifestFromJson(Object? j) =>
+    BookManifest.fromJson(j as Map<String, dynamic>);
 
 /// True when [e] is a write failing because the phone has no space left
 /// (ENOSPC, errno 28).

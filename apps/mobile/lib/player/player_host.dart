@@ -1,6 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:sensors_plus/sensors_plus.dart';
@@ -13,6 +11,7 @@ import '../state/bookmark_repository.dart';
 import '../state/listening_repository.dart';
 import '../storage/chunk_store.dart';
 import '../storage/download.dart';
+import '../storage/json_file.dart';
 import '../protocol/stream_source.dart';
 import 'audio_backend.dart';
 import 'stream_backend.dart';
@@ -26,13 +25,14 @@ import 'text_source.dart';
 Future<Timeline?> loadTimeline(String? path) async {
   if (path == null) return null;
   try {
-    return Timeline.fromJson(
-      jsonDecode(await File(path).readAsString()) as Map<String, dynamic>,
-    );
+    return await readJsonFile(path, _timelineFromJson);
   } catch (_) {
     return null; // unreadable sidecar: no chapters / sync
   }
 }
+
+Timeline _timelineFromJson(Object? j) =>
+    Timeline.fromJson(j as Map<String, dynamic>);
 
 /// The real accelerometer, ~50 Hz. Only subscribed while a sleep timer runs.
 Stream<AccelSample> _accelerometer() => accelerometerEventStream(
@@ -63,6 +63,7 @@ class PlayerHost extends ChangeNotifier
     this.bookmarks,
     this.listening,
     this.bookmarkPollEvery = const Duration(seconds: 60),
+    this.listenGrace = const Duration(minutes: 10),
   }) : _backendFactory = backendFactory ?? JustAudioBackend.new,
        _streamFactory = streamBackendFactory,
        syncer = PositionSyncer(
@@ -85,7 +86,16 @@ class PlayerHost extends ChangeNotifier
 
   final AppState app;
   final PlayerStore store;
-  final MediaSession? session;
+
+  /// Set after the first frame on a real phone ([attachSession]).
+  MediaSession? session;
+
+  /// Connects the OS media session once it is up (it starts after the
+  /// first frame, so the app shows sooner).
+  void attachSession(MediaSession s) {
+    session = s;
+    s.attach(current);
+  }
 
   /// The phone's chunk-by-chunk copies of books; when it has the book being
   /// streamed, saved chunks play from disk (see [LocalFirstChunkSource]).
@@ -120,20 +130,61 @@ class PlayerHost extends ChangeNotifier
 
   @override
   PlayerController? current;
+
+  /// A book opened from the Library (paused) while another one had been
+  /// playing: it shows in the player screen, but [current] (its mini player,
+  /// the headset button, "last played") stays the other book until this one
+  /// is played. Closed when its screen closes without playing.
+  PlayerController? preview;
   bool _wasConnected = false;
 
-  /// Keeps the phone's listener (and so the desktop's dial-out link) open for
-  /// as long as a book is loaded: the media session / foreground service keeps
+  /// Keeps the phone's listener (and so the desktop's dial-out link) open
+  /// while a book is loaded: the media session / foreground service keeps
   /// the process alive in the background, and streaming needs the link.
+  /// A book left paused in the background lets it go after [listenGrace]
+  /// (it costs battery); play, or coming back to the app, takes it again.
+  /// (On screen the app listens anyway.)
   void Function()? _releaseListen;
+  Timer? _graceTimer;
+  PlayerController? _watched;
+  final Duration listenGrace;
 
   void _syncListenHold() {
-    if (current != null) {
-      _releaseListen ??= app.holdListening();
-    } else {
-      _releaseListen?.call();
-      _releaseListen = null;
+    final c = current;
+    if (!identical(c, _watched)) {
+      _watched?.removeListener(_onPlayState);
+      _watched = c;
+      c?.addListener(_onPlayState);
     }
+    _onPlayState();
+  }
+
+  void _onPlayState() {
+    final c = current;
+    if (c != null && (c.playing || c.loading)) {
+      _graceTimer?.cancel();
+      _graceTimer = null;
+      _releaseListen ??= app.holdListening();
+    } else if (c != null) {
+      if (_foreground) {
+        _graceTimer?.cancel();
+        _graceTimer = null;
+        _releaseListen ??= app.holdListening();
+      } else if (_releaseListen != null) {
+        // Paused in the background: keep it a while (a short pause
+        // shouldn't drop the link), then let go.
+        _graceTimer ??= Timer(listenGrace, _letGo);
+      }
+    } else {
+      _letGo();
+    }
+  }
+
+  void _letGo() {
+    _graceTimer?.cancel();
+    _graceTimer = null;
+    _releaseListen?.call();
+    _releaseListen = null;
   }
 
   Future<void> _opening = Future<void>.value();
@@ -155,9 +206,11 @@ class PlayerHost extends ChangeNotifier
     if (state == AppLifecycleState.resumed) {
       _foreground = true;
       if (app.isConnected) unawaited(bookmarks?.sync());
+      _onPlayState();
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
       _foreground = false;
+      _onPlayState();
     }
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
@@ -231,25 +284,86 @@ class PlayerHost extends ChangeNotifier
     }
   }
 
-  /// Loads [d] (or returns the already-loaded controller for it).
-  Future<PlayerController> open(Download d) {
-    final cur = current;
-    if (cur != null && cur.download.exportId == d.exportId) {
-      return Future.value(cur);
+  /// The loaded (or previewed) controller for [exportId], if any.
+  PlayerController? _loaded(String exportId) {
+    for (final c in [current, preview]) {
+      if (c != null && c.download.exportId == exportId) return c;
     }
-    final r = _opening.then((_) => _open(d));
+    return null;
+  }
+
+  /// Loads [d] (or returns the already-loaded controller for it). With
+  /// [preview] (a tap in the Library: opened paused) the book that was
+  /// playing stays loaded until this one is played (see [preview]).
+  Future<PlayerController> open(Download d, {bool preview = false}) {
+    final have = _loaded(d.exportId);
+    if (have != null) return Future.value(have);
+    final r = _opening.then((_) => _open(d, preview));
     _opening = r.then<void>((_) {}, onError: (Object _) {});
     return r;
   }
 
-  Future<PlayerController> _open(Download d) async {
+  /// Makes room for a new controller: the previous preview goes; [current]
+  /// goes too unless the new one is only a [preview] of a book while
+  /// [current] has played. Returns whether the new one is a preview.
+  Future<bool> _makeRoom(bool asPreview) async {
+    final old = preview;
+    preview = null;
+    await old?.close();
     final cur = current;
-    if (cur != null && cur.download.exportId == d.exportId) return cur;
-    session?.attach(null);
-    await cur?.close();
-    unawaited(store.saveLastPlayed('download', d.exportId));
+    final keep = asPreview && cur != null && cur.hasPlayed;
+    if (!keep) {
+      session?.attach(null);
+      current = null;
+      await cur?.close();
+    }
+    return keep;
+  }
+
+  /// Puts [c] in place as the loaded book.
+  void _install(PlayerController c, {required bool asPreview}) {
+    if (asPreview) {
+      preview = c;
+    } else {
+      current = c;
+      _syncListenHold();
+      session?.attach(c);
+    }
+    notifyListeners();
+  }
+
+  /// A previewed (or paused-opened) book is played for the first time: it
+  /// becomes the loaded one and the book played before is closed.
+  Future<void> _promote(PlayerController c, String kind, String id) async {
+    if (preview == c) {
+      preview = null;
+      final old = current;
+      current = c;
+      _syncListenHold();
+      session?.attach(c);
+      notifyListeners();
+      await old?.close();
+    }
+    if (current == c) unawaited(store.saveLastPlayed(kind, id));
+  }
+
+  /// Closes [c] when it is the [preview] (its screen closed without playing
+  /// it); the loaded book is left alone.
+  Future<void> dropPreview(PlayerController c) async {
+    if (preview != c) return;
+    preview = null;
+    notifyListeners();
+    await c.close();
+  }
+
+  Future<PlayerController> _open(Download d, bool asPreview) async {
+    final have = _loaded(d.exportId);
+    if (have != null) return have;
+    final isPreview = await _makeRoom(asPreview);
+    if (!asPreview) unawaited(store.saveLastPlayed('download', d.exportId));
     final tl = await loadTimeline(d.timelinePath);
-    final c = PlayerController(
+    late final PlayerController c;
+    c = PlayerController(
       download: d,
       backend: _backendFactory(),
       store: store,
@@ -274,11 +388,11 @@ class PlayerHost extends ChangeNotifier
       ),
       fetchDoc: () async =>
           app.isConnected ? await app.api!.getDoc(d.docId) : null,
+      beforeFirstPlay: asPreview
+          ? () => _promote(c, 'download', d.exportId)
+          : null,
     );
-    current = c;
-    _syncListenHold();
-    session?.attach(c);
-    notifyListeners();
+    _install(c, asPreview: isPreview);
     await c.init();
     return c;
   }
@@ -288,22 +402,19 @@ class PlayerHost extends ChangeNotifier
 
   /// Streams [doc] from the desktop while it is still being synthesized (or
   /// returns the already-loaded controller for it). Needs a connection.
-  Future<PlayerController> openStream(DocSummary doc) {
-    final cur = current;
-    if (cur != null && cur.download.exportId == streamId(doc.id)) {
-      return Future.value(cur);
-    }
-    final r = _opening.then((_) => _openStream(doc));
+  Future<PlayerController> openStream(DocSummary doc, {bool preview = false}) {
+    final have = _loaded(streamId(doc.id));
+    if (have != null) return Future.value(have);
+    final r = _opening.then((_) => _openStream(doc, preview));
     _opening = r.then<void>((_) {}, onError: (Object _) {});
     return r;
   }
 
-  Future<PlayerController> _openStream(DocSummary doc) async {
-    final cur = current;
-    if (cur != null && cur.download.exportId == streamId(doc.id)) return cur;
-    session?.attach(null);
-    await cur?.close();
-    unawaited(store.saveLastPlayed('stream', doc.id));
+  Future<PlayerController> _openStream(DocSummary doc, bool asPreview) async {
+    final have = _loaded(streamId(doc.id));
+    if (have != null) return have;
+    final isPreview = await _makeRoom(asPreview);
+    if (!asPreview) unawaited(store.saveLastPlayed('stream', doc.id));
     // One fetch of the book's text.json serves both the chapters and the
     // read-along view's exact sentences.
     final saved = chunkStore != null && chunkStore!.hasBook(doc.id)
@@ -333,7 +444,8 @@ class PlayerHost extends ChangeNotifier
                   book: book,
                 ),
         );
-    final c = PlayerController(
+    late final PlayerController c;
+    c = PlayerController(
       download: Download(
         exportId: streamId(doc.id),
         docId: doc.id,
@@ -368,11 +480,9 @@ class PlayerHost extends ChangeNotifier
       knownDoc: doc,
       fetchDoc: () async =>
           app.isConnected ? await app.api!.getDoc(doc.id) : null,
+      beforeFirstPlay: asPreview ? () => _promote(c, 'stream', doc.id) : null,
     );
-    current = c;
-    _syncListenHold();
-    session?.attach(c);
-    notifyListeners();
+    _install(c, asPreview: isPreview);
     await c.init();
     return c;
   }
@@ -408,6 +518,12 @@ class PlayerHost extends ChangeNotifier
 
   @override
   void dispose() {
+    _watched?.removeListener(_onPlayState);
+    _watched = null;
+    _graceTimer?.cancel();
+    final pv = preview;
+    preview = null;
+    unawaited(pv?.close());
     app.removeListener(_onAppChanged);
     _bookmarkPoll?.cancel();
     _releaseListen?.call();

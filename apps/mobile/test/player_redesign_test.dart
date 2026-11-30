@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kotoba_companion/app.dart';
 import 'package:kotoba_companion/player/logic/stream_plan.dart'
-    show StreamStatus;
+    show StreamStatus, streamStatusMessage;
 import 'package:kotoba_companion/player/mini_player.dart';
 import 'package:kotoba_companion/player/player_controller.dart';
 import 'package:kotoba_companion/player/player_host.dart';
@@ -73,6 +73,13 @@ void main() {
     await host.open(download);
     await t.pump();
     await t.pump();
+    // Opened but never played: no bar yet.
+    expect(find.byKey(const Key('mini-player')), findsNothing);
+    await host.current!.play();
+    await host.current!.pause();
+    await t.pump();
+    await t.pump();
+    // It has played: the bar stays, paused or not.
     expect(find.byKey(const Key('mini-cover')), findsOneWidget);
     expect(find.byKey(const Key('mini-title')), findsOneWidget);
     expect(find.text('Moby Dick'), findsOneWidget);
@@ -159,7 +166,10 @@ void main() {
     await c.init();
     c.streamStatus = StreamStatus.offline;
     await openScreen(t, c);
-    expect(find.text('Lost connection to Kotoba — retrying…'), findsOneWidget);
+    expect(
+      find.text(streamStatusMessage(StreamStatus.offline)!),
+      findsOneWidget,
+    );
     expect(find.byKey(const Key('play-pause')), findsOneWidget);
   });
 

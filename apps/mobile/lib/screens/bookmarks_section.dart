@@ -9,11 +9,23 @@ import '../protocol/models.dart';
 import '../state/bookmark_repository.dart';
 import '../widgets/bookmark_note_sheet.dart';
 
-/// The book screen's list of bookmarks and notes: tap one to play from there.
-/// Reads the phone's own copy, so it shows (and edits) offline too.
+/// A book's bookmarks and notes (the player's Bookmarks sheet): tap one to
+/// play from there. Reads the phone's own copy, so it shows (and edits)
+/// offline too.
 class BookmarksSection extends StatelessWidget {
-  const BookmarksSection({super.key, required this.doc});
+  const BookmarksSection({
+    super.key,
+    required this.doc,
+    this.onJump,
+    this.emptyText,
+  });
   final DocSummary doc;
+
+  /// What a tap on a bookmark does; default [jumpToBookmark].
+  final Future<void> Function(PhoneBookmark b)? onJump;
+
+  /// Shown when there are none; null shows nothing at all.
+  final String? emptyText;
 
   @override
   Widget build(BuildContext context) {
@@ -23,18 +35,34 @@ class BookmarksSection extends StatelessWidget {
       listenable: repo,
       builder: (context, _) {
         final items = repo.forDoc(doc.id);
-        if (items.isEmpty) return const SizedBox.shrink();
         final theme = Theme.of(context);
+        if (items.isEmpty) {
+          final e = emptyText;
+          if (e == null) return const SizedBox.shrink();
+          return Column(
+            key: const Key('bookmarks-section'),
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Bookmarks', style: theme.textTheme.titleMedium),
+              const SizedBox(height: 12),
+              Text(
+                e,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          );
+        }
         return Column(
           key: const Key('bookmarks-section'),
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const SizedBox(height: 20),
             Text('Bookmarks', style: theme.textTheme.titleMedium),
             for (final b in items)
               _BookmarkTile(
                 bookmark: b,
-                onTap: () => jumpToBookmark(context, b),
+                onTap: () => (onJump ?? (b) => jumpToBookmark(context, b))(b),
                 onEdit: () => showBookmarkNoteSheet(context, repo, b),
                 onDelete: () => _delete(context, repo, b),
               ),
@@ -46,9 +74,7 @@ class BookmarksSection extends StatelessWidget {
 
   void _delete(BuildContext context, BookmarkRepository repo, PhoneBookmark b) {
     repo.remove(b.id);
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(const SnackBar(content: Text('Bookmark deleted')));
+    showBookmarkDeleted(context, repo, b);
   }
 }
 

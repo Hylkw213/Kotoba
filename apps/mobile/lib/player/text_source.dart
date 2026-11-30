@@ -6,6 +6,7 @@ import '../protocol/book_text_loader.dart';
 import '../protocol/kotoba_api.dart';
 import '../protocol/models.dart';
 import '../protocol/text_models.dart';
+import '../storage/json_file.dart';
 
 /// Where a downloaded export's book text is kept: next to the audio file.
 String textSidecarPath(String audioPath) => '$audioPath.text.json';
@@ -22,12 +23,15 @@ Future<List<TextChunk>?> readTextSidecar(String path) async {
   try {
     final f = File(path);
     if (!await f.exists()) return null;
-    final raw = jsonDecode(await f.readAsString()) as List;
-    return [for (final c in raw) TextChunk.fromJson(c as Map<String, dynamic>)];
+    return await readJsonFile(path, _chunksFromJson);
   } catch (_) {
     return null;
   }
 }
+
+List<TextChunk> _chunksFromJson(Object? j) => [
+  for (final c in j as List) TextChunk.fromJson(c as Map<String, dynamic>),
+];
 
 /// Where a downloaded export's chapters + exact sentence ranges are kept.
 String bookSidecarPath(String audioPath) => '$audioPath.book.json';

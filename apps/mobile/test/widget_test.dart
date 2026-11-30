@@ -70,6 +70,9 @@ void main() {
   testWidgets('library lists books and shows the connected banner', (
     tester,
   ) async {
+    tester.view.physicalSize = const Size(1080, 2400); // a phone, upright
+    tester.view.devicePixelRatio = 2.8125;
+    addTearDown(tester.view.reset);
     final deps = await makeDeps(ConnStatus.connected);
     await tester.pumpWidget(KotobaApp(deps: deps));
     await tester.pumpAndSettle();

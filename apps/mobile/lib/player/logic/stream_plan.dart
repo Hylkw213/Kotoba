@@ -200,7 +200,7 @@ String? streamStatusMessage(StreamStatus s) {
     case StreamStatus.offline:
       return 'Lost the connection to your computer. Playback resumes when it is back.';
     case StreamStatus.failed:
-      return 'Your computer could not prepare the next part yet. Retrying…';
+      return 'Your computer could not prepare what comes next yet. Retrying…';
     case StreamStatus.notSaved:
       return notSavedMessage;
   }

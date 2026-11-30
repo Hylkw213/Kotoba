@@ -1,6 +1,9 @@
 // Wording and arithmetic for the progressive download's progress lines.
 // Pure Dart.
 
+/// 0.234 -> "23%".
+String _pct(double f) => '${(f.clamp(0.0, 1.0) * 100).round()}%';
+
 /// 1240 -> "1,240".
 String groupedInt(int n) {
   final s = n.abs().toString();
@@ -108,19 +111,15 @@ class ChunkProgress {
   }
 }
 
-/// "Saved 1,240 of 5,510 parts · 210 MB · computer is still preparing 3,100
-/// parts" and, while transferring, "· 1.2 MB/s · about 2 min left" (the time only once the computer has
-/// prepared everything).
+/// "210 MB · your computer is 44% done" and, while transferring,
+/// "· 1.2 MB/s · about 2 min left" (the time only once the computer has
+/// prepared everything). How much of the book is saved is the row's ring,
+/// so it isn't repeated here; percentages, not counts, either way.
 String chunkProgressText(ChunkProgress p) {
-  final parts = <String>[
-    'Saved ${groupedInt(p.saved)} of ${groupedInt(p.total)} parts',
-    sizeText(p.bytes),
-  ];
-  if (p.preparing > 0) {
-    parts.add(
-      'computer is still preparing ${groupedInt(p.preparing)} '
-      '${p.preparing == 1 ? 'part' : 'parts'}',
-    );
+  final parts = <String>[sizeText(p.bytes)];
+  if (p.preparing > 0 && p.total > 0) {
+    final done = (p.total - p.preparing) / p.total;
+    parts.add('your computer is ${_pct(done)} done');
   }
   final r = p.bytesPerSecond;
   if (r != null && r > 0) {
@@ -136,11 +135,24 @@ String chunkProgressText(ChunkProgress p) {
 /// The hint under a book's download progress. "It keeps going" only while
 /// that is true (not paused, not waiting for the computer to be in reach).
 String bookDownloadHint({required bool keepsGoing}) => keepsGoing
-    ? 'You can leave this screen; it keeps going. Parts you have saved play without a connection.'
-    : 'Parts you have saved play without a connection.';
+    ? 'You can leave this screen; it keeps going. What you have saved plays without a connection.'
+    : 'What you have saved plays without a connection.';
 
 /// Shown while a download cannot write because the phone is full.
 const storageFullHeadline = 'Phone storage is full';
 const storageFullHint =
-    'Free up space to keep saving; parts already saved still play.';
+    'Free up space to keep saving; what is already saved still plays.';
 const storageFullText = 'Phone storage is full. $storageFullHint';
+
+/// "312.0 MB": a byte count for file sizes; empty for null.
+String formatBytes(int? b) {
+  if (b == null) return '';
+  const u = ['B', 'KB', 'MB', 'GB'];
+  var v = b.toDouble();
+  var i = 0;
+  while (v >= 1024 && i < u.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return '${v.toStringAsFixed(i == 0 ? 0 : 1)} ${u[i]}';
+}

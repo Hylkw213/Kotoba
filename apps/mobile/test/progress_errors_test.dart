@@ -182,10 +182,10 @@ void exportTextTests() {
       expect(progressText(d(0.5)), '50% read');
       expect(isFinished(d(0.994)), isFalse);
     });
-    test('counts from the job message, grouped', () {
+    test('percentages from the job message\'s count', () {
       expect(
         exportDoneText(message: 'synthesizing 2537/5510 chunks', fraction: 0.4),
-        '2,537 of 5,510 parts done',
+        '46% done',
       );
       expect(exportDoneText(fraction: 0.4), '40% done');
       expect(
@@ -194,7 +194,7 @@ void exportTextTests() {
           message: 'synthesizing 120/541 chunks',
           fraction: 0,
         ),
-        'Generating audio: 120 of 541 parts',
+        'Generating audio (22%)',
       );
       expect(
         exportProgressText(

@@ -228,7 +228,7 @@ device auth for the per-launch api token and `Host: kotoba`, reusing
 | GET | `/api/docs/{id}/text` (book structure: chapters + exact sentence ranges for the read-along view and stream chapters) |
 | GET | `/api/docs/{id}/audio/{chunk_id}.opus` / `.webm` / `.json` (`?e&v&s`; streamed, `Range` forwarded) |
 | GET | `/api/docs/{id}/images/{name}` (a book's picture, `name` = `[A-Za-z0-9_-]{1,128}.(jpg\|jpeg\|png\|gif\|webp)`; shown inline in the read-along view) |
-| POST | `/api/docs/{id}/synthesis/priority` (`{"chunk_ids": [...], "background"?: bool}`; ask the scheduler for these chunks next; `background: true` = the download manager's look-ahead, ignored in `full` GPU mode, served after foreground requests in `balanced`; omitted = foreground) |
+| POST | `/api/docs/{id}/synthesis/priority` (`{"chunk_ids": [...], "background"?: bool}`; ask the scheduler for these chunks next; `background: true` = the download manager's look-ahead, ignored since ADR 35 removed the GPU mode (before that: ignored in `full`, served after foreground requests in `balanced`); omitted = foreground) |
 | POST | `/api/docs/{id}/synthesis/all` (no body; synthesize the whole book in the background: idempotent append to the generation queue, a no-op when everything is ready) |
 
 `{id}` segments must match `^[A-Za-z0-9_-]{1,128}$`. No SSE: the phone polls
@@ -270,7 +270,9 @@ downloading book would re-send its next 120 parts as they finish and the
 priority pass would never drain, starving the rest of the queue (a book is
 already queued by `synthesis/all`). In `balanced` they are served after every
 foreground request (a listener's seeks, the streaming player). Older
-desktops ignore the field and treat it as foreground. Playback uses the streaming backend with a
+desktops ignore the field and treat it as foreground. (Since ADR 35 there
+is no GPU mode: the queue always drains, and `background` requests are
+always ignored.) Playback uses the streaming backend with a
 local-first `ChunkSource`: saved chunks are read from disk, others stream
 when connected; offline it pauses at the first missing chunk.
 

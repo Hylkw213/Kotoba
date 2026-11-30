@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -8,7 +9,7 @@ import '../state/listening_repository.dart';
 import '../protocol/kotoba_api.dart';
 import '../app_info.dart';
 import '../widgets/connection_banner.dart';
-import 'book_screen.dart' show formatBytes;
+import '../logic/download_text.dart';
 import '../state/app_state.dart';
 import 'pair_screen.dart';
 
@@ -20,10 +21,13 @@ class _Section extends StatelessWidget {
     final t = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
-      child: Text(
-        text,
-        style: t.textTheme.labelLarge?.copyWith(
-          color: t.colorScheme.onSurfaceVariant,
+      child: Semantics(
+        header: true,
+        child: Text(
+          text,
+          style: t.textTheme.labelLarge?.copyWith(
+            color: t.colorScheme.onSurfaceVariant,
+          ),
         ),
       ),
     );
@@ -74,7 +78,13 @@ class SettingsScreen extends StatelessWidget {
         builder: (context, _) {
           final d = app.desktop;
           final fp = d?.fp ?? '';
+          // A column of at most 600 (centred) on wide screens.
+          final side = math.max(
+            0.0,
+            (MediaQuery.sizeOf(context).width - 600) / 2,
+          );
           return ListView(
+            padding: EdgeInsets.symmetric(horizontal: side),
             children: [
               const _Section('Connection'),
               _Group(

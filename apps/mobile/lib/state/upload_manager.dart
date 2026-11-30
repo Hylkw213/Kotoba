@@ -192,11 +192,11 @@ class UploadManager extends ChangeNotifier {
       i.status = UploadStatus.failed;
       i.error = e.status == 400
           ? 'Not a supported book'
-          : 'Your computer returned an error (${e.status})';
+          : "Couldn't send. Try again";
     } catch (e) {
       // Transport failure: keep it queued for the next connect.
       i.status = UploadStatus.queued;
-      i.error = 'Will retry when connected';
+      i.error = 'Waiting to send · sends when your computer is back';
       app.noteTransportError(e);
     }
     await queue.save();

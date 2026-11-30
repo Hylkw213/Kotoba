@@ -267,9 +267,16 @@ test("allowlist: streaming playback routes are exact", () => {
   assert.ok(isAllowed("POST", "/api/docs/d1/synthesis/priority"));
   assert.ok(isAllowed("POST", "/api/docs/d1/synthesis/all"));
   assert.ok(!isAllowed("GET", "/api/docs/d1/synthesis/all"));
+  assert.ok(isAllowed("DELETE", "/api/docs/d1/synthesis/all"));
+  assert.ok(!isAllowed("DELETE", "/api/docs/d1/synthesis/all/x"));
   assert.ok(!isAllowed("POST", "/api/docs/d1/synthesis/all/x"));
   assert.ok(!isAllowed("POST", "/api/docs/../synthesis/all"));
   assert.ok(!isAllowed("POST", "/api/generation/queue"));
+  // the preparation queue is readable, never changeable
+  assert.ok(isAllowed("GET", "/api/generation"));
+  assert.ok(!isAllowed("PUT", "/api/generation"));
+  assert.ok(!isAllowed("GET", "/api/generation/queue"));
+  assert.ok(!isAllowed("POST", "/api/generation/all"));
   // wrong methods
   assert.ok(!isAllowed("POST", "/api/docs/d1/chunks"));
   assert.ok(!isAllowed("DELETE", "/api/docs/d1/audio/chunk-00012.opus"));

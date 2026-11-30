@@ -29,8 +29,17 @@ class ActiveDownload {
   int done = 0;
   int? total;
   ActiveStatus status = ActiveStatus.running;
+
+  /// What went wrong, in words a person can act on.
   String? error;
+
+  /// The raw error behind [error] (shown under "Details"), when useful.
+  String? errorDetails;
   final CancelToken cancel = CancelToken();
+
+  /// The user stopped it (not a failure).
+  bool cancelledByUser = false;
+  Future<void> Function()? _restart;
   double? get fraction => total == null || total == 0 ? null : done / total!;
 }
 
@@ -58,6 +67,11 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
   /// Shown when the desktop no longer has the export (410 Gone).
   static const removedFromComputerText =
       'Removed from your computer — prepare it again';
+
+  /// Shown when a file download stopped for any other reason; the `.part`
+  /// file stays, so Retry continues where it stopped.
+  static const downloadStoppedText =
+      'Download stopped. Tap Retry to continue from where it stopped.';
 
   final SharedPreferences _prefs;
   final Directory baseDir;
@@ -121,6 +135,73 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
   final List<Download> downloads = [];
   final Map<String, ActiveDownload> active = {};
 
+  /// Fires only when WHICH books are on this phone changes (a file or a
+  /// book added or deleted, a book's first part saved, a book complete,
+  /// paused or resumed), not on every saved part or progress tick: the
+  /// Library listens to this, not to the manager itself.
+  Listenable get phoneBooks => _phoneBooks;
+  final _phoneBooks = _Pulse();
+  String _phoneSig = '';
+
+  /// Fires when the Downloads list's shape changes: which rows there are
+  /// and in which section (a book's status, a file download starting,
+  /// failing or ending), not on progress ticks. Rows that show progress
+  /// listen to their own source.
+  Listenable get layout => _layout;
+  final _layout = _Pulse();
+  String _layoutSig = '';
+
+  void _checkPhoneBooks() {
+    final sig = [
+      for (final d in downloads) d.exportId,
+      for (final b in books.values)
+        '${b.docId}:${b.progress.saved > 0}:${b.isComplete}:'
+            '${_pausedBooks.contains(b.docId)}',
+    ].join('|');
+    if (sig != _phoneSig) {
+      _phoneSig = sig;
+      _phoneBooks.pulse();
+    }
+    final layout = [
+      sig,
+      backgroundAllowed,
+      for (final b in books.values) b.status.name,
+      for (final a in active.values) '${a.exportId}:${a.status.name}',
+    ].join('|');
+    if (layout != _layoutSig) {
+      _layoutSig = layout;
+      _layout.pulse();
+    }
+  }
+
+  /// Progress ticks (saved parts, file download bytes) are passed on at
+  /// most [_tick] apart; the last one always goes out.
+  static const _tick = Duration(milliseconds: 250);
+  DateTime _notifiedAt = DateTime.fromMillisecondsSinceEpoch(0);
+  Timer? _notifyTimer;
+
+  void _notifySoon() {
+    final wait = _tick - DateTime.now().difference(_notifiedAt);
+    if (wait <= Duration.zero) {
+      _notifyTimer?.cancel();
+      _notifyTimer = null;
+      _notifiedAt = DateTime.now();
+      notifyListeners();
+      return;
+    }
+    _notifyTimer ??= Timer(wait, () {
+      _notifyTimer = null;
+      _notifiedAt = DateTime.now();
+      notifyListeners();
+    });
+  }
+
+  @override
+  void notifyListeners() {
+    _checkPhoneBooks();
+    super.notifyListeners();
+  }
+
   void _load() {
     pendingDelivered.addAll(_prefs.getStringList(_pendingKey) ?? const []);
     final raw = _prefs.getString(_key);
@@ -170,7 +251,12 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
         final m = j as Map<String, dynamic>;
         final id = m['doc_id'] as String;
         if (m['paused'] == true) _pausedBooks.add(id);
-        _attach(id, m['title'] as String? ?? '', start: m['paused'] != true);
+        _attach(
+          id,
+          m['title'] as String? ?? '',
+          start: m['paused'] != true,
+          queuedByPhone: m['queued_by_phone'] == true,
+        );
       }
     } catch (_) {}
   }
@@ -183,11 +269,17 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
           'doc_id': b.docId,
           'title': b.title,
           'paused': _pausedBooks.contains(b.docId),
+          if (b.queuedByPhone) 'queued_by_phone': true,
         },
     ]),
   );
 
-  BookDownloader _attach(String docId, String title, {bool start = true}) {
+  BookDownloader _attach(
+    String docId,
+    String title, {
+    bool start = true,
+    bool queuedByPhone = false,
+  }) {
     final b = BookDownloader(
       docId: docId,
       title: title,
@@ -198,6 +290,8 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
       },
       saveCover: (bytes) => saveCover(docId, bytes),
       onTransportError: app.noteTransportError,
+      queuedByPhone: queuedByPhone,
+      onQueuedByPhone: () => unawaited(_saveBooks()),
     );
     b.addListener(_onBook);
     books[docId] = b;
@@ -211,7 +305,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
 
   void _onBook() {
     _syncKeepAlive();
-    notifyListeners();
+    _notifySoon();
   }
 
   /// Keeps the foreground service up while any book is being saved (or the
@@ -286,13 +380,29 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  /// Removes the book's chunk copy from the phone.
+  /// Removes the book's chunk copy from the phone. A book that was still
+  /// coming is also taken out of the computer's queue, but only when this
+  /// phone's download put it there (a book the desktop user queued stays),
+  /// best effort: offline or an older desktop just leaves it.
+  ///
+  /// The download is stopped first and waited for, so a part still being
+  /// fetched can't land after the folder is gone (which brought the book
+  /// back), and its `synthesis/all` can't re-queue the book after the undo.
   Future<void> deleteBook(String docId) async {
     final b = books.remove(docId);
     _pausedBooks.remove(docId);
     if (b != null) {
       b.removeListener(_onBook);
+      await b.stop(discard: true);
       b.dispose();
+    }
+    final a = app.api;
+    if (b != null &&
+        !b.isComplete &&
+        b.queuedByPhone &&
+        a != null &&
+        app.isConnected) {
+      unawaited(a.stopSynthesizeAll(docId).catchError((Object _) {}));
     }
     await chunkStore.deleteBook(docId);
     if (!downloads.any((d) => d.docId == docId)) {
@@ -385,6 +495,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
       doc.title,
       item.format ?? 'm4b',
     );
+    a._restart = () => start(doc, item);
     active[item.jobId] = a;
     notifyListeners();
     final name = safeName(item.filename ?? '${doc.title}.${a.format}');
@@ -392,6 +503,9 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
       p.join(baseDir.path, 'downloads', safeName(item.jobId), name),
     );
     await _keepAlive.begin('Downloading ${doc.title}');
+    // The system notification is redrawn at most every 2 s (each update is
+    // a binder call and a redraw of the shade).
+    var notifiedAt = DateTime.fromMillisecondsSinceEpoch(0);
     try {
       await api.download(
         item.jobId,
@@ -400,7 +514,10 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
         onProgress: (done, total) {
           a.done = done;
           a.total = total;
-          notifyListeners();
+          _notifySoon();
+          final now = DateTime.now();
+          if (now.difference(notifiedAt) < const Duration(seconds: 2)) return;
+          notifiedAt = now;
           final f = a.fraction;
           _keepAlive.update(
             'Downloading ${doc.title}${f == null ? '' : ' ${(f * 100).round()}%'}',
@@ -460,25 +577,50 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
       }
     } on TransferCancelled {
       active.remove(item.jobId);
+      if (a.cancelledByUser) await _deletePartial(dest);
     } catch (e) {
       a.status = ActiveStatus.failed;
-      a.error = isOutOfSpace(e)
+      final full = isOutOfSpace(e), gone = e is ApiException && e.gone;
+      a.error = full
           ? storageFullText
-          : e is ApiException && e.gone
+          : gone
           ? removedFromComputerText
-          : e is ApiException
-          ? 'Your computer returned an error (${e.status})'
-          : e is TimeoutException
-          ? 'Your computer stopped responding. Retry to resume.'
-          : '$e';
-      if (!isOutOfSpace(e)) app.noteTransportError(e);
+          : downloadStoppedText;
+      a.errorDetails = full || gone ? null : '$e';
+      if (!full) app.noteTransportError(e);
     } finally {
       await _keepAlive.end(); // balances the begin above (ref-counted)
       notifyListeners();
     }
   }
 
-  void cancel(String exportId) => active[exportId]?.cancel.cancel();
+  /// Stops a file download for good: its partial file and folder go too
+  /// (see [start]).
+  void cancel(String exportId) {
+    final a = active[exportId];
+    if (a == null) return;
+    a.cancelledByUser = true;
+    a.cancel.cancel();
+  }
+
+  /// Starts a failed file download again; it continues from its `.part`.
+  Future<void> retry(String exportId) async {
+    final a = active[exportId];
+    final again = a?._restart;
+    if (a == null || a.status != ActiveStatus.failed || again == null) return;
+    active.remove(exportId);
+    await again();
+  }
+
+  Future<void> _deletePartial(File dest) async {
+    try {
+      await File('${dest.path}.part').delete();
+    } catch (_) {}
+    try {
+      final dir = dest.parent;
+      if (await dir.exists() && await dir.list().isEmpty) await dir.delete();
+    } catch (_) {}
+  }
 
   void dismissFailed(String exportId) {
     if (active[exportId]?.status == ActiveStatus.failed) {
@@ -490,6 +632,9 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void dispose() {
     _kaTimer?.cancel();
+    _notifyTimer?.cancel();
+    _phoneBooks.dispose();
+    _layout.dispose();
     app.removeListener(_onApp);
     for (final b in books.values) {
       b.removeListener(_onBook);
@@ -525,8 +670,12 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
   }
 }
 
+class _Pulse extends ChangeNotifier {
+  void pulse() => notifyListeners();
+}
+
 /// The Android "Saving ..." notification text, numbers formatted like the
-/// screen ("1,773 of 9,394 parts").
+/// screen ("Saving Native Nations · 19%").
 String keepAliveText(
   String title,
   ChunkProgress p, {
@@ -534,4 +683,4 @@ String keepAliveText(
 }) => storageFull
     ? '$storageFullHeadline · $title'
     : 'Saving $title'
-          '${p.total == 0 ? '' : ' · ${groupedInt(p.saved)} of ${groupedInt(p.total)} parts'}';
+          '${p.total == 0 ? '' : ' · ${percentLabel(p.fraction)}'}';

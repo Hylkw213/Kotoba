@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../app.dart';
+import '../protocol/friendly_error.dart';
 import '../protocol/models.dart';
 import '../protocol/pair_uri.dart';
 import '../state/app_state.dart';
@@ -61,7 +63,7 @@ class _PairScreenState extends State<PairScreen> {
         setState(
           () => _error = e.unauthorized
               ? 'The pairing code was refused. Tap "Pair a new phone" again in Kotoba and rescan.'
-              : 'Your computer returned an error (${e.status})',
+              : pairFailedText,
         );
       }
     } on PairCancelled {
@@ -71,146 +73,186 @@ class _PairScreenState extends State<PairScreen> {
     } on StateError catch (e) {
       if (mounted) setState(() => _error = e.message);
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) setState(() => _error = pairFailedText);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
+
+  Widget _scannerView() => MobileScanner(
+    controller: _scanner,
+    onDetect: (cap) {
+      for (final b in cap.barcodes) {
+        final v = b.rawValue;
+        if (v != null && v.startsWith('kotoba-pair:')) {
+          _submit(v);
+          break;
+        }
+      }
+    },
+    errorBuilder: (context, e) {
+      // Hide the bottom toggle: the error state has the paste-link action
+      // itself.
+      if (!_cameraFailed) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) setState(() => _cameraFailed = true);
+        });
+      }
+      return cameraErrorState(
+        e.errorCode,
+        () => setState(() => _showPaste = true),
+        onOpenSettings: openAppSettings,
+      );
+    },
+  );
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     return Scaffold(
       appBar: AppBar(),
+      // Centred on the screen (DESIGN.md), in a column no wider than 600 so
+      // it reads well on a tablet or in landscape; scrolls when it doesn't fit.
       body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            Center(
-              child: Icon(
-                Icons.qr_code_scanner_rounded,
-                size: 64,
-                color: t.colorScheme.onSurfaceVariant,
+        child: LayoutBuilder(
+          builder: (context, box) => SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight: math.max(0, box.maxHeight - 32),
               ),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'Pair with Kotoba on your computer',
-              style: t.textTheme.headlineSmall,
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 16),
-            for (final (i, step) in const [
-              'Open Kotoba on your computer.',
-              'Go to the Phone panel and choose "Pair a new phone".',
-              'Scan the QR code with this phone.',
-            ].indexed)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SizedBox(
-                      width: 28,
-                      child: Text(
-                        '${i + 1}.',
-                        style: t.textTheme.bodyLarge?.copyWith(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 600),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Center(
+                        child: Icon(
+                          Icons.qr_code_scanner_rounded,
+                          size: 64,
                           color: t.colorScheme.onSurfaceVariant,
                         ),
                       ),
-                    ),
-                    Expanded(child: Text(step, style: t.textTheme.bodyLarge)),
-                  ],
-                ),
-              ),
-            const SizedBox(height: 16),
-            if (!_showPaste && !_scanning)
-              FilledButton.icon(
-                key: const Key('scan-code'),
-                onPressed: () => setState(() => _scanning = true),
-                icon: const Icon(Icons.qr_code_scanner_rounded),
-                label: const Text('Scan code'),
-              ),
-            if (!_showPaste && _scanning)
-              AspectRatio(
-                aspectRatio: 1,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(28),
-                  child: MobileScanner(
-                    controller: _scanner,
-                    onDetect: (cap) {
-                      for (final b in cap.barcodes) {
-                        final v = b.rawValue;
-                        if (v != null && v.startsWith('kotoba-pair:')) {
-                          _submit(v);
-                          break;
-                        }
-                      }
-                    },
-                    errorBuilder: (context, e) {
-                      // Hide the bottom toggle: the error state has the
-                      // paste-link action itself.
-                      if (!_cameraFailed) {
-                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                          if (mounted) setState(() => _cameraFailed = true);
-                        });
-                      }
-                      return cameraErrorState(
-                        e.errorCode,
-                        () => setState(() => _showPaste = true),
-                        onOpenSettings: openAppSettings,
-                      );
-                    },
+                      const SizedBox(height: 16),
+                      Text(
+                        'Pair with Kotoba on your computer',
+                        style: t.textTheme.headlineSmall,
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 16),
+                      for (final (i, step) in const [
+                        'Open Kotoba on your computer.',
+                        'Go to the Phone panel and choose "Pair a new phone".',
+                        'Scan the QR code with this phone.',
+                      ].indexed)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              SizedBox(
+                                width: 28,
+                                child: Text(
+                                  '${i + 1}.',
+                                  style: t.textTheme.bodyLarge?.copyWith(
+                                    color: t.colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                              Expanded(
+                                child: Text(step, style: t.textTheme.bodyLarge),
+                              ),
+                            ],
+                          ),
+                        ),
+                      const SizedBox(height: 16),
+                      if (!_showPaste && !_scanning)
+                        FilledButton.icon(
+                          key: const Key('scan-code'),
+                          onPressed: () => setState(() => _scanning = true),
+                          icon: const Icon(Icons.qr_code_scanner_rounded),
+                          label: const Text('Scan code'),
+                        ),
+                      if (!_showPaste && _scanning)
+                        Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 360),
+                            child: AspectRatio(
+                              aspectRatio: 1,
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(28),
+                                child: _scannerView(),
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (_busy) ...[
+                        const SizedBox(height: 16),
+                        const LinearProgressIndicator(minHeight: 4),
+                        const SizedBox(height: 4),
+                        Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            'Looking for ${_waitingFor ?? 'your computer'}… keep Kotoba open on your computer',
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () => Deps.of(context).app.cancelPairing(),
+                          child: const Text('Cancel'),
+                        ),
+                      ],
+                      if (_error != null) ...[
+                        const SizedBox(height: 12),
+                        Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            _error!,
+                            key: const Key('pair-error'),
+                            style: TextStyle(color: t.colorScheme.error),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 12),
+                      if (!_cameraFailed || _showPaste)
+                        TextButton.icon(
+                          key: const Key('toggle-paste'),
+                          onPressed: () =>
+                              setState(() => _showPaste = !_showPaste),
+                          icon: Icon(
+                            _showPaste
+                                ? Icons.qr_code_scanner_rounded
+                                : Icons.link_rounded,
+                          ),
+                          label: Text(
+                            _showPaste
+                                ? 'Scan QR instead'
+                                : 'Paste link instead',
+                          ),
+                        ),
+                      if (_showPaste) ...[
+                        TextField(
+                          controller: _link,
+                          minLines: 2,
+                          maxLines: 4,
+                          decoration: const InputDecoration(
+                            border: OutlineInputBorder(),
+                            hintText: 'kotoba-pair:?v=2&id=…',
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        FilledButton(
+                          onPressed: _busy ? null : () => _submit(_link.text),
+                          child: const Text('Pair'),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
               ),
-            if (_busy) ...[
-              const SizedBox(height: 16),
-              const LinearProgressIndicator(minHeight: 4),
-              const SizedBox(height: 4),
-              Text(
-                'Looking for ${_waitingFor ?? 'your computer'}… keep Kotoba open on your computer',
-              ),
-              TextButton(
-                onPressed: () => Deps.of(context).app.cancelPairing(),
-                child: const Text('Cancel'),
-              ),
-            ],
-            if (_error != null) ...[
-              const SizedBox(height: 12),
-              Text(_error!, style: TextStyle(color: t.colorScheme.error)),
-            ],
-            const SizedBox(height: 12),
-            if (!_cameraFailed || _showPaste)
-              TextButton.icon(
-                key: const Key('toggle-paste'),
-                onPressed: () => setState(() => _showPaste = !_showPaste),
-                icon: Icon(
-                  _showPaste
-                      ? Icons.qr_code_scanner_rounded
-                      : Icons.link_rounded,
-                ),
-                label: Text(
-                  _showPaste ? 'Scan QR instead' : 'Paste link instead',
-                ),
-              ),
-            if (_showPaste) ...[
-              TextField(
-                controller: _link,
-                minLines: 2,
-                maxLines: 4,
-                decoration: const InputDecoration(
-                  border: OutlineInputBorder(),
-                  hintText: 'kotoba-pair:?v=2&id=…',
-                ),
-              ),
-              const SizedBox(height: 8),
-              FilledButton(
-                onPressed: _busy ? null : () => _submit(_link.text),
-                child: const Text('Pair'),
-              ),
-            ],
-          ],
+            ),
+          ),
         ),
       ),
     );

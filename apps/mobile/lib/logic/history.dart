@@ -43,7 +43,8 @@ String progressText(DocSummary d) {
   return pct == 0 ? '<1% read' : '$pct% read';
 }
 
-/// "8%", "<1%", "Finished", "In progress" or "Not started" (no "read").
+/// Library card meta line: "8%", "Finished", "In progress" or "Not started"
+/// (no "read", no time). Under 1% shows nothing.
 String shortProgress(DocSummary d) {
   if (isFinished(d)) return 'Finished';
   final p = d.readingProgress;
@@ -51,15 +52,7 @@ String shortProgress(DocSummary d) {
     return d.positionSentenceId != null ? 'In progress' : 'Not started';
   }
   final pct = (p.clamp(0.0, 1.0) * 100).round();
-  return pct == 0 ? '<1%' : '$pct%';
-}
-
-/// Library row meta line: "8% · 2 days ago".
-String compactHistoryLine(DocSummary d, DateTime now) {
-  final t = parseDesktopTime(d.lastActiveAt);
-  final base = shortProgress(d);
-  if (t == null || !hasDesktopHistory(d)) return base;
-  return '$base · ${formatRelativeTime(t, now)}';
+  return pct == 0 ? '' : '$pct%';
 }
 
 /// "8% read · 2 days ago" (the time only when the api sent `last_active_at`).

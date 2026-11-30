@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -6,8 +7,6 @@ import 'package:kotoba_companion/app.dart';
 import 'package:kotoba_companion/platform.dart';
 import 'package:kotoba_companion/protocol/kotoba_api.dart';
 import 'package:kotoba_companion/protocol/models.dart';
-import 'package:kotoba_companion/screens/book_screen.dart';
-import 'package:kotoba_companion/screens/downloads_screen.dart';
 import 'package:kotoba_companion/state/app_state.dart';
 import 'package:kotoba_companion/state/download_manager.dart';
 import 'package:kotoba_companion/state/export_tracker.dart';
@@ -31,6 +30,12 @@ class FakeApi extends KotobaApi {
   final List<String> cancelled = [];
   final List<String> downloaded = [];
   int started = 0;
+
+  /// The next download fails with this.
+  Object? failNext;
+
+  /// When set, downloads wait here (cancellable) after writing a `.part`.
+  Completer<void>? hold;
   Object? runningError;
   int runningCalls = 0, jobCalls = 0;
 
@@ -66,6 +71,18 @@ class FakeApi extends KotobaApi {
     Duration stall = kStallTimeout,
   }) async {
     downloaded.add(exportId);
+    final f = failNext;
+    failNext = null;
+    if (f != null) throw f;
+    final h = hold;
+    if (h != null) {
+      await dest.parent.create(recursive: true);
+      await File('${dest.path}.part').writeAsBytes([1]);
+      final cancelled = Completer<void>();
+      cancel?.listen(cancelled.complete);
+      await Future.any([h.future, cancelled.future]);
+      if (cancel?.isCancelled ?? false) throw TransferCancelled();
+    }
     await Future<void>.delayed(const Duration(milliseconds: 20));
     await dest.parent.create(recursive: true);
     await dest.writeAsBytes([1, 2, 3]);
@@ -256,6 +273,52 @@ void main() {
       },
     );
 
+    test(
+      'a failed file download says what to do and Retry finishes it',
+      () async {
+        final r = await Rig.make();
+        r.api.failNext = const SocketException('reset');
+        const item = ExportItem(
+          jobId: 'j1',
+          status: 'done',
+          progress: 100,
+          format: 'm4b',
+        );
+        await r.downloads.start(_doc, item);
+        final a = r.downloads.active['j1']!;
+        expect(a.status, ActiveStatus.failed);
+        expect(a.error, DownloadManager.downloadStoppedText);
+        expect(a.errorDetails, contains('reset'));
+        await r.downloads.retry('j1');
+        expect(r.downloads.active, isEmpty);
+        expect(r.downloads.forExport('j1'), isNotNull);
+      },
+    );
+
+    test('cancelling the transfer of a finished export drops it for good and '
+        'deletes the partial file', () async {
+      final r = await Rig.make();
+      r.add('j1');
+      r.api.jobs['j1'] = job('j1', 'done', p: 100);
+      await r.tracker.tick();
+      r.clock = r.clock.add(const Duration(minutes: 1));
+      r.api.hold = Completer<void>();
+      await r.tracker.tick();
+      await waitFor(() => r.downloads.active.containsKey('j1'));
+      final dir = Directory('${r.tmp.path}/downloads/j1');
+      await waitFor(() => dir.existsSync());
+      r.tracker.cancelDownload('j1');
+      await waitFor(() => r.downloads.active.isEmpty);
+      await waitFor(() => !dir.existsSync());
+      expect(r.tracker.byJob('j1'), isNull);
+      // A "restart" does not download it again.
+      final again = r.newTracker();
+      r.api.hold = null;
+      await again.tick();
+      expect(again.byJob('j1'), isNull);
+      expect(r.api.downloaded, ['j1']);
+    });
+
     test('a download already running (inbox) blocks the direct one', () async {
       final r = await Rig.make();
       r.add('j1');
@@ -418,10 +481,7 @@ void main() {
         await t.pumpAndSettle();
         await t.tap(find.text('Downloads').last);
         await t.pumpAndSettle();
-        expect(
-          find.textContaining('Nothing saved on this phone yet.'),
-          findsOneWidget,
-        );
+        expect(find.text('Nothing on this phone yet'), findsOneWidget);
         expect(find.byKey(const Key('downloads-badge')), findsOneWidget);
 
         r.add('j1');
@@ -436,7 +496,7 @@ void main() {
           ..message = 'could not reach engine';
         r.tracker.add(r.tracker.exports.first);
         await t.pump();
-        expect(find.text('Preparing on your computer'), findsOneWidget);
+        expect(find.text('Preparing'), findsOneWidget);
         expect(find.text('Generating audio (42%)'), findsOneWidget);
         expect(find.byType(LinearProgressIndicator), findsOneWidget);
         expect(find.text('Retry'), findsOneWidget);
@@ -461,61 +521,8 @@ void main() {
         expect(r.api.cancelled, ['j1']);
         await t.tap(find.text('Dismiss'));
         await t.pump();
-        expect(find.text('Preparing on your computer'), findsNothing);
-        expect(
-          find.textContaining('Nothing saved on this phone yet.'),
-          findsOneWidget,
-        );
-        r.tracker.dispose();
-      },
-    );
-
-    testWidgets(
-      'book screen: starting an export does not block; SnackBar View opens Downloads',
-      (t) async {
-        t.view.physicalSize = const Size(800, 2000);
-        t.view.devicePixelRatio = 1;
-        addTearDown(t.view.reset);
-        final (r, deps) = await pump(t);
-        await t.pumpWidget(KotobaApp(deps: deps));
-        await t.pumpAndSettle();
-        await t.tap(
-          find.descendant(
-            of: find.byType(NavigationBar),
-            matching: find.text('Library'),
-          ),
-        );
-        await t.pumpAndSettle();
-        await t.tap(find.text('Moby Dick').first);
-        await t.pumpAndSettle();
-        expect(find.byType(BookScreen), findsOneWidget);
-        // The audiobook file is the secondary choice, behind "Other format".
-        await t.tap(find.byKey(const Key('other-format')));
-        await t.pumpAndSettle();
-        await t.tap(find.byKey(const Key('format-m4b')));
-        await t.pump();
-        await t.pump(const Duration(milliseconds: 300));
-        expect(
-          find.text('Preparing your audiobook — follow it in Downloads'),
-          findsOneWidget,
-        );
-        expect(r.tracker.byJob('new1'), isNotNull);
-        // The download button is replaced by inline progress with Stop (no
-        // duplicate export); the format choice stays hidden while it runs.
-        await t.pump(const Duration(milliseconds: 300));
-        expect(find.byKey(const Key('download-offline')), findsNothing);
-        expect(find.byKey(const Key('preparing')), findsOneWidget);
-        expect(
-          find.textContaining('Preparing on your computer…'),
-          findsOneWidget,
-        );
-        expect(find.byKey(const Key('stop-preparing')), findsOneWidget);
-        await t.tap(find.text('View'));
-        await t.pump();
-        await t.pump(const Duration(milliseconds: 600));
-        expect(find.byType(BookScreen), findsNothing);
-        expect(find.byType(DownloadsScreen), findsOneWidget);
-        expect(find.text('Preparing on your computer'), findsOneWidget);
+        expect(find.text('Preparing'), findsNothing);
+        expect(find.text('Nothing on this phone yet'), findsOneWidget);
         r.tracker.dispose();
       },
     );

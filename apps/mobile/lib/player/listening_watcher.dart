@@ -64,7 +64,6 @@ class ListeningWatcher with WidgetsBindingObserver {
     if (c == null) return;
     _attached = c;
     c.addListener(_sample);
-    _timer = Timer.periodic(interval, (_) => _sample());
     _sample();
   }
 
@@ -81,6 +80,14 @@ class ListeningWatcher with WidgetsBindingObserver {
   void _sample() {
     final c = _attached;
     if (c == null) return;
+    // The periodic sample only matters while playing (a paused book's
+    // session is already closed by the sample its pause triggered).
+    if (c.playing) {
+      _timer ??= Timer.periodic(interval, (_) => _sample());
+    } else {
+      _timer?.cancel();
+      _timer = null;
+    }
     tracker.update(
       SessionSample(
         docId: c.download.docId,

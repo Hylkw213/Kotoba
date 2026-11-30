@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -47,8 +49,31 @@ class _ReadAlongViewState extends State<ReadAlongView> {
   PlayerController get c => widget.controller;
   ReadAlongModel get m => c.readAlong!;
 
+  late final _point = _Changed(() => c, _pointKey);
+
+  /// What the text shows of the playback position.
+  Object? _pointKey() {
+    final idx = m.index;
+    if (idx == null) return null;
+    final p = idx.locate(c.map, c.positionMs, words: _wordsAt(idx));
+    return (
+      identityHashCode(idx),
+      identityHashCode(c.map),
+      p?.entry,
+      p?.sentence,
+      p?.word,
+    );
+  }
+
+  @override
+  void didUpdateWidget(ReadAlongView old) {
+    super.didUpdateWidget(old);
+    if (old.controller != widget.controller) _point.rebind();
+  }
+
   @override
   void dispose() {
+    _point.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -63,12 +88,16 @@ class _ReadAlongViewState extends State<ReadAlongView> {
   }
 
   void _scrollTo(int entry, int total, int attempt) {
-    final ctx = _currentKey.currentContext;
-    if (ctx != null) {
-      Scrollable.ensureVisible(
-        ctx,
+    final ro = _currentKey.currentContext?.findRenderObject();
+    if (ro != null && _scroll.hasClients) {
+      // Only the text's own list scrolls (Scrollable.ensureVisible would
+      // scroll every ancestor too: on a short landscape screen, the whole
+      // player page, taking the controls off screen).
+      final still = MediaQuery.disableAnimationsOf(context);
+      _scroll.position.ensureVisible(
+        ro,
         alignment: 0.3,
-        duration: attempt == 0
+        duration: attempt == 0 && !still
             ? const Duration(milliseconds: 300)
             : Duration.zero,
         curve: Curves.easeOut,
@@ -117,7 +146,9 @@ class _ReadAlongViewState extends State<ReadAlongView> {
   Widget build(BuildContext context) {
     if (c.readAlong == null) return const SizedBox.shrink();
     return ListenableBuilder(
-      listenable: Listenable.merge([c, m]),
+      // Position ticks (~10 a second) only rebuild the text when the spoken
+      // chunk, sentence or word moved.
+      listenable: Listenable.merge([_point, m]),
       builder: (context, _) {
         switch (m.status) {
           case TextStatus.loading:
@@ -213,61 +244,71 @@ class _ReadAlongViewState extends State<ReadAlongView> {
                     1,
                   ],
                 ).createShader(r),
-                child: ListView.builder(
-                  key: const Key('read-along-list'),
-                  controller: _scroll,
-                  padding: const EdgeInsets.fromLTRB(24, 20, 24, 40),
-                  itemCount:
-                      idx.entries.length + (idx.trailingImages.isEmpty ? 0 : 1),
-                  itemBuilder: (context, i) {
-                    // Pictures after the last chunk of text.
-                    if (i == idx.entries.length) {
-                      return _images(context, idx.trailingImages);
-                    }
-                    if (i < _builtMin) _builtMin = i;
-                    if (i > _builtMax) _builtMax = i;
-                    final e = idx.entries[i];
-                    final isCur = cur != null && cur.entry == i;
-                    // The current-text key sits on the text alone, so
-                    // following playback scrolls to the words, not to the
-                    // pictures above them.
-                    return Column(
-                      key: ValueKey(e.id),
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _images(context, e.imagesBefore),
-                        KeyedSubtree(
-                          key: isCur ? _currentKey : null,
-                          child: Padding(
-                            padding: EdgeInsets.only(
-                              bottom: e.chunk.isHeading ? 10 : 14,
-                            ),
-                            child: _ChunkText(
-                              text: e.chunk.text,
-                              sentences: e.sentences,
-                              currentSentence: isCur ? cur.sentence : null,
-                              currentWord: isCur ? cur.word : null,
-                              style: e.chunk.isHeading
-                                  ? base.copyWith(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: (base.fontSize ?? 16) + 2,
-                                    )
-                                  : base,
-                              sentenceColor: cs.onSurface.withValues(
-                                alpha:
-                                    Theme.of(context).brightness ==
-                                        Brightness.dark
-                                    ? 0.09
-                                    : 0.06,
+                child: LayoutBuilder(
+                  builder: (context, box) => ListView.builder(
+                    key: const Key('read-along-list'),
+                    controller: _scroll,
+                    // Lines no wider than 680 (centred) on a tablet or in
+                    // landscape; the whole width still scrolls.
+                    padding: EdgeInsets.fromLTRB(
+                      math.max(24, (box.maxWidth - 680) / 2),
+                      20,
+                      math.max(24, (box.maxWidth - 680) / 2),
+                      40,
+                    ),
+                    itemCount:
+                        idx.entries.length +
+                        (idx.trailingImages.isEmpty ? 0 : 1),
+                    itemBuilder: (context, i) {
+                      // Pictures after the last chunk of text.
+                      if (i == idx.entries.length) {
+                        return _images(context, idx.trailingImages);
+                      }
+                      if (i < _builtMin) _builtMin = i;
+                      if (i > _builtMax) _builtMax = i;
+                      final e = idx.entries[i];
+                      final isCur = cur != null && cur.entry == i;
+                      // The current-text key sits on the text alone, so
+                      // following playback scrolls to the words, not to the
+                      // pictures above them.
+                      return Column(
+                        key: ValueKey(e.id),
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _images(context, e.imagesBefore),
+                          KeyedSubtree(
+                            key: isCur ? _currentKey : null,
+                            child: Padding(
+                              padding: EdgeInsets.only(
+                                bottom: e.chunk.isHeading ? 10 : 14,
                               ),
-                              wordColor: cs.onSurfaceVariant,
-                              onTapSentence: (s) => _tap(i, s),
+                              child: _ChunkText(
+                                text: e.chunk.text,
+                                sentences: e.sentences,
+                                currentSentence: isCur ? cur.sentence : null,
+                                currentWord: isCur ? cur.word : null,
+                                style: e.chunk.isHeading
+                                    ? base.copyWith(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: (base.fontSize ?? 16) + 2,
+                                      )
+                                    : base,
+                                sentenceColor: cs.onSurface.withValues(
+                                  alpha:
+                                      Theme.of(context).brightness ==
+                                          Brightness.dark
+                                      ? 0.09
+                                      : 0.11,
+                                ),
+                                wordColor: cs.onSurfaceVariant,
+                                onTapSentence: (s) => _tap(i, s),
+                              ),
                             ),
                           ),
-                        ),
-                      ],
-                    );
-                  },
+                        ],
+                      );
+                    },
+                  ),
                 ),
               ),
             ),
@@ -276,7 +317,9 @@ class _ReadAlongViewState extends State<ReadAlongView> {
         // Its own row under the text (not floating over it), so the lines
         // it would cover stay readable.
         AnimatedSize(
-          duration: const Duration(milliseconds: 200),
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 200),
           curve: Curves.easeOutCubic,
           alignment: Alignment.topCenter,
           child: _follow
@@ -372,6 +415,47 @@ class _ChunkText extends StatefulWidget {
 class _ChunkTextState extends State<_ChunkText> {
   final _rec = <TapGestureRecognizer>[];
 
+  /// The chunk's spans, made once per text/sentences/style (not per tick).
+  TextSpan? _span;
+  String? _spanText;
+  List<SentenceSpan>? _spanSentences;
+  TextStyle? _spanStyle;
+
+  TextSpan _spanFor(_ChunkText w) {
+    final cached = _span;
+    if (cached != null &&
+        identical(_spanText, w.text) &&
+        identical(_spanSentences, w.sentences) &&
+        _spanStyle == w.style) {
+      return cached;
+    }
+    final spans = <InlineSpan>[];
+    var at = 0;
+    for (var i = 0; i < w.sentences.length; i++) {
+      final s = w.sentences[i];
+      if (s.start > at) {
+        spans.add(TextSpan(text: w.text.substring(at, s.start)));
+      }
+      spans.add(
+        TextSpan(
+          text: w.text.substring(s.start, s.end),
+          recognizer: _recognizer(i),
+        ),
+      );
+      at = s.end;
+    }
+    if (at < w.text.length) spans.add(TextSpan(text: w.text.substring(at)));
+    _spanText = w.text;
+    _spanSentences = w.sentences;
+    _spanStyle = w.style;
+    return _span = TextSpan(children: spans, style: w.style);
+  }
+
+  /// The highlight's rectangles, laid out again only when the sentence, the
+  /// word, the width or the text size changed.
+  Object? _rectsKey;
+  (List<Rect>, List<Rect>) _rects = (const [], const []);
+
   TapGestureRecognizer _recognizer(int i) {
     while (_rec.length <= i) {
       final k = _rec.length;
@@ -391,23 +475,7 @@ class _ChunkTextState extends State<_ChunkText> {
   @override
   Widget build(BuildContext context) {
     final w = widget;
-    final spans = <InlineSpan>[];
-    var at = 0;
-    for (var i = 0; i < w.sentences.length; i++) {
-      final s = w.sentences[i];
-      if (s.start > at) {
-        spans.add(TextSpan(text: w.text.substring(at, s.start)));
-      }
-      spans.add(
-        TextSpan(
-          text: w.text.substring(s.start, s.end),
-          recognizer: _recognizer(i),
-        ),
-      );
-      at = s.end;
-    }
-    if (at < w.text.length) spans.add(TextSpan(text: w.text.substring(at)));
-    final span = TextSpan(children: spans, style: w.style);
+    final span = _spanFor(w);
     final cur = w.currentSentence;
     if (cur == null || cur >= w.sentences.length) {
       return Text.rich(span);
@@ -419,26 +487,40 @@ class _ChunkTextState extends State<_ChunkText> {
     final scaler = MediaQuery.textScalerOf(context);
     return LayoutBuilder(
       builder: (context, box) {
-        final tp = TextPainter(
-          text: span,
-          textDirection: Directionality.of(context),
-          textScaler: scaler,
-        )..layout(maxWidth: box.maxWidth);
-        List<Rect> rects(int start, int end) => [
-          for (final b in tp.getBoxesForSelection(
-            TextSelection(baseOffset: start, extentOffset: end),
-          ))
-            b.toRect(),
-        ];
-        final sentenceRects = rects(sentence.start, sentence.end);
         final cw = w.currentWord;
-        final wordRects = cw == null
-            ? const <Rect>[]
-            : rects(
-                cw.start.clamp(sentence.start, sentence.end),
-                cw.end.clamp(sentence.start, sentence.end),
-              );
-        tp.dispose();
+        final key = (
+          identityHashCode(span),
+          cur,
+          cw,
+          box.maxWidth,
+          scaler,
+          Directionality.of(context),
+        );
+        if (key != _rectsKey) {
+          final tp = TextPainter(
+            text: span,
+            textDirection: Directionality.of(context),
+            textScaler: scaler,
+          )..layout(maxWidth: box.maxWidth);
+          List<Rect> rects(int start, int end) => [
+            for (final b in tp.getBoxesForSelection(
+              TextSelection(baseOffset: start, extentOffset: end),
+            ))
+              b.toRect(),
+          ];
+          _rects = (
+            rects(sentence.start, sentence.end),
+            cw == null
+                ? const <Rect>[]
+                : rects(
+                    cw.start.clamp(sentence.start, sentence.end),
+                    cw.end.clamp(sentence.start, sentence.end),
+                  ),
+          );
+          tp.dispose();
+          _rectsKey = key;
+        }
+        final (sentenceRects, wordRects) = _rects;
         return CustomPaint(
           key: const Key('sentence-highlight'),
           painter: HighlightPainter(
@@ -489,4 +571,36 @@ class HighlightPainter extends CustomPainter {
       !listEquals(o.word, word) ||
       o.sentenceColor != sentenceColor ||
       o.wordColor != wordColor;
+}
+
+/// Forwards a controller's notifications only when [key] changed.
+class _Changed extends ChangeNotifier {
+  _Changed(this._source, this._key) {
+    rebind();
+  }
+  final Listenable Function() _source;
+  final Object? Function() _key;
+  Listenable? _bound;
+  Object? _last;
+
+  void rebind() {
+    _bound?.removeListener(_check);
+    final l = _bound = _source();
+    l.addListener(_check);
+    _last = _key();
+    notifyListeners();
+  }
+
+  void _check() {
+    final k = _key();
+    if (k == _last) return;
+    _last = k;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _bound?.removeListener(_check);
+    super.dispose();
+  }
 }

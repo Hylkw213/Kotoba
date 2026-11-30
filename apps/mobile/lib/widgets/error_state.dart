@@ -12,9 +12,13 @@ class ErrorState extends StatelessWidget {
     this.actionLabel,
     this.onAction,
     this.icon = Icons.error_outline_rounded,
+    this.details,
   });
   final String title;
   final String? message;
+
+  /// The raw error, behind a "Details" expander (for a bug report).
+  final String? details;
   final VoidCallback? onRetry;
   final String? actionLabel;
   final VoidCallback? onAction;
@@ -45,6 +49,19 @@ class ErrorState extends StatelessWidget {
                   textAlign: TextAlign.center,
                 ),
               ],
+              if (details != null)
+                Theme(
+                  data: Theme.of(
+                    context,
+                  ).copyWith(dividerColor: Colors.transparent),
+                  child: ExpansionTile(
+                    key: const Key('error-details'),
+                    dense: true,
+                    title: const Text('Details', textAlign: TextAlign.center),
+                    expandedAlignment: Alignment.centerLeft,
+                    children: [SelectableText(details!, style: tt.bodySmall)],
+                  ),
+                ),
               if (onRetry != null) ...[
                 const SizedBox(height: 24),
                 FilledButton(

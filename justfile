@@ -154,6 +154,11 @@ mobile-test:
     export PUB_CACHE="$HOME/aldea/.scratch/pub-cache" GRADLE_USER_HOME="$HOME/aldea/.scratch/gradle"; \
     cd apps/mobile && flutter test
 
+# Phone app as a Linux Flutter app, always paired with the Kotoba running
+# here (start it first, e.g. `just dev-app`). Args go to `flutter run`.
+mobile-linux *ARGS:
+    ./scripts/mobile-linux.sh {{ARGS}}
+
 # Release APK for sideloading (signed with the debug key unless you add your own).
 mobile-apk:
     export PUB_CACHE="$HOME/aldea/.scratch/pub-cache" GRADLE_USER_HOME="$HOME/aldea/.scratch/gradle"; \

@@ -370,6 +370,24 @@ void main() {
       expect(repo.hasPending, isFalse);
     });
 
+    test('Undo brings a deleted bookmark back, even after the delete '
+        'reached the desktop', () async {
+      connected = true;
+      final repo = make();
+      final b = repo.add('d1', here, chapterTitle: 'One');
+      repo.setNote(b.id, 'keep me');
+      await repo.sync();
+      final before = repo.forDoc('d1').single;
+      repo.remove(b.id);
+      await repo.sync();
+      expect(repo.forDoc('d1'), isEmpty);
+      repo.restore(before);
+      expect(repo.forDoc('d1').single.note, 'keep me');
+      await repo.sync();
+      expect(api.rows[b.id]!.isDeleted, isFalse);
+      expect(repo.hasPending, isFalse);
+    });
+
     test('a failed push stays queued and is retried', () async {
       connected = true;
       api.down = true;
