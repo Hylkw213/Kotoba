@@ -17,9 +17,9 @@ const chunks = [chunk("c0", 0), chunk("c1", 1), chunk("c2", 2)];
 const doc = { id: "d1", status: "ready", speed: 1, skip_captions: false, skip_footnotes: false,
   skip_tables: false, skip_front_matter: true } as unknown as Document;
 
-function fakeRuntime(pos: { chunkId: string; offsetS: number }) {
+function fakeRuntime(pos: { chunkId: string; offsetS: number }, state = "playing") {
   const engine = {
-    getState: () => "playing",
+    getState: () => state,
     currentPosition: () => ({ ...pos }),
     seekToChunk: vi.fn(),
     play: vi.fn(),
@@ -70,6 +70,40 @@ describe("skip intervals", () => {
     expect(() => seekByOffset(rt, 30)).not.toThrow();
     expect(engine.seekToChunk).toHaveBeenCalledTimes(1);
     expect(engine.seekToChunk.mock.calls[0][0]).toBe("c2");
+  });
+
+  it("skipping while paused moves the spot but stays paused", () => {
+    const { rt, engine } = fakeRuntime({ chunkId: "c0", offsetS: 2 }, "paused");
+    seekByOffset(rt, 12);
+    expect(engine.seekToChunk).toHaveBeenCalledWith("c1", 4);
+    expect(engine.play).not.toHaveBeenCalled();
+    expect(useAudioStore.getState().currentChunkId).toBe("c1");
+    expect(useAudioStore.getState().positionOffsetS).toBe(4);
+  });
+
+  it("skipping while playing keeps playing without a second play()", () => {
+    const { rt, engine } = fakeRuntime({ chunkId: "c0", offsetS: 2 });
+    seekByOffset(rt, 12);
+    expect(engine.seekToChunk).toHaveBeenCalledWith("c1", 4);
+    expect(engine.play).not.toHaveBeenCalled();
+  });
+
+  it("falls back to server durations for chunks that are not decoded", () => {
+    decodedChunks.clear();
+    useAudioStore.setState({ chunkDurationsS: [10, 20, 30] } as never);
+    const { rt, engine } = fakeRuntime({ chunkId: "c2", offsetS: 5 });
+    seekByOffset(rt, -30); // 5 into c2, 20 across c1, 5 more into c0 (10 long)
+    expect(engine.seekToChunk).toHaveBeenCalledWith("c0", 5);
+    useAudioStore.setState({ chunkDurationsS: null } as never);
+  });
+
+  it("stops at a chunk neither decoded nor server-known", () => {
+    decodedChunks.clear();
+    useAudioStore.setState({ chunkDurationsS: [10, null, 30] } as never);
+    const { rt, engine } = fakeRuntime({ chunkId: "c2", offsetS: 5 });
+    seekByOffset(rt, -30);
+    expect(engine.seekToChunk).toHaveBeenCalledWith("c1", 0);
+    useAudioStore.setState({ chunkDurationsS: null } as never);
   });
 
   it("the media session default offset follows the live per-direction getters", () => {

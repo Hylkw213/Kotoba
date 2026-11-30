@@ -17,7 +17,7 @@ beforeEach(() => {
       }
     },
   );
-  vi.stubGlobal("fetch", vi.fn(async () => new Response(new Blob(["x"]), { status: 200 })));
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("x", { status: 200 })));
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -56,7 +56,7 @@ describe("coverCache", () => {
       peak = Math.max(peak, active);
       await new Promise((r) => setTimeout(r, 5));
       active--;
-      return u.includes("/bad/") ? new Response("", { status: 404 }) : new Response(new Blob(["x"]));
+      return u.includes("/bad/") ? new Response("", { status: 404 }) : new Response("x");
     });
     const urls = Array.from({ length: 10 }, (_, i) => U(`d${i}`, 1)).concat(U("bad", 1));
     await prefetchCovers(urls, 3);

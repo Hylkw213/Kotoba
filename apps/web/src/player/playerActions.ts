@@ -196,9 +196,20 @@ export function seekByOffset(rt: PlayerRuntime, deltaS: number): void {
     .sort((a, b) => a.index - b.index)
     .filter((c) => !isChunkSkipped(c))
     .map((c) => c.id);
+  // Decoded durations first, then the server-known per-chunk durations
+  // (`chunkDurationsS`: base speed = media seconds, indexed by position in
+  // the chunk list, null when not synthesized) so a skip isn't stopped by a
+  // chunk that merely isn't decoded in this window.
+  const serverDurations = useAudioStore.getState().chunkDurationsS;
+  const indexById = new Map(chunks.map((c, i) => [c.id, i]));
   const result = walkSeekOffset(
     orderedIds,
-    (id) => decodedChunks.get(id)?.durationS,
+    (id) => {
+      const decoded = decodedChunks.get(id)?.durationS;
+      if (decoded !== undefined) return decoded;
+      const i = indexById.get(id);
+      return (i !== undefined ? serverDurations?.[i] : undefined) ?? undefined;
+    },
     pos.chunkId,
     pos.offsetS,
     deltaMediaS,
@@ -214,7 +225,10 @@ export function seekByOffset(rt: PlayerRuntime, deltaS: number): void {
   rt.lastPlayheadChunk = targetChunk.id;
   engine.seekToChunk(targetChunk.id, result.offsetS);
   rt.prefetcher?.setPlayhead(targetChunk.id);
-  if (!wasActive) engine.play();
+  // Paused stays paused (like Audible / the phone app). The engine doesn't
+  // report a position while paused, so move the playhead in the store
+  // ourselves for the clock/seek bar.
+  if (!wasActive) useAudioStore.getState().setPlayhead(targetChunk.id, result.offsetS);
 }
 
 /** The skip back / forward button, J/L keys and Media Session default:
@@ -231,8 +245,8 @@ export function skipByInterval(rt: PlayerRuntime, dir: 1 | -1): void {
  * chapter while the user is mid-browse (see `chapterBrowsing.ts`'s
  * `nextChapterIdForNav` docstring). A no-op past either end of the
  * document: playback is untouched and browsing (if any) stays in effect.
- * `keepPaused`: a remote command ("next chapter" from the phone) while paused
- * moves the spot but must not start playback, like the phone itself. */
+ * While paused, nav moves the spot but does not start playback (like the
+ * phone and Audible); pass `keepPaused: false` to start playing anyway. */
 export function chapterNav(rt: PlayerRuntime, dir: 1 | -1, opts: { keepPaused?: boolean } = {}): void {
   const text = getText();
   if (!text) return;
@@ -243,7 +257,7 @@ export function chapterNav(rt: PlayerRuntime, dir: 1 | -1, opts: { keepPaused?: 
   const firstBlock = text.blocks.find((b) => b.chapter_id === nextId);
   const firstSentence = firstBlock?.sentences[0];
   if (firstSentence) {
-    seekToSentence(rt, firstSentence.id, undefined, opts);
+    seekToSentence(rt, firstSentence.id, undefined, { keepPaused: opts.keepPaused ?? true });
   }
 }
 

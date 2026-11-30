@@ -1376,7 +1376,7 @@ body.is-resizing * {
 
 .library-item-cover-wrap .library-item-cover-placeholder {
   display: flex;
-  padding: 14px 12px;
+  padding: 34px 12px 14px; /* top room for the status badge */
 }
 
 .library-item-cover-title {

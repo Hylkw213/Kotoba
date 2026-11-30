@@ -277,7 +277,7 @@ describe("Library cover art", () => {
     URL.createObjectURL = vi.fn(() => "blob:cover-a");
     URL.revokeObjectURL = vi.fn();
     vi.stubGlobal("Image", class { src = ""; decode() { return Promise.resolve(); } });
-    const fetchMock = vi.fn(async () => new Response(new Blob(["x"])));
+    const fetchMock = vi.fn(async () => new Response("x"));
     vi.stubGlobal("fetch", fetchMock);
     documents = [testDoc({ id: "doc-a", has_cover: true, cover_version: 42 })];
     act(() => {
