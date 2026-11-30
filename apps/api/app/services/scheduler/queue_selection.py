@@ -108,6 +108,9 @@ class QueueSelector:
         self.skip_credits: bool = True
         # Global `settings.start_at_body`; loaded in Scheduler.start().
         self.start_at_body: bool = True
+        # Global `settings.downloads_paused` ("Pause all downloads"); loaded
+        # in Scheduler.start(), flipped by Scheduler.set_downloads_paused.
+        self.downloads_paused: bool = False
 
     def _status(self, chunk: dict[str, Any], doc_id: str, engine_id: str, voice_id: str, speed: float) -> str:
         fn = self._status_fn or audio_store.status
@@ -236,7 +239,15 @@ class QueueSelector:
     async def docs_for_engine(self, engine_id: str) -> list[aiosqlite.Row]:
         """The docs this engine may synthesize for right now: those opted
         into background synthesis plus whichever are playing. Soft-deleted
-        docs (`deleted_at` set) are excluded outright."""
+        docs (`deleted_at` set) are excluded outright.
+
+        With `downloads_paused` ("Pause all downloads") only the playing
+        docs remain: this is the single choke point where background work
+        is picked (the whole-queue path ranks these rows, and
+        `Dispatcher.claim_next_document` claims from them), so a queued
+        non-playing doc simply is not a candidate. A playing doc keeps its
+        normal treatment -- queued or not, same lookahead and same drain."""
+        paused = self.downloads_paused
         cur = await self.db.execute(
             "SELECT * FROM documents WHERE engine_id = ? AND voice_id IS NOT NULL AND deleted_at IS NULL",
             (engine_id,),
@@ -244,7 +255,8 @@ class QueueSelector:
         rows = await cur.fetchall()
         return [
             r for r in rows
-            if not self._is_deleted(r["id"]) and (r["background_synthesis"] or self._is_playing(r["id"]))
+            if not self._is_deleted(r["id"])
+            and (self._is_playing(r["id"]) or (r["background_synthesis"] and not paused))
         ]
 
     async def failed_chunk_ids(self, doc_id: str, engine_id: str, voice_id: str, speed: float) -> set[str]:
@@ -504,6 +516,8 @@ class QueueSelector:
         doc = await cur.fetchone()
         if doc is None or not doc["background_synthesis"]:
             return None
+        if self.downloads_paused and not self._is_playing(doc_id):
+            return None  # releases the claim; resuming re-claims
 
         def candidates():
             yield from self.priority_candidates([doc])

@@ -3513,3 +3513,51 @@ async def test_global_paused_still_pauses_capped_docs(data_dir, tmp_path, monkey
         await sched.stop()
         await mgr.stop()
         await db.close()
+
+
+async def test_downloads_paused_gates_queued_docs_but_not_the_playing_one(data_dir, tmp_path):
+    """"Pause all downloads": a queued, non-playing doc yields no job (neither
+    through the whole-queue path nor the claimed-doc path), the playing doc
+    is synthesized exactly as before, and resuming brings the queued doc
+    back."""
+    write_doc_files("doc-queued", [make_chunk(0, block_id="q")])
+    write_doc_files("doc-playing", [make_chunk(0, block_id="p")])
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, "doc-queued", "kokoro", "v1", queue_position=0)
+        await insert_doc(db, "doc-playing", "kokoro", "v1", background_synthesis=False)
+
+        sched.set_downloads_paused(True)
+        assert sched.downloads_paused is True
+        assert await sched._next_job("kokoro", set()) is None  # queued only: nothing
+        assert await sched._queue.next_job("kokoro", set(), assigned_doc_id="doc-queued") is None
+
+        sched._playing["doc-playing"] = time.monotonic()
+        job = await sched._next_job("kokoro", set())
+        assert job["doc"]["id"] == "doc-playing"
+        job2 = await sched._next_job("kokoro", {job["key"]})
+        assert job2 is None  # the queued doc stays untouched while paused
+
+        sched.set_downloads_paused(False)
+        job3 = await sched._next_job("kokoro", {job["key"]})
+        assert job3["doc"]["id"] == "doc-queued"
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_scheduler_start_restores_persisted_downloads_paused(data_dir, tmp_path):
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await db.execute("UPDATE settings SET downloads_paused = 1 WHERE id = 1")
+        await db.commit()
+        assert sched.downloads_paused is False
+        await sched.start()
+        assert sched.downloads_paused is True
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()

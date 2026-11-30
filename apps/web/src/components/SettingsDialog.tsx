@@ -926,10 +926,10 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                 (!settings ? (
                   <p className="settings-loading">Loading…</p>
                 ) : (
-                  <SettingsGroup title="Synthesized audio">
+                  <SettingsGroup title="Audio made while listening">
                     <SettingItem
-                      label="Keep synthesized audio on this computer"
-                      description="Off by default: audio you haven't listened to for a while is removed to save disk space, and regenerated if you play it again."
+                      label="Keep audio made while listening"
+                      description="Downloaded books are always kept. Audio made just by listening is removed after a while to save disk space, and made again if you play it again."
                       htmlFor="settings-keep-audio"
                     >
                       <Switch
@@ -941,7 +941,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                     </SettingItem>
                     <SettingItem
                       label="Remove unused audio after"
-                      description="Days without listening before a book's audio is removed (1–365)."
+                      description="Days without listening before audio made while listening is removed (1–365). Downloaded books are not affected."
                       htmlFor="settings-retention-days"
                     >
                       <span className="settings-retention">

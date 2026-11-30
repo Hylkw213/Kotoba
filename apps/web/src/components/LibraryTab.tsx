@@ -51,6 +51,7 @@ export function LibraryTab({
   const [sort, setSort] = useState<LibrarySort>(loadStoredSort);
   const [shelf, setShelf] = useState<ShelfSelection>(loadStoredShelf);
   const collections = useCollectionsStore((s) => s.collections);
+  const [selecting, setSelecting] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -169,6 +170,17 @@ export function LibraryTab({
     </button>
   );
 
+  const selectButton = (
+    <button
+      type="button"
+      className="library-tab-select"
+      aria-pressed={selecting}
+      onClick={() => setSelecting(!selecting)}
+    >
+      {selecting ? "Done" : "Select"}
+    </button>
+  );
+
   return (
     <div className="library-panel">
       {fullPage ? (
@@ -177,6 +189,7 @@ export function LibraryTab({
           <h1 className="page-title">Library</h1>
           <div className="page-header-tools">
             {sortSelect}
+            {selectButton}
             {rescan}
             <SearchField value={query} onChange={setQuery} label="Search library" />
           </div>
@@ -194,6 +207,7 @@ export function LibraryTab({
             aria-label="Search library"
           />
           {sortSelect}
+          {selectButton}
           {rescan}
         </div>
       )}
@@ -218,6 +232,8 @@ export function LibraryTab({
         header={<ContinueRow docs={documents} currentDocId={currentDocId} onSelect={onSelect} hidden={ql !== "" || activeShelf != null} />}
         heading={fullPage ? "All books" : undefined}
         sort={sort}
+        selecting={selecting}
+        onSelectingChange={setSelecting}
       />
     </div>
   );

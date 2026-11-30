@@ -18,7 +18,7 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 28
+SCHEMA_VERSION = 29
 
 
 # Same statements as the bookmarks block in schema.sql (kept here so a
@@ -499,6 +499,16 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
         await conn.execute("UPDATE bookmarks SET synced_at = updated_at WHERE synced_at IS NULL")
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_bookmarks_synced ON bookmarks (synced_at)")
         await conn.execute("PRAGMA user_version = 28")
+        await conn.commit()
+
+    if version < 29:
+        # "Pause all downloads": global `settings.downloads_paused`. While 1
+        # the scheduler synthesizes nothing for queued ("full" audio mode)
+        # books except what live playback of the playing book needs.
+        cur = await conn.execute("PRAGMA table_info(settings)")
+        if "downloads_paused" not in {r[1] for r in await cur.fetchall()}:
+            await conn.execute("ALTER TABLE settings ADD COLUMN downloads_paused INTEGER NOT NULL DEFAULT 0")
+        await conn.execute("PRAGMA user_version = 29")
         await conn.commit()
 
     # Idempotent: an older build running against an already-migrated DB can

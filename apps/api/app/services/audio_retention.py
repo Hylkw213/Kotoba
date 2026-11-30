@@ -10,6 +10,10 @@ Safety rules, in order of importance:
   older than `audio_retention_days`. A doc with audio on disk but a NULL
   timestamp is first backfilled to "now" (`backfill_last_used`, run at
   startup), so nothing can be deleted on the first run after an upgrade.
+- A downloaded book (`audio_mode = 'full'`, ADR 0033: queued for full
+  synthesis, and still 'full' after it finished) never expires: it is
+  excluded in SQL and reported with `expires_at: null`. Only the user
+  removing the download (`DELETE /api/docs/{id}/audio`) deletes its audio.
 - A playing doc, a doc in the generation queue, or a doc with a running
   export is never touched by the cleanup.
 - Export files are never touched here (see the delivery rule in
@@ -108,8 +112,12 @@ async def get_retention_settings(db: aiosqlite.Connection) -> tuple[bool, int]:
     return bool(row["keep_synthesized_audio"]), int(row["audio_retention_days"])
 
 
-async def _busy_reason(app: FastAPI, doc_id: str, *, allow_playing: bool = False) -> str | None:
-    """Why `doc_id`'s audio must not be deleted right now, or None."""
+async def _busy_reason(
+    app: FastAPI, doc_id: str, *, allow_playing: bool = False, allow_queued: bool = False
+) -> str | None:
+    """Why `doc_id`'s audio must not be deleted right now, or None.
+    `allow_queued` is for the user explicitly removing a download (the
+    caller dequeues first); the automatic paths never pass it."""
     scheduler = app.state.scheduler
     if not allow_playing and scheduler.is_playing(doc_id):
         return "playing"
@@ -118,7 +126,7 @@ async def _busy_reason(app: FastAPI, doc_id: str, *, allow_playing: bool = False
         "SELECT background_synthesis, queue_position FROM documents WHERE id = ?", (doc_id,)
     )
     row = await cur.fetchone()
-    if row is not None and (row["background_synthesis"] or row["queue_position"] is not None):
+    if not allow_queued and row is not None and (row["background_synthesis"] or row["queue_position"] is not None):
         return "queued"
     cur = await db.execute(
         "SELECT 1 FROM jobs WHERE doc_id = ? AND kind = 'export' AND status IN ('pending','running') LIMIT 1",
@@ -127,6 +135,18 @@ async def _busy_reason(app: FastAPI, doc_id: str, *, allow_playing: bool = False
     if await cur.fetchone() is not None:
         return "exporting"
     return None
+
+
+async def remove_download(app: FastAPI, doc_id: str) -> None:
+    """User-initiated removal of a download: dequeues the doc if queued and
+    drops its audio mode 'full' -> 'save' (so the scheduler doesn't just
+    re-synthesize it), and publishes the new queue state. Callers do the
+    playing/exporting checks first."""
+    from app.services import generation
+
+    await generation.dequeue(app, doc_id)
+    app.state.scheduler.retarget(doc_id)
+    await generation.refresh_and_publish(app)
 
 
 async def delete_doc_audio(app: FastAPI, doc_id: str) -> None:
@@ -213,7 +233,8 @@ async def cleanup_expired(app: FastAPI) -> CleanupResult:
         return result
     cutoff = (_now() - datetime.timedelta(days=days)).isoformat()
     cur = await db.execute(
-        "SELECT id FROM documents WHERE audio_last_used_at IS NOT NULL AND audio_last_used_at < ?",
+        "SELECT id FROM documents WHERE audio_last_used_at IS NOT NULL AND audio_last_used_at < ? "
+        "AND audio_mode != 'full'",
         (cutoff,),
     )
     for row in await cur.fetchall():
@@ -319,7 +340,7 @@ async def storage_audio(app: FastAPI) -> dict[str, Any]:
     db = app.state.db
     keep, days = await get_retention_settings(db)
     cur = await db.execute(
-        "SELECT id, title, audio_last_used_at FROM documents WHERE deleted_at IS NULL"
+        "SELECT id, title, audio_last_used_at, audio_mode FROM documents WHERE deleted_at IS NULL"
     )
     docs = await cur.fetchall()
     cur = await db.execute(
@@ -360,8 +381,9 @@ async def storage_audio(app: FastAPI) -> dict[str, Any]:
             except Exception:  # noqa: BLE001 - listing must not fail on a bad doc
                 chunks_total = 0
         last_used = d["audio_last_used_at"]
+        downloaded = d["audio_mode"] == "full"
         expires_at = None
-        if last_used and not keep:
+        if last_used and not keep and not downloaded:
             try:
                 expires_at = (
                     datetime.datetime.fromisoformat(last_used) + datetime.timedelta(days=days)
@@ -377,6 +399,7 @@ async def storage_audio(app: FastAPI) -> dict[str, Any]:
                 "exports_bytes": exports_bytes,
                 "last_used_at": last_used,
                 "expires_at": expires_at,
+                "downloaded": downloaded,
                 "voices": [
                     {
                         "engine_id": eng,

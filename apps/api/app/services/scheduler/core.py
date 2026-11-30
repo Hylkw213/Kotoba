@@ -98,11 +98,12 @@ class Scheduler:
         restart) and creates dispatch tasks for every engine already
         referenced by a document. Reads the `settings` row directly since
         `routers/settings.py` only runs in response to a request."""
-        cur = await self.db.execute("SELECT gpu_mode, vram_reserve_mb, skip_credits, start_at_body FROM settings WHERE id = 1")
+        cur = await self.db.execute("SELECT gpu_mode, vram_reserve_mb, skip_credits, start_at_body, downloads_paused FROM settings WHERE id = 1")
         row = await cur.fetchone()
         if row is not None:
             self._queue.skip_credits = bool(row["skip_credits"])
             self._queue.start_at_body = bool(row["start_at_body"])
+            self._queue.downloads_paused = bool(row["downloads_paused"])
             stored_mode = normalize_gpu_mode(row["gpu_mode"])
             if stored_mode != self.engines.gpu_mode:
                 await self.engines.set_gpu_mode(stored_mode)
@@ -318,6 +319,20 @@ class Scheduler:
         """Updates the cached global `skip_credits` setting and wakes every
         instance loop so the queue is re-ranked within one tick."""
         self._queue.skip_credits = bool(value)
+        self._dispatcher.wake_all()
+
+    @property
+    def downloads_paused(self) -> bool:
+        """Whether "Pause all downloads" is on (cached `settings.downloads_
+        paused`); read by `services/generation.py::queue_state`."""
+        return self._queue.downloads_paused
+
+    def set_downloads_paused(self, value: bool) -> None:
+        """Updates the cached global `downloads_paused` setting and wakes
+        every loop: pausing stops background dispatch within one tick,
+        resuming restarts the queued books' synthesis without waiting out
+        `IDLE_POLL_S`. (An in-flight chunk finishes; nothing new starts.)"""
+        self._queue.downloads_paused = bool(value)
         self._dispatcher.wake_all()
 
     def set_start_at_body(self, value: bool) -> None:

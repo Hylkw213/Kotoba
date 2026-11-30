@@ -236,6 +236,11 @@ class Settings(BaseModel):
     # GLOBAL: skip back / forward button intervals, in seconds (SkipInterval).
     skip_back_s: SkipInterval = 15
     skip_forward_s: SkipInterval = 30
+    # GLOBAL: "Pause all downloads". While true the scheduler does no
+    # background synthesis for queued books (live playback still gets its
+    # lookahead); the queue itself is untouched. Also settable through
+    # `PUT /api/generation/paused`.
+    downloads_paused: bool = False
 
 
 class SettingsUpdate(BaseModel):
@@ -268,6 +273,7 @@ class SettingsUpdate(BaseModel):
     auto_rewind: bool | None = None
     skip_back_s: SkipInterval | None = None
     skip_forward_s: SkipInterval | None = None
+    downloads_paused: bool | None = None
 
 
 class PositionUpdate(BaseModel):
@@ -315,6 +321,10 @@ class GenerationItem(BaseModel):
     # since `active_doc_ids()` is empty outright in that case. See that
     # method's docstring for the anti-flicker grace window and exactly why
     # the old queue-position/playing guess was wrong (three real bugs).
+    # While `GenerationState.downloads_paused` is true a queued item that
+    # is not the playing doc always reads "queued" (no new enum value: the
+    # panel pairs it with `downloads_paused` to say "paused"), even inside
+    # the grace window after its last chunk finished.
     state: Literal["generating", "queued"]
     engine_id: str | None
     voice_id: str | None
@@ -341,6 +351,10 @@ class GenerationState(BaseModel):
     gpu_mode: GpuMode
     paused: bool  # gpu_mode == "paused" or vram_pressure
     vram_pressure: bool
+    # "Pause all downloads" (`settings.downloads_paused`): queued books are
+    # not being synthesized in the background; only the playing doc is.
+    # Independent of `paused` (the GPU switch), which stops everything.
+    downloads_paused: bool = False
     # A SINGLE primary doc, for a caller that only looks at one field
     # (kept for backward compat / simple readers -- prefer `items[*].state`
     # plus `playing_item` for the full, honest, possibly-multi-engine

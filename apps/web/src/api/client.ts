@@ -459,6 +459,24 @@ export function enqueueGeneration(docId: string, position?: number | null): Prom
   });
 }
 
+/** Queue several books at once; `position` null appends, `0` puts them first. */
+export function enqueueGenerationBatch(docIds: string[], position: number | null): Promise<GenerationState> {
+  return request<GenerationState>("/api/generation/queue/batch", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ doc_ids: docIds, position }),
+  });
+}
+
+/** "Pause all" / "Resume" for background downloads (playback still synthesizes). */
+export function setDownloadsPaused(paused: boolean): Promise<GenerationState> {
+  return request<GenerationState>("/api/generation/paused", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ paused }),
+  });
+}
+
 export function dequeueGeneration(docId: string): Promise<GenerationState> {
   return request<GenerationState>(`/api/generation/queue/${encodeURIComponent(docId)}`, {
     method: "DELETE",

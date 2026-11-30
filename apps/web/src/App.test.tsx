@@ -384,7 +384,7 @@ describe("App library page nav (All books / Uploads / Downloads)", () => {
     }
   });
 
-  it("has no Generation nav item, but the player can open it through ShellActions", async () => {
+  it("has no Generation nav item; the player's 'making' link opens Downloads", async () => {
     mockCurrentDocId = "doc-x";
     await act(async () => {
       root.render(<App />);
@@ -393,16 +393,33 @@ describe("App library page nav (All books / Uploads / Downloads)", () => {
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="player-open-generation"]')!.click();
     });
-    expect(container.querySelector('[data-testid="generation-panel"]')).toBeTruthy();
-    expect(pageTitle()).toBe("Generation");
-    // None of the nav items is current while Generation is shown, and it is not remembered.
-    expect(nav().querySelector('[aria-current="page"]')).toBeNull();
-    expect(window.localStorage.getItem("panels.sidebarTab")).not.toBe("generation");
+    expect(container.querySelector('[data-testid="downloads-tab"]')).toBeTruthy();
+    expect(pageTitle()).toBe("Downloads");
+    expect(navItem("Downloads").getAttribute("aria-current")).toBe("page");
+  });
 
+  it("switches pages on a kotoba:goto-tab event and ignores unknown tabs", async () => {
     await act(async () => {
-      click(navItem("Downloads"));
+      root.render(<App />);
     });
-    expect(container.querySelector('[data-testid="generation-panel"]')).toBeNull();
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent("kotoba:goto-tab", { detail: "downloads" }));
+    });
+    expect(pageTitle()).toBe("Downloads");
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent("kotoba:goto-tab", { detail: "nonsense" }));
+    });
+    expect(pageTitle()).toBe("Downloads");
+  });
+
+  it("shows a quiet count badge on Downloads while the queue is non-empty", async () => {
+    mockGeneration = { items: [{ doc_id: "a" }, { doc_id: "b" }, { doc_id: "c" }] } as unknown as GenerationState;
+    await act(async () => {
+      root.render(<App />);
+    });
+    const badge = nav().querySelector('[data-action="downloads"] .nav-badge')!;
+    expect(badge.textContent).toBe("3");
+    expect(badge.getAttribute("aria-label")).toBe("3 books downloading or waiting");
   });
 
   it("does not persist the trash view across reloads", async () => {

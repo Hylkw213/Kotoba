@@ -591,7 +591,11 @@ export interface StorageDoc {
   audio_bytes: number;
   exports_bytes: number;
   last_used_at: string | null;
+  /** `null` for downloaded docs: downloaded audio never expires. */
   expires_at: string | null;
+  /** The book was downloaded (whole-book audio kept on purpose), as
+   * opposed to audio made while listening, which expires. */
+  downloaded?: boolean;
   voices: StorageVoice[];
   exports: StorageExport[];
 }
@@ -727,6 +731,9 @@ export interface GenerationState {
    * "go fix this in Settings" action. */
   paused: boolean;
   vram_pressure: boolean;
+  /** "Pause all downloads": queued books aren't synthesized in the
+   * background; the playing book still is. */
+  downloads_paused?: boolean;
   /** A SINGLE primary doc for a caller that doesn't want to walk
    * `items`/`playing_item` itself -- the playing doc when it's genuinely
    * active right now, else the lowest-position active queued item, else

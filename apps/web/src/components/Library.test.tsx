@@ -16,6 +16,7 @@ const updateDocumentDetails = vi.fn(async () => {});
 const refreshSynthesisProgress = vi.fn();
 const enqueueGeneration = vi.fn();
 const dequeueGeneration = vi.fn();
+const enqueueGenerationBatch = vi.fn(async () => {});
 
 // A hand-rolled mock rather than the real zustand store: the selector
 // form (`useReaderStore((s) => ...)`) AND `useReaderStore.getState()` (used
@@ -36,6 +37,7 @@ vi.mock("../store/reader", () => {
       updateDocumentDetails,
       enqueueGeneration,
       dequeueGeneration,
+      enqueueGenerationBatch,
     };
   }
   function useReaderStore(selector: (s: ReturnType<typeof state>) => unknown) {
@@ -1241,5 +1243,201 @@ describe("Library author / series grouping and Edit details", () => {
       dialog.querySelector<HTMLButtonElement>(".edit-details-save")!.click();
     });
     expect(updateDocumentDetails).toHaveBeenCalledWith("a", { title: "New title", series_index: 2 });
+  });
+});
+
+describe("Library selection mode", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+
+  const ids = (n: number) => Array.from({ length: n }, (_, i) => `b${String(i).padStart(2, "0")}`);
+  function setDocs(n: number, extra: (i: number) => Partial<Document> = () => ({})) {
+    documents = ids(n).map((id, i) => testDoc({ id, title: `Book ${i}`, ...extra(i) }));
+  }
+  function render(props: Partial<React.ComponentProps<typeof Library>> = {}) {
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={onSelect} heading="All books" {...props} />);
+    });
+  }
+  const onSelect = vi.fn();
+  const check = (id: string) => container.querySelector<HTMLInputElement>(`[data-doc-id="${id}"] .library-item-check`)!;
+  const card = (id: string) => container.querySelector<HTMLElement>(`[data-doc-id="${id}"]`)!;
+  const click = (el: Element, init: MouseEventInit = {}) =>
+    act(() => {
+      el.dispatchEvent(new MouseEvent("click", { bubbles: true, ...init }));
+    });
+  const key = (k: string, init: KeyboardEventInit = {}) =>
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, ...init }));
+    });
+  const enter = () => act(() => void window.dispatchEvent(new Event("kotoba:select-books")));
+  const bar = () => container.querySelector(".selection-bar");
+  const btn = (label: string) =>
+    Array.from(container.querySelectorAll<HTMLButtonElement>(".selection-bar button")).find((b) =>
+      b.textContent?.trim().startsWith(label),
+    )!;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    vi.useRealTimers();
+    documents = [];
+    synthesisProgress = {};
+    generation = null;
+    enqueueGenerationBatch.mockClear();
+    onSelect.mockClear();
+  });
+
+  it("enters via the event, hides the card menu, and exits on Escape", () => {
+    setDocs(3);
+    render();
+    expect(check("b00")).toBeNull();
+    enter();
+    expect(check("b00").getAttribute("aria-label")).toBe("Select Book 0");
+    expect(container.querySelector(".library-item-menu")).toBeNull();
+    expect(bar()).not.toBeNull();
+    key("Escape");
+    expect(bar()).toBeNull();
+    expect(check("b00")).toBeNull();
+  });
+
+  it("works controlled: the Done button reports the change", () => {
+    setDocs(2);
+    const onChange = vi.fn();
+    render({ selecting: true, onSelectingChange: onChange });
+    click(btn("Done"));
+    expect(onChange).toHaveBeenCalledWith(false);
+  });
+
+  it("clicking a card toggles it instead of opening it", () => {
+    setDocs(3);
+    render();
+    enter();
+    click(card("b01"));
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(check("b01").checked).toBe(true);
+    expect(card("b01").classList.contains("selected")).toBe(true);
+    expect(container.querySelector(".selection-bar-count")!.textContent).toContain("1 selected");
+    click(check("b01"));
+    expect(check("b01").checked).toBe(false);
+    expect(btn("Download").disabled).toBe(true);
+  });
+
+  it("shift-click selects the range from the last click", () => {
+    setDocs(6);
+    render();
+    enter();
+    click(card("b01"));
+    click(card("b04"), { shiftKey: true });
+    expect(ids(6).map((id) => check(id).checked)).toEqual([false, true, true, true, true, false]);
+  });
+
+  it("Ctrl+A selects every visible book (not while typing in a text field)", () => {
+    setDocs(4);
+    render();
+    enter();
+    key("a", { ctrlKey: true });
+    expect(container.querySelector(".selection-bar-count")!.textContent).toContain("4 selected");
+    click(btn("Done"));
+    enter();
+    const input = document.createElement("input");
+    input.type = "text";
+    document.body.appendChild(input);
+    act(() => void input.dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true })));
+    input.remove();
+    expect(container.querySelector(".selection-bar-count")!.textContent).toContain("0 selected");
+  });
+
+  it("Select all in the heading respects the filter", () => {
+    setDocs(5, (i) => ({ finished: i < 2 }));
+    render({ filter: (d) => !d.finished });
+    enter();
+    click(container.querySelector<HTMLButtonElement>(".library-select-group")!);
+    expect(container.querySelector(".selection-bar-count")!.textContent).toContain("3 selected");
+    expect(check("b00")).toBeNull();
+  });
+
+  it("Download sends the not-yet-downloaded ids in grid order, exits, and toasts", async () => {
+    setDocs(4);
+    synthesisProgress = { b01: { fraction: 1, ready: 5, degraded: 0, total: 5 } as SynthesisProgress };
+    render();
+    enter();
+    key("a", { ctrlKey: true });
+    expect(container.querySelector(".selection-bar-note")!.textContent).toContain("1 already in Downloads");
+    expect(btn("Download 3")).toBeTruthy();
+    await act(async () => {
+      btn("Download 3").click();
+    });
+    expect(enqueueGenerationBatch).toHaveBeenCalledWith(["b00", "b02", "b03"], null);
+    expect(bar()).toBeNull();
+    const toast = container.querySelector(".toast-region")!;
+    expect(toast.getAttribute("aria-live")).toBe("polite");
+    expect(toast.textContent).toContain("3 books added to Downloads");
+    expect(toast.textContent).toContain("View");
+    act(() => void vi.advanceTimersByTime(6100));
+    expect(container.querySelector(".toast")).toBeNull();
+  });
+
+  it("toast says downloads start in Full GPU mode when balanced", async () => {
+    setDocs(2);
+    generation = { items: [], gpu_mode: "balanced", paused: false, vram_pressure: false } as unknown as GenerationState;
+    render();
+    enter();
+    key("a", { ctrlKey: true });
+    await act(async () => {
+      btn("Download").click();
+    });
+    const toast = container.querySelector(".toast-region")!;
+    expect(toast.textContent).toContain("2 books added to Downloads. They'll start in Full GPU mode.");
+    expect(toast.textContent).toContain("View");
+  });
+
+  it("Download next puts them first", async () => {
+    setDocs(2);
+    render();
+    enter();
+    key("a", { ctrlKey: true });
+    await act(async () => {
+      btn("Download next").click();
+    });
+    expect(enqueueGenerationBatch).toHaveBeenCalledWith(["b00", "b01"], 0);
+  });
+
+  it("asks first when more than 20 books would be downloaded", async () => {
+    setDocs(25);
+    render();
+    enter();
+    key("a", { ctrlKey: true });
+    click(btn("Download"));
+    expect(enqueueGenerationBatch).not.toHaveBeenCalled();
+    expect(container.querySelector(".selection-bar-confirm-text")!.textContent).toContain("Download 25 books?");
+    click(btn("Cancel"));
+    expect(enqueueGenerationBatch).not.toHaveBeenCalled();
+    click(btn("Download"));
+    await act(async () => {
+      btn("Download").click();
+    });
+    expect(enqueueGenerationBatch).toHaveBeenCalledTimes(1);
+    expect((enqueueGenerationBatch.mock.calls[0] as unknown[])[0]).toHaveLength(25);
+  });
+
+  it("Mark as finished updates every selected book", async () => {
+    setDocs(3);
+    render();
+    enter();
+    click(card("b00"));
+    click(card("b02"));
+    await act(async () => {
+      btn("Mark as finished").click();
+    });
+    expect(updateDocumentSettingsById).toHaveBeenCalledWith("b00", { finished: true });
+    expect(updateDocumentSettingsById).toHaveBeenCalledWith("b02", { finished: true });
+    expect(updateDocumentSettingsById).not.toHaveBeenCalledWith("b01", expect.anything());
   });
 });

@@ -267,6 +267,11 @@ export interface ReaderState {
    * card / Reader button reflect "queued" immediately, without waiting on
    * a `loadLibrary()` round trip. */
   enqueueGeneration: (docId: string, position?: number | null) => Promise<void>;
+  /** POST /api/generation/queue/batch -- download several books at once
+   * (`position` null/omitted appends, `0` puts them first). */
+  enqueueGenerationBatch: (docIds: string[], position?: number | null) => Promise<void>;
+  /** PUT /api/generation/paused -- "Pause all" / "Resume" downloads. */
+  setDownloadsPaused: (paused: boolean) => Promise<void>;
   /** DELETE /api/generation/queue/{docId} -- "Stop generating" / "Remove
    * from queue" (the same call either way -- see `Library.tsx`'s menu).
    * Same store-patching as `enqueueGeneration`. */
@@ -713,6 +718,23 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
       currentDoc:
         s.currentDoc?.id === docId ? { ...s.currentDoc, background_synthesis: true, audio_mode: "full" } : s.currentDoc,
     }));
+  },
+
+  enqueueGenerationBatch: async (docIds: string[], position: number | null = null) => {
+    const generation = await api.enqueueGenerationBatch(docIds, position);
+    const ids = new Set(docIds);
+    const mark = (d: Document): Document =>
+      ids.has(d.id) ? { ...d, background_synthesis: true, audio_mode: "full" } : d;
+    set((s) => ({
+      generation,
+      documents: s.documents.map(mark),
+      currentDoc: s.currentDoc ? mark(s.currentDoc) : s.currentDoc,
+    }));
+  },
+
+  setDownloadsPaused: async (paused: boolean) => {
+    const generation = await api.setDownloadsPaused(paused);
+    set({ generation });
   },
 
   dequeueGeneration: async (docId: string) => {

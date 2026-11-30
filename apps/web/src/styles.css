@@ -1194,6 +1194,7 @@ body.is-resizing * {
 }
 
 .library-tab-rescan,
+.library-tab-select,
 .library-tab-open-settings,
 .trash-item-restore,
 .downloads-delete,
@@ -1209,6 +1210,7 @@ body.is-resizing * {
 }
 
 .library-tab-rescan:hover,
+.library-tab-select:hover,
 .library-tab-open-settings:hover,
 .trash-item-restore:hover,
 .downloads-delete:hover,
@@ -1844,92 +1846,7 @@ body.is-resizing * {
   }
 }
 
-/* ---- Downloads ---- */
-
-.downloads-total {
-  margin: 0 0 8px;
-  font-size: 13px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.downloads-list {
-  display: flex;
-  flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.downloads-item {
-  display: flex;
-  gap: 16px;
-  padding: 14px 0;
-  border-top: 1px solid var(--border);
-}
-
-.downloads-item:first-child {
-  border-top: 0;
-}
-
-.downloads-cover {
-  flex: 0 0 48px;
-  width: 48px;
-}
-
-.downloads-cover .library-item-cover {
-  height: auto;
-  aspect-ratio: 2 / 3;
-  border-radius: 3px;
-  box-shadow: var(--cover-shadow);
-}
-
-.downloads-body {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.downloads-title {
-  align-self: flex-start;
-  max-width: 100%;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--text);
-  font-size: 14px;
-  font-weight: 600;
-  text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.downloads-title:hover {
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-}
-
-.downloads-meta,
-.downloads-note {
-  font-size: 13px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.downloads-error {
-  font-size: 13px;
-  color: var(--danger);
-}
-
-.downloads-delete {
-  align-self: flex-start;
-  margin-top: 8px;
-  height: 28px;
-}
-
+/* Shared inline confirm (Stats "Clear history"). */
 .downloads-confirm {
   display: flex;
   align-items: center;
@@ -1945,6 +1862,295 @@ body.is-resizing * {
 
 .downloads-confirm-yes {
   color: var(--danger) !important;
+}
+
+/* ---- Downloads page ---- */
+
+.dl-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin: 0 0 8px;
+}
+
+.dl-summary {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.dl-toolbar-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.dl-ghost,
+.dl-action {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.dl-ghost:hover,
+.dl-action:hover {
+  background: var(--bg-selected);
+}
+
+.dl-note {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.dl-note-action {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.dl-note-action > span {
+  flex: 1 1 18rem;
+  min-width: 0;
+  text-wrap: pretty;
+}
+
+.dl-section {
+  margin-top: 28px;
+}
+
+.dl-section-title {
+  margin: 0 0 6px;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.dl-count {
+  margin-left: 4px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.dl-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dl-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 64px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+
+.dl-row:first-child {
+  border-top: 0;
+}
+
+.dl-cover {
+  flex: 0 0 48px;
+  width: 48px;
+}
+
+.dl-cover .library-item-cover,
+.dl-cover .library-item-cover-placeholder {
+  height: auto;
+  aspect-ratio: 2 / 3;
+  border-radius: 3px;
+  /* Hairline so a white or blank cover doesn't vanish on a light page. */
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+.dl-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dl-title {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dl-title:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.dl-author,
+.dl-status {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dl-progress {
+  appearance: none;
+  display: block;
+  width: 100%;
+  max-width: 360px;
+  height: 2px;
+  margin: 4px 0 2px;
+  border: 0;
+  border-radius: 1px;
+  background: var(--track);
+  overflow: hidden;
+}
+
+.dl-progress::-webkit-progress-bar {
+  background: var(--track);
+}
+
+.dl-progress::-webkit-progress-value {
+  background: var(--accent);
+}
+
+.dl-progress::-moz-progress-bar {
+  background: var(--accent);
+}
+
+.dl-error {
+  font-size: 12px;
+  color: var(--danger);
+}
+
+.dl-menu-wrap {
+  position: relative;
+  flex: none;
+}
+
+.dl-menu-button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text-muted);
+}
+
+.dl-menu-button:hover,
+.dl-menu-button[aria-expanded="true"] {
+  background: var(--bg-selected);
+  color: var(--text);
+}
+
+.dl-menu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 190px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-raised);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+}
+
+.dl-menu-item {
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+}
+
+.dl-menu-item:hover:not(:disabled),
+.dl-menu-item:focus-visible {
+  background: var(--bg-selected);
+}
+
+.dl-menu-item:disabled {
+  color: var(--text-muted);
+  opacity: 0.55;
+}
+
+.dl-menu-danger {
+  color: var(--danger);
+}
+
+.dl-menu-question {
+  padding: 6px 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.dl-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 40px 0;
+}
+
+.dl-empty-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.dl-empty-text {
+  margin: 0 0 8px;
+  max-width: 44ch;
+  font-size: 14px;
+  color: var(--text-muted);
+}
+
+.nav-badge {
+  margin-left: auto;
+  min-width: 18px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: var(--bg-selected);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.nav-item.active .nav-badge {
+  background: var(--border);
+  color: var(--text);
 }
 
 /* ---- Trash ---- */
@@ -1983,10 +2189,30 @@ body.is-resizing * {
     font-size: 0;
   }
 
+  .nav {
+    overflow-x: hidden;
+  }
+
   .nav-item {
+    position: relative;
     justify-content: center;
     width: 40px;
     padding: 0;
+  }
+
+  /* Count rides the icon's top-right corner instead of overlapping it. */
+  .nav-badge {
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    min-width: 15px;
+    padding: 0 4px;
+    margin: 0;
+    border-radius: 8px;
+    box-sizing: border-box;
+    font-size: 10px;
+    line-height: 15px;
+    box-shadow: 0 0 0 2px var(--bg-sidebar);
   }
 
   .nav-label {
@@ -2350,3 +2576,306 @@ body.is-resizing * {
   font-size: 12px;
   margin: 0;
 }
+
+/* Library selection ------------------------------------------------------
+ * Selection mode: round checkbox on each cover, ink outline on selected
+ * covers, a bar stuck to the bottom of the library pane (so it rides above
+ * the docked player), and a toast. Neutral greys only; covers stay the hero. */
+
+.library-select-head {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.library-select-head .library-section-heading {
+  flex: 1;
+  min-width: 0;
+}
+
+.library-select-head.library-heading .section-heading {
+  margin-bottom: 0;
+}
+
+.library-select-group {
+  flex: none;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.library-select-group:hover {
+  color: var(--text);
+}
+
+.library-item.selected .library-item-cover-wrap {
+  outline: 2px solid var(--text);
+  outline-offset: 3px;
+}
+
+/* The checkbox owns the top-left corner; the status badge sits to its right. */
+.library-item.selecting .cover-status {
+  left: 34px;
+  max-width: calc(100% - 40px);
+}
+
+.library-item.selecting:hover .library-item-cover-wrap {
+  box-shadow: var(--cover-shadow);
+}
+
+.library-item-check {
+  appearance: none;
+  -webkit-appearance: none;
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 5;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.35);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  transition: background-color 120ms ease-out;
+}
+
+.library-item-check:checked {
+  border-color: var(--play-bg);
+  background-color: var(--play-bg);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.5l2.7 2.7L12 5.5' fill='none' stroke='%23808080' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+}
+
+@media (prefers-color-scheme: light) {
+  .library-item-check:checked {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.5l2.7 2.7L12 5.5' fill='none' stroke='%23ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .library-item-check:checked {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.5l2.7 2.7L12 5.5' fill='none' stroke='%23111111' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+}
+
+.library-item-check:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.library-item.selecting:has(.library-item-check:disabled) {
+  cursor: default;
+}
+
+.library-item-check:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.library-tab-select[aria-pressed="true"] {
+  background: var(--bg-selected);
+}
+
+/* The pane's own bottom padding would leave a gap under the sticky bar (covers
+ * showing through); drop it while the bar is up so the bar sits flush. */
+.library-view:has(.selection-bar) {
+  padding-bottom: 0;
+}
+
+.selection-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  min-height: 56px;
+  margin: 24px -32px 0;
+  padding: 8px 32px;
+  box-sizing: border-box;
+  background: var(--bg-player);
+  border-top: 1px solid var(--border);
+  color: var(--text);
+}
+
+.selection-bar-count {
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.selection-bar-note {
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.selection-bar-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.selection-extra {
+  display: contents;
+}
+
+.selection-more {
+  display: none;
+}
+
+.selection-primary,
+.selection-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.selection-primary {
+  border: 0;
+  background: var(--play-bg);
+  color: var(--play-fg);
+}
+
+.selection-secondary {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+}
+
+.selection-secondary:hover:not(:disabled) {
+  background: var(--bg-selected);
+}
+
+.selection-primary:hover:not(:disabled) {
+  opacity: 0.88;
+}
+
+.selection-primary:disabled,
+.selection-secondary:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.selection-bar-confirm-text {
+  flex: 1;
+  min-width: 14rem;
+  margin: 0;
+  font-size: 14px;
+  text-wrap: pretty;
+}
+
+/* Narrow: secondary actions collapse behind a ⋯ toggle. */
+@media (max-width: 720px) {
+  .selection-bar {
+    margin-left: -16px;
+    margin-right: -16px;
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .selection-more {
+    display: inline-flex;
+    width: 36px;
+    padding: 0;
+  }
+
+  .selection-extra {
+    display: none;
+    flex-basis: 100%;
+    order: 3;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .selection-extra.open {
+    display: flex;
+  }
+}
+
+.toast-region {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--library-player-h, 0px) + 80px);
+  z-index: 60;
+  transform: translateX(-50%);
+  max-width: calc(100vw - 32px);
+  pointer-events: none;
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 10px 10px 16px;
+  border-radius: 12px;
+  background: var(--text);
+  color: var(--bg);
+  font-size: 14px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+  pointer-events: auto;
+  animation: toast-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.toast-action {
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg) 18%, transparent);
+  color: inherit;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.toast-action:hover {
+  background: color-mix(in srgb, var(--bg) 30%, transparent);
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: none;
+  }
+}
+
+.collections-pick {
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  text-align: left;
+}
+
+.collections-pick:hover:not(:disabled) {
+  background: var(--bg-selected);
+}
+/* end Library selection */

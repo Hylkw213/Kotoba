@@ -20,7 +20,6 @@ import { LibraryTab } from "./components/LibraryTab";
 import { DownloadsTab } from "./components/DownloadsTab";
 import { StatsTab } from "./components/StatsTab";
 import { Trash } from "./components/Trash";
-import { GenerationPanel } from "./components/GenerationPanel";
 import {
   IconMenu,
   IconNavBooks,
@@ -142,10 +141,13 @@ function NavItem({
   current = false,
   onClick,
   action,
+  badge,
 }: {
   icon: ReactNode;
   label: string;
   current?: boolean;
+  /** Quiet count on the right (e.g. books still downloading). */
+  badge?: { count: number; label: string };
   onClick: () => void;
   action: string;
 }) {
@@ -159,6 +161,11 @@ function NavItem({
     >
       {icon}
       <span className="nav-label">{label}</span>
+      {badge && badge.count > 0 && (
+        <span className="nav-badge" role="img" aria-label={badge.label}>
+          {badge.count}
+        </span>
+      )}
     </button>
   );
 }
@@ -207,7 +214,7 @@ export default function App() {
       openGeneration: () => {
         window.location.hash = "";
         setHashDocId(null);
-        setSidebarTab("generation");
+        setSidebarTab("downloads");
       },
     }),
     [],
@@ -233,6 +240,7 @@ export default function App() {
   const applyEngineStatus = useReaderStore((s) => s.applyEngineStatus);
   const engines = useReaderStore((s) => s.engines);
   const refreshGeneration = useReaderStore((s) => s.refreshGeneration);
+  const queueCount = useReaderStore((s) => s.generation?.items.length ?? 0);
   const applyGenerationState = useReaderStore((s) => s.applyGenerationState);
   const currentDocId = useReaderStore((s) => s.currentDocId);
   const loadedDocIdRef = useRef(currentDocId);
@@ -377,7 +385,11 @@ export default function App() {
         return (
           <>
             <PageHeader title="Downloads" />
-            <DownloadsTab currentDocId={hashDocId} onSelect={(docId) => navigateToDoc(docId)} />
+            <DownloadsTab
+              currentDocId={hashDocId}
+              onSelect={(docId) => navigateToDoc(docId)}
+              onChooseBooks={() => selectSidebarTab("library")}
+            />
           </>
         );
       case "stats":
@@ -385,15 +397,6 @@ export default function App() {
           <>
             <PageHeader title="Stats" />
             <StatsTab onSelect={(docId) => navigateToDoc(docId)} />
-          </>
-        );
-      case "generation":
-        return (
-          <>
-            <PageHeader title="Generation" />
-            <div className="library-panel">
-              <GenerationPanel onOpenSettings={() => setSettingsOpen(true)} />
-            </div>
           </>
         );
       default:
@@ -419,6 +422,19 @@ export default function App() {
     selectSidebarTab(tab);
     if (hashDocId) closeDocumentView();
   }
+
+  // Other components (the library's toast "View" button) ask to switch pages.
+  const goToTabRef = useRef(goToTab);
+  goToTabRef.current = goToTab;
+  useEffect(() => {
+    const known: SidebarTab[] = ["documents", "library", "downloads", "trash", "stats"];
+    const onGoto = (e: Event) => {
+      const tab = (e as CustomEvent).detail as SidebarTab;
+      if (known.includes(tab)) goToTabRef.current(tab);
+    };
+    window.addEventListener("kotoba:goto-tab", onGoto);
+    return () => window.removeEventListener("kotoba:goto-tab", onGoto);
+  }, []);
 
   const banner = <StatusBanner engines={engines} activeEngineId={activeEngineId} />;
 
@@ -455,6 +471,11 @@ export default function App() {
             label={label}
             action={tab}
             current={fullPage && sidebarTab === tab}
+            badge={
+              tab === "downloads"
+                ? { count: queueCount, label: `${queueCount} ${queueCount === 1 ? "book" : "books"} downloading or waiting` }
+                : undefined
+            }
             onClick={() => goToTab(tab)}
           />
         ))}

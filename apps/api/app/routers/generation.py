@@ -30,6 +30,17 @@ class EnqueueRequest(BaseModel):
     position: int | None = None
 
 
+class EnqueueBatchRequest(BaseModel):
+    doc_ids: list[str]
+    # None appends the not-yet-queued ids in order; 0 puts them first.
+    # See `services/generation.py::enqueue_many`.
+    position: int | None = None
+
+
+class PausedRequest(BaseModel):
+    paused: bool
+
+
 class ReorderRequest(BaseModel):
     doc_ids: list[str]
 
@@ -45,6 +56,22 @@ async def enqueue_generation(body: EnqueueRequest, request: Request) -> Generati
     # endpoints -- reused rather than duplicated (see that router).
     await _fetch_doc_row(request.app.state.db, body.doc_id)
     await generation.enqueue(request.app, body.doc_id, body.position)
+    return await generation.refresh_and_publish(request.app)
+
+
+@router.post("/queue/batch", response_model=GenerationState)
+async def enqueue_generation_batch(body: EnqueueBatchRequest, request: Request) -> GenerationState:
+    # No 404 for unknown/trashed/not-ready ids, deliberately: a batch from a
+    # stale multi-select skips them (see `enqueue_many`).
+    await generation.enqueue_many(request.app, body.doc_ids, body.position)
+    return await generation.refresh_and_publish(request.app)
+
+
+@router.put("/paused", response_model=GenerationState)
+async def set_generation_paused(body: PausedRequest, request: Request) -> GenerationState:
+    """"Pause all downloads" / resume. Persisted as `settings.downloads_
+    paused`; live playback synthesis is unaffected."""
+    await generation.set_paused(request.app, body.paused)
     return await generation.refresh_and_publish(request.app)
 
 

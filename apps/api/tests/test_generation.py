@@ -531,3 +531,119 @@ async def test_generation_queue_sse_event_published_on_mutation(client):
     assert matching, events
     payload = json.loads(matching[0])
     assert payload["items"][0]["doc_id"] == "doc-1"
+
+
+# ---- batch queue, pause-all, remove-download --------------------------------
+
+
+async def _queue_ids(client) -> list[str]:
+    return [i["doc_id"] for i in (await client.get("/api/generation")).json()["items"]]
+
+
+async def test_batch_enqueue_appends_in_order_and_keeps_queued_places(client):
+    db = client.app.state.db
+    for d in ("a", "b", "c", "d"):
+        await _seed_doc(db, d)
+    await client.post("/api/generation/queue", json={"doc_id": "c"})
+
+    r = await client.post("/api/generation/queue/batch", json={"doc_ids": ["d", "c", "a", "d"], "position": None})
+    assert r.status_code == 200
+    # c keeps its place; d then a appended in the given order; dups once.
+    assert [i["doc_id"] for i in r.json()["items"]] == ["c", "d", "a"]
+    cur = await db.execute("SELECT id, audio_mode, background_synthesis FROM documents WHERE id IN ('a','d')")
+    assert {(row["audio_mode"], row["background_synthesis"]) for row in await cur.fetchall()} == {("full", 1)}
+
+
+async def test_batch_enqueue_position_zero_goes_first_and_moves_queued(client):
+    db = client.app.state.db
+    for d in ("a", "b", "c", "d"):
+        await _seed_doc(db, d)
+    for d in ("a", "b"):
+        await client.post("/api/generation/queue", json={"doc_id": d})
+
+    r = await client.post("/api/generation/queue/batch", json={"doc_ids": ["c", "b", "d"], "position": 0})
+    body = r.json()
+    assert [i["doc_id"] for i in body["items"]] == ["c", "b", "d", "a"]
+    assert [i["position"] for i in body["items"]] == [0, 1, 2, 3]
+
+
+async def test_batch_enqueue_skips_unknown_trashed_and_not_ready(client):
+    db = client.app.state.db
+    for d in ("ok", "trashed", "pending"):
+        await _seed_doc(db, d)
+    await db.execute("UPDATE documents SET deleted_at = 'now' WHERE id = 'trashed'")
+    await db.execute("UPDATE documents SET status = 'extracting' WHERE id = 'pending'")
+    await db.commit()
+
+    r = await client.post(
+        "/api/generation/queue/batch", json={"doc_ids": ["nope", "trashed", "ok", "pending"]}
+    )
+    assert r.status_code == 200
+    assert [i["doc_id"] for i in r.json()["items"]] == ["ok"]
+    r = await client.post("/api/generation/queue/batch", json={"doc_ids": []})
+    assert r.status_code == 200
+    assert [i["doc_id"] for i in r.json()["items"]] == ["ok"]
+
+
+async def test_batch_enqueue_publishes_generation_queue_event(client):
+    db = client.app.state.db
+    await _seed_doc(db, "a")
+    await _seed_doc(db, "b")
+
+    async def _batch_shortly() -> None:
+        await asyncio.sleep(0.1)
+        r = await client.post("/api/generation/queue/batch", json={"doc_ids": ["a", "b"]})
+        assert r.status_code == 200
+
+    task = asyncio.create_task(_batch_shortly())
+    try:
+        _status, events = await read_sse(
+            client.app, "/api/events", stop_events={"generation.queue"}, timeout=10.0
+        )
+    finally:
+        await task
+    payload = json.loads([d for e, d in events if e == "generation.queue"][0])
+    assert [i["doc_id"] for i in payload["items"]] == ["a", "b"]
+    assert payload["downloads_paused"] is False
+
+
+async def test_put_paused_persists_and_reports_in_state_and_settings(client):
+    db = client.app.state.db
+    await _seed_doc(db, "a")
+    await client.post("/api/generation/queue", json={"doc_id": "a"})
+    assert (await client.get("/api/generation")).json()["downloads_paused"] is False
+
+    r = await client.put("/api/generation/paused", json={"paused": True})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["downloads_paused"] is True
+    assert body["items"][0]["state"] == "queued"
+    assert client.app.state.scheduler.downloads_paused is True
+    cur = await db.execute("SELECT downloads_paused FROM settings WHERE id = 1")
+    assert (await cur.fetchone())["downloads_paused"] == 1
+    assert (await client.get("/api/settings")).json()["downloads_paused"] is True
+
+    # The settings endpoint drives the same switch.
+    r = await client.put("/api/settings", json={"downloads_paused": False})
+    assert r.json()["downloads_paused"] is False
+    assert client.app.state.scheduler.downloads_paused is False
+    assert (await client.get("/api/generation")).json()["downloads_paused"] is False
+
+
+async def test_delete_audio_of_queued_doc_dequeues_and_sets_save(client):
+    db = client.app.state.db
+    await _seed_doc(db, "a")
+    await _seed_doc(db, "b")
+    await _mark_ready(db, "a", "chunk-00000")
+    for d in ("a", "b"):
+        await client.post("/api/generation/queue", json={"doc_id": d})
+
+    r = await client.delete("/api/docs/a/audio")
+    assert r.status_code == 204
+    assert await _queue_ids(client) == ["b"]
+    cur = await db.execute("SELECT audio_mode, background_synthesis, queue_position FROM documents WHERE id='a'")
+    row = await cur.fetchone()
+    assert (row["audio_mode"], row["background_synthesis"], row["queue_position"]) == ("save", 0, None)
+    assert not (get_docs_dir() / "a" / "audio").exists()
+    # Remaining queue renormalized.
+    assert (await client.get("/api/generation")).json()["items"][0]["position"] == 0

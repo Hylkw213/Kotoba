@@ -4,7 +4,7 @@ index set as a fresh one."""
 
 from __future__ import annotations
 
-from app.db import open_db
+from app.db import SCHEMA_VERSION, open_db
 
 
 async def _indexes(conn) -> set[str]:
@@ -139,5 +139,26 @@ async def test_v27_gets_bookmark_synced_at(tmp_path):
     try:
         cur = await migrated.execute("SELECT synced_at FROM bookmarks WHERE id = 'b1'")
         assert (await cur.fetchone())["synced_at"] == "2026-03-03T00:00:00+00:00"
+    finally:
+        await migrated.close()
+
+
+async def test_v28_gets_downloads_paused_default_off(tmp_path):
+    """Schema 29: settings.downloads_paused ("Pause all downloads"), off."""
+    path = tmp_path / "v28.sqlite"
+    conn = await open_db(path)
+    try:
+        await conn.execute("ALTER TABLE settings DROP COLUMN downloads_paused")
+        await conn.execute("PRAGMA user_version = 28")
+        await conn.commit()
+    finally:
+        await conn.close()
+
+    migrated = await open_db(path)
+    try:
+        cur = await migrated.execute("SELECT downloads_paused FROM settings WHERE id = 1")
+        assert (await cur.fetchone())["downloads_paused"] == 0
+        cur = await migrated.execute("PRAGMA user_version")
+        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 29
     finally:
         await migrated.close()

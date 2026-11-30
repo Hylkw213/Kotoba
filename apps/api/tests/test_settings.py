@@ -53,6 +53,7 @@ async def test_get_settings_defaults(client):
         "auto_rewind": True,
         "skip_back_s": 15,
         "skip_forward_s": 30,
+        "downloads_paused": False,
     }
 
 

@@ -24,7 +24,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from app import config
 from app.models import Settings, SettingsUpdate, normalize_gpu_mode
-from app.services import library_scan
+from app.services import generation, library_scan
 from app.services.events import GLOBAL_TOPIC
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
@@ -50,6 +50,7 @@ def _row_to_settings(row: aiosqlite.Row) -> Settings:
         auto_rewind=bool(row["auto_rewind"]),
         skip_back_s=row["skip_back_s"],
         skip_forward_s=row["skip_forward_s"],
+        downloads_paused=bool(row["downloads_paused"]),
     )
 
 
@@ -121,6 +122,7 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         "auto_rewind",
         "skip_back_s",
         "skip_forward_s",
+        "downloads_paused",
     ):
         value = getattr(update, name)
         if value is not None:
@@ -184,6 +186,13 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
     if update.start_at_body is not None:
         request.app.state.scheduler.set_start_at_body(update.start_at_body)
         await request.app.state.bus.publish(GLOBAL_TOPIC, "settings.changed", {"reason": "start_at_body"})
+
+    # `downloads_paused` is a live switch like `gpu_mode`: the scheduler's
+    # cached copy flips and every loop wakes now; the queue panel hears it
+    # through the same `generation.queue` event the dedicated endpoint sends.
+    if update.downloads_paused is not None:
+        request.app.state.scheduler.set_downloads_paused(update.downloads_paused)
+        await generation.refresh_and_publish(request.app)
 
     row = await _fetch_row(db)
     return _row_to_settings(row)

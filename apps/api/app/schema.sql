@@ -288,7 +288,11 @@ CREATE TABLE IF NOT EXISTS settings (
     auto_rewind INTEGER NOT NULL DEFAULT 1,
     -- GLOBAL: skip back / forward button seconds (10/15/30/45/60).
     skip_back_s INTEGER NOT NULL DEFAULT 15,
-    skip_forward_s INTEGER NOT NULL DEFAULT 30
+    skip_forward_s INTEGER NOT NULL DEFAULT 30,
+    -- GLOBAL: 1 = "Pause all downloads": queued ("full" audio mode) books
+    -- are not synthesized; the playing book still is. See db.py's
+    -- SCHEMA_VERSION 29 migration and QueueSelector.downloads_paused.
+    downloads_paused INTEGER NOT NULL DEFAULT 0
 );
 
 INSERT OR IGNORE INTO settings (id) VALUES (1);

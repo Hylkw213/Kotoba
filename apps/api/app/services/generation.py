@@ -15,7 +15,8 @@ invariant "`background_synthesis = 1` <=> `queue_position IS NOT NULL`" --
 no other code in the app writes either column directly.
 
 Callers:
-- `app/routers/generation.py` -- the `GET/POST/DELETE /api/generation*`
+- `app/routers/generation.py` -- (also `POST /queue/batch` and `PUT
+  /paused`, "Pause all downloads") the `GET/POST/DELETE /api/generation*`
   HTTP surface (spec section A4), a thin wrapper around the functions
   here plus `refresh_and_publish` for the SSE side effect.
 - `app/routers/documents.py::update_document_settings` -- `PATCH
@@ -101,6 +102,67 @@ async def enqueue(app: FastAPI, doc_id: str, position: int | None = None) -> Non
     await db.commit()
 
     app.state.scheduler.retarget(doc_id)
+
+
+async def enqueue_many(app: FastAPI, doc_ids: list[str], position: int | None = None) -> list[str]:
+    """Batch `enqueue` ("Download audiobook" on several books at once), in
+    ONE transaction and ONE renormalize, then a single scheduler wake.
+
+    Only ids that exist, aren't soft-deleted and are `status = 'ready'` are
+    taken; anything else is skipped silently (a stale multi-select must not
+    fail the whole batch). Duplicates in `doc_ids` count once, at their
+    first occurrence. `position=None` appends the not-yet-queued ids in the
+    given order -- already-queued ones keep their place, exactly like
+    `enqueue`'s idempotency. `position=0` puts the given ids first, in the
+    given order, ahead of the rest of the queue (already-queued ones move).
+    Any other `position` inserts the block at that index (clamped), and
+    moves already-queued ones like `enqueue` does. Returns the ids taken,
+    in the order given."""
+    db: aiosqlite.Connection = app.state.db
+    unique = list(dict.fromkeys(doc_ids))
+    valid: list[str] = []
+    if unique:
+        marks = ",".join("?" for _ in unique)
+        cur = await db.execute(
+            f"SELECT id FROM documents WHERE id IN ({marks}) AND deleted_at IS NULL AND status = 'ready'",
+            unique,
+        )
+        ok = {row["id"] for row in await cur.fetchall()}
+        valid = [d for d in unique if d in ok]
+    if not valid:
+        return []
+
+    queued = await _queued_doc_ids(db)
+    queued_set = set(queued)
+    if position is None:
+        new_order = queued + [d for d in valid if d not in queued_set]
+    else:
+        valid_set = set(valid)
+        rest = [d for d in queued if d not in valid_set]
+        at = max(0, min(position, len(rest)))
+        new_order = rest[:at] + valid + rest[at:]
+
+    for doc_id in valid:
+        await db.execute(
+            "UPDATE documents SET background_synthesis = 1, audio_mode = 'full' WHERE id = ?", (doc_id,)
+        )
+    await _renormalize(db, new_order)
+    await db.commit()
+
+    for doc_id in valid:
+        app.state.scheduler.retarget(doc_id)
+    app.state.scheduler.wake_all_engines()
+    return valid
+
+
+async def set_paused(app: FastAPI, paused: bool) -> None:
+    """"Pause all downloads": persists `settings.downloads_paused` and
+    flips the scheduler's cached copy (which also wakes every loop, so a
+    resume starts synthesizing within one tick). The queue is untouched."""
+    db: aiosqlite.Connection = app.state.db
+    await db.execute("UPDATE settings SET downloads_paused = ? WHERE id = 1", (int(paused),))
+    await db.commit()
+    app.state.scheduler.set_downloads_paused(paused)
 
 
 async def set_audio_mode(app: FastAPI, doc_id: str, mode: str) -> None:
@@ -245,11 +307,16 @@ async def queue_state(app: FastAPI) -> GenerationState:
     active_ids = scheduler.active_doc_ids()
     playing_doc_id = scheduler.playing_doc_id()
     rate = scheduler.recent_chunk_rate()
+    downloads_paused = scheduler.downloads_paused
 
     items: list[GenerationItem] = []
     remaining_total = 0
     for position, row in enumerate(rows):
-        state = "generating" if row["id"] in active_ids else "queued"
+        # While downloads are paused only the playing doc may read
+        # "generating" (it is still synthesized for live playback); a
+        # queued book never does, grace window or not.
+        generating = row["id"] in active_ids and (not downloads_paused or row["id"] == playing_doc_id)
+        state = "generating" if generating else "queued"
         item = await _generation_item(db, row, position, state, rate)
         remaining_total += item.remaining
         items.append(item)
@@ -295,6 +362,7 @@ async def queue_state(app: FastAPI) -> GenerationState:
         gpu_mode=gpu_mode,
         paused=gpu_mode == "paused" or engines.vram_pressure,
         vram_pressure=engines.vram_pressure,
+        downloads_paused=downloads_paused,
         active_doc_id=active_doc_id,
         playing_doc_id=playing_doc_id,
         items=items,

@@ -355,3 +355,49 @@ async def test_delivered_unknown_404_and_unfinished_409(client):
     )
     await db.commit()
     assert (await client.post("/api/exports/jr/delivered")).status_code == 409
+
+
+# -- downloaded ('full') books never expire ----------------------------------
+
+
+async def test_cleanup_skips_downloaded_full_mode_docs(client):
+    await _doc(client, "d-full", last_used=_iso(300), audio_mode="full")  # finished download: not queued
+    await _doc(client, "d-save", last_used=_iso(300), audio_mode="save")
+    _make_audio("d-full")
+    _make_audio("d-save")
+
+    result = await audio_retention.cleanup_expired(client.app)
+    assert result.deleted == ["d-save"]
+    assert (get_docs_dir() / "d-full" / "audio").exists()
+    assert await _last_used(client, "d-full") is not None
+
+
+async def test_storage_listing_flags_downloaded_and_has_no_expiry(client):
+    await _doc(client, "d-full", last_used=_iso(2), audio_mode="full")
+    await _doc(client, "d-save", last_used=_iso(2))
+    _make_audio("d-full")
+    _make_audio("d-save")
+    docs = {d["doc_id"]: d for d in (await client.get("/api/storage/audio")).json()["docs"]}
+    assert docs["d-full"]["downloaded"] is True and docs["d-full"]["expires_at"] is None
+    assert docs["d-save"]["downloaded"] is False and docs["d-save"]["expires_at"] is not None
+
+
+async def test_delete_audio_of_downloaded_idle_doc_sets_save_but_409_while_exporting(client):
+    await _doc(client, "d-full", last_used=_iso(1), audio_mode="full")
+    await _doc(client, "d-exp", last_used=_iso(1), audio_mode="full", background_synthesis=1, queue_position=0)
+    _make_audio("d-full")
+    _make_audio("d-exp")
+    db = client.app.state.db
+    await db.execute(
+        "INSERT INTO jobs (id, doc_id, kind, status, created_at) VALUES ('j1','d-exp','export','running','now')"
+    )
+    await db.commit()
+
+    assert (await client.delete("/api/docs/d-exp/audio")).status_code == 409
+    cur = await db.execute("SELECT audio_mode, queue_position FROM documents WHERE id='d-exp'")
+    row = await cur.fetchone()
+    assert (row["audio_mode"], row["queue_position"]) == ("full", 0)  # untouched on refusal
+
+    assert (await client.delete("/api/docs/d-full/audio")).status_code == 204
+    cur = await db.execute("SELECT audio_mode FROM documents WHERE id='d-full'")
+    assert (await cur.fetchone())["audio_mode"] == "save"

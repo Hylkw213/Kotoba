@@ -1,5 +1,5 @@
 import { prefetchCovers } from "../lib/coverCache";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useReaderStore } from "../store/reader";
 import * as api from "../api/client";
 import type { Document, Engine, GenerationItem, GenerationState, SynthesisProgress } from "../api/types";
@@ -7,6 +7,9 @@ import { formatRelativeDate } from "../lib/relativeDate";
 import { CoverThumb } from "./CoverThumb";
 import { EditDetailsDialog } from "./EditDetailsDialog";
 import { AddToCollectionDialog } from "./AddToCollectionDialog";
+import { AddBooksToCollectionDialog } from "./AddBooksToCollectionDialog";
+import { SelectionBar } from "./SelectionBar";
+import { Toast, type ToastMessage } from "./Toast";
 import { sectionsFor, seriesLabel, type LibrarySort } from "../lib/libraryGrouping";
 import { useAudioStore } from "../store/audio";
 import {
@@ -331,6 +334,8 @@ export function Library({
   header,
   heading,
   sort = "recent",
+  selecting: selectingProp,
+  onSelectingChange,
 }: {
   currentDocId: string | null;
   onSelect: (docId: string) => void;
@@ -352,6 +357,12 @@ export function Library({
   /** Ordering / grouping: "recent" keeps the API's newest-first order;
    * "author" and "series" add section headers (`lib/libraryGrouping.ts`). */
   sort?: LibrarySort;
+  /** Selection mode (multi-select + bulk actions). Controlled when both
+   * props are given (the Library page's toolbar owns the "Select" button);
+   * otherwise the grid keeps the state itself. Either way the window event
+   * `kotoba:select-books` turns it on. */
+  selecting?: boolean;
+  onSelectingChange?: (selecting: boolean) => void;
 }) {
   const allDocuments = useReaderStore((s) => s.documents);
   const documents = filter ? allDocuments.filter(filter) : allDocuments;
@@ -364,6 +375,177 @@ export function Library({
   const generation = useReaderStore((s) => s.generation);
   const enqueueGeneration = useReaderStore((s) => s.enqueueGeneration);
   const dequeueGeneration = useReaderStore((s) => s.dequeueGeneration);
+  const enqueueGenerationBatch = useReaderStore((s) => s.enqueueGenerationBatch);
+
+  // ---- Selection mode ----
+  const [selectingLocal, setSelectingLocal] = useState(false);
+  const selecting = selectingProp ?? selectingLocal;
+  const setSelecting = useCallback(
+    (next: boolean) => {
+      setSelectingLocal(next);
+      onSelectingChange?.(next);
+    },
+    [onSelectingChange],
+  );
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [confirmingLarge, setConfirmingLarge] = useState<"download" | "next" | null>(null);
+  const [bulkCollecting, setBulkCollecting] = useState(false);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+  const anchorIdRef = useRef<string | null>(null);
+  const closeToast = useCallback(() => setToast(null), []);
+
+  // Grid order (what you see, section by section). Only ready books can be
+  // selected: nothing else can be downloaded.
+  const sections = sectionsFor(sortForGrid(documents), sort);
+  const orderedReady = sections.flatMap((sec) => sec.docs).filter((d) => d.status === "ready");
+  const orderedReadyRef = useRef(orderedReady);
+  orderedReadyRef.current = orderedReady;
+  // The selection is always intersected with what's visible, so a filter or
+  // chip change can't leave hidden books selected.
+  const visibleIds = new Set(orderedReady.map((d) => d.id));
+  const selectedList = orderedReady.filter((d) => selectedIds.has(d.id));
+  const isAlreadyDownloaded = (d: Document) =>
+    generationQueueItem(generation, d.id) != null || (synthesisProgress[d.id]?.fraction ?? 0) >= 1;
+  const toDownload = selectedList.filter((d) => !isAlreadyDownloaded(d));
+
+  function exitSelection(): void {
+    setSelecting(false);
+    setSelectedIds(new Set());
+    setConfirmingLarge(null);
+    setBulkCollecting(false);
+    anchorIdRef.current = null;
+  }
+  const exitSelectionRef = useRef(exitSelection);
+  exitSelectionRef.current = exitSelection;
+  const stateRef = useRef({ confirmingLarge, bulkCollecting });
+  stateRef.current = { confirmingLarge, bulkCollecting };
+
+  // Leaving the grid (unmount) isn't "exit": only the toolbar/Done/Escape are.
+  useEffect(() => {
+    function onEnter(): void {
+      setSelecting(true);
+    }
+    window.addEventListener("kotoba:select-books", onEnter);
+    return () => window.removeEventListener("kotoba:select-books", onEnter);
+  }, [setSelecting]);
+
+  // A mode turned off from outside (toolbar button) clears the selection.
+  useEffect(() => {
+    if (!selecting) {
+      setSelectedIds((s) => (s.size ? new Set() : s));
+      setConfirmingLarge(null);
+      anchorIdRef.current = null;
+    }
+  }, [selecting]);
+
+  useEffect(() => {
+    if (!selecting) return;
+    function onKey(e: KeyboardEvent): void {
+      if (e.key === "Escape") {
+        const st = stateRef.current;
+        if (st.bulkCollecting) return; // the dialog handles its own Escape
+        if (st.confirmingLarge) setConfirmingLarge(null);
+        else exitSelectionRef.current();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "a") {
+        const t = e.target as HTMLElement | null;
+        if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) {
+          if (!(t instanceof HTMLInputElement && t.type === "checkbox")) return;
+        }
+        e.preventDefault();
+        setSelectedIds(new Set(orderedReadyRef.current.map((d) => d.id)));
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selecting]);
+
+  function toggleDoc(doc: Document, shift: boolean): void {
+    if (doc.status !== "ready") return;
+    const order = orderedReady;
+    const anchor = anchorIdRef.current;
+    setSelectedIds((prev) => {
+      const next = new Set([...prev].filter((id) => visibleIds.has(id)));
+      const ai = shift && anchor ? order.findIndex((d) => d.id === anchor) : -1;
+      if (ai >= 0) {
+        const bi = order.findIndex((d) => d.id === doc.id);
+        const [lo, hi] = ai < bi ? [ai, bi] : [bi, ai];
+        for (let i = lo; i <= hi; i++) next.add(order[i].id);
+      } else if (next.has(doc.id)) next.delete(doc.id);
+      else next.add(doc.id);
+      return next;
+    });
+    anchorIdRef.current = doc.id;
+  }
+
+  /** "Select all" / "Clear" for a heading: the ready books in `docs`. */
+  function toggleGroup(docs: Document[]): void {
+    const ids = docs.filter((d) => d.status === "ready").map((d) => d.id);
+    setSelectedIds((prev) => {
+      const next = new Set([...prev].filter((id) => visibleIds.has(id)));
+      if (ids.every((id) => next.has(id))) ids.forEach((id) => next.delete(id));
+      else ids.forEach((id) => next.add(id));
+      return next;
+    });
+  }
+
+  function groupButton(docs: Document[], label: string) {
+    const ready = docs.filter((d) => d.status === "ready");
+    if (ready.length === 0) return null;
+    const all = ready.every((d) => selectedIds.has(d.id));
+    return (
+      <button
+        type="button"
+        className="library-select-group"
+        aria-label={`${all ? "Clear selection in" : "Select all in"} ${label}`}
+        onClick={() => toggleGroup(docs)}
+      >
+        {all ? "Clear" : "Select all"}
+      </button>
+    );
+  }
+
+  const LARGE_DOWNLOAD = 20;
+  async function runDownload(position: number | null): Promise<void> {
+    const ids = toDownload.map((d) => d.id);
+    if (ids.length === 0) return;
+    setConfirmingLarge(null);
+    try {
+      await enqueueGenerationBatch(ids, position);
+    } catch {
+      setToast({ text: "Couldn't add those books to Downloads. Try again." });
+      return;
+    }
+    exitSelection();
+    const noun = ids.length === 1 ? "1 book" : `${ids.length} books`;
+    setToast({
+      text:
+        generation?.gpu_mode === "balanced"
+          ? `${noun} added to Downloads. They'll start in Full GPU mode.`
+          : `${noun} added to Downloads`,
+      action: {
+        label: "View",
+        onClick: () => window.dispatchEvent(new CustomEvent("kotoba:goto-tab", { detail: "downloads" })),
+      },
+    });
+  }
+  function requestDownload(kind: "download" | "next"): void {
+    if (toDownload.length > LARGE_DOWNLOAD) setConfirmingLarge(kind);
+    else void runDownload(kind === "next" ? 0 : null);
+  }
+
+  async function markSelectedFinished(): Promise<void> {
+    const ids = selectedList.map((d) => d.id);
+    try {
+      for (const id of ids) await updateDocumentSettingsById(id, { finished: true });
+    } catch {
+      setToast({ text: "Couldn't mark those books as finished. Try again." });
+      return;
+    }
+    exitSelection();
+    setToast({ text: `${ids.length === 1 ? "1 book" : `${ids.length} books`} marked as finished` });
+  }
 
   // Warm the decoded-cover cache for the whole list so covers show at once.
   useEffect(() => {
@@ -465,13 +647,30 @@ export function Library({
       {pendingCount > 0 && <div className="library-summary">{summaryParts.join(" · ")}</div>}
       <div className="library">
       {header && <div className="library-header">{header}</div>}
-      {heading && <h2 className="section-heading library-heading">{heading}</h2>}
-      {sectionsFor(sortForGrid(documents), sort).flatMap((section) => [
+      {heading &&
+        (selecting ? (
+          <div className="library-select-head library-heading">
+            <h2 className="section-heading">{heading}</h2>
+            {groupButton(sections.flatMap((sec) => sec.docs), heading)}
+          </div>
+        ) : (
+          <h2 className="section-heading library-heading">{heading}</h2>
+        ))}
+      {sections.flatMap((section) => [
         ...(section.heading != null
           ? [
-              <h3 key={`h:${section.key}`} className="library-section-heading" data-section={section.heading}>
-                {section.heading}
-              </h3>,
+              selecting ? (
+                <div key={`h:${section.key}`} className="library-select-head library-section-head">
+                  <h3 className="library-section-heading" data-section={section.heading}>
+                    {section.heading}
+                  </h3>
+                  {groupButton(section.docs, section.heading)}
+                </div>
+              ) : (
+                <h3 key={`h:${section.key}`} className="library-section-heading" data-section={section.heading}>
+                  {section.heading}
+                </h3>
+              ),
             ]
           : []),
         ...section.docs.map((doc) => {
@@ -483,12 +682,12 @@ export function Library({
         return (
         <div
           key={doc.id}
-          className={`library-item${doc.id === currentDocId ? " active" : ""}`}
+          className={`library-item${doc.id === currentDocId ? " active" : ""}${selecting ? " selecting" : ""}${selecting && selectedIds.has(doc.id) ? " selected" : ""}`}
           data-doc-id={doc.id}
-          tabIndex={0}
-          onClick={() => onSelect(doc.id)}
+          tabIndex={selecting ? -1 : 0}
+          onClick={(e) => (selecting ? toggleDoc(doc, e.shiftKey) : onSelect(doc.id))}
           onKeyDown={(e) => {
-            if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+            if (!selecting && e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
               e.preventDefault();
               onSelect(doc.id);
             }
@@ -513,7 +712,18 @@ export function Library({
               <span className="cover-status queued">#{queueItem.position + 1} queued</span>
             )}
             <NowPlayingBadge docId={doc.id} />
+            {selecting && (
+              <input
+                type="checkbox"
+                className="library-item-check"
+                aria-label={`Select ${doc.title}`}
+                checked={selectedIds.has(doc.id) && doc.status === "ready"}
+                disabled={doc.status !== "ready"}
+                onChange={() => {}}
+              />
+            )}
           </div>
+          {!selecting && (
           <div
             className="library-item-menu"
             ref={doc.id === openMenuDocId ? openMenuRef : undefined}
@@ -724,6 +934,7 @@ export function Library({
               </div>
             )}
           </div>
+          )}
           <div className="library-item-info">
             <span className="library-item-title">{doc.title}</span>
             {seriesLabel(doc) && <span className="library-item-series">{seriesLabel(doc)}</span>}
@@ -734,6 +945,33 @@ export function Library({
         }),
       ])}
       </div>
+      {selecting && (
+        <SelectionBar
+          selected={selectedList.length}
+          alreadyDownloaded={selectedList.length - toDownload.length}
+          downloadable={toDownload.length}
+          confirming={confirmingLarge != null}
+          onDownload={() => requestDownload("download")}
+          onDownloadNext={() => requestDownload("next")}
+          onConfirm={() => void runDownload(confirmingLarge === "next" ? 0 : null)}
+          onCancelConfirm={() => setConfirmingLarge(null)}
+          onAddToCollection={() => setBulkCollecting(true)}
+          onMarkFinished={() => void markSelectedFinished()}
+          onDone={exitSelection}
+        />
+      )}
+      {bulkCollecting && (
+        <AddBooksToCollectionDialog
+          docIds={selectedList.map((d) => d.id)}
+          onClose={() => setBulkCollecting(false)}
+          onDone={(name) => {
+            const n = selectedList.length;
+            exitSelection();
+            setToast({ text: `${n === 1 ? "1 book" : `${n} books`} added to ${name}` });
+          }}
+        />
+      )}
+      <Toast toast={toast} onClose={closeToast} />
       {editingDocId != null && documents.find((d) => d.id === editingDocId) && (
         <EditDetailsDialog
           doc={documents.find((d) => d.id === editingDocId)!}
