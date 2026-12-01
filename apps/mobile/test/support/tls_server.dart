@@ -107,6 +107,10 @@ class FakeDesktop {
   /// false: GET /phone/v1/exports/running answers 404 (older desktop).
   bool runningSupported = true;
 
+  /// `POST /api/docs/d1/audio/bundle`: 'serve', or a 404 like an older
+  /// desktop's proxy ('proxy404') / api ('api404'), or 'docGone'.
+  String bundleMode = 'serve';
+
   /// GET /api/jobs/{id} bodies by job id.
   final Map<String, Map<String, dynamic>> jobs = {};
 
@@ -336,6 +340,54 @@ class FakeDesktop {
         final slice = exportBytes.sublist(from);
         res.headers.contentLength = slice.length;
         res.add(slice);
+        return res.close();
+      case ('POST', '/api/docs/d1/audio/bundle'):
+        switch (bundleMode) {
+          case 'proxy404':
+            return json(404, {'detail': 'Not found'});
+          case 'api404':
+            return json(404, {'detail': 'Not Found'});
+          case 'docGone':
+            return json(404, {'detail': "document 'd1' not found"});
+        }
+        final ids = [
+          for (final i
+              in (jsonDecode(await utf8.decoder.bind(req).join())
+                      as Map)['chunk_ids']
+                  as List)
+            i as String,
+        ];
+        List<int> frame(Map<String, Object?> head, List<int> a, List<int> m) {
+          final h = utf8.encode(
+            jsonEncode({...head, 'audio': a.length, 'meta': m.length}),
+          );
+          return [
+            (h.length >> 24) & 255,
+            (h.length >> 16) & 255,
+            (h.length >> 8) & 255,
+            h.length & 255,
+            ...h,
+            ...a,
+            ...m,
+          ];
+        }
+        final wire = <int>[
+          for (final (i, id) in ids.indexed)
+            ...(i.isEven
+                ? frame(
+                    {'id': id, 'status': 'ready'},
+                    List.filled(3000 + i, i),
+                    utf8.encode('{"words":[]}'),
+                  )
+                : frame({'id': id, 'status': 'pending'}, const [], const [])),
+        ];
+        res.headers.contentType = ContentType.binary;
+        for (var i = 0; i < wire.length; i += 777) {
+          res.add(
+            wire.sublist(i, i + 777 > wire.length ? wire.length : i + 777),
+          );
+          await res.flush();
+        }
         return res.close();
       case ('GET', '/api/exports/e1/timeline'):
         if (timelineBody == null) return json(404, {'detail': 'none'});

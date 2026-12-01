@@ -52,6 +52,12 @@ Notable changes, kept by hand. Newest entry first.
   and the book never completed. The scale-down requeue now records such a part
   as ready, and the startup repair also heals `pending` rows whose audio
   landed.
+- Faster phone downloads: the phone now fetches up to 40 parts (audio and
+  word timings) in one request (`POST /api/docs/{id}/audio/bundle`, allowed
+  through the phone proxy) instead of two requests per part, and saves
+  parts while the rest are still arriving. The desktop does the per-book
+  lookups once per batch and the padding and file reads off the event loop.
+  A phone talking to an older desktop falls back to part by part.
 - Fixed phone downloads that never got going with many books queued: every
   book started at once (20 books x 2 requests over the phone's 6 connections
   to the desktop), requests timed out waiting for a connection, and the

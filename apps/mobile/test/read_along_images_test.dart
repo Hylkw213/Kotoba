@@ -12,6 +12,7 @@ import 'package:kotoba_companion/player/player_store.dart';
 import 'package:kotoba_companion/player/read_along_view.dart';
 import 'package:kotoba_companion/player/text_source.dart';
 import 'package:kotoba_companion/protocol/book_text.dart';
+import 'package:kotoba_companion/protocol/bundle.dart';
 import 'package:kotoba_companion/protocol/download_api.dart';
 import 'package:kotoba_companion/state/chunk_downloader.dart'
     show saveBookImages;
@@ -366,6 +367,16 @@ void main() {
 
 class _ImgApi implements DownloadApi {
   _ImgApi(this.files);
+
+  @override
+  Future<bool> chunkBundle(
+    String d,
+    List<String> ids,
+    String e,
+    String v,
+    void Function(BundlePart part) onPart, {
+    bool Function()? cancelled,
+  }) async => false;
   final Map<String, List<int>> files;
   final failing = <String>{};
   final asked = <String>[];

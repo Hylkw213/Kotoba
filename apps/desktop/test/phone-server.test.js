@@ -216,6 +216,8 @@ test("allowlist: exact routes and id validation", () => {
   assert.ok(!isAllowed("DELETE", "/api/collections/abc"));
   assert.ok(!isAllowed("PUT", "/api/collections/abc/items/d"));
   assert.ok(isAllowed("POST", "/api/docs/abc/bookmarks"));
+  assert.ok(isAllowed("POST", "/api/docs/abc/audio/bundle"));
+  assert.ok(!isAllowed("GET", "/api/docs/abc/audio/bundle"));
   assert.ok(isAllowed("DELETE", "/api/bookmarks/abc-123"));
   assert.ok(!isAllowed("GET", "/api/docs/abc/bookmarks"));
   assert.ok(!isAllowed("PATCH", "/api/bookmarks/abc"));

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'book_text.dart';
+import 'bundle.dart';
 import 'kotoba_api.dart';
 import 'models.dart';
 import 'text_models.dart';
@@ -47,6 +48,17 @@ abstract class DownloadApi {
     String e,
     String v,
   );
+
+  /// Many parts in one request, each handed to [onPart] as it arrives.
+  /// False when the desktop has no such route (fetch part by part).
+  Future<bool> chunkBundle(
+    String docId,
+    List<String> chunkIds,
+    String e,
+    String v,
+    void Function(BundlePart part) onPart, {
+    bool Function()? cancelled,
+  });
   Future<List<TextChunk>> getTextChunks(String docId);
   Future<BookText> getBookText(String docId);
   Future<Uint8List?> cover(String docId);
@@ -96,6 +108,15 @@ class KotobaDownloadApi implements DownloadApi {
     String e,
     String v,
   ) => api.chunkWords(docId, chunkId, e, v);
+  @override
+  Future<bool> chunkBundle(
+    String docId,
+    List<String> chunkIds,
+    String e,
+    String v,
+    void Function(BundlePart part) onPart, {
+    bool Function()? cancelled,
+  }) => api.chunkBundle(docId, chunkIds, e, v, onPart, cancelled: cancelled);
   @override
   Future<List<TextChunk>> getTextChunks(String docId) =>
       api.getTextChunks(docId);

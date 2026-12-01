@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -6,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kotoba_companion/logic/download_text.dart';
 import 'package:kotoba_companion/player/logic/stream_plan.dart';
 import 'package:kotoba_companion/protocol/book_text.dart';
+import 'package:kotoba_companion/protocol/bundle.dart';
 import 'package:kotoba_companion/protocol/download_api.dart';
 import 'package:kotoba_companion/protocol/models.dart';
 import 'package:kotoba_companion/protocol/stream_source.dart';
@@ -148,6 +150,51 @@ class FakeDesktop implements DownloadApi {
     String e,
     String v,
   ) async => const [ChunkWord(0, 1, 0, 5)];
+
+  /// Serves `audio/bundle` (an older desktop doesn't).
+  bool bundles = false;
+  int bundleCalls = 0;
+
+  /// Parts the computer gave up on (bundle answers `failed`).
+  final gaveUp = <int>{};
+
+  @override
+  Future<bool> chunkBundle(
+    String d,
+    List<String> ids,
+    String e,
+    String v,
+    void Function(BundlePart part) onPart, {
+    bool Function()? cancelled,
+  }) async {
+    _check();
+    if (!bundles) return false;
+    bundleCalls++;
+    for (final id in ids) {
+      final i = chunks.indexWhere((c) => c.id == id);
+      if (gaveUp.contains(i)) {
+        onPart(BundlePart(id, 'failed', error: 'boom'));
+      } else {
+        final audio = await chunkAudio(d, id, e, v);
+        onPart(
+          audio == null
+              ? BundlePart(id, 'pending')
+              : BundlePart(
+                  id,
+                  'ready',
+                  audio: audio,
+                  meta: const {
+                    'words': [
+                      {'s': 0, 'e': 1, 'char_start': 0, 'char_end': 5},
+                    ],
+                  },
+                ),
+        );
+      }
+      if (cancelled?.call() ?? false) break;
+    }
+    return true;
+  }
 
   @override
   Future<List<TextChunk>> getTextChunks(String docId) async => [
@@ -684,6 +731,116 @@ void main() {
       await until(() => b.isComplete);
       a.dispose();
       b.dispose();
+    });
+  });
+
+  group('bundles (many parts per request)', () {
+    test('fetches the whole book in a few requests', () async {
+      final chunks = [for (var i = 0; i < 10; i++) ch(i)];
+      final d = FakeDesktop(chunks, ready: {for (var i = 0; i < 10; i++) i})
+        ..bundles = true;
+      final b = BookDownloader(
+        docId: 'doc1',
+        title: 'Book',
+        store: store,
+        api: () => d,
+        poll: const Duration(milliseconds: 20),
+        retry: const Duration(milliseconds: 20),
+        batch: 4,
+      )..start();
+      await until(() => b.isComplete);
+      expect(d.bundleCalls, 3); // 4 + 4 + 2
+      expect(d.fetched.toSet(), {for (final c in chunks) c.id});
+      for (final c in chunks) {
+        expect(store.hasOpus('doc1', c.id), true);
+      }
+      final words = await store.readWords('doc1', cid(0));
+      expect(words, isNotNull);
+      b.dispose();
+    });
+
+    test('pending parts wait, failed ones are given up on', () async {
+      final chunks = [for (var i = 0; i < 4; i++) ch(i)];
+      final d = FakeDesktop(chunks, ready: {0, 1})
+        ..bundles = true
+        ..gaveUp.add(3);
+      final b = BookDownloader(
+        docId: 'doc1',
+        title: 'Book',
+        store: store,
+        api: () => d,
+        poll: const Duration(milliseconds: 20),
+        retry: const Duration(milliseconds: 20),
+      )..start();
+      await until(() => b.progress.saved == 2);
+      expect(b.isComplete, false);
+      d.ready.addAll({2, 3});
+      await until(() => b.isComplete);
+      expect(b.failedParts, 1);
+      expect(store.hasOpus('doc1', cid(3)), false);
+      b.dispose();
+    });
+
+    test('an older desktop without bundles is fetched part by part', () async {
+      final chunks = [for (var i = 0; i < 3; i++) ch(i)];
+      final d = FakeDesktop(chunks, ready: {0, 1, 2}); // bundles = false
+      final b = BookDownloader(
+        docId: 'doc1',
+        title: 'Book',
+        store: store,
+        api: () => d,
+        poll: const Duration(milliseconds: 20),
+        retry: const Duration(milliseconds: 20),
+      )..start();
+      await until(() => b.isComplete);
+      expect(d.bundleCalls, 0);
+      expect(d.fetched.length, 3);
+      b.dispose();
+    });
+  });
+
+  group('BundleParser', () {
+    List<int> frame(Map<String, Object?> head, List<int> audio, String meta) {
+      final m = utf8.encode(meta);
+      final h = utf8.encode(
+        jsonEncode({...head, 'audio': audio.length, 'meta': m.length}),
+      );
+      final n = ByteData(4)..setUint32(0, h.length);
+      return [...n.buffer.asUint8List(), ...h, ...audio, ...m];
+    }
+
+    test('splits parts however the bytes arrive', () {
+      final wire = [
+        ...frame({'id': 'a', 'status': 'ready'}, [1, 2, 3], '{"words":[]}'),
+        ...frame({'id': 'b', 'status': 'pending'}, [], ''),
+        ...frame({'id': 'c', 'status': 'failed', 'error': 'x'}, [], ''),
+      ];
+      for (final step in [1, 2, 5, 7, wire.length]) {
+        final p = BundleParser();
+        final got = <BundlePart>[];
+        for (var i = 0; i < wire.length; i += step) {
+          got.addAll(
+            p.add(
+              wire.sublist(i, i + step > wire.length ? wire.length : i + step),
+            ),
+          );
+        }
+        p.close();
+        expect(got.map((x) => x.id), ['a', 'b', 'c'], reason: 'step $step');
+        expect(got[0].ready, true);
+        expect(got[0].audio, [1, 2, 3]);
+        expect(got[0].meta, {'words': []});
+        expect(got[1].ready, false);
+        expect(got[2].failed, true);
+        expect(got[2].error, 'x');
+      }
+    });
+
+    test('a stream cut off mid-part is an error', () {
+      final wire = frame({'id': 'a', 'status': 'ready'}, [1, 2, 3], '');
+      final p = BundleParser();
+      expect(p.add(wire.sublist(0, wire.length - 1)), isEmpty);
+      expect(p.close, throwsFormatException);
     });
   });
 

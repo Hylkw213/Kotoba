@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import '../connect/sse_parser.dart';
 import 'book_text.dart';
+import 'bundle.dart';
 import 'bookmark.dart';
 import 'listening_session.dart';
 import 'models.dart';
@@ -548,6 +549,60 @@ class KotobaApi {
       unawaited(it.cancel());
     }
     return b.takeBytes();
+  }
+
+  /// Many chunks in one request (`POST .../audio/bundle`): each part is
+  /// handed to [onPart] as soon as its bytes are in, in the order asked.
+  /// False when the desktop is too old to have the route (the caller then
+  /// fetches part by part); stops reading when [cancelled] says so.
+  Future<bool> chunkBundle(
+    String docId,
+    List<String> chunkIds,
+    String engineId,
+    String voiceId,
+    void Function(BundlePart part) onPart, {
+    bool Function()? cancelled,
+    Duration stall = kStallTimeout,
+  }) async {
+    final res = await _send(
+      'POST',
+      '/api/docs/$docId/audio/bundle',
+      query: {'e': engineId, 'v': voiceId, 's': '1.0'},
+      jsonBody: {'chunk_ids': chunkIds},
+      timeout: stall,
+      retry: true, // a read: safe to send again on a fresh socket
+    );
+    if (res.statusCode != 200) {
+      final body = await _readBody(res, idle: stall);
+      // An older desktop: its phone proxy's 404 for a route it doesn't
+      // pass on ("Not found"), or the api's own for one it doesn't have
+      // ("Not Found"). A missing book says which book instead.
+      if (res.statusCode == 404 || res.statusCode == 405) {
+        Object? detail;
+        try {
+          final j = jsonDecode(body);
+          if (j is Map) detail = j['detail'];
+        } catch (_) {}
+        if (detail is String && detail.toLowerCase() == 'not found') {
+          return false;
+        }
+      }
+      throw ApiException(res.statusCode, body);
+    }
+    final parser = BundleParser();
+    final it = StreamIterator(res);
+    try {
+      while (await it.moveNext().timeout(stall)) {
+        for (final p in parser.add(it.current)) {
+          onPart(p);
+        }
+        if (cancelled?.call() ?? false) return true;
+      }
+      parser.close();
+    } finally {
+      unawaited(it.cancel());
+    }
+    return true;
   }
 
   /// Asks the desktop to synthesize [chunkIds] next. [background] marks a

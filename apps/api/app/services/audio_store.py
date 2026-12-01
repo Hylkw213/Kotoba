@@ -628,6 +628,45 @@ async def ensure_padded(
     return ppath
 
 
+async def opus_silence() -> list[bytes] | None:
+    """The silence packets `padded_opus_bytes_sync` needs, or None when they
+    can't be made (no ffmpeg): callers then use `ensure_padded`."""
+    try:
+        return await _silence_for(get_opus_bitrate())
+    except (RuntimeError, OSError):
+        _log.warning("no Opus silence packets; padding falls back to ffmpeg", exc_info=True)
+        return None
+
+
+def padded_opus_bytes_sync(
+    doc_id: str, engine_id: str, voice_id: str, speed: float, chunk_id: str,
+    pad_ms: int, silence: list[bytes],
+) -> bytes | None:
+    """`ensure_padded(..., "opus", pad_ms)`'s file contents, all in one go
+    and synchronously (call off the event loop): the cached padded file, or
+    -- made and cached here -- the chunk's `.opus` with pre-encoded
+    [silence] appended. None when the stream can't be padded that way (the
+    caller falls back to `ensure_padded`). Same atomic write as there."""
+    ppath = padded_path(doc_id, engine_id, voice_id, speed, chunk_id, "opus", pad_ms)
+    try:
+        return ppath.read_bytes()
+    except FileNotFoundError:
+        pass
+    opath = opus_path(doc_id, engine_id, voice_id, speed, chunk_id)
+    try:
+        padded = ogg_opus.pad(opath.read_bytes(), pad_ms, silence)
+    except ValueError:
+        return None
+    tmp_ppath = ppath.with_name(f"{ppath.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        tmp_ppath.write_bytes(padded)
+        tmp_ppath.replace(ppath)
+    finally:
+        tmp_ppath.unlink(missing_ok=True)
+    opath.with_suffix(".webm").unlink(missing_ok=True)
+    return padded
+
+
 # -- chunk_audio table -------------------------------------------------
 
 

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kotoba_companion/protocol/bundle.dart';
 import 'package:kotoba_companion/protocol/kotoba_api.dart';
 import 'package:kotoba_companion/protocol/models.dart';
 import 'package:kotoba_companion/protocol/reverse_pool.dart';
@@ -67,6 +68,57 @@ void main() {
         throwsA(isA<ApiException>().having((e) => e.status, 'status', 401)),
       );
     }, skip: hasSsl ? false : opensslSkip);
+  });
+
+  group('audio bundle', () {
+    test(
+      'parts arrive in order, split however the bytes come',
+      () async {
+        desk.bundleMode = 'serve';
+        final got = <BundlePart>[];
+        final ok = await api().chunkBundle(
+          'd1',
+          ['c0', 'c1', 'c2'],
+          'k',
+          'v',
+          got.add,
+        );
+        expect(ok, true);
+        expect(got.map((p) => p.id), ['c0', 'c1', 'c2']);
+        expect([for (final p in got) p.ready], [true, false, true]);
+        expect(got[2].audio!.length, 3002);
+        expect(got[0].meta, {'words': []});
+      },
+      skip: hasSsl ? false : opensslSkip,
+    );
+
+    test(
+      'an older desktop (proxy or api 404) means fetch part by part',
+      () async {
+        for (final m in ['proxy404', 'api404']) {
+          desk.bundleMode = m;
+          expect(
+            await api().chunkBundle('d1', ['c0'], 'k', 'v', (_) {}),
+            false,
+            reason: m,
+          );
+        }
+      },
+      skip: hasSsl ? false : opensslSkip,
+    );
+
+    test(
+      'a missing book is an error, not an older desktop',
+      () async {
+        desk.bundleMode = 'docGone';
+        await expectLater(
+          api().chunkBundle('d1', ['c0'], 'k', 'v', (_) {}),
+          throwsA(isA<ApiException>().having((e) => e.status, 'status', 404)),
+        );
+        desk.bundleMode = 'serve';
+      },
+      skip: hasSsl ? false : opensslSkip,
+    );
   });
 
   group('api', () {

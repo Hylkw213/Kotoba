@@ -19,12 +19,13 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import struct
 from collections import OrderedDict
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
-from pydantic import BaseModel
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from pydantic import BaseModel, Field
 
 from app.config import get_docs_dir
 from app.routers.documents import _fetch_doc_row, _skip_kinds, _with_skipped_sync
@@ -454,6 +455,103 @@ async def get_chunk_timings(
         meta["playback_duration_s"] = float(meta.get("duration_s") or 0.0) + pad_ms / 1000.0
         return JSONResponse(meta, headers=_PADDED_CACHE_HEADERS)
     return await _not_ready_response(request, doc_id, chunk_id, e, v, s)
+
+
+class BundleRequest(BaseModel):
+    chunk_ids: list[str] = Field(max_length=200)
+
+
+BUNDLE_MEDIA_TYPE = "application/x-kotoba-bundle"
+
+
+def _bundle_frame(head: dict, audio: bytes = b"", meta: bytes = b"") -> bytes:
+    """One part of a bundle: a 4-byte big-endian header length, the JSON
+    header (`id`, `status`, and the byte lengths `audio`/`meta` of what
+    follows it), then the audio bytes, then the meta JSON bytes."""
+    h = json.dumps({**head, "audio": len(audio), "meta": len(meta)}).encode()
+    return struct.pack(">I", len(h)) + h + audio + meta
+
+
+def _read_meta(json_path: Path, pad_ms: int) -> bytes:
+    """The `.json` route's body: the chunk's meta plus `playback_duration_s`."""
+    meta = json.loads(json_path.read_text(encoding="utf-8"))
+    meta["playback_duration_s"] = float(meta.get("duration_s") or 0.0) + pad_ms / 1000.0
+    return json.dumps(meta).encode()
+
+
+def _read_part(
+    doc_id: str, e: str, v: str, s: float, cid: str, pad_ms: int, silence: list[bytes] | None
+) -> tuple[bytes | None, bytes]:
+    """Padded audio (None: pad it with `ensure_padded`) and meta of a ready
+    chunk, in one trip off the event loop."""
+    meta = _read_meta(audio_store.json_path(doc_id, e, v, s, cid), pad_ms)
+    audio = (
+        audio_store.padded_opus_bytes_sync(doc_id, e, v, s, cid, pad_ms, silence)
+        if silence is not None
+        else None
+    )
+    return audio, meta
+
+
+@router.post("/audio/bundle")
+async def get_chunk_bundle(
+    doc_id: str,
+    body: BundleRequest,
+    request: Request,
+    e: str = Depends(valid_engine),
+    v: str = Depends(valid_voice),
+    s: float = Query(1.0),
+) -> Response:
+    """Many chunks in one response, for the phone's download: per chunk the
+    `.opus` route's padded audio plus the `.json` route's meta, streamed in
+    request order as each is ready (see `_bundle_frame`). A chunk not made
+    yet comes back as `status: "pending"`, one the desktop gave up on as
+    `"failed"` (the `.opus` route's 404 / 410). The per-request work (doc
+    row, chunk list, pause table, readiness) is done once for the whole
+    batch instead of twice per chunk, and file work runs off the loop."""
+    db = request.app.state.db
+    await _fetch_doc_row(db, doc_id)
+    try:
+        chunks = await chunk_store.load_chunks(doc_id)
+    except FileNotFoundError:
+        raise HTTPException(404, f"document {doc_id!r} has no chunks yet") from None
+    by_id = {c["id"]: c for c in chunks}
+    wanted = [(cid, by_id.get(cid)) for cid in body.chunk_ids]
+    statuses = await asyncio.to_thread(
+        lambda: {cid: audio_store.status(c, doc_id, e, v, s) for cid, c in wanted if c is not None}
+    )
+    pauses = await _tail_pauses(request, doc_id)
+    any_ready = any(st == "ready" for st in statuses.values())
+    if any_ready:
+        await audio_retention.touch(db, doc_id)
+    silence = await audio_store.opus_silence() if any_ready else None
+
+    async def frames():
+        for cid, chunk in wanted:
+            if chunk is None:
+                yield _bundle_frame({"id": cid, "status": "failed", "error": "no such chunk"})
+                continue
+            if statuses.get(cid) == "ready":
+                pad_ms = pauses.get(cid, chunk_pause.CHUNK_PAUSE_MS)
+                try:
+                    audio, meta = await asyncio.to_thread(_read_part, doc_id, e, v, s, cid, pad_ms, silence)
+                    if audio is None:
+                        path = await audio_store.ensure_padded(doc_id, e, v, s, cid, "opus", pad_ms)
+                        audio = await asyncio.to_thread(path.read_bytes)
+                except (OSError, ValueError):
+                    # Gone since the readiness check (pruned, re-synthesized).
+                    yield _bundle_frame({"id": cid, "status": "pending"})
+                    continue
+                yield _bundle_frame({"id": cid, "status": "ready"}, audio, meta)
+                continue
+            r = await _not_ready_response(request, doc_id, cid, e, v, s)
+            if r.status_code == 410:
+                err = json.loads(bytes(r.body)).get("error")
+                yield _bundle_frame({"id": cid, "status": "failed", "error": err})
+            else:
+                yield _bundle_frame({"id": cid, "status": "pending"})
+
+    return StreamingResponse(frames(), media_type=BUNDLE_MEDIA_TYPE, headers={"Cache-Control": "no-store"})
 
 
 class PriorityRequest(BaseModel):

@@ -236,6 +236,7 @@ class BookDownloader extends ChangeNotifier {
   /// The connection changed: look again now.
   void connectionChanged() {
     _kicked = false;
+    _bundles = null; // maybe a different (newer) desktop now
     _lastPrioKey = '';
     _wakeUp();
   }
@@ -616,6 +617,16 @@ class BookDownloader extends ChangeNotifier {
       _setStatus(BookDownloadStatus.transferring);
     }
     final part = todo.take(batch).toList();
+    if (_bundles != false) {
+      if (await _fetchBundled(a, book, part, ready)) {
+        _bundles = true;
+        await _persist(force: _paused || _stopped);
+        _recount(book, ready);
+        _notify();
+        return true;
+      }
+      _bundles = false; // an older desktop: part by part from now on
+    }
     var next = 0;
     final failedHere = <Object>[];
     Future<void> worker() async {
@@ -770,6 +781,60 @@ class BookDownloader extends ChangeNotifier {
     return false;
   }
 
+  /// Whether the desktop serves many parts per request (null: not known
+  /// yet on this connection).
+  bool? _bundles;
+
+  /// Fetches [part] in one request and saves each part the moment its
+  /// bytes are in, while the rest are still arriving (a part's save, two
+  /// synced files, takes about as long as its transfer, so doing them one
+  /// after the other halved the speed). False when the desktop has no
+  /// bundle route.
+  Future<bool> _fetchBundled(
+    DownloadApi a,
+    BookManifest m,
+    List<StreamChunk> part,
+    Set<String> ready,
+  ) async {
+    final byId = {for (final c in part) c.id: c};
+    final saves = <Future<void>>[];
+    Object? failed;
+    bool cancelled() => _stopped || _paused || failed != null;
+    final ok = await a.chunkBundle(
+      docId,
+      [for (final c in part) c.id],
+      m.engineId,
+      m.voiceId,
+      (p) {
+        final c = byId[p.id];
+        if (c == null || cancelled()) return;
+        if (p.failed) {
+          _failedIds.add(c.id);
+          _recount(m, ready);
+          return;
+        }
+        if (!p.ready) return; // not made after all; seen again next cycle
+        List<ChunkWord>? words;
+        try {
+          final meta = p.meta;
+          if (meta != null) words = ChunkWord.listFromJson(meta);
+        } catch (_) {
+          words = null; // read-along falls back to sentence-level highlighting
+        }
+        saves.add(
+          _save(m, c, p.audio!, words).catchError((Object e) {
+            failed ??= e;
+          }),
+        );
+      },
+      cancelled: cancelled,
+    );
+    await Future.wait(saves);
+    final f = failed;
+    if (f != null) throw f;
+    return ok;
+  }
+
   Future<void> _fetchOne(DownloadApi a, BookManifest m, StreamChunk c) async {
     final audio = await a.chunkAudio(docId, c.id, m.engineId, m.voiceId);
     if (audio == null) return; // not there after all; seen again next cycle
@@ -781,6 +846,15 @@ class BookDownloader extends ChangeNotifier {
       if (e is ApiException && !e.gone && e.status >= 500) rethrow;
       words = null; // read-along falls back to sentence-level highlighting
     }
+    await _save(m, c, audio, words);
+  }
+
+  Future<void> _save(
+    BookManifest m,
+    StreamChunk c,
+    Uint8List audio,
+    List<ChunkWord>? words,
+  ) async {
     if (_stopped || !identical(m, _manifest)) return;
     final n = await store.saveChunk(
       docId,
