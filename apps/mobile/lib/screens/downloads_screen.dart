@@ -155,12 +155,15 @@ class _DownloadsScreenState extends State<DownloadsScreen>
           // Books saved part by part, by what they are waiting on: parts
           // coming to the phone, the computer making the rest, or the user.
           final downloading = <BookDownloader>[];
+          final queued = <BookDownloader>[];
           final waiting = <BookDownloader>[];
           final paused = <BookDownloader>[];
           for (final b in dm.books.values) {
             if (b.isComplete) continue;
             if (b.status == BookDownloadStatus.paused) {
               paused.add(b);
+            } else if (b.status == BookDownloadStatus.queued) {
+              queued.add(b);
             } else if (b.status == BookDownloadStatus.waiting) {
               waiting.add(b);
             } else {
@@ -171,6 +174,9 @@ class _DownloadsScreenState extends State<DownloadsScreen>
           int rank(BookDownloader b) =>
               queue?.itemFor(b.docId)?.position ?? 1 << 20;
           waiting.sort((a, b) => rank(a).compareTo(rank(b)));
+          int line(BookDownloader b) =>
+              dm.transferSlots.placeInLine(b) ?? 1 << 20;
+          queued.sort((a, b) => line(a).compareTo(line(b)));
           final onPhone = dm.books.keys.toSet();
           final queueOnly = [
             for (final i in queue?.items ?? const <DesktopQueueItem>[])
@@ -181,7 +187,11 @@ class _DownloadsScreenState extends State<DownloadsScreen>
           final preparingCount =
               exports.length + waiting.length + queueOnly.length;
           final downloadingCount = transfers.length + downloading.length;
-          if (preparingCount + downloadingCount + paused.length == 0 &&
+          if (preparingCount +
+                      downloadingCount +
+                      queued.length +
+                      paused.length ==
+                  0 &&
               entries.isEmpty) {
             final cs = Theme.of(context).colorScheme;
             return Center(
@@ -275,6 +285,11 @@ class _DownloadsScreenState extends State<DownloadsScreen>
                 ),
               for (final a in transfers) _TransferRow(a),
               for (final b in downloading)
+                _PartsRow(b, author: author(b.docId), queue: queue),
+            ],
+            if (queued.isNotEmpty) ...[
+              _Header('Queued', count: queued.length),
+              for (final b in queued)
                 _PartsRow(b, author: author(b.docId), queue: queue),
             ],
             if (upNext.isNotEmpty) ...[
@@ -957,6 +972,10 @@ class _PartsRow extends StatelessWidget {
         final paused = b.status == BookDownloadStatus.paused;
         final status = switch (b.status) {
           BookDownloadStatus.paused => 'Paused',
+          BookDownloadStatus.queued => queuedText(
+            dm.transferSlots.placeInLine(b),
+            DownloadManager.maxDownloading,
+          ),
           BookDownloadStatus.offline =>
             'Waiting for your computer to be in reach',
           BookDownloadStatus.storageFull => storageFullText,

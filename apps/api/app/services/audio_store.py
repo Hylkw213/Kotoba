@@ -11,8 +11,10 @@ Layout (per the plan's Storage section)::
 
 `speed` is the string produced by `speed_key()` (e.g. ``"1.0"``, ``"1.5"``).
 The `.pad<ms>.webm` / `.pad<ms>.opus` files are what continuous playback
-(desktop MediaSource, phone) is served: the chunk's `.opus` re-encoded with
-`<ms>` of trailing silence (`chunk_pause.tail_pause_ms`), produced by
+(desktop MediaSource, phone) is served: the chunk's audio with `<ms>` of
+trailing silence (`chunk_pause.tail_pause_ms`) -- `.opus` by appending
+pre-encoded silence packets to the chunk's own Ogg stream (`ogg_opus`, no
+re-encode), `.webm` by an ffmpeg re-encode -- produced by
 `ensure_padded()` on first request and cached beside it from then on. The pad
 is in the name so a changed gap/constant can never serve stale padding.
 `.opus` remains the file every engine actually writes and what `export.py`
@@ -46,6 +48,7 @@ import base64
 import datetime
 import io
 import json
+import logging
 import os
 import uuid
 import wave
@@ -56,8 +59,10 @@ from typing import Any, Literal
 import aiosqlite
 
 from app.config import get_docs_dir, get_opus_bitrate
-from app.services import chunk_store, shutdown
+from app.services import chunk_store, ogg_opus, shutdown
 from app.engine_schemas import SynthesizeResponse
+
+_log = logging.getLogger(__name__)
 
 FileStatus = Literal["ready", "pending"]
 ChunkAudioStatus = Literal["pending", "synthesizing", "ready", "failed", "degraded"]
@@ -234,6 +239,53 @@ async def pad_opus_to_file(opus_bytes: bytes, out_path: Path, pad_ms: int, conta
         await shutdown.kill_and_reap(proc)
     if proc.returncode != 0:
         raise RuntimeError(f"ffmpeg failed (exit {proc.returncode}): {stderr.decode(errors='replace')}")
+
+
+# Silence packets for `ogg_opus.pad`, per bitrate: encoded once per process
+# with exactly the settings `encode_wav_to_opus` uses.
+_silence_packets: dict[str, list[bytes]] = {}
+_silence_lock = asyncio.Lock()
+_SILENCE_SOURCE_S = 3
+
+
+async def _silence_for(bitrate: str) -> list[bytes]:
+    cached = _silence_packets.get(bitrate)
+    if cached is not None:
+        return cached
+    async with _silence_lock:
+        cached = _silence_packets.get(bitrate)
+        if cached is not None:
+            return cached
+        proc = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", str(_SILENCE_SOURCE_S),
+            "-c:a", "libopus", "-b:a", bitrate, "-ac", "1", "-ar", "24000",
+            "-f", "ogg", "pipe:1",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,
+        )
+        try:
+            out, err = await proc.communicate()
+        finally:
+            await shutdown.kill_and_reap(proc)
+        if proc.returncode != 0:
+            raise RuntimeError(f"ffmpeg failed (exit {proc.returncode}): {err.decode(errors='replace')}")
+        packets = ogg_opus.silence_packets_from(out)
+        _silence_packets[bitrate] = packets
+        return packets
+
+
+async def _pad_ogg_fast(opus_bytes: bytes, pad_ms: int) -> bytes | None:
+    """`opus_bytes` with `pad_ms` of silence appended without re-encoding
+    (`ogg_opus.pad`), or None when that can't be done (unexpected stream,
+    no ffmpeg for the one-off silence encode) so the caller re-encodes."""
+    try:
+        silence = await _silence_for(get_opus_bitrate())
+        return ogg_opus.pad(opus_bytes, pad_ms, silence)
+    except (ValueError, RuntimeError, OSError):
+        _log.warning("fast Ogg/Opus padding failed; re-encoding with ffmpeg", exc_info=True)
+        return None
 
 
 # -- silent chunks ---------------------------------------------------------
@@ -563,7 +615,11 @@ async def ensure_padded(
     opus_bytes = opath.read_bytes()
     tmp_ppath = ppath.with_name(f"{ppath.name}.{uuid.uuid4().hex}.tmp")
     try:
-        await pad_opus_to_file(opus_bytes, tmp_ppath, pad_ms, "webm" if ext == "webm" else "ogg")
+        padded = await _pad_ogg_fast(opus_bytes, pad_ms) if ext == "opus" else None
+        if padded is not None:
+            tmp_ppath.write_bytes(padded)
+        else:
+            await pad_opus_to_file(opus_bytes, tmp_ppath, pad_ms, "webm" if ext == "webm" else "ogg")
         tmp_ppath.replace(ppath)
     finally:
         tmp_ppath.unlink(missing_ok=True)

@@ -38,11 +38,28 @@ class KotobaApi {
     return _client = p.createHttpClient();
   }
 
+  /// A one-connection client of its own for the liveness [hello]: on the
+  /// shared one it waited in line behind a busy download's requests, timed
+  /// out, and the app took the desktop for gone, which restarted every
+  /// download, over and over (6 + 1 stays within the desktop's 8 sockets
+  /// per phone, with one to spare for `synthesis/all`).
+  HttpClient? _controlClient;
+  HttpClient get _control {
+    if (_client != null && pool == null) return _client!; // tests
+    final c = _controlClient;
+    if (c != null) return c;
+    final p = pool;
+    if (p == null) throw StateError('KotobaApi has no pool');
+    return _controlClient = p.createHttpClient(maxConnections: 1);
+  }
+
   /// With `force: false` requests already in flight run to completion
   /// before the client shuts down; a later request builds a fresh client.
   void close({bool force = true}) {
     _client?.close(force: force);
     _client = null;
+    _controlClient?.close(force: force);
+    _controlClient = null;
   }
 
   Uri _uri(String path, [Map<String, String>? query]) =>
@@ -67,6 +84,7 @@ class KotobaApi {
     CancelToken? cancel,
     bool auth = true,
     bool? retry,
+    bool control = false,
   }) async {
     final canRetry = retry ?? (method == 'GET' || method == 'PUT');
     HttpClientRequest? req;
@@ -74,7 +92,10 @@ class KotobaApi {
     // must not retry on a fresh socket nor keep a request alive.
     var abandoned = false;
     Future<HttpClientResponse> attempt() async {
-      req = await _http.openUrl(method, _uri(path, query));
+      req = await (control ? _control : _http).openUrl(
+        method,
+        _uri(path, query),
+      );
       if (cancel?.isCancelled ?? false) {
         req!.abort();
         throw TransferCancelled();
@@ -148,6 +169,7 @@ class KotobaApi {
     bool? retry,
     Map<String, String>? query,
     Set<int> ok = const {200, 201, 202, 204},
+    bool control = false,
   }) async {
     final res = await _send(
       method,
@@ -157,6 +179,7 @@ class KotobaApi {
       auth: auth,
       retry: retry,
       query: query,
+      control: control,
     );
     final body = timeout == null
         ? await _readBody(res)
@@ -178,7 +201,12 @@ class KotobaApi {
   }
 
   Future<Hello> hello({Duration? timeout}) async {
-    final j = await _json('GET', '/phone/v1/hello', timeout: timeout);
+    final j = await _json(
+      'GET',
+      '/phone/v1/hello',
+      timeout: timeout,
+      control: true,
+    );
     return Hello.fromJson(j as Map<String, dynamic>);
   }
 
@@ -243,8 +271,12 @@ class KotobaApi {
     await _json('GET', '/api/generation') as Map<String, dynamic>,
   );
 
+  /// Timed out like every request a download makes: a request on a
+  /// connection that died silently would otherwise wait forever, and the
+  /// download with it (it starts every round of a phone download).
   Future<DocSummary> getDoc(String id) async => DocSummary.fromJson(
-    await _json('GET', '/api/docs/$id') as Map<String, dynamic>,
+    await _json('GET', '/api/docs/$id', timeout: const Duration(seconds: 20))
+        as Map<String, dynamic>,
   );
 
   /// The desktop's "start books at the first chapter" setting
@@ -297,16 +329,19 @@ class KotobaApi {
       _imageBytes('/api/docs/$docId/images/$name');
 
   Future<Uint8List?> _imageBytes(String path) async {
-    final res = await _send('GET', path);
+    final res = await _send('GET', path, timeout: kStallTimeout);
     if (res.statusCode == 404) {
-      await res.drain<void>();
+      await res.drain<void>().timeout(kStallTimeout);
       return null;
     }
     if (res.statusCode != 200) {
-      throw ApiException(res.statusCode, await _readBody(res));
+      throw ApiException(
+        res.statusCode,
+        await _readBody(res, idle: kStallTimeout),
+      );
     }
     final b = BytesBuilder(copy: false);
-    await for (final c in res) {
+    await for (final c in res.timeout(kStallTimeout)) {
       b.add(c);
     }
     return b.takeBytes();

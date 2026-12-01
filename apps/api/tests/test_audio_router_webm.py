@@ -214,6 +214,33 @@ async def test_pad_follows_next_chunks_gap_and_skips_skipped_chunks(client):
     assert _pad_path("webm", 1350).exists()
 
 
+async def test_cached_pause_follows_a_skip_setting_change(client):
+    """The per-doc pause table is cached; turning on "skip footnotes" must
+    still move the pause to the next played chunk on the next request."""
+    await _ready(client, duration_s=2.0)
+    chunks = [
+        {**CHUNK, "index": 0, "gap_before_ms": 0},
+        {"id": "chunk-00001", "index": 1, "gap_before_ms": 400, "block_id": "b-skip", "text": "x", "text_hash": "h"},
+        {"id": "chunk-00002", "index": 2, "gap_before_ms": 1000, "block_id": "b-head", "text": "y", "text_hash": "h"},
+    ]
+    doc_dir = get_docs_dir() / DOC_ID
+    (doc_dir / "chunks.json").write_text(json.dumps(chunks))
+    (doc_dir / "text.json").write_text(json.dumps({"blocks": [
+        {"id": "b-skip", "kind": "footnote", "skippable": True},
+        {"id": "b-head", "kind": "heading"},
+    ]}))
+
+    r = await client.get(_url("json"))
+    assert r.json()["playback_duration_s"] == pytest.approx(2.75)  # 350 + 400
+    r = await client.get(_url("json"))  # served from the cache
+    assert r.json()["playback_duration_s"] == pytest.approx(2.75)
+
+    await client.app.state.db.execute("UPDATE documents SET skip_footnotes = 1 WHERE id = ?", (DOC_ID,))
+    await client.app.state.db.commit()
+    r = await client.get(_url("json"))
+    assert r.json()["playback_duration_s"] == pytest.approx(3.35)  # 350 + 1000
+
+
 async def test_durations_and_timings_report_padded_length(client):
     await _ready(client, duration_s=2.0)
 

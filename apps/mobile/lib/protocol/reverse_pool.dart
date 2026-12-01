@@ -401,9 +401,9 @@ class ReversePool {
   /// for a socket beyond that waits for one that never comes and fails after
   /// [takeTimeout] (seen with several books downloading at once). Past the
   /// cap, requests wait inside the client for one of its own connections.
-  HttpClient createHttpClient() {
+  HttpClient createHttpClient({int maxConnections = maxClientConnections}) {
     final c = HttpClient();
-    c.maxConnectionsPerHost = maxClientConnections;
+    c.maxConnectionsPerHost = maxConnections;
     c.findProxy = (_) => 'DIRECT';
     c.autoUncompress = false;
     c.connectionFactory = (uri, proxyHost, proxyPort) {

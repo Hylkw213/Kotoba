@@ -52,6 +52,20 @@ Notable changes, kept by hand. Newest entry first.
   and the book never completed. The scale-down requeue now records such a part
   as ready, and the startup repair also heals `pending` rows whose audio
   landed.
+- Fixed phone downloads that never got going with many books queued: every
+  book started at once (20 books x 2 requests over the phone's 6 connections
+  to the desktop), requests timed out waiting for a connection, and the
+  liveness check -- stuck in the same line -- took the desktop for gone,
+  restarting every download. Now at most 4 books download at once, one
+  request each (the rest show "Queued"), the liveness check has a
+  connection of its own, and a single timed-out request no longer drops
+  the connection.
+- Fixed slow phone downloads (a few hundred KB/s). Every request for a
+  part's audio or word timings re-read and parsed the book's whole
+  `text.json` on the api's event loop to work out that part's trailing
+  pause, so each took 0.3-0.9 s while books were being prepared. The pause
+  table is now cached per book (until its chunks, text or skip settings
+  change) and built off the loop; those requests take ~1 ms.
 - Phone fixes from an app audit (`docs/mobile-audit-2026-11-30.md`):
   deleting a book mid-download no longer brings its files back; looking at a
   book in the Library no longer stops the one playing; changing a book's

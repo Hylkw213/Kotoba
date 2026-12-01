@@ -10,6 +10,7 @@ import 'package:kotoba_companion/protocol/download_api.dart';
 import 'package:kotoba_companion/protocol/models.dart';
 import 'package:kotoba_companion/protocol/stream_source.dart';
 import 'package:kotoba_companion/protocol/text_models.dart';
+import 'package:kotoba_companion/state/transfer_slots.dart';
 import 'package:kotoba_companion/state/chunk_downloader.dart';
 import 'package:kotoba_companion/state/download_manager.dart';
 import 'package:kotoba_companion/storage/chunk_store.dart';
@@ -44,8 +45,15 @@ class FakeDesktop implements DownloadApi {
   final prioritizedBackground = <bool>[];
   bool down = false;
 
+  /// Requests left that time out (a busy link).
+  int timeouts = 0;
+
   void _check() {
     if (down) throw const SocketException('down');
+    if (timeouts > 0) {
+      timeouts--;
+      throw TimeoutException('busy');
+    }
   }
 
   @override
@@ -67,8 +75,17 @@ class FakeDesktop implements DownloadApi {
   @override
   Future<List<StreamChunk>> getChunks(String docId) async {
     _check();
+    settingUp++;
+    if (settingUp > mostSettingUp) mostSettingUp = settingUp;
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    settingUp--;
     return chunks;
   }
+
+  /// Books asking for their chunk list right now (shared across desktops
+  /// through the statics, since each test book has its own fake).
+  static int settingUp = 0;
+  static int mostSettingUp = 0;
 
   @override
   Future<List<double?>> getDurations(String d, String e, String v) async {
@@ -563,6 +580,185 @@ void main() {
       await b.restorePaused();
       expect(stale.existsSync(), false);
       expect(b.progress.saved, 2);
+      b.dispose();
+    });
+  });
+
+  group('at most N books at once', () {
+    test('the rest are queued, and every book still finishes', () async {
+      final slots = TransferSlots(max: 2);
+      final books = <BookDownloader>[];
+      var most = 0;
+      void count() {
+        final n = books
+            .where((b) => b.status == BookDownloadStatus.transferring)
+            .length;
+        if (n > most) most = n;
+      }
+
+      for (var i = 0; i < 5; i++) {
+        final chunks = [for (var j = 0; j < 6; j++) ch(j)];
+        final d = FakeDesktop(chunks, ready: {0, 1, 2, 3, 4, 5});
+        final b = BookDownloader(
+          docId: 'doc$i',
+          title: 'Book $i',
+          store: store,
+          api: () => d,
+          poll: const Duration(milliseconds: 20),
+          retry: const Duration(milliseconds: 20),
+          batch: 2,
+          slots: slots,
+        )..addListener(count);
+        books.add(b);
+      }
+      FakeDesktop.mostSettingUp = 0;
+      for (final b in books) {
+        b.start();
+      }
+      await until(
+        () => books.any((b) => b.status == BookDownloadStatus.queued),
+      );
+      await until(() => books.every((b) => b.isComplete));
+      expect(most, lessThanOrEqualTo(2));
+      // Setting up (the chunk list) waits for a turn too.
+      expect(FakeDesktop.mostSettingUp, lessThanOrEqualTo(2));
+      expect(slots.active, 0);
+      expect(slots.queued, 0);
+      for (final b in books) {
+        b.dispose();
+      }
+    });
+
+    test('a book waiting on the computer gives its slot away', () async {
+      final slots = TransferSlots(max: 1);
+      final slow = FakeDesktop([for (var j = 0; j < 4; j++) ch(j)], ready: {0});
+      final fast = FakeDesktop(
+        [for (var j = 0; j < 3; j++) ch(j)],
+        ready: {0, 1, 2},
+      );
+      BookDownloader mk(String id, FakeDesktop d) => BookDownloader(
+        docId: id,
+        title: id,
+        store: store,
+        api: () => d,
+        poll: const Duration(milliseconds: 20),
+        retry: const Duration(milliseconds: 20),
+        batch: 3,
+        slots: slots,
+      );
+      final a = mk('slow', slow)..start();
+      await until(() => a.status == BookDownloadStatus.waiting);
+      final b = mk('fast', fast)..start();
+      await until(() => b.isComplete); // not stuck behind the waiting book
+      expect(a.status, BookDownloadStatus.waiting);
+      a.dispose();
+      b.dispose();
+    });
+
+    test('pausing a queued book takes it out of line', () async {
+      final slots = TransferSlots(max: 1);
+      final d1 = FakeDesktop([ch(0), ch(1)], ready: {0, 1})
+        ..holdAudio = Completer<void>();
+      final d2 = FakeDesktop([ch(0)], ready: {0});
+      BookDownloader mk(String id, FakeDesktop d) => BookDownloader(
+        docId: id,
+        title: id,
+        store: store,
+        api: () => d,
+        poll: const Duration(milliseconds: 20),
+        retry: const Duration(milliseconds: 20),
+        slots: slots,
+      );
+      final a = mk('a', d1)..start();
+      await until(() => a.status == BookDownloadStatus.transferring);
+      final b = mk('b', d2)..start();
+      await until(() => b.status == BookDownloadStatus.queued);
+      expect(slots.placeInLine(b), 1);
+      b.pause();
+      expect(slots.placeInLine(b), isNull);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(b.status, BookDownloadStatus.paused);
+      d1.holdAudio!.complete();
+      await until(() => a.isComplete);
+      b.resume();
+      await until(() => b.isComplete);
+      a.dispose();
+      b.dispose();
+    });
+  });
+
+  group('timeouts', () {
+    test('one timed-out request is not taken for a lost desktop', () async {
+      final d = FakeDesktop([ch(0), ch(1)], ready: {0, 1})..timeouts = 2;
+      final errors = <Object>[];
+      final b = BookDownloader(
+        docId: 'doc1',
+        title: 'Book',
+        store: store,
+        api: () => d,
+        poll: const Duration(milliseconds: 20),
+        retry: const Duration(milliseconds: 20),
+        onTransportError: errors.add,
+      )..start();
+      await until(() => b.isComplete);
+      expect(errors, isEmpty);
+      b.dispose();
+    });
+
+    test('requests that keep timing out are', () async {
+      final d = FakeDesktop([ch(0)], ready: {0})..timeouts = 3;
+      final errors = <Object>[];
+      final b = BookDownloader(
+        docId: 'doc1',
+        title: 'Book',
+        store: store,
+        api: () => d,
+        poll: const Duration(milliseconds: 20),
+        retry: const Duration(milliseconds: 20),
+        onTransportError: errors.add,
+      )..start();
+      await until(() => b.isComplete);
+      expect(errors, hasLength(1));
+      expect(errors.single, isA<TimeoutException>());
+      b.dispose();
+    });
+  });
+
+  group('connection dropped mid-download', () {
+    test('keeps holding the connection for a while, then lets go', () async {
+      var clock = DateTime(2026, 11, 30, 23);
+      final chunks = [for (var i = 0; i < 6; i++) ch(i)];
+      final d = FakeDesktop(chunks, ready: {0, 1, 2});
+      final b = BookDownloader(
+        docId: 'doc1',
+        title: 'Book',
+        store: store,
+        api: () => d.down ? null : d,
+        poll: const Duration(milliseconds: 20),
+        retry: const Duration(milliseconds: 20),
+        batch: 3,
+        now: () => clock,
+      )..start();
+      await until(() => b.status == BookDownloadStatus.waiting);
+      expect(b.holdsConnection, true);
+
+      // The computer goes away (restart, Wi-Fi blip): still listening
+      // for it, so it can come back while the app is in the background.
+      d.down = true;
+      await until(() => b.status == BookDownloadStatus.offline);
+      expect(b.isActive, false);
+      expect(b.holdsConnection, true);
+
+      var told = 0;
+      b.addListener(() => told++);
+      clock = clock.add(BookDownloader.offlineGrace);
+      await until(() => told > 0);
+      expect(b.holdsConnection, false);
+
+      // Back: it resumes and holds again.
+      d.down = false;
+      d.ready.addAll({3, 4, 5});
+      await until(() => b.isComplete);
       b.dispose();
     });
   });

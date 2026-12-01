@@ -16,6 +16,7 @@ import '../player/text_source.dart';
 import '../storage/chunk_store.dart';
 import '../storage/download.dart';
 import 'app_state.dart';
+import 'transfer_slots.dart';
 import 'chunk_downloader.dart';
 
 enum ActiveStatus { running, failed }
@@ -131,6 +132,12 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
   final Set<String> pendingDelivered = {};
   bool _flushing = false;
   bool _wasConnected = false;
+
+  /// At most this many books download to the phone at once; the rest
+  /// wait in line ("Queued" in Downloads). Twenty at once over the phone's
+  /// six connections timed every request out and nothing came through.
+  static const maxDownloading = 4;
+  final transferSlots = TransferSlots(max: maxDownloading);
 
   final List<Download> downloads = [];
   final Map<String, ActiveDownload> active = {};
@@ -292,6 +299,11 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
       onTransportError: app.noteTransportError,
       queuedByPhone: queuedByPhone,
       onQueuedByPhone: () => unawaited(_saveBooks()),
+      slots: transferSlots,
+      // One request at a time per book: [maxDownloading] books then use
+      // 4 of the phone's 6 connections to the desktop, leaving room for
+      // playback and the rest of the app.
+      concurrency: 1,
     );
     b.addListener(_onBook);
     books[docId] = b;
@@ -311,7 +323,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
   /// Keeps the foreground service up while any book is being saved (or the
   /// computer is still preparing parts of it and we are connected).
   void _syncKeepAlive() {
-    final active = books.values.where((b) => b.isActive).toList();
+    final active = books.values.where((b) => b.holdsConnection).toList();
     final on = active.isNotEmpty;
     if (on && !_kaOn) {
       _kaOn = true;
@@ -329,7 +341,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
       _kaTimer ??= Timer(const Duration(seconds: 3), () {
         _kaTimer = null;
         if (!_kaOn) return;
-        final now = books.values.where((b) => b.isActive).toList();
+        final now = books.values.where((b) => b.holdsConnection).toList();
         if (now.isEmpty) return;
         _kaAt = DateTime.now();
         unawaited(_keepAlive.update(_kaText(now)));

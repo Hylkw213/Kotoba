@@ -679,22 +679,33 @@ async def get_document_chunks(doc_id: str, request: Request) -> ChunksResponse:
     return ChunksResponse(chunks=chunks, readiness=readiness)
 
 
-async def _with_skipped(db: aiosqlite.Connection, doc_id: str, row, chunks: list[dict]) -> list[dict]:
+async def _skip_kinds(db: aiosqlite.Connection, row) -> dict[str, bool]:
+    """Which skippable block kinds this doc leaves out of playback."""
     from app.services.export import read_skip_credits
 
-    text_path = get_docs_dir() / doc_id / "text.json"
-    try:
-        blocks = json.loads(text_path.read_text(encoding="utf-8")).get("blocks", [])
-    except (OSError, ValueError):
-        return [{**c, "skipped": False} for c in chunks]
-    block_by_id = {b["id"]: b for b in blocks}
-    by_kind = {
+    return {
         "caption": bool(row["skip_captions"]),
         "footnote": bool(row["skip_footnotes"]),
         "metadata": bool(row["skip_front_matter"]),
         "table": bool(row["skip_tables"]),
         "credit": await read_skip_credits(db),
     }
+
+
+async def _with_skipped(db: aiosqlite.Connection, doc_id: str, row, chunks: list[dict]) -> list[dict]:
+    by_kind = await _skip_kinds(db, row)
+    return await asyncio.to_thread(_with_skipped_sync, doc_id, by_kind, chunks)
+
+
+def _with_skipped_sync(doc_id: str, by_kind: dict[str, bool], chunks: list[dict]) -> list[dict]:
+    """`chunks` with a `skipped` flag each. Reads and parses the whole
+    `text.json` (multi-MB for a big book): call off the event loop."""
+    text_path = get_docs_dir() / doc_id / "text.json"
+    try:
+        blocks = json.loads(text_path.read_text(encoding="utf-8")).get("blocks", [])
+    except (OSError, ValueError):
+        return [{**c, "skipped": False} for c in chunks]
+    block_by_id = {b["id"]: b for b in blocks}
 
     def skipped(c: dict) -> bool:
         b = block_by_id.get(c.get("block_id"))

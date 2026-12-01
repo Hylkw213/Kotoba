@@ -156,3 +156,28 @@ String formatBytes(int? b) {
   }
   return '${v.toStringAsFixed(i == 0 ? 0 : 1)} ${u[i]}';
 }
+
+/// A book waiting for one of the phone's download slots: "Queued · next
+/// up" / "Queued · 3rd in line · 4 books download at a time".
+String queuedText(int? place, int max) {
+  final where = switch (place) {
+    null => null,
+    1 => 'next up',
+    final n => '${ordinal(n)} in line',
+  };
+  return ['Queued', ?where, '$max books download at a time'].join(' · ');
+}
+
+/// 1 -> "1st", 2 -> "2nd", 11 -> "11th", 23 -> "23rd".
+String ordinal(int n) {
+  final teen = n % 100 >= 11 && n % 100 <= 13;
+  final suffix = teen
+      ? 'th'
+      : switch (n % 10) {
+          1 => 'st',
+          2 => 'nd',
+          3 => 'rd',
+          _ => 'th',
+        };
+  return '$n$suffix';
+}

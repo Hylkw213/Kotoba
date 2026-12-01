@@ -19,13 +19,15 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from collections import OrderedDict
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
 
 from app.config import get_docs_dir
-from app.routers.documents import _fetch_doc_row, _with_skipped
+from app.routers.documents import _fetch_doc_row, _skip_kinds, _with_skipped_sync
 from app.services import audio_retention, audio_store, chunk_pause, chunk_store, generation
 from app.services.background import track_acquire
 from app.services.engines import EngineManager
@@ -109,16 +111,56 @@ async def _load_chunk(doc_id: str, chunk_id: str) -> dict:
     return chunk
 
 
+# doc_id -> (signature, pauses). Every `.opus`/`.webm`/`.json` request needs
+# its chunk's pause, and working it out means parsing the whole multi-MB
+# `text.json` and sorting every chunk; doing that per request blocked the
+# event loop for tens of ms each time and made phone downloads crawl. The
+# signature covers everything the result depends on, so a re-extraction or
+# a skip-setting change is picked up on the next request.
+_TAIL_PAUSES_MAX = 16
+_tail_pause_cache: OrderedDict[str, tuple[tuple, dict[str, int]]] = OrderedDict()
+
+
+def _file_sig(path: Path) -> tuple[int, int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size, st.st_ino)
+
+
+def _compute_tail_pauses(doc_id: str, by_kind: dict[str, bool], chunks: list[dict]) -> dict[str, int]:
+    flagged = _with_skipped_sync(doc_id, by_kind, chunks)
+    return chunk_pause.tail_pauses_ms(flagged, {c["id"] for c in flagged if c["skipped"]})
+
+
 async def _tail_pauses(request: Request, doc_id: str) -> dict[str, int]:
     """`chunk_pause.tail_pauses_ms` for the document, with chunks the reader
-    skips (same rule as `GET /chunks`) left out as "the next chunk"."""
-    row = await _fetch_doc_row(request.app.state.db, doc_id)
+    skips (same rule as `GET /chunks`) left out as "the next chunk". Cached
+    (see `_tail_pause_cache`); the returned dict is shared, read-only."""
+    db = request.app.state.db
+    row = await _fetch_doc_row(db, doc_id)
     try:
         chunks = await chunk_store.load_chunks(doc_id)
     except FileNotFoundError:
         raise HTTPException(404, f"document {doc_id!r} has no chunks yet") from None
-    chunks = await _with_skipped(request.app.state.db, doc_id, row, chunks)
-    return chunk_pause.tail_pauses_ms(chunks, {c["id"] for c in chunks if c["skipped"]})
+    by_kind = await _skip_kinds(db, row)
+    doc_dir = get_docs_dir() / doc_id
+    sig = (
+        _file_sig(doc_dir / "chunks.json"),
+        _file_sig(doc_dir / "text.json"),
+        tuple(sorted(by_kind.items())),
+    )
+    hit = _tail_pause_cache.get(doc_id)
+    if hit is not None and hit[0] == sig:
+        _tail_pause_cache.move_to_end(doc_id)
+        return hit[1]
+    pauses = await asyncio.to_thread(_compute_tail_pauses, doc_id, by_kind, chunks)
+    _tail_pause_cache[doc_id] = (sig, pauses)
+    _tail_pause_cache.move_to_end(doc_id)
+    while len(_tail_pause_cache) > _TAIL_PAUSES_MAX:
+        _tail_pause_cache.popitem(last=False)
+    return pauses
 
 
 async def _not_ready_response(

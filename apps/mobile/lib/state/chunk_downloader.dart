@@ -11,6 +11,7 @@ import '../protocol/download_api.dart';
 import '../protocol/models.dart';
 import '../protocol/text_models.dart';
 import '../storage/chunk_store.dart';
+import 'transfer_slots.dart';
 
 enum BookDownloadStatus {
   /// Looking at the book on the computer.
@@ -18,6 +19,10 @@ enum BookDownloadStatus {
 
   /// Fetching parts the computer has finished.
   transferring,
+
+  /// Parts are ready, but other books are downloading; starts when one of
+  /// the [TransferSlots] frees up.
+  queued,
 
   /// Everything ready is saved; the computer is still preparing the rest.
   waiting,
@@ -55,6 +60,7 @@ class BookDownloader extends ChangeNotifier {
     this.storageRetry = const Duration(seconds: 30),
     this.batch = 40,
     this.concurrency = 2,
+    this.slots,
     this.persistEvery = const Duration(seconds: 30),
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now;
@@ -92,6 +98,9 @@ class BookDownloader extends ChangeNotifier {
   final int batch;
   final int concurrency;
 
+  /// Shared by every book: at most [TransferSlots.max] fetch at once.
+  final TransferSlots? slots;
+
   /// The book's chunk list (book.json, large for a big book) is rewritten at
   /// most this often while parts arrive, and always on pause/stop/complete.
   /// Nothing needed offline is lost if the app dies in between: the chunk
@@ -124,6 +133,7 @@ class BookDownloader extends ChangeNotifier {
   final _failedIds = <String>{};
   int _bytes = 0;
   bool _running = false;
+  int _timeouts = 0; // in a row
   bool _stopped = false;
   bool _discard = false; // being deleted: write nothing more
   Future<void> _loopDone = Future<void>.value();
@@ -146,8 +156,29 @@ class BookDownloader extends ChangeNotifier {
   bool get isActive =>
       status == BookDownloadStatus.starting ||
       status == BookDownloadStatus.transferring ||
+      status == BookDownloadStatus.queued ||
       status == BookDownloadStatus.waiting ||
       status == BookDownloadStatus.storageFull;
+
+  /// How long a download that lost the computer keeps the app listening
+  /// for it in the background (see [holdsConnection]).
+  static const offlineGrace = Duration(minutes: 10);
+  DateTime? _offlineSince;
+
+  /// Whether this download needs the app to keep listening for the computer
+  /// (the foreground service): while active, and for [offlineGrace] after
+  /// the connection dropped. Without that, a download cut off in the
+  /// background (the computer restarted, a Wi-Fi blip) released the last
+  /// hold, the phone stopped listening, and it stayed "offline" until the
+  /// app was opened again.
+  bool get holdsConnection {
+    if (isActive) return true;
+    final since = _offlineSince;
+    return status == BookDownloadStatus.offline &&
+        since != null &&
+        _now().difference(since) < offlineGrace;
+  }
+
   bool get isComplete => status == BookDownloadStatus.complete;
 
   /// What to show right now (transfer speed only while parts are arriving).
@@ -186,6 +217,7 @@ class BookDownloader extends ChangeNotifier {
 
   void pause() {
     _paused = true;
+    slots?.release(this);
     _setStatus(BookDownloadStatus.paused);
     unawaited(_persist(force: true));
     _wakeUp();
@@ -224,7 +256,20 @@ class BookDownloader extends ChangeNotifier {
 
   void _setStatus(BookDownloadStatus s) {
     if (_stopped) return;
-    if (s == status) return;
+    if (s == status) {
+      // Tell the manager once the offline grace has run out, so it can let
+      // go of the connection.
+      if (s == BookDownloadStatus.offline &&
+          _offlineSince != null &&
+          !holdsConnection) {
+        _offlineSince = null;
+        notifyListeners();
+      }
+      return;
+    }
+    // Only an active download going offline starts the grace (one restored
+    // as offline, or already past it, doesn't).
+    _offlineSince = s == BookDownloadStatus.offline && isActive ? _now() : null;
     status = s;
     notifyListeners();
   }
@@ -242,6 +287,7 @@ class BookDownloader extends ChangeNotifier {
     if (discard) _discard = true;
     final first = !_stopped;
     _stopped = true;
+    slots?.release(this);
     _wakeUp();
     if (first && !discard) unawaited(_persist(force: true));
     // Only what is still running is waited for (an already finished future
@@ -262,22 +308,26 @@ class BookDownloader extends ChangeNotifier {
       await _restore();
       while (!_stopped && status != BookDownloadStatus.complete) {
         if (_paused) {
+          slots?.release(this);
           _setStatus(BookDownloadStatus.paused);
           await _sleep(const Duration(hours: 1));
           continue;
         }
         final a = api();
         if (a == null) {
+          slots?.release(this);
           _setStatus(BookDownloadStatus.offline);
           await _sleep(retry);
           continue;
         }
         try {
           final again = await _cycle(a);
+          _timeouts = 0;
           if (status == BookDownloadStatus.complete) break;
           error = null;
           if (!again) await _sleep(poll);
         } catch (e) {
+          slots?.release(this);
           if (_stopped) break;
           if (e is TransferCancelled) continue;
           if (isOutOfSpace(e)) {
@@ -288,7 +338,18 @@ class BookDownloader extends ChangeNotifier {
             continue;
           }
           if (kDebugMode) debugPrint('download $docId: cycle failed: $e');
-          if (e is! ApiException) onTransportError?.call(e);
+          // A timed-out request is usually just a busy link (several books
+          // sharing it); only one that keeps timing out means the desktop
+          // is gone. Reporting the first one dropped the connection for
+          // every book, which then all started over and timed out again.
+          if (e is TimeoutException) {
+            if (++_timeouts >= 3) {
+              _timeouts = 0;
+              onTransportError?.call(e);
+            }
+          } else if (e is! ApiException) {
+            onTransportError?.call(e);
+          }
           error = e is ApiException && e.status == 409
               ? 'This book has no voice selected yet. Pick one on your computer.'
               : null;
@@ -302,6 +363,7 @@ class BookDownloader extends ChangeNotifier {
         }
       }
     } finally {
+      slots?.release(this);
       _running = false;
     }
   }
@@ -337,6 +399,11 @@ class BookDownloader extends ChangeNotifier {
     if (_restored) return;
     _restored = true;
     _manifest = await store.manifest(docId);
+    // The book's text was saved by an earlier run: don't fetch it (several
+    // MB for a big book) again at every app start.
+    _extrasDone =
+        await File(store.bookTextPath(docId)).exists() &&
+        await File(store.textChunksPath(docId)).exists();
     if (await _restoreFinished()) return;
     await store.deleteStaleTemps(docId);
     _saved = await store.savedIds(docId);
@@ -430,6 +497,13 @@ class BookDownloader extends ChangeNotifier {
   /// One look at the desktop plus one batch of fetching. True when there may
   /// be more to fetch right away.
   Future<bool> _cycle(DownloadApi a) async {
+    // Setting a book up (its chunk list, text and pictures, MBs for a big
+    // book) takes a turn like fetching parts does: 17 books starting at
+    // once used to clog every connection before any part came through.
+    if (_manifest == null || _manifest!.chunks.isEmpty || !_extrasDone) {
+      final go = await _takeTurn();
+      if (go != true) return go == null;
+    }
     var m = _manifest;
     DocSummary? doc;
     try {
@@ -508,6 +582,10 @@ class BookDownloader extends ChangeNotifier {
     _recount(book, ready);
 
     if (todo.isEmpty) {
+      // Nothing to fetch now: let another book go (once this one's text and
+      // pictures are in, so books setting up don't pile onto the link).
+      if (_extrasRunning) await _extras;
+      slots?.release(this);
       if (progress.preparing == 0) return _finish();
       // Only parts the computer failed on are left?
       try {
@@ -528,6 +606,10 @@ class BookDownloader extends ChangeNotifier {
       _notify();
       return false;
     }
+
+    // Wait for a turn when other books are already downloading.
+    final go = await _takeTurn();
+    if (go != true) return go == null;
 
     // Stays "storage full" until a part is really saved again.
     if (status != BookDownloadStatus.storageFull) {
@@ -561,6 +643,18 @@ class BookDownloader extends ChangeNotifier {
     _recount(book, ready);
     _notify();
     return true;
+  }
+
+  /// Waits for one of the [slots] (showing "Queued" meanwhile). True when
+  /// this book holds one; false when it was stopped or paused meanwhile;
+  /// null when it left the line otherwise (look again).
+  Future<bool?> _takeTurn() async {
+    final s = slots;
+    if (s == null || s.holds(this)) return true;
+    _setStatus(BookDownloadStatus.queued);
+    await s.acquire(this);
+    if (_stopped || _paused) return false;
+    return s.holds(this) ? true : null;
   }
 
   /// Set when the computer's chunk list no longer lines up with the saved
