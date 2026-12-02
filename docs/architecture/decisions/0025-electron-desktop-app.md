@@ -111,8 +111,8 @@ Kotoba, documented first in the README. Key choices:
 - **2026-10-16**: distribution and licensing are decided in two
   follow-ups. ADR 26: Kotoba is PolyForm Noncommercial, so the AGPL
   PyMuPDF has to go, and nothing (images, releases, AUR) is published
-  until it has; 0.1.0 is never published, 0.2.0 is the first public
-  version. ADR 27: on Arch the app is the AUR package
+  until it has; 0.1.0 is never published, 0.2.0 was tagged while the
+  repo was still private, and 0.3.0 is the first public version. ADR 27: on Arch the app is the AUR package
   `kotoba-audiobooks-bin`, and the executable, `.desktop` id and
   WM_CLASS are renamed `kotoba-audiobooks` (the AUR's `kotoba` is an
   unrelated dictionary). The AUR package declares Docker as a

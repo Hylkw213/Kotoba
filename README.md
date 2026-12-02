@@ -37,9 +37,8 @@ everything runs on your own machine, on its GPU when it has an AMD one.
 
 ## Project status
 
-Pre-1.0 and Linux-only. Kokoro is the only TTS engine. The first release
-(0.2.0) is being prepared, so some install routes below are not published
-yet.
+Pre-1.0 and Linux-only. Kokoro is the only TTS engine. 0.3.0 is the first
+public release; the AUR package is not published yet.
 
 ## Install
 
@@ -47,7 +46,11 @@ Kotoba ships as a Linux desktop app: install it, open it, close the window
 and everything stops. No terminal, no background processes, no tray icon,
 no Docker.
 
-**Arch Linux**: install from the AUR (*not published yet*):
+**Download**: the `.AppImage` (any distro) or `.deb` (Debian/Ubuntu) from
+[GitHub Releases](https://github.com/Hylkw213/Kotoba/releases).
+
+**Arch Linux**: install from the AUR (*not published yet*; until then use
+the AppImage or build from a clone, below):
 
 ```sh
 yay -S kotoba-audiobooks-bin    # or any other AUR helper
@@ -69,10 +72,12 @@ sudo apt install ffmpeg espeak-ng tesseract-ocr tesseract-ocr-eng
 sudo dnf install ffmpeg-free espeak-ng tesseract tesseract-langpack-eng
 ```
 
-**Download**: the `.AppImage` (any distro) or `.deb` (Debian/Ubuntu) from
-[GitHub Releases](https://github.com/Hylkw213/Kotoba/releases) -- *the
-first release (0.2.0) is being prepared; see
-[ADR 27](docs/architecture/decisions/0027-distribute-via-the-aur.md)*.
+**Phone (Android)**: `Kotoba-<version>.apk` is attached to the same
+[GitHub Release](https://github.com/Hylkw213/Kotoba/releases). It is not in
+an app store: allow installing from your browser or file manager when
+Android asks, then pair it with the desktop app by scanning the QR code
+under **Phone** in the desktop app's sidebar. See
+[apps/mobile/README.md](apps/mobile/README.md).
 
 **First launch** downloads Kotoba's Python runtime into
 `~/.local/share/kotoba/runtime`: about 1.3 GB on disk, or about 15 GB with
@@ -83,7 +88,7 @@ a typical connection; after that it starts in seconds, offline.
 reinstalls. **Updating**: the AUR package updates with the rest of your
 system; otherwise install the new AppImage/deb over the old one.
 
-No release yet, or want to build it yourself? Arch users can run
+Want to build it yourself? Arch users can run
 `./scripts/install-app.sh` from a clone; see
 [docs/development.md](docs/development.md#build-and-install-the-app-from-a-clone-arch).
 GPU setup is in [docs/configuration.md](docs/configuration.md).

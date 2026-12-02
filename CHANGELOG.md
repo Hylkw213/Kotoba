@@ -2,7 +2,13 @@
 
 Notable changes, kept by hand. Newest entry first.
 
-## Unreleased -- local API locked to the desktop app (ADR 29), no TCP port (ADR 30)
+## 0.3.0 -- first public release
+
+Everything from here down to the 2026-10-27 entries. (0.2.0 was tagged but
+never published.) The phone companion app ships alongside it as
+`Kotoba-0.3.0.apk` on the same GitHub Release.
+
+### Local API locked to the desktop app (ADR 29), no TCP port (ADR 30)
 
 - Smaller audio files:
   - Settings > Storage > "Audio quality": Smallest files (16 kbps), Small
@@ -209,7 +215,7 @@ Notable changes, kept by hand. Newest entry first.
   outside the static dir, external links open only if http(s), and Kokoro
   voice packs download at a pinned HF revision.
 
-## Unreleased -- Qwen3-TTS removed
+### Qwen3-TTS removed
 
 - The Qwen3-TTS engine is gone: `engines/qwen3tts`, its compose service
   (`engine-qwen3tts`, :8103), catalog entry and model prefetch, the CTC
