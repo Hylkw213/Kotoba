@@ -298,7 +298,10 @@ CREATE TABLE IF NOT EXISTS settings (
     -- GLOBAL: 1 = the engine pool learns which size held before and returns
     -- to it fast (services/pool_history.py: pool size + VRAM used by other
     -- apps, nothing else). 0 = off, history deleted. SCHEMA_VERSION 34.
-    learn_pool_size INTEGER NOT NULL DEFAULT 1
+    learn_pool_size INTEGER NOT NULL DEFAULT 1,
+    -- GLOBAL: Opus bitrate (kbps) NEW audio is encoded at: 16/24/32/48
+    -- (Settings > "Audio quality"). Existing parts keep theirs. SCHEMA_VERSION 36.
+    opus_bitrate_kbps INTEGER NOT NULL DEFAULT 24
 );
 
 INSERT OR IGNORE INTO settings (id) VALUES (1);

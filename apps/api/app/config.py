@@ -54,7 +54,7 @@ def get_previews_dir() -> Path:
 
 
 def get_opus_bitrate() -> str:
-    return os.environ.get("OPUS_BITRATE", "48k")
+    return os.environ.get("OPUS_BITRATE", "24k")
 
 
 # The host's $HOME, passed through by docker-compose.yml's `api` service

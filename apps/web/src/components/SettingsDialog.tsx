@@ -40,6 +40,14 @@ function formatGb(mb: number): string {
  * (0.5-3.5 in 0.05 steps, same as `SettingsUpdate.default_speed` accepts). */
 const SPEED_OPTIONS = speedSteps();
 
+// `settings.opus_bitrate_kbps` choices (api: models.OpusBitrate).
+const AUDIO_QUALITY_OPTIONS = [
+  { kbps: 16, label: "Smallest files (16 kbps)" },
+  { kbps: 24, label: "Small files (24 kbps, default)" },
+  { kbps: 32, label: "Balanced (32 kbps)" },
+  { kbps: 48, label: "Best (48 kbps)" },
+] as const;
+
 type CategoryId = "voices" | "performance" | "library" | "reading" | "cleanup" | "storage" | "stats";
 
 const CATEGORIES: Array<{
@@ -1035,6 +1043,27 @@ export function SettingsDialog({
                   <p className="settings-loading">Loading…</p>
                 ) : (
                   <>
+                  <SettingsGroup title="Audio quality">
+                    <SettingItem
+                      label="Audio quality"
+                      description="Lower quality makes smaller files on this computer and the phone, and faster phone downloads. Applies to audio made from now on; audio already made keeps its quality."
+                      htmlFor="settings-audio-quality"
+                    >
+                      <select
+                        id="settings-audio-quality"
+                        className="settings-speed-select"
+                        value={settings.opus_bitrate_kbps ?? 24}
+                        disabled={storageSaving}
+                        onChange={(e) => void handleStorageChange({ opus_bitrate_kbps: Number(e.target.value) })}
+                      >
+                        {AUDIO_QUALITY_OPTIONS.map((o) => (
+                          <option key={o.kbps} value={o.kbps}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                    </SettingItem>
+                  </SettingsGroup>
                   <SettingsGroup title="Audio made while listening">
                     <SettingItem
                       label="Keep audio made while listening"

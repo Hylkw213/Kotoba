@@ -159,7 +159,7 @@ async def test_v28_gets_downloads_paused_default_off(tmp_path):
         cur = await migrated.execute("SELECT downloads_paused FROM settings WHERE id = 1")
         assert (await cur.fetchone())["downloads_paused"] == 0
         cur = await migrated.execute("PRAGMA user_version")
-        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 35
+        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 36
     finally:
         await migrated.close()
 
@@ -189,7 +189,7 @@ async def test_v29_gets_prepared_at_backfilled_for_prepared_books(tmp_path):
         got = {r["id"]: r["prepared_at"] for r in await cur.fetchall()}
         assert got == {"a": "2026-02-02T00:00:00+00:00", "b": None, "c": None}
         cur = await migrated.execute("PRAGMA user_version")
-        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 35
+        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 36
     finally:
         await migrated.close()
 
@@ -214,7 +214,7 @@ async def test_v31_parallel_prepare_resets_to_null_limit(tmp_path):
         assert (await cur.fetchone())["parallel_prepare"] is None
         await migrated.execute("UPDATE settings SET parallel_prepare = NULL")  # nullable now
         cur = await migrated.execute("PRAGMA user_version")
-        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 35
+        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 36
     finally:
         await migrated.close()
 
@@ -240,6 +240,23 @@ async def test_v32_gets_chunk_audio_updated_at(tmp_path):
         row = await cur.fetchone()
         assert (row["error"], row["updated_at"]) == ("boom", None)
         cur = await migrated.execute("PRAGMA user_version")
-        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 35
+        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 36
+    finally:
+        await migrated.close()
+
+
+async def test_v35_gets_opus_bitrate_24(tmp_path):
+    db_path = tmp_path / "v35.db"
+    migrated = await open_db(db_path)
+    await migrated.execute("ALTER TABLE settings DROP COLUMN opus_bitrate_kbps")
+    await migrated.execute("PRAGMA user_version = 35")
+    await migrated.commit()
+    await migrated.close()
+    migrated = await open_db(db_path)
+    try:
+        cur = await migrated.execute("SELECT opus_bitrate_kbps FROM settings WHERE id = 1")
+        assert (await cur.fetchone())[0] == 24
+        cur = await migrated.execute("PRAGMA user_version")
+        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 36
     finally:
         await migrated.close()

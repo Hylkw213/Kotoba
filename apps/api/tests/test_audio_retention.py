@@ -6,6 +6,8 @@ Everything runs against the tmp `data_dir` fixture -- never the real library.
 from __future__ import annotations
 
 import datetime
+import shutil
+import subprocess
 import time
 
 import pytest
@@ -95,6 +97,7 @@ async def test_touch_is_throttled_to_once_a_minute(client, monkeypatch):
     assert await audio_retention.touch(db, "d-touch") is True
 
 
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not on PATH")
 async def test_serving_chunk_audio_bumps_last_used(client):
     from tests.test_export import CHUNKS
 
@@ -106,7 +109,13 @@ async def test_serving_chunk_audio_bumps_last_used(client):
     d.mkdir(parents=True)
     import json
 
-    (d / f"{chunk['id']}.opus").write_bytes(b"opus")
+    # Real Ogg/Opus: the route pads it with silence before serving it.
+    opus = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=24000",
+         "-t", "0.5", "-c:a", "libopus", "-b:a", "24k", "-ac", "1", "-ar", "24000", "-f", "ogg", "pipe:1"],
+        capture_output=True, check=True,
+    ).stdout
+    (d / f"{chunk['id']}.opus").write_bytes(opus)
     (d / f"{chunk['id']}.json").write_text(
         json.dumps({"text_hash": chunk["text_hash"], "words": [], "duration_s": 1.0})
     )

@@ -268,12 +268,12 @@ class QueueSelector:
         """Chunks that gave up (`failed`). `audio_store.status` only reports
         ready/pending from files on disk, so without this a permanently
         failed chunk would be reselected forever."""
-        cur = await self.db.execute(
+        rows = await self.db.execute_fetchall(
             "SELECT chunk_id FROM chunk_audio WHERE doc_id=? AND engine_id=? AND voice_id=? AND speed=? "
             "AND status='failed'",
             (doc_id, engine_id, voice_id, speed),
         )
-        return {r["chunk_id"] for r in await cur.fetchall()}
+        return {r["chunk_id"] for r in rows}
 
     # -- tier candidate generators ----------------------------------------
     #

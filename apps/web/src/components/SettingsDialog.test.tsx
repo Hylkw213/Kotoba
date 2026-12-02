@@ -841,6 +841,22 @@ describe("SettingsDialog", () => {
     const input = () => document.querySelector<HTMLInputElement>("#settings-retention-days")!;
     const keep = () => document.querySelector<HTMLInputElement>("#settings-keep-audio")!;
 
+    it("offers four audio qualities, defaults to 24 kbps, and saves a change", async () => {
+      await act(async () => {
+        root.render(<SettingsDialog onClose={() => {}} />);
+      });
+      await selectCategory("Storage");
+      const quality = document.querySelector<HTMLSelectElement>("#settings-audio-quality")!;
+      expect(quality.value).toBe("24");
+      expect([...quality.options].map((o) => o.value)).toEqual(["16", "24", "32", "48"]);
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+        setter.call(quality, "16");
+        quality.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(state.saveSettings).toHaveBeenCalledWith({ opus_bitrate_kbps: 16 });
+    });
+
     it("defaults to not keeping, 7 days, and saves the toggle", async () => {
       await act(async () => {
         root.render(<SettingsDialog onClose={() => {}} />);

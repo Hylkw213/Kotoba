@@ -92,12 +92,30 @@ class ReversePool {
   bool get isListening => _server != null;
   int? get port => _server?.port;
   int get idleCount => _idle.length;
-  int get leasedCount => _leased.length;
+  int get leasedCount {
+    _pruneLeased();
+    return _leased.length;
+  }
+
   bool get isClosed => _closed;
 
   /// Connected = a hello succeeded over the pool (and nothing failed since), and the pool still
   /// holds at least one live socket (idle or in use).
-  bool get isConnected => _helloOk && (_idle.isNotEmpty || _leased.isNotEmpty);
+  bool get isConnected => _helloOk && (_idle.isNotEmpty || leasedCount > 0);
+
+  /// A leased socket that the HTTP client destroyed doesn't always complete
+  /// its `done` (seen in a stress run: 20 "leased" with 8 real connections),
+  /// so closed ones are also dropped whenever the count is asked for.
+  void _pruneLeased() {
+    _leased.removeWhere((s) {
+      try {
+        s.remotePort; // throws on a closed socket
+        return false;
+      } catch (_) {
+        return true;
+      }
+    });
+  }
 
   /// Fires when the listening socket died on its own (the OS closed it);
   /// [isListening] is false again and [start] may be called.

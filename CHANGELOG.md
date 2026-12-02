@@ -4,6 +4,21 @@ Notable changes, kept by hand. Newest entry first.
 
 ## Unreleased -- local API locked to the desktop app (ADR 29), no TCP port (ADR 30)
 
+- Smaller audio files:
+  - Settings > Storage > "Audio quality": Smallest files (16 kbps), Small
+    files (24 kbps, the new default), Balanced (32 kbps) or Best (48 kbps,
+    what every earlier version used). 24 kbps halves the size of new audio
+    with no audible difference for Kokoro's 24 kHz speech; existing installs
+    switch to it too. Applies to audio made from then on; parts already made
+    keep theirs. Schema 36 adds `settings.opus_bitrate_kbps`.
+  - Padded Ogg/Opus (the `.opus` route, phone bundles) is made per request
+    and no longer saved: each `.pad<ms>.opus` was a full second copy of the
+    part (4.5 GB on a 24 GB library). The first start deletes the saved ones.
+  - Word timings are stored compact (`"v": 2`: each word
+    `[char_start, char_end, s_ms, e_ms, w]`), about a third of the old size;
+    the first start rewrites the existing ones in the background. The
+    `.json` route and bundles still send the old shape, so phones and the
+    web app are unchanged.
 - The global GPU mode (Full / Balanced / Paused) is gone (ADR 35). Each
   book's audio mode, the engine pool scaler and the VRAM governor cover what
   it did; idle engines now always unload after ~60 s; "Pause all downloads"
@@ -58,6 +73,70 @@ Notable changes, kept by hand. Newest entry first.
   parts while the rest are still arriving. The desktop does the per-book
   lookups once per batch and the padding and file reads off the event loop.
   A phone talking to an older desktop falls back to part by part.
+- Phone downloads about 2.4x faster again (163 MB book on the laptop: ~20
+  -> ~47 MB/s): 200 parts per request instead of 40, and the parts already
+  known to be ready now go in back-to-back requests, with the computer's
+  list (a whole-book durations request) looked at again only once they are
+  in or every 15 s, instead of before every request. A part's word-timings
+  `.json` is no longer synced to disk on its own (a damaged one reads as no
+  word timings); its `.opus`, which marks it saved, still is.
+- Fixed from a stress test (all 66 books of a 24 GB library downloading to
+  the phone at once):
+  - Nothing came through for the first ~20 s and the phone took the
+    computer for gone: each book's `synthesis/all` used an HTTP client of
+    its own, which needed a socket beyond the 8 the desktop gives a phone.
+    It now goes through the shared client; the pairing client is closed
+    after pairing instead of holding a socket.
+  - The phone's connection pool counted sockets the HTTP client had
+    destroyed as still in use (46 "in use" with 8 real), so it could not
+    tell the computer was gone.
+  - api: the readiness cache behind `/audio/durations` and the bundle
+    route (200k entries) was cleared outright when full; a library with
+    more parts than that thrashed it, and a long book's durations took
+    11.8 s instead of ~1 s. It now drops the least recently used entries.
+  - Books waiting on the computer looked again every 4 s, each look asking
+    for the book's whole durations list; ten of them left the api too busy
+    to send audio (60 of 400 requests). A waiting book now looks again
+    after 4 s, then twice as long each time until 60 s, and back to 4 s
+    once a part comes in.
+  - api: "which parts of this book are ready" (a folder listing and a check
+    per part, ~1 s for a long book on a busy desktop) is remembered per
+    book while its audio folder and chunk list are unchanged, and so is
+    each book's synthesis summary (also keyed on its per-state row
+    counts). The queue (`GET /api/generation`, polled by the desktop Queue
+    page and the phone's Downloads) summarizes every queued book; with 27
+    books queued from the phone, more than the 16 chunk lists kept parsed,
+    every read re-parsed them all: ~3 s, now ~0.3 s (the book being
+    generated is the one still computed). `synthesis/all` only
+    republishes the queue when it changed it.
+  - api: queue changes (add, remove, reorder) could undo each other when
+    they ran at once: deleting all downloads on the phone left 5 of 27
+    books in the computer's queue. They now run one at a time.
+  - Phone: "Delete download" waited for the book's requests still out to
+    the computer (its text and pictures, one by one), up to a minute on a
+    busy computer. It now waits only for writes already under way; nothing
+    is written after it.
+  - Desktop phone proxy: a fresh api connection per request; reusing idle
+    ones raced uvicorn closing them ("Kotoba api unreachable: read
+    ECONNRESET", a 502 for the phone).
+  - Engines: the Kokoro engine grew from 5.9 to 13.8 GB over an hour of
+    CPU synthesis. oneDNN (PyTorch's CPU kernels) kept a compiled kernel,
+    with its own copy of the weights, per input shape, up to 1024 of them,
+    and every chunk is a different length; and glibc gave the server's
+    request threads heaps of their own (136 heaps holding 5.2 GB after 15
+    minutes), keeping what each request freed. `common.run` now sets
+    `ONEDNN_PRIMITIVE_CACHE_CAPACITY` to 64 before torch loads and allows
+    two heaps, and the server hands freed heap memory back after each
+    request (`common/cpu_memory.py`; values already in the environment
+    win).
+  - Phone memory: every saved book kept its whole chunk list in memory
+    (~140 MB for 66 books, 357k parts). A book now lets go of it once it
+    is complete, and between looks while it waits on the computer or is
+    paused; it is read back from disk when needed. The Downloads list's
+    timeline maps (for "X left") are kept for the 12 most recently shown
+    books instead of every book. 66 restored books: +136 MB -> +14-22 MB.
+  - Phone: a book that has its turn and is fetching its chunk list, text
+    and pictures shows "Setting up on this phone…" instead of "Queued".
 - Fixed phone downloads that never got going with many books queued: every
   book started at once (20 books x 2 requests over the phone's 6 connections
   to the desktop), requests timed out waiting for a connection, and the

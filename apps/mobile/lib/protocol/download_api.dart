@@ -1,6 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'book_text.dart';
@@ -67,9 +65,7 @@ abstract class DownloadApi {
   Future<Uint8List?> docImage(String docId, String name);
 }
 
-/// [DownloadApi] over [KotobaApi]. `POST .../synthesis/all` has no helper in
-/// [KotobaApi], so it goes through a small client of its own on the same
-/// reverse pool (same credentials); a desktop without that route (404)
+/// [DownloadApi] over [KotobaApi]. A desktop without `synthesis/all` (404)
 /// gets the whole book as one `synthesis/priority` list instead.
 class KotobaDownloadApi implements DownloadApi {
   KotobaDownloadApi(this.api);
@@ -130,46 +126,17 @@ class KotobaDownloadApi implements DownloadApi {
 
   @override
   Future<bool?> synthesizeAll(String docId) async {
-    final pool = api.pool;
-    final cred = api.credentials;
-    if (pool == null || cred == null) {
-      throw StateError('not connected');
-    }
-    final client = pool.createHttpClient();
-    final int status;
-    final String body;
     try {
-      final req = await client
-          .openUrl(
-            'POST',
-            Uri.parse('http://kotoba-desktop/api/docs/$docId/synthesis/all'),
-          )
-          .timeout(const Duration(seconds: 20));
-      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer ${cred.bearer}');
-      req.contentLength = 0;
-      final res = await req.close().timeout(const Duration(seconds: 20));
-      status = res.statusCode;
-      body = await res
-          .transform(utf8.decoder)
-          .join()
-          .timeout(const Duration(seconds: 20));
-    } finally {
-      client.close(force: true);
+      return await api.synthesizeAll(docId);
+    } on ApiException catch (e) {
+      if (!e.notFound) rethrow;
     }
-    if (status == 404) {
-      // Older desktop: ask for every chunk, in order, instead.
-      final all = await api.getChunks(docId);
-      await api.prioritizeChunks(docId, [
-        for (final c in all)
-          if (!c.skipped) c.id,
-      ]);
-      return null;
-    }
-    if (status >= 300) throw ApiException(status, body);
-    try {
-      final j = jsonDecode(body);
-      if (j is Map && j['added'] is bool) return j['added'] as bool;
-    } catch (_) {}
+    // Older desktop: ask for every chunk, in order, instead.
+    final all = await api.getChunks(docId);
+    await api.prioritizeChunks(docId, [
+      for (final c in all)
+        if (!c.skipped) c.id,
+    ]);
     return null;
   }
 }

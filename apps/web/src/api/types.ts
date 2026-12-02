@@ -537,6 +537,9 @@ export interface Settings {
    * memory used by other apps, nothing else) and return to it fast. Off
    * deletes what was learned. Default true. */
   learn_pool_size?: boolean;
+  /** GLOBAL: Opus bitrate (kbps) new audio is encoded at: 16, 24, 32 or 48.
+   * Audio already made keeps its own. Default 24. */
+  opus_bitrate_kbps?: number;
 }
 
 export interface SettingsUpdate {
@@ -555,6 +558,7 @@ export interface SettingsUpdate {
   skip_forward_s?: number | null;
   parallel_prepare?: number | null;
   learn_pool_size?: boolean | null;
+  opus_bitrate_kbps?: number | null;
   /** Omit (or `undefined`) to leave unchanged; `""` clears it to `null`;
    * a non-empty string is validated server-side (see `Settings.
    * library_folder_path` above). */

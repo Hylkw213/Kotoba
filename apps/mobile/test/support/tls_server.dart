@@ -132,6 +132,9 @@ class FakeDesktop {
   /// sockets open at the phone at once (null = no cap).
   int? maxSockets;
 
+  /// Bodies of POST /api/docs/d1/synthesis/all.
+  final List<String> synthesizeAllBodies = [];
+
   /// Delays GET /api/docs (to hold requests in flight together).
   Duration docsDelay = Duration.zero;
 
@@ -341,6 +344,9 @@ class FakeDesktop {
         res.headers.contentLength = slice.length;
         res.add(slice);
         return res.close();
+      case ('POST', '/api/docs/d1/synthesis/all'):
+        synthesizeAllBodies.add(await utf8.decoder.bind(req).join());
+        return json(200, {'queued': true, 'added': true});
       case ('POST', '/api/docs/d1/audio/bundle'):
         switch (bundleMode) {
           case 'proxy404':

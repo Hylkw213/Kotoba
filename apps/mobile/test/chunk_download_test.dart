@@ -29,6 +29,8 @@ StreamChunk ch(int i, {bool skipped = false}) => StreamChunk(
 
 /// A desktop that synthesizes [ready] chunks and can be made to "finish" more.
 class FakeDesktop implements DownloadApi {
+  /// While set, fetching the chunk list waits for it.
+  Completer<void>? holdSetup;
   FakeDesktop(this.chunks, {Set<int>? ready, this.position})
     : ready = ready ?? {};
   final List<StreamChunk> chunks;
@@ -80,6 +82,7 @@ class FakeDesktop implements DownloadApi {
     settingUp++;
     if (settingUp > mostSettingUp) mostSettingUp = settingUp;
     await Future<void>.delayed(const Duration(milliseconds: 10));
+    await holdSetup?.future;
     settingUp--;
     return chunks;
   }
@@ -89,9 +92,12 @@ class FakeDesktop implements DownloadApi {
   static int settingUp = 0;
   static int mostSettingUp = 0;
 
+  int durationsCalls = 0;
+
   @override
   Future<List<double?>> getDurations(String d, String e, String v) async {
     _check();
+    durationsCalls++;
     return [
       for (var i = 0; i < chunks.length; i++) ready.contains(i) ? 2.5 : null,
     ];
@@ -154,6 +160,7 @@ class FakeDesktop implements DownloadApi {
   /// Serves `audio/bundle` (an older desktop doesn't).
   bool bundles = false;
   int bundleCalls = 0;
+  void Function()? onBundle;
 
   /// Parts the computer gave up on (bundle answers `failed`).
   final gaveUp = <int>{};
@@ -170,6 +177,7 @@ class FakeDesktop implements DownloadApi {
     _check();
     if (!bundles) return false;
     bundleCalls++;
+    onBundle?.call();
     for (final id in ids) {
       final i = chunks.indexWhere((c) => c.id == id);
       if (gaveUp.contains(i)) {
@@ -218,6 +226,34 @@ Future<void> until(bool Function() ok, {int ms = 4000}) async {
   while (!ok()) {
     if (DateTime.now().isAfter(end)) fail('timed out');
     await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+}
+
+/// A store whose first [saveChunk] waits for [release].
+class HeldStore extends ChunkStore {
+  HeldStore(super.root);
+  final release = Completer<void>();
+  bool waiting = false;
+  int saves = 0;
+
+  @override
+  Future<int> saveChunk(
+    String docId,
+    String chunkId, {
+    required Uint8List opus,
+    required double? durationS,
+    List<ChunkWord>? words,
+  }) async {
+    saves++;
+    waiting = true;
+    await release.future;
+    return super.saveChunk(
+      docId,
+      chunkId,
+      opus: opus,
+      durationS: durationS,
+      words: words,
+    );
   }
 }
 
@@ -293,6 +329,7 @@ void main() {
         store: store,
         api: () => d.down ? null : d,
         poll: const Duration(milliseconds: 20),
+        pollMax: const Duration(milliseconds: 160),
         retry: const Duration(milliseconds: 20),
         batch: 3,
       );
@@ -406,12 +443,41 @@ void main() {
       },
     );
 
+    test(
+      'a waiting book looks less often while nothing new is ready',
+      () async {
+        final chunks = [for (var i = 0; i < 3; i++) ch(i)];
+        final d = FakeDesktop(chunks, ready: {0});
+        final b = BookDownloader(
+          docId: 'doc1',
+          title: 'Book',
+          store: store,
+          api: () => d,
+          poll: const Duration(milliseconds: 10),
+          pollMax: const Duration(milliseconds: 80),
+          retry: const Duration(milliseconds: 10),
+          batch: 3,
+        )..start();
+        await until(() => b.status == BookDownloadStatus.waiting);
+        final before = d.durationsCalls;
+        await Future<void>.delayed(const Duration(milliseconds: 800));
+        // Every 10 ms that would be ~80 looks; backing off (10, 20, 40, then
+        // 80 ms) it is about 12.
+        expect(d.durationsCalls - before, lessThan(25));
+        // A part that becomes ready is still picked up, within pollMax.
+        d.ready.addAll({1, 2});
+        await until(() => b.isComplete, ms: 1000);
+        b.dispose();
+      },
+    );
+
     test('takes parts as the computer finishes them', () async {
       final chunks = [for (var i = 0; i < 4; i++) ch(i)];
       final d = FakeDesktop(chunks, ready: {0});
       final b = downloader(d)..start();
       await until(() => b.progress.saved == 1);
-      expect(b.status, BookDownloadStatus.waiting);
+      // The cycle that saved it ends a moment later (a race on a busy box).
+      await until(() => b.status == BookDownloadStatus.waiting);
       expect(b.progress.preparing, 3);
       // the parts the computer has not made are requested, in order
       expect(d.prioritized.first, [cid(1), cid(2), cid(3)]);
@@ -476,8 +542,10 @@ void main() {
     );
 
     test(
-      'stop(discard) waits for a part in flight and writes nothing after',
+      'stop(discard) does not wait for the network, and writes nothing after',
       () async {
+        // Waiting for requests still out to the computer made one "Delete
+        // download" take a minute on a busy computer (stress test).
         final chunks = [for (var i = 0; i < 3; i++) ch(i)];
         final d = FakeDesktop(chunks, ready: {0, 1, 2});
         final hold = d.holdAudio = Completer<void>();
@@ -486,16 +554,41 @@ void main() {
         var stopped = false;
         final s = b.stop(discard: true).then((_) => stopped = true);
         await Future<void>.delayed(const Duration(milliseconds: 30));
-        expect(stopped, isFalse); // the part in flight is waited for
-        hold.complete();
+        expect(stopped, isTrue);
         await s;
         await store.deleteBook('doc1');
+        hold.complete(); // the part arrives after the deletion
         b.dispose();
         await Future<void>.delayed(const Duration(milliseconds: 60));
         expect(store.bookDir('doc1').existsSync(), isFalse);
         expect(store.hasBook('doc1'), isFalse);
       },
     );
+
+    test('stop waits for a save already under way', () async {
+      final held = HeldStore(Directory(store.baseDir.path));
+      final chunks = [for (var i = 0; i < 2; i++) ch(i)];
+      final d = FakeDesktop(chunks, ready: {0, 1});
+      final b = BookDownloader(
+        docId: 'doc1',
+        title: 'Book',
+        store: held,
+        api: () => d,
+        concurrency: 1,
+        poll: const Duration(milliseconds: 20),
+        pollMax: const Duration(milliseconds: 160),
+        retry: const Duration(milliseconds: 20),
+      )..start();
+      await until(() => held.waiting);
+      var stopped = false;
+      final s = b.stop(discard: true).then((_) => stopped = true);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(stopped, isFalse); // a write on disk is waited for
+      held.release.complete();
+      await s;
+      expect(held.saves, 1); // and no other one started
+      b.dispose();
+    });
 
     test('remembers whether it put the book in the queue', () async {
       final chunks = [for (var i = 0; i < 2; i++) ch(i)];
@@ -507,6 +600,7 @@ void main() {
         store: store,
         api: () => mine,
         poll: const Duration(milliseconds: 20),
+        pollMax: const Duration(milliseconds: 160),
         onQueuedByPhone: () => saved++,
       )..start();
       await until(() => b.progress.saved == 1);
@@ -529,15 +623,66 @@ void main() {
         final d = FakeDesktop(chunks, ready: {0});
         final b = downloader(d)..start();
         await until(() => b.progress.saved == 1);
-        expect(b.manifest!.voiceId, 'af');
+        expect(b.doc!.voiceId, 'af');
 
         d.voice = 'bf';
         d.fetched.clear();
         d.ready.addAll({1, 2});
         await until(() => b.isComplete);
-        expect(b.manifest!.voiceId, 'bf');
+        expect(b.doc!.voiceId, 'bf');
         expect(d.fetched.toSet(), {cid(0), cid(1), cid(2)}); // 0 fetched again
         expect((await store.manifest('doc1'))!.voiceId, 'bf');
+        b.dispose();
+      },
+    );
+
+    test(
+      'a complete book lets go of its chunk list, which stays on disk',
+      () async {
+        final chunks = [for (var i = 0; i < 3; i++) ch(i)];
+        final d = FakeDesktop(chunks, ready: {0, 1, 2});
+        final b = downloader(d)..start();
+        await until(() => b.isComplete);
+        expect(b.manifest, isNull);
+        expect(b.doc!.title, 'Book');
+        expect(b.doc!.voiceId, 'af');
+        final m = await b.readManifest();
+        expect(m!.chunks.length, 3);
+        expect(m.durations.length, 3);
+
+        // Pausing it does nothing (running it again would start it over).
+        b.pause();
+        expect(b.isComplete, isTrue);
+        b.dispose();
+
+        // Restored after an app restart: complete, and no list held either.
+        final again = downloader(d);
+        await again.restorePaused();
+        expect(again.isComplete, isTrue);
+        expect(again.manifest, isNull);
+        expect(again.doc!.voiceId, 'af');
+        again.dispose();
+      },
+    );
+
+    test(
+      'a book waiting on the computer lets go of its list meanwhile',
+      () async {
+        final chunks = [for (var i = 0; i < 4; i++) ch(i)];
+        final d = FakeDesktop(chunks, ready: {0});
+        final b = downloader(d)..start();
+        await until(() => b.status == BookDownloadStatus.waiting);
+        expect(b.manifest, isNull);
+        expect(b.doc!.voiceId, 'af');
+        expect(b.progress.saved, 1);
+
+        // The next look reads it back and carries on from what is saved.
+        d.fetched.clear();
+        d.ready.addAll({1, 2, 3});
+        await until(() => b.isComplete);
+        expect(d.fetched.toSet(), {cid(1), cid(2), cid(3)});
+        await b.stop(); // its last book.json write is done
+        expect((await store.manifest('doc1'))!.durations.length, 4);
         b.dispose();
       },
     );
@@ -573,6 +718,7 @@ void main() {
           api: () => d,
           onTransportError: errors.add,
           poll: const Duration(milliseconds: 20),
+          pollMax: const Duration(milliseconds: 160),
           retry: const Duration(milliseconds: 20),
           storageRetry: const Duration(milliseconds: 30),
           batch: 3,
@@ -652,6 +798,7 @@ void main() {
           store: store,
           api: () => d,
           poll: const Duration(milliseconds: 20),
+          pollMax: const Duration(milliseconds: 160),
           retry: const Duration(milliseconds: 20),
           batch: 2,
           slots: slots,
@@ -689,6 +836,7 @@ void main() {
         store: store,
         api: () => d,
         poll: const Duration(milliseconds: 20),
+        pollMax: const Duration(milliseconds: 160),
         retry: const Duration(milliseconds: 20),
         batch: 3,
         slots: slots,
@@ -697,9 +845,38 @@ void main() {
       await until(() => a.status == BookDownloadStatus.waiting);
       final b = mk('fast', fast)..start();
       await until(() => b.isComplete); // not stuck behind the waiting book
-      expect(a.status, BookDownloadStatus.waiting);
+      // (It may be in line for a turn right then: its setup fails against
+      // this fake, and is tried again at each look.)
+      await until(() => a.status == BookDownloadStatus.waiting);
       a.dispose();
       b.dispose();
+    });
+
+    test('a book setting up says so, not "queued"', () async {
+      final slots = TransferSlots(max: 1);
+      final hold = Completer<void>();
+      final a = FakeDesktop([ch(0)], ready: {0})..holdSetup = hold;
+      final b = FakeDesktop([ch(0)], ready: {0});
+      BookDownloader mk(String id, FakeDesktop d) => BookDownloader(
+        docId: id,
+        title: id,
+        store: store,
+        api: () => d,
+        poll: const Duration(milliseconds: 20),
+        pollMax: const Duration(milliseconds: 160),
+        retry: const Duration(milliseconds: 20),
+        slots: slots,
+      );
+      final first = mk('a', a)..start();
+      await until(() => first.status == BookDownloadStatus.settingUp);
+      final second = mk('b', b)..start();
+      await until(() => second.status == BookDownloadStatus.queued);
+      expect(first.status, BookDownloadStatus.settingUp); // still held
+      expect(first.isActive, isTrue);
+      hold.complete();
+      await until(() => first.isComplete && second.isComplete);
+      first.dispose();
+      second.dispose();
     });
 
     test('pausing a queued book takes it out of line', () async {
@@ -713,6 +890,7 @@ void main() {
         store: store,
         api: () => d,
         poll: const Duration(milliseconds: 20),
+        pollMax: const Duration(milliseconds: 160),
         retry: const Duration(milliseconds: 20),
         slots: slots,
       );
@@ -745,17 +923,47 @@ void main() {
         store: store,
         api: () => d,
         poll: const Duration(milliseconds: 20),
+        pollMax: const Duration(milliseconds: 160),
         retry: const Duration(milliseconds: 20),
         batch: 4,
       )..start();
       await until(() => b.isComplete);
       expect(d.bundleCalls, 3); // 4 + 4 + 2
+      // Back to back: the list is looked at once for all three requests
+      // (plus once more to find nothing left).
+      expect(d.durationsCalls, 2);
       expect(d.fetched.toSet(), {for (final c in chunks) c.id});
       for (final c in chunks) {
         expect(store.hasOpus('doc1', c.id), true);
       }
       final words = await store.readWords('doc1', cid(0));
       expect(words, isNotNull);
+      b.dispose();
+    });
+
+    test('looks at the list again after relook, mid-way', () async {
+      final chunks = [for (var i = 0; i < 10; i++) ch(i)];
+      final d = FakeDesktop(chunks, ready: {for (var i = 0; i < 10; i++) i})
+        ..bundles = true;
+      var clock = DateTime(2026, 12, 1);
+      // Each request takes "10 s"; relook is 15 s, so the list is looked at
+      // again after every second request.
+      d.onBundle = () => clock = clock.add(const Duration(seconds: 10));
+      final b = BookDownloader(
+        docId: 'doc1',
+        title: 'Book',
+        store: store,
+        api: () => d,
+        poll: const Duration(milliseconds: 20),
+        pollMax: const Duration(milliseconds: 160),
+        retry: const Duration(milliseconds: 20),
+        batch: 2,
+        relook: const Duration(seconds: 15),
+        now: () => clock,
+      )..start();
+      await until(() => b.isComplete);
+      expect(d.bundleCalls, 5);
+      expect(d.durationsCalls, 4); // before requests 1, 3, 5, then done
       b.dispose();
     });
 
@@ -770,6 +978,7 @@ void main() {
         store: store,
         api: () => d,
         poll: const Duration(milliseconds: 20),
+        pollMax: const Duration(milliseconds: 160),
         retry: const Duration(milliseconds: 20),
       )..start();
       await until(() => b.progress.saved == 2);
@@ -790,6 +999,7 @@ void main() {
         store: store,
         api: () => d,
         poll: const Duration(milliseconds: 20),
+        pollMax: const Duration(milliseconds: 160),
         retry: const Duration(milliseconds: 20),
       )..start();
       await until(() => b.isComplete);
@@ -854,6 +1064,7 @@ void main() {
         store: store,
         api: () => d,
         poll: const Duration(milliseconds: 20),
+        pollMax: const Duration(milliseconds: 160),
         retry: const Duration(milliseconds: 20),
         onTransportError: errors.add,
       )..start();
@@ -871,6 +1082,7 @@ void main() {
         store: store,
         api: () => d,
         poll: const Duration(milliseconds: 20),
+        pollMax: const Duration(milliseconds: 160),
         retry: const Duration(milliseconds: 20),
         onTransportError: errors.add,
       )..start();
@@ -892,6 +1104,7 @@ void main() {
         store: store,
         api: () => d.down ? null : d,
         poll: const Duration(milliseconds: 20),
+        pollMax: const Duration(milliseconds: 160),
         retry: const Duration(milliseconds: 20),
         batch: 3,
         now: () => clock,
@@ -940,7 +1153,8 @@ void main() {
         expect(b.progress.saved, 3);
         expect(b.progress.total, 5);
         expect(b.progress.bytes, greaterThan(2000));
-        expect(b.manifest, isNotNull);
+        expect(b.doc, isNotNull);
+        expect(b.manifest, isNull); // read back when it is resumed
         await Future<void>.delayed(const Duration(milliseconds: 80));
         expect(d.fetched, isEmpty);
         expect(d.synthesizeAllCalls, 1); // only the first run's
@@ -1055,6 +1269,7 @@ void main() {
           store: counting,
           api: () => d,
           poll: const Duration(milliseconds: 20),
+          pollMax: const Duration(milliseconds: 160),
           batch: 2,
           persistEvery: const Duration(hours: 1),
         )..start();
@@ -1070,20 +1285,31 @@ void main() {
 
     test('pause writes book.json at once', () async {
       final chunks = [for (var i = 0; i < 6; i++) ch(i)];
-      final d = FakeDesktop(chunks, ready: {0, 1, 2});
+      final d = FakeDesktop(chunks, ready: {0, 1, 2, 3, 4, 5})..bundles = true;
       final counting = _CountingStore(tmp);
-      final b = BookDownloader(
+      late final BookDownloader b;
+      var before = -1;
+      // Paused mid-transfer, with two parts saved since the last write (the
+      // first is not held back; a book that reaches "waiting" writes
+      // book.json then anyway).
+      d.onBundle = () {
+        if (d.bundleCalls == 3) {
+          before = counting.manifestWrites;
+          b.pause();
+        }
+      };
+      b = BookDownloader(
         docId: 'doc1',
         title: 'Book',
         store: counting,
         api: () => d,
         poll: const Duration(milliseconds: 20),
+        pollMax: const Duration(milliseconds: 160),
         batch: 2,
         persistEvery: const Duration(hours: 1),
       )..start();
-      await until(() => b.progress.saved == 3);
-      final before = counting.manifestWrites;
-      b.pause();
+      await until(() => b.status == BookDownloadStatus.paused);
+      expect(b.progress.saved, 4);
       await until(() => counting.manifestWrites > before);
       b.dispose();
     });

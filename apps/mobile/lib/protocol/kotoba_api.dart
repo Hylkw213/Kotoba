@@ -113,6 +113,8 @@ class KotobaApi {
         req!.headers.contentType = ContentType.json;
         req!.contentLength = bytes.length;
         req!.add(bytes);
+      } else if (method != 'GET' && method != 'HEAD') {
+        req!.contentLength = 0; // not an empty chunked body
       }
       return req!.close();
     }
@@ -253,6 +255,23 @@ class KotobaApi {
     return [
       for (final c in j) PhoneCollection.fromJson(c as Map<String, dynamic>),
     ];
+  }
+
+  /// Asks the desktop to synthesize the whole book in the background
+  /// (`POST .../synthesis/all`). The response's `added` (whether this call
+  /// put the book in the queue); null when the desktop doesn't say. Throws
+  /// [ApiException] 404 on a desktop without the route. Goes through the
+  /// shared client: a client of its own needed a socket beyond the ones
+  /// the shared client keeps, and with many books starting at once there
+  /// was none (the desktop gives a phone 8), so each one waited 10 s and
+  /// failed, and the app took the desktop for gone.
+  Future<bool?> synthesizeAll(String docId) async {
+    final j = await _json(
+      'POST',
+      '/api/docs/$docId/synthesis/all',
+      timeout: const Duration(seconds: 20),
+    );
+    return j is Map && j['added'] is bool ? j['added'] as bool : null;
   }
 
   /// Undoes the whole-book request a download made: takes the book out of

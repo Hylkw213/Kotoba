@@ -27,7 +27,6 @@ import datetime
 import json
 import logging
 import os
-import shutil
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -153,13 +152,14 @@ async def delete_doc_audio(app: FastAPI, doc_id: str) -> None:
     """Removes the doc's whole chunk-audio tree and `chunk_audio` rows and
     resets the scheduler's derived state. Callers do the safety checks."""
     audio_dir = get_docs_dir() / doc_id / "audio"
-    await asyncio.to_thread(shutil.rmtree, audio_dir, True)
+    await asyncio.to_thread(audio_store.remove_tree, audio_dir, True)
     db = app.state.db
     await db.execute("DELETE FROM chunk_audio WHERE doc_id = ?", (doc_id,))
     await db.execute("UPDATE documents SET prepared_at = NULL WHERE id = ?", (doc_id,))
     await db.commit()
     app.state.scheduler.invalidate_doc(doc_id)
-    audio_store._SIDECAR_FIELD_CACHE.clear()
+    with audio_store._SIDECAR_FIELD_LOCK:
+        audio_store._SIDECAR_FIELD_CACHE.clear()
 
 
 async def purge_stream_docs(app: FastAPI, *, except_doc_id: str | None = None) -> list[str]:

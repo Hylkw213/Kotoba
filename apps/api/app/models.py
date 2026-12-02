@@ -20,6 +20,7 @@ DocumentFormat = Literal["pdf", "epub"]
 AudioMode = Literal["stream", "save", "full"]
 # Allowed skip button intervals (seconds); anything else 422s.
 SkipInterval = Literal[10, 15, 30, 45, 60]
+OpusBitrate = Literal[16, 24, 32, 48]
 
 
 class Document(BaseModel):
@@ -215,6 +216,10 @@ class Settings(BaseModel):
     # GLOBAL: remember which engine pool size held before (pool size and
     # VRAM used by other apps only) and go back to it fast. Off deletes it.
     learn_pool_size: bool = True
+    # GLOBAL: Opus bitrate (kbps) NEW audio is encoded at ("Audio quality":
+    # 16 smallest / 24 small, the default / 32 balanced / 48 best). Live
+    # (audio_store.set_opus_bitrate_kbps); parts already made keep their bitrate.
+    opus_bitrate_kbps: OpusBitrate = 24
 
 
 class SettingsUpdate(BaseModel):
@@ -252,6 +257,7 @@ class SettingsUpdate(BaseModel):
     # routers/settings.py::update_settings).
     parallel_prepare: int | None = Field(default=None, ge=1, le=24)
     learn_pool_size: bool | None = None
+    opus_bitrate_kbps: OpusBitrate | None = None
 
 
 class PositionUpdate(BaseModel):

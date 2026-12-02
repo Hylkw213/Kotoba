@@ -25,7 +25,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from app import config
 from app.models import Settings, SettingsUpdate
-from app.services import generation, library_scan
+from app.services import audio_store, generation, library_scan
 from app.services.events import GLOBAL_TOPIC
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
@@ -53,6 +53,7 @@ def _row_to_settings(row: aiosqlite.Row) -> Settings:
         downloads_paused=bool(row["downloads_paused"]),
         parallel_prepare=row["parallel_prepare"],
         learn_pool_size=bool(row["learn_pool_size"]),
+        opus_bitrate_kbps=row["opus_bitrate_kbps"],
     )
 
 
@@ -125,6 +126,7 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         "skip_forward_s",
         "downloads_paused",
         "learn_pool_size",
+        "opus_bitrate_kbps",
     ):
         value = getattr(update, name)
         if value is not None:
@@ -195,6 +197,10 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         scaler = getattr(request.app.state, "scaler", None)
         if scaler is not None:
             scaler.wake()
+
+    # New audio is encoded at the new bitrate from now on.
+    if update.opus_bitrate_kbps is not None:
+        audio_store.set_opus_bitrate_kbps(update.opus_bitrate_kbps)
 
     # Turning pool learning off forgets what was learned, right away.
     if update.learn_pool_size is not None:

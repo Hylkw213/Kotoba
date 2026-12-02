@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../app.dart';
@@ -8,13 +9,38 @@ import 'logic/left_off.dart';
 import 'logic/timeline_map.dart';
 import 'player_host.dart';
 
+/// How many books' timeline maps are kept. The Downloads list builds only
+/// the rows on screen; a map per saved book, kept for good, added up to
+/// tens of MB with a big library.
+const keptTimelineMaps = 12;
+
+/// [key]'s entry of [cache], now the most recently used one.
+V? _recall<V>(Map<String, V> cache, String key) {
+  final v = cache.remove(key);
+  if (v != null) cache[key] = v;
+  return v;
+}
+
+/// Puts [value] in [cache] as its most recently used entry, dropping the
+/// least recently used ones beyond [keptTimelineMaps]. (A map literal keeps
+/// insertion order.)
+V _remember<V>(Map<String, V> cache, String key, V value) {
+  cache.remove(key);
+  cache[key] = value;
+  while (cache.length > keptTimelineMaps) {
+    cache.remove(cache.keys.first);
+  }
+  return value;
+}
+
 final _maps = <String, Future<TimelineMap?>>{};
 
 Future<TimelineMap?> timelineMapFor(Download d) =>
-    _maps.putIfAbsent(d.exportId, () async {
+    _recall(_maps, d.exportId) ??
+    _remember(_maps, d.exportId, () async {
       final t = await loadTimeline(d.timelinePath);
       return t == null ? null : TimelineMap(t);
-    });
+    }());
 
 /// "Left off at CHAPTER · TIME" / "Not started" for a downloaded book.
 /// Uses the live controller when this book is the one playing, otherwise the
@@ -77,18 +103,63 @@ class LeftOffText extends StatelessWidget {
   }
 }
 
-final _manifestMaps = <String, (double, TimelineMap)>{};
+/// A saved-parts book's timeline map: built from its chunk list in memory
+/// while it downloads, read from disk once it is complete.
+class _PartsMap {
+  _PartsMap(this.key);
 
-TimelineMap _mapForManifest(BookManifest m) {
-  // Keyed by what the map is built from (how many durations and their sum):
-  // a count alone would miss a duration that was refreshed in place.
-  final key =
-      m.durations.length + m.durations.values.fold<double>(0, (a, b) => a + b);
-  final c = _manifestMaps[m.docId];
-  if (c != null && c.$1 == key) return c.$2;
-  final map = streamMapFor(m.chunks, m.durationList);
-  _manifestMaps[m.docId] = (key, map);
-  return map;
+  /// What it was built from (see [partsMapFor]).
+  final double key;
+  late final Future<TimelineMap?> future;
+
+  /// Set once [future] is done, so a rebuild shows it right away.
+  TimelineMap? map;
+}
+
+final _partsMaps = <String, _PartsMap>{};
+
+/// [docId]'s timeline map, from [live] (its chunk list while it downloads)
+/// or else from [read] (from disk). A live map is keyed by what it is built
+/// from (how many durations and their sum: a count alone would miss a
+/// duration refreshed in place); one read from disk (a complete book's,
+/// which no longer changes) by -1.
+@visibleForTesting
+Future<TimelineMap?> partsMapFor(
+  String docId,
+  BookManifest? live,
+  Future<BookManifest?> Function()? read,
+) => _partsMapFor(docId, live, read).future;
+
+_PartsMap _partsMapFor(
+  String docId,
+  BookManifest? live,
+  Future<BookManifest?> Function()? read,
+) {
+  final key = live == null
+      ? -1.0
+      : live.durations.length +
+            live.durations.values.fold<double>(0, (a, b) => a + b);
+  final c = _recall(_partsMaps, docId);
+  if (c != null && c.key == key) return c;
+  final e = _PartsMap(key);
+  if (live != null) {
+    final map = e.map = streamMapFor(live.chunks, live.durationList);
+    e.future = SynchronousFuture(map);
+  } else if (read == null) {
+    e.future = SynchronousFuture(null); // nothing to build it from (yet)
+    return e;
+  } else {
+    e.future = () async {
+      final m = await read();
+      if (m == null) {
+        // Not saved (yet): ask again next time.
+        if (identical(_partsMaps[docId], e)) _partsMaps.remove(docId);
+        return null;
+      }
+      return e.map = streamMapFor(m.chunks, m.durationList);
+    }();
+  }
+  return _remember(_partsMaps, docId, e);
 }
 
 /// Rebuilds [builder] with a download's listening position: the live one when
@@ -99,7 +170,7 @@ TimelineMap _mapForManifest(BookManifest m) {
 ///
 /// [doc] is the desktop's current view of the book, null when unknown or not
 /// connected. A saved-parts book ([download] is the stream stand-in) gets its
-/// map from [manifest].
+/// map from [manifest] while it downloads, else from [readManifest].
 class ListeningState extends StatelessWidget {
   const ListeningState({
     super.key,
@@ -107,10 +178,12 @@ class ListeningState extends StatelessWidget {
     required this.builder,
     this.doc,
     this.manifest,
+    this.readManifest,
   });
   final Download download;
   final DocSummary? doc;
   final BookManifest? manifest;
+  final Future<BookManifest?> Function()? readManifest;
   final Widget Function(BuildContext context, int? ms, TimelineMap? map)
   builder;
 
@@ -147,7 +220,12 @@ class ListeningState extends StatelessWidget {
                 builder: (_, _) => inner(map),
               );
         if (isStream) {
-          return wrap(manifest == null ? null : _mapForManifest(manifest!));
+          final e = _partsMapFor(download.docId, manifest, readManifest);
+          if (e.map != null) return wrap(e.map);
+          return FutureBuilder<TimelineMap?>(
+            future: e.future,
+            builder: (context, snap) => wrap(snap.data),
+          );
         }
         return FutureBuilder<TimelineMap?>(
           future: timelineMapFor(download),

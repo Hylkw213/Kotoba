@@ -25,7 +25,7 @@ import time
 
 from fastapi import FastAPI, HTTPException, Response
 
-from common import guard, vram
+from common import cpu_memory, guard, vram
 from common.audio import pcm16_to_wav_b64, trim_silence
 from common.backend import EngineBackend, VoiceManagementError
 from common.guard import SynthAttempt
@@ -246,6 +246,10 @@ class _EngineState:
                 # lock so it never races a synthesis in this process.
                 with self._synth_lock:
                     vram.release_cached()
+            # And the CPU heap's: what this request freed goes back to the
+            # system rather than staying in the heap (see `cpu_memory`).
+            # Not only when idle: the api keeps two requests going.
+            cpu_memory.trim()
             self._touch()  # idle clock starts when the request ends
             self._run_pending_unload()  # deferred unload, now that we may be idle
 

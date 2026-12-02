@@ -113,7 +113,7 @@ from typing import Any
 
 import aiosqlite
 
-from app.services import chunk_store, pronunciation, reading_progress
+from app.services import audio_store, chunk_store, pronunciation, reading_progress
 from app.services.events import GLOBAL_TOPIC, EventBus
 
 _log = logging.getLogger(__name__)
@@ -829,7 +829,7 @@ backfill_apostrophes = backfill_normalization_fixes
 def delete_doc_dir(doc_dir: Path) -> None:
     chunk_store.invalidate_dir(doc_dir)
     if doc_dir.exists():
-        shutil.rmtree(doc_dir)
+        audio_store.remove_tree(doc_dir)
 
 
 def _now_iso() -> str:

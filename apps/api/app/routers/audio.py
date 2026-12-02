@@ -232,12 +232,12 @@ async def get_chunk_durations(
     # the event loop.
     readiness = await audio_store.file_status_map(chunks_by_index, doc_id, e, v, audio_store.BASE_SPEED)
 
-    cur = await db.execute(
+    rows = await db.execute_fetchall(
         "SELECT chunk_id, duration_s FROM chunk_audio WHERE doc_id=? AND engine_id=? AND voice_id=? "
         "AND speed=? AND status IN ('ready','degraded') AND duration_s IS NOT NULL",
         (doc_id, e, v, audio_store.BASE_SPEED),
     )
-    base_duration = {r["chunk_id"]: float(r["duration_s"]) for r in await cur.fetchall()}
+    base_duration = {r["chunk_id"]: float(r["duration_s"]) for r in rows}
 
     # Legacy fallback: only a derived (speed > 1.0) variant exists; back-compute
     # the base-speed duration, provided that variant's file is still there.
@@ -358,12 +358,12 @@ async def get_synthesis_failures(
     row = await _fetch_doc_row(db, doc_id)
     engine_id = e or row["engine_id"] or ""
     voice_id = v or row["voice_id"] or ""
-    cur = await db.execute(
+    rows = await db.execute_fetchall(
         "SELECT chunk_id, error, attempts, updated_at FROM chunk_audio "
         "WHERE doc_id=? AND engine_id=? AND voice_id=? AND speed=? AND status='failed'",
         (doc_id, engine_id, voice_id, audio_store.BASE_SPEED),
     )
-    failed = {r["chunk_id"]: r for r in await cur.fetchall()}
+    failed = {r["chunk_id"]: r for r in rows}
     if not failed:
         return []
     try:
@@ -403,8 +403,8 @@ async def get_chunk_opus(
     if audio_store.status(chunk, doc_id, e, v, s) == "ready":
         await audio_retention.touch(request.app.state.db, doc_id)
         pad_ms = (await _tail_pauses(request, doc_id))[chunk_id]
-        path = await audio_store.ensure_padded(doc_id, e, v, s, chunk_id, "opus", pad_ms)
-        return FileResponse(path, media_type="audio/ogg", headers=_PADDED_CACHE_HEADERS)
+        audio = await audio_store.padded_opus_bytes(doc_id, e, v, s, chunk_id, pad_ms)
+        return Response(audio, media_type="audio/ogg", headers=_PADDED_CACHE_HEADERS)
     return await _not_ready_response(request, doc_id, chunk_id, e, v, s)
 
 
@@ -444,13 +444,10 @@ async def get_chunk_timings(
     chunk = await _load_chunk(doc_id, chunk_id)
     if audio_store.status(chunk, doc_id, e, v, s) == "ready":
         await audio_retention.touch(request.app.state.db, doc_id)
-        content = await asyncio.to_thread(
-            audio_store.json_path(doc_id, e, v, s, chunk_id).read_text, encoding="utf-8"
-        )
+        meta = await asyncio.to_thread(audio_store.load_sidecar, audio_store.json_path(doc_id, e, v, s, chunk_id))
         # Additive: the length of the audio the `.opus`/`.webm` routes serve
         # (audio + trailing pause), for players' seek/clock math. The words
         # and `duration_s` stay the unpadded audio.
-        meta = json.loads(content)
         pad_ms = (await _tail_pauses(request, doc_id))[chunk_id]
         meta["playback_duration_s"] = float(meta.get("duration_s") or 0.0) + pad_ms / 1000.0
         return JSONResponse(meta, headers=_PADDED_CACHE_HEADERS)
@@ -474,9 +471,9 @@ def _bundle_frame(head: dict, audio: bytes = b"", meta: bytes = b"") -> bytes:
 
 def _read_meta(json_path: Path, pad_ms: int) -> bytes:
     """The `.json` route's body: the chunk's meta plus `playback_duration_s`."""
-    meta = json.loads(json_path.read_text(encoding="utf-8"))
+    meta = audio_store.load_sidecar(json_path)
     meta["playback_duration_s"] = float(meta.get("duration_s") or 0.0) + pad_ms / 1000.0
-    return json.dumps(meta).encode()
+    return json.dumps(meta, separators=(",", ":"), ensure_ascii=False).encode()
 
 
 def _read_part(
@@ -612,7 +609,11 @@ async def synthesize_whole_book(doc_id: str, request: Request) -> dict:
         # Nobody has the book open on the computer: the engine must be
         # brought up here or the queue would wait for it forever.
         track_acquire(request, row["engine_id"])
-        await generation.refresh_and_publish(request.app)
+        if added:
+            # Only when the queue changed: the phone asks again for every
+            # book it is still waiting on, and each publish rebuilds the
+            # whole queue's state.
+            await generation.refresh_and_publish(request.app)
     await audio_retention.touch(db, doc_id)
     return {"queued": remaining > 0, "remaining": remaining, "added": added}
 

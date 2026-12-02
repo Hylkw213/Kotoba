@@ -277,10 +277,10 @@ class ChunkStore {
     _hasBook.add(m.docId);
   }
 
-  Future<void> _atomicWrite(File f, List<int> bytes) async {
+  Future<void> _atomicWrite(File f, List<int> bytes, {bool sync = true}) async {
     final tmp = File('${f.path}.tmp');
     try {
-      await tmp.writeAsBytes(bytes, flush: true);
+      await tmp.writeAsBytes(bytes, flush: sync);
       await tmp.rename(f.path);
     } catch (_) {
       try {
@@ -341,7 +341,12 @@ class ChunkStore {
           ],
       }),
     );
-    await _atomicWrite(jsonFile(docId, chunkId), meta);
+    // Only the `.opus` (what marks the part saved) is synced to the disk: a
+    // `.json` a power cut left damaged reads as no word timings
+    // ([readMeta]), and each sync is a disk flush (~7 ms on the laptop's
+    // SSD one at a time). Renamed in this order either way, so a part
+    // never looks saved before its `.json` is written.
+    await _atomicWrite(jsonFile(docId, chunkId), meta, sync: false);
     await _atomicWrite(opusFile(docId, chunkId), opus);
     final idx = _index.putIfAbsent(docId, SavedIndex.new);
     idx.ids.add(chunkId);

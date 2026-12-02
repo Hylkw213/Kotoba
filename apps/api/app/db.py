@@ -18,7 +18,7 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 35
+SCHEMA_VERSION = 36
 
 
 # Same statements as the bookmarks block in schema.sql (kept here so a
@@ -583,6 +583,16 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
             await conn.execute("UPDATE settings SET downloads_paused = 1 WHERE gpu_mode = 'paused'")
             await conn.execute("ALTER TABLE settings DROP COLUMN gpu_mode")
         await conn.execute("PRAGMA user_version = 35")
+        await conn.commit()
+
+    if version < 36:
+        # `settings.opus_bitrate_kbps`: the bitrate new audio is encoded at
+        # (16/24/32/48). 24, the default: Kokoro's 24 kHz mono speech sounds
+        # the same as at 48 (what earlier versions used) at half the size.
+        cur = await conn.execute("PRAGMA table_info(settings)")
+        if "opus_bitrate_kbps" not in {r[1] for r in await cur.fetchall()}:
+            await conn.execute("ALTER TABLE settings ADD COLUMN opus_bitrate_kbps INTEGER NOT NULL DEFAULT 24")
+        await conn.execute("PRAGMA user_version = 36")
         await conn.commit()
 
     # Future migrations: `if version < 21: ... ALTER TABLE ...`

@@ -27,7 +27,7 @@ from app.db import open_db
 from app.routers import audio, bookmarks, collections, documents, engines, events, exports, library, phone, settings, stats, storage
 from app.routers import generation as generation_router
 from app.security import LocalGuardMiddleware, warn_if_no_token
-from app.services import audio_retention, body_start, book_details, extraction, generation, library_sync, trash
+from app.services import audio_retention, audio_store, body_start, book_details, extraction, generation, library_sync, trash
 from app.services import shutdown as shutdown_state
 from app.services import export as export_service
 from app.services.engine_scaler import EngineScaler
@@ -81,6 +81,26 @@ async def _trash_purge_loop(app: FastAPI) -> None:
         except Exception:
             _log.warning("trash purge failed", exc_info=True)
         await asyncio.sleep(TRASH_PURGE_INTERVAL_S)
+
+
+async def _remove_saved_padded_opus() -> None:
+    try:
+        removed = await asyncio.to_thread(audio_store.remove_saved_padded_opus_sync)
+    except Exception:
+        _log.warning("removing saved padded .opus copies failed", exc_info=True)
+        return
+    if removed and removed[0]:
+        _log.info("removed %d saved padded .opus copies (%.1f MB)", removed[0], removed[1] / 1e6)
+
+
+async def _compact_sidecars() -> None:
+    try:
+        done = await asyncio.to_thread(audio_store.compact_sidecars_sync)
+    except Exception:
+        _log.warning("compacting word-timing sidecars failed", exc_info=True)
+        return
+    if done and done[0]:
+        _log.info("compacted %d word-timing files: %.1f MB -> %.1f MB", done[0], done[1] / 1e6, done[2] / 1e6)
 
 
 @asynccontextmanager
@@ -176,8 +196,10 @@ async def lifespan(app: FastAPI):
         _log.info("re-queued %d interrupted extraction(s) from the previous run", requeued)
 
     app.state.library_sync_task = None
-    settings_cur = await app.state.db.execute("SELECT library_folder_path FROM settings WHERE id = 1")
+    settings_cur = await app.state.db.execute("SELECT library_folder_path, opus_bitrate_kbps FROM settings WHERE id = 1")
     settings_row = await settings_cur.fetchone()
+    if settings_row:
+        audio_store.set_opus_bitrate_kbps(settings_row["opus_bitrate_kbps"])
     if settings_row and settings_row["library_folder_path"]:
         app.state.library_sync_task = asyncio.create_task(_run_startup_library_sync(app))
 
@@ -209,6 +231,14 @@ async def lifespan(app: FastAPI):
     except Exception:
         _log.warning("stream audio purge at startup failed", exc_info=True)
     app.state.audio_cleanup_task = asyncio.create_task(audio_retention.cleanup_loop(app))
+    # One-off: padded Ogg/Opus copies are made per request now; delete the
+    # ones earlier versions saved (see audio_store.remove_saved_padded_opus_sync).
+    # Same for the word-timing sidecars: rewrite old ones in the compact
+    # format (audio_store.compact_sidecars_sync).
+    for one_off in (_remove_saved_padded_opus(), _compact_sidecars()):
+        task = asyncio.create_task(one_off)
+        app.state.background_tasks.add(task)
+        task.add_done_callback(app.state.background_tasks.discard)
     app.state.body_start_task = asyncio.create_task(body_start.run_backfill(app))
 
     try:

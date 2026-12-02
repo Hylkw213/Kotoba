@@ -175,15 +175,19 @@ async def test_webm_produced_on_first_request_and_cached_on_second(client, monke
 
 
 @pytest.mark.parametrize("ext", ["webm", "opus"])
-async def test_padded_duration_is_original_plus_pause(client, ext):
+async def test_padded_duration_is_original_plus_pause(client, ext, tmp_path):
     await _ready(client, duration_s=2.5)
 
     r = await client.get(_url(ext))
     assert r.status_code == 200
+    served = tmp_path / f"served.{ext}"
+    served.write_bytes(r.content)
+    # Padded Ogg/Opus is made per request, not saved (WebM is, a re-encode).
+    assert _pad_path(ext, 350).exists() == (ext == "webm")
 
     opath = audio_store.opus_path(DOC_ID, "kokoro", "af_heart", 1.0, CHUNK["id"])
     original = float(_ffprobe_json(opath)["format"]["duration"])
-    probe = _ffprobe_json(_pad_path(ext, 350))
+    probe = _ffprobe_json(served)
     assert probe["streams"][0]["codec_name"] == "opus"
     # Opus frame rounding + container duration rounding stay within ~30 ms.
     assert float(probe["format"]["duration"]) == pytest.approx(original + 0.35, abs=0.03)

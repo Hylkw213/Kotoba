@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kotoba_companion/protocol/download_api.dart';
 import 'package:kotoba_companion/protocol/kotoba_api.dart';
 import 'package:kotoba_companion/protocol/models.dart';
 import 'package:kotoba_companion/protocol/reverse_pool.dart';
@@ -300,6 +301,59 @@ void main() {
         desk.maxConcurrentRequests,
         lessThanOrEqualTo(ReversePool.maxClientConnections),
       );
+    },
+    skip: hasSsl ? false : opensslSkip,
+    timeout: const Timeout(Duration(seconds: 30)),
+  );
+
+  test(
+    'a destroyed leased socket stops counting as leased',
+    () async {
+      // HttpClient-destroyed sockets don't always complete `done`; a stress
+      // run showed 20 "leased" with 8 real connections.
+      final pool = ReversePool(fingerprint: cert.fingerprint, ports: const [0]);
+      addTearDown(pool.close);
+      await pool.start();
+      await desk.dial(pool.port!);
+      await pool.whenAvailable(const Duration(seconds: 2));
+      final s = await pool.take();
+      expect(pool.leasedCount, 1);
+      s.destroy();
+      expect(pool.leasedCount, 0);
+    },
+    skip: hasSsl ? false : opensslSkip,
+  );
+
+  test(
+    'synthesis/all shares the client: no socket beyond its 6',
+    () async {
+      // It used a client of its own, which needed a socket the desktop no
+      // longer had with many books starting at once: each waited 10 s,
+      // failed, and the app took the desktop for gone.
+      final pool = ReversePool(
+        fingerprint: cert.fingerprint,
+        ports: const [0],
+        takeTimeout: const Duration(seconds: 2),
+      );
+      addTearDown(pool.close);
+      await pool.start();
+      desk
+        ..maxSockets = ReversePool.maxClientConnections
+        ..docsDelay = const Duration(milliseconds: 300);
+      await desk.keepDialing(pool.port!, n: 2);
+      await pool.whenAvailable(const Duration(seconds: 2));
+      final api = KotobaApi(
+        pool: pool,
+        credentials: const Credentials('dev1', 'sekret'),
+      );
+      addTearDown(api.close);
+      final d = KotobaDownloadApi(api);
+      final results = await Future.wait([
+        for (var i = 0; i < 12; i++) api.listDocs(),
+        for (var i = 0; i < 4; i++) d.synthesizeAll('d1'),
+      ]);
+      expect(results.skip(12), everyElement(true));
+      expect(desk.synthesizeAllBodies, everyElement(''));
     },
     skip: hasSsl ? false : opensslSkip,
     timeout: const Timeout(Duration(seconds: 30)),

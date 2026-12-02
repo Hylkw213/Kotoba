@@ -10,17 +10,24 @@ Layout (per the plan's Storage section)::
     data/docs/<doc_id>/audio/<engine_id>/<voice_id>/<speed>/<chunk_id>.pad<ms>.opus  (on demand)
 
 `speed` is the string produced by `speed_key()` (e.g. ``"1.0"``, ``"1.5"``).
-The `.pad<ms>.webm` / `.pad<ms>.opus` files are what continuous playback
-(desktop MediaSource, phone) is served: the chunk's audio with `<ms>` of
-trailing silence (`chunk_pause.tail_pause_ms`) -- `.opus` by appending
-pre-encoded silence packets to the chunk's own Ogg stream (`ogg_opus`, no
-re-encode), `.webm` by an ffmpeg re-encode -- produced by
-`ensure_padded()` on first request and cached beside it from then on. The pad
-is in the name so a changed gap/constant can never serve stale padding.
+Continuous playback (desktop MediaSource, phone) is served the chunk's
+audio with trailing silence (`chunk_pause.tail_pause_ms`). Padded Ogg/Opus
+is made per request by appending pre-encoded silence packets to the
+chunk's own Ogg stream (`ogg_opus`, no re-encode; `padded_opus_bytes`) and
+is NOT saved: it would be a full second copy of the part for a few silent
+packets. Only what needs an ffmpeg re-encode is cached beside the chunk,
+by `ensure_padded()`: `.pad<ms>.webm` always, `.pad<ms>.opus` only when
+the fast path can't handle a stream. The pad is in the name so a changed
+gap/constant can never serve stale padding.
 `.opus` remains the file every engine actually writes and what `export.py`
 reads; the word-timing `.json` is never padded.
-The sidecar JSON is the exact shape `GET .../audio/{chunk_id}.json` returns
-(see the pinned M3 API contract) plus the internal `text_hash`, so a stale
+The sidecar JSON, once expanded (`unpack_sidecar`), is the exact shape
+`GET .../audio/{chunk_id}.json` returns (see the pinned M3 API contract) plus
+the internal `text_hash`. On disk it is compact (`pack_sidecar`, `"v": 2`):
+each word a `[char_start, char_end, s_ms, e_ms, w]` list, no spaces -- a
+quarter of the old size, which on a compressing filesystem (btrfs zstd) also
+lets most fit inline in the metadata instead of taking a 4 KB block each.
+Files written by older versions (`v` absent) still read as is. A stale
 cache (source re-extracted, chunk text/hash changed) can be detected without
 touching the DB: `status()` checks `text_hash` against the chunk's current
 hash and deletes+reports "pending" on a mismatch.
@@ -45,13 +52,18 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import copy
 import datetime
 import io
 import json
 import logging
 import os
+import shutil
+import threading
+import time
 import uuid
 import wave
+from collections import OrderedDict
 from pathlib import Path
 from collections.abc import Iterable
 from typing import Any, Literal
@@ -63,6 +75,24 @@ from app.services import chunk_store, ogg_opus, shutdown
 from app.engine_schemas import SynthesizeResponse
 
 _log = logging.getLogger(__name__)
+
+# The Opus bitrate new audio is encoded at: the global
+# `settings.opus_bitrate_kbps` (Settings > "Audio quality"), set at startup
+# and on every change (`set_opus_bitrate_kbps`). None (before startup
+# loaded it, e.g. a bare unit test) falls back to `OPUS_BITRATE` / 24k.
+# Only NEW audio uses it: existing parts keep whatever they were made at,
+# and a book can mix bitrates (Opus packets are self-describing, and
+# `ogg_opus.pad` counts samples per packet).
+_opus_bitrate: str | None = None
+
+
+def set_opus_bitrate_kbps(kbps: int) -> None:
+    global _opus_bitrate
+    _opus_bitrate = f"{int(kbps)}k"
+
+
+def current_opus_bitrate() -> str:
+    return _opus_bitrate or get_opus_bitrate()
 
 FileStatus = Literal["ready", "pending"]
 ChunkAudioStatus = Literal["pending", "synthesizing", "ready", "failed", "degraded"]
@@ -186,7 +216,7 @@ async def _run_ffmpeg(args: list[str], input_bytes: bytes) -> bytes:
 
 
 async def encode_wav_to_opus(wav_bytes: bytes, bitrate: str | None = None) -> bytes:
-    bitrate = bitrate or get_opus_bitrate()
+    bitrate = bitrate or current_opus_bitrate()
     return await _run_ffmpeg(
         [
             "-i", "pipe:0",
@@ -223,7 +253,7 @@ async def pad_opus_to_file(opus_bytes: bytes, out_path: Path, pad_ms: int, conta
         "-i", "pipe:0",
         "-af", f"apad=pad_dur={pad_ms / 1000:.3f}",
         "-c:a", "libopus",
-        "-b:a", get_opus_bitrate(),
+        "-b:a", current_opus_bitrate(),
         "-ac", "1",
         "-ar", "24000",
         "-f", container,
@@ -274,18 +304,6 @@ async def _silence_for(bitrate: str) -> list[bytes]:
         packets = ogg_opus.silence_packets_from(out)
         _silence_packets[bitrate] = packets
         return packets
-
-
-async def _pad_ogg_fast(opus_bytes: bytes, pad_ms: int) -> bytes | None:
-    """`opus_bytes` with `pad_ms` of silence appended without re-encoding
-    (`ogg_opus.pad`), or None when that can't be done (unexpected stream,
-    no ffmpeg for the one-off silence encode) so the caller re-encodes."""
-    try:
-        silence = await _silence_for(get_opus_bitrate())
-        return ogg_opus.pad(opus_bytes, pad_ms, silence)
-    except (ValueError, RuntimeError, OSError):
-        _log.warning("fast Ogg/Opus padding failed; re-encoding with ffmpeg", exc_info=True)
-        return None
 
 
 # -- silent chunks ---------------------------------------------------------
@@ -377,7 +395,7 @@ async def write(
     tmp_opath = opath.with_suffix(".opus.tmp")
     tmp_jpath = jpath.with_suffix(".json.tmp")
     tmp_opath.write_bytes(opus_bytes)
-    tmp_jpath.write_text(json.dumps(sidecar), encoding="utf-8")
+    tmp_jpath.write_text(pack_sidecar(sidecar), encoding="utf-8")
     # Drop the stale padded files of the previous `.opus` before swapping
     # in the new one (ensure_padded regenerates them lazily).
     _unlink_derived(opath)
@@ -391,13 +409,19 @@ async def write(
 # document is mostly `ready` -- `synthesis_summary`/`readiness_map` re-check
 # every chunk on every poll) skips the open()+json.loads() and only pays for
 # the stat that produced the cache key. Holds only the two fields `status()`
-# actually needs (`text_hash`, `derived_from`), not the full sidecar (which
-# can carry a whole chunk's word-timing list) -- bounded by clearing outright
-# past `_SIDECAR_FIELD_CACHE_MAX` entries rather than tracking real LRU
-# order, since a document's ready-chunk count (the cache's natural size) is
-# itself bounded and a full clear just costs one cold pass after growth.
-_SIDECAR_FIELD_CACHE: dict[tuple[str, int, int], dict[str, Any]] = {}
+# actually needs (`text_hash`, `derived_from`), as a tuple, not the full
+# sidecar (which can carry a whole chunk's word-timing list).
+#
+# Bounded least-recently-used, not by clearing outright when full: a
+# library can hold more ready chunks than the cap (a stress test had 338k),
+# and the phone downloading every book walks through all of them. A full
+# clear then threw away the books being downloaded right now too, every
+# `/audio/durations` became a cold pass re-reading every sidecar (11.8 s for
+# an 11k-chunk book), and the clears came round again and again. Workers
+# call this from threads (`asyncio.to_thread`), hence the lock.
+_SIDECAR_FIELD_CACHE: OrderedDict[tuple[str, int, int], tuple[Any, Any]] = OrderedDict()
 _SIDECAR_FIELD_CACHE_MAX = 200_000
+_SIDECAR_FIELD_LOCK = threading.Lock()
 
 
 def _sidecar_fields(jpath: Path, jstat: os.stat_result) -> dict[str, Any] | None:
@@ -407,18 +431,22 @@ def _sidecar_fields(jpath: Path, jstat: os.stat_result) -> dict[str, Any] | None
     lookup. Returns None on a read/parse error; the caller must treat that
     as "stale, delete the pair" the same way `status()` always has."""
     key = (str(jpath), jstat.st_mtime_ns, jstat.st_size)
-    cached = _SIDECAR_FIELD_CACHE.get(key)
+    with _SIDECAR_FIELD_LOCK:
+        cached = _SIDECAR_FIELD_CACHE.get(key)
+        if cached is not None:
+            _SIDECAR_FIELD_CACHE.move_to_end(key)
     if cached is not None:
-        return cached
+        return {"text_hash": cached[0], "derived_from": cached[1]}
     try:
         sidecar = json.loads(jpath.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError):
         return None
-    fields = {"text_hash": sidecar.get("text_hash"), "derived_from": sidecar.get("derived_from")}
-    if len(_SIDECAR_FIELD_CACHE) >= _SIDECAR_FIELD_CACHE_MAX:
-        _SIDECAR_FIELD_CACHE.clear()
-    _SIDECAR_FIELD_CACHE[key] = fields
-    return fields
+    fields = (sidecar.get("text_hash"), sidecar.get("derived_from"))
+    with _SIDECAR_FIELD_LOCK:
+        _SIDECAR_FIELD_CACHE[key] = fields
+        while len(_SIDECAR_FIELD_CACHE) > _SIDECAR_FIELD_CACHE_MAX:
+            _SIDECAR_FIELD_CACHE.popitem(last=False)
+    return {"text_hash": fields[0], "derived_from": fields[1]}
 
 
 def _chunk_ready(
@@ -518,6 +546,18 @@ def _bulk_file_status(
     every chunk missing from the sidecar cache -- callers with many chunks
     (`synthesis_summary`/`readiness_map`) must run this off the event loop
     (see their own `asyncio.to_thread` use)."""
+    key = (doc_id, engine_id, voice_id, speed_key(speed))
+    sig = tuple((c["id"], c.get("text_hash")) for c in chunks)
+    try:
+        dir_mtime: int | None = os.stat(chunk_audio_dir(doc_id, engine_id, voice_id, speed)).st_mtime_ns
+    except OSError:
+        dir_mtime = None
+    if dir_mtime is not None:
+        with _BULK_STATUS_LOCK:
+            hit = _BULK_STATUS_CACHE.get(key)
+            if hit is not None and hit[0] == dir_mtime and hit[1] == sig:
+                _BULK_STATUS_CACHE.move_to_end(key)
+                return dict(hit[2])
     ready_stats, derived_index = _list_ready_pairs(doc_id, engine_id, voice_id, speed)
     out: dict[str, FileStatus] = {}
     for chunk in chunks:
@@ -533,7 +573,32 @@ def _bulk_file_status(
             if _chunk_ready(chunk, speed, opath, jpath, jstat, derived_index.pop(chunk_id, ()))
             else "pending"
         )
+    # Only a folder that has been still for a while is remembered: file
+    # times are coarse (a few ms), so a part written in the same tick as
+    # this listing could otherwise leave its folder's mtime unchanged.
+    if dir_mtime is not None and time.time_ns() - dir_mtime > _BULK_STATUS_SETTLED_NS:
+        with _BULK_STATUS_LOCK:
+            _BULK_STATUS_CACHE[key] = (dir_mtime, sig, dict(out))
+            _BULK_STATUS_CACHE.move_to_end(key)
+            while len(_BULK_STATUS_CACHE) > _BULK_STATUS_CACHE_MAX:
+                _BULK_STATUS_CACHE.popitem(last=False)
     return out
+
+
+# `_bulk_file_status` results per (doc, engine, voice, speed), reused while
+# the audio folder's mtime and the chunk list (ids + text hashes) are
+# unchanged. Every change to what is ready goes through the folder: audio
+# is written as temp files renamed into place, and stale pairs are deleted,
+# so the folder's mtime moves. Without it, every "which parts are ready"
+# question listed the folder and checked every part: ~1 s for a long book on
+# a busy desktop, asked by `/audio/durations` (each phone download's look),
+# `/synthesis` and `GET /api/generation` (every queued book, polled every
+# few seconds by the desktop Queue page and the phone's Downloads) -- with
+# all 66 books of a library queued from the phone, 3.5 s per queue read.
+_BULK_STATUS_CACHE: OrderedDict[tuple[str, str, str, str], tuple[int, tuple, dict[str, FileStatus]]] = OrderedDict()
+_BULK_STATUS_CACHE_MAX = 64
+_BULK_STATUS_SETTLED_NS = 2_000_000_000
+_BULK_STATUS_LOCK = threading.Lock()
 
 
 async def file_status_map(
@@ -557,12 +622,12 @@ async def reset_missing_audio(
     completion (which reads these rows) waits for it. Returns the chunk ids
     reset. Rows for chunk ids no longer in `chunks` are left alone."""
     files = await file_status_map(chunks, doc_id, engine_id, voice_id, BASE_SPEED)
-    cur = await db.execute(
+    rows = await db.execute_fetchall(
         "SELECT chunk_id FROM chunk_audio WHERE doc_id=? AND engine_id=? AND voice_id=? AND speed=? "
         "AND status IN ('ready','degraded')",
         (doc_id, engine_id, voice_id, BASE_SPEED),
     )
-    stale = [r["chunk_id"] for r in await cur.fetchall() if files.get(r["chunk_id"]) == "pending"]
+    stale = [r["chunk_id"] for r in rows if files.get(r["chunk_id"]) == "pending"]
     if stale:
         await db.executemany(
             "UPDATE chunk_audio SET status='pending', attempts=0, error=NULL "
@@ -573,21 +638,142 @@ async def reset_missing_audio(
     return stale
 
 
+# -- sidecar format ---------------------------------------------------------
+
+SIDECAR_VERSION = 2
+_WORD_KEYS = frozenset(("char_start", "char_end", "s", "e", "w"))
+
+
+def _packable_word(w: Any) -> bool:
+    return (
+        isinstance(w, dict) and w.keys() == _WORD_KEYS
+        and isinstance(w["s"], (int, float)) and isinstance(w["e"], (int, float))
+    )
+
+
+def pack_sidecar(sidecar: dict[str, Any]) -> str:
+    """The on-disk text of `sidecar` (expanded shape): words as
+    `[char_start, char_end, s_ms, e_ms, w]`, times in whole milliseconds,
+    no whitespace. A word list of any other shape is kept as it is."""
+    out = dict(sidecar)
+    words = out.get("words")
+    if isinstance(words, list) and all(_packable_word(w) for w in words):
+        out["words"] = [
+            [w["char_start"], w["char_end"], round(w["s"] * 1000), round(w["e"] * 1000), w["w"]] for w in words
+        ]
+        out["v"] = SIDECAR_VERSION
+    else:
+        out.pop("v", None)
+    if isinstance(out.get("duration_s"), float):
+        out["duration_s"] = round(out["duration_s"], 4)
+    meta = out.get("meta")
+    if isinstance(meta, dict) and isinstance(meta.get("gen_time_s"), float):
+        out["meta"] = {**meta, "gen_time_s": round(meta["gen_time_s"], 3)}
+    return json.dumps(out, separators=(",", ":"), ensure_ascii=False)
+
+
+def unpack_sidecar(data: dict[str, Any]) -> dict[str, Any]:
+    """The expanded shape (words as `{char_start, char_end, s, e, w}`) of a
+    parsed sidecar in either on-disk format."""
+    if data.get("v") != SIDECAR_VERSION:
+        return data
+    out = {k: v for k, v in data.items() if k != "v"}
+    out["words"] = [
+        {"char_start": cs, "char_end": ce, "s": s / 1000, "e": e / 1000, "w": w}
+        for cs, ce, s, e, w in data.get("words") or []
+    ]
+    return out
+
+
+def load_sidecar(jpath: Path) -> dict[str, Any]:
+    """`jpath` read and expanded. Raises OSError / ValueError."""
+    return unpack_sidecar(json.loads(jpath.read_text(encoding="utf-8")))
+
+
 def read_sidecar(doc_id: str, engine_id: str, voice_id: str, speed: float, chunk_id: str) -> dict[str, Any] | None:
     jpath = json_path(doc_id, engine_id, voice_id, speed, chunk_id)
     if not jpath.exists():
         return None
     try:
-        return json.loads(jpath.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
+        return load_sidecar(jpath)
+    except (ValueError, OSError):
         return None
 
 
+_SIDECARS_COMPACTED_MARKER = ".sidecars-v2"
+
+# Taken by everything that deletes chunk audio (`remove_tree`, `_remove_pair`)
+# and, per file, by `compact_sidecars_sync` around its check-then-rename. A
+# rename onto a sidecar path that a delete running at the same moment had
+# just unlinked puts the file back: the book is left with word-timing files
+# and no audio, and the rmtree can't remove the now non-empty directory
+# (`delete_doc_dir` raises). Each holder keeps it briefly: one file, or one
+# tree's rmtree.
+AUDIO_DELETE_LOCK = threading.Lock()
+
+
+def remove_tree(path: Path, ignore_errors: bool = False) -> None:
+    """`shutil.rmtree(path)` under `AUDIO_DELETE_LOCK`. Blocking."""
+    with AUDIO_DELETE_LOCK:
+        shutil.rmtree(path, ignore_errors)
+
+
+def compact_sidecars_sync() -> tuple[int, int, int] | None:
+    """One-off: rewrites every word-timing sidecar older versions wrote in
+    the compact format. Returns `(files, bytes before, bytes after)`, or
+    None if it already ran (marker file) or shutdown interrupted it (it
+    picks up again next start; done files are skipped). Blocking: call off
+    the event loop. A file that changes while being rewritten (the part was
+    re-made) is left as the new one."""
+    docs = get_docs_dir()
+    marker = docs / _SIDECARS_COMPACTED_MARKER
+    if marker.exists() or not docs.is_dir():
+        return None
+    n = before = after = 0
+    for doc in os.scandir(docs):
+        audio = Path(doc.path) / "audio"
+        if not doc.is_dir() or not audio.is_dir():
+            continue
+        for jpath in audio.glob("*/*/*/*.json"):
+            if shutdown.is_shutting_down():
+                return None
+            try:
+                st = jpath.stat()
+                raw = jpath.read_bytes()
+                data = json.loads(raw)
+            except (OSError, ValueError):
+                continue
+            if not isinstance(data, dict) or "v" in data:
+                continue
+            packed = pack_sidecar(data).encode()
+            tmp = jpath.with_name(f"{jpath.name}.{uuid.uuid4().hex}.tmp")
+            # Locked from the tmp write to the rename: a delete then either
+            # finished first (the stat below fails, nothing is put back) or
+            # starts after, and removes the new file like any other.
+            with AUDIO_DELETE_LOCK:
+                try:
+                    tmp.write_bytes(packed)
+                    cur = jpath.stat()
+                    if (cur.st_mtime_ns, cur.st_size, cur.st_ino) != (st.st_mtime_ns, st.st_size, st.st_ino):
+                        continue
+                    tmp.replace(jpath)
+                except OSError:
+                    continue
+                finally:
+                    tmp.unlink(missing_ok=True)
+            n += 1
+            before += len(raw)
+            after += len(packed)
+    marker.touch()
+    return n, before, after
+
+
 def _remove_pair(opath: Path, jpath: Path, derived: Iterable[str] | None = None) -> None:
-    opath.unlink(missing_ok=True)
-    # The lazy padded files derived from this `.opus` are now stale too.
-    _unlink_derived(opath, derived)
-    jpath.unlink(missing_ok=True)
+    with AUDIO_DELETE_LOCK:
+        opath.unlink(missing_ok=True)
+        # The lazy padded files derived from this `.opus` are now stale too.
+        _unlink_derived(opath, derived)
+        jpath.unlink(missing_ok=True)
 
 
 async def ensure_padded(
@@ -607,7 +793,10 @@ async def ensure_padded(
     client's Prefetcher racing ahead, so two ffmpeg runs must not be able
     to interleave writes into the same tmp file) so a concurrent reader can
     never observe a half-written file, and two racing producers each
-    finish with a byte-identical, individually-valid rename."""
+    finish with a byte-identical, individually-valid rename.
+
+    For Ogg/Opus use `padded_opus_bytes` (nothing saved); this is its
+    fallback for a stream the fast path can't pad, and always re-encodes."""
     ppath = padded_path(doc_id, engine_id, voice_id, speed, chunk_id, ext, pad_ms)
     if ppath.exists():
         return ppath
@@ -615,11 +804,7 @@ async def ensure_padded(
     opus_bytes = opath.read_bytes()
     tmp_ppath = ppath.with_name(f"{ppath.name}.{uuid.uuid4().hex}.tmp")
     try:
-        padded = await _pad_ogg_fast(opus_bytes, pad_ms) if ext == "opus" else None
-        if padded is not None:
-            tmp_ppath.write_bytes(padded)
-        else:
-            await pad_opus_to_file(opus_bytes, tmp_ppath, pad_ms, "webm" if ext == "webm" else "ogg")
+        await pad_opus_to_file(opus_bytes, tmp_ppath, pad_ms, "webm" if ext == "webm" else "ogg")
         tmp_ppath.replace(ppath)
     finally:
         tmp_ppath.unlink(missing_ok=True)
@@ -628,11 +813,65 @@ async def ensure_padded(
     return ppath
 
 
+async def padded_opus_bytes(
+    doc_id: str, engine_id: str, voice_id: str, speed: float, chunk_id: str, pad_ms: int,
+) -> bytes:
+    """This chunk's `.opus` with `pad_ms` of trailing silence, as Ogg/Opus
+    bytes: silence packets appended in memory (nothing saved), or -- for a
+    stream that can't be padded that way -- `ensure_padded`'s cached
+    re-encode. Same precondition as `ensure_padded` (chunk `ready`)."""
+    silence = await opus_silence()
+    if silence is not None:
+        padded = await asyncio.to_thread(
+            padded_opus_bytes_sync, doc_id, engine_id, voice_id, speed, chunk_id, pad_ms, silence
+        )
+        if padded is not None:
+            return padded
+    path = await ensure_padded(doc_id, engine_id, voice_id, speed, chunk_id, "opus", pad_ms)
+    return await asyncio.to_thread(path.read_bytes)
+
+
+# Marker (in the docs dir) that `remove_saved_padded_opus_sync` has run.
+_PADDED_OPUS_CLEARED_MARKER = ".padded-opus-cleared"
+
+
+def remove_saved_padded_opus_sync() -> tuple[int, int] | None:
+    """One-off: deletes the `.pad<ms>.opus` copies earlier versions saved
+    for every part played or sent to the phone (a full second copy each;
+    `padded_opus_bytes` makes them in memory now). Returns
+    `(files, bytes)` removed, or None if it already ran (marker file) or
+    was interrupted by shutdown (it runs again next start). Blocking: call
+    off the event loop. Anything still needing one re-creates it."""
+    docs = get_docs_dir()
+    marker = docs / _PADDED_OPUS_CLEARED_MARKER
+    if marker.exists() or not docs.is_dir():
+        return None
+    n = size = 0
+    for doc in os.scandir(docs):
+        if shutdown.is_shutting_down():
+            return None
+        audio = Path(doc.path) / "audio"
+        if not doc.is_dir() or not audio.is_dir():
+            continue
+        for f in audio.glob("*/*/*/*.pad*.opus"):
+            stem = f.name[: -len(".opus")]
+            if not stem[stem.rfind(".pad") + 4 :].isdigit():
+                continue
+            try:
+                size += f.stat().st_size
+                f.unlink()
+                n += 1
+            except FileNotFoundError:
+                pass
+    marker.touch()
+    return n, size
+
+
 async def opus_silence() -> list[bytes] | None:
     """The silence packets `padded_opus_bytes_sync` needs, or None when they
     can't be made (no ffmpeg): callers then use `ensure_padded`."""
     try:
-        return await _silence_for(get_opus_bitrate())
+        return await _silence_for(current_opus_bitrate())
     except (RuntimeError, OSError):
         _log.warning("no Opus silence packets; padding falls back to ffmpeg", exc_info=True)
         return None
@@ -642,11 +881,11 @@ def padded_opus_bytes_sync(
     doc_id: str, engine_id: str, voice_id: str, speed: float, chunk_id: str,
     pad_ms: int, silence: list[bytes],
 ) -> bytes | None:
-    """`ensure_padded(..., "opus", pad_ms)`'s file contents, all in one go
-    and synchronously (call off the event loop): the cached padded file, or
-    -- made and cached here -- the chunk's `.opus` with pre-encoded
-    [silence] appended. None when the stream can't be padded that way (the
-    caller falls back to `ensure_padded`). Same atomic write as there."""
+    """The chunk's `.opus` with pre-encoded [silence] appended, made in
+    memory and synchronously (call off the event loop); nothing is saved.
+    None when the stream can't be padded that way (the caller falls back to
+    `ensure_padded`, which re-encodes and caches that). A re-encoded
+    `.pad<ms>.opus` already cached for this chunk is served as is."""
     ppath = padded_path(doc_id, engine_id, voice_id, speed, chunk_id, "opus", pad_ms)
     try:
         return ppath.read_bytes()
@@ -654,17 +893,9 @@ def padded_opus_bytes_sync(
         pass
     opath = opus_path(doc_id, engine_id, voice_id, speed, chunk_id)
     try:
-        padded = ogg_opus.pad(opath.read_bytes(), pad_ms, silence)
+        return ogg_opus.pad(opath.read_bytes(), pad_ms, silence)
     except ValueError:
         return None
-    tmp_ppath = ppath.with_name(f"{ppath.name}.{uuid.uuid4().hex}.tmp")
-    try:
-        tmp_ppath.write_bytes(padded)
-        tmp_ppath.replace(ppath)
-    finally:
-        tmp_ppath.unlink(missing_ok=True)
-    opath.with_suffix(".webm").unlink(missing_ok=True)
-    return padded
 
 
 # -- chunk_audio table -------------------------------------------------
@@ -758,11 +989,11 @@ async def readiness_map(
     if not engine_id or not voice_id or speed is None:
         return {c["id"]: "pending" for c in chunks}
 
-    cur = await db.execute(
+    rows = await db.execute_fetchall(
         "SELECT chunk_id, status FROM chunk_audio WHERE doc_id=? AND engine_id=? AND voice_id=? AND speed=?",
         (doc_id, engine_id, voice_id, speed),
     )
-    db_status = {r["chunk_id"]: r["status"] for r in await cur.fetchall()}
+    db_status = {r["chunk_id"]: r["status"] for r in rows}
 
     def _compute() -> dict[str, ChunkAudioStatus]:
         file_status = _bulk_file_status(chunks, doc_id, engine_id, voice_id, speed)
@@ -818,12 +1049,35 @@ async def synthesis_summary(
             chap["ready"] += 1
 
     db_status: dict[str, str] = {}
+    cache_key = cache_state = None
     if engine_id and voice_id:
-        cur = await db.execute(
+        # Reused while nothing it is built from changed (see
+        # `_SUMMARY_CACHE`): the book's chunk list, its audio folder, and
+        # how many of its rows are in each state (one grouped query on the
+        # covering index).
+        # `execute_fetchall`, not `execute` + `fetchall`: `execute` already
+        # steps to the first row, and the scheduler's writes to chunk_audio
+        # on this same connection can land before `fetchall` -- a GROUP BY
+        # read across them returned garbage (a NULL status group).
+        rows = await db.execute_fetchall(
+            "SELECT status, COUNT(*) AS n FROM chunk_audio WHERE doc_id=? AND engine_id=? AND voice_id=? AND speed=? "
+            "GROUP BY status",
+            (doc_id, engine_id, voice_id, BASE_SPEED),
+        )
+        db_counts = tuple(sorted((r["status"], r["n"]) for r in rows))
+        files = await asyncio.to_thread(_summary_files_state, doc_id, engine_id, voice_id)
+        if files is not None:
+            cache_key, cache_state = (doc_id, engine_id, voice_id), (files, db_counts)
+            with _SUMMARY_LOCK:
+                hit = _SUMMARY_CACHE.get(cache_key)
+                if hit is not None and hit[0] == cache_state:
+                    _SUMMARY_CACHE.move_to_end(cache_key)
+                    return copy.deepcopy(hit[1])
+        rows = await db.execute_fetchall(
             "SELECT chunk_id, status FROM chunk_audio WHERE doc_id=? AND engine_id=? AND voice_id=? AND speed=?",
             (doc_id, engine_id, voice_id, BASE_SPEED),
         )
-        db_status = {r["chunk_id"]: r["status"] for r in await cur.fetchall()}
+        db_status = {r["chunk_id"]: r["status"] for r in rows}
 
     def _compute() -> dict[str, Any]:
         chunks: list[dict[str, Any]] = []
@@ -853,4 +1107,44 @@ async def synthesis_summary(
 
         return {"counts": counts, "per_chapter": per_chapter, "total": len(chunks)}
 
-    return await asyncio.to_thread(_compute)
+    out = await asyncio.to_thread(_compute)
+    if cache_key is not None:
+        with _SUMMARY_LOCK:
+            _SUMMARY_CACHE[cache_key] = (cache_state, copy.deepcopy(out))
+            _SUMMARY_CACHE.move_to_end(cache_key)
+            while len(_SUMMARY_CACHE) > _SUMMARY_CACHE_MAX:
+                _SUMMARY_CACHE.popitem(last=False)
+    return out
+
+
+def _summary_files_state(doc_id: str, engine_id: str, voice_id: str) -> tuple | None:
+    """What of a book's files a `synthesis_summary` depends on: its
+    `chunks.json` (mtime, size, inode: a re-extraction rewrites it) and its
+    base-speed audio folder's mtime (see `_BULK_STATUS_CACHE` for why that
+    covers every ready/not-ready change). None while the folder changed in
+    the last moments (coarse file times) or there is no chunk list: then
+    the summary is computed afresh and not remembered."""
+    try:
+        st = chunk_store.chunks_path(doc_id).stat()
+    except OSError:
+        return None
+    try:
+        dir_mtime: int | None = os.stat(chunk_audio_dir(doc_id, engine_id, voice_id, BASE_SPEED)).st_mtime_ns
+    except OSError:
+        dir_mtime = None  # no audio yet; making the folder changes this
+    if dir_mtime is not None and time.time_ns() - dir_mtime <= _BULK_STATUS_SETTLED_NS:
+        return None
+    return (st.st_mtime_ns, st.st_size, st.st_ino, dir_mtime)
+
+
+# `synthesis_summary` results per (doc, engine, voice), with the state they
+# were built from (`_summary_files_state` + per-status row counts). The
+# generation queue (`GET /api/generation`, polled every few seconds by the
+# desktop Queue page and the phone's Downloads) summarizes every queued
+# book; with a phone downloading a whole library that was 27 books, more
+# than `chunk_store` keeps parsed (16), so each read re-parsed every book's
+# multi-MB chunks.json: ~3 s per read. A book nobody is synthesizing now
+# costs two stats and one small query.
+_SUMMARY_CACHE: OrderedDict[tuple[str, str, str], tuple[tuple, dict[str, Any]]] = OrderedDict()
+_SUMMARY_CACHE_MAX = 256
+_SUMMARY_LOCK = threading.Lock()

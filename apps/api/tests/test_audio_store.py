@@ -11,7 +11,7 @@ import subprocess
 import pytest
 
 from app.engine_schemas import SynthesizeMeta, SynthesizeResponse
-from app.services import audio_store
+from app.services import audio_store, shutdown
 from tests.fake_engine import make_wav_b64
 
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not on PATH")
@@ -57,7 +57,8 @@ async def test_write_produces_opus_audio_and_sidecar(data_dir):
     assert float(probe["format"]["duration"]) > 0.5
 
     jpath = audio_store.json_path("doc-1", "kokoro", "af_heart", 1.0, chunk["id"])
-    sidecar = json.loads(jpath.read_text())
+    assert json.loads(jpath.read_text())["v"] == 2  # compact on disk
+    sidecar = audio_store.load_sidecar(jpath)
     assert sidecar["chunk_id"] == chunk["id"]
     assert sidecar["engine_id"] == "kokoro"
     assert sidecar["text_hash"] == "hash-a"
@@ -303,3 +304,152 @@ def test_single_status_stale_loop_removes_derived_and_is_fast(data_dir):
     names = {p.name for p in d.iterdir()}
     assert len(names) == 5 * len(ready)
     assert not any(n.startswith(stale[0] + ".") for n in names)
+
+
+async def test_bulk_status_reused_while_the_folder_is_unchanged(data_dir, monkeypatch):
+    """A whole-book readiness check is remembered per audio folder mtime +
+    chunk list, so waiting/finished books cost nothing to poll; any change
+    to the folder or the chunk list computes it afresh, and a folder that
+    just changed (coarse file times) is not remembered at all."""
+    import os
+    import time
+    from collections import OrderedDict
+
+    from app.config import get_docs_dir
+
+    (get_docs_dir() / "doc-bc").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(audio_store, "_BULK_STATUS_CACHE", OrderedDict())
+    synth = _synth_response(1.0)
+
+    async def write(cid: str, h: str) -> None:
+        await audio_store.write(
+            doc_id="doc-bc", chunk_id=cid, engine_id="kokoro", voice_id="v1", speed=1.0,
+            synth=synth, words=[], timing_source="native", text_hash=h,
+        )
+
+    def age_folder() -> None:
+        d = audio_store.chunk_audio_dir("doc-bc", "kokoro", "v1", 1.0)
+        old = time.time() - 10
+        os.utime(d, (old, old))
+
+    await write("c1", "h1")
+    chunks = [{"id": "c1", "text_hash": "h1"}, {"id": "c2", "text_hash": "h2"}]
+    real_list = audio_store._list_ready_pairs
+
+    # Just written: not remembered, a second look lists the folder again.
+    calls = []
+    monkeypatch.setattr(audio_store, "_list_ready_pairs", lambda *a: calls.append(1) or real_list(*a))
+    audio_store._bulk_file_status(chunks, "doc-bc", "kokoro", "v1", 1.0)
+    audio_store._bulk_file_status(chunks, "doc-bc", "kokoro", "v1", 1.0)
+    assert len(calls) == 2
+
+    # Settled: the second look is the remembered answer.
+    age_folder()
+    first = audio_store._bulk_file_status(chunks, "doc-bc", "kokoro", "v1", 1.0)
+    assert first == {"c1": "ready", "c2": "pending"}
+    assert audio_store._bulk_file_status(chunks, "doc-bc", "kokoro", "v1", 1.0) == first
+    assert len(calls) == 3
+
+    # A new part changes the folder: seen at once.
+    await write("c2", "h2")
+    assert audio_store._bulk_file_status(chunks, "doc-bc", "kokoro", "v1", 1.0) == {"c1": "ready", "c2": "ready"}
+    assert len(calls) == 4
+
+    # A changed chunk list (re-extraction: new text hash) is not served from it.
+    age_folder()
+    audio_store._bulk_file_status(chunks, "doc-bc", "kokoro", "v1", 1.0)
+    changed = [{"id": "c1", "text_hash": "h1-new"}, {"id": "c2", "text_hash": "h2"}]
+    assert audio_store._bulk_file_status(changed, "doc-bc", "kokoro", "v1", 1.0) == {"c1": "pending", "c2": "ready"}
+
+
+def test_remove_saved_padded_opus_runs_once_and_keeps_everything_else(data_dir):
+    shutdown.reset()  # an earlier test's app shutdown leaves it set; the one-off would stop at once
+    d = audio_store.chunk_audio_dir("doc-x", "kokoro", "af_heart", 1.0)
+    d.mkdir(parents=True)
+    for name in ("c-0.opus", "c-0.json", "c-0.pad350.opus", "c-0.pad750.webm", "c-1.pad1350.opus"):
+        (d / name).write_bytes(b"12345")
+    assert audio_store.remove_saved_padded_opus_sync() == (2, 10)
+    assert sorted(p.name for p in d.iterdir()) == ["c-0.json", "c-0.opus", "c-0.pad750.webm"]
+    # Ran once: a padded copy made later (re-encode fallback) is left alone.
+    (d / "c-2.pad350.opus").write_bytes(b"x")
+    assert audio_store.remove_saved_padded_opus_sync() is None
+    assert (d / "c-2.pad350.opus").exists()
+
+
+_OLD_SIDECAR = {
+    "chunk_id": "c-0", "engine_id": "kokoro", "voice_id": "af_heart", "speed": 1.0,
+    "duration_s": 1.1293333333333333, "timing_source": "native",
+    "words": [
+        {"char_start": 0, "char_end": 7, "s": 0.015749999999999986, "e": 0.41574999999999995, "w": "PENGUIN"},
+        {"char_start": 8, "char_end": 13, "s": 0.41575, "e": 1.0, "w": "BOOKS"},
+    ],
+    "text_hash": "abc", "degraded": False,
+    "meta": {"seed": None, "gen_time_s": 0.9141631289994621, "retries": 0, "degraded": False},
+}
+
+
+def test_sidecar_packs_to_compact_and_unpacks_to_the_old_shape():
+    packed = audio_store.pack_sidecar(_OLD_SIDECAR)
+    assert len(packed) < len(json.dumps(_OLD_SIDECAR)) * 0.7
+    data = json.loads(packed)
+    assert data["v"] == 2 and data["words"][0] == [0, 7, 16, 416, "PENGUIN"]
+    out = audio_store.unpack_sidecar(data)
+    assert "v" not in out
+    assert out["words"][0] == {"char_start": 0, "char_end": 7, "s": 0.016, "e": 0.416, "w": "PENGUIN"}
+    assert {k: v for k, v in out.items() if k not in ("words", "duration_s", "meta")} == {
+        k: v for k, v in _OLD_SIDECAR.items() if k not in ("words", "duration_s", "meta")
+    }
+    # An old-format file reads unchanged.
+    assert audio_store.unpack_sidecar(_OLD_SIDECAR) is _OLD_SIDECAR
+
+
+def test_sidecar_with_unusual_words_is_kept_verbatim():
+    odd = {**_OLD_SIDECAR, "words": [{"w": "x", "s": None, "e": None, "char_start": 0, "char_end": 1}]}
+    data = json.loads(audio_store.pack_sidecar(odd))
+    assert "v" not in data and data["words"] == odd["words"]
+
+
+def test_compact_sidecars_rewrites_old_files_once(data_dir):
+    shutdown.reset()  # see test_remove_saved_padded_opus_runs_once_and_keeps_everything_else
+    d = audio_store.chunk_audio_dir("doc-x", "kokoro", "af_heart", 1.0)
+    d.mkdir(parents=True)
+    (d / "c-0.json").write_text(json.dumps(_OLD_SIDECAR))
+    (d / "c-1.json").write_text(audio_store.pack_sidecar(_OLD_SIDECAR))  # already compact
+    n, before, after = audio_store.compact_sidecars_sync()
+    assert n == 1 and after < before * 0.7
+    assert json.loads((d / "c-0.json").read_text())["v"] == 2
+    assert audio_store.read_sidecar("doc-x", "kokoro", "af_heart", 1.0, "c-0")["words"][1]["w"] == "BOOKS"
+    assert not [p for p in d.iterdir() if p.suffix == ".tmp"]
+    assert audio_store.compact_sidecars_sync() is None
+
+
+def test_compact_sidecars_never_brings_back_a_deleted_sidecar(data_dir, monkeypatch):
+    # The part is deleted (`_remove_pair`, same lock as `remove_tree`) at
+    # the worst moment: after the compaction checked the file, just before
+    # its rename. Unlocked, the rename put the sidecar back with no audio.
+    import pathlib
+    import threading
+
+    shutdown.reset()
+    d = audio_store.chunk_audio_dir("doc-x", "kokoro", "af_heart", 1.0)
+    d.mkdir(parents=True)
+    opath, jpath = d / "c-0.opus", d / "c-0.json"
+    opath.write_bytes(b"opus")
+    jpath.write_text(json.dumps(_OLD_SIDECAR))
+
+    real_replace = pathlib.Path.replace
+    deleter: list[threading.Thread] = []
+
+    def replace(self, target):
+        if not deleter:
+            t = threading.Thread(target=audio_store._remove_pair, args=(opath, jpath))
+            deleter.append(t)
+            t.start()
+            t.join(0.2)  # unlocked it finishes here, before the rename
+        return real_replace(self, target)
+
+    monkeypatch.setattr(pathlib.Path, "replace", replace)
+    audio_store.compact_sidecars_sync()
+    deleter[0].join()
+    assert not opath.exists() and not jpath.exists()
+    assert not list(d.iterdir())

@@ -174,6 +174,12 @@ function tokenBucket(rate, now = Date.now) {
   };
 }
 
+// A fresh api connection per request (a unix socket: next to free). Node's
+// default agent keeps idle ones for 5 s, the api's uvicorn closes them after
+// 5 s, and a request sent on one just as it closed failed with "read
+// ECONNRESET" (a 502 for the phone; seen in a stress test).
+const API_AGENT = new http.Agent({ keepAlive: false });
+
 function createPhoneServer({ identity, devices, pairing, inbox, exportWatch = null, desktopName, apiSocket, apiToken, emit = () => {}, httpRequest = http.request, timeouts = {} }) {
   const preAuthIdleMs = timeouts.preAuthIdleMs ?? PRE_AUTH_IDLE_MS;
   const streamIdleMs = timeouts.streamIdleMs ?? STREAM_IDLE_MS;
@@ -288,7 +294,7 @@ function createPhoneServer({ identity, devices, pairing, inbox, exportWatch = nu
       else headers["transfer-encoding"] = "chunked";
     }
     let tooBig = false;
-    const upstream = httpRequest({ socketPath: apiSocket, method: req.method, path: url.pathname + url.search, headers });
+    const upstream = httpRequest({ socketPath: apiSocket, method: req.method, path: url.pathname + url.search, headers, agent: API_AGENT });
     upstream.on("error", (err) => {
       if (tooBig) return; // the byte-limit path answers 413
       if (res.headersSent) return res.destroy();

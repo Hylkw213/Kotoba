@@ -24,6 +24,10 @@ enum BookDownloadStatus {
   /// the [TransferSlots] frees up.
   queued,
 
+  /// Has its turn and is getting the book's chunk list, text and pictures
+  /// before parts come (one of the [TransferSlots] is in use meanwhile).
+  settingUp,
+
   /// Everything ready is saved; the computer is still preparing the rest.
   waiting,
 
@@ -56,9 +60,11 @@ class BookDownloader extends ChangeNotifier {
     this.queuedByPhone = false,
     this.onQueuedByPhone,
     this.poll = const Duration(seconds: 4),
+    this.pollMax = const Duration(seconds: 60),
     this.retry = const Duration(seconds: 5),
     this.storageRetry = const Duration(seconds: 30),
-    this.batch = 40,
+    this.batch = 200,
+    this.relook = const Duration(seconds: 15),
     this.concurrency = 2,
     this.slots,
     this.persistEvery = const Duration(seconds: 30),
@@ -85,8 +91,18 @@ class BookDownloader extends ChangeNotifier {
   /// Called when [queuedByPhone] becomes true, so it can be saved.
   final void Function()? onQueuedByPhone;
 
-  /// How often to look for newly finished parts while waiting for the computer.
+  /// How often to look for newly finished parts while waiting for the
+  /// computer: [poll] at first, twice as long after each look that found
+  /// nothing new, up to [pollMax]; back to [poll] once a part comes in.
+  /// Every look asks for the whole book's durations list (seconds of the
+  /// computer's time for a long book), and with every book downloading, ten
+  /// waiting books looking every 4 s kept the computer too busy to send the
+  /// books that had parts ready (a stress test: 60 of 400 requests were
+  /// audio).
   final Duration poll;
+  final Duration pollMax;
+  int _quietLooks = 0;
+  int _savedAtLastLook = -1;
 
   /// How long to wait before trying again after a connection problem.
   final Duration retry;
@@ -94,8 +110,14 @@ class BookDownloader extends ChangeNotifier {
   /// How long to wait before trying again when the phone is full.
   final Duration storageRetry;
 
-  /// Parts fetched before the list is looked at again.
+  /// Parts per request: the most one bundle request (`POST .../audio/bundle`)
+  /// takes. With the desktop's part-by-part routes (older desktops), the
+  /// parts fetched before the list is looked at again.
   final int batch;
+
+  /// With bundles, how long parts already known to be ready keep coming
+  /// before the computer's list is looked at again.
+  final Duration relook;
   final int concurrency;
 
   /// Shared by every book: at most [TransferSlots.max] fetch at once.
@@ -136,7 +158,6 @@ class BookDownloader extends ChangeNotifier {
   int _timeouts = 0; // in a row
   bool _stopped = false;
   bool _discard = false; // being deleted: write nothing more
-  Future<void> _loopDone = Future<void>.value();
   Future<void> _extras = Future<void>.value();
   bool _extrasRunning = false;
   int _persistBusy = 0;
@@ -150,13 +171,51 @@ class BookDownloader extends ChangeNotifier {
   DateTime _persistedAt = DateTime.fromMillisecondsSinceEpoch(0);
   Future<void> _persisting = Future<void>.value();
 
-  /// The book's chunks (null until they were fetched once).
+  /// The book's chunks while it is being fetched; null until they were
+  /// fetched once, and while the book is complete, waiting on the computer
+  /// or paused (see [_letGoOfChunks]).
   BookManifest? get manifest => _manifest;
+
+  /// The book as the player opens it, once its chunks were fetched (kept
+  /// while the chunk list itself is let go of).
+  DocSummary? get doc => _manifest?.toDoc() ?? _lastDoc;
+  DocSummary? _lastDoc;
+
+  /// The book's chunk list: the one in memory while it is being fetched,
+  /// else read from disk.
+  Future<BookManifest?> readManifest() async =>
+      _manifest ?? await store.manifest(docId);
+
+  /// Lets go of the chunk list while the loop doesn't need it: for good once
+  /// the book is complete ([complete], which also drops the saved-part ids),
+  /// and between looks while it waits on the computer or is paused (read
+  /// back from disk by [_chunkList]). Held by every saved book it cost
+  /// ~140 MB with 66 books (357k parts). Call right after a forced
+  /// [_persist], which has taken the list already.
+  void _letGoOfChunks({bool complete = false}) {
+    final m = _manifest;
+    if (m != null) {
+      _lastDoc = m.toDoc();
+      _manifest = null;
+    }
+    if (complete) _saved = null;
+  }
+
+  /// The chunk list again after [_letGoOfChunks] (once its last write is
+  /// done), so a look carries on from what is saved.
+  Future<BookManifest?> _chunkList() async {
+    if (_manifest == null && _lastDoc != null) {
+      await _persisting;
+      _manifest ??= await store.manifest(docId);
+    }
+    return _manifest;
+  }
 
   bool get isActive =>
       status == BookDownloadStatus.starting ||
       status == BookDownloadStatus.transferring ||
       status == BookDownloadStatus.queued ||
+      status == BookDownloadStatus.settingUp ||
       status == BookDownloadStatus.waiting ||
       status == BookDownloadStatus.storageFull;
 
@@ -203,7 +262,7 @@ class BookDownloader extends ChangeNotifier {
     if (_running || _stopped) return;
     _paused = false;
     _running = true;
-    _loopDone = _loop();
+    unawaited(_loop());
   }
 
   /// Comes up paused after an app restart: what an earlier run saved is read
@@ -216,6 +275,9 @@ class BookDownloader extends ChangeNotifier {
   }
 
   void pause() {
+    // A complete book has nothing to pause (and has let go of its chunk
+    // list: running its loop again would start it over).
+    if (isComplete) return;
     _paused = true;
     slots?.release(this);
     _setStatus(BookDownloadStatus.paused);
@@ -226,6 +288,7 @@ class BookDownloader extends ChangeNotifier {
   void resume() {
     if (_stopped) return;
     _paused = false;
+    _quietLooks = 0;
     if (_running) {
       _wakeUp();
     } else {
@@ -236,6 +299,7 @@ class BookDownloader extends ChangeNotifier {
   /// The connection changed: look again now.
   void connectionChanged() {
     _kicked = false;
+    _quietLooks = 0;
     _bundles = null; // maybe a different (newer) desktop now
     _lastPrioKey = '';
     _wakeUp();
@@ -280,10 +344,16 @@ class BookDownloader extends ChangeNotifier {
   }
 
   /// Stops the download for good and returns once nothing of it can touch
-  /// the disk any more: the loop has ended, parts being fetched were saved
-  /// or dropped, and pending book.json writes are done. With [discard] (the
-  /// book is about to be deleted) nothing more is written at all, so the
-  /// deletion can't be undone by a late write.
+  /// the disk any more: every write goes through [_write], which refuses
+  /// once stopped, so only the writes already under way (and pending
+  /// book.json writes) are waited for. With [discard] (the book is about to
+  /// be deleted) nothing more is written at all, so the deletion can't be
+  /// undone by a late write.
+  ///
+  /// Requests still out to the computer are not waited for: the loop
+  /// notices it was stopped when they return, and writes nothing. Waiting
+  /// for them (a book setting up fetches its text and pictures one by one)
+  /// made one "Delete download" take a minute on a busy computer.
   Future<void> stop({bool discard = false}) async {
     if (discard) _discard = true;
     final first = !_stopped;
@@ -291,11 +361,29 @@ class BookDownloader extends ChangeNotifier {
     slots?.release(this);
     _wakeUp();
     if (first && !discard) unawaited(_persist(force: true));
-    // Only what is still running is waited for (an already finished future
-    // made in another zone would wait for that zone's next turn).
-    if (_running) await _loopDone;
-    if (_extrasRunning) await _extras;
+    while (_writes > 0) {
+      await (_writesIdle ??= Completer<void>()).future;
+    }
     if (_persistBusy > 0) await _persisting;
+  }
+
+  int _writes = 0;
+  Completer<void>? _writesIdle;
+
+  /// Runs a disk write of this book, unless the download was stopped (then
+  /// null); [stop] waits for the ones under way.
+  Future<T?> _write<T>(Future<T> Function() f) async {
+    if (_stopped) return null;
+    _writes++;
+    try {
+      return await f();
+    } finally {
+      if (--_writes == 0) {
+        final w = _writesIdle;
+        _writesIdle = null;
+        if (w != null && !w.isCompleted) w.complete();
+      }
+    }
   }
 
   @override
@@ -311,6 +399,8 @@ class BookDownloader extends ChangeNotifier {
         if (_paused) {
           slots?.release(this);
           _setStatus(BookDownloadStatus.paused);
+          unawaited(_persist(force: true));
+          _letGoOfChunks(); // nothing of this book is in flight now
           await _sleep(const Duration(hours: 1));
           continue;
         }
@@ -326,7 +416,7 @@ class BookDownloader extends ChangeNotifier {
           _timeouts = 0;
           if (status == BookDownloadStatus.complete) break;
           error = null;
-          if (!again) await _sleep(poll);
+          if (!again) await _sleep(_nextPoll());
         } catch (e) {
           slots?.release(this);
           if (_stopped) break;
@@ -369,6 +459,18 @@ class BookDownloader extends ChangeNotifier {
     }
   }
 
+  Duration _nextPoll() {
+    final saved = progress.saved;
+    if (saved != _savedAtLastLook) {
+      _savedAtLastLook = saved;
+      _quietLooks = 0;
+    } else if (_quietLooks < 16) {
+      _quietLooks++;
+    }
+    final d = poll * (1 << _quietLooks);
+    return d < pollMax ? d : pollMax;
+  }
+
   /// Writes book.json and the byte-total cache when something changed and
   /// [persistEvery] has passed since the last write (or [force]).
   Future<void> _persist({bool force = false}) {
@@ -406,15 +508,16 @@ class BookDownloader extends ChangeNotifier {
         await File(store.bookTextPath(docId)).exists() &&
         await File(store.textChunksPath(docId)).exists();
     if (await _restoreFinished()) return;
-    await store.deleteStaleTemps(docId);
+    await _write(() => store.deleteStaleTemps(docId));
     _saved = await store.savedIds(docId);
     final m = _manifest;
     var bytes = await store.cachedSize(docId, _saved!.length);
     if (bytes == null) {
       bytes = await store.sizeBytes(docId);
-      if (m != null && !_stopped) {
+      if (m != null) {
+        final b = bytes;
         try {
-          await store.writeSizeCache(docId, bytes, _saved!.length);
+          await _write(() => store.writeSizeCache(docId, b, _saved!.length));
         } catch (_) {}
       }
     }
@@ -422,7 +525,12 @@ class BookDownloader extends ChangeNotifier {
     if (m != null) {
       _recount(m, const {});
       final done = progress.total > 0 && progress.saved >= progress.total;
-      if (done) _setStatus(BookDownloadStatus.complete);
+      if (done) {
+        _setStatus(BookDownloadStatus.complete);
+        _letGoOfChunks(complete: true);
+      } else if (_paused) {
+        _letGoOfChunks();
+      }
     }
     _notify();
   }
@@ -447,6 +555,7 @@ class BookDownloader extends ChangeNotifier {
       avgChunkBytes: (cache.bytes / total).round(),
     );
     _setStatus(BookDownloadStatus.complete);
+    _letGoOfChunks(complete: true);
     _notify();
     return true;
   }
@@ -501,9 +610,13 @@ class BookDownloader extends ChangeNotifier {
     // Setting a book up (its chunk list, text and pictures, MBs for a big
     // book) takes a turn like fetching parts does: 17 books starting at
     // once used to clog every connection before any part came through.
+    await _chunkList();
+    if (_stopped) return false;
     if (_manifest == null || _manifest!.chunks.isEmpty || !_extrasDone) {
       final go = await _takeTurn();
       if (go != true) return go == null;
+      // Not "Queued" any more: it holds a turn.
+      _setStatus(BookDownloadStatus.settingUp);
     }
     var m = _manifest;
     DocSummary? doc;
@@ -604,6 +717,8 @@ class BookDownloader extends ChangeNotifier {
         }
       } catch (_) {}
       _setStatus(BookDownloadStatus.waiting);
+      unawaited(_persist(force: true));
+      _letGoOfChunks();
       _notify();
       return false;
     }
@@ -616,16 +731,33 @@ class BookDownloader extends ChangeNotifier {
     if (status != BookDownloadStatus.storageFull) {
       _setStatus(BookDownloadStatus.transferring);
     }
-    final part = todo.take(batch).toList();
+    var part = todo.take(batch).toList();
     if (_bundles != false) {
-      if (await _fetchBundled(a, book, part, ready)) {
+      // Everything already known to be ready goes in back-to-back
+      // requests; the computer's list is only looked at again once they
+      // are in, or after [relook] (the listener may have moved, more parts
+      // may be ready). Looking again before every request (its durations
+      // list is a whole-book request of its own) cost as much as the
+      // transfer itself.
+      final lookedAt = _now();
+      var at = 0;
+      while (true) {
+        if (!await _fetchBundled(a, book, part, ready)) {
+          if (at == 0) {
+            _bundles = false; // an older desktop: part by part from now on
+            break;
+          }
+          return true; // look again
+        }
         _bundles = true;
+        at += part.length;
         await _persist(force: _paused || _stopped);
         _recount(book, ready);
         _notify();
-        return true;
+        if (_stopped || _paused || at >= todo.length) return true;
+        if (_now().difference(lookedAt) >= relook) return true;
+        part = todo.skip(at).take(batch).toList();
       }
-      _bundles = false; // an older desktop: part by part from now on
     }
     var next = 0;
     final failedHere = <Object>[];
@@ -725,7 +857,7 @@ class BookDownloader extends ChangeNotifier {
     }
     _chunksChanged = false;
     _manifest = m;
-    await store.writeManifest(m);
+    await _write(() => store.writeManifest(m));
     return m;
   }
 
@@ -771,11 +903,9 @@ class BookDownloader extends ChangeNotifier {
 
   bool _finish() {
     if (progress.saved >= progress.total || progress.preparing == 0) {
-      unawaited(_persist(force: true)); // takes the part count first
-      // A finished book needs no per-part bookkeeping any more (thousands
-      // of ids for a long book); the chunk list stays for its timeline.
-      _saved = null;
+      unawaited(_persist(force: true)); // takes the book and count first
       _setStatus(BookDownloadStatus.complete);
+      _letGoOfChunks(complete: true);
       return true;
     }
     return false;
@@ -786,9 +916,9 @@ class BookDownloader extends ChangeNotifier {
   bool? _bundles;
 
   /// Fetches [part] in one request and saves each part the moment its
-  /// bytes are in, while the rest are still arriving (a part's save, two
-  /// synced files, takes about as long as its transfer, so doing them one
-  /// after the other halved the speed). False when the desktop has no
+  /// bytes are in, while the rest are still arriving (a part's save waits
+  /// on a disk sync, so one after the other they halved the speed; run
+  /// together the syncs overlap). False when the desktop has no
   /// bundle route.
   Future<bool> _fetchBundled(
     DownloadApi a,
@@ -856,13 +986,16 @@ class BookDownloader extends ChangeNotifier {
     List<ChunkWord>? words,
   ) async {
     if (_stopped || !identical(m, _manifest)) return;
-    final n = await store.saveChunk(
-      docId,
-      c.id,
-      opus: audio,
-      durationS: m.durations[c.id],
-      words: words,
+    final n = await _write(
+      () => store.saveChunk(
+        docId,
+        c.id,
+        opus: audio,
+        durationS: m.durations[c.id],
+        words: words,
+      ),
     );
+    if (n == null) return; // stopped meanwhile
     _saved!.add(c.id);
     _dirty = true;
     if (status == BookDownloadStatus.storageFull) {
@@ -891,19 +1024,27 @@ class BookDownloader extends ChangeNotifier {
     _extrasRunning = true;
     try {
       final text = await a.getTextChunks(docId);
-      if (_stopped) return;
-      await writeTextSidecar(store.textChunksPath(docId), text);
+      await _write(() => writeTextSidecar(store.textChunksPath(docId), text));
       final b = await a.getBookText(docId);
       if (_stopped) return;
       if (!b.isEmpty) {
         final f = File(store.bookTextPath(docId));
-        await f.parent.create(recursive: true);
-        await f.writeAsString(jsonEncode(b.toJson()));
+        await _write(() async {
+          await f.parent.create(recursive: true);
+          await f.writeAsString(jsonEncode(b.toJson()));
+        });
       }
-      await saveBookImages(a, store, docId, b.images, stopped: () => _stopped);
+      await saveBookImages(
+        a,
+        store,
+        docId,
+        b.images,
+        stopped: () => _stopped,
+        write: _write,
+      );
       final cover = await a.cover(docId);
-      if (_stopped) return;
-      if (cover != null) await saveCover?.call(cover);
+      final save = saveCover;
+      if (cover != null && save != null) await _write(() => save(cover));
     } catch (_) {
       _extrasDone = false; // try again next cycle
     } finally {
@@ -922,6 +1063,7 @@ Future<void> saveBookImages(
   String docId,
   List<BookImage> images, {
   bool Function()? stopped,
+  Future<void> Function(Future<void> Function() f)? write,
 }) async {
   Object? failed;
   for (final i in images) {
@@ -930,7 +1072,10 @@ Future<void> saveBookImages(
     try {
       final bytes = await a.docImage(docId, i.name);
       if (stopped?.call() ?? false) return;
-      if (bytes != null) await store.saveImage(docId, i.name, bytes);
+      if (bytes != null) {
+        Future<void> save() => store.saveImage(docId, i.name, bytes);
+        await (write == null ? save() : write(save));
+      }
     } catch (e) {
       failed = e;
     }

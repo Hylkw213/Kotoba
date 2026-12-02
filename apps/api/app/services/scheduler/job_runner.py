@@ -87,10 +87,9 @@ async def reclassify_stale_degraded_chunks(db: aiosqlite.Connection) -> int:
     query plus one cached `chunks.json` read per affected document, no
     re-synthesis. Called once from `app.main`'s lifespan before the
     scheduler starts. Returns the number of rows flipped."""
-    cur = await db.execute(
+    rows = await db.execute_fetchall(
         "SELECT doc_id, chunk_id, engine_id, voice_id, speed FROM chunk_audio WHERE status = 'degraded'"
     )
-    rows = await cur.fetchall()
     if not rows:
         return 0
 

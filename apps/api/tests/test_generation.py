@@ -227,6 +227,40 @@ async def test_dequeue_renormalizes_remaining_positions(client):
     assert row["queue_position"] is None
 
 
+async def test_concurrent_dequeues_all_stick(client):
+    """The phone deleting many downloads sends their dequeues together.
+    Each read the queue, awaited, then rewrote positions from what it had
+    read, so a later one gave a queue_position back to a book an earlier
+    one had just removed (5 of 27 stayed queued in a stress test)."""
+    from app.services import generation
+
+    db = client.app.state.db
+    ids = [f"doc-c{i}" for i in range(12)]
+    for doc_id in ids:
+        await _seed_doc(db, doc_id)
+        await generation.enqueue(client.app, doc_id)
+
+    await asyncio.gather(*(generation.dequeue(client.app, d) for d in ids))
+
+    cur = await db.execute("SELECT id FROM documents WHERE queue_position IS NOT NULL")
+    assert [r["id"] for r in await cur.fetchall()] == []
+
+
+async def test_concurrent_enqueues_keep_a_dense_order(client):
+    from app.services import generation
+
+    db = client.app.state.db
+    ids = [f"doc-e{i}" for i in range(12)]
+    for doc_id in ids:
+        await _seed_doc(db, doc_id)
+    await asyncio.gather(*(generation.enqueue(client.app, d) for d in ids))
+
+    cur = await db.execute(
+        "SELECT queue_position FROM documents WHERE queue_position IS NOT NULL ORDER BY queue_position"
+    )
+    assert [r["queue_position"] for r in await cur.fetchall()] == list(range(12))
+
+
 async def test_dequeue_unknown_doc_404(client):
     r = await client.delete("/api/generation/queue/nope")
     assert r.status_code == 404
@@ -804,3 +838,51 @@ async def test_stuck_listener_publishes_queue_when_last_part_fails(client):
     sched.add_stuck_listener(cb)
     await sched._notify_doc_stuck_if_settled("a", "kokoro", "af_heart")
     assert seen == ["a"]
+
+
+async def test_summary_reused_while_book_unchanged(client, monkeypatch):
+    """`synthesis_summary` (one per queued book on every queue read) is
+    remembered while the book's chunk list, audio folder and per-state row
+    counts are unchanged, and computed afresh when any of them changes."""
+    import os
+    import time
+    from collections import OrderedDict
+
+    monkeypatch.setattr(audio_store, "_SUMMARY_CACHE", OrderedDict())
+    db = client.app.state.db
+    await _seed_doc(db, "doc-sum", n_chunks=4)
+    await _mark_ready(db, "doc-sum", "chunk-00000")
+
+    def age_folder() -> None:
+        d = audio_store.chunk_audio_dir("doc-sum", "kokoro", "af_heart", 1.0)
+        old = time.time() - 10
+        os.utime(d, (old, old))
+
+    computed = []
+    real = audio_store._bulk_file_status
+    monkeypatch.setattr(audio_store, "_bulk_file_status", lambda *a: computed.append(1) or real(*a))
+
+    async def summary():
+        return await audio_store.synthesis_summary(db, "doc-sum", "kokoro", "af_heart")
+
+    # Folder just written: computed every time, not remembered.
+    await summary()
+    await summary()
+    assert len(computed) == 2
+
+    age_folder()
+    first = await summary()
+    assert first["counts"]["ready"] == 1 and first["total"] == 4
+    assert await summary() == first
+    assert len(computed) == 3
+
+    # A row changing state (no file change) is seen.
+    await audio_store.set_status(db, "doc-sum", "chunk-00001", "kokoro", "af_heart", 1.0, "failed")
+    assert (await summary())["counts"]["failed"] == 1
+    assert len(computed) == 4
+
+    # New audio (the folder changes) is seen.
+    age_folder()
+    await summary()
+    await _mark_ready(db, "doc-sum", "chunk-00002")
+    assert (await summary())["counts"]["ready"] == 2

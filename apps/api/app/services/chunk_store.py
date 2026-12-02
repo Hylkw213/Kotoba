@@ -76,6 +76,11 @@ def _entry_sync(path: Path) -> _Entry:
     return entry
 
 
+def chunks_path(doc_id: str) -> Path:
+    """Where `doc_id`'s chunk list lives (for callers that only `stat` it)."""
+    return _path_for(doc_id)
+
+
 def load_chunks_sync(doc_id: str) -> list[dict[str, Any]]:
     return _entry_sync(_path_for(doc_id)).chunks
 

@@ -64,13 +64,13 @@ async def test_bundle_matches_the_single_part_routes(client):
     assert json.loads(meta)["playback_duration_s"] > 1.0  # the trailing pause
 
 
-async def test_bundle_pads_cold_parts_once_and_caches_them(client):
+async def test_bundle_pads_in_memory_without_saving_a_copy(client):
     await _seed_three(client)
     r1 = await client.post(URL, json={"chunk_ids": [CHUNK["id"]]})
-    padded = list((get_docs_dir() / DOC_ID).rglob("*.pad*.opus"))
-    assert len(padded) == 1
+    assert not list((get_docs_dir() / DOC_ID).rglob("*.pad*.opus"))
     r2 = await client.post(URL, json={"chunk_ids": [CHUNK["id"]]})
-    assert parse(r1.content)[0][1] == parse(r2.content)[0][1] == padded[0].read_bytes()
+    a1, a2 = parse(r1.content)[0][1], parse(r2.content)[0][1]
+    assert a1 == a2 and len(a1) > 0
 
 
 async def test_bundle_404_for_missing_document(client):

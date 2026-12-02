@@ -980,6 +980,7 @@ class _PartsRow extends StatelessWidget {
             'Waiting for your computer to be in reach',
           BookDownloadStatus.storageFull => storageFullText,
           BookDownloadStatus.starting => 'Starting…',
+          BookDownloadStatus.settingUp => 'Setting up on this phone…',
           _ => null,
         };
         final q = queue;
@@ -1069,7 +1070,7 @@ class _PartsRow extends StatelessWidget {
 
   void _play(BuildContext context) => openSavedParts(
     context,
-    b.manifest?.toDoc() ??
+    b.doc ??
         DocSummary(
           id: b.docId,
           title: b.title,
@@ -1130,7 +1131,7 @@ class _BookTile extends StatelessWidget {
   List<Download> get files => entry.files;
 
   DocSummary get _doc =>
-      entry.parts?.manifest?.toDoc() ??
+      entry.parts?.doc ??
       DocSummary(
         id: entry.docId,
         title: entry.title,
@@ -1161,6 +1162,7 @@ class _BookTile extends StatelessWidget {
       download: main,
       doc: desktopDoc,
       manifest: entry.parts?.manifest,
+      readManifest: entry.parts?.readManifest,
       builder: (context, ms, map) {
         final total = map?.timeline.durationMs ?? 0;
         final d = desktopDoc;

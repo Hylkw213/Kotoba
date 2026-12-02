@@ -44,12 +44,12 @@ async def doc_fully_synthesized(
     (done,) = await cur.fetchone()
     if done < len(chunks):
         return False
-    cur = await db.execute(
+    rows = await db.execute_fetchall(
         "SELECT chunk_id FROM chunk_audio WHERE doc_id=? AND engine_id=? AND voice_id=? AND speed=? "
         "AND status IN ('ready','degraded')",
         (doc_id, engine_id, voice_id, audio_store.BASE_SPEED),
     )
-    done_ids = {row["chunk_id"] for row in await cur.fetchall()}
+    done_ids = {row["chunk_id"] for row in rows}
     return all(c["id"] in done_ids for c in chunks)
 
 
@@ -67,12 +67,12 @@ async def doc_settled_with_failures(
     demand for the engine pool."""
     if not chunks:
         return False
-    cur = await db.execute(
+    rows = await db.execute_fetchall(
         "SELECT chunk_id, status FROM chunk_audio WHERE doc_id=? AND engine_id=? AND voice_id=? AND speed=? "
         "AND status IN ('ready','degraded','failed')",
         (doc_id, engine_id, voice_id, audio_store.BASE_SPEED),
     )
-    status = {row["chunk_id"]: row["status"] for row in await cur.fetchall()}
+    status = {row["chunk_id"]: row["status"] for row in rows}
     if not all(c["id"] in status for c in chunks):
         return False
     return any(status[c["id"]] == "failed" for c in chunks)

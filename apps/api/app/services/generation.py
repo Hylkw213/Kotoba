@@ -40,7 +40,9 @@ settings` already does after any other settings change.
 
 from __future__ import annotations
 
+import asyncio
 import datetime
+import functools
 from typing import Literal
 
 import aiosqlite
@@ -49,6 +51,32 @@ from fastapi import FastAPI
 from app.models import GenerationItem, GenerationState
 from app.services import audio_store
 from app.services.events import GLOBAL_TOPIC
+
+
+def _queue_lock(app: FastAPI) -> asyncio.Lock:
+    # Per event loop: an asyncio.Lock binds to the loop it is first used
+    # on, and the test suite runs one app across many loops.
+    loop = asyncio.get_running_loop()
+    held = getattr(app.state, "generation_queue_lock", None)
+    if held is None or held[0] is not loop:
+        held = app.state.generation_queue_lock = (loop, asyncio.Lock())
+    return held[1]
+
+
+def _one_at_a_time(fn):
+    """Serializes the queue's read-modify-write mutators. Each reads the
+    queue, awaits, then rewrites every position from what it read; two at
+    once (a phone deleting many downloads sends their dequeues together)
+    let the second write a queue_position back onto a book the first had
+    just removed, so deleted books stayed queued (5 of 27 in a stress
+    test). Not reentrant: these four never call one another."""
+
+    @functools.wraps(fn)
+    async def wrapper(app: FastAPI, *args, **kwargs):
+        async with _queue_lock(app):
+            return await fn(app, *args, **kwargs)
+
+    return wrapper
 
 
 async def _queued_doc_ids(db: aiosqlite.Connection) -> list[str]:
@@ -73,6 +101,7 @@ async def _renormalize(db: aiosqlite.Connection, doc_ids_in_order: list[str]) ->
         await db.execute("UPDATE documents SET queue_position = ? WHERE id = ?", (position, doc_id))
 
 
+@_one_at_a_time
 async def enqueue(app: FastAPI, doc_id: str, position: int | None = None) -> bool:
     """Turns on background synthesis for `doc_id` and gives it a
     `queue_position`. `position=None` (the default -- "Generate this
@@ -108,6 +137,7 @@ async def enqueue(app: FastAPI, doc_id: str, position: int | None = None) -> boo
     return added
 
 
+@_one_at_a_time
 async def enqueue_many(app: FastAPI, doc_ids: list[str], position: int | None = None) -> list[str]:
     """Batch `enqueue` ("Download audiobook" on several books at once), in
     ONE transaction and ONE renormalize, then a single scheduler wake.
@@ -185,6 +215,7 @@ async def set_audio_mode(app: FastAPI, doc_id: str, mode: str) -> None:
     app.state.scheduler.wake_all_engines()
 
 
+@_one_at_a_time
 async def dequeue(app: FastAPI, doc_id: str, *, keep_mode: bool = False) -> None:
     """Turns off background synthesis for `doc_id`, clears its
     `queue_position`, and renormalizes everyone behind it. A no-op write
@@ -210,6 +241,7 @@ async def dequeue(app: FastAPI, doc_id: str, *, keep_mode: bool = False) -> None
     await db.commit()
 
 
+@_one_at_a_time
 async def reorder(app: FastAPI, doc_ids: list[str]) -> None:
     """Full reorder, from the panel's up/down controls: `doc_ids` entries
     that aren't currently queued are ignored (reordering never queues a
@@ -420,10 +452,10 @@ async def retry_failed(app: FastAPI, doc_id: str) -> int:
     wakes it. Returns how many chunks were reset. The "Retry" button on the
     Queue page."""
     db: aiosqlite.Connection = app.state.db
-    cur = await db.execute(
+    rows = await db.execute_fetchall(
         "SELECT chunk_id FROM chunk_audio WHERE doc_id = ? AND status = 'failed'", (doc_id,)
     )
-    chunk_ids = [r["chunk_id"] for r in await cur.fetchall()]
+    chunk_ids = [r["chunk_id"] for r in rows]
     await db.execute(
         "UPDATE chunk_audio SET status = 'pending', attempts = 0, error = NULL "
         "WHERE doc_id = ? AND status = 'failed'",

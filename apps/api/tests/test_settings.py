@@ -55,6 +55,7 @@ async def test_get_settings_defaults(client):
         "downloads_paused": False,
         "parallel_prepare": None,
         "learn_pool_size": True,
+        "opus_bitrate_kbps": 24,
     }
 
 
@@ -476,3 +477,22 @@ async def test_learn_pool_size_defaults_on_and_turning_it_off_forgets(client):
     assert not scaler.history.path.exists() and scaler.history.samples == []
     r = await client.put("/api/settings", json={"learn_pool_size": True})
     assert r.json()["learn_pool_size"] is True
+
+
+async def test_opus_bitrate_defaults_to_24_and_applies_live(client):
+    from app.services import audio_store
+
+    r = await client.get("/api/settings")
+    assert r.json()["opus_bitrate_kbps"] == 24
+    assert audio_store.current_opus_bitrate() == "24k"
+
+    r = await client.put("/api/settings", json={"opus_bitrate_kbps": 16})
+    assert r.status_code == 200 and r.json()["opus_bitrate_kbps"] == 16
+    assert audio_store.current_opus_bitrate() == "16k"
+    r = await client.get("/api/settings")
+    assert r.json()["opus_bitrate_kbps"] == 16
+
+    # Only the offered choices.
+    r = await client.put("/api/settings", json={"opus_bitrate_kbps": 64})
+    assert r.status_code == 422
+    audio_store.set_opus_bitrate_kbps(24)

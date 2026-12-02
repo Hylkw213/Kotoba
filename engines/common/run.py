@@ -10,14 +10,18 @@ from the network.
 
 from __future__ import annotations
 
-import importlib
-import logging
-import os
-import sys
+from common import cpu_memory
 
-import uvicorn
+cpu_memory.limit()  # before anything imports torch or starts a thread
 
-from common.server import create_app
+import importlib  # noqa: E402
+import logging  # noqa: E402
+import os  # noqa: E402
+import sys  # noqa: E402
+
+import uvicorn  # noqa: E402
+
+from common.server import create_app  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("common.run")

@@ -598,6 +598,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       await desktopStore.save(desktop!);
       // Adopt the pairing pool: its sockets are already open.
       pool = p;
+      // The pairing client kept its socket for keep-alive; let it go, or
+      // it holds one of the desktop's 8 sockets for this phone unused.
+      a.close();
       api = KotobaApi(pool: p, credentials: cred);
       _watch(p);
       p.noteHello();
