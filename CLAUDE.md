@@ -7,7 +7,7 @@ reference for working in the codebase day to day.
 ## Running things: locally, in short segments
 
 Everything runs on the laptop now -- tests, the stack, the desktop app.
-Nothing redirects to `arch-server` any more (the old `scripts/on-server.sh`
+Nothing redirects to a server any more (the old `scripts/on-server.sh`
 redirect and the `claude-guard.sh` hook are gone; ADR 21 is superseded).
 
 - **Test in short segments, not the whole suite.** The full `just test`
@@ -21,40 +21,13 @@ redirect and the `claude-guard.sh` hook are gone; ADR 21 is superseded).
   synthesis tests short.
 - ffmpeg-dependent api tests *skip* (not fail) when ffmpeg is missing --
   a green run with a large skip count isn't a full run.
-- `arch-server` is still there when you actually want it, but only on
-  purpose: `just remote <recipe>` (`scripts/remote.sh`) mirrors the
-  working tree to its `~/aldea/Kotoba-dev` checkout and runs a recipe there
-  (e.g. the full suite on the GPU), and release packages are built there
-  (`scripts/release-app.sh`). There is no always-on server instance any
-  more: users run the desktop app.
-
-## Server power state: arch-server suspends, it doesn't power off
-
-`arch-server` spends most of its time either fully off (rare) or **suspended**
-(`systemctl suspend`, S3) — expect `just remote <recipe>` to sometimes need
-to wake it first, and don't be surprised if it's unreachable between
-sessions.
-
-- **Wake it**: for an interactive session, run
-  `~/aldea/tailscale/scripts/server-session.sh` from the laptop: wakes it,
-  `ssh`es in, and asks (`[Y/n]`, Enter = yes) whether to suspend it again the
-  moment that ssh session ends, however it ends.
-- `arch-server` is deliberately configured (2026-09-25) so that suspend is
-  the *only* way it goes down — a literal `poweroff`/`halt`/`shutdown`
-  typed on the box itself gets silently redirected to suspend too (wrapper
-  scripts + masked systemd units, see
-  `~/aldea/tailscale/scripts/server-disable-poweroff.sh`), because a real
-  power-off, after sitting off for many hours, sometimes failed to come
-  back with Wake-on-LAN — suspend keeps the NIC's standby power live the
-  whole time and wakes in well under a minute. `sudo systemctl poweroff`
-  needs a password now (only `reboot`/`suspend` are passwordless); don't
-  "fix" this by adding it back.
-- **Full story, troubleshooting, and every other tailnet/WoL detail**:
-  `~/aldea/tailscale/README.md` (a separate repo/machine's docs, not
-  checked into this one) — read it before changing anything under
-  `~/aldea/tailscale/scripts/`. That repo may have its own uncommitted,
-  in-flight edits from a concurrent session; check `git status` there before
-  touching any file in it.
+- A GPU machine is optional and only used on purpose: `just remote <recipe>`
+  (`scripts/remote.sh`, host from `KOTOBA_SERVER`) mirrors the working tree
+  to a checkout there and runs a recipe (e.g. the full suite on the GPU), and
+  release packages are built on an Arch machine (`scripts/release-app.sh`).
+  The maintainer's own setup is in `CLAUDE.local.md` (not in the repo, if
+  you have it). There is no always-on server instance: users run the
+  desktop app.
 
 ## Python
 

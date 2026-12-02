@@ -16,7 +16,7 @@ ENGINES=(engine-kokoro)
 for svc in "${ENGINES[@]}"; do
     module=""
     case "$svc" in
-        # ENGINE_MODULE follows the package-shadowing fix (PROGRESS.md bug
+        # ENGINE_MODULE follows the package-shadowing fix (old PROGRESS.md, git history: bug
         # #1): each Dockerfile COPYs engines/<name> to /app/engine_<name>,
         # so the importable module is `engine_<name>.engine`, not
         # `<name>.engine` (which would shadow/collide with the pip package

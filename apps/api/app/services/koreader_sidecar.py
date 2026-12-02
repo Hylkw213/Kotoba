@@ -23,7 +23,7 @@ Two fields matter:
   `/body/DocFragment[52]/body/p[28]/text().585`: the 52nd spine document,
   its `<body>`'s 28th `<p>` child, that element's first text node, char
   585. Indices are 1-based and count only same-tag siblings; a missing
-  `[N]` means `[1]` (see PROGRESS.md's "Kindle export" research for the
+  `[N]` means `[1]` (see the "Kindle export" research in the old PROGRESS.md, in git history, for the
   crengine source this was checked against). `_resolve_xpointer` walks
   the same path through the stored `source.epub` with lxml to recover the
   *text* at that spot, then finds that text among the textpipe blocks of

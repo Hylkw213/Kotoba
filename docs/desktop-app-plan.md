@@ -181,14 +181,14 @@ editing the other side.
 
 ## Constraints for everyone
 
-- Work in `/home/you/aldea/Kotoba-install` (branch `easy-install`).
+- Work in the `Kotoba-install` worktree (branch `easy-install`).
   **Don't commit, push, or touch git state**; the lead reviews and commits.
 - **Edit only your own files.** Anything else you need changed goes in
   your final report.
 - This laptop's VPN blocks GitHub (github.com, objects.githubusercontent,
   raw.githubusercontent), Hugging Face's CDN and the Arch mirrors. npm and
-  PyPI work. Don't try to work around it and don't ssh to arch-server (it
-  needs an interactive Tailscale approval). Say what you couldn't verify.
+  PyPI work. Don't try to work around it and don't ssh to the build machine (it
+  needs an interactive VPN approval). Say what you couldn't verify.
 - The Electron binary is already in `apps/desktop/node_modules`
   (v44.4.5). Don't reinstall or upgrade it. `npm install` of other
   packages is fine.

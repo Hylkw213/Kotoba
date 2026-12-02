@@ -117,7 +117,7 @@ def test_play_and_highlight(page, uploaded_doc, console_errors):
 
 
 def test_click_to_seek_and_chapter_sync(page, uploaded_doc, doc_text):
-    """Regression test for the chapter-boundary bug (see PROGRESS.md item
+    """Regression test for the chapter-boundary bug (see the old PROGRESS.md in git history, item
     8): "highlight silently vanished forever once playback crossed a
     chapter boundary" because nothing but the explicit chapter-nav buttons
     updated `currentChapterId` -- fixed via `syncChapterForChunk()`, wired

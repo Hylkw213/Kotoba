@@ -20,7 +20,7 @@ import {
  * configured in Settings (`settings.library_folder_path`) -- every
  * document whose `library_book_id` is set (see `App.tsx`'s "Documents"
  * tab for the inverse). There is no manual per-book import step anymore
- * (see `PROGRESS.md`): saving a library folder path in Settings, and the
+ * (see the old `PROGRESS.md` in git history): saving a library folder path in Settings, and the
  * "Rescan folder" button here, both call `POST /api/library/sync`, which
  * pulls in every PDF/EPUB under the folder that isn't already a document.
  *

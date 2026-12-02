@@ -28,3 +28,7 @@ docs/architecture/.structurizr/
 .claude/skills/
 .agents/
 skills-lock.json
+
+# Maintainer-only notes (private machines, old handoff log): kept locally, not published
+CLAUDE.local.md
+PROGRESS.md

@@ -21,14 +21,14 @@
 #      preserved.
 #
 # Overridable via env:
-#   KOTOBA_SERVER          ssh host                      (default you@build-host)
+#   KOTOBA_SERVER          ssh host                      (default arch-server, your own user name)
 #   KOTOBA_SERVER_DEV_DIR  dev checkout, rel. to $HOME   (default aldea/Kotoba-dev)
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
-SERVER="${KOTOBA_SERVER:-you@build-host}"
+SERVER="${KOTOBA_SERVER:-arch-server}"
 DEV_DIR="${KOTOBA_SERVER_DEV_DIR:-aldea/Kotoba-dev}"
 
 MODE=run
@@ -44,7 +44,7 @@ esac
 ssh_server() { ssh -o BatchMode=yes -o ConnectTimeout=5 "$SERVER" "$@"; }
 
 if ! ssh_server true; then
-    echo "FAIL: cannot reach $SERVER over ssh (suspended? ~/aldea/tailscale/scripts/server-session.sh wakes it)" >&2
+    echo "FAIL: cannot reach $SERVER over ssh (asleep or offline? set KOTOBA_SERVER for another host)" >&2
     exit 1
 fi
 
