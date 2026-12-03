@@ -26,7 +26,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 _log = logging.getLogger(__name__)
 
@@ -172,7 +172,7 @@ def scan_library(library_path: Path) -> list[str]:
     return ids
 
 
-def resolve_book_path(library_path: Path, book_id: str) -> Path:
+def resolve_book_path(library_path: Path, book_id: str, *, windows: bool = sys.platform == "win32") -> Path:
     """Turns a relative-path id (exactly as `scan_library` produced it)
     back into an absolute `Path` under `library_path`, validated to still
     be a real file actually inside `library_path`. Defense in depth
@@ -180,7 +180,11 @@ def resolve_book_path(library_path: Path, book_id: str) -> Path:
     string, even though in practice ids only ever come from this module's
     own `scan_library` output. Raises `LibraryScanError` if the id is
     unsafe or doesn't resolve to a real file."""
-    if not book_id or PurePosixPath(book_id).is_absolute():
+    # Ids are POSIX-style relative paths. On Windows also refuse anything with
+    # a Windows anchor (`C:`, `\\server\share`, a leading `\`): joining one
+    # replaces `library_path`, and realpath() of a UNC path is an SMB
+    # connection to that host. (On Linux `C:notes.pdf` is a legal name.)
+    if not book_id or PurePosixPath(book_id).is_absolute() or (windows and PureWindowsPath(book_id).anchor):
         raise LibraryScanError(f"invalid library book id {book_id!r}")
 
     # Extended-length on Windows (see `_long_path`), so a deep book resolves.

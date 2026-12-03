@@ -212,6 +212,21 @@ def test_resolve_book_path_rejects_absolute_id(library_root):
         library_scan.resolve_book_path(library_root, "/etc/passwd")
 
 
+@pytest.mark.parametrize("book_id", [r"\\10.0.2.2\share\x.pdf", "C:/Windows/win.ini", r"C:secret.pdf", r"\Windows\win.ini"])
+def test_resolve_book_path_rejects_windows_anchored_id_without_io(book_id, library_root, monkeypatch):
+    def no_io(*_a, **_k):
+        raise AssertionError("realpath() called on a Windows-anchored id")
+
+    monkeypatch.setattr(library_scan.os.path, "realpath", no_io)
+    with pytest.raises(library_scan.LibraryScanError, match="invalid library book id"):
+        library_scan.resolve_book_path(library_root, book_id, windows=True)
+
+
+def test_resolve_book_path_linux_allows_colon_names(library_root):
+    (library_root / "C:notes.pdf").write_bytes(b"%PDF-1.4")
+    assert library_scan.resolve_book_path(library_root, "C:notes.pdf", windows=False).name == "C:notes.pdf"
+
+
 def test_resolve_book_path_rejects_empty_id(library_root):
     with pytest.raises(library_scan.LibraryScanError):
         library_scan.resolve_book_path(library_root, "")
