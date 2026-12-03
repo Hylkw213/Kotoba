@@ -103,6 +103,12 @@ Download `Kotoba-<version>-windows-x64-setup.exe` from the same
 [GitHub Release](https://github.com/Hylkw213/Kotoba/releases) and run it.
 It installs for your user only, with no admin prompt.
 
+Want the newest build from `main` instead? This link always points at it
+(less tested than a version release):
+[Kotoba-windows-x64-setup.exe](https://github.com/Hylkw213/Kotoba/releases/download/latest-build/Kotoba-windows-x64-setup.exe).
+The "Latest build" pre-release on the Releases page has the Linux AppImage
+and .deb too.
+
 - **The installer isn't code-signed yet**, so Windows SmartScreen says it
   "protected your PC": click **More info**, then **Run anyway**.
 - **Prerequisites** (ffmpeg, espeak-ng, tesseract) aren't bundled yet. On

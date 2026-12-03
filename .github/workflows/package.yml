@@ -20,6 +20,13 @@ name: Package
 # the Windows installer and the APK attached. The tag must match both apps/desktop/package.json's
 # version and apps/mobile/pubspec.yaml's. The AUR stays a manual step
 # (scripts/release-aur.sh) after the release exists.
+#
+# Every push to main also refreshes the `latest-build` pre-release: one
+# GitHub Release whose tag is moved to the new commit and whose files are
+# replaced, under fixed names, so this link always gets the newest build:
+#   https://github.com/<repo>/releases/download/latest-build/Kotoba-windows-x64-setup.exe
+# It is a pre-release and never marked "Latest", so /releases/latest and
+# the README badge keep pointing at the last version tag.
 
 on:
   push:
@@ -269,3 +276,71 @@ jobs:
             dist/*.tar.gz \
             dist/*-windows-x64-setup.exe \
             dist/*.apk
+
+  # On a push to main: refresh the `latest-build` pre-release (see the
+  # top of this file). Waits for the desktop builds only; the APK is
+  # added when the android job succeeded (it needs the signing secrets),
+  # so a missing key doesn't hold back the Windows and Linux builds.
+  latest-build:
+    if: >-
+      always() && github.ref == 'refs/heads/main' &&
+      needs.linux.result == 'success' && needs.windows.result == 'success'
+    needs: [linux, windows, android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # One refresh at a time, never cancelled halfway (a half-replaced set
+    # of files would sit there until the next push).
+    concurrency:
+      group: latest-build
+      cancel-in-progress: false
+    permissions:
+      contents: write # move the tag, edit the release, upload files
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: Kotoba-*
+          path: dist
+          merge-multiple: true
+
+      # Fixed names, so the download links never change between builds.
+      - name: Rename
+        run: |
+          mkdir out
+          cp dist/*-windows-x64-setup.exe out/Kotoba-windows-x64-setup.exe
+          cp dist/*.AppImage out/Kotoba-x86_64.AppImage
+          cp dist/*.deb out/Kotoba-x86_64.deb
+          if ls dist/*.apk >/dev/null 2>&1; then cp dist/*.apk out/Kotoba.apk; fi
+          ls -l out
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: latest-build
+        run: |
+          short="${GITHUB_SHA::7}"
+          notes="$(cat <<NOTES
+          Built automatically from \`main\` at ${short} on $(date -u +'%Y-%m-%d %H:%M UTC'). Newer than the last version release and less tested: for trying out what's coming, not for everyday use.
+
+          **Windows:** download \`Kotoba-windows-x64-setup.exe\` and run it. The installer isn't signed yet, so Windows SmartScreen warns: click **More info**, then **Run anyway**. See the README's Windows section.
+
+          **Linux:** \`Kotoba-x86_64.AppImage\` or \`Kotoba-x86_64.deb\`.
+          NOTES
+          )"
+
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            # Move the tag to this commit (a lightweight tag: just the ref).
+            gh api -X PATCH "repos/$REPO/git/refs/tags/$TAG" \
+              -f sha="$GITHUB_SHA" -F force=true >/dev/null
+          else
+            gh release create "$TAG" --repo "$REPO" --target "$GITHUB_SHA" \
+              --title "Latest build" --notes "" --prerelease --latest=false
+          fi
+          gh release edit "$TAG" --repo "$REPO" \
+            --title "Latest build ($short)" --notes "$notes" \
+            --prerelease --latest=false
+          gh release upload "$TAG" --repo "$REPO" --clobber out/*
+          # An APK from an older build would claim to be this one.
+          if [ ! -f out/Kotoba.apk ]; then
+            gh release delete-asset "$TAG" Kotoba.apk --repo "$REPO" -y 2>/dev/null || true
+          fi
