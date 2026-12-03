@@ -13,12 +13,14 @@ name: Package
 #
 # The `android` job builds the phone app's release APK the same way,
 # signed with the release key from the repository secrets (see
-# apps/mobile/README.md, "Signing"); it fails rather than fall back to the
-# debug key, so a debug-signed APK never ends up in anyone's hands.
+# apps/mobile/README.md, "Signing"). It never falls back to the debug key,
+# so a debug-signed APK can't end up in anyone's hands: without the
+# secrets it builds no APK (a warning on the run, not a failure), and the
+# release and latest-build simply have no APK.
 #
 # Pushing a version tag (`git tag v0.2.0 && git push origin v0.2.0`)
 # additionally publishes a GitHub Release with the four Linux packages,
-# the Windows installer and the APK attached. The tag must match both apps/desktop/package.json's
+# the Windows installer and (when the signing secrets are set) the APK attached. The tag must match both apps/desktop/package.json's
 # version and apps/mobile/pubspec.yaml's. The AUR stays a manual step
 # (scripts/release-aur.sh) after the release exists.
 #
@@ -200,28 +202,41 @@ jobs:
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "suffix=${version}-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
+      # No secrets (a fork, or a repo that hasn't got the key yet): skip
+      # the APK rather than sign it with the debug key or fail the run.
+      - name: Signing key present?
+        id: key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KOTOBA_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::repository secret KOTOBA_KEYSTORE_BASE64 is not set, so no APK is built (see apps/mobile/README.md, Signing)"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/setup-java@v5
+        if: steps.key.outputs.ok == 'true'
         with:
           distribution: temurin
           java-version: 17
 
       # Same as ci.yml: pubspec needs current stable.
       - uses: subosito/flutter-action@v2
+        if: steps.key.outputs.ok == 'true'
         with:
           channel: stable
           cache: true
 
       - name: Release key
+        if: steps.key.outputs.ok == 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.KOTOBA_KEYSTORE_BASE64 }}
-        run: |
-          if [ -z "$KEYSTORE_BASE64" ]; then
-            echo "::error::repository secret KOTOBA_KEYSTORE_BASE64 is not set (see apps/mobile/README.md, Signing)"
-            exit 1
-          fi
-          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/kotoba-release.jks"
+        run: echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/kotoba-release.jks"
 
       - name: Build APK
+        if: steps.key.outputs.ok == 'true'
         env:
           KOTOBA_REQUIRE_RELEASE_KEY: "1"
           KOTOBA_KEYSTORE: ${{ runner.temp }}/kotoba-release.jks
@@ -239,6 +254,7 @@ jobs:
       # Print the signing certificate, so a run's log shows which key
       # signed it (compare with the README's fingerprint).
       - name: Show signer
+        if: steps.key.outputs.ok == 'true'
         run: |
           apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
           "$apksigner" verify --print-certs dist/*.apk | grep -i 'SHA-256'
@@ -248,6 +264,7 @@ jobs:
         run: rm -f "$RUNNER_TEMP/kotoba-release.jks"
 
       - uses: actions/upload-artifact@v7
+        if: steps.key.outputs.ok == 'true'
         with:
           name: Kotoba-${{ steps.version.outputs.suffix }}-apk
           path: apps/mobile/dist/*.apk
@@ -255,8 +272,10 @@ jobs:
           compression-level: 0
           retention-days: 14
 
-  # On a version tag only: one release with every package, once both
-  # builds have succeeded (so a release never goes out half-filled).
+  # On a version tag only: one release with every package, once all three
+  # builds have succeeded (so a release never goes out half-filled). The
+  # APK is only missing when the signing secrets aren't set (the android
+  # job then succeeds without building one).
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [linux, windows, android]
@@ -275,6 +294,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -l dist
+          apk=(); if ls dist/*.apk >/dev/null 2>&1; then apk=(dist/*.apk); fi
           gh release create "$GITHUB_REF_NAME" \
             --repo "$GITHUB_REPOSITORY" \
             --title "Kotoba $GITHUB_REF_NAME" \
@@ -284,12 +304,12 @@ jobs:
             dist/*.pacman \
             dist/*.tar.gz \
             dist/*-windows-x64-setup.exe \
-            dist/*.apk
+            "${apk[@]}"
 
   # On a push to main: refresh the `latest-build` pre-release (see the
   # top of this file). Waits for the desktop builds only; the APK is
-  # added when the android job succeeded (it needs the signing secrets),
-  # so a missing key doesn't hold back the Windows and Linux builds.
+  # added when the android job built one (it needs the signing secrets),
+  # so a failed APK build doesn't hold back the Windows and Linux builds.
   latest-build:
     if: >-
       always() && github.ref == 'refs/heads/main' &&

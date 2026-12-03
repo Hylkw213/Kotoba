@@ -72,7 +72,10 @@ Release builds are signed with the key read by
 Without either, a release build falls back to the debug key and Gradle warns.
 Such an APK is fine for your own phone but must never be handed out: users
 who install it can't update to a properly signed one without uninstalling.
-`KOTOBA_REQUIRE_RELEASE_KEY=1` turns the fallback into an error.
+`KOTOBA_REQUIRE_RELEASE_KEY=1` turns the fallback into an error. In CI
+(`.github/workflows/package.yml`), a repo without the three secrets below
+builds no APK at all (a warning on the run), and releases go out without
+one.
 
 **Creating the key (once, by the maintainer):** `scripts/mobile-keystore.sh`
 generates `~/.local/share/kotoba-signing/kotoba-release.jks`, writes
