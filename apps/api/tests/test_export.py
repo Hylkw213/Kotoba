@@ -900,3 +900,23 @@ async def test_post_export_is_idempotent_while_running(data_dir, tmp_path, clien
     assert r2.json()["job_id"] != job_id
     cur = await db.execute("SELECT COUNT(*) FROM jobs WHERE doc_id=? AND kind='export'", (doc_id,))
     assert (await cur.fetchone())[0] == 2
+
+
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("Łódź «Café» 山田 हिन्दी Пётр", "Łódź «Café» 山田 हिन्दी Пётр"),
+        ('A: "B"/C\\D|E?F*G<H>', "A_ _B_C_D_E_F_G_H_"),
+        ("line\r\nbreak\x00", "line_break_"),
+        ("CON", "_CON"),
+        ("com1.part", "_com1.part"),
+        ("Console", "Console"),
+        ("  ..  ", "audiobook"),
+        ("trailing dots...", "trailing dots"),
+        ("x" * 400, "x" * 150),
+    ],
+)
+def test_safe_filename_keeps_unicode_and_is_windows_safe(title, expected):
+    from app.routers.exports import _safe_filename
+
+    assert _safe_filename(title) == expected

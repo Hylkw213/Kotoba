@@ -38,12 +38,23 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["exports"])
 
-_FILENAME_UNSAFE_RE = re.compile(r"[^A-Za-z0-9 ._-]+")
+# What a file name can't contain on Windows (the strictest of the
+# platforms the file lands on): control characters and <>:"/\|?*. Every
+# other character -- Łódź, 山田, हिन्दी -- is kept: the download header uses
+# RFC 5987 `filename*=utf-8''...`, so non-ASCII names arrive intact.
+_FILENAME_UNSAFE_RE = re.compile(r'[\x00-\x1f\x7f<>:"/\\|?*]+')
+_WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+_MAX_FILENAME_CHARS = 150
 
 
 def _safe_filename(title: str) -> str:
-    cleaned = _FILENAME_UNSAFE_RE.sub("_", title).strip(" .")
-    return cleaned or "audiobook"
+    cleaned = " ".join(_FILENAME_UNSAFE_RE.sub("_", title).split())[:_MAX_FILENAME_CHARS].strip(" .")
+    if not cleaned:
+        return "audiobook"
+    # `CON.m4b` is the console device on Windows, whatever the extension.
+    if cleaned.split(".")[0].upper() in _WINDOWS_RESERVED:
+        cleaned = f"_{cleaned}"
+    return cleaned
 
 
 class ExportRequest(BaseModel):

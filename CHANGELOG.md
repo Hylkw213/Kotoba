@@ -4,6 +4,9 @@ Notable changes, kept by hand. Newest entry first.
 
 ## Unreleased
 
+- Downloaded audiobooks keep their title's own letters in the file name
+  (`Łódź 山田.m4b`, not `_d_ __.m4b`); only characters Windows forbids are
+  replaced, and Windows device names like `CON` get a leading `_`.
 - Fix (Windows): a network path (`\\server\share`) typed as the library
   folder is now refused before Windows connects to that server; before,
   checking it opened an SMB connection, which can hand the server the
