@@ -6,14 +6,18 @@ name: Package
 # each one as a workflow artifact. Download them from the run's
 # "Artifacts" section; `gh run download` works too.
 #
+# The `windows` job builds the Windows installer (NSIS .exe, CPU only,
+# unsigned; ADR 0037) on Linux with wine, with the same script a manual
+# build uses (scripts/build-windows-app.sh).
+#
 # The `android` job builds the phone app's release APK the same way,
 # signed with the release key from the repository secrets (see
 # apps/mobile/README.md, "Signing"); it fails rather than fall back to the
 # debug key, so a debug-signed APK never ends up in anyone's hands.
 #
 # Pushing a version tag (`git tag v0.2.0 && git push origin v0.2.0`)
-# additionally publishes a GitHub Release with the four desktop packages
-# and the APK attached. The tag must match both apps/desktop/package.json's
+# additionally publishes a GitHub Release with the four Linux packages,
+# the Windows installer and the APK attached. The tag must match both apps/desktop/package.json's
 # version and apps/mobile/pubspec.yaml's. The AUR stays a manual step
 # (scripts/release-aur.sh) after the release exists.
 
@@ -105,6 +109,53 @@ jobs:
           compression-level: 0
           retention-days: 14
 
+  windows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check tag matches version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version="$(node -p 'require("./apps/desktop/package.json").version')"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME != apps/desktop/package.json version v$version"
+            exit 1
+          fi
+
+      - uses: astral-sh/setup-uv@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: |
+            apps/web/package-lock.json
+            apps/desktop/package-lock.json
+
+      # wine: electron-builder uses it to stamp the icon and version into
+      # Kotoba.exe; unzip: assemble-desktop-resources.sh unpacks uv.exe.
+      - name: Host programs
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends wine64 wine unzip
+
+      - name: Build installer
+        run: scripts/build-windows-app.sh
+
+      - name: Name
+        id: name
+        run: |
+          version="$(node -p 'require("./apps/desktop/package.json").version')"
+          echo "suffix=${version}-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Kotoba-${{ steps.name.outputs.suffix }}-windows
+          path: apps/desktop/dist/*-windows-x64-setup.exe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -192,7 +243,7 @@ jobs:
   # builds have succeeded (so a release never goes out half-filled).
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, android]
+    needs: [linux, windows, android]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -216,4 +267,5 @@ jobs:
             dist/*.deb \
             dist/*.pacman \
             dist/*.tar.gz \
+            dist/*-windows-x64-setup.exe \
             dist/*.apk

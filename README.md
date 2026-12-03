@@ -4,7 +4,8 @@
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/Hylkw213/Kotoba)](https://github.com/Hylkw213/Kotoba/releases)
 
-Kotoba is a fully local text-to-speech audiobook reader for Linux. Upload a
+Kotoba is a fully local text-to-speech audiobook reader for Linux (and,
+CPU only, Windows). Upload a
 PDF or EPUB, and it extracts clean text, splits it into segments,
 synthesizes them with a locally running TTS model, and plays them back with
 the spoken text highlighted as it plays. Audio starts streaming as soon as
@@ -38,8 +39,10 @@ everything runs on your own machine, on its GPU when it has an AMD one.
 
 ## Project status
 
-Pre-1.0 and Linux-only. Kokoro is the only TTS engine. 0.3.0 is the first
-public release; the AUR package is not published yet.
+Pre-1.0. Linux is the main platform; Windows is new and runs on the CPU
+only (see [Windows](#windows-cpu-only) below). Kokoro is the only TTS
+engine. 0.3.0 is the first public release; the AUR package is not
+published yet.
 
 ## Install
 
@@ -94,6 +97,33 @@ Want to build it yourself? Arch users can run
 [docs/development.md](docs/development.md#build-and-install-the-app-from-a-clone-arch).
 GPU setup is in [docs/configuration.md](docs/configuration.md).
 
+### Windows (CPU only)
+
+Download `Kotoba-<version>-windows-x64-setup.exe` from the same
+[GitHub Release](https://github.com/Hylkw213/Kotoba/releases) and run it.
+It installs for your user only, with no admin prompt.
+
+- **The installer isn't code-signed yet**, so Windows SmartScreen says it
+  "protected your PC": click **More info**, then **Run anyway**.
+- **Prerequisites** (ffmpeg, espeak-ng, tesseract) aren't bundled yet. On
+  first launch, if any are missing, the window shows one `winget` command
+  with a **Copy** button: paste it into PowerShell or Command Prompt, let
+  the installers finish, then click **Retry**. The whole set is:
+
+  ```bat
+  winget install -e --source winget --accept-package-agreements --accept-source-agreements Gyan.FFmpeg eSpeak-NG.eSpeak-NG UB-Mannheim.TesseractOCR
+  ```
+
+- It runs on the **CPU only**; no GPU support on Windows yet. Preparing a
+  book is slower than on a Linux machine with a GPU, but playback can start
+  while the rest is still being prepared.
+- First launch downloads the Python runtime (about 1 GB) into
+  `%LOCALAPPDATA%\Kotoba`, which also holds the library, models and logs
+  (`%LOCALAPPDATA%\Kotoba\logs`). Uninstalling asks whether to delete it;
+  the default keeps it. To update, run the new installer over the old one.
+- Tested on Windows 11 24H2. Design notes: ADR 0037 and
+  [docs/windows-desktop-plan.md](docs/windows-desktop-plan.md).
+
 ### NVIDIA GPUs: untested
 
 Kotoba can run on NVIDIA cards (CUDA), but **this has never been tested on
@@ -116,7 +146,8 @@ NVIDIA GPU. Expect rough edges.
 
 ## Quick start
 
-1. Open **Kotoba** from your app launcher and wait for the first-run setup.
+1. Open **Kotoba** from your app launcher (Start menu on Windows) and wait
+   for the first-run setup.
 2. Drop a PDF or EPUB onto the window (or set a library folder in Settings).
 3. When extraction finishes, open the book and press play. The first
    playback downloads the Kokoro voice model (about 0.3 GB) and loads it,

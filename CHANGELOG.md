@@ -4,6 +4,11 @@ Notable changes, kept by hand. Newest entry first.
 
 ## Unreleased
 
+- Windows (CPU only, ADR 0037): a per-user installer,
+  `Kotoba-<version>-windows-x64-setup.exe`, built by CI and attached to
+  releases. Unsigned for now (SmartScreen asks to "Run anyway"); ffmpeg,
+  espeak-ng and tesseract come from one `winget` command the app shows on
+  first launch. See the README's Windows section.
 - Desktop: Settings > Performance > "Speech engine runs on" picks where the
   speech engine runs: Automatic (the default: NVIDIA, then AMD, then CPU),
   NVIDIA GPU (CUDA), AMD GPU (ROCm) or CPU. It applies after a restart,
