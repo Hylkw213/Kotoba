@@ -4,6 +4,10 @@ Notable changes, kept by hand. Newest entry first.
 
 ## Unreleased
 
+- Fix (Windows): a network path (`\\server\share`) typed as the library
+  folder is now refused before Windows connects to that server; before,
+  checking it opened an SMB connection, which can hand the server the
+  user's NTLM password hash. `~\Books` now works as a library folder path.
 - Fix (Windows): the first start could stop at "Something went wrong"
   (`EPERM ... runtime\cache`) when Windows still held a file uv had just
   downloaded. Removing that cache is now best effort, retried, and done on

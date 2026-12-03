@@ -47,7 +47,7 @@ class LibraryScanError(Exception):
         self.detail = detail
 
 
-def resolve_library_path(configured_path: str, host_home: str | None) -> Path:
+def resolve_library_path(configured_path: str, host_home: str | None, *, windows: bool = sys.platform == "win32") -> Path:
     """Validates `configured_path` (the Settings value) is usable and
     returns it, ready to use directly against the filesystem (the mount is
     1:1, no remapping). Raises `LibraryScanError` for every way this can
@@ -76,11 +76,20 @@ def resolve_library_path(configured_path: str, host_home: str | None) -> Path:
     # sides, so `is_relative_to` (a pure path-segment comparison, no
     # filesystem access) compares like with like. It also covers
     # `configured == home` (a path is always relative to itself).
+    # Windows: refuse UNC (`\\server\share`, `//server/share`) and device
+    # (`\\.\...`, `\\?\...`) paths before anything touches the filesystem.
+    # `.resolve()` below opens the path, and for a UNC path that's an SMB
+    # connection to the named host -- which then tries NTLM, i.e. hands the
+    # user's password hash to whatever server the path names. None of these
+    # can be under home anyway.
+    if windows and _is_unc_or_device(configured_path):
+        raise LibraryScanError(not_mounted_msg)
     home = Path(host_home).resolve()
     # A leading `~` means the *host's* home (the one that's mounted), not
     # the container's -- so expand it against HOST_HOME by hand rather
     # than via `Path.expanduser()`, which would read the container's $HOME.
-    if configured_path == "~" or configured_path.startswith("~/"):
+    # On Windows `~\Books` is the natural spelling too.
+    if configured_path == "~" or configured_path.startswith("~/") or (windows and configured_path.startswith("~\\")):
         configured_path = str(Path(host_home) / configured_path[2:])
     configured = Path(configured_path).resolve()
     if not configured.is_relative_to(home):
@@ -90,6 +99,13 @@ def resolve_library_path(configured_path: str, host_home: str | None) -> Path:
         raise LibraryScanError(f"{configured} is not a folder (or doesn't exist)")
 
     return configured
+
+
+def _is_unc_or_device(configured_path: str) -> bool:
+    """True for a Windows path naming a network share or a device namespace:
+    anything starting with two slashes or backslashes (`\\\\server\\share`,
+    `//server/share`, `\\\\?\\...`, `\\\\.\\...`). Pure string check, no I/O."""
+    return configured_path[:2].replace("/", "\\") == "\\\\"
 
 
 def _long_path(p: Path) -> Path:

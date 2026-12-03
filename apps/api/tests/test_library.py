@@ -110,6 +110,27 @@ def test_resolve_library_path_expands_tilde_against_host_home(library_root, tmp_
     assert library_scan.resolve_library_path("~", str(tmp_path)) == tmp_path.resolve()
 
 
+@pytest.mark.parametrize(
+    "path",
+    [r"\\10.0.2.2\share\books", "//10.0.2.2/share", r"\\?\UNC\host\share", r"\\.\PhysicalDrive0", r"\\?\C:\Users", r"/\host\share"],
+)
+def test_resolve_library_path_windows_refuses_unc_and_device_paths_without_io(path, tmp_path, monkeypatch):
+    # Path.resolve() on a UNC path opens an SMB connection (and Windows then
+    # tries NTLM), so these must be refused before anything is resolved.
+    def no_io(*_a, **_k):
+        raise AssertionError("resolve() called on a UNC/device path")
+
+    monkeypatch.setattr(library_scan.Path, "resolve", no_io)
+    with pytest.raises(library_scan.LibraryScanError, match="home directory"):
+        library_scan.resolve_library_path(path, str(tmp_path), windows=True)
+
+
+def test_resolve_library_path_windows_expands_backslash_tilde(library_root, tmp_path):
+    rel = str(library_root.relative_to(tmp_path))
+    resolved = library_scan.resolve_library_path("~\\" + rel, str(tmp_path), windows=True)
+    assert resolved == library_root.resolve()
+
+
 def test_resolve_library_path_mount_unset(library_root):
     with pytest.raises(library_scan.LibraryScanError, match="HOST_HOME"):
         library_scan.resolve_library_path(str(library_root), None)
