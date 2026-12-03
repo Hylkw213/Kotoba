@@ -8,11 +8,11 @@ dependencies = [
     "nltk",
     "num2words",
     "inflect",
-    "pydantic>=2",
+    "pydantic>=2.14.4",
     # EPUB container + content-document parsing (epub_reader.py, epub.py).
     # BSD-3-Clause. Was previously only pulled in transitively by EbookLib
     # (AGPL, removed -- see epub_reader.py's module docstring).
-    "lxml>=5",
+    "lxml>=6.2.1",
     # Image downscaling/decoding for embedded EPUB/PDF images (see
     # images.py) -- a real dependency (not optional/"if available") so
     # this works identically under `uv run` and in the apps/api Docker
@@ -21,7 +21,7 @@ dependencies = [
     # PDF text/geometry/rendering (pdf_heuristic.py, ocr.py, covers.py):
     # Apache-2.0 / BSD-3-Clause, bundles PDFium. Replaced PyMuPDF (AGPL),
     # see ADR 0026.
-    "pypdfium2>=5.14.0",
+    "pypdfium2>=5.15.2",
     # OCR for scanned pages: a thin wrapper that runs the `tesseract`
     # program (installed in the apps/api image) as a subprocess. Apache-2.0.
     "pytesseract>=0.3.13",
