@@ -1,4 +1,4 @@
-data/
+/data/
 models/
 node_modules/
 __pycache__/

@@ -4,6 +4,11 @@ Notable changes, kept by hand. Newest entry first.
 
 ## Unreleased
 
+- Fix: packages built by CI (all 0.3.0 downloads) were missing the
+  proper-name pronunciation dictionary (`engines/kokoro/data/cmudict.dict`,
+  caught by a too-broad `data/` gitignore), so synthesis failed on text
+  with names. It is committed now, and the desktop build refuses to
+  assemble without it.
 - Windows (CPU only, ADR 0037): a per-user installer,
   `Kotoba-<version>-windows-x64-setup.exe`, built by CI and attached to
   releases. Unsigned for now (SmartScreen asks to "Run anyway"); ffmpeg,
@@ -12,7 +17,8 @@ Notable changes, kept by hand. Newest entry first.
 - Desktop: Settings > Performance > "Speech engine runs on" picks where the
   speech engine runs: Automatic (the default: NVIDIA, then AMD, then CPU),
   NVIDIA GPU (CUDA), AMD GPU (ROCm) or CPU. It applies after a restart,
-  which the setting offers.
+  which the setting offers. If the picked GPU isn't found, Kotoba runs on
+  the CPU and says so (with "Don't show this again").
 - Fixes from a Windows stress test (most found on Windows, one everywhere):
   - Kokoro's pronunciation of words it doesn't know ("church"-like sounds
     came out wrong) and non-English text outside the Windows code page

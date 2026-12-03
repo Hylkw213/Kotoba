@@ -48,6 +48,12 @@ while IFS=$'\t' read -r name rel; do
     (cd "$REPO_ROOT/$rel" && tar --exclude='./tests' --exclude='__pycache__' --exclude='*.pyc' \
         --exclude='.nltk_data' --exclude='Dockerfile' -cf - .) | tar -xf - -C "$OUT/python/$name"
 done
+# Data files the engine needs at synthesis time. A clean checkout (CI) has
+# only what git tracks, so fail here rather than ship an engine that 500s
+# on the first proper name (cmudict.dict was once gitignored by accident).
+for f in engine_kokoro/data/cmudict.dict engine_kokoro/data/CMUDICT-LICENSE; do
+    [ -s "$OUT/python/$f" ] || { echo "FAIL: $f is missing from the assembled python source (is it committed?)" >&2; exit 1; }
+done
 
 echo "==> web app (apps/web)"
 (cd "$REPO_ROOT/apps/web" && npm ci && npm run build)
