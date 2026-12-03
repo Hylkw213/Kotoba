@@ -64,8 +64,9 @@ engine when the window closes.
    `window.kotobaDesktop.compute` in `app-preload.js`; applies on the next
    start). Both are stored as `computeDevice` in
    `~/.config/Kotoba/settings.json` (an older `preferCpu: true` reads as
-   "cpu"). A GPU choice the machine doesn't have shows an error with "Use
-   automatic" / "Use CPU". `KOTOBA_FLAVOR=cpu|rocm|cuda` overrides all of this.
+   "cpu"). A GPU choice the machine doesn't have runs on the CPU instead,
+   with a warning dialog on each launch until "Don't show this again" is
+   ticked (`hideCpuFallbackWarning`). `KOTOBA_FLAVOR=cpu|rocm|cuda` overrides all of this.
 3. **Runtime**: `~/.local/share/kotoba/runtime/venv-<flavor>-<hash>/`,
    built by `uv` from `runtime/requirements-<flavor>.txt` plus
    `requirements-nodeps.txt` (kokoro itself, `--no-deps`). It's only

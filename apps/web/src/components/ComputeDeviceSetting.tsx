@@ -86,6 +86,7 @@ export function ComputeDeviceSetting({ bridge }: { bridge: ComputeBridge }) {
         <p className="settings-status" role="status">
           Running on: {activeName}
           {info.overridden ? " (set by KOTOBA_FLAVOR, which overrides this setting)" : ""}
+          {!info.overridden && info.fallbackFrom ? ` (no ${LABELS[info.fallbackFrom]} found)` : ""}
         </p>
       )}
       {pending && (

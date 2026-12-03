@@ -71,6 +71,11 @@ describe("ComputeDeviceSetting", () => {
     expect(optionTexts()).toEqual(["Automatic", "CPU"]);
   });
 
+  it("says why it's on the CPU when the picked GPU wasn't found", async () => {
+    await mount(bridge({ choice: "cuda", active: "cpu", fallbackFrom: "cuda" }));
+    expect(container.textContent).toContain("Running on: CPU (no NVIDIA GPU (CUDA) found)");
+  });
+
   it("says when KOTOBA_FLAVOR overrides the setting", async () => {
     await mount(bridge({ overridden: true }));
     expect(container.textContent).toContain("overrides this setting");

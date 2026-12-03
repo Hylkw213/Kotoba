@@ -15,11 +15,12 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-// Returns { flavor: "cuda" | "rocm" | "cpu" | "rocm-no-access" | "unavailable" }.
+// Returns { flavor: "cuda" | "rocm" | "cpu" | "rocm-no-access" }.
 // "rocm-no-access" means there is an AMD GPU but this user can't open it:
 // main.js shows the group fix with a "Use CPU instead" escape rather than
-// silently running on the CPU. "unavailable" (with `requested`) means the
-// user picked a GPU flavor in Settings that this computer doesn't have.
+// silently running on the CPU. A GPU flavor picked in Settings that this
+// computer doesn't have runs on the CPU instead, with `fallbackFrom` set
+// to the picked flavor (main.js warns about it; Settings says why).
 // In "auto", NVIDIA wins over AMD: a laptop with an AMD APU (which has
 // /dev/kfd) and an NVIDIA card wants the NVIDIA card.
 // KOTOBA_FLAVOR=cpu|rocm|cuda overrides everything (debugging); `choice`
@@ -50,8 +51,8 @@ function detect({ exists, canAccess, renderNodes, env = {}, choice = "auto" }) {
   if (FLAVORS.includes(env.KOTOBA_FLAVOR)) return { flavor: env.KOTOBA_FLAVOR };
   const hw = hardware({ exists });
   if (choice === "cpu") return { flavor: "cpu" };
-  if (choice === "cuda") return hw.cuda ? { flavor: "cuda" } : { flavor: "unavailable", requested: "cuda" };
-  if (choice === "rocm") return hw.rocm ? { flavor: rocmFlavor({ canAccess, renderNodes }) } : { flavor: "unavailable", requested: "rocm" };
+  if (choice === "cuda") return hw.cuda ? { flavor: "cuda" } : { flavor: "cpu", fallbackFrom: "cuda" };
+  if (choice === "rocm") return hw.rocm ? { flavor: rocmFlavor({ canAccess, renderNodes }) } : { flavor: "cpu", fallbackFrom: "rocm" };
   if (hw.cuda) return { flavor: "cuda" };
   if (!hw.rocm) return { flavor: "cpu" };
   return { flavor: rocmFlavor({ canAccess, renderNodes }) };
@@ -106,10 +107,16 @@ function hostOptions({ platform = process.platform } = {}) {
   return { choices: CHOICES, hardware: hardware({ exists: nodeExists }) };
 }
 
-// Shown for "unavailable".
-function unavailableHelp(requested) {
-  const name = requested === "cuda" ? "an NVIDIA GPU (with the NVIDIA driver)" : "an AMD GPU (ROCm)";
-  return `Kotoba is set to run its speech engine on ${name}, but this computer doesn't have one Kotoba can find. Switch back to automatic, or pick CPU.`;
+// The warning main.js shows when a picked GPU isn't found.
+function fallbackWarning(fallbackFrom) {
+  const name = fallbackFrom === "cuda" ? "an NVIDIA GPU (CUDA)" : "an AMD GPU (ROCm)";
+  return {
+    message: "Kotoba is running on the CPU",
+    detail:
+      `Settings say to run the speech engine on ${name}, but Kotoba couldn't find one on this computer, ` +
+      "so it's using the CPU instead. Everything works, just slower. You can change this in " +
+      'Settings > Performance > "Speech engine runs on".',
+  };
 }
 
-module.exports = { detect, detectHost, hostOptions, choiceFromSettings, unavailableHelp, permissionHelp, CHOICES, GPU_FLAVORS };
+module.exports = { detect, detectHost, hostOptions, choiceFromSettings, fallbackWarning, permissionHelp, CHOICES, GPU_FLAVORS };

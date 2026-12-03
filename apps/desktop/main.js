@@ -111,6 +111,7 @@ let schemeCtx = null; // { socketPath, distDir }
 // known and runs until the app quits.
 let phone = null;
 let activeFlavor = null; // the runtime flavor this launch runs on (src/gpu.js), once detected
+let fallbackFrom = null; // the GPU flavor picked in Settings but not found (running on CPU instead)
 
 // Registered once the app is ready, on the app window's session.
 function setupAppSession() {
@@ -379,14 +380,8 @@ async function start() {
 
     const gpuInfo = gpuMod.detectHost({ choice: gpuMod.choiceFromSettings(readSettings()) });
     activeFlavor = gpuInfo.flavor;
-    if (gpuInfo.flavor === "unavailable") {
-      return fail("That GPU isn't available", gpuMod.unavailableHelp(gpuInfo.requested), {
-        buttons: [
-          { id: "use-auto", label: "Use automatic" },
-          { id: "use-cpu", label: "Use CPU" },
-        ],
-      });
-    }
+    fallbackFrom = gpuInfo.fallbackFrom || null;
+    if (fallbackFrom) console.log(`[kotoba] no ${fallbackFrom} GPU found; running on the CPU`);
     if (gpuInfo.flavor === "rocm-no-access") {
       const help = gpuMod.permissionHelp();
       return fail("Kotoba can't use your AMD GPU yet", help.detail, {
@@ -556,6 +551,7 @@ async function start() {
     if (splashWin && !splashWin.isDestroyed()) splashWin.destroy();
     engineScaler.start();
     console.log("[kotoba] ready");
+    if (fallbackFrom) warnCpuFallback(win, fallbackFrom);
   } catch (err) {
     if (bail()) return; // errors from a killed child / closed window on the way out
     // runtime.js and prefetch() throw with the command's own tail output
@@ -566,6 +562,21 @@ async function start() {
   } finally {
     starting = false;
   }
+}
+
+// A GPU was picked in Settings but isn't there, so this launch runs on the
+// CPU. Says so on every launch until the user ticks "Don't show this
+// again" (stored as hideCpuFallbackWarning in settings.json). Not awaited:
+// the app is already usable behind it.
+function warnCpuFallback(win, from) {
+  if (readSettings().hideCpuFallbackWarning === true) return;
+  const { message, detail } = gpuMod.fallbackWarning(from);
+  dialog
+    .showMessageBox(win, { type: "warning", message, detail, buttons: ["OK"], checkboxLabel: "Don't show this again" })
+    .then(({ checkboxChecked }) => {
+      if (checkboxChecked) writeSettings({ hideCpuFallbackWarning: true });
+    })
+    .catch(() => {});
 }
 
 // A process died on its own. Before the app window is up, start() is
@@ -640,10 +651,6 @@ ipcMain.on("kotoba:action", async (_event, id, payload) => {
       break;
     case "use-cpu":
       writeSettings({ computeDevice: "cpu", preferCpu: undefined });
-      start();
-      break;
-    case "use-auto":
-      writeSettings({ computeDevice: "auto", preferCpu: undefined });
       start();
       break;
     case "quit":
@@ -783,6 +790,7 @@ const COMPUTE_HANDLERS = {
   get: () => ({
     choice: gpuMod.choiceFromSettings(readSettings()),
     active: activeFlavor,
+    fallbackFrom,
     // KOTOBA_FLAVOR beats the saved choice (src/gpu.js); the UI says so.
     overridden: ["cpu", "rocm", "cuda"].includes(process.env.KOTOBA_FLAVOR),
     ...gpuMod.hostOptions(),

@@ -15,7 +15,9 @@ and back in), or lets you run on the CPU instead. With no AMD GPU, Kotoba
 runs on the CPU. The default voice, Kokoro, works that way, just slower. To
 pick one yourself, use Settings > Performance > "Speech engine runs on"
 (Automatic, NVIDIA GPU, AMD GPU or CPU; it applies after a restart, which
-the setting offers). Starting Kotoba with `KOTOBA_FLAVOR=cpu`,
+the setting offers). If the GPU you picked isn't found, Kotoba runs on
+the CPU and warns you at launch, until you tick "Don't show this again".
+Starting Kotoba with `KOTOBA_FLAVOR=cpu`,
 `KOTOBA_FLAVOR=rocm` or `KOTOBA_FLAVOR=cuda` overrides that setting.
 
 **NVIDIA (experimental, untested on real hardware)**: with the proprietary

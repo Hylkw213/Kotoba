@@ -88,9 +88,9 @@ test("gpu: choice=rocm without access still shows the group fix", () => {
   assert.deepEqual(detect({ ...host({ exists: ["/dev/kfd"] }), choice: "rocm" }), { flavor: "rocm-no-access" });
 });
 
-test("gpu: choosing a GPU this computer doesn't have -> unavailable, not a silent fallback", () => {
-  assert.deepEqual(detect({ ...host(), choice: "cuda" }), { flavor: "unavailable", requested: "cuda" });
-  assert.deepEqual(detect({ ...host(), choice: "rocm" }), { flavor: "unavailable", requested: "rocm" });
+test("gpu: choosing a GPU this computer doesn't have -> cpu, saying which was picked", () => {
+  assert.deepEqual(detect({ ...host(), choice: "cuda" }), { flavor: "cpu", fallbackFrom: "cuda" });
+  assert.deepEqual(detect({ ...host(), choice: "rocm" }), { flavor: "cpu", fallbackFrom: "rocm" });
 });
 
 test("gpu: KOTOBA_FLAVOR still beats the Settings choice", () => {
@@ -102,4 +102,10 @@ test("gpu: choiceFromSettings reads computeDevice, the old preferCpu, else auto"
   assert.equal(choiceFromSettings({ preferCpu: true }), "cpu");
   assert.equal(choiceFromSettings({ computeDevice: "rocm", preferCpu: true }), "rocm");
   assert.equal(choiceFromSettings({ computeDevice: "metal" }), "auto");
+});
+
+test("gpu: fallbackWarning names the missing GPU", () => {
+  const { fallbackWarning } = require("../src/gpu");
+  assert.match(fallbackWarning("cuda").detail, /NVIDIA/);
+  assert.match(fallbackWarning("rocm").detail, /AMD/);
 });

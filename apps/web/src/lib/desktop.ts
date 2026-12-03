@@ -37,6 +37,8 @@ export interface ComputeInfo {
   choice: ComputeChoice;
   /** What this launch actually runs on, or null if not detected yet. */
   active: string | null;
+  /** The GPU flavor that was picked but not found, so `active` is "cpu". */
+  fallbackFrom?: "cuda" | "rocm" | null;
   /** KOTOBA_FLAVOR is set, which beats the saved choice. */
   overridden: boolean;
   /** The choices this platform offers (Windows: auto and cpu). */
