@@ -69,6 +69,15 @@ describe("ComputeDeviceSetting", () => {
   it("only offers what the platform supports", async () => {
     await mount(bridge({ choices: ["auto", "cpu"], active: "cpu" }));
     expect(optionTexts()).toEqual(["Automatic", "CPU"]);
+    // Windows: no talk of an NVIDIA/AMD order it never uses.
+    expect(container.textContent).toContain("On Windows, Kotoba runs on the CPU for now");
+    expect(container.textContent).not.toContain("NVIDIA");
+  });
+
+  it("explains the GPU order where GPUs are offered", async () => {
+    await mount(bridge());
+    expect(container.textContent).toContain("Automatic uses an NVIDIA GPU if there is one, then an AMD GPU");
+    expect(container.textContent).not.toContain("On Windows");
   });
 
   it("says why it's on the CPU when the picked GPU wasn't found", async () => {

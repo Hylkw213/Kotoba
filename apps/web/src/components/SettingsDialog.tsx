@@ -609,7 +609,7 @@ export function SettingsDialog({
                       <SettingsGroup title="Speech engine">
                         <SettingItem
                           label="Speech engine runs on"
-                          description="Automatic uses an NVIDIA GPU if there is one, then an AMD GPU, then the CPU. The CPU works everywhere, just slower. A GPU choice downloads its own runtime (several GB) the first time."
+                          description="Which part of your computer runs the speech engine. The CPU works everywhere, just slower."
                           htmlFor="settings-compute-device"
                           stacked
                         >

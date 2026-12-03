@@ -10,6 +10,15 @@ const LABELS: Record<ComputeChoice, string> = {
 
 const FLAVOR_NAMES: Record<string, string> = { cuda: "NVIDIA GPU (CUDA)", rocm: "AMD GPU (ROCm)", cpu: "CPU" };
 
+// What "Automatic" means here. Windows offers no GPU choices (ADR 0037,
+// CPU only), so it says that instead of describing a GPU order it never uses.
+function platformNote(info: ComputeInfo): string {
+  const gpus = info.choices.some((c) => c === "cuda" || c === "rocm");
+  return gpus
+    ? "Automatic uses an NVIDIA GPU if there is one, then an AMD GPU, then the CPU. A GPU choice downloads its own runtime (several GB) the first time."
+    : "On Windows, Kotoba runs on the CPU for now: GPU support isn't there yet.";
+}
+
 function optionLabel(choice: ComputeChoice, info: ComputeInfo): string {
   if ((choice === "cuda" || choice === "rocm") && !info.hardware[choice]) return `${LABELS[choice]}, not found`;
   return LABELS[choice];
@@ -69,6 +78,7 @@ export function ComputeDeviceSetting({ bridge }: { bridge: ComputeBridge }) {
   const activeName = info.active ? FLAVOR_NAMES[info.active] ?? info.active : null;
   return (
     <div className="settings-compute">
+      <p className="settings-status">{platformNote(info)}</p>
       <select
         id="settings-compute-device"
         className="settings-speed-select"
