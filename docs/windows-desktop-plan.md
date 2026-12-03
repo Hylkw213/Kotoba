@@ -129,7 +129,7 @@ whose extraction failed, logging a traceback each time.
 
 ## Open items
 
-- **Bundled host programs: CI build still to check.** The installer now
+- **Bundled host programs: done.** The installer now
   ships ffmpeg (LGPL build), espeak-ng and tesseract
   (`scripts/fetch-windows-tools.sh`, ADR 37), so there's no winget step and
   no UAC prompt (installer 125 -> 214 MB). Verified 2026-12-03 in the VM
@@ -144,17 +144,24 @@ whose extraction failed, logging a traceback each time.
   NG's registry path, or find no data), so the variable is required. With
   the winget versions installed again, ours still win (PATH order, and
   `ESPEAK_DATA_PATH` beats eSpeak NG's `HKLM\Software\eSpeak NG` key).
-  Left: repeat on the CI-built installer once it's on main.
+  Repeated with the CI-built installer from the `latest-build` release
+  (752fb83, winget versions also installed): all three tools and their
+  data and `cmudict.dict` present; fresh first-run runtime in about a
+  minute (splash says "about 1 GB"); OCR, synthesis and M4B export work;
+  every tool process the api and engine start is the bundled one,
+  espeak-ng included; Settings > Performance shows the Windows CPU-only
+  text. Still GPU-worded on Windows: that page's heading ("How much of your
+  GPU and video memory...") and "Engines per book".
 - **Latest build link.** Every push to main refreshes the `latest-build`
   pre-release (`.github/workflows/package.yml`), with fixed file names, so
   `releases/download/latest-build/Kotoba-windows-x64-setup.exe` always gets
-  the newest installer.
+  the newest installer. Works (first published at 752fb83), but the repo
+  is private, so the link 404s for anyone not logged in with access until
+  it's public.
 - **Code signing**, so SmartScreen stops warning.
 - **Lock freshness.** `lock-desktop-runtime.sh --check` fails whenever an
-  upstream patch release lands (fastapi 0.165.0 -> 0.165.1 during this
-  work); regenerate before a release.
-- **Splash text** says "about 1 GB" for the CPU runtime and "several GB" only
-  for GPU flavors (in `main.js`, not yet in a tested build).
+  upstream patch release lands (fastapi 0.165.0 -> 0.165.1, later
+  smart-open 10.0.1 -> 10.0.2); regenerate right before tagging a release.
 - **Graceful stop.** Windows stops the api with `taskkill /F` (no SIGTERM).
   Fine so far; a shutdown endpoint would let the api finish cleanly.
 
