@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:sensors_plus/sensors_plus.dart';
@@ -35,9 +36,12 @@ Timeline _timelineFromJson(Object? j) =>
     Timeline.fromJson(j as Map<String, dynamic>);
 
 /// The real accelerometer, ~50 Hz. Only subscribed while a sleep timer runs.
-Stream<AccelSample> _accelerometer() => accelerometerEventStream(
-  samplingPeriod: SensorInterval.gameInterval,
-).map((e) => AccelSample(e.x, e.y, e.z));
+/// None on the Linux dev build (the sensors plugin has no Linux side).
+Stream<AccelSample> _accelerometer() => Platform.isLinux
+    ? const Stream.empty()
+    : accelerometerEventStream(
+        samplingPeriod: SensorInterval.gameInterval,
+      ).map((e) => AccelSample(e.x, e.y, e.z));
 
 /// Bridge to the OS media session (notification, lock screen, headset
 /// buttons). Implemented on audio_service; tests pass null.

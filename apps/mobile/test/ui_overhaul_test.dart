@@ -271,7 +271,7 @@ void main() {
       await t.pump(const Duration(seconds: 30));
     });
 
-    testWidgets('Continue: not downloaded and offline says so, no spinner', (
+    testWidgets('offline: books not on the phone are not shown at all', (
       t,
     ) async {
       final (d, _) = await deps(
@@ -287,25 +287,20 @@ void main() {
         withPlayer: true,
       );
       await open(t, d);
+      expect(find.byKey(const Key('continue-a')), findsOneWidget); // online
       d.app.status = ConnStatus.searching;
       d.app.notifyListeners();
       await t.pump();
-      // Offline the Library shows the books on this phone; "All" shows the
-      // rest too.
-      expect(find.byKey(const Key('offline-strip')), findsOneWidget);
+      // Nothing of it on this phone: no shelves to wander into, just why.
       expect(find.byKey(const Key('continue-a')), findsNothing);
-      await t.tap(find.byKey(const Key('shelf-all')));
-      await t.pump();
-      await t.tap(find.byKey(const Key('continue-a')));
-      await t.pump();
-      await t.pump(const Duration(milliseconds: 300));
-      expect(
-        find.text('Not downloaded — connect to your computer to listen'),
-        findsOneWidget,
-      );
-      expect(find.byType(PlayerScreen), findsNothing);
-      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.byKey(const Key('shelf-all')), findsNothing);
+      expect(find.byKey(const Key('library-unreachable')), findsOneWidget);
       expect(d.player!.current, isNull);
+      // Back online: the whole library again, nothing else changed.
+      d.app.status = ConnStatus.connected;
+      d.app.notifyListeners();
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('continue-a')), findsOneWidget);
       await t.runAsync(() => d.player!.close());
       await t.pump(const Duration(seconds: 30));
     });

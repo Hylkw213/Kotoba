@@ -39,7 +39,8 @@ bool inShelf(DocSummary d, String? shelf, {Set<String> onPhone = const {}}) {
   if (shelf == shelfOnPhone) return onPhone.contains(d.id);
   final started =
       (d.readingProgress ?? 0) > 0 ||
-      (d.readingProgress == null && d.positionSentenceId != null);
+      (d.readingProgress == null && d.positionSentenceId != null) ||
+      d.startedOnPhone;
   switch (shelf) {
     case shelfInProgress:
       return started && !isFinished(d);

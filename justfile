@@ -159,6 +159,12 @@ mobile-test:
 mobile-linux *ARGS:
     ./scripts/mobile-linux.sh {{ARGS}}
 
+# The phone app as an offline player, end to end (integration_test/ on the
+# Linux build, no computer in reach, a throwaway data folder). Needs ffmpeg.
+mobile-offline-e2e *ARGS:
+    export PUB_CACHE="$HOME/aldea/.scratch/pub-cache"; \
+    ./scripts/mobile-offline-e2e.sh {{ARGS}}
+
 # Release APK for sideloading (signed with the debug key unless you add your own).
 mobile-apk:
     export PUB_CACHE="$HOME/aldea/.scratch/pub-cache" GRADLE_USER_HOME="$HOME/aldea/.scratch/gradle"; \

@@ -307,7 +307,10 @@ class _DownloadsScreenState extends State<DownloadsScreen>
                 trailing: ListenableBuilder(
                   listenable: dm,
                   builder: (context, _) => Text(
-                    '$n ${n == 1 ? 'book' : 'books'} · ${formatBytes(dm.totalBytes)}',
+                    // These books only: the ones still downloading have
+                    // their own size on their rows (Settings has the total).
+                    '$n ${n == 1 ? 'book' : 'books'} · '
+                    '${formatBytes(entries.fold<int>(0, (a, g) => a + dm.bytesFor(g.docId)))}',
                     key: const Key('storage-total'),
                   ),
                 ),
@@ -340,6 +343,21 @@ class _Header extends StatelessWidget {
     final muted = theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
+    // Large text: the title on its own line, the total under it (side by
+    // side both would be cut to a few letters).
+    if (MediaQuery.textScalerOf(context).scale(1) > 1.3) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 24, 16, 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _Title(text, count: count, maxLines: 2),
+            if (trailing != null)
+              DefaultTextStyle.merge(style: muted, child: trailing!),
+          ],
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 24, 16, 4),
       child: LayoutBuilder(
@@ -374,9 +392,10 @@ class _Header extends StatelessWidget {
 
 /// "Preparing  2": the title in semibold, its count quiet beside it.
 class _Title extends StatelessWidget {
-  const _Title(this.text, {this.count});
+  const _Title(this.text, {this.count, this.maxLines = 1});
   final String text;
   final int? count;
+  final int maxLines;
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -393,7 +412,7 @@ class _Title extends StatelessWidget {
           Flexible(
             child: Text(
               text,
-              maxLines: 1,
+              maxLines: maxLines,
               overflow: TextOverflow.ellipsis,
               style: style,
             ),
@@ -540,7 +559,7 @@ class _Row extends StatelessWidget {
                   children: [
                     Text(
                       title,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.titleSmall?.copyWith(
                         fontWeight: FontWeight.w600,
@@ -548,10 +567,12 @@ class _Row extends StatelessWidget {
                     ),
                     if (quiet.isNotEmpty) ...[
                       const SizedBox(height: 2),
+                      // Wraps: the status ("Waiting for your computer to
+                      // be in reach") must stay readable at any size.
                       Text(
                         quiet,
                         key: metaKey,
-                        maxLines: 1,
+                        maxLines: 3,
                         overflow: TextOverflow.ellipsis,
                         style: muted,
                       ),
@@ -1014,9 +1035,12 @@ class _PartsRow extends StatelessWidget {
             // computer is, the speed.
             if (p.total > 0)
               Text(
-                chunkProgressText(p),
+                chunkProgressText(
+                  p,
+                  lastKnown: b.status == BookDownloadStatus.offline,
+                ),
                 key: Key('parts-text-${b.docId}'),
-                maxLines: 1,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
           ],
@@ -1027,7 +1051,11 @@ class _PartsRow extends StatelessWidget {
             children: [
               _DownloadCircle(
                 key: Key('ring-${b.docId}'),
-                tooltip: paused ? 'Resume download' : 'Pause download',
+                tooltip: paused
+                    ? 'Resume download'
+                    : b.status == BookDownloadStatus.offline
+                    ? 'Pause download (now waiting for your computer)'
+                    : 'Pause download',
                 icon: paused
                     ? Icons.arrow_downward_rounded
                     : Icons.pause_rounded,

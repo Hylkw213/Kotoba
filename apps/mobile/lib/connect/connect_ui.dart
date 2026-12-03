@@ -440,17 +440,20 @@ class DevicesButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final connect = Deps.maybeOf(context)?.connect;
+    final deps = Deps.maybeOf(context);
+    final connect = deps?.connect;
     if (connect == null) return const SizedBox.shrink();
+    final app = deps!.app;
     return ListenableBuilder(
-      listenable: connect,
+      listenable: Listenable.merge([connect, app]),
       builder: (context, _) {
-        // Only once a desktop is paired (or its stream is up): otherwise
-        // there is nothing to switch to and the row stays uncrowded.
-        final paired =
-            (connect.desktopName?.call()?.trim().isNotEmpty ?? false) ||
-            connect.streamUp;
-        if (!paired) return const SizedBox.shrink();
+        // Only with a desktop to switch to: paired and in reach (or its
+        // stream is up). Offline the sheet could only list this phone.
+        final reachable =
+            connect.streamUp ||
+            (app.isConnected &&
+                (connect.desktopName?.call()?.trim().isNotEmpty ?? false));
+        if (!reachable) return const SizedBox.shrink();
         return IconButton(
           key: const Key('devices-button'),
           tooltip: 'Devices',

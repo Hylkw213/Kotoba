@@ -299,44 +299,13 @@ class KotobaApi {
         as Map<String, dynamic>,
   );
 
-  /// The desktop's "start books at the first chapter" setting
-  /// (`start_at_body`, default true; absent on an older desktop).
-  Future<bool> getStartAtBody() async {
-    final j = await _json('GET', '/api/settings') as Map<String, dynamic>;
-    return (j['start_at_body'] as bool?) ?? true;
-  }
+  /// The desktop's global settings, as its JSON object.
+  Future<Map<String, dynamic>> getSettings() async =>
+      await _json('GET', '/api/settings') as Map<String, dynamic>;
 
-  Future<void> setStartAtBody(bool value) async {
-    await _json('PUT', '/api/settings', jsonBody: {'start_at_body': value});
-  }
-
-  /// The desktop's "rewind a little when resuming" setting (`auto_rewind`,
-  /// default true; absent on an older desktop).
-  Future<bool> getAutoRewind() async {
-    final j = await _json('GET', '/api/settings') as Map<String, dynamic>;
-    return (j['auto_rewind'] as bool?) ?? true;
-  }
-
-  Future<void> setAutoRewind(bool value) async {
-    await _json('PUT', '/api/settings', jsonBody: {'auto_rewind': value});
-  }
-
-  /// The desktop's skip button intervals (`skip_back_s` default 15,
-  /// `skip_forward_s` default 30; absent on an older desktop).
-  Future<({int back, int forward})> getSkipIntervals() async {
-    final j = await _json('GET', '/api/settings') as Map<String, dynamic>;
-    return (
-      back: (j['skip_back_s'] as num?)?.toInt() ?? 15,
-      forward: (j['skip_forward_s'] as num?)?.toInt() ?? 30,
-    );
-  }
-
-  Future<void> setSkipInterval({int? back, int? forward}) async {
-    await _json(
-      'PUT',
-      '/api/settings',
-      jsonBody: {'skip_back_s': ?back, 'skip_forward_s': ?forward},
-    );
+  /// Changes some of them at once (the others are left alone).
+  Future<void> putSettings(Map<String, Object> values) async {
+    await _json('PUT', '/api/settings', jsonBody: values);
   }
 
   /// Cover image bytes, or null when the doc has none (404).

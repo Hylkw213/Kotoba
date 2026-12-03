@@ -63,6 +63,7 @@ class DocSummary {
     this.series,
     this.seriesIndex,
     this.collectionIds = const [],
+    this.startedOnPhone = false,
   });
   final String id;
   final String title;
@@ -109,6 +110,39 @@ class DocSummary {
   /// desktop).
   final List<String> collectionIds;
 
+  /// Listened to on this phone (a saved position), whatever the desktop
+  /// last said. Set by the Library from the phone's own positions, never
+  /// sent or stored: offline it is the only listening history there is.
+  final bool startedOnPhone;
+
+  /// This book as listened to on this phone: marked [startedOnPhone], and
+  /// with [progress] (how far, 0-1, from the phone's own position and
+  /// timeline) in place of the desktop's when given.
+  DocSummary withPhoneListening({double? progress}) => DocSummary(
+    id: id,
+    title: title,
+    filename: filename,
+    format: format,
+    status: status,
+    hasCover: hasCover,
+    error: error,
+    createdAt: createdAt,
+    positionSentenceId: positionSentenceId,
+    positionOffsetS: positionOffsetS,
+    startSentenceId: startSentenceId,
+    startChapterId: startChapterId,
+    lastActiveAt: lastActiveAt,
+    readingProgress: progress ?? readingProgress,
+    finished: finished,
+    engineId: engineId,
+    voiceId: voiceId,
+    author: author,
+    series: series,
+    seriesIndex: seriesIndex,
+    collectionIds: collectionIds,
+    startedOnPhone: true,
+  );
+
   bool get isReady => status == 'ready';
 
   factory DocSummary.fromJson(Map<String, dynamic> j) => DocSummary(
@@ -136,6 +170,32 @@ class DocSummary {
       for (final c in (j['collection_ids'] as List?) ?? const []) c as String,
     ],
   );
+
+  /// The api's field names, so [DocSummary.fromJson] reads it back (the
+  /// Library's offline copy).
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'title': title,
+    'filename': filename,
+    'format': format,
+    'status': status,
+    'has_cover': hasCover,
+    'error': ?error,
+    'created_at': ?createdAt,
+    'position_sentence_id': ?positionSentenceId,
+    'position_offset_s': positionOffsetS,
+    'start_sentence_id': ?startSentenceId,
+    'start_chapter_id': ?startChapterId,
+    'last_active_at': ?lastActiveAt,
+    'reading_progress': ?readingProgress,
+    'finished': finished,
+    'engine_id': ?engineId,
+    'voice_id': ?voiceId,
+    'author': ?author,
+    'series': ?series,
+    'series_index': ?seriesIndex,
+    'collection_ids': collectionIds,
+  };
 }
 
 /// A desktop collection (shelf); the phone only reads them.
@@ -146,6 +206,8 @@ class PhoneCollection {
 
   factory PhoneCollection.fromJson(Map<String, dynamic> j) =>
       PhoneCollection(id: j['id'] as String, name: j['name'] as String);
+
+  Map<String, dynamic> toJson() => {'id': id, 'name': name};
 }
 
 /// One entry of `GET /api/docs/{id}/chunks` -- what streaming playback needs.

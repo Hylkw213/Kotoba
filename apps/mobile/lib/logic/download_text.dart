@@ -115,11 +115,16 @@ class ChunkProgress {
 /// "· 1.2 MB/s · about 2 min left" (the time only once the computer has
 /// prepared everything). How much of the book is saved is the row's ring,
 /// so it isn't repeated here; percentages, not counts, either way.
-String chunkProgressText(ChunkProgress p) {
+/// [lastKnown]: the computer is out of reach, so its share is as last seen.
+String chunkProgressText(ChunkProgress p, {bool lastKnown = false}) {
   final parts = <String>[sizeText(p.bytes)];
   if (p.preparing > 0 && p.total > 0) {
     final done = (p.total - p.preparing) / p.total;
-    parts.add('your computer is ${_pct(done)} done');
+    parts.add(
+      lastKnown
+          ? 'your computer was ${_pct(done)} done'
+          : 'your computer is ${_pct(done)} done',
+    );
   }
   final r = p.bytesPerSecond;
   if (r != null && r > 0) {

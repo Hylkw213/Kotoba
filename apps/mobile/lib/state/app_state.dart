@@ -109,31 +109,17 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   bool get isPaired => desktop != null && credentials != null;
   bool get isConnected => status == ConnStatus.connected && api != null;
 
-  /// Auto-rewind on resume (the desktop's global setting, cached locally so
-  /// it works offline with downloaded books).
+  // ---- the desktop's global settings, cached on the phone -------------
+  //
+  // Auto-rewind, the skip intervals and "start at the first chapter" are the
+  // desktop's settings. The phone keeps a copy so they apply offline, and
+  // they can be changed offline too: the change is saved here at once and
+  // marked pending, then sent to the desktop when it is next in reach
+  // ([syncSettings]), before the desktop's values are read back. A change
+  // made on the phone while offline wins over one made on the desktop.
+
+  /// Auto-rewind on resume.
   bool get autoRewind => desktopStore.autoRewind;
-
-  /// Pulls `auto_rewind` from the desktop into the local cache.
-  Future<void> syncAutoRewind() async {
-    final a = api;
-    if (a == null) return;
-    try {
-      final v = await a.getAutoRewind();
-      if (v == desktopStore.autoRewind) return;
-      await desktopStore.saveAutoRewind(v);
-      notifyListeners();
-    } catch (_) {
-      // Offline or an older desktop: keep the cached value.
-    }
-  }
-
-  /// Sets it on the desktop, then in the local cache. Throws when the
-  /// desktop can't be reached (the cache is left alone).
-  Future<void> setAutoRewind(bool v) async {
-    await api!.setAutoRewind(v);
-    await desktopStore.saveAutoRewind(v);
-    notifyListeners();
-  }
 
   /// "Shake to extend" the sleep timer: a phone-only setting, kept in the
   /// local prefs only.
@@ -143,42 +129,125 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  /// Skip back / forward seconds (the desktop's global settings, cached
-  /// locally so they apply offline). The player buttons, notification, lock
+  /// Skip back / forward seconds. The player buttons, notification, lock
   /// screen and Bluetooth all read these live.
   int get skipBackS => desktopStore.skipBackS;
   int get skipForwardS => desktopStore.skipForwardS;
 
-  /// Pulls both intervals from the desktop into the local cache.
-  Future<void> syncSkipIntervals() async {
-    final a = api;
-    if (a == null) return;
-    try {
-      final v = await a.getSkipIntervals();
-      if (v.back == desktopStore.skipBackS &&
-          v.forward == desktopStore.skipForwardS) {
-        return;
-      }
-      await desktopStore.saveSkipBackS(v.back);
-      await desktopStore.saveSkipForwardS(v.forward);
-      notifyListeners();
-    } catch (_) {
-      // Offline or an older desktop: keep the cached values.
-    }
+  /// "Start books at the first chapter" (where a book never opened begins;
+  /// the desktop applies it).
+  bool get startAtBody => desktopStore.startAtBody;
+
+  /// Setting changes not yet on the desktop (api names, e.g. 'auto_rewind').
+  Set<String> get pendingSettings => desktopStore.pendingSettings;
+
+  Future<void> setAutoRewind(bool v) async {
+    await desktopStore.saveAutoRewind(v);
+    await _changed('auto_rewind');
   }
 
-  /// Sets one on the desktop, then in the local cache. Throws when the
-  /// desktop can't be reached (the cache is left alone).
   Future<void> setSkipBackS(int v) async {
-    await api!.setSkipInterval(back: v);
     await desktopStore.saveSkipBackS(v);
-    notifyListeners();
+    await _changed('skip_back_s');
   }
 
   Future<void> setSkipForwardS(int v) async {
-    await api!.setSkipInterval(forward: v);
     await desktopStore.saveSkipForwardS(v);
+    await _changed('skip_forward_s');
+  }
+
+  Future<void> setStartAtBody(bool v) async {
+    await desktopStore.saveStartAtBody(v);
+    await _changed('start_at_body');
+  }
+
+  /// A setting was changed here: mark it pending and send it now if the
+  /// desktop is in reach (it stays pending if that fails).
+  Future<void> _changed(String key) async {
+    await desktopStore.savePendingSettings({...pendingSettings, key});
     notifyListeners();
+    if (isConnected) await _pushSettings();
+  }
+
+  Object _localSetting(String key) => switch (key) {
+    'auto_rewind' => autoRewind,
+    'skip_back_s' => skipBackS,
+    'skip_forward_s' => skipForwardS,
+    'start_at_body' => startAtBody,
+    _ => throw ArgumentError(key),
+  };
+
+  /// Sends the pending changes; true when there are none left.
+  Future<bool> _pushSettings() async {
+    final a = api;
+    final keys = pendingSettings;
+    if (keys.isEmpty) return true;
+    if (a == null) return false;
+    try {
+      await a.putSettings({for (final k in keys) k: _localSetting(k)});
+    } catch (_) {
+      return false; // offline again: still pending
+    }
+    // Changed again meanwhile? Then that change is still to be sent.
+    final now = pendingSettings;
+    await desktopStore.savePendingSettings({
+      for (final k in now)
+        if (!keys.contains(k)) k,
+    });
+    notifyListeners();
+    return true;
+  }
+
+  /// On (re)connect: sends what was changed here, then reads the desktop's
+  /// values into the cache (only those with no change of ours pending).
+  Future<void> syncSettings() async {
+    if (!await _pushSettings()) return;
+    final a = api;
+    if (a == null) return;
+    final Map<String, dynamic> j;
+    try {
+      j = await a.getSettings();
+    } catch (_) {
+      return; // offline or an older desktop: keep the cached values
+    }
+    final pending = pendingSettings;
+    var changed = false;
+    Future<void> take<T>(
+      String key,
+      T? v,
+      T current,
+      Future<void> Function(T) save,
+    ) async {
+      if (v == null || pending.contains(key) || v == current) return;
+      await save(v);
+      changed = true;
+    }
+
+    await take<bool>(
+      'auto_rewind',
+      j['auto_rewind'] as bool?,
+      autoRewind,
+      desktopStore.saveAutoRewind,
+    );
+    await take<int>(
+      'skip_back_s',
+      (j['skip_back_s'] as num?)?.toInt(),
+      skipBackS,
+      desktopStore.saveSkipBackS,
+    );
+    await take<int>(
+      'skip_forward_s',
+      (j['skip_forward_s'] as num?)?.toInt(),
+      skipForwardS,
+      desktopStore.saveSkipForwardS,
+    );
+    await take<bool>(
+      'start_at_body',
+      j['start_at_body'] as bool?,
+      startAtBody,
+      desktopStore.saveStartAtBody,
+    );
+    if (changed) notifyListeners();
   }
 
   /// The port currently bound (the pairing pool's, while pairing).
@@ -497,8 +566,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         listenError = null;
         status = ConnStatus.connected;
         notifyListeners();
-        unawaited(syncAutoRewind());
-        unawaited(syncSkipIntervals());
+        unawaited(syncSettings());
       }
     } on ApiException catch (e) {
       if (e.unauthorized) {
@@ -609,8 +677,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       _pairing = false;
       notifyListeners();
       unawaited(_syncListening());
-      unawaited(syncAutoRewind());
-      unawaited(syncSkipIntervals());
+      unawaited(syncSettings());
     } catch (_) {
       _pairing = false;
       if (!adopted) {

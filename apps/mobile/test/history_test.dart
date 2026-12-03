@@ -191,7 +191,9 @@ void main() {
     expect(find.text('Not started'), findsOneWidget);
     // The rail lists them again in All books, with progress lines.
     expect(find.text('Alpha'), findsNWidgets(2));
-    expect(find.textContaining('%'), findsNWidgets(2));
+    // Two in the grid ("8%") and two under the Continue covers ("8% read").
+    expect(find.textContaining('%'), findsNWidgets(4));
+    expect(find.textContaining('% read'), findsNWidgets(2));
   });
 }
 

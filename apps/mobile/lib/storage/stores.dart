@@ -65,7 +65,36 @@ class DesktopStore {
 
   Future<void> save(DesktopRecord r) =>
       _prefs.setString(_key, jsonEncode(r.toJson()));
-  Future<void> clear() => _prefs.remove(_key);
+
+  /// Forgets the desktop, and what belongs to it alone: its cached library
+  /// and setting changes not yet sent to it.
+  Future<void> clear() async {
+    await _prefs.remove(_key);
+    await _prefs.remove(_pendingKey);
+    await _prefs.remove(_libraryKey);
+  }
+
+  /// Desktop settings changed on the phone while the desktop was out of
+  /// reach ('auto_rewind', 'skip_back_s', ...): sent to it on reconnect,
+  /// before its own values are read back.
+  static const _pendingKey = 'settings_pending';
+  Set<String> get pendingSettings =>
+      (_prefs.getStringList(_pendingKey) ?? const []).toSet();
+  Future<void> savePendingSettings(Set<String> keys) => keys.isEmpty
+      ? _prefs.remove(_pendingKey)
+      : _prefs.setStringList(_pendingKey, keys.toList()..sort());
+
+  /// The desktop's library as last seen (`{"docs": [...], "collections":
+  /// [...]}`, the api's own JSON), so the Library shows offline too.
+  static const _libraryKey = 'library_cache.v1';
+  String? get cachedLibrary => _prefs.getString(_libraryKey);
+  Future<void> saveCachedLibrary(String json) =>
+      _prefs.setString(_libraryKey, json);
+
+  /// The desktop's global `start_at_body` ("start books at the first
+  /// chapter"), cached so Settings shows it, and can change it, offline.
+  bool get startAtBody => _prefs.getBool('start_at_body') ?? true;
+  Future<void> saveStartAtBody(bool v) => _prefs.setBool('start_at_body', v);
 
   /// The desktop's global `auto_rewind` setting, cached so it applies while
   /// offline (default on until the desktop says otherwise).

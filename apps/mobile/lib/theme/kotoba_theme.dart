@@ -104,6 +104,11 @@ ThemeData kotobaTheme(Brightness b) {
     colorScheme: cs,
     fontFamily: 'Roboto',
     brightness: b,
+    // Android's own defaults, on every platform: 48dp touch areas and
+    // standard density. (Flutter shrinks both on desktop, so the Linux dev
+    // build would otherwise lay out tighter than the phone.)
+    materialTapTargetSize: MaterialTapTargetSize.padded,
+    visualDensity: VisualDensity.standard,
   );
   final text = base.textTheme.apply(
     bodyColor: cs.onSurface,

@@ -144,13 +144,18 @@ void main() {
       return app;
     }
 
-    testWidgets('shows the cached value offline, disabled', (t) async {
-      await pump(t, online: false, prefs: {'skip_back_s': 45});
+    testWidgets('shows the cached value offline, changeable', (t) async {
+      final saved = <int>[];
+      await pump(t, online: false, prefs: {'skip_back_s': 45}, saved: saved);
       final d = t.widget<DropdownButton<int>>(
         find.byKey(const Key('skip-back-pick')),
       );
       expect(d.value, 45);
-      expect(d.onChanged, isNull);
+      await t.tap(find.byKey(const Key('skip-back-pick')));
+      await t.pumpAndSettle();
+      await t.tap(find.text('10 seconds').last);
+      await t.pumpAndSettle();
+      expect(saved, [10]);
     });
 
     testWidgets('writes a pick when connected', (t) async {

@@ -3,11 +3,13 @@ import 'package:flutter/material.dart';
 
 import '../app.dart';
 import '../protocol/models.dart';
+import '../state/chunk_downloader.dart' show BookDownloader;
 import '../storage/chunk_store.dart' show BookManifest;
 import '../storage/download.dart';
 import 'logic/left_off.dart';
 import 'logic/timeline_map.dart';
 import 'player_host.dart';
+import 'player_store.dart' show SavedPosition;
 
 /// How many books' timeline maps are kept. The Downloads list builds only
 /// the rows on screen; a map per saved book, kept for good, added up to
@@ -234,4 +236,24 @@ class ListeningState extends StatelessWidget {
       },
     );
   }
+}
+
+/// How far (0-1) [position] is into a book, from the timeline on this phone:
+/// [download]'s file timeline, or (a book saved in parts, [parts] non-null)
+/// its chunk list. Null when the length isn't known.
+Future<double?> phoneProgress(
+  Download download,
+  SavedPosition position, {
+  BookDownloader? parts,
+}) async {
+  final map = parts != null
+      ? await _partsMapFor(
+          download.docId,
+          parts.manifest,
+          parts.readManifest,
+        ).future
+      : await timelineMapFor(download);
+  final total = map?.timeline.durationMs ?? 0;
+  if (map == null || total <= 0) return null;
+  return (position.msOn(map) / total).clamp(0.0, 1.0);
 }

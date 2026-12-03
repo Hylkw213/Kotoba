@@ -10,12 +10,12 @@ import 'downloads_screen.dart';
 import 'library_screen.dart';
 import 'settings_screen.dart';
 
-/// Bottom tab indices, in display order. Downloads is the default tab.
-const int kDownloadsTab = 0, kLibraryTab = 1, kSettingsTab = 2;
+/// Bottom tab indices, in display order. The app opens on the Library.
+const int kLibraryTab = 0, kDownloadsTab = 1, kSettingsTab = 2;
 
 /// Selected bottom tab (one of the k*Tab constants); screens pushed above the
 /// shell switch it (e.g. the book screen's "View" action jumps to Downloads).
-final ValueNotifier<int> homeTab = ValueNotifier<int>(kDownloadsTab);
+final ValueNotifier<int> homeTab = ValueNotifier<int>(kLibraryTab);
 
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
@@ -28,7 +28,7 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void initState() {
     super.initState();
-    homeTab.value = kDownloadsTab;
+    homeTab.value = kLibraryTab;
     homeTab.addListener(_onTab);
   }
 
@@ -70,7 +70,7 @@ class _HomeShellState extends State<HomeShell> {
   @override
   Widget build(BuildContext context) {
     final deps = Deps.of(context);
-    const pages = [DownloadsScreen(), LibraryScreen(), SettingsScreen()];
+    const pages = [LibraryScreen(), DownloadsScreen(), SettingsScreen()];
     final content = Column(
       children: [
         const ConnectionBanner(),
@@ -90,14 +90,14 @@ class _HomeShellState extends State<HomeShell> {
             selectedIndex: _tab,
             onDestinationSelected: (i) => homeTab.value = i,
             destinations: [
-              NavigationDestination(
-                icon: _downloadsIcon(deps, selected: _tab == kDownloadsTab),
-                label: 'Downloads',
-              ),
               const NavigationDestination(
                 icon: Icon(Icons.library_books_outlined),
                 selectedIcon: Icon(Icons.library_books_rounded),
                 label: 'Library',
+              ),
+              NavigationDestination(
+                icon: _downloadsIcon(deps, selected: _tab == kDownloadsTab),
+                label: 'Downloads',
               ),
               const NavigationDestination(
                 icon: Icon(Icons.settings_outlined),

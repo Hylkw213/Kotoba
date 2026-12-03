@@ -75,6 +75,15 @@ abstract class ChunkSource {
   Future<void> prioritize(List<String> chunkIds);
 }
 
+/// A [ChunkSource] with some chunks saved on the phone: while the desktop is
+/// out of reach, playback goes on past a part that isn't saved to the next
+/// one that is.
+abstract interface class SavedChunks {
+  /// Index (into the chunks [ChunkSource.open] returned) of the first chunk
+  /// at or after [from] that plays without the desktop; null when none does.
+  Future<int?> nextSaved(int from);
+}
+
 /// A [ChunkSource] that knows which voice its audio is in (`engine/voice`),
 /// once opened; null before that.
 abstract interface class VoicedSource {
@@ -194,10 +203,10 @@ class ApiChunkSource implements ChunkSource, VoicedSource {
 /// Plays a (partly) downloaded book: chunks saved on the phone are read from
 /// disk, the others come from [remote] (the desktop) while it is reachable.
 /// Without the desktop the book opens from its saved chunk list, every saved
-/// chunk plays, and the first missing one throws [ChunkNotSaved] (the player
-/// then waits with a clear message and carries on by itself once the desktop
-/// is back).
-class LocalFirstChunkSource implements ChunkSource {
+/// chunk plays, and a missing one throws [ChunkNotSaved]: the player skips to
+/// the next saved one ([SavedChunks]), or, past the last, waits with a clear
+/// message and carries on by itself once the desktop is back.
+class LocalFirstChunkSource implements ChunkSource, SavedChunks {
   LocalFirstChunkSource({
     required this.store,
     required this.docId,
@@ -318,6 +327,16 @@ class LocalFirstChunkSource implements ChunkSource {
     } on StreamOffline {
       throw ChunkNotSaved(chunkId);
     }
+  }
+
+  @override
+  Future<int?> nextSaved(int from) async {
+    if (!_savedUsable) return null;
+    final idx = await store.savedIndex(docId);
+    for (var i = from < 0 ? 0 : from; i < _chunks.length; i++) {
+      if (idx.ids.contains(_chunks[i].id)) return i;
+    }
+    return null;
   }
 
   @override

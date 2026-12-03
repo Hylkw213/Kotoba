@@ -1399,6 +1399,19 @@ void main() {
       },
     );
 
+    test('nextSaved: the next chunk that plays offline, past a gap', () async {
+      await saveSome([0, 2]);
+      final src = LocalFirstChunkSource(
+        store: store,
+        docId: 'doc1',
+        remote: _FakeRemote(chunks, {}, offline: true),
+      );
+      await src.open();
+      expect(await src.nextSaved(0), 0);
+      expect(await src.nextSaved(1), 2);
+      expect(await src.nextSaved(3), isNull); // nothing saved after the gap
+    });
+
     test('saved parts in another voice are not played', () async {
       await saveSome([0, 1]);
       final remote = _FakeRemote(chunks, {

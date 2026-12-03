@@ -2,6 +2,33 @@
 
 Notable changes, kept by hand. Newest entry first.
 
+## Unreleased
+
+- Phone app as an offline player, tested end to end without the computer
+  (new `just mobile-offline-e2e`):
+  - the Library works offline and shows only the books on the phone
+    (shelves, search and Continue included) instead of "Can't reach
+    Kotoba"; online it is unchanged;
+  - skip intervals, auto-rewind and "start at the first chapter" can be
+    changed offline; the change reaches the desktop on reconnect;
+  - a book still downloading no longer stops at the first part that isn't
+    on the phone: it skips to the next saved part;
+  - fixes: an error closing a book that was only looked at, the
+    "Bookmark saved" message laid out off-screen behind the player, and the
+    Downloads "On this phone" size counting books still downloading.
+- Phone app polish from an offline audit:
+  - books listened to on the phone count in the Library with how far you
+    are ("25% read" under the Continue covers, "25%" in the grid), worked
+    out on the phone, not only from the computer's history;
+  - the app opens on the Library; the tabs are Library, Downloads, Settings;
+  - 48dp touch areas for the player chips, shelf chips, speed buttons and
+    Settings buttons; Downloads status lines and headers wrap at large text;
+  - a brief "Skipped a part that isn't on this phone yet" in the player;
+  - offline: no Select (downloading needs the computer) and no devices
+    button; "your computer was 77% done" as last known; search misses say
+    "on this phone"; Settings storage reads "2 books, 1 downloading";
+  - pictures in the read-along text are one labelled TalkBack item.
+
 ## 0.3.0 -- first public release
 
 Everything from here down to the 2026-10-27 entries. (0.2.0 was tagged but

@@ -290,10 +290,13 @@ void main() {
     SwitchListTile tile(WidgetTester t) =>
         t.widget(find.byKey(const Key('auto-rewind')));
 
-    testWidgets('shows the cached value while offline, disabled', (t) async {
-      await pump(t, online: false, prefs: {'auto_rewind': false});
+    testWidgets('shows the cached value while offline, changeable', (t) async {
+      final saved = <bool>[];
+      await pump(t, online: false, prefs: {'auto_rewind': false}, saved: saved);
       expect(tile(t).value, isFalse);
-      expect(tile(t).onChanged, isNull);
+      await t.tap(find.byKey(const Key('auto-rewind')));
+      await t.pump();
+      expect(saved, [true]);
     });
 
     testWidgets('defaults on and writes toggles when connected', (t) async {

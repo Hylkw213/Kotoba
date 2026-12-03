@@ -119,24 +119,31 @@ class _BookImageTileState extends State<BookImageTile> {
                 ColoredBox(color: cs.surfaceContainerHighest),
           );
         }
+        final VoidCallback? open = bytes == null
+            ? null
+            : () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  fullscreenDialog: true,
+                  builder: (_) => _FullScreenImage(bytes: bytes),
+                ),
+              );
         return Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 420),
             child: AspectRatio(
               aspectRatio: ratio,
+              // One node for TalkBack: the picture, what it shows, and that
+              // a tap shows it larger.
               child: Semantics(
+                container: true,
                 image: true,
                 label: alt.isEmpty ? 'Picture from the book' : alt,
+                onTap: open,
+                onTapHint: 'show larger',
                 child: GestureDetector(
                   key: const Key('book-image'),
-                  onTap: bytes == null
-                      ? null
-                      : () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            fullscreenDialog: true,
-                            builder: (_) => _FullScreenImage(bytes: bytes),
-                          ),
-                        ),
+                  excludeFromSemantics: true,
+                  onTap: open,
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(6),
                     child: child,

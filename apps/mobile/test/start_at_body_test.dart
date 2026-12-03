@@ -117,8 +117,9 @@ void main() {
       WidgetTester t, {
       bool online = true,
       bool fail = false,
+      Map<String, Object> prefs = const {'start_at_body': false},
     }) async {
-      SharedPreferences.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues(prefs);
       final app = FakeApp(await SharedPreferences.getInstance())
         ..online = online;
       final saved = <bool>[];
@@ -127,7 +128,6 @@ void main() {
           home: Scaffold(
             body: StartAtBodyTile(
               app: app,
-              load: () async => false,
               save: (v) async {
                 if (fail) throw Exception('x');
                 saved.add(v);
@@ -143,29 +143,44 @@ void main() {
     SwitchListTile tile(WidgetTester t) =>
         t.widget(find.byKey(const Key('start-at-body')));
 
-    testWidgets('reads the desktop value and writes toggles', (t) async {
+    testWidgets('shows the cached value and writes toggles', (t) async {
       final (_, saved) = await pump(t);
       expect(find.text('Start books at the first chapter'), findsOneWidget);
-      expect(tile(t).value, isFalse); // loaded from the desktop
+      expect(tile(t).value, isFalse); // the cached desktop value
       await t.tap(find.byKey(const Key('start-at-body')));
       await t.pump();
-      await t.pump();
       expect(saved, [true]);
+    });
+
+    testWidgets('defaults on', (t) async {
+      await pump(t, prefs: const {});
       expect(tile(t).value, isTrue);
     });
 
-    testWidgets('disabled when not connected', (t) async {
-      await pump(t, online: false);
-      expect(tile(t).onChanged, isNull);
-      expect(find.text('Connect to your computer to change this'), findsOne);
+    testWidgets('changeable while not connected', (t) async {
+      final (_, saved) = await pump(t, online: false);
+      expect(tile(t).onChanged, isNotNull);
+      expect(find.textContaining('Connect to your computer'), findsNothing);
+      await t.tap(find.byKey(const Key('start-at-body')));
+      await t.pump();
+      expect(saved, [true]);
     });
 
-    testWidgets('failed write reverts', (t) async {
+    testWidgets('a change offline is saved and shown as pending', (t) async {
+      final (app, _) = await pump(t, online: false);
+      await app.setStartAtBody(true);
+      await t.pump();
+      expect(tile(t).value, isTrue);
+      expect(app.pendingSettings, {'start_at_body'});
+      expect(find.textContaining('your computer gets it'), findsOneWidget);
+    });
+
+    testWidgets('a failed save says so', (t) async {
       await pump(t, fail: true);
       await t.tap(find.byKey(const Key('start-at-body')));
       await t.pump();
       await t.pump();
-      expect(tile(t).value, isFalse);
+      expect(find.text("Couldn't save this setting"), findsOneWidget);
     });
   });
 }

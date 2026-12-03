@@ -243,6 +243,7 @@ class JustAudioStreamBackend implements StreamingAudioBackend {
   Future<void> dispose() async {
     _disposed = true;
     _durTimer?.cancel();
+    _skipNotice?.cancel();
     _kick();
     for (final s in _subs) {
       await s.cancel();
@@ -346,7 +347,11 @@ class JustAudioStreamBackend implements StreamingAudioBackend {
   void _emitState() {
     _syncDurTimer();
     if (_disposed || _state.isClosed) return;
-    final st = _blocked ? _pumpStatus : StreamStatus.ok;
+    final st = _blocked
+        ? _pumpStatus
+        : _skipNotice != null
+        ? StreamStatus.skippedUnsaved
+        : StreamStatus.ok;
     if (st != _status) {
       _status = st;
       _statusC.add(st);
@@ -414,6 +419,10 @@ class JustAudioStreamBackend implements StreamingAudioBackend {
         _emitState();
         wait = const Duration(seconds: 5);
       } on ChunkNotSaved {
+        if (await _skipUnsaved()) {
+          attempt = 0;
+          continue;
+        }
         _pumpStatus = StreamStatus.notSaved;
         _emitState();
         wait = pollDelay(attempt++);
@@ -483,6 +492,45 @@ class JustAudioStreamBackend implements StreamingAudioBackend {
     _emitState();
     return true;
   }
+
+  /// Offline, the chunk that comes next isn't saved: once what is loaded has
+  /// played out, go on at the next chunk that is saved (a book downloaded
+  /// out of order has gaps). False when there is none, or not yet.
+  Future<bool> _skipUnsaved() async {
+    final Object s = source;
+    if (s is! SavedChunks || _disposed) return false;
+    if (_first >= 0 && !_runDry) return false; // still playing; later
+    final gen = _gen;
+    final need = _first < 0 ? _target : _last + 1;
+    final next = await s.nextSaved(need + 1);
+    if (next == null || _disposed || gen != _gen) return false;
+    _gen++;
+    _target = next;
+    _targetOffsetMs = 0;
+    if (_first >= 0) {
+      _first = _last = -1;
+      try {
+        await _p.stop();
+      } catch (_) {}
+    }
+    final ms = _tl.startMs(next);
+    _jump.reset(ms, DateTime.now().millisecondsSinceEpoch);
+    _lastPosMs = ms;
+    _pos.add(Duration(milliseconds: ms));
+    _pumpStatus = StreamStatus.ok;
+    // Say so for a few seconds.
+    _skipNotice?.cancel();
+    _skipNotice = Timer(skipNoticeFor, () {
+      _skipNotice = null;
+      _emitState();
+    });
+    _emitState();
+    return true;
+  }
+
+  /// How long "Skipped a part that isn't on this phone yet" stays up.
+  static const skipNoticeFor = Duration(seconds: 6);
+  Timer? _skipNotice;
 
   /// Drops long-played chunks from the front of the playlist (memory).
   Future<bool> _prune(int cur) async {

@@ -169,7 +169,9 @@ paused, nothing is rewound. It applies to Space, the play button, the
 media keys, the lock screen and Bluetooth buttons alike. Turn it off with
 **Rewind a little when resuming** in Settings (Reading defaults on the
 desktop, Listening on the phone); it is one global setting (`auto_rewind`),
-cached on the phone so it works offline.
+cached on the phone so it works offline. It can be changed on the phone
+offline too: the change reaches the desktop the next time the phone
+connects (and wins over a change made on the desktop meanwhile).
 
 **Skip buttons**: the player bar has a skip-back and a skip-forward button
 either side of play/pause (the arrow shows the number of seconds), and the
@@ -179,7 +181,7 @@ notification, lock screen, Bluetooth buttons and the OS media keys use them too.
 forward) under **Skip back** / **Skip forward** in Settings (Reading defaults
 on the desktop, Listening on the phone). They are global settings
 (`skip_back_s`, `skip_forward_s`), applied at once, and cached on the phone
-so they work offline. Skipping moves by seconds of real listening time, so
+so they work, and can be changed, offline (like auto-rewind). Skipping moves by seconds of real listening time, so
 at 2x a 30 s skip covers a minute of the book.
 
 ## Bookmarks and notes
@@ -296,6 +298,15 @@ own over your local network. The desktop app lists paired phones and can
 revoke them. Traffic goes over HTTPS with a pinned self-signed certificate
 whose fingerprint travels in the QR code; the desktop app connects out to
 the phone, so it opens no listening port itself.
+
+Books downloaded to the phone play without the computer: chapters, skip,
+speed, sleep timer, bookmarks, read-along text and the listening settings all
+work offline. Offline the Library shows only the books on the phone (fully
+or partly downloaded), under *Offline · showing books on this phone*; its
+shelves, search and Continue row look at those books only. Back in reach of
+the computer, the whole library is there again. A book still downloading plays the parts already on the phone
+and skips the ones that aren't; past the last saved part it waits for the
+computer. Saving as MP3/M4B and sending books need the computer.
 
 To build or sideload the app, see [apps/mobile/README.md](../apps/mobile/README.md)
 (release APK: `just mobile-apk`). The design is in

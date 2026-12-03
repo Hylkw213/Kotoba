@@ -183,12 +183,16 @@ Duration pollDelay(int attempt) {
 }
 
 /// Why streaming playback is not producing sound right now.
-enum StreamStatus { ok, waiting, offline, failed, notSaved }
+enum StreamStatus { ok, waiting, offline, failed, notSaved, skippedUnsaved }
 
 /// Shown when playback reaches a part that is not saved on this phone and
 /// the computer is out of reach.
 const notSavedMessage =
     "The rest isn't on this phone yet — it continues when you're back near your computer.";
+
+/// Shown for a few seconds after playback went past parts not saved on
+/// this phone (the computer out of reach), so the jump isn't a mystery.
+const skippedUnsavedMessage = "Skipped a part that isn't on this phone yet.";
 
 /// The text for the player screen; null when all is well.
 String? streamStatusMessage(StreamStatus s) {
@@ -203,6 +207,8 @@ String? streamStatusMessage(StreamStatus s) {
       return 'Your computer could not prepare what comes next yet. Retrying…';
     case StreamStatus.notSaved:
       return notSavedMessage;
+    case StreamStatus.skippedUnsaved:
+      return skippedUnsavedMessage;
   }
 }
 

@@ -37,7 +37,9 @@ String progressText(DocSummary d) {
   if (isFinished(d)) return 'Finished';
   final p = d.readingProgress;
   if (p == null || p <= 0) {
-    return d.positionSentenceId != null ? 'In progress' : 'Not started';
+    return d.positionSentenceId != null || d.startedOnPhone
+        ? 'In progress'
+        : 'Not started';
   }
   final pct = (p.clamp(0.0, 1.0) * 100).round();
   return pct == 0 ? '<1% read' : '$pct% read';
@@ -49,7 +51,9 @@ String shortProgress(DocSummary d) {
   if (isFinished(d)) return 'Finished';
   final p = d.readingProgress;
   if (p == null || p <= 0) {
-    return d.positionSentenceId != null ? 'In progress' : 'Not started';
+    return d.positionSentenceId != null || d.startedOnPhone
+        ? 'In progress'
+        : 'Not started';
   }
   final pct = (p.clamp(0.0, 1.0) * 100).round();
   return pct == 0 ? '' : '$pct%';

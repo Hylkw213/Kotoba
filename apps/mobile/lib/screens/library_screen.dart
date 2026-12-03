@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
@@ -8,8 +10,14 @@ import '../state/app_state.dart';
 import '../state/upload_manager.dart';
 import '../storage/stores.dart';
 import '../logic/history.dart';
+import '../logic/library_cache.dart';
 import '../logic/library_view.dart';
+import '../player/left_off_text.dart' show phoneProgress;
+import '../player/logic/sync_decision.dart' show parseDesktopTime;
 import '../player/player_entry.dart';
+import '../player/player_host.dart' show PlayerHost;
+import '../player/player_store.dart' show SavedPosition;
+import '../state/chunk_downloader.dart' show BookDownloader;
 import '../widgets/connection_banner.dart';
 import '../widgets/cover.dart';
 import '../storage/download.dart';
@@ -36,11 +44,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
   List<PhoneCollection> _collections = const [];
   String? _shelf;
 
-  /// "All", chosen while offline (where no choice means "On this phone").
-  static const _allShelf = '\u0000all';
-
   /// The last filtered and sorted lists, and what they were made from.
   ({int key, List<DocSummary> inView, List<DocSummary> shown})? _memo;
+
+  /// The books the Library works with (see [_sections]) and their inputs.
+  ({int key, List<DocSummary> docs})? _docsMemo;
 
   /// Selection mode (long-press a book, or the Select action): taps toggle
   /// books instead of opening them, and the app bar offers Download.
@@ -137,6 +145,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       );
   }
 
+  /// Selection mode downloads books, so it needs the computer.
+  bool get _canSelect => Deps.of(context).app.isConnected;
+
   void _startSelecting([String? docId]) => setState(() {
     _selecting = true;
     if (docId != null) _selected.add(docId);
@@ -227,8 +238,31 @@ class _LibraryScreenState extends State<LibraryScreen> {
     onTap: _selecting
         ? () => _toggle(d.id)
         : () => _resume(Deps.of(context), d),
-    onLongPress: _selecting ? () => _toggle(d.id) : () => _startSelecting(d.id),
+    onLongPress: _selecting
+        ? () => _toggle(d.id)
+        : _canSelect
+        ? () => _startSelecting(d.id)
+        : null,
   );
+
+  /// Offline with nothing loaded yet: the library as last seen, else the
+  /// books saved on this phone.
+  void _loadCached(Deps deps) {
+    final cached = decodeLibraryCache(deps.app.desktopStore.cachedLibrary);
+    if (cached != null) {
+      _docs = cached.docs;
+      _collections = cached.collections;
+      return;
+    }
+    final seen = <String>{};
+    final books = <({String id, String title})>[
+      for (final d in deps.downloads.downloads)
+        if (seen.add(d.docId)) (id: d.docId, title: d.docTitle),
+      for (final b in deps.downloads.books.values)
+        if (seen.add(b.docId)) (id: b.docId, title: b.title),
+    ];
+    if (books.isNotEmpty) _docs = docsOnPhone(books);
+  }
 
   Future<void> _load() async {
     final app = Deps.of(context).app;
@@ -246,6 +280,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
       try {
         collections = await app.api!.listCollections();
       } catch (_) {}
+      // Kept for when the computer is out of reach.
+      await app.desktopStore.saveCachedLibrary(
+        encodeLibraryCache(docs, collections),
+      );
       if (mounted) {
         setState(() {
           _docs = docs;
@@ -296,29 +334,100 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return null;
   }
 
-  /// When the phone last saved a listening position per doc.
-  Map<String, DateTime> _phoneTimes(Deps deps) {
+  /// The phone's newest saved listening position per doc: downloaded files
+  /// (by export) and books saved part by part (`stream-<doc>`).
+  Map<String, _PhoneListening> _phoneListening(Deps deps) {
     final store = deps.player?.store;
-    final out = <String, DateTime>{};
+    final out = <String, _PhoneListening>{};
     if (store == null) return out;
-    for (final d in deps.downloads.downloads) {
-      final t = store.position(d.exportId)?.updatedAt;
-      if (t != null && (out[d.docId] == null || t.isAfter(out[d.docId]!))) {
-        out[d.docId] = t;
+    void take(Download d, BookDownloader? parts) {
+      final p = store.position(d.exportId);
+      if (p == null || p.ms <= 0) return;
+      final had = out[d.docId];
+      if (had == null || p.updatedAt.isAfter(had.position.updatedAt)) {
+        out[d.docId] = (download: d, position: p, parts: parts);
       }
     }
+
+    for (final d in deps.downloads.downloads) {
+      take(d, null);
+    }
+    for (final b in deps.downloads.books.values) {
+      take(
+        Download(
+          exportId: PlayerHost.streamId(b.docId),
+          docId: b.docId,
+          docTitle: '',
+          format: 'stream',
+          filename: '',
+          path: '',
+          sizeBytes: 0,
+          downloadedAt: DateTime.fromMillisecondsSinceEpoch(0),
+        ),
+        b,
+      );
+    }
     return out;
+  }
+
+  /// How far the phone has listened into each book (0-1), worked out from
+  /// the timelines on the phone; filled in by [_loadPhoneProgress].
+  Map<String, double> _phoneProgress = const {};
+  int? _phoneProgressKey;
+
+  Future<void> _loadPhoneProgress(
+    Map<String, _PhoneListening> listening,
+    int key,
+  ) async {
+    final out = <String, double>{};
+    for (final MapEntry(key: id, value: l) in listening.entries) {
+      try {
+        final f = await phoneProgress(l.download, l.position, parts: l.parts);
+        if (f != null) out[id] = f;
+      } catch (_) {
+        // No timeline: the book just shows "In progress".
+      }
+    }
+    if (!mounted || _phoneProgressKey != key) return;
+    setState(() => _phoneProgress = out);
+  }
+
+  /// [docs] with the phone's own listening folded in. A book listened to
+  /// here reads as started, with the phone's percentage, when the phone's
+  /// position is the newer one: the desktop has no history for it, its
+  /// history is older, or (offline) it has no time to compare.
+  List<DocSummary> _withPhoneListening(
+    List<DocSummary> docs,
+    Map<String, _PhoneListening> phone, {
+    required bool offline,
+  }) {
+    if (phone.isEmpty) return docs;
+    return [
+      for (final d in docs)
+        switch (phone[d.id]) {
+          null => d,
+          final l when _phoneIsNewer(d, l.position.updatedAt, offline) =>
+            d.withPhoneListening(progress: _phoneProgress[d.id]),
+          _ => d,
+        },
+    ];
+  }
+
+  static bool _phoneIsNewer(DocSummary d, DateTime phone, bool offline) {
+    if (!hasDesktopHistory(d)) return true;
+    final desk = parseDesktopTime(d.lastActiveAt);
+    return desk == null ? offline : phone.isAfter(desk);
   }
 
   static int _columns(double width) =>
       width < 600 ? 3 : (width / 160).floor().clamp(4, 8);
 
   /// The selected shelf, or null when it is gone (a collection deleted on
-  /// the desktop). Offline, with nothing chosen, it is "On this phone": the
-  /// books that will actually play.
+  /// the desktop). Offline every shelf holds only books on this phone, so
+  /// "On this phone" is the same as "All" there.
   String? _activeShelf(Deps deps) {
-    final s = _shelf ?? (deps.app.isConnected ? null : shelfOnPhone);
-    if (s == _allShelf) return null;
+    final s = _shelf;
+    if (s == shelfOnPhone && !deps.app.isConnected) return null;
     if (s != null &&
         s.startsWith('c:') &&
         !_collections.any((c) => collectionShelf(c.id) == s)) {
@@ -360,26 +469,63 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
-  List<Widget> _sections(Deps deps, List<DocSummary> docs) {
-    final phone = _phoneTimes(deps);
+  List<Widget> _sections(Deps deps, List<DocSummary> all) {
+    final listening = _phoneListening(deps);
+    final phone = {
+      for (final MapEntry(:key, :value) in listening.entries)
+        key: value.position.updatedAt,
+    };
     final searching = _query.trim().isNotEmpty;
     final shelf = _activeShelf(deps);
+    final offline = !deps.app.isConnected;
     final onPhone = {
-      for (final d in docs)
+      for (final d in all)
         if (_playsOffline(deps, d.id)) d.id,
     };
+    final phoneKey = Object.hashAllUnordered([
+      for (final e in phone.entries) Object.hash(e.key, e.value),
+    ]);
+    // The phone's percentages load in the background (timelines from disk);
+    // the Library rebuilds with them.
+    if (_phoneProgressKey != phoneKey) {
+      _phoneProgressKey = phoneKey;
+      if (listening.isEmpty) {
+        _phoneProgress = const {};
+      } else {
+        // Never during this build: a load can finish without waiting.
+        Future.microtask(() => _loadPhoneProgress(listening, phoneKey));
+      }
+    }
+    // Offline the Library is the books that play: every shelf, count,
+    // search and the Continue row see only those. Online it is everything.
+    // Either way, listening on this phone counts as started.
+    final docsKey = Object.hash(
+      identityHashCode(all),
+      offline,
+      Object.hashAllUnordered(onPhone),
+      phoneKey,
+      identityHashCode(_phoneProgress),
+    );
+    final docsMemo = _docsMemo;
+    final List<DocSummary> docs;
+    if (docsMemo != null && docsMemo.key == docsKey) {
+      docs = docsMemo.docs;
+    } else {
+      docs = _withPhoneListening(
+        offline
+            ? [
+                for (final d in all)
+                  if (onPhone.contains(d.id)) d,
+              ]
+            : all,
+        listening,
+        offline: offline,
+      );
+      _docsMemo = (key: docsKey, docs: docs);
+    }
     // Filtering and sorting a big library is redone only when an input
     // changed (a rebuild for the selection or a player tick reuses it).
-    final key = Object.hashAll([
-      identityHashCode(docs),
-      shelf,
-      _query,
-      _sort,
-      Object.hashAllUnordered(onPhone),
-      Object.hashAllUnordered([
-        for (final e in phone.entries) Object.hash(e.key, e.value),
-      ]),
-    ]);
+    final key = Object.hashAll([docsKey, shelf, _query, _sort]);
     final memo = _memo;
     final List<DocSummary> inView, shown;
     if (memo != null && memo.key == key) {
@@ -390,15 +536,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _memo = (key: key, inView: inView, shown: shown);
     }
     _shown = shown;
-    // Offline with no shelf chosen, Continue stays, with the books that play.
-    final offlineDefault = _shelf == null && shelf == shelfOnPhone;
-    final cont = searching || (shelf != null && !offlineDefault) || _selecting
+    final cont = searching || shelf != null || _selecting
         ? const <DocSummary>[]
-        : continueDocs(
-            offlineDefault ? inView : docs,
-            phoneTimes: phone,
-            limit: 10,
-          );
+        : continueDocs(docs, phoneTimes: phone, limit: 10);
     if (searching && shown.isEmpty) {
       return [
         SliverToBoxAdapter(
@@ -406,7 +546,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
             padding: const EdgeInsets.all(48),
             child: Center(
               child: Text(
-                'No books match "${_query.trim()}".',
+                offline
+                    ? 'No books on this phone match "${_query.trim()}".'
+                    : 'No books match "${_query.trim()}".',
                 key: const Key('no-matches'),
                 textAlign: TextAlign.center,
               ),
@@ -415,21 +557,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ),
       ];
     }
-    final offline = !deps.app.isConnected;
     return [
-      if (offline && shelf == shelfOnPhone)
-        const SliverToBoxAdapter(child: OfflineStrip()),
+      if (offline) const SliverToBoxAdapter(child: OfflineStrip()),
       SliverToBoxAdapter(
         child: _ShelfChips(
           docs: docs,
           collections: _collections,
-          onPhone: onPhone,
+          // Offline "All" already is "On this phone": no chip of its own.
+          onPhone: offline ? const {} : onPhone,
           value: shelf,
-          onChanged: (v) => setState(
-            // Offline, "All" is chosen explicitly (null means "On this
-            // phone" then); the sentinel never reaches the filter.
-            () => _shelf = v ?? (offline ? _allShelf : null),
-          ),
+          onChanged: (v) => setState(() => _shelf = v),
         ),
       ),
       if (shelf != null && inView.isEmpty)
@@ -451,7 +588,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           child: _ContinueRail(
             docs: cont,
             onTap: (d) => _resume(deps, d),
-            onLongPress: (d) => _startSelecting(d.id),
+            onLongPress: _canSelect ? (d) => _startSelecting(d.id) : null,
           ),
         ),
         SliverToBoxAdapter(
@@ -501,13 +638,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return ListenableBuilder(
       // Not the download manager itself: it ticks with every saved part,
       // and this (hidden, in an IndexedStack) tab would rebuild each time.
+      // The tab coming into view and the player opening or closing pick
+      // up where the phone has listened since (positions are saved every
+      // few seconds, too often to rebuild on).
       listenable: Listenable.merge([
         deps.app,
         deps.uploads,
         deps.downloads.phoneBooks,
+        homeTab,
+        ?deps.player,
       ]),
       builder: (context, _) {
         final app = deps.app;
+        if (_docs == null && !app.isConnected) _loadCached(deps);
         // Reload on (re)connect and after uploads finish.
         if ((app.isConnected && !_wasConnected) ||
             app.libraryVersion != _seenVersion) {
@@ -515,6 +658,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
           if (app.isConnected) {
             WidgetsBinding.instance.addPostFrameCallback((_) => _load());
           }
+        }
+        // Lost the computer while selecting: nothing to download now.
+        if (_selecting && !app.isConnected) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && _selecting) _exitSelecting();
+          });
         }
         _wasConnected = app.isConnected;
         final uploads = deps.uploads.items;
@@ -524,7 +673,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         final actions = <Widget>[
           // Below 360dp the computer's name would push the actions off.
           if (!_searching) ConnectionDot(showName: size.width >= 360),
-          if (!_searching && (docs?.isNotEmpty ?? false))
+          // Selecting is for downloading, which needs the computer.
+          if (!_searching && app.isConnected && (docs?.isNotEmpty ?? false))
             IconButton(
               key: const Key('select-button'),
               tooltip: 'Select books',
@@ -631,10 +781,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 title: const Text('Library'),
                 actions: actions,
               );
+        // Offline only the books on this phone are shown; with none, say so.
         final unreachable =
-            docs == null &&
             !app.isConnected &&
-            app.status != ConnStatus.connecting;
+            app.status != ConnStatus.connecting &&
+            (docs == null || !docs.any((d) => _playsOffline(deps, d.id)));
         return PopScope(
           // Back leaves selection mode, then closes search, then the app.
           canPop: !_selecting && !_searching,
@@ -772,11 +923,12 @@ class _ShelfChips extends StatelessWidget {
     }
 
     return SizedBox(
-      // Chips grow with the font size; so does the row.
+      // Chips grow with the font size; so does the row. No vertical padding:
+      // each chip's 48dp touch area is the row's full height.
       height: 8 + MediaQuery.textScalerOf(context).scale(40),
       child: ListView(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+        padding: const EdgeInsets.fromLTRB(16, 0, 8, 0),
         children: [
           chip(null, 'All'),
           if (onPhone.isNotEmpty) chip(shelfOnPhone, 'On this phone'),
@@ -823,13 +975,13 @@ class _ContinueRail extends StatelessWidget {
   const _ContinueRail({
     required this.docs,
     required this.onTap,
-    required this.onLongPress,
+    this.onLongPress,
   });
   final List<DocSummary> docs;
   final void Function(DocSummary) onTap;
 
   /// Hold a book: start selecting books, with this one selected.
-  final void Function(DocSummary) onLongPress;
+  final void Function(DocSummary)? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -837,7 +989,12 @@ class _ContinueRail extends StatelessWidget {
     final scaler = MediaQuery.textScalerOf(context);
     final titleH =
         scaler.scale(theme.textTheme.titleSmall?.fontSize ?? 14) * 1.5;
-    final height = 210 + 6 + 3 + 8 + titleH * 2 + 4;
+    final captionH =
+        scaler.scale(theme.textTheme.bodySmall?.fontSize ?? 12) * 1.5;
+    final height = 210 + 6 + 3 + 8 + titleH * 2 + 2 + captionH + 4;
+    final muted = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
     return SizedBox(
       key: const Key('continue-rail'),
       height: height,
@@ -857,7 +1014,7 @@ class _ContinueRail extends StatelessWidget {
               key: Key('continue-${d.id}'),
               borderRadius: BorderRadius.circular(8),
               onTap: () => onTap(d),
-              onLongPress: () => onLongPress(d),
+              onLongPress: onLongPress == null ? null : () => onLongPress!(d),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -877,6 +1034,15 @@ class _ContinueRail extends StatelessWidget {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 2),
+                  // How far, in words: the bar alone is a sliver early on.
+                  Text(
+                    progressText(d),
+                    key: Key('continue-read-${d.id}'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: muted,
                   ),
                 ],
               ),
@@ -967,3 +1133,11 @@ class _UploadsCard extends StatelessWidget {
     );
   }
 }
+
+/// A book's newest listening position on this phone, and what to read its
+/// timeline from.
+typedef _PhoneListening = ({
+  Download download,
+  SavedPosition position,
+  BookDownloader? parts,
+});

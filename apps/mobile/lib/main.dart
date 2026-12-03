@@ -28,7 +28,11 @@ import 'state/share_receiver.dart';
 import 'state/upload_manager.dart';
 import 'storage/stores.dart';
 
-Future<void> main() async {
+Future<void> main() => runKotoba();
+
+/// The app. [credentialStore] is for the offline end-to-end test
+/// (`integration_test/`), which must not touch the real secure storage.
+Future<void> runKotoba({CredentialStore? credentialStore}) async {
   WidgetsFlutterBinding.ensureInitialized();
   // just_audio has no Linux backend of its own; the Linux dev build
   // (`just mobile-linux`) plays through libmpv. Android is unaffected.
@@ -43,7 +47,7 @@ Future<void> main() async {
 
   final app = AppState(
     desktopStore: DesktopStore(prefs),
-    credentialStore: SecureCredentialStore(),
+    credentialStore: credentialStore ?? SecureCredentialStore(),
     network: PlatformNetworkWatcher(),
   );
   final keepAlive = HoldingKeepAlive(ForegroundKeepAlive(), app.holdListening);

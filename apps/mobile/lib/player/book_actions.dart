@@ -85,8 +85,8 @@ void _goToDownloads(NavigatorState nav) {
 
 void _say(BuildContext context, String text, {bool withView = false}) {
   final messenger = ScaffoldMessenger.of(context);
-  // Looked up now: the snackbar outlives the player screen, whose context
-  // is gone by the time "View" is tapped.
+  // The player screen's own messenger (the snackbar goes with the screen).
+  // The navigator is looked up now: "View" closes the screen.
   final nav = Navigator.of(context);
   messenger
     ..hideCurrentSnackBar()

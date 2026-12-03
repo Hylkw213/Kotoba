@@ -464,6 +464,13 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
       downloads.fold(0, (a, d) => a + d.sizeBytes) +
       books.values.fold(0, (a, b) => a + b.progress.bytes);
 
+  /// Bytes on the phone for one book: its files plus its saved parts.
+  int bytesFor(String docId) =>
+      downloads
+          .where((d) => d.docId == docId)
+          .fold(0, (a, d) => a + d.sizeBytes) +
+      (books[docId]?.progress.bytes ?? 0);
+
   bool hasDownloadFor(String docId) =>
       downloads.any((d) => d.docId == docId) || books.containsKey(docId);
 

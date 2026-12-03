@@ -6,11 +6,11 @@ import 'package:flutter/material.dart';
 import '../app.dart';
 import '../player/logic/listening_session.dart';
 import '../state/listening_repository.dart';
-import '../protocol/kotoba_api.dart';
 import '../app_info.dart';
 import '../widgets/connection_banner.dart';
 import '../logic/download_text.dart';
 import '../state/app_state.dart';
+import '../state/download_manager.dart';
 import 'pair_screen.dart';
 
 class _Section extends StatelessWidget {
@@ -134,15 +134,7 @@ class SettingsScreen extends StatelessWidget {
                       deps.downloads.downloads.isEmpty &&
                               deps.downloads.books.isEmpty
                           ? 'Nothing yet'
-                          : () {
-                              final n = {
-                                for (final d in deps.downloads.downloads)
-                                  d.docId,
-                                ...deps.downloads.books.keys,
-                              }.length;
-                              return '$n ${n == 1 ? 'book' : 'books'} · '
-                                  '${formatBytes(deps.downloads.totalBytes)}';
-                            }(),
+                          : storageSummary(deps.downloads),
                     ),
                   ),
                   ListTile(
@@ -255,103 +247,61 @@ class SettingsScreen extends StatelessWidget {
   }
 }
 
-/// "Start books at the first chapter": the desktop's `start_at_body` setting,
-/// read while connected and written back on toggle.
-class StartAtBodyTile extends StatefulWidget {
-  const StartAtBodyTile({super.key, required this.app, this.load, this.save});
-  final AppState app;
-
-  /// Test seams; default to the connected desktop's api.
-  final Future<bool> Function()? load;
-  final Future<void> Function(bool)? save;
-
-  @override
-  State<StartAtBodyTile> createState() => _StartAtBodyTileState();
+/// The end of a desktop setting's subtitle: whether a change made here is
+/// on the desktop yet. Changes work offline ([AppState.setAutoRewind] etc.).
+String? desktopSettingNote(AppState app, String key) {
+  if (app.pendingSettings.contains(key)) {
+    return 'Changed on this phone; your computer gets it when it is in reach.';
+  }
+  return app.isConnected ? 'Synced with your computer.' : null;
 }
 
-class _StartAtBodyTileState extends State<StartAtBodyTile> {
-  bool? _value;
-  bool _saving = false;
-  KotobaApi? _loadedFor;
-  bool _didLoad = false;
+String _withNote(String text, String? note) =>
+    note == null ? text : '$text $note';
 
-  @override
-  void initState() {
-    super.initState();
-    widget.app.addListener(_maybeLoad);
-    _maybeLoad();
-  }
-
-  @override
-  void dispose() {
-    widget.app.removeListener(_maybeLoad);
-    super.dispose();
-  }
-
-  Future<bool> _doLoad(KotobaApi? a) =>
-      widget.load != null ? widget.load!() : a!.getStartAtBody();
-
-  Future<void> _maybeLoad() async {
-    final a = widget.app.api;
-    if (!widget.app.isConnected || (_didLoad && identical(a, _loadedFor))) {
-      return;
-    }
-    _didLoad = true;
-    _loadedFor = a;
-    try {
-      final v = await _doLoad(a);
-      if (!mounted) return;
-      setState(() => _value = v);
-    } catch (_) {
-      _didLoad = false; // retry on the next connection change
+/// Runs a settings change, with a snackbar if it could not even be saved
+/// on the phone.
+Future<void> _saveSetting(
+  BuildContext context,
+  Future<void> Function() f,
+) async {
+  try {
+    await f();
+  } catch (_) {
+    if (context.mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text("Couldn't save this setting")),
+      );
     }
   }
+}
 
-  Future<void> _toggle(bool v) async {
-    final old = _value;
-    setState(() {
-      _value = v;
-      _saving = true;
-    });
-    try {
-      if (widget.save != null) {
-        await widget.save!(v);
-      } else {
-        await widget.app.api!.setStartAtBody(v);
-      }
-    } catch (_) {
-      if (mounted) {
-        setState(() => _value = old);
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(
-            content: Text("Couldn't change this on your computer"),
-          ),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
+/// "Start books at the first chapter": the desktop's `start_at_body` setting
+/// ([AppState.startAtBody]); changeable offline.
+class StartAtBodyTile extends StatelessWidget {
+  const StartAtBodyTile({super.key, required this.app, this.save});
+  final AppState app;
+
+  /// Test seam; defaults to [AppState.setStartAtBody].
+  final Future<void> Function(bool)? save;
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: widget.app,
-      builder: (context, _) {
-        final on = widget.app.isConnected && _value != null && !_saving;
-        return SwitchListTile(
-          key: const Key('start-at-body'),
-          title: const Text('Start books at the first chapter'),
-          subtitle: Text(
-            widget.app.isConnected
-                ? 'Skip the cover, copyright, contents and similar pages. '
-                      'Synced with your computer.'
-                : 'Connect to your computer to change this',
+      listenable: app,
+      builder: (context, _) => SwitchListTile(
+        key: const Key('start-at-body'),
+        title: const Text('Start books at the first chapter'),
+        subtitle: Text(
+          _withNote(
+            'Skip the cover, copyright, contents and similar pages.',
+            desktopSettingNote(app, 'start_at_body'),
           ),
-          value: _value ?? true,
-          onChanged: on ? _toggle : null,
-        );
-      },
+        ),
+        value: app.startAtBody,
+        onChanged: (v) =>
+            _saveSetting(context, () => (save ?? app.setStartAtBody)(v)),
+      ),
     );
   }
 }
@@ -379,10 +329,9 @@ class ShakeToExtendTile extends StatelessWidget {
   }
 }
 
-/// "Rewind a little when resuming": the desktop's `auto_rewind` setting. The
-/// value is cached on the phone ([AppState.autoRewind]) so it applies, and is
-/// shown, offline; changing it needs the desktop (it is global).
-class AutoRewindTile extends StatefulWidget {
+/// "Rewind a little when resuming": the desktop's `auto_rewind` setting
+/// ([AppState.autoRewind]); changeable offline.
+class AutoRewindTile extends StatelessWidget {
   const AutoRewindTile({super.key, required this.app, this.save});
   final AppState app;
 
@@ -390,57 +339,31 @@ class AutoRewindTile extends StatefulWidget {
   final Future<void> Function(bool)? save;
 
   @override
-  State<AutoRewindTile> createState() => _AutoRewindTileState();
-}
-
-class _AutoRewindTileState extends State<AutoRewindTile> {
-  bool _saving = false;
-
-  Future<void> _toggle(bool v) async {
-    setState(() => _saving = true);
-    try {
-      await (widget.save ?? widget.app.setAutoRewind)(v);
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(
-            content: Text("Couldn't change this on your computer"),
-          ),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: widget.app,
-      builder: (context, _) {
-        final on = widget.app.isConnected && !_saving;
-        return SwitchListTile(
-          key: const Key('auto-rewind'),
-          title: const Text('Rewind a little when resuming'),
-          subtitle: Text(
-            widget.app.isConnected
-                ? 'After a pause, jump back to the start of the sentence a '
-                      'few seconds earlier. Synced with your computer.'
-                : 'Connect to your computer to change this',
+      listenable: app,
+      builder: (context, _) => SwitchListTile(
+        key: const Key('auto-rewind'),
+        title: const Text('Rewind a little when resuming'),
+        subtitle: Text(
+          _withNote(
+            'After a pause, jump back to the start of the sentence a few '
+            'seconds earlier.',
+            desktopSettingNote(app, 'auto_rewind'),
           ),
-          value: widget.app.autoRewind,
-          onChanged: on ? _toggle : null,
-        );
-      },
+        ),
+        value: app.autoRewind,
+        onChanged: (v) =>
+            _saveSetting(context, () => (save ?? app.setAutoRewind)(v)),
+      ),
     );
   }
 }
 
-/// "Skip back" / "Skip forward": the desktop's `skip_back_s` / `skip_forward_s`
-/// (10, 15, 30, 45 or 60 s). Cached on the phone ([AppState.skipBackS] /
-/// [AppState.skipForwardS]) so they apply, and are shown, offline; changing
-/// them needs the desktop (they are global).
-class SkipIntervalTile extends StatefulWidget {
+/// "Skip back" / "Skip forward": the desktop's `skip_back_s` /
+/// `skip_forward_s` (10, 15, 30, 45 or 60 s; [AppState.skipBackS] /
+/// [AppState.skipForwardS]); changeable offline.
+class SkipIntervalTile extends StatelessWidget {
   const SkipIntervalTile({
     super.key,
     required this.app,
@@ -456,53 +379,32 @@ class SkipIntervalTile extends StatefulWidget {
   static const options = [10, 15, 30, 45, 60];
 
   @override
-  State<SkipIntervalTile> createState() => _SkipIntervalTileState();
-}
-
-class _SkipIntervalTileState extends State<SkipIntervalTile> {
-  bool _saving = false;
-
-  Future<void> _pick(int? v) async {
-    if (v == null) return;
-    setState(() => _saving = true);
-    try {
-      await (widget.save ??
-          (widget.forward
-              ? widget.app.setSkipForwardS
-              : widget.app.setSkipBackS))(v);
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(
-            content: Text("Couldn't change this on your computer"),
-          ),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: widget.app,
+      listenable: app,
       builder: (context, _) {
-        final on = widget.app.isConnected && !_saving;
-        final value = widget.forward
-            ? widget.app.skipForwardS
-            : widget.app.skipBackS;
+        final value = forward ? app.skipForwardS : app.skipBackS;
+        final key = forward ? 'skip_forward_s' : 'skip_back_s';
+        final note = app.pendingSettings.contains(key)
+            ? desktopSettingNote(app, key)
+            : null;
         return ListTile(
-          title: Text(widget.forward ? 'Skip forward' : 'Skip back'),
-          subtitle: widget.app.isConnected
-              ? null
-              : const Text('Connect to your computer to change this'),
+          title: Text(forward ? 'Skip forward' : 'Skip back'),
+          subtitle: note == null ? null : Text(note),
           trailing: DropdownButton<int>(
-            key: Key(widget.forward ? 'skip-forward-pick' : 'skip-back-pick'),
-            value: SkipIntervalTile.options.contains(value) ? value : null,
-            onChanged: on ? _pick : null,
+            key: Key(forward ? 'skip-forward-pick' : 'skip-back-pick'),
+            value: options.contains(value) ? value : null,
+            onChanged: (v) {
+              if (v == null) return;
+              _saveSetting(
+                context,
+                () =>
+                    (save ??
+                    (forward ? app.setSkipForwardS : app.setSkipBackS))(v),
+              );
+            },
             items: [
-              for (final s in SkipIntervalTile.options)
+              for (final s in options)
                 DropdownMenuItem(value: s, child: Text('$s seconds')),
             ],
           ),
@@ -570,4 +472,25 @@ class ListeningStatsTile extends StatelessWidget {
       },
     );
   }
+}
+
+/// "2 books, 1 downloading · 808.3 MB": what is on the phone, split the way
+/// the Downloads tab splits it (its "On this phone" total counts only the
+/// finished books).
+String storageSummary(DownloadManager dm) {
+  final done = <String>{
+    for (final d in dm.downloads) d.docId,
+    for (final b in dm.books.values)
+      if (b.isComplete) b.docId,
+  };
+  final going = {
+    for (final id in dm.books.keys)
+      if (!done.contains(id)) id,
+  };
+  String books(int n) => '$n ${n == 1 ? 'book' : 'books'}';
+  final what = [
+    if (done.isNotEmpty || going.isEmpty) books(done.length),
+    if (going.isNotEmpty) '${going.length} downloading',
+  ].join(', ');
+  return '$what · ${formatBytes(dm.totalBytes)}';
 }
