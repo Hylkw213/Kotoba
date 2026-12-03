@@ -87,6 +87,46 @@ Harmless things noticed: the Hugging Face "symlinks" warning (Windows
 copies model files instead); file sizes in directory listings lag while
 another process has the file open (an empty-looking `api.log` isn't empty).
 
+### Second pass on the CI-built installer (2026-12-03)
+
+The first pass used installers built on the laptop, which copy the working
+tree. Repeating it on the installer CI builds found:
+
+- **Synthesis failed on names** (500 from the engine): the root `data/`
+  gitignore also hid `engines/kokoro/data/cmudict.dict`, so CI builds (Linux
+  too) shipped without it. Committed now; the desktop build refuses to
+  assemble without it.
+- **First start could fail with `EPERM ... runtime\cache`**: deleting uv's
+  cache right after install hit a file Windows still held (most likely
+  Defender). The cleanup is best effort now, retried, and runs every start.
+- **A UNC library folder (`\\server\share`) made Windows connect to that
+  server** (SMB, so NTLM) before the "inside home" check refused it:
+  `Path.resolve()` opens the path. Refused up front now; library book ids
+  with a Windows anchor likewise. Only the user can set the path (the phone
+  allowlist has no settings route), so low severity.
+- **Download file names lost every non-ASCII letter** ("Łódź 山田" became
+  `_d_ __`). Only characters Windows forbids are replaced now, plus a `_`
+  before device names like `CON`.
+
+Held: XXE and billion-laughs EPUBs (no `win.ini` contents in title or
+text), zip slip (nothing written outside), a 1.5 GB zip bomb (refused by
+size), hostile upload names (`CON`, UNC, `..\`, NUL, ADS); `\`/`%5c`/drive/
+UNC traversal in both the api's static route and the `kotoba://` scheme;
+token checks on every api/engine path variant, Host and Origin checks;
+a second non-admin user can't read command lines or the profile and can't
+take the ports (`SO_EXCLUSIVEADDRUSE`, same user included); no token on
+disk or in `argv`; data and install folders are user-only. Single instance
+holds; killing `Kotoba.exe` leaves no python behind; a dead engine shows
+"stopped unexpectedly" and Retry restarts both cleanly; reopening after a
+crash works. Uninstall with "delete data" removes everything. 240 synth
+calls kept the engine at 2.6-2.8 GB, flat. Non-Latin titles survive into
+M4B and MP3 tags (ffmpeg via `argv` is fine, unlike espeak). Earlier fixes
+re-checked: junction loop and >260-char paths in the library scan, OCR
+under non-Latin-1 `%TEMP%`, espeak via stdin (Hindi, Czech, Russian).
+
+Noticed, not fixed: every api start retries cover extraction for books
+whose extraction failed, logging a traceback each time.
+
 ## Open items
 
 - **Bundle the host programs** (ffmpeg, espeak-ng, tesseract + eng data) in
