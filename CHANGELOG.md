@@ -4,6 +4,10 @@ Notable changes, kept by hand. Newest entry first.
 
 ## Unreleased
 
+- Fix (Windows): the first start could stop at "Something went wrong"
+  (`EPERM ... runtime\cache`) when Windows still held a file uv had just
+  downloaded. Removing that cache is now best effort, retried, and done on
+  every start, so it never blocks startup and leaves no 800 MB behind.
 - Fix: packages built by CI (all 0.3.0 downloads) were missing the
   proper-name pronunciation dictionary (`engines/kokoro/data/cmudict.dict`,
   caught by a too-broad `data/` gitignore), so synthesis failed on text

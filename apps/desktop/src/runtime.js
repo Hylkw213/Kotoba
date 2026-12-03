@@ -110,18 +110,28 @@ function createRuntime({ baseDir, flavor, lockDir, uv, run, platform = process.p
 
   // Removes venvs for other flavors / older lock files, and uv's download
   // cache (several GB for rocm, and nothing reads it once the venv exists).
-  function gc() {
+  // Best effort, run on every start: on Windows a file uv has just written
+  // can stay locked for a moment (Defender scans it), and rmSync then
+  // throws EPERM. That must never fail startup -- retry briefly, give up
+  // quietly, and the next start tries again. Returns what it couldn't remove.
+  function gc({ rm = fs.rmSync } = {}) {
     let entries = [];
     try {
       entries = fs.readdirSync(baseDir);
     } catch {
-      return;
+      return [];
     }
+    const failed = [];
     for (const name of entries) {
       if ((name.startsWith("venv-") && name !== `venv-${key}`) || name === "cache") {
-        fs.rmSync(path.join(baseDir, name), { recursive: true, force: true });
+        try {
+          rm(path.join(baseDir, name), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+        } catch (e) {
+          failed.push(`${name}: ${e.code || e.message}`);
+        }
       }
     }
+    return failed;
   }
 
   return { key, venvDir, python, isReady, install, gc };

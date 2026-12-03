@@ -117,6 +117,20 @@ test("runtime: gc removes other venvs and uv's cache, keeps the current venv and
   const rt = createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run: recordingRun() });
   await rt.install();
   for (const d of ["venv-rocm-0123456789ab", "cache", "python"]) fs.mkdirSync(path.join(baseDir, d), { recursive: true });
-  rt.gc();
+  assert.deepEqual(rt.gc(), []);
   assert.deepEqual(fs.readdirSync(baseDir).sort(), [path.basename(rt.venvDir), "python"].sort());
+});
+
+test("runtime: gc never throws when a removal fails (Windows EPERM on a locked file)", async () => {
+  const { lockDir, baseDir } = setup();
+  const rt = createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run: recordingRun() });
+  await rt.install();
+  for (const d of ["venv-rocm-0123456789ab", "cache"]) fs.mkdirSync(path.join(baseDir, d), { recursive: true });
+  const rm = (p, opts) => {
+    if (path.basename(p) === "cache") throw Object.assign(new Error("EPERM, Permission denied"), { code: "EPERM" });
+    fs.rmSync(p, opts);
+  };
+  assert.deepEqual(rt.gc({ rm }), ["cache: EPERM"]);
+  // The other venv still went; the cache waits for the next start.
+  assert.deepEqual(fs.readdirSync(baseDir).sort(), ["cache", path.basename(rt.venvDir)].sort());
 });

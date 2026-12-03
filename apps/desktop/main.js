@@ -438,8 +438,11 @@ async function start() {
       progress("Downloading Kotoba's runtime (first run only)…");
       await runtime.install(runtimeProgress);
       if (bail()) return;
-      runtime.gc();
     }
+    // Every start, not only after an install: what a locked file kept from
+    // being removed last time (Windows) goes now. Never fails startup.
+    const leftover = runtime.gc();
+    if (leftover.length) console.log(`[kotoba] couldn't remove from the runtime dir yet: ${leftover.join(", ")}`);
 
     progress("Downloading text-processing models (first run only)…");
     await prefetch(runtime.python, paths.modelsDir);
