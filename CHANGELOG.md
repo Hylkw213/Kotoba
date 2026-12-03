@@ -4,6 +4,32 @@ Notable changes, kept by hand. Newest entry first.
 
 ## Unreleased
 
+- Desktop: Settings > Performance > "Speech engine runs on" picks where the
+  speech engine runs: Automatic (the default: NVIDIA, then AMD, then CPU),
+  NVIDIA GPU (CUDA), AMD GPU (ROCm) or CPU. It applies after a restart,
+  which the setting offers.
+- Fixes from a Windows stress test (most found on Windows, one everywhere):
+  - Kokoro's pronunciation of words it doesn't know ("church"-like sounds
+    came out wrong) and non-English text outside the Windows code page
+    (Hindi was silent): espeak-ng now gets its text on stdin as UTF-8;
+  - Hindi on Windows no longer picks an MBROLA voice that can't run;
+  - OCR of scanned PDFs works for Windows users whose name has letters
+    like Ł, Пё or 山田 (tesseract now reads the page from stdin);
+  - the "install the missing programs" command also works pasted into
+    Command Prompt, not only PowerShell;
+  - exporting a book as m4b and mp3 at the same time no longer fails one of
+    them with a database error;
+  - Windows: the api and engine bind their own loopback ports (no moment in
+    which another program could take one), and the API schema pages need
+    the app's token like everything else;
+  - Windows: the library finds books in folders deeper than 260 characters
+    and no longer lists a book many times through a folder junction;
+  - export files nothing refers to any more (deleted while downloading,
+    or left by quitting mid-export) are cleaned up after an hour;
+  - Windows: uninstalling asks whether to delete the library, models and
+    runtime too (default: keep them); phone pairing keys are kept out of
+    the roaming profile;
+  - an upload named like `a:b.pdf` keeps "a:b" as its title on Windows.
 - Phone app as an offline player, tested end to end without the computer
   (new `just mobile-offline-e2e`):
   - the Library works offline and shows only the books on the phone
@@ -27,7 +53,28 @@ Notable changes, kept by hand. Newest entry first.
   - offline: no Select (downloading needs the computer) and no devices
     button; "your computer was 77% done" as last known; search misses say
     "on this phone"; Settings storage reads "2 books, 1 downloading";
-  - pictures in the read-along text are one labelled TalkBack item.
+  - pictures in the read-along text are one labelled TalkBack item;
+  - the screen stays on while the read-along text is showing and the book
+    plays, for up to 15 minutes since the last touch (paused, text hidden
+    or player closed: the phone's own timeout).
+
+- Experimental NVIDIA GPU support, **untested on real hardware**: with the
+  proprietary NVIDIA driver loaded, the desktop app installs a CUDA 12.8
+  runtime (new `apps/desktop/runtime/requirements-cuda.txt`) and runs the
+  engines on the GPU; free video memory is read through NVML so the engine
+  pool scales as on AMD. `KOTOBA_FLAVOR=cuda` forces it, `=cpu` gets
+  around it. See the README's "NVIDIA GPUs: untested".
+
+- Faster book preparation on a GPU (ADR 36): queued books are now prepared
+  one at a time, with every engine in the pool working on the same book,
+  instead of one engine per book. One Kokoro engine leaves most of a GPU
+  idle (~45x realtime on an RX 7900); four together reach ~107x, so a
+  single book finishes about 2.4x sooner. How many engines run is still
+  decided automatically from free video memory and the learned pool size;
+  the Queue page now shows how many are running ("39 in the queue ·
+  4 engines"). Settings > Performance > "Prepare up to N books at once" is
+  now "Engines per book" (empty = no limit; a value you set before still
+  caps the pool).
 
 ## 0.3.0 -- first public release
 

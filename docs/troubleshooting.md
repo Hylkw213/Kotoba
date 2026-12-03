@@ -8,7 +8,10 @@
 - **GPU not used / "no access to the GPU"**: your user must be in the
   `render` and `video` groups (`sudo usermod -aG render,video $USER`, then
   log out and back in), or choose to run on the CPU. Force a mode with
-  `KOTOBA_FLAVOR=cpu` or `KOTOBA_FLAVOR=rocm`.
+  `KOTOBA_FLAVOR=cpu`, `KOTOBA_FLAVOR=rocm` or `KOTOBA_FLAVOR=cuda`.
+- **NVIDIA GPU problems**: NVIDIA support is untested on real hardware.
+  Run with `KOTOBA_FLAVOR=cpu` to get going, and please open an issue with
+  your card, driver version (`nvidia-smi`) and the logs.
 - **First launch is slow**: it downloads the Python runtime (about 1.3 GB,
   about 15 GB with an AMD GPU). See [configuration](configuration.md).
 

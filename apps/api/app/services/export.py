@@ -56,6 +56,7 @@ import asyncio
 import datetime
 import json
 import logging
+import os
 import re
 import tempfile
 import uuid
@@ -126,6 +127,47 @@ INTERRUPTED_MESSAGE = "interrupted when Kotoba closed; resumes on next start"
 def timeline_path_for(export_path: Path) -> Path:
     """Sidecar `<export file>.timeline.json` (e.g. `exp-x.m4b.timeline.json`)."""
     return export_path.with_name(export_path.name + ".timeline.json")
+
+
+# An export file nothing references is only removed once it's this old, so
+# one still being encoded (written to continuously) is never touched.
+ORPHAN_MIN_AGE_S = 3600
+
+
+async def sweep_orphan_exports(db: aiosqlite.Connection, *, min_age_s: float = ORPHAN_MIN_AGE_S) -> int:
+    """Deletes `docs/*/exports/exp-*` files (and their timeline sidecars)
+    that no export job references and that haven't been written to for
+    `min_age_s`; returns how many. Two things leave such files behind,
+    mostly on Windows: deleting an export while it is being downloaded
+    (Windows can't delete an open file; the job row goes anyway), and an
+    app stopped mid-encode (Windows stops the api with taskkill /F, so the
+    cleanup in `_assemble` never runs, and the retry writes a new file).
+    A file still open is skipped and tried again next time."""
+    cur = await db.execute("SELECT result_path FROM jobs WHERE kind = 'export' AND result_path IS NOT NULL")
+    keep = {_same_file_key(Path(r[0])) for r in await cur.fetchall()}
+    now = datetime.datetime.now().timestamp()
+
+    def sweep() -> int:
+        removed = 0
+        for f in get_docs_dir().glob("*/exports/exp-*"):
+            main = f.with_name(f.name.removesuffix(".timeline.json"))
+            if _same_file_key(main) in keep:
+                continue
+            try:
+                if now - f.stat().st_mtime < min_age_s:
+                    continue
+                f.unlink()
+                removed += 1
+            except OSError:
+                continue  # open (Windows) or already gone: next time
+        return removed
+
+    return await asyncio.to_thread(sweep)
+
+
+def _same_file_key(p: Path) -> str:
+    # Windows paths compare case-insensitively.
+    return os.path.normcase(os.path.abspath(p))
 
 
 def _estimate_chunk_duration_s(chunk: dict[str, Any]) -> float:

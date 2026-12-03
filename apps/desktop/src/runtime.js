@@ -21,7 +21,7 @@ const path = require("node:path");
 
 // uv's --torch-backend value per flavor: picks the download.pytorch.org
 // index the lock files' torch==2.9.1+<backend> wheels come from.
-const TORCH_BACKEND = { cpu: "cpu", rocm: "rocm6.4" };
+const TORCH_BACKEND = { cpu: "cpu", rocm: "rocm6.4", cuda: "cu128" };
 
 // Run once after install: a venv that can't import these won't start.
 // kokoro is only checked for, not imported: importing it outside the
@@ -40,13 +40,25 @@ function runtimeKey(flavor, lockTexts) {
   return `${flavor}-${h.digest("hex").slice(0, 12)}`;
 }
 
-function createRuntime({ baseDir, flavor, lockDir, uv, run }) {
+// The lock file for a flavor: wheels are platform-specific, so Windows has
+// its own (requirements-cpu-windows.txt; CPU only so far, ADR 0037).
+// requirements-nodeps.txt (kokoro, a pure-Python wheel) is shared.
+function lockFileName(flavor, platform = process.platform) {
+  return platform === "win32" ? `requirements-${flavor}-windows.txt` : `requirements-${flavor}.txt`;
+}
+
+// The venv's interpreter: bin/python, or Scripts\python.exe on Windows.
+function venvPython(venvDir, platform = process.platform) {
+  return platform === "win32" ? path.join(venvDir, "Scripts", "python.exe") : path.join(venvDir, "bin", "python");
+}
+
+function createRuntime({ baseDir, flavor, lockDir, uv, run, platform = process.platform }) {
   if (!TORCH_BACKEND[flavor]) throw new Error(`unknown runtime flavor: ${flavor}`);
-  const reqFile = path.join(lockDir, `requirements-${flavor}.txt`);
+  const reqFile = path.join(lockDir, lockFileName(flavor, platform));
   const nodepsFile = path.join(lockDir, "requirements-nodeps.txt");
   const key = runtimeKey(flavor, [fs.readFileSync(reqFile, "utf8"), fs.readFileSync(nodepsFile, "utf8")]);
   const venvDir = path.join(baseDir, `venv-${key}`);
-  const python = path.join(venvDir, "bin", "python");
+  const python = venvPython(venvDir, platform);
   const cacheDir = path.join(baseDir, "cache");
 
   // UV_NO_CONFIG: ignore any uv.toml/pyproject the user has lying around.
@@ -115,4 +127,4 @@ function createRuntime({ baseDir, flavor, lockDir, uv, run }) {
   return { key, venvDir, python, isReady, install, gc };
 }
 
-module.exports = { createRuntime, runtimeKey, TORCH_BACKEND, SMOKE_IMPORTS };
+module.exports = { createRuntime, runtimeKey, lockFileName, venvPython, TORCH_BACKEND, SMOKE_IMPORTS };

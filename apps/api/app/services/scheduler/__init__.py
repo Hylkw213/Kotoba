@@ -41,18 +41,21 @@ The pool has two roles:
   before each new slot, so that work never waits behind already-queued
   background work (it does not preempt a chunk already in flight). In a
   pool of 1 its fallback is the whole-queue drain; in a larger pool it
-  claims one queued document at a time like a background instance.
-- Every other instance is a BACKGROUND instance: it claims exactly one
-  queued, not-currently-playing document at a time
-  (`claim_next_document` / `_claimed_docs`) and drains only that
-  document's chunks to completion before claiming the next. No position
+  joins the queued book being prepared, like a background instance.
+- Every other instance is a BACKGROUND instance: it claims the top-ranked
+  queued, not-currently-playing document (`claim_next_document` /
+  `_claimed_docs`) and drains only that document's chunks. No position
   forward-fill, never a second document at once.
 
-`_claimed_docs` (doc id -> owning instance id) is the only cross-instance
-coordination: both the reserved instance's fallback and every claim skip a
-document claimed elsewhere, so two instances never dispatch the same chunk.
-A claim is released when its document is exhausted or permanently stuck
-on a failed chunk, deleted or dequeued, starts being played (the reserved
+One book at a time, every engine on it (ADR 36): all instances claim the
+SAME top-ranked book, so a single book is prepared by the whole pool (one
+Kokoro process at batch 1 leaves most of a GPU idle). `_claimed_docs` (doc
+id -> claiming instance ids) records who works on what; two instances
+never dispatch the same chunk because `QueueSelector.first_eligible` skips
+a key in flight on ANY instance (`_reserved`), checked after its last
+await. A claim is released when its instance finds nothing left to
+dispatch (the rest is in flight elsewhere, done, or permanently failed),
+the document is deleted or dequeued, starts being played (the reserved
 instance takes over), or its instance backs off. A shrinking pool slows the
 queue down but never stalls it.
 

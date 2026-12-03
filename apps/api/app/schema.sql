@@ -292,8 +292,9 @@ CREATE TABLE IF NOT EXISTS settings (
     -- are not synthesized; the playing book still is. See db.py's
     -- SCHEMA_VERSION 29 migration and QueueSelector.downloads_paused.
     downloads_paused INTEGER NOT NULL DEFAULT 0,
-    -- GLOBAL: "Prepare up to N books at once" (1-24), an upper LIMIT on the
-    -- automatic engine pool. NULL (default) = no limit. SCHEMA_VERSION 31/32.
+    -- GLOBAL: "Engines per book" (1-24), an upper LIMIT on the automatic
+    -- engine pool, which prepares one book at a time with every engine on it
+    -- (ADR 36). NULL (default) = no limit. SCHEMA_VERSION 31/32.
     parallel_prepare INTEGER,
     -- GLOBAL: 1 = the engine pool learns which size held before and returns
     -- to it fast (services/pool_history.py: pool size + VRAM used by other

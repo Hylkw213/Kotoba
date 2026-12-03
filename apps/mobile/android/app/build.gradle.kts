@@ -1,7 +1,35 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// Release signing key. Android only installs an update over an existing
+// install when both are signed with the same key, so every APK anyone
+// installs must come from this one key (see apps/mobile/README.md,
+// "Signing"). It comes from, in order:
+//   1. env vars KOTOBA_KEYSTORE (path), KOTOBA_KEYSTORE_PASSWORD,
+//      KOTOBA_KEY_ALIAS, KOTOBA_KEY_PASSWORD (CI: package.yml), or
+//   2. android/key.properties (gitignored): storeFile, storePassword,
+//      keyAlias, keyPassword.
+// With neither, a release build is signed with the debug key so
+// `flutter run --release` still works, and the build says so loudly; such
+// an APK must never be handed to anyone. KOTOBA_REQUIRE_RELEASE_KEY=1
+// turns that fallback into an error (CI sets it).
+val keyProps = Properties().apply {
+    val f = rootProject.file("key.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+fun signingValue(env: String, prop: String): String? =
+    System.getenv(env)?.takeIf { it.isNotEmpty() } ?: keyProps.getProperty(prop)
+val releaseStoreFile = signingValue("KOTOBA_KEYSTORE", "storeFile")
+val hasReleaseKey = releaseStoreFile != null
+if (!hasReleaseKey && System.getenv("KOTOBA_REQUIRE_RELEASE_KEY") == "1") {
+    throw GradleException(
+        "KOTOBA_REQUIRE_RELEASE_KEY=1 but no release key: set KOTOBA_KEYSTORE* or android/key.properties"
+    )
 }
 
 android {
@@ -22,11 +50,30 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                // Relative paths resolve against android/app/ (Gradle's
+                // file()); prefer an absolute path.
+                storeFile = file(releaseStoreFile!!)
+                storePassword = signingValue("KOTOBA_KEYSTORE_PASSWORD", "storePassword")
+                keyAlias = signingValue("KOTOBA_KEY_ALIAS", "keyAlias")
+                keyPassword = signingValue("KOTOBA_KEY_PASSWORD", "keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseKey) {
+                signingConfigs.getByName("release")
+            } else {
+                logger.warn(
+                    "WARNING: no release key (KOTOBA_KEYSTORE / android/key.properties), so " +
+                        "release builds are signed with the DEBUG key. Do not distribute them."
+                )
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }

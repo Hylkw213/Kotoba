@@ -6,9 +6,10 @@ explicitly so it can be exercised without a running `Scheduler`:
 
 - `db`, `engines`: the documents table and `vram_pressure`.
 - `is_playing(doc_id)`: owns the clock and the playing marks.
-- `priority`, `active_order`, `claimed_docs`: mutable containers owned by
-  the caller and shared by reference (explicit priority lists, touch
-  recency, doc id -> claiming instance id).
+- `priority`, `active_order`, `claimed_docs`, `reserved_by_instance`:
+  mutable containers owned by the caller and shared by reference (explicit
+  priority lists, touch recency, doc id -> claiming instance ids, instance
+  id -> in-flight job keys).
 - `status_fn`: `audio_store.status`-compatible; defaults to resolving
   `audio_store.status` at call time.
 
@@ -75,7 +76,8 @@ class QueueSelector:
         is_playing: Callable[[str], bool],
         priority: dict[str, list[str]],
         active_order: list[str],
-        claimed_docs: dict[str, str],
+        claimed_docs: dict[str, set[str]],
+        reserved_by_instance: dict[str, set[tuple]] | None = None,
         status_fn: Callable[..., str] | None = None,
         is_deleted: Callable[[str], bool] | None = None,
     ) -> None:
@@ -85,6 +87,7 @@ class QueueSelector:
         self._priority = priority
         self._active_order = active_order
         self._claimed_docs = claimed_docs
+        self._reserved_by_instance = reserved_by_instance if reserved_by_instance is not None else {}
         self._status_fn = status_fn
         # Docs the scheduler has stopped (soft-deleted / mid re-extraction):
         # never selectable, even if the DB row says otherwise.
@@ -391,8 +394,7 @@ class QueueSelector:
           instance's claimed fallback): drain only that document, via
           `next_job_for_claimed_doc`. No position forward-fill.
         - `assigned_doc_id=None`: the whole-eligible-queue algorithm, with
-          documents claimed by a DIFFERENT instance excluded before
-          ranking. With nothing claimed (a pool of 1) this is the plain
+          documents claimed by other instances excluded before ranking. With nothing claimed (a pool of 1) this is the plain
           single-stream algorithm. `priority_position_only=True` (the
           reserved instance in a pool larger than 1) stops after the
           priority and position passes; its background fallback goes
@@ -412,11 +414,12 @@ class QueueSelector:
         if not docs:
             return None
 
-        # A queued doc claimed by a different instance is that instance's to
-        # drain; dispatching it here would double-dispatch a chunk under two
-        # `reserved` sets. A claimed doc is never playing, so this can't
-        # exclude what the user is listening to.
-        docs = [d for d in docs if self._is_playing(d["id"]) or self._claimed_docs.get(d["id"]) is None]
+        # A queued doc claimed by other instances is theirs to drain (this
+        # path is the reserved instance's; its own background help claims
+        # the doc too and comes through `next_job_for_claimed_doc`). A
+        # claimed doc is never playing, so this can't exclude what the user
+        # is listening to.
+        docs = [d for d in docs if self._is_playing(d["id"]) or not self._claimed_docs.get(d["id"])]
         if not docs:
             return None
 
@@ -558,13 +561,22 @@ class QueueSelector:
             return None
         return limit if limit is not None else chunks[-1]["index"] + 1
 
+    def _in_flight(self, key: tuple, reserved: set[tuple]) -> bool:
+        return key in reserved or any(key in r for r in self._reserved_by_instance.values())
+
     async def first_eligible(
         self, engine_id: str, reserved: set[tuple], candidates: Any
     ) -> dict[str, Any] | None:
         """Walks `candidates` (in ascending-priority order) and returns the
-        first that is not reserved (`reserved` is the CALLING instance's own
-        in-flight set; two instances never draw from the same document at
-        once), permanently failed, or already ready."""
+        first that is not in flight on ANY instance (`reserved` is the
+        calling instance's own set; the others come from
+        `reserved_by_instance`, since several instances drain the same
+        book), permanently failed, or already ready.
+
+        The in-flight check is repeated after the last `await` before
+        returning: the caller adds the key to its `reserved` set with no
+        await in between, so two instances can never both be handed the
+        same chunk."""
         # `failed_chunk_ids` is a DB query: at most once per doc per call.
         failed_ids_cache: dict[str, set[str]] = {}
 
@@ -575,7 +587,7 @@ class QueueSelector:
             # other variant would be an ffmpeg re-encode nothing plays.
             voice_id, speed = doc["voice_id"], audio_store.BASE_SPEED
             key = (doc_id, chunk["id"], engine_id, voice_id, speed)
-            if key in reserved:
+            if self._in_flight(key, reserved):
                 continue
             if doc_id not in failed_ids_cache:
                 failed_ids_cache[doc_id] = await self.failed_chunk_ids(doc_id, engine_id, voice_id, speed)
@@ -588,6 +600,8 @@ class QueueSelector:
                 continue
             if self._status(chunk, doc_id, engine_id, voice_id, speed) == "ready":
                 self.ready_cache.add(key)
+                continue
+            if self._in_flight(key, reserved):  # taken by a peer during an await above
                 continue
             return {"key": key, "doc": doc, "chunk": chunk, "voice_id": voice_id, "speed": speed}
 

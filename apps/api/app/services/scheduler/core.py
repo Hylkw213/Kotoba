@@ -46,10 +46,11 @@ class Scheduler:
         # `add_activation_listener`).
         self._activation_listeners: list[Callable[[str], None]] = []
         self._active_order: list[str] = []  # doc_ids, most-recently-touched first
-        # doc_id -> the instance currently draining it as its claimed
-        # document. The only cross-instance coordination; always empty for
-        # a pool of 1.
-        self._claimed_docs: dict[str, str] = {}
+        # doc_id -> the instances currently draining it as their claimed
+        # document (every background instance works on the same top-ranked
+        # book; see `InstanceDispatcher.claim_next_document`). Never holds
+        # an empty set; always empty for a pool of 1.
+        self._claimed_docs: dict[str, set[str]] = {}
         # Instance ids removed from the pool at runtime (engine scaling): a
         # job cancelled on one of them is a deliberate scale-down, not a
         # failure (see `JobRunner.run_job`).
@@ -61,6 +62,7 @@ class Scheduler:
             priority=self._priority,
             active_order=self._active_order,
             claimed_docs=self._claimed_docs,
+            reserved_by_instance=self._reserved,
             is_deleted=lambda doc_id: doc_id in self._deleted_docs,
         )
         self._ready_cache = self._queue.ready_cache
@@ -317,8 +319,8 @@ class Scheduler:
         for iid in removed_instance_ids:
             # Belt and braces: a claim still pointing at a dead instance
             # would make that book unclaimable.
-            for doc_id in [d for d, i in self._claimed_docs.items() if i == iid]:
-                del self._claimed_docs[doc_id]
+            for doc_id in [d for d, owners in self._claimed_docs.items() if iid in owners]:
+                self._dispatcher.release_claim(doc_id, iid)
             for d in (self._wake, self._reserved, self._engine_backoff_until, self._engine_backoff_delay):
                 d.pop(iid, None)
         # An index can be reused by a later instance: it is live again.

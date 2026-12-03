@@ -9,7 +9,7 @@ import { useReaderStore } from "../../store/reader";
 import type { PlayerApi } from "../PlayerContext";
 import { browseChapter, recenter } from "../chapterSync";
 import { chapterNav, pause, play, seekRelativeSentence, seekToSentence, skipByInterval, toggle } from "../playerActions";
-import { getBlockMap, getSkipPrefs, type PlayerRuntime } from "../playerRuntime";
+import { getSkipState, type PlayerRuntime } from "../playerRuntime";
 import { isBlockSkipped } from "../textIndex";
 import { bookmarkCurrentSpot } from "../bookmarkActions";
 import { transferHere, transferToPhone } from "../../connect/transfer";
@@ -34,8 +34,8 @@ function createPlayerMethods(rt: PlayerRuntime): PlayerMethods {
       useReaderStore.getState().updateSettings({ engine_id: engineId, voice_id: voiceId }),
     retryFailed: () => rt.prefetcher?.retryFailed(),
     isBlockSkipped: (blockId) => {
-      const d = getSkipPrefs();
-      return d ? isBlockSkipped(getBlockMap().get(blockId), d) : false;
+      const skip = getSkipState();
+      return skip ? isBlockSkipped(skip.blocks.get(blockId), skip.prefs) : false;
     },
     wordsForChunk: (chunkId) => decodedChunks.get(chunkId)?.words,
     timingSourceForChunk: (chunkId) => decodedChunks.get(chunkId)?.timingSource,

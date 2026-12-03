@@ -2,7 +2,8 @@
 # Builds the Linux desktop-app artifacts (AppImage, .deb, .pacman, and the
 # .tar.gz the AUR package repackages) with electron-builder and prints
 # where they landed. Attach them to the GitHub release v<version>, then run
-# scripts/release-aur.sh.
+# scripts/release-aur.sh. The Windows installer has its own script,
+# scripts/build-windows-app.sh (ADR 0037).
 #
 # Meant to run on arch-server, not the laptop: electron-builder needs to
 # fetch its own helper binaries (electron, 7za, the AppImage runtime, ...)
@@ -28,7 +29,7 @@ DESKTOP_DIR="$REPO_ROOT/apps/desktop"
 TARGET=dist
 case "${1:-}" in
     -h|--help)
-        sed -n '2,22p' "$0"
+        sed -n '2,24p' "$0"
         exit 0
         ;;
     --pack) TARGET=pack ;;

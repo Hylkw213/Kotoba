@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../app.dart';
 import '../connect/connect_ui.dart';
+import '../platform.dart' show keepScreenOn;
 import '../widgets/cover.dart';
 import '../widgets/error_state.dart';
 import '../theme/kotoba_theme.dart' show inactiveTrack, kotobaOverlayStyle;
@@ -44,6 +45,9 @@ String sleepSemantics({required bool active, Duration? remaining}) {
 }
 
 class PlayerScreen extends StatefulWidget {
+  /// How long the screen stays on without a touch while reading along.
+  static const keepScreenOnFor = Duration(minutes: 15);
+
   const PlayerScreen({super.key, required this.controller, this.onRetry});
   final PlayerController controller;
 
@@ -118,6 +122,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   void dispose() {
+    _idleTimer?.cancel();
+    _screenOn(false);
     _structure.dispose();
     c.removeListener(_onShakeExtended);
     // A book only looked at (never played) while another one stays loaded
@@ -130,6 +136,48 @@ class _PlayerScreenState extends State<PlayerScreen> {
       scheduleMicrotask(() => unawaited(h.dropPreview(preview)));
     }
     super.dispose();
+  }
+
+  /// Whether this screen asked for the screen to stay on.
+  bool _keptOn = false;
+
+  Timer? _idleTimer;
+
+  /// No touch for [PlayerScreen.keepScreenOnFor]: the phone's own timeout again, until
+  /// the next touch.
+  bool _idle = false;
+
+  /// Reading along while it plays, the screen stays on (the text moves on
+  /// by itself, so nobody touches the phone), for up to [PlayerScreen.keepScreenOnFor]
+  /// since the last touch (someone asleep with the book playing). Paused,
+  /// the text hidden, or the player closed, it sleeps as the phone is set to.
+  void _syncScreen() {
+    final want = _hasText && c.playing && !_idle;
+    if (want && _idleTimer == null) {
+      _idleTimer = Timer(PlayerScreen.keepScreenOnFor, _wentIdle);
+    }
+    _screenOn(want);
+  }
+
+  void _wentIdle() {
+    _idleTimer = null;
+    if (!mounted) return;
+    _idle = true;
+    _screenOn(false);
+  }
+
+  /// A touch or scroll on the player: the [PlayerScreen.keepScreenOnFor] starts over.
+  void _touched() {
+    _idleTimer?.cancel();
+    _idleTimer = null;
+    _idle = false;
+    _syncScreen();
+  }
+
+  void _screenOn(bool on) {
+    if (on == _keptOn) return;
+    _keptOn = on;
+    unawaited(keepScreenOn(on));
   }
 
   void _retry() {
@@ -149,190 +197,201 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // The player's own messenger: its snackbars (some float at the top, see
     // [playerSnackBar]) show on this screen only, not also on the home
     // screen underneath, whose bottom bar is taller.
-    return ScaffoldMessenger(
-      child: ListenableBuilder(
-        // Not every position tick: see [_structure].
-        listenable: app == null
-            ? _structure
-            : Listenable.merge([_structure, app]),
-        builder: (context, _) {
-          final dark = Theme.of(context).brightness == Brightness.dark;
-          return AnnotatedRegion<SystemUiOverlayStyle>(
-            value: kotobaOverlayStyle(
-              dark ? Brightness.dark : Brightness.light,
-            ),
-            child: Scaffold(
-              appBar: AppBar(
-                backgroundColor: Colors.transparent,
-                scrolledUnderElevation: 0,
-                centerTitle: true,
-                leading: IconButton(
-                  key: const Key('player-close'),
-                  icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 28),
-                  tooltip: 'Close',
-                  onPressed: () => Navigator.of(context).maybePop(),
-                ),
-                actions: [
-                  const DevicesButton(),
-                  PopupMenuButton<Object>(
-                    key: const Key('more'),
-                    tooltip: 'More',
-                    icon: const Icon(Icons.more_vert_rounded),
-                    onSelected: (v) async {
-                      if (v is BookAction) {
-                        await runBookAction(context, c, v);
-                      } else if (v == 'stop') {
-                        final host = Deps.maybeOf(context)?.player;
-                        final nav = Navigator.of(context);
-                        await host?.close();
-                        if (nav.mounted) nav.maybePop();
-                      }
-                    },
-                    itemBuilder: (context) {
-                      final connected =
-                          Deps.maybeOf(context)?.app.isConnected ?? false;
-                      final actions = bookActionsFor(context, c);
-                      return [
-                        for (final a in actions)
-                          if (connected || !bookActionNeedsComputer(a))
-                            PopupMenuItem<Object>(
-                              key: Key('more-${a.name}'),
-                              value: a,
-                              child: Text(bookActionLabel(a)),
-                            )
-                          else
-                            PopupMenuItem<Object>(
-                              key: Key('more-${a.name}'),
-                              value: a,
-                              enabled: false,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(bookActionLabel(a)),
-                                  Text(
-                                    'Needs your computer',
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.bodySmall,
-                                  ),
-                                ],
-                              ),
-                            ),
-                        if (actions.isNotEmpty) const PopupMenuDivider(),
-                        const PopupMenuItem<Object>(
-                          key: Key('more-stop'),
-                          value: 'stop',
-                          child: Text('Stop playback'),
-                        ),
-                      ];
-                    },
-                  ),
-                  const SizedBox(width: 4),
-                ],
+    // Any touch or scroll (passed on untouched) restarts the screen-on time.
+    return Listener(
+      onPointerDown: (_) => _touched(),
+      onPointerSignal: (_) => _touched(),
+      child: ScaffoldMessenger(
+        child: ListenableBuilder(
+          // Not every position tick: see [_structure].
+          listenable: app == null
+              ? _structure
+              : Listenable.merge([_structure, app]),
+          builder: (context, _) {
+            _syncScreen();
+            final dark = Theme.of(context).brightness == Brightness.dark;
+            return AnnotatedRegion<SystemUiOverlayStyle>(
+              value: kotobaOverlayStyle(
+                dark ? Brightness.dark : Brightness.light,
               ),
-              body: SafeArea(
-                top: false,
-                child: LayoutBuilder(
-                  builder: (context, box) {
-                    final controls = _controls(context, cs);
-                    final banners = _banners(context);
-                    // Short screens (landscape): one scrolling page.
-                    if (box.maxHeight < 520) {
-                      return ListView(
-                        padding: const EdgeInsets.only(bottom: 16),
+              child: Scaffold(
+                appBar: AppBar(
+                  backgroundColor: Colors.transparent,
+                  scrolledUnderElevation: 0,
+                  centerTitle: true,
+                  leading: IconButton(
+                    key: const Key('player-close'),
+                    icon: const Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      size: 28,
+                    ),
+                    tooltip: 'Close',
+                    onPressed: () => Navigator.of(context).maybePop(),
+                  ),
+                  actions: [
+                    const DevicesButton(),
+                    PopupMenuButton<Object>(
+                      key: const Key('more'),
+                      tooltip: 'More',
+                      icon: const Icon(Icons.more_vert_rounded),
+                      onSelected: (v) async {
+                        if (v is BookAction) {
+                          await runBookAction(context, c, v);
+                        } else if (v == 'stop') {
+                          final host = Deps.maybeOf(context)?.player;
+                          final nav = Navigator.of(context);
+                          await host?.close();
+                          if (nav.mounted) nav.maybePop();
+                        }
+                      },
+                      itemBuilder: (context) {
+                        final connected =
+                            Deps.maybeOf(context)?.app.isConnected ?? false;
+                        final actions = bookActionsFor(context, c);
+                        return [
+                          for (final a in actions)
+                            if (connected || !bookActionNeedsComputer(a))
+                              PopupMenuItem<Object>(
+                                key: Key('more-${a.name}'),
+                                value: a,
+                                child: Text(bookActionLabel(a)),
+                              )
+                            else
+                              PopupMenuItem<Object>(
+                                key: Key('more-${a.name}'),
+                                value: a,
+                                enabled: false,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(bookActionLabel(a)),
+                                    Text(
+                                      'Needs your computer',
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.bodySmall,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          if (actions.isNotEmpty) const PopupMenuDivider(),
+                          const PopupMenuItem<Object>(
+                            key: Key('more-stop'),
+                            value: 'stop',
+                            child: Text('Stop playback'),
+                          ),
+                        ];
+                      },
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                ),
+                body: SafeArea(
+                  top: false,
+                  child: LayoutBuilder(
+                    builder: (context, box) {
+                      final controls = _controls(context, cs);
+                      final banners = _banners(context);
+                      // Short screens (landscape): one scrolling page.
+                      if (box.maxHeight < 520) {
+                        return ListView(
+                          padding: const EdgeInsets.only(bottom: 16),
+                          children: [
+                            ...banners,
+                            _titleBlock(context, center: false, compact: false),
+                            if (_hasText) SizedBox(height: 260, child: _text()),
+                            ...controls,
+                          ],
+                        );
+                      }
+                      final bigCover = math.min(box.maxWidth - 48, 360.0);
+                      return Column(
                         children: [
                           ...banners,
-                          _titleBlock(context, center: false, compact: false),
-                          if (_hasText) SizedBox(height: 260, child: _text()),
-                          ...controls,
-                        ],
-                      );
-                    }
-                    final bigCover = math.min(box.maxWidth - 48, 360.0);
-                    return Column(
-                      children: [
-                        ...banners,
-                        Expanded(
-                          child: c.error != null
-                              ? SingleChildScrollView(
-                                  child: Column(
+                          Expanded(
+                            child: c.error != null
+                                ? SingleChildScrollView(
+                                    child: Column(
+                                      children: [
+                                        _titleBlock(
+                                          context,
+                                          center: true,
+                                          compact: false,
+                                        ),
+                                        ErrorState(
+                                          key: const Key('player-retry'),
+                                          title: "Can't play this book",
+                                          message: c.error!,
+                                          details: c.errorDetails,
+                                          onRetry: _retry,
+                                        ),
+                                      ],
+                                    ),
+                                  )
+                                : _hasText
+                                ? Column(
                                     children: [
                                       _titleBlock(
                                         context,
-                                        center: true,
-                                        compact: false,
+                                        center: false,
+                                        compact: _compact,
                                       ),
-                                      ErrorState(
-                                        key: const Key('player-retry'),
-                                        title: "Can't play this book",
-                                        message: c.error!,
-                                        details: c.errorDetails,
-                                        onRetry: _retry,
-                                      ),
+                                      Expanded(child: _text()),
                                     ],
-                                  ),
-                                )
-                              : _hasText
-                              ? Column(
-                                  children: [
-                                    _titleBlock(
-                                      context,
-                                      center: false,
-                                      compact: _compact,
-                                    ),
-                                    Expanded(child: _text()),
-                                  ],
-                                )
-                              // No text: cover and title sit in the middle
-                              // of the space above the controls.
-                              : LayoutBuilder(
-                                  builder: (context, area) =>
-                                      SingleChildScrollView(
-                                        padding: const EdgeInsets.only(top: 8),
-                                        child: ConstrainedBox(
-                                          constraints: BoxConstraints(
-                                            minHeight: math.max(
-                                              0,
-                                              area.maxHeight - 8,
-                                            ),
+                                  )
+                                // No text: cover and title sit in the middle
+                                // of the space above the controls.
+                                : LayoutBuilder(
+                                    builder: (context, area) =>
+                                        SingleChildScrollView(
+                                          padding: const EdgeInsets.only(
+                                            top: 8,
                                           ),
-                                          child: Center(
-                                            child: Column(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                _bigCover(
-                                                  bigCover,
-                                                  box.maxHeight * 0.42,
-                                                ),
-                                                const SizedBox(height: 20),
-                                                _titleBlock(
-                                                  context,
-                                                  center: true,
-                                                  compact: false,
-                                                ),
-                                              ],
+                                          child: ConstrainedBox(
+                                            constraints: BoxConstraints(
+                                              minHeight: math.max(
+                                                0,
+                                                area.maxHeight - 8,
+                                              ),
+                                            ),
+                                            child: Center(
+                                              child: Column(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  _bigCover(
+                                                    bigCover,
+                                                    box.maxHeight * 0.42,
+                                                  ),
+                                                  const SizedBox(height: 20),
+                                                  _titleBlock(
+                                                    context,
+                                                    center: true,
+                                                    compact: false,
+                                                  ),
+                                                ],
+                                              ),
                                             ),
                                           ),
                                         ),
-                                      ),
-                                ),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: controls,
+                                  ),
                           ),
-                        ),
-                      ],
-                    );
-                  },
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: controls,
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
                 ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }

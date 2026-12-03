@@ -926,33 +926,30 @@ async def set_status(
     path: str | None = None,
     attempts: int | None = None,
 ) -> None:
-    row = await get_chunk_audio(db, doc_id, chunk_id, engine_id, voice_id, speed)
     now = datetime.datetime.now(datetime.timezone.utc).isoformat()
-    if row is None:
-        await db.execute(
-            "INSERT INTO chunk_audio (doc_id, chunk_id, engine_id, voice_id, speed, status, "
-            "duration_s, timing_source, attempts, error, path, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-            (
-                doc_id, chunk_id, engine_id, voice_id, speed, new_status,
-                duration_s, timing_source, attempts or 0, error, path, now,
-            ),
-        )
-    else:
-        fields: dict[str, Any] = {"status": new_status, "error": error, "updated_at": now}
-        if duration_s is not None:
-            fields["duration_s"] = duration_s
-        if timing_source is not None:
-            fields["timing_source"] = timing_source
-        if path is not None:
-            fields["path"] = path
-        if attempts is not None:
-            fields["attempts"] = attempts
-        set_clause = ", ".join(f"{k} = ?" for k in fields)
-        await db.execute(
-            f"UPDATE chunk_audio SET {set_clause} WHERE doc_id=? AND chunk_id=? AND engine_id=? "
-            "AND voice_id=? AND speed=?",
-            (*fields.values(), doc_id, chunk_id, engine_id, voice_id, speed),
-        )
+    # One upsert, not "read, then INSERT or UPDATE": two tasks reaching the
+    # same chunk at once (an m4b and an mp3 export of one book, an export
+    # and background preparation) both saw no row across the awaits and
+    # the second INSERT failed its whole job with a UNIQUE error. On
+    # conflict only the fields this call names change, as before.
+    updates = ["status = excluded.status", "error = excluded.error", "updated_at = excluded.updated_at"]
+    if duration_s is not None:
+        updates.append("duration_s = excluded.duration_s")
+    if timing_source is not None:
+        updates.append("timing_source = excluded.timing_source")
+    if path is not None:
+        updates.append("path = excluded.path")
+    if attempts is not None:
+        updates.append("attempts = excluded.attempts")
+    await db.execute(
+        "INSERT INTO chunk_audio (doc_id, chunk_id, engine_id, voice_id, speed, status, "
+        "duration_s, timing_source, attempts, error, path, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) "
+        "ON CONFLICT(doc_id, chunk_id, engine_id, voice_id, speed) DO UPDATE SET " + ", ".join(updates),
+        (
+            doc_id, chunk_id, engine_id, voice_id, speed, new_status,
+            duration_s, timing_source, attempts or 0, error, path, now,
+        ),
+    )
     await db.commit()
 
 

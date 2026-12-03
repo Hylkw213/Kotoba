@@ -145,3 +145,35 @@ async def test_real_ffmpeg_on_progress_raising_leaves_no_child(tmp_path):
         await export._run_ffmpeg_encode(
             ["-f", "lavfi", "-i", "sine=duration=30", "-c:a", "libmp3lame", str(out)], on_progress=boom
         )
+
+
+async def test_orphan_sweep_removes_only_old_unreferenced_export_files(data_dir, tmp_path):
+    """Export files no job references (deleted mid-download on Windows, or
+    left by a hard stop mid-encode) are removed once old; referenced ones
+    and fresh ones (an export still encoding) are kept."""
+    import os
+    import time
+
+    from app.db import open_db
+    from app.services import export as export_mod
+
+    out = data_dir / "docs" / "doc-1" / "exports"
+    out.mkdir(parents=True)
+    kept, orphan, fresh = out / "exp-kept.m4b", out / "exp-orphan.mp3", out / "exp-fresh.m4b"
+    for f in (kept, orphan, fresh, export_mod.timeline_path_for(kept), export_mod.timeline_path_for(orphan)):
+        f.write_bytes(b"x")
+    old = time.time() - 2 * export_mod.ORPHAN_MIN_AGE_S
+    for f in out.iterdir():
+        if f != fresh:
+            os.utime(f, (old, old))
+    db = await open_db(tmp_path / "t.sqlite")
+    try:
+        await db.execute(
+            "INSERT INTO jobs (id, doc_id, kind, status, progress, result_path, created_at) VALUES ('j', 'doc-1', 'export', 'done', 1, ?, 'now')",
+            (str(kept),),
+        )
+        await db.commit()
+        assert await export_mod.sweep_orphan_exports(db) == 2
+    finally:
+        await db.close()
+    assert sorted(f.name for f in out.iterdir()) == ["exp-fresh.m4b", "exp-kept.m4b", "exp-kept.m4b.timeline.json"]

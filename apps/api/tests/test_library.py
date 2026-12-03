@@ -415,3 +415,19 @@ async def test_startup_sync_imports_when_configured(data_dir, monkeypatch, libra
                     break
                 await asyncio.sleep(0.05)
             assert {d["library_book_id"] for d in docs} == LIBRARY_BOOK_IDS
+
+
+def test_scan_skips_linked_folders_but_keeps_linked_files(tmp_path):
+    """A folder link back up the tree (an NTFS junction on Windows, which
+    `rglob` used to follow) must not list every book once per level; a
+    link to a single book file still counts, as it always did."""
+    from app.services import library_scan
+
+    lib = tmp_path / "lib"
+    (lib / "sub").mkdir(parents=True)
+    (lib / "sub" / "a.pdf").write_bytes(b"%PDF-1.4")
+    (lib / "sub" / "loop").symlink_to(lib, target_is_directory=True)
+    (tmp_path / "elsewhere.epub").write_bytes(b"PK")
+    (lib / "linked.epub").symlink_to(tmp_path / "elsewhere.epub")
+    assert library_scan.scan_library(lib) == ["linked.epub", "sub/a.pdf"]
+    assert library_scan.resolve_book_path(lib, "sub/a.pdf") == (lib / "sub" / "a.pdf").resolve()

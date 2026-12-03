@@ -19,13 +19,21 @@ directory whose `device/mem_info_vram_total` file exists and is readable
 wins (a card lacking that file — e.g. an integrated GPU sharing the box
 with a discrete AMD one — is skipped). If nothing readable turns up at
 all (no such sysfs path — not on Linux, no GPU, or a permissions/bind-mount
-problem), `read()` returns `None` and `EngineManager` disables the whole
-governor with a single logged warning (never on every 3s tick) rather than
-raising.
+problem), `read()` falls back to NVIDIA (below), and if that fails too it
+returns `None` and `EngineManager` disables the whole governor with a
+single logged warning (never on every 3s tick) rather than raising.
+
+NVIDIA: the proprietary driver has no `mem_info_vram_*` files, so when no
+AMD card is found the reader asks NVML (`libnvidia-ml.so.1`, installed
+with the driver) through ctypes for device 0's used/total -- like sysfs,
+whole-card numbers, and an in-process call, so it's as cheap per tick.
+UNTESTED on real NVIDIA hardware (the desktop app's `cuda` flavor, see
+the README); a machine with several NVIDIA cards only sees the first.
 """
 
 from __future__ import annotations
 
+import ctypes
 import logging
 import os
 from dataclasses import dataclass
@@ -42,8 +50,53 @@ class VramUsage:
     total_mb: float
 
 
+class _NvmlMemory(ctypes.Structure):
+    _fields_ = [("total", ctypes.c_ulonglong), ("free", ctypes.c_ulonglong), ("used", ctypes.c_ulonglong)]
+
+
+class NvmlReader:
+    """Device 0's memory via NVML. `read()` returns `(used_bytes,
+    total_bytes)` or `None`; any failure to load or initialise the library
+    (no NVIDIA driver, nouveau, a container without it) makes it `None`
+    for good, after one attempt."""
+
+    def __init__(self, lib_name: str = "libnvidia-ml.so.1") -> None:
+        self._lib_name = lib_name
+        self._handle: ctypes.c_void_p | None = None
+        self._lib = None
+        self._failed = False
+
+    def _init(self) -> bool:
+        if self._lib is not None:
+            return True
+        if self._failed:
+            return False
+        try:
+            lib = ctypes.CDLL(self._lib_name)
+            if lib.nvmlInit_v2() != 0:
+                raise OSError("nvmlInit_v2 failed")
+            handle = ctypes.c_void_p()
+            if lib.nvmlDeviceGetHandleByIndex_v2(ctypes.c_uint(0), ctypes.byref(handle)) != 0:
+                raise OSError("no NVIDIA device 0")
+        except (OSError, AttributeError):
+            self._failed = True
+            return False
+        self._lib, self._handle = lib, handle
+        return True
+
+    def read(self) -> tuple[int, int] | None:
+        if not self._init():
+            return None
+        mem = _NvmlMemory()
+        if self._lib.nvmlDeviceGetMemoryInfo(self._handle, ctypes.byref(mem)) != 0:
+            return None
+        return int(mem.used), int(mem.total)
+
+
 class VramReader:
-    def __init__(self, card: str | None = None, drm_root: Path = DRM_ROOT) -> None:
+    def __init__(
+        self, card: str | None = None, drm_root: Path = DRM_ROOT, nvml: NvmlReader | None = None
+    ) -> None:
         """`card` overrides `GPU_SYSFS_CARD`/auto-detection when given
         explicitly (mainly for tests); `drm_root` is overridable too, so
         tests can point this at a fabricated directory tree instead of the
@@ -53,6 +106,8 @@ class VramReader:
         self._drm_root = drm_root
         self._resolved_card: str | None = None
         self._warned = False
+        # Only consulted when no AMD card is found (and no card is pinned).
+        self._nvml = nvml if nvml is not None else NvmlReader()
 
     def _candidate_cards(self) -> list[str]:
         if self._card:
@@ -79,11 +134,16 @@ class VramReader:
         the governor should be disabled (see the module docstring). Safe
         to call every governor tick — cheap sysfs reads, no subprocess."""
         card = self._find_card()
+        if card is None and not self._card:
+            nv = self._nvml.read()
+            if nv is not None:
+                used_bytes, total_bytes = nv
+                return VramUsage(used_mb=used_bytes / (1024 * 1024), total_mb=total_bytes / (1024 * 1024))
         if card is None:
             if not self._warned:
                 logger.warning(
-                    "GPU sysfs VRAM info not found under %s (looked for %s) "
-                    "-- VRAM governor disabled",
+                    "GPU sysfs VRAM info not found under %s (looked for %s), "
+                    "and no NVIDIA GPU via NVML -- VRAM governor disabled",
                     self._drm_root,
                     f"card={self._card!r}" if self._card else "any card with mem_info_vram_total",
                 )

@@ -106,6 +106,17 @@ test("procs: rocm flavor gives the engine the GPU env, the api doesn't need it",
   assert.equal(api.env.MIOPEN_FIND_MODE, undefined);
 });
 
+test("procs: cuda flavor puts the engine on the GPU without the ROCm tuning", () => {
+  const [engine] = processSpecs({ python: "/py", apiSock: "/a", engineSock: "/e", pythonPath: "/s", flavor: "cuda", dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h" });
+  assert.equal(engine.env.ENGINE_DEVICE, "cuda");
+  assert.equal(engine.env.MIOPEN_FIND_MODE, undefined);
+});
+
+test("procs: cpu flavor runs the engine on the CPU", () => {
+  const [engine] = processSpecs({ python: "/py", apiSock: "/a", engineSock: "/e", pythonPath: "/s", flavor: "cpu", dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h" });
+  assert.equal(engine.env.ENGINE_DEVICE, "cpu");
+});
+
 test("procs: up spawns both detached, records pids; down SIGTERMs the groups and clears the pid file", async () => {
   const { procs, children, kills, pidFile, crashes } = setup();
   procs.up();

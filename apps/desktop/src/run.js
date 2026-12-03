@@ -28,6 +28,8 @@ function run(cmd, args, { env, cwd, onLine, spawn: spawnFn = spawn } = {}) {
       child = spawnFn(cmd, args, {
         cwd,
         env: env ? { ...process.env, ...env } : process.env,
+        // Windows: no console window flashing up for uv/python/tesseract.
+        windowsHide: true,
       });
     } catch (err) {
       resolve({ code: -1, out: String(err) });
@@ -91,25 +93,31 @@ function killAll({ graceMs = 2000 } = {}) {
         resolve();
       }
     }, 25);
-    // Don't let the poll outlive the timeout.
-    timer.unref?.();
-    poll.unref?.();
+    // Both stay referenced: they're cleared as soon as this resolves, at
+    // most graceMs from now, and an unref'd pair let the event loop end
+    // before the promise could resolve (no other work pending).
     setTimeout(() => clearInterval(poll), graceMs + 50).unref?.();
   });
 }
 
 // Absolute path of `name` on PATH, or null. Scans PATH directly (rather
 // than shelling out to `which`, which isn't guaranteed present on a
-// minimal distro).
-async function which(name, envPath = process.env.PATH) {
-  for (const dir of (envPath || "").split(path.delimiter)) {
+// minimal distro). On Windows `name` gets each PATHEXT extension (.EXE,
+// .CMD, ...) and PATH is split on ";".
+async function which(name, envPath = process.env.PATH, { platform = process.platform, pathExt = process.env.PATHEXT } = {}) {
+  const win = platform === "win32";
+  const sep = win ? ";" : ":";
+  const exts = win ? (pathExt || ".EXE;.CMD;.BAT;.COM").split(";").filter(Boolean) : [""];
+  for (const dir of (envPath || "").split(sep)) {
     if (!dir) continue;
-    const candidate = path.join(dir, name);
-    try {
-      await fs.access(candidate, fsConstants.X_OK);
-      return candidate;
-    } catch {
-      // not here -- keep looking
+    for (const ext of exts) {
+      const candidate = path.join(dir, name + ext);
+      try {
+        await fs.access(candidate, win ? fsConstants.F_OK : fsConstants.X_OK);
+        return candidate;
+      } catch {
+        // not here -- keep looking
+      }
     }
   }
   return null;

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kotoba_companion/player/logic/read_along.dart';
 import 'package:kotoba_companion/player/read_along_view.dart'
@@ -307,6 +308,69 @@ void main() {
       expect(painter.sentence.first.height, greaterThan(10));
       expect(painter.word, isEmpty); // no word timings in this test
       expect(c.positionMs, 3500);
+    });
+
+    testWidgets('reading along while it plays keeps the screen on', (
+      tester,
+    ) async {
+      final calls = <bool>[];
+      const channel = MethodChannel('app.kotoba.companion/platform');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        m,
+      ) async {
+        if (m.method == 'keepScreenOn') {
+          calls.add((m.arguments as Map)['on'] as bool);
+        }
+        return null;
+      });
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+      final (c, _, _) = await open(tester);
+      expect(calls, isEmpty); // paused: the phone's own timeout
+      await c.play();
+      await tester.pump();
+      expect(calls, [true]);
+      // Text hidden: it may sleep; shown again: on again.
+      await tester.tap(find.byKey(const Key('read-along-toggle')));
+      await tester.pump();
+      expect(calls, [true, false]);
+      await tester.tap(find.byKey(const Key('read-along-toggle')));
+      await tester.pump();
+      expect(calls, [true, false, true]);
+      await c.pause();
+      await tester.pump();
+      expect(calls, [true, false, true, false]);
+      await c.play();
+      await tester.pump();
+      expect(calls.last, isTrue);
+      // 15 minutes without a touch (asleep with the book on): it may sleep.
+      await tester.pump(PlayerScreen.keepScreenOnFor);
+      expect(calls.last, isFalse);
+      // A touch (a scroll through the text) keeps it on for 15 more.
+      await tester.drag(
+        find.textContaining('Call me Ishmael.'),
+        const Offset(0, -40),
+      );
+      await tester.pump();
+      expect(calls.last, isTrue);
+      await tester.pump(const Duration(minutes: 14));
+      expect(calls.last, isTrue);
+      await tester.pump(const Duration(minutes: 1));
+      expect(calls.last, isFalse);
+      await tester.tap(find.byKey(const Key('read-along-toggle')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('read-along-toggle')));
+      await tester.pump();
+      expect(calls.last, isTrue);
+      // Leaving the player lets it sleep.
+      await tester.pumpWidget(const SizedBox());
+      expect(calls.last, isFalse);
+      await c.pause(); // stops the controller's periodic position save
+      await tester.pump(const Duration(seconds: 1));
     });
 
     testWidgets('tapping a sentence seeks there', (tester) async {

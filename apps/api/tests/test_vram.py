@@ -20,7 +20,7 @@ import pytest
 from app.config import EngineConfig
 from app.services.engines import EngineManager, EngineVramWaitError
 from app.services.events import EventBus
-from app.services.vram import VramReader, VramUsage
+from app.services.vram import NvmlReader, VramReader, VramUsage
 from tests.fake_engine import FakeEngine, make_transport
 
 
@@ -32,6 +32,18 @@ def _write_card(root, name: str, *, used: int, total: int) -> None:
     device.mkdir(parents=True)
     (device / "mem_info_vram_used").write_text(str(used))
     (device / "mem_info_vram_total").write_text(str(total))
+
+
+class _FakeNvml:
+    """Stands in for `NvmlReader`: returns `value` and counts calls."""
+
+    def __init__(self, value: tuple[int, int] | None = None) -> None:
+        self.value = value
+        self.calls = 0
+
+    def read(self):
+        self.calls += 1
+        return self.value
 
 
 class TestVramReader:
@@ -57,13 +69,36 @@ class TestVramReader:
         assert reader.card == "card5"
 
     def test_returns_none_when_drm_root_missing(self, tmp_path):
-        reader = VramReader(drm_root=tmp_path / "does-not-exist")
+        reader = VramReader(drm_root=tmp_path / "does-not-exist", nvml=_FakeNvml())
         assert reader.read() is None
 
     def test_returns_none_when_no_card_has_vram_total(self, tmp_path):
         (tmp_path / "card0" / "device").mkdir(parents=True)
-        reader = VramReader(drm_root=tmp_path)
+        reader = VramReader(drm_root=tmp_path, nvml=_FakeNvml())
         assert reader.read() is None
+
+    def test_falls_back_to_nvidia_when_no_amd_card(self, tmp_path):
+        mib = 1024 * 1024
+        reader = VramReader(drm_root=tmp_path, nvml=_FakeNvml((3000 * mib, 12000 * mib)))
+        assert reader.read() == VramUsage(used_mb=3000.0, total_mb=12000.0)
+
+    def test_amd_card_wins_over_nvidia(self, tmp_path):
+        _write_card(tmp_path, "card0", used=1024 * 1024, total=2048 * 1024 * 1024)
+        nvml = _FakeNvml((1, 2))
+        reader = VramReader(drm_root=tmp_path, nvml=nvml)
+        assert reader.read() == VramUsage(used_mb=1.0, total_mb=2048.0)
+        assert nvml.calls == 0
+
+    def test_pinned_card_that_is_missing_does_not_fall_back(self, tmp_path):
+        nvml = _FakeNvml((1, 2))
+        reader = VramReader(card="card3", drm_root=tmp_path, nvml=nvml)
+        assert reader.read() is None
+        assert nvml.calls == 0
+
+    def test_nvml_without_the_library_is_cleanly_unavailable(self):
+        nv = NvmlReader(lib_name="libdefinitely-not-nvml.so.0")
+        assert nv.read() is None
+        assert nv.read() is None  # and doesn't retry the load
 
     def test_real_host_sysfs_is_readable_or_cleanly_unavailable(self):
         """Read-only sanity check against the ACTUAL host `/sys/class/drm`

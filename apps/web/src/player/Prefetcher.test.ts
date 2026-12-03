@@ -787,3 +787,73 @@ describe("Prefetcher", () => {
     });
   });
 });
+
+describe("Prefetcher: skip set changing mid-playback", () => {
+  const ok = async (url: string) =>
+    url.includes(".webm")
+      ? jsonResponse(200, {})
+      : jsonResponse(200, { words: [], timing_source: "native", duration_s: 1, degraded: false });
+
+  for (const [label, skippedAtFirst, skippedLater] of [
+    ["a chunk before the playhead stops being skipped", true, false],
+    ["a chunk before the playhead becomes skipped", false, true],
+  ] as const) {
+    it(`keeps delivering in order when ${label}`, async () => {
+      const chunks = Array.from({ length: 8 }, (_, i) => makeChunk(`c${i}`, i));
+      let skipC0 = skippedAtFirst;
+      const delivered: string[] = [];
+      const p = new Prefetcher({
+        docId: "doc1",
+        settings: { e: "kokoro", v: "af_heart", s: "1.0" },
+        chunks,
+        isChunkSkipped: (c) => c.id === "c0" && skipC0,
+        audioUrl,
+        fetchImpl: vi.fn(ok),
+        onDecoded: (id) => delivered.push(id),
+        onFailed: () => {},
+        postPriority: async () => {},
+        startChunkId: "c2",
+      });
+      p.setPlayhead("c2"); // fetches c2, c3, c4
+      await vi.waitFor(() => expect(delivered).toEqual(["c2", "c3", "c4"]));
+      skipC0 = skippedLater; // e.g. the doc's skip prefs reloaded
+      p.setPlayhead("c3"); // window c3..c5: only c5 is new
+      p.setPlayhead("c4"); // c6
+      await vi.waitFor(() => expect(delivered).toEqual(["c2", "c3", "c4", "c5", "c6"]));
+    });
+  }
+});
+
+describe("Prefetcher: recovering a wedged in-order walk", () => {
+  it("reports a held-back chunk and flushes it when re-anchored at the playhead", async () => {
+    const chunks = Array.from({ length: 6 }, (_, i) => makeChunk(`c${i}`, i));
+    const delivered: string[] = [];
+    const p = new Prefetcher({
+      docId: "doc1",
+      settings: { e: "kokoro", v: "af_heart", s: "1.0" },
+      chunks,
+      isChunkSkipped: () => false,
+      audioUrl,
+      fetchImpl: vi.fn(async (url: string) =>
+        url.includes(".webm")
+          ? jsonResponse(200, {})
+          : jsonResponse(200, { words: [], timing_source: "native", duration_s: 1, degraded: false }),
+      ),
+      onDecoded: (id) => delivered.push(id),
+      onFailed: () => {},
+      postPriority: async () => {},
+      startChunkId: "c0",
+    });
+    p.setPlayhead("c0"); // c0, c1, c2
+    await vi.waitFor(() => expect(delivered).toEqual(["c0", "c1", "c2"]));
+    // Wedge it: the anchor falls back behind chunks the engine already has.
+    p.resetDeliveryAnchor("c0");
+    p.setPlayhead("c1"); // fetches c3, which can't pass c1 (already delivered)
+    await vi.waitFor(() => expect(p.isAwaitingDelivery("c3")).toBe(true));
+    expect(delivered).toEqual(["c0", "c1", "c2"]);
+
+    p.resetDeliveryAnchor("c2"); // the watchdog's recovery
+    expect(delivered).toEqual(["c0", "c1", "c2", "c3"]);
+    expect(p.isAwaitingDelivery("c3")).toBe(false);
+  });
+});

@@ -134,6 +134,13 @@ export class Prefetcher {
    * least once — doubles on each further failure, capped at
    * `failedRetryCapS`; cleared on success or `retryFailed()`. */
   private failedRetryDelayS = new Map<string, number>();
+  /** Index into `deps.chunks` (ALL chunks, document order) of the last
+   * chunk delivered in order; -1 before any. Deliberately not an index
+   * into the playable (non-skipped) list: the skip set can change during
+   * playback (skip prefs reloading, a toggle, a failed part being left
+   * out), and an index into a list that grew or shrank would point at the
+   * wrong chunk -- stalling delivery for good (it waits on a chunk that was
+   * already delivered) or silently dropping one. */
   private deliveredThroughIndex = -1;
   /** The engine generation current when the delivery anchor was last set
    * (`resetDeliveryAnchor` / construction). Deliveries are stamped with THIS
@@ -204,6 +211,15 @@ export class Prefetcher {
     if (deps.startChunkId) this.resetDeliveryAnchor(deps.startChunkId);
   }
 
+  /** True when `chunkId` was fetched but is still held back, waiting for an
+   * earlier chunk to be delivered first. The stall watchdog uses this: such
+   * a chunk is invisible to the readiness map (it is marked ready only on
+   * delivery), so without it a wedged in-order walk looks like "still
+   * synthesizing" and is never recovered. */
+  isAwaitingDelivery(chunkId: string): boolean {
+    return this.pendingDelivery.has(chunkId);
+  }
+
   isArmed(): boolean {
     return this.armed;
   }
@@ -237,9 +253,8 @@ export class Prefetcher {
    * waiting for now-irrelevant earlier chunks to "deliver" first. */
   resetDeliveryAnchor(chunkId: string): void {
     if (this.destroyed) return;
-    const playable = this.orderedPlayableChunks();
-    const idx = playable.findIndex((c) => c.id === chunkId);
-    if (idx === -1) return;
+    const idx = this.indexOf(chunkId);
+    if (idx === -1 || this.deps.isChunkSkipped(this.deps.chunks[idx])) return;
     this.anchorGeneration = this.getGeneration();
     // A chunk already in `decoded` AND no longer sitting in
     // `pendingDelivery` was fetched, decoded, and delivered in an earlier
@@ -262,10 +277,6 @@ export class Prefetcher {
     const alreadyDelivered = this.decoded.has(chunkId) && !this.pendingDelivery.has(chunkId);
     this.deliveredThroughIndex = alreadyDelivered ? idx : idx - 1;
     this._flushDeliverable();
-  }
-
-  private orderedPlayableChunks(): Chunk[] {
-    return this.deps.chunks.filter((c) => !this.deps.isChunkSkipped(c));
   }
 
   private indexOf(chunkId: string): number {
@@ -568,7 +579,7 @@ export class Prefetcher {
    * sees them in playback order regardless of fetch completion order.
    *
    * Skipped chunks are excluded from that in-order walk entirely (they're
-   * not in `orderedPlayableChunks()`), which is correct for normal
+   * skipped by the walk below), which is correct for normal
    * progression/prefetch — but an *explicit* request (a seek/resume target
    * via `requestChunk`, tracked in `explicitlyRequested`) must still be
    * delivered once it decodes, even though its own block is currently
@@ -589,10 +600,16 @@ export class Prefetcher {
       this.deps.onDecoded(chunkId, { ...payload, generation: this.anchorGeneration });
     }
 
-    const playable = this.orderedPlayableChunks();
+    // Walk ALL chunks from the anchor, applying the skip set as it is NOW
+    // (see `deliveredThroughIndex`).
+    const all = this.deps.chunks;
     let idx = this.deliveredThroughIndex + 1;
-    while (idx < playable.length) {
-      const chunk = playable[idx];
+    while (idx < all.length) {
+      const chunk = all[idx];
+      if (this.deps.isChunkSkipped(chunk)) {
+        idx++;
+        continue;
+      }
       const payload = this.pendingDelivery.get(chunk.id);
       if (!payload) break;
       this.pendingDelivery.delete(chunk.id);

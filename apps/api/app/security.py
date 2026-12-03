@@ -10,7 +10,9 @@ b. A present `Origin` must be http://127.0.0.1 or http://localhost on the
    same port as `Host`, else 403; `Sec-Fetch-Site: cross-site` -> 403.
    Stops CSRF from web pages in a normal browser. All methods.
 c. If a token is configured, every `/api/*` path except `/api/health` needs
-   `Authorization: Bearer <token>` (constant-time compare), else 401.
+   `Authorization: Bearer <token>` (constant-time compare), else 401; so
+   do the exact paths in `also` (the api: FastAPI's /docs, /redoc and
+   /openapi.json, which live outside /api/).
 
 apps/api/app/security.py and engines/common/security.py are the same
 logic (differing only in prefix/exempt/hosts_env defaults); keep them identical.
@@ -68,11 +70,12 @@ def _origin_ok(origin: str, host_port: int) -> bool:
 
 
 class LocalGuardMiddleware:
-    def __init__(self, app: ASGIApp, *, token: Callable[[], str | None], exempt: tuple[str, ...] = ("/api/health",), prefix: str = "/api/", hosts_env: str = "KOTOBA_ALLOWED_HOSTS") -> None:
+    def __init__(self, app: ASGIApp, *, token: Callable[[], str | None], exempt: tuple[str, ...] = ("/api/health",), prefix: str = "/api/", also: tuple[str, ...] = (), hosts_env: str = "KOTOBA_ALLOWED_HOSTS") -> None:
         self.app = app
         self.get_token = token  # called per request, so tests/env changes apply
         self.exempt = exempt
         self.prefix = prefix
+        self.also = also  # exact paths outside `prefix` that need the token too
         self.hosts_env = hosts_env
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -92,7 +95,7 @@ class LocalGuardMiddleware:
             return
 
         token = self.get_token()
-        if token and scope["path"].startswith(self.prefix) and scope["path"] not in self.exempt:
+        if token and (scope["path"].startswith(self.prefix) or scope["path"] in self.also) and scope["path"] not in self.exempt:
             auth = headers.get("authorization", "")
             scheme, _, supplied = auth.partition(" ")
             if scheme.lower() != "bearer" or not hmac.compare_digest(supplied.strip().encode(), token.encode()):

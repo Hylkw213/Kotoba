@@ -9,10 +9,20 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const childProcess = require("node:child_process");
 
 const { getOverSocket, UPSTREAM_HOST } = require("./scheme");
+const { isTcp, tcpUrl } = require("./endpoint");
 
 const LOG_LINES = 200;
+
+// What a process listening on a port it picked itself prints first
+// (engines/common/listen.py, apps/api/app/serve.py; Windows, ADR 0037).
+const LISTENING_RE = /^KOTOBA_LISTENING port=(\d+)\s*$/;
+// How long up() waits for the engine to report its port before giving up
+// on starting the api (python startup only: the port is bound before the
+// slow imports, but a first start under a virus scanner can take a while).
+const PORT_WAIT_MS = 120_000;
 
 function defaultReadCmdline(pid) {
   try {
@@ -46,6 +56,34 @@ function defaultIsAlive(pid) {
   });
 }
 
+// Windows has no /proc: the command line comes from WMI (PowerShell, ~1 s,
+// only run when a pid file from a crashed earlier run exists).
+function winReadCmdline(pid, spawnSync = childProcess.spawnSync) {
+  if (!Number.isInteger(pid)) return null;
+  const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`], { encoding: "utf8", windowsHide: true, timeout: 15_000 });
+  const out = (r.stdout || "").trim();
+  return r.status === 0 && out ? out : null;
+}
+
+function winIsAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Windows has neither process groups nor SIGTERM: kill the process and
+// everything it started (uvicorn's workers, ffmpeg) at once with taskkill
+// /T /F. That is a hard stop, like SIGKILL -- the api's SQLite writes are
+// transactional and an interrupted job is picked up again on the next
+// start, exactly as after a crash (ADR 0037).
+function winKillTree(pid, spawnSync = childProcess.spawnSync) {
+  const r = spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, timeout: 15_000 });
+  if (r.status !== 0) throw new Error(`taskkill ${pid} exited ${r.status}`);
+}
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -61,11 +99,19 @@ const ROCM_ENV = {
   ROCBLAS_USE_HIPBLASLT: "0",
 };
 
-// The engine process spec for one socket. The first engine is "engine"; the
+// NVIDIA (CUDA torch): just the device. Untested on real hardware.
+const CUDA_ENV = { ENGINE_DEVICE: "cuda" };
+const DEVICE_ENV = { rocm: ROCM_ENV, cuda: CUDA_ENV };
+
+// The engine process spec for one endpoint (src/endpoint.js: a socket path,
+// or a loopback port on Windows). The first engine is "engine"; the
 // scaler's extra ones (src/scaler.js) are "engine-2", "engine-3", ...
 function engineSpec({ python, sock, name = "engine", pythonPath, flavor, dataDir, modelsDir, homeDir, token, baseEnv = {} }) {
   return {
     name,
+    // A loopback port 0 is filled in by procs once the engine reports the
+    // port it bound (see LISTENING_RE).
+    ...(isTcp(sock) ? { endpoint: sock } : {}),
     cmd: python,
     args: ["-m", "common.run"],
     env: {
@@ -76,10 +122,10 @@ function engineSpec({ python, sock, name = "engine", pythonPath, flavor, dataDir
       // the engine requires it from the api.
       ...(token ? { ENGINE_TOKEN: token } : {}),
       ENGINE_MODULE: "engine_kokoro.engine",
-      ENGINE_UDS: sock,
+      ...(isTcp(sock) ? { ENGINE_HOST: sock.host, ENGINE_PORT: String(sock.port) } : { ENGINE_UDS: sock }),
       // The api's engine client sends `Host: kotoba` (see ENGINE_URL_KOKORO).
       ENGINE_ALLOWED_HOSTS: UPSTREAM_HOST,
-      ...(flavor === "rocm" ? ROCM_ENV : { ENGINE_DEVICE: "cpu" }),
+      ...(DEVICE_ENV[flavor] || { ENGINE_DEVICE: "cpu" }),
     },
   };
 }
@@ -95,7 +141,18 @@ function engineSpec({ python, sock, name = "engine", pythonPath, flavor, dataDir
 // More engines (one per book prepared at once, GPU flavor only) are started
 // and stopped while the app runs by the scaler (src/scaler.js); the api
 // learns each change through `PUT /api/engines/kokoro/pool`.
+//
+// On Windows the endpoints are loopback ports, normally port 0: each
+// process binds a free port itself, first thing, and reports it (ADR 0037;
+// picking it here and binding it in python seconds later left it free for
+// another program to take). The api is then started only once the engine
+// has reported its port (`waitFor`), since its ENGINE_URL_KOKORO names it.
+// Only `reload` (dev) still needs a fixed api port: uvicorn --reload.
 function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir, modelsDir, staticDir, homeDir, token, baseEnv = {}, reload = null, logDir = null, appVersion = null }) {
+  const selfPicked = (ep) => isTcp(ep) && ep.port === 0;
+  const apiArgs = selfPicked(apiSock) && !reload
+    ? ["-m", "app.serve", "--host", apiSock.host]
+    : ["-m", "uvicorn", "app.main:app", ...(isTcp(apiSock) ? ["--host", apiSock.host, "--port", String(apiSock.port)] : ["--uds", apiSock]), ...(reload ? ["--reload", ...reload.apiDirs.flatMap((d) => ["--reload-dir", d]), "--timeout-graceful-shutdown", "1"] : [])];
   const common = {
     ...baseEnv,
     PYTHONPATH: pythonPath,
@@ -107,15 +164,17 @@ function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir
     {
       name: "api",
       cmd: python,
-      args: ["-m", "uvicorn", "app.main:app", "--uds", apiSock, ...(reload ? ["--reload", ...reload.apiDirs.flatMap((d) => ["--reload-dir", d]), "--timeout-graceful-shutdown", "1"] : [])],
+      args: apiArgs,
+      ...(isTcp(apiSock) ? { endpoint: apiSock } : {}),
+      ...(selfPicked(engineSock) ? { waitFor: "engine" } : {}),
       env: {
         ...common,
         ...(token ? { KOTOBA_API_TOKEN: token } : {}),
         // The scheme handler proxies with `Host: kotoba`.
         KOTOBA_ALLOWED_HOSTS: UPSTREAM_HOST,
-        ENGINE_UDS: engineSock,
         // The pool starts as this one socket; the scaler adds/removes more.
-        ENGINE_UDS_KOKORO: engineSock,
+        // On Windows (TCP) the api just gets the engine's URL below.
+        ...(isTcp(engineSock) ? {} : { ENGINE_UDS: engineSock, ENGINE_UDS_KOKORO: engineSock }),
         DATA_DIR: dataDir,
         MODELS_DIR: modelsDir,
         STATIC_DIR: staticDir,
@@ -125,8 +184,11 @@ function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir
         // Natively the api sees the real filesystem, so the "library must
         // be under HOST_HOME" rule (library_scan.py) is just "under $HOME".
         HOST_HOME: homeDir,
-        // Only the Host header: ENGINE_UDS routes the bytes to the socket.
-        ENGINE_URL_KOKORO: `http://${UPSTREAM_HOST}`,
+        // On Linux only the Host header: ENGINE_UDS routes the bytes to the
+        // socket.
+        // A function is evaluated at launch: by then the engine has reported
+        // its self-picked port.
+        ENGINE_URL_KOKORO: selfPicked(engineSock) ? () => tcpUrl(engineSock) : isTcp(engineSock) ? tcpUrl(engineSock) : `http://${UPSTREAM_HOST}`,
         NLTK_DATA: path.join(modelsDir, "nltk_data"),
         HF_HUB_OFFLINE: "1",
       },
@@ -140,9 +202,11 @@ function createProcs({
   logDir,
   pidFile,
   spawn,
+  platform = process.platform,
   kill = process.kill.bind(process),
-  readCmdline = defaultReadCmdline,
-  isAlive = defaultIsAlive,
+  killTree = winKillTree,
+  readCmdline = platform === "win32" ? winReadCmdline : defaultReadCmdline,
+  isAlive = platform === "win32" ? winIsAlive : defaultIsAlive,
   healthGet = (sock) => getOverSocket(sock, "/api/health"),
   apiSock,
   engineSock,
@@ -155,13 +219,47 @@ function createProcs({
   const tails = new Map(); // name -> last LOG_LINES lines
   const stoppingExtras = new Set(); // extra engines being stopped on purpose
   const extraNames = new Set(); // engines started after launch (src/scaler.js)
+  const reported = new Map(); // name -> port it reported binding (LISTENING_RE)
+  const portWaiters = new Map(); // name -> [resolve(port | null)]
   let stopping = false;
+  const win = platform === "win32";
+
+  // Signal `pid`'s whole process group (Linux: negative pid). Windows has
+  // no groups or signals: any signal there is taskkill /T /F of its tree.
+  // Throws if it's already gone.
+  function signalGroup(pid, sig) {
+    if (win) killTree(pid);
+    else kill(-pid, sig);
+  }
 
   function remember(name, line) {
     const buf = tails.get(name) || [];
     buf.push(line);
     if (buf.length > LOG_LINES) buf.shift();
     tails.set(name, buf);
+  }
+
+  function portReported(name, port) {
+    reported.set(name, port);
+    for (const resolve of portWaiters.get(name) || []) resolve(port);
+    portWaiters.delete(name);
+  }
+
+  // The port `name` reported binding; null once it has exited without one,
+  // or after `timeoutMs`.
+  function waitPort(name, timeoutMs = PORT_WAIT_MS) {
+    if (reported.has(name)) return Promise.resolve(reported.get(name));
+    if (!running.has(name)) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      const t = setTimeout(() => resolve(null), timeoutMs);
+      t.unref?.();
+      const list = portWaiters.get(name) || [];
+      list.push((port) => {
+        clearTimeout(t);
+        resolve(port);
+      });
+      portWaiters.set(name, list);
+    });
   }
 
   function writePids() {
@@ -189,7 +287,7 @@ function createProcs({
       const cmdline = readCmdline(pid);
       if (!cmdline || !cmdline.includes(venvDir)) continue;
       try {
-        kill(-pid, "SIGKILL");
+        signalGroup(pid, "SIGKILL");
         killed.push(pid);
       } catch {
         // already gone
@@ -202,16 +300,21 @@ function createProcs({
   }
 
   function removeSockets() {
-    for (const sock of [apiSock, ...engineSocks]) if (sock) fs.rmSync(sock, { force: true });
+    for (const sock of [apiSock, ...engineSocks]) if (typeof sock === "string") fs.rmSync(sock, { force: true });
   }
 
   // Starts one process: its own process group (detached, so down() can
   // signal uvicorn and anything it spawned in one go via the negative pid),
-  // its log file, and the crash report.
+  // its log file, and the crash report. On Windows `detached` would give it
+  // a console window of its own instead, so it isn't detached there, and
+  // windowsHide keeps python from flashing one up.
   function launch(spec) {
     tails.set(spec.name, []);
+    reported.delete(spec.name);
     const logStream = fs.createWriteStream(path.join(logDir, `${spec.name}.log`), { flags: "w" });
-    const child = spawn(spec.cmd, spec.args, { env: spec.env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    // Function values are filled in now (a port another process reported).
+    const env = Object.fromEntries(Object.entries(spec.env).map(([k, v]) => [k, typeof v === "function" ? v() : v]));
+    const child = spawn(spec.cmd, spec.args, { env, detached: !win, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     // Don't let a log-file error (disk full, dir removed) become an
     // uncaught exception in the main process.
     logStream.on("error", (err) => console.error(`[kotoba] ${spec.name} log: ${err.message}`));
@@ -223,7 +326,15 @@ function createProcs({
       if (!logStream.writableEnded) logStream.write(text);
       const lines = (partials[which] + text).split(/\r?\n/);
       partials[which] = lines.pop();
-      for (const line of lines) remember(spec.name, line);
+      for (const line of lines) {
+        remember(spec.name, line);
+        const m = which === "stdout" && !reported.has(spec.name) ? LISTENING_RE.exec(line) : null;
+        if (m) {
+          const port = Number(m[1]);
+          if (spec.endpoint && isTcp(spec.endpoint)) spec.endpoint.port = port;
+          portReported(spec.name, port);
+        }
+      }
     };
     child.stdout.on("data", onData("stdout"));
     child.stderr.on("data", onData("stderr"));
@@ -247,6 +358,11 @@ function createProcs({
     });
     exited.then((codeOrSignal) => {
       running.delete(spec.name);
+      // Exited before reporting a port: nobody should wait for one.
+      if (!reported.has(spec.name)) {
+        for (const resolve of portWaiters.get(spec.name) || []) resolve(null);
+        portWaiters.delete(spec.name);
+      }
       if (extraNames.has(spec.name)) {
         // A scaled engine: its exit is the scaler's business, never the
         // "Kotoba stopped unexpectedly" screen.
@@ -258,20 +374,33 @@ function createProcs({
     running.set(spec.name, { child, exited });
   }
 
-  function up() {
+  // Starts every spec in order. One with `waitFor` (Windows: the api) is
+  // started only once that process has reported its port; without any,
+  // everything is spawned before this returns (its promise resolves at
+  // once). Resolves false if a `waitFor` never came (that process exited
+  // or is too slow) or down() was called meanwhile: then the rest isn't
+  // started, and waitHealthy() reports the failure.
+  async function up() {
     stopping = false;
     // A stale socket file (previous run killed hard) would make bind fail.
     removeSockets();
     fs.mkdirSync(logDir, { recursive: true });
-    for (const spec of specs) launch(spec);
-    writePids();
+    for (const spec of specs) {
+      if (spec.waitFor) {
+        const port = await waitPort(spec.waitFor);
+        if (stopping || port === null) return false;
+      }
+      launch(spec);
+      writePids();
+    }
+    return true;
   }
 
   // Scaler API: start one more engine while the app runs. Throws once the
   // app is stopping, so a late spawn can't outlive down().
   function startExtra(spec) {
     if (stopping) throw new Error("stopping");
-    fs.rmSync(spec.env.ENGINE_UDS, { force: true });
+    if (spec.env.ENGINE_UDS) fs.rmSync(spec.env.ENGINE_UDS, { force: true });
     extraNames.add(spec.name);
     launch(spec);
     writePids();
@@ -289,7 +418,7 @@ function createProcs({
     stoppingExtras.add(name);
     const signal = (sig) => {
       try {
-        kill(-entry.child.pid, sig);
+        signalGroup(entry.child.pid, sig);
       } catch {
         // already gone
       }
@@ -347,7 +476,7 @@ function createProcs({
     const signal = (sig) => {
       for (const { child } of procs) {
         try {
-          kill(-child.pid, sig);
+          signalGroup(child.pid, sig);
         } catch {
           // already gone
         }
@@ -381,7 +510,7 @@ function createProcs({
       .slice(-4000);
   }
 
-  return { killStale, up, waitHealthy, down, logs, startExtra, stopExtra, isRunning, waitEngineHealthy };
+  return { killStale, up, waitHealthy, down, logs, startExtra, stopExtra, isRunning, waitEngineHealthy, waitPort };
 }
 
-module.exports = { createProcs, processSpecs, engineSpec, ROCM_ENV };
+module.exports = { createProcs, processSpecs, engineSpec, ROCM_ENV, CUDA_ENV, winReadCmdline, winKillTree };

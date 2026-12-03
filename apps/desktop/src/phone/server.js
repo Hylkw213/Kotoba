@@ -11,6 +11,8 @@
 // See docs/phone-companion-plan.md (v2 transport). No `electron` import.
 "use strict";
 
+const { connectOpts } = require("../endpoint");
+
 const http = require("node:http");
 const { Transform } = require("node:stream");
 const { pipeline } = require("node:stream");
@@ -294,7 +296,7 @@ function createPhoneServer({ identity, devices, pairing, inbox, exportWatch = nu
       else headers["transfer-encoding"] = "chunked";
     }
     let tooBig = false;
-    const upstream = httpRequest({ socketPath: apiSocket, method: req.method, path: url.pathname + url.search, headers, agent: API_AGENT });
+    const upstream = httpRequest({ ...connectOpts(apiSocket), method: req.method, path: url.pathname + url.search, headers, agent: API_AGENT });
     upstream.on("error", (err) => {
       if (tooBig) return; // the byte-limit path answers 413
       if (res.headersSent) return res.destroy();

@@ -34,6 +34,7 @@ everything runs on your own machine, on its GPU when it has an AMD one.
   runtime and the voice model once.
 - **AMD ROCm GPU optional**: used automatically when present, with a CPU
   fallback and GPU-sharing modes for when you game on the same card.
+- **NVIDIA GPU: experimental, untested.** See below.
 
 ## Project status
 
@@ -93,6 +94,26 @@ Want to build it yourself? Arch users can run
 [docs/development.md](docs/development.md#build-and-install-the-app-from-a-clone-arch).
 GPU setup is in [docs/configuration.md](docs/configuration.md).
 
+### NVIDIA GPUs: untested
+
+Kotoba can run on NVIDIA cards (CUDA), but **this has never been tested on
+real NVIDIA hardware**: the maintainer only has an AMD card. It is built
+the same way as the AMD support and the code paths are covered by unit
+tests, but nobody has confirmed that a book is actually prepared on an
+NVIDIA GPU. Expect rough edges.
+
+- It's picked automatically when the proprietary NVIDIA driver is loaded
+  (`/proc/driver/nvidia/version` exists). The open-source `nouveau`
+  driver isn't supported; Kotoba runs on the CPU there.
+- The first launch downloads a CUDA runtime of several GB.
+- If it doesn't work, switch Settings > Performance > "Speech engine runs
+  on" to CPU, or start Kotoba with `KOTOBA_FLAVOR=cpu
+  kotoba-audiobooks` (or the AppImage) to run it on the CPU, and please
+  [open an issue](https://github.com/Hylkw213/Kotoba/issues) with your card,
+  driver version (`nvidia-smi`) and the logs from
+  `~/.local/share/kotoba/logs/`. A report that it *does* work is just as
+  useful.
+
 ## Quick start
 
 1. Open **Kotoba** from your app launcher and wait for the first-run setup.
@@ -121,6 +142,14 @@ Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md),
 [SECURITY.md](SECURITY.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 Start with [docs/development.md](docs/development.md).
 
+## Your books
+
+Kotoba is for books you have the right to read: your own DRM-free PDFs and
+EPUBs, or public-domain texts. It does not remove DRM and cannot open
+DRM-protected files. The audio it makes stays on your machine (and your
+phone, if you pair one); sharing audiobooks made from copyrighted books
+may infringe their authors' and publishers' rights.
+
 ## License
 
 Kotoba is licensed under the [GNU Affero General Public License v3.0 or
@@ -135,6 +164,8 @@ The third-party components Kotoba bundles or installs keep their own
 licenses, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The
 Kokoro-82M model weights and voices are Apache-2.0 and are downloaded from
 Hugging Face on first use; they are not covered by Kotoba's license.
+The sample documents in `samples/` (test fixtures) carry their own terms,
+listed in [samples/README.md](samples/README.md).
 
 ## Acknowledgements
 

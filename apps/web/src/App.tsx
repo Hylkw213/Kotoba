@@ -40,6 +40,7 @@ import { PhonePanel } from "./components/PhonePanel";
 import { NowPlayingBar, useNowPlaying } from "./components/NowPlayingBar";
 import { activeDevice, showPhoneBar, useConnectStore } from "./connect/connectStore";
 import { isActivePlaybackState } from "./player/playerRuntime";
+import { attachLibrarySpace } from "./player/keyboardShortcuts";
 import { phoneBridge } from "./lib/desktop";
 import { navigateToDoc, parseDocIdFromHash } from "./lib/navigate";
 import { loadStoredSidebarTab, storeSidebarTab, type SidebarTab } from "./lib/sidebarTab";
@@ -53,6 +54,15 @@ import "./generation.css";
 function LibraryPlayer({ docId, inReader, showRecenter }: { docId: string; inReader: boolean; showRecenter: boolean }) {
   const player = usePlayer();
   const ref = useRef<HTMLDivElement>(null);
+  // Space plays/pauses from the library too (the reader has its own, fuller
+  // set of shortcuts, `KeyboardShortcuts`).
+  const toggleRef = useRef(player.toggle);
+  toggleRef.current = player.toggle;
+  const spaceEnabled = !inReader && player.isReady;
+  useEffect(() => {
+    if (!spaceEnabled) return;
+    return attachLibrarySpace(document, () => toggleRef.current());
+  }, [spaceEnabled]);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;

@@ -105,35 +105,43 @@ class InstanceDispatcher:
     # -- claiming ---------------------------------------------------------------
 
     def release_claim(self, doc_id: str, instance_id: str) -> None:
-        """Releases `instance_id`'s claim on `doc_id`. Guarded on the
-        instance actually holding the claim, so a stale or duplicate release
-        can never steal back a claim another instance has since taken."""
+        """Drops `instance_id` from `doc_id`'s claimants. Guarded on the
+        instance actually being one, so a stale or duplicate release never
+        touches another instance's claim; the entry goes when its last
+        claimant leaves."""
         s = self._s
-        if s._claimed_docs.get(doc_id) == instance_id:
+        owners = s._claimed_docs.get(doc_id)
+        if owners is None or instance_id not in owners:
+            return
+        owners.discard(instance_id)
+        if not owners:
             del s._claimed_docs[doc_id]
 
     async def claim_next_document(self, engine_id: str, instance_id: str) -> str | None:
-        """Assigns the next unclaimed queued document (`background_synthesis=1`
-        and NOT currently playing: a playing doc belongs to the reserved
-        instance's priority/position handling) to `instance_id`, in
-        `doc_rank_key` queue order. Documents claimed by another instance are
-        skipped. Returns `None`, leaving the instance idle, when every
-        eligible document is claimed or there are none."""
+        """Assigns `instance_id` to the top-ranked queued document
+        (`background_synthesis=1` and NOT currently playing: a playing doc
+        belongs to the reserved instance's priority/position handling), in
+        `doc_rank_key` order, WHETHER OR NOT other instances already work on
+        it: the pool prepares one book at a time with every engine on it,
+        which is what gets a single book done fastest (one Kokoro process
+        at batch 1 leaves most of the GPU idle; ADR 36). Different instances
+        never dispatch the same chunk: `QueueSelector.first_eligible` skips
+        every instance's in-flight keys. Books whose remaining parts have
+        all failed are passed over. Returns `None`, leaving the instance
+        idle, when there is nothing queued."""
         s = self._s
         docs = await s._queue.docs_for_engine(engine_id)
         queued = [d for d in docs if d["background_synthesis"] and not s.is_playing(d["id"])]
         queued.sort(key=s._queue.doc_rank_key)
         # A book whose only remaining parts have failed has nothing to offer;
-        # claiming it would keep it ahead of the next book forever. Computed
-        # BEFORE the claim loop: no await may sit between the "already
-        # claimed?" check and the claim itself, or two instances race to the
-        # same book.
-        stuck = {d["id"] for d in queued if d["id"] not in s._claimed_docs and await s._queue.is_stuck(d)}
+        # claiming it would keep it ahead of the next book forever.
         for doc in queued:
-            doc_id = doc["id"]
-            if doc_id in s._claimed_docs or doc_id in stuck:
+            if await s._queue.is_stuck(doc):
                 continue
-            s._claimed_docs[doc_id] = instance_id
+            doc_id = doc["id"]
+            if s.is_playing(doc_id) or doc_id in s._deleted_docs:
+                continue  # changed during the await above
+            s._claimed_docs.setdefault(doc_id, set()).add(instance_id)
             logger.debug("instance %r claimed queued document %r", instance_id, doc_id)
             return doc_id
         return None

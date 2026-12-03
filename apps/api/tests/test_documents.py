@@ -202,7 +202,7 @@ async def test_title_is_updated_from_pdf_metadata_after_extraction(client):
 async def test_title_falls_back_to_first_heading_when_pdf_has_no_title_metadata(client):
     """samples/paper.pdf carries no PDF /Title metadata at all; textpipe's
     pipeline falls back to the first heading box that looks like a real
-    title ("Attention Is All You Need") rather than leaving the filename
+    title rather than leaving the filename
     stem "paper" -- see textpipe.pipeline._guess_title."""
     with PAPER_PDF.open("rb") as f:
         r = await client.post(
@@ -213,7 +213,9 @@ async def test_title_falls_back_to_first_heading_when_pdf_has_no_title_metadata(
 
     doc = await _poll_status(client, doc_id, timeout=120.0)
     assert doc["status"] == "ready", doc
-    assert doc["title"] == "Attention Is All You Need"
+    assert doc["title"] == (
+        "Knowledge-Infused LLM-Powered Conversational Health Agent: A Case Study for Diabetes Patients"
+    )
 
 
 async def test_backfill_titles_updates_existing_ready_docs(client, data_dir):
@@ -563,7 +565,7 @@ async def test_chunks_readiness_is_base_speed_whatever_the_doc_speed(client):
 
 
 async def test_pdf_figures_extracted_as_images_and_served(client, data_dir):
-    """samples/paper.pdf ("Attention Is All You Need") has several figures
+    """samples/paper.pdf (a CC BY 4.0 arXiv paper) has several figures
     -- the PDF backend's "picture" boxes, extracted as real `kind: "image"`
     blocks (see textpipe.pipeline._finalize_images / pdf_heuristic.py's
     `_attach_image`). Covers the whole
@@ -756,3 +758,13 @@ async def test_put_position_publishes_doc_position_on_global_topic(client):
     assert data["reading_progress"] == r.json()["reading_progress"]
     assert data["finished"] is False
     assert data["last_active_at"] == r.json()["last_active_at"]
+
+
+def test_upload_names_are_read_the_same_on_every_os():
+    # Windows' Path would read "a:b.pdf" as drive "a:" + "b.pdf".
+    from app.services.extraction import filename_name
+
+    assert filename_name("a:b.pdf").stem == "a:b"
+    assert filename_name("..\\..\\evil.pdf").stem == "evil"
+    assert filename_name("dir/sub/My Book.epub").suffix == ".epub"
+    assert filename_name("O'Brien Łódź.pdf").stem == "O'Brien Łódź"

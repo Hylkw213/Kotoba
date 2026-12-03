@@ -120,10 +120,43 @@ export function getSkipPrefs(): SkipPrefs | null {
   return prefsCache.prefs;
 }
 
+export interface SkipState {
+  prefs: SkipPrefs;
+  blocks: Map<string, Block>;
+}
+
+let lastSkipState: (SkipState & { docId: string }) | null = null;
+
+/** What playback skips: the open doc's skip prefs plus its block map.
+ *
+ * While the SAME document is briefly reloading (its `currentDoc` or `text`
+ * momentarily null during a re-open or refresh), this keeps answering with
+ * the last complete state instead of "nothing is skipped". Without that,
+ * every skip decision silently flipped for the length of the reload: a
+ * skipped chunk counted as playable, `hasMoreAfter` could answer "no more"
+ * mid-book, and the Prefetcher's in-order delivery once wedged on it.
+ * Null only when no document is open at all. */
+export function getSkipState(): SkipState | null {
+  const docId = useReaderStore.getState().currentDocId;
+  if (!docId) return null;
+  const prefs = getSkipPrefs();
+  const text = getText();
+  if (prefs && text && getDoc()?.id === docId) {
+    const blocks = blockMapFor(text);
+    if (lastSkipState?.docId !== docId || lastSkipState.prefs !== prefs || lastSkipState.blocks !== blocks) {
+      lastSkipState = { docId, prefs, blocks };
+    }
+    return lastSkipState;
+  }
+  if (lastSkipState?.docId === docId) return lastSkipState;
+  // First load of this doc, not complete yet: best effort.
+  return prefs ? { prefs, blocks: blockMapFor(text) } : null;
+}
+
 export function isChunkSkipped(chunk: Chunk): boolean {
-  const d = getSkipPrefs();
-  if (!d) return false;
-  if (isBlockSkipped(getBlockMap().get(chunk.block_id), d)) return true;
+  const skip = getSkipState();
+  if (!skip) return false;
+  if (isBlockSkipped(skip.blocks.get(chunk.block_id), skip.prefs)) return true;
   // "Listen anyway" on a book the Queue page lists under "Couldn't finish":
   // its failed parts are left out instead of stalling playback on them.
   const queued = useReaderStore.getState().generation?.items.find((i) => i.doc_id === getDoc()?.id);

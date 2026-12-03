@@ -267,6 +267,10 @@ class _EngineState:
             t0 = time.monotonic()
             with self._synth_lock:
                 result = self.backend.synth_prepared(prepared, seed=seed)
+                # Never idle while a book is prepared, so the between-
+                # requests release above doesn't run: trim a grown cache
+                # here, still under the lock (see `BUSY_CACHE_LIMIT_MB`).
+                vram.release_cached_over()
             gen_time_s = time.monotonic() - t0
             return (
                 result,

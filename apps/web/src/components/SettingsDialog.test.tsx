@@ -406,13 +406,14 @@ describe("SettingsDialog", () => {
       });
     }
 
-    it("is a number input 1-24, empty (placeholder 'No limit') by default, with the new description", async () => {
+    it("is a number input 1-24, empty (placeholder 'No limit') by default, with the engines-per-book description", async () => {
       const input = await open();
       expect(input.type).toBe("number");
       expect([input.min, input.max, input.step]).toEqual(["1", "24", "1"]);
       expect(input.value).toBe("");
       expect(input.placeholder).toBe("No limit");
-      expect(container.textContent).toContain("Kotoba starts on another book whenever there's video memory to spare");
+      expect(container.textContent).toContain("Engines per book");
+      expect(container.textContent).toContain("Kotoba prepares one book at a time and adds engines to it");
       expect(container.textContent).not.toContain("Takes effect after restarting");
       // the VRAM reserve field sits in the same group, right below
       const group = container.querySelector("#settings-preparing-books")!;
@@ -452,11 +453,11 @@ describe("SettingsDialog", () => {
       getEnginePool.mockImplementation(async () => pool({ running: 3, desired: 3, per_engine_mb: 1600 }));
       await open();
       const status = () => container.querySelector("#settings-pool-status")!.textContent;
-      expect(status()).toBe("Now: 3 books at once · 4.7 GB of video memory");
+      expect(status()).toBe("Now: 3 engines · 4.7 GB of video memory");
       await act(async () => sse.handlers["engines.pool"](pool({ running: 1, reason: "low_vram" })));
-      expect(status()).toBe("1 book at a time — not enough free video memory");
+      expect(status()).toBe("1 engine — not enough free video memory");
       await act(async () => sse.handlers["engines.pool"](pool({ running: 1, auto_available: false, reason: "cpu" })));
-      expect(status()).toBe("1 book at a time on this computer");
+      expect(status()).toBe("1 engine on this computer");
     });
 
     it("has a learn-pool-size switch, on by default, that saves immediately", async () => {
@@ -599,6 +600,36 @@ describe("SettingsDialog", () => {
     // Convention (matching the VRAM-reserve field): the bad value stays in
     // the input rather than reverting, so the user can see/fix what they typed.
     expect(input.value).toBe("/etc/not-allowed");
+  });
+
+  it("shows the speech-engine device choice on Performance only inside the desktop app", async () => {
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+    await selectCategory("Performance");
+    expect(container.querySelector("#settings-compute-device")).toBeFalsy();
+    act(() => root.unmount());
+
+    window.kotobaDesktop = {
+      pickFolder: vi.fn(async () => null),
+      compute: {
+        get: vi.fn(async () => ({
+          choice: "auto" as const,
+          active: "cpu",
+          overridden: false,
+          choices: ["auto" as const, "cpu" as const],
+          hardware: { cuda: false, rocm: false },
+        })),
+        set: vi.fn(async () => true),
+        restart: vi.fn(async () => true),
+      },
+    };
+    root = createRoot(container);
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+    await selectCategory("Performance");
+    expect(container.querySelector<HTMLSelectElement>("#settings-compute-device")?.value).toBe("auto");
   });
 
   it("renders the text input, not the folder-picker button, when window.kotobaDesktop is absent (browser mode)", async () => {

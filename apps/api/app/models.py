@@ -208,10 +208,11 @@ class Settings(BaseModel):
     # lookahead); the queue itself is untouched. Also settable through
     # `PUT /api/generation/paused`.
     downloads_paused: bool = False
-    # GLOBAL: upper LIMIT on how many books are prepared at once (1-24).
-    # None (the default; an empty field in Settings) = no limit: the engine
-    # pool grows and shrinks on its own with free video memory
-    # (services/engine_scaler.py), capped internally at 24 engines.
+    # GLOBAL: "Engines per book", an upper LIMIT on the engine pool (1-24).
+    # Queued books are prepared one at a time with every engine on the same
+    # book (ADR 36); the pool grows and shrinks on its own with free video
+    # memory (services/engine_scaler.py). None (the default; an empty field
+    # in Settings) = no limit, capped internally at 24 engines.
     parallel_prepare: int | None = Field(default=None, ge=1, le=24)
     # GLOBAL: remember which engine pool size held before (pool size and
     # VRAM used by other apps only) and go back to it fast. Off deletes it.

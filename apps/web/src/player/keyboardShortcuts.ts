@@ -144,3 +144,36 @@ export function attachKeyboardShortcuts(
   target.addEventListener("keydown", listener);
   return () => target.removeEventListener("keydown", listener);
 }
+
+/** Space outside the reader (the library, uploads, queue...): play/pause, as
+ * in Spotify. Only Space: the arrows scroll those pages and the letter keys
+ * act on the reader's text. Attached in the capture phase so it runs before
+ * a focused control's own handler, and it leaves alone exactly what Space
+ * should still do there: typing, a modal, and a control the user reached
+ * with the keyboard (`:focus-visible`), which Space activates. A control
+ * merely focused by a mouse click (a cover, a button) doesn't keep Space. */
+export function handleLibrarySpaceKeydown(e: KeyboardEvent, toggle: () => void): void {
+  if (e.key !== " " && e.key !== "Spacebar") return;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.repeat) return;
+  if (isEditableTarget(e.target)) return;
+  if (isModalOpen()) return;
+  const t = e.target;
+  if (t instanceof HTMLElement && t !== document.body && matchesFocusVisible(t)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  toggle();
+}
+
+function matchesFocusVisible(el: HTMLElement): boolean {
+  try {
+    return el.matches(":focus-visible");
+  } catch {
+    return false; // a selector engine without :focus-visible (older jsdom)
+  }
+}
+
+export function attachLibrarySpace(target: Pick<EventTarget, "addEventListener" | "removeEventListener">, toggle: () => void): () => void {
+  const listener = (e: Event) => handleLibrarySpaceKeydown(e as KeyboardEvent, toggle);
+  target.addEventListener("keydown", listener, true);
+  return () => target.removeEventListener("keydown", listener, true);
+}

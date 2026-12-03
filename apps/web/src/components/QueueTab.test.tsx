@@ -13,7 +13,8 @@ const h = vi.hoisted(() => ({
   retry: vi.fn(),
   durations: vi.fn(),
   failures: vi.fn(),
-  handlers: {} as Record<string, () => void>,
+  handlers: {} as Record<string, (p?: unknown) => void>,
+  pool: null as Record<string, unknown> | null,
   state: {} as Record<string, unknown>,
 }));
 
@@ -22,10 +23,11 @@ vi.mock("../api/client", () => ({
   getChunkDurations: (...a: unknown[]) => h.durations(...a),
   getSynthesisFailures: (...a: unknown[]) => h.failures(...a),
   getLogsLocation: () => Promise.resolve({ dir: "/logs", files: ["api.log"], version: "1.2.3" }),
+  getEnginePool: () => (h.pool ? Promise.resolve(h.pool) : Promise.reject(new Error("no pool"))),
 }));
 vi.mock("../api/sse", () => ({
   globalEventsUrl: () => "/api/events",
-  subscribeToEvents: (_u: string, handlers: Record<string, () => void>) => {
+  subscribeToEvents: (_u: string, handlers: Record<string, (p?: unknown) => void>) => {
     h.handlers = handlers;
     return { close: () => undefined };
   },
@@ -77,6 +79,7 @@ describe("QueueTab", () => {
   const sections = () => [...container.querySelectorAll(".dl-section-title")].map((e) => e.textContent);
 
   beforeEach(() => {
+    h.pool = null;
     for (const f of [h.enqueueBatch, h.dequeue, h.reorder, h.setPaused, h.retry]) f.mockReset().mockResolvedValue(undefined);
     h.state = {
       engines: [],
@@ -226,6 +229,16 @@ describe("QueueTab", () => {
     setGen(gen([three[0]]));
     await rerender();
     expect(container.querySelector(".dl-summary")!.textContent).not.toContain("at once");
+  });
+
+  it("shows how many engines are running while a book is being prepared, live from engines.pool", async () => {
+    h.pool = { running: 3, desired: 3, auto_available: true, reason: "available" };
+    setGen(gen([item({ doc_id: "g1", state: "generating" }), item({ doc_id: "w1", title: "W" })]));
+    await mount();
+    const summary = () => container.querySelector(".dl-summary")!.textContent;
+    expect(summary()).toBe("2 in the queue · 3 engines");
+    await act(async () => h.handlers["engines.pool"]({ running: 1, desired: 1, auto_available: true, reason: "low_vram" }));
+    expect(summary()).toBe("2 in the queue · 1 engine");
   });
 
   it("has no Preparing list when only one book is being prepared", async () => {

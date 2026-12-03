@@ -161,3 +161,21 @@ async def test_scale_down_cancel_after_audio_written_records_it(data_dir, tmp_pa
     finally:
         await mgr.stop()
         await db.close()
+
+
+async def test_concurrent_set_status_on_a_new_chunk_does_not_collide(data_dir, tmp_path):
+    """Two tasks reaching the same chunk at once (an m4b and an mp3 export
+    of one book) both used to see no row and INSERT; the second failed its
+    whole job with a UNIQUE error. Found on Windows, but not specific to it."""
+    db = await open_db(tmp_path / "test.sqlite")
+    try:
+        doc_id = "doc-race"
+        await insert_doc(db, doc_id, "kokoro", "v1")
+        await asyncio.gather(*(audio_store.set_status(db, doc_id, "chunk-00000", "kokoro", "v1", 1.0, "synthesizing") for _ in range(5)))
+        await audio_store.set_status(db, doc_id, "chunk-00000", "kokoro", "v1", 1.0, "ready", duration_s=2.5, path="p.opus")
+        # Fields a later call doesn't name are kept.
+        await audio_store.set_status(db, doc_id, "chunk-00000", "kokoro", "v1", 1.0, "ready")
+        row = await audio_store.get_chunk_audio(db, doc_id, "chunk-00000", "kokoro", "v1", 1.0)
+        assert (row["status"], row["duration_s"], row["path"], row["attempts"]) == ("ready", 2.5, "p.opus", 0)
+    finally:
+        await db.close()

@@ -7,6 +7,8 @@
 // No `electron` import; main.js wires it to IPC.
 "use strict";
 
+const { connectOpts } = require("../endpoint");
+
 const { EventEmitter } = require("node:events");
 const http = require("node:http");
 const os = require("node:os");
@@ -93,7 +95,7 @@ class PhoneService extends EventEmitter {
   // Best effort: the api only clears it if this phone is the one that set it.
   _clearNowPlaying(deviceId) {
     try {
-      const req = this.httpRequest({ socketPath: this.apiSocket, method: "DELETE", path: "/api/phone/now-playing", headers: { host: "kotoba", authorization: `Bearer ${this.apiToken}`, "x-kotoba-device-id": deviceId, "accept-encoding": "identity" } });
+      const req = this.httpRequest({ ...connectOpts(this.apiSocket), method: "DELETE", path: "/api/phone/now-playing", headers: { host: "kotoba", authorization: `Bearer ${this.apiToken}`, "x-kotoba-device-id": deviceId, "accept-encoding": "identity" } });
       req.setTimeout(5000, () => req.destroy());
       req.on("error", () => {});
       req.on("response", (res) => res.resume());
@@ -222,7 +224,7 @@ class PhoneService extends EventEmitter {
 
   _apiGet(pathname) {
     return new Promise((resolve, reject) => {
-      const req = this.httpRequest({ socketPath: this.apiSocket, method: "GET", path: pathname, headers: { host: "kotoba", authorization: `Bearer ${this.apiToken}`, "accept-encoding": "identity" } });
+      const req = this.httpRequest({ ...connectOpts(this.apiSocket), method: "GET", path: pathname, headers: { host: "kotoba", authorization: `Bearer ${this.apiToken}`, "accept-encoding": "identity" } });
       req.setTimeout(10000, () => req.destroy(new Error("api timed out")));
       req.on("error", reject);
       req.on("response", (res) => {

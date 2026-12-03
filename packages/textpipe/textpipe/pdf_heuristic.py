@@ -908,11 +908,11 @@ def _page_objects(page, pd: _PageData, obj_chars: Counter | None = None, native:
 def _ocr_page_lines(page, width: float, height: float, lang: str, dpi: int = 300) -> list[_Line]:
     """Tesseract word boxes -> _Lines; returns lines grouped per Tesseract
     paragraph via a ``par`` marker on the first line (see _ocr_blocks)."""
-    import pytesseract
+    from textpipe import tesseract
 
     scale = dpi / 72.0
     img = page.render(scale=scale, grayscale=True).to_pil()
-    data = pytesseract.image_to_data(img, lang=lang, output_type=pytesseract.Output.DICT)
+    data = tesseract.image_to_data(img, lang)
     groups: dict[tuple[int, int, int], list[int]] = {}
     order: list[tuple[int, int, int]] = []
     for k in range(len(data["text"])):

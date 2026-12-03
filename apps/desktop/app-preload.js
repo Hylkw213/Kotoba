@@ -2,7 +2,8 @@
 // deliberately a separate file from preload.js (splash's bridge), so the
 // app never gets splash's retry/quit/status API and splash never gets a
 // filesystem-touching dialog call. Exposes only: a native
-// folder picker for Settings -> "Library folder path", a one-way
+// folder picker for Settings -> "Library folder path", the speech-engine
+// device choice (Settings -> Engines), a one-way
 // setOverlay for the opt-in screen overlay (src/overlay.js), and the phone
 // companion controls (src/phone/, ADR 0032).
 const { contextBridge, ipcRenderer } = require("electron");
@@ -16,6 +17,14 @@ contextBridge.exposeInMainWorld("kotobaDesktop", {
   openLogFolder: () => ipcRenderer.invoke("kotoba:open-logs"),
   // {visible, text, title}; fire and forget, validated in the main process.
   setOverlay: (state) => ipcRenderer.send("kotoba:overlay", state),
+  // Settings -> "Speech engine runs on": get() -> {choice, active, overridden,
+  // choices, hardware}; set(choice) saves it for the next start; restart()
+  // relaunches the app so it takes effect.
+  compute: {
+    get: () => ipcRenderer.invoke("kotoba:compute:get"),
+    set: (choice) => ipcRenderer.invoke("kotoba:compute:set", choice),
+    restart: () => ipcRenderer.invoke("kotoba:compute:restart"),
+  },
   // The Phone panel: pairing, status, revoking, and "send to phone". The
   // service itself runs for the app's lifetime and dials out to phones (no
   // start/stop). onStatus returns an unsubscribe function.

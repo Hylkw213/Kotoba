@@ -22,7 +22,7 @@ apps/desktop/
   preload.js              exposes a tiny status API to splash.html only
   src/run.js              spawn-and-collect helper, `which`
   src/hostdeps.js         ffmpeg / espeak-ng / tesseract present? install command per distro
-  src/gpu.js              pick flavor: rocm | cpu | rocm-no-access
+  src/gpu.js              pick flavor: cuda | rocm | cpu | rocm-no-access
   src/paths.js            data/models/runtime dirs, where the Python source lives
   src/runtime.js          build/verify/clean up the uv venv for a flavor
   src/procs.js            start/stop the engine + api, stale-process cleanup, logs
@@ -54,12 +54,18 @@ engine when the window closes.
 1. **Host programs**: ffmpeg, espeak-ng and tesseract with English data
    must be on PATH. If one is missing, the app shows the install command
    for your distro.
-2. **Flavor**: `rocm` when `/dev/kfd` and a `/dev/dri/renderD*` node are
-   both openable by the user, else `cpu`. If an AMD GPU is there but not
+2. **Flavor**: `cuda` when the proprietary NVIDIA driver is loaded
+   (`/proc/driver/nvidia/version`; **untested on real hardware**, see the
+   top-level README), else `rocm` when `/dev/kfd` and a `/dev/dri/renderD*`
+   node are both openable by the user, else `cpu`. If an AMD GPU is there but not
    accessible, the app shows the `usermod -aG render,video` fix and a
-   "Use CPU instead" button. That choice is remembered in
-   `~/.config/Kotoba/settings.json`. `KOTOBA_FLAVOR=cpu|rocm` overrides
-   all of this.
+   "Use CPU instead" button. The user can also pick the flavor in the web
+   app's Settings > Performance > "Speech engine runs on" (auto/cpu/rocm/cuda,
+   `window.kotobaDesktop.compute` in `app-preload.js`; applies on the next
+   start). Both are stored as `computeDevice` in
+   `~/.config/Kotoba/settings.json` (an older `preferCpu: true` reads as
+   "cpu"). A GPU choice the machine doesn't have shows an error with "Use
+   automatic" / "Use CPU". `KOTOBA_FLAVOR=cpu|rocm|cuda` overrides all of this.
 3. **Runtime**: `~/.local/share/kotoba/runtime/venv-<flavor>-<hash>/`,
    built by `uv` from `runtime/requirements-<flavor>.txt` plus
    `requirements-nodeps.txt` (kokoro itself, `--no-deps`). It's only
@@ -246,3 +252,23 @@ The executable, `.desktop` id and window class are `kotoba-audiobooks`,
 not `kotoba` (an unrelated AUR package has that name). The name users see
 is still "Kotoba". `main.js` sets `app.name` for the X11 window class and
 keeps the userData directory at `~/.config/Kotoba`.
+
+## Windows (CPU only, ADR 0037)
+
+`scripts/build-windows-app.sh` builds
+`dist/Kotoba-<version>-windows-x64-setup.exe` on Linux. It needs `wine`,
+because electron-builder uses it to write the icon and version into the
+`.exe`. The installer is per-user (no admin prompt) and unsigned, so
+SmartScreen asks "Run anyway" the first time. What differs from Linux:
+
+- The api and engine listen on two fresh loopback ports per launch, not on
+  unix sockets (`src/endpoint.js`). Every request except health needs the
+  launch token.
+- Data, models, runtime and logs live in `%LOCALAPPDATA%\Kotoba`.
+- ffmpeg, espeak-ng and tesseract aren't bundled. The splash shows the
+  `winget install` command for whichever are missing.
+- The runtime is always the CPU flavor (`runtime/requirements-cpu-windows.txt`).
+- Closing the app stops the processes with `taskkill /T /F`.
+
+The unit tests cover the Windows branches on Linux (`test/windows.test.js`,
+with `platform: "win32"` injected).

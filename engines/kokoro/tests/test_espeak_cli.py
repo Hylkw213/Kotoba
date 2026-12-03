@@ -98,6 +98,7 @@ def test_to_ssml(text, ssml):
 class _FakeRun:
     def __init__(self, stdout=b"", returncode=0, exc=None):
         self.calls: list[list[str]] = []
+        self.inputs: list[bytes | None] = []
         self.stdout, self.returncode, self.exc = stdout, returncode, exc
 
     def __call__(self, argv, **kwargs):
@@ -106,6 +107,7 @@ class _FakeRun:
             return subprocess.CompletedProcess(argv, 0, out, b"")
         assert "shell" not in kwargs and kwargs.get("timeout")
         self.calls.append(argv)
+        self.inputs.append(kwargs.get("input"))
         if self.exc:
             raise self.exc
         return subprocess.CompletedProcess(argv, self.returncode, self.stdout, b"boom")
@@ -130,8 +132,35 @@ def test_text_is_never_an_option(fake_espeak, misaki_espeak):
     assert fb(tok("--help")) == ("ˈɛn", 2)
     argv = fake.calls[-1]
     assert argv[0] == "/usr/bin/espeak-ng"
-    assert argv[-2] == "--" and argv[-1] == "--help<break/>"
+    assert argv[-1] == "--stdin" and fake.inputs[-1] == b"--help<break/>\n"
     assert "-v" in argv and argv[argv.index("-v") + 1] == "gmw/en-US"
+
+
+def test_voice_table_skips_mbrola(monkeypatch):
+    # The Windows installer's `--voices`: MBROLA voices rank first for
+    # Hindi but can't run without MBROLA itself.
+    out = (
+        b"Pty Language       Age/Gender VoiceName          File                 Other Languages\r\n"
+        b" 2  en-us           --/M      English_(America)  gmw\\en-US            (en 3)\r\n"
+        b" 5  en-us           --/F      us-mbrola-1        mb\\mb-us1            (en 8)\r\n"
+        b" 1  hi              --/M      hindi-mbrola-1     mb\\mb-in1            \r\n"
+        b" 5  hi              --/M      Hindi              inc\\hi               \r\n"
+    )
+    monkeypatch.setattr(espeak_cli.subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 0, out, b""))
+    espeak_cli._voice_table.cache_clear()
+    try:
+        assert espeak_cli._voice_table("espeak-ng") == {"en-us": "gmw\\en-US", "hi": "inc\\hi"}
+    finally:
+        espeak_cli._voice_table.cache_clear()
+
+
+def test_argv_is_ascii_text_goes_on_stdin(fake_espeak, misaki_espeak):
+    # Windows passes a console program's argv through the ANSI code page:
+    # anything non-ASCII there (the text, a U+0361 tie) would be mangled.
+    fake = fake_espeak(stdout="dvˈɔːʒɑːk\n\n".encode())
+    misaki_espeak.EspeakG2P(language="en-us")("Dvořák नमस्ते")
+    assert all(arg.isascii() for arg in fake.calls[-1])
+    assert "Dvořák नमस्ते".encode("utf-8") in fake.inputs[-1]
 
 
 @pytest.mark.parametrize(

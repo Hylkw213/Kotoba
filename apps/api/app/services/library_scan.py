@@ -24,6 +24,8 @@ path already validated to sit under the *configured* library folder.
 from __future__ import annotations
 
 import logging
+import os
+import sys
 from pathlib import Path, PurePosixPath
 
 _log = logging.getLogger(__name__)
@@ -90,6 +92,21 @@ def resolve_library_path(configured_path: str, host_home: str | None) -> Path:
     return configured
 
 
+def _long_path(p: Path) -> Path:
+    """On Windows, `p` as an extended-length path (`\\\\?\\C:\\...`,
+    `\\\\?\\UNC\\server\\...`), which Windows' file APIs accept past 260
+    characters even with `LongPathsEnabled` off, its default -- without it
+    a book in a deep folder is silently invisible. Elsewhere `p` as is."""
+    if sys.platform != "win32":
+        return p
+    s = os.path.abspath(str(p))
+    if s.startswith("\\\\?\\"):
+        return Path(s)
+    if s.startswith("\\\\"):
+        return Path("\\\\?\\UNC\\" + s[2:])
+    return Path("\\\\?\\" + s)
+
+
 def scan_library(library_path: Path) -> list[str]:
     """Recursively walks `library_path` for `*.pdf`/`*.epub` files (case-
     insensitive extension match), returning each file's path relative to
@@ -104,19 +121,36 @@ def scan_library(library_path: Path) -> list[str]:
     (`app/services/library_sync.py::sync_library`).
     """
     ids: list[str] = []
-
-    for path in library_path.rglob("*"):
+    # Not `rglob`: it skips symlinked folders but follows NTFS junctions,
+    # so on Windows a junction pointing back up the tree listed every book
+    # once per level (and sync imported the duplicates). Junctions are now
+    # skipped like symlinked folders; a symlink to a file still counts.
+    root = _long_path(library_path)
+    stack = [root]
+    while stack:
+        folder = stack.pop()
         try:
-            if not path.is_file():
-                continue
-            if path.suffix.lower() not in _IMPORTABLE_EXTENSIONS:
-                continue
-            ids.append(path.relative_to(library_path).as_posix())
+            entries = list(os.scandir(folder))
         except OSError:
-            # Broken symlink, permission error, or the entry vanished
-            # mid-scan -- skip it, don't fail the whole scan.
-            _log.warning("skipping unreadable library entry under %s", library_path, exc_info=True)
+            _log.warning("skipping unreadable library folder %s", folder, exc_info=True)
             continue
+        for entry in entries:
+            try:
+                if entry.is_junction():
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append(Path(entry.path))
+                    continue
+                if not entry.is_file():
+                    continue
+                if Path(entry.name).suffix.lower() not in _IMPORTABLE_EXTENSIONS:
+                    continue
+                ids.append(Path(entry.path).relative_to(root).as_posix())
+            except OSError:
+                # Broken symlink, permission error, or the entry vanished
+                # mid-scan -- skip it, don't fail the whole scan.
+                _log.warning("skipping unreadable library entry under %s", library_path, exc_info=True)
+                continue
 
     ids.sort(key=str.lower)
     return ids
@@ -133,8 +167,9 @@ def resolve_book_path(library_path: Path, book_id: str) -> Path:
     if not book_id or PurePosixPath(book_id).is_absolute():
         raise LibraryScanError(f"invalid library book id {book_id!r}")
 
-    candidate = (library_path / book_id).resolve()
-    if not candidate.is_relative_to(library_path.resolve()):
+    # Extended-length on Windows (see `_long_path`), so a deep book resolves.
+    candidate = Path(os.path.realpath(_long_path(library_path / book_id)))
+    if not candidate.is_relative_to(Path(os.path.realpath(_long_path(library_path)))):
         raise LibraryScanError(f"invalid library book id {book_id!r}")
     if not candidate.is_file():
         raise LibraryScanError(f"library book {book_id!r} not found")

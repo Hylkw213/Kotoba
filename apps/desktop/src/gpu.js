@@ -1,26 +1,60 @@
 // Picks the runtime flavor: "rocm" (torch built for ROCm, engine on the
-// AMD GPU) or "cpu". The rocm torch wheel bundles the ROCm userspace, so
+// AMD GPU), "cuda" (torch built for CUDA, engine on an NVIDIA GPU;
+// UNTESTED on real hardware, see the README) or "cpu". The rocm torch wheel bundles the ROCm userspace, so
 // all a host needs is the amdgpu kernel driver's /dev/kfd plus a
 // /dev/dri/renderD* node this user can open, i.e. membership of the
-// `render` (and on some distros `video`) group. detect() is pure, with the
+// `render` (and on some distros `video`) group. The cuda wheel bundles the
+// CUDA userspace too; it needs the proprietary NVIDIA kernel driver, which
+// announces itself in /proc/driver/nvidia/version (its /dev/nvidia* nodes
+// are world-accessible by default, so there's no group to join). The
+// open-source nouveau driver doesn't create that file and gets "cpu".
+// detect() is pure, with the
 // filesystem injected, so it stays testable under plain `node --test`.
 "use strict";
 
 const fs = require("node:fs");
 const path = require("node:path");
 
-// Returns { flavor: "rocm" | "cpu" | "rocm-no-access" }. "rocm-no-access"
-// means there is an AMD GPU but this user can't open it: main.js shows the
-// group fix with a "Use CPU instead" escape rather than silently running
-// on the CPU. KOTOBA_FLAVOR=cpu|rocm overrides everything (debugging, or an
-// APU whose iGPU the rocm wheel doesn't support); `preferCpu` is the
-// remembered "Use CPU instead" choice.
-function detect({ exists, canAccess, renderNodes, env = {}, preferCpu = false }) {
-  if (env.KOTOBA_FLAVOR === "cpu" || env.KOTOBA_FLAVOR === "rocm") return { flavor: env.KOTOBA_FLAVOR };
-  if (preferCpu) return { flavor: "cpu" };
-  if (!exists("/dev/kfd")) return { flavor: "cpu" };
-  if (canAccess("/dev/kfd") && renderNodes().some(canAccess)) return { flavor: "rocm" };
-  return { flavor: "rocm-no-access" };
+// Returns { flavor: "cuda" | "rocm" | "cpu" | "rocm-no-access" | "unavailable" }.
+// "rocm-no-access" means there is an AMD GPU but this user can't open it:
+// main.js shows the group fix with a "Use CPU instead" escape rather than
+// silently running on the CPU. "unavailable" (with `requested`) means the
+// user picked a GPU flavor in Settings that this computer doesn't have.
+// In "auto", NVIDIA wins over AMD: a laptop with an AMD APU (which has
+// /dev/kfd) and an NVIDIA card wants the NVIDIA card.
+// KOTOBA_FLAVOR=cpu|rocm|cuda overrides everything (debugging); `choice`
+// is the user's Settings -> "Speech engine runs on" pick (CHOICES).
+const FLAVORS = ["cpu", "rocm", "cuda"];
+const CHOICES = ["auto", ...FLAVORS];
+const NVIDIA_DRIVER = "/proc/driver/nvidia/version";
+// Flavors whose engine runs on a GPU (more engines, VRAM scaling).
+const GPU_FLAVORS = ["rocm", "cuda"];
+
+// The stored choice from settings.json: `computeDevice`, or the older
+// `preferCpu: true` ("Use CPU instead") as "cpu".
+function choiceFromSettings(settings = {}) {
+  if (CHOICES.includes(settings.computeDevice)) return settings.computeDevice;
+  return settings.preferCpu === true ? "cpu" : "auto";
+}
+
+// Which GPU kinds this computer has (whether or not this user can open them).
+function hardware({ exists }) {
+  return { cuda: exists(NVIDIA_DRIVER), rocm: exists("/dev/kfd") };
+}
+
+function rocmFlavor({ canAccess, renderNodes }) {
+  return canAccess("/dev/kfd") && renderNodes().some(canAccess) ? "rocm" : "rocm-no-access";
+}
+
+function detect({ exists, canAccess, renderNodes, env = {}, choice = "auto" }) {
+  if (FLAVORS.includes(env.KOTOBA_FLAVOR)) return { flavor: env.KOTOBA_FLAVOR };
+  const hw = hardware({ exists });
+  if (choice === "cpu") return { flavor: "cpu" };
+  if (choice === "cuda") return hw.cuda ? { flavor: "cuda" } : { flavor: "unavailable", requested: "cuda" };
+  if (choice === "rocm") return hw.rocm ? { flavor: rocmFlavor({ canAccess, renderNodes }) } : { flavor: "unavailable", requested: "rocm" };
+  if (hw.cuda) return { flavor: "cuda" };
+  if (!hw.rocm) return { flavor: "cpu" };
+  return { flavor: rocmFlavor({ canAccess, renderNodes }) };
 }
 
 // Shown for "rocm-no-access".
@@ -58,8 +92,24 @@ function nodeRenderNodes() {
   }
 }
 
-function detectHost({ env = process.env, preferCpu = false } = {}) {
-  return detect({ exists: nodeExists, canAccess: nodeCanAccess, renderNodes: nodeRenderNodes, env, preferCpu });
+// Windows (ADR 0037) is CPU only for now: there is no Windows lock file for
+// the GPU flavors yet, and none of the Linux device checks apply.
+function detectHost({ env = process.env, choice = "auto", platform = process.platform } = {}) {
+  if (platform === "win32") return { flavor: "cpu" };
+  return detect({ exists: nodeExists, canAccess: nodeCanAccess, renderNodes: nodeRenderNodes, env, choice });
 }
 
-module.exports = { detect, detectHost, permissionHelp };
+// The choices Settings offers on this platform (Windows: CPU only) and the
+// GPU kinds found, so the UI can mark a choice "not found on this computer".
+function hostOptions({ platform = process.platform } = {}) {
+  if (platform === "win32") return { choices: ["auto", "cpu"], hardware: { cuda: false, rocm: false } };
+  return { choices: CHOICES, hardware: hardware({ exists: nodeExists }) };
+}
+
+// Shown for "unavailable".
+function unavailableHelp(requested) {
+  const name = requested === "cuda" ? "an NVIDIA GPU (with the NVIDIA driver)" : "an AMD GPU (ROCm)";
+  return `Kotoba is set to run its speech engine on ${name}, but this computer doesn't have one Kotoba can find. Switch back to automatic, or pick CPU.`;
+}
+
+module.exports = { detect, detectHost, hostOptions, choiceFromSettings, unavailableHelp, permissionHelp, CHOICES, GPU_FLAVORS };

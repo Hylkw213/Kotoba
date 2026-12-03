@@ -10,6 +10,9 @@ route both now run a single `engine-kokoro` container
 and `ENGINE_URLS_KOKORO` are gone). The pool-aware code described below
 (`scheduler.py`, `engines.py`) is untouched and still runs — it just
 iterates over a pool of one now. See the CHANGELOG's 2026-09-29 entry.
+The pool came back later as natively spawned engines sized by the engine
+scaler. Its "one document per replica" claim rule is superseded by ADR 36:
+every replica now works on the same queued book.
 
 ## Context
 

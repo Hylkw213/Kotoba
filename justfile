@@ -165,7 +165,9 @@ mobile-offline-e2e *ARGS:
     export PUB_CACHE="$HOME/aldea/.scratch/pub-cache"; \
     ./scripts/mobile-offline-e2e.sh {{ARGS}}
 
-# Release APK for sideloading (signed with the debug key unless you add your own).
+# Release APK for sideloading, signed with the release key from
+# apps/mobile/android/key.properties (scripts/mobile-keystore.sh makes it);
+# without one it is debug-signed and must not be given to anyone.
 mobile-apk:
     export PUB_CACHE="$HOME/aldea/.scratch/pub-cache" GRADLE_USER_HOME="$HOME/aldea/.scratch/gradle"; \
     cd apps/mobile && flutter build apk --release && \

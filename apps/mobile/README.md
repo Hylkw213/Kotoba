@@ -1,17 +1,96 @@
-# kotoba_companion
+# Kotoba companion (Android)
 
-A new Flutter project.
+The phone app for [Kotoba](../../README.md). It pairs with the Kotoba
+desktop app once, by QR code, and afterwards reconnects on its own over your
+Wi-Fi. With it you can:
 
-## Getting Started
+- browse your library, start an M4B/MP3 export and download it to the phone;
+- send PDFs and EPUBs from the phone into the library (share sheet or file
+  picker);
+- listen offline: chapters, skip, speed, sleep timer, bookmarks,
+  read-along, lock-screen and Bluetooth controls, and the Library as last
+  seen, with your position and settings synced back to the desktop.
 
-This project is a starting point for a Flutter application.
+Android 10 or newer. There is no Play Store listing: you install the APK
+yourself.
 
-A few resources to get you started if this is your first Flutter project:
+## Install
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+1. On the phone, open the project's GitHub **Releases** page and download
+   `Kotoba-<version>.apk` from the latest release (the same release as the
+   desktop packages; use the same version on both).
+2. Open the downloaded file. Android asks you to allow your browser (or file
+   manager) to install unknown apps the first time; allow it, then install.
+3. To update later, install the newer APK over the old one. Your downloads,
+   bookmarks and pairing are kept.
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+Every release APK is signed with the same Kotoba key, which is what lets an
+update install over the previous version. An APK from anywhere else (or one
+you built yourself without the key) won't install over it: uninstall first,
+which deletes the app's downloads.
+
+## Pair with the desktop
+
+1. Open Kotoba on your computer.
+2. Go to the **Phone** panel and choose **Pair a new phone**.
+3. In the phone app, tap **Scan code** and scan the QR code.
+
+The phone and the computer need to be on the same network. The computer
+connects to the phone (the phone listens on TCP 47800-47803 while the app is
+open or a transfer runs), so the computer needs no open ports or firewall
+rule. All traffic is HTTPS pinned to the desktop's certificate, whose
+fingerprint is in the QR code. The desktop's Phone panel lists paired phones
+and can revoke them. Background and protocol: the
+[user guide](../../docs/user-guide.md#phone-companion),
+[phone-companion-plan.md](../../docs/phone-companion-plan.md) and
+[ADR 32](../../docs/architecture/decisions/0032-phone-companion-lan-listener.md).
+
+## Development
+
+Flutter stable (Dart ^3.12, see `pubspec.yaml`). From the repo root:
+
+| Command | What it does |
+|---|---|
+| `just mobile-test` | `flutter test` (`flutter analyze` runs in CI too) |
+| `just mobile-linux` | Runs the app as a Linux desktop Flutter app, already paired with the Kotoba running on this machine (start it first with `just dev-app`). The quickest dev loop; no phone or emulator needed |
+| `just mobile-offline-e2e` | The offline player end to end: `integration_test/offline_test.dart` on the Linux build, paired with a computer that is never in reach, two books saved (one with a gap). Uses a throwaway data folder; needs ffmpeg |
+| `just mobile-apk` | Release APK at `build/app/outputs/flutter-apk/app-release.apk` (see Signing) |
+
+`flutter run` on a USB-connected phone works as usual. The UI's design
+rules are in [DESIGN.md](DESIGN.md).
+
+## Signing
+
+Release builds are signed with the key read by
+`android/app/build.gradle.kts`, from either
+
+- env vars `KOTOBA_KEYSTORE` (path), `KOTOBA_KEYSTORE_PASSWORD`,
+  `KOTOBA_KEY_ALIAS`, `KOTOBA_KEY_PASSWORD` (what CI uses), or
+- `android/key.properties` (gitignored): `storeFile`, `storePassword`,
+  `keyAlias`, `keyPassword`.
+
+Without either, a release build falls back to the debug key and Gradle warns.
+Such an APK is fine for your own phone but must never be handed out: users
+who install it can't update to a properly signed one without uninstalling.
+`KOTOBA_REQUIRE_RELEASE_KEY=1` turns the fallback into an error.
+
+**Creating the key (once, by the maintainer):** `scripts/mobile-keystore.sh`
+generates `~/.local/share/kotoba-signing/kotoba-release.jks`, writes
+`android/key.properties`, and prints the `gh secret set` commands for CI's
+three secrets (`KOTOBA_KEYSTORE_BASE64`, `KOTOBA_KEYSTORE_PASSWORD`,
+`KOTOBA_KEY_ALIAS`). Back up the keystore and its password off this
+machine: if it's lost, no existing install can ever be updated again.
+
+## Releases and versions
+
+The phone app has the same version as the desktop app: `version:` in
+`pubspec.yaml` and `appVersion` in `lib/app_info.dart` (a test keeps those
+two equal) match `apps/desktop/package.json`. The build number after the `+`
+is `x*10000 + y*100 + z` (0.3.0 is 300), so it grows with every release.
+
+`.github/workflows/package.yml` builds the signed APK on every push to
+`main` (a workflow artifact) and, for a `v*` tag, attaches it as
+`Kotoba-<version>.apk` to the GitHub Release alongside the desktop packages.
+The tag must match both versions, or the run fails before publishing
+anything. The run's "Show signer" step prints the signing certificate's
+SHA-256, which should always be the same.

@@ -2163,12 +2163,10 @@ async def _wait_until(condition, timeout: float = 5.0, interval: float = 0.02) -
 # -- _claim_next_document / _release_claim: the assignment mechanism -------
 
 
-async def test_claim_next_document_assigns_by_queue_position_and_skips_claimed(data_dir, tmp_path):
-    """Two queued docs, ranked by `queue_position` (the same `_doc_rank_
-    key` ordering `_next_job`'s whole-queue path already uses) -- a third
-    instance asking for work once both are claimed gets nothing (spec #3:
-    extra instances stay idle, no splitting one document across several
-    replicas)."""
+async def test_claim_next_document_puts_every_instance_on_the_top_book(data_dir, tmp_path):
+    """One book at a time (ADR 36): every instance that asks for work is
+    given the top-ranked queued book (by `queue_position`), already claimed
+    or not, so the whole pool prepares it together; the next book waits."""
     write_doc_files("doc-a", [make_chunk(0, block_id="a")])
     write_doc_files("doc-b", [make_chunk(0, block_id="b")])
     r0 = FakeEngine("kokoro", "http://kokoro-0.test", coresident=True)
@@ -2179,13 +2177,30 @@ async def test_claim_next_document_assigns_by_queue_position_and_skips_claimed(d
         await insert_doc(db, "doc-a", "kokoro", "v1", queue_position=0)
         await insert_doc(db, "doc-b", "kokoro", "v1", queue_position=1)
 
-        assert await sched._claim_next_document("kokoro", "kokoro#1") == "doc-a"
-        assert sched._claimed_docs["doc-a"] == "kokoro#1"
+        for iid in ("kokoro#1", "kokoro#2", "kokoro"):
+            assert await sched._claim_next_document("kokoro", iid) == "doc-a"
+        assert sched._claimed_docs == {"doc-a": {"kokoro#1", "kokoro#2", "kokoro"}}
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
 
-        assert await sched._claim_next_document("kokoro", "kokoro#2") == "doc-b"
-        assert sched._claimed_docs["doc-b"] == "kokoro#2"
 
-        assert await sched._claim_next_document("kokoro", "kokoro#3") is None
+async def test_next_job_skips_a_chunk_in_flight_on_another_instance(data_dir, tmp_path):
+    """Several instances drain the same book (ADR 36), so chunk selection
+    must skip what a PEER has in flight, not just the caller's own set."""
+    write_doc_files("doc-a", [make_chunk(i, block_id="a") for i in range(2)])
+    r0 = FakeEngine("kokoro", "http://kokoro-0.test", coresident=True)
+    r1 = FakeEngine("kokoro", "http://kokoro-1.test", coresident=True)
+    r2 = FakeEngine("kokoro", "http://kokoro-2.test", coresident=True)
+    db, bus, mgr, sched = await make_pool_scheduler(tmp_path, [r0, r1, r2])
+    try:
+        await insert_doc(db, "doc-a", "kokoro", "v1", queue_position=0)
+        sched._reserved["kokoro#1"] = {("doc-a", "chunk-00000", "kokoro", "v1", 1.0)}
+        job = await sched._next_job("kokoro#2", set(), assigned_doc_id="doc-a")
+        assert job is not None and job["chunk"]["id"] == "chunk-00001"
+        sched._reserved["kokoro#2"] = {job["key"]}
+        assert await sched._next_job("kokoro", set(), assigned_doc_id="doc-a") is None
     finally:
         await sched.stop()
         await mgr.stop()
@@ -2214,19 +2229,21 @@ async def test_claim_next_document_never_claims_a_playing_doc(data_dir, tmp_path
 
 
 async def test_release_claim_ignores_a_stale_or_mismatched_owner(data_dir, tmp_path):
-    """`_release_claim` only releases a claim `instance_id` actually holds
-    -- a stale/duplicate release for a doc some OTHER instance has since
-    legitimately claimed must never steal it back."""
+    """`_release_claim` only drops `instance_id` itself from a book's
+    claimants -- a stale/duplicate release never touches another
+    instance's claim, and the entry goes when the last claimant leaves."""
     db, bus, mgr, sched = await make_pool_scheduler(
         tmp_path, [FakeEngine("kokoro", "http://kokoro-0.test", coresident=True)]
     )
     try:
-        sched._claimed_docs["doc-a"] = "kokoro#1"
-        sched._release_claim("doc-a", "kokoro#2")  # not the real owner
-        assert sched._claimed_docs["doc-a"] == "kokoro#1"
+        sched._claimed_docs["doc-a"] = {"kokoro#1", "kokoro#3"}
+        sched._release_claim("doc-a", "kokoro#2")  # not a claimant
+        assert sched._claimed_docs["doc-a"] == {"kokoro#1", "kokoro#3"}
 
         sched._release_claim("doc-a", "kokoro#1")
-        assert "doc-a" not in sched._claimed_docs
+        assert sched._claimed_docs["doc-a"] == {"kokoro#3"}  # the other claimant keeps it
+        sched._release_claim("doc-a", "kokoro#3")
+        assert "doc-a" not in sched._claimed_docs  # last one out drops the entry
     finally:
         await sched.stop()
         await mgr.stop()
@@ -2521,21 +2538,16 @@ async def test_reserved_instance_claim_cycle_reproduces_whole_queue_drain_order(
 # -- Real `_instance_loop` tasks: end-to-end pool dispatch ------------------
 
 
-async def test_two_background_instances_drain_two_different_queued_books_reserved_stays_idle(
-    data_dir, tmp_path
-):
-    """The spec's headline scenario, end to end with REAL dispatch loops
-    (`sched.start()`, not `_next_job` called by hand): with exactly as
-    many queued books as background instances and nothing playing, each
-    background instance claims and fully drains a DIFFERENT book, and the
-    reserved instance -- with no priority/position work and nothing left
-    unclaimed -- never touches either one."""
-    doc_a_chunks = [make_chunk(0, block_id="a", text="Doc A alpha"),
-                    make_chunk(1, block_id="a", text="Doc A bravo"),
-                    make_chunk(2, block_id="a", text="Doc A charlie")]
-    doc_b_chunks = [make_chunk(0, block_id="b", text="Doc B alpha"),
-                    make_chunk(1, block_id="b", text="Doc B bravo"),
-                    make_chunk(2, block_id="b", text="Doc B charlie")]
+async def test_every_instance_prepares_the_same_book_before_the_next(data_dir, tmp_path, monkeypatch):
+    """One book at a time, all engines on it (ADR 36), end to end with REAL
+    dispatch loops: with a pool of 3 and one chunk in flight per instance,
+    doc-a's three chunks go out at once to three DIFFERENT instances while
+    doc-b waits; then both books finish with no chunk synthesized twice."""
+    from app.services import scheduler as scheduler_mod
+
+    monkeypatch.setattr(scheduler_mod, "ENGINE_CONCURRENCY", {"kokoro": 1})
+    doc_a_chunks = [make_chunk(i, block_id="a", text=f"Doc A part {i}") for i in range(3)]
+    doc_b_chunks = [make_chunk(i, block_id="b", text=f"Doc B part {i}") for i in range(3)]
     write_doc_files("doc-a", doc_a_chunks)
     write_doc_files("doc-b", doc_b_chunks)
 
@@ -2547,18 +2559,32 @@ async def test_two_background_instances_drain_two_different_queued_books_reserve
         await insert_doc(db, "doc-a", "kokoro", "v1", queue_position=0)
         await insert_doc(db, "doc-b", "kokoro", "v1", queue_position=1)
 
-        # See `test_third_queued_book_waits_then_claims_the_freed_instance`
-        # for why this matters even here: without it, a fully-drained
-        # document keeps reading as "still queued" and gets endlessly
-        # reclaimed/released once idle, instead of the A3.4 dequeue a real
-        # `services/generation.py::handle_doc_complete` would perform.
         async def dequeue(doc_id: str) -> None:
             await db.execute("UPDATE documents SET background_synthesis = 0 WHERE id = ?", (doc_id,))
             await db.commit()
 
         sched.add_completion_listener(dequeue)
 
-        await sched.start()  # spins up the reserved task + 2 background tasks
+        # Hold every synthesis open until released, recording who got what.
+        gate = asyncio.Event()
+        started: list[tuple[str, str]] = []
+        real_synth = mgr.synthesize_instance
+
+        async def held(instance_id, text, *a, **k):
+            started.append((instance_id, text))
+            await gate.wait()
+            return await real_synth(instance_id, text, *a, **k)
+
+        mgr.synthesize_instance = held
+        await sched.start()
+
+        assert await _wait_until(lambda: len(started) == 3, timeout=10.0)
+        await asyncio.sleep(0.2)  # nothing else may start meanwhile
+        assert len(started) == 3
+        assert {t for _i, t in started} == {c["text"] for c in doc_a_chunks}
+        assert len({i for i, _t in started}) == 3  # three different instances
+
+        gate.set()
 
         def all_ready() -> bool:
             return all(
@@ -2568,24 +2594,8 @@ async def test_two_background_instances_drain_two_different_queued_books_reserve
             )
 
         assert await _wait_until(all_ready, timeout=10.0), "both books never finished generating"
-
-        # The reserved instance (r0) never touched either book -- with
-        # exactly 2 queued books and 2 background instances, there was
-        # nothing left unclaimed for its own fallback to pick up.
-        assert r0.synth_calls == []
-
-        # Every chunk of each book was synthesized by exactly ONE replica
-        # (no cross-talk, no double-dispatch): each background replica's
-        # own call log is a subset of exactly one book's chunk texts, and
-        # together they cover both books completely with no duplicates.
-        r1_texts = {t for t, _v, _s in r1.synth_calls}
-        r2_texts = {t for t, _v, _s in r2.synth_calls}
-        doc_a_texts = {c["text"] for c in doc_a_chunks}
-        doc_b_texts = {c["text"] for c in doc_b_chunks}
-        assert r1_texts in (doc_a_texts, doc_b_texts)
-        assert r2_texts in (doc_a_texts, doc_b_texts)
-        assert r1_texts != r2_texts
-        assert len(r1.synth_calls) + len(r2.synth_calls) == len(doc_a_chunks) + len(doc_b_chunks)
+        texts = [t for _i, t in started]
+        assert sorted(texts) == sorted(c["text"] for c in doc_a_chunks + doc_b_chunks)  # no duplicates
     finally:
         await sched.stop()
         await mgr.stop()
@@ -3059,7 +3069,10 @@ async def test_stale_ready_cache_entry_not_counted_as_lookahead_buffer(data_dir,
         await sched._lookahead_fill_limit("kokoro", doc, 0)
         assert len(sched._ready_cache) < 20  # stale entries were dropped, not trusted
         job = await sched._next_job("kokoro", set())
-        assert job is not None and job["chunk"]["id"] == "chunk-00000"
+        # chunk-00000 is up next: handed to us, or (the running loop raced us
+        # to it during an await) already in flight on the real instance.
+        in_flight = {k[1] for k in sched._reserved.get("kokoro", set())}
+        assert (job is not None and job["chunk"]["id"] == "chunk-00000") or "chunk-00000" in in_flight
     finally:
         await sched.stop()
         await mgr.stop()
@@ -3387,11 +3400,14 @@ async def test_scheduler_start_restores_persisted_downloads_paused(data_dir, tmp
 
 
 @pytest.mark.parametrize("gate", ["vram_pressure", "downloads_paused"])
-async def test_background_instances_stay_idle_while_gated_then_claim_distinct_books(data_dir, tmp_path, gate):
+async def test_background_instances_stay_idle_while_gated_then_claim_the_top_book(
+    data_dir, tmp_path, gate, monkeypatch
+):
     """Parallel prepare sanity: with a pool of 3, vram_pressure and
     downloads_paused each keep every background instance
     (and the reserved one) from claiming a queued book; lifting the gate
-    makes the two background instances claim two DIFFERENT books."""
+    makes both background instances claim the SAME top-ranked book (one
+    book at a time, ADR 36)."""
     chunks_a = [make_chunk(i, block_id="a", text="Hello there friend") for i in range(2)]
     chunks_b = [make_chunk(i, block_id="b", text="Hello there friend") for i in range(2)]
     write_doc_files("doc-a", chunks_a)
@@ -3403,6 +3419,17 @@ async def test_background_instances_stay_idle_while_gated_then_claim_distinct_bo
     try:
         await insert_doc(db, "doc-a", "kokoro", "v1", queue_position=0)
         await insert_doc(db, "doc-b", "kokoro", "v1", queue_position=1)
+        from app.services import scheduler as scheduler_mod
+
+        monkeypatch.setattr(scheduler_mod, "ENGINE_CONCURRENCY", {"kokoro": 1})
+        hold = asyncio.Event()
+        started: list[tuple[str, str]] = []
+
+        async def held(instance_id, text, *a, **k):
+            started.append((instance_id, text))
+            await hold.wait()
+
+        mgr.synthesize_instance = held
         await sched.start()
         if gate == "vram_pressure":
             mgr.vram_pressure = True
@@ -3410,7 +3437,7 @@ async def test_background_instances_stay_idle_while_gated_then_claim_distinct_bo
             sched.set_downloads_paused(True)
         await asyncio.sleep(0.4)
         assert sched._claimed_docs == {}
-        assert r0.synth_calls == r1.synth_calls == r2.synth_calls == []
+        assert started == []  # nothing dispatched while gated
 
         if gate == "vram_pressure":
             mgr.vram_pressure = False
@@ -3418,8 +3445,15 @@ async def test_background_instances_stay_idle_while_gated_then_claim_distinct_bo
             sched.set_downloads_paused(False)
         sched.wake_all_engines()
 
-        assert await _wait_until(lambda: len(set(sched._claimed_docs.values())) == 2, timeout=10.0)
-        assert set(sched._claimed_docs) == {"doc-a", "doc-b"}
+        # Both of the top book's chunks go out, to two different instances;
+        # doc-b waits its turn.
+        assert await _wait_until(lambda: len(started) == 2, timeout=10.0)
+        await asyncio.sleep(0.2)
+        assert len(started) == 2 and len({i for i, _t in started}) == 2
+        in_flight = {k[:2] for r in sched._reserved.values() for k in r}
+        assert in_flight == {("doc-a", c["id"]) for c in chunks_a}
+        assert "doc-b" not in sched._claimed_docs
+        hold.set()
     finally:
         await sched.stop()
         await mgr.stop()

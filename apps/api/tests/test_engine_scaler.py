@@ -198,14 +198,27 @@ async def test_tick_limit_setting_clamps_and_applies_live(tmp_path):
         await db.close()
 
 
-async def test_tick_counts_playing_book_and_never_scales_on_cpu_or_without_vram(tmp_path):
-    db, mgr, scaler, clock = await _scaler(tmp_path, queued=1, usage=VramUsage(2000, 16000), sockets=3, playing=True)
+async def test_tick_one_queued_book_wants_every_engine_and_playing_alone_wants_one(tmp_path):
+    """One book at a time, all engines on it (ADR 36): a single queued book
+    wants the whole engines-per-book limit; only playing wants one."""
+    db, mgr, scaler, clock = await _scaler(tmp_path, queued=1, usage=VramUsage(2000, 16000), sockets=3, limit=3)
     try:
         await scaler.tick()
-        assert scaler._want == 2 and scaler.desired == 2  # 1 queued + the playing book
+        assert scaler._want == 3 and scaler.desired == 3
     finally:
         await mgr.stop()
         await db.close()
+
+    db, mgr, scaler, clock = await _scaler(tmp_path, queued=0, usage=VramUsage(2000, 16000), sockets=3, playing=True)
+    try:
+        await scaler.tick()
+        assert scaler._want == 1 and scaler.desired == 1
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+async def test_tick_never_scales_on_cpu_or_without_vram(tmp_path):
 
     db, mgr, scaler, _ = await _scaler(tmp_path, queued=5, usage=None, sockets=3)
     try:
@@ -274,7 +287,11 @@ async def test_set_pool_sockets_adds_and_removes_and_keeps_instance_zero(tmp_pat
         await db.close()
 
 
-async def test_sync_pool_starts_loops_that_claim_books_and_removal_releases_them(tmp_path, data_dir):
+async def test_sync_pool_starts_loops_that_claim_books_and_removal_releases_them(tmp_path, data_dir, monkeypatch):
+    from app.services import scheduler as scheduler_mod
+
+    # One chunk per instance, so doc-a's two chunks must land on two of them.
+    monkeypatch.setattr(scheduler_mod, "ENGINE_CONCURRENCY", {"kokoro": 1})
     for n in ("a", "b"):
         write_doc_files(f"doc-{n}", [make_chunk(i, block_id=n, text="Hello there friend") for i in range(2)])
     db, mgr, sched, eng, cfg = await _pool_sched(tmp_path)
@@ -291,15 +308,26 @@ async def test_sync_pool_starts_loops_that_claim_books_and_removal_releases_them
         await mgr.set_pool_sockets("kokoro", ["/r/engine.sock", "/r/engine-2.sock", "/r/engine-3.sock"])
         await sched.sync_pool("kokoro", [])
         assert set(sched._background_tasks) == {"kokoro#1", "kokoro#2"}
-        assert await _wait_until(lambda: set(sched._claimed_docs.values()) >= {"kokoro#1", "kokoro#2"})
+        # One book at a time (ADR 36): both of doc-a's chunks go out, to two
+        # different instances, and doc-b waits its turn.
+        def in_flight():
+            return {iid: {k[:2] for k in r} for iid, r in sched._reserved.items() if r}
+
+        assert await _wait_until(lambda: sum(len(v) for v in in_flight().values()) == 2)
+        flights = in_flight()
+        assert len(flights) == 2 and all(len(v) == 1 for v in flights.values())
+        assert {k[0] for v in flights.values() for k in v} == {"doc-a"}
+        assert "doc-b" not in sched._claimed_docs
 
         _, removed = await mgr.set_pool_sockets("kokoro", ["/r/engine.sock", "/r/engine-2.sock"])
         await sched.sync_pool("kokoro", [i.instance_id for i in removed])
         assert set(sched._background_tasks) == {"kokoro#1"}
-        assert "kokoro#2" not in sched._claimed_docs.values()
+        assert all("kokoro#2" not in owners for owners in sched._claimed_docs.values())
         assert "kokoro#2" in sched._retired_instances
-        # the released book is still queued and gets re-claimed by a live instance
-        assert await _wait_until(lambda: len(sched._claimed_docs) == 2 or len(sched._claimed_docs) == 1)
+        # the retired instance's chunk goes back to pending and a live
+        # instance picks it up
+        assert await _wait_until(lambda: sum(len(v) for v in in_flight().values()) == 2)
+        assert "kokoro#2" not in in_flight()
         cur = await db.execute("SELECT COUNT(*) AS n FROM chunk_audio WHERE status = 'failed'")
         assert (await cur.fetchone())["n"] == 0
     finally:
@@ -392,7 +420,9 @@ async def test_count_want_ignores_books_with_only_failed_parts(tmp_path):
     db, mgr, scaler, clock = await _scaler(tmp_path, queued=5, usage=VramUsage(used_mb=2000, total_mb=16000))
     try:
         scaler.scheduler.stuck = 3
-        assert await scaler._count_want() == 2
+        assert await scaler._count_want(4) == 4  # two books still have work
+        scaler.scheduler.stuck = 5
+        assert await scaler._count_want(4) == 1  # nothing left to prepare
     finally:
         await db.close()
 
@@ -432,7 +462,7 @@ async def test_tick_learns_a_size_that_held_and_returns_to_it_fast(tmp_path):
     from app.services import pool_history as ph
 
     # A size held without pressure for SAMPLE_EVERY_S is recorded.
-    db, mgr, scaler, clock = await _scaler(tmp_path, queued=1, usage=VramUsage(2000, 16000))
+    db, mgr, scaler, clock = await _scaler(tmp_path, queued=1, usage=VramUsage(2000, 16000), limit=1)
     scaler.history = ph.PoolHistory(tmp_path / "hist.json")
     try:
         await scaler.tick()
@@ -483,7 +513,7 @@ def test_pool_history_keeps_only_size_and_coarse_vram(tmp_path):
 async def test_learning_off_records_and_predicts_nothing(tmp_path):
     from app.services import pool_history as ph
 
-    db, mgr, scaler, clock = await _scaler(tmp_path, queued=1, usage=VramUsage(2000, 16000))
+    db, mgr, scaler, clock = await _scaler(tmp_path, queued=1, usage=VramUsage(2000, 16000), limit=1)
     scaler.history = ph.PoolHistory(tmp_path / "hist.json")
     try:
         await scaler.tick()
@@ -496,6 +526,44 @@ async def test_learning_off_records_and_predicts_nothing(tmp_path):
         await scaler.tick()
         await scaler.tick()
         assert scaler.history.samples == [] and scaler.snapshot()["learned"] is None
+    finally:
+        await scaler.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_a_lone_engines_grown_cache_does_not_price_the_next_engine(tmp_path):
+    # Seen live: one engine, a book queued, 9.3 GB free over a 4 GB reserve,
+    # but the engine's cache had grown to 9.8 GB, so "one more engine" was
+    # priced at 9.8 GB and the pool never grew. A fresh engine is ~1.6 GB.
+    db, mgr, scaler, clock = await _scaler(tmp_path, queued=3, usage=VramUsage(used_mb=11_143, total_mb=20_464))
+    inst = scaler._pool()[0]
+    try:
+        inst.cache = {"loaded": True, "vram_used_mb": 1600.0}
+        await scaler.tick()  # first sighting: the fresh size
+        inst.cache = {"loaded": True, "vram_used_mb": 9855.0}  # busy: cache at its peak
+        assert scaler._per_engine_mb() == 1600.0
+        clock["t"] = 1.0
+        await scaler.tick()
+        clock["t"] = 25.0
+        await scaler.tick()
+        assert scaler.desired == 2
+    finally:
+        await scaler.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_per_engine_mb_is_the_smallest_loaded_engine(tmp_path):
+    db, mgr, scaler, clock = await _scaler(tmp_path, queued=3, usage=VramUsage(2000, 16000), sockets=2)
+    a, b = scaler._pool()
+    try:
+        a.cache = {"loaded": True, "vram_used_mb": 3000.0}
+        b.cache = {"loaded": True, "vram_used_mb": 2000.0}
+        await scaler.tick()
+        assert scaler._per_engine_mb() == 2000.0
+        b.cache = {"loaded": True, "vram_used_mb": 1500.0}  # trimmed its cache
+        assert scaler._per_engine_mb() == 1500.0
     finally:
         await scaler.stop()
         await mgr.stop()

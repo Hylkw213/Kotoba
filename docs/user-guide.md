@@ -152,9 +152,11 @@ document you're already reading keeps its own settings, changeable as
 always from the player bar.
 
 **GPU sharing**: there is no GPU mode to pick. Each book's audio mode
-decides how far ahead it is made, Kotoba prepares more books at once only
-while there is spare video memory, and it backs off when another app needs
-the GPU. See [GPU sharing](configuration.md#gpu-sharing). To stop
+decides how far ahead it is made. Queued books are prepared one at a time,
+with several engines on the same book while there is spare video memory
+(the Queue page shows how many are running; Settings > Performance >
+*Engines per book* can cap them), and Kotoba backs off when another app
+needs the GPU. See [GPU sharing](configuration.md#gpu-sharing). To stop
 background work, use **Pause all downloads** on the Queue page.
 
 **Auto-rewind**: when you resume after a pause, playback jumps back a
@@ -308,7 +310,15 @@ the computer, the whole library is there again. A book still downloading plays t
 and skips the ones that aren't; past the last saved part it waits for the
 computer. Saving as MP3/M4B and sending books need the computer.
 
-To build or sideload the app, see [apps/mobile/README.md](../apps/mobile/README.md)
-(release APK: `just mobile-apk`). The design is in
+While the player shows the read-along text and the book is playing, the
+phone's screen stays on, so it doesn't go dark while you read: for up to
+15 minutes since you last touched or scrolled the player (each touch starts
+the 15 minutes over), so a phone left playing overnight still goes dark.
+Pause, hide the text (**Text**) or close the player and the screen turns off
+as usual.
+
+Install it by downloading `Kotoba-<version>.apk` from the same GitHub
+Release as the desktop packages; [apps/mobile/README.md](../apps/mobile/README.md)
+walks through sideloading, pairing and building it yourself. The design is in
 [phone-companion-plan.md](phone-companion-plan.md) and
 [ADR 32](architecture/decisions/0032-phone-companion-lan-listener.md).

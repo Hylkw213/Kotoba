@@ -153,6 +153,16 @@ export const ForwardSecondsGlyph = ({ seconds = 30, ...p }: P & { seconds?: numb
     </text>
   </Stroke>
 );
+export const MinusGlyph = (p: P) => (
+  <Stroke {...p} size={p.size ?? 16}>
+    <path d="M6 12h12" />
+  </Stroke>
+);
+export const PlusGlyph = (p: P) => (
+  <Stroke {...p} size={p.size ?? 16}>
+    <path d="M6 12h12M12 6v12" />
+  </Stroke>
+);
 export const CloseGlyph = (p: P) => (
   <Stroke {...p} size={p.size ?? 16}>
     <path d="m6 6 12 12M18 6 6 18" />

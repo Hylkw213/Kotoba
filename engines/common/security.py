@@ -68,11 +68,12 @@ def _origin_ok(origin: str, host_port: int) -> bool:
 
 
 class LocalGuardMiddleware:
-    def __init__(self, app: ASGIApp, *, token: Callable[[], str | None], exempt: tuple[str, ...] = ("/health",), prefix: str = "/", hosts_env: str = "ENGINE_ALLOWED_HOSTS") -> None:
+    def __init__(self, app: ASGIApp, *, token: Callable[[], str | None], exempt: tuple[str, ...] = ("/health",), prefix: str = "/", also: tuple[str, ...] = (), hosts_env: str = "ENGINE_ALLOWED_HOSTS") -> None:
         self.app = app
         self.get_token = token  # called per request, so tests/env changes apply
         self.exempt = exempt
         self.prefix = prefix
+        self.also = also  # exact paths outside `prefix` that need the token too
         self.hosts_env = hosts_env
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -92,7 +93,7 @@ class LocalGuardMiddleware:
             return
 
         token = self.get_token()
-        if token and scope["path"].startswith(self.prefix) and scope["path"] not in self.exempt:
+        if token and (scope["path"].startswith(self.prefix) or scope["path"] in self.also) and scope["path"] not in self.exempt:
             auth = headers.get("authorization", "")
             scheme, _, supplied = auth.partition(" ")
             if scheme.lower() != "bearer" or not hmac.compare_digest(supplied.strip().encode(), token.encode()):

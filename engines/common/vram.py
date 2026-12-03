@@ -71,6 +71,33 @@ def vram_used_mb() -> float | None:
         return None
 
 
+# While busy (the api keeps two requests going, so the engine is never idle
+# during "prepare a book" and `release_cached` between requests never runs),
+# hand the cache back once more than this much of it sits unused. Kokoro's
+# cache per chunk is well under this, so it doesn't fire every chunk; without
+# it a lone engine's cache grew to its biggest peak (8.5 GB seen), which also
+# made the api's pool scaler think another engine needs that much.
+BUSY_CACHE_LIMIT_MB = 1536.0
+
+
+def release_cached_over(limit_mb: float = BUSY_CACHE_LIMIT_MB) -> bool:
+    """`release_cached` if PyTorch holds more than `limit_mb` of cached
+    but unused memory. Call it where no synthesis can run concurrently
+    (under the synth lock). Returns whether it released."""
+    try:
+        import torch
+
+        if not torch.cuda.is_available():
+            return False
+        cached = torch.cuda.memory_reserved() - torch.cuda.memory_allocated()
+        if cached <= limit_mb * 1024 * 1024:
+            return False
+        torch.cuda.empty_cache()
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def release_cached() -> None:
     """Give PyTorch's cached-but-unused blocks back to the driver, so an
     idle engine holds what its model needs rather than its biggest chunk's

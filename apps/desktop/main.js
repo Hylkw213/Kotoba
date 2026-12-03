@@ -23,6 +23,7 @@ const os = require("node:os");
 const { spawn } = require("node:child_process");
 
 const devtoolsMod = require("./src/devtools");
+const endpointMod = require("./src/endpoint");
 const gpuMod = require("./src/gpu");
 const hostdepsMod = require("./src/hostdeps");
 const overlayMod = require("./src/overlay");
@@ -61,6 +62,12 @@ const APP_PARTITION = "persist:kotoba-app";
 const userDataDir = app.getPath("userData");
 app.setName("kotoba-audiobooks");
 app.setPath("userData", userDataDir);
+
+// Windows (ADR 0037): loopback ports instead of unix sockets, winget for
+// the host programs, CPU only. The taskbar groups windows by this id; it
+// must match electron-builder.yml's appId (the installer's shortcuts).
+const WIN = process.platform === "win32";
+if (WIN) app.setAppUserModelId("io.kotoba.desktop");
 
 const REPO_DIR = path.resolve(__dirname, "..", "..");
 const APP_URL = schemeMod.APP_ORIGIN;
@@ -103,6 +110,7 @@ let schemeCtx = null; // { socketPath, distDir }
 // listens, it dials out to paired phones. Started once the api socket is
 // known and runs until the app quits.
 let phone = null;
+let activeFlavor = null; // the runtime flavor this launch runs on (src/gpu.js), once detected
 
 // Registered once the app is ready, on the app window's session.
 function setupAppSession() {
@@ -158,8 +166,10 @@ function osRelease() {
   return hostdepsMod.parseOsRelease(text);
 }
 
-// The "Use CPU instead" choice from the GPU-permission screen, kept in
-// ~/.config/Kotoba/settings.json.
+// Desktop-only settings, kept in ~/.config/Kotoba/settings.json:
+// `computeDevice` (auto/cpu/rocm/cuda, Settings -> "Speech engine runs on"
+// and the splash's "Use CPU instead"; src/gpu.js). Older versions wrote
+// `preferCpu: true` for the latter, still read as "cpu".
 function settingsFile() {
   return path.join(app.getPath("userData"), "settings.json");
 }
@@ -179,9 +189,20 @@ function writeSettings(patch) {
 
 // Variables from the user's environment that would make the runtime's
 // python pick up the wrong interpreter state.
+// PATH also gets the host programs' install dirs (src/hostdeps.js; only
+// adds anything on Windows), where the api and engine look for ffmpeg,
+// espeak-ng and tesseract. Windows: refreshed from the registry by each
+// start() (currentRegistryPath), so programs installed while the app was
+// open are found on Retry.
+let currentRegistryPath = "";
 function childBaseEnv() {
   const env = { ...process.env };
   for (const k of ["PYTHONHOME", "PYTHONSTARTUP", "VIRTUAL_ENV", "PYTHONNOUSERSITE"]) delete env[k];
+  const hostPath = hostdepsMod.hostPath(process.env, process.platform, currentRegistryPath);
+  // Windows spells it "Path"; a copied env object is case-sensitive, so
+  // drop every spelling before setting one.
+  for (const k of Object.keys(env)) if (k.toUpperCase() === "PATH") delete env[k];
+  env.PATH = hostPath;
   return env;
 }
 
@@ -209,9 +230,12 @@ async function prefetch(python, modelsDir) {
 
 // Last uv output line, trimmed for the splash. uv prints whole-line
 // progress, so the latest line is the useful one.
+// The size hint only matters for the GPU flavors (several GB of ROCm/CUDA
+// libraries); the CPU runtime is about 1 GB.
+let runtimeSizeHint = "";
 function runtimeProgress(line) {
   const trimmed = line.trim();
-  if (trimmed) progress(`Downloading Kotoba's runtime (first run only, several GB with an AMD GPU)…\n${trimmed}`);
+  if (trimmed) progress(`Downloading Kotoba's runtime (first run only${runtimeSizeHint})…\n${trimmed}`);
 }
 
 function attachExternalLinkHandling(win) {
@@ -329,17 +353,30 @@ async function start() {
     }
 
     progress("Checking required programs…");
-    const missing = await hostdepsMod.missing({ which: (n) => runMod.which(n), run: runMod.run });
+    if (WIN) currentRegistryPath = await hostdepsMod.registryPath({ run: runMod.run, env: process.env });
+    if (bail()) return;
+    const hostPath = hostdepsMod.hostPath(process.env, process.platform, currentRegistryPath);
+    const missing = await hostdepsMod.missing({ which: (n) => runMod.which(n, hostPath), run: runMod.run });
     if (bail()) return;
     if (missing.length) {
       return fail(
         "Some programs Kotoba needs aren't installed",
-        `Kotoba uses ffmpeg (audio), espeak-ng (pronunciation) and tesseract with English data (scanned PDFs). Missing: ${missing.join(", ")}.`,
-        { command: hostdepsMod.installCommand(missing, osRelease()) },
+        `Kotoba uses ffmpeg (audio), espeak-ng (pronunciation) and tesseract with English data (scanned PDFs). Missing: ${missing.join(", ")}.` +
+          (WIN ? " Install them with the command below (in a terminal), then quit and reopen Kotoba." : ""),
+        { command: WIN ? hostdepsMod.windowsInstallCommand(missing) : hostdepsMod.installCommand(missing, osRelease()) },
       );
     }
 
-    const gpuInfo = gpuMod.detectHost({ preferCpu: readSettings().preferCpu === true });
+    const gpuInfo = gpuMod.detectHost({ choice: gpuMod.choiceFromSettings(readSettings()) });
+    activeFlavor = gpuInfo.flavor;
+    if (gpuInfo.flavor === "unavailable") {
+      return fail("That GPU isn't available", gpuMod.unavailableHelp(gpuInfo.requested), {
+        buttons: [
+          { id: "use-auto", label: "Use automatic" },
+          { id: "use-cpu", label: "Use CPU" },
+        ],
+      });
+    }
     if (gpuInfo.flavor === "rocm-no-access") {
       const help = gpuMod.permissionHelp();
       return fail("Kotoba can't use your AMD GPU yet", help.detail, {
@@ -361,7 +398,9 @@ async function start() {
       repoDir: REPO_DIR,
     });
     overlay = overlayMod.createOverlay({ dir: paths.socketDir, fs });
-    const notOwned = pathsMod.firstNotOwned([paths.dataDir, paths.modelsDir], process.getuid());
+    // Linux only: the Docker version never ran on Windows (and Windows has
+    // no getuid).
+    const notOwned = WIN ? null : pathsMod.firstNotOwned([paths.dataDir, paths.modelsDir], process.getuid());
     if (notOwned) {
       const base = path.dirname(paths.dataDir);
       return fail(
@@ -375,7 +414,11 @@ async function start() {
       pathsMod.linkDevSource(paths.pythonPath, REPO_DIR);
       uv = await runMod.which("uv");
       if (bail()) return;
-      if (!uv) return fail("uv isn't installed", "Dev mode uses the `uv` on PATH to build the Python runtime.", { command: "curl -LsSf https://astral.sh/uv/install.sh | sh" });
+      if (!uv) {
+        return fail("uv isn't installed", "Dev mode uses the `uv` on PATH to build the Python runtime.", {
+          command: WIN ? "winget install -e --id astral-sh.uv" : "curl -LsSf https://astral.sh/uv/install.sh | sh",
+        });
+      }
       if (!DEV_SERVER && !fs.existsSync(path.join(paths.staticDir, "index.html"))) {
         return fail("The web app isn't built", `Dev mode serves ${paths.staticDir}, which doesn't exist yet.`, {
           command: `cd ${path.join(REPO_DIR, "apps", "web")} && npm ci && npm run build`,
@@ -390,6 +433,7 @@ async function start() {
       uv,
       run: runMod.run,
     });
+    runtimeSizeHint = gpuMod.GPU_FLAVORS.includes(gpuInfo.flavor) ? ", several GB for the GPU" : ", about 1 GB";
     if (!runtime.isReady()) {
       progress("Downloading Kotoba's runtime (first run only)…");
       await runtime.install(runtimeProgress);
@@ -401,11 +445,25 @@ async function start() {
     await prefetch(runtime.python, paths.modelsDir);
     if (bail()) return;
 
+    // Where the api and the engine listen (src/endpoint.js): their unix
+    // sockets, or on Windows loopback ports. Port 0 there means "bind a free
+    // one yourself and report it": procs fills these objects in from what
+    // each process prints, so everything holding them (the scheme handler,
+    // the phone service, the scaler) sees the real port (ADR 0037). Only
+    // dev mode's uvicorn --reload needs a fixed api port up front.
+    let apiEp = paths.apiSock;
+    let engineEp = paths.engineSock;
+    if (WIN) {
+      apiEp = { host: endpointMod.LOOPBACK, port: DEV_SERVER ? await endpointMod.freePort() : 0 };
+      engineEp = { host: endpointMod.LOOPBACK, port: 0 };
+      if (bail()) return;
+    }
+
     const p = procsMod.createProcs({
       specs: procsMod.processSpecs({
         python: runtime.python,
-        apiSock: paths.apiSock,
-        engineSock: paths.engineSock,
+        apiSock: apiEp,
+        engineSock: engineEp,
         pythonPath: paths.pythonPath,
         flavor: gpuInfo.flavor,
         dataDir: paths.dataDir,
@@ -420,9 +478,9 @@ async function start() {
           ? { apiDirs: [path.join(REPO_DIR, "apps", "api", "app"), path.join(REPO_DIR, "packages", "textpipe", "textpipe")] }
           : null,
       }),
-      apiSock: paths.apiSock,
-      engineSock: paths.engineSock,
-      engineSocks: paths.engineSocks,
+      apiSock: apiEp,
+      engineSock: engineEp,
+      engineSocks: WIN ? [engineEp] : paths.engineSocks,
       venvDir: runtime.venvDir,
       logDir: paths.logDir,
       pidFile: paths.pidFile,
@@ -435,7 +493,7 @@ async function start() {
       procs: p,
       specFor: (name, sock) => procsMod.engineSpec({ ...engineEnv, name, sock }),
       socketFor: (k) => paths.engineSocks[k - 1],
-      apiRequest: (opts) => schemeMod.requestOverSocket(paths.apiSock, { ...opts, token: TOKEN }),
+      apiRequest: (opts) => schemeMod.requestOverSocket(apiEp, { ...opts, token: TOKEN }),
       flavor: gpuInfo.flavor,
       freemem: os.freemem,
       log: (m) => console.log(`[kotoba] ${m}`),
@@ -448,12 +506,15 @@ async function start() {
     progress("Starting Kotoba…");
     procs = p;
     schemeCtx = {
-      socketPath: paths.apiSock,
+      socketPath: apiEp,
       distDir: paths.staticDir,
       coverCache: schemeMod.createCoverCache({ dir: pathsMod.coverCacheDir({ env: process.env, homeDir: os.homedir() }) }),
     };
     startPhone();
-    p.up();
+    // Windows: resolves once the engine has reported its port and the api
+    // has been started with it (Linux: at once).
+    await p.up();
+    if (bail()) return;
 
     progress("Waiting for Kotoba to answer…");
     if (!(await p.waitHealthy(120_000))) {
@@ -565,7 +626,11 @@ ipcMain.on("kotoba:action", async (_event, id, payload) => {
       start();
       break;
     case "use-cpu":
-      writeSettings({ preferCpu: true });
+      writeSettings({ computeDevice: "cpu", preferCpu: undefined });
+      start();
+      break;
+    case "use-auto":
+      writeSettings({ computeDevice: "auto", preferCpu: undefined });
       start();
       break;
     case "quit":
@@ -644,8 +709,10 @@ function startPhone() {
   // sweep targets (e.g. 127.0.0.1 for an adb-forwarded emulator), and SIGUSR2
   // logs a fresh pairing uri (no camera needed).
   const extraHosts = DEV ? parseExtraHosts(process.env.KOTOBA_PHONE_EXTRA_HOSTS) : [];
-  phone = new PhoneService({ userDataDir: app.getPath("userData"), apiSocket: schemeCtx.socketPath, apiToken: TOKEN, extraHosts });
-  if (DEV) {
+  // apiSocket is a getter: on Windows each start (Retry) picks a new api port.
+  const phoneParent = pathsMod.phoneParentDir({ userDataDir: app.getPath("userData"), env: process.env, homeDir: os.homedir() });
+  phone = new PhoneService({ userDataDir: phoneParent, apiSocket: () => schemeCtx.socketPath, apiToken: TOKEN, extraHosts });
+  if (DEV && !WIN) {
     process.on("SIGUSR2", () => {
       phone
         .createPairing()
@@ -691,6 +758,35 @@ const PHONE_HANDLERS = {
 };
 for (const [name, fn] of Object.entries(PHONE_HANDLERS)) {
   ipcMain.handle(`kotoba:phone:${name}`, async (event, arg) => {
+    if (!fromAppWindow(event)) throw new Error("not allowed");
+    return fn(arg);
+  });
+}
+
+// Settings -> "Speech engine runs on" (window.kotobaDesktop.compute in
+// app-preload.js). A new choice takes effect on the next start, so set()
+// only saves it; restart() relaunches the app.
+const COMPUTE_HANDLERS = {
+  get: () => ({
+    choice: gpuMod.choiceFromSettings(readSettings()),
+    active: activeFlavor,
+    // KOTOBA_FLAVOR beats the saved choice (src/gpu.js); the UI says so.
+    overridden: ["cpu", "rocm", "cuda"].includes(process.env.KOTOBA_FLAVOR),
+    ...gpuMod.hostOptions(),
+  }),
+  set: (choice) => {
+    if (!gpuMod.hostOptions().choices.includes(choice)) throw new Error("bad choice");
+    writeSettings({ computeDevice: choice, preferCpu: undefined });
+    return true;
+  },
+  restart: () => {
+    app.relaunch();
+    shutdown();
+    return true;
+  },
+};
+for (const [name, fn] of Object.entries(COMPUTE_HANDLERS)) {
+  ipcMain.handle(`kotoba:compute:${name}`, async (event, arg) => {
     if (!fromAppWindow(event)) throw new Error("not allowed");
     return fn(arg);
   });

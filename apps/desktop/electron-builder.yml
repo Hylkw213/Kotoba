@@ -1,8 +1,9 @@
-# electron-builder config -- Linux x86_64 only (see the desktop-app plan's
-# "Decisions": no Windows/macOS/ARM code paths or builds).
+# electron-builder config -- Linux x86_64, plus Windows x64 (ADR 0037: CPU
+# only, built on Linux with wine; scripts/build-windows-app.sh). No macOS/ARM.
 #
 # Build with `npm run dist` (AppImage + deb + pacman + tar.gz) or `npm run pack`
 # (unpacked dir, faster, for local smoke-testing) -- both from apps/desktop.
+# Windows: `npm run dist:win` after assemble-desktop-resources.sh --windows.
 # electron-builder needs GitHub to fetch its own helper binaries
 # (electron, 7zip, etc.) on first run; on this laptop that's blocked by the
 # VPN, so real builds run on arch-server (scripts/release-app.sh).
@@ -146,6 +147,29 @@ pacman:
     - espeak-ng
     - tesseract
     - tesseract-data-eng
+
+# Windows (ADR 0037): a per-user NSIS installer -- no admin prompt, installs
+# under %LOCALAPPDATA%\Programs, Start menu + desktop shortcut. The host
+# programs (ffmpeg, espeak-ng, tesseract) aren't bundled yet: the app checks
+# for them at startup and shows the winget command (src/hostdeps.js).
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: build/icon.png
+  executableName: Kotoba
+  artifactName: "${productName}-${version}-windows-x64-setup.${ext}"
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: Kotoba
+  # Uninstalling asks whether to delete the library, models and runtime in
+  # %LOCALAPPDATA%\Kotoba too (build/installer.nsh); the default keeps them,
+  # and an upgrade (which runs the old uninstaller silently) never asks.
+  deleteAppDataOnUninstall: false
+  include: build/installer.nsh
 
 # No auto-update wiring (no publish target); artifacts are attached to
 # GitHub Releases by hand, see scripts/release-app.sh.

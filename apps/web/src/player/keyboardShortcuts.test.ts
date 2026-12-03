@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { attachKeyboardShortcuts, type KeyboardShortcutActions } from "./keyboardShortcuts";
+import { attachKeyboardShortcuts, attachLibrarySpace, type KeyboardShortcutActions } from "./keyboardShortcuts";
 import { SPEED_MAX, SPEED_MIN } from "./constants";
 import { closeModal, openModal } from "../lib/modalState";
 
@@ -255,5 +255,48 @@ describe("keyboardShortcuts", () => {
       dispatch(" ");
       expect(actions.toggle).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+describe("library Space", () => {
+  let detach: () => void;
+  let toggle: ReturnType<typeof vi.fn<() => void>>;
+  beforeEach(() => {
+    toggle = vi.fn<() => void>();
+    detach = attachLibrarySpace(document, toggle);
+  });
+  afterEach(() => {
+    detach();
+    document.body.innerHTML = "";
+  });
+
+  it("plays/pauses on Space and stops the page from scrolling", () => {
+    expect(dispatch(" ")).toBe(false);
+    expect(toggle).toHaveBeenCalledTimes(1);
+  });
+
+  it("wins over a control focused by a mouse click", () => {
+    const card = document.createElement("div");
+    card.tabIndex = 0;
+    const own = vi.fn();
+    card.addEventListener("keydown", own);
+    document.body.appendChild(card);
+    dispatch(" ", {}, card);
+    expect(toggle).toHaveBeenCalledTimes(1);
+    expect(own).not.toHaveBeenCalled();
+  });
+
+  it("leaves typing, modals, modifiers and other keys alone", () => {
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    expect(dispatch(" ", {}, input)).toBe(true);
+    dispatch(" ", { ctrlKey: true });
+    dispatch(" ", { repeat: true });
+    dispatch("ArrowDown");
+    dispatch("k");
+    openModal();
+    dispatch(" ");
+    closeModal();
+    expect(toggle).not.toHaveBeenCalled();
   });
 });

@@ -7,10 +7,11 @@ import { loadStoredScreenOverlay, storeScreenOverlay } from "../lib/screenOverla
 import { EngineVoicePicker } from "./EngineVoicePicker";
 import { VoiceManager } from "./VoiceManager";
 import { StorageAudioList } from "./StorageAudioList";
-import { MAX_PARALLEL_BOOKS, parseParallel, poolStatusLine } from "./enginePool";
+import { MAX_ENGINES, parseParallel, poolStatusLine } from "./enginePool";
 import { useEnginePool } from "../lib/useEnginePool";
 import { IconBook, IconChip, IconFolder, IconNavStats, IconTextCleanup, IconVoices } from "./icons";
 import { StatsTab } from "./StatsTab";
+import { ComputeDeviceSetting } from "./ComputeDeviceSetting";
 import type { GpuStatus, SettingsUpdate } from "../api/types";
 import { formatSpeedValue, speedSteps } from "../player/constants";
 import { SKIP_INTERVAL_OPTIONS, skipBackS, skipForwardS } from "../player/skipIntervals";
@@ -445,7 +446,7 @@ export function SettingsDialog({
     if (!settings || parallelSaving) return;
     const parsed = parseParallel(text);
     if (parsed === "invalid") {
-      setParallelError(`Enter a whole number from 1 to ${MAX_PARALLEL_BOOKS}, or leave it empty for no limit.`);
+      setParallelError(`Enter a whole number from 1 to ${MAX_ENGINES}, or leave it empty for no limit.`);
       return;
     }
     if (parsed === (settings.parallel_prepare ?? null)) return;
@@ -604,10 +605,22 @@ export function SettingsDialog({
                   <p className="settings-loading">Loading…</p>
                 ) : (
                   <>
+                    {desktop?.compute && (
+                      <SettingsGroup title="Speech engine">
+                        <SettingItem
+                          label="Speech engine runs on"
+                          description="Automatic uses an NVIDIA GPU if there is one, then an AMD GPU, then the CPU. The CPU works everywhere, just slower. A GPU choice downloads its own runtime (several GB) the first time."
+                          htmlFor="settings-compute-device"
+                          stacked
+                        >
+                          <ComputeDeviceSetting bridge={desktop.compute} />
+                        </SettingItem>
+                      </SettingsGroup>
+                    )}
                     <SettingsGroup title="Preparing books" id="settings-preparing-books">
                       <SettingItem
-                        label="Prepare up to"
-                        description="Kotoba starts on another book whenever there's video memory to spare, and gives it back as soon as another app — a game, say — needs it."
+                        label="Engines per book"
+                        description="Kotoba prepares one book at a time and adds engines to it whenever there's video memory to spare, so the book is ready sooner. It gives them back as soon as another app — a game, say — needs the memory."
                         htmlFor="settings-parallel-prepare"
                         status={{ id: "settings-pool-status", text: poolStatusLine(pool) }}
                       >
@@ -617,10 +630,10 @@ export function SettingsDialog({
                             type="number"
                             className="settings-vram-reserve-input"
                             min={1}
-                            max={MAX_PARALLEL_BOOKS}
+                            max={MAX_ENGINES}
                             step={1}
                             placeholder="No limit"
-                            aria-label="Prepare up to this many books at once"
+                            aria-label="Use up to this many engines per book"
                             aria-invalid={parallelInvalid}
                             aria-describedby="settings-pool-status"
                             value={parallelDraft ?? ""}
@@ -636,13 +649,13 @@ export function SettingsDialog({
                               if (e.key === "Enter") (e.target as HTMLInputElement).blur();
                             }}
                           />
-                          <span className="settings-gpu-reserve-unit">books at once</span>
+                          <span className="settings-gpu-reserve-unit">engines</span>
                         </span>
                       </SettingItem>
                       {parallelError && <div className="settings-error">{parallelError}</div>}
                       <SettingItem
-                        label="Learn how many books fit"
-                        description="Remembers how many books held at once before, so Kotoba gets back there quickly. It keeps only that number and how much video memory other apps used, never which apps. Turning this off deletes it."
+                        label="Learn how many engines fit"
+                        description="Remembers how many engines held at once before, so Kotoba gets back there quickly. It keeps only that number and how much video memory other apps used, never which apps. Turning this off deletes it."
                         htmlFor="settings-learn-pool"
                       >
                         <Switch

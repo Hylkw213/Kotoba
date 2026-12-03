@@ -12,7 +12,10 @@
   --pb-focus: var(--focus, #8ab4ff);
 
   display: grid;
-  grid-template-columns: minmax(180px, 30%) 1fr minmax(160px, 30%);
+  /* The sides share what's left equally, so the transport stays centred;
+   * the actions column never goes below its content (a capped column let
+   * the right-aligned buttons spill left over the transport). */
+  grid-template-columns: minmax(120px, 1fr) minmax(min-content, 1.6fr) minmax(max-content, 1fr);
   align-items: center;
   column-gap: 16px;
   height: 88px;
@@ -447,66 +450,84 @@
 .player-bar-speed-popover {
   right: 50%;
   transform: translateX(50%);
-  min-width: 260px;
-  gap: 8px;
-  padding: 12px;
+  min-width: 264px;
+  gap: 0;
+  padding: 14px 12px 12px;
+}
+
+/* the current speed heads the popover; the trigger already shows it small */
+.player-bar-speed-value {
+  text-align: center;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 24px;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
 }
 
 .player-bar-speed-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
+  margin: 8px 0 12px;
 }
 
-.player-bar-speed-slider {
-  flex: 1;
-  min-width: 0;
-  accent-color: var(--pb-accent);
-}
-
-.player-bar-speed-nudge,
-.player-bar-speed-chip {
-  border: 1px solid var(--pb-border);
-  border-radius: 6px;
-  background: none;
-  color: var(--pb-text);
-  cursor: pointer;
-  font-variant-numeric: tabular-nums;
+/* the shared seek/volume track; its knob stays visible here, since the
+ * popover exists to be dragged */
+.player-bar-speed-track .player-bar-knob {
+  opacity: 1;
+  transform: scale(1);
 }
 
 .player-bar-speed-nudge {
+  flex: none;
   width: 28px;
   height: 28px;
-  font-size: 16px;
-  line-height: 1;
+  border-radius: 6px;
+}
+
+.player-bar-speed-nudge:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--pb-text) 10%, transparent);
 }
 
 .player-bar-speed-nudge:disabled {
-  opacity: 0.4;
+  opacity: 0.35;
   cursor: default;
 }
 
-.player-bar-speed-value {
-  text-align: center;
-  font-size: 18px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
+/* presets: one segmented control, equal segments */
 .player-bar-speed-presets {
-  display: flex;
-  gap: 6px;
-  justify-content: center;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--pb-text) 8%, transparent);
 }
 
 .player-bar-speed-chip {
-  padding: 4px 10px;
+  height: 28px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--pb-muted);
   font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: color 0.12s ease-out, background-color 0.12s ease-out;
+}
+
+.player-bar-speed-chip:hover {
+  color: var(--pb-text);
 }
 
 .player-bar-speed-chip[aria-pressed="true"] {
   background: var(--pb-accent);
   color: var(--pb-bg);
+  font-weight: 600;
 }
 
 .player-bar-volume {
@@ -661,13 +682,13 @@
 
 /* ---------- responsive ---------- */
 
-@media (max-width: 720px) {
+@media (max-width: 960px) {
   .player-bar-volume-track {
     display: none;
   }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 800px) {
   .player-bar {
     grid-template-columns: minmax(56px, 24%) 1fr auto;
     column-gap: 8px;

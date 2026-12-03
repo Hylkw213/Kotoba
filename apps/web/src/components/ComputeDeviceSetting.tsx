@@ -1,0 +1,102 @@
+import { useEffect, useState } from "react";
+import type { ComputeBridge, ComputeChoice, ComputeInfo } from "../lib/desktop";
+
+const LABELS: Record<ComputeChoice, string> = {
+  auto: "Automatic",
+  cuda: "NVIDIA GPU (CUDA)",
+  rocm: "AMD GPU (ROCm)",
+  cpu: "CPU",
+};
+
+const FLAVOR_NAMES: Record<string, string> = { cuda: "NVIDIA GPU (CUDA)", rocm: "AMD GPU (ROCm)", cpu: "CPU" };
+
+function optionLabel(choice: ComputeChoice, info: ComputeInfo): string {
+  if ((choice === "cuda" || choice === "rocm") && !info.hardware[choice]) return `${LABELS[choice]}, not found`;
+  return LABELS[choice];
+}
+
+/** Desktop only: which device the speech engine runs on. The choice is
+ * stored by the desktop shell and applies on the next start, so a change
+ * offers "Restart now". Renders the control and status only; the caller
+ * wraps it in a settings row. */
+export function ComputeDeviceSetting({ bridge }: { bridge: ComputeBridge }) {
+  const [info, setInfo] = useState<ComputeInfo | null>(null);
+  const [saved, setSaved] = useState<ComputeChoice | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [restarting, setRestarting] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    bridge
+      .get()
+      .then((i) => {
+        if (cancelled) return;
+        setInfo(i);
+        setSaved(i.choice);
+      })
+      .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : String(e)));
+    return () => {
+      cancelled = true;
+    };
+  }, [bridge]);
+
+  if (error && !info) return <div className="settings-error">{error}</div>;
+  if (!info || saved == null) return <p className="settings-loading">Loading…</p>;
+
+  // The saved choice differs from what this launch started with.
+  const pending = saved !== info.choice;
+
+  async function choose(choice: ComputeChoice) {
+    setError(null);
+    try {
+      await bridge.set(choice);
+      setSaved(choice);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function restart() {
+    setRestarting(true);
+    try {
+      await bridge.restart();
+    } catch (e) {
+      setRestarting(false);
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  const activeName = info.active ? FLAVOR_NAMES[info.active] ?? info.active : null;
+  return (
+    <div className="settings-compute">
+      <select
+        id="settings-compute-device"
+        className="settings-speed-select"
+        value={saved}
+        disabled={restarting}
+        onChange={(e) => void choose(e.target.value as ComputeChoice)}
+      >
+        {info.choices.map((c) => (
+          <option key={c} value={c}>
+            {optionLabel(c, info)}
+          </option>
+        ))}
+      </select>
+      {activeName && (
+        <p className="settings-status" role="status">
+          Running on: {activeName}
+          {info.overridden ? " (set by KOTOBA_FLAVOR, which overrides this setting)" : ""}
+        </p>
+      )}
+      {pending && (
+        <p className="settings-status">
+          Applies after a restart.{" "}
+          <button type="button" className="settings-library-choose-button" disabled={restarting} onClick={() => void restart()}>
+            {restarting ? "Restarting…" : "Restart now"}
+          </button>
+        </p>
+      )}
+      {error && <div className="settings-error">{error}</div>}
+    </div>
+  );
+}

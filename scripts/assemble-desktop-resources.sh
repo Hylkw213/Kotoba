@@ -8,7 +8,8 @@
 #                     (PYTHON_PACKAGES), tests and caches left out
 #   python/static/    the built web app (apps/web, npm run build)
 #   runtime/*.txt     the lock files (scripts/lock-desktop-runtime.sh)
-#   bin/uv            pinned static uv, checksum-verified
+#   bin/uv            pinned static uv, checksum-verified (bin/uv.exe with
+#                     --windows, for the Windows build, ADR 0037)
 #
 # Run by scripts/release-app.sh; safe to run on its own to inspect the
 # result. Needs network the first time (npm ci, the uv download).
@@ -22,9 +23,14 @@ OUT="$REPO_ROOT/apps/desktop/resources"
 UV_VERSION=0.12.10
 UV_SHA256=848d0e261119e5b8f35db10164635e46a48bec29ceb1f8ec14a6fc76004973ee
 UV_URL="https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-x86_64-unknown-linux-musl.tar.gz"
+# The Windows build's uv (same version; checksum from the same release).
+UV_WIN_SHA256=f65744f94072152b1f86ba2aace4d01f1124d9a8ecb235805039e3718c36cac2
+UV_WIN_URL="https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-x86_64-pc-windows-msvc.zip"
 
+WINDOWS=0
 case "${1:-}" in
-    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --windows) WINDOWS=1 ;;
     "") ;;
     *) echo "FAIL: unknown argument $1 (--help for usage)" >&2; exit 1 ;;
 esac
@@ -53,10 +59,16 @@ cp "$REPO_ROOT"/apps/desktop/runtime/requirements-*.txt "$OUT/runtime/"
 echo "==> uv $UV_VERSION"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-curl -fsSL "$UV_URL" -o "$tmp/uv.tar.gz"
-echo "$UV_SHA256  $tmp/uv.tar.gz" | sha256sum -c --quiet -
-tar -xzf "$tmp/uv.tar.gz" -C "$tmp"
-install -m755 "$tmp/uv-x86_64-unknown-linux-musl/uv" "$OUT/bin/uv"
-"$OUT/bin/uv" --version
+if [ "$WINDOWS" -eq 1 ]; then
+    curl -fsSL "$UV_WIN_URL" -o "$tmp/uv.zip"
+    echo "$UV_WIN_SHA256  $tmp/uv.zip" | sha256sum -c --quiet -
+    unzip -q -o "$tmp/uv.zip" uv.exe -d "$OUT/bin"
+else
+    curl -fsSL "$UV_URL" -o "$tmp/uv.tar.gz"
+    echo "$UV_SHA256  $tmp/uv.tar.gz" | sha256sum -c --quiet -
+    tar -xzf "$tmp/uv.tar.gz" -C "$tmp"
+    install -m755 "$tmp/uv-x86_64-unknown-linux-musl/uv" "$OUT/bin/uv"
+    "$OUT/bin/uv" --version
+fi
 
 echo "==> assembled apps/desktop/resources ($(du -sh "$OUT" | cut -f1))"

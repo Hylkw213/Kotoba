@@ -122,6 +122,11 @@ See ADR 25 and ADR 28, `docs/native-desktop-plan.md`, and
 - **Host programs**: ffmpeg, espeak-ng and tesseract (+ English data)
   come from the distro. The packages depend on them; the AppImage checks
   at startup (`src/hostdeps.js`).
+- **Windows** (ADR 37, CPU only): `scripts/build-windows-app.sh` builds a
+  per-user NSIS installer on Linux (needs wine). There the api/engine use
+  token-guarded loopback ports instead of sockets (`src/endpoint.js`);
+  every `platform`-dependent branch is unit-tested with `platform: "win32"`
+  injected (`test/windows.test.js`).
 - **Releases**: `scripts/release-app.sh` builds the AppImage/deb/pacman/
   tar.gz (it assembles `apps/desktop/resources/`, which is generated and
   gitignored). There are no GHCR images any more.

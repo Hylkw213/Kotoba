@@ -65,38 +65,52 @@ function ensureSocketDir({ env, base, uid = process.getuid(), tmpDir = "/tmp" })
   return fallback;
 }
 
-function baseDir({ env, homeDir }) {
+// Windows (ADR 0037): %LOCALAPPDATA%\Kotoba, the per-user, non-roaming
+// place a multi-GB runtime and models belong (not %APPDATA%, which roams).
+function baseDir({ env, homeDir, platform = process.platform }) {
+  if (platform === "win32") return path.join(env.LOCALAPPDATA || path.join(homeDir, "AppData", "Local"), "Kotoba");
   return env.XDG_DATA_HOME ? path.join(env.XDG_DATA_HOME, "kotoba") : path.join(homeDir, ".local", "share", "kotoba");
 }
 
 // Disposable per-user cache (decoded-cover files): $XDG_CACHE_HOME/kotoba/covers
-// if set, else the XDG default cache dir under home.
-function coverCacheDir({ env, homeDir }) {
+// if set, else the XDG default cache dir under home. Windows: under baseDir.
+function coverCacheDir({ env, homeDir, platform = process.platform }) {
+  if (platform === "win32") return path.join(baseDir({ env, homeDir, platform }), "cache", "covers");
   return path.join(env.XDG_CACHE_HOME || path.join(homeDir, ".cache"), "kotoba", "covers");
 }
 
-function logDir({ env, homeDir }) {
-  return path.join(baseDir({ env, homeDir }), "logs");
+function logDir({ env, homeDir, platform = process.platform }) {
+  return path.join(baseDir({ env, homeDir, platform }), "logs");
 }
 
-function resolvePaths({ env, homeDir, resourcesDir, dev = false, repoDir, uid, tmpDir }) {
-  const base = baseDir({ env, homeDir });
+// On Windows there are no sockets (the api and engine get loopback ports,
+// picked by main.js at launch, ADR 0037): apiSock/engineSock are null and
+// socketDir is just a private dir for the overlay file.
+function resolvePaths({ env, homeDir, resourcesDir, dev = false, repoDir, uid, tmpDir, platform = process.platform }) {
+  const win = platform === "win32";
+  const base = baseDir({ env, homeDir, platform });
   const dataDir = path.join(base, "data");
   const modelsDir = path.join(base, "models");
   const runtimeDir = path.join(base, "runtime");
   fs.mkdirSync(dataDir, { recursive: true });
   fs.mkdirSync(modelsDir, { recursive: true });
-  const socketDir = ensureSocketDir({ env, base, uid, tmpDir });
+  let socketDir;
+  if (win) {
+    socketDir = path.join(base, "run");
+    fs.mkdirSync(socketDir, { recursive: true });
+  } else {
+    socketDir = ensureSocketDir({ env, base, uid, tmpDir });
+  }
   const common = {
     socketDir,
-    apiSock: path.join(socketDir, "api.sock"),
-    engineSock: path.join(socketDir, "engine.sock"),
+    apiSock: win ? null : path.join(socketDir, "api.sock"),
+    engineSock: win ? null : path.join(socketDir, "engine.sock"),
     // Every possible engine socket (for cleanup and the scaler).
-    engineSocks: ENGINE_SOCKET_NAMES.map((n) => path.join(socketDir, n)),
+    engineSocks: win ? [] : ENGINE_SOCKET_NAMES.map((n) => path.join(socketDir, n)),
     dataDir,
     modelsDir,
     runtimeDir,
-    logDir: logDir({ env, homeDir }),
+    logDir: logDir({ env, homeDir, platform }),
     pidFile: path.join(runtimeDir, "pids.json"),
   };
   if (dev) {
@@ -113,17 +127,42 @@ function resolvePaths({ env, homeDir, resourcesDir, dev = false, repoDir, uid, t
     pythonPath: path.join(resourcesDir, "python"),
     staticDir: path.join(resourcesDir, "python", "static"),
     lockDir: path.join(resourcesDir, "runtime"),
-    uv: path.join(resourcesDir, "bin", "uv"),
+    uv: path.join(resourcesDir, "bin", win ? "uv.exe" : "uv"),
   };
 }
 
+// Parent dir of the phone service's files (src/phone/: its private key and
+// the paired phones' secrets, in <it>/phone). Electron's userData on Linux;
+// on Windows that is %APPDATA%, which roams -- domain machines copy it to a
+// server -- so there it's baseDir (%LOCALAPPDATA%\Kotoba) instead, and a
+// phone dir left in userData by an earlier version is moved over once.
+function phoneParentDir({ userDataDir, env, homeDir, platform = process.platform, fsImpl = fs }) {
+  if (platform !== "win32") return userDataDir;
+  const parent = baseDir({ env, homeDir, platform });
+  const from = path.join(userDataDir, "phone");
+  const to = path.join(parent, "phone");
+  if (fsImpl.existsSync(from) && !fsImpl.existsSync(to)) {
+    fsImpl.mkdirSync(parent, { recursive: true });
+    try {
+      fsImpl.renameSync(from, to);
+    } catch {
+      // Another volume (a redirected profile): copy, then remove.
+      fsImpl.cpSync(from, to, { recursive: true });
+      fsImpl.rmSync(from, { recursive: true, force: true });
+    }
+  }
+  return parent;
+}
+
 // Dev mode only: (re)create `pythonPath` as a dir of symlinks into the
-// checkout, one per PYTHON_PACKAGES entry.
-function linkDevSource(pythonPath, repoDir) {
+// checkout, one per PYTHON_PACKAGES entry. Windows gets directory
+// junctions, which (unlike symlinks) need neither admin rights nor
+// Developer Mode.
+function linkDevSource(pythonPath, repoDir, platform = process.platform) {
   fs.rmSync(pythonPath, { recursive: true, force: true });
   fs.mkdirSync(pythonPath, { recursive: true });
   for (const [name, rel] of Object.entries(PYTHON_PACKAGES)) {
-    fs.symlinkSync(path.join(repoDir, rel), path.join(pythonPath, name));
+    fs.symlinkSync(path.join(repoDir, rel), path.join(pythonPath, name), platform === "win32" ? "junction" : undefined);
   }
 }
 
@@ -150,4 +189,4 @@ function firstNotOwned(dirs, uid) {
   return null;
 }
 
-module.exports = { MAX_PARALLEL, ENGINE_SOCKET_NAMES, baseDir, logDir, coverCacheDir, ensureSocketDir, MAX_SOCKET_PATH_BYTES, resolvePaths, linkDevSource, firstNotOwned, PYTHON_PACKAGES };
+module.exports = { MAX_PARALLEL, ENGINE_SOCKET_NAMES, baseDir, phoneParentDir, logDir, coverCacheDir, ensureSocketDir, MAX_SOCKET_PATH_BYTES, resolvePaths, linkDevSource, firstNotOwned, PYTHON_PACKAGES };

@@ -20,12 +20,18 @@ the chapter-splitting + `SimpleDocTemplate` build described in this file's
 git history / the M1 implementation notes.
 
 ## `paper.pdf`
-*Attention Is All You Need* (Vaswani et al., 2017), fetched directly from
-https://arxiv.org/pdf/1706.03762. arXiv grants a perpetual, non-exclusive
-license to distribute this PDF; the paper itself also carries a Google
-grant "to reproduce the tables and figures... for journalistic or
-scholarly works." Used here as a real two-column, citation-heavy PDF (in
-brackets `[12]`-style and author-year style) fixture. ~2.1 MB, 15 pages.
+*Knowledge-Infused LLM-Powered Conversational Health Agent: A Case Study
+for Diabetes Patients* by Mahyar Abbasian, Zhongqi Yang, Elahe Khatibi,
+Pengfei Zhang, Nitish Nagesh, Iman Azimi, Ramesh Jain and Amir M. Rahmani
+(arXiv:2402.10153v2, https://arxiv.org/abs/2402.10153), licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Included
+unmodified, fetched from https://arxiv.org/pdf/2402.10153v2. Used as a
+real two-column (IEEE) paper with `[n]`-style citations, URLs, figures,
+an arXiv side stamp, and no PDF `/Title` metadata (the title comes from
+the first heading). 4 pages, ~320 KB.
+
+(Until December 2026 this file was *Attention Is All You Need*, replaced
+because its arXiv license does not allow redistribution.)
 
 ## `scanned.pdf`
 Derived from `book.pdf`: page 4 rasterized at 300 DPI, re-encoded as a
@@ -95,7 +101,5 @@ OPF-title promotion) rather than `epub.py`'s `epub:type`-based path.
 
 ## Size budget
 All PDF/EPUB files are committed to the repo; combined they're well under
-the "~5 MB per sample, prefer ~2 MB" budget except `paper.pdf` at ~2.1 MB
-(kept as-is since it's the real published PDF and re-encoding it would
-change the exact citation/column layout the fixture is meant to exercise).
+the "~5 MB per sample, prefer ~2 MB" budget.
 The two EPUBs are a few KB each.

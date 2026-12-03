@@ -5,9 +5,13 @@
 #
 #   apps/desktop/runtime/requirements-cpu.txt   torch from the cpu index
 #   apps/desktop/runtime/requirements-rocm.txt  torch from the rocm6.4 index
+#   apps/desktop/runtime/requirements-cuda.txt  torch from the cu128 index
+#                                               (NVIDIA; untested on hardware)
+#   apps/desktop/runtime/requirements-cpu-windows.txt  the Windows app's
+#                                               (ADR 0037), cpu index
 #   apps/desktop/runtime/requirements-nodeps.txt  kokoro, installed --no-deps
 #
-# Both flavors resolve the same inputs (requirements.in, written here from
+# All flavors resolve the same inputs (requirements.in, written here from
 # packages/textpipe/pyproject.toml, apps/api/pyproject.toml and the Kokoro
 # list below); only the torch wheel index differs.
 #
@@ -23,7 +27,7 @@ OUT_DIR="$REPO_ROOT/apps/desktop/runtime"
 
 CHECK=0
 case "${1:-}" in
-    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --check) CHECK=1 ;;
     "") ;;
     *) echo "FAIL: unknown argument $1 (--help for usage)" >&2; exit 1 ;;
@@ -65,12 +69,12 @@ EOF
 { echo "# kokoro engine (engines/kokoro/Dockerfile)"; echo "$KOKORO_DEPS"; } >> "$work/requirements.in"
 echo "kokoro==0.9.4" > "$work/nodeps.in"
 
-compile() {  # compile IN OUT TORCH_BACKEND
+compile() {  # compile IN OUT TORCH_BACKEND [PLATFORM]
     # Runs inside $work with relative names, so uv's "# via -r requirements.in"
     # annotations don't embed the temp path; --no-header drops the header that
     # would also carry it. That keeps the output stable for --check's diff.
     (cd "$work" && uv pip compile "$1" -o "$2" --quiet --python-version 3.12 \
-        --python-platform x86_64-manylinux_2_28 --generate-hashes \
+        --python-platform "${4:-x86_64-manylinux_2_28}" --generate-hashes \
         --torch-backend "$3" --no-header)
 }
 
@@ -78,11 +82,15 @@ echo "==> resolving cpu"
 compile requirements.in requirements-cpu.txt cpu
 echo "==> resolving rocm6.4"
 compile requirements.in requirements-rocm.txt rocm6.4
+echo "==> resolving cu128"
+compile requirements.in requirements-cuda.txt cu128
+echo "==> resolving cpu (windows)"
+compile requirements.in requirements-cpu-windows.txt cpu x86_64-pc-windows-msvc
 echo "==> resolving kokoro (no deps)"
 (cd "$work" && uv pip compile nodeps.in -o requirements-nodeps.txt --quiet --python-version 3.12 \
     --python-platform x86_64-manylinux_2_28 --generate-hashes --no-deps --no-header)
 
-FILES=(requirements-cpu.txt requirements-rocm.txt requirements-nodeps.txt)
+FILES=(requirements-cpu.txt requirements-rocm.txt requirements-cuda.txt requirements-cpu-windows.txt requirements-nodeps.txt)
 if [ "$CHECK" -eq 1 ]; then
     stale=0
     for f in "${FILES[@]}"; do

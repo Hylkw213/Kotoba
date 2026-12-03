@@ -3,8 +3,10 @@ import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import * as api from "../api/client";
 import type { GenerationItem } from "../api/types";
 import { loadQueueSpeedStat, subscribeQueueSpeedStat } from "../lib/queueSpeedStat";
+import { useEnginePool } from "../lib/useEnginePool";
 import { useReaderStore } from "../store/reader";
 import { CoverThumb } from "./CoverThumb";
+import { engines } from "./enginePool";
 import { FailedPartsDialog } from "./FailedPartsDialog";
 import { IconEllipsis, IconNavSettings, IconPause, IconPlay } from "./icons";
 
@@ -470,6 +472,11 @@ export function QueueTab({
   // sums them all up and holds every one of them as a row.
   const preparing = items.filter((i) => i.state === "generating");
   const atOnce = preparing.length;
+  // How many engines the automatic pool is running right now (it grows and
+  // shrinks with free video memory; every one works on the book being
+  // prepared). Shown only while something is being prepared.
+  const pool = useEnginePool();
+  const engineCount = atOnce > 0 && pool && pool.running > 0 ? pool.running : null;
   const group = atOnce > 1;
   const hero = preparing[0] ?? items[0] ?? null;
   const upNext = items.filter((i) => i !== hero && i.state !== "generating");
@@ -830,7 +837,11 @@ export function QueueTab({
       {!header && <div className="dl-toolbar">{tools}</div>}
       {busy && (
         <p className="dl-summary">
-          {`${items.length} in the queue${pausedAll ? " · Paused" : atOnce > 1 ? ` · ${atOnce} at once` : ""}`}
+          {`${items.length} in the queue${
+            pausedAll
+              ? " · Paused"
+              : `${atOnce > 1 ? ` · ${atOnce} at once` : ""}${engineCount ? ` · ${engines(engineCount)}` : ""}`
+          }`}
         </p>
       )}
 

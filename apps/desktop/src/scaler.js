@@ -16,6 +16,8 @@
 // closes. Nothing is injected from Electron: tests drive `tick()`.
 "use strict";
 
+const { GPU_FLAVORS } = require("./gpu");
+
 
 const MAX_ENGINES = 24;
 const MIN_FREE_RAM_BYTES = 1.5 * 1024 ** 3;
@@ -57,7 +59,7 @@ function createEngineScaler({
   }
 
   async function tick() {
-    if (stopped || flavor !== "rocm") return;
+    if (stopped || !GPU_FLAVORS.includes(flavor)) return;
     // Engines that died on their own are forgotten; the resync below tells the api.
     for (let i = extras.length - 1; i >= 0; i--) if (!procs.isRunning(extras[i].name)) extras.splice(i, 1);
 
@@ -118,7 +120,7 @@ function createEngineScaler({
   return {
     tick,
     start() {
-      if (flavor !== "rocm" || timer) return;
+      if (!GPU_FLAVORS.includes(flavor) || timer) return;
       timer = setInterval(guardedTick, intervalMs);
       timer.unref?.();
     },

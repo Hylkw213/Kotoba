@@ -73,8 +73,9 @@ resolves to replica 0 (`EngineInstance.instance_id == engine_id` for
 index 0 by construction; see that class). Phase 2 (`Scheduler`, see
 `services/scheduler/__init__.py`'s docstring) is the actual dispatcher: one
 instance ("the reserved instance", always replica 0) handles priority/
-position work, every other instance claims and drains one queued document
-at a time, through the pool-aware surface below.
+position work, every other instance works on the one queued book being
+prepared, all of them together (ADR 36), through the pool-aware surface
+below.
 
 Pool-aware surface (built in Phase 1, driven by `Scheduler` since Phase 2):
   - `list_instances(engine_id)` — one status dict per replica (this

@@ -4,9 +4,14 @@
 // PDFs). The deb/pacman/AUR packages depend on them; the AppImage and
 // tar.gz can't declare dependencies, so the app checks at startup and
 // refuses to start without them (ADR 0028) -- each one breaks a core path.
-// Pure apart from the injected `which`/`run`, so it's testable under
-// plain `node --test`.
+// On Windows (ADR 0037) the user installs them with winget; two of those
+// installers (eSpeak NG's, UB Mannheim's tesseract) don't add themselves
+// to PATH, so hostPath() adds their install dirs for the lookup and for the
+// api/engine processes. Pure apart from the injected `which`/`run`, so it's
+// testable under plain `node --test`.
 "use strict";
+
+const path = require("node:path");
 
 const PROGRAMS = ["ffmpeg", "espeak-ng", "tesseract"];
 
@@ -18,7 +23,9 @@ async function missing({ which, run }) {
     if (!(await which(name))) out.push(name);
   }
   if (!out.includes("tesseract")) {
-    const { code, out: langs } = await run("tesseract", ["--list-langs"]);
+    // The path which() found, not the bare name: on Windows that may be in
+    // an install dir only hostPath() knows about.
+    const { code, out: langs } = await run(await which("tesseract"), ["--list-langs"]);
     if (code !== 0 || !/^eng$/m.test(langs)) out.push("tesseract-eng");
   }
   return out;
@@ -57,4 +64,69 @@ function installCommand(names, osRelease = {}) {
     .join(", ")}`;
 }
 
-module.exports = { PROGRAMS, missing, parseOsRelease, installCommand };
+// Where the winget packages below put their programs, when that's not on
+// PATH: per-machine and per-user install dirs, and winget's own links dir
+// (on PATH for new sessions, but not for an app started before the install).
+function windowsToolDirs(env) {
+  const pf = [env.ProgramFiles, env["ProgramFiles(x86)"]].filter(Boolean);
+  const local = env.LOCALAPPDATA;
+  return [
+    ...pf.map((d) => path.win32.join(d, "eSpeak NG")),
+    ...pf.map((d) => path.win32.join(d, "Tesseract-OCR")),
+    ...(local ? [path.win32.join(local, "Programs", "Tesseract-OCR"), path.win32.join(local, "Microsoft", "WinGet", "Links")] : []),
+  ];
+}
+
+// PATH for the dependency check and the child processes: the app's own
+// PATH, plus (Windows) `registryPath` (see registryPath below) and the
+// install dirs above. Unchanged elsewhere.
+function hostPath(env, platform = process.platform, registryPath = "") {
+  const own = env.PATH || env.Path || "";
+  if (platform !== "win32") return own;
+  return [own, registryPath, ...windowsToolDirs(env)].filter(Boolean).join(";");
+}
+
+const REG_PATH_KEYS = ["HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment", "HKCU\\Environment"];
+
+// `reg query <key> /v Path` output -> the value, %VARS% expanded from `env`
+// (Windows variable names are case-insensitive), or "".
+function parseRegPath(text, env) {
+  const m = /^\s*Path\s+REG_(?:EXPAND_)?SZ\s+(.*)$/im.exec(String(text || ""));
+  if (!m) return "";
+  const lookup = (name) => {
+    const key = Object.keys(env).find((k) => k.toUpperCase() === name.toUpperCase());
+    return key === undefined ? `%${name}%` : env[key];
+  };
+  return m[1].trim().replace(/%([^%]+)%/g, (_all, name) => lookup(name));
+}
+
+// Windows: PATH as the registry has it now, machine then user. winget adds
+// a portable package's dir (ffmpeg) to the user PATH there, which an app
+// started before the install doesn't see in its own environment -- this is
+// what lets Retry find it without restarting Kotoba.
+async function registryPath({ run, env }) {
+  const parts = [];
+  for (const key of REG_PATH_KEYS) {
+    const { code, out } = await run("reg", ["query", key, "/v", "Path"]);
+    if (code === 0) parts.push(parseRegPath(out, env));
+  }
+  return parts.filter(Boolean).join(";");
+}
+
+const WINGET_IDS = { ffmpeg: "Gyan.FFmpeg", "espeak-ng": "eSpeak-NG.eSpeak-NG", tesseract: "UB-Mannheim.TesseractOCR" };
+
+// Windows: one winget command for every missing program (tesseract's
+// installer includes the English data, so "tesseract-eng" alone means
+// reinstall it). One command, several package ids (winget 1.6+), rather
+// than commands joined with ";": that only works in PowerShell, and pasted
+// into Command Prompt it stops at a winget usage error.
+// --source winget: when the msstore source is broken (seen on a fresh
+// Windows 11 24H2: a certificate error), winget otherwise refuses to pick a
+// source and installs nothing. The agreement flags keep the pasted line from
+// stopping at a Y/N prompt.
+function windowsInstallCommand(names) {
+  const ids = [...new Set(names.map((n) => WINGET_IDS[n === "tesseract-eng" ? "tesseract" : n]))];
+  return `winget install -e --source winget --accept-package-agreements --accept-source-agreements ${ids.join(" ")}`;
+}
+
+module.exports = { PROGRAMS, missing, parseOsRelease, installCommand, windowsInstallCommand, windowsToolDirs, hostPath, parseRegPath, registryPath };

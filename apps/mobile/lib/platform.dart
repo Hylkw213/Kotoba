@@ -15,6 +15,16 @@ Future<String> deviceName() async {
   return 'Android phone';
 }
 
+/// Keeps the screen from turning off while [on] (Android; nothing elsewhere).
+/// Only for this app's window: leaving the app lets it sleep as usual.
+Future<void> keepScreenOn(bool on) async {
+  try {
+    await _channel.invokeMethod('keepScreenOn', {'on': on});
+  } catch (_) {
+    // Not Android (Linux dev build, tests): the screen does what it does.
+  }
+}
+
 /// Posts a plain "something arrived" notification (Android). A no-op in tests.
 abstract class Notifier {
   Future<void> show(String title, String body);

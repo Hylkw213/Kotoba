@@ -14,7 +14,8 @@
     "dev": "electronmon .",
     "test": "node --test \"test/**/*.test.js\"",
     "dist": "electron-builder --linux",
-    "pack": "electron-builder --linux --dir"
+    "pack": "electron-builder --linux --dir",
+    "dist:win": "electron-builder --win"
   },
   "devDependencies": {
     "electron": "44.4.5",

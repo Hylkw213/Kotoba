@@ -1,7 +1,7 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { detect, permissionHelp } = require("../src/gpu");
+const { detect, permissionHelp, choiceFromSettings } = require("../src/gpu");
 
 // A host described as data: which paths exist and which this user can open.
 function host({ exists = [], access = [], renderNodes = ["/dev/dri/renderD128"] } = {}) {
@@ -40,19 +40,66 @@ test("gpu: /dev/kfd openable but no render node -> rocm-no-access", () => {
 });
 
 test("gpu: remembered 'use CPU instead' wins over an inaccessible GPU", () => {
-  assert.deepEqual(detect({ ...host({ exists: ["/dev/kfd"] }), preferCpu: true }), { flavor: "cpu" });
+  assert.deepEqual(detect({ ...host({ exists: ["/dev/kfd"] }), choice: "cpu" }), { flavor: "cpu" });
 });
 
 test("gpu: KOTOBA_FLAVOR overrides detection and the remembered choice", () => {
   const usable = host({ exists: ["/dev/kfd"], access: ["/dev/kfd", "/dev/dri/renderD128"] });
   assert.deepEqual(detect({ ...usable, env: { KOTOBA_FLAVOR: "cpu" } }), { flavor: "cpu" });
-  assert.deepEqual(detect({ ...host(), env: { KOTOBA_FLAVOR: "rocm" }, preferCpu: true }), { flavor: "rocm" });
+  assert.deepEqual(detect({ ...host(), env: { KOTOBA_FLAVOR: "rocm" }, choice: "cpu" }), { flavor: "rocm" });
 });
 
 test("gpu: unknown KOTOBA_FLAVOR value is ignored", () => {
-  assert.deepEqual(detect({ ...host(), env: { KOTOBA_FLAVOR: "cuda" } }), { flavor: "cpu" });
+  assert.deepEqual(detect({ ...host(), env: { KOTOBA_FLAVOR: "metal" } }), { flavor: "cpu" });
+});
+
+test("gpu: KOTOBA_FLAVOR=cuda forces the cuda runtime", () => {
+  assert.deepEqual(detect({ ...host(), env: { KOTOBA_FLAVOR: "cuda" } }), { flavor: "cuda" });
+});
+
+test("gpu: the proprietary NVIDIA driver -> cuda", () => {
+  assert.deepEqual(detect(host({ exists: ["/proc/driver/nvidia/version"] })), { flavor: "cuda" });
+});
+
+test("gpu: NVIDIA wins over an AMD APU's /dev/kfd", () => {
+  const h = host({ exists: ["/dev/kfd", "/proc/driver/nvidia/version"], access: ["/dev/kfd", "/dev/dri/renderD128"] });
+  assert.deepEqual(detect(h), { flavor: "cuda" });
+});
+
+test("gpu: remembered 'use CPU instead' also wins over NVIDIA", () => {
+  assert.deepEqual(detect({ ...host({ exists: ["/proc/driver/nvidia/version"] }), choice: "cpu" }), { flavor: "cpu" });
 });
 
 test("gpu: permissionHelp names both groups", () => {
   assert.match(permissionHelp().command, /usermod -aG render,video/);
+});
+
+test("gpu: choice=cuda with the NVIDIA driver -> cuda, even with a usable AMD GPU too", () => {
+  const h = host({ exists: ["/dev/kfd", "/proc/driver/nvidia/version"], access: ["/dev/kfd", "/dev/dri/renderD128"] });
+  assert.deepEqual(detect({ ...h, choice: "cuda" }), { flavor: "cuda" });
+});
+
+test("gpu: choice=rocm picks AMD over NVIDIA", () => {
+  const h = host({ exists: ["/dev/kfd", "/proc/driver/nvidia/version"], access: ["/dev/kfd", "/dev/dri/renderD128"] });
+  assert.deepEqual(detect({ ...h, choice: "rocm" }), { flavor: "rocm" });
+});
+
+test("gpu: choice=rocm without access still shows the group fix", () => {
+  assert.deepEqual(detect({ ...host({ exists: ["/dev/kfd"] }), choice: "rocm" }), { flavor: "rocm-no-access" });
+});
+
+test("gpu: choosing a GPU this computer doesn't have -> unavailable, not a silent fallback", () => {
+  assert.deepEqual(detect({ ...host(), choice: "cuda" }), { flavor: "unavailable", requested: "cuda" });
+  assert.deepEqual(detect({ ...host(), choice: "rocm" }), { flavor: "unavailable", requested: "rocm" });
+});
+
+test("gpu: KOTOBA_FLAVOR still beats the Settings choice", () => {
+  assert.deepEqual(detect({ ...host(), env: { KOTOBA_FLAVOR: "cpu" }, choice: "cuda" }), { flavor: "cpu" });
+});
+
+test("gpu: choiceFromSettings reads computeDevice, the old preferCpu, else auto", () => {
+  assert.equal(choiceFromSettings({}), "auto");
+  assert.equal(choiceFromSettings({ preferCpu: true }), "cpu");
+  assert.equal(choiceFromSettings({ computeDevice: "rocm", preferCpu: true }), "rocm");
+  assert.equal(choiceFromSettings({ computeDevice: "metal" }), "auto");
 });

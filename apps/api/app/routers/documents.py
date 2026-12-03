@@ -32,7 +32,7 @@ from app.services import book_details
 from app.services import audio_store, chunk_store, generation, reading_progress
 from app.services.background import track_acquire, track_background, track_background_task
 from app.services.events import GLOBAL_TOPIC
-from app.services.extraction import delete_doc_dir, run_extraction, source_path
+from app.services.extraction import delete_doc_dir, filename_name, run_extraction, source_path
 
 router = APIRouter(prefix="/api/docs", tags=["documents"])
 
@@ -47,7 +47,7 @@ def _format_from_filename(filename: str) -> str:
     """Derived from the stored filename's extension rather than a DB column
     -- cheap, and the extension is exactly what decided which `source.<ext>`
     was written at upload time (see `upload_document`)."""
-    return "epub" if Path(filename).suffix.lower() == ".epub" else "pdf"
+    return "epub" if filename_name(filename).suffix.lower() == ".epub" else "pdf"
 
 
 def _is_valid_epub(path: Path) -> bool:
@@ -171,7 +171,7 @@ async def _fetch_doc_row(
 @router.post("", response_model=Document, status_code=201)
 async def upload_document(request: Request, file: UploadFile = File(...)) -> Document:
     filename = file.filename or "upload.pdf"
-    suffix = Path(filename).suffix.lower()
+    suffix = filename_name(filename).suffix.lower()
     content_type = (file.content_type or "").lower()
     if suffix == ".pdf":
         ext = "pdf"
@@ -191,7 +191,7 @@ async def upload_document(request: Request, file: UploadFile = File(...)) -> Doc
         # `filename` so it carries the extension that actually matches what
         # was written to disk, since `_format_from_filename` (used for every
         # `Document.format` response) derives purely from this string.
-        filename = f"{Path(filename).stem or 'upload'}.{ext}"
+        filename = f"{filename_name(filename).stem or 'upload'}.{ext}"
 
     doc_id = f"doc-{uuid.uuid4().hex[:12]}"
     doc_dir = get_docs_dir() / doc_id
@@ -270,7 +270,7 @@ async def create_document_from_source(
     (`app.state.db`/`bus`/`background_tasks`) is reachable the same way
     either kind of caller reaches it (`request.app` for a request handler).
     """
-    title = Path(filename).stem or "Untitled"
+    title = filename_name(filename).stem or "Untitled"
     now = _now_iso()
     db: aiosqlite.Connection = app.state.db
 

@@ -42,3 +42,47 @@ def test_plain_bytes_and_unknown_units(tmp_path):
 def test_none_without_drm_clients(tmp_path):
     assert fdinfo_vram_bytes(_proc(tmp_path, {"0": "pos:\t0\n"})) is None
     assert fdinfo_vram_bytes(tmp_path / "missing") is None
+
+
+class _FakeCuda:
+    def __init__(self, reserved_mb, allocated_mb):
+        self.reserved = reserved_mb * 1024 * 1024
+        self.allocated = allocated_mb * 1024 * 1024
+        self.emptied = 0
+
+    def is_available(self):
+        return True
+
+    def memory_reserved(self):
+        return self.reserved
+
+    def memory_allocated(self):
+        return self.allocated
+
+    def empty_cache(self):
+        self.emptied += 1
+
+
+def _fake_torch(monkeypatch, cuda):
+    import types
+
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=cuda))
+
+
+def test_release_cached_over_only_past_the_limit(monkeypatch):
+    from common.vram import release_cached_over
+
+    cuda = _FakeCuda(reserved_mb=3000, allocated_mb=1500)  # 1500 MB cached
+    _fake_torch(monkeypatch, cuda)
+    assert release_cached_over(1536) is False and cuda.emptied == 0
+    cuda.reserved = 8500 * 1024 * 1024  # a lone engine's cache grew to its peak
+    assert release_cached_over(1536) is True and cuda.emptied == 1
+
+
+def test_release_cached_over_is_a_no_op_without_a_gpu(monkeypatch):
+    from common.vram import release_cached_over
+
+    cuda = _FakeCuda(9000, 0)
+    cuda.is_available = lambda: False
+    _fake_torch(monkeypatch, cuda)
+    assert release_cached_over(1) is False and cuda.emptied == 0

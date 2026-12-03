@@ -11,9 +11,13 @@ Algorithm (`next_desired`, pure, unit-tested):
 
 - Not eligible -> 1. Eligible = a GPU with readable VRAM, downloads not
   paused, and the engines not on the CPU.
-- `want` = queued books (background synthesis, not playing) + 1 if
-  something is playing (replica 0 serves playback), clamped to
-  `[1, cap]`; `cap` = the `parallel_prepare` limit (NULL = 24) <= 24.
+- `want` = `cap` while a queued book (background synthesis, not playing,
+  not stuck on failed parts) is waiting, else 1. The pool prepares one book
+  at a time with every engine on it (ADR 36): one Kokoro process runs
+  batch-1 forwards that leave most of the GPU idle, so a single book gets
+  much faster with several engines. How many is left to the rules below
+  (free VRAM, the reserve, the learned size); `cap` = the `parallel_prepare`
+  setting ("engines per book"; NULL = no limit) <= 24.
 - Pressure (free VRAM < the reserve, the governor's `vram_pressure`, or an
   extra instance refused admission): scale DOWN one engine per tick.
 - Otherwise, `want` below the current size: drop to `want` at once.
@@ -36,8 +40,12 @@ Algorithm (`next_desired`, pure, unit-tested):
   Without this the pool flapped: +1, the new engine starts working, free
   VRAM dips under the reserve, -1, VRAM frees up, +1 again 20 s later.
 
-`per_engine_mb` is measured (mean `vram_used_mb` of the loaded instances),
-falling back to the engine's expected VRAM.
+`per_engine_mb` is what ONE MORE engine would hold: the smallest loaded
+instance's `vram_used_mb`, but no more than the largest any instance held
+when the scaler first saw it loaded (a fresh engine). A busy engine's cache
+grows toward its peak (one lone engine reached 8.5 GB), and pricing the
+next engine at that kept the pool at 1 with ~5 GB to spare. Falls back to
+the engine's expected VRAM when nothing is loaded.
 """
 
 from __future__ import annotations
@@ -158,6 +166,9 @@ class EngineScaler:
         self._limit_setting: int | None = None
         self._reason = "available"
         self._want = 1
+        # Each instance's `vram_used_mb` the first time it was seen loaded:
+        # what a fresh engine holds (see `_per_engine_mb`).
+        self._fresh_mb: dict[str, float] = {}
         self._task: asyncio.Task | None = None
         self._wake = asyncio.Event()
         self._last_published: tuple | None = None
@@ -195,15 +206,26 @@ class EngineScaler:
     def _pool(self):
         return self.engines._pool(self.engines.configs[self.engine_id])
 
+    def _note_fresh(self) -> None:
+        pool = self._pool()
+        ids = {i.instance_id for i in pool}
+        for gone in set(self._fresh_mb) - ids:
+            del self._fresh_mb[gone]  # a re-added replica is fresh again
+        for i in pool:
+            if i.instance_id not in self._fresh_mb and i.cache and i.cache.get("loaded") and i.cache.get("vram_used_mb"):
+                self._fresh_mb[i.instance_id] = float(i.cache["vram_used_mb"])
+
     def _per_engine_mb(self) -> float | None:
+        """What one more engine would hold (see the module docstring)."""
+        pool = self._pool()
         loaded = [
-            i.cache["vram_used_mb"]
-            for i in self._pool()
+            float(i.cache["vram_used_mb"])
+            for i in pool
             if i.cache and i.cache.get("loaded") and i.cache.get("vram_used_mb")
         ]
         if loaded:
-            return float(sum(loaded)) / len(loaded)
-        pool = self._pool()
+            fresh = [v for k, v in self._fresh_mb.items() if any(i.instance_id == k for i in pool)]
+            return min(min(loaded), max(fresh)) if fresh else min(loaded)
         return float(self.engines._expected_for(pool[0].instance_id)) if pool else None
 
     def _others_mb(self) -> float | None:
@@ -265,31 +287,35 @@ class EngineScaler:
             self._stable_size = self._stable_since = None
         self.wake()
 
-    async def _count_want(self) -> int:
+    def _cap(self) -> int:
+        return min(self._limit_setting or MAX_POOL_SIZE, MAX_POOL_SIZE)
+
+    async def _count_want(self, cap: int) -> int:
+        """`cap` engines while there is a queued book to prepare (they all
+        work on it together), else 1: replica 0 alone serves playback."""
         sched = self.scheduler
         docs = await sched._queue.docs_for_engine(self.engine_id)
-        queued = 0
         for d in docs:
             if not d["background_synthesis"] or sched.is_playing(d["id"]):
                 continue
             # A book with only failed parts left has nothing to prepare.
             if await sched._queue.is_stuck(d):
                 continue
-            queued += 1
-        playing = sched.playing_doc_id() is not None
-        return queued + (1 if playing else 0)
+            return cap
+        return 1
 
     async def tick(self) -> None:
         eng = self.engines
         eng._read_vram()  # refresh the free-VRAM reading
         pool = self._pool()
         running = len(pool)
+        self._note_fresh()
         if self.desired is None:
             self.desired = running
         self._limit_setting = await self._read_limit()
-        cap = min(self._limit_setting or MAX_POOL_SIZE, MAX_POOL_SIZE)
+        cap = self._cap()
         eligible, reason = self._eligibility()
-        self._want = max(1, await self._count_want()) if eligible else 1
+        self._want = await self._count_want(cap) if eligible else 1
         usage = eng._vram_last_usage
         free = (usage.total_mb - usage.used_mb) if usage else None
         per_engine = self._per_engine_mb() or 0.0
@@ -344,7 +370,7 @@ class EngineScaler:
         return {
             "desired": self.desired if self.desired is not None else len(pool),
             "running": len(pool),
-            "limit": min(self._limit_setting or MAX_POOL_SIZE, MAX_POOL_SIZE),
+            "limit": self._cap(),
             "limit_setting": self._limit_setting,
             "per_engine_mb": round(per) if per else None,
             "vram_free_mb": round(usage.total_mb - usage.used_mb) if usage else None,

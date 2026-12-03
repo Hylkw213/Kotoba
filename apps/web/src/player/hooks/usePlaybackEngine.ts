@@ -21,6 +21,7 @@ import {
   getChunks,
   getDoc,
   getSkipPrefs,
+  getSkipState,
   getSentenceMap,
   isActivePlaybackState,
   nextPlayableChunkId,
@@ -53,6 +54,9 @@ function diagnoseStall(rt: PlayerRuntime): string | null {
     const where = decodedChunks.has(stall.chunkId) ? "cached but never appended" : "not fetched/delivered";
     return `${stall.chunkId} is ready on the server but ${where}`;
   }
+  if (next && !engine.getBufferedChunkIds().includes(next) && rt.prefetcher?.isAwaitingDelivery(next)) {
+    return `${next} was fetched but never delivered (in-order delivery is stuck)`;
+  }
   if (stall?.kind === "gap") {
     return `${stall.chunkId} and ${stall.nextId} are both buffered but the element is waiting (timeline gap?)`;
   }
@@ -69,6 +73,15 @@ function recoverFromStall(rt: PlayerRuntime, reason: string): void {
   if (!engine || !pos) return;
   console.error(`Kotoba player: recovering from stalled playback at ${pos.chunkId} (${reason})`);
   engine.logDiagnostics?.(`watchdog recovery (${reason})`);
+  const next = nextPlayableChunkId(pos.chunkId);
+  if (next && !engine.getBufferedChunkIds().includes(next) && rt.prefetcher?.isAwaitingDelivery(next)) {
+    // In-order delivery is wedged behind a chunk the engine already has:
+    // re-anchoring at the playhead flushes what's held back, in order,
+    // straight onto the end of the buffer. No seek (a full reset would
+    // re-deliver from the cache and could append out of order).
+    rt.prefetcher.resetDeliveryAnchor(pos.chunkId);
+    return;
+  }
   // Seek first: it bumps the engine's generation, so the forced fetches
   // below are stamped with the new one and aren't dropped as stale.
   engine.seekToChunk(pos.chunkId, pos.offsetS, { force: true });
@@ -146,9 +159,13 @@ export function usePlaybackEngine(rt: PlayerRuntime): void {
       elementFactory: () => new Audio(),
       mediaSourceFactory: () => new (getMediaSourceCtor())(),
       hasMoreAfter: (chunkId) => {
-        const d = getSkipPrefs();
-        if (!d) return false;
-        return hasPlayableAfter(getChunks(), getBlockMap(), d, chunkId);
+        // "Don't know" (no skip state, or the chunk list is reloading) must
+        // answer "more to come": a false here ends the MediaSource stream,
+        // which would stop playback mid-book as if it had finished.
+        const skip = getSkipState();
+        const chunks = getChunks();
+        if (!skip || !chunks.some((c) => c.id === chunkId)) return true;
+        return hasPlayableAfter(chunks, skip.blocks, skip.prefs, chunkId);
       },
       onAppendFailed: (chunkId, err) => {
         // The Prefetcher already counts this chunk delivered and never

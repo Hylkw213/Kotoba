@@ -1,11 +1,11 @@
-"""Scanned-page detection and Tesseract OCR (pypdfium2 render + pytesseract).
+"""Scanned-page detection and Tesseract OCR (pypdfium2 render + tesseract).
 
 Detection: a page is "scanned" if its layout-extracted text (excluding
 picture/formula boxes) is under 50 characters, or its "picture" boxes cover
 more than 80% of the page area.
 
 OCR: the page rendered by pypdfium2 at 300 dpi (grayscale) and passed to
-Tesseract via ``pytesseract.image_to_string``, one page per task in a
+Tesseract via ``textpipe.tesseract`` (stdin/stdout, no temp files), one page per task in a
 ``ProcessPoolExecutor``. This is a top-up pass: ``pdf_heuristic`` already
 OCRs scanned pages during extraction when Tesseract is available, so this
 only fills in pages that are still under-texted afterwards.
@@ -86,14 +86,15 @@ def detect_scanned_pages_pdf(pdf_path: str | Path) -> list[int]:
 def _ocr_one_page(args: tuple[str, int, int, str]) -> tuple[int, str]:
     pdf_path, page_index, dpi, lang = args
     import pypdfium2 as pdfium
-    import pytesseract
+
+    from textpipe import tesseract
 
     pdf = pdfium.PdfDocument(pdf_path)
     try:
         img = pdf[page_index].render(scale=dpi / 72.0, grayscale=True).to_pil()
     finally:
         pdf.close()
-    return page_index, pytesseract.image_to_string(img, lang=lang)
+    return page_index, tesseract.image_to_string(img, lang)
 
 
 def ocr_pages(

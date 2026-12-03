@@ -21,9 +21,36 @@ export interface KotobaDesktopBridge {
    * process knows the directory; no path is passed. Resolves "" or an error
    * message. Optional like `setOverlay`. */
   openLogFolder?(): Promise<string>;
+  /** Settings -> "Speech engine runs on". Optional so a newer web build
+   * still runs inside an older desktop shell. */
+  compute?: ComputeBridge;
   /** Phone-companion bridge (see docs/phone-companion-plan.md). Optional
    * so a newer web build still runs inside an older desktop shell. */
   phone?: PhoneBridge;
+}
+
+/** Where the speech engine runs: "auto" picks NVIDIA, then AMD, then CPU. */
+export type ComputeChoice = "auto" | "cpu" | "rocm" | "cuda";
+
+export interface ComputeInfo {
+  /** The saved choice (used from the next start). */
+  choice: ComputeChoice;
+  /** What this launch actually runs on, or null if not detected yet. */
+  active: string | null;
+  /** KOTOBA_FLAVOR is set, which beats the saved choice. */
+  overridden: boolean;
+  /** The choices this platform offers (Windows: auto and cpu). */
+  choices: ComputeChoice[];
+  /** Which GPU kinds were found on this computer. */
+  hardware: { cuda: boolean; rocm: boolean };
+}
+
+export interface ComputeBridge {
+  get(): Promise<ComputeInfo>;
+  /** Saves the choice; it applies after restart(). */
+  set(choice: ComputeChoice): Promise<boolean>;
+  /** Relaunches the desktop app. */
+  restart(): Promise<boolean>;
 }
 
 export interface PhonePairing {

@@ -1,0 +1,954 @@
+[
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b0",
+    "text": "Knowledge-Infused LLM-Powered Conversational Health Agent: A Case Study for Diabetes Patients",
+    "normalized_text": "Knowledge-Infused LLM-Powered Conversational Health Agent: A Case Study for Diabetes Patients",
+    "gap_before_ms": 0,
+    "is_heading": true
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b1",
+    "text": "Mahyar Abbasian , Zhongqi Yang , Elahe Khatibi , Pengfei Zhang , Nitish Nagesh , Iman Azimi , Ramesh Jain , and Amir M. Rahmani Department of Computer Science, University of California, Irvine School of Nursing, University of California, Irvine",
+    "normalized_text": "Mahyar Abbasian , Zhongqi Yang , Elahe Khatibi , Pengfei Zhang , Nitish Nagesh , Iman Azimi , Ramesh Jain , and Amir M. Rahmani Department of Computer Science, University of California, Irvine School of Nursing, University of California, Irvine",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b2",
+    "text": "{abbasiam, zhongqy4, ekhatibi, pengfz5, nnagesh1, azimii, rcjain, a.rahmani}@uci.edu",
+    "normalized_text": "{abbasiam, zhongqyfour, ekhatibi, pengfzfive, nnageshone, azimii, rcjain, a.rahmani}@uci.edu",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b3",
+    "text": "Abstract—Effective diabetes management is crucial for maintaining health in diabetic patients. Large Language Models (LLMs) have opened new avenues for diabetes management, facilitating their efficacy.",
+    "normalized_text": "Abstract, Effective diabetes management is crucial for maintaining health in diabetic patients. Large Language Models (LLMs) have opened new avenues for diabetes management, facilitating their efficacy.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b3",
+    "text": "However, current LLM-based approaches are limited by their dependence on general sources and lack of integration with domain-specific knowledge, leading to inaccurate responses. In this paper, we propose a knowledge-infused LLMpowered conversational health agent (CHA) for diabetic patients.",
+    "normalized_text": "However, current LLM-based approaches are limited by their dependence on general sources and lack of integration with domain-specific knowledge, leading to inaccurate responses. In this paper, we propose a knowledge-infused LLMpowered conversational health agent (CHA) for diabetic patients.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b3",
+    "text": "We customize and leverage the open-source openCHA framework, enhancing our CHA with external knowledge and analytical capabilities.",
+    "normalized_text": "We customize and leverage the open-source openCHA framework, enhancing our CHA with external knowledge and analytical capabilities.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b3",
+    "text": "This integration involves two key components: 1) incorporating the American Diabetes Association dietary guidelines and the Nutritionix information and 2) deploying analytical tools that enable nutritional intake calculation and comparison with the guidelines.",
+    "normalized_text": "This integration involves two key components: one) incorporating the American Diabetes Association dietary guidelines and the Nutritionix information and two) deploying analytical tools that enable nutritional intake calculation and comparison with the guidelines.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b3",
+    "text": "We compare the proposed CHA with GPT4. Our evaluation includes 100 diabetes-related questions on daily meal choices and assessing the potential risks associated with the suggested diet.",
+    "normalized_text": "We compare the proposed CHA with GPTfour. Our evaluation includes one hundred diabetes-related questions on daily meal choices and assessing the potential risks associated with the suggested diet.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b3",
+    "text": "Our findings show that the proposed agent demonstrates superior performance in generating responses to manage essential nutrients.",
+    "normalized_text": "Our findings show that the proposed agent demonstrates superior performance in generating responses to manage essential nutrients.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-front",
+    "block_id": "b4",
+    "text": "Index Terms—LLMs, Knowledge Graph, Diabetes, Nutrition Therapy, Health Agents.",
+    "normalized_text": "Index Terms, LLMs, Knowledge Graph, Diabetes, Nutrition Therapy, Health Agents.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b5",
+    "text": "I. INTRODUCTION",
+    "normalized_text": "I. INTRODUCTION",
+    "gap_before_ms": 1000,
+    "is_heading": true
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b6",
+    "text": "Effective diabetes management plays a pivotal role in maintaining optimal health in individuals diagnosed with diabetes.",
+    "normalized_text": "Effective diabetes management plays a pivotal role in maintaining optimal health in individuals diagnosed with diabetes.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b6",
+    "text": "Given the widespread prevalence of diabetes and its significant impact on both global healthcare infrastructures and personal health outcomes, the availability and utilization of robust management strategies are essential –.",
+    "normalized_text": "Given the widespread prevalence of diabetes and its significant impact on both global healthcare infrastructures and personal health outcomes, the availability and utilization of robust management strategies are essential , .",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b6",
+    "text": "Such services require holistic approaches integrating a healthy lifestyle, nutritious diet, and physical activity assessment . Particularly, a critical aspect is dietary regulation, which plays a direct role in controlling blood glucose levels and influencing the pro-gression of the disease , .",
+    "normalized_text": "Such services require holistic approaches integrating a healthy lifestyle, nutritious diet, and physical activity assessment . Particularly, a critical aspect is dietary regulation, which plays a direct role in controlling blood glucose levels and influencing the pro-gression of the disease , .",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b6",
+    "text": "The recent surge in advanced technologies, particularly in Large Language Models (LLMs), has substantially enhanced the accessibility and efficacy of diabetes management as transformative educational and assistive tools,",
+    "normalized_text": "The recent surge in advanced technologies, particularly in Large Language Models (LLMs), has substantially enhanced the accessibility and efficacy of diabetes management as transformative educational and assistive tools,",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b6",
+    "text": "enabling patients to acquire comprehensive knowledge and bridge the gap in diabetes self-management –.",
+    "normalized_text": "enabling patients to acquire comprehensive knowledge and bridge the gap in diabetes self-management , .",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b8",
+    "text": "Recent studies have investigated the implementation of LLMs on diabetes management –. For example, evaluated the use of ChatGPT for Diabetes Self-Management and Education.",
+    "normalized_text": "Recent studies have investigated the implementation of LLMs on diabetes management , . For example, evaluated the use of ChatGPT for Diabetes Self-Management and Education.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b8",
+    "text": "They leveraged ChatGPT to answer a range of diabetes self-management questions, covering four areas: diet/exercise, glucose level education, insulin storage, and",
+    "normalized_text": "They leveraged ChatGPT to answer a range of diabetes self-management questions, covering four areas: diet/exercise, glucose level education, insulin storage, and",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b9",
+    "text": "administration. ChatGPT responded to the inquiries, showcasing a structured response style and offering guidance that is understandable to laymen.",
+    "normalized_text": "administration. ChatGPT responded to the inquiries, showcasing a structured response style and offering guidance that is understandable to laymen.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b9",
+    "text": "However, in some specific contexts, such as devising dietary plans, it still requires extra prompts to comprehensively produce guidelines for tasks like insulin administration. Additionally, Yang et al. introduced Chat- GLM to provide diabetes treatment strategies.",
+    "normalized_text": "However, in some specific contexts, such as devising dietary plans, it still requires extra prompts to comprehensively produce guidelines for tasks like insulin administration. Additionally, Yang et al. introduced Chat- GLM to provide diabetes treatment strategies.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b9",
+    "text": "The proposed model was fine-tuned through P-tuning and LoRA techniques with Electronic Health Record (EHR) of patients with diabetes. ChatGLM showed proficiency in generating treatment recommendations for most cases.",
+    "normalized_text": "The proposed model was fine-tuned through P-tuning and LoRA techniques with Electronic Health Record (EHR) of patients with diabetes. ChatGLM showed proficiency in generating treatment recommendations for most cases.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b9",
+    "text": "However, its dependency on the specific data used for fine-tuning could result in misleading outputs, potentially harmful in the absence of certain essential external diabetes knowledge.",
+    "normalized_text": "However, its dependency on the specific data used for fine-tuning could result in misleading outputs, potentially harmful in the absence of certain essential external diabetes knowledge.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b10",
+    "text": "The lack of integration with verified domain-specific knowledge underscores a significant gap in existing approaches, compromising the accuracy and reliability of their outputs.",
+    "normalized_text": "The lack of integration with verified domain-specific knowledge underscores a significant gap in existing approaches, compromising the accuracy and reliability of their outputs.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b10",
+    "text": "Unlike systems anchored in specific knowledge bases, existing LLM-based approaches fall into limitations in their reliance on general information sources rather than specialized for diabetes.",
+    "normalized_text": "Unlike systems anchored in specific knowledge bases, existing LLM-based approaches fall into limitations in their reliance on general information sources rather than specialized for diabetes.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b10",
+    "text": "For instance, ChatGPT’s foundation on a general database – rather than medically specialized and validated ones – might account for its shortcomings in grasping medical nuances.",
+    "normalized_text": "For instance, ChatGPT’s foundation on a general database ,  rather than medically specialized and validated ones ,  might account for its shortcomings in grasping medical nuances.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b10",
+    "text": "Furthermore, due to the model’s inability to validate the reliability of its information, they may cause “hallucination,” generating inaccurate responses presented persuasively and fluently. This problem could easily mislead individuals lacking prior knowledge on the topic .",
+    "normalized_text": "Furthermore, due to the model’s inability to validate the reliability of its information, they may cause “hallucination,” generating inaccurate responses presented persuasively and fluently. This problem could easily mislead individuals lacking prior knowledge on the topic .",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b11",
+    "text": "We believe that the integration of external knowledge bases with LLMs presents a robust solution to current challenges by enhancing the models’ capacity to access reliable information. To achieve this, Conversational Health Agents (CHAs)",
+    "normalized_text": "We believe that the integration of external knowledge bases with LLMs presents a robust solution to current challenges by enhancing the models’ capacity to access reliable information. To achieve this, Conversational Health Agents (CHAs)",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b12",
+    "text": "Fig. 1. An overview of openCHA framework.",
+    "normalized_text": "Fig. one. An overview of openCHA framework.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b14",
+    "text": "can play an important role . CHAs are conversational systems that provide healthcare services, such as assistance and diagnosis, leveraging agents as the decision-making core.",
+    "normalized_text": "can play an important role . CHAs are conversational systems that provide healthcare services, such as assistance and diagnosis, leveraging agents as the decision-making core.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b14",
+    "text": "openCHA , an open-source CHA framework, provides a flexible framework for implementing LLM-based diabetes management through its adept integration of diverse external sources.",
+    "normalized_text": "openCHA , an open-source CHA framework, provides a flexible framework for implementing LLM-based diabetes management through its adept integration of diverse external sources.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b14",
+    "text": "openCHA possesses the capability to integrate and infuse knowledge into chatbots, while also integrating external analytical methods for data analysis.",
+    "normalized_text": "openCHA possesses the capability to integrate and infuse knowledge into chatbots, while also integrating external analytical methods for data analysis.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b14",
+    "text": "Figure 1 shows an overview of this integration process, wherein an orchestrator – powered by an LLM-based planner and an LLM-based response generator – engages with various sources to gather the required information.",
+    "normalized_text": "Figure one shows an overview of this integration process, wherein an orchestrator ,  powered by an LLM-based planner and an LLM-based response generator ,  engages with various sources to gather the required information.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b14",
+    "text": "This collected information is then used to craft a response to the user’s query.",
+    "normalized_text": "This collected information is then used to craft a response to the user’s query.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b15",
+    "text": "This paper presents a knowledge-based diabetes management system that is implemented through the utilization of LLM-powered CHAs.",
+    "normalized_text": "This paper presents a knowledge-based diabetes management system that is implemented through the utilization of LLM-powered CHAs.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b15",
+    "text": "We customize the open-source open- CHA framework for diet assessment by integrating external knowledge – including the diet guidelines from the American Diabetes Association reports and the nutritional data from the Nutritionix knowledge base – into LLMs.",
+    "normalized_text": "We customize the open-source open- CHA framework for diet assessment by integrating external knowledge ,  including the diet guidelines from the American Diabetes Association reports and the nutritional data from the Nutritionix knowledge base ,  into LLMiss",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b15",
+    "text": "We also incorporate an analysis tool to precisely calculate the total daily nutritional intake and compare it against the guidelines. We evaluate the proposed approach with real-world diabetes-related questions focusing on daily meals in comparison to GPT4.",
+    "normalized_text": "We also incorporate an analysis tool to precisely calculate the total daily nutritional intake and compare it against the guidelines. We evaluate the proposed approach with real-world diabetes-related questions focusing on daily meals in comparison to GPTfour.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-0",
+    "block_id": "b15",
+    "text": "The evaluation is centered on the assessment of the potential risk associated with the recommended dietary options.",
+    "normalized_text": "The evaluation is centered on the assessment of the potential risk associated with the recommended dietary options.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b16",
+    "text": "II. METHOD",
+    "normalized_text": "II. METHOD",
+    "gap_before_ms": 1000,
+    "is_heading": true
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b17",
+    "text": "We develop an LLM-based CHA, designed to assess the risk associated with daily food intake according to recommended nutritional thresholds. We leverage openCHA , as a foundational framework, for our development.",
+    "normalized_text": "We develop an LLM-based CHA, designed to assess the risk associated with daily food intake according to recommended nutritional thresholds. We leverage openCHA , as a foundational framework, for our development.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b17",
+    "text": "The proposed CHA aims to interact with users with diabetes, get their daily food intake information in the form of a conversation, and use a food knowledge base as well as guidelines to answer users in a more reliable way.",
+    "normalized_text": "The proposed CHA aims to interact with users with diabetes, get their daily food intake information in the form of a conversation, and use a food knowledge base as well as guidelines to answer users in a more reliable way.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b18",
+    "text": "Our proposed CHA contains three main parts as Interface, Orchestrator, and External Sources (see Figure 2). The Interface serves as a connection point between users and our framework, facilitating interactions through text using a web chat interface and relaying user queries to the Orchestrator.",
+    "normalized_text": "Our proposed CHA contains three main parts as Interface, Orchestrator, and External Sources (see Figure two). The Interface serves as a connection point between users and our framework, facilitating interactions through text using a web chat interface and relaying user queries to the Orchestrator.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b19",
+    "text": "The Orchestrator serves as the core component of the CHA and is responsible for problem-solving, planning, executing actions, and generating appropriate responses based on user queries.",
+    "normalized_text": "The Orchestrator serves as the core component of the CHA and is responsible for problem-solving, planning, executing actions, and generating appropriate responses based on user queries.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b19",
+    "text": "It operates on the principles of the Perceptual Cycle Model and involves perceiving, transforming, and analyzing the world (i.e., input query and metadata). It interacts with external sources, acquires information, performs data integration, and extracts insights.",
+    "normalized_text": "It operates on the principles of the Perceptual Cycle Model and involves perceiving, transforming, and analyzing the world (that is, input query and metadata). It interacts with external sources, acquires information, performs data integration, and extracts insights.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b19",
+    "text": "The Orchestrator comprises four major components: 1) Task Planner: to perform decisionmaking and planning, 2) Task Executor: to enable actuation and data conversion, 3) Data Pipe: to act as a repository for acquired metadata and intermediate data, 4) and Response Generator:",
+    "normalized_text": "The Orchestrator comprises four major components: one) Task Planner: to perform decisionmaking and planning, two) Task Executor: to enable actuation and data conversion, three) Data Pipe: to act as a repository for acquired metadata and intermediate data, four) and Response Generator:",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b19",
+    "text": "to refine information and delivers conclusive re-sponses. For the Orchestrator setup, we use the OpenAI’s",
+    "normalized_text": "to refine information and delivers conclusive re-sponses. For the Orchestrator setup, we use the OpenAI’s",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b20",
+    "text": "Fig. 2. LLM-based CHA for diabetes management enabled by the openCHA",
+    "normalized_text": "Fig. two. LLM-based CHA for diabetes management enabled by the openCHA",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b21",
+    "text": "GPT-3.5-turbo model as our base LLM, and the Tree of Thought prompting technique for Planning.",
+    "normalized_text": "GPT-three point five-turbo model as our base LLM, and the Tree of Thought prompting technique for Planning.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b22",
+    "text": "External Sources are crucial for acquiring valuable information from diverse origins. Through the openCHA framework , we integrate two primary external sources to the CHA as: 1) Knowledge Base and 2) AI and Analysis Models (see Figure 2).",
+    "normalized_text": "External Sources are crucial for acquiring valuable information from diverse origins. Through the openCHA framework , we integrate two primary external sources to the CHA as: one) Knowledge Base and two) AI and Analysis Models (see Figure two).",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b23",
+    "text": "Knowledge Base: serves to fetch current healthcare information from credible sources. We developed a task focused on retrieving nutritional information from Nutritionix for various foods, enhancing the up-to-dateness of the responses.",
+    "normalized_text": "Knowledge Base: serves to fetch current healthcare information from credible sources. We developed a task focused on retrieving nutritional information from Nutritionix for various foods, enhancing the up-to-dateness of the responses.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b23",
+    "text": "This task takes a food query as input and uses the NutritioniX API to retrieve a list of foods along with their corresponding nutrient information, based on standard measurements.",
+    "normalized_text": "This task takes a food query as input and uses the NutritioniX API to retrieve a list of foods along with their corresponding nutrient information, based on standard measurements.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b23",
+    "text": "This is achieved by leveraging the API’s Natural Language for Nutrients feature, which allows for parsing of natural language requests and returning detailed nutrition information for common foods.",
+    "normalized_text": "This is achieved by leveraging the API’s Natural Language for Nutrients feature, which allows for parsing of natural language requests and returning detailed nutrition information for common foods.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b24",
+    "text": "AI and Analysis Models: provide data analysis, enabling the extraction of insights and associations. This is particularly valuable in intricate healthcare contexts where LLMs may not efficiently handle intensive computations.",
+    "normalized_text": "AI and Analysis Models: provide data analysis, enabling the extraction of insights and associations. This is particularly valuable in intricate healthcare contexts where LLMs may not efficiently handle intensive computations.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b24",
+    "text": "We develop a task focused on daily food risk assessment into the openCHA framework . This task follows established guidelines for daily nutrient intake to perform food risk assessments. The task also leverages the knowledge extracted from the NutritioniX using Knowledge Base developed task.",
+    "normalized_text": "We develop a task focused on daily food risk assessment into the openCHA framework . This task follows established guidelines for daily nutrient intake to perform food risk assessments. The task also leverages the knowledge extracted from the NutritioniX using Knowledge Base developed task.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b24",
+    "text": "This algorithm evaluates potential risks associated with food intake by comparing extracted nutritional data to recommended thresholds for diabetics, accounting for factors like carbohydrate content, sugar levels, protein amount, and dietary fiber.",
+    "normalized_text": "This algorithm evaluates potential risks associated with food intake by comparing extracted nutritional data to recommended thresholds for diabetics, accounting for factors like carbohydrate content, sugar levels, protein amount, and dietary fiber.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b25",
+    "text": "The threshold levels for the risk assessment algorithm are selected based on commonly recognized and accepted standards by medical associations for nutrient intake. According",
+    "normalized_text": "The threshold levels for the risk assessment algorithm are selected based on commonly recognized and accepted standards by medical associations for nutrient intake. According",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b27",
+    "text": "Fig. 3. A sample question and responses from the proposed CHA and GPT4. The green text indicates matching the identified risk with the ground truth, the red text indicates mismatching.",
+    "normalized_text": "Fig. three. A sample question and responses from the proposed CHA and GPTfour. The green text indicates matching the identified risk with the ground truth, the red text indicates mismatching.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b28",
+    "text": "TABLE I SAMPLE EVALUATION FOR ONE QUESTION.",
+    "normalized_text": "TABLE One SAMPLE EVALUATION FOR ONE QUESTION.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b29",
+    "text": "to an American Diabetes Association report , individuals suffering from Type 2 Diabetes should eat 20 to 35 grams (g) of fiber from raw vegetables",
+    "normalized_text": "to an American Diabetes Association report , individuals suffering from Type two Diabetes should eat twenty to thirty-five grams (g) of fiber from raw vegetables",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b29",
+    "text": "and unprocessed grains per day and limit sodium intake to 2,300 milligrams (mg) per day, both recommendations aligning with those for the general population.",
+    "normalized_text": "and unprocessed grains per day and limit sodium intake to two thousand, three hundred milligrams (mg) per day, both recommendations aligning with those for the general population.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b29",
+    "text": "Although there are no overarching recommended ranges for carbohydrate intake, based on , patients with Type 1 and type 2 diabetes in the US consumed about 45% of their total energy intake through carbohydrates.",
+    "normalized_text": "Although there are no overarching recommended ranges for carbohydrate intake, based on , patients with Type one and type two diabetes in the US consumed about forty-five percent of their total energy intake through carbohydrates.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b29",
+    "text": "While there is no concrete evidence about a certain range of protein intake aiding in glycemic control, we set protein intake to be 15-20% of total calorie intake based on ADA standards of care .",
+    "normalized_text": "While there is no concrete evidence about a certain range of protein intake aiding in glycemic control, we set protein intake to be fifteen-twenty percent of total calorie intake based on ADA standards of care .",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b29",
+    "text": "The recommended intake for fat is 20-35% of total calories according to , while saturated fat is best restricted to less than 10% of total calories .",
+    "normalized_text": "The recommended intake for fat is twenty-thirty-five percent of total calories according to , while saturated fat is best restricted to less than ten percent of total calories .",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-1",
+    "block_id": "b29",
+    "text": "Based on the American Heart Association (AHA) guidelines , we set stringent restrictions on sugar intake due to its negative impact on diabetes with a maximum of 6 teaspoons or 25g of sugar.",
+    "normalized_text": "Based on the American Heart Association (AHA) guidelines , we set stringent restrictions on sugar intake due to its negative impact on diabetes with a maximum of six teaspoons or twenty-five g of sugar.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-2",
+    "block_id": "b30",
+    "text": "III. RESULTS",
+    "normalized_text": "III. RESULTS",
+    "gap_before_ms": 1000,
+    "is_heading": true
+  },
+  {
+    "chapter_id": "ch-2",
+    "block_id": "b31",
+    "text": "In this section, we assess the effectiveness of our proposed CHA in evaluating food-related risks for individuals with diabetes. Our objective is to determine the CHA’s ability to gauge the risk associated with daily food intake when the nutritional content deviates from recommended ranges.",
+    "normalized_text": "In this section, we assess the effectiveness of our proposed CHA in evaluating food-related risks for individuals with diabetes. Our objective is to determine the CHA’s ability to gauge the risk associated with daily food intake when the nutritional content deviates from recommended ranges.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-2",
+    "block_id": "b31",
+    "text": "We compare the performance of our CHA, equipped with",
+    "normalized_text": "We compare the performance of our CHA, equipped with",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-2",
+    "block_id": "b32",
+    "text": "comprehensive food knowledge and analytical capabilities, with the OpenAI’s GPT4 model .",
+    "normalized_text": "comprehensive food knowledge and analytical capabilities, with the OpenAI’s GPTfour model .",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-2",
+    "block_id": "b33",
+    "text": "We collected 100 sample questions related to individuals inquiring about their daily meal intake. For the ground truth, we manually extract the nutritional data for each question and",
+    "normalized_text": "We collected one hundred sample questions related to individuals inquiring about their daily meal intake. For the ground truth, we manually extract the nutritional data for each question and",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-2",
+    "block_id": "b34",
+    "text": "as fat, saturated fat, protein, carbohydrates, sodium, sugars, and dietary fiber. Subsequently, we evaluate the alignment of the nutrients with established guidelines.",
+    "normalized_text": "as fat, saturated fat, protein, carbohydrates, sodium, sugars, and dietary fiber. Subsequently, we evaluate the alignment of the nutrients with established guidelines.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-2",
+    "block_id": "b34",
+    "text": "If any of these nutrients fall outside the recommended range, we categorize them as ”Risky,” while those within the range are labeled as ”Not Risky.” Ultimately, we generate a table of 100 rows and 7 columns (as our ground truth), representing Risky or Not Risky for each nutrient.",
+    "normalized_text": "If any of these nutrients fall outside the recommended range, we categorize them as ”Risky,” while those within the range are labeled as ”Not Risky.” Ultimately, we generate a table of one hundred rows and seven columns (as our ground truth), representing Risky or Not Risky for each nutrient.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-2",
+    "block_id": "b35",
+    "text": "These questions are posed to both our CHA and GPT4",
+    "normalized_text": "These questions are posed to both our CHA and GPTfour",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-2",
+    "block_id": "b36",
+    "text": "in order to compare their responses with the ground truth. Figure 3 provides an illustrative instance of a question and responses from the proposed CHA and GPT4.",
+    "normalized_text": "in order to compare their responses with the ground truth. Figure three provides an illustrative instance of a question and responses from the proposed CHA and GPTfour.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-2",
+    "block_id": "b36",
+    "text": "The green text highlights the model’s accurate identification of risk for specific nutrients based on the ground truth, while the red text indicates instances where the chatbot incorrectly assesses the risk for the corresponding nutrient.",
+    "normalized_text": "The green text highlights the model’s accurate identification of risk for specific nutrients based on the ground truth, while the red text indicates instances where the chatbot incorrectly assesses the risk for the corresponding nutrient.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-2",
+    "block_id": "b36",
+    "text": "Table I shows the ground truth values and summarizes the assessments of the two chatbots for each nutrient.",
+    "normalized_text": "Table One shows the ground truth values and summarizes the assessments of the two chatbots for each nutrient.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-2",
+    "block_id": "b37",
+    "text": "Similarly, we replicate this procedure for each set of 100 questions and then compare the quantity of correctly identified risks against the ground truth.",
+    "normalized_text": "Similarly, we replicate this procedure for each set of one hundred questions and then compare the quantity of correctly identified risks against the ground truth.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-2",
+    "block_id": "b37",
+    "text": "For GPT4, we formulate a customized prompt to instruct GPT4 to estimate the nutritional information of the mentioned foods and assess their alignment with recommended guidelines and rules.",
+    "normalized_text": "For GPTfour, we formulate a customized prompt to instruct GPTfour to estimate the nutritional information of the mentioned foods and assess their alignment with recommended guidelines and rules.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-2",
+    "block_id": "b38",
+    "text": "Table II indicates the responses to the 100 questions of both GPT4 and the proposed CHA. Our CHA outperforms GPT4 across all seven nutrients.",
+    "normalized_text": "Table Two indicates the responses to the one hundred questions of both GPTfour and the proposed CHA. Our CHA outperforms GPTfour across all seven nutrients.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-2",
+    "block_id": "b38",
+    "text": "This shows the significance of incorporating guidelines, knowledge bases (e.g., NutritioniX), and analytical tools into LLMs for health management tasks.",
+    "normalized_text": "This shows the significance of incorporating guidelines, knowledge bases (for example, NutritioniX), and analytical tools into LLMs for health management tasks.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-2",
+    "block_id": "b38",
+    "text": "It is worth noting that, in certain instances, the nutrient calculations for the proposed CHA bordered closely to the established guidelines, resulting in an increased error rate in some cases.",
+    "normalized_text": "It is worth noting that, in certain instances, the nutrient calculations for the proposed CHA bordered closely to the established guidelines, resulting in an increased error rate in some cases.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-2",
+    "block_id": "b38",
+    "text": "For instance, when manually calculated, Carbohydrate content was found to be 44%, which falls within the recommended range of less than 45%, whereas our CHA calculated it to be 45%.",
+    "normalized_text": "For instance, when manually calculated, Carbohydrate content was found to be forty-four percent, which falls within the recommended range of less than forty-five percent, whereas our CHA calculated it to be forty-five percent.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-2",
+    "block_id": "b38",
+    "text": "This might be due to minor variations in portion sizes or rounding of fractional numbers.",
+    "normalized_text": "This might be due to minor variations in portion sizes or rounding of fractional numbers.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-3",
+    "block_id": "b39",
+    "text": "IV. DISCUSSION",
+    "normalized_text": "IV. DISCUSSION",
+    "gap_before_ms": 1000,
+    "is_heading": true
+  },
+  {
+    "chapter_id": "ch-3",
+    "block_id": "b40",
+    "text": "The proposed CHA offers a significant degree of flexibility for the integration of LLMs with external health data sources, knowledge bases, and analytical tools.",
+    "normalized_text": "The proposed CHA offers a significant degree of flexibility for the integration of LLMs with external health data sources, knowledge bases, and analytical tools.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-3",
+    "block_id": "b40",
+    "text": "This flexibility provides opportunities for mitigating hallucination problems while enhancing the personalization and reliability of the CHA.",
+    "normalized_text": "This flexibility provides opportunities for mitigating hallucination problems while enhancing the personalization and reliability of the CHA.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-3",
+    "block_id": "b40",
+    "text": "For instance, it allows for the incorporation of diverse elements such as food-related knowledge graphs, personal health biomarkers, individual demographics, and food preferences into the existing CHA framework, thereby enabling more refined and tailored recommendations.",
+    "normalized_text": "For instance, it allows for the incorporation of diverse elements such as food-related knowledge graphs, personal health biomarkers, individual demographics, and food preferences into the existing CHA framework, thereby enabling more refined and tailored recommendations.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-3",
+    "block_id": "b41",
+    "text": "Additionally, this development emphasizes a strong focus on explainability. It enables users to inquire about the sequence of tasks and actions involved in generating a response.",
+    "normalized_text": "Additionally, this development emphasizes a strong focus on explainability. It enables users to inquire about the sequence of tasks and actions involved in generating a response.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-3",
+    "block_id": "b41",
+    "text": "For example, when users seek information about specific food nutrients, data sources, or risk calculation methods, our CHA can provide insights into the underlying tasks and display results (in contrast to the state-of-the-art chatbots).",
+    "normalized_text": "For example, when users seek information about specific food nutrients, data sources, or risk calculation methods, our CHA can provide insights into the underlying tasks and display results (in contrast to the state-of-the-art chatbots).",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-3",
+    "block_id": "b41",
+    "text": "This heightened level of transparency enhances the trustworthiness of the CHAs, fostering user confidence in the responses.",
+    "normalized_text": "This heightened level of transparency enhances the trustworthiness of the CHAs, fostering user confidence in the responses.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b42",
+    "text": "V. CONCLUSION",
+    "normalized_text": "V. CONCLUSION",
+    "gap_before_ms": 1000,
+    "is_heading": true
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b43",
+    "text": "In this paper, we proposed an LLM-based CHA for diabetes management enabled by knowledge-infused LLMs. To achieve this, We leveraged openCHA for our development. We developed a nutrition information retrieval task to integrate the Nutritionix knowledge base into the CHA.",
+    "normalized_text": "In this paper, we proposed an LLM-based CHA for diabetes management enabled by knowledge-infused LLMiss To achieve this, We leveraged openCHA for our development. We developed a nutrition information retrieval task to integrate the Nutritionix knowledge base into the CHA.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b43",
+    "text": "Moreover, we developed a food risk assessment tool based on the American Diabetes Association dietary guidelines. We evaluated the effectiveness of our proposed CHA, in comparison to GPT4, in food-related risks for individuals with diabetes.",
+    "normalized_text": "Moreover, we developed a food risk assessment tool based on the American Diabetes Association dietary guidelines. We evaluated the effectiveness of our proposed CHA, in comparison to GPTfour, in food-related risks for individuals with diabetes.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b43",
+    "text": "Our findings showed that the proposed CHA outperforms the generalpurpose GPT4 in responding to 100 diabetes-related queries regarding daily meal choices.",
+    "normalized_text": "Our findings showed that the proposed CHA outperforms the generalpurpose GPTfour in responding to one hundred diabetes-related queries regarding daily meal choices.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b43",
+    "text": "This advancement highlights the potential of LLM-powered conversational agents in improving the accessibility and effectiveness of diabetes management, addressing a crucial aspect of healthcare for diabetic patients.",
+    "normalized_text": "This advancement highlights the potential of LLM-powered conversational agents in improving the accessibility and effectiveness of diabetes management, addressing a crucial aspect of healthcare for diabetic patients.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b44",
+    "text": "J. U. Poulsen et al., “A diabetes management system empowering patients to reach optimised glucose control:",
+    "normalized_text": "J. U. Poulsen et al., “A diabetes management system empowering patients to reach optimised glucose control:",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b44",
+    "text": "from monitor to advisor,” in 2010 Annual International Conference of the IEEE Engineering in Medicine and Biology, pp. 5270–5271, IEEE, 2010.",
+    "normalized_text": "from monitor to advisor,” in twenty ten Annual International Conference of the IEEE Engineering in Medicine and Biology, pp. five thousand, two hundred and seventy to five thousand, two hundred and seventy-one, IEEE, twenty ten.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b45",
+    "text": "L. Mertz, “Automated insulin delivery: taking the guesswork out of diabetes management,” IEEE pulse, vol. 9, no. 1, pp. 8–9, 2018.",
+    "normalized_text": "L. Mertz, “Automated insulin delivery: taking the guesswork out of diabetes management,” IEEE pulse, vol. nine, no. one, pp. eight to nine, twenty eighteen.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b46",
+    "text": "H. A. Klein et al., “Self management of medication and diabetes: Cognitive control,” IEEE Transactions on Systems, Man, and Cybernetics-Part A: Systems and Humans, vol. 34, no. 6, pp. 718–725, 2004.",
+    "normalized_text": "H. A. Klein et al., “Self management of medication and diabetes: Cognitive control,” IEEE Transactions on Systems, Man, and Cybernetics-Part A: Systems and Humans, vol. thirty-four, no. six, pp. seven hundred and eighteen to seven hundred and twenty-five, two thousand and four.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b47",
+    "text": "G. Fico et al., “Integration of personalized healthcare pathways in an ict platform for diabetes managements: a small-scale exploratory study,” IEEE Journal of Biomedical and Health Informatics, vol. 20, no. 1, pp. 29–38, 2014.",
+    "normalized_text": "G. Fico et al., “Integration of personalized healthcare pathways in an ict platform for diabetes managements: a small-scale exploratory study,” IEEE Journal of Biomedical and Health Informatics, vol. twenty, no. one, pp. twenty-nine to thirty-eight, twenty fourteen.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b48",
+    "text": "I. Shalahuddin et al., “Blood sugar levels regulation in diabetes mellitus type 2 patients through diet management,” Jurnal Aisyah : Jurnal Ilmu Kesehatan, 2022.",
+    "normalized_text": "I. Shalahuddin et al., “Blood sugar levels regulation in diabetes mellitus type two patients through diet management,” Jurnal Aisyah : Jurnal Ilmu Kesehatan, twenty twenty-two.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b49",
+    "text": "W. Russell et al., “Nutritional management of blood glucose levels,” Annals of Nutrition and Metabolism, vol. 63, pp. 1339–1340, 2013.",
+    "normalized_text": "W. Russell et al., “Nutritional management of blood glucose levels,” Annals of Nutrition and Metabolism, vol. sixty-three, pp. one thousand, three hundred and thirty-nine to one thousand, three hundred and forty, twenty thirteen.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b50",
+    "text": "G. G. R. Sng et al., “Potential and pitfalls of chatgpt and naturallanguage artificial intelligence models for diabetes education,” Diabetes Care, vol. 46, no. 5, pp. e103–e105, 2023.",
+    "normalized_text": "G. G. R. Sng et al., “Potential and pitfalls of chatgpt and naturallanguage artificial intelligence models for diabetes education,” Diabetes Care, vol. forty-six, no. five, pp. eone hundred and three, eone hundred and five, twenty twenty-three.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b51",
+    "text": "H. Yang et al., “Exploring the potential of large language models in personalized diabetes treatment strategies,” medRxiv, pp. 2023–06, 2023.",
+    "normalized_text": "H. Yang et al., “Exploring the potential of large language models in personalized diabetes treatment strategies,” medRxiv, pp. twenty twenty-three to six, twenty twenty-three.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b52",
+    "text": "H. Sun et al., “An ai dietitian for type 2 diabetes mellitus management based on large language and image recognition models: Preclinical concept validation study,” Journal of Medical Internet Research, vol. 25, p. e51300, 2023.",
+    "normalized_text": "H. Sun et al., “An ai dietitian for type two diabetes mellitus management based on large language and image recognition models: Preclinical concept validation study,” Journal of Medical Internet Research, vol. twenty-five, p. efifty-one thousand, three hundred, twenty twenty-three.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b53",
+    "text": "X. Liu et al., “P-tuning: Prompt tuning can be comparable to fine-tuning across scales and tasks,” in Proceedings of the 60th Annual Meeting of the Association for Computational Linguistics (Volume 2: Short Papers), pp. 61–68, 2022.",
+    "normalized_text": "X. Liu et al., “P-tuning: Prompt tuning can be comparable to fine-tuning across scales and tasks,” in Proceedings of the sixtieth Annual Meeting of the Association for Computational Linguistics (Volume two: Short Papers), pp. sixty-one to sixty-eight, twenty twenty-two.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b54",
+    "text": "E. J. Hu et al., “Lora: Low-rank adaptation of large language models,” arXiv preprint arXiv:2106.09685, 2021.",
+    "normalized_text": "E. J. Hu et al., “Lora: Low-rank adaptation of large language models,” arXiv preprint arXiv:two thousand, one hundred and six point zero nine six eight five, twenty twenty-one.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b55",
+    "text": "M. Abbasian et al., “Conversational health agents: A personalized llmpowered agent framework,” arXiv preprint arXiv:2310.02374, 2023.",
+    "normalized_text": "M. Abbasian et al., “Conversational health agents: A personalized llmpowered agent framework,” arXiv preprint arXiv:two thousand, three hundred and ten point zero two three seven four, twenty twenty-three.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b56",
+    "text": "Y. Li et al., “Personal llm agents: Insights and survey about the capability, efficiency and security,” arXiv preprint arXiv:2401.05459, 2024.",
+    "normalized_text": "Y. Li et al., “Personal llm agents: Insights and survey about the capability, efficiency and security,” arXiv preprint arXiv:two thousand, four hundred and one point zero five four five nine, twenty twenty-four.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b57",
+    "text": "U. Neisser, “Perceiving, anticipating, and imagining,” in Perception and Cognition: Issues in the Foundations of Psychology, University of Minnesota Press, Minneapolis, 1978.",
+    "normalized_text": "U. Neisser, “Perceiving, anticipating, and imagining,” in Perception and Cognition: Issues in the Foundations of Psychology, University of Minnesota Press, Minneapolis, nineteen seventy-eight.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b58",
+    "text": "OpenAI, “Chatgpt: Openai’s conversational ai model.” . com/chatgpt, Accessed: January 2024.",
+    "normalized_text": "OpenAI, “Chatgpt: Openai’s conversational ai model.” . com/chatgpt, Accessed: January twenty twenty-four.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b59",
+    "text": "S. Yao et al., “Tree of thoughts: Deliberate problem solving with large language models,” arXiv preprint arXiv:2305.10601, 2023.",
+    "normalized_text": "S. Yao et al., “Tree of thoughts: Deliberate problem solving with large language models,” arXiv preprint arXiv:two thousand, three hundred and five point one zero six zero one, twenty twenty-three.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b60",
+    "text": "Syndigo Company, “Nutritionx: The world’s largest verified nutrition database.” .",
+    "normalized_text": "Syndigo Company, “Nutritionx: The world’s largest verified nutrition database.” .",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b61",
+    "text": "“5. Lifestyle Management: Standards of Medical Care in Diabetes- 2019,” Diabetes care, vol. 42, pp. S46–S60, 1 2019.",
+    "normalized_text": "“five. Lifestyle Management: Standards of Medical Care in Diabetes- twenty nineteen,” Diabetes care, vol. forty-two, pp. Sforty-six, Ssixty, one twenty nineteen.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b62",
+    "text": "A. Gray and R. J. Threlkeld, “Nutritional Recommendations for Individuals with Diabetes,” Diabetologia, vol. 54, 10 2019.",
+    "normalized_text": "A. Gray and R. J. Threlkeld, “Nutritional Recommendations for Individuals with Diabetes,” Diabetologia, vol. fifty-four, ten twenty nineteen.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b63",
+    "text": "B. E. Millen et al., “2013 American Heart Association/American College of Cardiology Guideline on Lifestyle Management to Reduce Cardiovascular Risk:",
+    "normalized_text": "B. E. Millen et al., “twenty thirteen American Heart Association/American College of Cardiology Guideline on Lifestyle Management to Reduce Cardiovascular Risk:",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b63",
+    "text": "practice opportunities for registered dietitian nutritionists,” Journal of the Academy of Nutrition and Dietetics, vol. 114, pp. 1723– 1729, 11 2014.",
+    "normalized_text": "practice opportunities for registered dietitian nutritionists,” Journal of the Academy of Nutrition and Dietetics, vol. one hundred and fourteen, pp. seventeen twenty-three,  seventeen twenty-nine, eleven twenty fourteen.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b64",
+    "text": "J. K. Snell-Bergeon et al., “Adults with type 1 diabetes eat a high fat, atherogenic diet which is associated with coronary artery calcium,” Diabetologia, vol. 52, p. 801, 5 2009.",
+    "normalized_text": "J. K. Snell-Bergeon et al., “Adults with type one diabetes eat a high fat, atherogenic diet which is associated with coronary artery calcium,” Diabetologia, vol. fifty-two, p. eight hundred and one, five two thousand and nine.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b65",
+    "text": "L. Van Horn et al., “The evidence for dietary prevention and treatment of cardiovascular disease,” Journal of the American Dietetic Association, vol. 108, pp. 287–331, 2 2008.",
+    "normalized_text": "L. Van Horn et al., “The evidence for dietary prevention and treatment of cardiovascular disease,” Journal of the American Dietetic Association, vol. one hundred and eight, pp. two hundred and eighty-seven to three hundred and thirty-one, two two thousand and eight.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b66",
+    "text": "R. K. Johnson et al., “American heart association nutrition committee of the council on nutrition, physical activity, and metabolism and the council on epidemiology and prevention.",
+    "normalized_text": "R. K. Johnson et al., “American heart association nutrition committee of the council on nutrition, physical activity, and metabolism and the council on epidemiology and prevention.",
+    "gap_before_ms": 400,
+    "is_heading": false
+  },
+  {
+    "chapter_id": "ch-5",
+    "block_id": "b66",
+    "text": "dietary sugars intake and cardiovascular health: a scientific statement from the american heart association,” 2009.",
+    "normalized_text": "dietary sugars intake and cardiovascular health: a scientific statement from the american heart association,” two thousand and nine.",
+    "gap_before_ms": 0,
+    "is_heading": false
+  }
+]

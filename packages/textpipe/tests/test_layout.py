@@ -115,7 +115,8 @@ def test_classify_drops_page_number_only_boxes():
 
 
 def _paper_title_page() -> RawDocument:
-    """A minimal stand-in for samples/paper.pdf's page 0: a copyright
+    """A minimal stand-in for a paper's page 0 (shaped like the
+    "Attention Is All You Need" PDF samples/paper.pdf used to be): a copyright
     footnote above the title, an author/email byline, then "Abstract"."""
     copyright_box = Box(
         index=0, boxclass="text", bbox=(0, 0, 400, 20), max_fontsize=None, header_level=0,

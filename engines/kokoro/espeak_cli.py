@@ -155,7 +155,10 @@ def find_espeak() -> str | None:
 def _voice_table(binary: str) -> dict[str, str]:
     """language code -> voice file id, first voice per language in
     `espeak-ng --voices` order (sorted by relevance, the order phonemizer
-    picks from too)."""
+    picks from too). MBROLA voices (`mb/...`) are skipped: they need the
+    separate MBROLA synthesizer, which the Windows eSpeak NG installer
+    lists voices for but doesn't ship -- and for Hindi they rank above
+    the real voice, so every Hindi call failed there."""
     out = subprocess.run(
         [binary, "--voices"], capture_output=True, timeout=TIMEOUT_S, check=True
     ).stdout.decode("utf-8", "replace")
@@ -163,7 +166,7 @@ def _voice_table(binary: str) -> dict[str, str]:
     for line in out.splitlines()[1:]:
         # Pty Language Age/Gender VoiceName File Other Languages
         cols = line.split()
-        if len(cols) >= 5 and cols[1] not in table:
+        if len(cols) >= 5 and cols[1] not in table and not cols[4].replace("\\", "/").startswith("mb/"):
             table[cols[1]] = cols[4]
     return table
 
@@ -269,8 +272,8 @@ class CliEspeakBackend:
 
     def _espeak(self, text: str) -> str | None:
         """Runs espeak-ng once on `text`; its raw IPA stdout, or None."""
-        # argv, no shell; `--` so text starting with '-' is never an option.
-        # A NUL can't go through argv (and means nothing to espeak).
+        # No shell, and the text is on stdin, so text starting with '-' is
+        # never an option. A NUL means nothing to espeak.
         text = text.replace("\0", " ")
         # SSML mode (-m) only so every clause can end in `<break/>`. The
         # CLI prints phonemes after espeak-ng's intonation pass, which
@@ -281,12 +284,17 @@ class CliEspeakBackend:
         # So: a break after the text, and one in place of each character
         # espeak would otherwise end a clause at (dropping that character
         # changes nothing else espeak outputs; pinned by the tests).
-        argv = [
-            self._binary, "-q", "-m", "--ipa", f"--tie={_ESPEAK_TIE}", "-v", self._voice,
-            "--", _to_ssml(text),
-        ]
+        #
+        # The text goes in on stdin as UTF-8, never in argv: on Windows a
+        # console program's argv passes through the ANSI code page, which
+        # turned every character outside it into "?" or dropped the text
+        # (Hindi came back empty). For the same reason the tie is a bare
+        # `--tie`, whose default is U+0361, not `--tie=<U+0361>`. The
+        # trailing newline matters: without it espeak-ng's stdin reader
+        # loses the last character.
+        argv = [self._binary, "-q", "-m", "--ipa", "--tie", "-v", self._voice, "--stdin"]
         try:
-            proc = subprocess.run(argv, capture_output=True, timeout=TIMEOUT_S)
+            proc = subprocess.run(argv, input=(_to_ssml(text) + "\n").encode("utf-8"), capture_output=True, timeout=TIMEOUT_S)
         except (OSError, subprocess.TimeoutExpired) as exc:
             logger.warning("%s failed on %r: %s", ESPEAK_BIN, text[:80], exc)
             return None

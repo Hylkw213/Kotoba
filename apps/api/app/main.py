@@ -80,6 +80,12 @@ async def _trash_purge_loop(app: FastAPI) -> None:
                 _log.info("trash purge: purged=%d errors=%d", result.purged, result.errors)
         except Exception:
             _log.warning("trash purge failed", exc_info=True)
+        try:
+            # Export files nothing references any more (see the docstring).
+            if removed := await export_service.sweep_orphan_exports(app.state.db):
+                _log.info("removed %d orphaned export files", removed)
+        except Exception:
+            _log.warning("orphaned export sweep failed", exc_info=True)
         await asyncio.sleep(TRASH_PURGE_INTERVAL_S)
 
 
@@ -302,7 +308,10 @@ app.add_middleware(GZipMiddleware, minimum_size=1024)
 
 # Added last so it is the outermost layer: Host/Origin checks and the
 # per-launch bearer token (ADR 0029) run before anything else sees a request.
-app.add_middleware(LocalGuardMiddleware, token=get_api_token)
+# FastAPI's own schema/doc pages sit outside /api/ but describe all of it:
+# with a token they need it too (on Windows any local program can reach the
+# api's loopback port, ADR 0037).
+app.add_middleware(LocalGuardMiddleware, token=get_api_token, also=("/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"))
 
 app.include_router(engines.router)
 app.include_router(documents.router)

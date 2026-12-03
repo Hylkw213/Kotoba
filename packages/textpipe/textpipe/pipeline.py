@@ -115,8 +115,8 @@ def _first_heading_title(raw: RawDocument) -> str:
     """The first ``title``/``section-header`` box in document reading order
     that looks like a plausible title, cleaned the same way body text is.
     Used by ``_guess_title`` when PDF metadata carries no title at all
-    (e.g. samples/paper.pdf, where the first heading box on page 0 is
-    literally "Attention Is All You Need")."""
+    (e.g. samples/paper.pdf, whose title is only its first heading box on
+    page 0)."""
     for page in raw.pages:
         for box in page.boxes:
             if box.role == "drop":

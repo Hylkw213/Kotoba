@@ -96,6 +96,12 @@ test("scaler: the CPU flavor never scales, whatever the api says", async () => {
   assert.deepEqual(events, []);
 });
 
+test("scaler: the cuda flavor scales like rocm", async () => {
+  const { scaler, events } = setup({ flavor: "cuda", desired: 2 });
+  await scaler.tick();
+  assert.deepEqual(events, ["start engine-2", "wait engine-2", "put 2"]);
+});
+
 test("scaler: an engine that never gets healthy is stopped and retried only after a back-off", async () => {
   const { scaler, events, state } = setup({ desired: 2, healthy: false });
   await scaler.tick();

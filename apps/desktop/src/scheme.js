@@ -7,14 +7,17 @@
 //                           (dev mode with a Vite server: forwarded to it, so
 //                           the page gets hot module reloading)
 //
-// The renderer never sees the token or the socket, and nothing listens on
-// a TCP port.
+// The renderer never sees the token or the socket. `socketPath` here is an
+// endpoint (src/endpoint.js): the unix socket path on Linux, so nothing
+// listens on a TCP port; a token-guarded loopback port on Windows (ADR 0037).
 "use strict";
 
 const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
 const { Readable } = require("node:stream");
+
+const { connectOpts } = require("./endpoint");
 
 const SCHEME = "kotoba";
 const APP_ORIGIN = "kotoba://app";
@@ -110,7 +113,7 @@ function proxyToSocket(request, { socketPath, token, url, httpRequest = http.req
     const headers = buildUpstreamRequest(request.headers, token);
     const hasBody = request.body && request.method !== "GET" && request.method !== "HEAD";
     if (hasBody) headers["transfer-encoding"] = "chunked";
-    const req = httpRequest({ socketPath, method: request.method, path: url.pathname + url.search, headers });
+    const req = httpRequest({ ...connectOpts(socketPath), method: request.method, path: url.pathname + url.search, headers });
     let responded = false;
     const fail = (err) => resolve(new Response(`Kotoba api unreachable: ${err.message}`, { status: 502, headers: { "content-type": "text/plain" } }));
     req.on("error", fail);
@@ -325,7 +328,7 @@ async function handleRequest(request, { socketPath, token, distDir, httpRequest,
 // Used for the startup health poll.
 function getOverSocket(socketPath, urlPath, { timeoutMs = 2000, httpRequest = http.request } = {}) {
   return new Promise((resolve, reject) => {
-    const req = httpRequest({ socketPath, method: "GET", path: urlPath, headers: { host: UPSTREAM_HOST }, timeout: timeoutMs }, (res) => {
+    const req = httpRequest({ ...connectOpts(socketPath), method: "GET", path: urlPath, headers: { host: UPSTREAM_HOST }, timeout: timeoutMs }, (res) => {
       let body = "";
       res.setEncoding("utf8");
       res.on("data", (c) => (body += c));
@@ -351,7 +354,7 @@ function requestOverSocket(socketPath, { method = "GET", path: urlPath, token, j
       headers["content-type"] = "application/json";
       headers["content-length"] = Buffer.byteLength(payload);
     }
-    const req = httpRequest({ socketPath, method, path: urlPath, headers, timeout: timeoutMs }, (res) => {
+    const req = httpRequest({ ...connectOpts(socketPath), method, path: urlPath, headers, timeout: timeoutMs }, (res) => {
       let body = "";
       res.setEncoding("utf8");
       res.on("data", (c) => (body += c));

@@ -1,0 +1,80 @@
+# 36. One book at a time, every engine on it
+
+Date: 2026-12-02
+
+## Status
+
+Accepted. Supersedes ADR 11's "every other replica claims exactly one
+queued document at a time" and the engine scaler's "one engine per queued
+book".
+
+## Context
+
+Preparing a book ran one Kokoro engine per queued book. A single book was
+always made by one engine, however much GPU was free.
+
+Measured on the maintainer's RX 7900 (gfx1100, ROCm 6.4, torch 2.9.1),
+~300-character chunks, the size the api sends:
+
+- The CPU phase (G2P, `prepare`) is ~5 ms per chunk. The GPU phase
+  (`synth_prepared`) is ~300 ms. One engine makes about **45x realtime**,
+  so a 10-hour book takes ~13 minutes.
+- The GPU is not saturated. Kokoro runs at batch 1, and MIOpen runs its
+  LSTMs one timestep at a time (~11,000 tiny GEMM launches per few chunks)
+  and its convolutions through im2col + GEMM.
+- Making one engine faster didn't help. fp16/bf16 autocast was no faster.
+  PyTorch's native LSTM instead of MIOpen's was slower, and so was turning
+  MIOpen off. `MIOPEN_FIND_MODE=NORMAL` spent 287 s searching on first use
+  and was then 5x slower.
+- Parallel processes do help. Total speed with N engines synthesizing at
+  once, measured over the same window: 1 -> 45x, 2 -> 68x, 4 -> 107x,
+  6 -> 105x realtime. Each engine peaks at ~2 GB of VRAM and uses about a
+  CPU core.
+
+## Decision
+
+The pool prepares one queued book at a time, and every engine works on it.
+
+- `claim_next_document` gives every instance that asks the top-ranked
+  queued book (not playing, not stuck on failed parts), whether or not
+  other instances already work on it. `_claimed_docs` maps a doc id to
+  the *set* of instances on it.
+- Two instances never get the same chunk. `QueueSelector.first_eligible`
+  skips any key that is in flight on *any* instance (`Scheduler._reserved`),
+  not only the caller's. It checks again after its last `await`, and the
+  caller adds the key to its own set with no `await` in between.
+- The scaler's `want` is the engines-per-book limit while a book is
+  queued, otherwise 1. The limit is `settings.parallel_prepare`, now
+  "engines per book" (NULL = no limit; at most 24). There is no fixed
+  default count: how many engines run is decided by the existing scaler,
+  which adds them while there is free VRAM above the reserve and learns
+  which size held before (`pool_history.py`). The Queue page shows how many
+  engines are running.
+- The playing book is unchanged. Replica 0 serves its priority and
+  position work, and the other instances leave it alone.
+
+## Consequences
+
+- A single book is prepared ~2.4x faster on the measured GPU when the
+  VRAM is there. When it isn't, the pool shrinks as before and the book
+  just takes longer. Live on the same machine, 4 engines made ~460 parts a
+  minute and 3 made ~435, with the GPU ~96% busy, so engines past ~4 add
+  VRAM use rather than speed there. The VRAM reserve, not a fixed count,
+  is what stops the pool growing (it settled at 4 with a 4 GB reserve).
+- Books finish in queue order instead of several advancing slowly at
+  once. Waiting books start later, but each one is ready sooner.
+- Near the end of a book, instances with nothing left to dispatch release
+  and re-claim it every `IDLE_POLL_S` until it completes. That is a few
+  seconds of idle tail per book.
+- The scaler grows one engine per `up_hold_s` (60 s) until the learned
+  size is known, so the first book after a fresh install reaches four
+  engines after ~3 minutes.
+- The setting's number now means engines, not books. A stored value keeps
+  working: it caps the pool just as before. Empty still means no limit.
+
+## Source
+
+`apps/api/app/services/scheduler/instance_loop.py` (`claim_next_document`),
+`apps/api/app/services/scheduler/queue_selection.py` (`first_eligible`),
+`apps/api/app/services/engine_scaler.py` (`_count_want`),
+`apps/web/src/components/QueueTab.tsx` (engine count)

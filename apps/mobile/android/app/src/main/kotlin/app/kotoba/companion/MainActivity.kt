@@ -16,6 +16,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.provider.OpenableColumns
+import android.view.WindowManager
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -127,6 +128,16 @@ class MainActivity : AudioServiceActivity() {
                             .isIgnoringBatteryOptimizations(packageName)
                     )
                     "requestIgnoreBatteryOptimizations" -> result.success(requestIgnoreBattery())
+                    // While reading along: the screen stays on (this window
+                    // only; Android drops it when the app is left).
+                    "keepScreenOn" -> {
+                        if (call.argument<Boolean>("on") == true) {
+                            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        } else {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        }
+                        result.success(true)
+                    }
                     else -> result.notImplemented()
                 }
             }

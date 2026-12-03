@@ -65,6 +65,18 @@ async def test_token_set_correct_header_200(client, monkeypatch):
     assert r.status_code == 200
 
 
+async def test_fastapi_schema_pages_need_the_token_too(client, monkeypatch):
+    # They sit outside /api/ but describe every endpoint (ADR 0037: on
+    # Windows any local program can reach the api's port).
+    monkeypatch.setenv("KOTOBA_API_TOKEN", TOKEN)
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        assert (await client.get(path)).status_code == 401, path
+        assert (await client.get(path, headers=AUTH)).status_code == 200, path
+    # The web app's own pages and client routes don't.
+    assert (await client.get("/")).status_code != 401
+    assert (await client.get("/docs-not-the-schema")).status_code != 401
+
+
 async def test_health_exempt_from_token(client, monkeypatch):
     monkeypatch.setenv("KOTOBA_API_TOKEN", TOKEN)
     assert (await client.get("/api/health")).status_code == 200

@@ -13,8 +13,20 @@ has to be in the `render` and `video` groups: if it isn't, Kotoba says so
 and shows the command (`sudo usermod -aG render,video $USER`, then log out
 and back in), or lets you run on the CPU instead. With no AMD GPU, Kotoba
 runs on the CPU. The default voice, Kokoro, works that way, just slower. To
-force one or the other, start it with `KOTOBA_FLAVOR=cpu` or
-`KOTOBA_FLAVOR=rocm`.
+pick one yourself, use Settings > Performance > "Speech engine runs on"
+(Automatic, NVIDIA GPU, AMD GPU or CPU; it applies after a restart, which
+the setting offers). Starting Kotoba with `KOTOBA_FLAVOR=cpu`,
+`KOTOBA_FLAVOR=rocm` or `KOTOBA_FLAVOR=cuda` overrides that setting.
+
+**NVIDIA (experimental, untested on real hardware)**: with the proprietary
+NVIDIA driver loaded (`/proc/driver/nvidia/version` exists), Kotoba uses
+the `cuda` runtime: PyTorch built for CUDA 12.8, which bundles its own CUDA
+libraries, so no CUDA toolkit install is needed, only a driver recent
+enough for CUDA 12.8. NVIDIA wins over an AMD APU in the same machine.
+Free video memory is read through NVML (`libnvidia-ml.so.1`, part of the
+driver) so the engine pool can grow; on a machine with several NVIDIA
+cards only the first is used and measured. See the README's "NVIDIA GPUs:
+untested" section.
 
 ## GPU (source/Docker stack)
 
@@ -60,10 +72,13 @@ from four things:
   is playing. Synthesis stops once that buffer is full and starts again when
   it has played down below about 5 minutes, topping it back up in one burst.
   *Full* books are in the queue and are made to the end.
-- **The engine pool** (Settings, *Preparing books*): Kotoba prepares
-  another queued book whenever there is spare video memory, and gives an
-  engine back as soon as another app needs the room. *Prepare up to* caps
-  how many it prepares at once.
+- **The engine pool** (Settings, *Preparing books*): Kotoba prepares one
+  queued book at a time and puts several engines on it while there is
+  spare video memory (ADR 36). Each engine is a separate Kokoro process
+  using ~2 GB, and four make a book about 2.4x faster than one. It gives an
+  engine back as soon as another app needs the room, and remembers which
+  size held before. The Queue page shows how many engines are running;
+  *Engines per book* can cap them (empty = no limit).
 - **The VRAM governor** (Settings, *Video memory*): keeps
   `vram_reserve_mb` free for the desktop and games, refuses to load an
   engine that would eat into it, unloads idle engines when another app

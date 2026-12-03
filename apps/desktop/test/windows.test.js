@@ -1,0 +1,361 @@
+// The Windows code paths (ADR 0037), exercised on Linux with `platform`
+// injected: loopback endpoints instead of unix sockets, the Windows data
+// dirs and venv layout, PATHEXT lookup, winget hints, taskkill.
+"use strict";
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
+const fs = require("node:fs");
+const http = require("node:http");
+const os = require("node:os");
+const path = require("node:path");
+
+const endpoint = require("../src/endpoint");
+const pathsMod = require("../src/paths");
+const runtimeMod = require("../src/runtime");
+const runMod = require("../src/run");
+const hostdeps = require("../src/hostdeps");
+const gpu = require("../src/gpu");
+const { createProcs, processSpecs } = require("../src/procs");
+const { getOverSocket } = require("../src/scheme");
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "kotoba-win-test-"));
+
+test("endpoint: socket paths, loopback ports and getters become http options", () => {
+  assert.deepEqual(endpoint.connectOpts("/r/api.sock"), { socketPath: "/r/api.sock" });
+  assert.deepEqual(endpoint.connectOpts({ host: "127.0.0.1", port: 5000 }), { host: "127.0.0.1", port: 5000 });
+  assert.deepEqual(endpoint.connectOpts(() => ({ port: 5001 })), { host: "127.0.0.1", port: 5001 });
+  assert.throws(() => endpoint.connectOpts(null));
+  assert.equal(endpoint.isTcp("/r/api.sock"), false);
+  assert.equal(endpoint.isTcp({ port: 1 }), true);
+  assert.equal(endpoint.tcpUrl({ host: "127.0.0.1", port: 8123 }), "http://127.0.0.1:8123");
+});
+
+test("endpoint: freePort returns a bindable loopback port", async () => {
+  const port = await endpoint.freePort();
+  assert.ok(Number.isInteger(port) && port > 0);
+  const srv = http.createServer((_q, r) => r.end("ok"));
+  await new Promise((res) => srv.listen(port, "127.0.0.1", res));
+  srv.close();
+});
+
+test("scheme: getOverSocket reaches a TCP endpoint with Host: kotoba", async () => {
+  let seenHost = null;
+  const srv = http.createServer((req, res) => {
+    seenHost = req.headers.host;
+    res.end("{}");
+  });
+  await new Promise((res) => srv.listen(0, "127.0.0.1", res));
+  try {
+    const r = await getOverSocket({ host: "127.0.0.1", port: srv.address().port }, "/api/health");
+    assert.equal(r.status, 200);
+    assert.equal(seenHost, "kotoba");
+  } finally {
+    srv.close();
+  }
+});
+
+test("paths: Windows keeps everything under %LOCALAPPDATA%\\Kotoba, with no sockets", () => {
+  const local = tmp();
+  const env = { LOCALAPPDATA: local };
+  const p = pathsMod.resolvePaths({ env, homeDir: "/home/u", resourcesDir: "/res", platform: "win32" });
+  const base = path.join(local, "Kotoba");
+  assert.equal(pathsMod.baseDir({ env, homeDir: "/home/u", platform: "win32" }), base);
+  assert.equal(p.dataDir, path.join(base, "data"));
+  assert.equal(p.logDir, path.join(base, "logs"));
+  assert.equal(p.socketDir, path.join(base, "run"));
+  assert.ok(fs.statSync(p.socketDir).isDirectory());
+  assert.equal(p.apiSock, null);
+  assert.equal(p.engineSock, null);
+  assert.deepEqual(p.engineSocks, []);
+  assert.equal(p.uv, path.join("/res", "bin", "uv.exe"));
+  assert.equal(pathsMod.coverCacheDir({ env, homeDir: "/home/u", platform: "win32" }), path.join(base, "cache", "covers"));
+  // No LOCALAPPDATA: the usual place under the profile.
+  assert.equal(pathsMod.baseDir({ env: {}, homeDir: "/home/u", platform: "win32" }), path.join("/home/u", "AppData", "Local", "Kotoba"));
+});
+
+test("runtime: Windows uses its own lock file and Scripts\\python.exe", () => {
+  assert.equal(runtimeMod.lockFileName("cpu", "win32"), "requirements-cpu-windows.txt");
+  assert.equal(runtimeMod.lockFileName("cpu", "linux"), "requirements-cpu.txt");
+  assert.equal(runtimeMod.venvPython("/v", "win32"), path.join("/v", "Scripts", "python.exe"));
+  const lockDir = tmp();
+  fs.writeFileSync(path.join(lockDir, "requirements-cpu-windows.txt"), "torch==2.9.1+cpu\n");
+  fs.writeFileSync(path.join(lockDir, "requirements-nodeps.txt"), "kokoro\n");
+  const rt = runtimeMod.createRuntime({ baseDir: "/rt", flavor: "cpu", lockDir, uv: "uv.exe", run: async () => ({ code: 0, out: "" }), platform: "win32" });
+  assert.equal(rt.python, path.join(rt.venvDir, "Scripts", "python.exe"));
+});
+
+test("runtime: the committed Windows lock file exists and pins CPU torch", () => {
+  const text = fs.readFileSync(path.join(__dirname, "..", "runtime", "requirements-cpu-windows.txt"), "utf8");
+  assert.match(text, /^torch==2\.9\.1\+cpu /m);
+  assert.doesNotMatch(text, /^uvloop==/m);
+});
+
+test("run.which: Windows tries each PATHEXT extension on a ;-separated PATH", async () => {
+  const a = tmp();
+  const b = tmp();
+  fs.writeFileSync(path.join(b, "ffmpeg.EXE"), "");
+  assert.equal(await runMod.which("ffmpeg", `${a};${b}`, { platform: "win32", pathExt: ".COM;.EXE" }), path.join(b, "ffmpeg.EXE"));
+  assert.equal(await runMod.which("espeak-ng", `${a};${b}`, { platform: "win32", pathExt: ".EXE" }), null);
+});
+
+test("hostdeps: Windows PATH gains the winget install dirs; elsewhere it's untouched", () => {
+  const env = { Path: "C:\\Windows", ProgramFiles: "C:\\Program Files", LOCALAPPDATA: "C:\\Users\\u\\AppData\\Local" };
+  const p = hostdeps.hostPath(env, "win32").split(";");
+  assert.equal(p[0], "C:\\Windows");
+  assert.ok(p.includes("C:\\Program Files\\eSpeak NG"));
+  assert.ok(p.includes("C:\\Program Files\\Tesseract-OCR"));
+  assert.ok(p.includes("C:\\Users\\u\\AppData\\Local\\Microsoft\\WinGet\\Links"));
+  assert.equal(hostdeps.hostPath({ PATH: "/usr/bin" }, "linux"), "/usr/bin");
+});
+
+test("hostdeps: one winget command names each missing program once, from the winget source", () => {
+  const cmd = "winget install -e --source winget --accept-package-agreements --accept-source-agreements";
+  assert.equal(hostdeps.windowsInstallCommand(["ffmpeg"]), `${cmd} Gyan.FFmpeg`);
+  const both = hostdeps.windowsInstallCommand(["espeak-ng", "tesseract", "tesseract-eng"]);
+  assert.equal(both, `${cmd} eSpeak-NG.eSpeak-NG UB-Mannheim.TesseractOCR`);
+  // No ";" (PowerShell only): the line must also work pasted into cmd.exe.
+  assert.ok(!both.includes(";"));
+});
+
+test("hostdeps: the tesseract language check runs the binary which() found", async () => {
+  const ran = [];
+  const out = await hostdeps.missing({
+    which: async (n) => `C:\\Program Files\\Tesseract-OCR\\${n}.exe`,
+    run: async (cmd, args) => {
+      ran.push(cmd);
+      return { code: 0, out: "List of available languages:\neng\nosd\n" };
+    },
+  });
+  assert.deepEqual(out, []);
+  assert.deepEqual(ran, ["C:\\Program Files\\Tesseract-OCR\\tesseract.exe"]);
+});
+
+test("gpu: Windows runs on the CPU", () => {
+  assert.deepEqual(gpu.detectHost({ platform: "win32", env: {} }), { flavor: "cpu" });
+});
+
+test("procs: TCP endpoints -- uvicorn on a loopback port, the api given the engine's URL", () => {
+  const [engine, api] = processSpecs({
+    python: "C:\\rt\\Scripts\\python.exe",
+    apiSock: { host: "127.0.0.1", port: 50001 },
+    engineSock: { host: "127.0.0.1", port: 50002 },
+    pythonPath: "/src",
+    flavor: "cpu",
+    dataDir: "/d",
+    modelsDir: "/m",
+    staticDir: "/s",
+    homeDir: "/h",
+    token: "tok",
+  });
+  assert.equal(engine.env.ENGINE_HOST, "127.0.0.1");
+  assert.equal(engine.env.ENGINE_PORT, "50002");
+  assert.equal(engine.env.ENGINE_UDS, undefined);
+  assert.equal(engine.env.ENGINE_TOKEN, "tok");
+  assert.deepEqual(api.args, ["-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "50001"]);
+  assert.equal(api.env.ENGINE_URL_KOKORO, "http://127.0.0.1:50002");
+  assert.equal(api.env.ENGINE_UDS, undefined);
+  assert.equal(api.env.ENGINE_UDS_KOKORO, undefined);
+  assert.equal(api.env.KOTOBA_API_TOKEN, "tok");
+});
+
+test("procs: port 0 -- each process binds its own port; the api waits for the engine's", () => {
+  const apiSock = { host: "127.0.0.1", port: 0 };
+  const engineSock = { host: "127.0.0.1", port: 0 };
+  const [engine, api] = processSpecs({ python: "py.exe", apiSock, engineSock, pythonPath: "/src", flavor: "cpu", dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h", token: "tok" });
+  assert.equal(engine.env.ENGINE_PORT, "0");
+  assert.equal(engine.endpoint, engineSock);
+  assert.deepEqual(api.args, ["-m", "app.serve", "--host", "127.0.0.1"]);
+  assert.equal(api.endpoint, apiSock);
+  assert.equal(api.waitFor, "engine");
+  engineSock.port = 51234; // what procs does once the engine reports it
+  assert.equal(api.env.ENGINE_URL_KOKORO(), "http://127.0.0.1:51234");
+  // uvicorn --reload (dev) can't bind port 0 itself: a fixed port, uvicorn's CLI.
+  const [, devApi] = processSpecs({ python: "py.exe", apiSock: { host: "127.0.0.1", port: 50001 }, engineSock: { host: "127.0.0.1", port: 0 }, pythonPath: "/src", flavor: "cpu", dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h", reload: { apiDirs: ["/a"] } });
+  assert.deepEqual(devApi.args.slice(0, 7), ["-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "50001"]);
+});
+
+function windowsProcs({ apiSock, engineSock }) {
+  const dir = tmp();
+  const children = [];
+  const specs = processSpecs({ python: "py.exe", apiSock, engineSock, pythonPath: "/src", flavor: "cpu", dataDir: "/d", modelsDir: "/m", staticDir: "/s", homeDir: "/h", token: "tok" });
+  let pid = 5000;
+  const procs = createProcs({
+    specs,
+    platform: "win32",
+    venvDir: "C:\\rt\\venv-cpu-x",
+    logDir: path.join(dir, "logs"),
+    pidFile: path.join(dir, "pids.json"),
+    spawn: (cmd, args, opts) => {
+      const c = fakeChild(pid++);
+      children.push({ child: c, args, opts });
+      return c;
+    },
+    killTree: (p) => {
+      const hit = children.find((c) => c.child.pid === p);
+      if (hit) setImmediate(() => hit.child.exit(1));
+    },
+    apiSock,
+    engineSock,
+    healthGet: async () => ({ status: 503 }),
+  });
+  return { procs, children };
+}
+
+test("procs: the api starts once the engine reports its port, with that port as ENGINE_URL", async () => {
+  const apiSock = { host: "127.0.0.1", port: 0 };
+  const engineSock = { host: "127.0.0.1", port: 0 };
+  const { procs, children } = windowsProcs({ apiSock, engineSock });
+  const started = procs.up();
+  assert.equal(children.length, 1, "only the engine until it has a port");
+  // Output before the marker, and the marker split across two chunks.
+  children[0].child.stdout.emit("data", Buffer.from("INFO: loading\nKOTOBA_LISTEN"));
+  children[0].child.stdout.emit("data", Buffer.from("ING port=50123\r\n"));
+  assert.equal(await started, true);
+  assert.equal(engineSock.port, 50123);
+  assert.equal(children.length, 2);
+  assert.equal(children[1].opts.env.ENGINE_URL_KOKORO, "http://127.0.0.1:50123");
+  assert.equal(typeof children[1].opts.env.ENGINE_URL_KOKORO, "string");
+  children[1].child.stdout.emit("data", Buffer.from("KOTOBA_LISTENING port=50124\n"));
+  assert.equal(apiSock.port, 50124);
+  assert.equal(await procs.waitPort("api"), 50124);
+  // A later look-alike line (e.g. in a log) changes nothing.
+  children[1].child.stdout.emit("data", Buffer.from("KOTOBA_LISTENING port=1\n"));
+  assert.equal(apiSock.port, 50124);
+  await procs.down(1000, 1000);
+});
+
+test("procs: an engine that exits without a port means no api, and up() says so", async () => {
+  const { procs, children } = windowsProcs({ apiSock: { host: "127.0.0.1", port: 0 }, engineSock: { host: "127.0.0.1", port: 0 } });
+  const started = procs.up();
+  children[0].child.exit(1);
+  assert.equal(await started, false);
+  assert.equal(children.length, 1);
+  assert.equal(await procs.waitHealthy(50, 10), false);
+});
+
+test("procs: down() while waiting for the engine's port starts nothing more", async () => {
+  const { procs, children } = windowsProcs({ apiSock: { host: "127.0.0.1", port: 0 }, engineSock: { host: "127.0.0.1", port: 0 } });
+  const started = procs.up();
+  await procs.down(1000, 1000);
+  assert.equal(await started, false);
+  assert.equal(children.length, 1);
+});
+
+function fakeChild(pid) {
+  const c = new EventEmitter();
+  c.pid = pid;
+  c.stdout = new EventEmitter();
+  c.stderr = new EventEmitter();
+  c.exit = (code, signal = null) => {
+    c.emit("exit", code, signal);
+    c.emit("close", code, signal);
+  };
+  return c;
+}
+
+test("procs: Windows spawns undetached with hidden windows and stops trees with taskkill", async () => {
+  const dir = tmp();
+  const children = [];
+  const treeKills = [];
+  const specs = processSpecs({
+    python: "py.exe",
+    apiSock: { host: "127.0.0.1", port: 50001 },
+    engineSock: { host: "127.0.0.1", port: 50002 },
+    pythonPath: "/src",
+    flavor: "cpu",
+    dataDir: "/d",
+    modelsDir: "/m",
+    staticDir: "/s",
+    homeDir: "/h",
+  });
+  let pid = 4000;
+  const procs = createProcs({
+    specs,
+    platform: "win32",
+    venvDir: "C:\\rt\\venv-cpu-x",
+    logDir: path.join(dir, "logs"),
+    pidFile: path.join(dir, "pids.json"),
+    spawn: (cmd, args, opts) => {
+      const c = fakeChild(pid++);
+      children.push({ child: c, opts });
+      return c;
+    },
+    kill: () => assert.fail("no POSIX signals on Windows"),
+    killTree: (p) => {
+      treeKills.push(p);
+      const hit = children.find((c) => c.child.pid === p);
+      setImmediate(() => hit.child.exit(1));
+    },
+    apiSock: { host: "127.0.0.1", port: 50001 },
+    engineSock: { host: "127.0.0.1", port: 50002 },
+    healthGet: async () => ({ status: 503 }),
+  });
+  procs.up();
+  assert.equal(children.length, 2);
+  for (const { opts } of children) {
+    assert.equal(opts.detached, false);
+    assert.equal(opts.windowsHide, true);
+  }
+  await procs.down(1000, 1000);
+  assert.deepEqual(treeKills.sort(), [4000, 4001]);
+});
+
+test("procs: Windows killStale taskkills a recorded pid still running our venv's python", async () => {
+  const dir = tmp();
+  const pidFile = path.join(dir, "pids.json");
+  fs.writeFileSync(pidFile, JSON.stringify({ engine: 77, api: 78 }));
+  const treeKills = [];
+  const procs = createProcs({
+    specs: [],
+    platform: "win32",
+    venvDir: "C:\\rt\\venv-cpu-x",
+    logDir: dir,
+    pidFile,
+    spawn: () => assert.fail("no spawn"),
+    killTree: (p) => treeKills.push(p),
+    readCmdline: (p) => (p === 77 ? "C:\\rt\\venv-cpu-x\\Scripts\\python.exe -m common.run" : "C:\\other.exe"),
+    isAlive: () => false,
+    apiSock: { port: 1 },
+    engineSock: { port: 2 },
+  });
+  assert.equal(await procs.killStale(), 1);
+  assert.deepEqual(treeKills, [77]);
+  assert.equal(fs.existsSync(pidFile), false);
+});
+
+test("hostdeps: registry PATH values are parsed and %VARS% expanded", () => {
+  const out = "\r\nHKEY_CURRENT_USER\\Environment\r\n    Path    REG_EXPAND_SZ    %USERPROFILE%\\AppData\\Local\\Microsoft\\WindowsApps;C:\\ff\\bin\r\n\r\n";
+  assert.equal(hostdeps.parseRegPath(out, { UserProfile: "C:\\Users\\u" }), "C:\\Users\\u\\AppData\\Local\\Microsoft\\WindowsApps;C:\\ff\\bin");
+  assert.equal(hostdeps.parseRegPath("ERROR: not found", {}), "");
+  assert.equal(hostdeps.parseRegPath("    Path    REG_SZ    %NOPE%\\x", {}), "%NOPE%\\x");
+});
+
+test("hostdeps: registryPath joins machine then user PATH; hostPath puts it before the tool dirs", async () => {
+  const calls = [];
+  const reg = await hostdeps.registryPath({
+    env: {},
+    run: async (cmd, args) => {
+      calls.push([cmd, args[1]]);
+      return args[1].startsWith("HKLM") ? { code: 0, out: "    Path    REG_EXPAND_SZ    C:\\Windows" } : { code: 0, out: "    Path    REG_SZ    C:\\ff\\bin" };
+    },
+  });
+  assert.equal(reg, "C:\\Windows;C:\\ff\\bin");
+  assert.deepEqual(calls.map((c) => c[0]), ["reg", "reg"]);
+  const p = hostdeps.hostPath({ Path: "C:\\old" }, "win32", reg).split(";");
+  assert.deepEqual(p.slice(0, 3), ["C:\\old", "C:\\Windows", "C:\\ff\\bin"]);
+});
+
+test("paths: Windows keeps phone keys out of roaming %APPDATA%, moving old ones once", () => {
+  const root = tmp();
+  const userData = path.join(root, "Roaming", "Kotoba");
+  const env = { LOCALAPPDATA: path.join(root, "Local") };
+  fs.mkdirSync(path.join(userData, "phone"), { recursive: true });
+  fs.writeFileSync(path.join(userData, "phone", "identity.json"), "{}");
+  const parent = pathsMod.phoneParentDir({ userDataDir: userData, env, homeDir: root, platform: "win32" });
+  assert.equal(parent, path.join(root, "Local", "Kotoba"));
+  assert.equal(fs.readFileSync(path.join(parent, "phone", "identity.json"), "utf8"), "{}");
+  assert.equal(fs.existsSync(path.join(userData, "phone")), false);
+  // Linux: Electron's userData, untouched.
+  assert.equal(pathsMod.phoneParentDir({ userDataDir: userData, env, homeDir: root, platform: "linux" }), userData);
+});

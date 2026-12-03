@@ -86,7 +86,9 @@ def test_paper_pdf_title_comes_from_first_heading_box():
     is opened here via its real samples/ path, but _guess_title must not
     rely on that path at all -- see the empty-fallback test above)."""
     document_text, _ = run_sample("paper.pdf")
-    assert document_text.title == "Attention Is All You Need"
+    assert document_text.title == (
+        "Knowledge-Infused LLM-Powered Conversational Health Agent: A Case Study for Diabetes Patients"
+    )
 
 
 def test_assign_chapters_does_not_stall_on_a_seed_whose_box_was_passed():

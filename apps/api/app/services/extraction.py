@@ -108,7 +108,7 @@ import uuid
 from concurrent.futures import ProcessPoolExecutor
 import threading
 from multiprocessing.managers import SyncManager
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import aiosqlite
@@ -682,7 +682,7 @@ async def backfill_titles(db: aiosqlite.Connection, docs_dir: Path) -> int:
     updated = 0
     for row in rows:
         doc_id, title, filename = row["id"], row["title"], row["filename"]
-        stem = Path(filename).stem or "Untitled"
+        stem = filename_name(filename).stem or "Untitled"
         if title == "source" and stem != "source":
             # Repair the on-disk-stem bug: `_guess_title` used to fall back
             # to `Path(pdf_path).stem`, and the API always ran it on the
@@ -824,6 +824,14 @@ async def backfill_normalization_fixes(db: aiosqlite.Connection, docs_dir: Path)
 
 # Kept for callers/tests that used the old name.
 backfill_apostrophes = backfill_normalization_fixes
+
+
+def filename_name(filename: str) -> PurePosixPath:
+    """An uploaded file's name as a path with no directory or drive: the
+    part after the last `/` or `\\`, read the same way on every OS. A
+    `Path(filename)` on Windows would read `a:b.pdf` as drive `a:` plus
+    `b.pdf` (titling the book "b")."""
+    return PurePosixPath(filename.replace("\\", "/").rsplit("/", 1)[-1])
 
 
 def delete_doc_dir(doc_dir: Path) -> None:
