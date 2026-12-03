@@ -4,20 +4,26 @@
 // PDFs). The deb/pacman/AUR packages depend on them; the AppImage and
 // tar.gz can't declare dependencies, so the app checks at startup and
 // refuses to start without them (ADR 0028) -- each one breaks a core path.
-// On Windows (ADR 0037) the user installs them with winget; two of those
-// installers (eSpeak NG's, UB Mannheim's tesseract) don't add themselves
-// to PATH, so hostPath() adds their install dirs for the lookup and for the
-// api/engine processes. Pure apart from the injected `which`/`run`, so it's
-// testable under plain `node --test`.
+// On Windows (ADR 0037) the installer ships all three
+// (scripts/fetch-windows-tools.sh -> resources/tools; bundledTools() below),
+// and hostPath() puts them first. A build without them (dev mode) falls
+// back to the user's own, installed with winget; two of those installers
+// (eSpeak NG's, UB Mannheim's tesseract) don't add themselves to PATH, so
+// hostPath() also adds their install dirs for the lookup and for the
+// api/engine processes. Pure apart from the injected `which`/`run`/`exists`,
+// so it's testable under plain `node --test`.
 "use strict";
 
+const fs = require("node:fs");
 const path = require("node:path");
 
 const PROGRAMS = ["ffmpeg", "espeak-ng", "tesseract"];
 
 // Names of what's missing, in PROGRAMS order. "tesseract-eng" means
 // tesseract is installed but without its English language data.
-async function missing({ which, run }) {
+// `env`: extra variables for the tesseract check (bundledTools().env, so the
+// bundled tesseract is asked about its own tessdata).
+async function missing({ which, run, env }) {
   const out = [];
   for (const name of PROGRAMS) {
     if (!(await which(name))) out.push(name);
@@ -25,7 +31,7 @@ async function missing({ which, run }) {
   if (!out.includes("tesseract")) {
     // The path which() found, not the bare name: on Windows that may be in
     // an install dir only hostPath() knows about.
-    const { code, out: langs } = await run(await which("tesseract"), ["--list-langs"]);
+    const { code, out: langs } = await run(await which("tesseract"), ["--list-langs"], env ? { env } : undefined);
     if (code !== 0 || !/^eng$/m.test(langs)) out.push("tesseract-eng");
   }
   return out;
@@ -77,13 +83,33 @@ function windowsToolDirs(env) {
   ];
 }
 
-// PATH for the dependency check and the child processes: the app's own
-// PATH, plus (Windows) `registryPath` (see registryPath below) and the
-// install dirs above. Unchanged elsewhere.
-function hostPath(env, platform = process.platform, registryPath = "") {
+// The programs the Windows installer ships, in <resourcesDir>/tools
+// (scripts/fetch-windows-tools.sh): `dirs` go first on PATH, `env` goes
+// into the api/engine environment -- espeak-ng finds its data through
+// ESPEAK_DATA_PATH (the folder holding espeak-ng-data; otherwise it asks the
+// registry for an installed eSpeak NG), tesseract through TESSDATA_PREFIX
+// (the tessdata folder itself). Setting both also keeps a user's own
+// install of either from pointing ours at its (other version's) data.
+// null off Windows and for a build without the tools (dev mode).
+function bundledTools(resourcesDir, { platform = process.platform, exists = fs.existsSync } = {}) {
+  if (platform !== "win32" || !resourcesDir) return null;
+  const root = path.win32.join(resourcesDir, "tools");
+  if (!exists(path.win32.join(root, "ffmpeg", "ffmpeg.exe"))) return null;
+  const dir = (...p) => path.win32.join(root, ...p);
+  return {
+    dirs: [dir("ffmpeg"), dir("espeak-ng"), dir("tesseract")],
+    env: { ESPEAK_DATA_PATH: dir("espeak-ng"), TESSDATA_PREFIX: dir("tesseract", "tessdata") },
+  };
+}
+
+// PATH for the dependency check and the child processes: (Windows) the
+// bundled tools' dirs first, so they win over anything the user has
+// installed, then the app's own PATH, `registryPath` (see registryPath
+// below) and the winget install dirs above. Unchanged elsewhere.
+function hostPath(env, platform = process.platform, registryPath = "", bundledDirs = []) {
   const own = env.PATH || env.Path || "";
   if (platform !== "win32") return own;
-  return [own, registryPath, ...windowsToolDirs(env)].filter(Boolean).join(";");
+  return [...bundledDirs, own, registryPath, ...windowsToolDirs(env)].filter(Boolean).join(";");
 }
 
 const REG_PATH_KEYS = ["HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment", "HKCU\\Environment"];
@@ -129,4 +155,4 @@ function windowsInstallCommand(names) {
   return `winget install -e --source winget --accept-package-agreements --accept-source-agreements ${ids.join(" ")}`;
 }
 
-module.exports = { PROGRAMS, missing, parseOsRelease, installCommand, windowsInstallCommand, windowsToolDirs, hostPath, parseRegPath, registryPath };
+module.exports = { PROGRAMS, missing, parseOsRelease, installCommand, windowsInstallCommand, windowsToolDirs, bundledTools, hostPath, parseRegPath, registryPath };

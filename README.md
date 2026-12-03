@@ -111,14 +111,9 @@ and .deb too.
 
 - **The installer isn't code-signed yet**, so Windows SmartScreen says it
   "protected your PC": click **More info**, then **Run anyway**.
-- **Prerequisites** (ffmpeg, espeak-ng, tesseract) aren't bundled yet. On
-  first launch, if any are missing, the window shows one `winget` command
-  with a **Copy** button: paste it into PowerShell or Command Prompt, let
-  the installers finish, then click **Retry**. The whole set is:
-
-  ```bat
-  winget install -e --source winget --accept-package-agreements --accept-source-agreements Gyan.FFmpeg eSpeak-NG.eSpeak-NG UB-Mannheim.TesseractOCR
-  ```
+- **Nothing else to install**: the programs Kotoba uses (ffmpeg, espeak-ng,
+  tesseract with English data) come with the installer. They're only used
+  by Kotoba and don't change anything else on your system.
 
 - It runs on the **CPU only**; no GPU support on Windows yet. Preparing a
   book is slower than on a Linux machine with a GPU, but playback can start

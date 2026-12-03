@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Puts the programs Kotoba runs as subprocesses -- ffmpeg, espeak-ng and
+# tesseract with English data -- into <out>, for the Windows installer, so
+# Windows users don't have to install them with winget (ADR 0037):
+#
+#   <out>/ffmpeg/      ffmpeg.exe, ffprobe.exe + their DLLs (LGPL build)
+#   <out>/espeak-ng/   espeak-ng.exe, libespeak-ng.dll, espeak-ng-data/
+#   <out>/tesseract/   tesseract.exe + the DLLs it needs, tessdata/ (eng)
+#   <out>/README.txt   versions, sources and licenses
+#
+#   ./scripts/fetch-windows-tools.sh <out>
+#
+# Run by assemble-desktop-resources.sh --windows. The app puts these
+# folders first on the api/engine PATH and sets ESPEAK_DATA_PATH and
+# TESSDATA_PREFIX (apps/desktop/src/hostdeps.js, bundledTools).
+#
+# Every download is pinned by URL and sha256 and cached in
+# ${XDG_CACHE_HOME:-~/.cache}/kotoba-build/. Needs msiextract (msitools),
+# 7z (7zip / p7zip-full: it unpacks the tesseract NSIS installer), unzip
+# and uv (for scripts/pe-dll-closure.py).
+#
+# Bumping a version: change the URL and sha256 together (sha256sum of the
+# downloaded file). ffmpeg comes from BtbN's builds; pick a month-end
+# `autobuild-YYYY-MM-DD-*` release -- BtbN deletes the daily ones after a
+# few weeks but keeps the month-end ones for about two years.
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# ffmpeg 8.1, LGPL shared build (libopus, libmp3lame, native aac: what the
+# api's encoders use). LGPL, not GPL: see THIRD_PARTY_NOTICES.md.
+FFMPEG_URL="https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-shared-8.1.zip"
+FFMPEG_SHA256=ee25bbe9f737686b2184ff119cada3f3db3371e73d9a5839c63feaee84537d4e
+# espeak-ng 1.52.0, the version Linux gets (engines/kokoro/espeak_cli.py).
+ESPEAK_URL="https://github.com/espeak-ng/espeak-ng/releases/download/1.52.0/espeak-ng.msi"
+ESPEAK_SHA256=7f673c709ea5dd579d3b5ebb98688cc575328a6ab7438d2bc405b88cedaeafb9
+# tesseract 5.4.0, UB Mannheim's Windows build (the one winget installs).
+TESSERACT_URL="https://github.com/UB-Mannheim/tesseract/releases/download/v5.4.0.20240606/tesseract-ocr-w64-setup-5.4.0.20240606.exe"
+TESSERACT_SHA256=c885fff6998e0608ba4bb8ab51436e1c6775c2bafc2559a19b423e18678b60c9
+
+OUT="${1:?usage: $0 <out dir>}"
+CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/kotoba-build"
+
+SEVENZ="$(command -v 7z || command -v 7zz || true)"
+for tool in msiextract unzip uv; do
+    command -v "$tool" >/dev/null || { echo "FAIL: $tool isn't installed (Arch: pacman -S msitools 7zip unzip; Debian/Ubuntu: apt install msitools p7zip-full unzip)" >&2; exit 1; }
+done
+[ -n "$SEVENZ" ] || { echo "FAIL: 7z isn't installed (Arch: pacman -S 7zip; Debian/Ubuntu: apt install p7zip-full)" >&2; exit 1; }
+
+# fetch <url> <sha256> -> prints the cached file's path. A cached file
+# with the wrong checksum is downloaded again; a fresh download with the
+# wrong checksum is an error.
+fetch() {
+    local url="$1" sum="$2" file
+    file="$CACHE/$(basename "$url")"
+    mkdir -p "$CACHE"
+    if ! { [ -f "$file" ] && echo "$sum  $file" | sha256sum -c --quiet - >/dev/null 2>&1; }; then
+        echo "    downloading $(basename "$url")" >&2
+        curl -fsSL "$url" -o "$file.part"
+        echo "$sum  $file.part" | sha256sum -c --quiet - || { echo "FAIL: checksum mismatch for $url" >&2; exit 1; }
+        mv "$file.part" "$file"
+    fi
+    echo "$file"
+}
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+rm -rf "$OUT"
+mkdir -p "$OUT/ffmpeg" "$OUT/espeak-ng" "$OUT/tesseract/tessdata"
+
+echo "==> ffmpeg"
+zip="$(fetch "$FFMPEG_URL" "$FFMPEG_SHA256")"
+unzip -q "$zip" -d "$tmp/ffmpeg"
+bin="$(echo "$tmp"/ffmpeg/*/bin)"
+# Not ffplay.exe (a player; 19 MB). Every DLL in bin/ is ffmpeg's own.
+cp "$bin/ffmpeg.exe" "$bin/ffprobe.exe" "$bin"/*.dll "$OUT/ffmpeg/"
+cp "$tmp"/ffmpeg/*/LICENSE.txt "$OUT/ffmpeg/LICENSE.txt"
+
+echo "==> espeak-ng"
+msi="$(fetch "$ESPEAK_URL" "$ESPEAK_SHA256")"
+msiextract -C "$tmp/espeak" "$msi" >/dev/null
+src="$tmp/espeak/eSpeak NG"
+cp "$src/espeak-ng.exe" "$src/libespeak-ng.dll" "$OUT/espeak-ng/"
+cp -r "$src/espeak-ng-data" "$OUT/espeak-ng/"
+
+echo "==> tesseract"
+exe="$(fetch "$TESSERACT_URL" "$TESSERACT_SHA256")"
+"$SEVENZ" x -y -o"$tmp/tess" "$exe" >/dev/null
+# Only tesseract.exe and what it loads: the installer also ships the
+# training tools and a GTK/pango stack for them (~240 MB in all).
+cp "$tmp/tess/tesseract.exe" "$OUT/tesseract/"
+uv run -q --python 3.12 --with pefile==2024.8.26 python -I "$REPO_ROOT/scripts/pe-dll-closure.py" "$tmp/tess" tesseract.exe |
+    while read -r dll; do cp "$tmp/tess/$dll" "$OUT/tesseract/"; done
+[ -f "$OUT/tesseract/libtesseract-5.dll" ] || { echo "FAIL: tesseract's DLLs weren't found (did the installer layout change?)" >&2; exit 1; }
+# English only (what textpipe's OCR asks for), plus the configs `tsv`
+# output needs. Not osd.traineddata (orientation detection; unused).
+cp "$tmp/tess/tessdata/eng.traineddata" "$OUT/tesseract/tessdata/"
+cp -r "$tmp/tess/tessdata/configs" "$tmp/tess/tessdata/tessconfigs" "$OUT/tesseract/tessdata/"
+cp "$tmp/tess/doc/LICENSE" "$OUT/tesseract/LICENSE.txt"
+
+cat > "$OUT/README.txt" <<EOF
+Programs Kotoba runs as separate processes on Windows. Each is an
+unmodified upstream build, invoked only as a command-line program; see
+THIRD_PARTY_NOTICES.md (next to Kotoba.exe's resources) for licenses and
+where to get their source code.
+
+ffmpeg     $(basename "$FFMPEG_URL")
+           $FFMPEG_URL
+           LGPL-2.1-or-later (ffmpeg/LICENSE.txt); source: https://git.ffmpeg.org/ffmpeg.git
+           and https://github.com/BtbN/FFmpeg-Builds (build scripts)
+espeak-ng  1.52.0, $ESPEAK_URL
+           GPL-3.0-or-later; source: https://github.com/espeak-ng/espeak-ng/archive/refs/tags/1.52.0.tar.gz
+tesseract  5.4.0.20240606, $TESSERACT_URL
+           Apache-2.0 (tesseract/LICENSE.txt); source: https://github.com/tesseract-ocr/tesseract
+           (Windows build: https://github.com/UB-Mannheim/tesseract)
+EOF
+
+echo "==> windows tools in $OUT ($(du -sh "$OUT" | cut -f1))"

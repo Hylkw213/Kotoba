@@ -150,8 +150,9 @@ pacman:
 
 # Windows (ADR 0037): a per-user NSIS installer -- no admin prompt, installs
 # under %LOCALAPPDATA%\Programs, Start menu + desktop shortcut. The host
-# programs (ffmpeg, espeak-ng, tesseract) aren't bundled yet: the app checks
-# for them at startup and shows the winget command (src/hostdeps.js).
+# programs (ffmpeg, espeak-ng, tesseract) are bundled in resources/tools
+# (assemble-desktop-resources.sh --windows -> scripts/fetch-windows-tools.sh);
+# a build without them falls back to the winget hint (src/hostdeps.js).
 win:
   target:
     - target: nsis

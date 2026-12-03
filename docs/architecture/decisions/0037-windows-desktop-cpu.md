@@ -49,12 +49,21 @@ a Windows build is mostly a matter of the places where it assumed Linux:
 - **Paths.** Everything under `%LOCALAPPDATA%\Kotoba` (data, models,
   runtime, logs, cover cache): per-user, not roaming. The venv's python is
   `Scripts\python.exe`, uv is `bin\uv.exe`.
-- **Host programs.** Not bundled yet. The app checks for them at start and
-  shows one `winget install` command for the missing programs (Gyan.FFmpeg,
-  eSpeak-NG.eSpeak-NG, UB-Mannheim.TesseractOCR), which works in PowerShell
-  and Command Prompt alike. Two of those installers
-  don't touch PATH, so the app adds their install dirs to the PATH it
-  searches and hands to the api and engine.
+- **Host programs.** Bundled (since 2026-12-03): the installer ships
+  unmodified upstream Windows builds of ffmpeg (BtbN's LGPL build),
+  espeak-ng 1.52.0 and tesseract 5.4.0 with English data in
+  `resources\resources\tools`, pinned by URL and checksum in
+  `scripts/fetch-windows-tools.sh` (which also leaves out tesseract's
+  training tools and their DLLs). The app puts those folders first on the
+  PATH it searches and hands to the api and engine, and sets
+  `ESPEAK_DATA_PATH` and `TESSDATA_PREFIX` to their data
+  (`src/hostdeps.js`, `bundledTools`). They run as separate programs, as on
+  Linux, so their licenses don't reach Kotoba's (THIRD_PARTY_NOTICES.md).
+  A build without them (dev mode) falls back to the user's own: the app
+  checks at start and shows one `winget install` command for the missing
+  programs (Gyan.FFmpeg, eSpeak-NG.eSpeak-NG, UB-Mannheim.TesseractOCR).
+  Two of those installers don't touch PATH, so the app also adds their
+  install dirs.
 - **Runtime.** `requirements-cpu-windows.txt`, resolved for
   `x86_64-pc-windows-msvc` from the same inputs as the Linux locks
   (`scripts/lock-desktop-runtime.sh`). Windows always gets the CPU flavor.

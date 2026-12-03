@@ -129,9 +129,26 @@ whose extraction failed, logging a traceback each time.
 
 ## Open items
 
-- **Bundle the host programs** (ffmpeg, espeak-ng, tesseract + eng data) in
-  the installer so there's no winget step and no UAC prompts. Mind the
-  licenses (ffmpeg LGPL vs GPL builds; ADR 26).
+- **Bundled host programs: CI build still to check.** The installer now
+  ships ffmpeg (LGPL build), espeak-ng and tesseract
+  (`scripts/fetch-windows-tools.sh`, ADR 37), so there's no winget step and
+  no UAC prompt (installer 125 -> 214 MB). Verified 2026-12-03 in the VM
+  with a laptop build, upgraded over the previous install: with no other
+  copy anywhere on `C:`, the app starts with no "missing programs" screen;
+  synthesis, OCR of `samples/scanned.pdf`, and M4B (AAC, chapters) + MP3
+  export all work; every ffmpeg/ffprobe/tesseract the api and engine
+  start is the bundled one; their environment has the bundled dirs first
+  and `ESPEAK_DATA_PATH`/`TESSDATA_PREFIX` set. Bundled espeak-ng with that
+  variable gives output byte-identical to Linux for English, Hindi and
+  Czech; *without* it, it prints nothing (it would use an installed eSpeak
+  NG's registry path, or find no data), so the variable is required. With
+  the winget versions installed again, ours still win (PATH order, and
+  `ESPEAK_DATA_PATH` beats eSpeak NG's `HKLM\Software\eSpeak NG` key).
+  Left: repeat on the CI-built installer once it's on main.
+- **Latest build link.** Every push to main refreshes the `latest-build`
+  pre-release (`.github/workflows/package.yml`), with fixed file names, so
+  `releases/download/latest-build/Kotoba-windows-x64-setup.exe` always gets
+  the newest installer.
 - **Code signing**, so SmartScreen stops warning.
 - **Lock freshness.** `lock-desktop-runtime.sh --check` fails whenever an
   upstream patch release lands (fastapi 0.165.0 -> 0.165.1 during this

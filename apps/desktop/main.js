@@ -194,15 +194,20 @@ function writeSettings(patch) {
 // espeak-ng and tesseract. Windows: refreshed from the registry by each
 // start() (currentRegistryPath), so programs installed while the app was
 // open are found on Retry.
+// Windows: the installer's own ffmpeg/espeak-ng/tesseract (src/hostdeps.js
+// bundledTools), set by start(); null elsewhere and in dev mode.
 let currentRegistryPath = "";
+let bundledTools = null;
 function childBaseEnv() {
   const env = { ...process.env };
   for (const k of ["PYTHONHOME", "PYTHONSTARTUP", "VIRTUAL_ENV", "PYTHONNOUSERSITE"]) delete env[k];
-  const hostPath = hostdepsMod.hostPath(process.env, process.platform, currentRegistryPath);
+  const hostPath = hostdepsMod.hostPath(process.env, process.platform, currentRegistryPath, bundledTools ? bundledTools.dirs : []);
   // Windows spells it "Path"; a copied env object is case-sensitive, so
-  // drop every spelling before setting one.
-  for (const k of Object.keys(env)) if (k.toUpperCase() === "PATH") delete env[k];
+  // drop every spelling before setting one (likewise for the tools' vars).
+  const drop = new Set(["PATH", ...Object.keys(bundledTools ? bundledTools.env : {})]);
+  for (const k of Object.keys(env)) if (drop.has(k.toUpperCase())) delete env[k];
   env.PATH = hostPath;
+  if (bundledTools) Object.assign(env, bundledTools.env);
   return env;
 }
 
@@ -355,8 +360,13 @@ async function start() {
     progress("Checking required programs…");
     if (WIN) currentRegistryPath = await hostdepsMod.registryPath({ run: runMod.run, env: process.env });
     if (bail()) return;
-    const hostPath = hostdepsMod.hostPath(process.env, process.platform, currentRegistryPath);
-    const missing = await hostdepsMod.missing({ which: (n) => runMod.which(n, hostPath), run: runMod.run });
+    bundledTools = DEV ? null : hostdepsMod.bundledTools(path.join(process.resourcesPath, "resources"));
+    const hostPath = hostdepsMod.hostPath(process.env, process.platform, currentRegistryPath, bundledTools ? bundledTools.dirs : []);
+    const missing = await hostdepsMod.missing({
+      which: (n) => runMod.which(n, hostPath),
+      run: runMod.run,
+      env: bundledTools ? bundledTools.env : undefined,
+    });
     if (bail()) return;
     if (missing.length) {
       return fail(

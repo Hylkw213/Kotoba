@@ -8,7 +8,8 @@ name: Package
 #
 # The `windows` job builds the Windows installer (NSIS .exe, CPU only,
 # unsigned; ADR 0037) on Linux with wine, with the same script a manual
-# build uses (scripts/build-windows-app.sh).
+# build uses (scripts/build-windows-app.sh). It bundles ffmpeg, espeak-ng
+# and tesseract (scripts/fetch-windows-tools.sh).
 #
 # The `android` job builds the phone app's release APK the same way,
 # signed with the release key from the repository secrets (see
@@ -142,9 +143,17 @@ jobs:
             apps/desktop/package-lock.json
 
       # wine: electron-builder uses it to stamp the icon and version into
-      # Kotoba.exe; unzip: assemble-desktop-resources.sh unpacks uv.exe.
+      # Kotoba.exe; unzip: assemble-desktop-resources.sh unpacks uv.exe and
+      # ffmpeg; msitools + p7zip-full: scripts/fetch-windows-tools.sh
+      # unpacks the espeak-ng MSI and the tesseract installer it bundles.
       - name: Host programs
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends wine64 wine unzip
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends wine64 wine unzip msitools p7zip-full
+
+      # The bundled tools' downloads (~145 MB, pinned by checksum).
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/kotoba-build
+          key: windows-tools-${{ hashFiles('scripts/fetch-windows-tools.sh') }}
 
       - name: Build installer
         run: scripts/build-windows-app.sh

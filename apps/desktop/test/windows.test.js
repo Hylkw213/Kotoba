@@ -131,6 +131,39 @@ test("hostdeps: the tesseract language check runs the binary which() found", asy
   assert.deepEqual(ran, ["C:\\Program Files\\Tesseract-OCR\\tesseract.exe"]);
 });
 
+test("hostdeps: the bundled tools -- dirs, data env vars, and null without them", () => {
+  const res = "C:\\Users\\u\\AppData\\Local\\Programs\\Kotoba\\resources\\resources";
+  const seen = [];
+  const tools = hostdeps.bundledTools(res, { platform: "win32", exists: (p) => (seen.push(p), true) });
+  assert.deepEqual(seen, [`${res}\\tools\\ffmpeg\\ffmpeg.exe`]);
+  assert.deepEqual(tools.dirs, [`${res}\\tools\\ffmpeg`, `${res}\\tools\\espeak-ng`, `${res}\\tools\\tesseract`]);
+  assert.deepEqual(tools.env, {
+    ESPEAK_DATA_PATH: `${res}\\tools\\espeak-ng`, // the folder holding espeak-ng-data
+    TESSDATA_PREFIX: `${res}\\tools\\tesseract\\tessdata`, // tessdata itself
+  });
+  // A build without them (dev mode), and Linux, fall back to the user's own.
+  assert.equal(hostdeps.bundledTools(res, { platform: "win32", exists: () => false }), null);
+  assert.equal(hostdeps.bundledTools("/opt/Kotoba/resources/resources", { platform: "linux", exists: () => true }), null);
+});
+
+test("hostdeps: bundled tool dirs go first on PATH, before the user's own installs", () => {
+  const env = { Path: "C:\\Windows", ProgramFiles: "C:\\Program Files" };
+  const p = hostdeps.hostPath(env, "win32", "C:\\ff\\bin", ["C:\\K\\tools\\ffmpeg", "C:\\K\\tools\\tesseract"]).split(";");
+  assert.deepEqual(p.slice(0, 4), ["C:\\K\\tools\\ffmpeg", "C:\\K\\tools\\tesseract", "C:\\Windows", "C:\\ff\\bin"]);
+  assert.ok(p.includes("C:\\Program Files\\Tesseract-OCR")); // winget fallback still there
+  assert.equal(hostdeps.hostPath({ PATH: "/usr/bin" }, "linux", "", ["C:\\K\\tools\\ffmpeg"]), "/usr/bin");
+});
+
+test("hostdeps: the tesseract language check gets the bundled TESSDATA_PREFIX", async () => {
+  const opts = [];
+  await hostdeps.missing({
+    which: async (n) => `C:\\K\\tools\\tesseract\\${n}.exe`,
+    run: async (_cmd, _args, o) => (opts.push(o), { code: 0, out: "eng\n" }),
+    env: { TESSDATA_PREFIX: "C:\\K\\tools\\tesseract\\tessdata" },
+  });
+  assert.deepEqual(opts, [{ env: { TESSDATA_PREFIX: "C:\\K\\tools\\tesseract\\tessdata" } }]);
+});
+
 test("gpu: Windows runs on the CPU", () => {
   assert.deepEqual(gpu.detectHost({ platform: "win32", env: {} }), { flavor: "cpu" });
 });

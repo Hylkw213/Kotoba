@@ -21,8 +21,9 @@ Where the components come from (ADR 0028):
   `lib/python3.12/site-packages/<package>.dist-info/`, which is the
   authoritative text. This file is a summary of the components that
   matter, checked against each project's own metadata in October 2026.
-- **From your distribution**: ffmpeg, eSpeak NG and Tesseract, which the
-  app runs as separate programs and doesn't ship.
+- **From your distribution** (Linux): ffmpeg, eSpeak NG and Tesseract, which
+  the app runs as separate programs and doesn't ship. **On Windows** the
+  installer ships them (see "Programs bundled on Windows" below).
 
 ## Desktop app
 
@@ -83,6 +84,21 @@ by a Kotoba process.
 | [FFmpeg](https://ffmpeg.org/) | LGPL-2.1-or-later / GPL-2.0-or-later, depending on the distribution's build | Audio encoding and export. |
 | [eSpeak NG](https://github.com/espeak-ng/espeak-ng) | GPL-3.0-or-later | Phonemes for words Kokoro's dictionary doesn't know, and for non-English text. No GPL Python packages (phonemizer, espeakng-loader) are used. |
 | [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) with English data | Apache-2.0 | OCR for scanned PDF pages. |
+
+## Programs bundled on Windows
+
+The Windows installer ships the same three programs, as unmodified upstream
+builds, in `resources\resources\tools\` (`scripts/fetch-windows-tools.sh`
+pins the exact downloads; `tools\README.txt` lists them). As on Linux, each
+runs as a separate program and none is linked into or loaded by a Kotoba
+process: shipping them alongside Kotoba is aggregation, and each keeps its
+own license.
+
+| Component | License | Source code |
+|---|---|---|
+| [FFmpeg](https://ffmpeg.org/) 8.1, [BtbN](https://github.com/BtbN/FFmpeg-Builds)'s `win64-lgpl-shared` build (`ffmpeg.exe`, `ffprobe.exe` and the `av*`/`sw*` DLLs) | LGPL-2.1-or-later (no GPL or non-free components in this build); `tools\ffmpeg\LICENSE.txt`. The DLLs statically include further libraries (libopus, LAME, and others) under their own LGPL-compatible licenses, as listed by the build scripts. | [git.ffmpeg.org/ffmpeg.git](https://git.ffmpeg.org/ffmpeg.git) at the commit in the file name; build scripts at [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds). |
+| [eSpeak NG](https://github.com/espeak-ng/espeak-ng) 1.52.0 (`espeak-ng.exe`, `libespeak-ng.dll`, `espeak-ng-data`), from its official Windows installer | GPL-3.0-or-later | [espeak-ng 1.52.0 source](https://github.com/espeak-ng/espeak-ng/archive/refs/tags/1.52.0.tar.gz). |
+| [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) 5.4.0 with English data, [UB Mannheim](https://github.com/UB-Mannheim/tesseract)'s Windows build (`tesseract.exe`, the DLLs it loads, `tessdata\eng.traineddata`) | Apache-2.0; `tools\tesseract\LICENSE.txt`. Its DLLs: Leptonica (BSD-2-Clause), libarchive, libtiff, libjpeg, libpng, libwebp, OpenJPEG, giflib, zlib, zstd, lz4, xz, bzip2, libdeflate, Lerc, libb2, expat (permissive: BSD/MIT/zlib-style, CC0, Apache-2.0), OpenSSL's libcrypto (Apache-2.0), GNU libiconv (LGPL-2.1), and the MinGW-w64 runtime (libgcc/libstdc++: GPL-3.0 with the GCC Runtime Library Exception; winpthreads: MIT). | [tesseract-ocr/tesseract](https://github.com/tesseract-ocr/tesseract) 5.4.0; the build and its library versions at [UB-Mannheim/tesseract](https://github.com/UB-Mannheim/tesseract). |
 
 ## Not distributed
 

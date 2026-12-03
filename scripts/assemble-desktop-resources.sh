@@ -10,6 +10,8 @@
 #   runtime/*.txt     the lock files (scripts/lock-desktop-runtime.sh)
 #   bin/uv            pinned static uv, checksum-verified (bin/uv.exe with
 #                     --windows, for the Windows build, ADR 0037)
+#   tools/            --windows only: ffmpeg, espeak-ng, tesseract
+#                     (scripts/fetch-windows-tools.sh)
 #
 # Run by scripts/release-app.sh; safe to run on its own to inspect the
 # result. Needs network the first time (npm ci, the uv download).
@@ -29,7 +31,7 @@ UV_WIN_URL="https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-x86
 
 WINDOWS=0
 case "${1:-}" in
-    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --windows) WINDOWS=1 ;;
     "") ;;
     *) echo "FAIL: unknown argument $1 (--help for usage)" >&2; exit 1 ;;
@@ -69,6 +71,7 @@ if [ "$WINDOWS" -eq 1 ]; then
     curl -fsSL "$UV_WIN_URL" -o "$tmp/uv.zip"
     echo "$UV_WIN_SHA256  $tmp/uv.zip" | sha256sum -c --quiet -
     unzip -q -o "$tmp/uv.zip" uv.exe -d "$OUT/bin"
+    "$REPO_ROOT/scripts/fetch-windows-tools.sh" "$OUT/tools"
 else
     curl -fsSL "$UV_URL" -o "$tmp/uv.tar.gz"
     echo "$UV_SHA256  $tmp/uv.tar.gz" | sha256sum -c --quiet -
