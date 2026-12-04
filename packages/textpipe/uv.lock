@@ -645,7 +645,7 @@ requires-dist = [
     { name = "lxml", specifier = ">=6.2.1" },
     { name = "nltk" },
     { name = "num2words" },
-    { name = "pillow", specifier = ">=10" },
+    { name = "pillow", specifier = ">=13.0.0" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pypdfium2", specifier = ">=5.15.2" },
     { name = "pytesseract", specifier = ">=0.3.13" },
