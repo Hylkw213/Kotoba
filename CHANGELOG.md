@@ -4,6 +4,21 @@ Notable changes, kept by hand. Newest entry first.
 
 ## Unreleased
 
+- Security fixes from a full review:
+  - A paired phone could change any desktop setting, including the
+    library folder, and so get every PDF/EPUB under the home folder
+    imported and readable. The phone connection now passes only the four
+    player settings the phone syncs, in both directions.
+  - The Kokoro model (`config.json`, `kokoro-v1_0.pth`) is now downloaded
+    at a pinned Hugging Face commit like the voices, not from whatever
+    `main` points to.
+  - torch 2.9.1 -> 2.14.1 (fixes published advisories). AMD GPUs now use
+    the `rocm7.2` wheels and NVIDIA the `cu130` ones; torchaudio, which
+    nothing used, is gone. Existing installs rebuild their Python runtime
+    once on the next start.
+  - The app page has a strict Content-Security-Policy, and the splash
+    screen's actions are accepted from the splash window only.
+  - CI actions are pinned to commit SHAs.
 - Downloaded audiobooks keep their title's own letters in the file name
   (`Łódź 山田.m4b`, not `_d_ __.m4b`); only characters Windows forbids are
   replaced, and Windows device names like `CON` get a leading `_`.
