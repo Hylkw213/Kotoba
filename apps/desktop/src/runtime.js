@@ -21,14 +21,14 @@ const path = require("node:path");
 
 // uv's --torch-backend value per flavor: picks the download.pytorch.org
 // index the lock files' torch==2.9.1+<backend> wheels come from.
-const TORCH_BACKEND = { cpu: "cpu", rocm: "rocm6.4", cuda: "cu128" };
+const TORCH_BACKEND = { cpu: "cpu", rocm: "rocm7.2", cuda: "cu130" };
 
 // Run once after install: a venv that can't import these won't start.
 // kokoro is only checked for, not imported: importing it outside the
 // engine (which first swaps misaki.espeak for its espeak-ng subprocess
 // shim) tries to load the GPL phonemizer, which is deliberately absent.
 const SMOKE_IMPORTS =
-  "import importlib.util, torch, torchaudio, misaki, spacy, en_core_web_sm, fastapi, uvicorn, " +
+  "import importlib.util, torch, misaki, spacy, en_core_web_sm, fastapi, uvicorn, " +
   "wtpsplit_lite, nltk, pypdfium2, pytesseract, lxml.etree; " +
   "assert importlib.util.find_spec('kokoro'), 'kokoro is not installed'";
 

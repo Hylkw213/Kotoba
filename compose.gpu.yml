@@ -17,7 +17,7 @@ services:
   engine-base:
     build:
       args:
-        TORCH_INDEX_URL: ${TORCH_INDEX_URL:-https://download.pytorch.org/whl/rocm6.4}
+        TORCH_INDEX_URL: ${TORCH_INDEX_URL:-https://download.pytorch.org/whl/rocm7.2}
 
   engine-kokoro: &gpu-engine
     devices:

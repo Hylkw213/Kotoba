@@ -79,7 +79,7 @@ test("runtime: Windows uses its own lock file and Scripts\\python.exe", () => {
   assert.equal(runtimeMod.lockFileName("cpu", "linux"), "requirements-cpu.txt");
   assert.equal(runtimeMod.venvPython("/v", "win32"), path.join("/v", "Scripts", "python.exe"));
   const lockDir = tmp();
-  fs.writeFileSync(path.join(lockDir, "requirements-cpu-windows.txt"), "torch==2.9.1+cpu\n");
+  fs.writeFileSync(path.join(lockDir, "requirements-cpu-windows.txt"), "torch==2.14.1+cpu\n");
   fs.writeFileSync(path.join(lockDir, "requirements-nodeps.txt"), "kokoro\n");
   const rt = runtimeMod.createRuntime({ baseDir: "/rt", flavor: "cpu", lockDir, uv: "uv.exe", run: async () => ({ code: 0, out: "" }), platform: "win32" });
   assert.equal(rt.python, path.join(rt.venvDir, "Scripts", "python.exe"));
@@ -87,7 +87,7 @@ test("runtime: Windows uses its own lock file and Scripts\\python.exe", () => {
 
 test("runtime: the committed Windows lock file exists and pins CPU torch", () => {
   const text = fs.readFileSync(path.join(__dirname, "..", "runtime", "requirements-cpu-windows.txt"), "utf8");
-  assert.match(text, /^torch==2\.9\.1\+cpu /m);
+  assert.match(text, /^torch==2\.14\.1\+cpu /m);
   assert.doesNotMatch(text, /^uvloop==/m);
 });
 

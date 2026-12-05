@@ -4,8 +4,8 @@
 # apps/desktop/src/runtime.js):
 #
 #   apps/desktop/runtime/requirements-cpu.txt   torch from the cpu index
-#   apps/desktop/runtime/requirements-rocm.txt  torch from the rocm6.4 index
-#   apps/desktop/runtime/requirements-cuda.txt  torch from the cu128 index
+#   apps/desktop/runtime/requirements-rocm.txt  torch from the rocm7.2 index
+#   apps/desktop/runtime/requirements-cuda.txt  torch from the cu130 index
 #                                               (NVIDIA; untested on hardware)
 #   apps/desktop/runtime/requirements-cpu-windows.txt  the Windows app's
 #                                               (ADR 0037), cpu index
@@ -38,9 +38,10 @@ esac
 # deps that are actually used, kokoro's own deps minus misaki[en], attrs
 # (kokoro imports it without declaring it), and spaCy's English model.
 # kokoro itself goes in requirements-nodeps.txt. Keep this in step with the
-# Dockerfile.
-KOKORO_DEPS='torch==2.9.1
-torchaudio==2.9.1
+# Dockerfile. torch 2.14.1 is the newest on all of the cpu, rocm7.2 and
+# cu130 indexes (2.9.1 had published advisories). No torchaudio: nothing
+# imports it (not Kotoba, kokoro or misaki), and it stops at 2.11.
+KOKORO_DEPS='torch==2.14.1
 misaki==0.9.4
 num2words
 spacy
@@ -80,10 +81,10 @@ compile() {  # compile IN OUT TORCH_BACKEND [PLATFORM]
 
 echo "==> resolving cpu"
 compile requirements.in requirements-cpu.txt cpu
-echo "==> resolving rocm6.4"
-compile requirements.in requirements-rocm.txt rocm6.4
-echo "==> resolving cu128"
-compile requirements.in requirements-cuda.txt cu128
+echo "==> resolving rocm7.2"
+compile requirements.in requirements-rocm.txt rocm7.2
+echo "==> resolving cu130"
+compile requirements.in requirements-cuda.txt cu130
 echo "==> resolving cpu (windows)"
 compile requirements.in requirements-cpu-windows.txt cpu x86_64-pc-windows-msvc
 echo "==> resolving kokoro (no deps)"

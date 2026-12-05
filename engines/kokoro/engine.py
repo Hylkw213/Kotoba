@@ -72,13 +72,14 @@ logger = logging.getLogger("engine.kokoro")
 SAMPLE_RATE = 24000
 MAX_CHARS = 300
 REPO_ID = "hexgrad/Kokoro-82M"
-# Commit of hexgrad/Kokoro-82M (looked up 2026-10-28) that voice packs are
-# fetched at, so a moved/compromised `main` can't swap the .pt files. NOTE:
-# kokoro's own KModel/KPipeline (config.json, kokoro-v1_0.pth, and any voice
-# it loads itself) call hf_hub_download(repo_id=...) with no revision
-# parameter and so still follow `main`; pinning those needs passing local
-# `config=`/`model=` paths to KModel.
+# Commit of hexgrad/Kokoro-82M (looked up 2026-10-28) that everything is
+# fetched at: the model (config.json, kokoro-v1_0.pth, see `_load_model`)
+# and the voice packs. A moved or compromised `main` can't swap any of them.
+# kokoro's own KModel/KPipeline would download with no revision (following
+# `main`), so the engine builds the KModel from pinned local files and
+# never lets KPipeline fetch a model or voice itself.
 REVISION: str | None = "f3ff3571791e39611d31c381e3a41a3af07b4987"
+MODEL_FILE = "kokoro-v1_0.pth"
 # `KModel`'s phoneme context window: `KPipeline.infer` indexes the voice
 # pack by `len(ps) - 1`, so a longer phoneme string would IndexError.
 # Upstream truncates at exactly this; so do we (see `prepare`).
@@ -106,6 +107,17 @@ def _kpipeline():
     from kokoro import KPipeline
 
     return KPipeline
+
+
+def _load_model(device: str):
+    """The KModel, from config.json and the weights at REVISION (downloaded
+    into the HF cache on first use), on `device`, in eval mode."""
+    from huggingface_hub import hf_hub_download
+    from kokoro import KModel
+
+    config = hf_hub_download(repo_id=REPO_ID, filename="config.json", revision=REVISION)
+    weights = hf_hub_download(repo_id=REPO_ID, filename=MODEL_FILE, revision=REVISION)
+    return KModel(repo_id=REPO_ID, config=config, model=weights).to(device).eval()
 
 
 def _download_pack(voice_id: str) -> Path:
@@ -328,10 +340,11 @@ class Backend(EngineBackend):
         else:
             device = self._requested_device
 
-        # KPipeline() downloads the base model + G2P assets from HF on first
-        # use (HF_HOME points at the /models bind mount). No fine-grained
-        # progress hook is exposed, so we report coarse before/after stages.
-        self.pipeline = KPipeline(lang_code="a", repo_id=REPO_ID, device=device)
+        # The model is downloaded at the pinned REVISION on first use (HF_HOME
+        # points at the models dir), then handed to the "a" pipeline. No
+        # fine-grained progress hook is exposed, so we report coarse
+        # before/after stages.
+        self.pipeline = KPipeline(lang_code="a", repo_id=REPO_ID, model=_load_model(device), device=device)
         # Proper names from CMUdict (see names.py); American English only.
         names.install(self.pipeline.g2p)
         self._pipelines = {"a": self.pipeline}

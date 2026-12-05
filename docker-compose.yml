@@ -53,7 +53,7 @@ services:
       dockerfile: engines/base/Dockerfile
       args:
         # CPU-only wheel index by default (small download, works on any
-        # host); compose.gpu.yml overrides this to the ~4.4 GB rocm6.4
+        # host); compose.gpu.yml overrides this to the multi-GB rocm7.2
         # index on a detected ROCm host. See engines/base/Dockerfile.
         TORCH_INDEX_URL: ${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cpu}
     image: audiobook-engine-base

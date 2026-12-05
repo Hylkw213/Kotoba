@@ -9,7 +9,7 @@ const { createRuntime, runtimeKey } = require("../src/runtime");
 // Real temp dirs for the lock files and runtime base (the module's job is
 // mostly "manage these directories"); run() is a recording fake, so no uv
 // or python ever executes.
-function setup({ cpu = "torch==2.9.1+cpu\n", rocm = "torch==2.9.1+rocm6.4\n", nodeps = "kokoro==0.9.4\n" } = {}) {
+function setup({ cpu = "torch==2.14.1+cpu\n", rocm = "torch==2.14.1+rocm7.2\n", nodeps = "kokoro==0.9.4\n" } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "kotoba-runtime-test-"));
   const lockDir = path.join(root, "locks");
   fs.mkdirSync(lockDir);
@@ -57,7 +57,7 @@ test("runtime: install runs venv, sync with the flavor's torch backend, nodeps, 
   assert.equal(venv.args[5], rt.venvDir);
   assert.deepEqual(sync.args.slice(0, 2), ["pip", "sync"]);
   assert.ok(sync.args.includes("--require-hashes"));
-  assert.equal(sync.args[sync.args.indexOf("--torch-backend") + 1], "rocm6.4");
+  assert.equal(sync.args[sync.args.indexOf("--torch-backend") + 1], "rocm7.2");
   assert.equal(sync.args.at(-1), path.join(lockDir, "requirements-rocm.txt"));
   assert.ok(nodeps.args.includes("--no-deps"));
   assert.equal(nodeps.args.at(-1), path.join(lockDir, "requirements-nodeps.txt"));

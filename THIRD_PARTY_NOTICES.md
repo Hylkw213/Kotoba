@@ -52,7 +52,7 @@ share one runtime.
 | [num2words](https://github.com/savoirfairelinux/num2words) 0.5.14 | LGPL-2.1 | Number-to-words for misaki. Unmodified upstream release, imported in-process as a separate Python package; you can replace it with your own build (`uv pip install` over it in the runtime venv). Its dependency `docopt` is MIT. |
 | [attrs](https://github.com/python-attrs/attrs) | MIT | Imported by Kokoro. |
 | [certifi](https://github.com/certifi/python-certifi), [tqdm](https://github.com/tqdm/tqdm) | MPL-2.0, MPL-2.0 AND MIT | Unmodified; pulled in by huggingface_hub / transformers. |
-| [PyTorch](https://pytorch.org/) 2.9.1 / torchaudio 2.9.1 | BSD-3-Clause / BSD-2-Clause | The wheel bundles further third-party code under its own licenses (listed in the wheel's `dist-info`); the ROCm (`+rocm6.4`) wheel, installed on computers with an AMD GPU, also bundles AMD's ROCm runtime libraries (MIT / University of Illinois-NCSA, per library). |
+| [PyTorch](https://pytorch.org/) 2.14.1 | BSD-3-Clause | The wheel bundles further third-party code under its own licenses (listed in the wheel's `dist-info`); the ROCm (`+rocm7.2`) wheel, installed on computers with an AMD GPU, also bundles AMD's ROCm runtime libraries (MIT / University of Illinois-NCSA, per library). |
 | [Transformers](https://github.com/huggingface/transformers), [huggingface_hub](https://github.com/huggingface/huggingface_hub) | Apache-2.0 | |
 | [loguru](https://github.com/Delgan/loguru), [addict](https://github.com/mewwts/addict) | MIT | |
 | [soundfile](https://github.com/bastibe/python-soundfile) | BSD-3-Clause | Its wheel bundles [libsndfile](https://github.com/libsndfile/libsndfile) (LGPL-2.1-or-later) as a separate shared library. |
