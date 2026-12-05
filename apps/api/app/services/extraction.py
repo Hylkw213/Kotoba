@@ -365,8 +365,16 @@ def _generate_cover(source_file_path: Path, doc_dir: Path) -> str | None:
         return None
 
     data, ext = result
-    doc_dir.mkdir(parents=True, exist_ok=True)
-    (doc_dir / f"cover.{ext}").write_bytes(data)
+    # Never (re)create the folder: the document is `ready` before its cover
+    # is made, so it can be deleted in between (a "listen only" book is
+    # removed for good at once), and a mkdir here left an orphan
+    # `docs/<id>/` holding only the cover.
+    if not doc_dir.is_dir():
+        return None
+    try:
+        (doc_dir / f"cover.{ext}").write_bytes(data)
+    except FileNotFoundError:  # deleted between the check and the write
+        return None
     return ext
 
 

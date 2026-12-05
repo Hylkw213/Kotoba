@@ -303,7 +303,7 @@ class LocalFirstChunkSource implements ChunkSource, SavedChunks {
     if (r != null && _remoteOpened) {
       try {
         final d = await r.durations();
-        return _savedUsable ? _merge(d) : d;
+        return _savedUsable ? await _merge(d) : d;
       } on StreamOffline {
         // saved ones only
       } on ApiException {

@@ -111,6 +111,10 @@ async def _compact_sidecars() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # The flag is process-wide and set at the end of every lifespan; a new
+    # app in the same process (tests start many) must not inherit it, or
+    # every real failure is recorded as a shutdown interruption.
+    shutdown_state.reset()
     warn_if_no_token(get_api_token())
     app.state.db = await open_db(get_db_path())
     app.state.bus = EventBus()

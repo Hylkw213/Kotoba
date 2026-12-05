@@ -100,10 +100,12 @@ jobs:
         working-directory: apps/mobile
     steps:
       - uses: actions/checkout@v7
-      # pubspec needs Dart ^3.12.2 / Flutter >=3.44, i.e. current stable.
+      # pubspec needs Dart ^3.12.2 / Flutter >=3.44. Pinned so a new stable
+      # (with new lints) can't turn main red on its own; bump it on purpose.
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: 3.50.1
           cache: true
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos

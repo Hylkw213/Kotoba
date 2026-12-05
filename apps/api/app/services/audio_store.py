@@ -156,11 +156,25 @@ def _index_derived(names: Iterable[str]) -> dict[str, list[str]]:
 _DERIVED_DIR_CACHE: dict[str, tuple[int, dict[str, list[str]]]] = {}
 
 
-def _unlink_derived(opath: Path, derived: Iterable[str] | None = None) -> None:
+def _dir_mtime_ns(d: Path) -> int | None:
+    try:
+        return d.stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+def _unlink_derived(
+    opath: Path, derived: Iterable[str] | None = None, *, mtime_before_own_unlinks: int | None = None
+) -> None:
     """Drops every on-demand file derived from this `.opus` (padded
     `.webm`/`.opus`, and the unpadded `.webm` older versions wrote).
     `derived`: the file names already known from a directory index (bulk
-    path); otherwise a mtime-validated cached listing is used."""
+    path); otherwise a mtime-validated cached listing is used.
+    `mtime_before_own_unlinks`: the directory mtime just before the caller
+    deleted non-derived files (the `.opus`/`.json` pair) itself. Those
+    deletions bump the mtime but can't change the derived index, so a cache
+    stamped with that earlier mtime is still valid; without this, a loop
+    over stale chunks re-listed the directory for almost every chunk."""
     stem = opath.name[: -len(opath.suffix)]
     d = opath.parent
     if derived is not None:
@@ -168,12 +182,11 @@ def _unlink_derived(opath: Path, derived: Iterable[str] | None = None) -> None:
             (d / name).unlink(missing_ok=True)
         return
     key = str(d)
-    try:
-        mtime = d.stat().st_mtime_ns
-    except OSError:
+    mtime = _dir_mtime_ns(d)
+    if mtime is None:
         return
     cached = _DERIVED_DIR_CACHE.get(key)
-    if cached is not None and cached[0] == mtime:
+    if cached is not None and cached[0] in (mtime, mtime_before_own_unlinks):
         index = cached[1]
     else:
         try:
@@ -770,10 +783,11 @@ def compact_sidecars_sync() -> tuple[int, int, int] | None:
 
 def _remove_pair(opath: Path, jpath: Path, derived: Iterable[str] | None = None) -> None:
     with AUDIO_DELETE_LOCK:
+        before = _dir_mtime_ns(opath.parent) if derived is None else None
         opath.unlink(missing_ok=True)
-        # The lazy padded files derived from this `.opus` are now stale too.
-        _unlink_derived(opath, derived)
         jpath.unlink(missing_ok=True)
+        # The lazy padded files derived from this `.opus` are now stale too.
+        _unlink_derived(opath, derived, mtime_before_own_unlinks=before)
 
 
 async def ensure_padded(

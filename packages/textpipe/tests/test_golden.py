@@ -7,6 +7,7 @@ deliberate, reviewed change to the pipeline's output.
 
 from __future__ import annotations
 
+import difflib
 import json
 
 import pytest
@@ -30,6 +31,35 @@ SAMPLES = [
 # assets_dir, which apps/api always supplies. test_golden and
 # test_golden_invariants share one (cached) run per sample.
 SAMPLE_PARAMS = [pytest.param(s, marks=sample_group(s)) for s in SAMPLES]
+
+# Samples whose text comes from tesseract. Its output shifts between
+# versions (CI's Ubuntu tesseract reads some quotes and letters differently
+# from a current one: `”` vs `’`, `I` vs `T`), so their text is compared
+# by similarity; the structure must still match exactly.
+OCR_SAMPLES = {"scanned.pdf"}
+OCR_MIN_RATIO = 0.97
+
+
+def _ratio(a: str, b: str) -> float:
+    return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio()
+
+
+def _assert_ocr_close(projected_text: dict, expected_text: dict, projected_chunks: list, expected_chunks: list) -> None:
+    assert projected_text["title"] == expected_text["title"]
+    assert projected_text["page_count"] == expected_text["page_count"]
+    assert projected_text["chapters"] == expected_text["chapters"]
+    got_blocks, want_blocks = projected_text["blocks"], expected_text["blocks"]
+    assert len(got_blocks) == len(want_blocks)
+    for got, want in zip(got_blocks, want_blocks):
+        for key in ("chapter_title", "kind", "page", "skippable"):
+            assert got[key] == want[key], (key, got, want)
+        assert abs(got["n_sentences"] - want["n_sentences"]) <= 1, (got, want)
+        assert _ratio(got["text"], want["text"]) >= OCR_MIN_RATIO, (got["text"], want["text"])
+    assert abs(len(projected_chunks) - len(expected_chunks)) <= max(2, len(expected_chunks) // 50)
+    for key in ("text", "normalized_text"):
+        got = " ".join(c[key] for c in projected_chunks)
+        want = " ".join(c[key] for c in expected_chunks)
+        assert _ratio(got, want) >= OCR_MIN_RATIO, key
 
 
 def _project_text(document_text) -> dict:
@@ -95,6 +125,9 @@ def test_golden(sample, update_golden):
     expected_text = json.loads(text_path.read_text())
     expected_chunks = json.loads(chunks_path.read_text())
 
+    if sample in OCR_SAMPLES:
+        _assert_ocr_close(projected_text, expected_text, projected_chunks, expected_chunks)
+        return
     assert projected_text == expected_text
     assert projected_chunks == expected_chunks
 

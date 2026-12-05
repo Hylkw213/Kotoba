@@ -12,9 +12,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
+import subprocess
 import time
 
 import httpx
+import pytest
 
 from app.services import audio_store
 from tests.conftest import PAPER_PDF, read_sse
@@ -53,6 +56,18 @@ async def test_chunks_gzip_with_accept_encoding_identical_without(client):
     assert gzip_body == identity_body
 
 
+def _real_opus(seconds: float = 2.0) -> bytes:
+    """A real Ogg/Opus tone: serving a chunk pads it with trailing silence
+    (`audio_store.ensure_padded`), which parses the stream, so fake bytes no
+    longer get through."""
+    return subprocess.run(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=24000",
+         "-t", str(seconds), "-c:a", "libopus", "-b:a", "48k", "-ac", "1", "-ar", "24000", "-f", "ogg", "pipe:1"],
+        capture_output=True, check=True,
+    ).stdout
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not on PATH")
 async def test_opus_response_not_gzip_encoded(client):
     """A ready `.opus` chunk is `audio/ogg` -- `GZipMiddleware` excludes
     `audio/*` by content-type (see `app/main.py`'s comment on the
@@ -67,13 +82,15 @@ async def test_opus_response_not_gzip_encoded(client):
     r = await client.get(f"/api/docs/{doc_id}/chunks")
     chunk = r.json()["chunks"][0]
 
-    # Write the sidecar directly (bypassing ffmpeg/a real engine) -- same
-    # pattern as `test_documents.py::test_reextract_preserves_cached_audio_
-    # for_unchanged_chunk_text`. Body padded well past `minimum_size=1024`
+    # Write the sidecar directly (bypassing a real engine) -- same pattern
+    # as `test_documents.py::test_reextract_preserves_cached_audio_
+    # for_unchanged_chunk_text`. The tone is well past `minimum_size=1024`
     # so a passing test proves content-type exclusion, not just smallness.
     d = audio_store.chunk_audio_dir(doc_id, "kokoro", "af_heart", 1.0)
     d.mkdir(parents=True, exist_ok=True)
-    (d / f"{chunk['id']}.opus").write_bytes(b"fake-opus-bytes-" * 200)
+    opus = _real_opus()
+    assert len(opus) > 4096
+    (d / f"{chunk['id']}.opus").write_bytes(opus)
     (d / f"{chunk['id']}.json").write_text(
         json.dumps(
             {
@@ -101,7 +118,9 @@ async def test_opus_response_not_gzip_encoded(client):
     assert r.status_code == 200
     assert r.headers.get("content-type", "").startswith("audio/")
     assert "content-encoding" not in r.headers
-    assert r.content == b"fake-opus-bytes-" * 200
+    # Served padded (so not byte-equal to the file), but still plain Ogg.
+    assert r.content.startswith(b"OggS")
+    assert len(r.content) >= len(opus)
 
 
 async def test_sse_stream_still_unbuffered_with_gzip_middleware_installed(client):

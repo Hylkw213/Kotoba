@@ -405,3 +405,17 @@ async def test_cover_version_null_without_cover(client, no_cover_extraction):
     assert doc["cover_version"] is None
     r = await client.get(f"/api/docs/{doc_id}/cover?v=1")
     assert r.status_code == 404
+
+
+def test_generate_cover_never_recreates_a_deleted_doc_dir(tmp_path):
+    """A document is `ready` before its cover is made, so it can be deleted
+    in between; the cover step must not bring its folder back."""
+    from tests.conftest import OUTLINE_PDF
+
+    doc_dir = tmp_path / "docs" / "doc-gone"
+    assert extraction._generate_cover(OUTLINE_PDF, doc_dir) is None
+    assert not doc_dir.exists()
+
+    doc_dir.mkdir(parents=True)
+    ext = extraction._generate_cover(OUTLINE_PDF, doc_dir)
+    assert ext is not None and (doc_dir / f"cover.{ext}").is_file()

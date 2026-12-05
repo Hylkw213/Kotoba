@@ -827,9 +827,12 @@ async def test_stuck_listener_publishes_queue_when_last_part_fails(client):
     db = client.app.state.db
     sched = client.app.state.scheduler
     await _seed_doc(db, "a", n_chunks=2)
-    await client.post("/api/generation/queue", json={"doc_id": "a"})
+    # States first, then queue: queued first, the live scheduler starts on
+    # the pending parts (no engine here), and its failed attempts put them
+    # back to `pending` under the test, so the book never reads as settled.
     await _mark_ready(db, "a", "chunk-00000")
     await _fail(db, "a", "chunk-00001")
+    await client.post("/api/generation/queue", json={"doc_id": "a"})
     seen: list[str] = []
 
     async def cb(doc_id: str) -> None:

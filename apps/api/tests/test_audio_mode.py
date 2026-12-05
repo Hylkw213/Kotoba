@@ -147,6 +147,12 @@ async def test_purge_stream_docs_skips_playing_and_exporting(client):
     for d in ("s-play", "s-old"):
         _make_audio(d)
     client.app.state.scheduler.resume("s-play")
+    # Making "s-play" the active book fires its own background purge
+    # (activation listener); let it finish so it can't race the call below,
+    # then give "s-old" audio again for that call to find.
+    if audio_retention._purge_tasks:
+        await asyncio.gather(*audio_retention._purge_tasks)
+    _make_audio("s-old")
     deleted = await audio_retention.purge_stream_docs(client.app)
     assert deleted == ["s-old"]
     assert _has_audio("s-play") and not _has_audio("s-old")

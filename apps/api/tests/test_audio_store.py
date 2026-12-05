@@ -5,6 +5,7 @@ real `ffmpeg` on PATH (verified present in this environment)."""
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 
@@ -292,14 +293,30 @@ def test_bulk_status_many_stale_chunks_is_not_quadratic(data_dir):
     assert len(names) == 5 * len(ready)
 
 
-def test_single_status_stale_loop_removes_derived_and_is_fast(data_dir):
+def test_single_status_stale_loop_removes_derived_and_is_fast(data_dir, monkeypatch):
     import time
 
     chunks, stale, ready = _populate_stale_dir(1000)
     d = audio_store.chunk_audio_dir("doc", "eng", "voice", 1.0)
+    # "Fast" is asserted as a scan count, not wall time (a loaded CI runner
+    # took 3.5 s): the derived-file index is cached per directory mtime, so
+    # the loop lists the directory a couple of times, not once per stale
+    # chunk (500 here).
+    scans = 0
+    real_scandir = os.scandir
+
+    def counting_scandir(path=".", /):
+        nonlocal scans
+        scans += 1
+        return real_scandir(path)
+
+    monkeypatch.setattr(audio_store.os, "scandir", counting_scandir)
     t = time.perf_counter()
     res = {c["id"]: audio_store.status(c, "doc", "eng", "voice", 1.0) for c in chunks}
-    assert time.perf_counter() - t < 2.0
+    elapsed = time.perf_counter() - t
+    monkeypatch.undo()
+    assert scans <= 3, scans
+    assert elapsed < 30.0, elapsed  # backstop only
     assert all(res[c] == "pending" for c in stale) and all(res[c] == "ready" for c in ready)
     names = {p.name for p in d.iterdir()}
     assert len(names) == 5 * len(ready)
