@@ -199,6 +199,29 @@ function proxyToDevServer(request, { devServer, url, httpRequest = http.request 
   });
 }
 
+// Content-Security-Policy for the app's HTML (index.html). Defense in depth:
+// the page renders untrusted book text, and although React escapes it and
+// nothing renders raw HTML, a script that ever got in could use the whole
+// api through this scheme. Only the app's own origin may supply scripts,
+// styles and data; audio and images may also be in-memory blob:/data:
+// URLs (MediaSource playback, the pairing QR). React's `style={...}` sets
+// CSSOM properties, which style-src doesn't restrict. Not sent in dev mode
+// (Vite's HMR client needs inline scripts and its websocket).
+const APP_CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "img-src 'self' blob: data:",
+  "media-src 'self' blob: data:",
+  "font-src 'self' data:",
+  "connect-src 'self'",
+  "worker-src 'self' blob:",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'",
+].join("; ");
+
 async function serveStatic(request, { distDir, url }) {
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response("Method not allowed", { status: 405, headers: { allow: "GET, HEAD" } });
@@ -213,7 +236,12 @@ async function serveStatic(request, { distDir, url }) {
   }
   return new Response(request.method === "HEAD" ? null : data, {
     status: 200,
-    headers: { "content-type": contentTypeFor(file), "content-length": String(data.length), "cache-control": cacheControlFor(file) },
+    headers: {
+      "content-type": contentTypeFor(file),
+      "content-length": String(data.length),
+      "cache-control": cacheControlFor(file),
+      ...(path.extname(file).toLowerCase() === ".html" ? { "content-security-policy": APP_CSP } : {}),
+    },
   });
 }
 

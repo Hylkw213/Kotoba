@@ -650,7 +650,15 @@ async function shutdown() {
   app.quit();
 }
 
-ipcMain.on("kotoba:action", async (_event, id, payload) => {
+// Splash-only actions (preload.js). Only the splash window's own main
+// frame may send them, the same kind of sender check as the app window's
+// handlers below.
+function fromSplashWindow(event) {
+  return !!splashWin && !splashWin.isDestroyed() && event.sender === splashWin.webContents && !!event.senderFrame && event.senderFrame === event.sender.mainFrame;
+}
+
+ipcMain.on("kotoba:action", async (event, id, payload) => {
+  if (!fromSplashWindow(event)) return;
   switch (id) {
     case "retry":
       start();

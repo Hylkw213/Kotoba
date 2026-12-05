@@ -233,8 +233,16 @@ test("handleRequest: static files, SPA fallback, wrong host, method", async () =
   const idx = await scheme.handleRequest(new Request("kotoba://app/"), opts);
   assert.equal(await idx.text(), "<html>app</html>");
   assert.equal(idx.headers.get("cache-control"), "no-cache");
+  // The page gets a strict CSP: own-origin scripts only, no plugins, no framing.
+  const csp = idx.headers.get("content-security-policy");
+  assert.match(csp, /script-src 'self'(;|$)/);
+  assert.match(csp, /object-src 'none'/);
+  assert.match(csp, /frame-ancestors 'none'/);
+  assert.doesNotMatch(csp, /unsafe-(inline|eval)/);
+  assert.equal(js.headers.get("content-security-policy"), null, "only HTML carries the policy");
   const spa = await scheme.handleRequest(new Request("kotoba://app/doc/123"), opts);
   assert.equal(await spa.text(), "<html>app</html>");
+  assert.ok(spa.headers.get("content-security-policy"));
   const other = await scheme.handleRequest(new Request("kotoba://evil/x"), opts);
   assert.equal(other.status, 404);
   const post = await scheme.handleRequest(new Request("kotoba://app/x", { method: "POST", body: "a" }), opts);
