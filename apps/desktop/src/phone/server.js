@@ -55,7 +55,9 @@ const ALLOWLIST = [
   ["GET", /^\/api\/desktop\/now-playing$/],
   ["POST", /^\/api\/desktop\/command$/],
   ["GET", /^\/api\/phone\/remote$/],
-  // The one app setting the phone shows (start books at the first chapter).
+  // The player settings the phone syncs, and nothing else: both directions
+  // are filtered to PHONE_SETTINGS (proxySettings), so a phone can't move
+  // the library folder or change any other desktop setting, nor read them.
   ["GET", /^\/api\/settings$/],
   ["PUT", /^\/api\/settings$/],
   // Streaming playback (chunk audio while the book is still synthesizing).
@@ -90,6 +92,17 @@ const ALLOWLIST = [
   // Listening stats: the phone syncs its offline sessions (upsert by uuid).
   ["POST", /^\/api\/stats\/sessions$/],
 ];
+
+// The settings a phone may read and write through /api/settings.
+const PHONE_SETTINGS = ["auto_rewind", "skip_back_s", "skip_forward_s", "start_at_body"];
+
+function pickPhoneSettings(obj) {
+  const out = {};
+  if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+    for (const k of PHONE_SETTINGS) if (Object.hasOwn(obj, k)) out[k] = obj[k];
+  }
+  return out;
+}
 
 function isAllowed(method, pathname) {
   return ALLOWLIST.some(([m, re]) => m === method && re.test(pathname));
@@ -341,6 +354,54 @@ function createPhoneServer({ identity, devices, pairing, inbox, exportWatch = nu
     }
   }
 
+  // GET/PUT /api/settings: a small JSON body each way, both cut down to
+  // PHONE_SETTINGS. Buffered (not streamed) so the response can be filtered.
+  async function proxySettings(req, res, device) {
+    let body = null;
+    if (req.method === "PUT") {
+      const parsed = await readJson(req);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return sendJson(res, 400, { detail: "Bad request" });
+      body = Buffer.from(JSON.stringify(pickPhoneSettings(parsed)));
+    } else {
+      req.resume();
+    }
+    const headers = buildUpstreamRequest(req.headers, apiToken);
+    delete headers["x-kotoba-device-name"];
+    delete headers["x-kotoba-device-id"];
+    headers["x-kotoba-device-id"] = device.id;
+    delete headers["transfer-encoding"];
+    if (body) {
+      headers["content-type"] = "application/json";
+      headers["content-length"] = String(body.length);
+    } else delete headers["content-length"];
+    const upstream = httpRequest({ ...connectOpts(apiSocket), method: req.method, path: "/api/settings", headers, agent: API_AGENT });
+    upstream.on("error", (err) => {
+      if (!res.headersSent) sendJson(res, 502, { detail: `Kotoba api unreachable: ${err.message}` });
+    });
+    upstream.on("response", (up) => {
+      const chunks = [];
+      let size = 0;
+      up.on("data", (c) => {
+        size += c.length;
+        if (size <= MAX_JSON_BYTES * 4) chunks.push(c);
+      });
+      up.on("end", () => {
+        let parsed = null;
+        try {
+          parsed = size <= MAX_JSON_BYTES * 4 ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : null;
+        } catch {}
+        if (up.statusCode >= 200 && up.statusCode < 300) {
+          if (parsed === null) return sendJson(res, 502, { detail: "Bad settings response" });
+          return sendJson(res, up.statusCode, pickPhoneSettings(parsed));
+        }
+        // Errors (422 etc.) only name fields the phone sent, so pass them on.
+        sendJson(res, up.statusCode, parsed ?? { detail: "Settings request failed" });
+      });
+      up.on("error", () => res.destroy());
+    });
+    upstream.end(body || undefined);
+  }
+
   async function onRequest(req, res) {
     let url;
     try {
@@ -362,6 +423,7 @@ function createPhoneServer({ identity, devices, pairing, inbox, exportWatch = nu
     if (pathname === "/phone/v1/inbox/ack" && req.method === "POST") return handleInboxAck(req, res, device);
     if (pathname === "/phone/v1/exports/running" && req.method === "GET") return sendJson(res, 200, { exports: exportWatch ? exportWatch.list(device.id) : [] });
     if (!isAllowed(req.method, pathname)) return sendJson(res, 404, { detail: "Not found" });
+    if (pathname === "/api/settings") return proxySettings(req, res, device);
     proxy(req, res, url, device);
   }
 
@@ -389,4 +451,4 @@ function createPhoneServer({ identity, devices, pairing, inbox, exportWatch = nu
   return { server, feed, close, destroyDeviceSockets };
 }
 
-module.exports = { createPhoneServer, isAllowed, tokenBucket, ALLOWLIST, MAX_UPLOAD_BYTES };
+module.exports = { createPhoneServer, isAllowed, tokenBucket, pickPhoneSettings, PHONE_SETTINGS, ALLOWLIST, MAX_UPLOAD_BYTES };

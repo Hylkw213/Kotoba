@@ -74,7 +74,12 @@ TCP direction flips; the HTTP and TLS roles stay as they were.
 - **Not the api.** The api stays unix-socket-only. The request handler proxies
   an exact allowlist of `/api/*` routes over `api.sock` with the per-launch
   token and `Host: kotoba`, reusing `src/scheme.js`'s header filtering.
-  Settings, deletion, SSE, folder scanning and everything else are 404. Id
+  Deletion, folder scanning and everything else are 404. Two later
+  additions are narrow: SSE only for the phone's own remote-control stream,
+  and `/api/settings` only for the four player settings the phone syncs
+  (`auto_rewind`, `skip_back_s`, `skip_forward_s`, `start_at_body`), which
+  the proxy filters in both directions, so a phone can't read or change the
+  library folder or any other setting (fixed 2026-12-05). Id
   path segments are validated; uploads are capped at 1 GiB; bodies stream.
 - Dependencies: `selfsigned` (cert), `qrcode` (QR PNG).
 

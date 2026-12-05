@@ -55,6 +55,10 @@ async function fakeApi() {
         return json(res, 404, { detail: "nope" });
       }
       if (req.url === "/api/docs/d1/exports") return json(res, 200, exportsOf.d1);
+      if (req.url === "/api/settings") {
+        if (req.method === "PUT" && body.toString().includes("bad_value")) return json(res, 422, { detail: [{ loc: ["body", "skip_back_s"], msg: "bad" }] });
+        return json(res, 200, { library_folder_path: "/home/u/Books", default_speed: 1.5, auto_rewind: true, skip_back_s: 15, skip_forward_s: 30, start_at_body: false });
+      }
       if (req.url === "/api/docs/d1") return json(res, 200, { id: "d1", title: "Moby Dick" });
       if (req.url.startsWith("/api/docs/d1/audio/chunk-00001.opus")) {
         const data = Buffer.from("OggS-fake-audio");
@@ -240,6 +244,43 @@ test("allowlist: exact routes and id validation", () => {
   assert.ok(!isAllowed("GET", "/api/settings/x"));
   assert.ok(!isAllowed("GET", "/api/docs/abc/events"));
   assert.ok(!isAllowed("GET", "/api/docs/../settings"));
+});
+
+test("settings: a phone reads and writes only the four player settings", async (t) => {
+  const { api, phone, pair } = await setup(t);
+  const { res: paired } = await pair();
+  const auth = authOf(paired.json);
+
+  const got = await phone.request({ path: "/api/settings", headers: auth });
+  assert.equal(got.status, 200);
+  assert.deepEqual(got.json, { auto_rewind: true, skip_back_s: 15, skip_forward_s: 30, start_at_body: false });
+
+  const put = await phone.request({
+    method: "PUT",
+    path: "/api/settings",
+    headers: { ...auth, "content-type": "application/json" },
+    body: JSON.stringify({ library_folder_path: "/home/u", default_speed: 3, auto_rewind: false, skip_back_s: 10 }),
+  });
+  assert.equal(put.status, 200);
+  assert.equal(put.json.library_folder_path, undefined);
+  const sent = api.seen.filter((r) => r.method === "PUT" && r.url === "/api/settings").pop();
+  assert.deepEqual(JSON.parse(sent.body.toString()), { auto_rewind: false, skip_back_s: 10 });
+  assert.equal(sent.headers.authorization, `Bearer ${TOKEN}`);
+
+  // Validation errors still reach the phone; a non-object body never reaches the api.
+  const bad = await phone.request({ method: "PUT", path: "/api/settings", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ skip_back_s: "bad_value" }) });
+  assert.equal(bad.status, 422);
+  const before = api.seen.length;
+  const arr = await phone.request({ method: "PUT", path: "/api/settings", headers: { ...auth, "content-type": "application/json" }, body: "[1]" });
+  assert.equal(arr.status, 400);
+  assert.equal(api.seen.length, before);
+});
+
+test("pickPhoneSettings keeps only the phone's settings", () => {
+  const { pickPhoneSettings } = require("../src/phone/server");
+  assert.deepEqual(pickPhoneSettings({ start_at_body: true, library_folder_path: "/", __proto__: { auto_rewind: true } }), { start_at_body: true });
+  assert.deepEqual(pickPhoneSettings(null), {});
+  assert.deepEqual(pickPhoneSettings([1]), {});
 });
 
 test("allowlist: book images need a strict file name", () => {
