@@ -3,19 +3,38 @@ import * as api from "../api/client";
 import { useReaderStore } from "../store/reader";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { getDesktopBridge } from "../lib/desktop";
-import { loadStoredScreenOverlay, storeScreenOverlay } from "../lib/screenOverlay";
+import {
+  loadStoredScreenOverlay,
+  storeScreenOverlay,
+} from "../lib/screenOverlay";
 import { EngineVoicePicker } from "./EngineVoicePicker";
 import { VoiceManager } from "./VoiceManager";
 import { StorageAudioList } from "./StorageAudioList";
 import { MAX_ENGINES, parseParallel, poolStatusLine } from "./enginePool";
 import { useEnginePool } from "../lib/useEnginePool";
-import { IconBook, IconChip, IconFolder, IconNavStats, IconTextCleanup, IconVoices } from "./icons";
+import {
+  IconBook,
+  IconChip,
+  IconFolder,
+  IconNavStats,
+  IconTextCleanup,
+  IconVoices,
+} from "./icons";
 import { StatsTab } from "./StatsTab";
 import { ComputeDeviceSetting } from "./ComputeDeviceSetting";
 import type { GpuStatus, SettingsUpdate } from "../api/types";
 import { formatSpeedValue, speedSteps } from "../player/constants";
-import { SKIP_INTERVAL_OPTIONS, skipBackS, skipForwardS } from "../player/skipIntervals";
-import { QUEUE_SPEED_STAT_OPTIONS, type QueueSpeedStat, loadQueueSpeedStat, storeQueueSpeedStat } from "../lib/queueSpeedStat";
+import {
+  SKIP_INTERVAL_OPTIONS,
+  skipBackS,
+  skipForwardS,
+} from "../player/skipIntervals";
+import {
+  QUEUE_SPEED_STAT_OPTIONS,
+  type QueueSpeedStat,
+  loadQueueSpeedStat,
+  storeQueueSpeedStat,
+} from "../lib/queueSpeedStat";
 import "../settings.css";
 import { IconClose } from "./modalIcons";
 
@@ -28,7 +47,10 @@ const GPU_POLL_INTERVAL_MS = 3000;
  * falling back to the id itself for an engine that's since vanished from
  * the catalog (shouldn't happen in practice, but a bar segment should
  * never crash over it). */
-function engineLabel(engines: { id: string; display_name: string }[], id: string): string {
+function engineLabel(
+  engines: { id: string; display_name: string }[],
+  id: string,
+): string {
   return engines.find((e) => e.id === id)?.display_name ?? id;
 }
 
@@ -49,7 +71,18 @@ const AUDIO_QUALITY_OPTIONS = [
   { kbps: 48, label: "Best (48 kbps)" },
 ] as const;
 
-type CategoryId = "voices" | "performance" | "library" | "reading" | "cleanup" | "storage" | "stats";
+type CategoryId =
+  | "voices"
+  | "performance"
+  | "library"
+  | "reading"
+  | "cleanup"
+  | "storage"
+  | "stats";
+
+/** The Performance subtitle where the engine can only run on the CPU. */
+const CPU_ONLY_PERFORMANCE_SUBTITLE =
+  "Where the speech engine runs, and how books are prepared.";
 
 const CATEGORIES: Array<{
   id: CategoryId;
@@ -154,7 +187,15 @@ function SettingItem({
   );
 }
 
-function SettingsGroup({ title, id, children }: { title?: string; id?: string; children: React.ReactNode }) {
+function SettingsGroup({
+  title,
+  id,
+  children,
+}: {
+  title?: string;
+  id?: string;
+  children: React.ReactNode;
+}) {
   return (
     <section className="settings-group" id={id}>
       {title && <h4 className="settings-group-title">{title}</h4>}
@@ -239,7 +280,9 @@ export function SettingsDialog({
   const [storageSaving, setStorageSaving] = useState(false);
   const [storageError, setStorageError] = useState<string | null>(null);
   const [retentionDraft, setRetentionDraft] = useState<string | null>(null);
-  const [category, setCategoryState] = useState<CategoryId>(initialCategory ?? lastCategory);
+  const [category, setCategoryState] = useState<CategoryId>(
+    initialCategory ?? lastCategory,
+  );
   function setCategory(id: CategoryId): void {
     lastCategory = id;
     setCategoryState(id);
@@ -292,7 +335,28 @@ export function SettingsDialog({
   // paths, so there's nothing to pick there).
   const desktop = getDesktopBridge();
   const [overlayOn, setOverlayOn] = useState(loadStoredScreenOverlay);
-  const [speedStat, setSpeedStat] = useState<QueueSpeedStat>(loadQueueSpeedStat);
+  const [speedStat, setSpeedStat] =
+    useState<QueueSpeedStat>(loadQueueSpeedStat);
+  // A desktop platform that offers no GPU (Windows, ADR 0037) always runs
+  // one engine on the CPU, so the GPU/video-memory controls do nothing there.
+  const [cpuOnlyPlatform, setCpuOnlyPlatform] = useState(false);
+  useEffect(() => {
+    const compute = desktop?.compute;
+    if (!compute) return;
+    let cancelled = false;
+    compute
+      .get()
+      .then((info) => {
+        if (!cancelled)
+          setCpuOnlyPlatform(
+            !info.choices.some((c) => c === "cuda" || c === "rocm"),
+          );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [desktop]);
 
   useEscapeToClose(onClose);
 
@@ -345,11 +409,17 @@ export function SettingsDialog({
   // above -- `saveSettings`'s response would otherwise reset the input
   // mid-typing every time the GPU poll happens to land right after.
   useEffect(() => {
-    if (settings && reserveDraft === null) setReserveDraft(settings.vram_reserve_mb);
+    if (settings && reserveDraft === null)
+      setReserveDraft(settings.vram_reserve_mb);
   }, [settings, reserveDraft]);
 
   useEffect(() => {
-    if (settings && parallelDraft === null) setParallelDraft(settings.parallel_prepare == null ? "" : String(settings.parallel_prepare));
+    if (settings && parallelDraft === null)
+      setParallelDraft(
+        settings.parallel_prepare == null
+          ? ""
+          : String(settings.parallel_prepare),
+      );
   }, [settings, parallelDraft]);
 
   useEffect(() => {
@@ -440,13 +510,18 @@ export function SettingsDialog({
 
   // Empty = no limit (saved as null). Typed values must be whole numbers
   // 1-24; anything else is rejected here without a request.
-  const parallelInvalid = parallelDraft != null && parallelDraft.trim() !== "" && parseParallel(parallelDraft) === "invalid";
+  const parallelInvalid =
+    parallelDraft != null &&
+    parallelDraft.trim() !== "" &&
+    parseParallel(parallelDraft) === "invalid";
 
   async function handleParallelCommit(text: string): Promise<void> {
     if (!settings || parallelSaving) return;
     const parsed = parseParallel(text);
     if (parsed === "invalid") {
-      setParallelError(`Enter a whole number from 1 to ${MAX_ENGINES}, or leave it empty for no limit.`);
+      setParallelError(
+        `Enter a whole number from 1 to ${MAX_ENGINES}, or leave it empty for no limit.`,
+      );
       return;
     }
     if (parsed === (settings.parallel_prepare ?? null)) return;
@@ -461,7 +536,10 @@ export function SettingsDialog({
     }
   }
 
-  async function handleSkipChange(field: "skip_back_s" | "skip_forward_s", value: number): Promise<void> {
+  async function handleSkipChange(
+    field: "skip_back_s" | "skip_forward_s",
+    value: number,
+  ): Promise<void> {
     if (skipSaving) return;
     setSkipSaving(true);
     setSkipError(null);
@@ -515,8 +593,11 @@ export function SettingsDialog({
   }
 
   const hasVoiceManagement = engines.some((e) => e.supports_voice_management);
-  const visibleCategories = CATEGORIES.filter((c) => c.id !== "voices" || hasVoiceManagement);
-  const active = visibleCategories.find((c) => c.id === category) ?? visibleCategories[0];
+  const visibleCategories = CATEGORIES.filter(
+    (c) => c.id !== "voices" || hasVoiceManagement,
+  );
+  const active =
+    visibleCategories.find((c) => c.id === category) ?? visibleCategories[0];
 
   async function handleSave(): Promise<void> {
     if (!draft) return;
@@ -552,11 +633,22 @@ export function SettingsDialog({
         >
           <div className="modal-header">
             <h2>Settings</h2>
-            <button className="modal-close" aria-label="Close" onClick={onClose}><IconClose /></button>
+            <button
+              className="modal-close"
+              aria-label="Close"
+              onClick={onClose}
+            >
+              <IconClose />
+            </button>
           </div>
 
           <div className="settings-layout">
-            <nav className="settings-nav" role="tablist" aria-orientation="vertical" aria-label="Settings categories">
+            <nav
+              className="settings-nav"
+              role="tablist"
+              aria-orientation="vertical"
+              aria-label="Settings categories"
+            >
               {visibleCategories.map(({ id, label, Icon }) => (
                 <button
                   key={id}
@@ -581,7 +673,11 @@ export function SettingsDialog({
               aria-labelledby={`settings-tab-${active.id}`}
             >
               <h3 className="settings-pane-title">{active.title}</h3>
-              <p className="settings-pane-subtitle">{active.subtitle}</p>
+              <p className="settings-pane-subtitle">
+                {active.id === "performance" && cpuOnlyPlatform
+                  ? CPU_ONLY_PERFORMANCE_SUBTITLE
+                  : active.subtitle}
+              </p>
 
               {active.id === "voices" && (
                 <SettingsGroup>
@@ -617,82 +713,120 @@ export function SettingsDialog({
                         </SettingItem>
                       </SettingsGroup>
                     )}
-                    <SettingsGroup title="Preparing books" id="settings-preparing-books">
-                      <SettingItem
-                        label="Engines per book"
-                        description="Kotoba prepares one book at a time and adds engines to it whenever there's video memory to spare, so the book is ready sooner. It gives them back as soon as another app — a game, say — needs the memory."
-                        htmlFor="settings-parallel-prepare"
-                        status={{ id: "settings-pool-status", text: poolStatusLine(pool) }}
-                      >
-                        <span className="settings-gpu-reserve-input-group">
-                          <input
-                            id="settings-parallel-prepare"
-                            type="number"
-                            className="settings-vram-reserve-input"
-                            min={1}
-                            max={MAX_ENGINES}
-                            step={1}
-                            placeholder="No limit"
-                            aria-label="Use up to this many engines per book"
-                            aria-invalid={parallelInvalid}
-                            aria-describedby="settings-pool-status"
-                            value={parallelDraft ?? ""}
-                            disabled={parallelSaving}
-                            onChange={(e) => {
-                              setParallelDraft(e.target.value);
-                              setParallelError(null);
+                    <SettingsGroup
+                      title="Preparing books"
+                      id="settings-preparing-books"
+                    >
+                      {cpuOnlyPlatform ? (
+                        <p
+                          className="settings-status"
+                          id="settings-cpu-only-note"
+                        >
+                          On Windows, Kotoba prepares books with one engine on
+                          the CPU, so there is nothing to tune here yet.
+                        </p>
+                      ) : (
+                        <>
+                          <SettingItem
+                            label="Engines per book"
+                            description="Kotoba prepares one book at a time and adds engines to it whenever there's video memory to spare, so the book is ready sooner. It gives them back as soon as another app — a game, say — needs the memory."
+                            htmlFor="settings-parallel-prepare"
+                            status={{
+                              id: "settings-pool-status",
+                              text: poolStatusLine(pool),
                             }}
-                            onBlur={() => {
-                              if (parallelDraft != null) void handleParallelCommit(parallelDraft);
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-                            }}
-                          />
-                          <span className="settings-gpu-reserve-unit">engines</span>
-                        </span>
-                      </SettingItem>
-                      {parallelError && <div className="settings-error">{parallelError}</div>}
-                      <SettingItem
-                        label="Learn how many engines fit"
-                        description="Remembers how many engines held at once before, so Kotoba gets back there quickly. It keeps only that number and how much video memory other apps used, never which apps. Turning this off deletes it."
-                        htmlFor="settings-learn-pool"
-                      >
-                        <Switch
-                          id="settings-learn-pool"
-                          checked={settings.learn_pool_size ?? true}
-                          onChange={(v) => void saveSettings({ learn_pool_size: v })}
-                        />
-                      </SettingItem>
-                  <SettingItem
-                    label="Video memory to keep free"
-                    description="Kotoba backs off when free video memory drops below this, leaving room for other apps."
-                    htmlFor="settings-vram-reserve"
-                  >
-                    <span className="settings-gpu-reserve-input-group">
-                      <input
-                        id="settings-vram-reserve"
-                        type="number"
-                        className="settings-vram-reserve-input"
-                        min={0}
-                        max={24000}
-                        step={256}
-                        value={reserveDraft ?? ""}
-                        disabled={reserveSaving}
-                        onChange={(e) =>
-                          setReserveDraft(e.target.value === "" ? null : Number(e.target.value))
-                        }
-                        onBlur={() => {
-                          if (reserveDraft != null) void handleReserveCommit(reserveDraft);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-                        }}
-                      />
-                      <span className="settings-gpu-reserve-unit">MB</span>
-                    </span>
-                  </SettingItem>
-                  {reserveError && <div className="settings-error">{reserveError}</div>}
+                          >
+                            <span className="settings-gpu-reserve-input-group">
+                              <input
+                                id="settings-parallel-prepare"
+                                type="number"
+                                className="settings-vram-reserve-input"
+                                min={1}
+                                max={MAX_ENGINES}
+                                step={1}
+                                placeholder="No limit"
+                                aria-label="Use up to this many engines per book"
+                                aria-invalid={parallelInvalid}
+                                aria-describedby="settings-pool-status"
+                                value={parallelDraft ?? ""}
+                                disabled={parallelSaving}
+                                onChange={(e) => {
+                                  setParallelDraft(e.target.value);
+                                  setParallelError(null);
+                                }}
+                                onBlur={() => {
+                                  if (parallelDraft != null)
+                                    void handleParallelCommit(parallelDraft);
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter")
+                                    (e.target as HTMLInputElement).blur();
+                                }}
+                              />
+                              <span className="settings-gpu-reserve-unit">
+                                engines
+                              </span>
+                            </span>
+                          </SettingItem>
+                          {parallelError && (
+                            <div className="settings-error">
+                              {parallelError}
+                            </div>
+                          )}
+                          <SettingItem
+                            label="Learn how many engines fit"
+                            description="Remembers how many engines held at once before, so Kotoba gets back there quickly. It keeps only that number and how much video memory other apps used, never which apps. Turning this off deletes it."
+                            htmlFor="settings-learn-pool"
+                          >
+                            <Switch
+                              id="settings-learn-pool"
+                              checked={settings.learn_pool_size ?? true}
+                              onChange={(v) =>
+                                void saveSettings({ learn_pool_size: v })
+                              }
+                            />
+                          </SettingItem>
+                          <SettingItem
+                            label="Video memory to keep free"
+                            description="Kotoba backs off when free video memory drops below this, leaving room for other apps."
+                            htmlFor="settings-vram-reserve"
+                          >
+                            <span className="settings-gpu-reserve-input-group">
+                              <input
+                                id="settings-vram-reserve"
+                                type="number"
+                                className="settings-vram-reserve-input"
+                                min={0}
+                                max={24000}
+                                step={256}
+                                value={reserveDraft ?? ""}
+                                disabled={reserveSaving}
+                                onChange={(e) =>
+                                  setReserveDraft(
+                                    e.target.value === ""
+                                      ? null
+                                      : Number(e.target.value),
+                                  )
+                                }
+                                onBlur={() => {
+                                  if (reserveDraft != null)
+                                    void handleReserveCommit(reserveDraft);
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter")
+                                    (e.target as HTMLInputElement).blur();
+                                }}
+                              />
+                              <span className="settings-gpu-reserve-unit">
+                                MB
+                              </span>
+                            </span>
+                          </SettingItem>
+                          {reserveError && (
+                            <div className="settings-error">{reserveError}</div>
+                          )}
+                        </>
+                      )}
                       <SettingItem
                         label="Show speed"
                         description="Shows how fast the book is being prepared on the Queue page."
@@ -717,72 +851,106 @@ export function SettingsDialog({
                       </SettingItem>
                     </SettingsGroup>
                     <SettingsGroup title="Video memory">
-                {gpuStatus && !gpuStatus.available && (
-                  <p className="settings-gpu-budget-unavailable">
-                    VRAM info isn't available on this host — the governor is disabled; synthesis
-                    is never blocked or unloaded for VRAM.
-                  </p>
-                )}
+                      {gpuStatus && !gpuStatus.available && (
+                        <p className="settings-gpu-budget-unavailable">
+                          VRAM info isn't available on this host — the governor
+                          is disabled; synthesis is never blocked or unloaded
+                          for VRAM.
+                        </p>
+                      )}
 
-                {gpuStatus?.available && gpuStatus.total_mb && (() => {
-                  const total = gpuStatus.total_mb;
-                  const kotobaMb = Object.values(gpuStatus.engines).reduce((a, b) => a + b, 0);
-                  const pct = (mb: number) => `${Math.min(100, Math.max(0, (mb / total) * 100))}%`;
-                  return (
-                    <div className="settings-gpu-budget">
-                      <div className="settings-gpu-budget-head">
-                        <span>
-                          {formatGb(gpuStatus.used_mb ?? 0)} of {formatGb(total)} in use
-                        </span>
-                        {gpuStatus.pressure && (
-                          <span className="settings-gpu-budget-pressure">Short on video memory</span>
-                        )}
-                      </div>
-                      <div
-                        className="settings-gpu-budget-bar"
-                        role="img"
-                        aria-label={`${Math.round(gpuStatus.used_mb ?? 0)} of ${Math.round(
-                          total,
-                        )} MB video memory in use; ${Math.round(gpuStatus.reserve_mb)} MB kept free`}
-                      >
-                        {Object.entries(gpuStatus.engines).map(([id, mb]) => (
-                          <span
-                            key={id}
-                            className="settings-gpu-budget-seg settings-gpu-budget-seg-engine"
-                            style={{ width: pct(mb) }}
-                            title={`${engineLabel(engines, id)}: ${Math.round(mb)} MB`}
-                          />
-                        ))}
-                        {gpuStatus.others_mb != null && gpuStatus.others_mb > 0 && (
-                          <span
-                            className="settings-gpu-budget-seg settings-gpu-budget-seg-others"
-                            style={{ width: pct(gpuStatus.others_mb) }}
-                            title={`Other apps: ${Math.round(gpuStatus.others_mb)} MB`}
-                          />
-                        )}
-                        <span
-                          className="settings-gpu-budget-reserve-marker"
-                          style={{ left: pct(total - gpuStatus.reserve_mb) }}
-                          title={`Kept free: ${gpuStatus.reserve_mb} MB`}
-                        />
-                      </div>
-                      <ul className="settings-gpu-budget-legend">
-                        <li>
-                          <span className="settings-gpu-swatch settings-gpu-swatch-engine" aria-hidden="true" />
-                          Kotoba <span className="settings-gpu-budget-num">{formatGb(kotobaMb)}</span>
-                        </li>
-                        <li>
-                          <span className="settings-gpu-swatch settings-gpu-swatch-others" aria-hidden="true" />
-                          Other apps <span className="settings-gpu-budget-num">{formatGb(gpuStatus.others_mb ?? 0)}</span>
-                        </li>
-                        <li>
-                          <span className="settings-gpu-swatch settings-gpu-swatch-reserve" aria-hidden="true" />
-                          Kept free <span className="settings-gpu-budget-num">{formatGb(gpuStatus.reserve_mb)}</span>
-                        </li>
-                      </ul>
-                    </div>
-                  );
-                })()}
+                      {gpuStatus?.available &&
+                        gpuStatus.total_mb &&
+                        (() => {
+                          const total = gpuStatus.total_mb;
+                          const kotobaMb = Object.values(
+                            gpuStatus.engines,
+                          ).reduce((a, b) => a + b, 0);
+                          const pct = (mb: number) =>
+                            `${Math.min(100, Math.max(0, (mb / total) * 100))}%`;
+                          return (
+                            <div className="settings-gpu-budget">
+                              <div className="settings-gpu-budget-head">
+                                <span>
+                                  {formatGb(gpuStatus.used_mb ?? 0)} of{" "}
+                                  {formatGb(total)} in use
+                                </span>
+                                {gpuStatus.pressure && (
+                                  <span className="settings-gpu-budget-pressure">
+                                    Short on video memory
+                                  </span>
+                                )}
+                              </div>
+                              <div
+                                className="settings-gpu-budget-bar"
+                                role="img"
+                                aria-label={`${Math.round(gpuStatus.used_mb ?? 0)} of ${Math.round(
+                                  total,
+                                )} MB video memory in use; ${Math.round(gpuStatus.reserve_mb)} MB kept free`}
+                              >
+                                {Object.entries(gpuStatus.engines).map(
+                                  ([id, mb]) => (
+                                    <span
+                                      key={id}
+                                      className="settings-gpu-budget-seg settings-gpu-budget-seg-engine"
+                                      style={{ width: pct(mb) }}
+                                      title={`${engineLabel(engines, id)}: ${Math.round(mb)} MB`}
+                                    />
+                                  ),
+                                )}
+                                {gpuStatus.others_mb != null &&
+                                  gpuStatus.others_mb > 0 && (
+                                    <span
+                                      className="settings-gpu-budget-seg settings-gpu-budget-seg-others"
+                                      style={{
+                                        width: pct(gpuStatus.others_mb),
+                                      }}
+                                      title={`Other apps: ${Math.round(gpuStatus.others_mb)} MB`}
+                                    />
+                                  )}
+                                <span
+                                  className="settings-gpu-budget-reserve-marker"
+                                  style={{
+                                    left: pct(total - gpuStatus.reserve_mb),
+                                  }}
+                                  title={`Kept free: ${gpuStatus.reserve_mb} MB`}
+                                />
+                              </div>
+                              <ul className="settings-gpu-budget-legend">
+                                <li>
+                                  <span
+                                    className="settings-gpu-swatch settings-gpu-swatch-engine"
+                                    aria-hidden="true"
+                                  />
+                                  Kotoba{" "}
+                                  <span className="settings-gpu-budget-num">
+                                    {formatGb(kotobaMb)}
+                                  </span>
+                                </li>
+                                <li>
+                                  <span
+                                    className="settings-gpu-swatch settings-gpu-swatch-others"
+                                    aria-hidden="true"
+                                  />
+                                  Other apps{" "}
+                                  <span className="settings-gpu-budget-num">
+                                    {formatGb(gpuStatus.others_mb ?? 0)}
+                                  </span>
+                                </li>
+                                <li>
+                                  <span
+                                    className="settings-gpu-swatch settings-gpu-swatch-reserve"
+                                    aria-hidden="true"
+                                  />
+                                  Kept free{" "}
+                                  <span className="settings-gpu-budget-num">
+                                    {formatGb(gpuStatus.reserve_mb)}
+                                  </span>
+                                </li>
+                              </ul>
+                            </div>
+                          );
+                        })()}
                     </SettingsGroup>
                   </>
                 ))}
@@ -793,65 +961,77 @@ export function SettingsDialog({
                 ) : (
                   <>
                     <SettingsGroup title="Library folder">
-                {desktop ? (
-                  <div className="settings-library-block">
-                    <span className="settings-label">Library folder path</span>
-                    <div className="settings-library-path-desktop">
-                      <span className="settings-library-path-display">
-                        {libraryPathDraft || "Not set"}
-                      </span>
-                      <button
-                        type="button"
-                        className="settings-library-choose-button"
-                        disabled={librarySaving}
-                        onClick={() => void handlePickLibraryFolder()}
-                      >
-                        Choose folder…
-                      </button>
-                      {libraryPathDraft && (
-                        <button
-                          type="button"
-                          className="settings-library-clear-button"
-                          disabled={librarySaving}
-                          onClick={handleClearLibraryFolder}
-                        >
-                          Clear
-                        </button>
+                      {desktop ? (
+                        <div className="settings-library-block">
+                          <span className="settings-label">
+                            Library folder path
+                          </span>
+                          <div className="settings-library-path-desktop">
+                            <span className="settings-library-path-display">
+                              {libraryPathDraft || "Not set"}
+                            </span>
+                            <button
+                              type="button"
+                              className="settings-library-choose-button"
+                              disabled={librarySaving}
+                              onClick={() => void handlePickLibraryFolder()}
+                            >
+                              Choose folder…
+                            </button>
+                            {libraryPathDraft && (
+                              <button
+                                type="button"
+                                className="settings-library-clear-button"
+                                disabled={librarySaving}
+                                onClick={handleClearLibraryFolder}
+                              >
+                                Clear
+                              </button>
+                            )}
+                          </div>
+                          <p className="settings-library-caption">
+                            A folder of PDF/EPUB books, auto-imported into the
+                            Library tab. Must be inside your home folder.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="settings-library-block">
+                          <label
+                            className="settings-label"
+                            htmlFor="settings-library-path"
+                          >
+                            Library folder path
+                          </label>
+                          <input
+                            id="settings-library-path"
+                            type="text"
+                            className="settings-library-path-input"
+                            placeholder="/home/you/Books"
+                            value={libraryPathDraft ?? ""}
+                            disabled={librarySaving}
+                            onChange={(e) =>
+                              setLibraryPathDraft(e.target.value)
+                            }
+                            onBlur={() => {
+                              if (libraryPathDraft != null)
+                                void handleLibraryPathCommit(libraryPathDraft);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter")
+                                (e.target as HTMLInputElement).blur();
+                            }}
+                          />
+                          <p className="settings-library-caption">
+                            A folder of PDF/EPUB books on the machine running
+                            Kotoba, auto-imported into the Library tab. Must be
+                            inside that machine&apos;s home directory (mounted
+                            automatically; <code>~/</code> works) — see README.
+                          </p>
+                        </div>
                       )}
-                    </div>
-                    <p className="settings-library-caption">
-                      A folder of PDF/EPUB books, auto-imported into the Library tab. Must be
-                      inside your home folder.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="settings-library-block">
-                    <label className="settings-label" htmlFor="settings-library-path">
-                      Library folder path
-                    </label>
-                    <input
-                      id="settings-library-path"
-                      type="text"
-                      className="settings-library-path-input"
-                      placeholder="/home/you/Books"
-                      value={libraryPathDraft ?? ""}
-                      disabled={librarySaving}
-                      onChange={(e) => setLibraryPathDraft(e.target.value)}
-                      onBlur={() => {
-                        if (libraryPathDraft != null) void handleLibraryPathCommit(libraryPathDraft);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-                      }}
-                    />
-                    <p className="settings-library-caption">
-                      A folder of PDF/EPUB books on the machine running Kotoba, auto-imported into
-                      the Library tab. Must be inside that machine&apos;s home directory (mounted
-                      automatically; <code>~/</code> works) — see README.
-                    </p>
-                  </div>
-                )}
-                      {libraryError && <div className="settings-error">{libraryError}</div>}
+                      {libraryError && (
+                        <div className="settings-error">{libraryError}</div>
+                      )}
                     </SettingsGroup>
                     {draft && (
                       <SettingsGroup title="New uploads">
@@ -863,7 +1043,9 @@ export function SettingsDialog({
                           <Switch
                             id="settings-ephemeral"
                             checked={draft.ephemeral}
-                            onChange={(v) => setDraft({ ...draft, ephemeral: v })}
+                            onChange={(v) =>
+                              setDraft({ ...draft, ephemeral: v })
+                            }
                           />
                         </SettingItem>
                       </SettingsGroup>
@@ -898,7 +1080,12 @@ export function SettingsDialog({
                           id="settings-default-speed"
                           className="settings-speed-select"
                           value={formatSpeedValue(draft.speed)}
-                          onChange={(e) => setDraft({ ...draft, speed: Number(e.target.value) })}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              speed: Number(e.target.value),
+                            })
+                          }
                         >
                           {SPEED_OPTIONS.map((s) => (
                             <option key={s} value={formatSpeedValue(s)}>
@@ -927,34 +1114,58 @@ export function SettingsDialog({
                       </SettingsGroup>
                     )}
                     <SettingsGroup title="Skip by default">
-                  <SettingItem label="Captions" description="Figure and image captions." htmlFor="settings-skip-captions">
-                    <Switch
-                      id="settings-skip-captions"
-                      checked={draft.skip_captions}
-                      onChange={(v) => setDraft({ ...draft, skip_captions: v })}
-                    />
-                  </SettingItem>
-                  <SettingItem label="Footnotes" description="Notes at the bottom of the page." htmlFor="settings-skip-footnotes">
-                    <Switch
-                      id="settings-skip-footnotes"
-                      checked={draft.skip_footnotes}
-                      onChange={(v) => setDraft({ ...draft, skip_footnotes: v })}
-                    />
-                  </SettingItem>
-                  <SettingItem label="Tables" description="Tabular data that reads poorly aloud." htmlFor="settings-skip-tables">
-                    <Switch
-                      id="settings-skip-tables"
-                      checked={draft.skip_tables}
-                      onChange={(v) => setDraft({ ...draft, skip_tables: v })}
-                    />
-                  </SettingItem>
-                  <SettingItem label="Front matter" description="Copyright page, bylines, dedication." htmlFor="settings-skip-front-matter">
-                    <Switch
-                      id="settings-skip-front-matter"
-                      checked={draft.skip_front_matter}
-                      onChange={(v) => setDraft({ ...draft, skip_front_matter: v })}
-                    />
-                  </SettingItem>
+                      <SettingItem
+                        label="Captions"
+                        description="Figure and image captions."
+                        htmlFor="settings-skip-captions"
+                      >
+                        <Switch
+                          id="settings-skip-captions"
+                          checked={draft.skip_captions}
+                          onChange={(v) =>
+                            setDraft({ ...draft, skip_captions: v })
+                          }
+                        />
+                      </SettingItem>
+                      <SettingItem
+                        label="Footnotes"
+                        description="Notes at the bottom of the page."
+                        htmlFor="settings-skip-footnotes"
+                      >
+                        <Switch
+                          id="settings-skip-footnotes"
+                          checked={draft.skip_footnotes}
+                          onChange={(v) =>
+                            setDraft({ ...draft, skip_footnotes: v })
+                          }
+                        />
+                      </SettingItem>
+                      <SettingItem
+                        label="Tables"
+                        description="Tabular data that reads poorly aloud."
+                        htmlFor="settings-skip-tables"
+                      >
+                        <Switch
+                          id="settings-skip-tables"
+                          checked={draft.skip_tables}
+                          onChange={(v) =>
+                            setDraft({ ...draft, skip_tables: v })
+                          }
+                        />
+                      </SettingItem>
+                      <SettingItem
+                        label="Front matter"
+                        description="Copyright page, bylines, dedication."
+                        htmlFor="settings-skip-front-matter"
+                      >
+                        <Switch
+                          id="settings-skip-front-matter"
+                          checked={draft.skip_front_matter}
+                          onChange={(v) =>
+                            setDraft({ ...draft, skip_front_matter: v })
+                          }
+                        />
+                      </SettingItem>
                     </SettingsGroup>
                     <SettingsGroup title="Where books start">
                       <SettingItem
@@ -969,7 +1180,9 @@ export function SettingsDialog({
                           onChange={(v) => void handleStartAtBodyChange(v)}
                         />
                       </SettingItem>
-                      {startError && <div className="settings-error">{startError}</div>}
+                      {startError && (
+                        <div className="settings-error">{startError}</div>
+                      )}
                     </SettingsGroup>
                     <SettingsGroup title="Resuming">
                       <SettingItem
@@ -984,7 +1197,9 @@ export function SettingsDialog({
                           onChange={(v) => void handleAutoRewindChange(v)}
                         />
                       </SettingItem>
-                      {rewindError && <div className="settings-error">{rewindError}</div>}
+                      {rewindError && (
+                        <div className="settings-error">{rewindError}</div>
+                      )}
                       <SettingItem
                         label="Skip back"
                         description="How far the skip-back button and the J key jump."
@@ -995,7 +1210,12 @@ export function SettingsDialog({
                           className="settings-speed-select"
                           value={skipBackS(settings)}
                           disabled={skipSaving}
-                          onChange={(e) => void handleSkipChange("skip_back_s", Number(e.target.value))}
+                          onChange={(e) =>
+                            void handleSkipChange(
+                              "skip_back_s",
+                              Number(e.target.value),
+                            )
+                          }
                         >
                           {SKIP_INTERVAL_OPTIONS.map((s) => (
                             <option key={s} value={s}>
@@ -1014,7 +1234,12 @@ export function SettingsDialog({
                           className="settings-speed-select"
                           value={skipForwardS(settings)}
                           disabled={skipSaving}
-                          onChange={(e) => void handleSkipChange("skip_forward_s", Number(e.target.value))}
+                          onChange={(e) =>
+                            void handleSkipChange(
+                              "skip_forward_s",
+                              Number(e.target.value),
+                            )
+                          }
                         >
                           {SKIP_INTERVAL_OPTIONS.map((s) => (
                             <option key={s} value={s}>
@@ -1023,7 +1248,9 @@ export function SettingsDialog({
                           ))}
                         </select>
                       </SettingItem>
-                      {skipError && <div className="settings-error">{skipError}</div>}
+                      {skipError && (
+                        <div className="settings-error">{skipError}</div>
+                      )}
                     </SettingsGroup>
                   </>
                 ))}
@@ -1045,118 +1272,151 @@ export function SettingsDialog({
                         onChange={(v) => void handleSkipCreditsChange(v)}
                       />
                     </SettingItem>
-                    {creditsError && <div className="settings-error">{creditsError}</div>}
+                    {creditsError && (
+                      <div className="settings-error">{creditsError}</div>
+                    )}
                   </SettingsGroup>
                 ))}
 
-              {active.id === "stats" && <StatsTab onSelect={(docId) => onOpenBook?.(docId)} />}
+              {active.id === "stats" && (
+                <StatsTab onSelect={(docId) => onOpenBook?.(docId)} />
+              )}
 
               {active.id === "storage" &&
                 (!settings ? (
                   <p className="settings-loading">Loading…</p>
                 ) : (
                   <>
-                  <SettingsGroup title="Audio quality">
-                    <SettingItem
-                      label="Audio quality"
-                      description="Lower quality makes smaller files on this computer and the phone, and faster phone downloads. Applies to audio made from now on; audio already made keeps its quality."
-                      htmlFor="settings-audio-quality"
-                    >
-                      <select
-                        id="settings-audio-quality"
-                        className="settings-speed-select"
-                        value={settings.opus_bitrate_kbps ?? 24}
-                        disabled={storageSaving}
-                        onChange={(e) => void handleStorageChange({ opus_bitrate_kbps: Number(e.target.value) })}
+                    <SettingsGroup title="Audio quality">
+                      <SettingItem
+                        label="Audio quality"
+                        description="Lower quality makes smaller files on this computer and the phone, and faster phone downloads. Applies to audio made from now on; audio already made keeps its quality."
+                        htmlFor="settings-audio-quality"
                       >
-                        {AUDIO_QUALITY_OPTIONS.map((o) => (
-                          <option key={o.kbps} value={o.kbps}>
-                            {o.label}
-                          </option>
-                        ))}
-                      </select>
-                    </SettingItem>
-                  </SettingsGroup>
-                  <SettingsGroup title="Audio made while listening">
-                    <SettingItem
-                      label="Keep audio made while listening"
-                      description="Prepared books are always kept. Audio made just by listening is removed after a while to save disk space, and made again if you play it again."
-                      htmlFor="settings-keep-audio"
-                    >
-                      <Switch
-                        id="settings-keep-audio"
-                        checked={settings.keep_synthesized_audio ?? false}
-                        disabled={storageSaving}
-                        onChange={(v) => void handleStorageChange({ keep_synthesized_audio: v })}
-                      />
-                    </SettingItem>
-                    <SettingItem
-                      label="Remove unused audio after"
-                      description="Days without listening before audio made while listening is removed (1–365). Prepared books are not affected."
-                      htmlFor="settings-retention-days"
-                    >
-                      <span className="settings-retention">
-                        <input
-                          id="settings-retention-days"
-                          type="number"
-                          min={1}
-                          max={365}
-                          className="settings-retention-input"
-                          disabled={storageSaving || (settings.keep_synthesized_audio ?? false)}
-                          value={retentionDraft ?? String(settings.audio_retention_days ?? 7)}
-                          onChange={(e) => setRetentionDraft(e.target.value)}
-                          onBlur={() => {
-                            if (retentionDraft == null) return;
-                            const n = Math.round(Number(retentionDraft));
-                            setRetentionDraft(null);
-                            if (!Number.isFinite(n) || n === (settings.audio_retention_days ?? 7)) return;
+                        <select
+                          id="settings-audio-quality"
+                          className="settings-speed-select"
+                          value={settings.opus_bitrate_kbps ?? 24}
+                          disabled={storageSaving}
+                          onChange={(e) =>
                             void handleStorageChange({
-                              audio_retention_days: Math.min(365, Math.max(1, n)),
-                            });
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-                          }}
-                        />{" "}
-                        days
-                      </span>
-                    </SettingItem>
-                    {storageError && <div className="settings-error">{storageError}</div>}
-                  </SettingsGroup>
-                  <SettingsGroup title="Audio on this computer">
-                    <StorageAudioList />
-                  </SettingsGroup>
+                              opus_bitrate_kbps: Number(e.target.value),
+                            })
+                          }
+                        >
+                          {AUDIO_QUALITY_OPTIONS.map((o) => (
+                            <option key={o.kbps} value={o.kbps}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                      </SettingItem>
+                    </SettingsGroup>
+                    <SettingsGroup title="Audio made while listening">
+                      <SettingItem
+                        label="Keep audio made while listening"
+                        description="Prepared books are always kept. Audio made just by listening is removed after a while to save disk space, and made again if you play it again."
+                        htmlFor="settings-keep-audio"
+                      >
+                        <Switch
+                          id="settings-keep-audio"
+                          checked={settings.keep_synthesized_audio ?? false}
+                          disabled={storageSaving}
+                          onChange={(v) =>
+                            void handleStorageChange({
+                              keep_synthesized_audio: v,
+                            })
+                          }
+                        />
+                      </SettingItem>
+                      <SettingItem
+                        label="Remove unused audio after"
+                        description="Days without listening before audio made while listening is removed (1–365). Prepared books are not affected."
+                        htmlFor="settings-retention-days"
+                      >
+                        <span className="settings-retention">
+                          <input
+                            id="settings-retention-days"
+                            type="number"
+                            min={1}
+                            max={365}
+                            className="settings-retention-input"
+                            disabled={
+                              storageSaving ||
+                              (settings.keep_synthesized_audio ?? false)
+                            }
+                            value={
+                              retentionDraft ??
+                              String(settings.audio_retention_days ?? 7)
+                            }
+                            onChange={(e) => setRetentionDraft(e.target.value)}
+                            onBlur={() => {
+                              if (retentionDraft == null) return;
+                              const n = Math.round(Number(retentionDraft));
+                              setRetentionDraft(null);
+                              if (
+                                !Number.isFinite(n) ||
+                                n === (settings.audio_retention_days ?? 7)
+                              )
+                                return;
+                              void handleStorageChange({
+                                audio_retention_days: Math.min(
+                                  365,
+                                  Math.max(1, n),
+                                ),
+                              });
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter")
+                                (e.target as HTMLInputElement).blur();
+                            }}
+                          />{" "}
+                          days
+                        </span>
+                      </SettingItem>
+                      {storageError && (
+                        <div className="settings-error">{storageError}</div>
+                      )}
+                    </SettingsGroup>
+                    <SettingsGroup title="Audio on this computer">
+                      <StorageAudioList />
+                    </SettingsGroup>
                   </>
                 ))}
             </div>
           </div>
 
           {active.id !== "stats" && (
-          <div className="settings-footer">
-            <span className="settings-footer-note">
-              Voice, speed, skip and upload options need Save; other settings apply immediately.
-            </span>
-            {error && <div className="settings-error">{error}</div>}
-            <button
-              type="button"
-              className="settings-save"
-              disabled={saving || !draft}
-              onClick={() => void handleSave()}
-            >
-              {saving ? "Saving…" : "Save"}
-            </button>
-          </div>
+            <div className="settings-footer">
+              <span className="settings-footer-note">
+                Voice, speed, skip and upload options need Save; other settings
+                apply immediately.
+              </span>
+              {error && <div className="settings-error">{error}</div>}
+              <button
+                type="button"
+                className="settings-save"
+                disabled={saving || !draft}
+                onClick={() => void handleSave()}
+              >
+                {saving ? "Saving…" : "Save"}
+              </button>
+            </div>
           )}
         </div>
       </div>
 
-      {voiceManagerOpen && <VoiceManager onClose={() => setVoiceManagerOpen(false)} />}
+      {voiceManagerOpen && (
+        <VoiceManager onClose={() => setVoiceManagerOpen(false)} />
+      )}
 
       {pickerOpen && draft && (
         <EngineVoicePicker
           selected={{ engineId: draft.engine_id, voiceId: draft.voice_id }}
           onSelect={(engineId, voiceId) => {
-            setDraft((d) => (d ? { ...d, engine_id: engineId, voice_id: voiceId } : d));
+            setDraft((d) =>
+              d ? { ...d, engine_id: engineId, voice_id: voiceId } : d,
+            );
             setPickerOpen(false);
           }}
           onClose={() => setPickerOpen(false)}
