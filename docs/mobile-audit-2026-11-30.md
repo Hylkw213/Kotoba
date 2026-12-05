@@ -155,8 +155,9 @@ Suggested order: section 1, then 2, 3, 4, 5, 6.
   - Add a quiet "Offline · showing books on this phone" strip (`widgets/connection_banner.dart:229`).
   - Give the unreachable state a "See downloaded books" action (`library_screen.dart:590-601`).
 - [x] **P2: The Continue progress bar is invisible on light placeholder covers** (`library_screen.dart:764-772`).
-- [ ] **P3: The player route opts out of the predictive-back preview** (`player_entry.dart:53-79`, custom `PageRouteBuilder`).
+- [x] **P3: The player route opts out of the predictive-back preview** (`player_entry.dart:53-79`, custom `PageRouteBuilder`).
   - Open (2026-11-30): Flutter's `PredictiveBackPageTransitionsBuilder` can't wrap the custom slide-up without stacking two transitions. The options are to drop the slide-up for the stock `MaterialPageRoute` (predictive back for free), or to write our own back-gesture handling for the route. A design call.
+  - Done (2026-12-05): own handling, slide-up kept. `PlayerBackGesture` hands the gesture's progress to the route, so the swipe plays the route's own slide-down/fade backwards; commit pops, cancel slides back up (`test/player_back_gesture_test.dart`). The manifest now opts in (`enableOnBackInvokedCallback`), so Android 13-15 get it too, not just 16+. Not yet tried on a device.
 - [x] **P3: The Downloads tab badge uses error red to mean "busy"** (`home_shell.dart:77-80`). Covers are supposed to be the only colour.
 - [x] **P3: Pairing content sits at the top** (DESIGN.md says centred; `pair_screen.dart:86`). The player without text has about 200dp of empty space (`player_screen.dart:220-233`).
 
