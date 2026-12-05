@@ -1,10 +1,13 @@
 name: Package
 
 # Builds the desktop app's install packages (AppImage, .deb, .pacman and
-# the .tar.gz the AUR package repackages) on every push to main, with the
-# same script a manual release uses (scripts/release-app.sh), and uploads
-# each one as a workflow artifact. Download them from the run's
-# "Artifacts" section; `gh run download` works too.
+# the .tar.gz the AUR package repackages) on a version tag or a manual
+# run (Actions > Package > Run workflow, or `gh workflow run package.yml`),
+# with the same script a manual release uses (scripts/release-app.sh).
+# Not on every push: each run's packages are ~1 GB, and the account's
+# Actions storage quota is 0.5 GB. The workflow artifacts only carry the
+# files to the release jobs below and are kept for a day; get packages
+# from the Releases page (release files don't count toward that quota).
 #
 # The `windows` job builds the Windows installer (NSIS .exe, CPU only,
 # unsigned; ADR 0037) on Linux with wine, with the same script a manual
@@ -24,7 +27,7 @@ name: Package
 # version and apps/mobile/pubspec.yaml's. The AUR stays a manual step
 # (scripts/release-aur.sh) after the release exists.
 #
-# Every push to main also refreshes the `latest-build` pre-release: one
+# A manual run on main also refreshes the `latest-build` pre-release: one
 # GitHub Release whose tag is moved to the new commit and whose files are
 # replaced, under fixed names, so this link always gets the newest build:
 #   https://github.com/<repo>/releases/download/latest-build/Kotoba-windows-x64-setup.exe
@@ -33,7 +36,6 @@ name: Package
 
 on:
   push:
-    branches: [main]
     tags: ['v*']
   workflow_dispatch:
 
@@ -89,35 +91,35 @@ jobs:
           echo "suffix=${version}-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
       # One artifact per format, so you only download the one you install.
-      # ~120-150 MB each; short retention keeps the storage quota in check.
+      # ~120-150 MB each; kept a day (they only feed the release jobs).
       - uses: actions/upload-artifact@v7
         with:
           name: Kotoba-${{ steps.name.outputs.suffix }}-AppImage
           path: apps/desktop/dist/*.AppImage
           if-no-files-found: error
           compression-level: 0
-          retention-days: 14
+          retention-days: 1
       - uses: actions/upload-artifact@v7
         with:
           name: Kotoba-${{ steps.name.outputs.suffix }}-deb
           path: apps/desktop/dist/*.deb
           if-no-files-found: error
           compression-level: 0
-          retention-days: 14
+          retention-days: 1
       - uses: actions/upload-artifact@v7
         with:
           name: Kotoba-${{ steps.name.outputs.suffix }}-pacman
           path: apps/desktop/dist/*.pacman
           if-no-files-found: error
           compression-level: 0
-          retention-days: 14
+          retention-days: 1
       - uses: actions/upload-artifact@v7
         with:
           name: Kotoba-${{ steps.name.outputs.suffix }}-tar.gz
           path: apps/desktop/dist/*.tar.gz
           if-no-files-found: error
           compression-level: 0
-          retention-days: 14
+          retention-days: 1
 
   windows:
     runs-on: ubuntu-latest
@@ -172,7 +174,7 @@ jobs:
           path: apps/desktop/dist/*-windows-x64-setup.exe
           if-no-files-found: error
           compression-level: 0
-          retention-days: 14
+          retention-days: 1
 
   android:
     runs-on: ubuntu-latest
@@ -270,7 +272,7 @@ jobs:
           path: apps/mobile/dist/*.apk
           if-no-files-found: error
           compression-level: 0
-          retention-days: 14
+          retention-days: 1
 
   # On a version tag only: one release with every package, once all three
   # builds have succeeded (so a release never goes out half-filled). The
@@ -306,7 +308,7 @@ jobs:
             dist/*-windows-x64-setup.exe \
             "${apk[@]}"
 
-  # On a push to main: refresh the `latest-build` pre-release (see the
+  # On a manual run on main: refresh the `latest-build` pre-release (see the
   # top of this file). Waits for the desktop builds only; the APK is
   # added when the android job built one (it needs the signing secrets),
   # so a failed APK build doesn't hold back the Windows and Linux builds.

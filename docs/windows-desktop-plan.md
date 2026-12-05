@@ -152,7 +152,8 @@ whose extraction failed, logging a traceback each time.
   espeak-ng included; Settings > Performance shows the Windows CPU-only
   text. Still GPU-worded on Windows: that page's heading ("How much of your
   GPU and video memory...") and "Engines per book".
-- **Latest build link.** Every push to main refreshes the `latest-build`
+- **Latest build link.** A manual run of the Package workflow on main
+  (`gh workflow run package.yml`) refreshes the `latest-build`
   pre-release (`.github/workflows/package.yml`), with fixed file names, so
   `releases/download/latest-build/Kotoba-windows-x64-setup.exe` always gets
   the newest installer. Works (first published at 752fb83), but the repo
