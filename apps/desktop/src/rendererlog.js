@@ -9,9 +9,8 @@ const path = require("node:path");
 const MAX_BYTES = 2 * 1024 * 1024;
 const LOG_NAME = "renderer.log";
 
-// Electron >= 35 passes console-message a single details object whose
-// `level` is a string; older versions passed a number 0..3
-// (verbose, info, warning, error). Accept both.
+// console-message's details object carries `level` as a string; a number
+// 0..3 (verbose, info, warning, error) is still accepted.
 function normalizeLevel(level) {
   if (typeof level === "number") return ["debug", "info", "warning", "error"][level] || "info";
   return String(level || "info");
@@ -59,18 +58,20 @@ function createRendererLog({ fs, logDir, now = () => new Date(), maxBytes = MAX_
   // Wire a webContents-like emitter. `label` says which window it is.
   function attach(webContents, label) {
     const tag = (m) => `[${label}] ${m}`;
-    webContents.on("console-message", (details, legacyLevel, legacyMessage, legacyLine, legacySource) => {
+    // One parameter only: Electron (>= 45) warns that the positional
+    // console-message arguments are deprecated whenever a listener declares
+    // more than the details object.
+    webContents.on("console-message", (details) => {
       try {
-        const d = details && typeof details === "object" && "message" in details ? details : null;
-        const level = d ? d.level : legacyLevel;
-        if (!isLoggable(level)) return;
+        if (!details || typeof details !== "object") return;
+        if (!isLoggable(details.level)) return;
         write(
           formatLine({
             now: now(),
-            level,
-            message: tag(d ? d.message : legacyMessage),
-            sourceId: d ? d.sourceId : legacySource,
-            lineNumber: d ? d.lineNumber : legacyLine,
+            level: details.level,
+            message: tag(details.message),
+            sourceId: details.sourceId,
+            lineNumber: details.lineNumber,
           }),
         );
       } catch {}

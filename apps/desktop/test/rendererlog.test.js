@@ -71,12 +71,21 @@ test("rendererlog: attach logs warnings/errors and crash events, skips info", ()
   assert.match(out, /preload-error: \/p\.js: Error: nope/);
 });
 
-test("rendererlog: legacy positional console-message args work", () => {
+test("rendererlog: the console-message listener takes only the details object", () => {
+  // Electron warns about the deprecated positional arguments whenever a
+  // listener declares more than one parameter.
+  const wc = new EventEmitter();
+  createRendererLog({ fs: fakeFs(), logDir: "/l", now: () => T }).attach(wc, "splash");
+  const [listener] = wc.listeners("console-message");
+  assert.equal(listener.length, 1);
+});
+
+test("rendererlog: a numeric level in the details object still works", () => {
   const fs = fakeFs();
   const wc = new EventEmitter();
   createRendererLog({ fs, logDir: "/l", now: () => T }).attach(wc, "splash");
-  wc.emit("console-message", {}, 2, "old api", 5, "x.js");
-  assert.match(fs.files["/l/renderer.log"], /\[WARNING\] \[splash\] old api \(x\.js:5\)/);
+  wc.emit("console-message", { level: 2, message: "numeric", sourceId: "x.js", lineNumber: 5 });
+  assert.match(fs.files["/l/renderer.log"], /\[WARNING\] \[splash\] numeric \(x\.js:5\)/);
 });
 
 test("rendererlog: never throws when fs fails", () => {
