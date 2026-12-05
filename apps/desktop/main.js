@@ -494,6 +494,12 @@ async function start() {
       pidFile: paths.pidFile,
       spawn,
       onCrash: (name, code) => handleCrash(p, name, code),
+      // Windows has no SIGTERM: ask the api to exit cleanly before the
+      // taskkill. Not under uvicorn --reload, whose supervisor would stay.
+      requestApiShutdown:
+        WIN && !DEV_SERVER
+          ? () => schemeMod.requestOverSocket(apiEp, { method: "POST", path: "/api/shutdown", token: TOKEN, timeoutMs: 3000 })
+          : null,
     });
     // The engine pool grows/shrinks with free video memory (GPU flavor).
     const engineEnv = { python: runtime.python, pythonPath: paths.pythonPath, flavor: gpuInfo.flavor, dataDir: paths.dataDir, modelsDir: paths.modelsDir, homeDir: os.homedir(), token: TOKEN, baseEnv: childBaseEnv() };

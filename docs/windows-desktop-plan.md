@@ -162,8 +162,12 @@ whose extraction failed, logging a traceback each time.
 - **Lock freshness.** `lock-desktop-runtime.sh --check` fails whenever an
   upstream patch release lands (fastapi 0.165.0 -> 0.165.1, later
   smart-open 10.0.1 -> 10.0.2); regenerate right before tagging a release.
-- **Graceful stop.** Windows stops the api with `taskkill /F` (no SIGTERM).
-  Fine so far; a shutdown endpoint would let the api finish cleanly.
+- **Graceful stop: done.** Windows has no SIGTERM, so on close the desktop
+  app first asks the api to exit (`POST /api/shutdown`, token-guarded, only
+  there when the api has a launch token): uvicorn shuts down as on Ctrl+C,
+  running the lifespan's cleanup. Whatever is still running after the grace
+  period (the engines, or an api that didn't exit) gets `taskkill /F` as
+  before. Not yet tried in the VM.
 
 ## GPU on Windows: options
 

@@ -26,6 +26,7 @@ from app.config import get_api_token, get_db_path, get_docs_dir, load_engine_con
 from app.db import open_db
 from app.routers import audio, bookmarks, collections, documents, engines, events, exports, library, phone, settings, stats, storage
 from app.routers import generation as generation_router
+from app.routers import lifecycle
 from app.security import LocalGuardMiddleware, warn_if_no_token
 from app.services import audio_retention, audio_store, body_start, book_details, extraction, generation, library_sync, trash
 from app.services import shutdown as shutdown_state
@@ -331,6 +332,7 @@ app.include_router(bookmarks.router)
 app.include_router(collections.router)
 app.include_router(stats.router)
 app.include_router(generation_router.router)
+app.include_router(lifecycle.router)
 
 
 if STATIC_DIR.exists():

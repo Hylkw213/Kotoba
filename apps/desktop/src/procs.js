@@ -78,7 +78,8 @@ function winIsAlive(pid) {
 // everything it started (uvicorn's workers, ffmpeg) at once with taskkill
 // /T /F. That is a hard stop, like SIGKILL -- the api's SQLite writes are
 // transactional and an interrupted job is picked up again on the next
-// start, exactly as after a crash (ADR 0037).
+// start, exactly as after a crash (ADR 0037). down() asks the api to exit
+// cleanly first (`requestApiShutdown`), so this mostly hits the engines.
 function winKillTree(pid, spawnSync = childProcess.spawnSync) {
   const r = spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, timeout: 15_000 });
   if (r.status !== 0) throw new Error(`taskkill ${pid} exited ${r.status}`);
@@ -214,6 +215,9 @@ function createProcs({
   engineHealthGet = (sock) => getOverSocket(sock, "/health"),
   onCrash = () => {},
   onExtraExit = () => {},
+  // Windows: asks the api to shut down cleanly (POST /api/shutdown), since
+  // the only signal there is taskkill /F. Resolves { status } or rejects.
+  requestApiShutdown = null,
 }) {
   const running = new Map(); // name -> { child, exited: Promise }
   const tails = new Map(); // name -> last LOG_LINES lines
@@ -487,6 +491,22 @@ function createProcs({
       const promise = new Promise((resolve) => (t = setTimeout(() => resolve(true), ms)));
       return { promise, cancel: () => clearTimeout(t) };
     };
+    // Windows: give the api its own clean exit first (lifespan shutdown:
+    // exports left resumable, ffmpeg and workers stopped, db closed); the
+    // taskkill below then only hits what is still running.
+    const api = running.get("api");
+    if (win && requestApiShutdown && api) {
+      try {
+        const res = await requestApiShutdown();
+        if (res && res.status === 202) {
+          const wait = timeout(graceMs);
+          await Promise.race([api.exited, wait.promise]);
+          wait.cancel();
+        }
+      } catch {
+        // not answering: taskkill it like before
+      }
+    }
     signal("SIGTERM");
     const all = Promise.all(procs.map((p) => p.exited));
     const grace = timeout(graceMs);
