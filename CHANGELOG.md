@@ -57,7 +57,14 @@ reference; none of these versions were published.
 
 ### December 2026
 
-
+- Fix (Windows): on a fresh Windows the first start failed loading torch
+  ("Microsoft Visual C++ Redistributable is not installed"). The installer
+  now ships Microsoft's C++ runtime and puts it next to the runtime's
+  Python.
+- Fix (Windows): on a fresh Windows the first start could fail with
+  "Downloading the text-processing models failed" (SSL
+  CERTIFICATE_VERIFY_FAILED, as Windows fills its root certificate store
+  on demand); the download now uses certifi's certificates.
 - Experimental: `KOKORO_RUNTIME=onnx` runs the speech engine on ONNX
   Runtime instead of PyTorch, with the same voices, word timings and
   speed on the CPU. It's the groundwork for NPUs (AMD Ryzen AI, Intel Core

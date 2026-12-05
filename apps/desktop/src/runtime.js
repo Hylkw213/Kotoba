@@ -51,12 +51,38 @@ function lockFileName(flavor, platform = process.platform) {
   return platform === "win32" ? `requirements-${flavor}-windows.txt` : `requirements-${flavor}.txt`;
 }
 
+// The interpreter a venv was made from: pyvenv.cfg's `home` (the directory
+// holding the real python.exe; a venv's Scripts\python.exe only launches it).
+function venvHome(venvDir) {
+  const text = fs.readFileSync(path.join(venvDir, "pyvenv.cfg"), "utf8");
+  const m = /^\s*home\s*=\s*(.+?)\s*$/m.exec(text);
+  if (!m) throw new Error(`no home in ${path.join(venvDir, "pyvenv.cfg")}`);
+  return m[1];
+}
+
+// Windows: torch (and other C++ wheels) need Microsoft's C++ runtime
+// (msvcp140.dll, vcomp140.dll, ...), which a fresh Windows doesn't have
+// and which the managed Python ships only part of (vcruntime140*.dll). The
+// installer bundles it (resources/tools/vcruntime, from Microsoft's
+// vc_redist, scripts/fetch-windows-tools.sh); it is copied next to the real
+// python.exe, the one folder every DLL load in that process searches (an
+// extension module's dependencies are not looked up on PATH). The bundled
+// copy is the newer one, so it replaces the Python's own vcruntime140.dll:
+// msvcp140 needs a vcruntime at least as new.
+function installVcRuntime(vcRuntimeDir, pythonHome) {
+  for (const name of fs.readdirSync(vcRuntimeDir)) {
+    if (name.toLowerCase().endsWith(".dll")) fs.copyFileSync(path.join(vcRuntimeDir, name), path.join(pythonHome, name));
+  }
+}
+
 // The venv's interpreter: bin/python, or Scripts\python.exe on Windows.
 function venvPython(venvDir, platform = process.platform) {
   return platform === "win32" ? path.join(venvDir, "Scripts", "python.exe") : path.join(venvDir, "bin", "python");
 }
 
-function createRuntime({ baseDir, flavor, lockDir, uv, run, platform = process.platform, fetchImpl = globalThis.fetch, log = console.log }) {
+// `vcRuntimeDir`: the bundled C++ runtime (Windows; null in dev mode, where
+// the developer's own Windows is expected to have it).
+function createRuntime({ baseDir, flavor, lockDir, uv, run, platform = process.platform, fetchImpl = globalThis.fetch, log = console.log, vcRuntimeDir = null }) {
   if (!TORCH_BACKEND[flavor]) throw new Error(`unknown runtime flavor: ${flavor}`);
   const reqFile = path.join(lockDir, lockFileName(flavor, platform));
   const nodepsFile = path.join(lockDir, "requirements-nodeps.txt");
@@ -134,6 +160,9 @@ function createRuntime({ baseDir, flavor, lockDir, uv, run, platform = process.p
     if (!reuse) {
       await step(["venv", "--quiet", "--python", "3.12", "--managed-python", venvDir], null, "Creating the Python environment");
     }
+    // Also on a reused venv: an install interrupted right after creating it
+    // may not have copied the DLLs yet (copying again is harmless).
+    if (platform === "win32" && vcRuntimeDir) installVcRuntime(vcRuntimeDir, venvHome(venvDir));
     progress.done("python");
 
     const replaced = [];
@@ -235,4 +264,13 @@ function createRuntime({ baseDir, flavor, lockDir, uv, run, platform = process.p
   return { key, venvDir, python, isReady, install, gc };
 }
 
-module.exports = { createRuntime, runtimeKey, lockFileName, venvPython, TORCH_BACKEND, SMOKE_IMPORTS };
+module.exports = {
+  createRuntime,
+  runtimeKey,
+  lockFileName,
+  venvPython,
+  venvHome,
+  installVcRuntime,
+  TORCH_BACKEND,
+  SMOKE_IMPORTS,
+};

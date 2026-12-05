@@ -168,7 +168,33 @@ whose extraction failed, logging a traceback each time.
   there when the api has a launch token): uvicorn shuts down as on Ctrl+C,
   running the lifespan's cleanup. Whatever is still running after the grace
   period (the engines, or an api that didn't exit) gets `taskkill /F` as
-  before. Not yet tried in the VM.
+  before. Seen working in a Windows 11 ARM VM (2026-12-05): closing the
+  window mid-extraction left no Kotoba or Python process behind.
+- **Fresh-Windows fixes (2026-12-05), found on a clean Windows 11 ARM VM.** Torch failed to load (`c10.dll`, WinError 126:
+  "Microsoft Visual C++ Redistributable is not installed"): a fresh
+  Windows has no `msvcp140.dll`/`vcomp140.dll`. The installer now ships
+  them from Microsoft's `vc_redist.x64.exe`
+  (`scripts/extract-vcredist.py`), and the first run copies them next to
+  the runtime's `python.exe` (`installVcRuntime` in `src/runtime.js`).
+  The x64 VM worked without this because it already has the
+  redistributable in `System32`. There, a fresh first run with this build
+  took about 3 minutes, put the 10 DLLs next to `python.exe`, and reached
+  the library with no errors. That shows nothing breaks on x64, not that
+  the fix is needed there. And the NLTK download failed with
+  `CERTIFICATE_VERIFY_FAILED`, because Windows fills its root store on
+  demand, so `PREFETCH_PY` now sets `SSL_CERT_FILE` to certifi's bundle.
+- **Windows on ARM: tried and dropped (2026-12-05).** A native arm64
+  installer worked in an emulated (QEMU TCG) Windows 11 ARM VM: install,
+  first run, Library, upload, clean close. But emulation made it too slow
+  to test further (a small PDF's extraction ran for hours), and the effort
+  now goes to x64. What it needed, if it comes back:
+  - a separate `aarch64-pc-windows-msvc` lock without torchaudio, which
+    has no win_arm64 wheel and nothing imports;
+  - asking uv for `cpython-3.12-windows-aarch64-none`, because otherwise
+    it picks an emulated x64 Python and installs the lock's x64 wheels;
+  - arm64 uv, ffmpeg and vc_redist (whose `vcruntime140_1.dll` is x64,
+    so skip it);
+  - x64 espeak-ng and tesseract under emulation, so Windows 11 only.
 
 ## GPU on Windows: options
 
