@@ -320,7 +320,20 @@ void main() {
     tmp = Directory.systemTemp.createTempSync('kotoba_chunks');
     store = ChunkStore(tmp);
   });
-  tearDown(() => tmp.deleteSync(recursive: true));
+  // dispose() stops a downloader without waiting, and stop() starts a last
+  // manifest save; a test that ends with dispose() can leave that write
+  // landing while the folder is deleted ("Directory not empty" on CI).
+  tearDown(() async {
+    for (var attempt = 0; ; attempt++) {
+      try {
+        tmp.deleteSync(recursive: true);
+        return;
+      } on FileSystemException {
+        if (attempt >= 40) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+    }
+  });
 
   BookDownloader downloader(FakeDesktop d, {String id = 'doc1'}) =>
       BookDownloader(
@@ -537,6 +550,7 @@ void main() {
         d.down = false;
         await until(() => b.isComplete);
         expect(b.progress.saved, 4);
+        await b.stop();
         b.dispose();
       },
     );
