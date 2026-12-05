@@ -43,6 +43,9 @@ concurrency:
   group: package-${{ github.ref }}
   cancel-in-progress: true
 
+# Actions are pinned to commit SHAs (version in the comment): a moved tag
+# can't change what runs, here or next to the signing key. Dependabot
+# (.github/dependabot.yml) bumps the SHA and the comment together.
 permissions:
   contents: read
 
@@ -51,8 +54,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
-
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Fail before the 10+ minute build if the tag and the app version disagree.
       - name: Check tag matches version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -66,10 +68,9 @@ jobs:
       # release-app.sh runs scripts/lock-desktop-runtime.sh --check
       # (needs uv) and check-publishable.sh (python3 >= 3.11, which the
       # runner has).
-      - uses: astral-sh/setup-uv@v7
-
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
       # Node 26, as in ci.yml: assemble-desktop-resources.sh builds apps/web.
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: npm
@@ -92,28 +93,28 @@ jobs:
 
       # One artifact per format, so you only download the one you install.
       # ~120-150 MB each; kept a day (they only feed the release jobs).
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Kotoba-${{ steps.name.outputs.suffix }}-AppImage
           path: apps/desktop/dist/*.AppImage
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Kotoba-${{ steps.name.outputs.suffix }}-deb
           path: apps/desktop/dist/*.deb
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Kotoba-${{ steps.name.outputs.suffix }}-pacman
           path: apps/desktop/dist/*.pacman
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Kotoba-${{ steps.name.outputs.suffix }}-tar.gz
           path: apps/desktop/dist/*.tar.gz
@@ -125,8 +126,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
-
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check tag matches version
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
@@ -136,9 +136,8 @@ jobs:
             exit 1
           fi
 
-      - uses: astral-sh/setup-uv@v7
-
-      - uses: actions/setup-node@v7
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: npm
@@ -154,7 +153,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends wine64 wine unzip msitools p7zip-full
 
       # The bundled tools' downloads (~145 MB, pinned by checksum).
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/kotoba-build
           key: windows-tools-${{ hashFiles('scripts/fetch-windows-tools.sh') }}
@@ -168,7 +167,7 @@ jobs:
           version="$(node -p 'require("./apps/desktop/package.json").version')"
           echo "suffix=${version}-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Kotoba-${{ steps.name.outputs.suffix }}-windows
           path: apps/desktop/dist/*-windows-x64-setup.exe
@@ -183,8 +182,7 @@ jobs:
       run:
         working-directory: apps/mobile
     steps:
-      - uses: actions/checkout@v7
-
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Version
         id: version
         run: |
@@ -218,14 +216,14 @@ jobs:
             echo "ok=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         if: steps.key.outputs.ok == 'true'
         with:
           distribution: temurin
           java-version: 17
 
       # Same as ci.yml: pubspec needs current stable.
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         if: steps.key.outputs.ok == 'true'
         with:
           channel: stable
@@ -265,7 +263,7 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/kotoba-release.jks"
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.key.outputs.ok == 'true'
         with:
           name: Kotoba-${{ steps.version.outputs.suffix }}-apk
@@ -286,7 +284,7 @@ jobs:
     permissions:
       contents: write # gh release create
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: Kotoba-*
           path: dist
@@ -327,7 +325,7 @@ jobs:
     permissions:
       contents: write # move the tag, edit the release, upload files
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: Kotoba-*
           path: dist
