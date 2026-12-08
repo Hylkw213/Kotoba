@@ -39,8 +39,10 @@ everything runs on your own machine, on its GPU when it has an AMD one.
 
 ## Project status
 
-Pre-1.0. Linux is the main platform; Windows is new and runs on the CPU
-only. Kokoro is the only TTS engine.
+Pre-1.0. Linux is the main platform. The Windows app and the Android
+phone app are new and **still in testing**: expect rough edges, and please
+[report what breaks](https://github.com/Hylkw213/Kotoba/issues). Windows
+runs on the CPU only. Kokoro is the only TTS engine.
 
 ## Install
 
@@ -97,6 +99,11 @@ survive updates and reinstalls.
 
 ### Windows (CPU only)
 
+> **Still in testing.** The Windows app is new and has seen far less use
+> than the Linux one. It works on the machines it was tested on, but expect
+> rough edges; please [open an issue](https://github.com/Hylkw213/Kotoba/issues)
+> if something breaks.
+
 1. Download `Kotoba-<version>-windows-x64-setup.exe` and run it. It
    installs for your user only, with no admin prompt.
 2. **The installer isn't code-signed yet**, so Windows SmartScreen says
@@ -117,6 +124,12 @@ installer and are only used by Kotoba.
   [docs/windows-desktop-plan.md](docs/windows-desktop-plan.md).
 
 ### Android (phone companion)
+
+> **Still in testing.** The phone app is an early version: pairing,
+> downloads and playback work, but it hasn't been tried on many phones
+> yet, so expect rough edges. Please
+> [open an issue](https://github.com/Hylkw213/Kotoba/issues) if something
+> breaks.
 
 Download the `.apk` on your phone and open it. It is not in an app store:
 allow installing from your browser or file manager when Android asks. Then
