@@ -15,8 +15,10 @@ name: Package
 # and tesseract (scripts/fetch-windows-tools.sh).
 #
 # The `android` job builds the phone app's release APK the same way,
-# signed with the release key from the repository secrets (see
-# apps/mobile/README.md, "Signing"). It never falls back to the debug key,
+# signed with the release key. The key's secrets live in the `release`
+# environment (Settings > Environments), not the repository: only runs on
+# main or a v* tag can deploy to it, so a workflow edited on another branch
+# can't read the key (see apps/mobile/README.md, "Signing"). It never falls back to the debug key,
 # so a debug-signed APK can't end up in anyone's hands: without the
 # secrets it builds no APK (a warning on the run, not a failure), and the
 # release and latest-build simply have no APK.
@@ -35,6 +37,16 @@ name: Package
 #   https://github.com/<repo>/releases/download/latest-build/Kotoba-windows-x64-setup.exe
 # It is a pre-release and never marked "Latest", so /releases/latest and
 # the README badge keep pointing at the last version tag.
+#
+# The repository has immutable releases on: once a release is published,
+# its files and tag can't change (version releases are created as drafts,
+# so their files go up before that). `latest-build` was created before the
+# setting was turned on, so it stays mutable and can be refreshed in place.
+# Never delete it: a new one would be immutable (the refresh would fail),
+# and the tag name of a deleted release can't be reused.
+#
+# Every package gets a build provenance attestation: check a download with
+#   gh attestation verify <file> --repo <repo>
 
 on:
   push:
@@ -57,6 +69,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # Fail before the 10+ minute build if the tag and the app version disagree.
       - name: Check tag matches version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -129,6 +143,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Check tag matches version
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
@@ -180,11 +196,17 @@ jobs:
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # The signing secrets are environment secrets; the environment only
+    # accepts main and v* tags (a run elsewhere fails this job, not the
+    # Linux/Windows ones).
+    environment: release
     defaults:
       run:
         working-directory: apps/mobile
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Version
         id: version
         run: |
@@ -214,7 +236,7 @@ jobs:
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "ok=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::repository secret KOTOBA_KEYSTORE_BASE64 is not set, so no APK is built (see apps/mobile/README.md, Signing)"
+            echo "::warning::secret KOTOBA_KEYSTORE_BASE64 is not set in the release environment, so no APK is built (see apps/mobile/README.md, Signing)"
             echo "ok=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -285,13 +307,20 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write # gh release create
+      id-token: write # attestations: sign with the run's OIDC identity
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: Kotoba-*
           path: dist
           merge-multiple: true
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
       # A DRAFT, with CHANGELOG.md's section for this version as the notes
       # plus the files' SHA-256 sums. Check the packages from the draft,
       # then press Publish (scripts/release.sh explains the steps).
@@ -337,6 +366,8 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write # move the tag, edit the release, upload files
+      id-token: write # attestations: sign with the run's OIDC identity
+      attestations: write
     steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -353,6 +384,10 @@ jobs:
           cp dist/*.deb out/Kotoba-x86_64.deb
           if ls dist/*.apk >/dev/null 2>&1; then cp dist/*.apk out/Kotoba.apk; fi
           ls -l out
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: out/*
 
       - name: Publish
         env:
