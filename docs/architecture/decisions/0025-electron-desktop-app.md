@@ -129,3 +129,10 @@ Kotoba, documented first in the README. Key choices:
 ## Source
 
 `apps/desktop/`, `docs/desktop-app-plan.md`
+
+- **2026-12-08**: the first public release is **0.1.0** after all. The
+  repository was recreated with a scrubbed history before going public,
+  the old 0.2.0 tag and release were dropped, and versions restart at
+  0.1.0. The PyMuPDF-era 0.1.0 builds mentioned above were never
+  published and are not this 0.1.0: those were built from pre-ADR-26
+  source; this one is built from the AGPL tree (ADR 34) with no PyMuPDF.

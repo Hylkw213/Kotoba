@@ -18,7 +18,7 @@ body:
     attributes:
       label: Kotoba version
       description: "The package version from your package manager (e.g. `pacman -Q kotoba-audiobooks-bin`, `dpkg -s kotoba-audiobooks`), the AppImage file name, or `version` in `apps/desktop/package.json` if built from source."
-      placeholder: "0.3.0"
+      placeholder: "0.1.0"
     validations:
       required: true
   - type: dropdown

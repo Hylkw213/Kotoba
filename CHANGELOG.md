@@ -1,8 +1,62 @@
 # Changelog
 
-Notable changes, kept by hand. Newest entry first.
+Notable changes, kept by hand. Newest entry first. The section for a
+version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
+
+The first public release of Kotoba: a fully local audiobook reader. Open a
+PDF or EPUB and it reads the book aloud with a text-to-speech model running
+on your own computer, highlighting each sentence as it is spoken. Nothing is
+sent to the cloud.
+
+### What it does
+
+- **PDF and EPUB**, including scanned PDFs (OCR with Tesseract). Headers,
+  footers, page numbers, footnotes, captions and tables are cleaned up, and
+  chapters are detected.
+- **Read-along playback**: the current sentence is highlighted while it is
+  spoken. Audio starts after the first few sentences are ready; the rest is
+  made while you listen.
+- **Kokoro voices** in English (US and UK), Spanish, French, Italian,
+  Portuguese and Hindi. Kotoba detects each book's language and picks a
+  matching voice. Voice blends, previews and per-book voices.
+- **Listening features**: speed control, sleep timer, bookmarks, skip
+  back/forward, collections, listening stats, keyboard shortcuts and media
+  keys.
+- **Export** a book as an M4B audiobook (with chapters) or MP3.
+- **Library folder**: point Kotoba at a folder of books and it imports them.
+- **Android phone companion**: pair it by QR code and listen on your phone,
+  streamed from your computer or downloaded for offline listening. Pick up
+  on one device where you left off on the other.
+
+### Downloads
+
+- **Linux**: AppImage (any distro), `.deb` (Debian/Ubuntu), and a
+  `.pacman` package. An AMD GPU (ROCm) is used automatically when present.
+- **Windows 10/11 (64-bit)**: an installer, CPU only.
+- **Android**: the companion app as an `.apk`.
+
+### Known limitations
+
+- Windows runs on the CPU only, and its installer isn't code-signed yet, so
+  SmartScreen warns about it (More info > Run anyway).
+- NVIDIA GPUs should work but have never been tested on real hardware.
+- Only English, Spanish, French, Italian, Portuguese and Hindi have
+  voices. Kotoba recognizes other languages (Dutch, German, ...) and says
+  "Dutch isn't supported yet" in the player; such a book keeps the default
+  English voice.
+- The first launch downloads Kotoba's runtime (about 1 to 15 GB depending
+  on your GPU) and, on first playback, the voice model (about 0.3 GB).
+
+## Development history (before 0.1.0)
+
+Kotoba was developed in a private repository before its first public
+release. The notes below were kept during that time and are left here for
+reference; none of these versions were published.
+
+### December 2026
+
 
 - Experimental: `KOKORO_RUNTIME=onnx` runs the speech engine on ONNX
   Runtime instead of PyTorch, with the same voices, word timings and
@@ -172,11 +226,9 @@ Notable changes, kept by hand. Newest entry first.
   now "Engines per book" (empty = no limit; a value you set before still
   caps the pool).
 
-## 0.3.0 -- first public release
+### November 2026 (prepared as "0.3.0", never released)
 
-Everything from here down to the 2026-10-27 entries. (0.2.0 was tagged but
-never published.) The phone companion app ships alongside it as
-`Kotoba-0.3.0.apk` on the same GitHub Release.
+Everything from here down to the 2026-10-27 entries.
 
 ### Local API locked to the desktop app (ADR 29), no TCP port (ADR 30)
 

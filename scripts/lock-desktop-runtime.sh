@@ -15,20 +15,26 @@
 # packages/textpipe/pyproject.toml, apps/api/pyproject.toml and the Kokoro
 # list below); only the torch wheel index differs.
 #
-#   ./scripts/lock-desktop-runtime.sh          # rewrite the files
-#   ./scripts/lock-desktop-runtime.sh --check  # exit 1 if they're stale
+#   ./scripts/lock-desktop-runtime.sh            # update the files for changed inputs
+#   ./scripts/lock-desktop-runtime.sh --check    # exit 1 if they're stale
+#   ./scripts/lock-desktop-runtime.sh --upgrade  # move every pin to the newest
 #
-# --check re-resolves into a temp dir and diffs, so it needs network.
-# scripts/release-app.sh runs it before building.
+# The current files are the starting point: uv keeps every existing pin
+# that still satisfies the inputs, so a new upstream release doesn't make
+# the files "stale". Only changed inputs (a dependency added, removed or
+# re-constrained) do. --check re-resolves into a temp dir and diffs, so it
+# needs network. CI and scripts/release-app.sh run it.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="$REPO_ROOT/apps/desktop/runtime"
 
 CHECK=0
+UPGRADE=0
 case "${1:-}" in
-    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --check) CHECK=1 ;;
+    --upgrade) UPGRADE=1 ;;
     "") ;;
     *) echo "FAIL: unknown argument $1 (--help for usage)" >&2; exit 1 ;;
 esac
@@ -74,6 +80,9 @@ compile() {  # compile IN OUT TORCH_BACKEND [PLATFORM]
     # Runs inside $work with relative names, so uv's "# via -r requirements.in"
     # annotations don't embed the temp path; --no-header drops the header that
     # would also carry it. That keeps the output stable for --check's diff.
+    # Seed the output with the committed file: uv keeps its pins as
+    # preferences (unless --upgrade).
+    [ "$UPGRADE" -eq 1 ] || cp "$OUT_DIR/$2" "$work/$2" 2>/dev/null || true
     (cd "$work" && uv pip compile "$1" -o "$2" --quiet --python-version 3.12 \
         --python-platform "${4:-x86_64-manylinux_2_28}" --generate-hashes \
         --torch-backend "$3" --no-header)
@@ -88,6 +97,7 @@ compile requirements.in requirements-cuda.txt cu130
 echo "==> resolving cpu (windows)"
 compile requirements.in requirements-cpu-windows.txt cpu x86_64-pc-windows-msvc
 echo "==> resolving kokoro (no deps)"
+[ "$UPGRADE" -eq 1 ] || cp "$OUT_DIR/requirements-nodeps.txt" "$work/" 2>/dev/null || true
 (cd "$work" && uv pip compile nodeps.in -o requirements-nodeps.txt --quiet --python-version 3.12 \
     --python-platform x86_64-manylinux_2_28 --generate-hashes --no-deps --no-header)
 

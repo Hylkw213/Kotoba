@@ -21,11 +21,13 @@ name: Package
 # secrets it builds no APK (a warning on the run, not a failure), and the
 # release and latest-build simply have no APK.
 #
-# Pushing a version tag (`git tag v0.2.0 && git push origin v0.2.0`)
-# additionally publishes a GitHub Release with the four Linux packages,
-# the Windows installer and (when the signing secrets are set) the APK attached. The tag must match both apps/desktop/package.json's
-# version and apps/mobile/pubspec.yaml's. The AUR stays a manual step
-# (scripts/release-aur.sh) after the release exists.
+# A version tag (pushed by `scripts/release.sh <version>`) additionally
+# creates a DRAFT GitHub Release with the four Linux packages, the Windows
+# installer, the APK (when the signing secrets are set) and SHA256SUMS.txt
+# attached, and CHANGELOG.md's section for the version as its notes. Check
+# the packages, then publish the draft by hand. The tag must match both
+# apps/desktop/package.json's version and apps/mobile/pubspec.yaml's. The
+# AUR stays a manual step (scripts/release-aur.sh) after publishing.
 #
 # A manual run on main also refreshes the `latest-build` pre-release: one
 # GitHub Release whose tag is moved to the new commit and whose files are
@@ -284,21 +286,32 @@ jobs:
     permissions:
       contents: write # gh release create
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: Kotoba-*
           path: dist
           merge-multiple: true
-      - name: Publish GitHub Release
+      # A DRAFT, with CHANGELOG.md's section for this version as the notes
+      # plus the files' SHA-256 sums. Check the packages from the draft,
+      # then press Publish (scripts/release.sh explains the steps).
+      - name: Create draft GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -l dist
+          version="${GITHUB_REF_NAME#v}"
+          scripts/release.sh --notes "$version" > notes.md
+          [ -s notes.md ] || { echo "::error::CHANGELOG.md has no section for $version"; exit 1; }
+          (cd dist && sha256sum -- *) > dist/SHA256SUMS.txt
+          { echo; echo '### SHA-256'; echo; echo '```'; cat dist/SHA256SUMS.txt; echo '```'; } >> notes.md
           apk=(); if ls dist/*.apk >/dev/null 2>&1; then apk=(dist/*.apk); fi
           gh release create "$GITHUB_REF_NAME" \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Kotoba $GITHUB_REF_NAME" \
-            --generate-notes \
+            --title "Kotoba $version" \
+            --draft \
+            --notes-file notes.md \
+            dist/SHA256SUMS.txt \
             dist/*.AppImage \
             dist/*.deb \
             dist/*.pacman \

@@ -139,7 +139,7 @@ share VRAM alongside it).
 
 VRAM figures are measured (`torch.cuda.memory_allocated` via `/health`) on
 a development machine with an RX 7900 XT. The raw readings and RTF
-(realtime factor) numbers were recorded in the old `PROGRESS.md` (git history, before 0.3.0).
+(realtime factor) numbers were recorded in a private development log during early development.
 
 Kokoro ships preset voices only; there is no voice cloning. Engines that
 did clone voices (Chatterbox, Hume TADA) were removed and are in git

@@ -89,7 +89,7 @@ machine: if it's lost, no existing install can ever be updated again.
 The phone app has the same version as the desktop app: `version:` in
 `pubspec.yaml` and `appVersion` in `lib/app_info.dart` (a test keeps those
 two equal) match `apps/desktop/package.json`. The build number after the `+`
-is `x*10000 + y*100 + z` (0.3.0 is 300), so it grows with every release.
+is `x*10000 + y*100 + z` (0.1.0 is 100), so it grows with every release.
 
 `.github/workflows/package.yml` builds the signed APK on every push to
 `main` (a workflow artifact) and, for a `v*` tag, attaches it as

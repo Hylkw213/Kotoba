@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# Cuts a Kotoba release. The packages themselves are built by CI
+# (.github/workflows/package.yml) from the tag this pushes.
+#
+#   scripts/release.sh 0.2.0            bump, check, commit, tag, push
+#   scripts/release.sh 0.2.0 --dry-run  everything except commit/tag/push
+#   scripts/release.sh --check-versions exit 1 if the app versions disagree
+#   scripts/release.sh --notes 0.2.0    print CHANGELOG.md's 0.2.0 section
+#
+# A release:
+#   1. sets the version in apps/desktop/package.json (+ package-lock.json),
+#      apps/mobile/pubspec.yaml (build number x*10000+y*100+z),
+#      apps/mobile/lib/app_info.dart and the bug report template;
+#   2. renames CHANGELOG.md's "## Unreleased" to "## <version> (<date>)"
+#      and starts a new empty Unreleased section above it;
+#   3. checks the desktop runtime lock files (scripts/lock-desktop-runtime.sh
+#      --check) and the versions;
+#   4. commits "Release <version>", tags v<version>, pushes both (asks first).
+# CI then builds the Linux packages, the Windows installer and the APK and
+# creates a DRAFT GitHub release with the CHANGELOG section as its notes.
+# Download the AppImage and the Windows installer from the draft, check
+# they start, then press Publish. The AUR is a separate step afterwards
+# (scripts/release-aur.sh).
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+die() { echo "FAIL: $*" >&2; exit 1; }
+
+desktop_version() { node -p 'require("./apps/desktop/package.json").version'; }
+
+notes() {  # print the body of CHANGELOG.md's "## <version>" section
+    awk -v v="$1" '
+        /^## / { if (found) exit; split($0, a, " "); if (a[2] == v) { found = 1; next } }
+        found { print }
+    ' CHANGELOG.md | sed -e '/./,$!d' | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}'
+}
+
+check_versions() {
+    local v pub app lock1 lock2 tmpl build want
+    v=$(desktop_version)
+    lock1=$(node -p 'require("./apps/desktop/package-lock.json").version')
+    lock2=$(node -p 'require("./apps/desktop/package-lock.json").packages[""].version')
+    pub=$(sed -n 's/^version: *//p' apps/mobile/pubspec.yaml)
+    app=$(sed -n "s/^const appVersion = '\(.*\)';/\1/p" apps/mobile/lib/app_info.dart)
+    tmpl=$(sed -n 's/.*placeholder: "\([0-9.]*\)".*/\1/p' .github/ISSUE_TEMPLATE/bug_report.yml)
+    IFS=. read -r x y z <<<"$v"
+    want="$v+$((x * 10000 + y * 100 + z))"
+    local bad=0
+    [ "$lock1" = "$v" ] && [ "$lock2" = "$v" ] || { echo "package-lock.json says $lock1/$lock2, package.json $v" >&2; bad=1; }
+    [ "$pub" = "$want" ] || { echo "pubspec.yaml says $pub, expected $want" >&2; bad=1; }
+    [ "$app" = "$v" ] || { echo "app_info.dart says $app, expected $v" >&2; bad=1; }
+    [ "$tmpl" = "$v" ] || { echo "bug_report.yml placeholder says $tmpl, expected $v" >&2; bad=1; }
+    [ "$bad" -eq 0 ] || die "versions disagree (scripts/release.sh <version> sets them all)"
+    echo "==> versions agree: $v"
+}
+
+set_version() {
+    local v=$1 build
+    IFS=. read -r x y z <<<"$v"
+    build=$((x * 10000 + y * 100 + z))
+    (cd apps/desktop && npm version "$v" --no-git-tag-version --allow-same-version >/dev/null)
+    sed -i "s/^version: .*/version: $v+$build/" apps/mobile/pubspec.yaml
+    sed -i "s/^const appVersion = '.*';/const appVersion = '$v';/" apps/mobile/lib/app_info.dart
+    sed -i "s/\(placeholder: \"\)[0-9.]*\"/\1$v\"/" .github/ISSUE_TEMPLATE/bug_report.yml
+}
+
+changelog() {  # Unreleased -> "<version> (<date>)", new empty Unreleased on top
+    local v=$1
+    if grep -q "^## $v " CHANGELOG.md || grep -qx "## $v" CHANGELOG.md; then
+        echo "==> CHANGELOG.md already has a $v section"
+        return
+    fi
+    grep -qx '## Unreleased' CHANGELOG.md || die "CHANGELOG.md has no '## Unreleased' section to release"
+    sed -i "0,/^## Unreleased\$/s//## Unreleased\n\n## $v ($(date +%Y-%m-%d))/" CHANGELOG.md
+}
+
+case "${1:-}" in
+    -h|--help|"") sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --check-versions) check_versions; exit 0 ;;
+    --notes) [ -n "${2:-}" ] || die "--notes needs a version"; notes "$2"; exit 0 ;;
+esac
+
+VERSION=$1
+DRY=0; [ "${2:-}" = "--dry-run" ] && DRY=1
+[[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "version must be X.Y.Z, got $VERSION"
+
+if [ "$DRY" -eq 0 ]; then
+    [ "$(git branch --show-current)" = main ] || die "release from main"
+    [ -z "$(git status --porcelain)" ] || die "working tree not clean"
+    git fetch -q origin main
+    [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || die "main is not in sync with origin/main"
+    ! git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null || die "tag v$VERSION already exists"
+fi
+
+echo "==> setting version $VERSION"
+set_version "$VERSION"
+changelog "$VERSION"
+check_versions
+[ -n "$(notes "$VERSION")" ] || die "CHANGELOG.md's $VERSION section is empty: write the release notes under '## Unreleased' first"
+
+echo "==> checking the desktop runtime lock files"
+scripts/lock-desktop-runtime.sh --check
+
+echo
+echo "==> release notes for $VERSION:"
+notes "$VERSION" | sed 's/^/    /'
+echo
+
+if [ "$DRY" -eq 1 ]; then
+    echo "==> dry run: not committing. Undo with: git checkout -- ."
+    exit 0
+fi
+
+git add -A apps/desktop/package.json apps/desktop/package-lock.json apps/mobile/pubspec.yaml \
+    apps/mobile/lib/app_info.dart .github/ISSUE_TEMPLATE/bug_report.yml CHANGELOG.md
+git commit -q -m "Release $VERSION"
+git tag -a "v$VERSION" -m "Kotoba $VERSION"
+read -rp "Push main and tag v$VERSION to origin (starts the release build)? [y/N] " ok
+[ "$ok" = y ] || [ "$ok" = Y ] || { echo "Not pushed. Undo with: git tag -d v$VERSION && git reset --hard HEAD~1"; exit 1; }
+git push origin main "v$VERSION"
+echo "==> pushed. CI builds the packages into a draft release:"
+echo "    https://github.com/$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null || echo '<repo>')/releases"

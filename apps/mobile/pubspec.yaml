@@ -8,7 +8,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # lib/app_info.dart: one v* tag releases both, and CI checks the tag against
 # both. The build number is x*10000 + y*100 + z (CI derives it the same way;
 # Android needs it to grow with every release).
-version: 0.3.0+300
+version: 0.1.0+100
 
 environment:
   sdk: ^3.12.2
