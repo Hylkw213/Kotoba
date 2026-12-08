@@ -4,6 +4,11 @@ Notable changes, kept by hand. Newest entry first.
 
 ## Unreleased
 
+- Experimental: `KOKORO_RUNTIME=onnx` runs the speech engine on ONNX
+  Runtime instead of PyTorch, with the same voices, word timings and
+  speed on the CPU. It's the groundwork for NPUs (AMD Ryzen AI, Intel Core
+  Ultra), which still need their vendor's ONNX Runtime build and haven't
+  been tested. See `apps/desktop/README.md`.
 - Security fixes from a full review:
   - A paired phone could change any desktop setting, including the
     library folder, and so get every PDF/EPUB under the home folder

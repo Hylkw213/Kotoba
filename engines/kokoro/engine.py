@@ -41,6 +41,11 @@ the G2P's lexicon so NNP-tagged capitalised words that misaki doesn't know
 exactly are looked up in the vendored CMU Pronouncing Dictionary first
 (fixes "Abbas" -> "Abba's"); see `names.py`. Only phonemes change, so word
 timings are unaffected.
+
+Model runtime: PyTorch (`KModel`) by default; `KOKORO_RUNTIME=onnx` runs
+the same weights on ONNX Runtime instead (`onnx_model.py`: the route to
+NPUs and other accelerators torch can't use). G2P, voice packs and word
+timings are shared; only the forward pass differs (`_infer`).
 """
 
 from __future__ import annotations
@@ -65,6 +70,14 @@ from common.backend import (
 from common.schemas import BlendComponent, InfoResponse, Voice, WordTiming
 
 from . import espeak_cli, names
+from .onnx_model import (
+    ONNX_REPO_ID,
+    ONNX_REVISION,
+    OnnxKokoro,
+    runtime_from_env,
+    thread_count,
+    variant_file,
+)
 from .voice_store import VoiceStore, default_voices_dir
 
 logger = logging.getLogger("engine.kokoro")
@@ -118,6 +131,22 @@ def _load_model(device: str):
     config = hf_hub_download(repo_id=REPO_ID, filename="config.json", revision=REVISION)
     weights = hf_hub_download(repo_id=REPO_ID, filename=MODEL_FILE, revision=REVISION)
     return KModel(repo_id=REPO_ID, config=config, model=weights).to(device).eval()
+
+
+def _load_onnx(env) -> OnnxKokoro:
+    """The ONNX export at ONNX_REVISION, with the vocab and context length
+    from the same config.json the torch model uses."""
+    from huggingface_hub import hf_hub_download
+
+    config = json.loads(Path(hf_hub_download(repo_id=REPO_ID, filename="config.json", revision=REVISION)).read_text())
+    model = hf_hub_download(repo_id=ONNX_REPO_ID, filename=variant_file(env), revision=ONNX_REVISION)
+    return OnnxKokoro(
+        model,
+        vocab=config["vocab"],
+        context_length=config["plbert"]["max_position_embeddings"],
+        providers=env.get("KOKORO_ONNX_PROVIDERS"),
+        threads=thread_count(env),
+    )
 
 
 def _download_pack(voice_id: str) -> Path:
@@ -284,6 +313,10 @@ class Backend(EngineBackend):
         requested = os.environ.get("ENGINE_DEVICE", "cuda")
         self._requested_device = requested
         self.device = "cpu"  # refined once torch is imported in load()
+        # "torch" or "onnx" (KOKORO_RUNTIME); with onnx, `self._onnx` runs
+        # the model and the "a" pipeline is model-less like the others.
+        self._runtime = runtime_from_env(os.environ)
+        self._onnx: OnnxKokoro | None = None
 
     def info(self) -> InfoResponse:
         return InfoResponse(
@@ -326,6 +359,9 @@ class Backend(EngineBackend):
         return self._voice_store().create_blend(name, components)
 
     def load(self, progress_cb: ProgressCallback) -> None:
+        if self._runtime == "onnx":
+            self._load_onnx_runtime(progress_cb)
+            return
         import torch
         KPipeline = _kpipeline()
 
@@ -371,6 +407,33 @@ class Backend(EngineBackend):
         store.pack(store.default_voice)
         progress_cb("loading", 100)
 
+    def _load_onnx_runtime(self, progress_cb: ProgressCallback) -> None:
+        KPipeline = _kpipeline()
+        progress_cb("downloading", 0)
+        self._onnx = _load_onnx(os.environ)
+        self.pipeline = KPipeline(lang_code="a", repo_id=REPO_ID, model=False)
+        names.install(self.pipeline.g2p)
+        self._pipelines = {"a": self.pipeline}
+        self.device = self._onnx.device
+        progress_cb("loading", 80)
+        store = self._voice_store()
+        store.ensure_default()
+        store.pack(store.default_voice)
+        progress_cb("loading", 100)
+
+    def _infer(self, phonemes: str, pack, speed: float):
+        """One forward pass: (audio as float32 numpy, pred_dur or None), on
+        whichever runtime is loaded. `pack` is the voice's style tensor."""
+        if self._onnx is not None:
+            ref_s = pack[len(phonemes) - 1]
+            out = self._onnx.run(phonemes, ref_s.detach().cpu().numpy() if hasattr(ref_s, "detach") else ref_s, speed)
+            return out.audio, out.pred_dur
+        KPipeline = _kpipeline()
+        output = KPipeline.infer(self._model(), phonemes, pack, speed)
+        if output is None or output.audio is None:
+            return None, None
+        return output.audio.detach().to("cpu").numpy().astype(np.float32), output.pred_dur
+
     def _get_pipeline(self, lang_code: str):
         """Returns the cached `KPipeline` for `lang_code`, lazily creating
         (and caching) it on first use — used as a G2P frontend and voice-
@@ -402,6 +465,7 @@ class Backend(EngineBackend):
     def unload(self) -> None:
         self.pipeline = None
         self._pipelines = {}
+        self._onnx = None
         # Collect first so the dropped model's tensors are actually freed;
         # empty_cache only releases blocks nothing references any more.
         gc.collect()
@@ -461,15 +525,22 @@ class Backend(EngineBackend):
         leave `prepared` reusable — `join_timestamps` only overwrites the
         tokens' timestamps, which this recomputes from each run's own
         `pred_dur` anyway."""
-        import torch
         KPipeline = _kpipeline()
 
         assert isinstance(prepared, _KokoroPrepared)
-        model = self._model()
-        if seed is not None:
-            torch.manual_seed(seed)
+        if self._onnx is not None:
+            if self.pipeline is None:
+                raise RuntimeError("engine not loaded")
+            # ONNX Runtime's random ops take no seed: a retry still gets
+            # fresh noise, it just isn't reproducible.
+            pack = self._voice_store().pack(prepared.voice)
+        else:
+            import torch
 
-        pack = self._voice_store().pack(prepared.voice).to(model.device)
+            model = self._model()
+            if seed is not None:
+                torch.manual_seed(seed)
+            pack = self._voice_store().pack(prepared.voice).to(model.device)
 
         audio_chunks: list[np.ndarray] = []
         words: list[WordTiming] = []
@@ -482,19 +553,18 @@ class Backend(EngineBackend):
         for graphemes, phonemes, tokens in prepared.segments:
             n_seg_words = sum(1 for t in tokens if _has_alnum(t.text or ""))
             expected_words += n_seg_words
-            output = KPipeline.infer(model, phonemes, pack, prepared.speed)
-            if output is None or output.audio is None:
+            audio_f32, pred_dur = self._infer(phonemes, pack, prepared.speed)
+            if audio_f32 is None:
                 dropped += 1
                 logger.warning(
                     "segment produced no audio (chunk %.60r; segment %.80r)", text, graphemes
                 )
                 continue
-            audio_f32 = output.audio.detach().to("cpu").numpy().astype(np.float32)
             chunk_duration = len(audio_f32) / SAMPLE_RATE
             audio_chunks.append(audio_f32)
 
-            if tokens and output.pred_dur is not None:
-                KPipeline.join_timestamps(tokens, output.pred_dur)
+            if tokens and pred_dur is not None:
+                KPipeline.join_timestamps(tokens, pred_dur)
 
             spans = _fill_timestamps(tokens, chunk_duration)
             for token, (s, e) in zip(tokens, spans):

@@ -129,6 +129,34 @@ way (`engine.sock`, token from the engine process's `ENGINE_TOKEN`).
 Closing the window SIGTERMs both process groups and SIGKILLs them after
 10 s.
 
+## Experimental: Kokoro on ONNX Runtime (groundwork for NPUs)
+
+Start the app with `KOKORO_RUNTIME=onnx` and the engine runs Kokoro on ONNX
+Runtime instead of PyTorch (`engines/kokoro/onnx_model.py`). It's the same
+Kokoro v1.0 model (the `onnx-community/Kokoro-82M-v1.0-ONNX-timestamped`
+export, pinned), so voices, blends and word timings are unchanged. On an
+8-core CPU it matches torch: identical word timings and about the same
+speed. `/health` reports `device: "onnx:cpu"`. `onnxruntime` is already in
+every lock file (the api's sentence splitter uses it), so nothing extra is
+downloaded except the 325 MB model, on first use.
+
+```sh
+KOKORO_RUNTIME=onnx kotoba-audiobooks           # or: KOKORO_RUNTIME=onnx npm start
+KOKORO_ONNX_MODEL=fp32|fp16|quantized|uint8     # default fp32; 8-bit differs audibly more
+KOKORO_ONNX_PROVIDERS=VitisAIExecutionProvider  # accelerators to try, in order; CPU is always the fallback
+KOKORO_ONNX_THREADS=8                           # default: physical cores
+```
+
+NPUs are the reason for this, but **none is tested**. The plain
+`onnxruntime` wheel only has the CPU provider. An NPU needs the vendor's
+build in the runtime instead: AMD Ryzen AI uses `VitisAIExecutionProvider`
+from the Ryzen AI software (and usually a model quantized with its own
+tools), Intel Core Ultra uses `OpenVINOExecutionProvider` from
+`onnxruntime-openvino`, and Windows can use `DmlExecutionProvider` from
+`onnxruntime-directml`. Making one of those work means a new runtime
+flavor (lock file + `src/gpu.js` detection) and testing on that hardware.
+Unavailable providers are skipped with a warning in `engine.log`.
+
 ## Running it in dev mode
 
 ```sh
