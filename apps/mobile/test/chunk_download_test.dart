@@ -12,10 +12,13 @@ import 'package:kotoba_companion/protocol/download_api.dart';
 import 'package:kotoba_companion/protocol/models.dart';
 import 'package:kotoba_companion/protocol/stream_source.dart';
 import 'package:kotoba_companion/protocol/text_models.dart';
+import 'package:kotoba_companion/state/app_state.dart';
 import 'package:kotoba_companion/state/transfer_slots.dart';
 import 'package:kotoba_companion/state/chunk_downloader.dart';
 import 'package:kotoba_companion/state/download_manager.dart';
 import 'package:kotoba_companion/storage/chunk_store.dart';
+import 'package:kotoba_companion/storage/stores.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 String cid(int i) => 'chunk-${i.toString().padLeft(5, '0')}';
 
@@ -651,6 +654,68 @@ void main() {
     );
 
     test(
+      'a complete book whose voice changed on the computer comes again',
+      () async {
+        final chunks = [for (var i = 0; i < 3; i++) ch(i)];
+        final d = FakeDesktop(chunks, ready: {0, 1, 2});
+        final b = downloader(d)..start();
+        await until(() => b.isComplete);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        // Same voice: nothing to do, the computer isn't asked.
+        d.fetched.clear();
+        expect(await b.voiceOnComputer('kokoro', 'af'), isFalse);
+        expect(await b.voiceOnComputer(null, null), isFalse);
+        expect(b.isComplete, isTrue);
+
+        d.voice = 'bf';
+        expect(await b.voiceOnComputer('kokoro', 'bf'), isTrue);
+        expect(b.isComplete, isFalse);
+        await until(() => b.isComplete);
+        expect(b.doc!.voiceId, 'bf');
+        expect(d.fetched.toSet(), {cid(0), cid(1), cid(2)});
+        expect(b.progress.saved, 3);
+        expect(b.progress.total, 3);
+        await b.stop();
+        expect((await store.manifest('doc1'))!.voiceId, 'bf');
+        expect(await store.savedIds('doc1'), {cid(0), cid(1), cid(2)});
+        b.dispose();
+      },
+    );
+
+    test(
+      'a complete book restored at app start notices a new voice too',
+      () async {
+        final chunks = [for (var i = 0; i < 3; i++) ch(i)];
+        final d = FakeDesktop(chunks, ready: {0, 1, 2});
+        final b = downloader(d)..start();
+        await until(() => b.isComplete);
+        await b.stop();
+        b.dispose();
+
+        // App restart: restored from the size cache, complete, no look at
+        // the computer.
+        final again = downloader(d)..start();
+        await until(() => again.isComplete);
+        d.fetched.clear();
+        d.voice = 'bf';
+        expect(await again.voiceOnComputer('kokoro', 'bf'), isTrue);
+        await until(() => again.isComplete && again.doc!.voiceId == 'bf');
+        expect(d.fetched.toSet(), {cid(0), cid(1), cid(2)});
+        again.dispose();
+      },
+    );
+
+    test('a book still downloading leaves the voice to its own loop', () async {
+      final chunks = [for (var i = 0; i < 3; i++) ch(i)];
+      final d = FakeDesktop(chunks, ready: {0});
+      final b = downloader(d)..start();
+      await until(() => b.progress.saved == 1);
+      expect(await b.voiceOnComputer('kokoro', 'bf'), isFalse);
+      b.dispose();
+    });
+
+    test(
       'a complete book lets go of its chunk list, which stays on disk',
       () async {
         final chunks = [for (var i = 0; i < 3; i++) ch(i)];
@@ -714,6 +779,70 @@ void main() {
       b.resume();
       await until(() => b.isComplete);
       b.dispose();
+    });
+  });
+
+  group('DownloadManager.noteLibrary', () {
+    /// Two complete books on disk (doc1, doc2 paused), as an app start
+    /// finds them.
+    Future<DownloadManager> manager() async {
+      final d = FakeDesktop([for (var i = 0; i < 2; i++) ch(i)], ready: {0, 1});
+      for (final id in ['doc1', 'doc2']) {
+        final b = downloader(d, id: id)..start();
+        await until(() => b.isComplete);
+        await b.stop();
+        b.dispose();
+      }
+      SharedPreferences.setMockInitialValues({
+        'chunk_books': jsonEncode([
+          {'doc_id': 'doc1', 'title': 'Book'},
+          {'doc_id': 'doc2', 'title': 'Book', 'paused': true},
+        ]),
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final app = AppState(
+        desktopStore: DesktopStore(prefs),
+        credentialStore: MemoryCredentialStore(),
+      );
+      addTearDown(app.dispose);
+      final dm = DownloadManager(prefs: prefs, baseDir: tmp, app: app);
+      addTearDown(() async {
+        for (final b in dm.books.values) {
+          await b.stop();
+        }
+        dm.dispose();
+      });
+      await until(() => dm.books.values.every((b) => b.isComplete));
+      return dm;
+    }
+
+    DocSummary listed(String id, String voice) => DocSummary(
+      id: id,
+      title: 'Book',
+      filename: 'b.epub',
+      format: 'epub',
+      status: 'ready',
+      hasCover: false,
+      engineId: 'kokoro',
+      voiceId: voice,
+    );
+
+    test(
+      'a saved book in an old voice starts again; same voice stays',
+      () async {
+        final dm = await manager();
+        await dm.noteLibrary([listed('doc1', 'af'), listed('other', 'bf')]);
+        expect(dm.books['doc1']!.isComplete, isTrue);
+
+        await dm.noteLibrary([listed('doc1', 'bf')]);
+        expect(dm.books['doc1']!.isComplete, isFalse);
+      },
+    );
+
+    test('a paused book is left alone', () async {
+      final dm = await manager();
+      await dm.noteLibrary([listed('doc2', 'bf')]);
+      expect(dm.books['doc2']!.isComplete, isTrue);
     });
   });
 

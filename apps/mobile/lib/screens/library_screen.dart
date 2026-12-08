@@ -265,7 +265,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _load() async {
-    final app = Deps.of(context).app;
+    final deps = Deps.of(context);
+    final app = deps.app;
     if (_loading) return;
     if (!app.isConnected) {
       // Pull-to-refresh while disconnected: try to reconnect first.
@@ -275,6 +276,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _loading = true;
     try {
       final docs = await app.api!.listDocs();
+      // A book saved here whose voice changed on the computer comes again.
+      unawaited(deps.downloads.noteLibrary(docs));
       // Collections are optional: an older desktop has no such route.
       var collections = _collections;
       try {

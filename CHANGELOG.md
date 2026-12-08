@@ -19,7 +19,11 @@ Notable changes, kept by hand. Newest entry first.
   new one is complete, so switching back is instant, and then removed.
   Before, the book kept showing as downloaded, only the parts you played
   were made in the new voice, and the old voice's audio stayed on disk
-  for good; the hourly cleanup now removes those leftovers too.
+  for good; the hourly cleanup now removes those leftovers too. A phone
+  that has the book saved downloads it again in the new voice the next
+  time it lists the library (connecting, opening the app, pull to
+  refresh); until then it still plays offline in the old one. Before, it
+  streamed the book from then on.
 - First-run setup no longer sits on a dark "Downloading Kotoba's runtime"
   screen: the app opens straight away with a "Setting up Kotoba" popup
   that shows a progress bar, the current step, and how much is left

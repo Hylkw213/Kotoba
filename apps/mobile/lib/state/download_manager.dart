@@ -378,6 +378,22 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     unawaited(_askBackgroundOnce());
   }
 
+  /// The library as the computer just listed it: books saved on this
+  /// phone in a voice the computer no longer uses for them are downloaded
+  /// again in the new one (see [BookDownloader.voiceOnComputer]).
+  Future<void> noteLibrary(List<DocSummary> docs) async {
+    var any = false;
+    for (final d in docs) {
+      final b = books[d.id];
+      if (b == null || _pausedBooks.contains(d.id)) continue;
+      if (await b.voiceOnComputer(d.engineId, d.voiceId)) any = true;
+    }
+    if (any) {
+      notifyListeners();
+      unawaited(_askBackgroundOnce());
+    }
+  }
+
   Future<void> pauseBook(String docId) async {
     _pausedBooks.add(docId);
     books[docId]?.pause();

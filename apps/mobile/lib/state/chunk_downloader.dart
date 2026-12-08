@@ -296,6 +296,33 @@ class BookDownloader extends ChangeNotifier {
     }
   }
 
+  /// The computer's voice for this book, from the library list. A complete
+  /// book saved in another voice is downloaded again in this one (the
+  /// desktop re-queues a downloaded book when its voice changes): once the
+  /// new chunk list is in, the old voice's parts are dropped, as for a book
+  /// whose voice changed mid-download. Until then it still plays offline
+  /// in the old voice. A complete book's loop has ended and an app start
+  /// restores it from its size cache without asking the computer, so
+  /// nothing else would notice. True when it started again.
+  Future<bool> voiceOnComputer(String? engineId, String? voiceId) async {
+    final d = _lastDoc;
+    if (_stopped || _running || !isComplete || d == null) return false;
+    if (engineId == null || voiceId == null) return false;
+    if (d.engineId == engineId && d.voiceId == voiceId) return false;
+    // A complete book let go of its saved-part ids: the voice change drops
+    // exactly these.
+    final saved = await store.savedIds(docId);
+    if (_stopped || _running || !isComplete) return false;
+    _saved = saved;
+    _bytes = await store.sizeBytes(docId);
+    if (_stopped || _running || !isComplete) return false;
+    _kicked = false;
+    _quietLooks = 0;
+    _setStatus(BookDownloadStatus.starting);
+    start();
+    return true;
+  }
+
   /// The connection changed: look again now.
   void connectionChanged() {
     _kicked = false;
