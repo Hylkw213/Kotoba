@@ -40,80 +40,71 @@ everything runs on your own machine, on its GPU when it has an AMD one.
 ## Project status
 
 Pre-1.0. Linux is the main platform; Windows is new and runs on the CPU
-only (see [Windows](#windows-cpu-only) below). Kokoro is the only TTS
-engine. 0.3.0 is the first public release; the AUR package is not
-published yet.
+only. Kokoro is the only TTS engine.
 
 ## Install
 
-Kotoba ships as a Linux desktop app: install it, open it, close the window
-and everything stops. No terminal, no background processes, no tray icon,
-no Docker.
+Kotoba is a desktop app: install it, open it, close the window and
+everything stops. No terminal, no background processes, no tray icon, no
+Docker. Get it from the
+[latest release](https://github.com/Hylkw213/Kotoba/releases/latest):
 
-**Download**: the `.AppImage` (any distro) or `.deb` (Debian/Ubuntu) from
-[GitHub Releases](https://github.com/Hylkw213/Kotoba/releases).
+| System | Download |
+|---|---|
+| Linux, any distro | `Kotoba-<version>-x86_64.AppImage` |
+| Debian / Ubuntu | `Kotoba-<version>-x86_64.deb` |
+| Windows 10/11 (64-bit) | `Kotoba-<version>-windows-x64-setup.exe` |
+| Android (phone companion) | `Kotoba-<version>.apk` |
 
-**Arch Linux**: install from the AUR (*not published yet*; until then use
-the AppImage or build from a clone, below):
+### Linux (AppImage)
 
-```sh
-yay -S kotoba-audiobooks-bin    # or any other AUR helper
-```
+1. Install the programs Kotoba uses from your distribution: ffmpeg,
+   espeak-ng, and tesseract with its English data.
 
-It pulls in what Kotoba needs from your distribution (ffmpeg, espeak-ng,
-tesseract). The command is `kotoba-audiobooks` (the AUR's `kotoba` is an
-unrelated dictionary app); in your app launcher it is just **Kotoba**.
+   ```sh
+   # Debian / Ubuntu
+   sudo apt install ffmpeg espeak-ng tesseract-ocr tesseract-ocr-eng
+   # Fedora
+   sudo dnf install ffmpeg-free espeak-ng tesseract tesseract-langpack-eng
+   # Arch
+   sudo pacman -S ffmpeg espeak-ng tesseract tesseract-data-eng
+   ```
 
-**Other distros, prerequisites**: ffmpeg, espeak-ng, and tesseract with its
-English data. The `.deb` declares them; with the AppImage, the app checks at
-startup and shows the install command for your distro if any are missing:
+   If one is missing, Kotoba tells you at startup and shows the command
+   for your distribution.
+2. Make the AppImage executable and run it:
 
-```sh
-# Debian / Ubuntu
-sudo apt install ffmpeg espeak-ng tesseract-ocr tesseract-ocr-eng
+   ```sh
+   chmod +x Kotoba-*-x86_64.AppImage
+   ./Kotoba-*-x86_64.AppImage
+   ```
 
-# Fedora
-sudo dnf install ffmpeg-free espeak-ng tesseract tesseract-langpack-eng
-```
+   (Or right-click it in your file manager, Properties > allow executing
+   as a program, and double-click it.)
 
-**Phone (Android)**: `Kotoba-<version>.apk` is attached to the same
-[GitHub Release](https://github.com/Hylkw213/Kotoba/releases). It is not in
-an app store: allow installing from your browser or file manager when
-Android asks, then pair it with the desktop app by scanning the QR code
-under **Phone** in the desktop app's sidebar. See
-[apps/mobile/README.md](apps/mobile/README.md).
+On Debian or Ubuntu you can install the `.deb` instead
+(`sudo apt install ./Kotoba-*-x86_64.deb`): it pulls in the programs
+above and adds **Kotoba** to your app launcher.
 
 **First launch** downloads Kotoba's Python runtime into
 `~/.local/share/kotoba/runtime`: about 1.3 GB on disk, or about 15 GB with
 an AMD GPU (most of that is the ROCm libraries). It takes a few minutes on
 a typical connection; after that it starts in seconds, offline.
 
-**Data** lives outside any app folder, so it survives updates and
-reinstalls. **Updating**: the AUR package updates with the rest of your
-system; otherwise install the new AppImage/deb over the old one.
-
-Want to build it yourself? Arch users can run
-`./scripts/install-app.sh` from a clone; see
-[docs/development.md](docs/development.md#build-and-install-the-app-from-a-clone-arch).
-GPU setup is in [docs/configuration.md](docs/configuration.md).
+**Updating**: download the new AppImage (or install the new `.deb`) over
+the old one. Your library and settings live outside the app, so they
+survive updates and reinstalls.
 
 ### Windows (CPU only)
 
-Download `Kotoba-<version>-windows-x64-setup.exe` from the same
-[GitHub Release](https://github.com/Hylkw213/Kotoba/releases) and run it.
-It installs for your user only, with no admin prompt.
+1. Download `Kotoba-<version>-windows-x64-setup.exe` and run it. It
+   installs for your user only, with no admin prompt.
+2. **The installer isn't code-signed yet**, so Windows SmartScreen says
+   it "protected your PC": click **More info**, then **Run anyway**.
+3. Open **Kotoba** from the Start menu.
 
-Want a newer build from `main` instead? This link points at the latest one
-(less tested than a version release):
-[Kotoba-windows-x64-setup.exe](https://github.com/Hylkw213/Kotoba/releases/download/latest-build/Kotoba-windows-x64-setup.exe).
-The "Latest build" pre-release on the Releases page has the Linux AppImage
-and .deb too.
-
-- **The installer isn't code-signed yet**, so Windows SmartScreen says it
-  "protected your PC": click **More info**, then **Run anyway**.
-- **Nothing else to install**: the programs Kotoba uses (ffmpeg, espeak-ng,
-  tesseract with English data) come with the installer. They're only used
-  by Kotoba and don't change anything else on your system.
+Nothing else to install: ffmpeg, espeak-ng and tesseract come with the
+installer and are only used by Kotoba.
 
 - It runs on the **CPU only**; no GPU support on Windows yet. Preparing a
   book is slower than on a Linux machine with a GPU, but playback can start
@@ -124,6 +115,21 @@ and .deb too.
   the default keeps it. To update, run the new installer over the old one.
 - Tested on Windows 11 24H2. Design notes: ADR 0037 and
   [docs/windows-desktop-plan.md](docs/windows-desktop-plan.md).
+
+### Android (phone companion)
+
+Download the `.apk` on your phone and open it. It is not in an app store:
+allow installing from your browser or file manager when Android asks. Then
+pair it with the desktop app by scanning the QR code under **Phone** in
+the desktop app's sidebar. See [apps/mobile/README.md](apps/mobile/README.md).
+
+### Newer builds and building from source
+
+The [Latest build](https://github.com/Hylkw213/Kotoba/releases/tag/latest-build)
+pre-release has the newest Linux and Windows packages from `main` (less
+tested than a version release). To build Kotoba yourself, see
+[docs/development.md](docs/development.md#build-and-install-the-app-from-a-clone-arch).
+GPU setup is in [docs/configuration.md](docs/configuration.md).
 
 ### NVIDIA GPUs: untested
 
@@ -147,8 +153,8 @@ NVIDIA GPU. Expect rough edges.
 
 ## Quick start
 
-1. Open **Kotoba** from your app launcher (Start menu on Windows) and wait
-   for the first-run setup.
+1. Open **Kotoba** (the AppImage, your app launcher, or the Start menu on
+   Windows) and wait for the first-run setup.
 2. Drop a PDF or EPUB onto the window (or set a library folder in Settings).
 3. When extraction finishes, open the book and press play. The first
    playback downloads the Kokoro voice model (about 0.3 GB) and loads it,
