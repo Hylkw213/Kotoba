@@ -114,7 +114,15 @@ async def test_publish_extract_progress_persists_and_publishes_on_both_topics(cl
     assert doc_event == "extract.progress"
     assert doc_data == {"stage": "blocks", "pct": 42.5}
 
-    global_event, global_data = await global_sub.queue.get()
+    # The global topic also carries other apps' events (the engine manager
+    # publishes `engine.status` in the background): skip to ours.
+    async def _next_extract_progress():
+        while True:
+            event, data = await global_sub.queue.get()
+            if event == "extract.progress":
+                return event, data
+
+    global_event, global_data = await asyncio.wait_for(_next_extract_progress(), timeout=5)
     assert global_event == "extract.progress"
     assert global_data == {"doc_id": doc_id, "stage": "blocks", "pct": 42.5}
 

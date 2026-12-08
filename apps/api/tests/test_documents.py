@@ -682,8 +682,11 @@ async def test_upload_size_cap_413_and_partial_removed(client, monkeypatch):
     monkeypatch.setenv("KOTOBA_MAX_UPLOAD_BYTES", "1000")
     r = await client.post("/api/docs", files={"file": ("a.pdf", b"%PDF-1.4\n" + b"x" * 5000, "application/pdf")})
     assert r.status_code == 413
+    # Only the upload's own doc dir matters: a startup job (audio_store's
+    # sidecar compaction) may drop its marker file into the docs dir as soon
+    # as the upload creates it.
     docs = get_docs_dir()
-    assert not docs.exists() or not any(docs.iterdir())
+    assert not docs.exists() or not any(p.name.startswith("doc-") for p in docs.iterdir())
 
 
 async def test_upload_pdf_with_tiny_first_chunk(client, monkeypatch):
