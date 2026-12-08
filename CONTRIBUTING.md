@@ -97,8 +97,9 @@ in `tests/e2e` against a running stack.
 
 `main` is protected, for the maintainer too: nothing lands without a pull
 request, every CI job must pass on a branch that is up to date with `main`,
-review conversations must be resolved, and history stays linear (squash or
-rebase merge). Force pushes and deleting `main` or a `v*` release tag are
+review conversations must be resolved, history stays linear (squash or
+rebase merge), and the maintainer approves every pull request before it is
+merged (a new push after an approval needs approving again). Force pushes and deleting `main` or a `v*` release tag are
 blocked.
 
 ## Commit messages
