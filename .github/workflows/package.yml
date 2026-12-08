@@ -63,6 +63,11 @@ concurrency:
 permissions:
   contents: read
 
+# No caches in this workflow (setup-uv, setup-node, flutter-action, the
+# Windows tools): a cache can be written by any branch's CI run, and a
+# poisoned one would end up inside a signed, published package. Release
+# builds download everything fresh; slower, but nothing comes from a cache.
+
 jobs:
   linux:
     runs-on: ubuntu-latest
@@ -85,14 +90,13 @@ jobs:
       # (needs uv) and check-publishable.sh (python3 >= 3.11, which the
       # runner has).
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          enable-cache: false
       # Node 26, as in ci.yml: assemble-desktop-resources.sh builds apps/web.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-          cache: npm
-          cache-dependency-path: |
-            apps/web/package-lock.json
-            apps/desktop/package-lock.json
+          package-manager-cache: false
 
       # bsdtar: electron-builder's pacman target (fpm) needs it.
       - name: Host programs
@@ -155,13 +159,12 @@ jobs:
           fi
 
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          enable-cache: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-          cache: npm
-          cache-dependency-path: |
-            apps/web/package-lock.json
-            apps/desktop/package-lock.json
+          package-manager-cache: false
 
       # wine: electron-builder uses it to stamp the icon and version into
       # Kotoba.exe; unzip: assemble-desktop-resources.sh unpacks uv.exe and
@@ -169,12 +172,6 @@ jobs:
       # unpacks the espeak-ng MSI and the tesseract installer it bundles.
       - name: Host programs
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends wine64 wine unzip msitools p7zip-full
-
-      # The bundled tools' downloads (~145 MB, pinned by checksum).
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/kotoba-build
-          key: windows-tools-${{ hashFiles('scripts/fetch-windows-tools.sh') }}
 
       - name: Build installer
         run: scripts/build-windows-app.sh
@@ -251,7 +248,7 @@ jobs:
         if: steps.key.outputs.ok == 'true'
         with:
           channel: stable
-          cache: true
+          cache: false
 
       - name: Release key
         if: steps.key.outputs.ok == 'true'
