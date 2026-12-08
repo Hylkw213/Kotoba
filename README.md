@@ -13,9 +13,7 @@ the first segments are ready, and whole documents can be exported as an
 M4B or MP3 audiobook. There are no cloud calls at inference time:
 everything runs on your own machine, on its GPU when it has an AMD one.
 
-[![Opening a book from the library and pressing play: the sentence being read is highlighted and the spoken word underlined as it reads](docs/images/demo.gif)](docs/images/demo.mp4)
-
-▶ [Watch it with sound](docs/images/demo.mp4) (34 s video: the same clip with the voice reading)
+![Opening a book from the library and pressing play: the sentence being read is highlighted and the spoken word underlined as it reads](docs/images/demo.gif)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/reader-dark.png">
