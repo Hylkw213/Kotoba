@@ -12,7 +12,7 @@ web
 ## Users
 
 Primary: the author, using Kotoba daily on a Linux laptop as a personal
-audiobook reader. Secondary: privacy-minded Linux users who install it
+read-aloud reader for EPUB and PDF books. Secondary: privacy-minded Linux users who install it
 from the AUR / AppImage / .deb and want the same thing: their own
 PDF/EPUB books read aloud locally, with no cloud service.
 

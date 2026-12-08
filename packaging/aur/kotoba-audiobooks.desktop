@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Kotoba
-Comment=Local, offline text-to-speech audiobooks
+Comment=Local, offline EPUB and PDF reader that reads aloud
 Exec=/usr/bin/kotoba-audiobooks %U
 Icon=kotoba-audiobooks
 Terminal=false

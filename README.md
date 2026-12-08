@@ -4,13 +4,13 @@
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/Hylkw213/Kotoba)](https://github.com/Hylkw213/Kotoba/releases)
 
-Kotoba is a fully local text-to-speech audiobook reader for Linux (and,
-CPU only, Windows). Upload a
+Kotoba is a fully local EPUB and PDF reader that reads your books aloud,
+for Linux (and, CPU only, Windows). Open a
 PDF or EPUB, and it extracts clean text, splits it into segments,
 synthesizes them with a locally running TTS model, and plays them back with
 the spoken text highlighted as it plays. Audio starts streaming as soon as
-the first segments are ready, and whole documents can be exported as an
-M4B or MP3 audiobook. There are no cloud calls at inference time:
+the first segments are ready, and whole documents can be exported as
+M4B or MP3 audio. There are no cloud calls at inference time:
 everything runs on your own machine, on its GPU when it has an AMD one.
 
 <!-- screenshot: docs/images/reader.png -->
