@@ -2,7 +2,7 @@
 # Cuts a Kotoba release. The packages themselves are built by CI
 # (.github/workflows/package.yml) from the tag this pushes.
 #
-#   scripts/release.sh 0.2.0            bump, check, commit, tag, push
+#   scripts/release.sh 0.2.0            bump, check, PR, merge, tag, push
 #   scripts/release.sh 0.2.0 --dry-run  everything except commit/tag/push
 #   scripts/release.sh --check-versions exit 1 if the app versions disagree
 #   scripts/release.sh --notes 0.2.0    print CHANGELOG.md's 0.2.0 section
@@ -15,7 +15,12 @@
 #      and starts a new empty Unreleased section above it;
 #   3. checks the desktop runtime lock files (scripts/lock-desktop-runtime.sh
 #      --check) and the versions;
-#   4. commits "Release <version>", tags v<version>, pushes both (asks first).
+#   4. commits "Release <version>" on a release/v<version> branch and opens
+#      a PR for it (main is protected: every change goes through a PR with
+#      green CI), asks first;
+#   5. waits for CI, squash-merges the PR, then tags the merged commit on
+#      main v<version> and pushes the tag. If you stop it while it waits,
+#      merge the PR yourself and finish with: scripts/release.sh --tag <version>
 # CI then builds the Linux packages, the Windows installer and the APK and
 # creates a DRAFT GitHub release with the CHANGELOG section as its notes.
 # Download the AppImage and the Windows installer from the draft, check
@@ -75,10 +80,26 @@ changelog() {  # Unreleased -> "<version> (<date>)", new empty Unreleased on top
     sed -i "0,/^## Unreleased\$/s//## Unreleased\n\n## $v ($(date +%Y-%m-%d))/" CHANGELOG.md
 }
 
+tag_release() {  # tag the merged "Release <version>" commit on origin/main and push the tag
+    local v=$1 sha
+    git fetch -q origin main
+    sha=$(git log origin/main --format=%H -E --grep="^Release $v( \(#[0-9]+\))?\$" -n 1)
+    [ -n "$sha" ] || die "no 'Release $v' commit on origin/main yet: merge the release PR first"
+    ! git rev-parse -q --verify "refs/tags/v$v" >/dev/null || die "tag v$v already exists"
+    git tag -a "v$v" -m "Kotoba $v" "$sha"
+    git push origin "v$v"
+    if [ "$(git branch --show-current)" = main ] && [ -z "$(git status --porcelain)" ]; then
+        git merge -q --ff-only origin/main || true
+    fi
+    echo "==> tagged $sha v$v and pushed. CI builds the packages into a draft release:"
+    echo "    https://github.com/$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null || echo '<repo>')/releases"
+}
+
 case "${1:-}" in
-    -h|--help|"") sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help|"") sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --check-versions) check_versions; exit 0 ;;
     --notes) [ -n "${2:-}" ] || die "--notes needs a version"; notes "$2"; exit 0 ;;
+    --tag) [ -n "${2:-}" ] || die "--tag needs a version"; tag_release "$2"; exit 0 ;;
 esac
 
 VERSION=$1
@@ -112,12 +133,20 @@ if [ "$DRY" -eq 1 ]; then
     exit 0
 fi
 
+read -rp "Commit, push release/v$VERSION and open a PR for it? [y/N] " ok
+[ "$ok" = y ] || [ "$ok" = Y ] || { echo "Nothing committed. Undo with: git checkout -- ."; exit 1; }
+BRANCH="release/v$VERSION"
+git switch -q -c "$BRANCH"
 git add -A apps/desktop/package.json apps/desktop/package-lock.json apps/mobile/pubspec.yaml \
     apps/mobile/lib/app_info.dart .github/ISSUE_TEMPLATE/bug_report.yml CHANGELOG.md
 git commit -q -m "Release $VERSION"
-git tag -a "v$VERSION" -m "Kotoba $VERSION"
-read -rp "Push main and tag v$VERSION to origin (starts the release build)? [y/N] " ok
-[ "$ok" = y ] || [ "$ok" = Y ] || { echo "Not pushed. Undo with: git tag -d v$VERSION && git reset --hard HEAD~1"; exit 1; }
-git push origin main "v$VERSION"
-echo "==> pushed. CI builds the packages into a draft release:"
-echo "    https://github.com/$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null || echo '<repo>')/releases"
+git push -q -u origin "$BRANCH"
+gh pr create --base main --head "$BRANCH" --title "Release $VERSION" \
+    --body "$(printf 'Release %s. After merge, `scripts/release.sh` tags the merged commit v%s.\n\n%s' "$VERSION" "$VERSION" "$(notes "$VERSION")")"
+git switch -q main
+
+echo "==> waiting for CI on the release PR (Ctrl-C to stop; finish later with: scripts/release.sh --tag $VERSION)"
+sleep 10
+gh pr checks "$BRANCH" --watch --fail-fast || die "CI failed on the release PR: fix it on $BRANCH, merge, then scripts/release.sh --tag $VERSION"
+gh pr merge "$BRANCH" --squash --delete-branch --subject "Release $VERSION"
+tag_release "$VERSION"
