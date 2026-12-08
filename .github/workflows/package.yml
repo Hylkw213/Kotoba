@@ -169,9 +169,10 @@ jobs:
       # wine: electron-builder uses it to stamp the icon and version into
       # Kotoba.exe; unzip: assemble-desktop-resources.sh unpacks uv.exe and
       # ffmpeg; msitools + p7zip-full: scripts/fetch-windows-tools.sh
-      # unpacks the espeak-ng MSI and the tesseract installer it bundles.
+      # unpacks the espeak-ng MSI and the tesseract installer it bundles;
+      # cabextract: the C++ runtime from vc_redist (scripts/extract-vcredist.py).
       - name: Host programs
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends wine64 wine unzip msitools p7zip-full
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends wine64 wine unzip msitools p7zip-full cabextract
 
       - name: Build installer
         run: scripts/build-windows-app.sh
