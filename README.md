@@ -13,7 +13,33 @@ the first segments are ready, and whole documents can be exported as
 M4B or MP3 audio. There are no cloud calls at inference time:
 everything runs on your own machine, on its GPU when it has an AMD one.
 
-<!-- screenshot: docs/images/reader.png -->
+![Opening a book from the library and pressing play: the sentence being read is highlighted and the spoken word underlined as it reads](docs/images/demo.gif)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/reader-dark.png">
+  <img alt="The reader playing Alice's Adventures in Wonderland, with the sentence being read highlighted and the spoken word underlined" src="docs/images/reader-light.png">
+</picture>
+
+<table>
+<tr>
+<td>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/library-dark.png">
+  <img alt="The library: a folder of EPUBs with their covers, and a Continue row" src="docs/images/library-light.png">
+</picture>
+
+</td>
+<td>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/listen-dark.png">
+  <img alt="Listen mode: the book cover with the player bar" src="docs/images/listen-light.png">
+</picture>
+
+</td>
+</tr>
+</table>
 
 ## Features
 
