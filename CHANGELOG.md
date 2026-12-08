@@ -26,16 +26,12 @@ sent to the cloud.
   keys.
 - **Export** a book as an M4B audiobook (with chapters) or MP3.
 - **Library folder**: point Kotoba at a folder of books and it imports them.
-- **Android phone companion**: pair it by QR code and listen on your phone,
-  streamed from your computer or downloaded for offline listening. Pick up
-  on one device where you left off on the other.
 
 ### Downloads
 
 - **Linux**: AppImage (any distro), `.deb` (Debian/Ubuntu), and a
   `.pacman` package. An AMD GPU (ROCm) is used automatically when present.
 - **Windows 10/11 (64-bit)**: an installer, CPU only.
-- **Android**: the companion app as an `.apk`.
 
 ### Known limitations
 
