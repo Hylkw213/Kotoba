@@ -283,7 +283,7 @@ engine/voice/speed) and is never regenerated unless the text changes
 (re-extract) or you run `just prune` (source setup only). Where `data/`
 is: see [configuration](configuration.md#where-data-lives).
 
-## Exporting an audiobook
+## Exporting audio (M4B/MP3)
 
 The Download button opens a dialog to export the whole document as an M4B
 (with chapters) or MP3. Exports are always produced at 1.0x, regardless of

@@ -91,7 +91,7 @@ linux:
   desktop:
     entry:
       Name: Kotoba
-      Comment: Local, offline text-to-speech audiobooks
+      Comment: Local, offline EPUB and PDF reader that reads aloud
       Categories: AudioVideo;Audio;Office;
       # Must match the window's identity: the Wayland app_id (from
       # desktopName, above) and the X11 WM_CLASS, which Electron derives
@@ -112,7 +112,7 @@ linux:
 # .pacman here is for scripts/install-app.sh; Arch users get the AUR one.
 # See ADR 0027.
 deb:
-  synopsis: Local, offline text-to-speech audiobooks
+  synopsis: Local, offline EPUB and PDF reader that reads aloud
   depends:
     - libgtk-3-0
     - libnotify4
