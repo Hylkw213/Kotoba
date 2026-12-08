@@ -90,7 +90,7 @@ by a Kotoba process.
 The Windows installer ships the same three programs, as unmodified upstream
 builds, in `resources\resources\tools\` (`scripts/fetch-windows-tools.sh`
 pins the exact downloads; `tools\README.txt` lists them). As on Linux, each
-runs as a separate program and none is linked into or loaded by a Kotoba
+of the three runs as a separate program and none is linked into or loaded by a Kotoba
 process: shipping them alongside Kotoba is aggregation, and each keeps its
 own license.
 
@@ -99,6 +99,7 @@ own license.
 | [FFmpeg](https://ffmpeg.org/) 8.1, [BtbN](https://github.com/BtbN/FFmpeg-Builds)'s `win64-lgpl-shared` build (`ffmpeg.exe`, `ffprobe.exe` and the `av*`/`sw*` DLLs) | LGPL-2.1-or-later (no GPL or non-free components in this build); `tools\ffmpeg\LICENSE.txt`. The DLLs statically include further libraries (libopus, LAME, and others) under their own LGPL-compatible licenses, as listed by the build scripts. | [git.ffmpeg.org/ffmpeg.git](https://git.ffmpeg.org/ffmpeg.git) at the commit in the file name; build scripts at [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds). |
 | [eSpeak NG](https://github.com/espeak-ng/espeak-ng) 1.52.0 (`espeak-ng.exe`, `libespeak-ng.dll`, `espeak-ng-data`), from its official Windows installer | GPL-3.0-or-later | [espeak-ng 1.52.0 source](https://github.com/espeak-ng/espeak-ng/archive/refs/tags/1.52.0.tar.gz). |
 | [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) 5.4.0 with English data, [UB Mannheim](https://github.com/UB-Mannheim/tesseract)'s Windows build (`tesseract.exe`, the DLLs it loads, `tessdata\eng.traineddata`) | Apache-2.0; `tools\tesseract\LICENSE.txt`. Its DLLs: Leptonica (BSD-2-Clause), libarchive, libtiff, libjpeg, libpng, libwebp, OpenJPEG, giflib, zlib, zstd, lz4, xz, bzip2, libdeflate, Lerc, libb2, expat (permissive: BSD/MIT/zlib-style, CC0, Apache-2.0), OpenSSL's libcrypto (Apache-2.0), GNU libiconv (LGPL-2.1), and the MinGW-w64 runtime (libgcc/libstdc++: GPL-3.0 with the GCC Runtime Library Exception; winpthreads: MIT). | [tesseract-ocr/tesseract](https://github.com/tesseract-ocr/tesseract) 5.4.0; the build and its library versions at [UB-Mannheim/tesseract](https://github.com/UB-Mannheim/tesseract). |
+| Microsoft Visual C++ 2015-2022 runtime 14.44 (`tools\vcruntime\`: `msvcp140*.dll`, `vcruntime140*.dll`, `vcomp140.dll`, `concrt140.dll`), from Microsoft's `vc_redist.x64.exe` | Microsoft's redistributable files, under the Visual Studio license terms' "Distributable Code" provisions. Unlike the programs above they are loaded by a process: the first run copies them next to the Python runtime's `python.exe`, whose C++ packages (torch) need them. They are not installed system-wide. | Not open source. |
 
 ## Not distributed
 

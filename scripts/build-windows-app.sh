@@ -4,8 +4,9 @@
 # electron-builder runs wine to stamp the icon/version into Kotoba.exe and
 # runs NSIS itself, so this needs `wine` on PATH and network (electron's
 # Windows zip, NSIS, uv.exe, and the bundled ffmpeg/espeak-ng/tesseract)
-# the first time. Bundling those needs msiextract and 7z as well
-# (scripts/fetch-windows-tools.sh; Arch: pacman -S msitools 7zip).
+# the first time. Bundling those needs msiextract, 7z and cabextract as
+# well (scripts/fetch-windows-tools.sh; Arch: pacman -S msitools 7zip
+# cabextract).
 #
 #   ./scripts/build-windows-app.sh
 #

@@ -169,9 +169,10 @@ jobs:
       # wine: electron-builder uses it to stamp the icon and version into
       # Kotoba.exe; unzip: assemble-desktop-resources.sh unpacks uv.exe and
       # ffmpeg; msitools + p7zip-full: scripts/fetch-windows-tools.sh
-      # unpacks the espeak-ng MSI and the tesseract installer it bundles.
+      # unpacks the espeak-ng MSI and the tesseract installer it bundles;
+      # cabextract: the C++ runtime from vc_redist (scripts/extract-vcredist.py).
       - name: Host programs
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends wine64 wine unzip msitools p7zip-full
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends wine64 wine unzip msitools p7zip-full cabextract
 
       - name: Build installer
         run: scripts/build-windows-app.sh
@@ -190,7 +191,11 @@ jobs:
           compression-level: 0
           retention-days: 1
 
+  # Off for now: the phone app isn't released yet (no signing key). To
+  # turn it back on, remove this `if` and add `android` back to the
+  # `needs` of `release` and `latest-build`.
   android:
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # The signing secrets are environment secrets; the environment only
@@ -297,13 +302,12 @@ jobs:
           compression-level: 0
           retention-days: 1
 
-  # On a version tag only: one release with every package, once all three
-  # builds have succeeded (so a release never goes out half-filled). The
-  # APK is only missing when the signing secrets aren't set (the android
-  # job then succeeds without building one).
+  # On a version tag only: one release with every package, once the
+  # builds have succeeded (so a release never goes out half-filled). No
+  # APK while the android job is off (see above).
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows, android]
+    needs: [linux, windows]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -357,7 +361,7 @@ jobs:
     if: >-
       always() && github.ref == 'refs/heads/main' &&
       needs.linux.result == 'success' && needs.windows.result == 'success'
-    needs: [linux, windows, android]
+    needs: [linux, windows]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # One refresh at a time, never cancelled halfway (a half-replaced set

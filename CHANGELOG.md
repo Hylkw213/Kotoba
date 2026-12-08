@@ -5,6 +5,8 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+## 0.1.0 (2026-12-08)
+
 The first public release of Kotoba: a fully local EPUB and PDF reader that reads aloud. Open a
 PDF or EPUB and it reads the book aloud with a text-to-speech model running
 on your own computer, highlighting each sentence as it is spoken. Nothing is
@@ -26,16 +28,12 @@ sent to the cloud.
   keys.
 - **Export** a book as an M4B audiobook (with chapters) or MP3.
 - **Library folder**: point Kotoba at a folder of books and it imports them.
-- **Android phone companion**: pair it by QR code and listen on your phone,
-  streamed from your computer or downloaded for offline listening. Pick up
-  on one device where you left off on the other.
 
 ### Downloads
 
 - **Linux**: AppImage (any distro), `.deb` (Debian/Ubuntu), and a
   `.pacman` package. An AMD GPU (ROCm) is used automatically when present.
 - **Windows 10/11 (64-bit)**: an installer, CPU only.
-- **Android**: the companion app as an `.apk`.
 
 ### Known limitations
 
@@ -57,7 +55,14 @@ reference; none of these versions were published.
 
 ### December 2026
 
-
+- Fix (Windows): on a fresh Windows the first start failed loading torch
+  ("Microsoft Visual C++ Redistributable is not installed"). The installer
+  now ships Microsoft's C++ runtime and puts it next to the runtime's
+  Python.
+- Fix (Windows): on a fresh Windows the first start could fail with
+  "Downloading the text-processing models failed" (SSL
+  CERTIFICATE_VERIFY_FAILED, as Windows fills its root certificate store
+  on demand); the download now uses certifi's certificates.
 - Experimental: `KOKORO_RUNTIME=onnx` runs the speech engine on ONNX
   Runtime instead of PyTorch, with the same voices, word timings and
   speed on the CPU. It's the groundwork for NPUs (AMD Ryzen AI, Intel Core

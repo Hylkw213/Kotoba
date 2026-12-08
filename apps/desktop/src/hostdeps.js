@@ -90,6 +90,8 @@ function windowsToolDirs(env) {
 // registry for an installed eSpeak NG), tesseract through TESSDATA_PREFIX
 // (the tessdata folder itself). Setting both also keeps a user's own
 // install of either from pointing ours at its (other version's) data.
+// `vcRuntime`: Microsoft's C++ runtime DLLs, for the Python runtime
+// (runtime.js, installVcRuntime), or null in a build without them.
 // null off Windows and for a build without the tools (dev mode).
 function bundledTools(resourcesDir, { platform = process.platform, exists = fs.existsSync } = {}) {
   if (platform !== "win32" || !resourcesDir) return null;
@@ -99,6 +101,7 @@ function bundledTools(resourcesDir, { platform = process.platform, exists = fs.e
   return {
     dirs: [dir("ffmpeg"), dir("espeak-ng"), dir("tesseract")],
     env: { ESPEAK_DATA_PATH: dir("espeak-ng"), TESSDATA_PREFIX: dir("tesseract", "tessdata") },
+    vcRuntime: exists(dir("vcruntime", "msvcp140.dll")) ? dir("vcruntime") : null,
   };
 }
 

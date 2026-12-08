@@ -308,7 +308,8 @@ keeps the userData directory at `~/.config/Kotoba`.
 ## Windows (CPU only, ADR 0037)
 
 `scripts/build-windows-app.sh` builds
-`dist/Kotoba-<version>-windows-x64-setup.exe` on Linux. It needs `wine`,
+`dist/Kotoba-<version>-windows-x64-setup.exe` on Linux. It needs `wine`
+(and `cabextract`, to take Microsoft's C++ runtime out of `vc_redist`),
 because electron-builder uses it to write the icon and version into the
 `.exe`. The installer is per-user (no admin prompt) and unsigned, so
 SmartScreen asks "Run anyway" the first time. What differs from Linux:
@@ -317,10 +318,13 @@ SmartScreen asks "Run anyway" the first time. What differs from Linux:
   unix sockets (`src/endpoint.js`). Every request except health needs the
   launch token.
 - Data, models, runtime and logs live in `%LOCALAPPDATA%\Kotoba`.
-- ffmpeg, espeak-ng and tesseract aren't bundled. The splash shows the
-  `winget install` command for whichever are missing.
+- ffmpeg, espeak-ng and tesseract are bundled (`scripts/fetch-windows-tools.sh`),
+  and so is Microsoft's C++ runtime (`tools/vcruntime`): a fresh Windows
+  lacks it and torch's DLLs need it. `src/runtime.js` copies it next to the
+  runtime's `python.exe`, since extension modules don't search PATH.
 - The runtime is always the CPU flavor (`runtime/requirements-cpu-windows.txt`).
-- Closing the app stops the processes with `taskkill /T /F`.
+- Closing the app asks the api to exit (`POST /api/shutdown`), then
+  `taskkill /T /F` whatever is left.
 
 The unit tests cover the Windows branches on Linux (`test/windows.test.js`,
 with `platform: "win32"` injected).
