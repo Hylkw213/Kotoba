@@ -5,6 +5,8 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+## 0.1.0 (2026-12-08)
+
 The first public release of Kotoba: a fully local EPUB and PDF reader that reads aloud. Open a
 PDF or EPUB and it reads the book aloud with a text-to-speech model running
 on your own computer, highlighting each sentence as it is spoken. Nothing is
