@@ -91,6 +91,56 @@ test("runtime: the committed Windows lock file exists and pins CPU torch", () =>
   assert.doesNotMatch(text, /^uvloop==/m);
 });
 
+// A fake uv: `venv` writes pyvenv.cfg pointing at `home`; the rest succeed.
+function fakeUv(home, calls) {
+  return async (cmd, args) => {
+    calls.push([cmd, ...args]);
+    if (args[0] === "venv") {
+      const venv = args[args.length - 1];
+      fs.mkdirSync(venv, { recursive: true });
+      fs.writeFileSync(path.join(venv, "pyvenv.cfg"), `home = ${home}\nimplementation = CPython\n`);
+    }
+    return { code: 0, out: "" };
+  };
+}
+
+test("runtime: Windows install copies the bundled C++ runtime next to the real python.exe", async () => {
+  const lockDir = tmp();
+  fs.writeFileSync(path.join(lockDir, "requirements-cpu-windows.txt"), "torch==2.9.1+cpu\n");
+  fs.writeFileSync(path.join(lockDir, "requirements-nodeps.txt"), "kokoro\n");
+  const home = tmp();
+  fs.writeFileSync(path.join(home, "vcruntime140.dll"), "old");
+  const vc = tmp();
+  for (const n of ["msvcp140.dll", "vcomp140.dll", "vcruntime140.dll"]) fs.writeFileSync(path.join(vc, n), `new ${n}`);
+  fs.writeFileSync(path.join(vc, "README.txt"), "not a dll");
+  const calls = [];
+  const rt = runtimeMod.createRuntime({ baseDir: tmp(), flavor: "cpu", lockDir, uv: "uv.exe", run: fakeUv(home, calls), platform: "win32", vcRuntimeDir: vc });
+  await rt.install(() => {});
+  assert.deepEqual(fs.readdirSync(home).sort(), ["msvcp140.dll", "vcomp140.dll", "vcruntime140.dll"]);
+  assert.equal(fs.readFileSync(path.join(home, "vcruntime140.dll"), "utf8"), "new vcruntime140.dll");
+  // The copy happens after `uv venv` and before anything imports torch.
+  assert.equal(calls[0][1], "venv");
+  assert.ok(rt.isReady());
+});
+
+test("runtime: without a bundled C++ runtime (dev mode, Linux) nothing is copied", async () => {
+  const lockDir = tmp();
+  fs.writeFileSync(path.join(lockDir, "requirements-cpu.txt"), "torch==2.9.1+cpu\n");
+  fs.writeFileSync(path.join(lockDir, "requirements-nodeps.txt"), "kokoro\n");
+  const home = tmp();
+  const rt = runtimeMod.createRuntime({ baseDir: tmp(), flavor: "cpu", lockDir, uv: "uv", run: fakeUv(home, []), platform: "linux", vcRuntimeDir: null });
+  await rt.install(() => {});
+  assert.deepEqual(fs.readdirSync(home), []);
+});
+
+test("runtime: venvHome reads pyvenv.cfg's home", () => {
+  const v = tmp();
+  fs.writeFileSync(path.join(v, "pyvenv.cfg"), "home = C:\\Users\\u\\AppData\\Local\\Kotoba\\runtime\\python\\cpython-3.12\r\nversion_info = 3.12.14\r\n");
+  assert.equal(runtimeMod.venvHome(v), "C:\\Users\\u\\AppData\\Local\\Kotoba\\runtime\\python\\cpython-3.12");
+  fs.writeFileSync(path.join(v, "pyvenv.cfg"), "version = 3.12\n");
+  assert.throws(() => runtimeMod.venvHome(v), /no home/);
+});
+
 test("run.which: Windows tries each PATHEXT extension on a ;-separated PATH", async () => {
   const a = tmp();
   const b = tmp();
@@ -135,12 +185,16 @@ test("hostdeps: the bundled tools -- dirs, data env vars, and null without them"
   const res = "C:\\Users\\u\\AppData\\Local\\Programs\\Kotoba\\resources\\resources";
   const seen = [];
   const tools = hostdeps.bundledTools(res, { platform: "win32", exists: (p) => (seen.push(p), true) });
-  assert.deepEqual(seen, [`${res}\\tools\\ffmpeg\\ffmpeg.exe`]);
+  assert.deepEqual(seen, [`${res}\\tools\\ffmpeg\\ffmpeg.exe`, `${res}\\tools\\vcruntime\\msvcp140.dll`]);
+  assert.equal(tools.vcRuntime, `${res}\\tools\\vcruntime`);
   assert.deepEqual(tools.dirs, [`${res}\\tools\\ffmpeg`, `${res}\\tools\\espeak-ng`, `${res}\\tools\\tesseract`]);
   assert.deepEqual(tools.env, {
     ESPEAK_DATA_PATH: `${res}\\tools\\espeak-ng`, // the folder holding espeak-ng-data
     TESSDATA_PREFIX: `${res}\\tools\\tesseract\\tessdata`, // tessdata itself
   });
+  // An older build without the C++ runtime: the tools, no vcRuntime.
+  const noVc = hostdeps.bundledTools(res, { platform: "win32", exists: (p) => !p.endsWith("msvcp140.dll") });
+  assert.equal(noVc.vcRuntime, null);
   // A build without them (dev mode), and Linux, fall back to the user's own.
   assert.equal(hostdeps.bundledTools(res, { platform: "win32", exists: () => false }), null);
   assert.equal(hostdeps.bundledTools("/opt/Kotoba/resources/resources", { platform: "linux", exists: () => true }), null);
