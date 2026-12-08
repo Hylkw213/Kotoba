@@ -172,6 +172,18 @@ test("handleRequest e2e: JSON request gets Host/token, no Origin; Range gets 206
   });
 });
 
+test("handleRequest during first-run setup (no socket yet): /api answers 503, the page still loads", async () => {
+  const distDir = makeDist();
+  const opts = { socketPath: null, token: "t", distDir, coverCache: null };
+  const api = await scheme.handleRequest(new Request("kotoba://app/api/docs"), opts);
+  assert.equal(api.status, 503);
+  assert.equal(api.headers.get("retry-after"), "5");
+  const cover = await scheme.handleRequest(new Request("kotoba://app/api/docs/abc/cover?v=1"), opts);
+  assert.equal(cover.status, 503);
+  const page = await scheme.handleRequest(new Request("kotoba://app/"), opts);
+  assert.equal(page.status, 200);
+});
+
 test("handleRequest e2e: large streamed upload arrives intact", async () => {
   await withServer(fakeApi, async (socketPath) => {
     const big = Buffer.alloc(5 * 1024 * 1024, 7);

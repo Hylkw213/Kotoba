@@ -37,6 +37,7 @@ import { PlayerBar } from "./components/PlayerBar";
 import { PlayerProvider, usePlayer } from "./player/PlayerContext";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { PhonePanel } from "./components/PhonePanel";
+import { SetupDialog } from "./components/SetupDialog";
 import { NowPlayingBar, useNowPlaying } from "./components/NowPlayingBar";
 import { activeDevice, showPhoneBar, useConnectStore } from "./connect/connectStore";
 import { isActivePlaybackState } from "./player/playerRuntime";
@@ -545,6 +546,7 @@ export default function App() {
         />
       )}
       {phoneOpen && <PhonePanel onClose={() => setPhoneOpen(false)} />}
+      <SetupDialog />
     </div>
     </ShellActionsContext.Provider>
     </PlayerProvider>

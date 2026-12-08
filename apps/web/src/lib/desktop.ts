@@ -27,6 +27,40 @@ export interface KotobaDesktopBridge {
   /** Phone-companion bridge (see docs/phone-companion-plan.md). Optional
    * so a newer web build still runs inside an older desktop shell. */
   phone?: PhoneBridge;
+  /** First-run setup (the Python runtime and models download) shown as a
+   * popup over the app (`SetupDialog`). Optional like the others. */
+  setup?: SetupBridge;
+}
+
+/** One button the desktop offers on a setup error (retry, use-cpu, quit). */
+export interface SetupButton {
+  id: string;
+  label: string;
+}
+
+/** Where first-run setup is, as `apps/desktop/main.js` reports it. */
+export interface SetupStatus {
+  phase: "progress" | "error" | "ready";
+  /** What's happening now, or the error's headline. */
+  text?: string;
+  /** 0..1 over the whole setup; null/absent when there's no telling. */
+  fraction?: number | null;
+  /** Second line: bytes, speed and time left, or uv's latest line. On an
+   * error, the technical details. */
+  detail?: string;
+  /** Picking up an install an earlier launch didn't finish. */
+  resumed?: boolean;
+  /** On an error: a command to fix it, shown with a Copy button. */
+  command?: string;
+  buttons?: SetupButton[];
+}
+
+export interface SetupBridge {
+  get(): Promise<SetupStatus>;
+  /** Returns an unsubscribe function. */
+  onStatus(cb: (status: SetupStatus) => void): () => void;
+  /** "retry" | "use-cpu" | "quit", or "copy" with the text as payload. */
+  action(id: string, payload?: string): void;
 }
 
 /** Where the speech engine runs: "auto" picks NVIDIA, then AMD, then CPU. */

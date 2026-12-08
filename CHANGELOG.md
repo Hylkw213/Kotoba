@@ -9,6 +9,15 @@ Notable changes, kept by hand. Newest entry first.
   speed on the CPU. It's the groundwork for NPUs (AMD Ryzen AI, Intel Core
   Ultra), which still need their vendor's ONNX Runtime build and haven't
   been tested. See `apps/desktop/README.md`.
+- First-run setup no longer sits on a dark "Downloading Kotoba's runtime"
+  screen: the app opens straight away with a "Setting up Kotoba" popup
+  that shows a progress bar, the current step, and how much is left
+  (bytes, speed, time). Kotoba can be closed during setup: the next start
+  continues where it stopped, including halfway through the 6 GB torch
+  download for AMD GPUs, instead of starting over.
+- Quitting (Ctrl-Q, or a signal) at a moment when no Kotoba process was
+  running yet, such as from an error screen, could leave the app running
+  with no window.
 - Security fixes from a full review:
   - A paired phone could change any desktop setting, including the
     library folder, and so get every PDF/EPUB under the home folder

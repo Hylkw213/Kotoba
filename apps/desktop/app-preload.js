@@ -4,8 +4,9 @@
 // filesystem-touching dialog call. Exposes only: a native
 // folder picker for Settings -> "Library folder path", the speech-engine
 // device choice (Settings -> Engines), a one-way
-// setOverlay for the opt-in screen overlay (src/overlay.js), and the phone
-// companion controls (src/phone/, ADR 0032).
+// setOverlay for the opt-in screen overlay (src/overlay.js), the phone
+// companion controls (src/phone/, ADR 0032), and the first-run setup
+// popup's status/actions (main.js openAppForSetup).
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("kotobaDesktop", {
@@ -24,6 +25,19 @@ contextBridge.exposeInMainWorld("kotobaDesktop", {
     get: () => ipcRenderer.invoke("kotoba:compute:get"),
     set: (choice) => ipcRenderer.invoke("kotoba:compute:set", choice),
     restart: () => ipcRenderer.invoke("kotoba:compute:restart"),
+  },
+  // First-run setup: get() -> the latest status ({phase: "progress" |
+  // "error" | "ready", text, fraction, detail, ...}); onStatus(cb) returns an
+  // unsubscribe function; action(id) is retry/use-cpu/quit/copy (accepted
+  // only while setup is showing).
+  setup: {
+    get: () => ipcRenderer.invoke("kotoba:setup:get"),
+    onStatus: (cb) => {
+      const handler = (_event, status) => cb(status);
+      ipcRenderer.on("kotoba:setup:status", handler);
+      return () => ipcRenderer.removeListener("kotoba:setup:status", handler);
+    },
+    action: (id, payload) => ipcRenderer.send("kotoba:setup:action", id, payload),
   },
   // The Phone panel: pairing, status, revoking, and "send to phone". The
   // service itself runs for the app's lifetime and dials out to phones (no

@@ -9,6 +9,7 @@
 // Layout under `baseDir` (~/.local/share/kotoba/runtime):
 //   python/         uv-managed CPython 3.12 (UV_PYTHON_INSTALL_DIR)
 //   cache/          uv's download cache, deleted after a successful install
+//   downloads/      the big wheels (torch, ...), resumable; deleted likewise
 //   venv-<key>/     the venv; <key> = flavor + hash of the lock files
 //   venv-<key>/.kotoba-ready   written last, only after a smoke import
 // All shell-outs go through the injected `run` (src/run.js's run(), or a
@@ -18,6 +19,9 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
+
+const wheels = require("./wheels");
+const { createProgressReporter, formatBytes } = require("./progress");
 
 // uv's --torch-backend value per flavor: picks the download.pytorch.org
 // index the lock files' torch==2.9.1+<backend> wheels come from.
@@ -52,7 +56,7 @@ function venvPython(venvDir, platform = process.platform) {
   return platform === "win32" ? path.join(venvDir, "Scripts", "python.exe") : path.join(venvDir, "bin", "python");
 }
 
-function createRuntime({ baseDir, flavor, lockDir, uv, run, platform = process.platform }) {
+function createRuntime({ baseDir, flavor, lockDir, uv, run, platform = process.platform, fetchImpl = globalThis.fetch, log = console.log }) {
   if (!TORCH_BACKEND[flavor]) throw new Error(`unknown runtime flavor: ${flavor}`);
   const reqFile = path.join(lockDir, lockFileName(flavor, platform));
   const nodepsFile = path.join(lockDir, "requirements-nodeps.txt");
@@ -60,6 +64,7 @@ function createRuntime({ baseDir, flavor, lockDir, uv, run, platform = process.p
   const venvDir = path.join(baseDir, `venv-${key}`);
   const python = venvPython(venvDir, platform);
   const cacheDir = path.join(baseDir, "cache");
+  const downloadsDir = path.join(baseDir, "downloads");
 
   // UV_NO_CONFIG: ignore any uv.toml/pyproject the user has lying around.
   // --managed-python below: never pick up the system Python, whose
@@ -78,38 +83,131 @@ function createRuntime({ baseDir, flavor, lockDir, uv, run, platform = process.p
     }
   }
 
-  async function step(args, onLine, what) {
-    const result = await run(uv, args, { env: uvEnv, onLine });
+  async function step(args, onLine, what, reusedVenv = false) {
+    const result = await run(uv, args, { env: uvEnv, onLine: onLine || undefined });
     if (result.code !== 0) {
-      throw new Error(`${what} failed (exit ${result.code}):\n${result.out.slice(-2000)}`);
+      throw Object.assign(new Error(`${what} failed (exit ${result.code}):\n${result.out.slice(-2000)}`), { reusedVenv });
     }
   }
 
-  // Builds the venv from scratch. A half-built venv from an interrupted
-  // earlier attempt has no ready marker and is wiped first.
-  async function install(onLine) {
-    fs.rmSync(venvDir, { recursive: true, force: true });
+  // Builds the venv, picking up where an interrupted earlier attempt
+  // stopped (the app closed mid-install): the big wheels resume from their
+  // `.part` files (src/wheels.js), uv's cache still holds every other wheel
+  // it finished, and a venv that already exists is synced in place rather
+  // than wiped. Only if that reused venv then fails the smoke import is it
+  // rebuilt from scratch, once (from the same downloads, so that's quick).
+  //
+  // onProgress({ fraction, text, detail, resumed }) is throttled; fraction
+  // goes 0..1 over the whole install. `signal` aborts the downloads (uv and
+  // python children are stopped by run.js's killAll).
+  async function install({ onProgress = () => {}, signal } = {}) {
+    const progress = createProgressReporter(onProgress, { resumed: hasPartialInstall() });
+    try {
+      await installOnce(progress, signal, false);
+    } catch (err) {
+      if (!err.reusedVenv || signal?.aborted) throw err;
+      progress.note("Repairing the half-finished install…");
+      await installOnce(progress, signal, true);
+    }
+    progress.flush();
+  }
+
+  // Leftovers of an earlier, interrupted install.
+  function hasPartialInstall() {
+    return fs.existsSync(venvDir) || fs.existsSync(downloadsDir) || fs.existsSync(cacheDir);
+  }
+
+  async function installOnce(progress, signal, fresh) {
     fs.mkdirSync(baseDir, { recursive: true });
-    await step(["venv", "--quiet", "--python", "3.12", "--managed-python", venvDir], onLine, "Creating the Python environment");
+    const reuse = !fresh && fs.existsSync(python);
+    if (!reuse) fs.rmSync(venvDir, { recursive: true, force: true });
+
+    // 1. The big wheels, resumable. Sizes first, so the bar is right from
+    // the start; a lookup that fails leaves the package to uv.
+    progress.stage("lookup", "Getting ready to download…");
+    const lockText = fs.readFileSync(reqFile, "utf8");
+    const big = await locateBig(lockText, signal);
+    progress.setBigTotal(big.reduce((n, b) => n + (b.size || 0), 0));
+
+    // 2. Python itself and the venv (uv downloads CPython once).
+    progress.stage("python", "Setting up Python…");
+    if (!reuse) {
+      await step(["venv", "--quiet", "--python", "3.12", "--managed-python", venvDir], null, "Creating the Python environment");
+    }
+    progress.done("python");
+
+    const replaced = [];
+    let doneBefore = 0;
+    for (const b of big) {
+      progress.stage("big", `Downloading ${b.entry.name} (${formatBytes(b.size)})…`);
+      const file = path.join(downloadsDir, b.filename);
+      await wheels.download({
+        url: b.url,
+        dest: file,
+        sha256: b.sha256,
+        fetchImpl,
+        signal,
+        onBytes: (n) => progress.bigBytes(doneBefore + Math.min(n, b.size || n)),
+      });
+      doneBefore += b.size || 0;
+      progress.bigBytes(doneBefore);
+      replaced.push({ entry: b.entry, file, sha256: b.sha256 });
+    }
+    progress.done("big");
+
+    // 3. Everything else, through uv (its cache is the resume).
+    let syncFile = reqFile;
+    if (replaced.length) {
+      syncFile = path.join(downloadsDir, `requirements-${key}.txt`);
+      fs.mkdirSync(downloadsDir, { recursive: true });
+      fs.writeFileSync(syncFile, wheels.localLock(lockText, replaced));
+    }
+    progress.stage("rest", "Installing Python packages…");
     await step(
-      ["pip", "sync", "--python", python, "--require-hashes", "--torch-backend", TORCH_BACKEND[flavor], reqFile],
-      onLine,
+      ["pip", "sync", "--python", python, "--require-hashes", "--torch-backend", TORCH_BACKEND[flavor], syncFile],
+      (line) => progress.uvLine(line),
       "Installing Python packages",
+      reuse,
     );
+    progress.stage("finish", "Installing Kokoro…");
     await step(
       ["pip", "install", "--python", python, "--require-hashes", "--no-deps", "-r", nodepsFile],
-      onLine,
+      null,
       "Installing Kokoro",
+      reuse,
     );
+    progress.stage("finish", "Checking the installation…");
     const smoke = await run(python, ["-c", SMOKE_IMPORTS], {});
     if (smoke.code !== 0) {
-      throw new Error(`The installed Python environment doesn't work:\n${smoke.out.slice(-2000)}`);
+      throw Object.assign(new Error(`The installed Python environment doesn't work:\n${smoke.out.slice(-2000)}`), { reusedVenv: reuse });
     }
     fs.writeFileSync(path.join(venvDir, READY_MARKER), `${key}\n`);
+    progress.done("finish");
   }
 
-  // Removes venvs for other flavors / older lock files, and uv's download
-  // cache (several GB for rocm, and nothing reads it once the venv exists).
+  async function locateBig(lockText, signal) {
+    const out = [];
+    await Promise.all(
+      wheels.bigEntries(lockText).map(async (entry) => {
+        try {
+          const hit = await wheels.locate(entry, { backend: TORCH_BACKEND[flavor], platform, fetchImpl, signal });
+          if (!hit) return;
+          const size = await wheels.remoteSize(hit.url, { fetchImpl, signal });
+          out.push({ entry, ...hit, size });
+        } catch (err) {
+          if (signal?.aborted) throw err;
+          // Offline index, a proxy Node's fetch doesn't use, ...: uv gets
+          // this package the ordinary way (and reports any real failure).
+          log(`[runtime] no resumable download for ${entry.name}: ${err.message}`);
+        }
+      }),
+    );
+    // Lock-file order, so the bar moves the same way every time.
+    return out.sort((a, b) => a.entry.start - b.entry.start);
+  }
+
+  // Removes venvs for other flavors / older lock files, the finished big
+  // wheels (downloads/), and uv's download cache (several GB for rocm, and nothing reads it once the venv exists).
   // Best effort, run on every start: on Windows a file uv has just written
   // can stay locked for a moment (Defender scans it), and rmSync then
   // throws EPERM. That must never fail startup -- retry briefly, give up
@@ -123,7 +221,7 @@ function createRuntime({ baseDir, flavor, lockDir, uv, run, platform = process.p
     }
     const failed = [];
     for (const name of entries) {
-      if ((name.startsWith("venv-") && name !== `venv-${key}`) || name === "cache") {
+      if ((name.startsWith("venv-") && name !== `venv-${key}`) || name === "cache" || name === "downloads") {
         try {
           rm(path.join(baseDir, name), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
         } catch (e) {

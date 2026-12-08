@@ -111,6 +111,14 @@ let schemeCtx = null; // { socketPath, distDir }
 // known and runs until the app quits.
 let phone = null;
 let activeFlavor = null; // the runtime flavor this launch runs on (src/gpu.js), once detected
+// First-run setup (building the Python runtime, fetching models) happens
+// with the app window already open and a progress popup over it, not on the
+// splash: setupMode is true from the moment that window opens until the api
+// answers. The popup lives in the web app (SetupDialog.tsx) and reads
+// lastStatus / "kotoba:setup:status" through app-preload.js.
+let setupMode = false;
+let lastStatus = { phase: "progress", text: "Starting…" };
+let setupAbort = null; // AbortController for the resumable downloads (src/wheels.js)
 let fallbackFrom = null; // the GPU flavor picked in Settings but not found (running on CPU instead)
 
 // Registered once the app is ready, on the app window's session.
@@ -135,16 +143,22 @@ function currentWindow() {
   return null;
 }
 
-// Status updates only ever go to splash.html -- the loaded app has no
-// listener for them (and no preload to receive them with).
+// Status updates go to splash.html, or during first-run setup to the app
+// window's setup popup (which also asks for lastStatus when it mounts).
 function sendStatus(payload) {
+  lastStatus = payload;
   if (splashWin && !splashWin.isDestroyed()) {
     splashWin.webContents.send("kotoba:status", payload);
   }
+  if (setupMode && appWin && !appWin.isDestroyed()) {
+    appWin.webContents.send("kotoba:setup:status", payload);
+  }
 }
 
-function progress(text) {
-  sendStatus({ phase: "progress", text });
+// `extra`: { fraction (0..1, or null for "no idea"), detail, resumed } for
+// the setup popup; splash.html shows only the text.
+function progress(text, extra = {}) {
+  sendStatus({ phase: "progress", text, fraction: null, detail: "", ...extra });
 }
 
 // Quit is always offered alongside whatever's retryable, so a stuck error
@@ -222,6 +236,12 @@ const PREFETCH_PY =
   "import os, nltk; from wtpsplit_lite import SaT; SaT('sat-3l-sm'); " +
   "nltk.download('punkt_tab', download_dir=os.environ['NLTK_DATA'], quiet=True, raise_on_error=True)";
 
+function prefetchDone(modelsDir) {
+  return fs.existsSync(path.join(modelsDir, PREFETCH_MARKER));
+}
+
+// huggingface_hub resumes its own `.incomplete` files, so an interrupted
+// prefetch continues too.
 async function prefetch(python, modelsDir) {
   const marker = path.join(modelsDir, PREFETCH_MARKER);
   if (fs.existsSync(marker)) return;
@@ -232,16 +252,6 @@ async function prefetch(python, modelsDir) {
     throw new Error(`Downloading the text-processing models failed (exit ${result.code}):\n${result.out.slice(-2000)}`);
   }
   fs.writeFileSync(marker, "");
-}
-
-// Last uv output line, trimmed for the splash. uv prints whole-line
-// progress, so the latest line is the useful one.
-// The size hint only matters for the GPU flavors (several GB of ROCm/CUDA
-// libraries); the CPU runtime is about 1 GB.
-let runtimeSizeHint = "";
-function runtimeProgress(line) {
-  const trimmed = line.trim();
-  if (trimmed) progress(`Downloading Kotoba's runtime (first run only${runtimeSizeHint})…\n${trimmed}`);
 }
 
 function attachExternalLinkHandling(win) {
@@ -318,6 +328,31 @@ function createAppWindow() {
   return appWin;
 }
 
+// First run (or one that was closed halfway through setup): show the app
+// right away, with the setup popup over it, instead of the splash. The web
+// build is served from disk (schemeCtx without a socket: /api/* answers 503
+// until the api is up, src/scheme.js), so the page loads before any Python
+// exists. Returns false if the window couldn't be shown (fail() was called
+// or the app is quitting).
+async function openAppForSetup(paths) {
+  if (DEV_SERVER && !(await waitForDevServer(DEV_SERVER, 30_000))) {
+    if (quitting) return false;
+    fail("The Vite dev server isn't answering", `Nothing answered at ${DEV_SERVER} within 30 s. Start it with \`cd apps/web && npm run dev\` (or use \`just dev-app\`).`);
+    return false;
+  }
+  if (quitting) return false;
+  schemeCtx = { socketPath: null, distDir: paths.staticDir, coverCache: null };
+  setupMode = true;
+  const win = createAppWindow();
+  await win.webContents.session.clearCache();
+  if (quitting) return false;
+  await win.loadURL(APP_URL);
+  if (quitting || win.isDestroyed()) return false;
+  win.show();
+  if (splashWin && !splashWin.isDestroyed()) splashWin.destroy();
+  return true;
+}
+
 // Polls GET <origin>/ until Vite answers (any HTTP status), so the first
 // load isn't a blank page.
 async function waitForDevServer(origin, timeoutMs) {
@@ -348,7 +383,8 @@ async function start() {
   // this check so a quitting app never builds windows or reports errors.
   const bail = () => quitting;
   try {
-    // A hidden window left over from an earlier attempt that failed.
+    // A hidden window left over from an earlier attempt that failed. (A
+    // visible one is the setup popup's window: Retry keeps using it.)
     if (appWin && !appWin.isDestroyed() && !appWin.isVisible()) appWin.destroy();
     if (procs) {
       // Retry after a crash or a failed start: stop whatever's left first.
@@ -438,10 +474,21 @@ async function start() {
       uv,
       run: runMod.run,
     });
-    runtimeSizeHint = gpuMod.GPU_FLAVORS.includes(gpuInfo.flavor) ? ", several GB for the GPU" : ", about 1 GB";
-    if (!runtime.isReady()) {
-      progress("Downloading Kotoba's runtime (first run only)…");
-      await runtime.install(runtimeProgress);
+    const needRuntime = !runtime.isReady();
+    const needModels = !prefetchDone(paths.modelsDir);
+    if ((needRuntime || needModels) && !setupMode) {
+      if (!(await openAppForSetup(paths))) return;
+    }
+    // The popup's bar: the runtime is nearly all of it, the models the rest.
+    const runtimeShare = needRuntime ? (needModels ? 0.95 : 1) : 0;
+    if (needRuntime) {
+      progress("Getting ready to download…", { fraction: 0 });
+      setupAbort = new AbortController();
+      await runtime.install({
+        signal: setupAbort.signal,
+        onProgress: (p) => progress(p.text, { fraction: p.fraction * runtimeShare, detail: p.detail, resumed: p.resumed }),
+      });
+      setupAbort = null;
       if (bail()) return;
     }
     // Every start, not only after an install: what a locked file kept from
@@ -449,9 +496,11 @@ async function start() {
     const leftover = runtime.gc();
     if (leftover.length) console.log(`[kotoba] couldn't remove from the runtime dir yet: ${leftover.join(", ")}`);
 
-    progress("Downloading text-processing models (first run only)…");
-    await prefetch(runtime.python, paths.modelsDir);
-    if (bail()) return;
+    if (needModels) {
+      progress("Downloading text-processing models…", { fraction: runtimeShare });
+      await prefetch(runtime.python, paths.modelsDir);
+      if (bail()) return;
+    }
 
     // Where the api and the engine listen (src/endpoint.js): their unix
     // sockets, or on Windows loopback ports. Port 0 there means "bind a free
@@ -513,11 +562,11 @@ async function start() {
       log: (m) => console.log(`[kotoba] ${m}`),
     });
 
-    progress("Checking for leftover processes…");
+    progress("Checking for leftover processes…", { fraction: setupMode ? 1 : null });
     if (await p.killStale()) console.log("[kotoba] stopped processes left over from a previous run");
 
     if (bail()) return;
-    progress("Starting Kotoba…");
+    progress("Starting Kotoba…", { fraction: setupMode ? 1 : null });
     procs = p;
     schemeCtx = {
       socketPath: apiEp,
@@ -530,12 +579,27 @@ async function start() {
     await p.up();
     if (bail()) return;
 
-    progress("Waiting for Kotoba to answer…");
+    progress("Waiting for Kotoba to answer…", { fraction: setupMode ? 1 : null });
     if (!(await p.waitHealthy(120_000))) {
       if (bail()) return;
       return fail("Kotoba didn't start", p.logs());
     }
     if (bail()) return;
+
+    if (setupMode && appWin && !appWin.isDestroyed()) {
+      // Setup is done and the api answers: reload the page under the popup,
+      // since everything it fetched so far got a 503 (and an EventSource
+      // that got one never retries).
+      sendStatus({ phase: "ready", text: "Kotoba is ready", fraction: 1 });
+      setupMode = false;
+      await new Promise((r) => setTimeout(r, 700));
+      if (bail() || !appWin || appWin.isDestroyed()) return;
+      appWin.webContents.reloadIgnoringCache();
+      engineScaler.start();
+      console.log("[kotoba] ready (after first-run setup)");
+      if (fallbackFrom) warnCpuFallback(appWin, fallbackFrom);
+      return;
+    }
 
     if (DEV_SERVER && !(await waitForDevServer(DEV_SERVER, 30_000))) {
       if (bail()) return;
@@ -564,8 +628,15 @@ async function start() {
     // in the message already, which is exactly what "Show details" wants.
     // A window created but never shown would keep the app alive invisibly.
     if (appWin && !appWin.isDestroyed() && !appWin.isVisible()) appWin.destroy();
-    fail("Something went wrong", err && err.message ? err.message : String(err));
+    const message = err && err.message ? err.message : String(err);
+    if (setupMode) {
+      // Downloads are kept: Retry (or the next launch) continues from here.
+      fail("Setup couldn't finish", `What's already downloaded is kept, so Retry continues from where it stopped.\n\n${message}`);
+    } else {
+      fail("Something went wrong", message);
+    }
   } finally {
+    setupAbort = null;
     starting = false;
   }
 }
@@ -592,7 +663,8 @@ function warnCpuFallback(win, from) {
 function handleCrash(p, name, code) {
   if (quitting || p !== procs) return;
   console.error(`[kotoba] ${name} exited unexpectedly (${code})`);
-  if (!appWin || appWin.isDestroyed()) return;
+  // During setup start() is still waiting for the api and reports it there.
+  if (setupMode || !appWin || appWin.isDestroyed()) return;
   const detail = `The ${name === "api" ? "Kotoba server" : "speech engine"} stopped (exit ${code}).\n\n${p.logs()}`;
   // Splash first, so closing the app window never leaves zero windows
   // (which would quit the app).
@@ -634,7 +706,9 @@ async function shutdown() {
   if (overlay) overlay.hide();
   if (phone) await phone.stop().catch(() => {});
   // Kill in-flight runtime installs / model downloads (src/run.js) so a
-  // quit during first-run setup doesn't orphan uv/python.
+  // quit during first-run setup doesn't orphan uv/python, and stop the big
+  // wheel downloads (their .part files stay, for the next launch to resume).
+  if (setupAbort) setupAbort.abort();
   await runMod.killAll();
   if (procs) {
     console.log("[kotoba] stopping processes…");
@@ -647,6 +721,11 @@ async function shutdown() {
       console.error("[kotoba] procs.down() failed:", err);
     }
   }
+  // A macrotask first: when nothing needed stopping (quit during setup's
+  // downloads, or from an error screen) we get here within the same turn as
+  // the before-quit we cancelled, and Electron then closes the windows but
+  // drops this quit -- the process stayed alive with no window.
+  await new Promise((r) => setTimeout(r, 0));
   app.quit();
 }
 
@@ -657,8 +736,23 @@ function fromSplashWindow(event) {
   return !!splashWin && !splashWin.isDestroyed() && event.sender === splashWin.webContents && !!event.senderFrame && event.senderFrame === event.sender.mainFrame;
 }
 
-ipcMain.on("kotoba:action", async (event, id, payload) => {
+ipcMain.on("kotoba:action", (event, id, payload) => {
   if (!fromSplashWindow(event)) return;
+  runAction(id, payload);
+});
+
+// The same actions from the setup popup in the app window, only while
+// setup is showing (app-preload.js's kotobaDesktop.setup).
+ipcMain.on("kotoba:setup:action", (event, id, payload) => {
+  if (!setupMode || !fromAppWindow(event)) return;
+  runAction(id, payload);
+});
+ipcMain.handle("kotoba:setup:get", (event) => {
+  if (!fromAppWindow(event)) throw new Error("not allowed");
+  return setupMode ? lastStatus : { phase: "ready" };
+});
+
+function runAction(id, payload) {
   switch (id) {
     case "retry":
       start();
@@ -674,7 +768,7 @@ ipcMain.on("kotoba:action", async (event, id, payload) => {
       if (typeof payload === "string") clipboard.writeText(payload);
       break;
   }
-});
+}
 
 // Screen overlay (opt-in setting): the web app reports the sentence being
 // read; src/overlay.js publishes it for the Omarchy shell plugin. Fire and

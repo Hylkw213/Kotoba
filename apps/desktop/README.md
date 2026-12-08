@@ -25,6 +25,8 @@ apps/desktop/
   src/gpu.js              pick flavor: cuda | rocm | cpu | rocm-no-access
   src/paths.js            data/models/runtime dirs, where the Python source lives
   src/runtime.js          build/verify/clean up the uv venv for a flavor
+  src/wheels.js           resumable downloads of the giant wheels (torch, triton, nvidia-*)
+  src/progress.js         one 0..1 fraction for the first-run setup popup
   src/procs.js            start/stop the engine + api, stale-process cleanup, logs
   src/scaler.js           grows/shrinks the engine pool from the api's `desired`
   runtime/                pinned, hashed lock files (scripts/lock-desktop-runtime.sh)
@@ -70,10 +72,31 @@ engine when the window closes.
 3. **Runtime**: `~/.local/share/kotoba/runtime/venv-<flavor>-<hash>/`,
    built by `uv` from `runtime/requirements-<flavor>.txt` plus
    `requirements-nodeps.txt` (kokoro itself, `--no-deps`). It's only
-   rebuilt when the lock files change. Other venvs and uv's cache are
-   deleted after a successful build.
+   rebuilt when the lock files change. Other venvs, uv's cache and
+   `downloads/` are deleted after a successful build.
+
+   **First-run setup** (this step or the next still to do) doesn't keep
+   the splash up: the app window opens at once with a "Setting up Kotoba"
+   popup over it (`apps/web/src/components/SetupDialog.tsx`, fed through
+   `kotobaDesktop.setup` in `app-preload.js`) showing a progress bar, the
+   current step, and bytes/speed/time left. The page is served from disk
+   meanwhile; `/api/*` answers 503 until the api is up, then the page is
+   reloaded. Errors show in the popup with Retry. The popup can be hidden
+   to a small pill.
+
+   **Resuming**: closing the app during setup loses (almost) nothing.
+   The giant wheels (torch is 6.2 GB for ROCm) are fetched by
+   `src/wheels.js` with HTTP Range requests into
+   `runtime/downloads/<wheel>.part`, matched by sha256 against the lock
+   file on the PyTorch index, and handed to `uv` as hashed `file://`
+   requirements; the next launch continues each `.part` from its last
+   byte. Everything else comes through `uv`, whose cache keeps every wheel
+   it finished, and a half-built venv is synced in place (rebuilt once
+   only if it then fails the smoke import). If the index can't be reached,
+   `uv` downloads those wheels itself, as before (not resumable).
 4. **Models**: the api's sentence-splitter and NLTK data are fetched once
-   into `~/.local/share/kotoba/models`. Kokoro's weights come on first use,
+   into `~/.local/share/kotoba/models` (huggingface_hub resumes its own
+   partial files). Kokoro's weights come on first use,
    as before.
 5. **Processes**: the engine and the api, each in its own process group
    and each listening on a **unix socket** (`api.sock`, `engine.sock`),

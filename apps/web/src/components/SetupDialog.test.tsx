@@ -1,0 +1,135 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SetupDialog, splitDetail } from "./SetupDialog";
+import type { SetupBridge, SetupStatus } from "../lib/desktop";
+
+function fakeBridge(initial: SetupStatus) {
+  let listener: ((s: SetupStatus) => void) | null = null;
+  const b: SetupBridge & { push: (s: SetupStatus) => void } = {
+    get: vi.fn(async () => initial),
+    onStatus: vi.fn((cb) => {
+      listener = cb;
+      return () => {
+        listener = null;
+      };
+    }),
+    action: vi.fn(),
+    push: (s) => act(() => listener?.(s)),
+  };
+  return b;
+}
+
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  delete window.kotobaDesktop;
+});
+
+async function mount(b: SetupBridge) {
+  window.kotobaDesktop = { pickFolder: async () => null, setup: b };
+  await act(async () => {
+    root.render(<SetupDialog />);
+  });
+}
+
+const button = (label: string) => Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.includes(label));
+
+describe("SetupDialog", () => {
+  it("renders nothing outside the desktop app", async () => {
+    await act(async () => {
+      root.render(<SetupDialog />);
+    });
+    expect(container.innerHTML).toBe("");
+  });
+
+  it("renders nothing when there is no setup going on", async () => {
+    await mount(fakeBridge({ phase: "ready" }));
+    expect(container.innerHTML).toBe("");
+  });
+
+  it("shows the step, the percentage and the download detail, and follows updates", async () => {
+    const b = fakeBridge({ phase: "progress", text: "Downloading torch (6.2 GB)…", fraction: 0.4321, detail: "2.7 GB of 6.2 GB · 20 MB/s" });
+    await mount(b);
+    expect(container.querySelector("h2")?.textContent).toBe("Setting up Kotoba");
+    expect(container.textContent).toContain("Downloading torch (6.2 GB)…");
+    expect(container.textContent).toContain("43%");
+    expect(container.textContent).toContain("2.7 GB of 6.2 GB · 20 MB/s");
+    expect(container.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("43");
+    expect(container.textContent).toContain("only happens once");
+
+    b.push({ phase: "progress", text: "Installing Python packages…", fraction: 0.9, detail: "Prepared 97 packages", resumed: true });
+    expect(container.textContent).toContain("90%");
+    expect(container.textContent).toContain("Continuing where the last setup stopped.");
+  });
+
+  it("shows an indeterminate bar when there's no fraction", async () => {
+    await mount(fakeBridge({ phase: "progress", text: "Checking required programs…", fraction: null }));
+    const bar = container.querySelector('[role="progressbar"]');
+    expect(bar?.classList.contains("setup-bar-indeterminate")).toBe(true);
+    expect(bar?.hasAttribute("aria-valuenow")).toBe(false);
+  });
+
+  it("hides to a pill and comes back; an error brings it back by itself", async () => {
+    const b = fakeBridge({ phase: "progress", text: "Downloading…", fraction: 0.5 });
+    await mount(b);
+    act(() => button("Hide")!.click());
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    expect(container.querySelector(".setup-pill")?.textContent).toContain("50%");
+    act(() => button("Setting up Kotoba")!.click());
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+
+    act(() => button("Hide")!.click());
+    b.push({ phase: "error", text: "Setup couldn't finish", detail: "Kept.\n\nboom", buttons: [{ id: "retry", label: "Retry" }, { id: "quit", label: "Quit" }] });
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+  });
+
+  it("shows an error with its buttons, command and details, and sends the actions", async () => {
+    const b = fakeBridge({
+      phase: "error",
+      text: "Setup couldn’t finish",
+      detail: "What's already downloaded is kept, so Retry continues from where it stopped.\n\nInstalling Python packages failed (exit 2):\nnetwork down",
+      command: "sudo pacman -S ffmpeg",
+      buttons: [{ id: "retry", label: "Retry" }, { id: "quit", label: "Quit" }],
+    });
+    await mount(b);
+    expect(container.querySelector("h2")?.textContent).toBe("Setup couldn’t finish");
+    expect(container.querySelector(".setup-intro")?.textContent).toContain("Retry continues");
+    expect(container.querySelector("pre")?.textContent).toContain("network down");
+    act(() => button("Retry")!.click());
+    act(() => button("Quit")!.click());
+    act(() => button("Copy")!.click());
+    expect(b.action).toHaveBeenNthCalledWith(1, "retry", undefined);
+    expect(b.action).toHaveBeenNthCalledWith(2, "quit", undefined);
+    expect(b.action).toHaveBeenNthCalledWith(3, "copy", "sudo pacman -S ffmpeg");
+  });
+
+  it("shows 'ready' for the moment before the page reloads", async () => {
+    const b = fakeBridge({ phase: "progress", text: "Starting Kotoba…", fraction: 1 });
+    await mount(b);
+    b.push({ phase: "ready", text: "Kotoba is ready", fraction: 1 });
+    expect(container.querySelector("h2")?.textContent).toBe("Kotoba is ready");
+    expect(container.textContent).toContain("100%");
+  });
+});
+
+describe("splitDetail", () => {
+  it("shows a short first paragraph and folds the rest", () => {
+    expect(splitDetail("Kept.\n\nlog tail")).toEqual(["Kept.", "log tail"]);
+    expect(splitDetail("Missing: ffmpeg.")).toEqual(["Missing: ffmpeg.", ""]);
+  });
+  it("folds everything when the start is already technical", () => {
+    expect(splitDetail("line1\nline2\n\nmore")).toEqual(["", "line1\nline2\n\nmore"]);
+    expect(splitDetail(undefined)).toEqual(["", ""]);
+  });
+});

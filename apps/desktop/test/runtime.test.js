@@ -4,7 +4,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { createRuntime, runtimeKey } = require("../src/runtime");
+const crypto = require("node:crypto");
+const { createRuntime, runtimeKey, venvPython } = require("../src/runtime");
 
 // Real temp dirs for the lock files and runtime base (the module's job is
 // mostly "manage these directories"); run() is a recording fake, so no uv
@@ -23,8 +24,13 @@ function recordingRun(failOn = null) {
   const calls = [];
   const fn = async (cmd, args, opts) => {
     calls.push({ cmd, args, opts });
-    if (failOn && failOn({ cmd, args })) return { code: 2, out: "boom" };
-    if (args[0] === "venv") fs.mkdirSync(args.at(-1), { recursive: true }); // as real `uv venv` does
+    if (failOn && failOn({ cmd, args, calls })) return { code: 2, out: "boom" };
+    if (args[0] === "venv") {
+      // as real `uv venv` does
+      const py = venvPython(args.at(-1));
+      fs.mkdirSync(path.dirname(py), { recursive: true });
+      fs.writeFileSync(py, "");
+    }
     return { code: 0, out: "" };
   };
   fn.calls = calls;
@@ -93,7 +99,7 @@ test("runtime: a failed smoke import throws and leaves the venv not ready", asyn
   assert.equal(rt.isReady(), false);
 });
 
-test("runtime: install wipes a half-built venv from an interrupted attempt", async () => {
+test("runtime: install wipes a venv dir that has no python yet (interrupted before uv venv finished)", async () => {
   const { lockDir, baseDir } = setup();
   const rt = createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run: recordingRun() });
   fs.mkdirSync(rt.venvDir, { recursive: true });
@@ -133,4 +139,166 @@ test("runtime: gc never throws when a removal fails (Windows EPERM on a locked f
   assert.deepEqual(rt.gc({ rm }), ["cache: EPERM"]);
   // The other venv still went; the cache waits for the next start.
   assert.deepEqual(fs.readdirSync(baseDir).sort(), ["cache", path.basename(rt.venvDir)].sort());
+});
+
+test("runtime: an interrupted install's venv is reused (synced in place), not wiped", async () => {
+  const { lockDir, baseDir } = setup();
+  const run = recordingRun();
+  const rt = createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run });
+  // What a run closed during `uv pip sync` leaves: a venv with python and
+  // some packages, no ready marker.
+  fs.mkdirSync(path.dirname(rt.python), { recursive: true });
+  fs.writeFileSync(rt.python, "");
+  fs.writeFileSync(path.join(rt.venvDir, "already-installed"), "x");
+  const seen = [];
+  await rt.install({ onProgress: (p) => seen.push(p) });
+  assert.equal(rt.isReady(), true);
+  assert.ok(!run.calls.some((c) => c.args[0] === "venv"), "no new venv");
+  assert.equal(fs.existsSync(path.join(rt.venvDir, "already-installed")), true);
+  assert.equal(seen[0].resumed, true);
+});
+
+test("runtime: a reused venv that fails the smoke import is rebuilt from scratch, once", async () => {
+  const { lockDir, baseDir } = setup();
+  let smokes = 0;
+  const run = recordingRun(({ args }) => args[0] === "-c" && ++smokes === 1);
+  const rt = createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run });
+  fs.mkdirSync(path.dirname(rt.python), { recursive: true });
+  fs.writeFileSync(rt.python, "");
+  fs.writeFileSync(path.join(rt.venvDir, "broken"), "x");
+  await rt.install();
+  assert.equal(rt.isReady(), true);
+  assert.equal(fs.existsSync(path.join(rt.venvDir, "broken")), false);
+  assert.equal(run.calls.filter((c) => c.args[0] === "venv").length, 1);
+});
+
+test("runtime: a fresh venv that fails the smoke import isn't retried", async () => {
+  const { lockDir, baseDir } = setup();
+  const run = recordingRun(({ args }) => args[0] === "-c");
+  const rt = createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run });
+  await assert.rejects(rt.install(), /doesn't work/);
+  assert.equal(run.calls.filter((c) => c.args[0] === "-c").length, 1);
+});
+
+// A lock file with a real-looking torch block, and a fake PyTorch index +
+// file server behind `fetchImpl`.
+const WHEEL = Buffer.from("pretend this is torch, 6 GB of it".repeat(50));
+const WHEEL_SHA = crypto.createHash("sha256").update(WHEEL).digest("hex");
+const WHEEL_NAME = "torch-2.14.1+cpu-cp312-cp312-manylinux_2_28_x86_64.whl";
+const LOCK = [
+  "numpy==2.5.5 \\",
+  "    --hash=sha256:" + "a".repeat(64),
+  "    # via torch",
+  "torch==2.14.1+cpu \\",
+  "    --hash=sha256:" + "b".repeat(64) + " \\",
+  "    --hash=sha256:" + WHEEL_SHA,
+  "    # via -r requirements.in",
+  "",
+].join("\n");
+
+function fakeIndex({ failIndex = false } = {}) {
+  const requests = [];
+  const fetchImpl = async (url, opts = {}) => {
+    const range = opts.headers?.Range;
+    requests.push({ url, range });
+    if (url.endsWith("/whl/cpu/torch/")) {
+      if (failIndex) throw new TypeError("fetch failed");
+      const other = "torch-2.14.1+cpu-cp312-cp312-win_amd64.whl";
+      return new Response(
+        `<a href="https://files.example/whl/cpu/${encodeURIComponent(other)}#sha256=${"b".repeat(64)}">x</a>\n` +
+          `<a href="https://files.example/whl/cpu/${encodeURIComponent(WHEEL_NAME)}#sha256=${WHEEL_SHA}">x</a>`,
+      );
+    }
+    if (url.startsWith("https://files.example/")) {
+      const m = /bytes=(\d+)-(\d*)/.exec(range || "");
+      if (!m) return new Response(WHEEL);
+      const start = +m[1];
+      const end = m[2] ? +m[2] : WHEEL.length - 1;
+      return new Response(WHEEL.subarray(start, end + 1), { status: 206, headers: { "content-range": `bytes ${start}-${end}/${WHEEL.length}` } });
+    }
+    return new Response("nope", { status: 404 });
+  };
+  fetchImpl.requests = requests;
+  return fetchImpl;
+}
+
+test("runtime: big wheels are downloaded first and given to uv as hashed local files", async () => {
+  const { lockDir, baseDir } = setup({ cpu: LOCK });
+  const run = recordingRun();
+  const fetchImpl = fakeIndex();
+  const rt = createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run, fetchImpl, log: () => {} });
+  const seen = [];
+  await rt.install({ onProgress: (p) => seen.push(p) });
+  assert.equal(rt.isReady(), true);
+
+  const sync = run.calls.find((c) => c.args[1] === "sync");
+  const derived = sync.args.at(-1);
+  assert.notEqual(derived, path.join(lockDir, "requirements-cpu.txt"));
+  const text = fs.readFileSync(derived, "utf8");
+  const wheel = path.join(baseDir, "downloads", WHEEL_NAME);
+  assert.match(text, /^numpy==2\.5\.5 \\$/m, "other packages untouched");
+  assert.ok(text.includes(`torch @ file://${wheel} --hash=sha256:${WHEEL_SHA}`), text);
+  assert.ok(!text.includes("b".repeat(64)), "torch's other hashes are gone");
+  assert.deepEqual(fs.readFileSync(wheel), WHEEL);
+
+  // The bar only goes forward and ends full.
+  const fr = seen.map((p) => p.fraction);
+  assert.deepEqual(fr, [...fr].sort((a, b) => a - b));
+  assert.equal(fr.at(-1), 1);
+  assert.equal(seen[0].resumed, false);
+
+  // A successful start's gc clears the downloads with uv's cache.
+  rt.gc();
+  assert.equal(fs.existsSync(path.join(baseDir, "downloads")), false);
+});
+
+test("runtime: a big wheel the app was closed halfway through resumes from its .part", async () => {
+  const { lockDir, baseDir } = setup({ cpu: LOCK });
+  const fetchImpl = fakeIndex();
+  const rt = createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run: recordingRun(), fetchImpl, log: () => {} });
+  fs.mkdirSync(path.join(baseDir, "downloads"), { recursive: true });
+  fs.writeFileSync(path.join(baseDir, "downloads", `${WHEEL_NAME}.part`), WHEEL.subarray(0, 700));
+  const seen = [];
+  await rt.install({ onProgress: (p) => seen.push(p) });
+  const fileReqs = fetchImpl.requests.filter((r) => r.url.startsWith("https://files.example/"));
+  // The size probe, then the rest of the file only.
+  assert.deepEqual(fileReqs.map((r) => r.range), ["bytes=0-0", "bytes=700-"]);
+  assert.deepEqual(fs.readFileSync(path.join(baseDir, "downloads", WHEEL_NAME)), WHEEL);
+  assert.equal(seen[0].resumed, true);
+});
+
+test("runtime: when the index can't be reached, uv gets the plain lock file", async () => {
+  const { lockDir, baseDir } = setup({ cpu: LOCK });
+  const run = recordingRun();
+  const logs = [];
+  const rt = createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run, fetchImpl: fakeIndex({ failIndex: true }), log: (m) => logs.push(m) });
+  await rt.install();
+  const sync = run.calls.find((c) => c.args[1] === "sync");
+  assert.equal(sync.args.at(-1), path.join(lockDir, "requirements-cpu.txt"));
+  assert.match(logs.join("\n"), /no resumable download for torch/);
+});
+
+test("runtime: aborting stops a big download and keeps the .part", async () => {
+  const { lockDir, baseDir } = setup({ cpu: LOCK });
+  const ac = new AbortController();
+  const base = fakeIndex();
+  const fetchImpl = async (url, opts) => {
+    const res = await base(url, opts);
+    if (url.startsWith("https://files.example/") && opts.headers?.Range !== "bytes=0-0") {
+      // Hand out half, then the user closes the app.
+      const half = Buffer.from(await res.arrayBuffer()).subarray(0, 500);
+      const body = new ReadableStream({
+        start(c) {
+          c.enqueue(half);
+          setTimeout(() => ac.abort(), 10);
+        },
+      });
+      return new Response(body, { status: 200 });
+    }
+    return res;
+  };
+  const rt = createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run: recordingRun(), fetchImpl, log: () => {} });
+  await assert.rejects(rt.install({ signal: ac.signal }));
+  assert.equal(rt.isReady(), false);
+  assert.equal(fs.statSync(path.join(baseDir, "downloads", `${WHEEL_NAME}.part`)).size, 500);
 });

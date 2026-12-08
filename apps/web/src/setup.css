@@ -1,0 +1,170 @@
+/* First-run setup popup (components/SetupDialog.tsx), on the shared modal
+ * base from settings.css. Above every other modal: nothing else works until
+ * setup is done. */
+.setup-overlay {
+  z-index: 1000;
+}
+
+.modal.setup-dialog {
+  width: 30rem;
+}
+
+.setup-hide {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13px;
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+.setup-hide:hover {
+  color: var(--text);
+  background: var(--bg-selected);
+}
+
+.setup-body {
+  padding: 0 24px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.setup-intro {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.setup-bar {
+  position: relative;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--track);
+  overflow: hidden;
+  margin-top: 4px;
+}
+.setup-bar-fill {
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+  transition: width 0.3s ease-out;
+}
+.setup-bar-indeterminate {
+  background: linear-gradient(90deg, var(--track) 0%, var(--accent) 50%, var(--track) 100%);
+  background-size: 200% 100%;
+  animation: setup-loading 1.5s infinite;
+}
+@keyframes setup-loading {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.setup-step {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+.setup-step-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.setup-pct {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.setup-detail {
+  margin-top: -6px;
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.setup-command {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.setup-command code {
+  flex: 1;
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.setup-error-details {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.setup-error-details summary {
+  cursor: pointer;
+}
+.setup-error-details pre {
+  max-height: 200px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.setup-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-contrast);
+}
+
+/* Minimized: a small pill at the bottom right; clicking brings it back. */
+.setup-pill {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 1000;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-raised);
+  color: var(--text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+.setup-pill-spinner {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--track);
+  border-top-color: var(--accent);
+  animation: setup-spin 0.9s linear infinite;
+}
+@keyframes setup-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .setup-bar-indeterminate { animation: none; background: var(--accent); opacity: 0.5; }
+  .setup-bar-fill { transition: none; }
+  .setup-pill-spinner { animation: none; }
+}

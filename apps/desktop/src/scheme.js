@@ -340,6 +340,11 @@ async function handleRequest(request, { socketPath, token, distDir, httpRequest,
     return new Response("Bad request", { status: 400 });
   }
   if (url.protocol !== `${SCHEME}:` || url.hostname !== "app") return new Response("Not found", { status: 404 });
+  // First-run setup (main.js openAppForSetup): the page is served from disk
+  // before the api exists, so everything that needs the api waits.
+  if (!socketPath && (url.pathname === "/api" || url.pathname.startsWith("/api/"))) {
+    return new Response("Kotoba is still setting up", { status: 503, headers: { "retry-after": "5" } });
+  }
   if (coverCache && request.method === "GET") {
     const m = COVER_RE.exec(url.pathname);
     const v = url.searchParams.get("v");
