@@ -63,7 +63,7 @@ reported to the community leader responsible for enforcement, the project
 maintainer, Hylkw213 (https://github.com/Hylkw213). Reports go to the
 maintainer privately through GitHub, for example via a private security
 advisory on this repository
-(https://github.com/Hylkw213/Kotoba/security/advisories/new) or a message
+(https://github.com/Hylkw213/kotoba/security/advisories/new) or a message
 through the maintainer's GitHub profile. All complaints will be reviewed and
 investigated promptly and fairly.
 

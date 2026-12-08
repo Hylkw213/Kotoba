@@ -67,7 +67,7 @@ say "Installing (asks for your sudo password)"
 # Before 0.2.0 this package was called "kotoba", the name of an unrelated
 # AUR package; it's kotoba-audiobooks now (ADR 0027). Remove the old one,
 # but only if it's ours (its URL points at this repo).
-if yay -Qi kotoba 2>/dev/null | grep -q 'Hylkw213/Kotoba'; then
+if yay -Qi kotoba 2>/dev/null | grep -qi 'Hylkw213/kotoba'; then
     say "Removing the old 'kotoba' package (renamed to kotoba-audiobooks)"
     yay -R --noconfirm kotoba
 fi

@@ -4,9 +4,9 @@
   and the Installation and Troubleshooting sections of the
   [README](README.md).
 - **Questions and ideas**: use
-  [GitHub Discussions](https://github.com/Hylkw213/Kotoba/discussions).
+  [GitHub Discussions](https://github.com/Hylkw213/kotoba/discussions).
 - **Bugs**: open an issue with the
-  [bug report form](https://github.com/Hylkw213/Kotoba/issues/new/choose).
+  [bug report form](https://github.com/Hylkw213/kotoba/issues/new/choose).
   Include your Kotoba version, install method, distro, GPU, and the logs
   (the desktop app writes them to `~/.local/share/kotoba/logs/`).
 - **Feature requests**: use the feature request form on the same page.

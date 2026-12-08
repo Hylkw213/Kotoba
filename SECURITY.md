@@ -9,7 +9,7 @@ Kotoba is pre-1.0. Only the latest release receives security fixes.
 Please report vulnerabilities privately through GitHub's private vulnerability
 reporting:
 
-<https://github.com/Hylkw213/Kotoba/security/advisories/new>
+<https://github.com/Hylkw213/kotoba/security/advisories/new>
 
 Do not open a public issue or discussion for a suspected vulnerability. Include
 the Kotoba version, how you installed it, and steps to reproduce.

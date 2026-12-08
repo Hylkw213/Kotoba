@@ -1,8 +1,8 @@
 # Kotoba
 
-[![CI](https://github.com/Hylkw213/Kotoba/actions/workflows/ci.yml/badge.svg)](https://github.com/Hylkw213/Kotoba/actions/workflows/ci.yml)
+[![CI](https://github.com/Hylkw213/kotoba/actions/workflows/ci.yml/badge.svg)](https://github.com/Hylkw213/kotoba/actions/workflows/ci.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
-[![Latest release](https://img.shields.io/github/v/release/Hylkw213/Kotoba)](https://github.com/Hylkw213/Kotoba/releases)
+[![Latest release](https://img.shields.io/github/v/release/Hylkw213/kotoba)](https://github.com/Hylkw213/kotoba/releases)
 
 Kotoba is a fully local EPUB and PDF reader that reads your books aloud,
 for Linux (and, CPU only, Windows). Open a
@@ -41,7 +41,7 @@ everything runs on your own machine, on its GPU when it has an AMD one.
 
 Pre-1.0. Linux is the main platform. The Windows app and the Android
 phone app are new and **still in testing**: expect rough edges, and please
-[report what breaks](https://github.com/Hylkw213/Kotoba/issues). Windows
+[report what breaks](https://github.com/Hylkw213/kotoba/issues). Windows
 runs on the CPU only. Kokoro is the only TTS engine.
 
 ## Install
@@ -49,7 +49,7 @@ runs on the CPU only. Kokoro is the only TTS engine.
 Kotoba is a desktop app: install it, open it, close the window and
 everything stops. No terminal, no background processes, no tray icon, no
 Docker. Get it from the
-[latest release](https://github.com/Hylkw213/Kotoba/releases/latest):
+[latest release](https://github.com/Hylkw213/kotoba/releases/latest):
 
 | System | Download |
 |---|---|
@@ -101,7 +101,7 @@ survive updates and reinstalls.
 
 > **Still in testing.** The Windows app is new and has seen far less use
 > than the Linux one. It works on the machines it was tested on, but expect
-> rough edges; please [open an issue](https://github.com/Hylkw213/Kotoba/issues)
+> rough edges; please [open an issue](https://github.com/Hylkw213/kotoba/issues)
 > if something breaks.
 
 1. Download `Kotoba-<version>-windows-x64-setup.exe` and run it. It
@@ -128,7 +128,7 @@ installer and are only used by Kotoba.
 > **Still in testing.** The phone app is an early version: pairing,
 > downloads and playback work, but it hasn't been tried on many phones
 > yet, so expect rough edges. Please
-> [open an issue](https://github.com/Hylkw213/Kotoba/issues) if something
+> [open an issue](https://github.com/Hylkw213/kotoba/issues) if something
 > breaks.
 
 Download the `.apk` on your phone and open it. It is not in an app store:
@@ -138,7 +138,7 @@ the desktop app's sidebar. See [apps/mobile/README.md](apps/mobile/README.md).
 
 ### Newer builds and building from source
 
-The [Latest build](https://github.com/Hylkw213/Kotoba/releases/tag/latest-build)
+The [Latest build](https://github.com/Hylkw213/kotoba/releases/tag/latest-build)
 pre-release has the newest Linux and Windows packages from `main` (less
 tested than a version release). To build Kotoba yourself, see
 [docs/development.md](docs/development.md#build-and-install-the-app-from-a-clone-arch).
@@ -159,7 +159,7 @@ NVIDIA GPU. Expect rough edges.
 - If it doesn't work, switch Settings > Performance > "Speech engine runs
   on" to CPU, or start Kotoba with `KOTOBA_FLAVOR=cpu
   kotoba-audiobooks` (or the AppImage) to run it on the CPU, and please
-  [open an issue](https://github.com/Hylkw213/Kotoba/issues) with your card,
+  [open an issue](https://github.com/Hylkw213/kotoba/issues) with your card,
   driver version (`nvidia-smi`) and the logs from
   `~/.local/share/kotoba/logs/`. A report that it *does* work is just as
   useful.

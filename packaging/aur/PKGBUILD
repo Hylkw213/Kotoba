@@ -29,7 +29,7 @@ pkgver=0.1.0
 pkgrel=1
 pkgdesc="Local, offline EPUB and PDF reader that reads aloud"
 arch=('x86_64')
-url="https://github.com/Hylkw213/Kotoba"
+url="https://github.com/Hylkw213/kotoba"
 license=('AGPL-3.0-or-later')
 # ffmpeg, espeak-ng, tesseract + English data: programs the app runs as
 # subprocesses (namcap can't see that dependency). Then what

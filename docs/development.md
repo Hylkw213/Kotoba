@@ -38,7 +38,7 @@ sudo systemctl enable --now docker
 sudo usermod -aG docker $USER
 newgrp docker          # or log out and back in
 
-git clone https://github.com/Hylkw213/Kotoba.git
+git clone https://github.com/Hylkw213/kotoba.git
 cd Kotoba
 just up
 ```
