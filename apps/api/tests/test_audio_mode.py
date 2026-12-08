@@ -244,6 +244,24 @@ async def test_switching_back_to_a_complete_voice_finishes_at_once(client):
     assert _voices_on_disk("d1") == {"af_heart"}
 
 
+async def test_downloading_a_book_already_fully_made_finishes_at_once(client):
+    """Every part was already made (listened through, or read ahead) when
+    the book is set to 'full': no part will land to fire completion, so the
+    mode switch itself must, or the book sits in the queue, never shown as
+    downloaded."""
+    await _doc(client, "d1", "save")
+    await client.app.state.db.execute(
+        "UPDATE documents SET engine_id = 'kokoro', voice_id = 'af_heart' WHERE id = 'd1'"
+    )
+    await _ready_rows(client, "d1", "af_heart")
+    _make_audio("d1")
+    r = await client.post("/api/docs/d1/audio-mode", json={"mode": "full"})
+    assert r.status_code == 200
+    row = await _row(client, "d1")
+    assert row["audio_mode"] == "full" and row["prepared_at"] and row["queue_position"] is None
+    assert (await client.get("/api/generation")).json()["items"] == []
+
+
 async def test_new_voice_on_a_save_book_queues_nothing(client):
     await _doc(client, "d1", "save")
     await client.app.state.db.execute(

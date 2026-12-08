@@ -59,6 +59,10 @@ Notable changes, kept by hand. Newest entry first.
 - Settings > Reading defaults has a voice per language ("Spanish books:
   Dora"). A new Spanish book gets that voice without asking; "Automatic"
   (the default) keeps picking the first installed Spanish voice.
+- Choosing "Download" for a book whose audio was all made already (listened
+  through, or read ahead while playing) left it in the download queue
+  without ever showing it as downloaded, until Kotoba was restarted. It's
+  marked downloaded at once now.
 - Security fixes from a full review:
   - A paired phone could change any desktop setting, including the
     library folder, and so get every PDF/EPUB under the home folder

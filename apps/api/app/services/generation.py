@@ -203,10 +203,13 @@ async def set_audio_mode(app: FastAPI, doc_id: str, mode: str) -> None:
     """Applies a per-book audio mode (ADR 0033): 'full' enqueues (appending,
     a no-op for a book already queued), 'stream'/'save' dequeue it if
     queued and store the mode. Wakes the scheduler either way so the new
-    lookahead cap takes effect within one tick."""
+    lookahead cap takes effect within one tick. A book whose parts are all
+    made already (listened through, or read ahead) completes at once: no
+    part will land to fire completion, so it would sit in the queue."""
     db: aiosqlite.Connection = app.state.db
     if mode == "full":
         await enqueue(app, doc_id)
+        await app.state.scheduler.complete_if_finished(doc_id)
     else:
         await dequeue(app, doc_id)
         await db.execute("UPDATE documents SET audio_mode = ? WHERE id = ?", (mode, doc_id))
