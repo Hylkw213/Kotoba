@@ -4,7 +4,7 @@
   "desktopName": "kotoba-audiobooks.desktop",
   "version": "0.1.0",
   "private": true,
-  "description": "Local, offline text-to-speech audiobooks",
+  "description": "Local, offline EPUB and PDF reader that reads aloud",
   "homepage": "https://github.com/Hylkw213/Kotoba",
   "author": "gurb <59799442+Hylkw213@users.noreply.github.com>",
   "license": "AGPL-3.0-or-later",

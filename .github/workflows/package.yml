@@ -15,8 +15,10 @@ name: Package
 # and tesseract (scripts/fetch-windows-tools.sh).
 #
 # The `android` job builds the phone app's release APK the same way,
-# signed with the release key from the repository secrets (see
-# apps/mobile/README.md, "Signing"). It never falls back to the debug key,
+# signed with the release key. The key's secrets live in the `release`
+# environment (Settings > Environments), not the repository: only runs on
+# main or a v* tag can deploy to it, so a workflow edited on another branch
+# can't read the key (see apps/mobile/README.md, "Signing"). It never falls back to the debug key,
 # so a debug-signed APK can't end up in anyone's hands: without the
 # secrets it builds no APK (a warning on the run, not a failure), and the
 # release and latest-build simply have no APK.
@@ -35,6 +37,16 @@ name: Package
 #   https://github.com/<repo>/releases/download/latest-build/Kotoba-windows-x64-setup.exe
 # It is a pre-release and never marked "Latest", so /releases/latest and
 # the README badge keep pointing at the last version tag.
+#
+# The repository has immutable releases on: once a release is published,
+# its files and tag can't change (version releases are created as drafts,
+# so their files go up before that). `latest-build` was created before the
+# setting was turned on, so it stays mutable and can be refreshed in place.
+# Never delete it: a new one would be immutable (the refresh would fail),
+# and the tag name of a deleted release can't be reused.
+#
+# Every package gets a build provenance attestation: check a download with
+#   gh attestation verify <file> --repo <repo>
 
 on:
   push:
@@ -51,12 +63,19 @@ concurrency:
 permissions:
   contents: read
 
+# No caches in this workflow (setup-uv, setup-node, flutter-action, the
+# Windows tools): a cache can be written by any branch's CI run, and a
+# poisoned one would end up inside a signed, published package. Release
+# builds download everything fresh; slower, but nothing comes from a cache.
+
 jobs:
   linux:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # Fail before the 10+ minute build if the tag and the app version disagree.
       - name: Check tag matches version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -71,14 +90,13 @@ jobs:
       # (needs uv) and check-publishable.sh (python3 >= 3.11, which the
       # runner has).
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          enable-cache: false
       # Node 26, as in ci.yml: assemble-desktop-resources.sh builds apps/web.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-          cache: npm
-          cache-dependency-path: |
-            apps/web/package-lock.json
-            apps/desktop/package-lock.json
+          package-manager-cache: false
 
       # bsdtar: electron-builder's pacman target (fpm) needs it.
       - name: Host programs
@@ -129,6 +147,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Check tag matches version
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
@@ -139,13 +159,12 @@ jobs:
           fi
 
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          enable-cache: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-          cache: npm
-          cache-dependency-path: |
-            apps/web/package-lock.json
-            apps/desktop/package-lock.json
+          package-manager-cache: false
 
       # wine: electron-builder uses it to stamp the icon and version into
       # Kotoba.exe; unzip: assemble-desktop-resources.sh unpacks uv.exe and
@@ -153,12 +172,6 @@ jobs:
       # unpacks the espeak-ng MSI and the tesseract installer it bundles.
       - name: Host programs
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends wine64 wine unzip msitools p7zip-full
-
-      # The bundled tools' downloads (~145 MB, pinned by checksum).
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/kotoba-build
-          key: windows-tools-${{ hashFiles('scripts/fetch-windows-tools.sh') }}
 
       - name: Build installer
         run: scripts/build-windows-app.sh
@@ -180,11 +193,17 @@ jobs:
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # The signing secrets are environment secrets; the environment only
+    # accepts main and v* tags (a run elsewhere fails this job, not the
+    # Linux/Windows ones).
+    environment: release
     defaults:
       run:
         working-directory: apps/mobile
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Version
         id: version
         run: |
@@ -214,7 +233,7 @@ jobs:
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "ok=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::repository secret KOTOBA_KEYSTORE_BASE64 is not set, so no APK is built (see apps/mobile/README.md, Signing)"
+            echo "::warning::secret KOTOBA_KEYSTORE_BASE64 is not set in the release environment, so no APK is built (see apps/mobile/README.md, Signing)"
             echo "ok=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -224,12 +243,16 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      # Same as ci.yml: pubspec needs current stable.
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      # Flutter straight from its git repo (current stable; pubspec needs
+      # it), not via subosito/flutter-action: that action uses
+      # actions/cache by tag internally, which the repository's "actions
+      # must be pinned to a commit SHA" setting refuses.
+      - name: Flutter
         if: steps.key.outputs.ok == 'true'
-        with:
-          channel: stable
-          cache: true
+        run: |
+          git clone -q --depth 1 --branch stable https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/flutter/bin/flutter" --version
 
       - name: Release key
         if: steps.key.outputs.ok == 'true'
@@ -245,13 +268,13 @@ jobs:
           KOTOBA_KEYSTORE_PASSWORD: ${{ secrets.KOTOBA_KEYSTORE_PASSWORD }}
           KOTOBA_KEY_ALIAS: ${{ secrets.KOTOBA_KEY_ALIAS }}
           KOTOBA_KEY_PASSWORD: ${{ secrets.KOTOBA_KEYSTORE_PASSWORD }}
+          VERSION: ${{ steps.version.outputs.version }}
+          CODE: ${{ steps.version.outputs.code }}
         run: |
           flutter pub get
-          flutter build apk --release \
-            --build-name "${{ steps.version.outputs.version }}" \
-            --build-number "${{ steps.version.outputs.code }}"
+          flutter build apk --release --build-name "$VERSION" --build-number "$CODE"
           mkdir -p dist
-          cp build/app/outputs/flutter-apk/app-release.apk "dist/Kotoba-${{ steps.version.outputs.version }}.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "dist/Kotoba-$VERSION.apk"
 
       # Print the signing certificate, so a run's log shows which key
       # signed it (compare with the README's fingerprint).
@@ -285,13 +308,20 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write # gh release create
+      id-token: write # attestations: sign with the run's OIDC identity
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: Kotoba-*
           path: dist
           merge-multiple: true
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
       # A DRAFT, with CHANGELOG.md's section for this version as the notes
       # plus the files' SHA-256 sums. Check the packages from the draft,
       # then press Publish (scripts/release.sh explains the steps).
@@ -337,6 +367,8 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write # move the tag, edit the release, upload files
+      id-token: write # attestations: sign with the run's OIDC identity
+      attestations: write
     steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -353,6 +385,10 @@ jobs:
           cp dist/*.deb out/Kotoba-x86_64.deb
           if ls dist/*.apk >/dev/null 2>&1; then cp dist/*.apk out/Kotoba.apk; fi
           ls -l out
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: out/*
 
       - name: Publish
         env:

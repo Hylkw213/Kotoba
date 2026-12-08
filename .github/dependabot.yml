@@ -1,9 +1,13 @@
 version: 2
+# cooldown: a release must be a week old before Dependabot proposes it, so a
+# compromised release is usually caught and pulled before it reaches us.
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     groups:
       actions:
@@ -13,6 +17,8 @@ updates:
     directory: /apps/web
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     groups:
       web-npm:
@@ -22,6 +28,8 @@ updates:
     directory: /apps/desktop
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     groups:
       desktop-npm:
@@ -31,6 +39,8 @@ updates:
     directory: /apps/api
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     groups:
       api-python:
@@ -40,6 +50,8 @@ updates:
     directory: /packages/textpipe
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     groups:
       textpipe-python:
@@ -49,6 +61,8 @@ updates:
     directory: /apps/mobile
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     groups:
       mobile-pub:

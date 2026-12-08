@@ -4,13 +4,13 @@
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/Hylkw213/Kotoba)](https://github.com/Hylkw213/Kotoba/releases)
 
-Kotoba is a fully local text-to-speech audiobook reader for Linux (and,
-CPU only, Windows). Upload a
+Kotoba is a fully local EPUB and PDF reader that reads your books aloud,
+for Linux (and, CPU only, Windows). Open a
 PDF or EPUB, and it extracts clean text, splits it into segments,
 synthesizes them with a locally running TTS model, and plays them back with
 the spoken text highlighted as it plays. Audio starts streaming as soon as
-the first segments are ready, and whole documents can be exported as an
-M4B or MP3 audiobook. There are no cloud calls at inference time:
+the first segments are ready, and whole documents can be exported as
+M4B or MP3 audio. There are no cloud calls at inference time:
 everything runs on your own machine, on its GPU when it has an AMD one.
 
 ![Opening a book from the library and pressing play: the sentence being read is highlighted and the spoken word underlined as it reads](docs/images/demo.gif)
@@ -65,8 +65,10 @@ everything runs on your own machine, on its GPU when it has an AMD one.
 
 ## Project status
 
-Pre-1.0. Linux is the main platform; Windows is new and runs on the CPU
-only. Kokoro is the only TTS engine.
+Pre-1.0. Linux is the main platform. The Windows app and the Android
+phone app are new and **still in testing**: expect rough edges, and please
+[report what breaks](https://github.com/Hylkw213/Kotoba/issues). Windows
+runs on the CPU only. Kokoro is the only TTS engine.
 
 ## Install
 
@@ -123,6 +125,11 @@ survive updates and reinstalls.
 
 ### Windows (CPU only)
 
+> **Still in testing.** The Windows app is new and has seen far less use
+> than the Linux one. It works on the machines it was tested on, but expect
+> rough edges; please [open an issue](https://github.com/Hylkw213/Kotoba/issues)
+> if something breaks.
+
 1. Download `Kotoba-<version>-windows-x64-setup.exe` and run it. It
    installs for your user only, with no admin prompt.
 2. **The installer isn't code-signed yet**, so Windows SmartScreen says
@@ -143,6 +150,12 @@ installer and are only used by Kotoba.
   [docs/windows-desktop-plan.md](docs/windows-desktop-plan.md).
 
 ### Android (phone companion)
+
+> **Still in testing.** The phone app is an early version: pairing,
+> downloads and playback work, but it hasn't been tried on many phones
+> yet, so expect rough edges. Please
+> [open an issue](https://github.com/Hylkw213/Kotoba/issues) if something
+> breaks.
 
 Download the `.apk` on your phone and open it. It is not in an app store:
 allow installing from your browser or file manager when Android asks. Then

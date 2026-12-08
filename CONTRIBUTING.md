@@ -95,6 +95,13 @@ in `tests/e2e` against a running stack.
    segments you ran.
 4. Expect best-effort review: this is a solo-maintained project.
 
+`main` is protected, for the maintainer too: nothing lands without a pull
+request, every CI job must pass on a branch that is up to date with `main`,
+review conversations must be resolved, history stays linear (squash or
+rebase merge), and the maintainer approves every pull request before it is
+merged (a new push after an approval needs approving again). Force pushes and deleting `main` or a `v*` release tag are
+blocked.
+
 ## Commit messages
 
 History uses short, imperative-style summaries, often with an area prefix
