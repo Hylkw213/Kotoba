@@ -55,8 +55,6 @@ everything runs on your own machine, on its GPU when it has an AMD one.
 - **Export** a whole book as M4B (with chapters) or MP3.
 - **Library folder**: point Kotoba at a folder of PDFs and EPUBs and it
   imports them.
-- **Phone companion**: an Android app (Flutter) that pairs with the desktop
-  app by QR code and plays your books on the phone.
 - **Offline after first run**: the only network use is downloading the
   runtime and the voice model once.
 - **AMD ROCm GPU optional**: used automatically when present, with a CPU
@@ -65,8 +63,8 @@ everything runs on your own machine, on its GPU when it has an AMD one.
 
 ## Project status
 
-Pre-1.0. Linux is the main platform. The Windows app and the Android
-phone app are new and **still in testing**: expect rough edges, and please
+Pre-1.0. Linux is the main platform. The Windows app is new and
+**still in testing**: expect rough edges, and please
 [report what breaks](https://github.com/Hylkw213/Kotoba/issues). Windows
 runs on the CPU only. Kokoro is the only TTS engine.
 
@@ -82,7 +80,6 @@ Docker. Get it from the
 | Linux, any distro | `Kotoba-<version>-x86_64.AppImage` |
 | Debian / Ubuntu | `Kotoba-<version>-x86_64.deb` |
 | Windows 10/11 (64-bit) | `Kotoba-<version>-windows-x64-setup.exe` |
-| Android (phone companion) | `Kotoba-<version>.apk` |
 
 ### Linux (AppImage)
 
@@ -149,19 +146,6 @@ installer and are only used by Kotoba.
 - Tested on Windows 11 24H2. Design notes: ADR 0037 and
   [docs/windows-desktop-plan.md](docs/windows-desktop-plan.md).
 
-### Android (phone companion)
-
-> **Still in testing.** The phone app is an early version: pairing,
-> downloads and playback work, but it hasn't been tried on many phones
-> yet, so expect rough edges. Please
-> [open an issue](https://github.com/Hylkw213/Kotoba/issues) if something
-> breaks.
-
-Download the `.apk` on your phone and open it. It is not in an app store:
-allow installing from your browser or file manager when Android asks. Then
-pair it with the desktop app by scanning the QR code under **Phone** in
-the desktop app's sidebar. See [apps/mobile/README.md](apps/mobile/README.md).
-
 ### Newer builds and building from source
 
 The [Latest build](https://github.com/Hylkw213/Kotoba/releases/tag/latest-build)
@@ -205,7 +189,7 @@ NVIDIA GPU. Expect rough edges.
 ## Documentation
 
 - [docs/README.md](docs/README.md): index of all documentation
-- [User guide](docs/user-guide.md): reader, playback, export, library, phone
+- [User guide](docs/user-guide.md): reader, playback, export, library
 - [Configuration](docs/configuration.md): GPU, `.env`, models, data locations
 - [Troubleshooting](docs/troubleshooting.md)
 - [Development](docs/development.md): running from source, tests, layout
