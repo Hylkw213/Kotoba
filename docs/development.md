@@ -172,6 +172,16 @@ The synthesis tests are slow on CPU; use a sentence or two of text, not a
 whole book. ffmpeg-dependent api tests *skip* (not fail) when ffmpeg is
 missing, so a green run with many skips is not a full run.
 
+## README screenshots
+
+The screenshots in `docs/images/` (light and dark, shown by the README to
+match the visitor's GitHub theme) come from `scripts/screenshots.sh`. Rerun
+it after a visible UI change and commit the PNGs. It runs the real api and
+Kokoro engine from the desktop app's runtime with a throwaway data
+directory, imports a few public-domain Project Gutenberg books, and
+captures the reader while it plays, Listen mode and the library with
+Playwright. It takes about three minutes on the CPU.
+
 ## Repository layout
 
 ```
