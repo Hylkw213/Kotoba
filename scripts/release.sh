@@ -148,5 +148,8 @@ git switch -q main
 echo "==> waiting for CI on the release PR (Ctrl-C to stop; finish later with: scripts/release.sh --tag $VERSION)"
 sleep 10
 gh pr checks "$BRANCH" --watch --fail-fast || die "CI failed on the release PR: fix it on $BRANCH, merge, then scripts/release.sh --tag $VERSION"
-gh pr merge "$BRANCH" --squash --delete-branch --subject "Release $VERSION"
+# --admin: main needs the maintainer's approval, and GitHub doesn't let
+# you approve your own PR; running this script is that approval. The
+# CI checks can't be bypassed (that ruleset has no bypass).
+gh pr merge "$BRANCH" --squash --delete-branch --admin --subject "Release $VERSION"
 tag_release "$VERSION"
