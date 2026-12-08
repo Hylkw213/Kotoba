@@ -102,6 +102,11 @@ rebase merge), and the maintainer approves every pull request before it is
 merged (a new push after an approval needs approving again). Force pushes and deleting `main` or a `v*` release tag are
 blocked.
 
+CI on a pull request only runs the jobs for the parts of the repo it
+touches (a phone-only change skips the Python and web suites, for example);
+the paths are in `scripts/ci-changes.sh`. A change to CI itself runs
+everything, and so does every push to `main`.
+
 ## Commit messages
 
 History uses short, imperative-style summaries, often with an area prefix

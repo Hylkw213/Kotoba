@@ -24,7 +24,37 @@ permissions:
 # against fakes/sample PDFs only; nothing downloads multi-GB models.
 
 jobs:
+  # On a PR, the jobs below only run when the PR touches their part of the
+  # repo (scripts/ci-changes.sh has the paths; a change to CI itself runs
+  # everything). A skipped job counts as passed for the required checks.
+  # Pushes to main and manual runs run everything. If this job fails, every
+  # job runs (`needs.changes.result != 'success'`): a broken filter must
+  # never turn into skipped checks.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      textpipe: ${{ steps.filter.outputs.textpipe }}
+      api: ${{ steps.filter.outputs.api }}
+      web: ${{ steps.filter.outputs.web }}
+      desktop: ${{ steps.filter.outputs.desktop }}
+      mobile: ${{ steps.filter.outputs.mobile }}
+      schema_mirror: ${{ steps.filter.outputs.schema_mirror }}
+      runtime_locks: ${{ steps.filter.outputs.runtime_locks }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # A PR checks out its merge commit: HEAD^1 is main, so
+          # HEAD^1..HEAD is exactly what the PR changes.
+          fetch-depth: 2
+      - id: filter
+        env:
+          CI_ALL: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+        run: scripts/ci-changes.sh | tee -a "$GITHUB_OUTPUT"
   textpipe:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.textpipe == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -44,6 +74,8 @@ jobs:
       - run: uv run --python 3.12 pytest -n auto --dist loadgroup
 
   api:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.api == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -64,6 +96,8 @@ jobs:
       - run: uv run --python 3.12 pytest -n auto tests
 
   web:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.web == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -85,6 +119,8 @@ jobs:
       - run: npm test
 
   desktop:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.desktop == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -107,6 +143,8 @@ jobs:
       - run: npm test
 
   mobile:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.mobile == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -133,6 +171,8 @@ jobs:
       - run: flutter test
 
   schema-mirror:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.schema_mirror == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -145,6 +185,8 @@ jobs:
   # Kokoro dependencies, or the release build refuses to run. Checking here
   # catches that on the PR that changes a dependency, not at release time.
   runtime-locks:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.runtime_locks == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
