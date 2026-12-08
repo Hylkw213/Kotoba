@@ -243,12 +243,16 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      # Same as ci.yml: pubspec needs current stable.
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      # Flutter straight from its git repo (current stable; pubspec needs
+      # it), not via subosito/flutter-action: that action uses
+      # actions/cache by tag internally, which the repository's "actions
+      # must be pinned to a commit SHA" setting refuses.
+      - name: Flutter
         if: steps.key.outputs.ok == 'true'
-        with:
-          channel: stable
-          cache: false
+        run: |
+          git clone -q --depth 1 --branch stable https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/flutter/bin/flutter" --version
 
       - name: Release key
         if: steps.key.outputs.ok == 'true'
@@ -264,13 +268,13 @@ jobs:
           KOTOBA_KEYSTORE_PASSWORD: ${{ secrets.KOTOBA_KEYSTORE_PASSWORD }}
           KOTOBA_KEY_ALIAS: ${{ secrets.KOTOBA_KEY_ALIAS }}
           KOTOBA_KEY_PASSWORD: ${{ secrets.KOTOBA_KEYSTORE_PASSWORD }}
+          VERSION: ${{ steps.version.outputs.version }}
+          CODE: ${{ steps.version.outputs.code }}
         run: |
           flutter pub get
-          flutter build apk --release \
-            --build-name "${{ steps.version.outputs.version }}" \
-            --build-number "${{ steps.version.outputs.code }}"
+          flutter build apk --release --build-name "$VERSION" --build-number "$CODE"
           mkdir -p dist
-          cp build/app/outputs/flutter-apk/app-release.apk "dist/Kotoba-${{ steps.version.outputs.version }}.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "dist/Kotoba-$VERSION.apk"
 
       # Print the signing certificate, so a run's log shows which key
       # signed it (compare with the README's fingerprint).

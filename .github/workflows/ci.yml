@@ -118,11 +118,16 @@ jobs:
           persist-credentials: false
       # pubspec needs Dart ^3.12.2 / Flutter >=3.44. Pinned so a new stable
       # (with new lints) can't turn main red on its own; bump it on purpose.
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
-        with:
-          channel: stable
-          flutter-version: 3.50.1
-          cache: true
+      # Straight from Flutter's git repo, not subosito/flutter-action: that
+      # action uses actions/cache by tag internally, which the repository's
+      # "actions must be pinned to a commit SHA" setting refuses.
+      - name: Flutter
+        env:
+          FLUTTER_VERSION: 3.50.1
+        run: |
+          git clone -q --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/flutter/bin/flutter" --version
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
       - run: flutter test
