@@ -31,6 +31,11 @@ CREATE TABLE IF NOT EXISTS documents (
     position_sentence_id TEXT,
     position_offset_s REAL NOT NULL DEFAULT 0,
     total_words INTEGER,
+    -- The book's language as textpipe found it ("en", "es", "pt-BR"...;
+    -- NULL = unknown), and whether it has been worked out yet
+    -- (`language_version` NULL = not yet). See app/services/doc_language.py.
+    language TEXT,
+    language_version INTEGER,
     -- The imported file's path relative to the library folder root (e.g.
     -- "Asimov/Foundation/Foundation.epub"), stored as TEXT like every
     -- other id column here -- NULL for documents that weren't imported
@@ -302,7 +307,12 @@ CREATE TABLE IF NOT EXISTS settings (
     learn_pool_size INTEGER NOT NULL DEFAULT 1,
     -- GLOBAL: Opus bitrate (kbps) NEW audio is encoded at: 16/24/32/48
     -- (Settings > "Audio quality"). Existing parts keep theirs. SCHEMA_VERSION 36.
-    opus_bitrate_kbps INTEGER NOT NULL DEFAULT 24
+    opus_bitrate_kbps INTEGER NOT NULL DEFAULT 24,
+    -- Preferred voice per book language, as JSON {engine_id: {"es":
+    -- "ef_dora", ...}} keyed by primary language subtag. Used, without
+    -- asking, when a new book in that language gets its voice
+    -- (app/services/doc_language.py). SCHEMA_VERSION 38.
+    preferred_voices_json TEXT NOT NULL DEFAULT '{}'
 );
 
 INSERT OR IGNORE INTO settings (id) VALUES (1);

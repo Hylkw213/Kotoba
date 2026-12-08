@@ -8,14 +8,25 @@ This module provides two main functions:
    - Optional uppercase 2-letter region code after hyphen (e.g., "en-US")
    - Hyphen separator (e.g., "en-US", not "en_US")
 
-2. `detect_language`: Heuristic language detection via stopword analysis.
-   Supports English (en), Spanish (es), French (fr), Italian (it),
-   Portuguese (pt), and Hindi (hi). Uses character-set detection for
-   Hindi (Devanagari) and per-language stopword scoring for others.
+2. `detect_language`: Heuristic language detection, no model or download.
+   Non-Latin scripts are recognised from their characters (Devanagari ->
+   hi, kana -> ja, Han -> zh, Hangul -> ko, Greek, Hebrew, Thai, and
+   Cyrillic split into ru/uk/bg by stopwords). Latin-script text is scored
+   against per-language stopword lists.
+
+   The Latin list covers more languages than any engine speaks (de, nl,
+   sv, da, no, ca, gl, ro, pl, cs, fi, tr next to en/es/fr/it/pt): a
+   Dutch book must come back "nl", not be forced onto the nearest
+   supported language (its "de"/"en" made it look French; Catalan looked
+   Spanish, Galician Portuguese, Swedish Spanish). Callers decide what a
+   language without a voice means (Kotoba: no automatic voice switch).
 
 Limitations:
-- Only detects 6 languages; returns None for all others.
-- Short texts (< 20 tokens) cannot be reliably detected.
+- Short texts (< 20 tokens) can't be told apart and return None.
+- Close relatives (da/no/sv, gl/pt, ca/es) are told apart by their
+  function words; a passage short on them may come back None.
+- Other Devanagari languages (Marathi, Nepali) are reported as "hi", and
+  Arabic-script text (ar/fa/ur) as None.
 - Texts with high stopword overlap (e.g., mixed-language passages) may
   fail to meet score confidence thresholds.
 """
@@ -43,7 +54,8 @@ _LANG_3_TO_2 = {
     "chi": "zh",  # alternate form for Chinese
 }
 
-# Supported languages for detection
+# Languages the Latin-script stopword scoring can return (Hindi is found by
+# its script instead, see `_SCRIPT_RANGES`).
 _SUPPORTED_LANGS = {"en", "es", "fr", "it", "pt", "hi"}
 
 # Per-language stopword sets (30-60 very frequent function words each)
@@ -75,7 +87,7 @@ _STOPWORDS = {
         "se", "ho", "ha", "sono", "sei", "siamo", "siete", "hanno",
         "mi", "ti", "ci", "vi", "lui", "lei", "loro", "questo", "quello",
         "su", "dal", "dalla", "al", "alla", "così", "anche", "come",
-        "più", "meno", "molto", "quanto", "chi", "dove", "quando", "why",
+        "più", "meno", "molto", "quanto", "chi", "dove", "quando",
     },
     "pt": {
         "o", "a", "de", "que", "e", "do", "da", "em", "um", "uma",
@@ -95,6 +107,141 @@ _STOPWORDS = {
         "इस", "उस", "कोई", "कुछ", "जब", "कभी", "जहाँ", "वहाँ",
     },
 }
+
+# Latin-script languages no engine speaks yet, scored alongside the ones
+# above so their books are labelled correctly instead of being pulled onto
+# the closest supported language. Each list leans on the words that tell
+# it apart from its neighbours (ca/es, gl/pt, nl/de, da/no/sv, cs/pl).
+_STOPWORDS.update({
+    "de": {
+        "der", "die", "das", "und", "ist", "nicht", "ein", "eine", "zu", "den",
+        "mit", "sich", "des", "auf", "für", "im", "dem", "es", "von", "sie",
+        "er", "war", "ich", "auch", "als", "wie", "noch", "nach", "aus", "bei",
+        "um", "wenn", "nur", "oder", "aber", "dass", "wird", "vor", "zum",
+        "über", "hat", "haben", "wir", "ihr", "ihn", "ihm", "sein", "seine",
+        "einer", "einem", "eines", "kann", "man", "schon", "zur", "wurde",
+    },
+    "nl": {
+        "de", "het", "een", "en", "van", "is", "dat", "niet", "ik", "je",
+        "te", "zijn", "op", "met", "hij", "zij", "ze", "was", "voor", "er",
+        "aan", "om", "als", "ook", "maar", "door", "bij", "uit", "dan", "tot",
+        "nog", "naar", "wat", "wel", "geen", "al", "hem", "haar", "mijn",
+        "hun", "deze", "die", "dit", "worden", "werd", "heeft", "hebben",
+        "kan", "zou", "toen", "waar", "zich", "nu", "kwam", "wordt",
+    },
+    "sv": {
+        "och", "att", "det", "som", "en", "på", "är", "av", "för", "med",
+        "till", "den", "har", "inte", "jag", "om", "ett", "var", "han", "hon",
+        "de", "så", "men", "från", "vid", "kan", "eller", "sig", "sin",
+        "sitt", "hade", "när", "nu", "skulle", "också", "efter", "under",
+        "detta", "vara", "vi", "mig", "honom", "henne", "dem", "ut", "upp",
+    },
+    "da": {
+        "og", "at", "det", "som", "en", "på", "er", "af", "for", "med",
+        "til", "den", "har", "ikke", "jeg", "om", "et", "var", "han", "hun",
+        "de", "så", "men", "fra", "ved", "kan", "eller", "sig", "sin", "sit",
+        "havde", "når", "nu", "skulle", "også", "efter", "under", "dette",
+        "være", "vi", "mig", "ham", "hende", "dem", "ud", "op", "hvad", "noget",
+        "meget", "blev", "efter",
+    },
+    "no": {
+        "og", "at", "det", "som", "en", "på", "er", "av", "for", "med",
+        "til", "den", "har", "ikke", "jeg", "om", "et", "var", "han", "hun",
+        "de", "så", "men", "fra", "ved", "kan", "eller", "seg", "sin", "sitt",
+        "hadde", "når", "nå", "skulle", "også", "etter", "under", "dette",
+        "være", "vi", "meg", "ham", "henne", "dem", "ut", "opp", "hva", "noe",
+        "mye", "ble",
+    },
+    "ca": {
+        "el", "la", "els", "les", "de", "i", "que", "en", "un", "una",
+        "per", "amb", "no", "es", "del", "al", "com", "però", "més", "o",
+        "va", "van", "seu", "seva", "aquest", "aquesta", "ha", "hi", "ho",
+        "li", "ja", "molt", "quan", "també", "fins", "sense", "sobre",
+        "perquè", "ell", "ella", "són", "era", "està", "tot", "dels", "pels",
+        "ni", "ningú", "d", "l",
+    },
+    "gl": {
+        "o", "a", "os", "as", "de", "e", "que", "en", "un", "unha", "do",
+        "da", "dos", "das", "no", "na", "nun", "nunha", "ao", "á", "co",
+        "coa", "polo", "pola", "non", "xa", "moi", "cando", "el", "ela",
+        "lle", "lles", "son", "está", "ten", "isto", "iso", "aquí", "tamén",
+        "pero", "se", "mais", "como", "ou", "ata", "despois", "sen", "dunha",
+        "ningún", "ningunha", "algo",
+    },
+    "ro": {
+        "și", "în", "de", "la", "cu", "nu", "că", "o", "un", "pe", "din",
+        "a", "se", "este", "sunt", "pentru", "mai", "care", "ce", "cel",
+        "cea", "dar", "sau", "fost", "era", "lui", "ei", "el", "ea", "au",
+        "am", "ca", "într", "după", "până", "foarte", "acest", "această",
+        "iar", "le", "îl", "îi", "să",
+    },
+    "pl": {
+        "i", "w", "nie", "na", "się", "z", "że", "do", "to", "jest", "jak",
+        "o", "po", "ale", "co", "tak", "za", "od", "jego", "jej", "był",
+        "była", "są", "by", "już", "tylko", "czy", "ze", "dla", "mnie",
+        "go", "mu", "ich", "przez", "pod", "który", "która", "które",
+        "jeszcze", "bardzo", "żeby", "gdy", "kiedy",
+    },
+    "cs": {
+        "a", "se", "na", "v", "je", "že", "to", "s", "z", "do", "o", "i",
+        "ale", "jako", "jsem", "jsou", "byl", "byla", "bylo", "by", "jeho",
+        "její", "už", "jen", "tak", "pro", "po", "od", "které", "který",
+        "která", "co", "když", "nebo", "také", "tam", "ani", "si", "mu",
+        "jsme", "není", "aby", "jak",
+    },
+    "fi": {
+        "ja", "on", "ei", "se", "että", "oli", "hän", "en", "ole", "mutta",
+        "kun", "niin", "jo", "myös", "tai", "kuin", "hänen", "minä", "sinä",
+        "me", "he", "joka", "mikä", "tämä", "tuo", "nyt", "vain", "sitten",
+        "vielä", "olen", "ovat", "olla", "sen", "hänet", "jotka", "mitä",
+    },
+    "tr": {
+        "bir", "ve", "bu", "da", "de", "için", "ile", "ne", "çok", "o",
+        "ama", "gibi", "daha", "var", "mi", "ben", "sen", "ki", "olarak",
+        "kadar", "sonra", "her", "şey", "değil", "olan", "onu", "ona",
+        "diye", "yok", "en", "kendi", "şu", "nasıl",
+    },
+})
+
+# Cyrillic: Russian / Ukrainian / Bulgarian by function words (anything
+# else in Cyrillic -- Serbian, Macedonian... -- may come back as the
+# nearest of these, or None).
+_CYRILLIC_STOPWORDS = {
+    "ru": {
+        "и", "в", "не", "на", "что", "он", "с", "как", "а", "то", "все",
+        "она", "так", "его", "но", "да", "ты", "к", "у", "же", "вы", "за",
+        "бы", "по", "только", "ее", "её", "мне", "было", "вот", "от", "меня",
+        "еще", "ещё", "нет", "о", "из", "ему", "когда", "был", "была", "уже",
+        "чтобы", "они", "это",
+    },
+    "uk": {
+        "і", "в", "не", "на", "що", "він", "з", "як", "а", "то", "все",
+        "вона", "так", "його", "але", "та", "ти", "до", "у", "же", "ви",
+        "за", "би", "по", "тільки", "її", "мені", "було", "від", "мене",
+        "ще", "немає", "о", "із", "йому", "коли", "був", "була", "вже",
+        "щоб", "вони", "це", "й",
+    },
+    "bg": {
+        "и", "на", "да", "се", "е", "за", "от", "не", "с", "в", "че", "по",
+        "са", "той", "тя", "те", "като", "но", "което", "която", "ще",
+        "беше", "един", "една", "ги", "го", "му", "още", "след", "когато",
+        "някого", "нещо", "бяха", "съм",
+    },
+}
+
+# Scripts that name their language outright. Checked before any word
+# scoring; "Han" is decided separately (kana present -> ja, else zh).
+_SCRIPT_RANGES: list[tuple[str, tuple[tuple[int, int], ...]]] = [
+    ("hi", ((0x0900, 0x097F),)),  # Devanagari
+    ("kana", ((0x3040, 0x30FF), (0x31F0, 0x31FF), (0xFF66, 0xFF9F))),
+    ("han", ((0x4E00, 0x9FFF), (0x3400, 0x4DBF), (0xF900, 0xFAFF))),
+    ("ko", ((0xAC00, 0xD7AF), (0x1100, 0x11FF), (0x3130, 0x318F))),  # Hangul
+    ("el", ((0x0370, 0x03FF), (0x1F00, 0x1FFF))),  # Greek
+    ("he", ((0x0590, 0x05FF),)),  # Hebrew
+    ("th", ((0x0E00, 0x0E7F),)),  # Thai
+    ("cyrillic", ((0x0400, 0x04FF),)),
+    ("arabic", ((0x0600, 0x06FF), (0x0750, 0x077F))),
+]
 
 
 def normalize_language_tag(raw: str | None) -> str | None:
@@ -162,27 +309,55 @@ def normalize_language_tag(raw: str | None) -> str | None:
     return lang_code
 
 
-def detect_language(text: str, *, max_words: int = 4000) -> str | None:
-    """Detect language from text using stopword analysis and script detection.
+def _script_of(char: str) -> str | None:
+    cp = ord(char)
+    for name, ranges in _SCRIPT_RANGES:
+        if any(lo <= cp <= hi for lo, hi in ranges):
+            return name
+    return None
 
-    Supports: en, es, fr, it, pt, hi
+
+def _best_by_stopwords(tokens: list[str], stopwords: dict[str, set[str]]) -> str | None:
+    """The language whose stopwords make up the largest share of `tokens`,
+    when that share is clear enough: >= 0.08, and >= 0.02 ahead of the
+    runner-up."""
+    scores = sorted(
+        ((lang, sum(1 for t in tokens if t in words) / len(tokens)) for lang, words in stopwords.items()),
+        key=lambda kv: kv[1],
+        reverse=True,
+    )
+    best_lang, best_score = scores[0]
+    second_score = scores[1][1] if len(scores) > 1 else 0.0
+    if best_score >= 0.08 and (best_score - second_score) >= 0.02:
+        return best_lang
+    return None
+
+
+def detect_language(text: str, *, max_words: int = 4000) -> str | None:
+    """Detect language from text using script detection and stopword analysis.
 
     Strategy:
-    1. If >= 30% of letters are Devanagari script, return "hi"
-    2. Otherwise, tokenize the first max_words lowercase words
-    3. Score each language by the fraction of tokens in its stopword set
-    4. Return best language only if:
+    1. Count letters by script. If >= 30% are in one non-Latin script that
+       names a language, return it: Devanagari "hi", Hangul "ko", Greek
+       "el", Hebrew "he", Thai "th"; Han/kana "ja" when any kana is
+       present, else "zh". Cyrillic is scored by Russian/Ukrainian/Bulgarian
+       stopwords; Arabic script returns None (ar/fa/ur look alike here).
+    2. Otherwise, tokenize the first max_words lowercase words and score
+       every Latin-script language in `_STOPWORDS` by the fraction of
+       tokens in its stopword set -- including languages no engine speaks,
+       so they are named rather than mistaken for a neighbour.
+    3. Return the best language only if:
        - Best score >= 0.08 AND
        - Best score - second-best score >= 0.02 AND
        - Tokenized at least 20 words
-    5. Return None for ambiguous or short texts
+    4. Return None for ambiguous or short texts
 
     Args:
         text: The text to analyze
         max_words: Maximum number of words to analyze (default 4000)
 
     Returns:
-        Language code ("en", "es", "fr", "it", "pt", "hi") or None
+        An ISO 639-1 code ("en", "es", "nl", "ja"...) or None
     """
     if not text:
         return None
@@ -191,46 +366,38 @@ def detect_language(text: str, *, max_words: int = 4000) -> str | None:
     if not text:
         return None
 
-    # Check for Devanagari script (Hindi indicator)
-    devanagari_count = 0
+    # Script census over (at most) the first ~20k letters.
+    counts: dict[str, int] = {}
     letter_count = 0
     for char in text:
-        if unicodedata.category(char)[0] == 'L':  # Letter category
-            letter_count += 1
-            # Devanagari Unicode block: U+0900 - U+097F
-            if 'ऀ' <= char <= 'ॿ':
-                devanagari_count += 1
+        if unicodedata.category(char)[0] != "L":
+            continue
+        letter_count += 1
+        script = _script_of(char)
+        if script:
+            counts[script] = counts.get(script, 0) + 1
+        if letter_count >= 20000:
+            break
 
-    if letter_count > 0 and devanagari_count / letter_count >= 0.30:
-        return "hi"
+    if letter_count:
+        cjk = counts.get("han", 0) + counts.get("kana", 0)
+        if cjk / letter_count >= 0.30:
+            return "ja" if counts.get("kana", 0) else "zh"
+        for script in ("hi", "ko", "el", "he", "th"):
+            if counts.get(script, 0) / letter_count >= 0.30:
+                return script
+        if counts.get("arabic", 0) / letter_count >= 0.30:
+            return None
+        if counts.get("cyrillic", 0) / letter_count >= 0.30:
+            tokens = re.findall(r"\b\w+\b", text.lower())[:max_words]
+            if len(tokens) < 20:
+                return None
+            return _best_by_stopwords(tokens, _CYRILLIC_STOPWORDS)
 
     # Tokenize: split on whitespace/punctuation, take first max_words
-    tokens = re.findall(r'\b\w+\b', text.lower())[:max_words]
+    tokens = re.findall(r"\b\w+\b", text.lower())[:max_words]
 
     if len(tokens) < 20:
         return None
 
-    # Score each language
-    scores: dict[str, float] = {}
-    for lang in _SUPPORTED_LANGS:
-        stopwords = _STOPWORDS.get(lang, set())
-        if stopwords:
-            matches = sum(1 for token in tokens if token in stopwords)
-            scores[lang] = matches / len(tokens)
-        else:
-            scores[lang] = 0.0
-
-    # Sort by score descending
-    sorted_langs = sorted(scores.items(), key=lambda x: x[1], reverse=True)
-
-    if not sorted_langs:
-        return None
-
-    best_lang, best_score = sorted_langs[0]
-    second_score = sorted_langs[1][1] if len(sorted_langs) > 1 else 0.0
-
-    # Apply thresholds
-    if best_score >= 0.08 and (best_score - second_score) >= 0.02:
-        return best_lang
-
-    return None
+    return _best_by_stopwords(tokens, _STOPWORDS)

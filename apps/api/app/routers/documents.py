@@ -135,6 +135,7 @@ def _row_to_document(row: aiosqlite.Row, start_at_body: bool = True) -> Document
         start_chapter_id=row["body_start_chapter_id"] if start_at_body else None,
         last_active_at=row["last_active_at"],
         total_words=row["total_words"],
+        language=row["language"],
         library_book_id=row["library_book_id"],
         background_synthesis=bool(row["background_synthesis"]),
         has_cover=cover is not None,
@@ -341,6 +342,7 @@ async def create_document_from_source(
             doc_dir=doc_dir,
             source_file_path=stored_source_path,
             opts_dict={"fallback_title": title},
+            engines=getattr(app.state, "engines", None),
         ),
     )
 
@@ -397,6 +399,7 @@ async def requeue_interrupted_extractions(app: FastAPI) -> int:
                 doc_dir=doc_dir,
                 source_file_path=stored_source_path,
                 opts_dict={"fallback_title": row["title"]},
+                engines=getattr(app.state, "engines", None),
             ),
         )
         requeued += 1
@@ -789,6 +792,15 @@ async def update_document_settings(
     if update.background_synthesis is not None:
         await generation.set_enabled(request.app, doc_id, update.background_synthesis)
         await generation.refresh_and_publish(request.app)
+
+    # A downloaded book stays downloaded in its new voice: re-download it,
+    # and the old voice's audio goes once that's complete (`revoice`). An
+    # explicit `background_synthesis` in the same request wins.
+    voice_changed = ("engine_id" in fields and fields["engine_id"] != row["engine_id"]) or (
+        "voice_id" in fields and fields["voice_id"] != row["voice_id"]
+    )
+    if voice_changed and update.background_synthesis is None and row["audio_mode"] == "full":
+        await generation.revoice(request.app, doc_id)
 
     row = await _fetch_doc_row(db, doc_id)
     doc = _row_to_document(row, await _start_at_body(db))

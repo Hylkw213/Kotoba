@@ -381,7 +381,7 @@ def _fake_text_json(title: str) -> tuple[dict, list]:
     return {"title": title, "page_count": 1, "chapters": [], "blocks": blocks}, chunks
 
 
-async def _fake_run_extraction(*, db, bus, doc_id, doc_dir, source_file_path, opts_dict):
+async def _fake_run_extraction(*, db, bus, doc_id, doc_dir, source_file_path, opts_dict, engines=None):
     doc_dir.mkdir(parents=True, exist_ok=True)
     title = opts_dict.get("fallback_title") or "Untitled"
     text, chunks = _fake_text_json(title)

@@ -28,7 +28,7 @@ from app.routers import audio, bookmarks, collections, documents, engines, event
 from app.routers import generation as generation_router
 from app.routers import lifecycle
 from app.security import LocalGuardMiddleware, warn_if_no_token
-from app.services import audio_retention, audio_store, body_start, book_details, extraction, generation, library_sync, trash
+from app.services import audio_retention, audio_store, body_start, book_details, doc_language, extraction, generation, library_sync, trash
 from app.services import shutdown as shutdown_state
 from app.services import export as export_service
 from app.services.engine_scaler import EngineScaler
@@ -251,6 +251,7 @@ async def lifespan(app: FastAPI):
         app.state.background_tasks.add(task)
         task.add_done_callback(app.state.background_tasks.discard)
     app.state.body_start_task = asyncio.create_task(body_start.run_backfill(app))
+    app.state.language_task = asyncio.create_task(doc_language.run_backfill(app))
 
     try:
         yield
@@ -261,6 +262,8 @@ async def lifespan(app: FastAPI):
             await asyncio.gather(app.state.library_sync_task, return_exceptions=True)
         app.state.body_start_task.cancel()
         await asyncio.gather(app.state.body_start_task, return_exceptions=True)
+        app.state.language_task.cancel()
+        await asyncio.gather(app.state.language_task, return_exceptions=True)
         app.state.audio_cleanup_task.cancel()
         await asyncio.gather(app.state.audio_cleanup_task, return_exceptions=True)
         app.state.trash_purge_task.cancel()

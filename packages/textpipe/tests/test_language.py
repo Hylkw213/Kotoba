@@ -8,6 +8,7 @@ from pathlib import Path
 from reportlab.pdfgen import canvas
 
 from textpipe.language import detect_language, normalize_language_tag
+from .language_samples import SAMPLES
 from textpipe.extract import extract_document
 
 
@@ -347,3 +348,37 @@ class TestPDFLanguageExtraction:
         # Extract and verify
         raw = extract_document(pdf_path)
         assert raw.metadata.get("language") == "en"
+
+
+class TestDetectManyLanguages:
+    """Every sample in `language_samples` -- prose, dialogue, non-fiction,
+    old literary text, ~50-word chapter-sized pieces, and non-Latin
+    scripts -- comes back as its own language."""
+
+    @pytest.mark.parametrize("key", sorted(SAMPLES))
+    def test_sample_detected(self, key):
+        assert detect_language(SAMPLES[key]) == key.split("_")[0]
+
+    @pytest.mark.parametrize(
+        ("key", "old_wrong_answer"),
+        [("nl", "fr"), ("nl_dialog", "fr"), ("ca", "es"), ("gl", "pt"), ("sv", "es")],
+    )
+    def test_unsupported_neighbours_are_not_pulled_onto_a_voice_language(self, key, old_wrong_answer):
+        """Regression: before these languages had stopword lists, their
+        "de"/"en"/"la"/"que" made Dutch look French, Catalan and Swedish
+        Spanish, Galician Portuguese -- and the book got that voice."""
+        assert detect_language(SAMPLES[key]) not in (old_wrong_answer, None)
+
+    def test_japanese_needs_kana_else_chinese(self):
+        assert detect_language(SAMPLES["ja"]) == "ja"
+        assert detect_language(SAMPLES["zh"]) == "zh"
+
+    def test_bulgarian_is_not_russian(self):
+        bulgarian = (
+            "Беше късна есен, когато непознатият дойде за първи път в селото. Никой не знаеше "
+            "откъде е дошъл, а той не изглеждаше да иска да каже на някого. Той нае стая над "
+            "фурната и прекарваше повечето дни в разходки покрай реката."
+        )
+        assert detect_language(bulgarian) == "bg"
+        assert detect_language(SAMPLES["ru"]) == "ru"
+        assert detect_language(SAMPLES["uk"]) == "uk"

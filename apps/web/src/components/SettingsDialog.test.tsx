@@ -257,8 +257,46 @@ describe("SettingsDialog", () => {
       default_skip_tables: false,
       default_skip_front_matter: true,
       default_ephemeral: false,
+      preferred_voices: {},
     });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers a voice per other language and saves the choice", async () => {
+    const engine = kokoroEngine();
+    engine.voices = [
+      { id: "af_heart", name: "Heart", language: "en-US", language_label: "American English" },
+      { id: "bf_emma", name: "Emma", language: "en-GB", language_label: "British English" },
+      { id: "ef_dora", name: "Dora", language: "es", language_label: "Spanish" },
+      { id: "em_alex", name: "Alex", language: "es", language_label: "Spanish" },
+      { id: "if_sara", name: "Sara", language: "it", language_label: "Italian", installed: false },
+    ];
+    state.engines = [engine];
+    await act(async () => {
+      root.render(<SettingsDialog onClose={() => {}} />);
+    });
+    await selectCategory("Reading defaults");
+
+    // The default voice's language (English, either variant) has no row.
+    expect(container.querySelector("#settings-language-voice-en")).toBeNull();
+    const italian = container.querySelector("#settings-language-voice-it") as HTMLSelectElement;
+    expect(Array.from(italian.options).map((o) => o.textContent)).toEqual(["Automatic"]);
+    expect(container.textContent).toContain("No voice installed yet");
+
+    const spanish = container.querySelector("#settings-language-voice-es") as HTMLSelectElement;
+    expect(spanish.value).toBe("");
+    expect(Array.from(spanish.options).map((o) => o.textContent)).toEqual(["Automatic", "Dora", "Alex"]);
+    await act(async () => {
+      spanish.value = "em_alex";
+      spanish.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => {
+      (container.querySelector(".settings-save") as HTMLButtonElement).click();
+      await Promise.resolve();
+    });
+    expect(state.saveSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ preferred_voices: { kokoro: { es: "em_alex" } } }),
+    );
   });
 
   it("changing the speed select updates what gets saved", async () => {
@@ -335,10 +373,6 @@ describe("SettingsDialog", () => {
     });
     expect(container.querySelector(".voice-picker")).toBeTruthy();
 
-    // The current engine's card starts expanded already in "choose" mode
-    // (`EngineVoicePicker`'s `expandedId` initializes from `selected.
-    // engineId`, which matches the draft's current engine here) -- no
-    // expand click needed, unlike the default (player-bar) mode.
     const voiceRows = Array.from(
       container.querySelectorAll<HTMLButtonElement>(".voice-row-select"),
     );

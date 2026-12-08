@@ -57,6 +57,9 @@ class Document(BaseModel):
     # phone companion compares it with its own saved position's time.
     last_active_at: str | None = None
     total_words: int | None = None
+    # The book's language ("en", "es", "pt-BR"...) as detected at
+    # extraction, None = unknown. See app/services/doc_language.py.
+    language: str | None = None
     # The imported file's path relative to the library folder root, set
     # only for documents auto-imported from the configured library folder
     # (see app/services/library_sync.py -- via `POST /api/library/sync` or
@@ -221,6 +224,12 @@ class Settings(BaseModel):
     # 16 smallest / 24 small, the default / 32 balanced / 48 best). Live
     # (audio_store.set_opus_bitrate_kbps); parts already made keep their bitrate.
     opus_bitrate_kbps: OpusBitrate = 24
+    # Preferred voice per book language: {engine_id: {"es": "ef_dora"}},
+    # keyed by primary language subtag. A new book in a language listed here
+    # gets that voice instead of the engine's first one; never asked, set in
+    # Settings. The default voice's own language isn't listed: books in it
+    # keep the default voice. See app/services/doc_language.py.
+    preferred_voices: dict[str, dict[str, str]] = Field(default_factory=dict)
 
 
 class SettingsUpdate(BaseModel):
@@ -259,6 +268,8 @@ class SettingsUpdate(BaseModel):
     parallel_prepare: int | None = Field(default=None, ge=1, le=24)
     learn_pool_size: bool | None = None
     opus_bitrate_kbps: OpusBitrate | None = None
+    # Replaces the whole map (absent/None = unchanged, {} = all automatic).
+    preferred_voices: dict[str, dict[str, str]] | None = None
 
 
 class PositionUpdate(BaseModel):

@@ -38,6 +38,10 @@ export interface Document {
   start_sentence_id?: string | null;
   start_chapter_id?: string | null;
   total_words: number | null;
+  /** The book's language as detected at extraction ("en", "es", "pt-BR"...),
+   * from the file's metadata or its text; null/absent = unknown. See
+   * `apps/api/app/services/doc_language.py` and `lib/language.ts`. */
+  language?: string | null;
   /** The imported file's path relative to the configured library folder
    * root (e.g. "Asimov/Foundation/Foundation.epub"), or `null` for a
    * plain upload -- the discriminator the sidebar's "Documents"/"Library"
@@ -159,6 +163,10 @@ export interface Chapter {
   level: number;
   start_page: number;
   block_ids: string[];
+  /** The chapter's own detected language ("en", "es"...), null when too
+   * short to tell; absent in text.json from before chapter detection. Can
+   * differ from `Document.language` in a bilingual book. */
+  language?: string | null;
 }
 
 export interface Sentence {
@@ -540,7 +548,13 @@ export interface Settings {
   /** GLOBAL: Opus bitrate (kbps) new audio is encoded at: 16, 24, 32 or 48.
    * Audio already made keeps its own. Default 24. */
   opus_bitrate_kbps?: number;
+  /** Preferred voice per book language: `{engine_id: {"es": "ef_dora"}}`,
+   * keyed by primary language. A new book in that language gets this
+   * voice without asking; unlisted languages are automatic. */
+  preferred_voices?: PreferredVoices;
 }
+
+export type PreferredVoices = Record<string, Record<string, string>>;
 
 export interface SettingsUpdate {
   default_engine_id?: string | null;
@@ -559,6 +573,8 @@ export interface SettingsUpdate {
   parallel_prepare?: number | null;
   learn_pool_size?: boolean | null;
   opus_bitrate_kbps?: number | null;
+  /** Replaces the whole map; omit to leave unchanged, `{}` = all automatic. */
+  preferred_voices?: PreferredVoices;
   /** Omit (or `undefined`) to leave unchanged; `""` clears it to `null`;
    * a non-empty string is validated server-side (see `Settings.
    * library_folder_path` above). */

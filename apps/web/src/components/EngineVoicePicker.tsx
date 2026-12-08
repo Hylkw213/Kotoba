@@ -7,7 +7,8 @@ import { AVAILABILITY_LABEL, availabilityReason, gpuHint, isEngineSelectable, sh
 import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { useAsyncAction } from "../lib/useAsyncAction";
 import { VoiceManager } from "./VoiceManager";
-import { IconClose, IconCheck, IconChevron, IconPlay, IconStop } from "./modalIcons";
+import { IconClose, IconCheck, IconPlay, IconStop } from "./modalIcons";
+import { languageMismatch, languageName, sameLanguage, voiceLanguage } from "../lib/language";
 
 /** The engine card's own status text — distinct from `AVAILABILITY_LABEL`
  * (the terse badge word used elsewhere, e.g. `StatusBanner`): here there's
@@ -36,14 +37,6 @@ function cardStatusText(engine: Engine): string {
     default:
       return AVAILABILITY_LABEL[engine.availability];
   }
-}
-
-/** A single glyph for the engine card's avatar circle — initials would be
- * nicer for multi-word names, but a lone letter is unambiguous and never
- * wraps (the bug this replaces: the full name wrapping inside a tiny
- * circle, e.g. "Some-\nEngine"). */
-function engineInitial(displayName: string): string {
-  return displayName.trim().charAt(0).toUpperCase() || "?";
 }
 
 /** Whether `voice.gender` is already stated in `voice.description` (e.g.
@@ -83,14 +76,20 @@ export function pickableVoices(voices: Engine["voices"], currentVoiceId: string 
   return voices.filter((v) => v.installed !== false || v.id === currentVoiceId);
 }
 
-/** Orders language-section labels: `currentLabel` (the document's/current
- * voice's language, if any) first, then "American English", then
+/** Orders language-section labels: `preferredLabel` (the open book's
+ * language, when its voice doesn't speak it) first, then `currentLabel`
+ * (the current voice's language, if any), then "American English", then
  * "British English", then everything else alphabetically — per the user
  * feedback that English variants should be their own top-level sections
  * rather than one flat 28-voice list. Exported for
  * `EngineVoicePicker.test.tsx`. */
-export function orderLanguageLabels(labels: string[], currentLabel: string | null): string[] {
+export function orderLanguageLabels(
+  labels: string[],
+  currentLabel: string | null,
+  preferredLabel: string | null = null,
+): string[] {
   function priority(label: string): number {
+    if (preferredLabel && label === preferredLabel) return -1;
     if (currentLabel && label === currentLabel) return 0;
     if (label === "American English") return 1;
     if (label === "British English") return 2;
@@ -102,35 +101,65 @@ export function orderLanguageLabels(labels: string[], currentLabel: string | nul
   });
 }
 
-/** Engine + voice picker, opened from `PlayerBar` in place of the old bare
- * `<select>`s (and, in "choose default" mode, from the Settings dialog —
- * see `onSelect`/`selected` below). One card per engine (display name,
- * live availability, GPU-sharing hint, license), expandable to its voice
- * list; an engine whose voices span more than one `language_label` (e.g.
- * Kokoro's American/British/Spanish/...) groups them into collapsible
- * language sections (name + "N voices" count) instead of one flat list —
- * only the section containing the current voice starts expanded. An
- * engine with a single language (or none) renders its voices directly, no
- * section header, as before. Each voice row still shows name, gender,
- * description and ▶ preview.
+/** Voices the picker lists for one engine: installed ones and blends,
+ * `currentVoiceId` always, and -- when the engine can download voices --
+ * the not-yet-downloaded ones too (shown with a Download button). Within
+ * the catalog order, downloaded voices come first. Exported for tests. */
+export function listedVoices(engine: Engine, currentVoiceId: string | null): Engine["voices"] {
+  const canDownload = !!engine.supports_voice_management;
+  const shown = engine.voices.filter((v) => canDownload || v.installed !== false || v.id === currentVoiceId);
+  const rank = (v: Engine["voices"][number]) => (v.installed === false && v.id !== currentVoiceId ? 1 : 0);
+  return shown
+    .map((v, i) => [v, i] as const)
+    .sort(([a, i], [b, j]) => rank(a) - rank(b) || i - j)
+    .map(([v]) => v);
+}
+
+/** Case-insensitive match on name, id, gender, description and language. */
+export function matchesQuery(voice: Engine["voices"][number], query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return [voice.name, voice.id, voice.gender, voice.description, languageLabelOf(voice)].some((f) =>
+    (f ?? "").toLowerCase().includes(q),
+  );
+}
+
+const BLENDS = "Blends";
+
+/** One section per language (blends in their own, last), ordered by
+ * `orderLanguageLabels`. */
+function sectionsOf(
+  voices: Engine["voices"],
+  currentLabel: string | null,
+  bookLabel: string | null,
+): [string, Engine["voices"]][] {
+  const groups = groupVoicesByLanguage(voices.filter((v) => !v.blend));
+  const blends = voices.filter((v) => v.blend);
+  const out: [string, Engine["voices"]][] = orderLanguageLabels(Array.from(groups.keys()), currentLabel, bookLabel).map(
+    (l) => [l, groups.get(l) ?? []],
+  );
+  if (blends.length) out.push([BLENDS, blends]);
+  return out;
+}
+
+/** The voice panel, opened from `PlayerBar` (and, in "choose default"
+ * mode, from Settings; see `onSelect`/`selected`). One list per engine:
+ * a search box, a chip per language (plus Blends), and every voice with
+ * ▶ preview. Click a voice to use it. A voice that isn't downloaded yet
+ * has a Download button; clicking it (or the voice) downloads it and then
+ * selects it. Deleting voices and making blends stay in `VoiceManager`
+ * ("Manage voices…"). With more than one engine, tabs switch between them.
  *
- * By default, selecting a voice calls `PATCH .../settings` via
- * `usePlayer()` for the currently open document — the player itself
- * already keeps `currentSentenceId`/offset across an engine/voice switch
- * (see `PlayerContext.ensurePrefetcherForSettings`), so this component
- * only needs to trigger the switch.
+ * By default, selecting a voice calls `player.setEngineVoice` for the open
+ * book. If that book is downloaded (`audio_mode = 'full'`), it asks first:
+ * the api downloads it again in the new voice and removes the old voice's
+ * audio once that's complete (`generation.revoice`).
  *
- * Pass `onSelect(engineId, voiceId)` to use this as a plain "choose an
- * engine/voice" picker instead (e.g. the Settings dialog's "default
- * engine/voice" field) — when given, selecting a voice calls `onSelect`
- * instead of touching the open document, and `selected` (rather than
- * `currentDoc.engine_id`/`voice_id`) supplies which engine/voice to mark
- * current (✓ mark, "Current" badge, default-expanded language section).
- * In this "choose default" mode the picker is embedded in `SettingsDialog`,
- * which is mounted from `App.tsx` outside any `PlayerProvider` (that only
- * wraps `Reader.tsx`) — so `player` (via `usePlayerOptional()`) is `null`
- * there, and must never be touched outside the `onSelect`-absent branch
- * below. */
+ * With `onSelect(engineId, voiceId)` it is a plain chooser (the Settings
+ * default voice): selecting calls `onSelect`, `selected` marks the current
+ * voice, and the open book is never touched. That mode is mounted outside
+ * any `PlayerProvider`, so `player` (from `usePlayerOptional()`) is `null`
+ * there and only used when `onSelect` is absent. */
 export function EngineVoicePicker({
   onClose,
   onSelect,
@@ -141,22 +170,35 @@ export function EngineVoicePicker({
   selected?: { engineId: string; voiceId: string };
 }) {
   const engines = useReaderStore((s) => s.engines);
+  const loadEngines = useReaderStore((s) => s.loadEngines);
   const doc = useReaderStore((s) => s.currentDoc);
   const player = usePlayerOptional();
 
   const currentEngineId = selected ? selected.engineId : doc?.engine_id ?? null;
   const currentVoiceId = selected ? selected.voiceId : doc?.voice_id ?? null;
+  // Only when choosing for the open book (not the Settings default).
+  const mismatch = !selected && doc ? languageMismatch(doc, engines) : null;
+  const bookLanguage = mismatch?.docLanguage ?? null;
+  const hasVoiceForBook =
+    !!bookLanguage &&
+    engines.some((e) =>
+      pickableVoices(e.voices, null).some((v) => sameLanguage(voiceLanguage(v), bookLanguage)),
+    );
 
-  const [expandedId, setExpandedId] = useState<string | null>(currentEngineId);
+  const [engineId, setEngineId] = useState<string | null>(
+    currentEngineId ?? engines.find(isEngineSelectable)?.id ?? engines[0]?.id ?? null,
+  );
+  const engine = engines.find((e) => e.id === engineId) ?? engines[0];
   const [previewKey, setPreviewKey] = useState<string | null>(null);
   const [managerOpen, setManagerOpen] = useState(false);
+  const [downloading, setDownloading] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<{ engineId: string; voiceId: string } | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEscapeToClose(onClose);
 
-  // Without this, closing the picker (unmounting) while a preview clip is
-  // playing leaves it audible in the background — nothing else ever calls
-  // `pause()` on it once the component that owns it is gone.
+  // Closing the panel while a preview plays would otherwise leave it
+  // audible: nothing else pauses it once its owner is gone.
   useEffect(() => {
     return () => {
       if (audioRef.current) {
@@ -167,8 +209,8 @@ export function EngineVoicePicker({
     };
   }, []);
 
-  function togglePreview(engineId: string, voiceId: string): void {
-    const key = `${engineId}:${voiceId}`;
+  function togglePreview(eId: string, voiceId: string): void {
+    const key = `${eId}:${voiceId}`;
     if (!audioRef.current) {
       audioRef.current = new Audio();
       audioRef.current.addEventListener("ended", () => setPreviewKey(null));
@@ -179,251 +221,300 @@ export function EngineVoicePicker({
       setPreviewKey(null);
       return;
     }
-    audio.src = api.enginePreviewUrl(engineId, voiceId);
+    audio.src = api.enginePreviewUrl(eId, voiceId);
     void audio.play().catch(() => setPreviewKey(null));
     setPreviewKey(key);
   }
 
-  const { run: runSelect, error: selectError } = useAsyncAction();
+  const { run, error } = useAsyncAction();
 
-  async function selectVoice(engineId: string, voiceId: string): Promise<void> {
-    const ok = await runSelect(async () => {
-      if (onSelect) {
-        onSelect(engineId, voiceId);
-      } else if (player) {
-        await player.setEngineVoice(engineId, voiceId);
-      }
+  function voiceName(eId: string | null, voiceId: string | null): string {
+    const v = engines.find((e) => e.id === eId)?.voices.find((x) => x.id === voiceId);
+    return v?.name ?? voiceId ?? "";
+  }
+
+  async function apply(eId: string, voiceId: string): Promise<void> {
+    const ok = await run(async () => {
+      if (onSelect) onSelect(eId, voiceId);
+      else if (player) await player.setEngineVoice(eId, voiceId);
     });
     if (ok) onClose();
   }
+
+  /** A downloaded book changing voice is a re-download: ask first. */
+  function choose(eId: string, voiceId: string): void {
+    const changed = eId !== currentEngineId || voiceId !== currentVoiceId;
+    if (changed && !onSelect && doc?.audio_mode === "full") {
+      setConfirm({ engineId: eId, voiceId });
+      return;
+    }
+    void apply(eId, voiceId);
+  }
+
+  async function downloadThenChoose(eId: string, voiceId: string): Promise<void> {
+    setDownloading(voiceId);
+    const ok = await run(async () => {
+      await api.installVoice(eId, voiceId);
+      await loadEngines();
+    });
+    setDownloading(null);
+    if (ok) choose(eId, voiceId);
+  }
+
+  const selectable = engine ? isEngineSelectable(engine) : false;
+  const reason = engine ? availabilityReason(engine) : null;
 
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal voice-picker" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h2>Engine &amp; voice</h2>
+          <h2>Voice</h2>
           <button className="modal-close" aria-label="Close" onClick={onClose}><IconClose /></button>
         </div>
 
         <div className="voice-picker-body">
-          {selectError && <div className="settings-error">{selectError}</div>}
+          {error && <div className="settings-error" role="alert">{error}</div>}
+          {mismatch && (
+            <p className="settings-note voice-picker-language-note" role="note">
+              This book is in {languageName(mismatch.docLanguage)}, but the current voice speaks{" "}
+              {mismatch.voiceLabel}.
+              {!mismatch.hasVoice
+                ? ` No voice speaks ${languageName(mismatch.docLanguage)} yet, so it is read with ${mismatch.voiceLabel} pronunciation.`
+                : !hasVoiceForBook &&
+                  ` No ${languageName(mismatch.docLanguage)} voice is installed yet: download one below.`}
+            </p>
+          )}
           {engines.length === 0 && <p className="voice-picker-empty">No engines configured.</p>}
-          {engines.map((engine) => (
-            <EngineCard
+          {engines.length > 1 && (
+            <div className="voice-picker-engines" role="tablist" aria-label="Engine">
+              {engines.map((e) => (
+                <button
+                  key={e.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={e.id === engine?.id}
+                  className="voice-picker-engine-tab"
+                  onClick={() => setEngineId(e.id)}
+                >
+                  <span className={`status-dot ${e.availability}`} />
+                  {e.display_name}
+                  {e.id === currentEngineId && <span className="engine-card-current-badge">Current</span>}
+                </button>
+              ))}
+            </div>
+          )}
+          {engine && (
+            <div className={`voice-picker-engine availability-${engine.availability}`}>
+              <span className="engine-card-status">
+                <span className={`status-dot ${engine.availability}`} />
+                {engines.length === 1 && <span className="voice-picker-engine-name">{engine.display_name}</span>}
+                {cardStatusText(engine)}
+              </span>
+              <span className="engine-card-meta">
+                {engine.license && <span>{engine.license}</span>}
+                <span>{gpuHint(engine)}</span>
+                {engine.loaded && engine.device && <span>{engine.device}</span>}
+                {engine.loaded && typeof engine.vram_used_mb === "number" && (
+                  <span>{Math.round(engine.vram_used_mb)} MB</span>
+                )}
+              </span>
+              {reason && engine.availability !== "loading" && (
+                <span className="engine-card-reason" title={reason}>{shortReason(reason)}</span>
+              )}
+            </div>
+          )}
+          {engine && selectable && (
+            <VoiceList
               key={engine.id}
               engine={engine}
-              isCurrent={currentEngineId === engine.id}
-              currentVoiceId={currentVoiceId}
-              expanded={expandedId === engine.id}
-              onToggleExpand={() => setExpandedId(expandedId === engine.id ? null : engine.id)}
+              currentVoiceId={engine.id === currentEngineId ? currentVoiceId : null}
+              bookLanguage={bookLanguage}
               previewKey={previewKey}
+              downloading={downloading}
               onTogglePreview={togglePreview}
-              onSelectVoice={selectVoice}
+              onChoose={(voiceId) => choose(engine.id, voiceId)}
+              onDownload={(voiceId) => void downloadThenChoose(engine.id, voiceId)}
             />
-          ))}
-          {engines.some((e) => e.supports_voice_management) && (
-            <button type="button" className="voice-picker-manage" onClick={() => setManagerOpen(true)}>
-              Manage voices…
-            </button>
           )}
         </div>
+
+        {confirm ? (
+          <div className="voice-picker-confirm" role="alertdialog" aria-label="Download again in the new voice">
+            <p>
+              {doc?.prepared_at ? "This book is downloaded" : "This book is being downloaded"} in{" "}
+              <strong>{voiceName(currentEngineId, currentVoiceId)}</strong>. Switching downloads it again in{" "}
+              <strong>{voiceName(confirm.engineId, confirm.voiceId)}</strong>; the{" "}
+              {voiceName(currentEngineId, currentVoiceId)} audio is removed once that's complete.
+            </p>
+            <div className="voice-picker-confirm-actions">
+              <button type="button" className="voice-picker-manage" onClick={() => setConfirm(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="settings-save"
+                onClick={() => void apply(confirm.engineId, confirm.voiceId)}
+              >
+                Download in {voiceName(confirm.engineId, confirm.voiceId)}
+              </button>
+            </div>
+          </div>
+        ) : (
+          engines.some((e) => e.supports_voice_management) && (
+            <div className="voice-picker-footer">
+              <button type="button" className="voice-picker-manage" onClick={() => setManagerOpen(true)}>
+                Manage voices…
+              </button>
+            </div>
+          )
+        )}
       </div>
       {managerOpen && <VoiceManager onClose={() => setManagerOpen(false)} />}
     </div>
   );
 }
 
-function EngineCard({
-  engine,
-  isCurrent,
-  currentVoiceId,
-  expanded,
-  onToggleExpand,
-  previewKey,
-  onTogglePreview,
-  onSelectVoice,
-}: {
-  engine: Engine;
-  isCurrent: boolean;
-  currentVoiceId: string | null;
-  expanded: boolean;
-  onToggleExpand: () => void;
-  previewKey: string | null;
-  onTogglePreview: (engineId: string, voiceId: string) => void;
-  onSelectVoice: (engineId: string, voiceId: string) => Promise<void>;
-}) {
-  const selectable = isEngineSelectable(engine);
-  const reason = availabilityReason(engine);
-
-  return (
-    <div
-      className={`engine-card availability-${engine.availability}${isCurrent ? " current" : ""}${
-        selectable ? "" : " disabled"
-      }`}
-    >
-      <button
-        type="button"
-        className="engine-card-header"
-        disabled={!selectable}
-        aria-expanded={expanded}
-        onClick={onToggleExpand}
-      >
-        <span className="engine-card-avatar" aria-hidden="true">
-          {engineInitial(engine.display_name)}
-        </span>
-        <span className="engine-card-name">{engine.display_name}</span>
-        <span className="engine-card-status">
-          <span className={`status-dot ${engine.availability}`} />
-          {cardStatusText(engine)}
-        </span>
-        {isCurrent && <span className="engine-card-current-badge">Current</span>}
-      </button>
-
-      {reason && engine.availability !== "loading" && (
-        <div className="engine-card-reason" title={reason}>
-          {shortReason(reason)}
-        </div>
-      )}
-
-      <div className="engine-card-meta">
-        {engine.license && <span>{engine.license}</span>}
-        <span>{gpuHint(engine)}</span>
-        {engine.loaded && engine.device && <span>{engine.device}</span>}
-        {engine.loaded && typeof engine.vram_used_mb === "number" && (
-          <span>{Math.round(engine.vram_used_mb)} MB</span>
-        )}
-      </div>
-
-      {expanded && selectable && (
-        <div className="engine-card-voices">
-          {pickableVoices(engine.voices, isCurrent ? currentVoiceId : null).length === 0 && <p className="voice-picker-empty">No voices yet.</p>}
-          <VoiceList
-            engine={engine}
-            currentVoiceId={isCurrent ? currentVoiceId : null}
-            previewKey={previewKey}
-            onTogglePreview={onTogglePreview}
-            onSelectVoice={onSelectVoice}
-          />
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** Renders `engine.voices` flat (as before) when they're all one language,
- * or as collapsible language sections (name + "N voices" count, current
- * voice's language expanded by default) when they span more than one —
- * see `groupVoicesByLanguage`/`orderLanguageLabels`. */
+/** Search box, language chips and the voice rows for one engine. A
+ * search looks through every language at once, under section headings. */
 function VoiceList({
   engine,
   currentVoiceId,
+  bookLanguage,
   previewKey,
+  downloading,
   onTogglePreview,
-  onSelectVoice,
+  onChoose,
+  onDownload,
 }: {
   engine: Engine;
   currentVoiceId: string | null;
+  /** Set when the open book's language differs from its voice's: that
+   * language's chip goes first and starts selected. */
+  bookLanguage: string | null;
   previewKey: string | null;
+  downloading: string | null;
   onTogglePreview: (engineId: string, voiceId: string) => void;
-  onSelectVoice: (engineId: string, voiceId: string) => Promise<void>;
+  onChoose: (voiceId: string) => void;
+  onDownload: (voiceId: string) => void;
 }) {
-  const pickable = pickableVoices(engine.voices, currentVoiceId);
-  const groups = groupVoicesByLanguage(pickable);
-  const labels = Array.from(groups.keys());
-  const currentVoice =
-    currentVoiceId != null ? pickable.find((v) => v.id === currentVoiceId) : undefined;
-  const currentLabel = currentVoice ? languageLabelOf(currentVoice) : null;
-  const ordered = orderLanguageLabels(labels, currentLabel);
+  const voices = listedVoices(engine, currentVoiceId);
+  const currentVoice = currentVoiceId != null ? voices.find((v) => v.id === currentVoiceId) : undefined;
+  const currentLabel = currentVoice ? (currentVoice.blend ? BLENDS : languageLabelOf(currentVoice)) : null;
+  const bookVoice = bookLanguage
+    ? voices.find((v) => !v.blend && sameLanguage(voiceLanguage(v), bookLanguage))
+    : undefined;
+  const bookLabel = bookVoice ? languageLabelOf(bookVoice) : null;
+  const sections = sectionsOf(voices, currentLabel === BLENDS ? null : currentLabel, bookLabel);
+  const labels = sections.map(([l]) => l);
 
-  // Always called (rules of hooks) even on the single-language flat-list
-  // path below, where it's simply unused — `labels.length` can change
-  // across renders (e.g. a poll tick adds a first non-English voice) and
-  // hooks must run in the same order every render regardless.
-  const [expandedLabel, setExpandedLabel] = useState<string | null>(currentLabel ?? ordered[0] ?? null);
+  const [query, setQuery] = useState("");
+  const [chip, setChip] = useState<string | null>(bookLabel ?? currentLabel ?? labels[0] ?? null);
+  const activeChip = chip && labels.includes(chip) ? chip : labels[0] ?? null;
+  const searching = query.trim() !== "";
 
-  function voiceRow(voice: Engine["voices"][number]) {
+  const selectedRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    selectedRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, []);
+
+  const shown: [string, Engine["voices"]][] = searching
+    ? sections.map(([l, vs]) => [l, vs.filter((v) => matchesQuery(v, query))] as [string, Engine["voices"]]).filter(([, vs]) => vs.length > 0)
+    : sections.filter(([l]) => labels.length <= 1 || l === activeChip);
+
+  function row(voice: Engine["voices"][number]) {
+    const installed = voice.installed !== false;
+    const isSelected = voice.id === currentVoiceId;
+    const busy = downloading === voice.id;
     return (
-      <VoiceRow
+      <div
         key={voice.id}
-        voice={voice}
-        selected={currentVoiceId === voice.id}
-        previewing={previewKey === `${engine.id}:${voice.id}`}
-        onPreview={() => onTogglePreview(engine.id, voice.id)}
-        onSelect={() => void onSelectVoice(engine.id, voice.id)}
-      />
+        ref={isSelected ? selectedRef : undefined}
+        className={`voice-row${isSelected ? " selected" : ""}${installed ? "" : " not-installed"}`}
+      >
+        {installed ? (
+          <button
+            type="button"
+            className="voice-row-preview"
+            aria-label={`Preview ${voice.name}`}
+            onClick={() => onTogglePreview(engine.id, voice.id)}
+          >
+            {previewKey === `${engine.id}:${voice.id}` ? <IconStop /> : <IconPlay />}
+          </button>
+        ) : (
+          <span className="voice-row-preview" aria-hidden="true" />
+        )}
+        <button
+          type="button"
+          className="voice-row-select"
+          disabled={busy}
+          onClick={() => (installed ? onChoose(voice.id) : onDownload(voice.id))}
+        >
+          {isSelected && (
+            <span className="voice-row-check" aria-hidden="true">
+              <IconCheck />
+            </span>
+          )}
+          <span className="voice-row-name">{voice.name}</span>
+          {voice.gender && !isGenderRedundant(voice) && <span className="voice-row-gender">{voice.gender}</span>}
+          {voice.description && (
+            <span className="voice-row-description" title={voice.description}>
+              {voice.description}
+            </span>
+          )}
+        </button>
+        {!installed && (
+          <button
+            type="button"
+            className="voice-manager-action voice-row-download"
+            aria-label={`Download ${voice.name}`}
+            disabled={downloading !== null}
+            onClick={() => onDownload(voice.id)}
+          >
+            {busy ? "Downloading…" : "Download"}
+          </button>
+        )}
+      </div>
     );
   }
 
-  if (labels.length <= 1) {
-    return <>{pickable.map(voiceRow)}</>;
-  }
-
   return (
-    <>
-      {ordered.map((label) => {
-        const voices = groups.get(label) ?? [];
-        const isOpen = expandedLabel === label;
-        return (
-          <div key={label} className="voice-language-section">
+    <div className="voice-picker-voices">
+      {voices.length > 6 && (
+        <input
+          type="search"
+          className="voice-picker-search"
+          placeholder="Search voices"
+          aria-label="Search voices"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      )}
+      {labels.length > 1 && !searching && (
+        <div className="voice-picker-chips" role="group" aria-label="Language">
+          {sections.map(([label, vs]) => (
             <button
+              key={label}
               type="button"
-              className="voice-language-header"
-              aria-expanded={isOpen}
-              onClick={() => setExpandedLabel(isOpen ? null : label)}
+              className="voice-picker-chip"
+              aria-pressed={label === activeChip}
+              onClick={() => setChip(label)}
             >
-              <span className="voice-language-caret" aria-hidden="true">
-                <IconChevron />
-              </span>
-              <span className="voice-language-name">{label}</span>
-              <span className="voice-language-count">
-                {voices.length} voice{voices.length === 1 ? "" : "s"}
-              </span>
+              {label}
+              <span className="voice-picker-chip-count">{vs.filter((v) => v.installed !== false).length}</span>
             </button>
-            {isOpen && <div className="voice-language-voices">{voices.map(voiceRow)}</div>}
-          </div>
-        );
-      })}
-    </>
-  );
-}
-
-function VoiceRow({
-  voice,
-  selected,
-  previewing,
-  onPreview,
-  onSelect,
-}: {
-  voice: Engine["voices"][number];
-  selected: boolean;
-  previewing: boolean;
-  onPreview: () => void;
-  onSelect: () => void;
-}) {
-  return (
-    <div className={`voice-row${selected ? " selected" : ""}`}>
-      <button
-        type="button"
-        className="voice-row-preview"
-        aria-label={`Preview ${voice.name}`}
-        onClick={onPreview}
-      >
-        {previewing ? <IconStop /> : <IconPlay />}
-      </button>
-      <button type="button" className="voice-row-select" onClick={onSelect}>
-        {selected && (
-          <span className="voice-row-check" aria-hidden="true">
-            <IconCheck />
-          </span>
-        )}
-        <span className="voice-row-name">{voice.name}</span>
-        {voice.gender && !isGenderRedundant(voice) && <span className="voice-row-gender">{voice.gender}</span>}
-        {voice.description && (
-          <span className="voice-row-description" title={voice.description}>
-            {voice.description}
-          </span>
-        )}
-      </button>
+          ))}
+        </div>
+      )}
+      {voices.length === 0 && <p className="voice-picker-empty">No voices yet.</p>}
+      {searching && shown.length === 0 && <p className="voice-picker-empty">No voices match “{query.trim()}”.</p>}
+      {shown.map(([label, vs]) => (
+        <div key={label} className="voice-picker-section">
+          {searching && labels.length > 1 && (
+            <div className="voice-picker-section-name">{label}</div>
+          )}
+          {vs.map(row)}
+        </div>
+      ))}
     </div>
   );
 }

@@ -1,0 +1,380 @@
+"""Document language: Document.language, the startup backfill, and the
+first-extraction switch to a voice in the book's language
+(app/services/doc_language.py)."""
+
+from __future__ import annotations
+
+import json
+
+from app import config
+from app.services import doc_language
+
+SPANISH = (
+    "El hombre que vivía en la casa de la colina no tenía ningún amigo, pero "
+    "todos los días salía al jardín y hablaba con los pájaros que llegaban "
+    "desde el bosque para comer las semillas que él les dejaba en el suelo. "
+) * 5
+
+VOICES = [
+    {"id": "af_heart", "language": "en-US"},
+    {"id": "bf_emma", "language": "en-GB"},
+    {"id": "ef_dora", "language": "es", "installed": False},
+    {"id": "em_alex", "language": "es", "installed": True},
+    {"id": "my_mix", "language": "es", "blend": [{"voice": "em_alex", "weight": 1}]},
+    {"id": "pf_dora", "language": "pt-BR"},
+]
+
+
+class FakeEngines:
+    def __init__(self, voices=VOICES, fail=False):
+        self._voices, self._fail = voices, fail
+
+    async def voices(self, engine_id):
+        if self._fail:
+            raise RuntimeError("unreachable")
+        return self._voices
+
+
+# ---- pick_voice -------------------------------------------------------------
+
+
+def test_pick_voice_prefers_installed_preset_in_catalog_order():
+    assert doc_language.pick_voice(VOICES, "es", "af_heart") == "em_alex"
+
+
+def test_pick_voice_falls_back_to_uninstalled():
+    voices = [v for v in VOICES if v["id"] != "em_alex"]
+    assert doc_language.pick_voice(voices, "es-ES", "af_heart") == "ef_dora"
+
+
+def test_pick_voice_matches_by_primary_subtag():
+    assert doc_language.pick_voice(VOICES, "pt", "af_heart") == "pf_dora"
+    # An English book on a British voice is not a mismatch.
+    assert doc_language.pick_voice(VOICES, "en-US", "bf_emma") is None
+    assert doc_language.pick_voice(VOICES, "en", "af_heart") is None
+
+
+def test_pick_voice_none_when_unknown_or_unsupported():
+    assert doc_language.pick_voice(VOICES, None, "af_heart") is None
+    assert doc_language.pick_voice(VOICES, "de", "af_heart") is None
+    assert doc_language.pick_voice([], "es", "af_heart") is None
+
+
+def test_pick_voice_treats_missing_language_field_as_english():
+    assert doc_language.pick_voice([{"id": "old"}], "en", "old") is None
+
+
+# ---- auto_pick_voice --------------------------------------------------------
+
+
+async def _add_doc(db, doc_id, engine_id="kokoro", voice_id="af_heart"):
+    await db.execute(
+        "INSERT INTO documents (id, title, filename, status, created_at, engine_id, voice_id) "
+        "VALUES (?, 'T', 'f.epub', 'ready', 'now', ?, ?)",
+        (doc_id, engine_id, voice_id),
+    )
+    await db.commit()
+
+
+async def _voice(db, doc_id):
+    cur = await db.execute("SELECT voice_id FROM documents WHERE id = ?", (doc_id,))
+    return (await cur.fetchone())[0]
+
+
+async def test_auto_pick_switches_default_voice(client):
+    db = client.app.state.db
+    await _add_doc(db, "d1")
+    assert await doc_language.auto_pick_voice(db, FakeEngines(), "d1", "es") == "em_alex"
+    assert await _voice(db, "d1") == "em_alex"
+
+
+async def test_auto_pick_keeps_hand_picked_voice(client):
+    db = client.app.state.db
+    await _add_doc(db, "d1", voice_id="bf_emma")
+    assert await doc_language.auto_pick_voice(db, FakeEngines(), "d1", "es") is None
+    assert await _voice(db, "d1") == "bf_emma"
+
+
+async def test_auto_pick_no_change_when_engine_unreachable_or_language_unknown(client):
+    db = client.app.state.db
+    await _add_doc(db, "d1")
+    assert await doc_language.auto_pick_voice(db, FakeEngines(fail=True), "d1", "es") is None
+    assert await doc_language.auto_pick_voice(db, FakeEngines(), "d1", None) is None
+    assert await doc_language.auto_pick_voice(db, None, "d1", "es") is None
+    assert await _voice(db, "d1") == "af_heart"
+
+
+# ---- Document.language + backfill -------------------------------------------
+
+
+ENGLISH = (
+    "The old man who lived in the house on the hill had no friends, but every "
+    "day he went out into the garden and talked to the birds that came from "
+    "the forest to eat the seeds that he left for them on the ground. "
+) * 2
+
+
+def _write_text_json(doc_id, *, language="missing", chapters=(("One", SPANISH),)):
+    """A text.json as an older extraction wrote it: chapters without a
+    `language`, and the document's `language` only if given."""
+    d = config.get_docs_dir() / doc_id
+    d.mkdir(parents=True, exist_ok=True)
+    out_chapters, blocks, pos = [], [], 0
+    for i, (title, txt) in enumerate(chapters):
+        out_chapters.append(dict(id=f"ch{i}", index=i, title=title, level=1, start_page=i + 1, block_ids=[f"b{i}"]))
+        blocks.append(dict(
+            id=f"b{i}", chapter_id=f"ch{i}", kind="text", page=i + 1, text=txt,
+            char_start=pos, char_end=pos + len(txt),
+            sentences=[dict(id=f"s{i}", block_id=f"b{i}", char_start=pos, char_end=pos + len(txt))],
+        ))
+        pos += len(txt) + 2
+    data = {"title": "T", "page_count": len(chapters), "chapters": out_chapters, "blocks": blocks}
+    if language != "missing":
+        data["language"] = language
+    (d / "text.json").write_text(json.dumps(data))
+
+
+def _chapter_languages(doc_id):
+    data = json.loads((config.get_docs_dir() / doc_id / "text.json").read_text())
+    return [c.get("language", "absent") for c in data["chapters"]]
+
+
+async def test_backfill_reads_stored_or_detects_and_never_touches_voice(client):
+    db = client.app.state.db
+    await _add_doc(db, "stored")
+    await _add_doc(db, "old")  # text.json from before textpipe stored a language
+    await _add_doc(db, "unknown")
+    _write_text_json("stored", language="fr")
+    _write_text_json("old", chapters=(("One", ENGLISH), ("Uno", SPANISH * 2)))
+    _write_text_json("unknown", language=None, chapters=(("Tiny", "Hi."),))
+
+    assert await doc_language.backfill(db, config.get_docs_dir()) == 3
+    docs = {d["id"]: d for d in (await client.get("/api/docs")).json()}
+    assert docs["stored"]["language"] == "fr"
+    assert docs["old"]["language"] == "es"  # most words, not first chapter
+    assert docs["unknown"]["language"] is None
+    assert {d["voice_id"] for d in docs.values()} == {"af_heart"}
+    assert _chapter_languages("old") == ["en", "es"]
+    assert _chapter_languages("stored") == ["es"]
+    assert _chapter_languages("unknown") == [None]
+
+    # Done once: a second run has nothing left to do.
+    assert await doc_language.backfill(db, config.get_docs_dir()) == 0
+
+
+async def test_backfill_v1_adds_chapter_languages_but_keeps_document_language(client):
+    db = client.app.state.db
+    await _add_doc(db, "v1")
+    await db.execute("UPDATE documents SET language = 'en-GB', language_version = 1 WHERE id = 'v1'")
+    await db.commit()
+    _write_text_json("v1", language="en-GB", chapters=(("One", ENGLISH), ("Uno", SPANISH * 3)))
+
+    assert await doc_language.backfill(db, config.get_docs_dir()) == 1
+    doc = (await client.get("/api/docs/v1")).json()
+    assert doc["language"] == "en-GB"  # from metadata originally: not re-guessed
+    assert _chapter_languages("v1") == ["en", "es"]
+
+
+async def test_backfill_leaves_a_text_json_rewritten_meanwhile(client, monkeypatch):
+    """A re-extraction that replaces text.json while the backfill works
+    wins: the backfill's copy is dropped, not written over it."""
+    import os
+
+    doc_dir = config.get_docs_dir() / "race"
+    _write_text_json("race")
+    real_replace = os.replace
+    path = doc_dir / "text.json"
+    original_stat = path.stat().st_mtime_ns
+
+    from textpipe import pipeline
+
+    real_detect = pipeline.detect_languages
+
+    def detect_then_reextract(*args, **kwargs):
+        out = real_detect(*args, **kwargs)
+        path.write_text(path.read_text().replace('"title": "T"', '"title": "New"'))
+        os.utime(path, ns=(original_stat + 10**9, original_stat + 10**9))
+        return out
+
+    monkeypatch.setattr(pipeline, "detect_languages", detect_then_reextract)
+    doc_language.backfill_text_json(doc_dir, None, has_row_language=True)
+    assert json.loads(path.read_text())["title"] == "New"
+    assert _chapter_languages("race") == ["absent"]
+    assert not any(p.name.endswith(".lang-tmp") for p in doc_dir.iterdir())
+    assert os.replace is real_replace
+
+
+DUTCH = (
+    "Het was laat in de herfst toen de vreemdeling voor het eerst in het dorp kwam. Niemand wist "
+    "waar hij vandaan kwam, en hij leek het ook aan niemand te willen vertellen. Hij huurde een "
+    "kamer boven de bakkerij en bracht de meeste dagen door met wandelen langs de rivier. "
+)
+
+
+async def test_backfill_v3_corrects_an_old_misreading_but_not_the_voice(client):
+    """The pre-v3 detector read Dutch as French; a book it labelled "fr"
+    (row and chapters) is relabelled "nl", and its voice stays."""
+    db = client.app.state.db
+    await _add_doc(db, "dutch", voice_id="ff_siwis")
+    await db.execute("UPDATE documents SET language = 'fr', language_version = 2 WHERE id = 'dutch'")
+    await db.commit()
+    _write_text_json("dutch", language="fr", chapters=(("Een", DUTCH), ("Twee", DUTCH)))
+    path = config.get_docs_dir() / "dutch" / "text.json"
+    data = json.loads(path.read_text())
+    for ch in data["chapters"]:
+        ch["language"] = "fr"  # what the old detector wrote per chapter
+    path.write_text(json.dumps(data))
+
+    assert await doc_language.backfill(db, config.get_docs_dir()) == 1
+    doc = (await client.get("/api/docs/dutch")).json()
+    assert doc["language"] == "nl"
+    assert doc["voice_id"] == "ff_siwis"
+    assert _chapter_languages("dutch") == ["nl", "nl"]
+
+
+async def test_backfill_v3_keeps_a_language_the_old_detector_also_knew(client):
+    """A metadata "en" on a mostly-Spanish book: both are languages the old
+    detector knew, so nothing says the stored one is wrong."""
+    db = client.app.state.db
+    await _add_doc(db, "meta")
+    await db.execute("UPDATE documents SET language = 'en', language_version = 2 WHERE id = 'meta'")
+    await db.commit()
+    _write_text_json("meta", language="en", chapters=(("Uno", SPANISH * 2),))
+
+    await doc_language.backfill(db, config.get_docs_dir())
+    assert (await client.get("/api/docs/meta")).json()["language"] == "en"
+    assert _chapter_languages("meta") == ["es"]
+
+
+# ---- preferred voice per language -------------------------------------------
+
+
+def test_pick_voice_uses_preferred_voice_for_the_language():
+    assert doc_language.pick_voice(VOICES, "es", "af_heart", "ef_dora") == "ef_dora"
+    # A blend is fine when the user chose it.
+    assert doc_language.pick_voice(VOICES, "es", "af_heart", "my_mix") == "my_mix"
+
+
+def test_pick_voice_ignores_a_stale_or_wrong_language_preference():
+    assert doc_language.pick_voice(VOICES, "es", "af_heart", "gone") == "em_alex"
+    assert doc_language.pick_voice(VOICES, "es", "af_heart", "pf_dora") == "em_alex"
+
+
+async def test_auto_pick_uses_settings_preference(client):
+    db = client.app.state.db
+    await db.execute(
+        "UPDATE settings SET preferred_voices_json = ? WHERE id = 1",
+        (json.dumps({"kokoro": {"es": "ef_dora"}}),),
+    )
+    await _add_doc(db, "d1")
+    assert await doc_language.auto_pick_voice(db, FakeEngines(), "d1", "es-MX") == "ef_dora"
+
+
+async def test_settings_preferred_voices_roundtrip_and_validation(client, monkeypatch):
+    monkeypatch.setattr(client.app.state.engines, "voices", FakeEngines().voices)
+    assert (await client.get("/api/settings")).json()["preferred_voices"] == {}
+
+    r = await client.put("/api/settings", json={"preferred_voices": {"kokoro": {"ES": "ef_dora", "pt-BR": "pf_dora"}}})
+    assert r.status_code == 200, r.text
+    assert r.json()["preferred_voices"] == {"kokoro": {"es": "ef_dora", "pt": "pf_dora"}}
+    assert (await client.get("/api/settings")).json()["preferred_voices"] == {"kokoro": {"es": "ef_dora", "pt": "pf_dora"}}
+
+    for bad in (
+        {"kokoro": {"es": "nope"}},  # unknown voice
+        {"kokoro": {"es": "af_heart"}},  # voice speaks another language
+        {"kokoro": {"!!": "ef_dora"}},  # not a language
+        {"nosuch": {"es": "ef_dora"}},  # unknown engine
+    ):
+        r = await client.put("/api/settings", json={"preferred_voices": bad})
+        assert r.status_code == 400, (bad, r.text)
+
+    # Other updates leave it alone; {} clears it.
+    await client.put("/api/settings", json={"default_speed": 1.2})
+    assert (await client.get("/api/settings")).json()["preferred_voices"]["kokoro"]["es"] == "ef_dora"
+    r = await client.put("/api/settings", json={"preferred_voices": {}})
+    assert r.json()["preferred_voices"] == {}
+
+
+# ---- end to end: real extraction --------------------------------------------
+
+
+def _spanish_epub(language: str | None) -> bytes:
+    """A minimal EPUB of Spanish prose; `language` goes in <dc:language>
+    (None = no tag, so textpipe has to detect it from the text)."""
+    import io
+    import zipfile
+
+    lang = f"<dc:language>{language}</dc:language>" if language else ""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr(zipfile.ZipInfo("mimetype"), "application/epub+zip", zipfile.ZIP_STORED)
+        zf.writestr(
+            "META-INF/container.xml",
+            '<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" '
+            'version="1.0"><rootfiles><rootfile full-path="OEBPS/content.opf" '
+            'media-type="application/oebps-package+xml"/></rootfiles></container>',
+        )
+        zf.writestr(
+            "OEBPS/content.opf",
+            '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0" '
+            'unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            f'<dc:title>Libro</dc:title><dc:identifier id="id">urn:x</dc:identifier>{lang}</metadata>'
+            '<manifest><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></manifest>'
+            '<spine><itemref idref="c1"/></spine></package>',
+        )
+        zf.writestr(
+            "OEBPS/c1.xhtml",
+            '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>Uno</title>'
+            f"</head><body><h1>Capítulo uno</h1><p>{SPANISH}</p><p>{SPANISH}</p></body></html>",
+        )
+    return buf.getvalue()
+
+
+async def _wait_ready(client, doc_id, timeout=60.0):
+    import asyncio
+    import time
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        doc = (await client.get(f"/api/docs/{doc_id}")).json()
+        if doc["status"] in ("ready", "failed") and doc["total_words"] is not None:
+            return doc
+        await asyncio.sleep(0.05)
+    raise TimeoutError(doc_id)
+
+
+async def test_upload_detects_language_and_picks_voice_once(client, monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(client.app.state.engines, "voices", FakeEngines().voices)
+    r = await client.post("/api/docs", files={"file": ("libro.epub", _spanish_epub(None), "application/epub+zip")})
+    assert r.status_code == 201, r.text
+    doc_id = r.json()["id"]
+    assert r.json()["voice_id"] == "af_heart"
+
+    doc = await _wait_ready(client, doc_id)
+    assert doc["status"] == "ready", doc
+    assert doc["language"] == "es"
+    assert doc["voice_id"] == "em_alex"
+
+    # Back to the default by hand, then re-extract: the voice stays.
+    # (`language` cleared so its return proves the re-extraction ran.)
+    db = client.app.state.db
+    await db.execute("UPDATE documents SET voice_id = 'af_heart', language = NULL WHERE id = ?", (doc_id,))
+    await db.commit()
+    assert (await client.post(f"/api/docs/{doc_id}/reextract")).status_code in (200, 202)
+    for _ in range(1200):
+        doc = (await client.get(f"/api/docs/{doc_id}")).json()
+        if doc["status"] == "ready" and doc["language"] is not None:
+            break
+        await asyncio.sleep(0.05)
+    assert doc["language"] == "es"
+    assert doc["voice_id"] == "af_heart"
+
+
+async def test_upload_uses_metadata_language(client, monkeypatch):
+    monkeypatch.setattr(client.app.state.engines, "voices", FakeEngines().voices)
+    r = await client.post("/api/docs", files={"file": ("l.epub", _spanish_epub("pt-BR"), "application/epub+zip")})
+    doc = await _wait_ready(client, r.json()["id"])
+    assert doc["language"] == "pt-BR"
+    assert doc["voice_id"] == "pf_dora"

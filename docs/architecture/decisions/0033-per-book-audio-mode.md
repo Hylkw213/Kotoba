@@ -57,3 +57,19 @@ queue become `full`, everything else `save`. `POST /api/docs/{id}/audio-mode
 - "Another book became the playing one" is the only live signal for leaving
   a stream book (there is no close event); a stream book left idle is purged
   by the next playback elsewhere, the hourly pass, or the next start.
+
+## Amendment (2026-12-06): changing a downloaded book's voice
+
+Audio is stored per `(engine, voice)`, so a downloaded book whose voice
+changes is no longer downloaded. `PATCH /api/docs/{id}/settings` with a new
+engine/voice on a `full` book now re-downloads it (`generation.revoice`):
+`prepared_at` is cleared and the book goes back in the queue (keeping its
+place if it was still there). The previous voice's audio stays until the
+new voice is complete; `handle_doc_complete` then deletes every other
+voice of that book (`audio_retention.prune_other_voices`). Switching back
+to a voice that is still complete finishes at once
+(`Scheduler.complete_if_finished`). A running export defers the deletion;
+the hourly pass (`prune_finished_downloads`) retries it, and also cleans up
+books whose voice was changed before this existed. A downloaded book
+therefore holds one voice, or two while switching. The desktop voice panel
+asks before switching a downloaded book.

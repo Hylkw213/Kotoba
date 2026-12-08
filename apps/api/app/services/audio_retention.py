@@ -162,6 +162,85 @@ async def delete_doc_audio(app: FastAPI, doc_id: str) -> None:
         audio_store._SIDECAR_FIELD_CACHE.clear()
 
 
+def _other_voice_dirs(audio_dir: Path, engine_id: str, voice_id: str) -> list[tuple[str, str]]:
+    """`(engine, voice)` dirs under `audio_dir` other than the given one."""
+    out: list[tuple[str, str]] = []
+    try:
+        engines = [e for e in os.scandir(audio_dir) if e.is_dir(follow_symlinks=False)]
+    except OSError:
+        return out
+    for eng in engines:
+        try:
+            voices = [v.name for v in os.scandir(eng.path) if v.is_dir(follow_symlinks=False)]
+        except OSError:
+            continue
+        out.extend((eng.name, v) for v in voices if (eng.name, v) != (engine_id, voice_id))
+    return out
+
+
+def _remove_voice_dirs(audio_dir: Path, pairs: list[tuple[str, str]]) -> None:
+    for eng, voice in pairs:
+        audio_store.remove_tree(audio_dir / eng / voice, True)
+        try:
+            (audio_dir / eng).rmdir()  # only succeeds once the engine dir is empty
+        except OSError:
+            pass
+
+
+async def prune_other_voices(app: FastAPI, doc_id: str) -> list[tuple[str, str]]:
+    """A downloaded book (`audio_mode = 'full'`) keeps audio in one voice
+    only: its current one. Deletes every other `(engine, voice)` it has
+    audio for (all speeds), e.g. the old voice once a re-download in a new
+    voice has finished. Left alone while an export runs (it may be reading
+    the old voice); the hourly pass retries. Returns what was deleted.
+    Never raises."""
+    db = app.state.db
+    try:
+        cur = await db.execute(
+            "SELECT engine_id, voice_id, audio_mode FROM documents WHERE id = ?", (doc_id,)
+        )
+        row = await cur.fetchone()
+        if row is None or row["audio_mode"] != "full" or not row["engine_id"] or not row["voice_id"]:
+            return []
+        if await _busy_reason(app, doc_id, allow_playing=True, allow_queued=True) is not None:
+            return []
+        engine_id, voice_id = row["engine_id"], row["voice_id"]
+        audio_dir = get_docs_dir() / doc_id / "audio"
+        pairs = await asyncio.to_thread(_other_voice_dirs, audio_dir, engine_id, voice_id)
+        await db.execute(
+            "DELETE FROM chunk_audio WHERE doc_id = ? AND NOT (engine_id = ? AND voice_id = ?)",
+            (doc_id, engine_id, voice_id),
+        )
+        await db.commit()
+        if not pairs:
+            return []
+        await asyncio.to_thread(_remove_voice_dirs, audio_dir, pairs)
+        with audio_store._SIDECAR_FIELD_LOCK:
+            audio_store._SIDECAR_FIELD_CACHE.clear()
+        _log.info("removed %d other voice(s) of downloaded book %r", len(pairs), doc_id)
+        await notify_storage_changed(app, "voice-replaced", doc_id)
+        return pairs
+    except Exception:  # noqa: BLE001
+        _log.warning("pruning other voices of %r failed", doc_id, exc_info=True)
+        return []
+
+
+async def prune_finished_downloads(app: FastAPI) -> int:
+    """Hourly: `prune_other_voices` for every downloaded book whose current
+    voice is complete (left the queue with `prepared_at` set). Catches a
+    prune skipped for a running export, and books whose voice was changed
+    before re-downloading existed. Returns how many books lost a voice."""
+    cur = await app.state.db.execute(
+        "SELECT id FROM documents WHERE audio_mode = 'full' AND queue_position IS NULL "
+        "AND prepared_at IS NOT NULL AND deleted_at IS NULL"
+    )
+    n = 0
+    for row in await cur.fetchall():
+        if await prune_other_voices(app, row["id"]):
+            n += 1
+    return n
+
+
 async def purge_stream_docs(app: FastAPI, *, except_doc_id: str | None = None) -> list[str]:
     """Per-book 'stream' audio mode (ADR 0033): deletes the synthesized
     audio (every engine/voice/speed) of each 'stream' document that is not
@@ -270,6 +349,7 @@ async def cleanup_loop(app: FastAPI) -> None:
     while True:
         try:
             await purge_stream_docs(app)
+            await prune_finished_downloads(app)
             result = await cleanup_expired(app)
             if result.deleted or result.errors:
                 _log.info(

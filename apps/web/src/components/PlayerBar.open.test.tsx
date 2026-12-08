@@ -23,7 +23,7 @@ const player = {
   getBufferedChunkIds: () => [] as string[],
   retryFailed: vi.fn(),
 };
-vi.mock("../player/PlayerContext", () => ({ usePlayer: () => player }));
+vi.mock("../player/PlayerContext", () => ({ usePlayer: () => player, usePlayerOptional: () => player }));
 
 describe("PlayerBar onOpenReader", () => {
   let root: Root;
@@ -111,6 +111,47 @@ describe("PlayerBar onOpenReader", () => {
     const toggle = container.querySelector<HTMLButtonElement>(".player-bar-toggle")!;
     expect(toggle.querySelector(".pb-spinner")).not.toBeNull();
     expect(toggle.getAttribute("aria-busy")).toBe("true");
+  });
+
+  it("flags a book whose language its voice doesn't speak, and opens the voice picker", () => {
+    useReaderStore.setState({
+      currentDoc: {
+        id: "d1", title: "Libro", has_cover: false, speed: 1, total_words: 100, status: "ready",
+        engine_id: "kokoro", voice_id: "af_heart", language: "es",
+      } as never,
+      engines: [
+        {
+          id: "kokoro", display_name: "Kokoro", availability: "ready",
+          voices: [
+            { id: "af_heart", name: "Heart", language: "en-US", language_label: "American English" },
+            { id: "ef_dora", name: "Dora", language: "es", language_label: "Spanish" },
+          ],
+        },
+      ] as never,
+    });
+    act(() => root.render(<PlayerBar />));
+    const status = container.querySelector(".player-bar-status")!;
+    expect(status.textContent).toContain("Book is in Spanish");
+    act(() => status.querySelector<HTMLButtonElement>("button")!.click());
+    expect(container.querySelector(".voice-picker-language-note")).not.toBeNull();
+
+    // Matching voice: no line.
+    act(() => useReaderStore.setState({ currentDoc: { ...useReaderStore.getState().currentDoc!, voice_id: "ef_dora" } }));
+    expect(container.querySelector(".player-bar-status")).toBeNull();
+
+    // A Dutch book: no engine has a Dutch voice. Say it isn't supported,
+    // with no button (nothing to switch to).
+    act(() =>
+      useReaderStore.setState({
+        currentDoc: { ...useReaderStore.getState().currentDoc!, voice_id: "af_heart", language: "nl" } as never,
+      }),
+    );
+    const unsupported = container.querySelector(".player-bar-status")!;
+    expect(unsupported.textContent).toBe("Dutch isn't supported yet");
+    expect(unsupported.getAttribute("title")).toBe(
+      "No voice speaks Dutch yet, so this book is read with American English pronunciation",
+    );
+    expect(unsupported.querySelector("button")).toBeNull();
   });
 
   it("shows a Retry button in the status line when the current chunk failed", () => {

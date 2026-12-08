@@ -256,6 +256,37 @@ def _assign_chapters(drafts: list[DraftBlock], seeds: list[ChapterSeed]) -> None
         db.chapter_index = current
 
 
+def detect_languages(
+    chapters: list[Chapter], blocks: list[Block], opts: PipelineOptions, metadata_language: str | None
+) -> str | None:
+    """Sets each chapter's `language` from its own spoken text and returns
+    the document's: the file's metadata tag when it has a usable one, else
+    the language with the most text across the chapters (a bilingual book
+    is labelled by its main language, not by whichever comes first), else
+    a guess over the whole text (every chapter too short to tell)."""
+    spoken: dict[str, list[str]] = {}
+    for block in blocks:
+        if not _should_skip_chunks(block.kind, opts):
+            spoken.setdefault(block.chapter_id, []).append(block.text)
+
+    size_by_language: dict[str, int] = {}
+    for ch in chapters:
+        text = "\n\n".join(spoken.get(ch.id, []))
+        ch.language = detect_language(text) if text else None
+        if ch.language:
+            # Weighted by characters, not words: Japanese/Chinese have no
+            # spaces, so a word count would make their chapters weigh nothing.
+            size_by_language[ch.language] = size_by_language.get(ch.language, 0) + len(text)
+
+    language = normalize_language_tag(metadata_language) if metadata_language else None
+    if language:
+        return language
+    if size_by_language:
+        return max(size_by_language.items(), key=lambda kv: kv[1])[0]
+    all_text = "\n\n".join(t for parts in spoken.values() for t in parts)
+    return detect_language(all_text) if all_text else None
+
+
 def _should_skip_chunks(kind: str, opts: PipelineOptions) -> bool:
     if kind == "image":
         return True  # never gated by a skip_* toggle -- always silent
@@ -401,20 +432,7 @@ def run(
 
     document_text_str = "\n\n".join(doc_text_parts)
 
-    # Detect or normalize language: prefer metadata, fallback to detection
-    detected_language = None
-    raw_language = (raw.metadata or {}).get("language")
-    if raw_language:
-        detected_language = normalize_language_tag(raw_language)
-    if not detected_language:
-        # Detect from content: use text from non-skippable blocks
-        content_parts = []
-        for block in blocks:
-            if not _should_skip_chunks(block.kind, opts):
-                content_parts.append(block.text)
-        if content_parts:
-            content_text = "\n\n".join(content_parts)
-            detected_language = detect_language(content_text)
+    detected_language = detect_languages(chapters, blocks, opts, (raw.metadata or {}).get("language"))
 
     document_text = DocumentText(
         title=title,

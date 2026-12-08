@@ -56,6 +56,10 @@ class Chapter(BaseModel):
     level: int = 1
     start_page: int
     block_ids: list[str] = Field(default_factory=list)
+    # The chapter's own language (`textpipe.language.detect_language` over
+    # its spoken text), None when it is too short or ambiguous to tell. Can
+    # differ from `DocumentText.language` in a bilingual book.
+    language: str | None = None
 
 
 class Sentence(BaseModel):

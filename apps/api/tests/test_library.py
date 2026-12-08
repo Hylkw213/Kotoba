@@ -235,7 +235,7 @@ def test_resolve_book_path_rejects_empty_id(library_root):
 # ---- fake extraction (sync tests don't need the real pipeline) -----------
 
 
-async def _fake_run_extraction(*, db, bus, doc_id, doc_dir, source_file_path, opts_dict):
+async def _fake_run_extraction(*, db, bus, doc_id, doc_dir, source_file_path, opts_dict, engines=None):
     doc_dir.mkdir(parents=True, exist_ok=True)
     title = opts_dict.get("fallback_title") or "Untitled"
     (doc_dir / "text.json").write_text(

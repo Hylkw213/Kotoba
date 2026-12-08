@@ -2,20 +2,32 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Engine } from "../api/types";
-import { EngineVoicePicker, groupVoicesByLanguage, orderLanguageLabels } from "./EngineVoicePicker";
+import { EngineVoicePicker, groupVoicesByLanguage, listedVoices, matchesQuery, orderLanguageLabels } from "./EngineVoicePicker";
 
 // `vi.hoisted` so `state` is initialized before the (hoisted) `vi.mock`
 // factory below runs, and mutable so individual tests/describe blocks can
 // swap in a different `engines`/`currentDoc` fixture without re-mocking.
+type Doc = {
+  engine_id: string;
+  voice_id: string;
+  language?: string | null;
+  audio_mode?: "stream" | "save" | "full";
+  prepared_at?: string | null;
+};
 const state = vi.hoisted(() => ({
   engines: [] as Engine[],
-  currentDoc: null as { engine_id: string; voice_id: string } | null,
+  currentDoc: null as Doc | null,
+  loadEngines: vi.fn(),
 }));
 
 vi.mock("../store/reader", () => ({
-  useReaderStore: (
-    selector: (s: { engines: Engine[]; currentDoc: { engine_id: string; voice_id: string } | null }) => unknown,
-  ) => selector(state),
+  useReaderStore: (selector: (s: typeof state) => unknown) => selector(state),
+}));
+
+const apiMock = vi.hoisted(() => ({ installVoice: vi.fn() }));
+vi.mock("../api/client", () => ({
+  enginePreviewUrl: (e: string, v: string) => `/preview/${e}/${v}`,
+  installVoice: apiMock.installVoice,
 }));
 // Mutable (like `state` above) so the "no PlayerProvider ancestor" test
 // below can swap in `null` -- mirrors what `usePlayerOptional()` actually
@@ -105,11 +117,6 @@ describe("EngineVoicePicker unmount cleanup", () => {
       root.render(<EngineVoicePicker onClose={() => {}} />);
     });
 
-    // Expand the engine card, then click the voice's preview button.
-    const expandButton = container.querySelector(".engine-card-header") as HTMLButtonElement;
-    await act(async () => {
-      expandButton.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-    });
     const previewButton = container.querySelector(".voice-row-preview") as HTMLButtonElement;
     expect(previewButton).toBeTruthy();
     await act(async () => {
@@ -198,7 +205,28 @@ describe("orderLanguageLabels", () => {
   });
 });
 
-describe("EngineVoicePicker language sections", () => {
+function click(el: Element | null | undefined): Promise<void> {
+  return act(async () => {
+    (el as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    await Promise.resolve();
+  });
+}
+
+function names(container: HTMLElement): string[] {
+  return Array.from(container.querySelectorAll(".voice-row-name")).map((n) => n.textContent ?? "");
+}
+
+function chips(container: HTMLElement): string[] {
+  return Array.from(container.querySelectorAll(".voice-picker-chip")).map(
+    (c) => c.firstChild?.textContent ?? "",
+  );
+}
+
+function pressedChip(container: HTMLElement): string | null {
+  return container.querySelector('.voice-picker-chip[aria-pressed="true"]')?.firstChild?.textContent ?? null;
+}
+
+describe("EngineVoicePicker language chips", () => {
   let root: Root;
   let container: HTMLDivElement;
 
@@ -214,61 +242,93 @@ describe("EngineVoicePicker language sections", () => {
     document.body.removeAttribute("data-modal-open");
   });
 
-  it("groups a multi-language engine's voices into sections, expanding only the current voice's language", async () => {
+  it("shows one chip per language, the current voice's first and selected, and its voices only", async () => {
     state.engines = [multiLangEngine()];
     state.currentDoc = { engine_id: "kokoro", voice_id: "bf_alice" };
 
     await act(async () => {
       root.render(<EngineVoicePicker onClose={() => {}} />);
     });
-    // The engine card starts expanded already — it's the current
-    // document's engine (see `expandedId`'s initial state).
 
-    const headers = Array.from(container.querySelectorAll(".voice-language-header"));
-    const labels = headers.map((h) => h.querySelector(".voice-language-name")?.textContent);
-    // Current voice's language (British English) sorts first, then the
-    // American-then-alphabetical rule for the rest.
-    expect(labels).toEqual(["British English", "American English", "Spanish"]);
-
-    const counts = headers.map((h) => h.querySelector(".voice-language-count")?.textContent);
-    expect(counts).toEqual(["1 voice", "2 voices", "1 voice"]);
-
-    // Only the British English section (containing bf_alice, the current
-    // voice) is expanded by default.
-    expect(container.querySelectorAll(".voice-language-voices").length).toBe(1);
-    const openNames = Array.from(container.querySelectorAll(".voice-language-voices .voice-row-name")).map(
-      (n) => n.textContent,
-    );
-    expect(openNames).toEqual(["Alice"]);
+    expect(chips(container)).toEqual(["British English", "American English", "Spanish"]);
+    expect(pressedChip(container)).toBe("British English");
+    expect(names(container)).toEqual(["Alice"]);
     expect(container.querySelector(".voice-row.selected .voice-row-name")?.textContent).toBe("Alice");
 
-    // Clicking a different section's header expands it (accordion: only
-    // one section open at a time).
-    const americanHeader = headers.find(
-      (h) => h.querySelector(".voice-language-name")?.textContent === "American English",
-    ) as HTMLButtonElement;
-    await act(async () => {
-      americanHeader.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-    });
-    expect(container.querySelectorAll(".voice-language-voices").length).toBe(1);
-    const openNamesAfter = Array.from(container.querySelectorAll(".voice-language-voices .voice-row-name")).map(
-      (n) => n.textContent,
-    );
-    expect(openNamesAfter).toEqual(["Heart", "Bella"]);
+    await click(Array.from(container.querySelectorAll(".voice-picker-chip"))[1]);
+    expect(pressedChip(container)).toBe("American English");
+    expect(names(container)).toEqual(["Heart", "Bella"]);
   });
 
-  it("renders a single-language engine's voices flat, with no language section headers", async () => {
+  it("lists a single-language engine's voices with no chips", async () => {
     state.engines = [testEngine()];
     state.currentDoc = { engine_id: "kokoro", voice_id: "af_heart" };
 
     await act(async () => {
       root.render(<EngineVoicePicker onClose={() => {}} />);
     });
-    // The engine card starts expanded already — it's the current
-    // document's engine (see `expandedId`'s initial state).
 
-    expect(container.querySelectorAll(".voice-language-header").length).toBe(0);
-    expect(container.querySelector(".voice-row-name")?.textContent).toBe("Heart");
+    expect(container.querySelectorAll(".voice-picker-chip").length).toBe(0);
+    expect(names(container)).toEqual(["Heart"]);
+  });
+
+  it("puts a Spanish book's language first and selected, with a note, when its voice is English", async () => {
+    state.engines = [multiLangEngine()];
+    state.currentDoc = { engine_id: "kokoro", voice_id: "af_heart", language: "es" };
+
+    await act(async () => {
+      root.render(<EngineVoicePicker onClose={() => {}} />);
+    });
+
+    expect(container.querySelector(".voice-picker-language-note")?.textContent).toBe(
+      "This book is in Spanish, but the current voice speaks American English.",
+    );
+    expect(chips(container)).toEqual(["Spanish", "American English", "British English"]);
+    expect(pressedChip(container)).toBe("Spanish");
+    expect(names(container)).toEqual(["Dora"]);
+  });
+
+  it("says to download one when no voice of the book's language is installed", async () => {
+    const engine = { ...multiLangEngine(), supports_voice_management: true };
+    engine.voices = engine.voices.map((v) => (v.id === "ef_dora" ? { ...v, installed: false } : v));
+    state.engines = [engine];
+    state.currentDoc = { engine_id: "kokoro", voice_id: "af_heart", language: "es" };
+
+    await act(async () => {
+      root.render(<EngineVoicePicker onClose={() => {}} />);
+    });
+
+    expect(container.querySelector(".voice-picker-language-note")?.textContent).toContain(
+      "No Spanish voice is installed yet: download one below.",
+    );
+    // ...and it is right there, with its Download button.
+    expect(pressedChip(container)).toBe("Spanish");
+    expect(container.querySelector('[aria-label="Download Dora"]')).toBeTruthy();
+  });
+
+  it("says plainly when no voice speaks the book's language at all", async () => {
+    state.engines = [multiLangEngine()];
+    state.currentDoc = { engine_id: "kokoro", voice_id: "af_heart", language: "nl" };
+
+    await act(async () => {
+      root.render(<EngineVoicePicker onClose={() => {}} />);
+    });
+
+    expect(container.querySelector(".voice-picker-language-note")?.textContent).toBe(
+      "This book is in Dutch, but the current voice speaks American English. " +
+        "No voice speaks Dutch yet, so it is read with American English pronunciation.",
+    );
+  });
+
+  it("shows no note when the voice already speaks the book's language (any variant)", async () => {
+    state.engines = [multiLangEngine()];
+    state.currentDoc = { engine_id: "kokoro", voice_id: "bf_alice", language: "en-US" };
+
+    await act(async () => {
+      root.render(<EngineVoicePicker onClose={() => {}} />);
+    });
+
+    expect(container.querySelector(".voice-picker-language-note")).toBeNull();
   });
 });
 
@@ -330,9 +390,7 @@ describe("EngineVoicePicker onSelect/selected (choose-default mode)", () => {
       );
     });
 
-    // The engine card starts expanded (current engine) and the voice is
-    // marked current even though `currentDoc` is null.
-    expect(container.querySelector(".engine-card-current-badge")).toBeTruthy();
+    // The voice is marked current even though `currentDoc` is null.
     expect(container.querySelector(".voice-row.selected .voice-row-name")?.textContent).toBe("Heart");
 
     const selectButton = container.querySelector(".voice-row-select") as HTMLButtonElement;
@@ -346,24 +404,29 @@ describe("EngineVoicePicker onSelect/selected (choose-default mode)", () => {
   });
 });
 
-describe("EngineVoicePicker installed filtering", () => {
+describe("EngineVoicePicker downloads, search and downloaded books", () => {
   let root: Root;
   let container: HTMLDivElement;
 
+  function managed(): Engine {
+    return {
+      ...testEngine(),
+      supports_voice_management: true,
+      voices: [
+        { id: "af_heart", name: "Heart", installed: true },
+        { id: "af_bella", name: "Bella", installed: false },
+        { id: "af_sky", name: "Sky", installed: true },
+        { id: "af_blend_1", name: "Mix", installed: true, blend: [{ voice: "af_heart", weight: 1 }] },
+      ],
+    };
+  }
+
   beforeEach(() => {
-    state.engines = [
-      {
-        ...testEngine(),
-        supports_voice_management: true,
-        voices: [
-          { id: "af_heart", name: "Heart", installed: true },
-          { id: "af_bella", name: "Bella", installed: false },
-          { id: "af_sky", name: "Sky", installed: false },
-          { id: "af_blend_1", name: "Mix", installed: true, blend: [{ voice: "af_heart", weight: 1 }] },
-        ],
-      },
-    ];
-    state.currentDoc = { engine_id: "kokoro", voice_id: "af_heart" };
+    state.engines = [managed()];
+    state.currentDoc = { engine_id: "kokoro", voice_id: "af_heart", audio_mode: "save" };
+    playerState.player = { setEngineVoice: vi.fn().mockResolvedValue(undefined) };
+    apiMock.installVoice.mockReset().mockResolvedValue({});
+    state.loadEngines.mockReset().mockResolvedValue(undefined);
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -372,36 +435,133 @@ describe("EngineVoicePicker installed filtering", () => {
   afterEach(() => {
     root.unmount();
     container.remove();
+    document.body.removeAttribute("data-modal-open");
   });
 
-  async function open(): Promise<string[]> {
+  async function open(onClose = () => {}): Promise<void> {
     await act(async () => {
-      root.render(<EngineVoicePicker onClose={() => {}} />);
+      root.render(<EngineVoicePicker onClose={onClose} />);
     });
-    const header = container.querySelector(".engine-card-header") as HTMLButtonElement;
-    if (header.getAttribute("aria-expanded") !== "true") {
-      await act(async () => {
-        header.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-      });
-    }
-    return Array.from(container.querySelectorAll(".voice-row-name")).map((n) => n.textContent ?? "");
   }
 
-  it("lists only installed voices and blends", async () => {
-    expect(await open()).toEqual(["Heart", "Mix"]);
+  it("lists not-downloaded voices after the downloaded ones, with a Download button, blends in their own chip", async () => {
+    await open();
+    expect(chips(container)).toEqual(["English", "Blends"]);
+    expect(names(container)).toEqual(["Heart", "Sky", "Bella"]);
+    expect(container.querySelectorAll(".voice-row-download").length).toBe(1);
+    expect(container.querySelector(".voice-row.not-installed .voice-row-name")?.textContent).toBe("Bella");
+    await click(Array.from(container.querySelectorAll(".voice-picker-chip"))[1]);
+    expect(names(container)).toEqual(["Mix"]);
   });
 
-  it("keeps the selected voice visible even when not installed", async () => {
-    state.currentDoc = { engine_id: "kokoro", voice_id: "af_sky" };
-    expect(await open()).toEqual(["Heart", "Sky", "Mix"]);
-  });
-
-  it("offers Manage voices… only when the engine supports management", async () => {
+  it("hides not-downloaded voices when the engine can't download them", async () => {
+    state.engines = [{ ...managed(), supports_voice_management: false }];
     await open();
-    expect(container.textContent).toContain("Manage voices…");
-    await act(async () => root.render(<div />));
-    state.engines = [{ ...state.engines[0], supports_voice_management: false }];
-    await open();
+    expect(names(container)).toEqual(["Heart", "Sky"]);
     expect(container.textContent).not.toContain("Manage voices…");
+  });
+
+  it("downloads a voice and then switches the book to it", async () => {
+    const onClose = vi.fn();
+    await open(onClose);
+    await click(container.querySelector('[aria-label="Download Bella"]'));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(apiMock.installVoice).toHaveBeenCalledWith("kokoro", "af_bella");
+    expect(state.loadEngines).toHaveBeenCalled();
+    expect(playerState.player!.setEngineVoice).toHaveBeenCalledWith("kokoro", "af_bella");
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("shows a failed download inline and does not switch", async () => {
+    apiMock.installVoice.mockRejectedValue(new Error("no network"));
+    await open();
+    await click(container.querySelector('[aria-label="Download Bella"]'));
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("no network");
+    expect(playerState.player!.setEngineVoice).not.toHaveBeenCalled();
+  });
+
+  it("searches every language at once", async () => {
+    state.engines = [
+      {
+        ...multiLangEngine(),
+        voices: [
+          ...multiLangEngine().voices,
+          { id: "am_adam", name: "Adam", language: "en-US", language_label: "American English" },
+          { id: "am_eric", name: "Eric", language: "en-US", language_label: "American English" },
+          { id: "bm_dan", name: "Daniel", language: "en-GB", language_label: "British English" },
+        ],
+      },
+    ];
+    await open();
+    const search = container.querySelector(".voice-picker-search") as HTMLInputElement;
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      set.call(search, "da");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(container.querySelectorAll(".voice-picker-chip").length).toBe(0);
+    expect(names(container)).toEqual(["Adam", "Daniel"]);
+    expect(Array.from(container.querySelectorAll(".voice-picker-section-name")).map((n) => n.textContent)).toEqual([
+      "American English",
+      "British English",
+    ]);
+  });
+
+  it("asks before switching a downloaded book, and switches only on confirm", async () => {
+    state.currentDoc = { engine_id: "kokoro", voice_id: "af_heart", audio_mode: "full", prepared_at: "then" };
+    const onClose = vi.fn();
+    await open(onClose);
+    await click(Array.from(container.querySelectorAll(".voice-row-select")).find((b) => b.textContent?.includes("Sky")));
+    expect(playerState.player!.setEngineVoice).not.toHaveBeenCalled();
+    const box = container.querySelector(".voice-picker-confirm");
+    expect(box?.textContent).toContain("This book is downloaded in Heart. Switching downloads it again in Sky");
+    expect(box?.textContent).toContain("the Heart audio is removed once that's complete");
+
+    await click(Array.from(box!.querySelectorAll("button")).find((b) => b.textContent === "Cancel"));
+    expect(container.querySelector(".voice-picker-confirm")).toBeNull();
+    expect(playerState.player!.setEngineVoice).not.toHaveBeenCalled();
+
+    await click(Array.from(container.querySelectorAll(".voice-row-select")).find((b) => b.textContent?.includes("Sky")));
+    await click(container.querySelector(".voice-picker-confirm .settings-save"));
+    expect(playerState.player!.setEngineVoice).toHaveBeenCalledWith("kokoro", "af_sky");
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("says 'being downloaded' while the download is still running", async () => {
+    state.currentDoc = { engine_id: "kokoro", voice_id: "af_heart", audio_mode: "full", prepared_at: null };
+    await open();
+    await click(Array.from(container.querySelectorAll(".voice-row-select")).find((b) => b.textContent?.includes("Sky")));
+    expect(container.querySelector(".voice-picker-confirm")?.textContent).toContain("This book is being downloaded in Heart");
+  });
+
+  it("never asks in choose-default mode, even with a downloaded book open", async () => {
+    state.currentDoc = { engine_id: "kokoro", voice_id: "af_heart", audio_mode: "full", prepared_at: "then" };
+    const onSelect = vi.fn();
+    await act(async () => {
+      root.render(
+        <EngineVoicePicker onClose={() => {}} onSelect={onSelect} selected={{ engineId: "kokoro", voiceId: "af_heart" }} />,
+      );
+    });
+    await click(Array.from(container.querySelectorAll(".voice-row-select")).find((b) => b.textContent?.includes("Sky")));
+    expect(container.querySelector(".voice-picker-confirm")).toBeNull();
+    expect(onSelect).toHaveBeenCalledWith("kokoro", "af_sky");
+  });
+});
+
+describe("listedVoices / matchesQuery", () => {
+  it("keeps the current voice even when the engine can't download and it isn't installed", () => {
+    const e = { ...testEngine(), voices: [{ id: "a", name: "A" }, { id: "b", name: "B", installed: false }] };
+    expect(listedVoices(e, "b").map((v) => v.id)).toEqual(["a", "b"]);
+    expect(listedVoices(e, "a").map((v) => v.id)).toEqual(["a"]);
+  });
+
+  it("matches name, description and language label, case-insensitively", () => {
+    const v = { id: "bf_alice", name: "Alice", description: "warm", language_label: "British English" };
+    expect(matchesQuery(v, "ALI")).toBe(true);
+    expect(matchesQuery(v, "warm")).toBe(true);
+    expect(matchesQuery(v, "british")).toBe(true);
+    expect(matchesQuery(v, "spanish")).toBe(false);
   });
 });

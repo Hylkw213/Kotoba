@@ -18,7 +18,7 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 36
+SCHEMA_VERSION = 38
 
 
 # Same statements as the bookmarks block in schema.sql (kept here so a
@@ -593,6 +593,30 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
         if "opus_bitrate_kbps" not in {r[1] for r in await cur.fetchall()}:
             await conn.execute("ALTER TABLE settings ADD COLUMN opus_bitrate_kbps INTEGER NOT NULL DEFAULT 24")
         await conn.execute("PRAGMA user_version = 36")
+        await conn.commit()
+
+    if version < 37:
+        # `documents.language` / `language_version` (app/services/
+        # doc_language.py). NULL for existing rows; the lifespan's language
+        # backfill fills them from each document's text.json.
+        cur = await conn.execute("PRAGMA table_info(documents)")
+        doc_cols = {r[1] for r in await cur.fetchall()}
+        if "language" not in doc_cols:
+            await conn.execute("ALTER TABLE documents ADD COLUMN language TEXT")
+        if "language_version" not in doc_cols:
+            await conn.execute("ALTER TABLE documents ADD COLUMN language_version INTEGER")
+        await conn.execute("PRAGMA user_version = 37")
+        await conn.commit()
+
+    if version < 38:
+        # `settings.preferred_voices_json`: preferred voice per book
+        # language (app/services/doc_language.py). Empty = automatic.
+        cur = await conn.execute("PRAGMA table_info(settings)")
+        if "preferred_voices_json" not in {r[1] for r in await cur.fetchall()}:
+            await conn.execute(
+                "ALTER TABLE settings ADD COLUMN preferred_voices_json TEXT NOT NULL DEFAULT '{}'"
+            )
+        await conn.execute("PRAGMA user_version = 38")
         await conn.commit()
 
     # Future migrations: `if version < 21: ... ALTER TABLE ...`

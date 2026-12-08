@@ -20,12 +20,14 @@ ignored like any unknown field.)
 
 from __future__ import annotations
 
+import json
+
 import aiosqlite
 from fastapi import APIRouter, HTTPException, Request
 
 from app import config
 from app.models import Settings, SettingsUpdate
-from app.services import audio_store, generation, library_scan
+from app.services import audio_store, doc_language, generation, library_scan
 from app.services.events import GLOBAL_TOPIC
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
@@ -54,7 +56,47 @@ def _row_to_settings(row: aiosqlite.Row) -> Settings:
         parallel_prepare=row["parallel_prepare"],
         learn_pool_size=bool(row["learn_pool_size"]),
         opus_bitrate_kbps=row["opus_bitrate_kbps"],
+        preferred_voices=_load_preferred_voices(row["preferred_voices_json"]),
     )
+
+
+def _load_preferred_voices(raw: str | None) -> dict[str, dict[str, str]]:
+    try:
+        data = json.loads(raw or "{}")
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+async def _validate_preferred_voices(
+    engines_mgr, preferred: dict[str, dict[str, str]]
+) -> dict[str, dict[str, str]]:
+    """Normalizes language keys to their primary subtag and checks each
+    voice exists on its engine and speaks that language (skipped for an
+    engine that can't be asked right now, like the default-voice check)."""
+    out: dict[str, dict[str, str]] = {}
+    for engine_id, by_language in preferred.items():
+        if engine_id not in engines_mgr.configs:
+            raise HTTPException(400, f"unknown engine {engine_id!r}")
+        try:
+            voices = {v["id"]: v for v in await engines_mgr.voices(engine_id)}
+        except KeyError:
+            raise HTTPException(400, f"unknown engine {engine_id!r}") from None
+        clean: dict[str, str] = {}
+        for language, voice_id in by_language.items():
+            key = doc_language.primary(language)
+            if not key or not key.isalpha() or len(key) > 3:
+                raise HTTPException(400, f"invalid language {language!r}")
+            if voices:
+                voice = voices.get(voice_id)
+                if voice is None:
+                    raise HTTPException(400, f"unknown voice {voice_id!r} for engine {engine_id!r}")
+                if not doc_language.same_language(voice.get("language", "en-US"), key):
+                    raise HTTPException(400, f"voice {voice_id!r} does not speak {key!r}")
+            clean[key] = voice_id
+        if clean:
+            out[engine_id] = clean
+    return out
 
 
 async def _fetch_row(db: aiosqlite.Connection) -> aiosqlite.Row:
@@ -136,6 +178,11 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         # (422 outside it); quantized to 0.05 here -- same rounding
         # `update_document_settings` applies to a document's own speed.
         fields["default_speed"] = round(update.default_speed * 20) / 20
+
+    if update.preferred_voices is not None:
+        fields["preferred_voices_json"] = json.dumps(
+            await _validate_preferred_voices(engines_mgr, update.preferred_voices)
+        )
 
     if "parallel_prepare" in update.model_fields_set:
         # null clears the limit (automatic); a number sets it.

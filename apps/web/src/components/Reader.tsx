@@ -20,6 +20,7 @@ import { useAudioStore } from "../store/audio";
 import { chapterLengthsS, formatChapterLength } from "./chapterLengths";
 import { docCoverUrl } from "../api/client";
 import { type ListenMode } from "../lib/listenMode";
+import { languageName, otherChapterLanguage, primaryLanguage } from "../lib/language";
 import { AudioModeButton, AudioModeCaption, useAudioModeToggle, type AudioModeToggle } from "./AudioModeButton";
 
 function ListenModeTabs({ mode, onChange }: { mode: ListenMode; onChange: (mode: ListenMode) => void }) {
@@ -167,7 +168,7 @@ function ChaptersMenu({
   chapters,
   activeChapterId,
 }: {
-  chapters: Array<{ id: string; title: string }>;
+  chapters: Array<{ id: string; title: string; language?: string | null }>;
   activeChapterId: string | undefined;
 }) {
   const player = usePlayer();
@@ -245,6 +246,7 @@ function ChaptersMenu({
             const ids = text?.chapters.find((c) => c.id === ch.id)?.block_ids ?? [];
             const skipped = ids.length > 0 && ids.every((id) => player.isBlockSkipped(id));
             const current = ch.id === activeChapterId;
+            const otherLanguage = otherChapterLanguage(ch.language, doc?.language);
             return (
               <button
                 key={ch.id}
@@ -257,9 +259,14 @@ function ChaptersMenu({
                   setOpen(false);
                   triggerRef.current?.focus();
                 }}
-                title={ch.title}
+                title={otherLanguage ? `${ch.title} (${languageName(otherLanguage)})` : ch.title}
               >
                 <span className="chapters-menu-item-title">{ch.title}</span>
+                {otherLanguage && (
+                  <span className="chapters-menu-language" aria-label={`in ${languageName(otherLanguage)}`}>
+                    {primaryLanguage(otherLanguage)}
+                  </span>
+                )}
                 {lengthS != null && <span className="chapters-menu-length">{formatChapterLength(lengthS)}</span>}
               </button>
             );

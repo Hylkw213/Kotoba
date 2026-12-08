@@ -437,13 +437,34 @@ async def handle_doc_complete(app: FastAPI, doc_id: str) -> None:
     panel then shows it as done via `audio_store.synthesis_summary`
     (through the normal library-card/reader progress bar), not via this
     queue at all."""
+    from app.services import audio_retention
+
     await dequeue(app, doc_id, keep_mode=True)
     await app.state.db.execute(
         "UPDATE documents SET prepared_at = ? WHERE id = ?",
         (datetime.datetime.now(datetime.timezone.utc).isoformat(), doc_id),
     )
     await app.state.db.commit()
+    # A re-download in a new voice (`revoice`) is done: drop the old one.
+    await audio_retention.prune_other_voices(app, doc_id)
     await refresh_and_publish(app)
+
+
+async def revoice(app: FastAPI, doc_id: str) -> None:
+    """A downloaded book (`audio_mode = 'full'`) got a new engine/voice
+    (`PATCH .../settings`): download it again in that voice. It goes back
+    in the queue (keeping its place if it was still there) and stops
+    counting as prepared. The previous voice's audio stays, so switching
+    back is instant, until the new voice is complete: `handle_doc_complete`
+    then deletes it (`audio_retention.prune_other_voices`). If the new voice
+    is already complete (switched back), that happens right away."""
+    db: aiosqlite.Connection = app.state.db
+    await db.execute("UPDATE documents SET prepared_at = NULL WHERE id = ?", (doc_id,))
+    await db.commit()
+    await enqueue(app, doc_id)
+    if not await app.state.scheduler.complete_if_finished(doc_id):
+        await refresh_and_publish(app)
+    app.state.scheduler.wake_all_engines()
 
 
 async def retry_failed(app: FastAPI, doc_id: str) -> int:

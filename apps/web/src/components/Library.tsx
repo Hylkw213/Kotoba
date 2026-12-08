@@ -4,6 +4,7 @@ import { useReaderStore } from "../store/reader";
 import * as api from "../api/client";
 import type { Document, Engine, GenerationItem, GenerationState, SynthesisProgress } from "../api/types";
 import { formatRelativeDate } from "../lib/relativeDate";
+import { languageName } from "../lib/language";
 import { CoverThumb } from "./CoverThumb";
 import { EditDetailsDialog } from "./EditDetailsDialog";
 import { AddToCollectionDialog } from "./AddToCollectionDialog";
@@ -161,6 +162,7 @@ function libraryItemMeta(doc: Document, engines: Engine[]): string {
     const unit = doc.format === "epub" ? "section" : "page";
     parts.push(doc.page_count === 1 ? `1 ${unit}` : `${doc.page_count} ${unit}s`);
   }
+  if (doc.language) parts.push(languageName(doc.language));
   parts.push(`uploaded ${formatRelativeDate(doc.created_at)}`);
   if (doc.engine_id) {
     const engine = engines.find((e) => e.id === doc.engine_id);

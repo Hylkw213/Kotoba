@@ -138,6 +138,25 @@ describe("Reader top bar and chapter list", () => {
     expect(items[1].getAttribute("aria-current")).toBe("true");
   });
 
+  it("tags chapters in another language than the book", () => {
+    useReaderStore.setState({
+      currentDoc: { ...(doc as object), language: "en" } as never,
+      text: {
+        ...(text as object),
+        chapters: [
+          { id: "c-front", index: 0, title: "Cover", level: 1, start_page: 1, block_ids: [], language: null },
+          { id: "c1", index: 1, title: "One", level: 1, start_page: 2, block_ids: [], language: "en-GB" },
+          { id: "c2", index: 2, title: "Uno", level: 1, start_page: 3, block_ids: [], language: "es" },
+        ],
+      } as never,
+    });
+    render();
+    openChapters();
+    const tags = Array.from(container.querySelectorAll<HTMLElement>(".chapters-menu-language"));
+    expect(tags.map((t) => [t.textContent, t.getAttribute("aria-label")])).toEqual([["es", "in Spanish"]]);
+    expect(tags[0].closest(".chapters-menu-item")?.getAttribute("title")).toBe("Uno (Spanish)");
+  });
+
   it("shows each chapter's length in minutes from the chunk durations", () => {
     useReaderStore.setState({
       chunks: [

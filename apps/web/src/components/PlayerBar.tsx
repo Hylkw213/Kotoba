@@ -13,6 +13,7 @@ import { ExportDialog } from "./ExportDialog";
 import { BookmarkButton } from "./BookmarkButton";
 import { EngineVoicePicker } from "./EngineVoicePicker";
 import { availabilityReason, shortReason } from "./engineAvailability";
+import { languageMismatch, languageName } from "../lib/language";
 import {
   ChevronLeftGlyph,
   ExportGlyph,
@@ -641,7 +642,12 @@ export function PlayerBar({
   const busyLabel =
     playbackState === "buffering" && currentChunkAudioReady ? BUFFERING_READY_LABEL : STATE_LABEL[playbackState];
   const voiceLabel = `${currentEngine ? currentEngine.display_name : "Choose engine"}${currentVoice ? ` \u00b7 ${currentVoice.name}` : ""}`;
-  const hasStatus = currentChunkFailed || !!notice || (makingAudio && !!genItem);
+  // Lowest priority: only shown when nothing more urgent is. With a voice
+  // in the book's language: offer to switch. Without one (a Dutch book, no
+  // Dutch voice): say plainly it isn't supported, so poor audio doesn't
+  // look like a player fault -- there is nothing to switch to.
+  const mismatch = languageMismatch(doc, engines);
+  const hasStatus = currentChunkFailed || !!notice || (makingAudio && !!genItem) || !!mismatch;
   const chapterLine = currentChapter?.title && currentChapter.title !== doc.title ? currentChapter.title : null;
 
   return (
@@ -703,6 +709,25 @@ export function PlayerBar({
           ) : (
             <span>{makingAudioLabel(genItem, synthesisProgress)}</span>
           )}
+        </div>
+      ) : mismatch?.hasVoice ? (
+        <div
+          className="player-bar-status state-notice"
+          role="status"
+          title={`This book is in ${languageName(mismatch.docLanguage)}; the voice speaks ${mismatch.voiceLabel}`}
+        >
+          <span>Book is in {languageName(mismatch.docLanguage)}</span>
+          <button type="button" className="player-bar-retry" onClick={() => setPickerOpen(true)}>
+            Change voice
+          </button>
+        </div>
+      ) : mismatch ? (
+        <div
+          className="player-bar-status state-notice"
+          role="status"
+          title={`No voice speaks ${languageName(mismatch.docLanguage)} yet, so this book is read with ${mismatch.voiceLabel} pronunciation`}
+        >
+          <span>{languageName(mismatch.docLanguage)} isn't supported yet</span>
         </div>
       ) : null}
       </div>

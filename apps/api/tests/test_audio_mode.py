@@ -170,3 +170,112 @@ async def test_stream_audio_purged_at_startup(data_dir):
     assert _has_audio("s-start")
     async with app.router.lifespan_context(app):
         assert not _has_audio("s-start")
+
+
+# -- voice change on a downloaded book ----------------------------------------
+
+
+async def _downloaded(client, doc_id: str, voice: str = "af_heart") -> None:
+    """A book that finished downloading in `voice`: 'full', out of the queue,
+    `prepared_at` set, every chunk ready on disk and in `chunk_audio`."""
+    await _doc(client, doc_id, "full")
+    db = client.app.state.db
+    await db.execute(
+        "UPDATE documents SET engine_id = 'kokoro', voice_id = ?, prepared_at = 'then' WHERE id = ?",
+        (voice, doc_id),
+    )
+    await _ready_rows(client, doc_id, voice)
+    _make_audio(doc_id, voice=voice)
+
+
+async def _ready_rows(client, doc_id: str, voice: str) -> None:
+    from tests.test_export import CHUNKS
+
+    db = client.app.state.db
+    for c in CHUNKS:
+        await db.execute(
+            "INSERT OR REPLACE INTO chunk_audio (doc_id, chunk_id, engine_id, voice_id, speed, status)"
+            " VALUES (?, ?, 'kokoro', ?, 1.0, 'ready')",
+            (doc_id, c["id"], voice),
+        )
+    await db.commit()
+
+
+def _voices_on_disk(doc_id: str) -> set[str]:
+    d = get_docs_dir() / doc_id / "audio" / "kokoro"
+    return {p.name for p in d.iterdir()} if d.exists() else set()
+
+
+async def _row(client, doc_id: str):
+    cur = await client.app.state.db.execute(
+        "SELECT audio_mode, prepared_at, queue_position FROM documents WHERE id = ?", (doc_id,)
+    )
+    return await cur.fetchone()
+
+
+async def test_new_voice_on_downloaded_book_redownloads_and_keeps_old_until_done(client):
+    from app.services import generation
+
+    await _downloaded(client, "d1")
+    r = await client.patch("/api/docs/d1/settings", json={"voice_id": "af_bella"})
+    assert r.status_code == 200
+    assert r.json()["background_synthesis"] is True and r.json()["prepared_at"] is None
+    assert [i["doc_id"] for i in (await client.get("/api/generation")).json()["items"]] == ["d1"]
+    assert _voices_on_disk("d1") == {"af_heart"}  # still there while af_bella downloads
+
+    _make_audio("d1", voice="af_bella")
+    await generation.handle_doc_complete(client.app, "d1")
+    row = await _row(client, "d1")
+    assert row["audio_mode"] == "full" and row["prepared_at"] and row["queue_position"] is None
+    assert _voices_on_disk("d1") == {"af_bella"}
+    cur = await client.app.state.db.execute(
+        "SELECT COUNT(*) FROM chunk_audio WHERE doc_id = 'd1' AND voice_id = 'af_heart'"
+    )
+    assert (await cur.fetchone())[0] == 0
+
+
+async def test_switching_back_to_a_complete_voice_finishes_at_once(client):
+    await _downloaded(client, "d1")
+    await client.patch("/api/docs/d1/settings", json={"voice_id": "af_bella"})
+    _make_audio("d1", n=1, voice="af_bella")  # partly downloaded
+    r = await client.patch("/api/docs/d1/settings", json={"voice_id": "af_heart"})
+    assert r.json()["background_synthesis"] is False and r.json()["prepared_at"]
+    assert (await client.get("/api/generation")).json()["items"] == []
+    assert _voices_on_disk("d1") == {"af_heart"}
+
+
+async def test_new_voice_on_a_save_book_queues_nothing(client):
+    await _doc(client, "d1", "save")
+    await client.app.state.db.execute(
+        "UPDATE documents SET engine_id = 'kokoro', voice_id = 'af_heart' WHERE id = 'd1'"
+    )
+    await client.app.state.db.commit()
+    _make_audio("d1")
+    r = await client.patch("/api/docs/d1/settings", json={"voice_id": "af_bella"})
+    assert r.json()["background_synthesis"] is False and r.json()["audio_mode"] == "save"
+    assert _voices_on_disk("d1") == {"af_heart"}
+
+
+async def test_same_voice_again_leaves_a_downloaded_book_alone(client):
+    await _downloaded(client, "d1")
+    r = await client.patch("/api/docs/d1/settings", json={"voice_id": "af_heart", "speed": 1.2})
+    assert r.json()["background_synthesis"] is False and r.json()["prepared_at"] == "then"
+
+
+async def test_prune_waits_for_a_running_export_then_hourly_pass_catches_up(client):
+    from app.services import audio_retention
+
+    await _downloaded(client, "d1", voice="af_bella")
+    _make_audio("d1", voice="af_heart")  # left over from before the switch
+    db = client.app.state.db
+    await db.execute(
+        "INSERT INTO jobs (id, kind, doc_id, status, created_at) VALUES ('j1', 'export', 'd1', 'running', 'now')"
+    )
+    await db.commit()
+    assert await audio_retention.prune_finished_downloads(client.app) == 0
+    assert _voices_on_disk("d1") == {"af_bella", "af_heart"}
+
+    await db.execute("UPDATE jobs SET status = 'done' WHERE id = 'j1'")
+    await db.commit()
+    assert await audio_retention.prune_finished_downloads(client.app) == 1
+    assert _voices_on_disk("d1") == {"af_bella"}

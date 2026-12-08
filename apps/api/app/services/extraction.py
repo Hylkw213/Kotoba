@@ -113,7 +113,7 @@ from typing import Any
 
 import aiosqlite
 
-from app.services import audio_store, chunk_store, pronunciation, reading_progress
+from app.services import audio_store, chunk_store, doc_language, pronunciation, reading_progress
 from app.services.events import GLOBAL_TOPIC, EventBus
 
 _log = logging.getLogger(__name__)
@@ -327,6 +327,7 @@ def _run_pipeline_in_worker(
         "chapter_count": len(document_text.chapters),
         "chunk_count": len(chunks),
         "total_words": total_words,
+        "language": document_text.language,
     }
 
 
@@ -435,6 +436,7 @@ async def run_extraction(
     doc_dir: Path,
     source_file_path: Path,
     opts_dict: dict[str, Any],
+    engines: Any = None,
 ) -> None:
     """Drives one document's extraction end to end. Fire-and-forget from the
     upload endpoint (`asyncio.create_task`); updates `documents`/`jobs` and
@@ -443,11 +445,15 @@ async def run_extraction(
 
     Waits for one of the MAX_WORKERS admission slots first (see `_slots`);
     the doc stays `uploaded` ("queued" in the UI) until then.
+
+    `engines` (the app's `EngineManager`), when given, lets a document's
+    first extraction switch it to a voice in its language (see
+    `doc_language.auto_pick_voice`); re-extraction leaves it out.
     """
     async with get_slots():
         await _run_extraction_admitted(
             db=db, bus=bus, doc_id=doc_id, doc_dir=doc_dir,
-            source_file_path=source_file_path, opts_dict=opts_dict,
+            source_file_path=source_file_path, opts_dict=opts_dict, engines=engines,
         )
 
 
@@ -459,6 +465,7 @@ async def _run_extraction_admitted(
     doc_dir: Path,
     source_file_path: Path,
     opts_dict: dict[str, Any],
+    engines: Any = None,
 ) -> None:
     job_id = f"job-{uuid.uuid4().hex[:12]}"
     now = _now_iso()
@@ -543,7 +550,8 @@ async def _run_extraction_admitted(
 
     if error is None and result is not None:
         row_cur = await db.execute(
-            "SELECT title, title_override, position_sentence_id, library_book_id FROM documents WHERE id = ?", (doc_id,)
+            "SELECT title, title_override, position_sentence_id, library_book_id, total_words "
+            "FROM documents WHERE id = ?", (doc_id,)
         )
         doc_row = await row_cur.fetchone()
         current_title = doc_row["title"] if doc_row else ""
@@ -572,9 +580,12 @@ async def _run_extraction_admitted(
 
         set_clause = (
             "status = 'ready', title = ?, page_count = ?, total_words = ?, error = NULL, "
-            "extract_stage = NULL, extract_pct = NULL"
+            "extract_stage = NULL, extract_pct = NULL, language = ?, language_version = ?"
         )
-        params: list[Any] = [new_title, result["page_count"], result["total_words"]]
+        params: list[Any] = [
+            new_title, result["page_count"], result["total_words"],
+            result.get("language"), doc_language.LANGUAGE_VERSION,
+        ]
         if clear_position:
             set_clause += ", position_sentence_id = NULL, position_offset_s = 0.0, reading_progress = 0.0"
         elif old_position:
@@ -594,6 +605,13 @@ async def _run_extraction_admitted(
         )
         params += [bs.chapter_id, bs.sentence_id, bs.reason, body_start_service.BODY_START_VERSION]
         await db.execute(f"UPDATE documents SET {set_clause} WHERE id = ?", (*params, doc_id))
+        # First extraction only (`total_words` is set by every successful
+        # one): a re-extraction never changes a book's voice.
+        if engines is not None and doc_row is not None and doc_row["total_words"] is None:
+            try:
+                await doc_language.auto_pick_voice(db, engines, doc_id, result.get("language"))
+            except Exception:
+                _log.warning("picking a voice for document %s failed", doc_id, exc_info=True)
         await db.execute(
             "UPDATE jobs SET status = 'done', progress = 100, message = ?, finished_at = ? WHERE id = ?",
             (f"extracted in {elapsed:.2f}s", finished_at, job_id),

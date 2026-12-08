@@ -56,6 +56,7 @@ async def test_get_settings_defaults(client):
         "parallel_prepare": None,
         "learn_pool_size": True,
         "opus_bitrate_kbps": 24,
+        "preferred_voices": {},
     }
 
 

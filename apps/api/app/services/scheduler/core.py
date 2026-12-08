@@ -442,21 +442,32 @@ class Scheduler:
         Called once from `app.main` after the completion listeners are
         registered. Returns the doc ids completed."""
         cur = await self.db.execute(
-            "SELECT id, engine_id, voice_id FROM documents "
-            "WHERE background_synthesis = 1 AND deleted_at IS NULL "
-            "AND engine_id IS NOT NULL AND voice_id IS NOT NULL"
+            "SELECT id FROM documents WHERE background_synthesis = 1 AND deleted_at IS NULL"
         )
-        done: list[str] = []
-        for row in await cur.fetchall():
-            try:
-                if await self._doc_fully_synthesized(row["id"], row["engine_id"], row["voice_id"]):
-                    await self._notify_doc_complete(row["id"])
-                    done.append(row["id"])
-            except Exception:  # noqa: BLE001 - one bad doc must not stop the sweep
-                logger.exception("completion sweep failed for doc %s", row["id"])
+        done = [row["id"] for row in await cur.fetchall() if await self.complete_if_finished(row["id"])]
         if done:
             logger.info("completed %d already-prepared queued book(s)", len(done))
         return done
+
+    async def complete_if_finished(self, doc_id: str) -> bool:
+        """Fires completion for `doc_id` if it is queued and every chunk is
+        already there in its current voice: e.g. a downloaded book switched
+        back to a voice it is still fully stored in, where no chunk will
+        ever land to trigger it. Returns whether it fired. Never raises."""
+        try:
+            cur = await self.db.execute(
+                "SELECT engine_id, voice_id FROM documents WHERE id = ? AND background_synthesis = 1 "
+                "AND deleted_at IS NULL AND engine_id IS NOT NULL AND voice_id IS NOT NULL",
+                (doc_id,),
+            )
+            row = await cur.fetchone()
+            if row is None or not await self._doc_fully_synthesized(doc_id, row["engine_id"], row["voice_id"]):
+                return False
+            await self._notify_doc_complete(doc_id)
+            return True
+        except Exception:  # noqa: BLE001 - one bad doc must not stop a sweep
+            logger.exception("completion check failed for doc %s", doc_id)
+            return False
 
     # -- observed state, for the generation panel --------------------------
 

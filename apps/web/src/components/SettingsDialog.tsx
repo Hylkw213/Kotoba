@@ -22,7 +22,8 @@ import {
 } from "./icons";
 import { StatsTab } from "./StatsTab";
 import { ComputeDeviceSetting } from "./ComputeDeviceSetting";
-import type { GpuStatus, SettingsUpdate } from "../api/types";
+import type { GpuStatus, PreferredVoices, SettingsUpdate } from "../api/types";
+import { languageVoiceRows } from "../lib/language";
 import { formatSpeedValue, speedSteps } from "../player/constants";
 import {
   SKIP_INTERVAL_OPTIONS,
@@ -239,6 +240,7 @@ interface SettingsDraft {
   skip_tables: boolean;
   skip_front_matter: boolean;
   ephemeral: boolean;
+  preferred_voices: PreferredVoices;
 }
 
 /** App-level "Settings" dialog (⚙ button in the sidebar header, see
@@ -401,6 +403,7 @@ export function SettingsDialog({
         skip_tables: settings.default_skip_tables,
         skip_front_matter: settings.default_skip_front_matter,
         ephemeral: settings.default_ephemeral ?? false,
+        preferred_voices: settings.preferred_voices ?? {},
       });
     }
   }, [settings, draft]);
@@ -613,6 +616,7 @@ export function SettingsDialog({
         default_skip_tables: draft.skip_tables,
         default_skip_front_matter: draft.skip_front_matter,
         default_ephemeral: draft.ephemeral,
+        preferred_voices: draft.preferred_voices,
       });
       onClose();
     } catch (err) {
@@ -1061,7 +1065,7 @@ export function SettingsDialog({
                     <SettingsGroup title="Voice and speed">
                       <SettingItem
                         label="Default voice for new documents"
-                        description="The engine and voice a new book starts with."
+                        description="The engine and voice a new book starts with. A book in another language gets the voice set for that language below."
                       >
                         <button
                           type="button"
@@ -1071,6 +1075,44 @@ export function SettingsDialog({
                           {voiceSummary}
                         </button>
                       </SettingItem>
+                      {engine &&
+                        languageVoiceRows(engine, draft.voice_id, draft.preferred_voices[engine.id]).map((row) => {
+                          const id = `settings-language-voice-${row.language}`;
+                          const chosen = draft.preferred_voices[engine.id]?.[row.language] ?? "";
+                          return (
+                            <SettingItem
+                              key={row.language}
+                              label={`${row.label} books`}
+                              description={
+                                row.voices.length === 0
+                                  ? "No voice installed yet: one is downloaded when a book needs it."
+                                  : undefined
+                              }
+                              htmlFor={id}
+                            >
+                              <select
+                                id={id}
+                                value={chosen}
+                                onChange={(e) => {
+                                  const forEngine = { ...(draft.preferred_voices[engine.id] ?? {}) };
+                                  if (e.target.value) forEngine[row.language] = e.target.value;
+                                  else delete forEngine[row.language];
+                                  setDraft({
+                                    ...draft,
+                                    preferred_voices: { ...draft.preferred_voices, [engine.id]: forEngine },
+                                  });
+                                }}
+                              >
+                                <option value="">Automatic</option>
+                                {row.voices.map((v) => (
+                                  <option key={v.id} value={v.id}>
+                                    {v.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </SettingItem>
+                          );
+                        })}
                       <SettingItem
                         label="Default speed"
                         description="Playback speed for new books."

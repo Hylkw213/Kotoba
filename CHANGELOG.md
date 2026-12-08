@@ -9,6 +9,17 @@ Notable changes, kept by hand. Newest entry first.
   speed on the CPU. It's the groundwork for NPUs (AMD Ryzen AI, Intel Core
   Ultra), which still need their vendor's ONNX Runtime build and haven't
   been tested. See `apps/desktop/README.md`.
+- The voice panel is one list now: search, a chip per language (plus
+  Blends), ▶ preview, click to use. Voices that aren't downloaded yet are
+  in the same list with a Download button: one click downloads the voice
+  and switches to it. Deleting voices and making blends stay under
+  "Manage voices…".
+- Changing the voice of a downloaded book downloads it again in the new
+  voice (the panel asks first). The old voice's audio is kept until the
+  new one is complete, so switching back is instant, and then removed.
+  Before, the book kept showing as downloaded, only the parts you played
+  were made in the new voice, and the old voice's audio stayed on disk
+  for good; the hourly cleanup now removes those leftovers too.
 - First-run setup no longer sits on a dark "Downloading Kotoba's runtime"
   screen: the app opens straight away with a "Setting up Kotoba" popup
   that shows a progress bar, the current step, and how much is left
@@ -18,6 +29,32 @@ Notable changes, kept by hand. Newest entry first.
 - Quitting (Ctrl-Q, or a signal) at a moment when no Kotoba process was
   running yet, such as from an error screen, could leave the app running
   with no window.
+- Kotoba now uses the language it detects for each book (from the
+  EPUB/PDF metadata, else from the text: en/es/fr/it/pt/hi). A new book
+  still on the default voice gets a voice in its own language on its
+  first extraction; a book you already chose a voice for keeps it. The
+  player shows "Book is in Spanish · Change voice" when the voice speaks
+  another language, and the voice picker lists that language first. The
+  language is in a library card's tooltip too. Books added before this
+  get their language filled in once at startup, without a voice change.
+- Bilingual books: each chapter's language is detected too, and the
+  Chapters list tags the ones in another language than the book (`ES`).
+  A book without a language in its metadata is labelled by the language
+  with the most text, not by its first pages. One voice still reads the
+  whole book.
+- Language detection knows many more languages: German, Dutch, Swedish,
+  Danish, Norwegian, Catalan, Galician, Romanian, Polish, Czech, Finnish,
+  Turkish, and by their script Japanese, Chinese, Korean, Russian,
+  Ukrainian, Bulgarian, Greek, Hebrew and Thai. Before, a Dutch book was
+  taken for French (Catalan and Swedish for Spanish, Galician for
+  Portuguese) and would have got that voice; now it is labelled Dutch and
+  keeps its voice. Languages no voice speaks aren't supported yet: the
+  player says so ("Dutch isn't supported yet") instead of offering a voice
+  change, since such a book is read with the voice's own pronunciation. Books already in the library are re-checked
+  once at startup; their voice is never changed.
+- Settings > Reading defaults has a voice per language ("Spanish books:
+  Dora"). A new Spanish book gets that voice without asking; "Automatic"
+  (the default) keeps picking the first installed Spanish voice.
 - Security fixes from a full review:
   - A paired phone could change any desktop setting, including the
     library folder, and so get every PDF/EPUB under the home folder
