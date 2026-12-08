@@ -81,7 +81,10 @@ one.
 generates `~/.local/share/kotoba-signing/kotoba-release.jks`, writes
 `android/key.properties`, and prints the `gh secret set` commands for CI's
 three secrets (`KOTOBA_KEYSTORE_BASE64`, `KOTOBA_KEYSTORE_PASSWORD`,
-`KOTOBA_KEY_ALIAS`). Back up the keystore and its password off this
+`KOTOBA_KEY_ALIAS`). They go into the repository's `release` environment
+(`gh secret set ... --env release`), not into repository secrets: the
+environment only lets runs on `main` or a `v*` tag use them, so a workflow
+edited on another branch can't read the key. Back up the keystore and its password off this
 machine: if it's lost, no existing install can ever be updated again.
 
 ## Releases and versions

@@ -52,7 +52,7 @@ Back up $STORE and its password now (password manager + an offline copy).
 
 To let CI sign release APKs, from the repo root (the password is read
 interactively by gh, not put on the command line):
-  base64 -w0 "$STORE" | gh secret set KOTOBA_KEYSTORE_BASE64
-  gh secret set KOTOBA_KEYSTORE_PASSWORD
-  gh secret set KOTOBA_KEY_ALIAS --body $ALIAS
+  base64 -w0 "$STORE" | gh secret set KOTOBA_KEYSTORE_BASE64 --env release
+  gh secret set KOTOBA_KEYSTORE_PASSWORD --env release
+  gh secret set KOTOBA_KEY_ALIAS --env release --body $ALIAS
 MSG
