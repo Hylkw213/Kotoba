@@ -604,14 +604,17 @@ async def _run_extraction_admitted(
             "body_start_version = ?"
         )
         params += [bs.chapter_id, bs.sentence_id, bs.reason, body_start_service.BODY_START_VERSION]
-        await db.execute(f"UPDATE documents SET {set_clause} WHERE id = ?", (*params, doc_id))
         # First extraction only (`total_words` is set by every successful
-        # one): a re-extraction never changes a book's voice.
+        # one): a re-extraction never changes a book's voice. Before the
+        # 'ready' update: asking the engine for its voices yields, and every
+        # request shares this connection, so a doc read in between would be
+        # ready (and maybe already queued for audio) in the old voice.
         if engines is not None and doc_row is not None and doc_row["total_words"] is None:
             try:
                 await doc_language.auto_pick_voice(db, engines, doc_id, result.get("language"))
             except Exception:
                 _log.warning("picking a voice for document %s failed", doc_id, exc_info=True)
+        await db.execute(f"UPDATE documents SET {set_clause} WHERE id = ?", (*params, doc_id))
         await db.execute(
             "UPDATE jobs SET status = 'done', progress = 100, message = ?, finished_at = ? WHERE id = ?",
             (f"extracted in {elapsed:.2f}s", finished_at, job_id),

@@ -378,3 +378,25 @@ async def test_upload_uses_metadata_language(client, monkeypatch):
     doc = await _wait_ready(client, r.json()["id"])
     assert doc["language"] == "pt-BR"
     assert doc["voice_id"] == "pf_dora"
+
+
+async def test_doc_is_never_ready_in_the_old_voice(client, monkeypatch):
+    """The voice is picked before the doc turns 'ready': a read while the
+    engine is slow to list its voices must not see a ready book still on
+    the default voice (it could be queued for audio in that voice)."""
+    import asyncio
+
+    async def slow_voices(engine_id):
+        await asyncio.sleep(0.5)
+        return VOICES
+
+    monkeypatch.setattr(client.app.state.engines, "voices", slow_voices)
+    r = await client.post("/api/docs", files={"file": ("l.epub", _spanish_epub("pt-BR"), "application/epub+zip")})
+    doc_id = r.json()["id"]
+    for _ in range(3000):
+        doc = (await client.get(f"/api/docs/{doc_id}")).json()
+        if doc["status"] in ("ready", "failed"):
+            break
+        await asyncio.sleep(0.01)
+    assert doc["status"] == "ready", doc
+    assert doc["voice_id"] == "pf_dora"
