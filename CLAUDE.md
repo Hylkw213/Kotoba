@@ -200,3 +200,23 @@ and cancelling the app task once enough events have been seen — use it
 - `just test` — runs `packages/textpipe` tests (once they exist) and
   `apps/api` tests.
 - `just smoke` — end-to-end compose-up + health + synth check.
+
+## Releases: picking the version
+
+When asked to cut a release, choose the bump yourself; don't ask which
+number to use. The rules are in `CONTRIBUTING.md` ("Versions and
+releases"). Look at `## Unreleased` in `CHANGELOG.md` and at
+`git log $(git describe --tags --abbrev=0 --match 'v*')..origin/main`:
+
+- anything breaking (old library/settings/exports unreadable, a feature
+  removed, a manual step on upgrade): `major`, but while the version is
+  `0.x` use `minor` instead. Never go to `1.0.0` unless the maintainer
+  says so.
+- otherwise any new feature or visible behavior change: `minor`.
+- otherwise (fixes, docs, dependency updates): `patch`.
+
+If `## Unreleased` is empty or doesn't cover what's on `main`, write the
+user-facing notes there first (in a PR). Then run
+`scripts/release.sh <major|minor|patch>` on a clean `main` that matches
+`origin/main`, and say which bump you chose and why. Stop at the draft
+release: the maintainer tries the packages and publishes it.

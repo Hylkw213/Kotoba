@@ -3,6 +3,9 @@
 # (.github/workflows/package.yml) from the tag this pushes.
 #
 #   scripts/release.sh 0.2.0            bump, check, PR, merge, tag, push
+#   scripts/release.sh patch|minor|major  the same, with the next version
+#                                       worked out from the current one
+#                                       (0.1.0 -> 0.1.1 | 0.2.0 | 1.0.0)
 #   scripts/release.sh 0.2.0 --dry-run  everything except commit/tag/push
 #   scripts/release.sh --check-versions exit 1 if the app versions disagree
 #   scripts/release.sh --notes 0.2.0    print CHANGELOG.md's 0.2.0 section
@@ -96,13 +99,24 @@ tag_release() {  # tag the merged "Release <version>" commit on origin/main and 
 }
 
 case "${1:-}" in
-    -h|--help|"") sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help|"") sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --check-versions) check_versions; exit 0 ;;
     --notes) [ -n "${2:-}" ] || die "--notes needs a version"; notes "$2"; exit 0 ;;
     --tag) [ -n "${2:-}" ] || die "--tag needs a version"; tag_release "$2"; exit 0 ;;
 esac
 
 VERSION=$1
+case "$VERSION" in
+    major|minor|patch)
+        IFS=. read -r x y z <<<"$(desktop_version)"
+        case "$VERSION" in
+            major) VERSION="$((x + 1)).0.0" ;;
+            minor) VERSION="$x.$((y + 1)).0" ;;
+            patch) VERSION="$x.$y.$((z + 1))" ;;
+        esac
+        echo "==> next version: $VERSION"
+        ;;
+esac
 DRY=0; [ "${2:-}" = "--dry-run" ] && DRY=1
 [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "version must be X.Y.Z, got $VERSION"
 

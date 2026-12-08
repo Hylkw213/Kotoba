@@ -107,6 +107,32 @@ touches (a phone-only change skips the Python and web suites, for example);
 the paths are in `scripts/ci-changes.sh`. A change to CI itself runs
 everything, and so does every push to `main`.
 
+## Versions and releases
+
+Versions are `MAJOR.MINOR.PATCH` ([semantic versioning](https://semver.org)),
+tagged `v1.2.3`. The desktop app and the phone app always share one version.
+
+1. **MAJOR**: a breaking change: an older Kotoba can no longer read the
+   library, settings or exports, a feature is removed, or upgrading needs
+   the user to do something by hand.
+2. **MINOR**: a new feature, or a visible change in behavior.
+3. **PATCH**: only fixes (and docs, dependency updates).
+
+While the version is `0.x` (pre-1.0), a breaking change bumps MINOR, not
+MAJOR. `1.0.0` is the maintainer's call.
+
+Merging to `main` is not a release. Every build of `main` goes to the
+[Latest build](https://github.com/Hylkw213/Kotoba/releases/tag/latest-build)
+pre-release; a version is cut when there's something worth shipping:
+
+1. Write the user-facing changes under `## Unreleased` in `CHANGELOG.md`
+   (that section becomes the release notes).
+2. Run `scripts/release.sh patch|minor|major` (or an exact `X.Y.Z`) on an
+   up-to-date, clean `main`. It sets the version everywhere, opens a
+   "Release X.Y.Z" pull request, merges it once CI passes and tags it.
+3. The tag builds every package into a **draft** GitHub release. Try the
+   AppImage and the Windows installer from the draft, then publish it.
+
 ## Commit messages
 
 History uses short, imperative-style summaries, often with an area prefix
