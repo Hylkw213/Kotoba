@@ -15,7 +15,7 @@ set -euo pipefail
 
 declare -A AREAS=(
     [textpipe]='^(packages/textpipe/|samples/)'
-    [api]='^(apps/api/|packages/textpipe/|engines/common/|samples/)'
+    [api]='^(apps/api/|packages/textpipe/|engines/common/|samples/|scripts/prune\.sh$)'
     [web]='^apps/web/'
     [desktop]='^apps/desktop/'
     [mobile]='^apps/mobile/'
