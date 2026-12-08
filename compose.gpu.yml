@@ -24,7 +24,7 @@ services:
       - /dev/kfd
       - /dev/dri
     # This host's video/render GIDs, written into .env by
-    # scripts/detect-gpu.sh (the fallbacks are arch-server's).
+    # scripts/detect-gpu.sh (the fallbacks are common Arch values).
     group_add:
       - "${VIDEO_GID:-983}"
       - "${RENDER_GID:-987}"

@@ -29,7 +29,13 @@ and may describe work that has since changed.
 
 - [Native desktop runtime plan](native-desktop-plan.md)
 - [Desktop app plan](desktop-app-plan.md)
+- [Windows desktop plan](windows-desktop-plan.md): the CPU-only Windows
+  build and the options for GPU support there
 - [Phone companion plan](phone-companion-plan.md)
+- [Kotoba Connect](kotoba-connect.md): one listening session across
+  desktop and phone
+- [Phone app audit (2026-11-30)](mobile-audit-2026-11-30.md): a design and
+  code audit of the phone app, with what has been fixed since
 - [Audio retention plan](audio-retention-plan.md)
 - [Listening features plan](listening-features-plan.md): bookmarks,
   sleep timer, skip/speed, collections, stats (all nine items

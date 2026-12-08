@@ -118,17 +118,6 @@ void main() {
       expect(old.hasImageInfo, isFalse);
       expect(old.images, isEmpty);
     });
-
-    test('the real Sapiens text.json has its 17 pictures', () {
-      final f = File(
-        '${Platform.environment['HOME']}/aldea/.scratch/kotoba-diag/text.json',
-      );
-      if (!f.existsSync()) return;
-      final b = BookText.fromTextJson(
-        jsonDecode(f.readAsStringSync()) as Map<String, dynamic>,
-      );
-      expect(b.images, hasLength(17));
-    });
   });
 
   group('placement', () {

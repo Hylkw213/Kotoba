@@ -6,7 +6,7 @@ At the time of the audit, `flutter analyze` was clean and all 466 tests passed. 
 
 Line numbers refer to the tree as it was on that date. Check them before editing.
 Run the tests like this:
-`export PATH="$HOME/aldea/.scratch/phone-e2e/flutter/bin:$PATH" PUB_CACHE="$HOME/aldea/.scratch/pub-cache"; cd apps/mobile && flutter test test/<file>`
+`cd apps/mobile && flutter test test/<file>`
 
 Suggested order: section 1, then 2, 3, 4, 5, 6.
 
