@@ -18,10 +18,13 @@ from app.services.engines import EngineManager
 from app.services.events import EventBus
 from app.services.scheduler.completion import CompletionListeners, doc_fully_synthesized, doc_settled_with_failures
 from app.services.scheduler.instance_loop import InstanceDispatcher
-from app.services.scheduler.job_runner import JobRunner, _duration_guard_degraded
+from app.services.scheduler.job_runner import JobRunner, _duration_guard_degraded, repair_landed_rows
 from app.services.scheduler.queue_selection import QueueSelector
 
 logger = logging.getLogger(__name__)
+
+# `heal_drained_claim` re-checks a drained book at most this often.
+HEAL_INTERVAL_S = 30.0
 
 
 class Scheduler:
@@ -55,6 +58,7 @@ class Scheduler:
         # job cancelled on one of them is a deliberate scale-down, not a
         # failure (see `JobRunner.run_job`).
         self._retired_instances: set[str] = set()
+        self._last_heal: dict[str, float] = {}  # doc_id -> monotonic, see heal_drained_claim
 
         self._queue = QueueSelector(
             db, engines,
@@ -468,6 +472,36 @@ class Scheduler:
         except Exception:  # noqa: BLE001 - one bad doc must not stop a sweep
             logger.exception("completion check failed for doc %s", doc_id)
             return False
+
+    async def heal_drained_claim(self, doc_id: str) -> bool:
+        """An instance's claimed queued book had nothing left to dispatch.
+        Normally it is complete (its last chunk's landing already fired
+        completion) or stuck on failed parts. If instead a row says
+        `pending` while its audio is on disk, the book would sit at the
+        head of the queue forever, claimed and released by every engine:
+        repair those rows, then complete the book if that finished it.
+        At most once per `HEAL_INTERVAL_S` per book. Returns whether the
+        book completed. Never raises."""
+        now = time.monotonic()
+        if now - self._last_heal.get(doc_id, -HEAL_INTERVAL_S) < HEAL_INTERVAL_S:
+            return False
+        self._last_heal[doc_id] = now
+        try:
+            cur = await self.db.execute(
+                "SELECT engine_id, voice_id FROM documents WHERE id = ? AND background_synthesis = 1 "
+                "AND deleted_at IS NULL AND engine_id IS NOT NULL AND voice_id IS NOT NULL",
+                (doc_id,),
+            )
+            row = await cur.fetchone()
+            if row is None:
+                return False
+            chunks, _kinds = self._queue.load_doc_data(doc_id)
+            if not await repair_landed_rows(self.db, chunks, doc_id, row["engine_id"], row["voice_id"]):
+                return False
+        except Exception:  # noqa: BLE001 - best effort; the next drain retries
+            logger.exception("repairing drained queued doc %s failed", doc_id)
+            return False
+        return await self.complete_if_finished(doc_id)
 
     # -- observed state, for the generation panel --------------------------
 

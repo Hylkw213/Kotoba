@@ -9,6 +9,7 @@ backoff maps, deleted-doc set and completion telemetry live on the owning
 from __future__ import annotations
 
 import asyncio
+import datetime
 import logging
 import math
 import time
@@ -213,6 +214,41 @@ async def reconcile_stale_synthesizing(db: aiosqlite.Connection) -> tuple[int, i
     return (landed, reset)
 
 
+async def repair_landed_rows(
+    db: aiosqlite.Connection, chunks: list[dict[str, Any]], doc_id: str, engine_id: str, voice_id: str
+) -> int:
+    """`reconcile_stale_synthesizing` for one document, at runtime: every
+    base-speed chunk of `chunks` whose row is `pending` (or missing) while
+    its current audio is on disk gets the row it should have had. The
+    scheduler never redoes such a chunk, and completion reads the rows, so
+    without this the book stays queued at 100% and, at the head of the
+    queue, every engine claims it and finds nothing to do. `synthesizing`
+    rows are left alone: their job may still be running. Returns the number
+    of rows repaired."""
+    speed = audio_store.BASE_SPEED
+    rows = await db.execute_fetchall(
+        "SELECT chunk_id FROM chunk_audio WHERE doc_id=? AND engine_id=? AND voice_id=? AND speed=? "
+        "AND status IN ('ready','degraded','failed','synthesizing')",
+        (doc_id, engine_id, voice_id, speed),
+    )
+    settled = {r["chunk_id"] for r in rows}
+    fixed = 0
+    for chunk in chunks:
+        if chunk["id"] in settled:
+            continue
+        on_disk = _landed_from_disk(chunk, doc_id, engine_id, voice_id, speed)
+        if on_disk is None:
+            continue
+        await audio_store.set_status(
+            db, doc_id, chunk["id"], engine_id, voice_id, speed, on_disk["status"],
+            duration_s=on_disk["duration_s"], timing_source=on_disk["timing_source"], path=on_disk["path"],
+        )
+        fixed += 1
+    if fixed:
+        logger.warning("doc %s: %d chunk row(s) said pending with their audio on disk; repaired", doc_id, fixed)
+    return fixed
+
+
 class JobRunner:
     def __init__(self, sched: Scheduler) -> None:
         self._s = sched
@@ -392,7 +428,13 @@ class JobRunner:
         a worker thread that a cancel doesn't stop, so the files can land
         after `landed` was last checked. The scheduler never redoes a chunk
         whose file exists, so a `pending` row there would keep its book
-        from ever completing; record it as landed instead."""
+        from ever completing; record it as landed instead.
+
+        The revert only undoes this job's own `synthesizing` mark: a second
+        job for the same chunk (on another instance) can land between the
+        disk check and the write, and its `ready` must win. A blind
+        `pending` overwrote it once, and the book's last chunk then stayed
+        `pending` with its audio on disk, blocking the whole queue."""
         chunk_id = chunk["id"]
         try:
             on_disk = _landed_from_disk(chunk, doc_id, engine_id, voice_id, speed)
@@ -401,10 +443,22 @@ class JobRunner:
         if on_disk is not None:
             await self._record_landed_on_cancel(doc_id, chunk_id, engine_id, voice_id, speed, on_disk)
             return
-        try:
-            await asyncio.shield(
-                audio_store.set_status(self._s.db, doc_id, chunk_id, engine_id, voice_id, speed, "pending")
+
+        async def revert() -> None:
+            db = self._s.db
+            await db.execute(
+                "UPDATE chunk_audio SET status='pending', error=NULL, updated_at=? "
+                "WHERE doc_id=? AND chunk_id=? AND engine_id=? AND voice_id=? AND speed=? "
+                "AND status='synthesizing'",
+                (
+                    datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                    doc_id, chunk_id, engine_id, voice_id, speed,
+                ),
             )
+            await db.commit()
+
+        try:
+            await asyncio.shield(revert())
         except BaseException:  # noqa: BLE001 - best effort during cancellation/shutdown
             pass
 

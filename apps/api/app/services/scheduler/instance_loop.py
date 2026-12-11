@@ -293,7 +293,13 @@ class InstanceDispatcher:
                         # listener fires) stays the top-ranked candidate and
                         # would otherwise be re-claimed and re-released on
                         # every event-loop tick, hammering the DB.
+                        drained = assigned_doc_id
                         release()
+                        # Or its rows disagree with the files on disk (a
+                        # `pending` row whose audio landed): repair them so
+                        # it completes instead of blocking the queue.
+                        if await s.heal_drained_claim(drained):
+                            continue
                         await _wait_for_wake(wake, tunables.IDLE_POLL_S)
                         continue
                     if is_reserved and await s._maybe_rearm_transient_failures(engine_id):
