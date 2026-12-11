@@ -6,6 +6,10 @@
 #   <out>/ffmpeg/      ffmpeg.exe, ffprobe.exe + their DLLs (LGPL build)
 #   <out>/espeak-ng/   espeak-ng.exe, libespeak-ng.dll, espeak-ng-data/
 #   <out>/tesseract/   tesseract.exe + the DLLs it needs, tessdata/ (eng)
+#   <out>/vcruntime/   Microsoft's C++ runtime DLLs (msvcp140.dll, vcomp140.dll,
+#                      ...) for the Python runtime, from vc_redist: torch needs
+#                      them and a fresh Windows doesn't have them
+#                      (apps/desktop/src/runtime.js, installVcRuntime)
 #   <out>/README.txt   versions, sources and licenses
 #
 #   ./scripts/fetch-windows-tools.sh <out>
@@ -16,8 +20,9 @@
 #
 # Every download is pinned by URL and sha256 and cached in
 # ${XDG_CACHE_HOME:-~/.cache}/kotoba-build/. Needs msiextract (msitools),
-# 7z (7zip / p7zip-full: it unpacks the tesseract NSIS installer), unzip
-# and uv (for scripts/pe-dll-closure.py).
+# 7z (7zip / p7zip-full: it unpacks the tesseract NSIS installer), unzip,
+# cabextract (vc_redist's cabinets, scripts/extract-vcredist.py) and uv
+# (for scripts/pe-dll-closure.py).
 #
 # Bumping a version: change the URL and sha256 together (sha256sum of the
 # downloaded file). ffmpeg comes from BtbN's builds; pick a month-end
@@ -38,12 +43,18 @@ ESPEAK_SHA256=7f673c709ea5dd579d3b5ebb98688cc575328a6ab7438d2bc405b88cedaeafb9
 TESSERACT_URL="https://github.com/UB-Mannheim/tesseract/releases/download/v5.4.0.20240606/tesseract-ocr-w64-setup-5.4.0.20240606.exe"
 TESSERACT_SHA256=c885fff6998e0608ba4bb8ab51436e1c6775c2bafc2559a19b423e18678b60c9
 
+# Microsoft Visual C++ 2015-2022 runtime 14.44.35211, as aka.ms/vs/17/release/
+# vc_redist.x64.exe redirected to on 2026-12-05 (bump: follow that
+# redirect, take the new URL and its sha256 together).
+VCREDIST_URL="https://download.visualstudio.microsoft.com/download/pr/e9604e21-4b79-4096-a4b3-1b63d4b55b4d/CC0FF0EB1DC3F5188AE6300FAEF32BF5BEEBA4BDD6E8E445A9184072096B713B/VC_redist.x64.exe"
+VCREDIST_SHA256=cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b
+
 OUT="${1:?usage: $0 <out dir>}"
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/kotoba-build"
 
 SEVENZ="$(command -v 7z || command -v 7zz || true)"
-for tool in msiextract unzip uv; do
-    command -v "$tool" >/dev/null || { echo "FAIL: $tool isn't installed (Arch: pacman -S msitools 7zip unzip; Debian/Ubuntu: apt install msitools p7zip-full unzip)" >&2; exit 1; }
+for tool in msiextract unzip cabextract uv; do
+    command -v "$tool" >/dev/null || { echo "FAIL: $tool isn't installed (Arch: pacman -S msitools 7zip unzip cabextract; Debian/Ubuntu: apt install msitools p7zip-full unzip cabextract)" >&2; exit 1; }
 done
 [ -n "$SEVENZ" ] || { echo "FAIL: 7z isn't installed (Arch: pacman -S 7zip; Debian/Ubuntu: apt install p7zip-full)" >&2; exit 1; }
 
@@ -98,6 +109,10 @@ cp "$tmp/tess/tessdata/eng.traineddata" "$OUT/tesseract/tessdata/"
 cp -r "$tmp/tess/tessdata/configs" "$tmp/tess/tessdata/tessconfigs" "$OUT/tesseract/tessdata/"
 cp "$tmp/tess/doc/LICENSE" "$OUT/tesseract/LICENSE.txt"
 
+echo "==> Visual C++ runtime"
+redist="$(fetch "$VCREDIST_URL" "$VCREDIST_SHA256")"
+python3 -I "$REPO_ROOT/scripts/extract-vcredist.py" "$redist" "$OUT/vcruntime" >/dev/null
+
 cat > "$OUT/README.txt" <<EOF
 Programs Kotoba runs as separate processes on Windows. Each is an
 unmodified upstream build, invoked only as a command-line program; see
@@ -113,6 +128,11 @@ espeak-ng  1.52.0, $ESPEAK_URL
 tesseract  5.4.0.20240606, $TESSERACT_URL
            Apache-2.0 (tesseract/LICENSE.txt); source: https://github.com/tesseract-ocr/tesseract
            (Windows build: https://github.com/UB-Mannheim/tesseract)
+vcruntime  Microsoft Visual C++ 2015-2022 runtime 14.44.35211 (x64), from
+           $VCREDIST_URL
+           Microsoft's redistributable files (Visual Studio license terms,
+           "Distributable Code"); copied next to Kotoba's Python, not installed
+           system-wide
 EOF
 
 echo "==> windows tools in $OUT ($(du -sh "$OUT" | cut -f1))"

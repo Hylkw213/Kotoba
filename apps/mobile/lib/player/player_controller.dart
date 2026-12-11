@@ -23,16 +23,6 @@ import 'player_store.dart';
 import 'read_along_model.dart';
 import 'text_source.dart';
 
-/// "Continue from desktop position?" offer.
-class DesktopOffer {
-  const DesktopOffer(this.ms, this.chapterTitle, {this.newer = false});
-  final int ms;
-  final String? chapterTitle;
-
-  /// The desktop position is more recent than the phone's saved one.
-  final bool newer;
-}
-
 /// Everything about one loaded book: playback, persistence, sleep timer and
 /// desktop position sync. UI and the media session both drive this.
 class PlayerController extends ChangeNotifier {
@@ -152,7 +142,12 @@ class PlayerController extends ChangeNotifier {
 
   /// The raw error behind [error] (the player's "Details").
   String? errorDetails;
-  DesktopOffer? offer;
+
+  /// The phone and the desktop stopped far apart: the player asks which one
+  /// to continue from (null: nothing to ask).
+  PositionChoice? choice;
+  DocSummary? _choiceDoc;
+  SavedPosition? _choicePhone;
 
   /// Where the book was when it opened at a restored position (null when it
   /// started from the beginning). Drives the "You left off at" line and the
@@ -239,9 +234,9 @@ class PlayerController extends ChangeNotifier {
       leftOffMs = ms;
     }
     _lastChapter = chapterIndex;
+    _askIfApart(doc, saved, localMs);
     notifyListeners();
     _reportNowPlaying();
-    _checkDesktop(doc);
   }
 
   /// Streaming start: open the book, then begin at the desktop's position.
@@ -292,6 +287,7 @@ class PlayerController extends ChangeNotifier {
     _resetSavable();
     if (ms > 0) leftOffMs = ms;
     await backend.seek(Duration(milliseconds: ms));
+    _askIfApart(doc, saved, saved?.msOn(m));
     notifyListeners();
     _reportNowPlaying();
   }
@@ -468,33 +464,60 @@ class PlayerController extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ---- desktop offer --------------------------------------------------
+  // ---- phone vs desktop position ------------------------------------
 
-  void _checkDesktop(DocSummary? doc) {
-    final m = map;
-    if (m == null || isStream) return;
-    if (_closed || doc == null || doc.positionSentenceId == null) return;
-    final p = desktopPoint(
-      map: m,
+  void _askIfApart(DocSummary? doc, SavedPosition? saved, int? phoneMs) {
+    if (_closed) return;
+    final c = positionChoice(
+      map: map,
       doc: doc,
-      localMs: positionMs,
-      localUpdatedAt: store.position(download.exportId)?.updatedAt,
+      phoneMs: phoneMs,
+      phoneUpdatedAt: saved?.updatedAt,
+      startedMs: positionMs,
     );
-    if (p != null) {
-      offer = DesktopOffer(p.ms, p.chapterTitle, newer: p.newer);
-      notifyListeners();
-    }
+    choice = c;
+    _choiceDoc = c == null ? null : doc;
+    _choicePhone = c == null ? null : saved;
   }
 
-  Future<void> acceptOffer() async {
-    final o = offer;
-    offer = null;
-    if (o != null) await seekTo(o.ms);
+  /// Continue from the phone's position ([desktop] false) or the desktop's.
+  /// A streamed book's timeline firms up as it plays, so the spot is mapped
+  /// again now rather than taken from when the question was asked.
+  Future<void> choose({required bool desktop}) async {
+    final c = choice, doc = _choiceDoc, m = map;
+    choice = null;
+    _choiceDoc = null;
+    final phone = _choicePhone;
+    _choicePhone = null;
+    if (c == null) return;
+    int target;
+    if (desktop) {
+      target =
+          (m == null || doc?.positionSentenceId == null
+              ? null
+              : m.msForSentenceOrNext(
+                  doc!.positionSentenceId!,
+                  doc.positionOffsetS,
+                )) ??
+          c.desktopMs;
+    } else {
+      target = isStream ? (phone?.msOn(m) ?? c.phoneMs) : c.phoneMs;
+    }
+    if (desktop == c.atDesktop) {
+      // Already there: stay, nothing to save or push.
+      notifyListeners();
+      return;
+    }
+    await seekTo(target);
+    leftOffMs = target;
     notifyListeners();
   }
 
-  void dismissOffer() {
-    offer = null;
+  /// Closes the question, staying where the book is.
+  void dismissChoice() {
+    choice = null;
+    _choiceDoc = null;
+    _choicePhone = null;
     notifyListeners();
   }
 

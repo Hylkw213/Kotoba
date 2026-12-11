@@ -125,6 +125,43 @@ void main() {
       expect(leftOffSubtitle(3723000, null), 'Left off at 1:02:03');
       expect(leftOffSubtitle(41000, map), 'Left off at Late · 0:41');
     });
+    test('position choice: far apart only, newer flag, where it opened', () {
+      final c = positionChoice(
+        map: map,
+        doc: doc('s10', at: '2030-01-01T00:00:00Z'),
+        phoneMs: 2000,
+        phoneUpdatedAt: DateTime(2026),
+        startedMs: 41000,
+      )!;
+      expect(c.desktopMs, 41000);
+      expect(c.desktopChapter, 'Late');
+      expect(c.phoneChapter, 'Intro');
+      expect(c.desktopNewer, isTrue);
+      expect(c.atDesktop, isTrue);
+      final older = positionChoice(
+        map: map,
+        doc: doc('s10', at: '2001-01-01T00:00:00Z'),
+        phoneMs: 2000,
+        phoneUpdatedAt: DateTime(2026),
+        startedMs: 2000,
+      )!;
+      expect(older.desktopNewer, isFalse);
+      expect(older.atDesktop, isFalse);
+      // Within 30 s, no phone position, or an unknown sentence: no question.
+      for (final (sid, phone) in [('s10', 20000), ('s10', 0), ('nope', 2000)]) {
+        expect(
+          positionChoice(
+            map: map,
+            doc: doc(sid),
+            phoneMs: phone,
+            phoneUpdatedAt: DateTime(2026),
+            startedMs: 0,
+          ),
+          isNull,
+        );
+      }
+    });
+
     test('desktop point via sentence_ids, newer flag, threshold', () {
       final p = desktopPoint(
         map: map,

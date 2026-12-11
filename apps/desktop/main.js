@@ -231,9 +231,18 @@ function childBaseEnv() {
 // apps/api/Dockerfile bakes into the image. Done once per models dir; bump
 // the marker's version when this list changes. Kokoro's own weights are
 // fetched by the engine on first use, as before.
+//
+// SSL_CERT_FILE: NLTK downloads with urllib, which on Windows trusts only
+// the Windows root store -- and a fresh Windows fills that on demand, when
+// something (Edge, say) first meets a site, so its GitHub root can be
+// missing ("CERTIFICATE_VERIFY_FAILED"; found in a fresh Windows VM).
+// Python's default context also loads SSL_CERT_FILE, so pointing it at
+// certifi's bundle (already in the runtime: Hugging Face's downloads use
+// it) adds those roots to Windows' own. Elsewhere it's the same CA set.
 const PREFETCH_MARKER = ".prefetched-v1";
 const PREFETCH_PY =
-  "import os, nltk; from wtpsplit_lite import SaT; SaT('sat-3l-sm'); " +
+  "import os, certifi; os.environ.setdefault('SSL_CERT_FILE', certifi.where()); " +
+  "import nltk; from wtpsplit_lite import SaT; SaT('sat-3l-sm'); " +
   "nltk.download('punkt_tab', download_dir=os.environ['NLTK_DATA'], quiet=True, raise_on_error=True)";
 
 function prefetchDone(modelsDir) {
@@ -473,6 +482,7 @@ async function start() {
       lockDir: paths.lockDir,
       uv,
       run: runMod.run,
+      vcRuntimeDir: bundledTools ? bundledTools.vcRuntime : null,
     });
     const needRuntime = !runtime.isReady();
     const needModels = !prefetchDone(paths.modelsDir);
