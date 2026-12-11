@@ -18,7 +18,7 @@ dependencies = [
 dev = [
   "pytest>=8.0",
   "pytest-asyncio>=0.24",
-  "pytest-xdist>=3.6",
+  "pytest-xdist>=3.9",
   # Test-only PDF fixtures (blank / encrypted / one-line PDFs). Both BSD;
   # pypdf's [crypto] extra (cryptography) is what writes AES-256.
   "reportlab>=4",

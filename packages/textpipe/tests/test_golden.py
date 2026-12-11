@@ -180,6 +180,7 @@ def test_golden_invariants(sample):
         assert "https://" not in joined
 
 
+@sample_group("book.pdf")
 def test_book_chapters_exclude_misdetected_letter_lines():
     """Regression test: book.pdf has no PDF outline, so its chapters come
     from ``structure.from_heading_boxes``, which trusts the PDF

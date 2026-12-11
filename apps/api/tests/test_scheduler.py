@@ -785,9 +785,9 @@ async def test_ready_chunks_are_never_rechecked_once_cached(data_dir, tmp_path, 
     `Scheduler._ready_cache` should mean a given (doc, chunk, engine,
     voice, speed) key's `status()` is consulted at most once after it's
     confirmed ready -- proven here by counting real `audio_store.status`
-    calls across a 200-chunk synthesis run, then asserting that many more
+    calls across a 40-chunk synthesis run, then asserting that many more
     dispatch calls once everything is done add *zero* further calls."""
-    n = 200
+    n = 40
     # Fixed, number-free text for every chunk: `make_chunk`'s default text
     # embeds the chunk index (e.g. "...number 65"), and textpipe's
     # `normalize()` spells out numbers ("65" -> "sixty-five"), which trips
@@ -835,8 +835,8 @@ async def test_ready_chunks_are_never_rechecked_once_cached(data_dir, tmp_path, 
         # None of those extra calls should have gone back to
         # `audio_store.status()` for a chunk already confirmed ready --
         # that's the whole point of the cache. Before the fix, each of
-        # these 50 calls would have re-scanned and re-verified all 200
-        # already-ready chunks from disk (an extra 10,000 calls here).
+        # these 50 calls would have re-scanned and re-verified all 40
+        # already-ready chunks from disk (an extra 2,000 calls here).
         assert len(calls) == calls_after_full_synthesis
     finally:
         await sched.stop()

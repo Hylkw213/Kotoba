@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 
 import httpx
@@ -11,6 +12,56 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 SAMPLES_DIR = REPO_ROOT / "samples"
 OUTLINE_PDF = SAMPLES_DIR / "outline.pdf"
 PAPER_PDF = SAMPLES_DIR / "paper.pdf"
+
+
+# Under pytest-xdist every core already runs a worker, so cap the SaT
+# model's (onnxruntime) and tesseract's (OpenMP) threads, which would
+# otherwise start one per core and spin against each other. See the same
+# block in packages/textpipe/tests/conftest.py.
+if os.environ.get("PYTEST_XDIST_WORKER"):
+    os.environ.setdefault("TEXTPIPE_ONNX_THREADS", "4")
+    os.environ.setdefault("OMP_THREAD_LIMIT", "1")
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _reuse_extraction_pool():
+    """Keep the extraction process pool alive from one test's app lifespan
+    to the next. Each `client` fixture runs the lifespan, which used to
+    start a fresh spawn-context pool, so every test that extracted a book
+    paid for new worker processes importing textpipe and loading the SaT
+    model (a few seconds each, most of the api suite's run time). The
+    worker functions take every path as an argument, so a worker from an
+    earlier test is as good as a new one. If a test leaves work in the pool
+    at shutdown, the real shutdown runs, so a later test never waits behind
+    it. The pool is shut down for real at the end of the session."""
+    from app.services import extraction
+
+    real_shutdown = extraction.shutdown_pool
+
+    def keep_pool() -> None:
+        pool = extraction._pool
+        if pool is None or pool._pending_work_items:
+            real_shutdown()
+            return
+        extraction._pool = None
+        real_shutdown()  # the Manager and the admission slots, as before
+        extraction._pool = pool
+
+    extraction.shutdown_pool = keep_pool
+    yield
+    extraction.shutdown_pool = real_shutdown
+    real_shutdown()
+
+
+@pytest.fixture(autouse=True)
+def _no_synth_retry_backoff(monkeypatch):
+    """`EngineManager.synthesize` sleeps 0.5s, then 1s, between retries of a
+    failed `/synthesize`. Tests whose fake engine fails on purpose hit that
+    on every job, and it made the slowest of them take 18s. The retries
+    still happen, just without the wait."""
+    import app.services.engines as engines_mod
+
+    monkeypatch.setattr(engines_mod, "SYNTH_BACKOFF_S", 0.0)
 
 
 @pytest.fixture(autouse=True)

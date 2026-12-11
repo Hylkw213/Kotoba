@@ -1,10 +1,23 @@
 import functools
+import os
 from pathlib import Path
 
 import pytest
 
 SAMPLES_DIR = Path(__file__).resolve().parents[3] / "samples"
 GOLDEN_DIR = Path(__file__).resolve().parent / "golden"
+
+
+# Under pytest-xdist every core already runs a worker. Left alone, each
+# worker's SaT model (onnxruntime) and tesseract (OpenMP) also start a
+# thread per core that spin-waits, and they starve each other: OCR tests
+# that take 0.7s alone took 40s, and the textpipe suite burned ~13 min of
+# CPU. Tesseract gets one thread. ONNX gets a few, with spinning off (what
+# TEXTPIPE_ONNX_THREADS does), because one long sample run (book.pdf)
+# sets the suite's wall time and finishes ~40% sooner on 4 threads than on 1.
+if os.environ.get("PYTEST_XDIST_WORKER"):
+    os.environ.setdefault("TEXTPIPE_ONNX_THREADS", "4")
+    os.environ.setdefault("OMP_THREAD_LIMIT", "1")
 
 
 def pytest_addoption(parser):

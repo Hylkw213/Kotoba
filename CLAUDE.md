@@ -11,7 +11,9 @@ Nothing redirects to a server any more (the old `scripts/on-server.sh`
 redirect and the `claude-guard.sh` hook are gone; ADR 21 is superseded).
 
 - **Test in short segments, not the whole suite.** The full `just test`
-  takes 10+ min on the laptop. While iterating, run only what you touched:
+  takes under a minute on the laptop (pytest-xdist; the slowest part is
+  one textpipe run of `samples/book.pdf`), but while iterating, run only
+  what you touched:
   one file (`cd apps/api && uv run pytest tests/test_export.py`), one test
   (`-k name`), `npx vitest run src/components/Foo.test.tsx` for the web.
   Same for anything that synthesizes: use a sentence or two of text, not a
