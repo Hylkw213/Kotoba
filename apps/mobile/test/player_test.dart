@@ -313,7 +313,9 @@ void main() {
     expect(api.puts, isEmpty);
   });
 
-  testWidgets('desktop offer card appears and Jump seeks', (tester) async {
+  testWidgets('far-apart positions ask; choosing the computer seeks', (
+    tester,
+  ) async {
     final b = FakeBackend()..duration = const Duration(seconds: 60);
     final c = await makeController(
       b,
@@ -345,14 +347,105 @@ void main() {
     );
     await tester.pump();
     await openScreen(tester, c);
-    expect(
-      find.textContaining('On your computer: Late · 0:42'),
-      findsOneWidget,
-    );
-    await tester.tap(find.byKey(const Key('offer-jump')));
+    expect(find.byKey(const Key('position-choice')), findsOneWidget);
+    expect(find.text('Intro · 0:01'), findsOneWidget);
+    expect(find.text('Late · 0:42'), findsOneWidget);
+    // The phone saved after the desktop was last active.
+    expect(find.byKey(const Key('choice-newer-phone')), findsOneWidget);
+    expect(find.byKey(const Key('choice-newer-desktop')), findsNothing);
+    expect(b.position, const Duration(seconds: 1));
+    await tester.tap(find.byKey(const Key('choice-desktop')));
     await tester.pump();
     expect(b.position, const Duration(seconds: 42));
-    expect(find.byKey(const Key('offer-text')), findsNothing);
+    expect(find.byKey(const Key('position-choice')), findsNothing);
+    expect(find.text('You left off at Late · 0:42'), findsOneWidget);
+  });
+
+  testWidgets('a newer desktop position far behind still asks; '
+      'choosing the phone goes back to it', (tester) async {
+    final b = FakeBackend()..duration = const Duration(seconds: 60);
+    final api = FakeApi();
+    final c = await makeController(
+      b,
+      api: api,
+      tl: const Timeline(
+        exportId: 'e1',
+        docId: 'd1',
+        durationMs: 60000,
+        chapters: [
+          TimelineChapter('Intro', 0, 30000),
+          TimelineChapter('Late', 30000, 60000),
+        ],
+        segments: [
+          TimelineSegment('c1', 's1', 0, 4000),
+          TimelineSegment('c9', 's9', 40000, 50000),
+        ],
+      ),
+      fetchDoc: () async => const DocSummary(
+        id: 'd1',
+        title: 'Moby Dick',
+        filename: 'm.epub',
+        format: 'epub',
+        status: 'ready',
+        hasCover: false,
+        positionSentenceId: 's1',
+        positionOffsetS: 1,
+        lastActiveAt: '2030-01-01T00:00:00Z', // newer than the local save
+      ),
+      prefsInit: {'player.pos.e1': '{"ms":45000,"at":1000}'},
+    );
+    await tester.pump();
+    await openScreen(tester, c);
+    // Newest still wins by default, but the player asks.
+    expect(b.position, const Duration(seconds: 1));
+    expect(find.byKey(const Key('position-choice')), findsOneWidget);
+    expect(find.byKey(const Key('choice-newer-desktop')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('choice-phone')));
+    await tester.pump();
+    expect(b.position, const Duration(seconds: 45));
+    expect(find.byKey(const Key('position-choice')), findsNothing);
+  });
+
+  testWidgets('choosing where the book already is just closes the question', (
+    tester,
+  ) async {
+    final b = FakeBackend()..duration = const Duration(seconds: 60);
+    final api = FakeApi();
+    final c = await makeController(
+      b,
+      api: api,
+      tl: const Timeline(
+        exportId: 'e1',
+        docId: 'd1',
+        durationMs: 60000,
+        chapters: [],
+        segments: [
+          TimelineSegment('c1', 's1', 0, 4000),
+          TimelineSegment('c9', 's9', 40000, 50000),
+        ],
+      ),
+      fetchDoc: () async => const DocSummary(
+        id: 'd1',
+        title: 'Moby Dick',
+        filename: 'm.epub',
+        format: 'epub',
+        status: 'ready',
+        hasCover: false,
+        positionSentenceId: 's9',
+        positionOffsetS: 2,
+        lastActiveAt: '1970-01-01T00:00:00Z',
+      ),
+      prefsInit: {'player.pos.e1': '{"ms":1000,"at":1000}'},
+    );
+    await tester.pump();
+    await openScreen(tester, c);
+    await tester.tap(find.byKey(const Key('choice-phone')));
+    await tester.pump();
+    expect(b.position, const Duration(seconds: 1));
+    expect(find.byKey(const Key('position-choice')), findsNothing);
+    c.onBackground(); // saves and pushes, if the user had moved
+    await tester.pump();
+    expect(api.puts, isEmpty);
   });
 
   group('left-off line and marker', () {
@@ -385,60 +478,61 @@ void main() {
       expect(find.byKey(const Key('left-off-marker')), findsNothing);
     });
 
-    testWidgets(
-      'desktop point shown even when older, with newer badge when newer',
-      (tester) async {
-        DocSummary doc(String active) => DocSummary(
-          id: 'd1',
-          title: 'Moby Dick',
-          filename: 'm.epub',
-          format: 'epub',
-          status: 'ready',
-          hasCover: false,
-          positionSentenceId: 's9',
-          positionOffsetS: 2,
-          lastActiveAt: active,
-        );
-        const longTl = Timeline(
-          exportId: 'e1',
-          docId: 'd1',
-          durationMs: 60000,
-          chapters: [
-            TimelineChapter('Intro', 0, 30000),
-            TimelineChapter('Late', 30000, 60000),
-          ],
-          segments: [
-            TimelineSegment('c1', 's1', 0, 4000),
-            TimelineSegment('c9', 's9', 40000, 50000),
-          ],
-        );
-        final prefs = {'player.pos.e1': '{"ms":1000,"at":1000}'};
-        var b = FakeBackend();
-        var c = await makeController(
-          b,
-          tl: longTl,
-          prefsInit: prefs,
-          fetchDoc: () async => doc('1970-01-01T00:00:00Z'),
-        );
-        await tester.pump();
-        await openScreen(tester, c);
-        expect(find.text('On your computer: Late · 0:42'), findsOneWidget);
-        expect(find.byKey(const Key('offer-newer')), findsNothing);
+    testWidgets('asked whichever is newer, with the newer one marked', (
+      tester,
+    ) async {
+      DocSummary doc(String active) => DocSummary(
+        id: 'd1',
+        title: 'Moby Dick',
+        filename: 'm.epub',
+        format: 'epub',
+        status: 'ready',
+        hasCover: false,
+        positionSentenceId: 's9',
+        positionOffsetS: 2,
+        lastActiveAt: active,
+      );
+      const longTl = Timeline(
+        exportId: 'e1',
+        docId: 'd1',
+        durationMs: 60000,
+        chapters: [
+          TimelineChapter('Intro', 0, 30000),
+          TimelineChapter('Late', 30000, 60000),
+        ],
+        segments: [
+          TimelineSegment('c1', 's1', 0, 4000),
+          TimelineSegment('c9', 's9', 40000, 50000),
+        ],
+      );
+      final prefs = {'player.pos.e1': '{"ms":1000,"at":1000}'};
+      var b = FakeBackend();
+      var c = await makeController(
+        b,
+        tl: longTl,
+        prefsInit: prefs,
+        fetchDoc: () async => doc('1970-01-01T00:00:00Z'),
+      );
+      await tester.pump();
+      await openScreen(tester, c);
+      expect(find.text('Late · 0:42'), findsOneWidget);
+      expect(find.byKey(const Key('choice-newer-phone')), findsOneWidget);
 
-        b = FakeBackend()..duration = const Duration(seconds: 60);
-        c = await makeController(
-          b,
-          tl: longTl,
-          prefsInit: prefs,
-          fetchDoc: () async => doc('2030-01-01T00:00:00Z'),
-        );
-        await tester.pump();
-        await openScreen(tester, c);
-        // A newer desktop position is applied outright, not offered.
-        expect(find.byKey(const Key('offer-newer')), findsNothing);
-        expect(b.position, const Duration(seconds: 42));
-      },
-    );
+      b = FakeBackend()..duration = const Duration(seconds: 60);
+      c = await makeController(
+        b,
+        tl: longTl,
+        prefsInit: prefs,
+        fetchDoc: () async => doc('2030-01-01T00:00:00Z'),
+      );
+      await tester.pump();
+      await openScreen(tester, c);
+      // A newer desktop position is where the book opens, and the
+      // player still asks.
+      expect(b.position, const Duration(seconds: 42));
+      expect(find.byKey(const Key('choice-newer-desktop')), findsOneWidget);
+      expect(find.text('Intro · 0:01'), findsOneWidget);
+    });
   });
 
   group('position persistence and sync', () {
@@ -571,7 +665,7 @@ void main() {
         );
         expect(b.position, const Duration(seconds: 43));
         expect(c.positionMs, 43000);
-        expect(c.offer, isNull);
+        expect(c.choice, isNull);
         // Opening / closing without playing must not touch the desktop.
         await c.pause();
         c.onBackground();

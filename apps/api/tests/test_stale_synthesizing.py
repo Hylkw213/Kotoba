@@ -179,3 +179,87 @@ async def test_concurrent_set_status_on_a_new_chunk_does_not_collide(data_dir, t
         assert (row["status"], row["duration_s"], row["path"], row["attempts"]) == ("ready", 2.5, "p.opus", 0)
     finally:
         await db.close()
+
+
+async def test_scale_down_cancel_does_not_undo_another_jobs_ready(data_dir, tmp_path):
+    """Two jobs on one chunk: the cancelled one checks the disk before the
+    other lands, and its requeue then reaches the DB after the other's
+    `ready`. The requeue only undoes its own `synthesizing`, so `ready`
+    stays (it used to become `pending`, with the audio on disk)."""
+    doc_id = "doc-1"
+    chunks = [make_chunk(0)]
+    write_doc_files(doc_id, chunks)
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, _bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, doc_id, "kokoro", "v1")
+        await audio_store.set_status(
+            db, doc_id, "chunk-00000", "kokoro", "v1", 1.0, "ready", duration_s=1.6, path="p.opus"
+        )
+        await sched._runner._requeue_cancelled(doc_id, chunks[0], "kokoro", "v1", 1.0)
+        row = await audio_store.get_chunk_audio(db, doc_id, "chunk-00000", "kokoro", "v1", 1.0)
+        assert row["status"] == "ready" and row["duration_s"] == 1.6
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+async def test_drained_claim_with_landed_pending_row_is_repaired_and_completes(data_dir, tmp_path, monkeypatch):
+    """A queued book whose last chunk's row says `pending` with its audio on
+    disk has nothing to dispatch and never completes, so it blocked the
+    whole queue (every engine claimed it, found nothing, released it). An
+    instance that drains its claim repairs the row and completes the book."""
+    doc_id = "doc-1"
+    chunks = [make_chunk(0), make_chunk(1), make_chunk(2)]
+    write_doc_files(doc_id, chunks)
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, _bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, doc_id, "kokoro", "v1")
+        await audio_store.set_status(db, doc_id, "chunk-00000", "kokoro", "v1", 1.0, "ready")
+        await audio_store.set_status(db, doc_id, "chunk-00001", "kokoro", "v1", 1.0, "pending")
+        # chunk 2 has no row at all, chunk 1 a stale `pending`; both have audio.
+        _sidecar(doc_id, "chunk-00001", 1.6)
+        _sidecar(doc_id, "chunk-00002", 2.0)
+        monkeypatch.setattr(audio_store, "status", lambda chunk, *a, **k: "ready")
+        completed: list[str] = []
+
+        async def on_complete(d: str) -> None:
+            completed.append(d)
+
+        sched.add_completion_listener(on_complete)
+        assert await sched.heal_drained_claim(doc_id) is True
+        assert completed == [doc_id]
+        for cid, dur in (("chunk-00001", 1.6), ("chunk-00002", 2.0)):
+            row = await audio_store.get_chunk_audio(db, doc_id, cid, "kokoro", "v1", 1.0)
+            assert row["status"] == "ready" and row["duration_s"] == dur
+        # Throttled per book: an immediate second drain doesn't re-scan.
+        assert await sched.heal_drained_claim(doc_id) is False
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+async def test_drained_claim_leaves_real_work_and_synthesizing_rows_alone(data_dir, tmp_path, monkeypatch):
+    doc_id = "doc-1"
+    chunks = [make_chunk(0), make_chunk(1)]
+    write_doc_files(doc_id, chunks)
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, _bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        await insert_doc(db, doc_id, "kokoro", "v1")
+        # chunk 0 is mid-job (its audio may be landing right now); chunk 1
+        # has no audio: real work, not a stale row.
+        await audio_store.set_status(db, doc_id, "chunk-00000", "kokoro", "v1", 1.0, "synthesizing")
+        await audio_store.set_status(db, doc_id, "chunk-00001", "kokoro", "v1", 1.0, "pending")
+        _sidecar(doc_id, "chunk-00000", 1.6)
+        monkeypatch.setattr(
+            audio_store, "status", lambda chunk, *a, **k: "ready" if chunk["id"] == "chunk-00000" else "pending"
+        )
+        assert await sched.heal_drained_claim(doc_id) is False
+        row0 = await audio_store.get_chunk_audio(db, doc_id, "chunk-00000", "kokoro", "v1", 1.0)
+        row1 = await audio_store.get_chunk_audio(db, doc_id, "chunk-00001", "kokoro", "v1", 1.0)
+        assert (row0["status"], row1["status"]) == ("synthesizing", "pending")
+    finally:
+        await mgr.stop()
+        await db.close()

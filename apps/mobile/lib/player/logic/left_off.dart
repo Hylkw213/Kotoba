@@ -61,6 +61,62 @@ DesktopPoint? desktopPoint({
   );
 }
 
+/// The phone and the desktop stopped far apart in a book: the player asks
+/// which one to continue from instead of picking silently.
+class PositionChoice {
+  const PositionChoice({
+    required this.phoneMs,
+    required this.desktopMs,
+    required this.desktopNewer,
+    required this.atDesktop,
+    this.phoneChapter,
+    this.desktopChapter,
+  });
+  final int phoneMs;
+  final int desktopMs;
+  final String? phoneChapter;
+  final String? desktopChapter;
+
+  /// The desktop was active after the phone last saved its position.
+  final bool desktopNewer;
+
+  /// The book opened at the desktop's position (else at the phone's).
+  final bool atDesktop;
+}
+
+/// A [PositionChoice] when the phone has its own saved position and the
+/// desktop a real (not just "start at") one, more than [thresholdMs] apart
+/// on [map]. [startedMs] is where the player opened the book. Null when
+/// there is nothing to choose between.
+PositionChoice? positionChoice({
+  required TimelineMap? map,
+  required DocSummary? doc,
+  required int? phoneMs,
+  required DateTime? phoneUpdatedAt,
+  required int startedMs,
+  int thresholdMs = 30000,
+}) {
+  final sid = doc?.positionSentenceId;
+  if (map == null || sid == null || phoneMs == null || phoneMs <= 0) {
+    return null;
+  }
+  final desktopMs = map.msForSentenceOrNext(sid, doc!.positionOffsetS);
+  if (desktopMs == null || (desktopMs - phoneMs).abs() <= thresholdMs) {
+    return null;
+  }
+  final active = parseDesktopTime(doc.lastActiveAt);
+  return PositionChoice(
+    phoneMs: phoneMs,
+    desktopMs: desktopMs,
+    phoneChapter: map.chapterTitleAt(phoneMs),
+    desktopChapter: map.chapterTitleAt(desktopMs),
+    desktopNewer:
+        active != null &&
+        (phoneUpdatedAt == null || active.isAfter(phoneUpdatedAt)),
+    atDesktop: (startedMs - desktopMs).abs() < (startedMs - phoneMs).abs(),
+  );
+}
+
 /// Whether the left-off marker should still show: the user has not seeked
 /// away from / played well past it.
 bool markerStillRelevant({

@@ -424,16 +424,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
-  /// Inline notices above the player: the desktop's offered position and the
-  /// streaming connection status.
+  /// Inline notices above the player: the phone-or-desktop position question
+  /// and the streaming connection status.
   List<Widget> _banners(BuildContext context) {
     final status = c.streamStatus;
     final msg = c.streamMessage;
     return [
-      if (c.offer != null)
+      if (c.choice != null)
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-          child: _OfferCard(c),
+          child: _ChoiceCard(c),
         ),
       if (msg != null && c.error == null)
         PlayerBanner(
@@ -953,67 +953,108 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 }
 
-class _OfferCard extends StatelessWidget {
-  const _OfferCard(this.c);
+/// "Your phone and computer stopped at different places": one button per
+/// device, the newer one marked, the one the book opened at highlighted.
+class _ChoiceCard extends StatelessWidget {
+  const _ChoiceCard(this.c);
   final PlayerController c;
+
   @override
   Widget build(BuildContext context) {
-    final o = c.offer!;
-    final where = [
-      if (o.chapterTitle != null) o.chapterTitle!,
-      formatHms(o.ms),
-    ].join(' · ');
+    final o = c.choice!;
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    String where(String? ch, int ms) =>
+        [if (ch != null && ch.isNotEmpty) ch, formatHms(ms)].join(' · ');
+
+    Widget option({
+      required bool desktop,
+      required String device,
+      required String place,
+      required bool newer,
+    }) {
+      final current = desktop == o.atDesktop;
+      final label = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Text(device, style: const TextStyle(fontWeight: FontWeight.w600)),
+              if (newer)
+                Container(
+                  key: Key(
+                    desktop ? 'choice-newer-desktop' : 'choice-newer-phone',
+                  ),
+                  margin: const EdgeInsets.only(left: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  decoration: BoxDecoration(
+                    color: cs.tertiary,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    'newer',
+                    style: TextStyle(fontSize: 12, color: cs.onTertiary),
+                  ),
+                ),
+            ],
+          ),
+          Text(place, maxLines: 2, overflow: TextOverflow.ellipsis),
+        ],
+      );
+      final key = Key(desktop ? 'choice-desktop' : 'choice-phone');
+      void onPressed() => c.choose(desktop: desktop);
+      final style = ButtonStyle(
+        alignment: Alignment.centerLeft,
+        padding: const WidgetStatePropertyAll(
+          EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        ),
+      );
+      return SizedBox(
+        width: double.infinity,
+        child: current
+            ? FilledButton.tonal(
+                key: key,
+                onPressed: onPressed,
+                style: style,
+                child: label,
+              )
+            : OutlinedButton(
+                key: key,
+                onPressed: onPressed,
+                style: style,
+                child: label,
+              ),
+      );
+    }
+
     return Card(
+      key: const Key('position-choice'),
       margin: EdgeInsets.zero,
-      color: Theme.of(context).colorScheme.tertiaryContainer,
+      color: cs.tertiaryContainer,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'On your computer: $where',
-                    key: const Key('offer-text'),
-                  ),
-                ),
-                if (o.newer)
-                  Container(
-                    key: const Key('offer-newer'),
-                    margin: const EdgeInsets.only(left: 8),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.tertiary,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      'newer',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Theme.of(context).colorScheme.onTertiary,
-                      ),
-                    ),
-                  ),
-              ],
+            Text(
+              'Your phone and computer stopped at different places. '
+              'Continue from:',
+              style: tt.bodyMedium?.copyWith(color: cs.onTertiaryContainer),
             ),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                TextButton(
-                  onPressed: c.dismissOffer,
-                  child: const Text('Dismiss'),
-                ),
-                FilledButton(
-                  key: const Key('offer-jump'),
-                  onPressed: c.acceptOffer,
-                  child: const Text('Jump'),
-                ),
-              ],
+            const SizedBox(height: 8),
+            option(
+              desktop: false,
+              device: 'This phone',
+              place: where(o.phoneChapter, o.phoneMs),
+              newer: !o.desktopNewer,
+            ),
+            const SizedBox(height: 6),
+            option(
+              desktop: true,
+              device: 'Computer',
+              place: where(o.desktopChapter, o.desktopMs),
+              newer: o.desktopNewer,
             ),
           ],
         ),
@@ -1094,7 +1135,7 @@ class _StructureOf extends ChangeNotifier {
     c.speed,
     c.sleep.active,
     c.sleepRemaining?.inSeconds,
-    identityHashCode(c.offer),
+    identityHashCode(c.choice),
     c.leftOffMs,
     c.hasPlayed,
     identityHashCode(c.map),

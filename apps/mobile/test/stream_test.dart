@@ -245,8 +245,9 @@ void main() {
   group('PlayerController streaming', () {
     Future<(PlayerController, FakeStreamBackend)> make({
       DocSummary? doc,
+      Map<String, Object> prefs = const {},
     }) async {
-      SharedPreferences.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues(prefs);
       final store = PlayerStore(await SharedPreferences.getInstance());
       final b = FakeStreamBackend();
       final c = PlayerController(
@@ -276,7 +277,23 @@ void main() {
       expect(c.durationMs, 50000);
       expect(b.position, const Duration(milliseconds: 32000));
       expect(c.positionMs, 32000);
-      expect(c.offer, isNull); // no "continue from desktop" offer
+      expect(c.choice, isNull); // no phone position: nothing to ask
+    });
+
+    test('a phone position far from the desktop asks; choosing the computer '
+        'seeks there', () async {
+      final (c, b) = await make(
+        doc: docAt('s3a', 2),
+        prefs: {'player.pos.stream-d1': '{"ms":1000,"at":1}'},
+      );
+      // The desktop wasn't active since: the phone's position wins.
+      expect(b.position, const Duration(seconds: 1));
+      expect(c.choice, isNotNull);
+      expect(c.choice!.atDesktop, isFalse);
+      expect(c.choice!.desktopMs, 32000);
+      await c.choose(desktop: true);
+      expect(b.position, const Duration(seconds: 32));
+      expect(c.choice, isNull);
     });
 
     test('starts at 0 without a desktop position', () async {
