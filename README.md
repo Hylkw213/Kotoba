@@ -15,6 +15,9 @@ everything runs on your own machine, on its GPU when it has an AMD one.
 
 ![Opening a book from the library and pressing play: the sentence being read is highlighted and the spoken word underlined as it reads](docs/images/demo.gif)
 
+**[Download Kotoba for Linux or Windows](https://github.com/Hylkw213/Kotoba/releases/latest)**
+(AppImage, .deb, .pacman, Windows installer) · [install steps](#install)
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/reader-dark.png">
   <img alt="The reader playing Alice's Adventures in Wonderland, with the sentence being read highlighted and the spoken word underlined" src="docs/images/reader-light.png">
