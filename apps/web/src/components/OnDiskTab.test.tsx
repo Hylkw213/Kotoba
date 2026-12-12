@@ -92,7 +92,7 @@ describe("OnDiskTab", () => {
     await act(async () => root.render(<OnDiskTab header={() => null} currentDocId={null} onSelect={() => {}} />));
     const text = container.textContent ?? "";
     expect(text).toContain("1 ready · 1 partly prepared · 1 from listening · 1 not prepared");
-    expect(container.querySelector('[aria-label="Ready"]')!.textContent).toContain("Ann · Kokoro · Heart · Ready");
+    expect(container.querySelector('[aria-label="Ready"]')!.textContent).toContain("Ann · Kokoro · Heart");
     expect(container.querySelector('[aria-label="Partly prepared"]')!.textContent).toContain("40% prepared · in the queue");
     expect(container.querySelector('[aria-label="Made while listening"]')!.textContent).toContain("20% made while listening");
 

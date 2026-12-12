@@ -1,4 +1,4 @@
-/** "On this computer" (sidebar > Library): which books have audio on this
+/** "Storage" (sidebar > Library): which books have audio on this
  * computer and how much of each, so it's clear what is ready to listen to
  * and what isn't. Three sections:
  *
@@ -152,7 +152,7 @@ export function OnDiskTab({
     const voices = b.doc.voices.length > 1 ? ` (+${b.doc.voices.length - 1} other ${b.doc.voices.length === 2 ? "voice" : "voices"})` : "";
     const status =
       b.group === "ready"
-        ? "Ready"
+        ? null // the section heading already says it
         : b.group === "partial"
           ? `${pct}% prepared${queuedIds.has(b.doc.doc_id) ? " · in the queue" : ""}`
           : [`${pct}% made while listening`, expiryLabel(b.doc, keep)].filter(Boolean).join(" · ");
@@ -188,7 +188,7 @@ export function OnDiskTab({
             ) : (
               <button
                 type="button"
-                className="dl-link"
+                className="dl-link disk-delete"
                 aria-label={`Delete audio for ${b.doc.title}`}
                 onClick={() => setConfirmId(b.doc.doc_id)}
               >
@@ -239,7 +239,7 @@ export function OnDiskTab({
               </div>
             )}
             {books.length === 0 && <p className="disk-hint">No book has audio on this computer yet.</p>}
-            {section("Ready", ready, "Every part is prepared: these play without waiting, also offline.")}
+            {section("Ready", ready, "These play without waiting, also offline.")}
             {section("Partly prepared", partial)}
             {section(
               "Made while listening",
