@@ -85,13 +85,20 @@ def test_zonos_catalog_borrows_english_presets_for_dutch():
 def test_voxcpm_catalog_and_clips():
     voices = voxcpm.catalog()
     assert {v.language for v in voices} == set(voxcpm.LANGUAGES)
-    for clip, *_ in voxcpm.CLIPS:
-        assert (voxcpm.VOICES_DIR / f"{clip}.flac").is_file()
+    for code in voxcpm.LANGUAGES:
+        for clip, *_ in voxcpm.clips_for(code):
+            assert (voxcpm.VOICES_DIR / f"{clip}.flac").is_file()
+    # British English has its own clips: the model keeps a clip's accent.
+    gb = {v.id: v.name for v in voices if v.language == "en-GB"}
+    assert gb == {"en-GB_narrator_f_gb": "Emma", "en-GB_narrator_m_gb": "George"}
+    assert voxcpm.split_voice_id("en-GB_narrator_f_gb") == ("en-GB", "narrator_f_gb")
     for v in voices:
         voxcpm.split_voice_id(v.id)
     assert voxcpm.DEFAULT_VOICE in {v.id for v in voices}
     with pytest.raises(UnknownVoiceError):
         voxcpm.split_voice_id("nl_someone")
+    with pytest.raises(UnknownVoiceError):
+        voxcpm.split_voice_id("en-GB_narrator_f")  # the American clip isn't British
 
 
 def test_voxcpm_refuses_the_cpu():

@@ -108,3 +108,17 @@ def test_a_sentence_heard_as_noise_is_not_heard():
     assert a.heard == 0
     assert not a.complete
     _check_invariants(text, a.words, 2.8)
+
+
+def test_numbers_heard_as_digits_are_heard():
+    """The recognizer writes numbers as digits: a sentence whose numbers
+    were spelled out for the voice is still heard in full."""
+    text = (
+        "At six forty-five on March fourteen, eighteen seventy-nine, Doctor Siobhan Nguyen-Okafor sold two "
+        "thousand, three hundred and fifty maps of Worcestershire to Mister Tchaikovsky for seventeen dollars "
+        "and fifty cents."
+    )
+    heard = "At 645 on March 14, 1879, Dr. Shalban Nguyen Okaphora sold 2 ,350 maps of Worcestershire to Mr. Chekovsky for $17 .50."
+    rec = [_Recognized(w, i * 0.4, i * 0.4 + 0.3) for i, w in enumerate(heard.split())]
+    a = match_words(text, rec, 12.0)
+    assert a.heard == a.total

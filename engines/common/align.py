@@ -171,6 +171,17 @@ def _same_speech(n_text: int, n_heard: int) -> bool:
     return 0.5 <= n_heard / n_text <= 2.0
 
 
+# Words one written-out number stands for. The recognizer writes numbers as
+# digits ("645", "2,350", "$17.50") while the text has them spelled out
+# ("six forty-five", "two thousand three hundred and fifty"), so a heard
+# number counts as this many words when comparing how much was said.
+WORDS_PER_HEARD_NUMBER = 3
+
+
+def _heard_words(heard: list[str]) -> int:
+    return sum(WORDS_PER_HEARD_NUMBER if any(ch.isdigit() for ch in w) else 1 for w in heard)
+
+
 def match_words(text: str, recognized: list[_Recognized], duration: float) -> Alignment:
     """Pure part of `align`: pair `text`'s words with `recognized` words and
     time every word of `text`."""
@@ -192,7 +203,7 @@ def match_words(text: str, recognized: list[_Recognized], duration: float) -> Al
                 r = rec[b0 + k]
                 times[i] = (r.start, r.end)
                 heard.add(i)
-        elif op == "replace" and a1 - a0 > 0 and b1 - b0 > 0 and _same_speech(a1 - a0, b1 - b0):
+        elif op == "replace" and a1 - a0 > 0 and b1 - b0 > 0 and _same_speech(a1 - a0, _heard_words(rec_norm[b0:b1])):
             # Several words heard as a different number of words ("1,250"
             # as "one thousand two hundred fifty"): the span is spoken, its
             # inner timing unknown. Pin the outer edges, interpolate inside.
