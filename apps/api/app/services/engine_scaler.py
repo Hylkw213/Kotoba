@@ -3,9 +3,16 @@ to spare, give it back when another app needs it").
 
 The api only DECIDES; the desktop launcher (apps/desktop/src/scaler.js)
 owns the processes. Every `interval_s` the scaler computes a `desired` pool
-size for the Kokoro engine and publishes it (`GET /api/engines/pool`, SSE
-`engines.pool`); the desktop polls it, spawns/stops engine processes and
-tells the api the resulting socket list (`PUT /api/engines/kokoro/pool`).
+size for ONE engine and publishes it with that engine's id (`GET
+/api/engines/pool`, SSE `engines.pool`); the desktop polls it, spawns/stops
+engine processes and tells the api the resulting socket list (`PUT
+/api/engines/{engine_id}/pool`).
+
+Which engine: the one the first waiting book in the queue is prepared with
+(`_choose_engine`), so a book on Kitten or Zonos gets the extra engines a
+Kokoro book gets. When that changes, the new engine starts from its
+running size and the desktop stops the previous engine's extras. Without a
+waiting book the scaler stays on its last engine and shrinks it to 1.
 
 Algorithm (`next_desired`, pure, unit-tested):
 
@@ -17,7 +24,10 @@ Algorithm (`next_desired`, pure, unit-tested):
   batch-1 forwards that leave most of the GPU idle, so a single book gets
   much faster with several engines. How many is left to the rules below
   (free VRAM, the reserve, the learned size); `cap` = the `parallel_prepare`
-  setting ("engines per book"; NULL = no limit) <= 24.
+  setting ("engines per book"; NULL = no limit) <= 24, and <= the CPU
+  cores over the engine's `cpu_per_engine` (engines.yaml): an engine that
+  listens to its own audio (the aligner) is CPU-bound well before VRAM
+  runs out.
 - Pressure (free VRAM < the reserve, the governor's `vram_pressure`, or an
   extra instance refused admission): scale DOWN one engine per tick.
 - Otherwise, `want` below the current size: drop to `want` at once.
@@ -27,7 +37,7 @@ Algorithm (`next_desired`, pure, unit-tested):
   restarts after each step so the new engine can load before the next is
   judged. The margin is there because `per_engine_mb` is what a loaded
   engine holds at rest; one that is synthesizing holds more.
-- Learned size (`pool_history.py`): when the pool has held a size before
+- Learned size (`pool_history.py`, one history per engine): when the pool has held a size before
   with other apps using about as much VRAM as now, growth up to that size
   is fast (`FAST_HOLD_S` per engine, just long enough to see the room is
   there, and headroom for one engine rather than `up_margin`): the machine
@@ -52,7 +62,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
+from pathlib import Path
 from typing import Any
 
 import aiosqlite
@@ -64,7 +76,7 @@ from app.services.events import GLOBAL_TOPIC, EventBus
 
 logger = logging.getLogger(__name__)
 
-ENGINE_ID = "kokoro"
+ENGINE_ID = "kokoro"  # where the scaler starts, and Kokoro's history file is FILE_NAME
 DEFAULT_INTERVAL_S = 3.0
 DEFAULT_UP_HOLD_S = 60.0
 DEFAULT_UP_MARGIN = 1.5
@@ -155,7 +167,8 @@ class EngineScaler:
         self._last_pressure_down_at: float | None = None
         # What size has held before (see pool_history.py), and since when
         # the current size has been holding without pressure.
-        self.history = history if history is not None else PoolHistory(get_data_dir() / FILE_NAME)
+        self._history_injected = history
+        self.history = history if history is not None else PoolHistory(self._history_path(engine_id))
         self._stable_size: int | None = None
         self._stable_since: float | None = None
         self._learned: int | None = None
@@ -203,8 +216,47 @@ class EngineScaler:
 
     # -- state -------------------------------------------------------------
 
+    @staticmethod
+    def _history_path(engine_id: str) -> Path:
+        name = FILE_NAME if engine_id == ENGINE_ID else FILE_NAME.replace(".json", f"_{engine_id}.json")
+        return get_data_dir() / name
+
     def _pool(self):
         return self.engines._pool(self.engines.configs[self.engine_id])
+
+    async def _choose_engine(self) -> str | None:
+        """The engine of the first book waiting in the queue that has work
+        left (not playing, not stuck on failed parts, on a running engine),
+        or None when no book is waiting."""
+        sched = self.scheduler
+        if getattr(sched, "downloads_paused", False):
+            return None
+        cur = await self.db.execute(
+            "SELECT * FROM documents WHERE background_synthesis = 1 AND voice_id IS NOT NULL "
+            "AND deleted_at IS NULL ORDER BY queue_position IS NULL, queue_position, id"
+        )
+        for d in await cur.fetchall():
+            cfg = self.engines.configs.get(d["engine_id"])
+            if cfg is None or not self.engines._pool(cfg) or sched.is_playing(d["id"]):
+                continue
+            if await sched._queue.is_stuck(d):
+                continue
+            return d["engine_id"]
+        return None
+
+    def _switch_engine(self, engine_id: str) -> None:
+        """Scale `engine_id` from now on: its own running size, fresh
+        hold/learning state and its own history (the previous engine's
+        extras are stopped by the desktop, which sees the new id)."""
+        logger.info("engine pool: following %s (was %s)", engine_id, self.engine_id)
+        self.engine_id = engine_id
+        self.desired = len(self._pool())
+        self._up_since = None
+        self._fresh_mb.clear()
+        self._stable_size = self._stable_since = None
+        self._learned = None
+        if self._history_injected is None:
+            self.history = PoolHistory(self._history_path(engine_id))
 
     def _note_fresh(self) -> None:
         pool = self._pool()
@@ -229,7 +281,7 @@ class EngineScaler:
         return float(self.engines._expected_for(pool[0].instance_id)) if pool else None
 
     def _others_mb(self) -> float | None:
-        """VRAM in use by everything except Kokoro's engines."""
+        """VRAM in use by everything except this engine's processes."""
         usage = self.engines._vram_last_usage
         if usage is None:
             return None
@@ -283,12 +335,23 @@ class EngineScaler:
         self._learning = on
         if not on:
             self.history.clear()
+            for cfg_id in self.engines.configs:  # every engine's, not just the followed one
+                if self._history_injected is None and cfg_id != self.engine_id:
+                    PoolHistory(self._history_path(cfg_id)).clear()
             self._learned = None
             self._stable_size = self._stable_since = None
         self.wake()
 
+    def _cpu_cap(self) -> int:
+        """How many of this engine the CPU can keep busy (`cpu_per_engine`;
+        unset: no limit)."""
+        per = getattr(self.engines.configs[self.engine_id], "cpu_per_engine", None)
+        if not per:
+            return MAX_POOL_SIZE
+        return max(1, int((os.cpu_count() or 1) // per))
+
     def _cap(self) -> int:
-        return min(self._limit_setting or MAX_POOL_SIZE, MAX_POOL_SIZE)
+        return min(self._limit_setting or MAX_POOL_SIZE, MAX_POOL_SIZE, self._cpu_cap())
 
     async def _count_want(self, cap: int) -> int:
         """`cap` engines while there is a queued book to prepare (they all
@@ -307,6 +370,9 @@ class EngineScaler:
     async def tick(self) -> None:
         eng = self.engines
         eng._read_vram()  # refresh the free-VRAM reading
+        target = await self._choose_engine()
+        if target is not None and target != self.engine_id:
+            self._switch_engine(target)
         pool = self._pool()
         running = len(pool)
         self._note_fresh()
@@ -368,6 +434,7 @@ class EngineScaler:
         eligible, _ = self._eligibility()
         per = self._per_engine_mb()
         return {
+            "engine_id": self.engine_id,
             "desired": self.desired if self.desired is not None else len(pool),
             "running": len(pool),
             "limit": self._cap(),
@@ -383,7 +450,7 @@ class EngineScaler:
 
     async def publish(self, force: bool = False) -> None:
         snap = self.snapshot()
-        key = (snap["desired"], snap["running"], snap["limit"], snap["auto_available"], snap["reason"],
+        key = (snap["engine_id"], snap["desired"], snap["running"], snap["limit"], snap["auto_available"], snap["reason"],
                round((snap["per_engine_mb"] or 0) / 100))
         if not force and key == self._last_published:
             return

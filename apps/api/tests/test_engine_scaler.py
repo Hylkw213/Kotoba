@@ -568,3 +568,53 @@ async def test_per_engine_mb_is_the_smallest_loaded_engine(tmp_path):
         await scaler.stop()
         await mgr.stop()
         await db.close()
+
+
+async def test_tick_follows_the_engine_of_the_first_waiting_book_and_caps_it_by_cpu(tmp_path, monkeypatch):
+    """The pool grows the engine the queue's first book is prepared with, not
+    always Kokoro; an aligned engine is limited to cpu_count / cpu_per_engine."""
+    import app.services.engine_scaler as scaler_mod
+
+    monkeypatch.setattr(scaler_mod.os, "cpu_count", lambda: 7)
+    db = await open_db(tmp_path / "s.sqlite")
+    engines = [
+        FakeEngine("kokoro", "http://kotoba", coresident=True, device="cuda", vram_used_mb=1600),
+        FakeEngine("kitten", "http://kotoba-kitten", coresident=True, device="cuda", vram_used_mb=1200),
+    ]
+    cfgs = [
+        EngineConfig(id="kokoro", display_name="K", url="http://kotoba", uds_paths=["/r/engine.sock"]),
+        EngineConfig(
+            id="kitten", display_name="Kitten", url="http://kotoba-kitten", uds_paths=["/r/engine-kitten.sock"],
+            cpu_per_engine=3,
+        ),
+    ]
+    mgr = EngineManager(EventBus(), cfgs, transport=make_transport(engines), vram_reader=FakeVramReader(VramUsage(2000, 16000)))
+    mgr.vram_reserve_mb = 4096
+
+    class Sched(FakeSched):
+        async def docs_for_engine(self, engine_id):
+            cur = await db.execute("SELECT * FROM documents WHERE engine_id = ? AND background_synthesis = 1", (engine_id,))
+            return await cur.fetchall()
+
+        async def is_stuck(self, doc):
+            return False
+
+    scaler = EngineScaler(mgr, Sched(), db, mgr.bus, up_hold_s=20.0, clock=lambda: 0.0)
+    try:
+        await insert_doc(db, "dk", "kitten", "en_grace", queue_position=0)
+        await insert_doc(db, "dc", "kokoro", "af_heart", queue_position=1)
+        await scaler.tick()
+        snap = scaler.snapshot()
+        assert snap["engine_id"] == "kitten" and snap["sockets"] == ["/r/engine-kitten.sock"]
+        assert snap["limit"] == 2  # 7 cores // 3 per engine
+        assert scaler._want == 2
+
+        # Kitten's book is done: the next waiting book is on Kokoro, which has no CPU limit.
+        await db.execute("UPDATE documents SET background_synthesis = 0 WHERE id = 'dk'")
+        await db.commit()
+        await scaler.tick()
+        snap = scaler.snapshot()
+        assert snap["engine_id"] == "kokoro" and snap["limit"] == 24 and snap["desired"] == 1
+    finally:
+        await mgr.stop()
+        await db.close()

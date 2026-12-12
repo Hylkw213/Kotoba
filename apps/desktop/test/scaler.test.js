@@ -7,7 +7,14 @@ const { createEngineScaler } = require("../src/scaler");
 function setup({ flavor = "rocm", desired = 1, freemem = 8 * 1024 ** 3, healthy = true, maxEngines } = {}) {
   const events = [];
   const alive = new Set();
-  const api = { desired, sockets: ["/r/engine.sock"], status: 200 };
+  // The api's view: which engine it grows, and every engine's socket list.
+  const api = { engine: "kokoro", desired, pools: { kokoro: ["/r/engine.sock"], kitten: ["/r/engine-kitten.sock"] }, status: 200 };
+  Object.defineProperty(api, "sockets", {
+    get: () => api.pools[api.engine],
+    set: (v) => {
+      api.pools[api.engine] = v;
+    },
+  });
   const state = { freemem, healthy, t: 1_000_000 };
   const procs = {
     isRunning: (n) => alive.has(n),
@@ -26,12 +33,19 @@ function setup({ flavor = "rocm", desired = 1, freemem = 8 * 1024 ** 3, healthy 
   };
   const scaler = createEngineScaler({
     procs,
-    specFor: (name, sock) => ({ name, env: { ENGINE_UDS: sock } }),
-    socketFor: (k) => (k === 1 ? "/r/engine.sock" : `/r/engine-${k}.sock`),
+    specFor: (engineId, name, sock) => ({ name, env: { ENGINE_UDS: sock, ENGINE_ID: engineId } }),
+    socketFor: (engineId, k) =>
+      engineId === "kokoro"
+        ? k === 1 ? "/r/engine.sock" : `/r/engine-${k}.sock`
+        : engineId === "kitten"
+          ? k === 1 ? "/r/engine-kitten.sock" : `/r/engine-kitten-${k}.sock`
+          : undefined,
     apiRequest: async ({ method, path, json }) => {
-      if (method === "GET") return { status: 200, body: { desired: api.desired, sockets: api.sockets } };
-      events.push(`put ${json.sockets.length}`);
-      api.sockets = json.sockets;
+      if (method === "GET")
+        return { status: 200, body: { engine_id: api.engine, desired: api.desired, sockets: api.pools[api.engine] } };
+      const engineId = path.split("/")[3];
+      events.push(engineId === "kokoro" ? `put ${json.sockets.length}` : `put ${engineId} ${json.sockets.length}`);
+      api.pools[engineId] = json.sockets;
       return { status: 200, body: {} };
     },
     flavor,
@@ -132,6 +146,39 @@ test("scaler: resyncs the api when its list differs (api restarted, engine died)
 test("scaler: stop() ends reconciling", async () => {
   const { scaler, events } = setup({ desired: 3 });
   scaler.stop();
+  await scaler.tick();
+  assert.deepEqual(events, []);
+});
+
+test("scaler: grows the engine the api names, and moves over when the queue does", async () => {
+  const { scaler, events, api, alive } = setup({ desired: 3 });
+  alive.add("engine-kitten"); // the model's own engine runs (voicemodels.js)
+  await scaler.tick();
+  await scaler.tick();
+  assert.deepEqual(api.pools.kokoro, ["/r/engine.sock", "/r/engine-2.sock", "/r/engine-3.sock"]);
+  events.length = 0;
+
+  // The next book is on Kitten: Kokoro's extras go first, one per tick, then Kitten grows.
+  api.engine = "kitten";
+  await scaler.tick();
+  await scaler.tick();
+  assert.deepEqual(events, ["put 2", "stop engine-3", "put 1", "stop engine-2"]);
+  events.length = 0;
+  await scaler.tick();
+  await scaler.tick();
+  assert.deepEqual(events, [
+    "start engine-kitten-2", "wait engine-kitten-2", "put kitten 2",
+    "start engine-kitten-3", "wait engine-kitten-3", "put kitten 3",
+  ]);
+  assert.deepEqual(scaler.extras(), ["engine-kitten-2", "engine-kitten-3"]);
+});
+
+test("scaler: never adds to a voice model whose own engine isn't running", async () => {
+  const { scaler, events, api } = setup({ desired: 3 });
+  api.engine = "kitten";
+  await scaler.tick();
+  assert.deepEqual(events, []);
+  api.engine = "zonos"; // not run by this app at all
   await scaler.tick();
   assert.deepEqual(events, []);
 });

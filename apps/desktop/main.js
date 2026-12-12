@@ -561,7 +561,7 @@ async function start() {
       }),
       apiSock: apiEp,
       engineSock: engineEp,
-      engineSocks: WIN ? [engineEp] : [...paths.engineSocks, ...Object.values(paths.modelSocks)],
+      engineSocks: WIN ? [engineEp] : [...paths.engineSocks, ...Object.values(paths.modelPoolSocks).flat()],
       venvDir: runtime.venvDir,
       logDir: paths.logDir,
       pidFile: paths.pidFile,
@@ -578,8 +578,14 @@ async function start() {
     const engineEnv = { python: runtime.python, pythonPath: paths.pythonPath, flavor: gpuInfo.flavor, dataDir: paths.dataDir, modelsDir: paths.modelsDir, homeDir: os.homedir(), token: TOKEN, baseEnv: childBaseEnv() };
     engineScaler = scalerMod.createEngineScaler({
       procs: p,
-      specFor: (name, sock) => procsMod.engineSpec({ ...engineEnv, name, sock }),
-      socketFor: (k) => paths.engineSocks[k - 1],
+      specFor: (engineId, name, sock) => procsMod.engineSpec({ ...engineEnv, engineId, name, sock }),
+      // Kokoro's pool, or a voice model's (only one this runtime offers).
+      socketFor: (engineId, k) =>
+        engineId === "kokoro"
+          ? paths.engineSocks[k - 1]
+          : offered.includes(engineId)
+            ? paths.modelPoolSocks[engineId]?.[k - 1]
+            : undefined,
       apiRequest: (opts) => schemeMod.requestOverSocket(apiEp, { ...opts, token: TOKEN }),
       flavor: gpuInfo.flavor,
       freemem: os.freemem,

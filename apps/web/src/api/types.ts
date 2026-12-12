@@ -954,6 +954,8 @@ export interface Stats {
 /** `GET /api/engines/pool` (and the `engines.pool` SSE event): the
  * automatic engine pool (`services/engine_scaler.py`). */
 export interface EnginePool {
+  /** The engine the pool grows: the one the book being prepared uses. */
+  engine_id?: string;
   /** How many engines the api wants running. */
   desired: number;
   /** How many are in the pool right now. */

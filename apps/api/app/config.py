@@ -182,6 +182,12 @@ class EngineConfig(BaseModel):
     download_mb: dict[str, int] = Field(default_factory=dict)
     speed: dict[str, float] = Field(default_factory=dict)
     weights: list[WeightsRef] = Field(default_factory=list)
+    # CPU cores one engine process keeps busy while it prepares a book: its
+    # GPU-feeding thread, plus the aligner's threads for an engine without
+    # native word timings. The automatic pool runs at most
+    # cpu_count / cpu_per_engine of it (engine_scaler.py). None: no CPU
+    # limit (Kokoro: its CPU phase is small, VRAM decides).
+    cpu_per_engine: float | None = None
 
 
 def load_engine_configs(path: Path = ENGINES_CONFIG_PATH) -> list[EngineConfig]:

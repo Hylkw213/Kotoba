@@ -116,6 +116,19 @@ function resolvePaths({ env, homeDir, resourcesDir, dev = false, repoDir, uid, t
     // Voice model engines' sockets, by engine id (none on Windows, where
     // only Kokoro runs so far).
     modelSocks: win ? {} : Object.fromEntries(VOICE_MODEL_IDS.map((id) => [id, path.join(socketDir, `engine-${id}.sock`)])),
+    // Every possible socket of each voice model's engine pool, by engine id
+    // (first = its launch engine; the scaler adds the rest), for cleanup and
+    // the scaler.
+    modelPoolSocks: win
+      ? {}
+      : Object.fromEntries(
+          VOICE_MODEL_IDS.map((id) => [
+            id,
+            Array.from({ length: ENGINE_SOCKET_NAMES.length }, (_, i) =>
+              path.join(socketDir, i === 0 ? `engine-${id}.sock` : `engine-${id}-${i + 1}.sock`),
+            ),
+          ]),
+        ),
     dataDir,
     modelsDir,
     runtimeDir,
