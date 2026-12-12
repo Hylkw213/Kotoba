@@ -20,6 +20,7 @@ import { Upload } from "./components/Upload";
 import { Library } from "./components/Library";
 import { LibraryTab } from "./components/LibraryTab";
 import { QueueTab } from "./components/QueueTab";
+import { OnDiskTab } from "./components/OnDiskTab";
 import { Trash } from "./components/Trash";
 import {
   IconMenu,
@@ -28,6 +29,7 @@ import {
   IconNavPhone,
   IconNavSettings,
   IconNavTrash,
+  IconNavDisk,
   IconNavUploads,
   IconSidebar,
 } from "./components/icons";
@@ -410,6 +412,14 @@ export default function App() {
               }}
             />
         );
+      case "disk":
+        return (
+          <OnDiskTab
+            header={(tools) => <PageHeader title="Storage">{tools}</PageHeader>}
+            currentDocId={hashDocId}
+            onSelect={(docId) => navigateToDoc(docId)}
+          />
+        );
       default:
         return (
           <>
@@ -426,6 +436,7 @@ export default function App() {
     { tab: "library", label: "All books", icon: <IconNavBooks /> },
     { tab: "documents", label: "Uploads", icon: <IconNavUploads /> },
     { tab: "queue", label: "Queue", icon: <IconNavQueue /> },
+    { tab: "disk", label: "Storage", icon: <IconNavDisk /> },
   ];
 
   // Picking a library page from beside an open book leaves the reader.
@@ -438,7 +449,7 @@ export default function App() {
   const goToTabRef = useRef(goToTab);
   goToTabRef.current = goToTab;
   useEffect(() => {
-    const known: SidebarTab[] = ["documents", "library", "queue", "trash"];
+    const known: SidebarTab[] = ["documents", "library", "queue", "disk", "trash"];
     const onGoto = (e: Event) => {
       const detail = (e as CustomEvent).detail as string;
       // "downloads" is the old name of the queue tab.

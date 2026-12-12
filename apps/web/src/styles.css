@@ -3391,3 +3391,27 @@ body.is-resizing * {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+
+/* ---- Storage (sidebar tab, OnDiskTab.tsx) ---- */
+.disk-summary {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px;
+  margin: 4px 0 28px; font-size: 14px; color: var(--text-muted);
+}
+.disk-summary-total { font-size: 20px; font-weight: 600; color: var(--text); }
+.disk-summary-counts { flex-basis: 100%; font-size: 13px; }
+.disk-hint { margin: -4px 0 10px; font-size: 13px; color: var(--text-muted); }
+.disk-trailing { display: flex; align-items: center; gap: 16px; flex: none; }
+.disk-bar { width: 96px; height: 4px; border-radius: 2px; background: var(--track); overflow: hidden; }
+.disk-bar-fill { display: block; height: 100%; background: var(--accent); }
+.disk-size { min-width: 4.5rem; text-align: right; font-size: 13px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.disk-confirm { display: inline-flex; gap: 10px; }
+.dl-link.disk-danger { color: var(--danger); }
+/* One per row, so it stays quiet: muted and plain until the row or the
+   link itself is pointed at. */
+.dl-link.disk-delete { color: var(--text-muted); text-decoration-color: transparent; transition: color 120ms ease-out, text-decoration-color 120ms ease-out; }
+.dl-row:hover .dl-link.disk-delete,
+.dl-link.disk-delete:focus-visible { color: var(--text); }
+.dl-link.disk-delete:hover { color: var(--text); text-decoration-color: currentColor; }
+@media (max-width: 640px) {
+  .disk-bar { display: none; }
+}

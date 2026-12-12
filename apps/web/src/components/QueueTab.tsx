@@ -206,7 +206,7 @@ function partsText(n: number): string {
 
 /** Steam-style section header: title, quiet count, hairline to the right,
  * optional action at the end. */
-function SectionHeader({ title, count, action }: { title: string; count: number; action?: React.ReactNode }) {
+export function SectionHeader({ title, count, action }: { title: string; count: number; action?: React.ReactNode }) {
   return (
     <div className="dl-section-head">
       <h2 className="dl-section-title">
@@ -287,7 +287,7 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-function Row({
+export function Row({
   docId,
   title,
   meta,

@@ -327,6 +327,15 @@ export function IconNavQueue({ className }: IconProps): React.ReactElement {
   );
 }
 
+export function IconNavDisk({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <rect x="2" y="3" width="12" height="10" rx="1.5" />
+      <path d="M2 9.5h12M11 11.25h.01" />
+    </Svg16>
+  );
+}
+
 export function IconNavSettings({ className }: IconProps): React.ReactElement {
   return (
     <Svg16 className={className}>
