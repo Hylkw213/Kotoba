@@ -89,10 +89,10 @@ class Scheduler:
         # losing it on restart just resets a chunk's round count.
         self._rearm_rounds: dict[tuple, int] = {}
         self._rearm_next_at: dict[tuple, float] = {}
-        # `time.monotonic()` of each chunk that landed ready/degraded
-        # (backs `recent_chunk_rate`), and of the last such chunk per doc
-        # (backs `active_doc_ids`).
-        self._chunk_completions: deque[float] = deque(maxlen=64)
+        # `(time.monotonic(), engine_id)` of each chunk that landed
+        # ready/degraded (backs `recent_chunk_rate`), and the time of the
+        # last such chunk per doc (backs `active_doc_ids`).
+        self._chunk_completions: deque[tuple[float, str]] = deque(maxlen=64)
         self._last_active: dict[str, float] = {}
 
         # `EngineManager` calls this back when `engine_id`'s merged
@@ -526,17 +526,37 @@ class Scheduler:
         return active
 
     def recent_chunk_rate(self) -> float | None:
-        """Chunks/second over the rolling `_chunk_completions` window, for
-        the panel's ETA. None -- never a fabricated number -- when there are
+        """Chunks/second for the panel's ETA, over the current run only: the
+        newest completions back to the first one that came from another
+        engine or before a pause (a gap over `RATE_GAP_S` and several times
+        the run's own typical interval). Without that cut, parts of the
+        previous book or model an hour ago stretch the window and the ETA
+        reads days. None -- never a fabricated number -- when the run has
         fewer than `MIN_RATE_SAMPLES` completions, the newest is older than
         `RATE_STALE_S`, or all samples landed at the same instant."""
-        if len(self._chunk_completions) < tunables.MIN_RATE_SAMPLES:
+        samples = list(self._chunk_completions)
+        if len(samples) < tunables.MIN_RATE_SAMPLES:
             return None
-        now = time.monotonic()
-        newest = self._chunk_completions[-1]
-        if now - newest > tunables.RATE_STALE_S:
+        newest, engine = samples[-1]
+        if time.monotonic() - newest > tunables.RATE_STALE_S:
             return None
-        elapsed = newest - self._chunk_completions[0]
+        run = [newest]
+        gaps: list[float] = []
+        for at, eng in reversed(samples[:-1]):
+            if eng != engine:
+                break
+            gap = run[-1] - at
+            if not gaps:
+                # Nothing to compare the first interval with yet.
+                if gap > tunables.RATE_STALE_S:
+                    break
+            elif gap > tunables.RATE_GAP_S and gap > tunables.RATE_GAP_FACTOR * sorted(gaps)[len(gaps) // 2]:
+                break
+            gaps.append(gap)
+            run.append(at)
+        if len(run) < tunables.MIN_RATE_SAMPLES:
+            return None
+        elapsed = run[0] - run[-1]
         if elapsed <= 0:
             return None
-        return (len(self._chunk_completions) - 1) / elapsed
+        return (len(run) - 1) / elapsed

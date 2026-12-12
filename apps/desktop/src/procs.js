@@ -390,7 +390,7 @@ function createProcs({
         if (!stopping && !deliberate) onExtraExit(spec.name, codeOrSignal);
       } else if (!stopping) onCrash(spec.name, codeOrSignal);
     });
-    running.set(spec.name, { child, exited });
+    running.set(spec.name, { child, exited, sock: spec.env?.ENGINE_UDS });
   }
 
   // Starts every spec in order. One with `waitFor` (Windows: the api) is
@@ -430,7 +430,8 @@ function createProcs({
   }
 
   // Scaler API: stop one extra engine on purpose (SIGTERM to its group,
-  // SIGKILL after `graceMs`), no crash report. Resolves once it is gone.
+  // SIGKILL after `graceMs`), no crash report, and remove its socket file
+  // (uvicorn leaves it behind). Resolves once it is gone.
   async function stopExtra(name, graceMs = 10_000, killMs = 5_000) {
     const entry = running.get(name);
     if (!entry) return;
@@ -448,6 +449,7 @@ function createProcs({
       signal("SIGKILL");
       await Promise.race([entry.exited, timeout(killMs)]);
     }
+    if (entry.sock) fs.rmSync(entry.sock, { force: true });
     stoppingExtras.delete(name);
     writePids();
   }

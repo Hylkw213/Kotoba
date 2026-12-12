@@ -139,6 +139,11 @@ MAX_REARM_ROUNDS = 3
 # the window, or when the newest is older than `RATE_STALE_S`.
 MIN_RATE_SAMPLES = 2
 RATE_STALE_S = 5 * 60.0
+# The rate's window starts after the last pause: a gap between completions
+# over `RATE_GAP_S` that is also `RATE_GAP_FACTOR` times the run's typical
+# interval (so a slow CPU engine's long but steady intervals don't count).
+RATE_GAP_S = 60.0
+RATE_GAP_FACTOR = 5.0
 
 # `active_doc_ids` keeps reporting a document active this long after its
 # last chunk landed, bridging the gap between one chunk's reservation being

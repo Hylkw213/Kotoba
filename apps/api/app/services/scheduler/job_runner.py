@@ -348,7 +348,7 @@ class JobRunner:
             s._rearm_next_at.pop(rearm_key, None)
             # Throughput / activity telemetry for `recent_chunk_rate` and
             # `active_doc_ids`: every chunk of every doc, queued or playing.
-            s._chunk_completions.append(time.monotonic())
+            s._chunk_completions.append((time.monotonic(), engine_id))
             s._last_active[doc_id] = time.monotonic()
             await s.bus.publish(
                 f"doc:{doc_id}", "chunk.ready",
