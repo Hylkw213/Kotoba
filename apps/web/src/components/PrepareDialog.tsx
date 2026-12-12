@@ -64,21 +64,34 @@ export function stateText(m: VoiceModel): string {
 }
 
 export function PrepareDialog({
-  doc,
+  doc: one,
+  docs: many,
+  fractions,
   onClose,
   onPrepared,
 }: {
-  doc: Document;
+  /** One book (Library ⋯ > Prepare) ... */
+  doc?: Document;
+  /** ... or several (Storage selection): each switches to the chosen
+   * model/voice if it isn't on it already, then all are queued. */
+  docs?: Document[];
+  /** How much of each book is prepared in its current voice, when the
+   * caller knows (Storage); else the loaded synthesis progress. */
+  fractions?: Record<string, number>;
   onClose: () => void;
   onPrepared?: () => void;
 }) {
+  const all = useMemo(() => many ?? (one ? [one] : []), [many, one]);
+  // The first book stands in for the others where one is needed (the
+  // model/voice to start on, the "current" tag).
+  const doc = all[0];
   useEscapeToClose(onClose);
   const models = useModelsStore((s) => s.models);
   const loadModels = useModelsStore((s) => s.load);
   const modelsLoaded = useModelsStore((s) => s.loaded);
   const setEnabled = useModelsStore((s) => s.setEnabled);
   const engines = useReaderStore((s) => s.engines);
-  const fractionDone = useReaderStore((s) => s.synthesisProgress[doc.id]?.fraction ?? 0);
+  const progress = useReaderStore((s) => s.synthesisProgress);
   const updateDoc = useReaderStore((s) => s.updateDocumentSettingsById);
   const enqueue = useReaderStore((s) => s.enqueueGeneration);
 
@@ -88,8 +101,21 @@ export function PrepareDialog({
     void loadModels();
   }, [loadModels]);
 
-  const language = doc.language ?? null;
-  const audioS = remainingAudioSeconds(doc.total_words, doc.speed || 1, fractionDone);
+  // The books' shared language; null (every voice) when they differ.
+  const language = all.every((d) => sameLanguage(d.language ?? "", doc.language ?? "")) ? (doc.language ?? null) : null;
+  const fractionOf = (d: Document) => fractions?.[d.id] ?? progress[d.id]?.fraction ?? 0;
+  const fullS = all.reduce((n, d) => n + (remainingAudioSeconds(d.total_words, d.speed || 1, 0) ?? 0), 0);
+  const leftS = all.reduce((n, d) => n + (remainingAudioSeconds(d.total_words, d.speed || 1, fractionOf(d)) ?? 0), 0);
+  /** Audio a model would still have to make: what's left for books already
+   * on it, the whole book for the others (switching starts over). */
+  const audioFor = (id: string): number | null => {
+    const n = all.reduce(
+      (sum, d) => sum + (remainingAudioSeconds(d.total_words, d.speed || 1, d.engine_id === id ? fractionOf(d) : 0) ?? 0),
+      0,
+    );
+    return n > 0 ? n : null;
+  };
+  const fractionDone = fullS > 0 ? 1 - leftS / fullS : 0;
   const [modelId, setModelId] = useState<string>(doc.engine_id || "kokoro");
   const engine = engines.find((e) => e.id === modelId);
   const [index, setIndex] = useState<SampleIndex>({});
@@ -153,16 +179,19 @@ export function PrepareDialog({
     const m = models.find((x) => x.id === engineId);
     return m?.state === "ready" ? enginePreviewUrl(engineId, id) : null;
   }
-  const switching = modelId !== doc.engine_id || voiceId !== doc.voice_id;
-  const currentName = models.find((m) => m.id === doc.engine_id)?.display_name ?? doc.engine_id;
+  const switching = all.some((d) => modelId !== d.engine_id || voiceId !== d.voice_id);
+  const sameModel = all.every((d) => d.engine_id === doc.engine_id);
+  const currentName = sameModel ? (models.find((m) => m.id === doc.engine_id)?.display_name ?? doc.engine_id) : null;
 
   async function prepare() {
     if (!voiceId) return;
     setBusy(true);
     setError(null);
     try {
-      if (switching) await updateDoc(doc.id, { engine_id: modelId, voice_id: voiceId });
-      await enqueue(doc.id);
+      for (const d of all) {
+        if (modelId !== d.engine_id || voiceId !== d.voice_id) await updateDoc(d.id, { engine_id: modelId, voice_id: voiceId });
+        await enqueue(d.id);
+      }
       onPrepared?.();
       onClose();
     } catch (err) {
@@ -197,7 +226,7 @@ export function PrepareDialog({
       <div
         className="modal prepare-dialog"
         role="dialog"
-        aria-label={`Prepare ${doc.title}`}
+        aria-label={all.length === 1 ? `Prepare ${doc.title}` : `Prepare ${all.length} books`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
@@ -208,12 +237,14 @@ export function PrepareDialog({
         </div>
         <div className="prepare-body">
         <div className="prepare-book">
-        <p className="prepare-book-title">{doc.title}</p>
+        <p className="prepare-book-title" title={all.length > 1 ? all.map((d) => d.title).join("\n") : undefined}>
+          {all.length === 1 ? doc.title : `${all.length} books`}
+        </p>
         <p className="prepare-summary">
           {[
             language ? languageName(language) : null,
-            audioS != null
-              ? `${formatEstimate(audioS)?.replace(/^about /, "about ")} of audio${fractionDone > 0 ? `, ${Math.round(fractionDone * 100)}% already prepared` : ""}`
+            fullS > 0
+              ? `${formatEstimate(fullS)} of audio${fractionDone > 0 ? `, ${Math.round(fractionDone * 100)}% already prepared` : ""}`
               : null,
           ]
             .filter(Boolean)
@@ -234,7 +265,7 @@ export function PrepareDialog({
             const mVoices = modelVoices(eng, index, m.id, language);
             const listenVoice = defaultVoice(mVoices, eng, m.id, doc);
             const listenUrl = listenVoice ? voiceSample(m.id, listenVoice) : null;
-            const est = formatEstimate(prepareSeconds(audioS, m));
+            const est = formatEstimate(prepareSeconds(audioFor(m.id), m));
             const usable = speaks && m.state === "ready";
             const checked = m.id === modelId;
             return (
@@ -255,14 +286,16 @@ export function PrepareDialog({
                   <span className="prepare-model-text">
                     <span className="prepare-model-name">
                       {m.display_name}
-                      {m.id === doc.engine_id && <span className="prepare-model-tag">current</span>}
+                      {sameModel && m.id === doc.engine_id && <span className="prepare-model-tag">current</span>}
                     </span>
                     <span className="prepare-model-desc">
                       {!speaks
                         ? `Doesn't speak ${language ? languageName(language) : "this language"}`
                         : est
                           ? `Ready in ${est}`
-                          : null}
+                          : audioFor(m.id) == null && all.every((d) => d.engine_id === m.id) && fullS > 0
+                            ? "Already prepared"
+                            : null}
                     </span>
                   </span>
                 </label>
@@ -349,8 +382,9 @@ export function PrepareDialog({
 
         {switching && fractionDone > 0 && ready && (
           <p className="prepare-note">
-            The {Math.round(fractionDone * 100)}% already prepared with {currentName} will be prepared again with the
-            new voice.
+            {currentName
+              ? `The ${Math.round(fractionDone * 100)}% already prepared with ${currentName} will be prepared again with the new voice.`
+              : "Audio already prepared in another voice will be prepared again with the new voice."}
           </p>
         )}
         {error && <p className="voice-model-error">{error}</p>}

@@ -18,6 +18,9 @@ const api = vi.hoisted(() => ({
   docCoverUrl: (id: string) => `/c/${id}`,
 }));
 vi.mock("../api/client", () => api);
+vi.mock("./PrepareDialog", () => ({
+  PrepareDialog: ({ docs }: { docs: { id: string }[] }) => <div data-testid="prepare">{docs.map((d) => d.id).join(",")}</div>,
+}));
 vi.mock("../api/sse", () => ({
   globalEventsUrl: () => "/events",
   subscribeToEvents: () => ({ close() {} }),
@@ -145,5 +148,35 @@ describe("OnDiskTab", () => {
     const confirm = [...container.querySelectorAll("button")].find((b) => b.textContent === "Delete")!;
     await act(async () => confirm.click());
     expect(container.querySelector('[data-doc-id="a"]')!.textContent).toContain("Stop playback first");
+  });
+
+  it("selects all shown books, then prepares or deletes them together", async () => {
+    api.getStorageAudio.mockResolvedValue({
+      total_bytes: 3_000_000, keep_synthesized_audio: false, audio_retention_days: 7,
+      docs: [sdoc("a", 10, 10), sdoc("b", 4, 10), sdoc("c", 2, 10)],
+    } satisfies StorageAudio);
+    await act(async () => root.render(<OnDiskTab header={() => null} currentDocId={null} onSelect={() => {}} />));
+    expect(container.querySelector(".disk-selbar")).toBeNull();
+    const all = container.querySelector<HTMLInputElement>('[aria-label="Select all"]')!;
+    act(() => all.click());
+    expect(container.querySelector(".disk-selbar")!.textContent).toContain("3 selected");
+    act(() => container.querySelector<HTMLInputElement>('[aria-label="Select Book b"]')!.click());
+    expect(container.querySelector(".disk-selbar")!.textContent).toContain("2 selected");
+    expect(container.querySelector<HTMLInputElement>('[aria-label="Select all"]')!.indeterminate).toBe(true);
+
+    const button = (label: string) => [...container.querySelectorAll<HTMLButtonElement>(".disk-selbar button")].find((b) => b.textContent === label)!;
+    act(() => button("Prepare…").click());
+    expect(container.querySelector('[data-testid="prepare"]')!.textContent).toBe("a,c");
+
+    act(() => button("Delete audio").click());
+    expect(container.querySelector(".disk-selbar")!.textContent).toContain("from 2 books?");
+    api.getStorageAudio.mockResolvedValue({
+      total_bytes: 1_000_000, keep_synthesized_audio: false, audio_retention_days: 7, docs: [sdoc("b", 4, 10)],
+    } satisfies StorageAudio);
+    await act(async () => button("Delete").click());
+    expect(api.deleteDocAudio).toHaveBeenCalledWith("a");
+    expect(api.deleteDocAudio).toHaveBeenCalledWith("c");
+    expect([...container.querySelectorAll(".disk-row")].map((r) => r.getAttribute("data-doc-id"))).toEqual(["b"]);
+    expect(container.querySelector(".disk-selbar")).toBeNull();
   });
 });

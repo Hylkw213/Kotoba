@@ -3416,20 +3416,48 @@ body.is-resizing * {
 /* One grid for the header and every row (subgrid), so columns line up. */
 .disk-table {
   display: grid;
-  grid-template-columns: 40px minmax(12rem, 1fr) minmax(7rem, 11rem) minmax(7rem, 10rem) 4.5rem 32px;
+  grid-template-columns: 20px 40px minmax(12rem, 1fr) minmax(7rem, 11rem) minmax(7rem, 11rem) 4.5rem 32px;
   column-gap: 16px;
   margin-top: 8px;
 }
 .disk-head, .disk-list, .disk-row { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; }
 .disk-head { padding: 0 8px 6px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--text-muted); }
-.disk-head-book { grid-column: 1 / 3; }
-.disk-head-size { grid-column: 5; text-align: right; }
+.disk-head-book { grid-column: 2 / 4; }
+.disk-head-size { grid-column: 6; text-align: right; }
 .disk-list { margin: 0; padding: 0; list-style: none; }
 .disk-row { position: relative; min-height: 72px; padding: 6px 8px; border-radius: 8px; }
-.disk-row + .disk-row::before { content: ""; position: absolute; top: 0; left: 64px; right: 8px; border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
-.disk-row:hover, .disk-row.active, .disk-row.confirming { background: var(--bg-selected); }
+.disk-row + .disk-row::before { content: ""; position: absolute; top: 0; left: 100px; right: 8px; border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.disk-row:hover, .disk-row.active, .disk-row.confirming, .disk-row.selected { background: var(--bg-selected); }
 .disk-row:hover::before, .disk-row:hover + .disk-row::before,
-.disk-row.active::before, .disk-row.active + .disk-row::before { border-color: transparent; }
+.disk-row.active::before, .disk-row.active + .disk-row::before,
+.disk-row.selected::before, .disk-row.selected + .disk-row::before { border-color: transparent; }
+/* Selection: a plain square checkbox, filled with the ink when checked. */
+.disk-check-cell { display: flex; align-items: center; }
+.disk-check {
+  appearance: none; -webkit-appearance: none; flex: none; width: 18px; height: 18px; margin: 0;
+  border: 1.5px solid color-mix(in srgb, var(--text) 40%, transparent); border-radius: 5px; background: transparent;
+  cursor: pointer; display: grid; place-content: center; transition: border-color 120ms ease-out, background 120ms ease-out;
+}
+.disk-check:hover { border-color: var(--text); }
+.disk-check:checked, .disk-check:indeterminate { background: var(--text); border-color: var(--text); }
+.disk-check:checked::before {
+  content: ""; width: 10px; height: 6px; margin-top: -2px;
+  border: solid var(--bg); border-width: 0 0 2px 2px; transform: rotate(-45deg);
+}
+.disk-check:indeterminate::before { content: ""; width: 8px; height: 2px; border-radius: 1px; background: var(--bg); }
+.disk-check:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* The selection bar floats at the bottom of the page, above the player. */
+.disk-selbar {
+  position: sticky; bottom: 16px; z-index: 20; display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: 8px 16px; margin-top: 16px; padding: 10px 10px 10px 18px; border-radius: 14px;
+  background: var(--bg-player); border: 1px solid var(--border); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  color: var(--text); font-size: 14px;
+}
+.disk-selbar-text { min-width: 0; }
+.disk-selbar-note { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.disk-selbar-error { color: var(--danger); }
+.disk-selbar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.selection-primary.disk-selbar-danger { background: var(--danger); color: var(--bg); }
 .disk-cover .library-item-cover, .disk-cover .library-item-cover-placeholder {
   width: 40px; height: auto; aspect-ratio: 2 / 3; border-radius: 3px; display: block;
   box-shadow: 0 0 0 1px var(--border), 0 1px 3px rgba(0, 0, 0, 0.18);
@@ -3473,7 +3501,7 @@ body.is-resizing * {
 .disk-confirm-delete { border: 0; background: var(--danger); color: var(--bg); font-weight: 600; }
 .disk-confirm-cancel { border: 1px solid color-mix(in srgb, var(--text) 22%, transparent); background: transparent; color: var(--text); }
 @media (max-width: 760px) {
-  .disk-table { grid-template-columns: 40px minmax(0, 1fr) auto 4.5rem 32px; }
-  .disk-voice, .disk-head > span:nth-child(2) { display: none; }
-  .disk-head-size { grid-column: 4; }
+  .disk-table { grid-template-columns: 20px 40px minmax(0, 1fr) auto 4.5rem 32px; }
+  .disk-voice, .disk-head > span:nth-child(3) { display: none; }
+  .disk-head-size { grid-column: 5; }
 }

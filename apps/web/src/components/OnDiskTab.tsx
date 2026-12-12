@@ -10,7 +10,10 @@
  *   (Settings > Storage), prepared books don't.
  *
  * Each row names the voice (and voice model) the audio was made with, its
- * status and size, and can delete the audio (asks inline first). Data: `GET /api/storage/audio`, refreshed
+ * status and size, and can delete the audio (asks inline first). A
+ * checkbox column selects books (the header one: every shown book) for
+ * the selection bar: prepare them with another model/voice, or delete
+ * their audio. Data: `GET /api/storage/audio`, refreshed
  * on `storage.changed` / `generation.queue` and every 30 s while books are
  * being prepared. Settings > Storage keeps its compact list. */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -20,6 +23,7 @@ import type { Document, Engine, StorageAudio, StorageDoc, StorageVoice } from ".
 import { useReaderStore } from "../store/reader";
 import { CoverThumb } from "./CoverThumb";
 import { IconNavTrash } from "./icons";
+import { PrepareDialog } from "./PrepareDialog";
 import { expiryLabel, formatBytes } from "./StorageAudioList";
 
 const REFRESH_MS = 30_000;
@@ -79,6 +83,9 @@ export function OnDiskTab({
   // Rows deleted but not yet gone from the server's listing: hidden at
   // once, so a delete answers immediately (the listing can take a moment).
   const [removing, setRemoving] = useState<Set<string>>(() => new Set());
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [bulk, setBulk] = useState<"confirm-delete" | "prepare" | null>(null);
+  const [bulkError, setBulkError] = useState<string | null>(null);
   const documents = useReaderStore((s) => s.documents);
   const engines = useReaderStore((s) => s.engines);
   const queueItems = useReaderStore((s) => s.generation?.items);
@@ -131,6 +138,36 @@ export function OnDiskTab({
     () => (data ? classify(data.docs.filter((d) => !removing.has(d.doc_id)), queuedIds) : []),
     [data, queuedIds, removing],
   );
+
+  /** Deletes several books' audio (rows hidden at once), then says how
+   * many failed, if any. */
+  async function deleteSelected(ids: string[]): Promise<void> {
+    setBulk(null);
+    setBulkError(null);
+    setRemoving((prev) => new Set([...prev, ...ids]));
+    const failed: string[] = [];
+    let playing = false;
+    for (const id of ids) {
+      try {
+        await api.deleteDocAudio(id);
+      } catch (err) {
+        failed.push(id);
+        if ((err as { status?: number })?.status === 409) playing = true;
+      }
+    }
+    try {
+      await refresh();
+    } finally {
+      if (mounted.current) {
+        setRemoving((prev) => new Set([...prev].filter((id) => !ids.includes(id))));
+        setSelected(new Set(failed));
+        if (failed.length > 0)
+          setBulkError(
+            `${failed.length === 1 ? "1 book" : `${failed.length} books`} kept ${failed.length === 1 ? "its" : "their"} audio${playing ? ": stop playback first" : ""}.`,
+          );
+      }
+    }
+  }
 
   async function deleteAudio(docId: string): Promise<void> {
     setRowError(null);
@@ -203,6 +240,31 @@ export function OnDiskTab({
     );
   }
 
+  const shownIds = shown.map((b) => b.doc.doc_id);
+  const shownSelected = shownIds.filter((id) => selected.has(id)).length;
+  // Selected books that still have audio (a delete or refresh can drop some).
+  const picked = books.filter((b) => selected.has(b.doc.doc_id));
+  const pickedBytes = picked.reduce((n, b) => n + b.doc.audio_bytes, 0);
+  const pickedDocs = picked.map((b) => byId.get(b.doc.doc_id)).filter((d): d is Document => !!d);
+  function toggle(id: string) {
+    setBulkError(null);
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+  function toggleAllShown() {
+    setBulkError(null);
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (shownSelected === shownIds.length) shownIds.forEach((id) => next.delete(id));
+      else shownIds.forEach((id) => next.add(id));
+      return next;
+    });
+  }
+
   function row(b: DiskBook) {
     const doc = byId.get(b.doc.doc_id);
     const others = b.doc.voices.length - 1;
@@ -212,10 +274,19 @@ export function OnDiskTab({
     return (
       <li
         key={b.doc.doc_id}
-        className={`disk-row${b.doc.doc_id === currentDocId ? " active" : ""}${confirming ? " confirming" : ""}`}
+        className={`disk-row${b.doc.doc_id === currentDocId ? " active" : ""}${confirming ? " confirming" : ""}${selected.has(b.doc.doc_id) ? " selected" : ""}`}
         data-doc-id={b.doc.doc_id}
         data-group={b.group}
       >
+        <span className="disk-check-cell">
+          <input
+            type="checkbox"
+            className="disk-check"
+            aria-label={`Select ${b.doc.title}`}
+            checked={selected.has(b.doc.doc_id)}
+            onChange={() => toggle(b.doc.doc_id)}
+          />
+        </span>
         <span className="disk-cover" aria-hidden="true">
           <CoverThumb docId={b.doc.doc_id} src={api.docCoverUrl(b.doc.doc_id)} hasCover={doc?.has_cover ?? false} />
         </span>
@@ -327,16 +398,91 @@ export function OnDiskTab({
                 </div>
                 {hint && <p className="disk-hint">{hint}</p>}
                 <div className="disk-table">
-                  <div className="disk-head" aria-hidden="true">
-                    <span className="disk-head-book">Book</span>
-                    <span>Voice</span>
-                    <span>Status</span>
-                    <span className="disk-head-size">Size</span>
+                  <div className="disk-head">
+                    <span className="disk-check-cell">
+                      <input
+                        type="checkbox"
+                        className="disk-check"
+                        aria-label={shownSelected === shownIds.length ? "Select none" : "Select all"}
+                        checked={shownIds.length > 0 && shownSelected === shownIds.length}
+                        ref={(el) => {
+                          if (el) el.indeterminate = shownSelected > 0 && shownSelected < shownIds.length;
+                        }}
+                        onChange={toggleAllShown}
+                      />
+                    </span>
+                    <span className="disk-head-book" aria-hidden="true">Book</span>
+                    <span aria-hidden="true">Voice</span>
+                    <span aria-hidden="true">Status</span>
+                    <span className="disk-head-size" aria-hidden="true">Size</span>
                   </div>
                   <ul className="disk-list" aria-label={active ? totals.find((t) => t.id === active)!.label : "All"}>
                     {shown.map(row)}
                   </ul>
                 </div>
+                {picked.length > 0 &&
+                  (bulk === "confirm-delete" ? (
+                    <div className="disk-selbar" role="group" aria-label="Confirm deleting">
+                      <span className="disk-selbar-text">
+                        Delete {formatBytes(pickedBytes)} of audio from{" "}
+                        {picked.length === 1 ? "1 book" : `${picked.length} books`}? The books stay in the library.
+                      </span>
+                      <span className="disk-selbar-actions">
+                        <button
+                          type="button"
+                          className="selection-primary disk-selbar-danger"
+                          onClick={() => void deleteSelected(picked.map((b) => b.doc.doc_id))}
+                        >
+                          Delete
+                        </button>
+                        <button type="button" className="selection-secondary" onClick={() => setBulk(null)}>
+                          Cancel
+                        </button>
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="disk-selbar" role="toolbar" aria-label="Selection actions">
+                      <span className="disk-selbar-text">
+                        <strong>{picked.length} selected</strong>
+                        <span className="disk-selbar-note"> · {formatBytes(pickedBytes)}</span>
+                        {bulkError && <span className="disk-selbar-error"> · {bulkError}</span>}
+                      </span>
+                      <span className="disk-selbar-actions">
+                        <button
+                          type="button"
+                          className="selection-primary"
+                          disabled={pickedDocs.length === 0}
+                          onClick={() => setBulk("prepare")}
+                        >
+                          Prepare…
+                        </button>
+                        <button type="button" className="selection-secondary" onClick={() => setBulk("confirm-delete")}>
+                          Delete audio
+                        </button>
+                        <button
+                          type="button"
+                          className="selection-secondary"
+                          onClick={() => {
+                            setSelected(new Set());
+                            setBulkError(null);
+                          }}
+                        >
+                          Clear
+                        </button>
+                      </span>
+                    </div>
+                  ))}
+                {bulk === "prepare" && pickedDocs.length > 0 && (
+                  <PrepareDialog
+                    docs={pickedDocs}
+                    fractions={Object.fromEntries(picked.map((b) => [b.doc.doc_id, b.fraction]))}
+                    onClose={() => setBulk(null)}
+                    onPrepared={() => {
+                      setSelected(new Set());
+                      scheduleRefresh();
+                    }}
+                  />
+                )}
               </>
             )}
           </>
