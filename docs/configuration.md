@@ -183,7 +183,8 @@ and [ADR 30](architecture/decisions/0030-unix-sockets-and-custom-scheme.md).
 
 ## Disk usage
 
-- Desktop app runtime: about 1.3 GB (CPU) or about 15 GB (AMD GPU).
+- Desktop app runtime: about 1.3 GB (CPU) or about 8 GB (AMD GPU, after
+  the GPU code for other AMD chips is removed; see `apps/desktop/src/rocmprune.js`).
 - Source/Docker stack: the shared base image is ~21 GB on ROCm (much
   smaller on CPU), and each extra engine adds ~1-3 GB plus its weights in
   `./models`. The first `just up` takes 10-30 minutes.

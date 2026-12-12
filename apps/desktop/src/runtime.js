@@ -12,6 +12,8 @@
 //   downloads/      the big wheels (torch, ...), resumable; deleted likewise
 //   venv-<key>/     the venv; <key> = flavor + hash of the lock files
 //   venv-<key>/.kotoba-ready   written last, only after a smoke import
+//   venv-<key>/.kotoba-gpu-targets   rocm: the GPUs the venv was shrunk
+//                   for (src/rocmprune.js); another GPU means a rebuild
 // All shell-outs go through the injected `run` (src/run.js's run(), or a
 // test double).
 "use strict";
@@ -21,6 +23,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const wheels = require("./wheels");
+const rocmprune = require("./rocmprune");
 const { createProgressReporter, formatBytes } = require("./progress");
 
 // uv's --torch-backend value per flavor: picks the download.pytorch.org
@@ -81,8 +84,22 @@ function venvPython(venvDir, platform = process.platform) {
 }
 
 // `vcRuntimeDir`: the bundled C++ runtime (Windows; null in dev mode, where
-// the developer's own Windows is expected to have it).
-function createRuntime({ baseDir, flavor, lockDir, uv, run, platform = process.platform, fetchImpl = globalThis.fetch, log = console.log, vcRuntimeDir = null }) {
+// the developer's own Windows is expected to have it). `gpuTargets`: the
+// AMD chips found (rocmprune.detectTargets()); with the rocm flavor the
+// venv keeps only their GPU kernels. [] keeps everything.
+function createRuntime({
+  baseDir,
+  flavor,
+  lockDir,
+  uv,
+  run,
+  platform = process.platform,
+  fetchImpl = globalThis.fetch,
+  log = console.log,
+  vcRuntimeDir = null,
+  gpuTargets = [],
+  pruneImpl = rocmprune.prune,
+}) {
   if (!TORCH_BACKEND[flavor]) throw new Error(`unknown runtime flavor: ${flavor}`);
   const reqFile = path.join(lockDir, lockFileName(flavor, platform));
   const nodepsFile = path.join(lockDir, "requirements-nodeps.txt");
@@ -91,6 +108,7 @@ function createRuntime({ baseDir, flavor, lockDir, uv, run, platform = process.p
   const python = venvPython(venvDir, platform);
   const cacheDir = path.join(baseDir, "cache");
   const downloadsDir = path.join(baseDir, "downloads");
+  const shrinkFor = flavor === "rocm" && platform === "linux" ? [...gpuTargets] : [];
 
   // UV_NO_CONFIG: ignore any uv.toml/pyproject the user has lying around.
   // --managed-python below: never pick up the system Python, whose
@@ -103,9 +121,28 @@ function createRuntime({ baseDir, flavor, lockDir, uv, run, platform = process.p
 
   function isReady() {
     try {
-      return fs.readFileSync(path.join(venvDir, READY_MARKER), "utf8").trim() === key;
+      if (fs.readFileSync(path.join(venvDir, READY_MARKER), "utf8").trim() !== key) return false;
     } catch {
       return false;
+    }
+    // Shrunk for other GPUs than the ones here now (a new card): the
+    // kernels for this one are gone, so the venv has to be rebuilt.
+    const info = rocmprune.prunedInfo(venvDir);
+    return !info || rocmprune.servesTargets(info, shrinkFor);
+  }
+
+  // Shrinks a ready venv that was installed before shrinking existed (or
+  // before this GPU was detected). Best effort, never fails startup: only
+  // files for other GPUs are deleted, so stopping halfway leaves a venv
+  // that still works, and the marker is written last. Returns the bytes
+  // freed (0 if there was nothing to do).
+  function shrink() {
+    if (!shrinkFor.length || !isReady() || rocmprune.prunedInfo(venvDir)) return 0;
+    try {
+      return pruneImpl(venvDir, shrinkFor);
+    } catch (e) {
+      log(`[runtime] couldn't shrink the ROCm runtime: ${e.message}`);
+      return 0;
     }
   }
 
@@ -145,7 +182,9 @@ function createRuntime({ baseDir, flavor, lockDir, uv, run, platform = process.p
 
   async function installOnce(progress, signal, fresh) {
     fs.mkdirSync(baseDir, { recursive: true });
-    const reuse = !fresh && fs.existsSync(python);
+    // A shrunk venv is never reused: uv's metadata still lists the files
+    // that were deleted, so syncing wouldn't bring them back.
+    const reuse = !fresh && fs.existsSync(python) && !rocmprune.prunedInfo(venvDir);
     if (!reuse) fs.rmSync(venvDir, { recursive: true, force: true });
 
     // 1. The big wheels, resumable. Sizes first, so the bar is right from
@@ -205,6 +244,11 @@ function createRuntime({ baseDir, flavor, lockDir, uv, run, platform = process.p
       "Installing Kokoro",
       reuse,
     );
+    if (shrinkFor.length) {
+      progress.stage("finish", "Removing GPU code this computer doesn't need…");
+      const freed = pruneImpl(venvDir, shrinkFor);
+      log(`[runtime] kept GPU kernels for ${shrinkFor.join(", ")} only; freed ${formatBytes(freed)}`);
+    }
     progress.stage("finish", "Checking the installation…");
     const smoke = await run(python, ["-c", SMOKE_IMPORTS], {});
     if (smoke.code !== 0) {
@@ -261,7 +305,7 @@ function createRuntime({ baseDir, flavor, lockDir, uv, run, platform = process.p
     return failed;
   }
 
-  return { key, venvDir, python, isReady, install, gc };
+  return { key, venvDir, python, isReady, install, gc, shrink };
 }
 
 module.exports = {
