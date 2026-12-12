@@ -32,6 +32,7 @@ const pathsMod = require("./src/paths");
 const procsMod = require("./src/procs");
 const rendererLogMod = require("./src/rendererlog");
 const scalerMod = require("./src/scaler");
+const voiceModelsMod = require("./src/voicemodels");
 const runMod = require("./src/run");
 const runtimeMod = require("./src/runtime");
 const schemeMod = require("./src/scheme");
@@ -102,6 +103,7 @@ function logRenderer(win, label) {
 let splashWin = null; // shows progress/errors; gets the preload bridge
 let appWin = null; // shows the loaded Kotoba app; gets app-preload.js only
 let engineScaler = null; // src/scaler.js: grows/shrinks the engine pool while the app runs
+let voiceModels = null; // src/voicemodels.js: runs the engines of the voice models turned on
 let procs = null; // the object src/procs.js's createProcs() returns, once started
 let quitting = false;
 let overlay = null; // src/overlay.js writer for the screen-overlay file, once paths are known
@@ -399,6 +401,7 @@ async function start() {
     if (procs) {
       // Retry after a crash or a failed start: stop whatever's left first.
       if (engineScaler) engineScaler.stop();
+      if (voiceModels) voiceModels.stop();
       await procs.down();
       procs = null;
       if (bail()) return;
@@ -532,8 +535,13 @@ async function start() {
       if (bail()) return;
     }
 
+    // Voice models this runtime can run (no VoxCPM2 without a GPU; none on
+    // Windows yet) and their sockets.
+    const offered = voiceModelsMod.offeredModels({ flavor: gpuInfo.flavor });
+    const modelSocks = Object.fromEntries(offered.map((id) => [id, paths.modelSocks[id]]));
     const p = procsMod.createProcs({
       specs: procsMod.processSpecs({
+        modelSocks,
         python: runtime.python,
         apiSock: apiEp,
         engineSock: engineEp,
@@ -553,7 +561,7 @@ async function start() {
       }),
       apiSock: apiEp,
       engineSock: engineEp,
-      engineSocks: WIN ? [engineEp] : paths.engineSocks,
+      engineSocks: WIN ? [engineEp] : [...paths.engineSocks, ...Object.values(paths.modelPoolSocks).flat()],
       venvDir: runtime.venvDir,
       logDir: paths.logDir,
       pidFile: paths.pidFile,
@@ -570,11 +578,25 @@ async function start() {
     const engineEnv = { python: runtime.python, pythonPath: paths.pythonPath, flavor: gpuInfo.flavor, dataDir: paths.dataDir, modelsDir: paths.modelsDir, homeDir: os.homedir(), token: TOKEN, baseEnv: childBaseEnv() };
     engineScaler = scalerMod.createEngineScaler({
       procs: p,
-      specFor: (name, sock) => procsMod.engineSpec({ ...engineEnv, name, sock }),
-      socketFor: (k) => paths.engineSocks[k - 1],
+      specFor: (engineId, name, sock) => procsMod.engineSpec({ ...engineEnv, engineId, name, sock }),
+      // Kokoro's pool, or a voice model's (only one this runtime offers).
+      socketFor: (engineId, k) =>
+        engineId === "kokoro"
+          ? paths.engineSocks[k - 1]
+          : offered.includes(engineId)
+            ? paths.modelPoolSocks[engineId]?.[k - 1]
+            : undefined,
       apiRequest: (opts) => schemeMod.requestOverSocket(apiEp, { ...opts, token: TOKEN }),
       flavor: gpuInfo.flavor,
       freemem: os.freemem,
+      log: (m) => console.log(`[kotoba] ${m}`),
+    });
+    voiceModels = voiceModelsMod.createVoiceModels({
+      procs: p,
+      specFor: (engineId, name, sock) => procsMod.engineSpec({ ...engineEnv, engineId, name, sock }),
+      socketFor: (id) => paths.modelSocks[id],
+      apiRequest: (opts) => schemeMod.requestOverSocket(apiEp, { ...opts, token: TOKEN }),
+      offered,
       log: (m) => console.log(`[kotoba] ${m}`),
     });
 
@@ -612,6 +634,7 @@ async function start() {
       if (bail() || !appWin || appWin.isDestroyed()) return;
       appWin.webContents.reloadIgnoringCache();
       engineScaler.start();
+      voiceModels.start();
       console.log("[kotoba] ready (after first-run setup)");
       if (fallbackFrom) warnCpuFallback(appWin, fallbackFrom);
       return;
@@ -636,6 +659,7 @@ async function start() {
     win.show();
     if (splashWin && !splashWin.isDestroyed()) splashWin.destroy();
     engineScaler.start();
+    voiceModels.start();
     console.log("[kotoba] ready");
     if (fallbackFrom) warnCpuFallback(win, fallbackFrom);
   } catch (err) {
@@ -730,6 +754,7 @@ async function shutdown() {
     console.log("[kotoba] stopping processes…");
     showStoppingOverlay();
     if (engineScaler) engineScaler.stop();
+    if (voiceModels) voiceModels.stop();
     try {
       await procs.down();
       console.log("[kotoba] processes stopped");

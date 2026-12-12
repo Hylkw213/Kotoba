@@ -23,7 +23,7 @@ from typing import Any, Literal
 
 from textpipe.normalize import NormalizedText, map_norm_to_src, normalize
 
-TimingSourceOut = Literal["native", "interpolated", "none"]
+TimingSourceOut = Literal["native", "aligned", "interpolated", "none"]
 
 logger = logging.getLogger(__name__)
 
@@ -56,13 +56,16 @@ def _map_word_range(nt: NormalizedText, chunk_text: str, start: int, end: int) -
 
 
 def map_words_to_source(
-    engine_words: list[dict[str, Any]], chunk_text: str, chunk_normalized_text: str
+    engine_words: list[dict[str, Any]],
+    chunk_text: str,
+    chunk_normalized_text: str,
+    language: str | None = None,
 ) -> list[dict[str, Any]]:
     """`engine_words`: `[{w, s, e, char_start, char_end}, ...]` with
     `char_start`/`char_end` into `chunk_normalized_text`. Returns the same
     shape with offsets into `chunk_text` instead, collapsing runs of
     normalized words that map into the same source span."""
-    nt = normalize(chunk_text)
+    nt = normalize(chunk_text, language)
     assert nt.text == chunk_normalized_text, (
         "normalize(chunk.text) does not reproduce chunk.normalized_text — "
         "normalize() is expected to be a pure, deterministic function of "
@@ -113,20 +116,23 @@ def compute_words(
     engine_words: list[dict[str, Any]] | None,
     engine_timing_source: str,
     duration_s: float,
+    language: str | None = None,
 ) -> tuple[list[dict[str, Any]], TimingSourceOut]:
     """Top-level entry point used by the scheduler after a `/synthesize`
     call: maps or interpolates word timings and reports which happened."""
-    if engine_timing_source != "native" or engine_words is None:
+    # "aligned" (Kitten, Zonos, VoxCPM2: timed by the engine's recognizer,
+    # engines/common/align.py) has the same shape as native timings.
+    if engine_timing_source not in ("native", "aligned") or engine_words is None:
         return interpolate_words(chunk_text, duration_s), "interpolated"
     # `normalized_text` was persisted at extraction time; if textpipe's
     # normalizer has changed since, the span map can't be trusted. That must
     # not fail synthesis (the audio is fine): fall back to proportional timing.
-    if normalize(chunk_text).text != chunk_normalized_text:
+    if normalize(chunk_text, language).text != chunk_normalized_text:
         logger.warning(
             "normalize(chunk.text) no longer reproduces stored normalized_text "
             "(normalizer changed since extraction?); interpolating word timings for chunk %r",
             chunk_text[:60],
         )
         return interpolate_words(chunk_text, duration_s), "interpolated"
-    mapped = map_words_to_source(engine_words, chunk_text, chunk_normalized_text)
-    return mapped, "native"
+    mapped = map_words_to_source(engine_words, chunk_text, chunk_normalized_text, language)
+    return mapped, "aligned" if engine_timing_source == "aligned" else "native"

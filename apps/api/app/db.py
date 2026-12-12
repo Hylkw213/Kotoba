@@ -18,7 +18,7 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 38
+SCHEMA_VERSION = 39
 
 
 # Same statements as the bookmarks block in schema.sql (kept here so a
@@ -617,6 +617,17 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
                 "ALTER TABLE settings ADD COLUMN preferred_voices_json TEXT NOT NULL DEFAULT '{}'"
             )
         await conn.execute("PRAGMA user_version = 38")
+        await conn.commit()
+
+    if version < 39:
+        # `settings.enabled_engines_json`: the voice models turned on in
+        # Settings besides Kokoro (app/services/voice_models.py, ADR 0038).
+        cur = await conn.execute("PRAGMA table_info(settings)")
+        if "enabled_engines_json" not in {r[1] for r in await cur.fetchall()}:
+            await conn.execute(
+                "ALTER TABLE settings ADD COLUMN enabled_engines_json TEXT NOT NULL DEFAULT '[]'"
+            )
+        await conn.execute("PRAGMA user_version = 39")
         await conn.commit()
 
     # Future migrations: `if version < 21: ... ALTER TABLE ...`

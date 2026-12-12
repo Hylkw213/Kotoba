@@ -85,10 +85,14 @@ takes effect everywhere.
 from __future__ import annotations
 
 DEFAULT_CONCURRENCY = 1
-# Kokoro overlaps one request's CPU phase (G2P) with another's GPU phase
-# (two locks in `engines/common/server.py`), so it wants one more in-flight
-# request than there are phases to keep the GPU fed.
-ENGINE_CONCURRENCY = {"kokoro": 3}
+# An engine overlaps one request's CPU phases with another's GPU phase
+# (separate locks in `engines/common/server.py`), so it wants one more
+# in-flight request than it has phases, or the GPU waits on the CPU. Kokoro:
+# G2P, GPU. Kitten: G2P, GPU, then the aligner listening on the CPU. Zonos
+# and VoxCPM2: GPU, then the aligner (their GPU phase is long, so one
+# request waiting behind it is enough). At 1 a Kitten book went GPU, CPU,
+# GPU, CPU... with the GPU ~35% busy.
+ENGINE_CONCURRENCY = {"kokoro": 3, "kitten": 3, "zonos": 2, "voxcpm": 2}
 MAX_ATTEMPTS = 3
 IDLE_POLL_S = 2.0
 
@@ -135,6 +139,11 @@ MAX_REARM_ROUNDS = 3
 # the window, or when the newest is older than `RATE_STALE_S`.
 MIN_RATE_SAMPLES = 2
 RATE_STALE_S = 5 * 60.0
+# The rate's window starts after the last pause: a gap between completions
+# over `RATE_GAP_S` that is also `RATE_GAP_FACTOR` times the run's typical
+# interval (so a slow CPU engine's long but steady intervals don't count).
+RATE_GAP_S = 60.0
+RATE_GAP_FACTOR = 5.0
 
 # `active_doc_ids` keeps reporting a document active this long after its
 # last chunk landed, bridging the gap between one chunk's reservation being

@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useReaderStore } from "./store/reader";
+import { useModelsStore } from "./store/models";
 import { useAudioStore } from "./store/audio";
 import { docEventsUrl, globalEventsUrl, subscribeToEvents } from "./api/sse";
 import type {
+  ModelsChangedEvent,
   CoverReadyEvent,
   Document,
   DocPositionEvent,
@@ -18,6 +20,7 @@ import { Upload } from "./components/Upload";
 import { Library } from "./components/Library";
 import { LibraryTab } from "./components/LibraryTab";
 import { QueueTab } from "./components/QueueTab";
+import { OnDiskTab } from "./components/OnDiskTab";
 import { Trash } from "./components/Trash";
 import {
   IconMenu,
@@ -26,6 +29,7 @@ import {
   IconNavPhone,
   IconNavSettings,
   IconNavTrash,
+  IconNavDisk,
   IconNavUploads,
   IconSidebar,
 } from "./components/icons";
@@ -264,6 +268,7 @@ export default function App() {
   useEffect(() => {
     void loadLibrary();
     void loadEngines();
+    void useModelsStore.getState().load();
     // Seeds the library cards' "Preparing" rings before the user ever
     // opens the Generation view -- the panel's own poll (see
     // `GenerationPanel.tsx`) only starts once it's mounted.
@@ -295,6 +300,8 @@ export default function App() {
   useEffect(() => {
     const sub = subscribeToEvents(globalEventsUrl(), {
       "engine.status": (evt: EngineStatusEvent) => applyEngineStatus(evt),
+      // Voice models (ADR 0038): the payload is the whole list.
+      "models.changed": (evt: ModelsChangedEvent) => useModelsStore.getState().apply(evt.models),
       // The payload IS the full `GenerationState` (see `routers/
       // generation.py`), so this is a plain replace, same as
       // `applyEngineStatus` above -- no follow-up GET. Keeps the library cards'
@@ -405,6 +412,14 @@ export default function App() {
               }}
             />
         );
+      case "disk":
+        return (
+          <OnDiskTab
+            header={(tools) => <PageHeader title="Storage">{tools}</PageHeader>}
+            currentDocId={hashDocId}
+            onSelect={(docId) => navigateToDoc(docId)}
+          />
+        );
       default:
         return (
           <>
@@ -421,6 +436,7 @@ export default function App() {
     { tab: "library", label: "All books", icon: <IconNavBooks /> },
     { tab: "documents", label: "Uploads", icon: <IconNavUploads /> },
     { tab: "queue", label: "Queue", icon: <IconNavQueue /> },
+    { tab: "disk", label: "Storage", icon: <IconNavDisk /> },
   ];
 
   // Picking a library page from beside an open book leaves the reader.
@@ -433,7 +449,7 @@ export default function App() {
   const goToTabRef = useRef(goToTab);
   goToTabRef.current = goToTab;
   useEffect(() => {
-    const known: SidebarTab[] = ["documents", "library", "queue", "trash"];
+    const known: SidebarTab[] = ["documents", "library", "queue", "disk", "trash"];
     const onGoto = (e: Event) => {
       const detail = (e as CustomEvent).detail as string;
       // "downloads" is the old name of the queue tab.

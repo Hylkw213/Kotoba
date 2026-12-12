@@ -3,21 +3,35 @@ to spare, give it back when another app needs it").
 
 The api only DECIDES; the desktop launcher (apps/desktop/src/scaler.js)
 owns the processes. Every `interval_s` the scaler computes a `desired` pool
-size for the Kokoro engine and publishes it (`GET /api/engines/pool`, SSE
-`engines.pool`); the desktop polls it, spawns/stops engine processes and
-tells the api the resulting socket list (`PUT /api/engines/kokoro/pool`).
+size for ONE engine and publishes it with that engine's id (`GET
+/api/engines/pool`, SSE `engines.pool`); the desktop polls it, spawns/stops
+engine processes and tells the api the resulting socket list (`PUT
+/api/engines/{engine_id}/pool`).
+
+Which engine: the one the first waiting book in the queue is prepared with
+(`_choose_engine`), so a book on Kitten or Zonos gets the extra engines a
+Kokoro book gets. When that changes, the new engine starts from its
+running size and the desktop stops the previous engine's extras. Without a
+waiting book the scaler stays on its last engine and shrinks it to 1.
 
 Algorithm (`next_desired`, pure, unit-tested):
 
 - Not eligible -> 1. Eligible = a GPU with readable VRAM, downloads not
-  paused, and the engines not on the CPU.
+  paused, the engines not on the CPU, and no other program busy on the
+  graphics card (`host_load.py`: a game, a video editor). The pool frees
+  the card for it: held at one engine (reason `busy`) once two samples in
+  a row (`HOST_SAMPLE_S` apart) show other programs over `HOST_GPU_BUSY`
+  of its time, until `HOST_QUIET_S` without that.
 - `want` = `cap` while a queued book (background synthesis, not playing,
   not stuck on failed parts) is waiting, else 1. The pool prepares one book
   at a time with every engine on it (ADR 36): one Kokoro process runs
   batch-1 forwards that leave most of the GPU idle, so a single book gets
   much faster with several engines. How many is left to the rules below
   (free VRAM, the reserve, the learned size); `cap` = the `parallel_prepare`
-  setting ("engines per book"; NULL = no limit) <= 24.
+  setting ("engines per book"; NULL = no limit) <= 24, and <= the CPU
+  cores over the engine's `cpu_per_engine` (engines.yaml): an engine that
+  listens to its own audio (the aligner) is CPU-bound well before VRAM
+  runs out.
 - Pressure (free VRAM < the reserve, the governor's `vram_pressure`, or an
   extra instance refused admission): scale DOWN one engine per tick.
 - Otherwise, `want` below the current size: drop to `want` at once.
@@ -27,7 +41,7 @@ Algorithm (`next_desired`, pure, unit-tested):
   restarts after each step so the new engine can load before the next is
   judged. The margin is there because `per_engine_mb` is what a loaded
   engine holds at rest; one that is synthesizing holds more.
-- Learned size (`pool_history.py`): when the pool has held a size before
+- Learned size (`pool_history.py`, one history per engine): when the pool has held a size before
   with other apps using about as much VRAM as now, growth up to that size
   is fast (`FAST_HOLD_S` per engine, just long enough to see the room is
   there, and headroom for one engine rather than `up_margin`): the machine
@@ -39,6 +53,18 @@ Algorithm (`next_desired`, pure, unit-tested):
   `MAX_COOLDOWN_S`); `STABLE_RESET_S` without a pressure drop resets it.
   Without this the pool flapped: +1, the new engine starts working, free
   VRAM dips under the reserve, -1, VRAM frees up, +1 again 20 s later.
+
+Throughput (`_note_throughput`): VRAM and the CPU cap say how many engines
+FIT, not how many HELP. Past the point where the GPU is saturated another
+engine adds little audio and a lot of CPU load (measured with Kitten: 4
+engines 185 parts/min at 100% GPU, 5 engines 198 with the load average at
+30 on 16 cores). So while a book is being prepared the scaler measures the
+audio made per second at each size (`scheduler.audio_seconds_made`; after
+`WARMUP_S` for a new engine to load, over `MEASURE_S`), grows only from a
+measured size, and when a size made less than `MIN_GAIN` more than the one
+below it, steps back to that one and stays there (`ceiling`, reason
+`saturated`) for `CEILING_RETRY_S` (another book, a game closed, ...).
+Measurements older than `RATE_FRESH_S` aren't compared.
 
 `per_engine_mb` is what ONE MORE engine would hold: the smallest loaded
 instance's `vram_used_mb`, but no more than the largest any instance held
@@ -52,19 +78,22 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
+from pathlib import Path
 from typing import Any
 
 import aiosqlite
 
 from app.config import get_data_dir
 from app.services.engines import MAX_POOL_SIZE, EngineManager
+from app.services.host_load import HostLoad
 from app.services.pool_history import FILE_NAME, SAMPLE_EVERY_S, PoolHistory
 from app.services.events import GLOBAL_TOPIC, EventBus
 
 logger = logging.getLogger(__name__)
 
-ENGINE_ID = "kokoro"
+ENGINE_ID = "kokoro"  # where the scaler starts, and Kokoro's history file is FILE_NAME
 DEFAULT_INTERVAL_S = 3.0
 DEFAULT_UP_HOLD_S = 60.0
 DEFAULT_UP_MARGIN = 1.5
@@ -73,6 +102,14 @@ BASE_COOLDOWN_S = 300.0
 MAX_COOLDOWN_S = 1800.0
 FLAP_WINDOW_S = 600.0
 STABLE_RESET_S = 1800.0
+WARMUP_S = 20.0
+MEASURE_S = 45.0
+MIN_GAIN = 0.10
+CEILING_RETRY_S = 1800.0
+RATE_FRESH_S = 900.0
+HOST_SAMPLE_S = 10.0
+HOST_GPU_BUSY = 0.03  # a desktop compositor sits near 1%; EU4 measured 4-10%
+HOST_QUIET_S = 90.0
 
 
 def next_desired(
@@ -139,6 +176,7 @@ class EngineScaler:
         up_margin: float = DEFAULT_UP_MARGIN,
         clock=time.monotonic,
         history: PoolHistory | None = None,
+        host_load: HostLoad | None = None,
     ) -> None:
         self.engines = engines
         self.scheduler = scheduler
@@ -155,7 +193,8 @@ class EngineScaler:
         self._last_pressure_down_at: float | None = None
         # What size has held before (see pool_history.py), and since when
         # the current size has been holding without pressure.
-        self.history = history if history is not None else PoolHistory(get_data_dir() / FILE_NAME)
+        self._history_injected = history
+        self.history = history if history is not None else PoolHistory(self._history_path(engine_id))
         self._stable_size: int | None = None
         self._stable_since: float | None = None
         self._learned: int | None = None
@@ -172,6 +211,15 @@ class EngineScaler:
         self._task: asyncio.Task | None = None
         self._wake = asyncio.Event()
         self._last_published: tuple | None = None
+        # Other programs on the graphics card (see the module docstring);
+        # None = not watched (tests, and anywhere /proc isn't there).
+        self._host = host_load if host_load is not None and host_load.available else None
+        self._host_next_at = 0.0
+        self._host_busy_streak = 0
+        self._host_quiet_since: float | None = None
+        self._busy_with: str | None = None  # set while the pool is held for it
+        # Throughput per pool size (see the module docstring).
+        self._reset_throughput()
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -203,8 +251,100 @@ class EngineScaler:
 
     # -- state -------------------------------------------------------------
 
+    @staticmethod
+    def _history_path(engine_id: str) -> Path:
+        name = FILE_NAME if engine_id == ENGINE_ID else FILE_NAME.replace(".json", f"_{engine_id}.json")
+        return get_data_dir() / name
+
     def _pool(self):
         return self.engines._pool(self.engines.configs[self.engine_id])
+
+    async def _choose_engine(self) -> str | None:
+        """The engine of the first book waiting in the queue that has work
+        left (not playing, not stuck on failed parts, on a running engine),
+        or None when no book is waiting."""
+        sched = self.scheduler
+        if getattr(sched, "downloads_paused", False):
+            return None
+        cur = await self.db.execute(
+            "SELECT * FROM documents WHERE background_synthesis = 1 AND voice_id IS NOT NULL "
+            "AND deleted_at IS NULL ORDER BY queue_position IS NULL, queue_position, id"
+        )
+        for d in await cur.fetchall():
+            cfg = self.engines.configs.get(d["engine_id"])
+            if cfg is None or not self.engines._pool(cfg) or sched.is_playing(d["id"]):
+                continue
+            if await sched._queue.is_stuck(d):
+                continue
+            return d["engine_id"]
+        return None
+
+    def _reset_throughput(self) -> None:
+        self._rate_at: dict[int, tuple[float, float]] = {}  # size -> (audio s per s, measured at)
+        self._measure: tuple[int, float, float | None] | None = None  # (size, start, audio at start)
+        self._ceiling: int | None = None
+        self._ceiling_until = 0.0
+
+    def _note_throughput(self, running: int, measuring: bool, now: float) -> None:
+        """Measures the audio made per second at the running size while it
+        holds (`measuring`: a book waiting, applied, no pressure), and sets
+        the ceiling when the last engine added didn't pay off."""
+        if self._ceiling is not None and now >= self._ceiling_until:
+            logger.info("engine pool: trying past %d %s engines again", self._ceiling, self.engine_id)
+            self._ceiling = None
+            self._rate_at.clear()
+        if not measuring:
+            self._measure = None
+            return
+        made = getattr(self.scheduler, "audio_seconds_made", None)
+        if made is None:
+            return
+        if self._measure is None or self._measure[0] != running:
+            self._measure = (running, now + WARMUP_S, None)
+            return
+        size, start, base = self._measure
+        if now < start:
+            return
+        if base is None:
+            self._measure = (size, now, made(self.engine_id))
+            return
+        if now - start < MEASURE_S:
+            return
+        rate = (made(self.engine_id) - base) / (now - start)
+        self._measure = (size, now, made(self.engine_id))  # keep measuring this size
+        self._rate_at[size] = (rate, now)
+        below = self._rate_at.get(size - 1)
+        if below is None or now - below[1] > RATE_FRESH_S or below[0] <= 0:
+            return
+        if rate < below[0] * (1 + MIN_GAIN):
+            self._ceiling = size - 1
+            self._ceiling_until = now + CEILING_RETRY_S
+            logger.info(
+                "engine pool: %d %s engines make %.2f s of audio per s, %d made %.2f: staying at %d",
+                size, self.engine_id, rate, size - 1, below[0], size - 1,
+            )
+
+    def _watches_output(self) -> bool:
+        return hasattr(self.scheduler, "audio_seconds_made")
+
+    def _measured(self, size: int, now: float) -> bool:
+        got = self._rate_at.get(size)
+        return got is not None and now - got[1] <= RATE_FRESH_S
+
+    def _switch_engine(self, engine_id: str) -> None:
+        """Scale `engine_id` from now on: its own running size, fresh
+        hold/learning state and its own history (the previous engine's
+        extras are stopped by the desktop, which sees the new id)."""
+        logger.info("engine pool: following %s (was %s)", engine_id, self.engine_id)
+        self.engine_id = engine_id
+        self.desired = len(self._pool())
+        self._up_since = None
+        self._reset_throughput()
+        self._fresh_mb.clear()
+        self._stable_size = self._stable_since = None
+        self._learned = None
+        if self._history_injected is None:
+            self.history = PoolHistory(self._history_path(engine_id))
 
     def _note_fresh(self) -> None:
         pool = self._pool()
@@ -229,7 +369,7 @@ class EngineScaler:
         return float(self.engines._expected_for(pool[0].instance_id)) if pool else None
 
     def _others_mb(self) -> float | None:
-        """VRAM in use by everything except Kokoro's engines."""
+        """VRAM in use by everything except this engine's processes."""
         usage = self.engines._vram_last_usage
         if usage is None:
             return None
@@ -256,6 +396,40 @@ class EngineScaler:
             self.history.record(desired, others)
             self._stable_since = now
 
+    async def _watch_host(self, now: float) -> None:
+        """Updates `_busy_with` from a `HOST_SAMPLE_S`-spaced sample."""
+        if self._host is None or now < self._host_next_at:
+            return
+        self._host_next_at = now + HOST_SAMPLE_S
+        try:
+            load = await asyncio.to_thread(self._host.sample)
+        except Exception:
+            logger.exception("engine pool: reading other programs' load failed")
+            return
+        if load is None:
+            return
+        if load.gpu_share >= HOST_GPU_BUSY:
+            self._host_busy_streak += 1
+            self._host_quiet_since = None
+            if self._busy_with is None and self._host_busy_streak >= 2:
+                self._busy_with = load.top or "another program"
+                logger.info(
+                    "engine pool: %s is using the graphics card (%.0f%%), holding at 1 engine",
+                    self._busy_with, load.gpu_share * 100,
+                )
+            elif self._busy_with is not None and load.top:
+                self._busy_with = load.top
+            return
+        self._host_busy_streak = 0
+        if self._busy_with is None:
+            return
+        if self._host_quiet_since is None:
+            self._host_quiet_since = now
+        elif now - self._host_quiet_since >= HOST_QUIET_S:
+            logger.info("engine pool: the graphics card is free again")
+            self._busy_with = None
+            self._host_quiet_since = None
+
     def _eligibility(self) -> tuple[bool, str]:
         eng = self.engines
         if eng._all_cpu():
@@ -264,6 +438,8 @@ class EngineScaler:
             return False, "downloads_paused"
         if not eng._vram_available or eng._vram_last_usage is None:
             return False, "no_vram_info"
+        if self._busy_with is not None:
+            return False, "busy"
         return True, "available"
 
     async def _read_limit(self) -> int | None:
@@ -283,12 +459,23 @@ class EngineScaler:
         self._learning = on
         if not on:
             self.history.clear()
+            for cfg_id in self.engines.configs:  # every engine's, not just the followed one
+                if self._history_injected is None and cfg_id != self.engine_id:
+                    PoolHistory(self._history_path(cfg_id)).clear()
             self._learned = None
             self._stable_size = self._stable_since = None
         self.wake()
 
+    def _cpu_cap(self) -> int:
+        """How many of this engine the CPU can keep busy (`cpu_per_engine`;
+        unset: no limit)."""
+        per = getattr(self.engines.configs[self.engine_id], "cpu_per_engine", None)
+        if not per:
+            return MAX_POOL_SIZE
+        return max(1, int((os.cpu_count() or 1) // per))
+
     def _cap(self) -> int:
-        return min(self._limit_setting or MAX_POOL_SIZE, MAX_POOL_SIZE)
+        return min(self._limit_setting or MAX_POOL_SIZE, MAX_POOL_SIZE, self._cpu_cap())
 
     async def _count_want(self, cap: int) -> int:
         """`cap` engines while there is a queued book to prepare (they all
@@ -307,8 +494,12 @@ class EngineScaler:
     async def tick(self) -> None:
         eng = self.engines
         eng._read_vram()  # refresh the free-VRAM reading
+        target = await self._choose_engine()
+        if target is not None and target != self.engine_id:
+            self._switch_engine(target)
         pool = self._pool()
         running = len(pool)
+        await self._watch_host(self._clock())
         self._note_fresh()
         if self.desired is None:
             self.desired = running
@@ -332,8 +523,14 @@ class EngineScaler:
             self._last_pressure_down_at = None
         others = self._others_mb()
         self._learned = self.history.predict(others) if eligible and self._learning else None
+        self._note_throughput(running, eligible and self._want > 1 and running == self.desired and not pressure, now)
+        want = self._want
+        if self._ceiling is not None:
+            want = min(want, self._ceiling)
+        elif want > self.desired and self._watches_output() and not self._measured(self.desired, now):
+            want = self.desired  # grow only from a size whose output is known
         new, self._up_since = next_desired(
-            current=self.desired, running=running, want=self._want, cap=cap,
+            current=self.desired, running=running, want=want, cap=cap,
             eligible=eligible, pressure=bool(pressure), free_mb=free,
             reserve_mb=float(eng.vram_reserve_mb), per_engine_mb=per_engine,
             now=now, up_since=self._up_since, up_hold_s=self.up_hold_s,
@@ -355,6 +552,8 @@ class EngineScaler:
             reason = "low_vram"
         elif eligible and cap == 1 and self._limit_setting == 1:
             reason = "limit"
+        elif eligible and self._ceiling is not None and self._want > self._ceiling and new >= self._ceiling:
+            reason = "saturated"
         self._reason = reason
         if new != self.desired:
             logger.info("engine pool: desired %d -> %d (running %d, free %s MB)", self.desired, new, running, free)
@@ -368,6 +567,7 @@ class EngineScaler:
         eligible, _ = self._eligibility()
         per = self._per_engine_mb()
         return {
+            "engine_id": self.engine_id,
             "desired": self.desired if self.desired is not None else len(pool),
             "running": len(pool),
             "limit": self._cap(),
@@ -378,13 +578,16 @@ class EngineScaler:
             "auto_available": eligible,
             "reason": self._reason,
             "learned": self._learned,
+            "busy_with": self._busy_with,
+            # Where more engines stopped making more audio (None: not found).
+            "ceiling": self._ceiling,
             "sockets": [i.uds for i in pool if i.uds],
         }
 
     async def publish(self, force: bool = False) -> None:
         snap = self.snapshot()
-        key = (snap["desired"], snap["running"], snap["limit"], snap["auto_available"], snap["reason"],
-               round((snap["per_engine_mb"] or 0) / 100))
+        key = (snap["engine_id"], snap["desired"], snap["running"], snap["limit"], snap["auto_available"], snap["reason"],
+               snap["busy_with"], round((snap["per_engine_mb"] or 0) / 100))
         if not force and key == self._last_published:
             return
         self._last_published = key

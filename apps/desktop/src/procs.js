@@ -13,6 +13,7 @@ const childProcess = require("node:child_process");
 
 const { getOverSocket, UPSTREAM_HOST } = require("./scheme");
 const { isTcp, tcpUrl } = require("./endpoint");
+const { engineModule } = require("./voicemodels");
 
 const LOG_LINES = 200;
 
@@ -107,7 +108,9 @@ const DEVICE_ENV = { rocm: ROCM_ENV, cuda: CUDA_ENV };
 // The engine process spec for one endpoint (src/endpoint.js: a socket path,
 // or a loopback port on Windows). The first engine is "engine"; the
 // scaler's extra ones (src/scaler.js) are "engine-2", "engine-3", ...
-function engineSpec({ python, sock, name = "engine", pythonPath, flavor, dataDir, modelsDir, homeDir, token, baseEnv = {} }) {
+// `engineId` picks the engine (src/voicemodels.js MODULES): Kokoro, or a
+// voice model (ADR 0038) the user turned on.
+function engineSpec({ python, sock, name = "engine", engineId = "kokoro", pythonPath, flavor, dataDir, modelsDir, homeDir, token, baseEnv = {} }) {
   return {
     name,
     // A loopback port 0 is filled in by procs once the engine reports the
@@ -122,7 +125,7 @@ function engineSpec({ python, sock, name = "engine", pythonPath, flavor, dataDir
       // Same token as the api's: the api sends it with every engine request,
       // the engine requires it from the api.
       ...(token ? { ENGINE_TOKEN: token } : {}),
-      ENGINE_MODULE: "engine_kokoro.engine",
+      ENGINE_MODULE: engineModule(engineId),
       ...(isTcp(sock) ? { ENGINE_HOST: sock.host, ENGINE_PORT: String(sock.port) } : { ENGINE_UDS: sock }),
       // The api's engine client sends `Host: kotoba` (see ENGINE_URL_KOKORO).
       ENGINE_ALLOWED_HOSTS: UPSTREAM_HOST,
@@ -149,7 +152,11 @@ function engineSpec({ python, sock, name = "engine", pythonPath, flavor, dataDir
 // another program to take). The api is then started only once the engine
 // has reported its port (`waitFor`), since its ENGINE_URL_KOKORO names it.
 // Only `reload` (dev) still needs a fixed api port: uvicorn --reload.
-function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir, modelsDir, staticDir, homeDir, token, baseEnv = {}, reload = null, logDir = null, appVersion = null }) {
+//
+// `modelSocks` ({ engineId: socket }) are the voice model engines offered
+// here (src/voicemodels.js): the api gets each one's socket up front, and
+// KOTOBA_ENGINES / KOTOBA_DEVICE tell it which models to show at all.
+function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir, modelsDir, staticDir, homeDir, token, baseEnv = {}, reload = null, logDir = null, appVersion = null, modelSocks = {} }) {
   const selfPicked = (ep) => isTcp(ep) && ep.port === 0;
   const apiArgs = selfPicked(apiSock) && !reload
     ? ["-m", "app.serve", "--host", apiSock.host]
@@ -173,6 +180,9 @@ function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir
         ...(token ? { KOTOBA_API_TOKEN: token } : {}),
         // The scheme handler proxies with `Host: kotoba`.
         KOTOBA_ALLOWED_HOSTS: UPSTREAM_HOST,
+        // The api's engine pool tells Kotoba's own processes (this app's
+        // descendants) from other programs on the graphics card (host_load.py).
+        KOTOBA_DESKTOP_PID: String(process.pid),
         // The pool starts as this one socket; the scaler adds/removes more.
         // On Windows (TCP) the api just gets the engine's URL below.
         ...(isTcp(engineSock) ? {} : { ENGINE_UDS: engineSock, ENGINE_UDS_KOKORO: engineSock }),
@@ -192,6 +202,14 @@ function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir
         ENGINE_URL_KOKORO: selfPicked(engineSock) ? () => tcpUrl(engineSock) : isTcp(engineSock) ? tcpUrl(engineSock) : `http://${UPSTREAM_HOST}`,
         NLTK_DATA: path.join(modelsDir, "nltk_data"),
         HF_HUB_OFFLINE: "1",
+        KOTOBA_ENGINES: ["kokoro", ...Object.keys(modelSocks)].join(","),
+        KOTOBA_DEVICE: DEVICE_ENV[flavor] ? "gpu" : "cpu",
+        ...Object.fromEntries(
+          Object.entries(modelSocks).flatMap(([id, sock]) => [
+            [`ENGINE_UDS_${id.toUpperCase()}`, sock],
+            [`ENGINE_URL_${id.toUpperCase()}`, `http://${UPSTREAM_HOST}`],
+          ]),
+        ),
       },
     },
   ];
@@ -375,7 +393,7 @@ function createProcs({
         if (!stopping && !deliberate) onExtraExit(spec.name, codeOrSignal);
       } else if (!stopping) onCrash(spec.name, codeOrSignal);
     });
-    running.set(spec.name, { child, exited });
+    running.set(spec.name, { child, exited, sock: spec.env?.ENGINE_UDS });
   }
 
   // Starts every spec in order. One with `waitFor` (Windows: the api) is
@@ -415,7 +433,8 @@ function createProcs({
   }
 
   // Scaler API: stop one extra engine on purpose (SIGTERM to its group,
-  // SIGKILL after `graceMs`), no crash report. Resolves once it is gone.
+  // SIGKILL after `graceMs`), no crash report, and remove its socket file
+  // (uvicorn leaves it behind). Resolves once it is gone.
   async function stopExtra(name, graceMs = 10_000, killMs = 5_000) {
     const entry = running.get(name);
     if (!entry) return;
@@ -433,6 +452,7 @@ function createProcs({
       signal("SIGKILL");
       await Promise.race([entry.exited, timeout(killMs)]);
     }
+    if (entry.sock) fs.rmSync(entry.sock, { force: true });
     stoppingExtras.delete(name);
     writePids();
   }

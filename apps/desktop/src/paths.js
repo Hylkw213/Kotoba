@@ -4,9 +4,9 @@
 // survive an app upgrade or reinstall.
 //
 // Kotoba's Python source is laid out the same way in both modes, as one
-// PYTHONPATH entry holding the four top-level packages the processes
-// import: app (apps/api/app), textpipe (packages/textpipe/textpipe),
-// common (engines/common) and engine_kokoro (engines/kokoro). Packaged,
+// PYTHONPATH entry holding the top-level packages the processes import:
+// app (apps/api/app), textpipe (packages/textpipe/textpipe), common
+// (engines/common) and one engine_<id> per engine (engines/<id>). Packaged,
 // scripts/release-app.sh copies them into resources/python; in dev,
 // linkDevSource() symlinks them into the checkout so edits apply on the
 // next start.
@@ -16,12 +16,15 @@ const path = require("node:path");
 const fs = require("node:fs");
 
 // Source dir in the checkout for each top-level package, relative to the
-// repo root. scripts/release-app.sh copies the same four.
+// repo root. scripts/release-app.sh copies the same ones.
 const PYTHON_PACKAGES = {
   app: "apps/api/app",
   textpipe: "packages/textpipe/textpipe",
   common: "engines/common",
   engine_kokoro: "engines/kokoro",
+  engine_kitten: "engines/kitten",
+  engine_zonos: "engines/zonos",
+  engine_voxcpm: "engines/voxcpm",
 };
 
 // base dir: $XDG_DATA_HOME/kotoba if set, else ~/.local/share/kotoba (the
@@ -38,7 +41,10 @@ const MAX_SOCKET_PATH_BYTES = 107;
 // ... engine-24.sock); all of them count for the socket path-length check.
 const MAX_PARALLEL = 24;
 const ENGINE_SOCKET_NAMES = Array.from({ length: MAX_PARALLEL }, (_, i) => (i === 0 ? "engine.sock" : `engine-${i + 1}.sock`));
-const SOCKET_NAMES = ["api.sock", ...ENGINE_SOCKET_NAMES];
+// One socket per voice model engine (src/voicemodels.js, ADR 0038).
+const VOICE_MODEL_IDS = ["kitten", "zonos", "voxcpm"];
+const MODEL_SOCKET_NAMES = VOICE_MODEL_IDS.map((id) => `engine-${id}.sock`);
+const SOCKET_NAMES = ["api.sock", ...ENGINE_SOCKET_NAMES, ...MODEL_SOCKET_NAMES];
 
 // Directory for the api's and engine's unix sockets (ADR 0030), created
 // 0700 so the kernel keeps every other user out. $XDG_RUNTIME_DIR/kotoba
@@ -107,6 +113,22 @@ function resolvePaths({ env, homeDir, resourcesDir, dev = false, repoDir, uid, t
     engineSock: win ? null : path.join(socketDir, "engine.sock"),
     // Every possible engine socket (for cleanup and the scaler).
     engineSocks: win ? [] : ENGINE_SOCKET_NAMES.map((n) => path.join(socketDir, n)),
+    // Voice model engines' sockets, by engine id (none on Windows, where
+    // only Kokoro runs so far).
+    modelSocks: win ? {} : Object.fromEntries(VOICE_MODEL_IDS.map((id) => [id, path.join(socketDir, `engine-${id}.sock`)])),
+    // Every possible socket of each voice model's engine pool, by engine id
+    // (first = its launch engine; the scaler adds the rest), for cleanup and
+    // the scaler.
+    modelPoolSocks: win
+      ? {}
+      : Object.fromEntries(
+          VOICE_MODEL_IDS.map((id) => [
+            id,
+            Array.from({ length: ENGINE_SOCKET_NAMES.length }, (_, i) =>
+              path.join(socketDir, i === 0 ? `engine-${id}.sock` : `engine-${id}-${i + 1}.sock`),
+            ),
+          ]),
+        ),
     dataDir,
     modelsDir,
     runtimeDir,
@@ -189,4 +211,4 @@ function firstNotOwned(dirs, uid) {
   return null;
 }
 
-module.exports = { MAX_PARALLEL, ENGINE_SOCKET_NAMES, baseDir, phoneParentDir, logDir, coverCacheDir, ensureSocketDir, MAX_SOCKET_PATH_BYTES, resolvePaths, linkDevSource, firstNotOwned, PYTHON_PACKAGES };
+module.exports = { MAX_PARALLEL, ENGINE_SOCKET_NAMES, VOICE_MODEL_IDS, baseDir, phoneParentDir, logDir, coverCacheDir, ensureSocketDir, MAX_SOCKET_PATH_BYTES, resolvePaths, linkDevSource, firstNotOwned, PYTHON_PACKAGES };

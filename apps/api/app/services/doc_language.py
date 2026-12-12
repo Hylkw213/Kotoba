@@ -152,12 +152,17 @@ async def auto_pick_voice(db: aiosqlite.Connection, engines: Any, doc_id: str, l
     when it is still on the app's default engine and voice (i.e. nobody
     chose one for it). Returns the new voice id, or None if nothing
     changed. Best effort: an engine that can't be asked for its voices
-    (not started yet, unreachable) just means no switch. Doesn't commit."""
+    (not started yet, unreachable) just means no switch. Doesn't commit.
+
+    The document's own engine is asked first. When it has no voice in the
+    language (Kokoro and a Dutch book), the voice models that are on are
+    asked in catalog order (ADR 0038), and the book moves to the first one
+    that has such a voice: engine and voice both change."""
     if engines is None or primary(language) is None:
         return None
     cur = await db.execute(
-        "SELECT d.engine_id, d.voice_id, s.default_engine_id, s.default_voice_id, s.preferred_voices_json "
-        "FROM documents d LEFT JOIN settings s ON s.id = 1 WHERE d.id = ?",
+        "SELECT d.engine_id, d.voice_id, s.default_engine_id, s.default_voice_id, s.preferred_voices_json, "
+        "s.enabled_engines_json FROM documents d LEFT JOIN settings s ON s.id = 1 WHERE d.id = ?",
         (doc_id,),
     )
     row = await cur.fetchone()
@@ -168,20 +173,52 @@ async def auto_pick_voice(db: aiosqlite.Connection, engines: Any, doc_id: str, l
     ):
         return None  # chosen by hand (or the defaults moved on since upload)
     try:
+        preferred_all = json.loads(row["preferred_voices_json"] or "{}")
+        if not isinstance(preferred_all, dict):
+            preferred_all = {}
+    except (ValueError, AttributeError):
+        preferred_all = {}
+
+    def preferred_for(engine_id: str) -> str | None:
+        by_lang = preferred_all.get(engine_id)
+        return by_lang.get(primary(language)) if isinstance(by_lang, dict) else None
+
+    try:
         voices = await engines.voices(row["engine_id"])
     except Exception:
         _log.debug("no voices for %s; not picking a voice for %s", row["engine_id"], doc_id, exc_info=True)
+        return None  # can't tell whether it speaks the language: leave it
+    current = next((v for v in voices if v.get("id") == row["voice_id"]), None)
+    if current is not None and same_language(current.get("language", "en-US"), language):
         return None
+    voice_id = pick_voice(voices, language, row["voice_id"], preferred_for(row["engine_id"]))
+    if voice_id is not None:
+        await db.execute("UPDATE documents SET voice_id = ? WHERE id = ?", (voice_id, doc_id))
+        _log.info("document %s is in %s: voice %s -> %s", doc_id, language, row["voice_id"], voice_id)
+        return voice_id
+
+    # Another engine that is on and speaks the language.
     try:
-        preferred = json.loads(row["preferred_voices_json"] or "{}").get(row["engine_id"], {})
-    except (ValueError, AttributeError):
-        preferred = {}
-    voice_id = pick_voice(voices, language, row["voice_id"], preferred.get(primary(language)))
-    if voice_id is None:
-        return None
-    await db.execute("UPDATE documents SET voice_id = ? WHERE id = ?", (voice_id, doc_id))
-    _log.info("document %s is in %s: voice %s -> %s", doc_id, language, row["voice_id"], voice_id)
-    return voice_id
+        enabled = set(json.loads(row["enabled_engines_json"] or "[]"))
+    except (ValueError, TypeError, IndexError, KeyError):
+        enabled = set()
+    for engine_id, cfg in (getattr(engines, "configs", None) or {}).items():
+        if engine_id == row["engine_id"] or (getattr(cfg, "optional", False) and engine_id not in enabled):
+            continue
+        try:
+            other = await engines.voices(engine_id)
+        except Exception:
+            continue
+        voice_id = pick_voice(other, language, None, preferred_for(engine_id))
+        if voice_id is None:
+            continue
+        await db.execute("UPDATE documents SET engine_id = ?, voice_id = ? WHERE id = ?", (engine_id, voice_id, doc_id))
+        _log.info(
+            "document %s is in %s: %s/%s -> %s/%s",
+            doc_id, language, row["engine_id"], row["voice_id"], engine_id, voice_id,
+        )
+        return voice_id
+    return None
 
 
 async def backfill(db: aiosqlite.Connection, docs_dir: Path) -> int:

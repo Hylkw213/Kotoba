@@ -13,7 +13,8 @@ import { ExportDialog } from "./ExportDialog";
 import { BookmarkButton } from "./BookmarkButton";
 import { EngineVoicePicker } from "./EngineVoicePicker";
 import { availabilityReason, shortReason } from "./engineAvailability";
-import { languageMismatch, languageName } from "../lib/language";
+import { languageMismatch, languageName, sameLanguage } from "../lib/language";
+import { useModelsStore, visibleEngines } from "../store/models";
 import {
   ChevronLeftGlyph,
   ExportGlyph,
@@ -355,6 +356,7 @@ export function PlayerBar({
   const chunks = useReaderStore((s) => s.chunks);
   const currentChapterId = useReaderStore((s) => s.currentChapterId);
   const engines = useReaderStore((s) => s.engines);
+  const models = useModelsStore((s) => s.models);
   const updateSettings = useReaderStore((s) => s.updateSettings);
 
   const playbackState = useAudioStore((s) => s.playbackState);
@@ -646,7 +648,13 @@ export function PlayerBar({
   // in the book's language: offer to switch. Without one (a Dutch book, no
   // Dutch voice): say plainly it isn't supported, so poor audio doesn't
   // look like a player fault -- there is nothing to switch to.
-  const mismatch = languageMismatch(doc, engines);
+  // Only engines that are on can read it (ADR 0038); a voice model that is
+  // off but speaks the language gets a pointer to Settings instead.
+  const mismatch = languageMismatch(doc, visibleEngines(engines, models));
+  const modelForLanguage =
+    mismatch && !mismatch.hasVoice
+      ? models.find((m) => !m.enabled && m.languages.some((l) => sameLanguage(l, mismatch.docLanguage)))
+      : undefined;
   const hasStatus = currentChunkFailed || !!notice || (makingAudio && !!genItem) || !!mismatch;
   const chapterLine = currentChapter?.title && currentChapter.title !== doc.title ? currentChapter.title : null;
 
@@ -727,7 +735,11 @@ export function PlayerBar({
           role="status"
           title={`No voice speaks ${languageName(mismatch.docLanguage)} yet, so this book is read with ${mismatch.voiceLabel} pronunciation`}
         >
-          <span>{languageName(mismatch.docLanguage)} isn't supported yet</span>
+          <span>
+            {modelForLanguage
+              ? `${languageName(mismatch.docLanguage)}: turn on ${modelForLanguage.display_name} in Settings › Voices`
+              : `${languageName(mismatch.docLanguage)} isn't supported yet`}
+          </span>
         </div>
       ) : null}
       </div>

@@ -1,0 +1,312 @@
+"""Kitten TTS 2 Mini engine backend (KittenML, Apache-2.0, 82M parameters).
+
+A Kokoro-sized model with native voices in 15 languages, Dutch among them
+(Sanne, Fenna, Daan, Bram, Joris). In the October benchmark it ran at 6x
+real time on 4 CPU cores (ONNX int8) and 27x on an RX 7900 XT (PyTorch),
+with an English word error rate of 6% (Kokoro: 5%).
+
+- **Runtime**: `ENGINE_DEVICE=cuda` with a GPU visible runs the float32
+  PyTorch weights on it; otherwise the int8 ONNX graph on the CPU (the
+  model's own default, and faster there than torch). Both come from the
+  same repository at `REVISION`, fetched once into the HF cache, only the
+  files the chosen runtime needs.
+- **Text front end**: `kittenml`'s own (`kittentts2_tiny.frontend`). For
+  English that is misaki's lexicon plus a small G2P model; every other
+  language goes through espeak-ng. kittenml loads espeak-ng into the
+  process through the GPL `phonemizer` package; here its vendored
+  `frontend/espeak.py` (misaki's Apache-2.0 code) is executed with
+  `phonemizer` and `espeakng_loader` resolved to Kokoro's stand-ins, which
+  run the `espeak-ng` program as a separate process
+  (`engine_kokoro/espeak_cli.py`, ADR 26). Nothing GPL is imported.
+- **Word timings**: none from the model; `timing_source="aligned"` makes
+  the server time the words with the recognizer (`common/align.py`).
+- **ROCm**: the model's LSTMs carry dropout, which makes MIOpen JIT a
+  kernel the torch wheel can't build (the same bug Kokoro works around).
+  Dropout is a no-op in eval mode, so it is zeroed after loading.
+"""
+
+from __future__ import annotations
+
+import gc
+import importlib.util
+import logging
+import os
+import sys
+
+import numpy as np
+
+from common.backend import EngineBackend, ProgressCallback, SynthResult, UnknownVoiceError
+from common.languages import label
+from common.schemas import InfoResponse, Voice
+
+logger = logging.getLogger("engine.kitten")
+
+REPO_ID = "KittenML/kitten-tts-2-mini"
+# Commit of KittenML/kitten-tts-2-mini (looked up 2026-12-12) everything is
+# fetched at, so a moved `main` can't swap the weights.
+REVISION = "8e89ae2a718ee4bb893c67d67657e520e6112faf"
+SAMPLE_RATE = 24000
+MAX_CHARS = 300
+KITTENML_VERSION = "0.9.9"
+
+# Languages offered, with the code the voice carries. Japanese is left out:
+# its front end needs pyopenjtalk & co (kittenml's "ja" extra).
+LANGUAGES: dict[str, str] = {
+    "en": "en-US",
+    "de": "de",
+    "es": "es",
+    "it": "it",
+    "pt": "pt",
+    "ru": "ru",
+    "hi": "hi",
+    "da": "da",
+    "fi": "fi",
+    "fr": "fr",
+    "ko": "ko",
+    "nl": "nl",
+    "sv": "sv",
+    "sw": "sw",
+    "tr": "tr",
+}
+DEFAULT_VOICE = "en_grace"
+_ESPEAK_MODULE = "kittenml.kittentts2_tiny.frontend.espeak"
+
+
+def install_espeak_cli() -> None:
+    """Makes kittenml's espeak front end run the `espeak-ng` program.
+    Idempotent; must run before the first synthesis in a non-English
+    language (the front end imports the module lazily)."""
+    current = sys.modules.get(_ESPEAK_MODULE)
+    if current is not None and getattr(current, "__kotoba_cli__", False):
+        return
+    from engine_kokoro import espeak_cli
+
+    espeak_cli.install()  # misaki.espeak too (English out-of-vocabulary words)
+    spec = importlib.util.find_spec(_ESPEAK_MODULE)
+    if spec is None or spec.loader is None:
+        raise ImportError("kittenml is not installed")
+    module = importlib.util.module_from_spec(spec)
+    module.__kotoba_cli__ = True
+    stubs = espeak_cli._stub_modules()
+    # The module also points ESPEAK_DATA_PATH at the bundled library's data
+    # (os.environ.setdefault); the espeak-ng program must keep its own.
+    stubs["espeakng_loader"].get_data_path = lambda: ""
+    saved = {name: sys.modules.get(name) for name in stubs}
+    saved_data_path = os.environ.get("ESPEAK_DATA_PATH")
+    sys.modules.update(stubs)
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        for name, old in saved.items():
+            if old is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = old
+        if saved_data_path is None:
+            os.environ.pop("ESPEAK_DATA_PATH", None)
+        else:
+            os.environ["ESPEAK_DATA_PATH"] = saved_data_path
+    sys.modules[_ESPEAK_MODULE] = module
+
+
+def _gender(description: str) -> str | None:
+    d = description.lower()
+    if "female" in d:
+        return "female"
+    if "male" in d:
+        return "male"
+    return None
+
+
+def catalog(config: dict) -> list[Voice]:
+    """The voices offered, from the repository's config.json: every
+    language's own voices (the English ones are listed under English only,
+    although the model lets them read other languages too)."""
+    out: list[Voice] = []
+    english = {v["key"] for v in config["voices"].get("en", [])}
+    for lang, code in LANGUAGES.items():
+        for v in config["voices"].get(lang, []):
+            if lang != "en" and v["key"] in english:
+                continue
+            desc = v.get("description") or ""
+            out.append(
+                Voice(
+                    id=f"{lang}_{v['key']}",
+                    name=v["name"],
+                    gender=_gender(desc),
+                    description=desc if "(" in desc else None,
+                    language=code,
+                    language_label=label(code),
+                )
+            )
+    return out
+
+
+def split_voice_id(voice_id: str) -> tuple[str, str]:
+    lang, _, key = voice_id.partition("_")
+    if lang not in LANGUAGES or not key:
+        raise UnknownVoiceError(voice_id)
+    return lang, key
+
+
+def _zero_lstm_dropout(model) -> None:
+    import torch
+
+    seen: set[int] = set()
+
+    def walk(o, depth: int) -> None:
+        if id(o) in seen or depth > 4:
+            return
+        seen.add(id(o))
+        if isinstance(o, torch.nn.Module):
+            for m in o.modules():
+                if isinstance(m, torch.nn.LSTM) and m.dropout:
+                    m.dropout = 0.0
+            return
+        for v in vars(o).values() if hasattr(o, "__dict__") else ():
+            walk(v, depth + 1)
+
+    walk(model, 0)
+
+
+class Backend(EngineBackend):
+    engine_id = "kitten"
+
+    def __init__(self) -> None:
+        self._model = None
+        self._config: dict | None = None
+        self._requested_device = os.environ.get("ENGINE_DEVICE", "cuda")
+        self.device = "cpu"
+
+    def info(self) -> InfoResponse:
+        return InfoResponse(
+            engine_id=self.engine_id,
+            display_name="Kitten TTS",
+            version=KITTENML_VERSION,
+            license="Apache-2.0",
+            max_chars=MAX_CHARS,
+            supports_speed=True,
+            timing_source="aligned",
+            coresident=True,
+            sample_rate=SAMPLE_RATE,
+            languages=sorted(set(LANGUAGES.values())),
+        )
+
+    def _repo_config(self) -> dict:
+        if self._config is None:
+            import json
+
+            from huggingface_hub import hf_hub_download
+
+            path = hf_hub_download(REPO_ID, "config.json", revision=REVISION)
+            with open(path, encoding="utf-8") as f:
+                self._config = json.load(f)
+        return self._config
+
+    def voices(self) -> list[Voice]:
+        try:
+            config = self._repo_config()
+        except Exception:  # noqa: BLE001 -- not downloaded yet: the default only
+            logger.info("model not downloaded yet; listing the default voice only")
+            return [Voice(id=DEFAULT_VOICE, name="Grace", gender="female", language="en-US", language_label=label("en-US"))]
+        return catalog(config)
+
+    def load(self, progress_cb: ProgressCallback) -> None:
+        progress_cb("downloading", 0)
+        use_gpu = False
+        if self._requested_device == "cuda":
+            try:
+                import torch
+
+                use_gpu = torch.cuda.is_available()
+            except ImportError:
+                use_gpu = False
+            if not use_gpu:
+                logger.warning("ENGINE_DEVICE=cuda but no GPU is visible; running ONNX on the CPU")
+        install_espeak_cli()
+        model = None
+        if use_gpu:
+            try:
+                model = self._load_gpu(progress_cb)
+            except Exception:  # noqa: BLE001 -- the CPU build always works
+                logger.warning("Kitten TTS failed on the GPU; running ONNX on the CPU instead", exc_info=True)
+                self.unload()
+        if model is None:
+            model = self._load_cpu(progress_cb)
+        self._model = model
+        self._config = model.config
+        progress_cb("loading", 100)
+
+    def _files(self, weights: str, progress_cb: ProgressCallback) -> str:
+        from common.hf_download import snapshot
+
+        return snapshot(
+            REPO_ID,
+            REVISION,
+            ["config.json", "vocab.json", "voices_*.npz", "g2p/*", "g2p/**", weights],
+            progress_cb,
+            0,
+            60,
+        )
+
+    def _load_gpu(self, progress_cb: ProgressCallback):
+        import torch
+        from kittenml.kittentts2_tiny import KittenTTS2Tiny
+
+        local = self._files("kitten_tts_2_mini.safetensors", progress_cb)
+        progress_cb("loading", 60)
+        # PyTorch's own LSTM instead of MIOpen/cuDNN's: MIOpen compiles its
+        # RNN dropout kernel at first use, which needs rocrand headers that
+        # the trimmed desktop ROCm runtime doesn't have (miopenStatusUnknown
+        # Error). This process runs nothing else, so it's off for all of it.
+        torch.backends.cudnn.enabled = False
+        model = KittenTTS2Tiny(local, backend="torch", device="cuda")
+        model._torch_model("en")  # build it now, then fix its LSTMs
+        _zero_lstm_dropout(model)
+        # Fail here, at load, rather than on the first chunk of a book.
+        model.generate("Hello there.", voice=DEFAULT_VOICE.partition("_")[2], language="en", speed=1.0)
+        self.device = "cuda"
+        return model
+
+    def _load_cpu(self, progress_cb: ProgressCallback):
+        from kittenml.kittentts2_tiny import KittenTTS2Tiny
+
+        local = self._files("kitten_tts_2_mini.onnx", progress_cb)
+        progress_cb("loading", 60)
+        threads = int(os.environ.get("KITTEN_THREADS", "0")) or None
+        model = KittenTTS2Tiny(local, backend="onnx", device="cpu", threads=threads)
+        self.device = "cpu"
+        return model
+
+    def unload(self) -> None:
+        self._model = None
+        gc.collect()
+        try:
+            import torch
+
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def synth(self, text: str, voice: str, speed: float = 1.0, seed: int | None = None) -> SynthResult:
+        if self._model is None:
+            raise RuntimeError("engine not loaded")
+        lang, key = split_voice_id(voice)
+        if seed is not None:
+            np.random.seed(seed % 2**32)
+            try:
+                import torch
+
+                torch.manual_seed(seed)
+            except ImportError:
+                pass
+        audio = self._model.generate(text, voice=key, language=lang, speed=speed)
+        audio_i16 = np.clip(np.asarray(audio, dtype=np.float32) * 32767.0, -32768, 32767).astype(np.int16)
+        return SynthResult(
+            audio=audio_i16,
+            sample_rate=self._model.sample_rate,
+            words=None,
+            seed=seed,
+            language=LANGUAGES[lang],
+        )

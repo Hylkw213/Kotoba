@@ -6,7 +6,7 @@ import { loadQueueSpeedStat, subscribeQueueSpeedStat } from "../lib/queueSpeedSt
 import { useEnginePool } from "../lib/useEnginePool";
 import { useReaderStore } from "../store/reader";
 import { CoverThumb } from "./CoverThumb";
-import { engines } from "./enginePool";
+import { busyName, engines } from "./enginePool";
 import { FailedPartsDialog } from "./FailedPartsDialog";
 import { IconEllipsis, IconNavSettings, IconPause, IconPlay } from "./icons";
 
@@ -206,7 +206,7 @@ function partsText(n: number): string {
 
 /** Steam-style section header: title, quiet count, hairline to the right,
  * optional action at the end. */
-function SectionHeader({ title, count, action }: { title: string; count: number; action?: React.ReactNode }) {
+export function SectionHeader({ title, count, action }: { title: string; count: number; action?: React.ReactNode }) {
   return (
     <div className="dl-section-head">
       <h2 className="dl-section-title">
@@ -287,7 +287,7 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-function Row({
+export function Row({
   docId,
   title,
   meta,
@@ -840,7 +840,9 @@ export function QueueTab({
           {`${items.length} in the queue${
             pausedAll
               ? " · Paused"
-              : `${atOnce > 1 ? ` · ${atOnce} at once` : ""}${engineCount ? ` · ${engines(engineCount)}` : ""}`
+              : `${atOnce > 1 ? ` · ${atOnce} at once` : ""}${engineCount ? ` · ${engines(engineCount)}` : ""}${
+                  engineCount && pool?.reason === "busy" ? ` while ${busyName(pool)} uses the graphics card` : ""
+                }`
           }`}
         </p>
       )}

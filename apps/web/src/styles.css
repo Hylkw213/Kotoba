@@ -3391,3 +3391,117 @@ body.is-resizing * {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+
+/* ---- Storage (sidebar tab, OnDiskTab.tsx) ----
+   A system storage page: total, a bar split by kind, then one dense table
+   sorted by size. The bar's tones are greys (the covers stay the only
+   colour): ready is the full ink, partly prepared mid, from listening faint. */
+.disk-tab { --disk-ready: var(--text); --disk-partial: color-mix(in srgb, var(--text) 50%, var(--bg)); --disk-listening: color-mix(in srgb, var(--text) 26%, var(--bg)); }
+.disk-usage { margin: 4px 0 28px; }
+.disk-usage-total { margin: 0 0 12px; font-size: 14px; color: var(--text-muted); }
+.disk-usage-bytes { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; color: var(--text); margin-right: 4px; font-variant-numeric: tabular-nums; }
+.disk-usage-bar { display: flex; gap: 2px; height: 10px; border-radius: 5px; overflow: hidden; background: var(--track); }
+.disk-seg { flex-basis: 0; min-width: 3px; }
+.disk-seg.ready, .disk-swatch.ready { background: var(--disk-ready); }
+.disk-seg.partial, .disk-swatch.partial { background: var(--disk-partial); }
+.disk-seg.listening, .disk-swatch.listening { background: var(--disk-listening); }
+.disk-legend { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 10px 0 0; padding: 0; list-style: none; font-size: 13px; color: var(--text); }
+.disk-legend li { display: inline-flex; align-items: center; gap: 7px; }
+.disk-swatch { width: 8px; height: 8px; border-radius: 50%; }
+.disk-legend-value { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.disk-legend-none { color: var(--text-muted); margin-left: auto; }
+.disk-filter { padding-bottom: 6px; }
+.disk-hint { margin: 0 0 8px; font-size: 13px; color: var(--text-muted); }
+
+/* One grid for the header and every row (subgrid), so columns line up. */
+.disk-table {
+  display: grid;
+  grid-template-columns: 20px 40px minmax(12rem, 1fr) minmax(7rem, 11rem) minmax(7rem, 11rem) 4.5rem 32px;
+  column-gap: 16px;
+  margin-top: 8px;
+}
+.disk-head, .disk-list, .disk-row { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; }
+.disk-head { padding: 0 8px 6px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--text-muted); }
+.disk-head-book { grid-column: 2 / 4; }
+.disk-head-size { grid-column: 6; text-align: right; }
+.disk-list { margin: 0; padding: 0; list-style: none; }
+.disk-row { position: relative; min-height: 72px; padding: 6px 8px; border-radius: 8px; }
+.disk-row + .disk-row::before { content: ""; position: absolute; top: 0; left: 100px; right: 8px; border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.disk-row:hover, .disk-row.active, .disk-row.confirming, .disk-row.selected { background: var(--bg-selected); }
+.disk-row:hover::before, .disk-row:hover + .disk-row::before,
+.disk-row.active::before, .disk-row.active + .disk-row::before,
+.disk-row.selected::before, .disk-row.selected + .disk-row::before { border-color: transparent; }
+/* Selection: a plain square checkbox, filled with the ink when checked. */
+.disk-check-cell { display: flex; align-items: center; }
+.disk-check {
+  appearance: none; -webkit-appearance: none; flex: none; width: 18px; height: 18px; margin: 0;
+  border: 1.5px solid color-mix(in srgb, var(--text) 40%, transparent); border-radius: 5px; background: transparent;
+  cursor: pointer; display: grid; place-content: center; transition: border-color 120ms ease-out, background 120ms ease-out;
+}
+.disk-check:hover { border-color: var(--text); }
+.disk-check:checked, .disk-check:indeterminate { background: var(--text); border-color: var(--text); }
+.disk-check:checked::before {
+  content: ""; width: 10px; height: 6px; margin-top: -2px;
+  border: solid var(--bg); border-width: 0 0 2px 2px; transform: rotate(-45deg);
+}
+.disk-check:indeterminate::before { content: ""; width: 8px; height: 2px; border-radius: 1px; background: var(--bg); }
+.disk-check:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* The selection bar floats at the bottom of the page, above the player. */
+.disk-selbar {
+  position: sticky; bottom: 16px; z-index: 20; display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: 8px 16px; margin-top: 16px; padding: 10px 10px 10px 18px; border-radius: 14px;
+  background: var(--bg-player); border: 1px solid var(--border); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  color: var(--text); font-size: 14px;
+}
+.disk-selbar-text { min-width: 0; }
+.disk-selbar-note { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.disk-selbar-error { color: var(--danger); }
+.disk-selbar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.selection-primary.disk-selbar-danger { background: var(--danger); color: var(--bg); }
+.disk-cover .library-item-cover, .disk-cover .library-item-cover-placeholder {
+  width: 40px; height: auto; aspect-ratio: 2 / 3; border-radius: 3px; display: block;
+  box-shadow: 0 0 0 1px var(--border), 0 1px 3px rgba(0, 0, 0, 0.18);
+}
+.disk-book { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.disk-title {
+  align-self: flex-start; max-width: 100%; padding: 0; border: 0; background: none; color: var(--text);
+  font: inherit; font-size: 14px; font-weight: 600; text-align: left; cursor: pointer;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.disk-title:hover { text-decoration: underline; text-underline-offset: 0.2em; }
+.disk-title:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 2px; }
+.disk-author, .disk-voice { font-size: 12.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.disk-error { font-size: 12.5px; color: var(--danger); }
+.disk-status { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 0; }
+.disk-ring { width: 16px; height: 16px; flex: none; }
+.disk-ring-track, .disk-ring-fill { fill: none; stroke-width: 2.5; }
+.disk-ring-track { stroke: var(--track); }
+.disk-ring-fill { stroke: var(--text); stroke-linecap: round; }
+.disk-ring-disc { fill: var(--text); }
+.disk-ring-check { fill: none; stroke: var(--bg); stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.disk-size { text-align: right; font-size: 13px; color: var(--text); font-variant-numeric: tabular-nums; }
+.disk-action { display: flex; justify-content: flex-end; }
+.disk-delete {
+  display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0;
+  border: 0; border-radius: 6px; background: none; color: var(--text-muted); cursor: pointer; opacity: 0;
+  transition: opacity 120ms ease-out, color 120ms ease-out;
+}
+.disk-delete svg { width: 16px; height: 16px; }
+.disk-row:hover .disk-delete, .disk-delete:focus-visible { opacity: 1; }
+.disk-delete:hover { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); }
+.disk-delete:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+@media (hover: none) { .disk-delete { opacity: 1; } }
+/* The inline "Delete …?" covers the status/size end of its row. */
+.disk-confirm {
+  position: absolute; top: 0; bottom: 0; right: 8px; display: flex; align-items: center; gap: 12px;
+  padding-left: 24px; font-size: 13px; color: var(--text);
+  background: linear-gradient(to right, transparent, var(--bg-selected) 24px);
+}
+.disk-confirm button { height: 28px; padding: 0 12px; border-radius: 14px; font: inherit; font-size: 13px; cursor: pointer; }
+.disk-confirm-delete { border: 0; background: var(--danger); color: var(--bg); font-weight: 600; }
+.disk-confirm-cancel { border: 1px solid color-mix(in srgb, var(--text) 22%, transparent); background: transparent; color: var(--text); }
+@media (max-width: 760px) {
+  .disk-table { grid-template-columns: 20px 40px minmax(0, 1fr) auto 4.5rem 32px; }
+  .disk-voice, .disk-head > span:nth-child(3) { display: none; }
+  .disk-head-size { grid-column: 5; }
+}

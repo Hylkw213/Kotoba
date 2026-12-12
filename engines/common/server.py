@@ -146,6 +146,11 @@ class _EngineState:
             voice_id = voices[0].id if voices else "default"
             with self._synth_lock:
                 self.backend.synth("Warming up the model.", voice_id)
+            if self.timing_source == "aligned":
+                # Download/load the recognizer now, not on the first chunk.
+                from common import align
+
+                align.preload()
 
             with self._state_lock:
                 self.warm = True
@@ -272,6 +277,25 @@ class _EngineState:
                 # here, still under the lock (see `BUSY_CACHE_LIMIT_MB`).
                 vram.release_cached_over()
             gen_time_s = time.monotonic() - t0
+            if self.timing_source == "aligned":
+                # No native timings: listen to the take (CPU, outside the
+                # GPU lock so the next request's forward pass can run).
+                from common import align
+
+                found = align.align(req.text, result.audio, result.sample_rate, result.language)
+                result.words = found.words
+                return (
+                    result,
+                    gen_time_s,
+                    SynthAttempt(
+                        audio_len=len(result.audio),
+                        sample_rate=result.sample_rate,
+                        # Only the words actually heard count as "timed".
+                        words=found.words[: found.heard],
+                        expected_words=found.total,
+                        complete=found.complete,
+                    ),
+                )
             return (
                 result,
                 gen_time_s,

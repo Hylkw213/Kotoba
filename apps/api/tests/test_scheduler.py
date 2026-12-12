@@ -1877,10 +1877,10 @@ async def test_recent_chunk_rate_none_until_enough_samples_then_reports_a_rate(d
         assert sched.recent_chunk_rate() is None  # no samples at all
 
         now = time.monotonic()
-        sched._chunk_completions.append(now - 4.0)
+        sched._chunk_completions.append((now - 4.0, "kokoro"))
         assert sched.recent_chunk_rate() is None  # only one sample -- no interval yet
 
-        sched._chunk_completions.append(now)
+        sched._chunk_completions.append((now, "kokoro"))
         # One chunk-completion interval over 4s -> 0.25 chunks/s.
         rate = sched.recent_chunk_rate()
         assert rate is not None and abs(rate - 0.25) < 1e-6
@@ -1901,9 +1901,46 @@ async def test_recent_chunk_rate_none_when_stale(data_dir, tmp_path, monkeypatch
     db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
     try:
         now = time.monotonic()
-        sched._chunk_completions.append(now - 10.0)
-        sched._chunk_completions.append(now - 9.0)
+        sched._chunk_completions.append((now - 10.0, "kokoro"))
+        sched._chunk_completions.append((now - 9.0, "kokoro"))
         assert sched.recent_chunk_rate() is None
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_recent_chunk_rate_counts_only_the_current_run(data_dir, tmp_path):
+    """A book switched to another model: the last Kitten parts from an hour
+    ago must not stretch the window (that read as 137 h left for a 3 h
+    book). Same after a pause on one engine. A slow engine's steady long
+    intervals still count as one run."""
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [kokoro])
+    try:
+        now = time.monotonic()
+        for k in range(10):
+            sched._chunk_completions.append((now - 3600 - 10 + k, "kitten"))
+        sched._chunk_completions.append((now - 4.0, "zonos"))
+        sched._chunk_completions.append((now - 2.0, "zonos"))
+        sched._chunk_completions.append((now, "zonos"))
+        rate = sched.recent_chunk_rate()
+        assert rate is not None and abs(rate - 0.5) < 1e-6
+
+        sched._chunk_completions.clear()
+        for k in range(10):
+            sched._chunk_completions.append((now - 3600 - 10 + k, "zonos"))
+        sched._chunk_completions.append((now - 1.0, "zonos"))
+        assert sched.recent_chunk_rate() is None  # only one part since the pause
+        sched._chunk_completions.append((now, "zonos"))
+        rate = sched.recent_chunk_rate()
+        assert rate is not None and abs(rate - 1.0) < 1e-6
+
+        sched._chunk_completions.clear()
+        for k in range(5):  # one part every 90 s on a slow CPU engine
+            sched._chunk_completions.append((now - 90.0 * (4 - k), "voxcpm"))
+        rate = sched.recent_chunk_rate()
+        assert rate is not None and abs(rate - 1 / 90) < 1e-6
     finally:
         await sched.stop()
         await mgr.stop()

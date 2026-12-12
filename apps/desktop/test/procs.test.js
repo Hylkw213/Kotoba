@@ -270,8 +270,11 @@ test("procs: extra engines -- startExtra/stopExtra on demand, no crash screen, d
   const { procs, children, kills, crashes, pidFile } = setup();
   const extraExits = [];
   procs.up();
-  const spec = engineSpec({ python: "/py", sock: "/r/engine-2.sock", name: "engine-2", pythonPath: "/s", flavor: "cpu", dataDir: "/d", modelsDir: "/m", homeDir: "/h" });
+  const sockDir = fs.mkdtempSync(path.join(os.tmpdir(), "kotoba-procs-sock-"));
+  const sock = path.join(sockDir, "engine-2.sock");
+  const spec = engineSpec({ python: "/py", sock, name: "engine-2", pythonPath: "/s", flavor: "cpu", dataDir: "/d", modelsDir: "/m", homeDir: "/h" });
   procs.startExtra(spec);
+  fs.writeFileSync(sock, ""); // what the engine's uvicorn would create
   assert.equal(children.length, 3);
   assert.equal(procs.isRunning("engine-2"), true);
   assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(pidFile, "utf8"))).sort(), ["api", "engine", "engine-2"]);
@@ -279,6 +282,7 @@ test("procs: extra engines -- startExtra/stopExtra on demand, no crash screen, d
   assert.equal(procs.isRunning("engine-2"), false);
   assert.deepEqual(kills.map(([, sig]) => sig), ["SIGTERM"]);
   assert.deepEqual(crashes, [], "a deliberate stop of an extra engine isn't a crash");
+  assert.equal(fs.existsSync(sock), false, "a stopped extra engine leaves no socket file behind");
   // a second one, stopped by down()
   procs.startExtra({ ...spec, name: "engine-3" });
   await procs.down(1000);

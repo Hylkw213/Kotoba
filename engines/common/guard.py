@@ -2,12 +2,12 @@
 
 Plan: reject a synthesis attempt when `duration_s > len(text)/6` (too slow —
 runaway repetition/silence) or `duration_s < len(text)/60` (too fast —
-garbled/truncated output), or — for engines whose word timings come from
-forced alignment (no engine does this any more, so the coverage check is
-no longer applied) — when the aligned words cover
-less than 85% of the source text's *non-whitespace* characters (a symptom
-of the aligner giving up partway through, itself usually a sign the audio
-doesn't match the text). On a bad attempt, retry synthesis with a new
+garbled/truncated output), or when too few of the text's words came back
+timed: for native-timing engines (Kokoro) the words the model produced,
+for aligned engines (Kitten, Zonos, VoxCPM2; `common/align.py`) the words
+a speech recognizer heard in the audio, which must also reach the end of
+the text (`SynthAttempt.complete`): Zonos 3 and VoxCPM2 sometimes stop a
+sentence early, well within the duration bounds. On a bad attempt, retry synthesis with a new
 random seed up to `max_retries` (2) times; if every attempt is still bad,
 return the best of the attempts made, marked `degraded=True` in
 `SynthesizeMeta` so the caller can surface it without blocking the
@@ -128,6 +128,9 @@ class SynthAttempt:
     sample_rate: int
     words: list[_HasCharSpan] | None
     expected_words: int | None = None
+    # Aligned engines: False when the recognizer heard the speech stop well
+    # before the end of the text (a truncated take, see `common/align.py`).
+    complete: bool = True
 
 
 @dataclass
@@ -180,7 +183,7 @@ def synthesize_with_guard(
             coverage = n_words / attempt.expected_words
             words_ok = words_coverage_ok(n_words, attempt.expected_words)
 
-        ok = dur_ok and words_ok
+        ok = dur_ok and words_ok and attempt.complete
         outcome = GuardOutcome(
             result=result,
             gen_time_s=gen_time_s,
@@ -190,7 +193,7 @@ def synthesize_with_guard(
             coverage=coverage,
         )
 
-        score = _score(dur_ok and words_ok, coverage)
+        score = _score(ok, coverage)
         if best is None or score > best_score:
             best, best_score = outcome, score
 
@@ -200,4 +203,7 @@ def synthesize_with_guard(
         current_seed = rng.randint(0, 2**31 - 1)
 
     assert best is not None
+    # `retries` says how many retries ran, not which take was best (the
+    # first one often is, which logged "degraded after 0 retries").
+    best.retries = attempts_made - 1
     return best

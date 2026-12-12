@@ -99,7 +99,7 @@ class FakeSched:
         return "p" if self.playing else None
 
 
-async def _scaler(tmp_path, *, queued, usage, device="cuda", playing=False, limit=None, sockets=1):
+async def _scaler(tmp_path, *, queued, usage, device="cuda", playing=False, limit=None, sockets=1, host_load=None):
     db = await open_db(tmp_path / "s.sqlite")
     if limit is not None:
         await db.execute("UPDATE settings SET parallel_prepare = ?", (limit,))
@@ -112,7 +112,9 @@ async def _scaler(tmp_path, *, queued, usage, device="cuda", playing=False, limi
     mgr = EngineManager(EventBus(), [cfg], transport=make_transport([eng]), vram_reader=FakeVramReader(usage))
     mgr.vram_reserve_mb = 4096
     clock = {"t": 0.0}
-    scaler = EngineScaler(mgr, FakeSched(queued, playing), db, mgr.bus, up_hold_s=20.0, clock=lambda: clock["t"])
+    scaler = EngineScaler(
+        mgr, FakeSched(queued, playing), db, mgr.bus, up_hold_s=20.0, clock=lambda: clock["t"], host_load=host_load
+    )
     return db, mgr, scaler, clock
 
 
@@ -566,5 +568,166 @@ async def test_per_engine_mb_is_the_smallest_loaded_engine(tmp_path):
         assert scaler._per_engine_mb() == 1500.0
     finally:
         await scaler.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_tick_follows_the_engine_of_the_first_waiting_book_and_caps_it_by_cpu(tmp_path, monkeypatch):
+    """The pool grows the engine the queue's first book is prepared with, not
+    always Kokoro; an aligned engine is limited to cpu_count / cpu_per_engine."""
+    import app.services.engine_scaler as scaler_mod
+
+    monkeypatch.setattr(scaler_mod.os, "cpu_count", lambda: 7)
+    db = await open_db(tmp_path / "s.sqlite")
+    engines = [
+        FakeEngine("kokoro", "http://kotoba", coresident=True, device="cuda", vram_used_mb=1600),
+        FakeEngine("kitten", "http://kotoba-kitten", coresident=True, device="cuda", vram_used_mb=1200),
+    ]
+    cfgs = [
+        EngineConfig(id="kokoro", display_name="K", url="http://kotoba", uds_paths=["/r/engine.sock"]),
+        EngineConfig(
+            id="kitten", display_name="Kitten", url="http://kotoba-kitten", uds_paths=["/r/engine-kitten.sock"],
+            cpu_per_engine=3,
+        ),
+    ]
+    mgr = EngineManager(EventBus(), cfgs, transport=make_transport(engines), vram_reader=FakeVramReader(VramUsage(2000, 16000)))
+    mgr.vram_reserve_mb = 4096
+
+    class Sched(FakeSched):
+        async def docs_for_engine(self, engine_id):
+            cur = await db.execute("SELECT * FROM documents WHERE engine_id = ? AND background_synthesis = 1", (engine_id,))
+            return await cur.fetchall()
+
+        async def is_stuck(self, doc):
+            return False
+
+    scaler = EngineScaler(mgr, Sched(), db, mgr.bus, up_hold_s=20.0, clock=lambda: 0.0)
+    try:
+        await insert_doc(db, "dk", "kitten", "en_grace", queue_position=0)
+        await insert_doc(db, "dc", "kokoro", "af_heart", queue_position=1)
+        await scaler.tick()
+        snap = scaler.snapshot()
+        assert snap["engine_id"] == "kitten" and snap["sockets"] == ["/r/engine-kitten.sock"]
+        assert snap["limit"] == 2  # 7 cores // 3 per engine
+        assert scaler._want == 2
+
+        # Kitten's book is done: the next waiting book is on Kokoro, which has no CPU limit.
+        await db.execute("UPDATE documents SET background_synthesis = 0 WHERE id = 'dk'")
+        await db.commit()
+        await scaler.tick()
+        snap = scaler.snapshot()
+        assert snap["engine_id"] == "kokoro" and snap["limit"] == 24 and snap["desired"] == 1
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+class FakeHost:
+    available = True
+
+    def __init__(self):
+        self.gpu = 0.0
+
+    def sample(self):
+        from app.services.host_load import Load
+
+        return Load(cpu_cores=0.5, gpu_share=self.gpu, top="eu4" if self.gpu else None)
+
+
+async def test_a_game_on_the_graphics_card_holds_the_pool_at_one_engine_until_it_stops(tmp_path):
+    """Kotoba kept the GPU at 98% with three Zonos engines while EU4 ran and
+    the game crawled. Two busy samples in a row hold the pool at 1 (reason
+    `busy`, with the program's name); 90 s without one lets it grow again.
+    A single spike holds nothing."""
+    from app.services import engine_scaler as es
+
+    host = FakeHost()
+    db, mgr, scaler, clock = await _scaler(
+        tmp_path, queued=6, usage=VramUsage(used_mb=2000, total_mb=16000), sockets=3, limit=3, host_load=host
+    )
+    try:
+        await mgr.set_pool_sockets("kokoro", ["/r/engine.sock", "/r/engine-2.sock", "/r/engine-3.sock"])
+        scaler.desired = 3
+
+        async def at(t):
+            clock["t"] = t
+            await scaler.tick()
+
+        await at(0.0)  # baseline sample
+        host.gpu = 0.20
+        await at(es.HOST_SAMPLE_S)  # one spike: nothing yet
+        assert scaler.desired == 3
+        host.gpu = 0.0
+        await at(2 * es.HOST_SAMPLE_S)
+        host.gpu = 0.08
+        await at(3 * es.HOST_SAMPLE_S)
+        assert scaler.desired == 3
+        await at(4 * es.HOST_SAMPLE_S)  # second busy sample in a row
+        snap = scaler.snapshot()
+        assert scaler.desired == 1
+        assert snap["reason"] == "busy" and snap["busy_with"] == "eu4" and not snap["auto_available"]
+
+        host.gpu = 0.0  # the game closed
+        t = 5 * es.HOST_SAMPLE_S
+        await at(t)
+        await at(t + es.HOST_QUIET_S - 1)
+        assert scaler.snapshot()["reason"] == "busy", "not free again before HOST_QUIET_S"
+        await at(t + es.HOST_QUIET_S + es.HOST_SAMPLE_S)
+        snap = scaler.snapshot()
+        assert snap["reason"] == "available" and snap["busy_with"] is None
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+class MeasuredSched(FakeSched):
+    """FakeSched whose engines make audio at `speed[running size]` audio
+    seconds per second."""
+
+    def __init__(self, speed, **kw):
+        super().__init__(**kw)
+        self.speed, self.made = speed, 0.0
+
+    def audio_seconds_made(self, engine_id):
+        return self.made
+
+
+async def test_tick_stops_growing_where_another_engine_no_longer_makes_more_audio(tmp_path):
+    """VRAM had room for more, but past 3 engines the GPU was saturated:
+    the 4th added 4% (Kitten measured 7% for its 5th at twice the CPU
+    load). The pool measures each size, grows only from a measured one,
+    steps back to 3 and stays there (reason `saturated`) until
+    CEILING_RETRY_S, then tries again."""
+    from app.services import engine_scaler as es
+
+    db, mgr, scaler, clock = await _scaler(tmp_path, queued=6, usage=VramUsage(used_mb=2000, total_mb=24000), sockets=6)
+    sched = MeasuredSched({1: 10.0, 2: 18.0, 3: 24.0, 4: 25.0, 5: 25.5}, queued=6)
+    scaler.scheduler = sched
+    scaler._reset_throughput()
+    socks = [f"/r/engine{'' if i == 0 else '-%d' % (i + 1)}.sock" for i in range(6)]
+    try:
+        await mgr.set_pool_sockets("kokoro", socks[:1])
+        seen = set()
+        t = 0.0
+        while t < 1500.0:
+            running = len(scaler._pool())
+            clock["t"] = t
+            await scaler.tick()
+            if scaler.desired != running:  # the desktop applies it
+                await mgr.set_pool_sockets("kokoro", socks[: scaler.desired])
+            seen.add(scaler.desired)
+            t += 3.0
+            sched.made += sched.speed[len(scaler._pool())] * 3.0
+        snap = scaler.snapshot()
+        assert scaler.desired == 3 and snap["ceiling"] == 3 and snap["reason"] == "saturated"
+        assert 4 in seen and 5 not in seen, "tried 4, never grew past it"
+
+        retry = scaler._ceiling_until
+        while t < retry + 3.0:
+            clock["t"] = t
+            await scaler.tick()
+            t += 3.0
+        assert scaler.snapshot()["ceiling"] is None, "tries again after CEILING_RETRY_S"
+    finally:
         await mgr.stop()
         await db.close()

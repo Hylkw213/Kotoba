@@ -302,6 +302,7 @@ class JobRunner:
                 engine_words=[w.model_dump() for w in synth.words] if synth.words else None,
                 engine_timing_source=synth.timing_source,
                 duration_s=synth.duration_s,
+                language=chunk.get("language"),
             )
             if not audio_store.has_speakable_text(chunk["normalized_text"]):
                 words = []  # no words to highlight in a silent clip
@@ -347,7 +348,8 @@ class JobRunner:
             s._rearm_next_at.pop(rearm_key, None)
             # Throughput / activity telemetry for `recent_chunk_rate` and
             # `active_doc_ids`: every chunk of every doc, queued or playing.
-            s._chunk_completions.append(time.monotonic())
+            s._chunk_completions.append((time.monotonic(), engine_id))
+            s._audio_made[engine_id] = s._audio_made.get(engine_id, 0.0) + (duration_s or 0.0)
             s._last_active[doc_id] = time.monotonic()
             await s.bus.publish(
                 f"doc:{doc_id}", "chunk.ready",

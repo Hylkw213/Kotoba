@@ -313,6 +313,9 @@ class EngineManager:
         # instance with its own `uds` gets a lazily-built client (`_http`).
         self._uds_clients: dict[str, httpx.AsyncClient] = {}
         self._engine_token = engine_token
+        # How fast each engine makes audio here (services/engine_speed.py);
+        # set by the app's lifespan, None in tests that don't care.
+        self.speed = None
         self._lock = asyncio.Lock()  # arbitration lock (acquire/unload serialized)
         # Best-known "VRAM this REPLICA will use once loaded" -- seeded (by
         # `_pool()`, called just below) from its engine's `EngineConfig.
@@ -1193,6 +1196,14 @@ class EngineManager:
         await self._refresh(cfg)
         return r
 
+    async def fresh_status(self, engine_id: str) -> dict[str, Any]:
+        """Like `get_status`, but asks the engine now instead of using the
+        cache (which can still describe a process that has just stopped)."""
+        cfg = self.configs.get(engine_id)
+        if cfg is None:
+            raise KeyError(f"unknown engine {engine_id!r}")
+        return self._merge_vram_wait(await self._refresh(cfg))
+
     async def get_status(self, engine_id: str) -> dict[str, Any]:
         """Cached merged status for one engine (fetching it on demand if
         this is the first time it's been asked about)."""
@@ -1483,6 +1494,18 @@ class EngineManager:
             )
         return synth_split.join_synths(pieces, seed)
 
+    def _record_speed(self, instance: EngineInstance, audio_s: float, wall_s: float) -> None:
+        if self.speed is None:
+            return
+        device = (instance.cache or {}).get("device") or ""
+        kind = "cpu" if not device or device == "cpu" else "gpu"
+        cfg = self.configs.get(instance.engine_id)
+        parallel = sum(self._inflight_synth.get(i.instance_id, 0) for i in self._pool(cfg)) if cfg else 1
+        try:
+            self.speed.record(f"{instance.engine_id}:{kind}", audio_s, wall_s, parallel)
+        except Exception:  # noqa: BLE001 -- never fail a synthesis over a statistic
+            logger.debug("couldn't record engine speed", exc_info=True)
+
     async def _synthesize_one(
         self, instance: EngineInstance, instance_id: str, text: str, voice: str, speed: float, seed: int | None
     ) -> SynthesizeResponse:
@@ -1505,6 +1528,7 @@ class EngineManager:
             last_exc: Exception | None = None
             for attempt in range(SYNTH_RETRIES):
                 try:
+                    t0 = time.monotonic()
                     r = await self._http(instance).post(
                         f"{instance.url}/synthesize", json=payload, timeout=httpx.Timeout(1800.0)
                     )
@@ -1513,7 +1537,9 @@ class EngineManager:
                     else:
                         r.raise_for_status()
                         self.note_activity(instance_id)
-                        return SynthesizeResponse.model_validate(r.json())
+                        resp = SynthesizeResponse.model_validate(r.json())
+                        self._record_speed(instance, resp.duration_s, time.monotonic() - t0)
+                        return resp
                 except httpx.ConnectError as exc:
                     last_exc = exc
                 except httpx.HTTPStatusError as exc:

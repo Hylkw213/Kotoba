@@ -293,6 +293,23 @@ async def test_v37_gets_empty_preferred_voices(tmp_path):
         cur = await migrated.execute("SELECT preferred_voices_json FROM settings WHERE id = 1")
         assert (await cur.fetchone())[0] == "{}"
         cur = await migrated.execute("PRAGMA user_version")
-        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 38
+        assert (await cur.fetchone())[0] == SCHEMA_VERSION
+    finally:
+        await migrated.close()
+
+
+async def test_v38_gets_no_enabled_voice_models(tmp_path):
+    db_path = tmp_path / "v38.db"
+    migrated = await open_db(db_path)
+    await migrated.execute("ALTER TABLE settings DROP COLUMN enabled_engines_json")
+    await migrated.execute("PRAGMA user_version = 38")
+    await migrated.commit()
+    await migrated.close()
+    migrated = await open_db(db_path)
+    try:
+        cur = await migrated.execute("SELECT enabled_engines_json FROM settings WHERE id = 1")
+        assert (await cur.fetchone())[0] == "[]"
+        cur = await migrated.execute("PRAGMA user_version")
+        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 39
     finally:
         await migrated.close()

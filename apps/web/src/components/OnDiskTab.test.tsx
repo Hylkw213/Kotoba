@@ -1,0 +1,182 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Engine, StorageAudio, StorageDoc } from "../api/types";
+import { OnDiskTab, classify, voiceLabel } from "./OnDiskTab";
+
+const state = vi.hoisted(() => ({
+  documents: [] as unknown[],
+  engines: [] as unknown[],
+  generation: { items: [] as { doc_id: string }[] },
+}));
+vi.mock("../store/reader", () => ({
+  useReaderStore: (selector: (s: typeof state) => unknown) => selector(state),
+}));
+const api = vi.hoisted(() => ({
+  getStorageAudio: vi.fn(),
+  deleteDocAudio: vi.fn(async () => {}),
+  docCoverUrl: (id: string) => `/c/${id}`,
+}));
+vi.mock("../api/client", () => api);
+vi.mock("./PrepareDialog", () => ({
+  PrepareDialog: ({ docs }: { docs: { id: string }[] }) => <div data-testid="prepare">{docs.map((d) => d.id).join(",")}</div>,
+}));
+vi.mock("../api/sse", () => ({
+  globalEventsUrl: () => "/events",
+  subscribeToEvents: () => ({ close() {} }),
+}));
+
+function sdoc(id: string, ready: number, total: number, over: Partial<StorageDoc> = {}): StorageDoc {
+  return {
+    doc_id: id, title: `Book ${id}`, total_bytes: 1_000_000, audio_bytes: 1_000_000, exports_bytes: 0,
+    last_used_at: null, expires_at: null, downloaded: false, exports: [],
+    voices: [{ engine_id: "kokoro", voice_id: "af_heart", chunks_ready: ready, chunks_total: total, bytes: 1_000_000 }],
+    ...over,
+  };
+}
+
+const kokoro = { id: "kokoro", display_name: "Kokoro", voices: [{ id: "af_heart", name: "Heart" }] } as unknown as Engine;
+
+describe("OnDiskTab", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+  beforeEach(() => {
+    state.engines = [kokoro];
+    state.documents = [
+      { id: "a", title: "Book a", author: "Ann", has_cover: false, deleted_at: null },
+      { id: "b", title: "Book b", author: null, has_cover: false, deleted_at: null },
+      { id: "c", title: "Book c", author: null, has_cover: false, deleted_at: null },
+      { id: "d", title: "Book d", author: null, has_cover: false, deleted_at: null },
+    ];
+    state.generation = { items: [{ doc_id: "b" }] };
+    api.deleteDocAudio.mockClear();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+  afterEach(() => {
+    root.unmount();
+    container.remove();
+  });
+
+  it("sorts books into ready, partly prepared and made while listening", () => {
+    const books = classify(
+      [sdoc("a", 10, 10), sdoc("b", 4, 10), sdoc("c", 2, 10), sdoc("x", 0, 0, { audio_bytes: 0 })],
+      new Set(["b"]),
+    );
+    expect(books.map((b) => [b.doc.doc_id, b.group])).toEqual([
+      ["a", "ready"],
+      ["b", "partial"],
+      ["c", "listening"],
+    ]);
+    expect(books[1].fraction).toBe(0.4);
+    // A downloaded book that stopped half way is partly prepared too.
+    expect(classify([sdoc("c", 2, 10, { downloaded: true })], new Set())[0].group).toBe("partial");
+  });
+
+  it("describes a book by its complete voice, by name", () => {
+    const doc = sdoc("a", 10, 10, {
+      voices: [
+        { engine_id: "kokoro", voice_id: "x1", chunks_ready: 3, chunks_total: 10, bytes: 1 },
+        { engine_id: "kokoro", voice_id: "af_heart", chunks_ready: 10, chunks_total: 10, bytes: 1 },
+      ],
+    });
+    const [b] = classify([doc], new Set());
+    expect(b.group).toBe("ready");
+    expect(voiceLabel(b.main!, [kokoro])).toBe("Kokoro · Heart");
+    expect(voiceLabel({ ...b.main!, engine_id: "gone" }, [kokoro])).toBe("gone · af_heart");
+  });
+
+  it("shows the usage, a table sorted by size with a filter, and deletes audio after confirming", async () => {
+    api.getStorageAudio.mockResolvedValue({
+      total_bytes: 3_000_000, keep_synthesized_audio: false, audio_retention_days: 7,
+      docs: [
+        sdoc("a", 10, 10),
+        sdoc("b", 4, 10, { audio_bytes: 3_000_000 }),
+        sdoc("c", 2, 10, { audio_bytes: 2_000_000 }),
+      ],
+    } satisfies StorageAudio);
+    await act(async () => root.render(<OnDiskTab header={() => null} currentDocId={null} onSelect={() => {}} />));
+    const legend = container.querySelector(".disk-legend")!.textContent ?? "";
+    expect(legend).toContain("Ready");
+    expect(legend).toContain("Partly prepared");
+    expect(legend).toContain("From listening");
+    expect(legend).toContain("1 book not prepared");
+    // Biggest first.
+    const ids = () => [...container.querySelectorAll(".disk-row")].map((r) => r.getAttribute("data-doc-id"));
+    expect(ids()).toEqual(["b", "c", "a"]);
+    const rowText = (id: string) => container.querySelector(`[data-doc-id="${id}"]`)!.textContent ?? "";
+    expect(rowText("a")).toContain("Ann");
+    expect(rowText("a")).toContain("Kokoro · Heart");
+    expect(rowText("a")).toContain("Ready");
+    expect(rowText("b")).toContain("40% · queued");
+
+    const chip = (label: string) => [...container.querySelectorAll<HTMLButtonElement>(".collection-chip")].find((b) => b.textContent?.startsWith(label))!;
+    act(() => chip("Ready").click());
+    expect(ids()).toEqual(["a"]);
+    expect(container.textContent).toContain("These play without waiting");
+    act(() => chip("From listening").click());
+    expect(ids()).toEqual(["c"]);
+    expect(container.textContent).toContain("removed 7 days after");
+    act(() => chip("All").click());
+
+    const del = container.querySelector<HTMLButtonElement>('[aria-label="Delete audio for Book a"]')!;
+    act(() => del.click());
+    expect(api.deleteDocAudio).not.toHaveBeenCalled();
+    const confirm = [...container.querySelectorAll("button")].find((b) => b.textContent === "Delete")!;
+    // The row goes at once, before the delete (and the new listing) answer.
+    let finish!: () => void;
+    api.deleteDocAudio.mockImplementationOnce(() => new Promise<void>((r) => (finish = r)));
+    act(() => confirm.click());
+    expect(api.deleteDocAudio).toHaveBeenCalledWith("a");
+    expect(ids()).toEqual(["b", "c"]);
+    api.getStorageAudio.mockResolvedValue({
+      total_bytes: 5_000_000, keep_synthesized_audio: false, audio_retention_days: 7,
+      docs: [sdoc("b", 4, 10, { audio_bytes: 3_000_000 }), sdoc("c", 2, 10, { audio_bytes: 2_000_000 })],
+    } satisfies StorageAudio);
+    await act(async () => finish());
+    expect(ids()).toEqual(["b", "c"]);
+  });
+
+  it("puts a row back with the error when deleting fails", async () => {
+    api.getStorageAudio.mockResolvedValue({
+      total_bytes: 1_000_000, keep_synthesized_audio: false, audio_retention_days: 7, docs: [sdoc("a", 10, 10)],
+    } satisfies StorageAudio);
+    api.deleteDocAudio.mockRejectedValueOnce(Object.assign(new Error("busy"), { status: 409 }));
+    await act(async () => root.render(<OnDiskTab header={() => null} currentDocId={null} onSelect={() => {}} />));
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Delete audio for Book a"]')!.click());
+    const confirm = [...container.querySelectorAll("button")].find((b) => b.textContent === "Delete")!;
+    await act(async () => confirm.click());
+    expect(container.querySelector('[data-doc-id="a"]')!.textContent).toContain("Stop playback first");
+  });
+
+  it("selects all shown books, then prepares or deletes them together", async () => {
+    api.getStorageAudio.mockResolvedValue({
+      total_bytes: 3_000_000, keep_synthesized_audio: false, audio_retention_days: 7,
+      docs: [sdoc("a", 10, 10), sdoc("b", 4, 10), sdoc("c", 2, 10)],
+    } satisfies StorageAudio);
+    await act(async () => root.render(<OnDiskTab header={() => null} currentDocId={null} onSelect={() => {}} />));
+    expect(container.querySelector(".disk-selbar")).toBeNull();
+    const all = container.querySelector<HTMLInputElement>('[aria-label="Select all"]')!;
+    act(() => all.click());
+    expect(container.querySelector(".disk-selbar")!.textContent).toContain("3 selected");
+    act(() => container.querySelector<HTMLInputElement>('[aria-label="Select Book b"]')!.click());
+    expect(container.querySelector(".disk-selbar")!.textContent).toContain("2 selected");
+    expect(container.querySelector<HTMLInputElement>('[aria-label="Select all"]')!.indeterminate).toBe(true);
+
+    const button = (label: string) => [...container.querySelectorAll<HTMLButtonElement>(".disk-selbar button")].find((b) => b.textContent === label)!;
+    act(() => button("Prepare…").click());
+    expect(container.querySelector('[data-testid="prepare"]')!.textContent).toBe("a,c");
+
+    act(() => button("Delete audio").click());
+    expect(container.querySelector(".disk-selbar")!.textContent).toContain("from 2 books?");
+    api.getStorageAudio.mockResolvedValue({
+      total_bytes: 1_000_000, keep_synthesized_audio: false, audio_retention_days: 7, docs: [sdoc("b", 4, 10)],
+    } satisfies StorageAudio);
+    await act(async () => button("Delete").click());
+    expect(api.deleteDocAudio).toHaveBeenCalledWith("a");
+    expect(api.deleteDocAudio).toHaveBeenCalledWith("c");
+    expect([...container.querySelectorAll(".disk-row")].map((r) => r.getAttribute("data-doc-id"))).toEqual(["b"]);
+    expect(container.querySelector(".disk-selbar")).toBeNull();
+  });
+});

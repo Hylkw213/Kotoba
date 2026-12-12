@@ -107,7 +107,36 @@ def get_gpu_vram_budget_mb_override() -> int | None:
 # observed `vram_used_mb` after a successful `/load` (see EngineManager).
 DEFAULT_EXPECTED_VRAM_MB: dict[str, int] = {
     "kokoro": 1000,
+    "kitten": 1400,
+    "zonos": 4300,
+    "voxcpm": 7800,
 }
+
+
+class WeightsRef(BaseModel):
+    """A Hugging Face repository an engine downloads, at a pinned commit."""
+
+    repo: str
+    revision: str
+
+
+def get_engine_device() -> str:
+    """"gpu" or "cpu": what the engines run on here. The desktop app sets
+    `KOTOBA_DEVICE` from its runtime flavor; otherwise "cpu" unless
+    `ENGINE_DEVICE` says cuda (compose with the GPU overlay)."""
+    v = (os.environ.get("KOTOBA_DEVICE") or "").lower()
+    if v in ("gpu", "cpu"):
+        return v
+    return "gpu" if os.environ.get("ENGINE_DEVICE", "").lower() == "cuda" else "cpu"
+
+
+def get_engines_offered() -> list[str] | None:
+    """`KOTOBA_ENGINES` (comma separated, set by the desktop app): the
+    engine ids this installation can run. None = every catalog entry."""
+    v = os.environ.get("KOTOBA_ENGINES")
+    if v is None:
+        return None
+    return [e.strip() for e in v.split(",") if e.strip()]
 
 
 class EngineConfig(BaseModel):
@@ -138,6 +167,27 @@ class EngineConfig(BaseModel):
     # `ENGINE_UDS_<ID>` env override. Empty means every replica uses the
     # global `ENGINE_UDS` transport (or plain TCP).
     uds_paths: list[str] = Field(default_factory=list)
+    # Voice models (ADR 0038). `optional`: off until the user turns it on
+    # in Settings (Kokoro is always on). `gpu_only`: never offered without
+    # a GPU. `download_mb`/`speed`: per device ("gpu"/"cpu"), for Settings
+    # and the time estimate when preparing a book. `weights`: what it
+    # downloads, for "is it downloaded" and "remove the download".
+    description: str | None = None
+    license: str | None = None
+    # The languages its voices speak (as the engine's /info says once it
+    # runs), so Settings can say it while the model is off.
+    languages: list[str] = Field(default_factory=list)
+    optional: bool = False
+    gpu_only: bool = False
+    download_mb: dict[str, int] = Field(default_factory=dict)
+    speed: dict[str, float] = Field(default_factory=dict)
+    weights: list[WeightsRef] = Field(default_factory=list)
+    # CPU cores one engine process keeps busy while it prepares a book: its
+    # GPU-feeding thread, plus the aligner's threads for an engine without
+    # native word timings. The automatic pool runs at most
+    # cpu_count / cpu_per_engine of it (engine_scaler.py). None: no CPU
+    # limit (Kokoro: its CPU phase is small, VRAM decides).
+    cpu_per_engine: float | None = None
 
 
 def load_engine_configs(path: Path = ENGINES_CONFIG_PATH) -> list[EngineConfig]:
@@ -173,6 +223,13 @@ def load_engine_configs(path: Path = ENGINES_CONFIG_PATH) -> list[EngineConfig]:
     """
     data = yaml.safe_load(path.read_text())
     configs = [EngineConfig(**e) for e in data.get("engines", [])]
+    # Only what this installation can run: the desktop app's list, and
+    # nothing GPU-only on a computer without a GPU (ADR 0038).
+    offered = get_engines_offered()
+    if offered is not None:
+        configs = [c for c in configs if c.id in offered]
+    if get_engine_device() == "cpu":
+        configs = [c for c in configs if not c.gpu_only]
     for cfg in configs:
         uds_override = os.environ.get(f"ENGINE_UDS_{cfg.id.upper()}")
         urls_override = os.environ.get(f"ENGINE_URLS_{cfg.id.upper()}")

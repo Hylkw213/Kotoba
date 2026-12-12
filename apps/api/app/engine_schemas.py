@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 
 EngineStatus = Literal["idle", "loading", "ready", "error"]
 ProgressStage = Literal["downloading", "loading", "warming"]
-TimingSource = Literal["native", "none"]
+TimingSource = Literal["native", "aligned", "none"]
 
 
 class Progress(BaseModel):

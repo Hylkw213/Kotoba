@@ -762,7 +762,7 @@ async def backfill_covers(db: aiosqlite.Connection, docs_dir: Path) -> int:
     with no findable cover, just skips that doc; never raises. Returns the
     number of covers actually generated, matching `backfill_titles`'s
     return-count convention."""
-    cur = await db.execute("SELECT id FROM documents")
+    cur = await db.execute("SELECT id, language FROM documents")
     rows = await cur.fetchall()
     generated = 0
     for row in rows:
@@ -793,6 +793,12 @@ async def backfill_normalization_fixes(db: aiosqlite.Connection, docs_dir: Path)
     those, and only those, are re-synthesized when next requested or
     scheduled; a chunk currently being streamed keeps its open file.
 
+    A chunk stored before chunks recorded their language gets the book's
+    language; in a book that isn't English it is then re-normalized from
+    `text`, which leaves numbers, years and times as written instead of
+    spelled out in English (`textpipe.normalize`). The English-only fixes
+    are applied to English (or unknown-language) chunks only.
+
     Idempotent: every fix is a pure function whose output it leaves alone,
     and the hash is a pure function of the text; a doc with nothing to change
     is skipped after one JSON read. `chunks.json` is rewritten atomically
@@ -801,6 +807,7 @@ async def backfill_normalization_fixes(db: aiosqlite.Connection, docs_dir: Path)
     from textpipe.normalize import (
         fix_apostrophes,
         fix_regnal_numerals,
+        is_english,
         normalize,
     )
 
@@ -814,7 +821,7 @@ async def backfill_normalization_fixes(db: aiosqlite.Connection, docs_dir: Path)
     dash_re = re.compile(
         r"(?<=[^\W_])[\u2012\u2013\u2015\u2212](?=[^\W_])|(?<=\d)-(?=\d)"
     )
-    cur = await db.execute("SELECT id FROM documents")
+    cur = await db.execute("SELECT id, language FROM documents")
     rows = await cur.fetchall()
     changed_total = 0
     for row in rows:
@@ -824,22 +831,30 @@ async def backfill_normalization_fixes(db: aiosqlite.Connection, docs_dir: Path)
             raw = path.read_text(encoding="utf-8")
             chunks = json.loads(raw)
             changed = 0
+            tagged = False
             for c in chunks:
                 nt = c.get("normalized_text")
                 if not isinstance(nt, str):
                     continue
-                fixed = nt
-                for fix in fixes:
-                    fixed = fix(fixed)
                 src = c.get("text")
-                if isinstance(src, str) and dash_re.search(src):
-                    fixed = normalize(src).text
+                renormalize = added_language = False
+                if "language" not in c:
+                    c["language"] = row["language"]
+                    renormalize = not is_english(row["language"])
+                    added_language = True
+                fixed = nt
+                if is_english(c["language"]):
+                    for fix in fixes:
+                        fixed = fix(fixed)
+                if isinstance(src, str) and (renormalize or dash_re.search(src)):
+                    fixed = normalize(src, c["language"]).text
                 want = pronunciation.chunk_hash(fixed)
+                tagged = tagged or added_language  # saved, but its audio still fits
                 if fixed != nt or c.get("text_hash") != want:
                     c["normalized_text"] = fixed
                     c["text_hash"] = want
                     changed += 1
-            if not changed:
+            if not changed and not tagged:
                 continue
             tmp = doc_dir / "chunks.json.tmp"
             tmp.write_text(json.dumps(chunks, indent=2), encoding="utf-8")

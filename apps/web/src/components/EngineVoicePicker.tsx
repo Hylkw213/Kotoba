@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useReaderStore } from "../store/reader";
+import { useModelsStore, visibleEngines } from "../store/models";
 import { usePlayerOptional } from "../player/PlayerContext";
 import * as api from "../api/client";
 import type { Engine } from "../api/types";
@@ -169,13 +170,21 @@ export function EngineVoicePicker({
   onSelect?: (engineId: string, voiceId: string) => void;
   selected?: { engineId: string; voiceId: string };
 }) {
-  const engines = useReaderStore((s) => s.engines);
+  const allEngines = useReaderStore((s) => s.engines);
+  const models = useModelsStore((s) => s.models);
   const loadEngines = useReaderStore((s) => s.loadEngines);
   const doc = useReaderStore((s) => s.currentDoc);
   const player = usePlayerOptional();
 
   const currentEngineId = selected ? selected.engineId : doc?.engine_id ?? null;
   const currentVoiceId = selected ? selected.voiceId : doc?.voice_id ?? null;
+  // Voice models that are off aren't offered (ADR 0038), except the one
+  // this book or default already uses.
+  const engines = useMemo(() => {
+    const shown = visibleEngines(allEngines, models);
+    const current = allEngines.find((e) => e.id === currentEngineId);
+    return current && !shown.includes(current) ? [...shown, current] : shown;
+  }, [allEngines, models, currentEngineId]);
   // Only when choosing for the open book (not the Settings default).
   const mismatch = !selected && doc ? languageMismatch(doc, engines) : null;
   const bookLanguage = mismatch?.docLanguage ?? null;
