@@ -93,7 +93,7 @@ the time in front of you, before preparing starts.
   api offers only Kokoro unless `KOTOBA_ENGINES` lists more. With compose the
   api can't see the GPU, so set `KOTOBA_DEVICE=gpu` to offer VoxCPM2.
 - The app ships a short sample of every voice of every model
-  (`apps/web/public/voice-samples/<model>/<voice>.opus`, about 6 MB in all)
+  (`apps/web/public/voice-samples/<model>/<voice>.opus`, about 8 MB in all)
   and `index.json`, the list of every model's voices. A model that isn't
   running can't list its voices, so without the index the Prepare dialog
   could only offer a model's voices once it was downloaded. When a model

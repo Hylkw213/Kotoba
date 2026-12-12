@@ -11,8 +11,10 @@ well.
   clip, so each Kotoba voice is a clip shipped in `voices/` (24 kHz FLAC).
   They were made once with VoxCPM2's own voice design (a description such
   as "a calm, warm female audiobook narrator") and are kept fixed, so a
-  voice sounds the same on every machine and through a whole book. Every
-  clip can read every language in `LANGUAGES`; ids are `<language>_<clip>`.
+  voice sounds the same on every machine and through a whole book. The
+  model keeps the clip's accent, so British English has clips of its own
+  (`*_gb`, read by Kokoro's British voices Emma and George); every other
+  language reads with the two designed ones. Ids are `<language>_<clip>`.
 - **Text**: sent as given. voxcpm's optional normalizer is English/Chinese
   only (it would read Dutch digits in English), and Kotoba's text
   pipeline has normalized English already.
@@ -58,6 +60,17 @@ CLIPS: list[tuple[str, str, str, str]] = [
     ("narrator_f", "Clara", "female", "Calm, warm narrator"),
     ("narrator_m", "Henry", "male", "Deep, measured narrator"),
 ]
+# Languages whose accent the clips above would get wrong.
+CLIPS_BY_LANGUAGE: dict[str, list[tuple[str, str, str, str]]] = {
+    "en-GB": [
+        ("narrator_f_gb", "Emma", "female", "Clear British narrator"),
+        ("narrator_m_gb", "George", "male", "Warm British narrator"),
+    ],
+}
+
+
+def clips_for(code: str) -> list[tuple[str, str, str, str]]:
+    return CLIPS_BY_LANGUAGE.get(code, CLIPS)
 DEFAULT_VOICE = "en-US_narrator_f"
 
 
@@ -76,13 +89,13 @@ def catalog() -> list[Voice]:
             language_label=label(code),
         )
         for code in LANGUAGES
-        for clip, name, gender, desc in CLIPS
+        for clip, name, gender, desc in clips_for(code)
     ]
 
 
 def split_voice_id(voice_id: str) -> tuple[str, str]:
     code, _, clip = voice_id.partition("_")
-    if code not in LANGUAGES or clip not in {c for c, *_ in CLIPS}:
+    if code not in LANGUAGES or clip not in {c for c, *_ in clips_for(code)}:
         raise UnknownVoiceError(voice_id)
     return code, clip
 
