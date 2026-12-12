@@ -1526,4 +1526,9 @@ class EngineManager:
             assert last_exc is not None
             raise last_exc
         finally:
-            self._inflight_synth[instance_id] -= 1
+            # The desktop's pool scaler may have removed this replica (and
+            # its bookkeeping, `set_pool_sockets`) while the request was in
+            # flight: a KeyError here would hide the real error (the
+            # connection the replica's shutdown closed).
+            if instance_id in self._inflight_synth:
+                self._inflight_synth[instance_id] -= 1
