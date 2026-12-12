@@ -4,13 +4,17 @@
  * from here; it becomes selectable once it is ready. Confirming switches
  * the book to the chosen model/voice if it changed, then queues it.
  *
+ * Every voice can be heard before its model is downloaded: each row of the
+ * voice list plays the sample shipped for it (`lib/voiceSamples.ts`).
+ *
  * Estimates: `lib/prepareEstimate.ts` (the book's remaining audio length
  * divided by the model's speed here, measured once it has made some
  * audio). */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { enginePreviewUrl } from "../api/client";
+import { loadSampleIndex, modelVoices, sampleUrlFor, type SampleIndex } from "../lib/voiceSamples";
 import type { Document, Engine, VoiceModel } from "../api/types";
-import { languageName, primaryLanguage, sameLanguage, voiceLanguage } from "../lib/language";
+import { languageName, sameLanguage } from "../lib/language";
 import {
   formatEstimate,
   formatSize,
@@ -20,59 +24,36 @@ import {
 import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { useModelsStore } from "../store/models";
 import { useReaderStore } from "../store/reader";
-import { IconClose } from "./modalIcons";
+import { IconClose, IconPlay, IconStop } from "./modalIcons";
 
 type Voice = Engine["voices"][number];
 
-/** The voices of `engine` that can read a book in `language` (every voice
- * when the language is unknown). */
-export function voicesFor(engine: Engine | undefined, language: string | null): Voice[] {
-  if (!engine) return [];
-  const all = engine.voices.filter((v) => v.installed !== false || !v.blend);
-  return language ? all.filter((v) => sameLanguage(voiceLanguage(v), language)) : all;
-}
-
-/** Whether `model` speaks `language` (from the running engine's voices, or
- * the catalog's language list while it is off). */
-export function modelSpeaks(model: VoiceModel, engine: Engine | undefined, language: string | null): boolean {
+/** Whether `model` speaks `language`: it has a voice in it (running or
+ * shipped), or its catalog lists the language. */
+export function modelSpeaks(
+  model: VoiceModel,
+  engine: Engine | undefined,
+  index: SampleIndex,
+  language: string | null,
+): boolean {
   if (!language) return true;
-  if (engine && engine.voices.length > 0) return voicesFor(engine, language).length > 0;
+  if (modelVoices(engine, index, model.id, language).length > 0) return true;
   return model.languages.some((l) => sameLanguage(l, language));
 }
 
-function defaultVoice(engine: Engine | undefined, doc: Document, language: string | null): string | null {
-  const voices = voicesFor(engine, language);
-  if (engine?.id === doc.engine_id && voices.some((v) => v.id === doc.voice_id)) return doc.voice_id;
-  if (voices.some((v) => v.id === engine?.default_voice)) return engine!.default_voice;
+/** The voice to start on: the book's own when it is on this model, else
+ * the model's default, else its first voice in the language. */
+export function defaultVoice(voices: Voice[], engine: Engine | undefined, modelId: string, doc: Document): string | null {
+  if (modelId === doc.engine_id && voices.some((v) => v.id === doc.voice_id)) return doc.voice_id;
+  if (engine && voices.some((v) => v.id === engine.default_voice)) return engine.default_voice;
   return voices[0]?.id ?? null;
 }
 
-/** Short narration samples recorded with each model and shipped with the
- * app (`public/voice-samples/`), so a model can be heard before it is
- * downloaded. Same two sentences in each language. */
-export const BUNDLED_SAMPLES: Record<string, string[]> = {
-  kokoro: ["en", "es"],
-  kitten: ["en", "nl", "es"],
-  zonos: ["en", "nl", "es"],
-  voxcpm: ["en", "nl", "es"],
-};
-
-/** The bundled sample of `modelId` in the book's language, else English. */
-export function sampleUrl(modelId: string, language: string | null): string | null {
-  const langs = BUNDLED_SAMPLES[modelId];
-  if (!langs) return null;
-  const want = primaryLanguage(language);
-  const lang = want && langs.includes(want) ? want : langs.includes("en") ? "en" : langs[0];
-  return `${import.meta.env.BASE_URL}voice-samples/${modelId}-${lang}.opus`;
-}
-
-/** The option text for a voice: its name, its language when another voice
- * in the list has the same name (VoxCPM2's Clara speaks American and
- * British English), and its description. */
-export function voiceOptionLabel(v: Voice, all: Voice[]): string {
+/** A voice's name, with its language when another voice in the list has
+ * the same name (VoxCPM2's Clara speaks American and British English). */
+export function voiceName(v: Voice, all: Voice[]): string {
   const twin = all.some((o) => o !== v && o.name === v.name);
-  const lang = twin && v.language_label ? ` (${v.language_label})` : "";
-  return `${v.name}${lang}${v.description ? ` — ${v.description}` : ""}`;
+  return twin && v.language_label ? `${v.name} (${v.language_label})` : v.name;
 }
 
 /** What a model that is on is doing, until it is ready. */
@@ -111,7 +92,15 @@ export function PrepareDialog({
   const audioS = remainingAudioSeconds(doc.total_words, doc.speed || 1, fractionDone);
   const [modelId, setModelId] = useState<string>(doc.engine_id || "kokoro");
   const engine = engines.find((e) => e.id === modelId);
-  const [voiceId, setVoiceId] = useState<string | null>(() => defaultVoice(engines.find((e) => e.id === modelId), doc, language));
+  const [index, setIndex] = useState<SampleIndex>({});
+  useEffect(() => {
+    let live = true;
+    void loadSampleIndex().then((i) => live && setIndex(i));
+    return () => {
+      live = false;
+    };
+  }, []);
+  const [voiceId, setVoiceId] = useState<string | null>(doc.voice_id ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // One sample plays at a time: a model's bundled sample ("m:<id>") or the
@@ -144,15 +133,26 @@ export function PrepareDialog({
 
   // A newly picked model (or its voices arriving once it is ready) picks a
   // sensible voice unless the current one still fits.
-  const voices = useMemo(() => voicesFor(engine, language), [engine, language]);
+  const voices = useMemo(() => modelVoices(engine, index, modelId, language), [engine, index, modelId, language]);
   useEffect(() => {
-    if (!voiceId || !voices.some((v) => v.id === voiceId)) setVoiceId(defaultVoice(engine, doc, language));
-  }, [voices, voiceId, engine, doc, language]);
+    if (!voiceId || !voices.some((v) => v.id === voiceId)) setVoiceId(defaultVoice(voices, engine, modelId, doc));
+  }, [voices, voiceId, engine, modelId, doc]);
 
   const selected = models.find((m) => m.id === modelId);
-  // A model that is on but still downloading or starting can be chosen:
-  // the book waits in the queue until it is ready.
+  // Any model can be chosen, to hear its voices. One that is on but still
+  // downloading or starting can be prepared with: the book waits in the
+  // queue until it is ready. One that is off has to be downloaded first.
+  const needsDownload = !!selected && !selected.enabled;
   const ready = !!selected?.enabled && selected.state !== "error" && voices.length > 0 && !!voiceId;
+
+  /** The sample for one voice: the shipped clip, else (a mix of the user's
+   * own) the running engine's live preview. */
+  function voiceSample(engineId: string, id: string): string | null {
+    const shipped = sampleUrlFor(index, engineId, id);
+    if (shipped) return shipped;
+    const m = models.find((x) => x.id === engineId);
+    return m?.state === "ready" ? enginePreviewUrl(engineId, id) : null;
+  }
   const switching = modelId !== doc.engine_id || voiceId !== doc.voice_id;
   const currentName = models.find((m) => m.id === doc.engine_id)?.display_name ?? doc.engine_id;
 
@@ -206,6 +206,7 @@ export function PrepareDialog({
             <IconClose />
           </button>
         </div>
+        <div className="prepare-body">
         <p className="prepare-summary">
           {[
             language ? languageName(language) : null,
@@ -222,7 +223,10 @@ export function PrepareDialog({
           {!modelsLoaded && <p className="settings-loading">Loading…</p>}
           {options.map((m) => {
             const eng = engines.find((e) => e.id === m.id);
-            const speaks = modelSpeaks(m, eng, language);
+            const speaks = modelSpeaks(m, eng, index, language);
+            const mVoices = modelVoices(eng, index, m.id, language);
+            const listenVoice = defaultVoice(mVoices, eng, m.id, doc);
+            const listenUrl = listenVoice ? voiceSample(m.id, listenVoice) : null;
             const est = formatEstimate(prepareSeconds(audioS, m));
             const usable = speaks && m.state === "ready";
             const checked = m.id === modelId;
@@ -255,22 +259,21 @@ export function PrepareDialog({
                     </span>
                   </span>
                 </label>
-                {speaks && sampleUrl(m.id, language) && (
+                {speaks && listenUrl && (
                   <button
                     type="button"
-                    className="dl-link prepare-listen"
+                    className="prepare-listen"
                     aria-label={`${playing === `m:${m.id}` ? "Stop" : "Listen to"} ${m.display_name}`}
-                    onClick={() => play(`m:${m.id}`, sampleUrl(m.id, language)!)}
+                    onClick={() => play(`m:${m.id}`, listenUrl)}
                   >
-                    {playing === `m:${m.id}` ? "■ Stop" : "▶ Listen"}
+                    {playing === `m:${m.id}` ? <IconStop aria-hidden="true" /> : <IconPlay aria-hidden="true" />}
+                    {playing === `m:${m.id}` ? "Stop" : "Listen"}
                   </button>
                 )}
                 {speaks && !usable && (
                   <span className="prepare-model-state">
                     {m.state === "off" ? (
-                      <button type="button" className="settings-voice-button" onClick={() => void download(m.id)}>
-                        {m.downloaded ? "Turn on" : `Download${formatSize(m.download_mb) ? ` · ${formatSize(m.download_mb)}` : ""}`}
-                      </button>
+                      m.downloaded ? "Off" : `Not downloaded${formatSize(m.download_mb) ? ` · ${formatSize(m.download_mb)}` : ""}`
                     ) : m.state === "error" ? (
                       <span className="voice-model-error" title={m.error ?? undefined}>
                         Couldn't start{" "}
@@ -288,27 +291,50 @@ export function PrepareDialog({
           })}
         </div>
 
-        {selected && ready && (
-          <div className="prepare-voice">
-            <span aria-hidden="true">Voice</span>
-            <select value={voiceId ?? ""} onChange={(e) => setVoiceId(e.target.value)} aria-label="Voice">
-              {voices.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {voiceOptionLabel(v, voices)}
-                </option>
-              ))}
-            </select>
-            {selected.state === "ready" && voiceId && (
-              <button
-                type="button"
-                className="settings-voice-button prepare-voice-play"
-                aria-label={playing === `v:${modelId}/${voiceId}` ? "Stop" : "Play this voice"}
-                title="Play this voice"
-                onClick={() => play(`v:${modelId}/${voiceId}`, enginePreviewUrl(modelId, voiceId))}
-              >
-                {playing === `v:${modelId}/${voiceId}` ? "■" : "▶"}
-              </button>
-            )}
+        {selected && voices.length > 0 && (
+          <div className="prepare-voices">
+            <div className="prepare-voices-head">
+              <span>Voice</span>
+              <span className="prepare-voices-count">
+                {voices.length} {voices.length === 1 ? "voice" : "voices"}
+                {language ? ` in ${languageName(language)}` : ""}
+              </span>
+            </div>
+            <ul className="prepare-voice-list" role="radiogroup" aria-label="Voice">
+              {voices.map((v) => {
+                const url = voiceSample(modelId, v.id);
+                const key = `v:${modelId}/${v.id}`;
+                const checked = v.id === voiceId;
+                return (
+                  <li key={v.id} className={`prepare-voice-row${checked ? " selected" : ""}`} data-voice={v.id}>
+                    <button
+                      type="button"
+                      className={`prepare-voice-play${playing === key ? " playing" : ""}`}
+                      aria-label={`${playing === key ? "Stop" : "Play"} ${v.name}`}
+                      disabled={!url}
+                      title={url ? undefined : "No sample for this voice yet"}
+                      onClick={() => {
+                        setVoiceId(v.id);
+                        if (url) play(key, url);
+                      }}
+                    >
+                      {playing === key ? <IconStop aria-hidden="true" /> : <IconPlay aria-hidden="true" />}
+                    </button>
+                    <label className="prepare-voice-main">
+                      <input
+                        type="radio"
+                        name="prepare-voice"
+                        value={v.id}
+                        checked={checked}
+                        onChange={() => setVoiceId(v.id)}
+                      />
+                      <span className="prepare-voice-name">{voiceName(v, voices)}</span>
+                      {v.description && <span className="prepare-voice-desc">{v.description}</span>}
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
           </div>
         )}
 
@@ -324,9 +350,18 @@ export function PrepareDialog({
           <button type="button" className="settings-voice-button" onClick={onClose}>
             Cancel
           </button>
-          <button type="button" className="settings-save" disabled={!ready || busy} onClick={() => void prepare()}>
-            {busy ? "Preparing…" : "Prepare"}
-          </button>
+          {needsDownload ? (
+            <button type="button" className="settings-save" onClick={() => void download(modelId)}>
+              {selected?.downloaded
+                ? `Turn on ${selected.display_name}`
+                : `Download ${selected?.display_name}${formatSize(selected?.download_mb) ? ` · ${formatSize(selected?.download_mb)}` : ""}`}
+            </button>
+          ) : (
+            <button type="button" className="settings-save" disabled={!ready || busy} onClick={() => void prepare()}>
+              {busy ? "Preparing…" : "Prepare"}
+            </button>
+          )}
+        </div>
         </div>
       </div>
     </div>

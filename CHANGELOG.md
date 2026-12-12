@@ -14,7 +14,9 @@ version is also its GitHub release notes (`scripts/release.sh`).
 - **Choose the voice model when you prepare a book**: Library > Prepare
   shows every model that can read the book, how long each would take on your
   computer, and lets you download one right there. The times get more exact
-  as Kotoba measures how fast each model runs on your computer.
+  as Kotoba measures how fast each model runs on your computer. Every voice
+  of every model has a short sample you can play there, also before the
+  model is downloaded.
 - **Dutch, German and more**: books in a language Kokoro doesn't speak
   switch to a voice model that does, if you have one turned on. The player
   tells you which one to turn on otherwise.

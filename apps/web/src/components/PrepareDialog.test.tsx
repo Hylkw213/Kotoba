@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Document, Engine, VoiceModel } from "../api/types";
-import { PrepareDialog, modelSpeaks, voicesFor } from "./PrepareDialog";
+import { PrepareDialog, defaultVoice, modelSpeaks, voiceName } from "./PrepareDialog";
 
 const reader = vi.hoisted(() => ({
   engines: [] as Engine[],
@@ -22,6 +22,26 @@ const models = vi.hoisted(() => ({
 vi.mock("../store/models", () => ({
   useModelsStore: (selector: (s: typeof models) => unknown) => selector(models),
 }));
+// The shipped samples: every model's voices, also those not downloaded.
+const shipped = vi.hoisted(() => ({
+  index: {
+    kokoro: [{ id: "af_heart", name: "Heart", language: "en-US", language_label: "American English" }],
+    kitten: [
+      { id: "en_grace", name: "Grace", language: "en-US", language_label: "American English" },
+      { id: "nl_sanne", name: "Sanne", language: "nl", language_label: "Dutch" },
+      { id: "nl_daan", name: "Daan", language: "nl", language_label: "Dutch" },
+    ],
+    zonos: [
+      { id: "nl_Savannah", name: "Savannah", language: "nl", language_label: "Dutch", description: "Warm" },
+      { id: "nl_Wyatt", name: "Wyatt", language: "nl", language_label: "Dutch" },
+    ],
+  } as Record<string, Engine["voices"]>,
+}));
+vi.mock("../lib/voiceSamples", async (orig) => ({
+  ...(await orig<typeof import("../lib/voiceSamples")>()),
+  loadSampleIndex: async () => shipped.index,
+}));
+const played: string[] = [];
 
 function engine(id: string, voices: Engine["voices"]): Engine {
   return {
@@ -58,6 +78,12 @@ describe("PrepareDialog", () => {
     reader.updateDocumentSettingsById.mockClear();
     reader.enqueueGeneration.mockClear();
     models.setEnabled.mockClear();
+    played.length = 0;
+    vi.spyOn(window.HTMLMediaElement.prototype, "play").mockImplementation(function (this: HTMLMediaElement) {
+      played.push(this.src);
+      return Promise.resolve();
+    });
+    vi.spyOn(window.HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
     models.models = [model("kokoro", { speed_x: 5, languages: ["en-US"] }), model("kitten", { speed_x: 4, languages: ["en-US", "nl"] }), model("zonos", { enabled: false, downloaded: false, state: "off", download_mb: 2545, speed_x: 1.5, languages: ["nl"] })];
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -68,10 +94,12 @@ describe("PrepareDialog", () => {
     container.remove();
   });
 
-  it("knows which models and voices can read the book", () => {
-    expect(voicesFor(kitten, "nl").map((v) => v.id)).toEqual(["nl_sanne"]);
-    expect(modelSpeaks(models.models[0], kokoro, "nl")).toBe(false);
-    expect(modelSpeaks(models.models[2], undefined, "nl")).toBe(true); // off: from its language list
+  it("knows which models can read the book and which voice to start on", () => {
+    expect(modelSpeaks(models.models[0], kokoro, shipped.index, "nl")).toBe(false);
+    expect(modelSpeaks(models.models[2], undefined, shipped.index, "nl")).toBe(true); // off: from the shipped index
+    const nl = shipped.index.kitten.filter((v) => v.language === "nl");
+    expect(defaultVoice(nl, kitten, "kitten", doc())).toBe("nl_sanne");
+    expect(defaultVoice(nl, kitten, "kitten", doc({ engine_id: "kitten", voice_id: "nl_daan" }))).toBe("nl_daan");
   });
 
   it("shows each model's time for this book and greys out the ones that can't read it", () => {
@@ -82,7 +110,7 @@ describe("PrepareDialog", () => {
     // 2 h of audio at 4x -> 30 min; at 1.5x -> 80 min.
     expect(row("kitten").textContent).toContain("Ready in about 30 min");
     expect(row("zonos").textContent).toContain("Ready in about 1.5 h");
-    expect(row("zonos").textContent).toContain("Download · 2.5 GB");
+    expect(row("zonos").textContent).toContain("Not downloaded · 2.5 GB");
   });
 
   it("switches the book to the chosen model and voice, then queues it", async () => {
@@ -98,11 +126,30 @@ describe("PrepareDialog", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it("downloads a model from the dialog", async () => {
-    act(() => root.render(<PrepareDialog doc={doc()} onClose={() => {}} />));
-    const dl = [...container.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Download"))!;
+  it("lists a model's voices before it is downloaded, plays each one's sample, and offers the download", async () => {
+    await act(async () => root.render(<PrepareDialog doc={doc()} onClose={() => {}} />));
+    await act(async () => container.querySelector<HTMLInputElement>('input[value="zonos"]')!.click());
+    const list = container.querySelector('[aria-label="Voice"]')!;
+    expect([...list.querySelectorAll("[data-voice]")].map((r) => r.getAttribute("data-voice"))).toEqual([
+      "nl_Savannah",
+      "nl_Wyatt",
+    ]);
+    expect(container.textContent).toContain("2 voices in Dutch");
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Play Wyatt"]')!.click());
+    expect(played.at(-1)).toMatch(/voice-samples\/zonos\/nl_Wyatt\.opus$/);
+    // Playing a voice also chooses it.
+    expect(container.querySelector('[data-voice="nl_Wyatt"]')!.className).toContain("selected");
+    expect([...container.querySelectorAll("button")].some((b) => b.textContent === "Prepare")).toBe(false);
+    const dl = [...container.querySelectorAll("button")].find((b) => b.textContent === "Download Zonos · 2.5 GB")!;
     await act(async () => dl.click());
     expect(models.setEnabled).toHaveBeenCalledWith("zonos", true);
+  });
+
+  it("plays a model's default voice for the book's language from its row", async () => {
+    await act(async () => root.render(<PrepareDialog doc={doc()} onClose={() => {}} />));
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Listen to Kitten"]')!.click());
+    expect(played.at(-1)).toMatch(/voice-samples\/kitten\/nl_sanne\.opus$/);
+    expect(container.querySelector('[aria-label="Stop Kitten"]')).not.toBeNull();
   });
 
   it("keeps the book's model and voice when they already fit, and says what will be redone otherwise", async () => {
@@ -132,22 +179,13 @@ describe("PrepareDialog", () => {
   });
 });
 
-describe("PrepareDialog samples and voice labels", () => {
-  it("picks the bundled sample in the book's language, else English", async () => {
-    const { sampleUrl } = await import("./PrepareDialog");
-    expect(sampleUrl("kitten", "nl")).toMatch(/voice-samples\/kitten-nl\.opus$/);
-    expect(sampleUrl("kokoro", "nl-NL")).toMatch(/voice-samples\/kokoro-en\.opus$/);
-    expect(sampleUrl("zonos", "de")).toMatch(/voice-samples\/zonos-en\.opus$/);
-    expect(sampleUrl("unknown", "en")).toBeNull();
-  });
-
-  it("names the language of voices that share a name", async () => {
-    const { voiceOptionLabel } = await import("./PrepareDialog");
-    const us = { id: "en-US_narrator_f", name: "Clara", language_label: "American English", description: "Calm, warm narrator" };
-    const gb = { id: "en-GB_narrator_f", name: "Clara", language_label: "British English", description: "Calm, warm narrator" };
-    const henry = { id: "en-US_narrator_m", name: "Henry", language_label: "American English", description: null };
+describe("voiceName", () => {
+  it("names the language of voices that share a name", () => {
+    const us = { id: "en-US_narrator_f", name: "Clara", language_label: "American English" };
+    const gb = { id: "en-GB_narrator_f", name: "Clara", language_label: "British English" };
+    const henry = { id: "en-US_narrator_m", name: "Henry", language_label: "American English" };
     const all = [us, gb, henry] as never[];
-    expect(voiceOptionLabel(us as never, all)).toBe("Clara (American English) — Calm, warm narrator");
-    expect(voiceOptionLabel(henry as never, all)).toBe("Henry");
+    expect(voiceName(us as never, all)).toBe("Clara (American English)");
+    expect(voiceName(henry as never, all)).toBe("Henry");
   });
 });

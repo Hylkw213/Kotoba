@@ -784,7 +784,8 @@ button.voice-row-preview:hover { background: var(--bg-selected); color: var(--te
 .voice-model-confirm { font-size: 12.5px; color: var(--text-muted); }
 
 /* ---- Prepare dialog (Library > Prepare) ---- */
-.prepare-dialog { width: 34rem; max-width: calc(100vw - 32px); display: flex; flex-direction: column; gap: 12px; }
+.prepare-dialog { width: 34rem; max-width: calc(100vw - 32px); }
+.prepare-body { display: flex; flex-direction: column; gap: 12px; padding: 0 24px; }
 .prepare-summary { margin: 0; font-size: 13px; color: var(--text-muted); }
 .prepare-models { display: flex; flex-direction: column; gap: 6px; }
 .prepare-model {
@@ -801,13 +802,45 @@ button.voice-row-preview:hover { background: var(--bg-selected); color: var(--te
 .prepare-model-tag { font-weight: 400; font-size: 11.5px; color: var(--text-muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; }
 .prepare-model-desc { font-size: 12.5px; color: var(--text-muted); }
 .prepare-model-state { font-size: 12.5px; color: var(--text-muted); flex-shrink: 0; }
-.prepare-voice { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text); }
-.prepare-voice select {
-  flex: 1; min-height: 32px; border-radius: 8px; border: 1px solid var(--border);
-  background: var(--bg); color: var(--text); padding: 0 8px; font: inherit;
-}
+
 .prepare-note { margin: 0; font-size: 12.5px; color: var(--text-muted); }
-.prepare-dialog .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+/* The actions stay in view when a short window makes the dialog scroll. */
+.prepare-dialog .modal-actions {
+  display: flex; justify-content: flex-end; gap: 8px; margin-top: -4px;
+  position: sticky; bottom: 0; padding: 12px 0 20px; background: var(--bg-raised);
+}
 .prepare-hint { margin: -6px 0 0; font-size: 12.5px; color: var(--text-muted); }
-.prepare-listen { flex-shrink: 0; font-size: 12.5px; white-space: nowrap; }
-.prepare-voice-play { min-width: 32px; padding: 0 10px; }
+.prepare-listen {
+  flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 8px;
+  border: 1px solid color-mix(in srgb, var(--text) 22%, transparent); border-radius: 14px; background: transparent; color: var(--text);
+  font: inherit; font-size: 12.5px; white-space: nowrap; cursor: pointer;
+}
+.prepare-listen svg, .prepare-voice-play svg { width: 12px; height: 12px; }
+.prepare-listen:hover { border-color: var(--text-muted); }
+
+/* Voice list (Prepare dialog): every voice of the chosen model, each with
+   its shipped sample. */
+.prepare-voices { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.prepare-voices-head { display: flex; align-items: baseline; justify-content: space-between; font-size: 13px; font-weight: 600; color: var(--text); }
+.prepare-voices-count { font-weight: 400; font-size: 12.5px; color: var(--text-muted); }
+.prepare-voice-list {
+  list-style: none; margin: 0; padding: 4px; max-height: min(15.5rem, 34vh); overflow-y: auto;
+  border: 1px solid var(--border); border-radius: 8px;
+}
+.prepare-voice-row { display: flex; align-items: center; gap: 10px; padding: 4px 6px; border-radius: 6px; }
+.prepare-voice-row:hover { background: var(--bg-selected); }
+.prepare-voice-row.selected { background: var(--bg-selected); box-shadow: inset 0 0 0 1px var(--accent); }
+.prepare-voice-play {
+  flex: none; width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid color-mix(in srgb, var(--text) 22%, transparent); border-radius: 50%; background: transparent; color: var(--text);
+  cursor: pointer; padding: 0;
+}
+.prepare-voice-row:not(.selected) .prepare-voice-play:hover:not(:disabled) { border-color: var(--text); }
+.prepare-voice-row.selected .prepare-voice-play { background: var(--text); border-color: var(--text); color: var(--bg-raised); }
+.prepare-voice-play:disabled { opacity: 0.4; cursor: default; }
+.prepare-voice-main { display: flex; align-items: baseline; gap: 8px; flex: 1; min-width: 0; cursor: pointer; padding: 4px 0; }
+.prepare-voice-main input { position: absolute; opacity: 0; pointer-events: none; }
+.prepare-voice-name { font-size: 13.5px; color: var(--text); white-space: nowrap; }
+.prepare-voice-row.selected .prepare-voice-name { font-weight: 600; }
+.prepare-voice-desc { font-size: 12.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prepare-voice-main input:focus-visible + .prepare-voice-name { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 3px; }

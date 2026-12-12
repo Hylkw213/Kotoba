@@ -1,0 +1,1650 @@
+{
+ "kitten": [
+  {
+   "id": "en_eleanor",
+   "name": "Eleanor",
+   "gender": "female",
+   "description": "Somber historian (female)",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "en_martha",
+   "name": "Martha",
+   "gender": "female",
+   "description": "Weathered radio journalist (female)",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "en_serena",
+   "name": "Serena",
+   "gender": "female",
+   "description": "Gentle yoga instructor (female)",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "en_iris",
+   "name": "Iris",
+   "gender": "female",
+   "description": "Hushed museum guide (female)",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "en_grace",
+   "name": "Grace",
+   "gender": "female",
+   "description": "Soothing nurse (female)",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "en_edith",
+   "name": "Edith",
+   "gender": "female",
+   "description": "Elderly grandmother soft (female)",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "en_diana",
+   "name": "Diana",
+   "gender": "female",
+   "description": "Stern military officer (female)",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "en_otis",
+   "name": "Otis",
+   "gender": "male",
+   "description": "Rumbling blues musician (male)",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "en_vincent",
+   "name": "Vincent",
+   "gender": "male",
+   "description": "Hushed museum guide (male)",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "en_max",
+   "name": "Max",
+   "gender": "male",
+   "description": "Energetic sports announcer (male)",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "en_danny",
+   "name": "Danny",
+   "gender": "male",
+   "description": "Cheerful podcast host (male)",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "de_lena",
+   "name": "Lena",
+   "gender": "female",
+   "description": null,
+   "language": "de",
+   "language_label": "German"
+  },
+  {
+   "id": "de_greta",
+   "name": "Greta",
+   "gender": "female",
+   "description": null,
+   "language": "de",
+   "language_label": "German"
+  },
+  {
+   "id": "de_jonas",
+   "name": "Jonas",
+   "gender": "male",
+   "description": null,
+   "language": "de",
+   "language_label": "German"
+  },
+  {
+   "id": "de_felix",
+   "name": "Felix",
+   "gender": "male",
+   "description": null,
+   "language": "de",
+   "language_label": "German"
+  },
+  {
+   "id": "es_lucia",
+   "name": "Lucia",
+   "gender": "female",
+   "description": null,
+   "language": "es",
+   "language_label": "Spanish"
+  },
+  {
+   "id": "es_carmen",
+   "name": "Carmen",
+   "gender": "female",
+   "description": null,
+   "language": "es",
+   "language_label": "Spanish"
+  },
+  {
+   "id": "es_javier",
+   "name": "Javier",
+   "gender": "male",
+   "description": null,
+   "language": "es",
+   "language_label": "Spanish"
+  },
+  {
+   "id": "es_diego",
+   "name": "Diego",
+   "gender": "male",
+   "description": null,
+   "language": "es",
+   "language_label": "Spanish"
+  },
+  {
+   "id": "it_giulia",
+   "name": "Giulia",
+   "gender": "female",
+   "description": null,
+   "language": "it",
+   "language_label": "Italian"
+  },
+  {
+   "id": "it_chiara",
+   "name": "Chiara",
+   "gender": "female",
+   "description": null,
+   "language": "it",
+   "language_label": "Italian"
+  },
+  {
+   "id": "it_marco",
+   "name": "Marco",
+   "gender": "male",
+   "description": null,
+   "language": "it",
+   "language_label": "Italian"
+  },
+  {
+   "id": "it_luca",
+   "name": "Luca",
+   "gender": "male",
+   "description": null,
+   "language": "it",
+   "language_label": "Italian"
+  },
+  {
+   "id": "pt_beatriz",
+   "name": "Beatriz",
+   "gender": "female",
+   "description": null,
+   "language": "pt",
+   "language_label": "Portuguese"
+  },
+  {
+   "id": "pt_camila",
+   "name": "Camila",
+   "gender": "female",
+   "description": null,
+   "language": "pt",
+   "language_label": "Portuguese"
+  },
+  {
+   "id": "pt_rafael",
+   "name": "Rafael",
+   "gender": "male",
+   "description": null,
+   "language": "pt",
+   "language_label": "Portuguese"
+  },
+  {
+   "id": "pt_thiago",
+   "name": "Thiago",
+   "gender": "male",
+   "description": null,
+   "language": "pt",
+   "language_label": "Portuguese"
+  },
+  {
+   "id": "ru_anastasia",
+   "name": "Anastasia",
+   "gender": "female",
+   "description": null,
+   "language": "ru",
+   "language_label": "Russian"
+  },
+  {
+   "id": "ru_natasha",
+   "name": "Natasha",
+   "gender": "female",
+   "description": null,
+   "language": "ru",
+   "language_label": "Russian"
+  },
+  {
+   "id": "ru_dmitri",
+   "name": "Dmitri",
+   "gender": "male",
+   "description": null,
+   "language": "ru",
+   "language_label": "Russian"
+  },
+  {
+   "id": "ru_ivan",
+   "name": "Ivan",
+   "gender": "male",
+   "description": null,
+   "language": "ru",
+   "language_label": "Russian"
+  },
+  {
+   "id": "hi_priya",
+   "name": "Priya",
+   "gender": "female",
+   "description": null,
+   "language": "hi",
+   "language_label": "Hindi"
+  },
+  {
+   "id": "hi_ananya",
+   "name": "Ananya",
+   "gender": "female",
+   "description": null,
+   "language": "hi",
+   "language_label": "Hindi"
+  },
+  {
+   "id": "hi_arjun",
+   "name": "Arjun",
+   "gender": "male",
+   "description": null,
+   "language": "hi",
+   "language_label": "Hindi"
+  },
+  {
+   "id": "hi_vikram",
+   "name": "Vikram",
+   "gender": "male",
+   "description": null,
+   "language": "hi",
+   "language_label": "Hindi"
+  },
+  {
+   "id": "da_freja",
+   "name": "Freja",
+   "gender": "female",
+   "description": null,
+   "language": "da",
+   "language_label": "Danish"
+  },
+  {
+   "id": "da_mads",
+   "name": "Mads",
+   "gender": "male",
+   "description": null,
+   "language": "da",
+   "language_label": "Danish"
+  },
+  {
+   "id": "da_rasmus",
+   "name": "Rasmus",
+   "gender": "male",
+   "description": null,
+   "language": "da",
+   "language_label": "Danish"
+  },
+  {
+   "id": "fi_aino",
+   "name": "Aino",
+   "gender": "female",
+   "description": null,
+   "language": "fi",
+   "language_label": "Finnish"
+  },
+  {
+   "id": "fi_helmi",
+   "name": "Helmi",
+   "gender": "female",
+   "description": null,
+   "language": "fi",
+   "language_label": "Finnish"
+  },
+  {
+   "id": "fi_eero",
+   "name": "Eero",
+   "gender": "male",
+   "description": null,
+   "language": "fi",
+   "language_label": "Finnish"
+  },
+  {
+   "id": "fi_juho",
+   "name": "Juho",
+   "gender": "male",
+   "description": null,
+   "language": "fi",
+   "language_label": "Finnish"
+  },
+  {
+   "id": "fi_ville",
+   "name": "Ville",
+   "gender": "male",
+   "description": null,
+   "language": "fi",
+   "language_label": "Finnish"
+  },
+  {
+   "id": "fr_camille",
+   "name": "Camille",
+   "gender": "female",
+   "description": null,
+   "language": "fr",
+   "language_label": "French"
+  },
+  {
+   "id": "fr_chloe",
+   "name": "Chloe",
+   "gender": "female",
+   "description": null,
+   "language": "fr",
+   "language_label": "French"
+  },
+  {
+   "id": "fr_manon",
+   "name": "Manon",
+   "gender": "female",
+   "description": null,
+   "language": "fr",
+   "language_label": "French"
+  },
+  {
+   "id": "fr_louis",
+   "name": "Louis",
+   "gender": "male",
+   "description": null,
+   "language": "fr",
+   "language_label": "French"
+  },
+  {
+   "id": "fr_antoine",
+   "name": "Antoine",
+   "gender": "male",
+   "description": null,
+   "language": "fr",
+   "language_label": "French"
+  },
+  {
+   "id": "fr_julien",
+   "name": "Julien",
+   "gender": "male",
+   "description": null,
+   "language": "fr",
+   "language_label": "French"
+  },
+  {
+   "id": "fr_mathis",
+   "name": "Mathis",
+   "gender": "male",
+   "description": null,
+   "language": "fr",
+   "language_label": "French"
+  },
+  {
+   "id": "fr_etienne",
+   "name": "Etienne",
+   "gender": "male",
+   "description": null,
+   "language": "fr",
+   "language_label": "French"
+  },
+  {
+   "id": "ko_seoyeon",
+   "name": "Seoyeon",
+   "gender": "female",
+   "description": null,
+   "language": "ko",
+   "language_label": "Korean"
+  },
+  {
+   "id": "ko_minjun",
+   "name": "Minjun",
+   "gender": "male",
+   "description": null,
+   "language": "ko",
+   "language_label": "Korean"
+  },
+  {
+   "id": "ko_jihoon",
+   "name": "Jihoon",
+   "gender": "male",
+   "description": null,
+   "language": "ko",
+   "language_label": "Korean"
+  },
+  {
+   "id": "nl_sanne",
+   "name": "Sanne",
+   "gender": "female",
+   "description": null,
+   "language": "nl",
+   "language_label": "Dutch"
+  },
+  {
+   "id": "nl_fenna",
+   "name": "Fenna",
+   "gender": "female",
+   "description": null,
+   "language": "nl",
+   "language_label": "Dutch"
+  },
+  {
+   "id": "nl_daan",
+   "name": "Daan",
+   "gender": "male",
+   "description": null,
+   "language": "nl",
+   "language_label": "Dutch"
+  },
+  {
+   "id": "nl_bram",
+   "name": "Bram",
+   "gender": "male",
+   "description": null,
+   "language": "nl",
+   "language_label": "Dutch"
+  },
+  {
+   "id": "nl_joris",
+   "name": "Joris",
+   "gender": "male",
+   "description": null,
+   "language": "nl",
+   "language_label": "Dutch"
+  },
+  {
+   "id": "sv_astrid",
+   "name": "Astrid",
+   "gender": "female",
+   "description": null,
+   "language": "sv",
+   "language_label": "Swedish"
+  },
+  {
+   "id": "sv_elsa",
+   "name": "Elsa",
+   "gender": "female",
+   "description": null,
+   "language": "sv",
+   "language_label": "Swedish"
+  },
+  {
+   "id": "sv_oskar",
+   "name": "Oskar",
+   "gender": "male",
+   "description": null,
+   "language": "sv",
+   "language_label": "Swedish"
+  },
+  {
+   "id": "sw_zawadi",
+   "name": "Zawadi",
+   "gender": "female",
+   "description": null,
+   "language": "sw",
+   "language_label": "Swahili"
+  },
+  {
+   "id": "sw_neema",
+   "name": "Neema",
+   "gender": "female",
+   "description": null,
+   "language": "sw",
+   "language_label": "Swahili"
+  },
+  {
+   "id": "sw_baraka",
+   "name": "Baraka",
+   "gender": "male",
+   "description": null,
+   "language": "sw",
+   "language_label": "Swahili"
+  },
+  {
+   "id": "sw_juma",
+   "name": "Juma",
+   "gender": "male",
+   "description": null,
+   "language": "sw",
+   "language_label": "Swahili"
+  },
+  {
+   "id": "tr_elif",
+   "name": "Elif",
+   "gender": "female",
+   "description": null,
+   "language": "tr",
+   "language_label": "Turkish"
+  },
+  {
+   "id": "tr_zeynep",
+   "name": "Zeynep",
+   "gender": "female",
+   "description": null,
+   "language": "tr",
+   "language_label": "Turkish"
+  }
+ ],
+ "kokoro": [
+  {
+   "id": "af_heart",
+   "name": "Heart",
+   "gender": "female",
+   "description": "Warm, expressive female voice",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "af_alloy",
+   "name": "Alloy",
+   "gender": "female",
+   "description": "Bright, clear female voice",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "af_aoede",
+   "name": "Aoede",
+   "gender": "female",
+   "description": "Smooth, melodic female voice",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "af_bella",
+   "name": "Bella",
+   "gender": "female",
+   "description": "Sultry, confident female voice",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "af_jessica",
+   "name": "Jessica",
+   "gender": "female",
+   "description": "Friendly, upbeat female voice",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "af_kore",
+   "name": "Kore",
+   "gender": "female",
+   "description": "Calm, steady female voice",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "af_nicole",
+   "name": "Nicole",
+   "gender": "female",
+   "description": "Soft, intimate female voice",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "af_nova",
+   "name": "Nova",
+   "gender": "female",
+   "description": "Crisp, energetic female voice",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "af_river",
+   "name": "River",
+   "gender": "female",
+   "description": "Light, airy female voice",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "af_sarah",
+   "name": "Sarah",
+   "gender": "female",
+   "description": "Clear, natural female voice",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "af_sky",
+   "name": "Sky",
+   "gender": "female",
+   "description": "Youthful, bright female voice",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "am_adam",
+   "name": "Adam",
+   "gender": "male",
+   "description": "Deep, steady male voice",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "am_echo",
+   "name": "Echo",
+   "gender": "male",
+   "description": "Warm, resonant male voice",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "am_eric",
+   "name": "Eric",
+   "gender": "male",
+   "description": "Clear, confident male voice",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "am_fenrir",
+   "name": "Fenrir",
+   "gender": "male",
+   "description": "Gravelly, strong male voice",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "am_liam",
+   "name": "Liam",
+   "gender": "male",
+   "description": "Friendly, easygoing male voice",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "am_michael",
+   "name": "Michael",
+   "gender": "male",
+   "description": "Calm, measured male voice",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "am_onyx",
+   "name": "Onyx",
+   "gender": "male",
+   "description": "Smooth, rich male voice",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "am_puck",
+   "name": "Puck",
+   "gender": "male",
+   "description": "Playful, animated male voice",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "am_santa",
+   "name": "Santa",
+   "gender": "male",
+   "description": "Jolly, booming male voice",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "bf_alice",
+   "name": "Alice",
+   "gender": "female",
+   "description": "Crisp, refined female voice",
+   "language": "en-GB",
+   "language_label": "British English"
+  },
+  {
+   "id": "bf_emma",
+   "name": "Emma",
+   "gender": "female",
+   "description": "Bright, friendly female voice",
+   "language": "en-GB",
+   "language_label": "British English"
+  },
+  {
+   "id": "bf_isabella",
+   "name": "Isabella",
+   "gender": "female",
+   "description": "Warm, elegant female voice",
+   "language": "en-GB",
+   "language_label": "British English"
+  },
+  {
+   "id": "bf_lily",
+   "name": "Lily",
+   "gender": "female",
+   "description": "Soft, gentle female voice",
+   "language": "en-GB",
+   "language_label": "British English"
+  },
+  {
+   "id": "bm_daniel",
+   "name": "Daniel",
+   "gender": "male",
+   "description": "Measured, precise male voice",
+   "language": "en-GB",
+   "language_label": "British English"
+  },
+  {
+   "id": "bm_fable",
+   "name": "Fable",
+   "gender": "male",
+   "description": "Warm, storytelling male voice",
+   "language": "en-GB",
+   "language_label": "British English"
+  },
+  {
+   "id": "bm_george",
+   "name": "George",
+   "gender": "male",
+   "description": "Deep, measured male voice",
+   "language": "en-GB",
+   "language_label": "British English"
+  },
+  {
+   "id": "bm_lewis",
+   "name": "Lewis",
+   "gender": "male",
+   "description": "Clear, steady male voice",
+   "language": "en-GB",
+   "language_label": "British English"
+  },
+  {
+   "id": "ef_dora",
+   "name": "Dora",
+   "gender": "female",
+   "description": "Clear, natural female voice",
+   "language": "es",
+   "language_label": "Spanish"
+  },
+  {
+   "id": "em_alex",
+   "name": "Alex",
+   "gender": "male",
+   "description": "Warm, steady male voice",
+   "language": "es",
+   "language_label": "Spanish"
+  },
+  {
+   "id": "em_santa",
+   "name": "Santa",
+   "gender": "male",
+   "description": "Jolly, booming male voice",
+   "language": "es",
+   "language_label": "Spanish"
+  },
+  {
+   "id": "ff_siwis",
+   "name": "Siwis",
+   "gender": "female",
+   "description": "Bright, clear female voice",
+   "language": "fr",
+   "language_label": "French"
+  },
+  {
+   "id": "hf_alpha",
+   "name": "Alpha",
+   "gender": "female",
+   "description": "Clear, natural female voice",
+   "language": "hi",
+   "language_label": "Hindi"
+  },
+  {
+   "id": "hf_beta",
+   "name": "Beta",
+   "gender": "female",
+   "description": "Warm, gentle female voice",
+   "language": "hi",
+   "language_label": "Hindi"
+  },
+  {
+   "id": "hm_omega",
+   "name": "Omega",
+   "gender": "male",
+   "description": "Deep, steady male voice",
+   "language": "hi",
+   "language_label": "Hindi"
+  },
+  {
+   "id": "hm_psi",
+   "name": "Psi",
+   "gender": "male",
+   "description": "Clear, confident male voice",
+   "language": "hi",
+   "language_label": "Hindi"
+  },
+  {
+   "id": "if_sara",
+   "name": "Sara",
+   "gender": "female",
+   "description": "Warm, expressive female voice",
+   "language": "it",
+   "language_label": "Italian"
+  },
+  {
+   "id": "im_nicola",
+   "name": "Nicola",
+   "gender": "male",
+   "description": "Smooth, steady male voice",
+   "language": "it",
+   "language_label": "Italian"
+  },
+  {
+   "id": "pf_dora",
+   "name": "Dora",
+   "gender": "female",
+   "description": "Clear, natural female voice",
+   "language": "pt-BR",
+   "language_label": "Brazilian Portuguese"
+  },
+  {
+   "id": "pm_alex",
+   "name": "Alex",
+   "gender": "male",
+   "description": "Warm, steady male voice",
+   "language": "pt-BR",
+   "language_label": "Brazilian Portuguese"
+  },
+  {
+   "id": "pm_santa",
+   "name": "Santa",
+   "gender": "male",
+   "description": "Jolly, booming male voice",
+   "language": "pt-BR",
+   "language_label": "Brazilian Portuguese"
+  }
+ ],
+ "zonos": [
+  {
+   "id": "en-US_Savannah",
+   "name": "Savannah",
+   "gender": "female",
+   "description": null,
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "en-US_Wyatt",
+   "name": "Wyatt",
+   "gender": "male",
+   "description": null,
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "en-US_Jett",
+   "name": "Jett",
+   "gender": "male",
+   "description": "Energetic",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "en-US_Thaddeus",
+   "name": "Thaddeus",
+   "gender": "male",
+   "description": "Announcer",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "en-GB_Imogen",
+   "name": "Imogen",
+   "gender": "female",
+   "description": null,
+   "language": "en-GB",
+   "language_label": "British English"
+  },
+  {
+   "id": "en-GB_Rupert",
+   "name": "Rupert",
+   "gender": "male",
+   "description": null,
+   "language": "en-GB",
+   "language_label": "British English"
+  },
+  {
+   "id": "en-GB_Cillian",
+   "name": "Cillian",
+   "gender": "male",
+   "description": "Irish",
+   "language": "en-GB",
+   "language_label": "British English"
+  },
+  {
+   "id": "cs_Savannah",
+   "name": "Savannah",
+   "gender": "female",
+   "description": "Reads this language with an English voice",
+   "language": "cs",
+   "language_label": "Czech"
+  },
+  {
+   "id": "cs_Wyatt",
+   "name": "Wyatt",
+   "gender": "male",
+   "description": "Reads this language with an English voice",
+   "language": "cs",
+   "language_label": "Czech"
+  },
+  {
+   "id": "cs_Imogen",
+   "name": "Imogen",
+   "gender": "female",
+   "description": "Reads this language with an English voice",
+   "language": "cs",
+   "language_label": "Czech"
+  },
+  {
+   "id": "cs_Rupert",
+   "name": "Rupert",
+   "gender": "male",
+   "description": "Reads this language with an English voice",
+   "language": "cs",
+   "language_label": "Czech"
+  },
+  {
+   "id": "da_Savannah",
+   "name": "Savannah",
+   "gender": "female",
+   "description": "Reads this language with an English voice",
+   "language": "da",
+   "language_label": "Danish"
+  },
+  {
+   "id": "da_Wyatt",
+   "name": "Wyatt",
+   "gender": "male",
+   "description": "Reads this language with an English voice",
+   "language": "da",
+   "language_label": "Danish"
+  },
+  {
+   "id": "da_Imogen",
+   "name": "Imogen",
+   "gender": "female",
+   "description": "Reads this language with an English voice",
+   "language": "da",
+   "language_label": "Danish"
+  },
+  {
+   "id": "da_Rupert",
+   "name": "Rupert",
+   "gender": "male",
+   "description": "Reads this language with an English voice",
+   "language": "da",
+   "language_label": "Danish"
+  },
+  {
+   "id": "de_Liesel",
+   "name": "Liesel",
+   "gender": "female",
+   "description": null,
+   "language": "de",
+   "language_label": "German"
+  },
+  {
+   "id": "de_Wolfgang",
+   "name": "Wolfgang",
+   "gender": "male",
+   "description": null,
+   "language": "de",
+   "language_label": "German"
+  },
+  {
+   "id": "es_Ximena",
+   "name": "Ximena",
+   "gender": "female",
+   "description": null,
+   "language": "es",
+   "language_label": "Spanish"
+  },
+  {
+   "id": "es_Rodrigo",
+   "name": "Rodrigo",
+   "gender": "male",
+   "description": null,
+   "language": "es",
+   "language_label": "Spanish"
+  },
+  {
+   "id": "fi_Savannah",
+   "name": "Savannah",
+   "gender": "female",
+   "description": "Reads this language with an English voice",
+   "language": "fi",
+   "language_label": "Finnish"
+  },
+  {
+   "id": "fi_Wyatt",
+   "name": "Wyatt",
+   "gender": "male",
+   "description": "Reads this language with an English voice",
+   "language": "fi",
+   "language_label": "Finnish"
+  },
+  {
+   "id": "fi_Imogen",
+   "name": "Imogen",
+   "gender": "female",
+   "description": "Reads this language with an English voice",
+   "language": "fi",
+   "language_label": "Finnish"
+  },
+  {
+   "id": "fi_Rupert",
+   "name": "Rupert",
+   "gender": "male",
+   "description": "Reads this language with an English voice",
+   "language": "fi",
+   "language_label": "Finnish"
+  },
+  {
+   "id": "fr_Gaspard",
+   "name": "Gaspard",
+   "gender": "male",
+   "description": null,
+   "language": "fr",
+   "language_label": "French"
+  },
+  {
+   "id": "hi_Ananya",
+   "name": "Ananya",
+   "gender": "female",
+   "description": null,
+   "language": "hi",
+   "language_label": "Hindi"
+  },
+  {
+   "id": "hi_Arjun",
+   "name": "Arjun",
+   "gender": "male",
+   "description": null,
+   "language": "hi",
+   "language_label": "Hindi"
+  },
+  {
+   "id": "it_Ginevra",
+   "name": "Ginevra",
+   "gender": "female",
+   "description": null,
+   "language": "it",
+   "language_label": "Italian"
+  },
+  {
+   "id": "it_Lorenzo",
+   "name": "Lorenzo",
+   "gender": "male",
+   "description": null,
+   "language": "it",
+   "language_label": "Italian"
+  },
+  {
+   "id": "ko_Seoyeon",
+   "name": "Seoyeon",
+   "gender": "female",
+   "description": null,
+   "language": "ko",
+   "language_label": "Korean"
+  },
+  {
+   "id": "ko_Minjun",
+   "name": "Minjun",
+   "gender": "male",
+   "description": null,
+   "language": "ko",
+   "language_label": "Korean"
+  },
+  {
+   "id": "nl_Savannah",
+   "name": "Savannah",
+   "gender": "female",
+   "description": "Reads this language with an English voice",
+   "language": "nl",
+   "language_label": "Dutch"
+  },
+  {
+   "id": "nl_Wyatt",
+   "name": "Wyatt",
+   "gender": "male",
+   "description": "Reads this language with an English voice",
+   "language": "nl",
+   "language_label": "Dutch"
+  },
+  {
+   "id": "nl_Imogen",
+   "name": "Imogen",
+   "gender": "female",
+   "description": "Reads this language with an English voice",
+   "language": "nl",
+   "language_label": "Dutch"
+  },
+  {
+   "id": "nl_Rupert",
+   "name": "Rupert",
+   "gender": "male",
+   "description": "Reads this language with an English voice",
+   "language": "nl",
+   "language_label": "Dutch"
+  },
+  {
+   "id": "no_Savannah",
+   "name": "Savannah",
+   "gender": "female",
+   "description": "Reads this language with an English voice",
+   "language": "no",
+   "language_label": "Norwegian"
+  },
+  {
+   "id": "no_Wyatt",
+   "name": "Wyatt",
+   "gender": "male",
+   "description": "Reads this language with an English voice",
+   "language": "no",
+   "language_label": "Norwegian"
+  },
+  {
+   "id": "no_Imogen",
+   "name": "Imogen",
+   "gender": "female",
+   "description": "Reads this language with an English voice",
+   "language": "no",
+   "language_label": "Norwegian"
+  },
+  {
+   "id": "no_Rupert",
+   "name": "Rupert",
+   "gender": "male",
+   "description": "Reads this language with an English voice",
+   "language": "no",
+   "language_label": "Norwegian"
+  },
+  {
+   "id": "pl_Savannah",
+   "name": "Savannah",
+   "gender": "female",
+   "description": "Reads this language with an English voice",
+   "language": "pl",
+   "language_label": "Polish"
+  },
+  {
+   "id": "pl_Wyatt",
+   "name": "Wyatt",
+   "gender": "male",
+   "description": "Reads this language with an English voice",
+   "language": "pl",
+   "language_label": "Polish"
+  },
+  {
+   "id": "pl_Imogen",
+   "name": "Imogen",
+   "gender": "female",
+   "description": "Reads this language with an English voice",
+   "language": "pl",
+   "language_label": "Polish"
+  },
+  {
+   "id": "pl_Rupert",
+   "name": "Rupert",
+   "gender": "male",
+   "description": "Reads this language with an English voice",
+   "language": "pl",
+   "language_label": "Polish"
+  },
+  {
+   "id": "pt-BR_Leonor",
+   "name": "Leonor",
+   "gender": "female",
+   "description": null,
+   "language": "pt-BR",
+   "language_label": "Brazilian Portuguese"
+  },
+  {
+   "id": "pt-BR_Thiago",
+   "name": "Thiago",
+   "gender": "male",
+   "description": null,
+   "language": "pt-BR",
+   "language_label": "Brazilian Portuguese"
+  },
+  {
+   "id": "ro_Savannah",
+   "name": "Savannah",
+   "gender": "female",
+   "description": "Reads this language with an English voice",
+   "language": "ro",
+   "language_label": "Romanian"
+  },
+  {
+   "id": "ro_Wyatt",
+   "name": "Wyatt",
+   "gender": "male",
+   "description": "Reads this language with an English voice",
+   "language": "ro",
+   "language_label": "Romanian"
+  },
+  {
+   "id": "ro_Imogen",
+   "name": "Imogen",
+   "gender": "female",
+   "description": "Reads this language with an English voice",
+   "language": "ro",
+   "language_label": "Romanian"
+  },
+  {
+   "id": "ro_Rupert",
+   "name": "Rupert",
+   "gender": "male",
+   "description": "Reads this language with an English voice",
+   "language": "ro",
+   "language_label": "Romanian"
+  },
+  {
+   "id": "ru_Savannah",
+   "name": "Savannah",
+   "gender": "female",
+   "description": "Reads this language with an English voice",
+   "language": "ru",
+   "language_label": "Russian"
+  },
+  {
+   "id": "ru_Wyatt",
+   "name": "Wyatt",
+   "gender": "male",
+   "description": "Reads this language with an English voice",
+   "language": "ru",
+   "language_label": "Russian"
+  },
+  {
+   "id": "ru_Imogen",
+   "name": "Imogen",
+   "gender": "female",
+   "description": "Reads this language with an English voice",
+   "language": "ru",
+   "language_label": "Russian"
+  },
+  {
+   "id": "ru_Rupert",
+   "name": "Rupert",
+   "gender": "male",
+   "description": "Reads this language with an English voice",
+   "language": "ru",
+   "language_label": "Russian"
+  },
+  {
+   "id": "sv_Savannah",
+   "name": "Savannah",
+   "gender": "female",
+   "description": "Reads this language with an English voice",
+   "language": "sv",
+   "language_label": "Swedish"
+  },
+  {
+   "id": "sv_Wyatt",
+   "name": "Wyatt",
+   "gender": "male",
+   "description": "Reads this language with an English voice",
+   "language": "sv",
+   "language_label": "Swedish"
+  },
+  {
+   "id": "sv_Imogen",
+   "name": "Imogen",
+   "gender": "female",
+   "description": "Reads this language with an English voice",
+   "language": "sv",
+   "language_label": "Swedish"
+  },
+  {
+   "id": "sv_Rupert",
+   "name": "Rupert",
+   "gender": "male",
+   "description": "Reads this language with an English voice",
+   "language": "sv",
+   "language_label": "Swedish"
+  },
+  {
+   "id": "tr_Savannah",
+   "name": "Savannah",
+   "gender": "female",
+   "description": "Reads this language with an English voice",
+   "language": "tr",
+   "language_label": "Turkish"
+  },
+  {
+   "id": "tr_Wyatt",
+   "name": "Wyatt",
+   "gender": "male",
+   "description": "Reads this language with an English voice",
+   "language": "tr",
+   "language_label": "Turkish"
+  },
+  {
+   "id": "tr_Imogen",
+   "name": "Imogen",
+   "gender": "female",
+   "description": "Reads this language with an English voice",
+   "language": "tr",
+   "language_label": "Turkish"
+  },
+  {
+   "id": "tr_Rupert",
+   "name": "Rupert",
+   "gender": "male",
+   "description": "Reads this language with an English voice",
+   "language": "tr",
+   "language_label": "Turkish"
+  },
+  {
+   "id": "uk_Savannah",
+   "name": "Savannah",
+   "gender": "female",
+   "description": "Reads this language with an English voice",
+   "language": "uk",
+   "language_label": "Ukrainian"
+  },
+  {
+   "id": "uk_Wyatt",
+   "name": "Wyatt",
+   "gender": "male",
+   "description": "Reads this language with an English voice",
+   "language": "uk",
+   "language_label": "Ukrainian"
+  },
+  {
+   "id": "uk_Imogen",
+   "name": "Imogen",
+   "gender": "female",
+   "description": "Reads this language with an English voice",
+   "language": "uk",
+   "language_label": "Ukrainian"
+  },
+  {
+   "id": "uk_Rupert",
+   "name": "Rupert",
+   "gender": "male",
+   "description": "Reads this language with an English voice",
+   "language": "uk",
+   "language_label": "Ukrainian"
+  }
+ ],
+ "voxcpm": [
+  {
+   "id": "en-US_narrator_f",
+   "name": "Clara",
+   "gender": "female",
+   "description": "Calm, warm narrator",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "en-US_narrator_m",
+   "name": "Henry",
+   "gender": "male",
+   "description": "Deep, measured narrator",
+   "language": "en-US",
+   "language_label": "American English"
+  },
+  {
+   "id": "en-GB_narrator_f",
+   "name": "Clara",
+   "gender": "female",
+   "description": "Calm, warm narrator",
+   "language": "en-GB",
+   "language_label": "British English"
+  },
+  {
+   "id": "en-GB_narrator_m",
+   "name": "Henry",
+   "gender": "male",
+   "description": "Deep, measured narrator",
+   "language": "en-GB",
+   "language_label": "British English"
+  },
+  {
+   "id": "da_narrator_f",
+   "name": "Clara",
+   "gender": "female",
+   "description": "Calm, warm narrator",
+   "language": "da",
+   "language_label": "Danish"
+  },
+  {
+   "id": "da_narrator_m",
+   "name": "Henry",
+   "gender": "male",
+   "description": "Deep, measured narrator",
+   "language": "da",
+   "language_label": "Danish"
+  },
+  {
+   "id": "de_narrator_f",
+   "name": "Clara",
+   "gender": "female",
+   "description": "Calm, warm narrator",
+   "language": "de",
+   "language_label": "German"
+  },
+  {
+   "id": "de_narrator_m",
+   "name": "Henry",
+   "gender": "male",
+   "description": "Deep, measured narrator",
+   "language": "de",
+   "language_label": "German"
+  },
+  {
+   "id": "es_narrator_f",
+   "name": "Clara",
+   "gender": "female",
+   "description": "Calm, warm narrator",
+   "language": "es",
+   "language_label": "Spanish"
+  },
+  {
+   "id": "es_narrator_m",
+   "name": "Henry",
+   "gender": "male",
+   "description": "Deep, measured narrator",
+   "language": "es",
+   "language_label": "Spanish"
+  },
+  {
+   "id": "fi_narrator_f",
+   "name": "Clara",
+   "gender": "female",
+   "description": "Calm, warm narrator",
+   "language": "fi",
+   "language_label": "Finnish"
+  },
+  {
+   "id": "fi_narrator_m",
+   "name": "Henry",
+   "gender": "male",
+   "description": "Deep, measured narrator",
+   "language": "fi",
+   "language_label": "Finnish"
+  },
+  {
+   "id": "fr_narrator_f",
+   "name": "Clara",
+   "gender": "female",
+   "description": "Calm, warm narrator",
+   "language": "fr",
+   "language_label": "French"
+  },
+  {
+   "id": "fr_narrator_m",
+   "name": "Henry",
+   "gender": "male",
+   "description": "Deep, measured narrator",
+   "language": "fr",
+   "language_label": "French"
+  },
+  {
+   "id": "it_narrator_f",
+   "name": "Clara",
+   "gender": "female",
+   "description": "Calm, warm narrator",
+   "language": "it",
+   "language_label": "Italian"
+  },
+  {
+   "id": "it_narrator_m",
+   "name": "Henry",
+   "gender": "male",
+   "description": "Deep, measured narrator",
+   "language": "it",
+   "language_label": "Italian"
+  },
+  {
+   "id": "ko_narrator_f",
+   "name": "Clara",
+   "gender": "female",
+   "description": "Calm, warm narrator",
+   "language": "ko",
+   "language_label": "Korean"
+  },
+  {
+   "id": "ko_narrator_m",
+   "name": "Henry",
+   "gender": "male",
+   "description": "Deep, measured narrator",
+   "language": "ko",
+   "language_label": "Korean"
+  },
+  {
+   "id": "nl_narrator_f",
+   "name": "Clara",
+   "gender": "female",
+   "description": "Calm, warm narrator",
+   "language": "nl",
+   "language_label": "Dutch"
+  },
+  {
+   "id": "nl_narrator_m",
+   "name": "Henry",
+   "gender": "male",
+   "description": "Deep, measured narrator",
+   "language": "nl",
+   "language_label": "Dutch"
+  },
+  {
+   "id": "no_narrator_f",
+   "name": "Clara",
+   "gender": "female",
+   "description": "Calm, warm narrator",
+   "language": "no",
+   "language_label": "Norwegian"
+  },
+  {
+   "id": "no_narrator_m",
+   "name": "Henry",
+   "gender": "male",
+   "description": "Deep, measured narrator",
+   "language": "no",
+   "language_label": "Norwegian"
+  },
+  {
+   "id": "pl_narrator_f",
+   "name": "Clara",
+   "gender": "female",
+   "description": "Calm, warm narrator",
+   "language": "pl",
+   "language_label": "Polish"
+  },
+  {
+   "id": "pl_narrator_m",
+   "name": "Henry",
+   "gender": "male",
+   "description": "Deep, measured narrator",
+   "language": "pl",
+   "language_label": "Polish"
+  },
+  {
+   "id": "pt_narrator_f",
+   "name": "Clara",
+   "gender": "female",
+   "description": "Calm, warm narrator",
+   "language": "pt",
+   "language_label": "Portuguese"
+  },
+  {
+   "id": "pt_narrator_m",
+   "name": "Henry",
+   "gender": "male",
+   "description": "Deep, measured narrator",
+   "language": "pt",
+   "language_label": "Portuguese"
+  },
+  {
+   "id": "ru_narrator_f",
+   "name": "Clara",
+   "gender": "female",
+   "description": "Calm, warm narrator",
+   "language": "ru",
+   "language_label": "Russian"
+  },
+  {
+   "id": "ru_narrator_m",
+   "name": "Henry",
+   "gender": "male",
+   "description": "Deep, measured narrator",
+   "language": "ru",
+   "language_label": "Russian"
+  },
+  {
+   "id": "sv_narrator_f",
+   "name": "Clara",
+   "gender": "female",
+   "description": "Calm, warm narrator",
+   "language": "sv",
+   "language_label": "Swedish"
+  },
+  {
+   "id": "sv_narrator_m",
+   "name": "Henry",
+   "gender": "male",
+   "description": "Deep, measured narrator",
+   "language": "sv",
+   "language_label": "Swedish"
+  },
+  {
+   "id": "tr_narrator_f",
+   "name": "Clara",
+   "gender": "female",
+   "description": "Calm, warm narrator",
+   "language": "tr",
+   "language_label": "Turkish"
+  },
+  {
+   "id": "tr_narrator_m",
+   "name": "Henry",
+   "gender": "male",
+   "description": "Deep, measured narrator",
+   "language": "tr",
+   "language_label": "Turkish"
+  }
+ ]
+}
