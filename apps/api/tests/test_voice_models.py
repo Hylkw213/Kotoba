@@ -113,3 +113,29 @@ def test_engine_speed_learns_and_persists(tmp_path):
     speed.save()
     again = EngineSpeed(tmp_path)
     assert again.measured("kitten:cpu") == x
+
+
+async def test_quick_clicks_on_several_models_all_stick(client, tmp_path, monkeypatch):
+    """Turning models on reads, changes and writes one list: requests that
+    overlap must not undo each other."""
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
+    configs = _configs(tmp_path) + [
+        EngineConfig(id="zonos", display_name="Zonos 3", url="http://zonos:1", coresident=True, optional=True),
+    ]
+    _swap(client, [FakeEngine(c.id, c.url) for c in configs], configs)
+    rs = await asyncio.gather(*(client.put(f"/api/models/{i}", json={"enabled": True}) for i in ("kitten", "zonos")))
+    assert all(r.status_code == 200 for r in rs)
+    assert (await client.get("/api/engines/processes")).json() == {"engines": ["kokoro", "kitten", "zonos"]}
+
+
+async def test_kokoro_counts_as_downloaded(client, tmp_path):
+    _swap(client, [FakeEngine("kokoro", "http://kokoro:1", device="cpu")], _configs(tmp_path)[:1])
+    (kokoro,) = (await client.get("/api/models")).json()
+    assert kokoro["downloaded"] and kokoro["state"] == "ready"
+
+
+def test_engine_speed_counts_requests_in_parallel(tmp_path):
+    speed = EngineSpeed(tmp_path)
+    for _ in range(4):
+        speed.record("kokoro:gpu", 20.0, 5.0, parallel=6)  # 4x each, six at once
+    assert abs(speed.measured("kokoro:gpu") - 24.0) < 1e-9

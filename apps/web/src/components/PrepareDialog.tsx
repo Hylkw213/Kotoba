@@ -15,7 +15,6 @@ import {
   formatSize,
   prepareSeconds,
   remainingAudioSeconds,
-  speedLabel,
 } from "../lib/prepareEstimate";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { useModelsStore } from "../store/models";
@@ -45,6 +44,13 @@ function defaultVoice(engine: Engine | undefined, doc: Document, language: strin
   if (engine?.id === doc.engine_id && voices.some((v) => v.id === doc.voice_id)) return doc.voice_id;
   if (voices.some((v) => v.id === engine?.default_voice)) return engine!.default_voice;
   return voices[0]?.id ?? null;
+}
+
+/** What a model that is on is doing, until it is ready. */
+export function stateText(m: VoiceModel): string {
+  if (m.state === "downloading") return `Downloading ${Math.round(m.progress?.pct ?? 0)}%`;
+  if (m.state === "loading") return m.downloaded ? "Getting ready…" : "Downloading…";
+  return "Starting…";
 }
 
 export function PrepareDialog({
@@ -86,7 +92,9 @@ export function PrepareDialog({
   }, [voices, voiceId, engine, doc, language]);
 
   const selected = models.find((m) => m.id === modelId);
-  const ready = selected?.state === "ready" && voices.length > 0 && !!voiceId;
+  // A model that is on but still downloading or starting can be chosen:
+  // the book waits in the queue until it is ready.
+  const ready = !!selected?.enabled && selected.state !== "error" && voices.length > 0 && !!voiceId;
   const switching = modelId !== doc.engine_id || voiceId !== doc.voice_id;
   const currentName = models.find((m) => m.id === doc.engine_id)?.display_name ?? doc.engine_id;
 
@@ -103,6 +111,16 @@ export function PrepareDialog({
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function retry(id: string) {
+    setError(null);
+    try {
+      await setEnabled(id, false);
+      await setEnabled(id, true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     }
   }
 
@@ -133,11 +151,14 @@ export function PrepareDialog({
         <p className="prepare-summary">
           {[
             language ? languageName(language) : null,
-            audioS != null ? `about ${formatEstimate(audioS)?.replace(/^about /, "")} of audio${fractionDone > 0 ? " still to prepare" : ""}` : null,
+            audioS != null
+              ? `${formatEstimate(audioS)?.replace(/^about /, "about ")} of audio${fractionDone > 0 ? `, ${Math.round(fractionDone * 100)}% already prepared` : ""}`
+              : null,
           ]
             .filter(Boolean)
             .join(" · ")}
         </p>
+        <p className="prepare-hint">Choose the voice model to prepare it with. Times are for this computer.</p>
 
         <div className="prepare-models" role="radiogroup" aria-label="Voice model">
           {!modelsLoaded && <p className="settings-loading">Loading…</p>}
@@ -170,22 +191,27 @@ export function PrepareDialog({
                     <span className="prepare-model-desc">
                       {!speaks
                         ? `Doesn't speak ${language ? languageName(language) : "this language"}`
-                        : [est ? `${est} to prepare` : null, speedLabel(m)].filter(Boolean).join(" · ")}
+                        : est
+                          ? `Ready in ${est}`
+                          : null}
                     </span>
                   </span>
                 </label>
                 {speaks && !usable && (
                   <span className="prepare-model-state">
-                    {m.state === "downloading" ? (
-                      <span role="status">Downloading… {Math.round(m.progress?.pct ?? 0)}%</span>
-                    ) : m.state === "off" ? (
+                    {m.state === "off" ? (
                       <button type="button" className="settings-voice-button" onClick={() => void download(m.id)}>
-                        {m.downloaded ? "Turn on" : `Download${formatSize(m.download_mb) ? ` (${formatSize(m.download_mb)})` : ""}`}
+                        {m.downloaded ? "Turn on" : `Download${formatSize(m.download_mb) ? ` · ${formatSize(m.download_mb)}` : ""}`}
                       </button>
                     ) : m.state === "error" ? (
-                      <span className="voice-model-error">{m.error ?? "Couldn't start"}</span>
+                      <span className="voice-model-error" title={m.error ?? undefined}>
+                        Couldn't start{" "}
+                        <button type="button" className="dl-link" onClick={() => void retry(m.id)}>
+                          Try again
+                        </button>
+                      </span>
                     ) : (
-                      <span role="status">Starting…</span>
+                      <span role="status">{stateText(m)}</span>
                     )}
                   </span>
                 )}

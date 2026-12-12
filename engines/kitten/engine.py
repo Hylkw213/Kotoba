@@ -212,8 +212,6 @@ class Backend(EngineBackend):
         return catalog(config)
 
     def load(self, progress_cb: ProgressCallback) -> None:
-        from common.hf_download import snapshot
-
         progress_cb("downloading", 0)
         use_gpu = False
         if self._requested_device == "cuda":
@@ -225,8 +223,24 @@ class Backend(EngineBackend):
                 use_gpu = False
             if not use_gpu:
                 logger.warning("ENGINE_DEVICE=cuda but no GPU is visible; running ONNX on the CPU")
-        weights = "kitten_tts_2_mini.safetensors" if use_gpu else "kitten_tts_2_mini.onnx"
-        local = snapshot(
+        install_espeak_cli()
+        model = None
+        if use_gpu:
+            try:
+                model = self._load_gpu(progress_cb)
+            except Exception:  # noqa: BLE001 -- the CPU build always works
+                logger.warning("Kitten TTS failed on the GPU; running ONNX on the CPU instead", exc_info=True)
+                self.unload()
+        if model is None:
+            model = self._load_cpu(progress_cb)
+        self._model = model
+        self._config = model.config
+        progress_cb("loading", 100)
+
+    def _files(self, weights: str, progress_cb: ProgressCallback) -> str:
+        from common.hf_download import snapshot
+
+        return snapshot(
             REPO_ID,
             REVISION,
             ["config.json", "vocab.json", "voices_*.npz", "g2p/*", "g2p/**", weights],
@@ -234,22 +248,35 @@ class Backend(EngineBackend):
             0,
             60,
         )
-        progress_cb("loading", 60)
-        install_espeak_cli()
+
+    def _load_gpu(self, progress_cb: ProgressCallback):
+        import torch
         from kittenml.kittentts2_tiny import KittenTTS2Tiny
 
-        if use_gpu:
-            model = KittenTTS2Tiny(local, backend="torch", device="cuda")
-            model._torch_model("en")  # build it now, then fix its LSTMs
-            _zero_lstm_dropout(model)
-            self.device = "cuda"
-        else:
-            threads = int(os.environ.get("KITTEN_THREADS", "0")) or None
-            model = KittenTTS2Tiny(local, backend="onnx", device="cpu", threads=threads)
-            self.device = "cpu"
-        self._model = model
-        self._config = model.config
-        progress_cb("loading", 100)
+        local = self._files("kitten_tts_2_mini.safetensors", progress_cb)
+        progress_cb("loading", 60)
+        # PyTorch's own LSTM instead of MIOpen/cuDNN's: MIOpen compiles its
+        # RNN dropout kernel at first use, which needs rocrand headers that
+        # the trimmed desktop ROCm runtime doesn't have (miopenStatusUnknown
+        # Error). This process runs nothing else, so it's off for all of it.
+        torch.backends.cudnn.enabled = False
+        model = KittenTTS2Tiny(local, backend="torch", device="cuda")
+        model._torch_model("en")  # build it now, then fix its LSTMs
+        _zero_lstm_dropout(model)
+        # Fail here, at load, rather than on the first chunk of a book.
+        model.generate("Hello there.", voice=DEFAULT_VOICE.partition("_")[2], language="en", speed=1.0)
+        self.device = "cuda"
+        return model
+
+    def _load_cpu(self, progress_cb: ProgressCallback):
+        from kittenml.kittentts2_tiny import KittenTTS2Tiny
+
+        local = self._files("kitten_tts_2_mini.onnx", progress_cb)
+        progress_cb("loading", 60)
+        threads = int(os.environ.get("KITTEN_THREADS", "0")) or None
+        model = KittenTTS2Tiny(local, backend="onnx", device="cpu", threads=threads)
+        self.device = "cpu"
+        return model
 
     def unload(self) -> None:
         self._model = None

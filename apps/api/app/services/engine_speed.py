@@ -1,8 +1,10 @@
 """How fast each engine prepares audio on this computer.
 
-"Times faster than real time": seconds of audio per second spent making
-it, measured around every `/synthesize` call (`EngineManager` reports each
-one here). The catalog's `speed` (engines.yaml) is the first guess, until
+"Times faster than real time": seconds of audio the engine makes per
+second, all its replicas together, measured around every `/synthesize`
+call (`EngineManager` reports each one here, with how many requests that
+engine had in flight: Kokoro's pool runs several at once, each slower than
+one alone, so one request's own rate would undersell it several times). The catalog's `speed` (engines.yaml) is the first guess, until
 this computer has made enough audio with an engine to know its own
 (`MIN_AUDIO_S`). Kept as a running average weighted towards recent calls
 and saved to `engine_speed.json` in the data folder, so the estimate
@@ -22,7 +24,8 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-FILE_NAME = "engine_speed.json"
+# Was engine_speed.json, which held per-request rates (too low for a pool).
+FILE_NAME = "engine_throughput.json"
 # Audio an engine must have made here before its own number replaces the
 # catalog's guess (a first chunk includes warming up).
 MIN_AUDIO_S = 60.0
@@ -52,13 +55,14 @@ class EngineSpeed:
             except (OSError, ValueError, KeyError, TypeError):
                 pass
 
-    def record(self, key: str, audio_s: float, wall_s: float) -> None:
-        """One synthesis: `audio_s` of audio in `wall_s`. `key` is
+    def record(self, key: str, audio_s: float, wall_s: float, parallel: int = 1) -> None:
+        """One synthesis: `audio_s` of audio in `wall_s`, while the engine
+        had `parallel` requests in flight (this one included). `key` is
         `<engine>:<device>` (a GPU and a CPU run of the same engine are
         different speeds)."""
         if audio_s <= 0 or wall_s <= 0:
             return
-        x = audio_s / wall_s
+        x = audio_s / wall_s * max(1, parallel)
         cur = self._data.get(key)
         if cur is None:
             self._data[key] = {"x": x, "audio_s": audio_s}

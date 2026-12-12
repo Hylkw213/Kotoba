@@ -1491,8 +1491,10 @@ class EngineManager:
             return
         device = (instance.cache or {}).get("device") or ""
         kind = "cpu" if not device or device == "cpu" else "gpu"
+        cfg = self.configs.get(instance.engine_id)
+        parallel = sum(self._inflight_synth.get(i.instance_id, 0) for i in self._pool(cfg)) if cfg else 1
         try:
-            self.speed.record(f"{instance.engine_id}:{kind}", audio_s, wall_s)
+            self.speed.record(f"{instance.engine_id}:{kind}", audio_s, wall_s, parallel)
         except Exception:  # noqa: BLE001 -- never fail a synthesis over a statistic
             logger.debug("couldn't record engine speed", exc_info=True)
 

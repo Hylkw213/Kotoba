@@ -17,7 +17,7 @@ function statusText(m: VoiceModel): string {
     case "starting":
       return "Starting…";
     case "loading":
-      return m.downloaded ? "Loading…" : "Getting ready to download…";
+      return m.downloaded ? "Getting ready…" : "Downloading…";
     case "ready":
       return m.optional ? "On" : "Always on";
     case "error":

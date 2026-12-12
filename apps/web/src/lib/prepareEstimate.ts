@@ -43,15 +43,16 @@ export function formatEstimate(seconds: number | null): string | null {
   return `about ${Math.round(hours / 24)} days`;
 }
 
-/** "about 2.5× faster than listening" / "slower than listening". */
-export function speedLabel(model: Pick<VoiceModel, "speed_x" | "device" | "speed_measured">): string | null {
+/** How fast a model is, in words a person can picture: "1 h of audio in
+ * about 15 min" (measured here) or "about 15 min" while it's still the
+ * catalog's guess. */
+export function speedLabel(model: Pick<VoiceModel, "speed_x" | "speed_measured">): string | null {
   const x = model.speed_x;
   if (!x || x <= 0) return null;
-  const where = model.device === "gpu" ? "on your graphics card" : "on your processor";
-  const rounded = x >= 10 ? Math.round(x) : Math.round(x * 10) / 10;
-  const how = model.speed_measured ? "" : "about ";
-  if (x < 1) return `slower than listening ${where} (${rounded}×)`;
-  return `${how}${rounded}× faster than listening ${where}`;
+  const span = formatEstimate(3600 / x);
+  if (!span) return null;
+  const bare = span.replace(/^about /, "");
+  return `1 h of audio in ${model.speed_measured ? bare : `about ${bare}`}`;
 }
 
 export function formatSize(mb: number | null | undefined): string | null {

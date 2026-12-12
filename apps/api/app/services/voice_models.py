@@ -97,6 +97,10 @@ class VoiceModels:
         # folder says, e.g. a model the engine found elsewhere).
         self._loaded_once: set[str] = set()
         self._tasks: dict[str, asyncio.Task] = {}
+        # Turning models on/off reads, changes and writes one list: two quick
+        # clicks must not both read the old list (the second would undo the
+        # first).
+        self._enable_lock = asyncio.Lock()
 
     # -- state -------------------------------------------------------------
 
@@ -127,7 +131,9 @@ class VoiceModels:
             if status.get("warm"):
                 self._loaded_once.add(cfg.id)
             on = not cfg.optional or cfg.id in enabled
-            downloaded = cfg.id in self._loaded_once or is_downloaded(cfg)
+            # Kokoro (not optional) comes with the app: its weights download
+            # on first play and its folder has no completion marker.
+            downloaded = not cfg.optional or cfg.id in self._loaded_once or is_downloaded(cfg)
             progress = status.get("progress") or None
             availability = status.get("availability")
             if not on:
@@ -178,15 +184,16 @@ class VoiceModels:
             if not on:
                 raise ValueError(f"{cfg.display_name} can't be turned off")
             return
-        ids = set(await enabled_ids(self.db))
-        if on:
-            ids.add(engine_id)
-        else:
-            ids.discard(engine_id)
-            task = self._tasks.pop(engine_id, None)
-            if task is not None:
-                task.cancel()
-        await _write_enabled(self.db, list(ids))
+        async with self._enable_lock:
+            ids = set(await enabled_ids(self.db))
+            if on:
+                ids.add(engine_id)
+            else:
+                ids.discard(engine_id)
+                task = self._tasks.pop(engine_id, None)
+                if task is not None:
+                    task.cancel()
+            await _write_enabled(self.db, list(ids))
         if on:
             self._start_loading(engine_id)
         await self.publish()

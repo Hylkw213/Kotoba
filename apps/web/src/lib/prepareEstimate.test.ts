@@ -28,9 +28,9 @@ describe("prepareEstimate", () => {
   });
 
   it("labels speed and size", () => {
-    expect(speedLabel({ speed_x: 4, device: "cpu", speed_measured: false })).toBe("about 4× faster than listening on your processor");
-    expect(speedLabel({ speed_x: 27.4, device: "gpu", speed_measured: true })).toBe("27× faster than listening on your graphics card");
-    expect(speedLabel({ speed_x: 0.3, device: "cpu", speed_measured: false })).toBe("slower than listening on your processor (0.3×)");
+    expect(speedLabel({ speed_x: 4, speed_measured: false })).toBe("1 h of audio in about 15 min");
+    expect(speedLabel({ speed_x: 2, speed_measured: true })).toBe("1 h of audio in 30 min");
+    expect(speedLabel({ speed_x: 0.5, speed_measured: false })).toBe("1 h of audio in about 2 h");
     expect(formatSize(2545)).toBe("2.5 GB");
     expect(formatSize(300)).toBe("300 MB");
   });

@@ -80,9 +80,9 @@ describe("PrepareDialog", () => {
     expect(row("kokoro").className).toContain("unavailable");
     expect(row("kokoro").textContent).toContain("Doesn't speak Dutch");
     // 2 h of audio at 4x -> 30 min; at 1.5x -> 80 min.
-    expect(row("kitten").textContent).toContain("about 30 min to prepare");
-    expect(row("zonos").textContent).toContain("about 1.5 h to prepare");
-    expect(row("zonos").textContent).toContain("Download (2.5 GB)");
+    expect(row("kitten").textContent).toContain("Ready in about 30 min");
+    expect(row("zonos").textContent).toContain("Ready in about 1.5 h");
+    expect(row("zonos").textContent).toContain("Download · 2.5 GB");
   });
 
   it("switches the book to the chosen model and voice, then queues it", async () => {
@@ -113,5 +113,21 @@ describe("PrepareDialog", () => {
     await act(async () => button.click());
     expect(reader.updateDocumentSettingsById).not.toHaveBeenCalled();
     expect(reader.enqueueGeneration).toHaveBeenCalledWith("d1");
+  });
+
+  it("lets you choose a model that is still getting ready, and offers to retry one that failed", async () => {
+    models.models[1] = model("kitten", { state: "loading", speed_x: 4, languages: ["en-US", "nl"] });
+    models.models[2] = model("zonos", { state: "error", error: "miopenStatusUnknownError", languages: ["nl"] });
+    act(() => root.render(<PrepareDialog doc={doc()} onClose={() => {}} />));
+    expect(container.querySelector('[data-model="kitten"]')!.textContent).toContain("Getting ready…");
+    act(() => container.querySelector<HTMLInputElement>('input[value="kitten"]')!.click());
+    const button = [...container.querySelectorAll("button")].find((b) => b.textContent === "Prepare")!;
+    expect(button.disabled).toBe(false);
+    const zonos = container.querySelector('[data-model="zonos"]')!;
+    expect(zonos.textContent).toContain("Couldn't start");
+    expect(zonos.textContent).not.toContain("miopen");
+    await act(async () => [...zonos.querySelectorAll("button")].find((b) => b.textContent === "Try again")!.click());
+    expect(models.setEnabled).toHaveBeenCalledWith("zonos", false);
+    expect(models.setEnabled).toHaveBeenLastCalledWith("zonos", true);
   });
 });
