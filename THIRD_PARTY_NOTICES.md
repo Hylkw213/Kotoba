@@ -85,6 +85,7 @@ Hugging Face, at a pinned revision, only when you turn it on.
 | [zyphra-textnorm](https://pypi.org/project/zyphra-textnorm/) 0.3.2 | MIT AND Apache-2.0 AND Unicode-3.0 | Zonos's text normalizer. |
 | [VoxCPM](https://github.com/OpenBMB/VoxCPM) (`voxcpm` 2.0.3, installed without its dependencies) | Apache-2.0 | Only with a GPU. |
 | [VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) model weights | Apache-2.0 | The two narrator reference clips in `engines/voxcpm/voices/` are VoxCPM2's own output. |
+| Voice samples (`apps/web/public/voice-samples/`) | Output of the models above | Two sentences written for Kotoba, read by Kokoro, Kitten TTS, Zonos 3 and VoxCPM2, so a model can be heard before it is downloaded. |
 | [faster-whisper](https://github.com/SYSTRAN/faster-whisper) 1.2.1, [CTranslate2](https://github.com/OpenNMT/CTranslate2) | MIT, MIT | The word aligner that times the highlighting for Kitten, Zonos and VoxCPM2. |
 | [faster-whisper-base](https://huggingface.co/Systran/faster-whisper-base) model (OpenAI Whisper base, converted) | MIT | Downloaded with the first voice model you turn on. |
 | [PyAV](https://github.com/PyAV-Org/PyAV) (`av`) | BSD-3-Clause | Its wheel bundles FFmpeg's libraries (LGPL-2.1-or-later) as separate shared libraries. Pulled in by faster-whisper; Kotoba passes it audio in memory. |
