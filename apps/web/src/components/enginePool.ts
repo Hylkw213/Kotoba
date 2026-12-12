@@ -32,7 +32,8 @@ export function poolStatusLine(pool: EnginePool | null): string {
   }
   if (pool.running > 1) {
     const gb = pool.per_engine_mb ? ` · ${((pool.running * pool.per_engine_mb) / 1024).toFixed(1)} GB of video memory` : "";
-    return `Now: ${engines(pool.running)}${gb}`;
+    const enough = pool.reason === "saturated" ? " · more wouldn't be faster" : "";
+    return `Now: ${engines(pool.running)}${gb}${enough}`;
   }
   if (pool.reason === "low_vram") return "1 engine — not enough free video memory";
   return "Now: 1 engine";

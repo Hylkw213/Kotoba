@@ -94,6 +94,9 @@ class Scheduler:
         # last such chunk per doc (backs `active_doc_ids`).
         self._chunk_completions: deque[tuple[float, str]] = deque(maxlen=64)
         self._last_active: dict[str, float] = {}
+        # Seconds of audio each engine has made since start (backs
+        # `audio_seconds_made`, the engine pool's throughput measure).
+        self._audio_made: dict[str, float] = {}
 
         # `EngineManager` calls this back when `engine_id`'s merged
         # availability recovers from unreachable/error.
@@ -524,6 +527,12 @@ class Scheduler:
         active = {key[0] for reserved in self._reserved.values() for key in reserved}
         active |= {doc_id for doc_id, at in self._last_active.items() if now - at <= tunables.ACTIVE_DOC_GRACE_S}
         return active
+
+    def audio_seconds_made(self, engine_id: str) -> float:
+        """Seconds of audio `engine_id` has made since start: the pool's
+        throughput measure (engine_scaler.py). Audio, not parts, so long
+        and short parts weigh what they cost."""
+        return self._audio_made.get(engine_id, 0.0)
 
     def recent_chunk_rate(self) -> float | None:
         """Chunks/second for the panel's ETA, over the current run only: the

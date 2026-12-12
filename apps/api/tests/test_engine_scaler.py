@@ -678,3 +678,56 @@ async def test_a_game_on_the_graphics_card_holds_the_pool_at_one_engine_until_it
     finally:
         await mgr.stop()
         await db.close()
+
+
+class MeasuredSched(FakeSched):
+    """FakeSched whose engines make audio at `speed[running size]` audio
+    seconds per second."""
+
+    def __init__(self, speed, **kw):
+        super().__init__(**kw)
+        self.speed, self.made = speed, 0.0
+
+    def audio_seconds_made(self, engine_id):
+        return self.made
+
+
+async def test_tick_stops_growing_where_another_engine_no_longer_makes_more_audio(tmp_path):
+    """VRAM had room for more, but past 3 engines the GPU was saturated:
+    the 4th added 4% (Kitten measured 7% for its 5th at twice the CPU
+    load). The pool measures each size, grows only from a measured one,
+    steps back to 3 and stays there (reason `saturated`) until
+    CEILING_RETRY_S, then tries again."""
+    from app.services import engine_scaler as es
+
+    db, mgr, scaler, clock = await _scaler(tmp_path, queued=6, usage=VramUsage(used_mb=2000, total_mb=24000), sockets=6)
+    sched = MeasuredSched({1: 10.0, 2: 18.0, 3: 24.0, 4: 25.0, 5: 25.5}, queued=6)
+    scaler.scheduler = sched
+    scaler._reset_throughput()
+    socks = [f"/r/engine{'' if i == 0 else '-%d' % (i + 1)}.sock" for i in range(6)]
+    try:
+        await mgr.set_pool_sockets("kokoro", socks[:1])
+        seen = set()
+        t = 0.0
+        while t < 1500.0:
+            running = len(scaler._pool())
+            clock["t"] = t
+            await scaler.tick()
+            if scaler.desired != running:  # the desktop applies it
+                await mgr.set_pool_sockets("kokoro", socks[: scaler.desired])
+            seen.add(scaler.desired)
+            t += 3.0
+            sched.made += sched.speed[len(scaler._pool())] * 3.0
+        snap = scaler.snapshot()
+        assert scaler.desired == 3 and snap["ceiling"] == 3 and snap["reason"] == "saturated"
+        assert 4 in seen and 5 not in seen, "tried 4, never grew past it"
+
+        retry = scaler._ceiling_until
+        while t < retry + 3.0:
+            clock["t"] = t
+            await scaler.tick()
+            t += 3.0
+        assert scaler.snapshot()["ceiling"] is None, "tries again after CEILING_RETRY_S"
+    finally:
+        await mgr.stop()
+        await db.close()

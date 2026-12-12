@@ -54,6 +54,18 @@ Algorithm (`next_desired`, pure, unit-tested):
   Without this the pool flapped: +1, the new engine starts working, free
   VRAM dips under the reserve, -1, VRAM frees up, +1 again 20 s later.
 
+Throughput (`_note_throughput`): VRAM and the CPU cap say how many engines
+FIT, not how many HELP. Past the point where the GPU is saturated another
+engine adds little audio and a lot of CPU load (measured with Kitten: 4
+engines 185 parts/min at 100% GPU, 5 engines 198 with the load average at
+30 on 16 cores). So while a book is being prepared the scaler measures the
+audio made per second at each size (`scheduler.audio_seconds_made`; after
+`WARMUP_S` for a new engine to load, over `MEASURE_S`), grows only from a
+measured size, and when a size made less than `MIN_GAIN` more than the one
+below it, steps back to that one and stays there (`ceiling`, reason
+`saturated`) for `CEILING_RETRY_S` (another book, a game closed, ...).
+Measurements older than `RATE_FRESH_S` aren't compared.
+
 `per_engine_mb` is what ONE MORE engine would hold: the smallest loaded
 instance's `vram_used_mb`, but no more than the largest any instance held
 when the scaler first saw it loaded (a fresh engine). A busy engine's cache
@@ -90,6 +102,11 @@ BASE_COOLDOWN_S = 300.0
 MAX_COOLDOWN_S = 1800.0
 FLAP_WINDOW_S = 600.0
 STABLE_RESET_S = 1800.0
+WARMUP_S = 20.0
+MEASURE_S = 45.0
+MIN_GAIN = 0.10
+CEILING_RETRY_S = 1800.0
+RATE_FRESH_S = 900.0
 HOST_SAMPLE_S = 10.0
 HOST_GPU_BUSY = 0.03  # a desktop compositor sits near 1%; EU4 measured 4-10%
 HOST_QUIET_S = 90.0
@@ -201,6 +218,8 @@ class EngineScaler:
         self._host_busy_streak = 0
         self._host_quiet_since: float | None = None
         self._busy_with: str | None = None  # set while the pool is held for it
+        # Throughput per pool size (see the module docstring).
+        self._reset_throughput()
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -260,6 +279,58 @@ class EngineScaler:
             return d["engine_id"]
         return None
 
+    def _reset_throughput(self) -> None:
+        self._rate_at: dict[int, tuple[float, float]] = {}  # size -> (audio s per s, measured at)
+        self._measure: tuple[int, float, float | None] | None = None  # (size, start, audio at start)
+        self._ceiling: int | None = None
+        self._ceiling_until = 0.0
+
+    def _note_throughput(self, running: int, measuring: bool, now: float) -> None:
+        """Measures the audio made per second at the running size while it
+        holds (`measuring`: a book waiting, applied, no pressure), and sets
+        the ceiling when the last engine added didn't pay off."""
+        if self._ceiling is not None and now >= self._ceiling_until:
+            logger.info("engine pool: trying past %d %s engines again", self._ceiling, self.engine_id)
+            self._ceiling = None
+            self._rate_at.clear()
+        if not measuring:
+            self._measure = None
+            return
+        made = getattr(self.scheduler, "audio_seconds_made", None)
+        if made is None:
+            return
+        if self._measure is None or self._measure[0] != running:
+            self._measure = (running, now + WARMUP_S, None)
+            return
+        size, start, base = self._measure
+        if now < start:
+            return
+        if base is None:
+            self._measure = (size, now, made(self.engine_id))
+            return
+        if now - start < MEASURE_S:
+            return
+        rate = (made(self.engine_id) - base) / (now - start)
+        self._measure = (size, now, made(self.engine_id))  # keep measuring this size
+        self._rate_at[size] = (rate, now)
+        below = self._rate_at.get(size - 1)
+        if below is None or now - below[1] > RATE_FRESH_S or below[0] <= 0:
+            return
+        if rate < below[0] * (1 + MIN_GAIN):
+            self._ceiling = size - 1
+            self._ceiling_until = now + CEILING_RETRY_S
+            logger.info(
+                "engine pool: %d %s engines make %.2f s of audio per s, %d made %.2f: staying at %d",
+                size, self.engine_id, rate, size - 1, below[0], size - 1,
+            )
+
+    def _watches_output(self) -> bool:
+        return hasattr(self.scheduler, "audio_seconds_made")
+
+    def _measured(self, size: int, now: float) -> bool:
+        got = self._rate_at.get(size)
+        return got is not None and now - got[1] <= RATE_FRESH_S
+
     def _switch_engine(self, engine_id: str) -> None:
         """Scale `engine_id` from now on: its own running size, fresh
         hold/learning state and its own history (the previous engine's
@@ -268,6 +339,7 @@ class EngineScaler:
         self.engine_id = engine_id
         self.desired = len(self._pool())
         self._up_since = None
+        self._reset_throughput()
         self._fresh_mb.clear()
         self._stable_size = self._stable_since = None
         self._learned = None
@@ -451,8 +523,14 @@ class EngineScaler:
             self._last_pressure_down_at = None
         others = self._others_mb()
         self._learned = self.history.predict(others) if eligible and self._learning else None
+        self._note_throughput(running, eligible and self._want > 1 and running == self.desired and not pressure, now)
+        want = self._want
+        if self._ceiling is not None:
+            want = min(want, self._ceiling)
+        elif want > self.desired and self._watches_output() and not self._measured(self.desired, now):
+            want = self.desired  # grow only from a size whose output is known
         new, self._up_since = next_desired(
-            current=self.desired, running=running, want=self._want, cap=cap,
+            current=self.desired, running=running, want=want, cap=cap,
             eligible=eligible, pressure=bool(pressure), free_mb=free,
             reserve_mb=float(eng.vram_reserve_mb), per_engine_mb=per_engine,
             now=now, up_since=self._up_since, up_hold_s=self.up_hold_s,
@@ -474,6 +552,8 @@ class EngineScaler:
             reason = "low_vram"
         elif eligible and cap == 1 and self._limit_setting == 1:
             reason = "limit"
+        elif eligible and self._ceiling is not None and self._want > self._ceiling and new >= self._ceiling:
+            reason = "saturated"
         self._reason = reason
         if new != self.desired:
             logger.info("engine pool: desired %d -> %d (running %d, free %s MB)", self.desired, new, running, free)
@@ -499,6 +579,8 @@ class EngineScaler:
             "reason": self._reason,
             "learned": self._learned,
             "busy_with": self._busy_with,
+            # Where more engines stopped making more audio (None: not found).
+            "ceiling": self._ceiling,
             "sockets": [i.uds for i in pool if i.uds],
         }
 

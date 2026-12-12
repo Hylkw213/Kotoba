@@ -18,5 +18,8 @@ describe("poolStatusLine", () => {
   it("keeps the other lines", () => {
     expect(poolStatusLine(pool({ auto_available: false, reason: "cpu" }))).toBe("1 engine on this computer");
     expect(poolStatusLine(pool({ running: 3 }))).toBe("Now: 3 engines · 2.9 GB of video memory");
+    expect(poolStatusLine(pool({ running: 3, reason: "saturated", ceiling: 3 }))).toBe(
+      "Now: 3 engines · 2.9 GB of video memory · more wouldn't be faster",
+    );
   });
 });
