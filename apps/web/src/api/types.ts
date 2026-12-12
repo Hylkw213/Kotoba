@@ -283,7 +283,7 @@ export interface DocPositionEvent {
 
 // ---- M3: audio / engines (see the pinned M3 API contract) ----
 
-export type TimingSource = "native" | "interpolated" | "none";
+export type TimingSource = "native" | "aligned" | "interpolated" | "none";
 
 export interface WordTiming {
   w: string;
@@ -992,4 +992,39 @@ export interface LogsLocation {
   dir: string | null;
   files: string[];
   version: string | null;
+}
+
+/** One voice model (ADR 0038), from `GET /api/models` and the
+ * `models.changed` SSE event: Kokoro (always on) or one of the engines
+ * the user turns on in Settings. */
+export type VoiceModelState = "off" | "starting" | "downloading" | "loading" | "ready" | "error";
+
+export interface VoiceModel {
+  id: string;
+  display_name: string;
+  description: string | null;
+  license: string | null;
+  /** False for Kokoro: always on, nothing to download separately. */
+  optional: boolean;
+  gpu_only: boolean;
+  enabled: boolean;
+  downloaded: boolean;
+  state: VoiceModelState;
+  progress: EngineProgress | null;
+  error: string | null;
+  /** Download size on this computer's device, MB (null = unknown). */
+  download_mb: number | null;
+  on_disk_mb: number;
+  device: "gpu" | "cpu";
+  /** Times faster than real time it prepares audio here: measured on this
+   * computer once it has made enough (`speed_measured`), else a first
+   * guess from the catalog. */
+  speed_x: number | null;
+  speed_measured: boolean;
+  languages: string[];
+  timing_source: TimingSource | null;
+}
+
+export interface ModelsChangedEvent {
+  models: VoiceModel[];
 }

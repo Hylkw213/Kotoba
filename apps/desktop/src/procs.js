@@ -13,6 +13,7 @@ const childProcess = require("node:child_process");
 
 const { getOverSocket, UPSTREAM_HOST } = require("./scheme");
 const { isTcp, tcpUrl } = require("./endpoint");
+const { engineModule } = require("./voicemodels");
 
 const LOG_LINES = 200;
 
@@ -107,7 +108,9 @@ const DEVICE_ENV = { rocm: ROCM_ENV, cuda: CUDA_ENV };
 // The engine process spec for one endpoint (src/endpoint.js: a socket path,
 // or a loopback port on Windows). The first engine is "engine"; the
 // scaler's extra ones (src/scaler.js) are "engine-2", "engine-3", ...
-function engineSpec({ python, sock, name = "engine", pythonPath, flavor, dataDir, modelsDir, homeDir, token, baseEnv = {} }) {
+// `engineId` picks the engine (src/voicemodels.js MODULES): Kokoro, or a
+// voice model (ADR 0038) the user turned on.
+function engineSpec({ python, sock, name = "engine", engineId = "kokoro", pythonPath, flavor, dataDir, modelsDir, homeDir, token, baseEnv = {} }) {
   return {
     name,
     // A loopback port 0 is filled in by procs once the engine reports the
@@ -122,7 +125,7 @@ function engineSpec({ python, sock, name = "engine", pythonPath, flavor, dataDir
       // Same token as the api's: the api sends it with every engine request,
       // the engine requires it from the api.
       ...(token ? { ENGINE_TOKEN: token } : {}),
-      ENGINE_MODULE: "engine_kokoro.engine",
+      ENGINE_MODULE: engineModule(engineId),
       ...(isTcp(sock) ? { ENGINE_HOST: sock.host, ENGINE_PORT: String(sock.port) } : { ENGINE_UDS: sock }),
       // The api's engine client sends `Host: kotoba` (see ENGINE_URL_KOKORO).
       ENGINE_ALLOWED_HOSTS: UPSTREAM_HOST,
@@ -149,7 +152,11 @@ function engineSpec({ python, sock, name = "engine", pythonPath, flavor, dataDir
 // another program to take). The api is then started only once the engine
 // has reported its port (`waitFor`), since its ENGINE_URL_KOKORO names it.
 // Only `reload` (dev) still needs a fixed api port: uvicorn --reload.
-function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir, modelsDir, staticDir, homeDir, token, baseEnv = {}, reload = null, logDir = null, appVersion = null }) {
+//
+// `modelSocks` ({ engineId: socket }) are the voice model engines offered
+// here (src/voicemodels.js): the api gets each one's socket up front, and
+// KOTOBA_ENGINES / KOTOBA_DEVICE tell it which models to show at all.
+function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir, modelsDir, staticDir, homeDir, token, baseEnv = {}, reload = null, logDir = null, appVersion = null, modelSocks = {} }) {
   const selfPicked = (ep) => isTcp(ep) && ep.port === 0;
   const apiArgs = selfPicked(apiSock) && !reload
     ? ["-m", "app.serve", "--host", apiSock.host]
@@ -192,6 +199,14 @@ function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir
         ENGINE_URL_KOKORO: selfPicked(engineSock) ? () => tcpUrl(engineSock) : isTcp(engineSock) ? tcpUrl(engineSock) : `http://${UPSTREAM_HOST}`,
         NLTK_DATA: path.join(modelsDir, "nltk_data"),
         HF_HUB_OFFLINE: "1",
+        KOTOBA_ENGINES: ["kokoro", ...Object.keys(modelSocks)].join(","),
+        KOTOBA_DEVICE: DEVICE_ENV[flavor] ? "gpu" : "cpu",
+        ...Object.fromEntries(
+          Object.entries(modelSocks).flatMap(([id, sock]) => [
+            [`ENGINE_UDS_${id.toUpperCase()}`, sock],
+            [`ENGINE_URL_${id.toUpperCase()}`, `http://${UPSTREAM_HOST}`],
+          ]),
+        ),
       },
     },
   ];

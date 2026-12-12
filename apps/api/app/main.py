@@ -22,17 +22,21 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
-from app.config import get_api_token, get_db_path, get_docs_dir, load_engine_configs
+from app.config import get_api_token, get_data_dir, get_db_path, get_docs_dir, load_engine_configs
 from app.db import open_db
 from app.routers import audio, bookmarks, collections, documents, engines, events, exports, library, phone, settings, stats, storage
 from app.routers import generation as generation_router
 from app.routers import lifecycle
+from app.routers import models as models_router
 from app.security import LocalGuardMiddleware, warn_if_no_token
 from app.services import audio_retention, audio_store, body_start, book_details, doc_language, extraction, generation, library_sync, trash
 from app.services import shutdown as shutdown_state
+from app.services import voice_models
 from app.services import export as export_service
 from app.services.engine_scaler import EngineScaler
+from app.services.engine_speed import EngineSpeed
 from app.services.engines import EngineManager
+from app.services.voice_models import VoiceModels
 from app.services.events import EventBus
 from app.services.scheduler import Scheduler, reclassify_stale_degraded_chunks, reconcile_stale_synthesizing
 
@@ -158,7 +162,11 @@ async def lifespan(app: FastAPI):
     extraction.init_pool()
 
     app.state.engines = EngineManager(app.state.bus, load_engine_configs())
+    app.state.engines.speed = EngineSpeed(get_data_dir())
     await app.state.engines.start()
+    # Voice models (ADR 0038): which engines are on, downloading, ready.
+    app.state.models = VoiceModels(app.state.engines, app.state.db, app.state.bus)
+    app.state.models.resume(await voice_models.enabled_ids(app.state.db))
 
     # The Queue page's "waiting for another app" banner follows VRAM pressure.
     app.state.engines.on_pressure_change = lambda: generation.refresh_and_publish(app)
@@ -271,6 +279,8 @@ async def lifespan(app: FastAPI):
         await app.state.scaler.stop()
         await app.state.scheduler.stop()
         await app.state.engines.stop()
+        if app.state.engines.speed is not None:
+            app.state.engines.speed.save()
         pending = [t for t in app.state.background_tasks if not t.done()]
         for task in pending:
             task.cancel()
@@ -322,6 +332,7 @@ app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.add_middleware(LocalGuardMiddleware, token=get_api_token, also=("/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"))
 
 app.include_router(engines.router)
+app.include_router(models_router.router)
 app.include_router(documents.router)
 app.include_router(audio.router)
 app.include_router(events.router)

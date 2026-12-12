@@ -1,0 +1,111 @@
+"""Voice catalogs of the Kitten, Zonos and VoxCPM2 engines (ADR 0038), and
+that every voice id they list resolves back. No model is loaded.
+
+Run from the repo root:
+    uv run --python 3.12 --with pytest --with pydantic --with numpy \\
+        pytest engines/common/tests/test_voice_model_engines.py
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+ENGINES = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ENGINES))
+
+from common.backend import UnknownVoiceError  # noqa: E402
+
+
+def _load(name: str):
+    spec = importlib.util.spec_from_file_location(f"engine_{name}.engine", ENGINES / name / "engine.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+kitten = _load("kitten")
+zonos = _load("zonos")
+voxcpm = _load("voxcpm")
+
+KITTEN_CONFIG = {
+    "voices": {
+        "en": [
+            {"name": "Grace", "key": "grace", "description": "Soothing nurse (female)"},
+            {"name": "Otis", "key": "otis", "description": "Rumbling blues musician (male)"},
+        ],
+        "nl": [
+            {"name": "Sanne", "key": "sanne", "description": "Female 1"},
+            {"name": "Daan", "key": "daan", "description": "Male 1"},
+            {"name": "Grace", "key": "grace", "description": "Soothing nurse (female)"},
+        ],
+        "ja": [{"name": "Yuki", "key": "yuki", "description": "Female 1"}],
+    }
+}
+
+
+def test_kitten_catalog_lists_each_language_with_its_own_voices():
+    voices = kitten.catalog(KITTEN_CONFIG)
+    ids = [v.id for v in voices]
+    assert ids == ["en_grace", "en_otis", "nl_sanne", "nl_daan"]  # no English voice under Dutch, no Japanese
+    sanne = voices[2]
+    assert (sanne.language, sanne.language_label, sanne.gender) == ("nl", "Dutch", "female")
+    assert voices[0].description == "Soothing nurse (female)"
+    assert sanne.description is None  # "Female 1" says nothing
+    for v in voices:
+        lang, key = kitten.split_voice_id(v.id)
+        assert lang in kitten.LANGUAGES and key
+    with pytest.raises(UnknownVoiceError):
+        kitten.split_voice_id("ja_yuki")
+
+
+def test_kitten_info_is_aligned():
+    assert kitten.Backend().info().timing_source == "aligned"
+
+
+def test_zonos_catalog_borrows_english_presets_for_dutch():
+    voices = zonos.catalog()
+    dutch = [v for v in voices if v.language == "nl"]
+    assert [v.name for v in dutch] == ["Savannah", "Wyatt", "Imogen", "Rupert"]
+    assert all(v.id.startswith("nl_") for v in dutch)
+    spanish = [v.name for v in voices if v.language == "es"]
+    assert spanish == ["Ximena", "Rodrigo"]
+    for v in voices:
+        code, name = zonos.split_voice_id(v.id)
+        assert code == v.language and name == v.name
+    with pytest.raises(UnknownVoiceError):
+        zonos.split_voice_id("es_Savannah")  # Spanish has presets of its own
+    assert zonos.DEFAULT_VOICE in {v.id for v in voices}
+
+
+def test_voxcpm_catalog_and_clips():
+    voices = voxcpm.catalog()
+    assert {v.language for v in voices} == set(voxcpm.LANGUAGES)
+    for clip, *_ in voxcpm.CLIPS:
+        assert (voxcpm.VOICES_DIR / f"{clip}.flac").is_file()
+    for v in voices:
+        voxcpm.split_voice_id(v.id)
+    assert voxcpm.DEFAULT_VOICE in {v.id for v in voices}
+    with pytest.raises(UnknownVoiceError):
+        voxcpm.split_voice_id("nl_someone")
+
+
+def test_voxcpm_refuses_the_cpu():
+    torch = pytest.importorskip("torch")
+    del torch
+    os.environ["ENGINE_DEVICE"] = "cpu"
+    try:
+        with pytest.raises(voxcpm.GpuRequiredError):
+            voxcpm.Backend().load(lambda *_: None)
+    finally:
+        os.environ.pop("ENGINE_DEVICE", None)
+
+
+def test_voxcpm_torchaudio_stub_fails_loudly():
+    stub = voxcpm._torchaudio_stub()
+    with pytest.raises(RuntimeError):
+        stub.load("x.wav")

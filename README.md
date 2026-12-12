@@ -55,8 +55,12 @@ everything runs on your own machine, on its GPU when it has an AMD one.
 - **Export** a whole book as M4B (with chapters) or MP3.
 - **Library folder**: point Kotoba at a folder of PDFs and EPUBs and it
   imports them.
+- **Four voice models**: Kokoro by default; turn on Kitten TTS, Zonos 3
+  or (with a graphics card) VoxCPM2 in Settings for more languages
+  (Dutch and German among them) or more natural voices. When you prepare a
+  book you pick the model, seeing how long each would take.
 - **Offline after first run**: the only network use is downloading the
-  runtime and the voice model once.
+  runtime and each voice model once.
 - **AMD ROCm GPU optional**: used automatically when present, with a CPU
   fallback and GPU-sharing modes for when you game on the same card.
 - **NVIDIA GPU: experimental, untested.** See below.
@@ -66,7 +70,7 @@ everything runs on your own machine, on its GPU when it has an AMD one.
 Pre-1.0. Linux is the main platform. The Windows app is new and
 **still in testing**: expect rough edges, and please
 [report what breaks](https://github.com/Hylkw213/Kotoba/issues). Windows
-runs on the CPU only. Kokoro is the only TTS engine.
+runs on the CPU only, with Kokoro as its only voice model.
 
 ## Install
 
@@ -224,15 +228,20 @@ Copyright (C) 2026 gurb and contributors.
 
 The third-party components Kotoba bundles or installs keep their own
 licenses, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The
-Kokoro-82M model weights and voices are Apache-2.0 and are downloaded from
-Hugging Face on first use; they are not covered by Kotoba's license.
+model weights and voices (Kokoro-82M, and the optional Kitten TTS 2,
+Zonos 3 and VoxCPM2) are Apache-2.0 and are downloaded from Hugging Face
+on first use; they are not covered by Kotoba's license.
 The sample documents in `samples/` (test fixtures) carry their own terms,
 listed in [samples/README.md](samples/README.md).
 
 ## Acknowledgements
 
 Kotoba builds on [Kokoro](https://github.com/hexgrad/kokoro) and
-[Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (TTS),
+[Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M),
+[Kitten TTS](https://github.com/KittenML/KittenTTS),
+[Zonos](https://huggingface.co/Zyphra/ZONOS3-Mini-hf) and
+[VoxCPM](https://github.com/OpenBMB/VoxCPM) (TTS),
+[faster-whisper](https://github.com/SYSTRAN/faster-whisper) (word timings),
 [misaki](https://github.com/hexgrad/misaki) and eSpeak NG (phonemes),
 [PyTorch](https://pytorch.org/),
 [pypdfium2](https://github.com/pypdfium2-team/pypdfium2) and PDFium,

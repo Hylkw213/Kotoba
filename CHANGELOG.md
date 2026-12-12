@@ -5,6 +5,22 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **More voice models**: besides Kokoro you can now turn on Kitten TTS
+  (15 languages, fast even without a graphics card), Zonos 3 (20 languages,
+  more expressive) and, with a graphics card, VoxCPM2 (the most natural).
+  Find them in Settings > Voices > Voice models. Each is downloaded only when
+  you turn it on, with its size shown first, and "Remove download" frees the
+  space again.
+- **Choose the voice model when you prepare a book**: Library > Prepare
+  shows every model that can read the book, how long each would take on your
+  computer, and lets you download one right there. The times get more exact
+  as Kotoba measures how fast each model runs on your computer.
+- **Dutch, German and more**: books in a language Kokoro doesn't speak
+  switch to a voice model that does, if you have one turned on. The player
+  tells you which one to turn on otherwise.
+- The highlighting follows the voice for the new models too: a small speech
+  recognizer times each word, and also catches a sentence the model cut
+  short, which is then made again.
 - **Smaller AMD GPU install**: the ROCm runtime keeps GPU code only for the
   AMD GPUs in your computer, and drops a compiler Kotoba never uses: about
   8 GB on disk instead of 16 GB. An existing install is shrunk on the next

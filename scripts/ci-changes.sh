@@ -20,7 +20,7 @@ declare -A AREAS=(
     [desktop]='^apps/desktop/'
     [mobile]='^apps/mobile/'
     [schema_mirror]='^(engines/common/|apps/api/app/engine_schemas\.py$|scripts/check-schema-mirror\.sh$)'
-    [runtime_locks]='^(apps/desktop/runtime/|apps/api/(pyproject\.toml|uv\.lock)$|packages/textpipe/(pyproject\.toml|uv\.lock)$|engines/kokoro/|scripts/lock-desktop-runtime\.sh$)'
+    [runtime_locks]='^(apps/desktop/runtime/|apps/api/(pyproject\.toml|uv\.lock)$|packages/textpipe/(pyproject\.toml|uv\.lock)$|engines/(kokoro|kitten|zonos|voxcpm)/|scripts/lock-desktop-runtime\.sh$)'
 )
 ALL_RE='^(\.github/workflows/ci\.yml|scripts/ci-changes\.sh)$'
 

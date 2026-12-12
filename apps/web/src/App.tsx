@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useReaderStore } from "./store/reader";
+import { useModelsStore } from "./store/models";
 import { useAudioStore } from "./store/audio";
 import { docEventsUrl, globalEventsUrl, subscribeToEvents } from "./api/sse";
 import type {
+  ModelsChangedEvent,
   CoverReadyEvent,
   Document,
   DocPositionEvent,
@@ -264,6 +266,7 @@ export default function App() {
   useEffect(() => {
     void loadLibrary();
     void loadEngines();
+    void useModelsStore.getState().load();
     // Seeds the library cards' "Preparing" rings before the user ever
     // opens the Generation view -- the panel's own poll (see
     // `GenerationPanel.tsx`) only starts once it's mounted.
@@ -295,6 +298,8 @@ export default function App() {
   useEffect(() => {
     const sub = subscribeToEvents(globalEventsUrl(), {
       "engine.status": (evt: EngineStatusEvent) => applyEngineStatus(evt),
+      // Voice models (ADR 0038): the payload is the whole list.
+      "models.changed": (evt: ModelsChangedEvent) => useModelsStore.getState().apply(evt.models),
       // The payload IS the full `GenerationState` (see `routers/
       // generation.py`), so this is a plain replace, same as
       // `applyEngineStatus` above -- no follow-up GET. Keeps the library cards'

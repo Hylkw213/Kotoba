@@ -1,0 +1,115 @@
+"""Voice models (ADR 0038): `GET/PUT /api/models`, removing a download,
+`GET /api/engines/processes`, the catalog's per-machine filtering and the
+measured-speed bookkeeping. Engines are `FakeEngine`s."""
+
+from __future__ import annotations
+
+import asyncio
+
+from app.config import EngineConfig, WeightsRef, load_engine_configs
+from app.services import voice_models
+from app.services.engine_speed import MIN_AUDIO_S, EngineSpeed
+from tests.fake_engine import FakeEngine, make_transport
+
+
+def _swap(client, engines: list[FakeEngine], configs: list[EngineConfig]) -> None:
+    mgr = client.app.state.engines
+    if mgr._poll_task is not None:
+        mgr._poll_task.cancel()
+        mgr._poll_task = None
+    mgr._client = mgr._client.__class__(timeout=mgr._client.timeout, transport=make_transport(engines))
+    mgr.configs = {c.id: c for c in configs}
+    mgr._cache = {}
+
+
+def _configs(tmp_path):
+    return [
+        EngineConfig(id="kokoro", display_name="Kokoro", url="http://kokoro:1", coresident=True,
+                     speed={"cpu": 5, "gpu": 30}, download_mb={"cpu": 330}),
+        EngineConfig(id="kitten", display_name="Kitten TTS", url="http://kitten:1", coresident=True, optional=True,
+                     languages=["en-US", "nl"], speed={"cpu": 4}, download_mb={"cpu": 300},
+                     weights=[WeightsRef(repo="KittenML/kitten-tts-2-mini", revision="abc")]),
+    ]
+
+
+async def test_models_list_turn_on_and_off(client, tmp_path, monkeypatch):
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
+    kokoro = FakeEngine("kokoro", "http://kokoro:1", initially_loaded=True, device="cpu")
+    kitten = FakeEngine("kitten", "http://kitten:1", device="cpu")
+    _swap(client, [kokoro, kitten], _configs(tmp_path))
+
+    r = await client.get("/api/models")
+    assert r.status_code == 200
+    by_id = {m["id"]: m for m in r.json()}
+    assert by_id["kokoro"]["enabled"] and not by_id["kokoro"]["optional"]
+    assert by_id["kitten"]["state"] == "off" and not by_id["kitten"]["downloaded"]
+    assert by_id["kitten"]["download_mb"] == 300 and by_id["kitten"]["speed_x"] == 4
+    assert by_id["kitten"]["languages"] == ["en-US", "nl"]  # from the catalog while off
+
+    r = await client.get("/api/engines/processes")
+    assert r.json() == {"engines": ["kokoro"]}
+
+    r = await client.put("/api/models/kitten", json={"enabled": True})
+    assert r.status_code == 200
+    assert (await client.get("/api/engines/processes")).json() == {"engines": ["kokoro", "kitten"]}
+    # Turning it on loads (= downloads) it in the background.
+    for _ in range(50):
+        if kitten.load_calls:
+            break
+        await asyncio.sleep(0.05)
+    assert kitten.load_calls == 1
+
+    r = await client.put("/api/models/kitten", json={"enabled": False})
+    assert {m["id"]: m for m in r.json()}["kitten"]["state"] == "off"
+    assert (await client.get("/api/engines/processes")).json() == {"engines": ["kokoro"]}
+
+
+async def test_kokoro_cant_be_turned_off_and_unknown_is_404(client, tmp_path):
+    _swap(client, [FakeEngine("kokoro", "http://kokoro:1")], _configs(tmp_path))
+    assert (await client.put("/api/models/kokoro", json={"enabled": False})).status_code == 409
+    assert (await client.put("/api/models/nope", json={"enabled": True})).status_code == 404
+    assert (await client.delete("/api/models/kokoro/download")).status_code == 409
+
+
+async def test_downloaded_needs_the_complete_marker_and_remove_deletes_it(client, tmp_path, monkeypatch):
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
+    _swap(client, [FakeEngine("kokoro", "http://kokoro:1")], _configs(tmp_path))
+    repo = tmp_path / "hf" / "hub" / "models--KittenML--kitten-tts-2-mini"
+    snap = repo / "snapshots" / "abc"
+    snap.mkdir(parents=True)
+    (repo / "blobs").mkdir()
+    (repo / "blobs" / "x").write_bytes(b"0" * 2_000_000)
+    cfg = client.app.state.engines.configs["kitten"]
+    assert not voice_models.is_downloaded(cfg)  # started, not finished
+    (snap / ".kotoba-complete-0123456789").touch()
+    assert voice_models.is_downloaded(cfg)
+    by_id = {m["id"]: m for m in (await client.get("/api/models")).json()}
+    assert by_id["kitten"]["downloaded"] and by_id["kitten"]["on_disk_mb"] == 2
+
+    r = await client.delete("/api/models/kitten/download")
+    assert r.status_code == 200
+    assert not repo.exists()
+
+
+def test_catalog_follows_the_installation(monkeypatch):
+    monkeypatch.delenv("KOTOBA_ENGINES", raising=False)
+    monkeypatch.setenv("KOTOBA_DEVICE", "gpu")
+    assert [c.id for c in load_engine_configs()] == ["kokoro", "kitten", "zonos", "voxcpm"]
+    monkeypatch.setenv("KOTOBA_DEVICE", "cpu")
+    assert "voxcpm" not in [c.id for c in load_engine_configs()]  # GPU only
+    monkeypatch.setenv("KOTOBA_DEVICE", "gpu")
+    monkeypatch.setenv("KOTOBA_ENGINES", "kokoro,zonos")
+    assert [c.id for c in load_engine_configs()] == ["kokoro", "zonos"]
+
+
+def test_engine_speed_learns_and_persists(tmp_path):
+    speed = EngineSpeed(tmp_path)
+    speed.record("kitten:cpu", 20.0, 5.0)
+    assert speed.measured("kitten:cpu") is None  # not enough audio yet
+    for _ in range(int(MIN_AUDIO_S / 20)):
+        speed.record("kitten:cpu", 20.0, 10.0)
+    x = speed.measured("kitten:cpu")
+    assert x is not None and 2.0 < x < 4.0
+    speed.save()
+    again = EngineSpeed(tmp_path)
+    assert again.measured("kitten:cpu") == x

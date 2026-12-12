@@ -22,6 +22,7 @@ from dataclasses import dataclass
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 from common.guard import (  # noqa: E402
+    SynthAttempt,
     GuardOutcome,
     duration_in_bounds,
     synthesize_with_guard,
@@ -107,3 +108,29 @@ def test_duration_in_bounds_unaffected_by_coverage_fix():
     assert duration_in_bounds(ok_duration, n_chars)
     assert not duration_in_bounds(n_chars / 3, n_chars)  # too slow
     assert not duration_in_bounds(n_chars / 100, n_chars)  # too fast
+
+
+
+def test_incomplete_attempt_is_retried_and_flagged():
+    """Aligned engines: an attempt the recognizer heard stop early fails
+    even with a plausible duration; a complete one passes."""
+    text = "x" * 120
+    calls = []
+
+    def attempt(seed):
+        calls.append(seed)
+        complete = len(calls) == 2
+        return ("r", 0.1, SynthAttempt(audio_len=24000 * 6, sample_rate=24000, words=None, complete=complete))
+
+    outcome = synthesize_with_guard(attempt, text, "aligned", seed=1)
+    assert len(calls) == 2
+    assert not outcome.degraded and outcome.retries == 1
+
+    calls.clear()
+
+    def never(seed):
+        calls.append(seed)
+        return ("r", 0.1, SynthAttempt(audio_len=24000 * 6, sample_rate=24000, words=None, complete=False))
+
+    outcome = synthesize_with_guard(never, text, "aligned", seed=1)
+    assert len(calls) == 3 and outcome.degraded

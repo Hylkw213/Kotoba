@@ -40,5 +40,10 @@ services:
     volumes:
       - miopen_cache:/root/.cache/miopen
 
+  # The optional voice models (profile voice-models, ADR 0038).
+  engine-kitten: *gpu-engine
+  engine-zonos: *gpu-engine
+  engine-voxcpm: *gpu-engine
+
 volumes:
   miopen_cache:

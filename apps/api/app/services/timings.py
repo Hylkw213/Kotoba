@@ -23,7 +23,7 @@ from typing import Any, Literal
 
 from textpipe.normalize import NormalizedText, map_norm_to_src, normalize
 
-TimingSourceOut = Literal["native", "interpolated", "none"]
+TimingSourceOut = Literal["native", "aligned", "interpolated", "none"]
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +116,9 @@ def compute_words(
 ) -> tuple[list[dict[str, Any]], TimingSourceOut]:
     """Top-level entry point used by the scheduler after a `/synthesize`
     call: maps or interpolates word timings and reports which happened."""
-    if engine_timing_source != "native" or engine_words is None:
+    # "aligned" (Kitten, Zonos, VoxCPM2: timed by the engine's recognizer,
+    # engines/common/align.py) has the same shape as native timings.
+    if engine_timing_source not in ("native", "aligned") or engine_words is None:
         return interpolate_words(chunk_text, duration_s), "interpolated"
     # `normalized_text` was persisted at extraction time; if textpipe's
     # normalizer has changed since, the span map can't be trusted. That must
@@ -129,4 +131,4 @@ def compute_words(
         )
         return interpolate_words(chunk_text, duration_s), "interpolated"
     mapped = map_words_to_source(engine_words, chunk_text, chunk_normalized_text)
-    return mapped, "native"
+    return mapped, "aligned" if engine_timing_source == "aligned" else "native"

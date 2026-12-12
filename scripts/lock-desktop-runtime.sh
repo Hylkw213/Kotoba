@@ -9,7 +9,8 @@
 #                                               (NVIDIA; untested on hardware)
 #   apps/desktop/runtime/requirements-cpu-windows.txt  the Windows app's
 #                                               (ADR 0037), cpu index
-#   apps/desktop/runtime/requirements-nodeps.txt  kokoro, installed --no-deps
+#   apps/desktop/runtime/requirements-nodeps.txt  kokoro, kittenml, voxcpm,
+#                                               installed --no-deps
 #
 # All flavors resolve the same inputs (requirements.in, written here from
 # packages/textpipe/pyproject.toml, apps/api/pyproject.toml and the Kokoro
@@ -59,6 +60,31 @@ attrs
 soundfile
 en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl'
 
+# The other engines (ADR 0038). Their own packages go in
+# requirements-nodeps.txt (installed --no-deps): their declared deps pull in
+# training stacks, web UIs and, for kittenml, the GPL phonemizer, none of
+# which they need to synthesize. Listed here is what their synthesis code
+# actually imports, on top of Kokoro's list above:
+# - kitten (kittenml): onnxruntime, scipy, safetensors (misaki, num2words,
+#   transformers, soundfile as for Kokoro). espeak-ng runs as a program,
+#   like Kokoro's (engines/kitten/engine.py).
+# - zonos (trust_remote_code model): zyphra-textnorm (torch, transformers,
+#   safetensors).
+# - voxcpm: einops, librosa, regex, tqdm, pydantic. Not torchaudio (stubbed,
+#   see engines/voxcpm/engine.py) nor wetext/inflect (only its optional
+#   English/Chinese normalizer uses them, which Kotoba doesn't call).
+# - the word aligner (engines/common/align.py): faster-whisper.
+EXTRA_ENGINE_DEPS='onnxruntime
+scipy
+safetensors
+zyphra-textnorm==0.3.2
+einops
+librosa
+regex
+tqdm
+pydantic
+faster-whisper==1.2.1'
+
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -74,7 +100,8 @@ print("# api (apps/api/pyproject.toml); textpipe itself is installed from source
 print("\n".join(d for d in deps("apps/api/pyproject.toml") if d != "textpipe"))
 EOF
 { echo "# kokoro engine (engines/kokoro/Dockerfile)"; echo "$KOKORO_DEPS"; } >> "$work/requirements.in"
-echo "kokoro==0.9.4" > "$work/nodeps.in"
+{ echo "# kitten, zonos, voxcpm engines and the aligner"; echo "$EXTRA_ENGINE_DEPS"; } >> "$work/requirements.in"
+printf '%s\n' "kokoro==0.9.4" "kittenml==0.9.9" "voxcpm==2.0.3" > "$work/nodeps.in"
 
 compile() {  # compile IN OUT TORCH_BACKEND [PLATFORM]
     # Runs inside $work with relative names, so uv's "# via -r requirements.in"
@@ -96,7 +123,7 @@ echo "==> resolving cu130"
 compile requirements.in requirements-cuda.txt cu130
 echo "==> resolving cpu (windows)"
 compile requirements.in requirements-cpu-windows.txt cpu x86_64-pc-windows-msvc
-echo "==> resolving kokoro (no deps)"
+echo "==> resolving kokoro, kittenml, voxcpm (no deps)"
 [ "$UPGRADE" -eq 1 ] || cp "$OUT_DIR/requirements-nodeps.txt" "$work/" 2>/dev/null || true
 (cd "$work" && uv pip compile nodeps.in -o requirements-nodeps.txt --quiet --python-version 3.12 \
     --python-platform x86_64-manylinux_2_28 --generate-hashes --no-deps --no-header)

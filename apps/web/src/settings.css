@@ -763,3 +763,48 @@ button.voice-row-preview:hover { background: var(--bg-selected); color: var(--te
   align-items: flex-start;
   gap: 6px;
 }
+
+/* ---- Voice models (Settings > Voices, ADR 0038) ---- */
+.voice-models { display: flex; flex-direction: column; }
+.voice-model-row {
+  display: flex; gap: 16px; align-items: flex-start; justify-content: space-between;
+  padding: 12px 0; border-bottom: 1px solid var(--border);
+}
+.voice-model-row:last-of-type { border-bottom: none; }
+.voice-model-text { min-width: 0; flex: 1; }
+.voice-model-name { display: flex; align-items: baseline; gap: 10px; font-weight: 600; color: var(--text); }
+.voice-model-status { font-weight: 400; font-size: 12.5px; color: var(--text-muted); }
+.voice-model-status-ready { color: var(--accent); }
+.voice-model-status-error { color: var(--danger); }
+.voice-model-details { margin: 4px 0 0; font-size: 12.5px; color: var(--text-muted); }
+.voice-model-progress { margin-top: 8px; height: 4px; border-radius: 2px; background: var(--track); overflow: hidden; max-width: 22rem; }
+.voice-model-progress-fill { height: 100%; background: var(--accent); transition: width 0.4s ease; }
+.voice-model-error { margin: 6px 0 0; font-size: 12.5px; color: var(--danger); }
+.voice-model-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; align-items: center; flex-shrink: 0; }
+.voice-model-confirm { font-size: 12.5px; color: var(--text-muted); }
+
+/* ---- Prepare dialog (Library > Prepare) ---- */
+.prepare-dialog { width: 34rem; max-width: calc(100vw - 32px); display: flex; flex-direction: column; gap: 12px; }
+.prepare-summary { margin: 0; font-size: 13px; color: var(--text-muted); }
+.prepare-models { display: flex; flex-direction: column; gap: 6px; }
+.prepare-model {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px;
+}
+.prepare-model.selected { border-color: var(--accent); background: var(--bg-selected); }
+.prepare-model.unavailable { opacity: 0.55; }
+.prepare-model-main { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; flex: 1; min-width: 0; }
+.prepare-model.unavailable .prepare-model-main { cursor: default; }
+.prepare-model-main input { margin-top: 3px; accent-color: var(--accent); }
+.prepare-model-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.prepare-model-name { font-weight: 600; color: var(--text); display: flex; gap: 8px; align-items: baseline; }
+.prepare-model-tag { font-weight: 400; font-size: 11.5px; color: var(--text-muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; }
+.prepare-model-desc { font-size: 12.5px; color: var(--text-muted); }
+.prepare-model-state { font-size: 12.5px; color: var(--text-muted); flex-shrink: 0; }
+.prepare-voice { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text); }
+.prepare-voice select {
+  flex: 1; min-height: 32px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--bg); color: var(--text); padding: 0 8px; font: inherit;
+}
+.prepare-note { margin: 0; font-size: 12.5px; color: var(--text-muted); }
+.prepare-dialog .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }

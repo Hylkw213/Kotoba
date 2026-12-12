@@ -34,6 +34,7 @@ import type {
   SynthesisProgress,
   FailedPart,
   LogsLocation,
+  VoiceModel,
 } from "./types";
 import type { ExportListItem, ResumedFrom } from "./exports";
 
@@ -411,6 +412,26 @@ export function updateSettings(update: SettingsUpdate): Promise<Settings> {
     headers: { "content-type": "application/json" },
     body: JSON.stringify(update),
   });
+}
+
+// ---- Voice models (ADR 0038) ----
+
+export function listModels(): Promise<VoiceModel[]> {
+  return request<VoiceModel[]>("/api/models");
+}
+
+/** Turns a voice model on (downloading it the first time) or off. */
+export function setModelEnabled(id: string, enabled: boolean): Promise<VoiceModel[]> {
+  return request<VoiceModel[]>(`/api/models/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ enabled }),
+  });
+}
+
+/** Turns a voice model off and deletes its download. */
+export function removeModelDownload(id: string): Promise<VoiceModel[]> {
+  return request<VoiceModel[]>(`/api/models/${encodeURIComponent(id)}/download`, { method: "DELETE" });
 }
 
 // ---- Library folder auto-import ("sync") ----

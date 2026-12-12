@@ -1,6 +1,15 @@
 # Engine catalog. Live availability/status is layered on top of this at
 # request time by app/routers/engines.py (GET /health + /info on each URL).
 # Hostnames match the service names in docker-compose.yml.
+#
+# Kokoro is always on. The others are voice models the user turns on in
+# Settings (ADR 0038): turning one on downloads it (`weights`, `download_mb`
+# per device) and the desktop app starts its engine; `gpu_only` ones are
+# not offered at all on a computer without a graphics card. `speed` is the
+# first guess of how many times faster than real time it prepares audio on
+# a GPU / on the CPU (measured 2026-12-12 on an RX 7900 XT / 4 CPU cores,
+# word timing included), until this computer has measured its own
+# (app/services/engine_speed.py).
 engines:
   - id: kokoro
     display_name: Kokoro
@@ -9,3 +18,54 @@ engines:
     # but nothing deploys a pool any more -- see ADR 11.
     coresident: true
     default_voice: af_heart
+    description: Fast and clear. English, Spanish, French, Italian, Portuguese and Hindi.
+    license: Apache-2.0
+    languages: [en-US, en-GB, es, fr, hi, it, pt-BR]
+    download_mb: {gpu: 330, cpu: 330}
+    speed: {gpu: 30, cpu: 5}
+    weights:
+      - {repo: hexgrad/Kokoro-82M, revision: f3ff3571791e39611d31c381e3a41a3af07b4987}
+
+  - id: kitten
+    display_name: Kitten TTS
+    url: http://engine-kitten:8102
+    coresident: true
+    default_voice: en_grace
+    optional: true
+    description: As small and fast as Kokoro, in 15 languages, Dutch and German among them.
+    license: Apache-2.0
+    languages: [en-US, da, de, es, fi, fr, hi, it, ko, nl, pt, ru, sv, sw, tr]
+    download_mb: {gpu: 545, cpu: 300}
+    speed: {gpu: 18, cpu: 4}
+    weights:
+      - {repo: KittenML/kitten-tts-2-mini, revision: 8e89ae2a718ee4bb893c67d67657e520e6112faf}
+
+  - id: zonos
+    display_name: Zonos 3
+    url: http://engine-zonos:8103
+    coresident: true
+    default_voice: en-US_Savannah
+    optional: true
+    description: More expressive, in 20 languages. Slower; best with a graphics card.
+    license: Apache-2.0
+    languages: [en-US, en-GB, cs, da, de, es, fi, fr, hi, it, ko, nl, "no", pl, pt-BR, ro, ru, sv, tr, uk]
+    download_mb: {gpu: 2545, cpu: 2545}
+    speed: {gpu: 4, cpu: 1.5}
+    weights:
+      - {repo: Zyphra/ZONOS3-Mini-hf, revision: e39d30df560125d9c434acd5cb0e83e4c2d64e0d}
+
+  - id: voxcpm
+    display_name: VoxCPM2
+    url: http://engine-voxcpm:8104
+    coresident: true
+    default_voice: en-US_narrator_f
+    optional: true
+    gpu_only: true
+    description: The most natural voices, in 16 languages. Needs a graphics card with 8 GB free.
+    license: Apache-2.0
+    languages: [en-US, en-GB, da, de, es, fi, fr, it, ko, nl, "no", pl, pt, ru, sv, tr]
+    download_mb: {gpu: 5110}
+    speed: {gpu: 1.2}
+    expected_vram_mb: 7800
+    weights:
+      - {repo: openbmb/VoxCPM2, revision: 7936080b41163874f38610f46f438e2c0757f9fd}
