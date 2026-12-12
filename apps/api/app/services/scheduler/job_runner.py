@@ -302,6 +302,7 @@ class JobRunner:
                 engine_words=[w.model_dump() for w in synth.words] if synth.words else None,
                 engine_timing_source=synth.timing_source,
                 duration_s=synth.duration_s,
+                language=chunk.get("language"),
             )
             if not audio_store.has_speakable_text(chunk["normalized_text"]):
                 words = []  # no words to highlight in a silent clip

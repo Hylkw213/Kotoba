@@ -775,6 +775,7 @@ async def _synthesize_at_native_speed(
             engine_words=[w.model_dump() for w in synth.words] if synth.words else None,
             engine_timing_source=synth.timing_source,
             duration_s=synth.duration_s,
+            language=chunk.get("language"),
         )
         if silent:
             words = []

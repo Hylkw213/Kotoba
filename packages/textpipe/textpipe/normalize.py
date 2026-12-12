@@ -12,6 +12,12 @@ numbers, an abbreviation dictionary (``Dr.``, ``Mr.``, ``e.g.``, ...),
 regnal Roman numerals (``Henry VIII`` -> "Henry the Eighth", ``World War II``
 -> "World War Two"), em/en dashes -> ``", "``, and stray markdown residue (``*_#``).
 
+Numbers, money, times, years, the abbreviations and Roman numerals are
+spelled out in English, so they are rewritten only for English text (or
+text of unknown language): ``normalize(text, language)`` leaves them as
+written for any other language, and the voice model reads them in that
+language. URLs, dashes and markdown residue are handled for every language.
+
 ``normalize(text) -> NormalizedText`` returns the normalized text plus a
 list of ``(norm_start, norm_end, src_start, src_end)`` spans that fully
 tile *both* sides: concatenating ``text[src_start:src_end]`` for every
@@ -411,7 +417,19 @@ def fix_dashes(text: str) -> str:
     return _LDASH_RE.sub("-", text)
 
 
-def normalize(text: str) -> NormalizedText:
+# Rules that write English words; skipped for other languages.
+_ENGLISH_ONLY = frozenset(
+    {"currency", "percent", "ordinal", "decade", "year", "oldyear", "fraction", "time", "number", "abbr", "regnal", "rdash"}
+)
+
+
+def is_english(language: str | None) -> bool:
+    """Whether text in `language` gets the English rules (unknown counts as
+    English, as before languages were detected)."""
+    return not language or language.split("-")[0].lower() == "en"
+
+
+def normalize(text: str, language: str | None = None) -> NormalizedText:
     # Same-length rewrite: the regex below runs on the original `text` (so
     # match offsets are untouched) while passthrough gaps are copied from
     # the fixed copy.
@@ -420,7 +438,10 @@ def normalize(text: str) -> NormalizedText:
     norm_parts: list[str] = []
     norm_pos = 0
     src_pos = 0
+    english = is_english(language)
     for m in _COMBINED_RE.finditer(text):
+        if not english and m.lastgroup in _ENGLISH_ONLY:
+            continue  # left as written: copied with the next gap
         if m.start() > src_pos:
             gap = fixed[src_pos : m.start()]
             spans.append((norm_pos, norm_pos + len(gap), src_pos, m.start()))

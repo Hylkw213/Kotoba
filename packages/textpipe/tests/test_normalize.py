@@ -546,3 +546,15 @@ def test_dash_spans_tile():
 def test_fix_dashes_idempotent():
     assert fix_dashes("Sykes–Picot, a – b, c—") == "Sykes-Picot, a – b, c—"
     assert fix_dashes(fix_dashes("A–B")) == "A-B"
+
+
+def test_numbers_are_spelled_out_in_english_only():
+    from textpipe.normalize import normalize as norm
+
+    src = "Om 7:45 vertrok Hendrik VIII met 23 reizigers, 1914–1918, Dr. Jansen — 15% duurder."
+    nl = norm(src, "nl")
+    assert nl.text == "Om 7:45 vertrok Hendrik VIII met 23 reizigers, 1914–1918, Dr. Jansen ,  15% duurder."
+    assert "".join(nl.text[a:b] for a, b, _, _ in nl.spans) == nl.text
+    assert "".join(src[c:d] for _, _, c, d in nl.spans) == src
+    assert "twenty-three" in norm(src, "en-GB").text
+    assert "twenty-three" in norm(src).text  # unknown language: English, as before

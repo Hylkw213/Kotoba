@@ -20,6 +20,11 @@ version is also its GitHub release notes (`scripts/release.sh`).
 - **Dutch, German and more**: books in a language Kokoro doesn't speak
   switch to a voice model that does, if you have one turned on. The player
   tells you which one to turn on otherwise.
+- **Numbers in other languages**: in a book that isn't in English, numbers,
+  years, times and amounts are read in the book's language. Before, they
+  were spelled out in English ("Om seven forty-five vertrok..."). Books you
+  already added are fixed on the next start, and only the parts that change
+  are prepared again.
 - The highlighting follows the voice for the new models too: a small speech
   recognizer times each word, and also catches a sentence the model cut
   short, which is then made again.
