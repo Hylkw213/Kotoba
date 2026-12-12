@@ -21,6 +21,10 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    // One jsdom per worker thread instead of one per test file (each file
+    // still gets its own VM context): setting up jsdom 96 times was ~70% of
+    // the run.
+    pool: "vmThreads",
     globals: true,
   },
 });
