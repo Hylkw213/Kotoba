@@ -34,6 +34,7 @@ from app.services import shutdown as shutdown_state
 from app.services import voice_models
 from app.services import export as export_service
 from app.services.engine_scaler import EngineScaler
+from app.services.host_load import HostLoad
 from app.services.engine_speed import EngineSpeed
 from app.services.engines import EngineManager
 from app.services.voice_models import VoiceModels
@@ -174,7 +175,9 @@ async def lifespan(app: FastAPI):
     app.state.scheduler = Scheduler(app.state.db, app.state.bus, app.state.engines)
     await app.state.scheduler.start()
     # Automatic engine pool size (the desktop acts on it; see the module).
-    app.state.scaler = EngineScaler(app.state.engines, app.state.scheduler, app.state.db, app.state.bus)
+    app.state.scaler = EngineScaler(
+        app.state.engines, app.state.scheduler, app.state.db, app.state.bus, host_load=HostLoad()
+    )
     app.state.scaler.start()
     # A3.4: a queued document that finishes generating on its own leaves
     # the generation queue on its own too -- see `services/generation.py::

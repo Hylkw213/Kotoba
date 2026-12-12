@@ -969,8 +969,11 @@ export interface EnginePool {
   reserve_mb: number;
   /** False on the CPU, while downloads are paused, or without VRAM info. */
   auto_available: boolean;
-  /** available | cpu | no_vram_info | downloads_paused | low_vram | limit */
+  /** available | cpu | no_vram_info | downloads_paused | busy | low_vram | limit */
   reason?: string;
+  /** With reason `busy`: the other program using the graphics card (its
+   * process name, e.g. "eu4"); the pool stays at one engine meanwhile. */
+  busy_with?: string | null;
   /** Pool size that has held before with other apps using about as much
    * video memory as now (`pool_history.py`); growth to it is fast. */
   learned?: number | null;

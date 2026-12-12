@@ -17,7 +17,11 @@ waiting book the scaler stays on its last engine and shrinks it to 1.
 Algorithm (`next_desired`, pure, unit-tested):
 
 - Not eligible -> 1. Eligible = a GPU with readable VRAM, downloads not
-  paused, and the engines not on the CPU.
+  paused, the engines not on the CPU, and no other program busy on the
+  graphics card (`host_load.py`: a game, a video editor). The pool frees
+  the card for it: held at one engine (reason `busy`) once two samples in
+  a row (`HOST_SAMPLE_S` apart) show other programs over `HOST_GPU_BUSY`
+  of its time, until `HOST_QUIET_S` without that.
 - `want` = `cap` while a queued book (background synthesis, not playing,
   not stuck on failed parts) is waiting, else 1. The pool prepares one book
   at a time with every engine on it (ADR 36): one Kokoro process runs
@@ -71,6 +75,7 @@ import aiosqlite
 
 from app.config import get_data_dir
 from app.services.engines import MAX_POOL_SIZE, EngineManager
+from app.services.host_load import HostLoad
 from app.services.pool_history import FILE_NAME, SAMPLE_EVERY_S, PoolHistory
 from app.services.events import GLOBAL_TOPIC, EventBus
 
@@ -85,6 +90,9 @@ BASE_COOLDOWN_S = 300.0
 MAX_COOLDOWN_S = 1800.0
 FLAP_WINDOW_S = 600.0
 STABLE_RESET_S = 1800.0
+HOST_SAMPLE_S = 10.0
+HOST_GPU_BUSY = 0.03  # a desktop compositor sits near 1%; EU4 measured 4-10%
+HOST_QUIET_S = 90.0
 
 
 def next_desired(
@@ -151,6 +159,7 @@ class EngineScaler:
         up_margin: float = DEFAULT_UP_MARGIN,
         clock=time.monotonic,
         history: PoolHistory | None = None,
+        host_load: HostLoad | None = None,
     ) -> None:
         self.engines = engines
         self.scheduler = scheduler
@@ -185,6 +194,13 @@ class EngineScaler:
         self._task: asyncio.Task | None = None
         self._wake = asyncio.Event()
         self._last_published: tuple | None = None
+        # Other programs on the graphics card (see the module docstring);
+        # None = not watched (tests, and anywhere /proc isn't there).
+        self._host = host_load if host_load is not None and host_load.available else None
+        self._host_next_at = 0.0
+        self._host_busy_streak = 0
+        self._host_quiet_since: float | None = None
+        self._busy_with: str | None = None  # set while the pool is held for it
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -308,6 +324,40 @@ class EngineScaler:
             self.history.record(desired, others)
             self._stable_since = now
 
+    async def _watch_host(self, now: float) -> None:
+        """Updates `_busy_with` from a `HOST_SAMPLE_S`-spaced sample."""
+        if self._host is None or now < self._host_next_at:
+            return
+        self._host_next_at = now + HOST_SAMPLE_S
+        try:
+            load = await asyncio.to_thread(self._host.sample)
+        except Exception:
+            logger.exception("engine pool: reading other programs' load failed")
+            return
+        if load is None:
+            return
+        if load.gpu_share >= HOST_GPU_BUSY:
+            self._host_busy_streak += 1
+            self._host_quiet_since = None
+            if self._busy_with is None and self._host_busy_streak >= 2:
+                self._busy_with = load.top or "another program"
+                logger.info(
+                    "engine pool: %s is using the graphics card (%.0f%%), holding at 1 engine",
+                    self._busy_with, load.gpu_share * 100,
+                )
+            elif self._busy_with is not None and load.top:
+                self._busy_with = load.top
+            return
+        self._host_busy_streak = 0
+        if self._busy_with is None:
+            return
+        if self._host_quiet_since is None:
+            self._host_quiet_since = now
+        elif now - self._host_quiet_since >= HOST_QUIET_S:
+            logger.info("engine pool: the graphics card is free again")
+            self._busy_with = None
+            self._host_quiet_since = None
+
     def _eligibility(self) -> tuple[bool, str]:
         eng = self.engines
         if eng._all_cpu():
@@ -316,6 +366,8 @@ class EngineScaler:
             return False, "downloads_paused"
         if not eng._vram_available or eng._vram_last_usage is None:
             return False, "no_vram_info"
+        if self._busy_with is not None:
+            return False, "busy"
         return True, "available"
 
     async def _read_limit(self) -> int | None:
@@ -375,6 +427,7 @@ class EngineScaler:
             self._switch_engine(target)
         pool = self._pool()
         running = len(pool)
+        await self._watch_host(self._clock())
         self._note_fresh()
         if self.desired is None:
             self.desired = running
@@ -445,13 +498,14 @@ class EngineScaler:
             "auto_available": eligible,
             "reason": self._reason,
             "learned": self._learned,
+            "busy_with": self._busy_with,
             "sockets": [i.uds for i in pool if i.uds],
         }
 
     async def publish(self, force: bool = False) -> None:
         snap = self.snapshot()
         key = (snap["engine_id"], snap["desired"], snap["running"], snap["limit"], snap["auto_available"], snap["reason"],
-               round((snap["per_engine_mb"] or 0) / 100))
+               snap["busy_with"], round((snap["per_engine_mb"] or 0) / 100))
         if not force and key == self._last_published:
             return
         self._last_published = key

@@ -180,6 +180,9 @@ function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir
         ...(token ? { KOTOBA_API_TOKEN: token } : {}),
         // The scheme handler proxies with `Host: kotoba`.
         KOTOBA_ALLOWED_HOSTS: UPSTREAM_HOST,
+        // The api's engine pool tells Kotoba's own processes (this app's
+        // descendants) from other programs on the graphics card (host_load.py).
+        KOTOBA_DESKTOP_PID: String(process.pid),
         // The pool starts as this one socket; the scaler adds/removes more.
         // On Windows (TCP) the api just gets the engine's URL below.
         ...(isTcp(engineSock) ? {} : { ENGINE_UDS: engineSock, ENGINE_UDS_KOKORO: engineSock }),

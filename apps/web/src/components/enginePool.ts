@@ -17,11 +17,17 @@ export function engines(n: number): string {
   return n === 1 ? "1 engine" : `${n} engines`;
 }
 
+/** The program the pool is making room for ("another program" unnamed). */
+export function busyName(pool: EnginePool): string {
+  return pool.busy_with || "another program";
+}
+
 /** The live status line under "Engines per book". */
 export function poolStatusLine(pool: EnginePool | null): string {
   if (!pool) return "";
   if (!pool.auto_available) {
     if (pool.reason === "cpu") return "1 engine on this computer";
+    if (pool.reason === "busy") return `1 engine while ${busyName(pool)} uses the graphics card`;
     return "1 engine";
   }
   if (pool.running > 1) {

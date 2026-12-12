@@ -99,7 +99,7 @@ class FakeSched:
         return "p" if self.playing else None
 
 
-async def _scaler(tmp_path, *, queued, usage, device="cuda", playing=False, limit=None, sockets=1):
+async def _scaler(tmp_path, *, queued, usage, device="cuda", playing=False, limit=None, sockets=1, host_load=None):
     db = await open_db(tmp_path / "s.sqlite")
     if limit is not None:
         await db.execute("UPDATE settings SET parallel_prepare = ?", (limit,))
@@ -112,7 +112,9 @@ async def _scaler(tmp_path, *, queued, usage, device="cuda", playing=False, limi
     mgr = EngineManager(EventBus(), [cfg], transport=make_transport([eng]), vram_reader=FakeVramReader(usage))
     mgr.vram_reserve_mb = 4096
     clock = {"t": 0.0}
-    scaler = EngineScaler(mgr, FakeSched(queued, playing), db, mgr.bus, up_hold_s=20.0, clock=lambda: clock["t"])
+    scaler = EngineScaler(
+        mgr, FakeSched(queued, playing), db, mgr.bus, up_hold_s=20.0, clock=lambda: clock["t"], host_load=host_load
+    )
     return db, mgr, scaler, clock
 
 
@@ -615,6 +617,64 @@ async def test_tick_follows_the_engine_of_the_first_waiting_book_and_caps_it_by_
         await scaler.tick()
         snap = scaler.snapshot()
         assert snap["engine_id"] == "kokoro" and snap["limit"] == 24 and snap["desired"] == 1
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+class FakeHost:
+    available = True
+
+    def __init__(self):
+        self.gpu = 0.0
+
+    def sample(self):
+        from app.services.host_load import Load
+
+        return Load(cpu_cores=0.5, gpu_share=self.gpu, top="eu4" if self.gpu else None)
+
+
+async def test_a_game_on_the_graphics_card_holds_the_pool_at_one_engine_until_it_stops(tmp_path):
+    """Kotoba kept the GPU at 98% with three Zonos engines while EU4 ran and
+    the game crawled. Two busy samples in a row hold the pool at 1 (reason
+    `busy`, with the program's name); 90 s without one lets it grow again.
+    A single spike holds nothing."""
+    from app.services import engine_scaler as es
+
+    host = FakeHost()
+    db, mgr, scaler, clock = await _scaler(
+        tmp_path, queued=6, usage=VramUsage(used_mb=2000, total_mb=16000), sockets=3, limit=3, host_load=host
+    )
+    try:
+        await mgr.set_pool_sockets("kokoro", ["/r/engine.sock", "/r/engine-2.sock", "/r/engine-3.sock"])
+        scaler.desired = 3
+
+        async def at(t):
+            clock["t"] = t
+            await scaler.tick()
+
+        await at(0.0)  # baseline sample
+        host.gpu = 0.20
+        await at(es.HOST_SAMPLE_S)  # one spike: nothing yet
+        assert scaler.desired == 3
+        host.gpu = 0.0
+        await at(2 * es.HOST_SAMPLE_S)
+        host.gpu = 0.08
+        await at(3 * es.HOST_SAMPLE_S)
+        assert scaler.desired == 3
+        await at(4 * es.HOST_SAMPLE_S)  # second busy sample in a row
+        snap = scaler.snapshot()
+        assert scaler.desired == 1
+        assert snap["reason"] == "busy" and snap["busy_with"] == "eu4" and not snap["auto_available"]
+
+        host.gpu = 0.0  # the game closed
+        t = 5 * es.HOST_SAMPLE_S
+        await at(t)
+        await at(t + es.HOST_QUIET_S - 1)
+        assert scaler.snapshot()["reason"] == "busy", "not free again before HOST_QUIET_S"
+        await at(t + es.HOST_QUIET_S + es.HOST_SAMPLE_S)
+        snap = scaler.snapshot()
+        assert snap["reason"] == "available" and snap["busy_with"] is None
     finally:
         await mgr.stop()
         await db.close()
