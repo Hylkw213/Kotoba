@@ -1,14 +1,16 @@
 /** "Storage" (sidebar > Library): which books have audio on this
  * computer and how much of each, so it's clear what is ready to listen to
- * and what isn't. Three sections:
+ * and what isn't. Laid out like a system storage page: the total, a bar
+ * split by kind, then one table of books sorted by size (what takes the
+ * space first), filtered by kind:
  *
  * - Ready: every part prepared with some voice.
  * - Partly prepared: prepared in part (in the queue, or stopped).
- * - Made while listening: a few parts from playing the book; this audio
- *   expires (Settings > Storage), prepared books don't.
+ * - From listening: a few parts from playing the book; this audio expires
+ *   (Settings > Storage), prepared books don't.
  *
  * Each row names the voice (and voice model) the audio was made with, its
- * size, and offers "Delete audio". Data: `GET /api/storage/audio`, refreshed
+ * status and size, and can delete the audio (asks inline first). Data: `GET /api/storage/audio`, refreshed
  * on `storage.changed` / `generation.queue` and every 30 s while books are
  * being prepared. Settings > Storage keeps its compact list. */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -16,7 +18,8 @@ import * as api from "../api/client";
 import { globalEventsUrl, subscribeToEvents } from "../api/sse";
 import type { Document, Engine, StorageAudio, StorageDoc, StorageVoice } from "../api/types";
 import { useReaderStore } from "../store/reader";
-import { Row, SectionHeader } from "./QueueTab";
+import { CoverThumb } from "./CoverThumb";
+import { IconNavTrash } from "./icons";
 import { expiryLabel, formatBytes } from "./StorageAudioList";
 
 const REFRESH_MS = 30_000;
@@ -72,6 +75,7 @@ export function OnDiskTab({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null);
+  const [filter, setFilter] = useState<DiskGroup | null>(null);
   const documents = useReaderStore((s) => s.documents);
   const engines = useReaderStore((s) => s.engines);
   const queueItems = useReaderStore((s) => s.generation?.items);
@@ -138,77 +142,102 @@ export function OnDiskTab({
     }
   }
 
-  const ready = books.filter((b) => b.group === "ready");
-  const partial = books.filter((b) => b.group === "partial");
-  const listening = books.filter((b) => b.group === "listening");
+  const groups: { id: DiskGroup; label: string; tone: string }[] = [
+    { id: "ready", label: "Ready", tone: "ready" },
+    { id: "partial", label: "Partly prepared", tone: "partial" },
+    { id: "listening", label: "From listening", tone: "listening" },
+  ];
+  const totals = groups.map((g) => {
+    const list = books.filter((b) => b.group === g.id);
+    return { ...g, count: list.length, bytes: list.reduce((n, b) => n + b.doc.audio_bytes, 0) };
+  });
+  const barTotal = totals.reduce((n, t) => n + t.bytes, 0);
   const withAudio = new Set(books.map((b) => b.doc.doc_id));
   const notPrepared = documents.filter((d) => !d.deleted_at && !withAudio.has(d.id)).length;
   const keep = data?.keep_synthesized_audio ?? false;
+  // A filter whose group emptied (its last book deleted) falls back to All.
+  const active = filter && totals.some((t) => t.id === filter && t.count > 0) ? filter : null;
+  const shown = books
+    .filter((b) => !active || b.group === active)
+    .sort((a, b) => b.doc.audio_bytes - a.doc.audio_bytes || a.doc.title.localeCompare(b.doc.title));
+  const hint =
+    active === "ready"
+      ? "These play without waiting, also offline."
+      : active === "listening" && !keep && data
+        ? `Audio made while you listen is removed ${data.audio_retention_days} days after you last play the book.`
+        : null;
+
+  function status(b: DiskBook) {
+    const pct = Math.floor(b.fraction * 100);
+    if (b.group === "ready") return <span className="disk-status">Ready</span>;
+    if (b.group === "partial")
+      return (
+        <span className="disk-status">
+          <span className="disk-bar" aria-hidden="true">
+            <span className="disk-bar-fill" style={{ width: `${pct}%` }} />
+          </span>
+          {pct}%{queuedIds.has(b.doc.doc_id) ? " · queued" : ""}
+        </span>
+      );
+    return <span className="disk-status">{expiryLabel(b.doc, keep) || "From listening"}</span>;
+  }
 
   function row(b: DiskBook) {
     const doc = byId.get(b.doc.doc_id);
-    const author = doc?.author ?? "";
-    const pct = Math.floor(b.fraction * 100);
-    const voices = b.doc.voices.length > 1 ? ` (+${b.doc.voices.length - 1} other ${b.doc.voices.length === 2 ? "voice" : "voices"})` : "";
-    const status =
-      b.group === "ready"
-        ? null // the section heading already says it
-        : b.group === "partial"
-          ? `${pct}% prepared${queuedIds.has(b.doc.doc_id) ? " · in the queue" : ""}`
-          : [`${pct}% made while listening`, expiryLabel(b.doc, keep)].filter(Boolean).join(" · ");
-    const meta = [author, b.main ? voiceLabel(b.main, engines) + voices : null, status].filter(Boolean).join(" · ");
+    const others = b.doc.voices.length - 1;
+    const voice = b.main ? voiceLabel(b.main, engines) + (others > 0 ? ` +${others}` : "") : "";
     const confirming = confirmId === b.doc.doc_id;
+    const error = rowError?.id === b.doc.doc_id ? rowError.message : null;
     return (
-      <Row
+      <li
         key={b.doc.doc_id}
-        docId={b.doc.doc_id}
-        title={b.doc.title}
-        meta={meta}
-        hasCover={doc?.has_cover ?? false}
-        current={b.doc.doc_id === currentDocId}
-        onOpen={() => onSelect(b.doc.doc_id)}
-        error={rowError?.id === b.doc.doc_id ? rowError.message : null}
-        trailing={
-          <span className="disk-trailing">
-            {b.group !== "ready" && (
-              <span className="disk-bar" aria-hidden="true">
-                <span className="disk-bar-fill" style={{ width: `${pct}%` }} />
-              </span>
-            )}
-            <span className="disk-size">{formatBytes(b.doc.audio_bytes)}</span>
-            {confirming ? (
-              <span className="disk-confirm" role="group" aria-label={`Delete audio for ${b.doc.title}`}>
-                <button type="button" className="dl-link disk-danger" onClick={() => void deleteAudio(b.doc.doc_id)}>
-                  Delete
-                </button>
-                <button type="button" className="dl-link" onClick={() => setConfirmId(null)}>
-                  Cancel
-                </button>
-              </span>
-            ) : (
-              <button
-                type="button"
-                className="dl-link disk-delete"
-                aria-label={`Delete audio for ${b.doc.title}`}
-                onClick={() => setConfirmId(b.doc.doc_id)}
-              >
-                Delete audio
-              </button>
-            )}
+        className={`disk-row${b.doc.doc_id === currentDocId ? " active" : ""}${confirming ? " confirming" : ""}`}
+        data-doc-id={b.doc.doc_id}
+        data-group={b.group}
+      >
+        <span className="disk-cover" aria-hidden="true">
+          <CoverThumb docId={b.doc.doc_id} src={api.docCoverUrl(b.doc.doc_id)} hasCover={doc?.has_cover ?? false} />
+        </span>
+        <span className="disk-book">
+          <button type="button" className="disk-title" title={b.doc.title} onClick={() => onSelect(b.doc.doc_id)}>
+            {b.doc.title}
+          </button>
+          {error ? (
+            <span className="disk-error" role="alert">
+              {error}
+            </span>
+          ) : (
+            doc?.author && <span className="disk-author">{doc.author}</span>
+          )}
+        </span>
+        <span className="disk-voice" title={voice}>
+          {voice}
+        </span>
+        {status(b)}
+        <span className="disk-size">{formatBytes(b.doc.audio_bytes)}</span>
+        <span className="disk-action">
+          <button
+            type="button"
+            className="disk-delete"
+            aria-label={`Delete audio for ${b.doc.title}`}
+            title="Delete audio"
+            onClick={() => setConfirmId(b.doc.doc_id)}
+          >
+            <IconNavTrash />
+          </button>
+        </span>
+        {confirming && (
+          <span className="disk-confirm" role="group" aria-label={`Delete audio for ${b.doc.title}`}>
+            Delete {formatBytes(b.doc.audio_bytes)} of audio?
+            <button type="button" className="disk-confirm-delete" onClick={() => void deleteAudio(b.doc.doc_id)}>
+              Delete
+            </button>
+            <button type="button" className="disk-confirm-cancel" onClick={() => setConfirmId(null)}>
+              Cancel
+            </button>
           </span>
-        }
-      />
-    );
-  }
-
-  function section(title: string, list: DiskBook[], hint?: string) {
-    if (list.length === 0) return null;
-    return (
-      <section className="dl-section" aria-label={title}>
-        <SectionHeader title={title} count={list.length} />
-        {hint && <p className="disk-hint">{hint}</p>}
-        <ul className="dl-list">{list.map(row)}</ul>
-      </section>
+        )}
+      </li>
     );
   }
 
@@ -220,31 +249,69 @@ export function OnDiskTab({
           <p className="settings-loading">{loadError ?? "Loading…"}</p>
         ) : (
           <>
-            <div className="disk-summary" role="status">
-              <span className="disk-summary-total">{formatBytes(data.total_bytes)}</span> of audio on this computer
-              <span className="disk-summary-counts">
-                {[
-                  `${ready.length} ready`,
-                  partial.length > 0 ? `${partial.length} partly prepared` : null,
-                  listening.length > 0 ? `${listening.length} from listening` : null,
-                  `${notPrepared} not prepared`,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </span>
-            </div>
+            <section className="disk-usage" aria-label="Audio on this computer">
+              <p className="disk-usage-total">
+                <span className="disk-usage-bytes">{formatBytes(data.total_bytes)}</span> of audio on this computer
+              </p>
+              {barTotal > 0 && (
+                <div className="disk-usage-bar" aria-hidden="true">
+                  {totals
+                    .filter((t) => t.bytes > 0)
+                    .map((t) => (
+                      <span key={t.id} className={`disk-seg ${t.tone}`} style={{ flexGrow: t.bytes }} />
+                    ))}
+                </div>
+              )}
+              <ul className="disk-legend">
+                {totals
+                  .filter((t) => t.count > 0)
+                  .map((t) => (
+                    <li key={t.id}>
+                      <span className={`disk-swatch ${t.tone}`} aria-hidden="true" />
+                      {t.label} <span className="disk-legend-value">{formatBytes(t.bytes)}</span>
+                    </li>
+                  ))}
+                <li className="disk-legend-none">
+                  {notPrepared} {notPrepared === 1 ? "book" : "books"} not prepared
+                </li>
+              </ul>
+            </section>
             {loadError && (
               <div className="settings-error" role="alert">
                 {loadError}
               </div>
             )}
-            {books.length === 0 && <p className="disk-hint">No book has audio on this computer yet.</p>}
-            {section("Ready", ready, "These play without waiting, also offline.")}
-            {section("Partly prepared", partial)}
-            {section(
-              "Made while listening",
-              listening,
-              keep ? undefined : `Audio made while you listen is removed ${data.audio_retention_days} days after you last play the book.`,
+            {books.length === 0 ? (
+              <p className="disk-hint">No book has audio on this computer yet.</p>
+            ) : (
+              <>
+                <div className="collection-chips disk-filter" role="group" aria-label="Show">
+                  {[{ id: null, label: "All", count: books.length }, ...totals.filter((t) => t.count > 0)].map((t) => (
+                    <button
+                      key={t.id ?? "all"}
+                      type="button"
+                      className={`collection-chip${active === t.id ? " active" : ""}`}
+                      aria-pressed={active === t.id}
+                      onClick={() => setFilter(t.id)}
+                    >
+                      {t.label}
+                      <span className="collection-chip-count">{t.count}</span>
+                    </button>
+                  ))}
+                </div>
+                {hint && <p className="disk-hint">{hint}</p>}
+                <div className="disk-table">
+                  <div className="disk-head" aria-hidden="true">
+                    <span className="disk-head-book">Book</span>
+                    <span>Voice</span>
+                    <span>Status</span>
+                    <span className="disk-head-size">Size</span>
+                  </div>
+                  <ul className="disk-list" aria-label={active ? totals.find((t) => t.id === active)!.label : "All"}>
+                    {shown.map(row)}
+                  </ul>
+                </div>
+              </>
             )}
           </>
         )}

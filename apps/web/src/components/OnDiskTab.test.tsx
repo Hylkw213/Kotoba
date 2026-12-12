@@ -84,17 +84,38 @@ describe("OnDiskTab", () => {
     expect(voiceLabel({ ...b.main!, engine_id: "gone" }, [kokoro])).toBe("gone · af_heart");
   });
 
-  it("shows totals, sections, and deletes audio after confirming", async () => {
+  it("shows the usage, a table sorted by size with a filter, and deletes audio after confirming", async () => {
     api.getStorageAudio.mockResolvedValue({
       total_bytes: 3_000_000, keep_synthesized_audio: false, audio_retention_days: 7,
-      docs: [sdoc("a", 10, 10), sdoc("b", 4, 10), sdoc("c", 2, 10)],
+      docs: [
+        sdoc("a", 10, 10),
+        sdoc("b", 4, 10, { audio_bytes: 3_000_000 }),
+        sdoc("c", 2, 10, { audio_bytes: 2_000_000 }),
+      ],
     } satisfies StorageAudio);
     await act(async () => root.render(<OnDiskTab header={() => null} currentDocId={null} onSelect={() => {}} />));
-    const text = container.textContent ?? "";
-    expect(text).toContain("1 ready · 1 partly prepared · 1 from listening · 1 not prepared");
-    expect(container.querySelector('[aria-label="Ready"]')!.textContent).toContain("Ann · Kokoro · Heart");
-    expect(container.querySelector('[aria-label="Partly prepared"]')!.textContent).toContain("40% prepared · in the queue");
-    expect(container.querySelector('[aria-label="Made while listening"]')!.textContent).toContain("20% made while listening");
+    const legend = container.querySelector(".disk-legend")!.textContent ?? "";
+    expect(legend).toContain("Ready");
+    expect(legend).toContain("Partly prepared");
+    expect(legend).toContain("From listening");
+    expect(legend).toContain("1 book not prepared");
+    // Biggest first.
+    const ids = () => [...container.querySelectorAll(".disk-row")].map((r) => r.getAttribute("data-doc-id"));
+    expect(ids()).toEqual(["b", "c", "a"]);
+    const rowText = (id: string) => container.querySelector(`[data-doc-id="${id}"]`)!.textContent ?? "";
+    expect(rowText("a")).toContain("Ann");
+    expect(rowText("a")).toContain("Kokoro · Heart");
+    expect(rowText("a")).toContain("Ready");
+    expect(rowText("b")).toContain("40% · queued");
+
+    const chip = (label: string) => [...container.querySelectorAll<HTMLButtonElement>(".collection-chip")].find((b) => b.textContent?.startsWith(label))!;
+    act(() => chip("Ready").click());
+    expect(ids()).toEqual(["a"]);
+    expect(container.textContent).toContain("These play without waiting");
+    act(() => chip("From listening").click());
+    expect(ids()).toEqual(["c"]);
+    expect(container.textContent).toContain("removed 7 days after");
+    act(() => chip("All").click());
 
     const del = container.querySelector<HTMLButtonElement>('[aria-label="Delete audio for Book a"]')!;
     act(() => del.click());
