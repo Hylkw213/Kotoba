@@ -3445,8 +3445,12 @@ body.is-resizing * {
 .disk-author, .disk-voice { font-size: 12.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .disk-error { font-size: 12.5px; color: var(--danger); }
 .disk-status { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 0; }
-.disk-bar { width: 48px; height: 4px; border-radius: 2px; background: var(--track); overflow: hidden; flex: none; }
-.disk-bar-fill { display: block; height: 100%; background: var(--text); }
+.disk-ring { width: 16px; height: 16px; flex: none; }
+.disk-ring-track, .disk-ring-fill { fill: none; stroke-width: 2.5; }
+.disk-ring-track { stroke: var(--track); }
+.disk-ring-fill { stroke: var(--text); stroke-linecap: round; }
+.disk-ring-disc { fill: var(--text); }
+.disk-ring-check { fill: none; stroke: var(--bg); stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .disk-size { text-align: right; font-size: 13px; color: var(--text); font-variant-numeric: tabular-nums; }
 .disk-action { display: flex; justify-content: flex-end; }
 .disk-delete {
