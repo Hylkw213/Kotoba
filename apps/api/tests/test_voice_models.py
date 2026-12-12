@@ -159,3 +159,27 @@ async def test_turning_on_waits_for_an_engine_that_starts_late(client, tmp_path,
             break
         await asyncio.sleep(0.1)
     assert kitten.load_calls == 1
+
+
+def test_remove_repo_frees_shared_blobs_no_other_model_uses(tmp_path, monkeypatch):
+    """huggingface_hub >= 2.6 keeps file contents once, in <hub>/blobs/xx/,
+    and a model's own blobs/ only links there."""
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
+    hub = tmp_path / "hf" / "hub"
+    store = hub / "blobs" / "3e"
+    store.mkdir(parents=True)
+    big, common = store / ("3e" + "a" * 62), store / ("3e" + "b" * 62)
+    big.write_bytes(b"x" * 1000)
+    common.write_bytes(b"y" * 10)
+    (store / (big.name + ".refs")).write_text("models--Z--zonos/blobs/e1\n")
+    for repo, links in {"models--Z--zonos": {"e1": big, "e2": common}, "models--K--kitten": {"e3": common}}.items():
+        blobs = hub / repo / "blobs"
+        blobs.mkdir(parents=True)
+        for name, target in links.items():
+            (blobs / name).symlink_to(target)
+    voice_models.remove_repo("Z/zonos")
+    assert not (hub / "models--Z--zonos").exists()
+    assert not big.exists() and not (store / (big.name + ".refs")).exists()
+    assert common.exists()  # Kitten still links to it
+    voice_models.remove_repo("K/kitten")
+    assert not common.exists()

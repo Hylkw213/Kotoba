@@ -73,6 +73,40 @@ def download_size_bytes(cfg: EngineConfig) -> int:
     return total
 
 
+def remove_repo(repo: str) -> None:
+    """Deletes a model's download, including its files in huggingface_hub's
+    shared blob store (huggingface_hub >= 2.6 keeps each file once, in
+    `<hub>/blobs/<xx>/<hash>`, and the model's own `blobs/` only links
+    there: deleting the model's folder alone frees almost nothing). A shared
+    file goes only once no other model's folder links to it."""
+    repo_dir = _repo_dir(repo)
+    hub = hub_dir().resolve()
+    shared = hub / "blobs"
+    targets: set[Path] = set()
+    blobs = repo_dir / "blobs"
+    if blobs.is_dir():
+        for f in blobs.iterdir():
+            if f.is_symlink():
+                t = f.resolve()
+                if t.parent.parent == shared:
+                    targets.add(t)
+    shutil.rmtree(repo_dir, ignore_errors=True)
+    if not targets:
+        return
+    still_used: set[Path] = set()
+    for other in hub.glob("models--*/blobs/*"):
+        if other.is_symlink():
+            still_used.add(other.resolve())
+    for t in targets - still_used:
+        for f in (t, t.with_name(t.name + ".refs"), t.with_name(t.name + ".lock")):
+            try:
+                f.unlink()
+            except FileNotFoundError:
+                pass
+            except OSError:
+                logger.warning("couldn't delete %s", f, exc_info=True)
+
+
 async def enabled_ids(db: aiosqlite.Connection) -> list[str]:
     cur = await db.execute("SELECT enabled_engines_json FROM settings WHERE id = 1")
     row = await cur.fetchone()
@@ -205,9 +239,7 @@ class VoiceModels:
         await self.set_enabled(engine_id, False)
         self._loaded_once.discard(engine_id)
         for w in cfg.weights:
-            d = _repo_dir(w.repo)
-            if d.is_dir():
-                await asyncio.to_thread(shutil.rmtree, d, True)
+            await asyncio.to_thread(remove_repo, w.repo)
         await self.publish()
 
     def resume(self, enabled: list[str]) -> None:
