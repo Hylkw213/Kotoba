@@ -72,9 +72,11 @@ export function PrepareDialog({
   const updateDoc = useReaderStore((s) => s.updateDocumentSettingsById);
   const enqueue = useReaderStore((s) => s.enqueueGeneration);
 
+  // Always fetch afresh on open: live updates (`models.changed`) can be
+  // missed while the events connection reconnects (an api restart).
   useEffect(() => {
-    if (!modelsLoaded) void loadModels();
-  }, [modelsLoaded, loadModels]);
+    void loadModels();
+  }, [loadModels]);
 
   const language = doc.language ?? null;
   const audioS = remainingAudioSeconds(doc.total_words, doc.speed || 1, fractionDone);

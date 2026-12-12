@@ -160,9 +160,11 @@ export function VoiceModelsSetting() {
   const models = useModelsStore((s) => s.models);
   const loaded = useModelsStore((s) => s.loaded);
   const load = useModelsStore((s) => s.load);
+  // Always fetch afresh on open: live updates (`models.changed`) can be
+  // missed while the events connection reconnects (an api restart).
   useEffect(() => {
-    if (!loaded) void load();
-  }, [loaded, load]);
+    void load();
+  }, [load]);
 
   if (!loaded) return <p className="settings-loading">Loading…</p>;
   if (models.length === 0) return null;
