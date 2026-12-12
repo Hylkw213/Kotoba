@@ -1196,6 +1196,14 @@ class EngineManager:
         await self._refresh(cfg)
         return r
 
+    async def fresh_status(self, engine_id: str) -> dict[str, Any]:
+        """Like `get_status`, but asks the engine now instead of using the
+        cache (which can still describe a process that has just stopped)."""
+        cfg = self.configs.get(engine_id)
+        if cfg is None:
+            raise KeyError(f"unknown engine {engine_id!r}")
+        return self._merge_vram_wait(await self._refresh(cfg))
+
     async def get_status(self, engine_id: str) -> dict[str, Any]:
         """Cached merged status for one engine (fetching it on demand if
         this is the first time it's been asked about)."""

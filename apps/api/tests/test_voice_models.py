@@ -139,3 +139,23 @@ def test_engine_speed_counts_requests_in_parallel(tmp_path):
     for _ in range(4):
         speed.record("kokoro:gpu", 20.0, 5.0, parallel=6)  # 4x each, six at once
     assert abs(speed.measured("kokoro:gpu") - 24.0) < 1e-9
+
+
+async def test_turning_on_waits_for_an_engine_that_starts_late(client, tmp_path, monkeypatch):
+    """The desktop starts (or restarts) the engine a few seconds after the
+    model is turned on: the load must still happen once it answers, not be
+    given up on the first refused connection."""
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
+    kokoro = FakeEngine("kokoro", "http://kokoro:1", initially_loaded=True)
+    kitten = FakeEngine("kitten", "http://kitten:1")
+    kitten.set_unreachable(True)
+    _swap(client, [kokoro, kitten], _configs(tmp_path))
+    assert (await client.put("/api/models/kitten", json={"enabled": True})).status_code == 200
+    await asyncio.sleep(2.5)
+    assert kitten.load_calls == 0
+    kitten.set_unreachable(False)
+    for _ in range(60):
+        if kitten.load_calls:
+            break
+        await asyncio.sleep(0.1)
+    assert kitten.load_calls == 1

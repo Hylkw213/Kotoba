@@ -226,39 +226,54 @@ class VoiceModels:
     async def _load_when_started(self, engine_id: str) -> None:
         """Waits for the desktop to start the engine, then loads it: the
         first load downloads the model. Progress reaches the UI through the
-        engine's status (`engine.status` / `models.changed`)."""
+        engine's status (`engine.status` / `models.changed`).
+
+        Keeps trying while the engine can't be reached (the desktop starts
+        it a few seconds after the model is turned on, and restarts it if
+        it was just turned off and on again) or is still downloading;
+        gives up when the engine reports a load error, or stays unreachable
+        for `START_TIMEOUT_S`."""
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + START_TIMEOUT_S
+        watcher = asyncio.create_task(self._publish_while_loading(engine_id))
+        unreachable_since: float | None = None
+        other_failures = 0
         try:
-            while loop.time() < deadline:
-                status = await self.engines.get_status(engine_id)
-                if status.get("availability") not in (None, "unreachable"):
-                    break
-                await asyncio.sleep(1.0)
-            else:
-                logger.warning("engine %s didn't start within %.0fs", engine_id, START_TIMEOUT_S)
-                return
-            watcher = asyncio.create_task(self._publish_while_loading(engine_id))
-            try:
-                while True:
-                    try:
-                        await self.engines.acquire(engine_id)
-                        break
-                    except Exception:
-                        # `acquire` gives up after 15 minutes; a big model
-                        # on a slow line takes longer. The engine carries
-                        # on downloading meanwhile: wait for it again.
-                        status = await self.engines.get_status(engine_id)
-                        if (status.get("progress") or {}).get("stage") != "downloading":
-                            raise
-                self._loaded_once.add(engine_id)
-            finally:
-                watcher.cancel()
-            await self.publish()
+            while True:
+                status = await self.engines.fresh_status(engine_id)
+                avail = status.get("availability")
+                if avail in (None, "unreachable"):
+                    unreachable_since = unreachable_since or loop.time()
+                    if loop.time() - unreachable_since > START_TIMEOUT_S:
+                        logger.warning("engine %s didn't start within %.0fs", engine_id, START_TIMEOUT_S)
+                        return
+                    await asyncio.sleep(1.0)
+                    continue
+                unreachable_since = None
+                try:
+                    await self.engines.acquire(engine_id)
+                    self._loaded_once.add(engine_id)
+                    return
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    status = await self.engines.fresh_status(engine_id)
+                    stage = (status.get("progress") or {}).get("stage")
+                    if status.get("availability") == "error":
+                        raise
+                    if status.get("availability") in (None, "unreachable") or stage == "downloading":
+                        # Restarting, or a big download that outlasted
+                        # `acquire`'s own wait: carry on waiting.
+                        continue
+                    other_failures += 1
+                    if other_failures >= 5:
+                        raise
+                    await asyncio.sleep(2.0)
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 -- reported through the engine's status
             logger.warning("loading %s failed", engine_id, exc_info=True)
+        finally:
+            watcher.cancel()
             await self.publish()
 
     async def _publish_while_loading(self, engine_id: str) -> None:
