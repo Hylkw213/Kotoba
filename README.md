@@ -112,8 +112,9 @@ On Debian or Ubuntu you can install the `.deb` instead
 above and adds **Kotoba** to your app launcher.
 
 **First launch** downloads Kotoba's Python runtime into
-`~/.local/share/kotoba/runtime`: about 1.3 GB on disk, or about 15 GB with
-an AMD GPU (most of that is the ROCm libraries). It takes a few minutes on
+`~/.local/share/kotoba/runtime`: about 1.3 GB on disk, or about 8 GB with
+an AMD GPU (most of that is the ROCm libraries; GPU code for AMD chips your
+computer doesn't have is deleted after the download). It takes a few minutes on
 a typical connection; after that it starts in seconds, offline.
 
 **Updating**: download the new AppImage (or install the new `.deb`) over

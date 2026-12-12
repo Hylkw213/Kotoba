@@ -5,6 +5,12 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **Smaller AMD GPU install**: the ROCm runtime keeps GPU code only for the
+  AMD GPUs in your computer, and drops a compiler Kotoba never uses: about
+  8 GB on disk instead of 16 GB. An existing install is shrunk on the next
+  start, without downloading anything. If you later put in a different AMD
+  GPU, Kotoba downloads the runtime again.
+
 ## 0.1.0 (2026-12-08)
 
 The first public release of Kotoba: a fully local EPUB and PDF reader that reads aloud. Open a

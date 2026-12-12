@@ -94,6 +94,16 @@ engine when the window closes.
    it finished, and a half-built venv is synced in place (rebuilt once
    only if it then fails the smoke import). If the index can't be reached,
    `uv` downloads those wheels itself, as before (not resumable).
+
+   **Shrinking (ROCm)**: the ROCm torch wheel carries GPU kernels for every
+   AMD chip it supports (~16 GB installed). After the install,
+   `src/rocmprune.js` deletes the per-chip kernel files (hipBLASLt,
+   rocBLAS, hipSPARSELt, aotriton) for chips that aren't in
+   `/sys/class/kfd/kfd/topology` (plus `HSA_OVERRIDE_GFX_VERSION`'s), and
+   triton, which nothing uses: ~7.5 GB freed. The chips kept go in
+   `venv-<key>/.kotoba-gpu-targets`; a new GPU makes the venv not ready, so
+   it's rebuilt. A venv installed before this existed is shrunk in place on
+   the next start (`runtime.shrink()`).
 4. **Models**: the api's sentence-splitter and NLTK data are fetched once
    into `~/.local/share/kotoba/models` (huggingface_hub resumes its own
    partial files). Kokoro's weights come on first use,

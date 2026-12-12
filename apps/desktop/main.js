@@ -25,6 +25,7 @@ const { spawn } = require("node:child_process");
 const devtoolsMod = require("./src/devtools");
 const endpointMod = require("./src/endpoint");
 const gpuMod = require("./src/gpu");
+const rocmpruneMod = require("./src/rocmprune");
 const hostdepsMod = require("./src/hostdeps");
 const overlayMod = require("./src/overlay");
 const pathsMod = require("./src/paths");
@@ -483,6 +484,7 @@ async function start() {
       uv,
       run: runMod.run,
       vcRuntimeDir: bundledTools ? bundledTools.vcRuntime : null,
+      gpuTargets: gpuInfo.flavor === "rocm" ? rocmpruneMod.detectTargets() : [],
     });
     const needRuntime = !runtime.isReady();
     const needModels = !prefetchDone(paths.modelsDir);
@@ -505,6 +507,10 @@ async function start() {
     // being removed last time (Windows) goes now. Never fails startup.
     const leftover = runtime.gc();
     if (leftover.length) console.log(`[kotoba] couldn't remove from the runtime dir yet: ${leftover.join(", ")}`);
+    // A ROCm runtime installed before it was shrunk to this computer's GPU
+    // (src/rocmprune.js): shrink it now, once (~7 GB).
+    const freed = runtime.shrink();
+    if (freed) console.log(`[kotoba] removed ${(freed / 1e9).toFixed(1)} GB of GPU code for other GPUs from the runtime`);
 
     if (needModels) {
       progress("Downloading text-processing models…", { fraction: runtimeShare });
