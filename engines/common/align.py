@@ -160,6 +160,17 @@ def align(text: str, audio: np.ndarray, sr: int, language: str | None) -> Alignm
     return match_words(text, rec, duration)
 
 
+def _same_speech(n_text: int, n_heard: int) -> bool:
+    """Whether `n_text` words recognized as `n_heard` different words is
+    plausibly the same stretch of speech: a few words read out long (a
+    number, an abbreviation) or about as many words misheard. Not a whole
+    sentence heard as a handful of noise tokens ("R5 -4 -C -A"), which is
+    what a garbled or cut-off take sounds like to the recognizer."""
+    if n_text <= 4:
+        return n_heard <= 8 * n_text
+    return 0.5 <= n_heard / n_text <= 2.0
+
+
 def match_words(text: str, recognized: list[_Recognized], duration: float) -> Alignment:
     """Pure part of `align`: pair `text`'s words with `recognized` words and
     time every word of `text`."""
@@ -181,7 +192,7 @@ def match_words(text: str, recognized: list[_Recognized], duration: float) -> Al
                 r = rec[b0 + k]
                 times[i] = (r.start, r.end)
                 heard.add(i)
-        elif op == "replace" and a1 - a0 > 0 and b1 - b0 > 0:
+        elif op == "replace" and a1 - a0 > 0 and b1 - b0 > 0 and _same_speech(a1 - a0, b1 - b0):
             # Several words heard as a different number of words ("1,250"
             # as "one thousand two hundred fifty"): the span is spoken, its
             # inner timing unknown. Pin the outer edges, interpolate inside.

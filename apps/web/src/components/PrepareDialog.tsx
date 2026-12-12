@@ -7,9 +7,10 @@
  * Estimates: `lib/prepareEstimate.ts` (the book's remaining audio length
  * divided by the model's speed here, measured once it has made some
  * audio). */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { enginePreviewUrl } from "../api/client";
 import type { Document, Engine, VoiceModel } from "../api/types";
-import { languageName, sameLanguage, voiceLanguage } from "../lib/language";
+import { languageName, primaryLanguage, sameLanguage, voiceLanguage } from "../lib/language";
 import {
   formatEstimate,
   formatSize,
@@ -44,6 +45,34 @@ function defaultVoice(engine: Engine | undefined, doc: Document, language: strin
   if (engine?.id === doc.engine_id && voices.some((v) => v.id === doc.voice_id)) return doc.voice_id;
   if (voices.some((v) => v.id === engine?.default_voice)) return engine!.default_voice;
   return voices[0]?.id ?? null;
+}
+
+/** Short narration samples recorded with each model and shipped with the
+ * app (`public/voice-samples/`), so a model can be heard before it is
+ * downloaded. Same two sentences in each language. */
+export const BUNDLED_SAMPLES: Record<string, string[]> = {
+  kokoro: ["en", "es"],
+  kitten: ["en", "nl", "es"],
+  zonos: ["en", "nl", "es"],
+  voxcpm: ["en", "nl", "es"],
+};
+
+/** The bundled sample of `modelId` in the book's language, else English. */
+export function sampleUrl(modelId: string, language: string | null): string | null {
+  const langs = BUNDLED_SAMPLES[modelId];
+  if (!langs) return null;
+  const want = primaryLanguage(language);
+  const lang = want && langs.includes(want) ? want : langs.includes("en") ? "en" : langs[0];
+  return `${import.meta.env.BASE_URL}voice-samples/${modelId}-${lang}.opus`;
+}
+
+/** The option text for a voice: its name, its language when another voice
+ * in the list has the same name (VoxCPM2's Clara speaks American and
+ * British English), and its description. */
+export function voiceOptionLabel(v: Voice, all: Voice[]): string {
+  const twin = all.some((o) => o !== v && o.name === v.name);
+  const lang = twin && v.language_label ? ` (${v.language_label})` : "";
+  return `${v.name}${lang}${v.description ? ` — ${v.description}` : ""}`;
 }
 
 /** What a model that is on is doing, until it is ready. */
@@ -85,6 +114,33 @@ export function PrepareDialog({
   const [voiceId, setVoiceId] = useState<string | null>(() => defaultVoice(engines.find((e) => e.id === modelId), doc, language));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // One sample plays at a time: a model's bundled sample ("m:<id>") or the
+  // chosen voice live ("v:<engine>/<voice>").
+  const [playing, setPlaying] = useState<string | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  useEffect(
+    () => () => {
+      audioRef.current?.pause();
+      audioRef.current = null;
+    },
+    [],
+  );
+  function play(key: string, url: string) {
+    if (!audioRef.current) {
+      audioRef.current = new Audio();
+      audioRef.current.addEventListener("ended", () => setPlaying(null));
+      audioRef.current.addEventListener("error", () => setPlaying(null));
+    }
+    const audio = audioRef.current;
+    if (playing === key) {
+      audio.pause();
+      setPlaying(null);
+      return;
+    }
+    audio.src = url;
+    setPlaying(key);
+    void audio.play().catch(() => setPlaying(null));
+  }
 
   // A newly picked model (or its voices arriving once it is ready) picks a
   // sensible voice unless the current one still fits.
@@ -199,6 +255,16 @@ export function PrepareDialog({
                     </span>
                   </span>
                 </label>
+                {speaks && sampleUrl(m.id, language) && (
+                  <button
+                    type="button"
+                    className="dl-link prepare-listen"
+                    aria-label={`${playing === `m:${m.id}` ? "Stop" : "Listen to"} ${m.display_name}`}
+                    onClick={() => play(`m:${m.id}`, sampleUrl(m.id, language)!)}
+                  >
+                    {playing === `m:${m.id}` ? "■ Stop" : "▶ Listen"}
+                  </button>
+                )}
                 {speaks && !usable && (
                   <span className="prepare-model-state">
                     {m.state === "off" ? (
@@ -223,18 +289,27 @@ export function PrepareDialog({
         </div>
 
         {selected && ready && (
-          <label className="prepare-voice">
-            <span>Voice</span>
+          <div className="prepare-voice">
+            <span aria-hidden="true">Voice</span>
             <select value={voiceId ?? ""} onChange={(e) => setVoiceId(e.target.value)} aria-label="Voice">
               {voices.map((v) => (
                 <option key={v.id} value={v.id}>
-                  {v.name}
-                  {v.description ? ` — ${v.description}` : ""}
-                  {!language && v.language_label ? ` (${v.language_label})` : ""}
+                  {voiceOptionLabel(v, voices)}
                 </option>
               ))}
             </select>
-          </label>
+            {selected.state === "ready" && voiceId && (
+              <button
+                type="button"
+                className="settings-voice-button prepare-voice-play"
+                aria-label={playing === `v:${modelId}/${voiceId}` ? "Stop" : "Play this voice"}
+                title="Play this voice"
+                onClick={() => play(`v:${modelId}/${voiceId}`, enginePreviewUrl(modelId, voiceId))}
+              >
+                {playing === `v:${modelId}/${voiceId}` ? "■" : "▶"}
+              </button>
+            )}
+          </div>
         )}
 
         {switching && fractionDone > 0 && ready && (

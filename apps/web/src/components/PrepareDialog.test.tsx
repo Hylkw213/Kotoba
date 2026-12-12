@@ -131,3 +131,23 @@ describe("PrepareDialog", () => {
     expect(models.setEnabled).toHaveBeenLastCalledWith("zonos", true);
   });
 });
+
+describe("PrepareDialog samples and voice labels", () => {
+  it("picks the bundled sample in the book's language, else English", async () => {
+    const { sampleUrl } = await import("./PrepareDialog");
+    expect(sampleUrl("kitten", "nl")).toMatch(/voice-samples\/kitten-nl\.opus$/);
+    expect(sampleUrl("kokoro", "nl-NL")).toMatch(/voice-samples\/kokoro-en\.opus$/);
+    expect(sampleUrl("zonos", "de")).toMatch(/voice-samples\/zonos-en\.opus$/);
+    expect(sampleUrl("unknown", "en")).toBeNull();
+  });
+
+  it("names the language of voices that share a name", async () => {
+    const { voiceOptionLabel } = await import("./PrepareDialog");
+    const us = { id: "en-US_narrator_f", name: "Clara", language_label: "American English", description: "Calm, warm narrator" };
+    const gb = { id: "en-GB_narrator_f", name: "Clara", language_label: "British English", description: "Calm, warm narrator" };
+    const henry = { id: "en-US_narrator_m", name: "Henry", language_label: "American English", description: null };
+    const all = [us, gb, henry] as never[];
+    expect(voiceOptionLabel(us as never, all)).toBe("Clara (American English) — Calm, warm narrator");
+    expect(voiceOptionLabel(henry as never, all)).toBe("Henry");
+  });
+});

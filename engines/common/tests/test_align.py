@@ -95,3 +95,16 @@ def test_punctuation_only_tokens_are_timed_but_not_counted():
     assert [w.w for w in a.words] == ["Well", "—", "he", "said", "—", "no."]
     assert a.total == 4
     _check_invariants(text, a.words, 3.0)
+
+
+def test_a_sentence_heard_as_noise_is_not_heard():
+    """A garbled take (Zonos, Dutch, one seed): 30 words, and the
+    recognizer heard 7 noise tokens. That is not the sentence."""
+    text = (
+        "Het was al gestopt met regenen toen ze de haven bereikte. Ergens achter de pakhuizen luidde "
+        "een klok twee keer, en de meeuwen stegen tegelijk op in de grijze ochtend."
+    )
+    a = match_words(text, _rec("R5", "-4", "-C", "-A", "-E", "-N", "-N."), 2.8)
+    assert a.heard == 0
+    assert not a.complete
+    _check_invariants(text, a.words, 2.8)
