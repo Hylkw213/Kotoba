@@ -134,3 +134,4 @@ def test_incomplete_attempt_is_retried_and_flagged():
 
     outcome = synthesize_with_guard(never, text, "aligned", seed=1)
     assert len(calls) == 3 and outcome.degraded
+    assert outcome.retries == 2  # how many ran, not which take was best

@@ -203,4 +203,7 @@ def synthesize_with_guard(
         current_seed = rng.randint(0, 2**31 - 1)
 
     assert best is not None
+    # `retries` says how many retries ran, not which take was best (the
+    # first one often is, which logged "degraded after 0 retries").
+    best.retries = attempts_made - 1
     return best
