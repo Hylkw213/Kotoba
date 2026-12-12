@@ -6,6 +6,7 @@ Everything runs against the tmp `data_dir` fixture -- never the real library.
 from __future__ import annotations
 
 import datetime
+import os
 import shutil
 import subprocess
 import time
@@ -410,3 +411,28 @@ async def test_delete_audio_of_downloaded_idle_doc_sets_save_but_409_while_expor
     assert (await client.delete("/api/docs/d-full/audio")).status_code == 204
     cur = await db.execute("SELECT audio_mode FROM documents WHERE id='d-full'")
     assert (await cur.fetchone())["audio_mode"] == "save"
+
+
+def test_scan_sizes_follow_renames_and_deletes(tmp_path):
+    """The per-directory size cache sees a file renamed into place (how
+    audio_store writes), and forgets a deleted tree."""
+    from app.services import audio_retention as ar
+    from app.services import audio_store
+
+    base = tmp_path / "audio" / "kokoro" / "af_heart" / audio_store.speed_key(audio_store.BASE_SPEED)
+    base.mkdir(parents=True)
+    (base / "c1.opus").write_bytes(b"x" * 10)
+    scan = ar._scan_audio_dir(tmp_path / "audio")
+    assert scan[("kokoro", "af_heart")] == {"bytes": 10, "chunks_ready": 1}
+
+    tmp = base / "c2.opus.tmp"
+    tmp.write_bytes(b"y" * 7)
+    tmp.replace(base / "c2.opus")
+    os.utime(base, ns=(1, 1))  # differ even on a coarse clock
+    scan = ar._scan_audio_dir(tmp_path / "audio")
+    assert scan[("kokoro", "af_heart")] == {"bytes": 17, "chunks_ready": 2}
+
+    audio_store.remove_tree(tmp_path / "audio", True)
+    ar._forget_dirs(tmp_path / "audio")
+    assert ar._scan_audio_dir(tmp_path / "audio") == {}
+    assert not any(k.startswith(str(tmp_path)) for k in ar._DIR_CACHE)

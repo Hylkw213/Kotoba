@@ -76,6 +76,9 @@ export function OnDiskTab({
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null);
   const [filter, setFilter] = useState<DiskGroup | null>(null);
+  // Rows deleted but not yet gone from the server's listing: hidden at
+  // once, so a delete answers immediately (the listing can take a moment).
+  const [removing, setRemoving] = useState<Set<string>>(() => new Set());
   const documents = useReaderStore((s) => s.documents);
   const engines = useReaderStore((s) => s.engines);
   const queueItems = useReaderStore((s) => s.generation?.items);
@@ -124,16 +127,28 @@ export function OnDiskTab({
 
   const byId = useMemo(() => new Map<string, Document>(documents.map((d) => [d.id, d])), [documents]);
   const queuedIds = useMemo(() => new Set((queueItems ?? []).map((i) => i.doc_id)), [queueItems]);
-  const books = useMemo(() => (data ? classify(data.docs, queuedIds) : []), [data, queuedIds]);
+  const books = useMemo(
+    () => (data ? classify(data.docs.filter((d) => !removing.has(d.doc_id)), queuedIds) : []),
+    [data, queuedIds, removing],
+  );
 
   async function deleteAudio(docId: string): Promise<void> {
     setRowError(null);
     setConfirmId(null);
+    const unhide = () =>
+      setRemoving((prev) => {
+        const next = new Set(prev);
+        next.delete(docId);
+        return next;
+      });
+    setRemoving((prev) => new Set(prev).add(docId));
     try {
       await api.deleteDocAudio(docId);
       await refresh();
+      if (mounted.current) unhide();
     } catch (err) {
       if (!mounted.current) return;
+      unhide();
       const status = (err as { status?: number })?.status;
       setRowError({
         id: docId,
@@ -251,7 +266,12 @@ export function OnDiskTab({
           <>
             <section className="disk-usage" aria-label="Audio on this computer">
               <p className="disk-usage-total">
-                <span className="disk-usage-bytes">{formatBytes(data.total_bytes)}</span> of audio on this computer
+                <span className="disk-usage-bytes">
+                  {formatBytes(
+                    data.total_bytes -
+                      data.docs.filter((d) => removing.has(d.doc_id)).reduce((n, d) => n + d.audio_bytes, 0),
+                  )}
+                </span> of audio on this computer
               </p>
               {barTotal > 0 && (
                 <div className="disk-usage-bar" aria-hidden="true">

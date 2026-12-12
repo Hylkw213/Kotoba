@@ -83,3 +83,12 @@ async def test_corrupt_file_raises_value_error():
     (d / "chunks.json").write_text('{"a": 1}')
     with pytest.raises(ValueError):
         await chunk_store.load_chunks("bad")
+
+
+def test_chunk_count_follows_the_file_and_leaves_the_lru_alone():
+    _write("d1", _chunks(3))
+    assert chunk_store.chunk_count_sync("d1") == 3
+    assert not chunk_store._cache  # a count doesn't cache the whole list
+    _write("d1", _chunks(5, "b"))
+    os.utime(chunk_store.chunks_path("d1"), ns=(1, 1))  # differ even on a coarse clock
+    assert chunk_store.chunk_count_sync("d1") == 5

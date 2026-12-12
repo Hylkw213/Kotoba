@@ -121,7 +121,29 @@ describe("OnDiskTab", () => {
     act(() => del.click());
     expect(api.deleteDocAudio).not.toHaveBeenCalled();
     const confirm = [...container.querySelectorAll("button")].find((b) => b.textContent === "Delete")!;
-    await act(async () => confirm.click());
+    // The row goes at once, before the delete (and the new listing) answer.
+    let finish!: () => void;
+    api.deleteDocAudio.mockImplementationOnce(() => new Promise<void>((r) => (finish = r)));
+    act(() => confirm.click());
     expect(api.deleteDocAudio).toHaveBeenCalledWith("a");
+    expect(ids()).toEqual(["b", "c"]);
+    api.getStorageAudio.mockResolvedValue({
+      total_bytes: 5_000_000, keep_synthesized_audio: false, audio_retention_days: 7,
+      docs: [sdoc("b", 4, 10, { audio_bytes: 3_000_000 }), sdoc("c", 2, 10, { audio_bytes: 2_000_000 })],
+    } satisfies StorageAudio);
+    await act(async () => finish());
+    expect(ids()).toEqual(["b", "c"]);
+  });
+
+  it("puts a row back with the error when deleting fails", async () => {
+    api.getStorageAudio.mockResolvedValue({
+      total_bytes: 1_000_000, keep_synthesized_audio: false, audio_retention_days: 7, docs: [sdoc("a", 10, 10)],
+    } satisfies StorageAudio);
+    api.deleteDocAudio.mockRejectedValueOnce(Object.assign(new Error("busy"), { status: 409 }));
+    await act(async () => root.render(<OnDiskTab header={() => null} currentDocId={null} onSelect={() => {}} />));
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Delete audio for Book a"]')!.click());
+    const confirm = [...container.querySelectorAll("button")].find((b) => b.textContent === "Delete")!;
+    await act(async () => confirm.click());
+    expect(container.querySelector('[data-doc-id="a"]')!.textContent).toContain("Stop playback first");
   });
 });
