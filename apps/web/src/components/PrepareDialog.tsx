@@ -24,7 +24,7 @@ import {
 import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { useModelsStore } from "../store/models";
 import { useReaderStore } from "../store/reader";
-import { IconClose, IconPlay, IconStop } from "./modalIcons";
+import { IconCheck, IconClose, IconPlay, IconStop } from "./modalIcons";
 
 type Voice = Engine["voices"][number];
 
@@ -201,12 +201,14 @@ export function PrepareDialog({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
-          <h2>Prepare “{doc.title}”</h2>
+          <h2>Prepare</h2>
           <button className="modal-close" aria-label="Close" onClick={onClose}>
             <IconClose />
           </button>
         </div>
         <div className="prepare-body">
+        <div className="prepare-book">
+        <p className="prepare-book-title">{doc.title}</p>
         <p className="prepare-summary">
           {[
             language ? languageName(language) : null,
@@ -217,8 +219,13 @@ export function PrepareDialog({
             .filter(Boolean)
             .join(" · ")}
         </p>
-        <p className="prepare-hint">Choose the voice model to prepare it with. Times are for this computer.</p>
+        </div>
 
+        <div className="prepare-section">
+        <div className="prepare-section-head">
+          <span>Voice model</span>
+          <span className="prepare-section-meta">Times for this computer</span>
+        </div>
         <div className="prepare-models" role="radiogroup" aria-label="Voice model">
           {!modelsLoaded && <p className="settings-loading">Loading…</p>}
           {options.map((m) => {
@@ -290,12 +297,13 @@ export function PrepareDialog({
             );
           })}
         </div>
+        </div>
 
         {selected && voices.length > 0 && (
-          <div className="prepare-voices">
-            <div className="prepare-voices-head">
+          <div className="prepare-section prepare-voices">
+            <div className="prepare-section-head">
               <span>Voice</span>
-              <span className="prepare-voices-count">
+              <span className="prepare-section-meta">
                 {voices.length} {voices.length === 1 ? "voice" : "voices"}
                 {language ? ` in ${languageName(language)}` : ""}
               </span>
@@ -331,6 +339,7 @@ export function PrepareDialog({
                       <span className="prepare-voice-name">{voiceName(v, voices)}</span>
                       {v.description && <span className="prepare-voice-desc">{v.description}</span>}
                     </label>
+                    {checked && <IconCheck className="prepare-voice-check" aria-hidden="true" />}
                   </li>
                 );
               })}
