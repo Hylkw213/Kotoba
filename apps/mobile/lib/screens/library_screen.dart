@@ -23,6 +23,7 @@ import '../widgets/cover.dart';
 import '../storage/download.dart';
 import '../widgets/doc_card.dart';
 import '../widgets/error_state.dart';
+import '../widgets/prepare_sheet.dart';
 import '../widgets/skeleton.dart';
 import 'home_shell.dart' show homeTab, kDownloadsTab;
 
@@ -51,7 +52,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
   ({int key, List<DocSummary> docs})? _docsMemo;
 
   /// Selection mode (long-press a book, or the Select action): taps toggle
-  /// books instead of opening them, and the app bar offers Download.
+  /// books instead of opening them, and the app bar offers Prepare on
+  /// computer (choose the voice model and voice) and Download.
   bool _selecting = false;
   final Set<String> _selected = {};
 
@@ -220,6 +222,46 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   onPressed: () => homeTab.value = kDownloadsTab,
                 )
               : null,
+        ),
+      );
+  }
+
+  /// "Prepare on computer" in selection mode: the desktop's Prepare dialog
+  /// (voice model and voice, with how long each model takes) for every
+  /// selected book the computer has finished importing.
+  Future<void> _prepareSelected(Deps deps) async {
+    final ready = [
+      for (final d in _docs ?? const <DocSummary>[])
+        if (_selected.contains(d.id) && d.isReady) d,
+    ];
+    final messenger = ScaffoldMessenger.of(context);
+    if (ready.isEmpty) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('None of these books is ready to prepare yet'),
+            persist: false,
+          ),
+        );
+      return;
+    }
+    final n = await showPrepareSheet(context, ready);
+    if (n == null || !mounted) return;
+    _exitSelecting();
+    // The books' voices may have changed.
+    unawaited(_load());
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            'Preparing ${n == 1 ? '1 book' : '$n books'} on your computer',
+          ),
+          action: SnackBarAction(
+            label: 'View',
+            onPressed: () => homeTab.value = kDownloadsTab,
+          ),
         ),
       );
   }
@@ -746,6 +788,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           : Icons.select_all_rounded,
                     ),
                     onPressed: _toggleAll,
+                  ),
+                  IconButton(
+                    key: const Key('prepare-selected'),
+                    tooltip: 'Prepare on computer',
+                    icon: const Icon(Icons.record_voice_over_rounded),
+                    onPressed: n == 0 ? null : () => _prepareSelected(deps),
                   ),
                   IconButton(
                     key: const Key('download-selected'),

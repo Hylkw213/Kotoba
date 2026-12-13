@@ -50,8 +50,10 @@ class PhoneService extends EventEmitter {
   // userDataDir: Electron's userData (or any dir); the files go in <it>/phone/.
   // `dialer` carries the dialer's injectable parts ({net, tls, timers,
   // interfaces, enumerate, options}).
-  constructor({ userDataDir, apiSocket, apiToken, desktopName = os.hostname(), httpRequest = http.request, generate, now, closeTimeoutMs = 2000, exportPollMs = 10000, timeouts, dialer = {}, extraHosts = [] } = {}) {
+  constructor({ userDataDir, apiSocket, apiToken, desktopName = os.hostname(), httpRequest = http.request, generate, now, closeTimeoutMs = 2000, exportPollMs = 10000, timeouts, dialer = {}, extraHosts = [], samplesDirs = [] } = {}) {
     super();
+    // Where the shipped voice samples are (first that has the file wins).
+    this.samplesDirs = samplesDirs;
     this.phoneDir = path.join(userDataDir, "phone");
     this.apiSocket = apiSocket;
     this.apiToken = apiToken;
@@ -131,6 +133,7 @@ class PhoneService extends EventEmitter {
         apiToken: this.apiToken,
         httpRequest: this.httpRequest,
         timeouts: this.timeouts,
+        samplesDirs: this.samplesDirs,
         emit,
       });
       this.dialer = dialerMod.createDialer({

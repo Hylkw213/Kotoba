@@ -230,6 +230,10 @@ device auth for the per-launch api token and `Host: kotoba`, reusing
 | GET | `/api/docs/{id}/images/{name}` (a book's picture, `name` = `[A-Za-z0-9_-]{1,128}.(jpg\|jpeg\|png\|gif\|webp)`; shown inline in the read-along view) |
 | POST | `/api/docs/{id}/synthesis/priority` (`{"chunk_ids": [...], "background"?: bool}`; ask the scheduler for these chunks next; `background: true` = the download manager's look-ahead, ignored since ADR 35 removed the GPU mode (before that: ignored in `full`, served after foreground requests in `balanced`); omitted = foreground) |
 | POST | `/api/docs/{id}/synthesis/all` (no body; synthesize the whole book in the background: idempotent append to the generation queue, a no-op when everything is ready) |
+| GET | `/api/models` (the voice models and their state, for the Prepare sheet; read-only: the phone can't turn a model on or download it) |
+| GET | `/api/engines/{id}/voices/{voice}/preview.opus` (a voice's short sample, made on the computer the first time; the phone uses it only for voices without a shipped clip) |
+| GET | `/phone/v1/voice-samples/{engine}/{voice}.opus` (not proxied: the desktop serves the voice clip that ships with the app straight from disk, so the Prepare sheet's samples start at once; 404 when there is none) |
+| PATCH | `/api/docs/{id}/settings` (the Prepare sheet's voice switch: the desktop forwards only `engine_id` and `voice_id`, anything else in the body is dropped and a body with neither is a 400) |
 
 `{id}` segments must match `^[A-Za-z0-9_-]{1,128}$`. No SSE: the phone polls
 `/api/jobs/{id}` (every 2 s) while an export it started is running.
