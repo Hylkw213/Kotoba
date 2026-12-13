@@ -141,6 +141,14 @@ describe("QueueTab", () => {
     }
   });
 
+  it("gives a book without a cover the plain banner", async () => {
+    setGen(gen([item({ doc_id: "q1", title: "No cover", position: 0, state: "generating", fraction: 0.1 })]));
+    await mount();
+    const hero = container.querySelector(".dl-hero")!;
+    expect(hero.classList.contains("has-cover")).toBe(false);
+    expect(hero.querySelector(".dl-hero-bg")).toBeNull();
+  });
+
   it("shows a banner for the active book and Up next with positions", async () => {
     setGen(
       gen(
@@ -162,8 +170,9 @@ describe("QueueTab", () => {
     expect(hero.textContent).toContain("Time left");
     expect(hero.textContent).toContain("12 min");
     expect(hero.textContent).toContain("38 of 100 parts");
-    // A neutral surface from the theme: no cover-derived colour.
-    expect(hero.querySelector(".dl-hero-bg")).toBeNull();
+    // Steam-style band: the book's cover fills the banner behind the text.
+    expect(hero.classList.contains("has-cover")).toBe(true);
+    expect(hero.querySelector(".dl-hero-bg")?.getAttribute("src")).toContain("g1");
     expect(sections()).toEqual(["Up next 2"]);
     const rows = [...container.querySelectorAll(".dl-row")].map((r) => r.querySelector(".dl-title")!.textContent);
     expect(rows).toEqual(["Waiting A", "Waiting B"]);
