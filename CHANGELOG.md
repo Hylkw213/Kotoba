@@ -5,15 +5,12 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
-- **Old phone downloads fall off**: a book download on the phone that has
-  not made progress for 24 hours (no new part saved, not resumed) is removed
-  instead of putting the book back in the computer's queue the next time the
-  phone connects. Finished and paused downloads stay.
-- **Smaller AMD GPU install**: the ROCm runtime keeps GPU code only for the
-  AMD GPUs in your computer, and drops a compiler Kotoba never uses: about
-  8 GB on disk instead of 16 GB. An existing install is shrunk on the next
-  start, without downloading anything. If you later put in a different AMD
-  GPU, Kotoba downloads the runtime again.
+- **Old phone download requests fall off**: a download asked for on the
+  phone that could not reach the computer within 24 hours (the phone did not
+  connect) is dropped on the phone, instead of putting the book in the
+  computer's queue whenever the phone connects again. Once the computer has
+  the request, the download carries on however long it takes. Paused
+  downloads stay; resuming one counts as a new request.
 
 ## 0.1.0 (2026-12-08)
 

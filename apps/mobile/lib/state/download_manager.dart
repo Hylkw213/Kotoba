@@ -266,9 +266,12 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
           m['title'] as String? ?? '',
           start: m['paused'] != true,
           queuedByPhone: m['queued_by_phone'] == true,
-          activeAt:
-              DateTime.tryParse(m['active_at'] as String? ?? '') ??
-              _lastWritten(id),
+          requestedAt: DateTime.tryParse(m['requested_at'] as String? ?? ''),
+          // Saved before these were kept: its chunk list on the phone
+          // means the computer got the request.
+          reached: m.containsKey('requested_at')
+              ? m['reached'] == true
+              : _hasChunkList(id),
         );
       }
     } catch (_) {}
@@ -283,19 +286,20 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
           'title': b.title,
           'paused': _pausedBooks.contains(b.docId),
           if (b.queuedByPhone) 'queued_by_phone': true,
-          'active_at': b.activeAt.toUtc().toIso8601String(),
+          'requested_at': b.requestedAt.toUtc().toIso8601String(),
+          if (b.reached) 'reached': true,
         },
     ]),
   );
 
-  /// For a book saved before `active_at` was: when its chunk list was last
-  /// written (rewritten while parts arrive), else now.
-  DateTime _lastWritten(String docId) {
+  bool _hasChunkList(String docId) {
     try {
-      final f = File(p.join(chunkStore.bookDir(docId).path, 'book.json'));
-      if (f.existsSync()) return f.lastModifiedSync();
-    } catch (_) {}
-    return _now();
+      return File(
+        p.join(chunkStore.bookDir(docId).path, 'book.json'),
+      ).existsSync();
+    } catch (_) {
+      return false;
+    }
   }
 
   BookDownloader _attach(
@@ -303,7 +307,8 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     String title, {
     bool start = true,
     bool queuedByPhone = false,
-    DateTime? activeAt,
+    DateTime? requestedAt,
+    bool reached = false,
   }) {
     late final BookDownloader b;
     b = BookDownloader(
@@ -318,9 +323,10 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
       onTransportError: app.noteTransportError,
       queuedByPhone: queuedByPhone,
       onQueuedByPhone: () => unawaited(_saveBooks()),
-      activeAt: activeAt,
-      onActive: () => unawaited(_saveBooks()),
-      // An old request falls off instead of queuing the book again.
+      requestedAt: requestedAt,
+      reached: reached,
+      onRequest: () => unawaited(_saveBooks()),
+      // A request the computer never got in time falls off.
       onStale: () {
         if (identical(books[docId], b)) unawaited(deleteBook(docId));
       },
