@@ -114,6 +114,10 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
                 guard = component "Hallucination Guard" "Rejects a synthesis attempt whose duration falls outside 1/60..1/6 s per character, or whose aligned words cover under 85% of the text, and retries with a fresh seed; returns the best attempt marked degraded rather than blocking the pipeline." "Python"
             }
 
+            voiceModels = container "Optional Voice Model Engines" "Kitten TTS 2 (engines/kitten), Zonos 3 (engines/zonos) and VoxCPM2 (engines/voxcpm, GPU only): off until the user turns them on (ADR 38). Same contract server and guard as Kokoro; no native timings, so the shared word aligner (engines/common/align.py, faster-whisper base on the CPU) times each take and flags takes cut short." "Python 3.12 / FastAPI / PyTorch or ONNX Runtime" {
+                tags "Engine"
+            }
+
             db = container "Metadata Database" "documents, chunk_audio, jobs, settings, library_ignored. Holds every state the filesystem cannot express: job status, attempt counts, queue order, soft-delete timestamps." "SQLite (WAL)" {
                 tags "Database"
             }
@@ -153,6 +157,9 @@ workspace "Kotoba" "A fully local audiobook reader: PDF/EPUB in, streamed audiob
         kotoba.api -> kotoba.docstore "Writes extraction output, cached audio and exports" "Filesystem"
         kotoba.api -> kotoba.library "Scans for books, imports them, reads KOReader sidecars, deletes purged sources" "Filesystem"
         kotoba.api -> kotoba.kokoroPool "Loads, unloads and synthesizes chunks -- dispatched per replica" "HTTP/JSON"
+        kotoba.api -> kotoba.voiceModels "Loads (downloading the weights), unloads and synthesizes chunks for books set to them" "HTTP/JSON"
+        kotoba.voiceModels -> huggingface "Downloads pinned weights when turned on" "HTTPS"
+        kotoba.voiceModels -> kotoba.models "Reads model weights" "Filesystem"
 
         kotoba.kokoroPool -> kotoba.models "Reads model weights" "Filesystem"
 

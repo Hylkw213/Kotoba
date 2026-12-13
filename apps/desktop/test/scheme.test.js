@@ -93,6 +93,7 @@ test("chooseStaticFile: escapes are refused (null) or contained", () => {
 test("contentTypeFor", () => {
   assert.match(scheme.contentTypeFor("a.js"), /^text\/javascript/);
   assert.match(scheme.contentTypeFor("a.css"), /^text\/css/);
+  assert.equal(scheme.contentTypeFor("voice-samples/kitten-nl.opus"), "audio/ogg");
   assert.match(scheme.contentTypeFor("a.html"), /^text\/html/);
   assert.equal(scheme.contentTypeFor("a.svg"), "image/svg+xml");
   assert.equal(scheme.contentTypeFor("a.woff2"), "font/woff2");

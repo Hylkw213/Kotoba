@@ -44,7 +44,7 @@ async def test_backfill_normalization_fixes(client, data_dir):
     assert chunks[0]["normalized_text"] == "buy Nasser’s body"
     assert chunks[0]["text"] == "buy Nasserʼs body"  # displayed text untouched
     assert chunks[0]["text_hash"] == PH("buy Nasser’s body")
-    assert chunks[1] == good
+    assert chunks[1] == {**good, "language": None}
     assert chunks[2]["normalized_text"] == "songs like \u2018I Can\u2019t Look\u2019, in A Cup"
     assert chunks[2]["text_hash"] == PH(chunks[2]["normalized_text"])
 
@@ -88,7 +88,7 @@ async def test_backfill_regnal_and_pronunciation_version(client, data_dir):
     assert chunks[0]["normalized_text"] == "Abbas the Second Hilmi ruled Egypt."
     assert chunks[1]["normalized_text"] == name_only["normalized_text"]
     assert chunks[1]["text_hash"] == PH(name_only["normalized_text"]) != H(name_only["normalized_text"])
-    assert chunks[2] == plain  # untouched: no name, no numeral -> audio kept
+    assert chunks[2] == {**plain, "language": None}  # untouched: no name, no numeral -> audio kept
     assert chunks[3]["normalized_text"] == "World War Two ended; Chapter Four began. I went home."
 
     args = (doc_id, "kokoro", "af", audio_store.BASE_SPEED)
@@ -144,11 +144,44 @@ async def test_backfill_dashes(client, data_dir):
     assert chunks[0]["text"] == "reverse Sykes–Picot now"
     assert chunks[1]["normalized_text"] == "from nineteen fourteen to nineteen eighteen war"
     assert chunks[2]["normalized_text"] == "peacemakers ,  from King"
-    assert chunks[3] == plain
+    assert chunks[3] == {**plain, "language": None}
     assert n >= 2
     args = (doc_id, "kokoro", "af", audio_store.BASE_SPEED)
     assert audio_store.status(chunks[0], *args) == "pending"
     assert audio_store.status(chunks[3], *args) == "ready"
+
+    before = (doc_dir / "chunks.json").read_text()
+    assert await extraction.backfill_normalization_fixes(db, data_dir / "docs") == 0
+    assert (doc_dir / "chunks.json").read_text() == before
+
+
+async def test_backfill_gives_a_dutch_book_its_numbers_back(client, data_dir):
+    """Chunks stored before chunks recorded their language had numbers
+    spelled out in English whatever the book's language. A Dutch book's are
+    re-normalized (numbers left for the voice model to read in Dutch); the
+    English fixes no longer touch it."""
+    db = client.app.state.db
+    doc_id = "doc-nl"
+    doc_dir = data_dir / "docs" / doc_id
+    doc_dir.mkdir(parents=True)
+    src = "Om 7:45 vertrok Hendrik VIII met 23 reizigers."
+    old = {"id": "n0", "index": 0, "text": src, "text_hash": "x",
+           "normalized_text": "Om seven forty-five vertrok Hendrik the Eighth met twenty-three reizigers."}
+    plain = _chunk("n1", "Het regende.")
+    (doc_dir / "chunks.json").write_text(json.dumps([old, plain]))
+    await db.execute(
+        "INSERT INTO documents (id, title, filename, status, created_at, language) "
+        "VALUES (?, 't', 't.epub', 'ready', '2024-01-01T00:00:00Z', 'nl')", (doc_id,)
+    )
+    await db.commit()
+    _audio(doc_id, plain)
+
+    assert await extraction.backfill_normalization_fixes(db, data_dir / "docs") == 1  # n1 only gains its language
+    chunks = json.loads((doc_dir / "chunks.json").read_text())
+    assert chunks[0]["normalized_text"] == src
+    assert chunks[0]["language"] == "nl"
+    assert chunks[1]["language"] == "nl"
+    assert audio_store.status(chunks[1], doc_id, "kokoro", "af", audio_store.BASE_SPEED) == "ready"
 
     before = (doc_dir / "chunks.json").read_text()
     assert await extraction.backfill_normalization_fixes(db, data_dir / "docs") == 0

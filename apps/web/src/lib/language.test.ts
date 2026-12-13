@@ -31,6 +31,11 @@ describe("language helpers", () => {
     expect(sameLanguage(null, null)).toBe(false);
   });
 
+  it("treats Norwegian nb/nn as the models' no", () => {
+    expect(primaryLanguage("nb-NO")).toBe("no");
+    expect(sameLanguage("nn", "no")).toBe(true);
+  });
+
   it("names languages in English, falling back to the tag", () => {
     expect(languageName("es")).toBe("Spanish");
     expect(languageName("not a tag!")).toBe("not a tag!");

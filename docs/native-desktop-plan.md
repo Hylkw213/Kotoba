@@ -138,7 +138,9 @@ Replace `src/gpu.js` with native rules:
 - `KOTOBA_FLAVOR=cpu|rocm` env overrides detection (debugging, and for
   the APU case below).
 - Engine env for `rocm`: `ENGINE_DEVICE=cuda`, `MIOPEN_FIND_MODE=FAST`,
-  `TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1`, `ROCBLAS_USE_HIPBLASLT=0`,
+  `ROCBLAS_USE_HIPBLASLT=0` (`TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1`
+  was dropped in December 2026: those kernels hung the GPU, see
+  `engines/common/rocm.py`),
   and pass through `HSA_OVERRIDE_GFX_VERSION` if the user has it set.
   MIOpen's cache uses `~/.cache/miopen` natively, which is fine.
   `engines/kokoro/engine.py` already falls back to CPU when

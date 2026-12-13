@@ -105,6 +105,10 @@ class Chunk(BaseModel):
     text_hash: str
     gap_before_ms: int = 0
     is_heading: bool = False
+    # The language `normalized_text` was normalized for (its chapter's,
+    # else the book's; None: unknown, read as English). Needed to normalize
+    # `text` the same way again (`apps/api` word timings).
+    language: str | None = None
 
 
 class NormalizedText(BaseModel):

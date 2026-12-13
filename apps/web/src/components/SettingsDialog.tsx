@@ -9,6 +9,8 @@ import {
 } from "../lib/screenOverlay";
 import { EngineVoicePicker } from "./EngineVoicePicker";
 import { VoiceManager } from "./VoiceManager";
+import { VoiceModelsSetting } from "./VoiceModelsSetting";
+import { useModelsStore } from "../store/models";
 import { StorageAudioList } from "./StorageAudioList";
 import { MAX_ENGINES, parseParallel, poolStatusLine } from "./enginePool";
 import { useEnginePool } from "../lib/useEnginePool";
@@ -96,7 +98,7 @@ const CATEGORIES: Array<{
     id: "voices",
     label: "Voices",
     title: "Voices",
-    subtitle: "Download, delete and blend the voices your engines can use.",
+    subtitle: "Voice models to read with, and the voices they offer.",
     Icon: IconVoices,
   },
   {
@@ -596,8 +598,9 @@ export function SettingsDialog({
   }
 
   const hasVoiceManagement = engines.some((e) => e.supports_voice_management);
+  const hasVoiceModels = useModelsStore((s) => s.models.some((m) => m.optional));
   const visibleCategories = CATEGORIES.filter(
-    (c) => c.id !== "voices" || hasVoiceManagement,
+    (c) => c.id !== "voices" || hasVoiceManagement || hasVoiceModels,
   );
   const active =
     visibleCategories.find((c) => c.id === category) ?? visibleCategories[0];
@@ -683,7 +686,12 @@ export function SettingsDialog({
                   : active.subtitle}
               </p>
 
-              {active.id === "voices" && (
+              {active.id === "voices" && hasVoiceModels && (
+                <SettingsGroup title="Voice models" id="settings-voice-models">
+                  <VoiceModelsSetting />
+                </SettingsGroup>
+              )}
+              {active.id === "voices" && hasVoiceManagement && (
                 <SettingsGroup>
                   <SettingItem
                     label="Voice library"
@@ -733,7 +741,7 @@ export function SettingsDialog({
                         <>
                           <SettingItem
                             label="Engines per book"
-                            description="Kotoba prepares one book at a time and adds engines to it whenever there's video memory to spare, so the book is ready sooner. It gives them back as soon as another app — a game, say — needs the memory."
+                            description="Kotoba prepares one book at a time. Left on Automatic, it adds engines to that book whenever there's video memory to spare, so the book is ready sooner, and gives them back as soon as another app — a game, say — needs the memory. Enter a number to always use exactly that many."
                             htmlFor="settings-parallel-prepare"
                             status={{
                               id: "settings-pool-status",
@@ -748,8 +756,8 @@ export function SettingsDialog({
                                 min={1}
                                 max={MAX_ENGINES}
                                 step={1}
-                                placeholder="No limit"
-                                aria-label="Use up to this many engines per book"
+                                placeholder="Automatic"
+                                aria-label="Engines per book (empty for automatic)"
                                 aria-invalid={parallelInvalid}
                                 aria-describedby="settings-pool-status"
                                 value={parallelDraft ?? ""}

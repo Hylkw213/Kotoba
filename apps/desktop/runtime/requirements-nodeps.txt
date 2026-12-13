@@ -1,4 +1,12 @@
+kittenml==0.9.9 \
+    --hash=sha256:f739af2138f90937d612c017a4cd0447ebd74f15d653e4ed989b62c72b42db45 \
+    --hash=sha256:f8afc1144971647a88d1529f19608306a2c8540b30e7d74a1fb64f3fd2dab431
+    # via -r nodeps.in
 kokoro==0.9.4 \
     --hash=sha256:a129dc6364a286bd6a92c396e9862459d3d3e45f2c15596ed5a94dcee5789efd \
     --hash=sha256:fbf633262797f8cf46fdac3315cf9cade67dc8b762c0feccf334892772fb9ac4
+    # via -r nodeps.in
+voxcpm==2.0.3 \
+    --hash=sha256:24da58a30d094a9e9a7ead450ae9cffda0d31eaeba620b61ad99179dd87e486b \
+    --hash=sha256:db11caa8b24eb91ba94190f3707b06dbca82bb6b6911c04eccd12bde5b59086f
     # via -r nodeps.in

@@ -444,11 +444,15 @@ def run(
 
     chunks: list[Chunk] = []
     n_blocks = len(blocks)
+    # Each chunk is normalized for its chapter's language (a bilingual book's
+    # chapters differ), else the book's.
+    chapter_language = {ch.id: ch.language for ch in chapters}
     for i, block in enumerate(blocks):
         if _should_skip_chunks(block.kind, opts):
             report("chunk", i + 1, n_blocks)
             continue
-        block_chunks = chunk_block(document_text_str, block, opts)
+        language = chapter_language.get(block.chapter_id) or detected_language
+        block_chunks = chunk_block(document_text_str, block, opts, language)
         chunks.extend(block_chunks)
         report("chunk", i + 1, n_blocks)
 

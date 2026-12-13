@@ -63,6 +63,10 @@ class SynthResult:
     # it has no native word timings -- the guard's word-coverage check is
     # skipped for None.
     expected_words: int | None = None
+    # Engines with `timing_source="aligned"`: the language the audio is in
+    # (BCP-47-ish, e.g. "nl"), for the recognizer that times its words
+    # (`common/align.py`). None lets the recognizer guess.
+    language: str | None = None
 
 
 class EngineBackend(ABC):

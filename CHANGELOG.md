@@ -5,6 +5,34 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **More voice models**: besides Kokoro you can now turn on Kitten TTS
+  (15 languages, fast even without a graphics card), Zonos 3 (20 languages,
+  more expressive) and, with a graphics card, VoxCPM2 (the most natural).
+  Find them in Settings > Voices > Voice models. Each is downloaded only when
+  you turn it on, with its size shown first, and "Remove download" frees the
+  space again.
+- **Choose the voice model when you prepare a book**: Library > Prepare
+  shows every model that can read the book, how long each would take on your
+  computer, and lets you download one right there. The times get more exact
+  as Kotoba measures how fast each model runs on your computer. Every voice
+  of every model has a short sample you can play there, also before the
+  model is downloaded.
+- **Dutch, German and more**: books in a language Kokoro doesn't speak
+  switch to a voice model that does, if you have one turned on. The player
+  tells you which one to turn on otherwise.
+- **Numbers in other languages**: in a book that isn't in English, numbers,
+  years, times and amounts are read in the book's language. Before, they
+  were spelled out in English ("Om seven forty-five vertrok..."). Books you
+  already added are fixed on the next start, and only the parts that change
+  are prepared again.
+- **Engines per book is Automatic or a number**: left empty, Kotoba adds
+  engines while there's video memory to spare, as before. A number now means
+  always exactly that many, started at once, where it used to mean "up to".
+- With books on different voice models in the queue, Kotoba again prepares
+  one book at a time. Before, each model prepared its own book at once.
+- The highlighting follows the voice for the new models too: a small speech
+  recognizer times each word, and also catches a sentence the model cut
+  short, which is then made again.
 - **Queue banner with the book's cover again**: the book being prepared
   shows its cover across the banner, fading into a dark panel with the
   progress, like Steam's downloads page.

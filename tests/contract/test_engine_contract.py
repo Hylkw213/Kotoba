@@ -93,7 +93,7 @@ def test_info_fields(engine_url: str) -> None:
     assert not missing, f"/info missing fields: {missing}"
     assert info["max_chars"] > 0
     assert info["sample_rate"] > 0
-    assert info["timing_source"] in {"native", "none"}
+    assert info["timing_source"] in {"native", "aligned", "none"}
     assert isinstance(info["supports_speed"], bool)
     assert isinstance(info["coresident"], bool)
     # `languages` is optional-with-default on the wire (an unrebuilt engine

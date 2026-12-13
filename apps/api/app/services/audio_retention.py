@@ -27,6 +27,7 @@ import datetime
 import json
 import logging
 import os
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -153,6 +154,7 @@ async def delete_doc_audio(app: FastAPI, doc_id: str) -> None:
     resets the scheduler's derived state. Callers do the safety checks."""
     audio_dir = get_docs_dir() / doc_id / "audio"
     await asyncio.to_thread(audio_store.remove_tree, audio_dir, True)
+    _forget_dirs(audio_dir)
     db = app.state.db
     await db.execute("DELETE FROM chunk_audio WHERE doc_id = ?", (doc_id,))
     await db.execute("UPDATE documents SET prepared_at = NULL WHERE id = ?", (doc_id,))
@@ -181,6 +183,7 @@ def _other_voice_dirs(audio_dir: Path, engine_id: str, voice_id: str) -> list[tu
 def _remove_voice_dirs(audio_dir: Path, pairs: list[tuple[str, str]]) -> None:
     for eng, voice in pairs:
         audio_store.remove_tree(audio_dir / eng / voice, True)
+        _forget_dirs(audio_dir / eng / voice)
         try:
             (audio_dir / eng).rmdir()  # only succeeds once the engine dir is empty
         except OSError:
@@ -371,23 +374,66 @@ def _file_size(path: Path) -> int:
         return 0
 
 
+# Per directory: `path -> (mtime_ns, bytes of its own files, its subdirs,
+# .opus files)`. Audio files are only ever written to a tmp name and renamed
+# into place (`audio_store`), and a rename, create or unlink changes the
+# directory's mtime, so an unchanged mtime means unchanged sizes: a library
+# of ~500k chunk files is then one `stat` per directory, not per file.
+_DIR_CACHE: dict[str, tuple[int, int, tuple[str, ...], int]] = {}
+_DIR_CACHE_LOCK = threading.Lock()
+
+
+def _dir_entry(path: str) -> tuple[int, tuple[str, ...], int] | None:
+    """`(bytes of its own files, subdirs, .opus count)` for one directory,
+    from the cache when its mtime is unchanged. None when unreadable."""
+    try:
+        mtime = os.stat(path).st_mtime_ns
+    except OSError:
+        with _DIR_CACHE_LOCK:
+            _DIR_CACHE.pop(path, None)
+        return None
+    with _DIR_CACHE_LOCK:
+        hit = _DIR_CACHE.get(path)
+    if hit is not None and hit[0] == mtime:
+        return hit[1], hit[2], hit[3]
+    total, opus = 0, 0
+    subdirs: list[str] = []
+    try:
+        with os.scandir(path) as it:
+            for e in it:
+                try:
+                    if e.is_dir(follow_symlinks=False):
+                        subdirs.append(e.path)
+                    elif e.is_file(follow_symlinks=False):
+                        total += e.stat(follow_symlinks=False).st_size
+                        if e.name.endswith(".opus"):
+                            opus += 1
+                except OSError:
+                    continue
+    except OSError:
+        return None
+    with _DIR_CACHE_LOCK:
+        _DIR_CACHE[path] = (mtime, total, tuple(subdirs), opus)
+    return total, tuple(subdirs), opus
+
+
+def _forget_dirs(root: Path) -> None:
+    """Drops `_DIR_CACHE` entries at or under `root` (a deleted tree)."""
+    prefix = str(root)
+    with _DIR_CACHE_LOCK:
+        for k in [k for k in _DIR_CACHE if k == prefix or k.startswith(prefix + os.sep)]:
+            del _DIR_CACHE[k]
+
+
 def _walk_size(path: Path) -> int:
     total = 0
-    stack = [path]
+    stack = [str(path)]
     while stack:
-        d = stack.pop()
-        try:
-            with os.scandir(d) as it:
-                for e in it:
-                    try:
-                        if e.is_dir(follow_symlinks=False):
-                            stack.append(Path(e.path))
-                        elif e.is_file(follow_symlinks=False):
-                            total += e.stat(follow_symlinks=False).st_size
-                    except OSError:
-                        continue
-        except OSError:
+        entry = _dir_entry(stack.pop())
+        if entry is None:
             continue
+        total += entry[0]
+        stack.extend(entry[1])
     return total
 
 
@@ -407,12 +453,9 @@ def _scan_audio_dir(audio_dir: Path) -> dict[tuple[str, str], dict[str, int]]:
             continue
         for voice in voices:
             entry = {"bytes": _walk_size(Path(voice.path)), "chunks_ready": 0}
-            base = Path(voice.path) / base_key
-            try:
-                with os.scandir(base) as it:
-                    entry["chunks_ready"] = sum(1 for f in it if f.name.endswith(".opus"))
-            except OSError:
-                pass
+            base = _dir_entry(str(Path(voice.path) / base_key))
+            if base is not None:
+                entry["chunks_ready"] = base[2]
             out[(eng.name, voice.name)] = entry
     return out
 
@@ -433,10 +476,14 @@ async def storage_audio(app: FastAPI) -> dict[str, Any]:
         exports_by_doc.setdefault(r["doc_id"], []).append(r)
 
     docs_dir = get_docs_dir()
+    # One thread hop for every doc's scan (cheap once `_DIR_CACHE` is warm).
+    scans = await asyncio.to_thread(
+        lambda: {d["id"]: _scan_audio_dir(docs_dir / d["id"] / "audio") for d in docs}
+    )
     items: list[dict[str, Any]] = []
     for d in docs:
         doc_id = d["id"]
-        scan = await asyncio.to_thread(_scan_audio_dir, docs_dir / doc_id / "audio")
+        scan = scans[doc_id]
         exps: list[dict[str, Any]] = []
         for j in exports_by_doc.get(doc_id, []):
             path = Path(j["result_path"])
@@ -458,7 +505,7 @@ async def storage_audio(app: FastAPI) -> dict[str, Any]:
         chunks_total = 0
         if scan:
             try:
-                chunks_total = len(await chunk_store.load_chunks(doc_id))
+                chunks_total = await asyncio.to_thread(chunk_store.chunk_count_sync, doc_id)
             except Exception:  # noqa: BLE001 - listing must not fail on a bad doc
                 chunks_total = 0
         last_used = d["audio_last_used_at"]

@@ -2,12 +2,17 @@ import type { Document, Engine } from "../api/types";
 
 type Voice = Engine["voices"][number];
 
-/** "pt-BR" -> "pt"; null/"" -> null. Languages are compared by this alone:
+/** Codes the voice models call by another code (a Norwegian EPUB says
+ * "nb"/"nn", the models "no"); same table as the api's doc_language.py. */
+const ALIASES: Record<string, string> = { nb: "no", nn: "no", iw: "he" };
+
+/** "pt-BR" -> "pt", "nb" -> "no"; null/"" -> null. Languages are compared by this alone:
  * an English book read by a British voice is not a mismatch (same rule as
  * the api's `app/services/doc_language.py`). */
 export function primaryLanguage(tag: string | null | undefined): string | null {
   if (!tag) return null;
-  return tag.replace("_", "-").split("-")[0].toLowerCase() || null;
+  const p = tag.replace("_", "-").split("-")[0].toLowerCase() || null;
+  return p ? (ALIASES[p] ?? p) : null;
 }
 
 export function sameLanguage(a: string | null | undefined, b: string | null | undefined): boolean {

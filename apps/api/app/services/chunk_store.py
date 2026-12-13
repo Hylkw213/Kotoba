@@ -76,6 +76,32 @@ def _entry_sync(path: Path) -> _Entry:
     return entry
 
 
+# `path -> (sig, len)`: chunk counts for listings over every doc (Storage),
+# which would otherwise push the playing doc out of the small `_cache`.
+_counts: dict[str, tuple[_Sig, int]] = {}
+
+
+def chunk_count_sync(doc_id: str) -> int:
+    """How many chunks `doc_id` has, without caching its whole list."""
+    path = _path_for(doc_id)
+    key = str(path)
+    st = path.stat()  # FileNotFoundError propagates
+    sig = (st.st_mtime_ns, st.st_size, st.st_ino)
+    with _lock:
+        entry = _cache.get(key)
+        if entry is not None and entry.sig == sig:
+            return len(entry.chunks)
+        hit = _counts.get(key)
+        if hit is not None and hit[0] == sig:
+            return hit[1]
+    chunks = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(chunks, list):
+        raise ValueError("chunks.json is not a list")
+    with _lock:
+        _counts[key] = (sig, len(chunks))
+    return len(chunks)
+
+
 def chunks_path(doc_id: str) -> Path:
     """Where `doc_id`'s chunk list lives (for callers that only `stat` it)."""
     return _path_for(doc_id)
@@ -136,3 +162,4 @@ def invalidate_dir(doc_dir: Path) -> None:
 def clear() -> None:
     with _lock:
         _cache.clear()
+        _counts.clear()

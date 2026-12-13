@@ -5,6 +5,7 @@ import { PlayerBar, makingAudioLabel } from "./PlayerBar";
 import { ShellActionsContext } from "../shellActions";
 import { useReaderStore } from "../store/reader";
 import { useAudioStore } from "../store/audio";
+import { useModelsStore } from "../store/models";
 
 const player = {
   isReady: true,
@@ -152,6 +153,21 @@ describe("PlayerBar onOpenReader", () => {
       "No voice speaks Dutch yet, so this book is read with American English pronunciation",
     );
     expect(unsupported.querySelector("button")).toBeNull();
+
+    // A model that speaks Dutch but can't run on this computer doesn't
+    // count: still unsupported, no "turn it on" hint. One that is merely
+    // off gets the hint.
+    const vox = {
+      id: "voxcpm", display_name: "VoxCPM2", optional: true, enabled: false, downloaded: false,
+      state: "unavailable", unavailable: "needs_gpu", languages: ["nl"],
+    };
+    act(() => useModelsStore.setState({ models: [vox] as never }));
+    expect(container.querySelector(".player-bar-status")!.textContent).toBe("Dutch isn't supported yet");
+    act(() => useModelsStore.setState({ models: [{ ...vox, state: "off", unavailable: null }] as never }));
+    expect(container.querySelector(".player-bar-status")!.textContent).toBe(
+      "Dutch: turn on VoxCPM2 in Settings › Voices",
+    );
+    act(() => useModelsStore.setState({ models: [] }));
   });
 
   it("shows a Retry button in the status line when the current chunk failed", () => {

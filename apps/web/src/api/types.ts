@@ -283,7 +283,7 @@ export interface DocPositionEvent {
 
 // ---- M3: audio / engines (see the pinned M3 API contract) ----
 
-export type TimingSource = "native" | "interpolated" | "none";
+export type TimingSource = "native" | "aligned" | "interpolated" | "none";
 
 export interface WordTiming {
   w: string;
@@ -954,11 +954,13 @@ export interface Stats {
 /** `GET /api/engines/pool` (and the `engines.pool` SSE event): the
  * automatic engine pool (`services/engine_scaler.py`). */
 export interface EnginePool {
+  /** The engine the pool grows: the one the book being prepared uses. */
+  engine_id?: string;
   /** How many engines the api wants running. */
   desired: number;
   /** How many are in the pool right now. */
   running: number;
-  /** Effective cap: the `parallel_prepare` limit, or 24. */
+  /** Effective cap: the fixed `parallel_prepare` count, or 24. */
   limit: number;
   limit_setting?: number | null;
   /** VRAM one engine holds (measured, else the expected figure). */
@@ -967,8 +969,15 @@ export interface EnginePool {
   reserve_mb: number;
   /** False on the CPU, while downloads are paused, or without VRAM info. */
   auto_available: boolean;
-  /** available | cpu | no_vram_info | downloads_paused | low_vram | limit */
+  /** available | cpu | no_vram_info | downloads_paused | busy | low_vram | limit | saturated | fixed
+   * (`fixed`: "Engines per book" is set, so exactly that many run while a book is prepared) */
   reason?: string;
+  /** With reason `busy`: the other program using the graphics card (its
+   * process name, e.g. "eu4"); the pool stays at one engine meanwhile. */
+  busy_with?: string | null;
+  /** The size past which another engine made less than 10% more audio
+   * (measured while preparing); the pool stays there for a while. */
+  ceiling?: number | null;
   /** Pool size that has held before with other apps using about as much
    * video memory as now (`pool_history.py`); growth to it is fast. */
   learned?: number | null;
@@ -992,4 +1001,46 @@ export interface LogsLocation {
   dir: string | null;
   files: string[];
   version: string | null;
+}
+
+/** One voice model (ADR 0038), from `GET /api/models` and the
+ * `models.changed` SSE event: Kokoro (always on) or one of the engines
+ * the user turns on in Settings. */
+/** `unavailable`: this computer can't run it (see `VoiceModel.unavailable`). */
+export type VoiceModelState = "off" | "starting" | "downloading" | "loading" | "ready" | "error" | "unavailable";
+/** Why a model can't run here: no graphics card for a GPU-only model, or
+ * the app can't start it on this platform yet (Windows). */
+export type ModelUnavailable = "needs_gpu" | "not_offered";
+
+export interface VoiceModel {
+  id: string;
+  display_name: string;
+  description: string | null;
+  license: string | null;
+  /** False for Kokoro: always on, nothing to download separately. */
+  optional: boolean;
+  gpu_only: boolean;
+  enabled: boolean;
+  downloaded: boolean;
+  state: VoiceModelState;
+  progress: EngineProgress | null;
+  error: string | null;
+  /** Download size on this computer's device, MB (null = unknown). */
+  download_mb: number | null;
+  on_disk_mb: number;
+  device: "gpu" | "cpu";
+  /** Times faster than real time it prepares audio here: measured on this
+   * computer once it has made enough (`speed_measured`), else a first
+   * guess from the catalog. */
+  speed_x: number | null;
+  speed_measured: boolean;
+  languages: string[];
+  timing_source: TimingSource | null;
+  /** Set when this computer can't run the model: it is listed (Settings
+   * says why) but has no voices, and its languages don't count. */
+  unavailable?: ModelUnavailable | null;
+}
+
+export interface ModelsChangedEvent {
+  models: VoiceModel[];
 }

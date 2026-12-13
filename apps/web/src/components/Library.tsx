@@ -11,6 +11,8 @@ import { AddToCollectionDialog } from "./AddToCollectionDialog";
 import { AddBooksToCollectionDialog } from "./AddBooksToCollectionDialog";
 import { SelectionBar } from "./SelectionBar";
 import { Toast, type ToastMessage } from "./Toast";
+import { PrepareDialog } from "./PrepareDialog";
+import { useModelsStore } from "../store/models";
 import { sectionsFor, seriesLabel, type LibrarySort } from "../lib/libraryGrouping";
 import { useAudioStore } from "../store/audio";
 import {
@@ -563,6 +565,10 @@ export function Library({
   // Per-card hamburger menu (prepare/re-extract/mark finished/delete) --
   // at most one open at a time, closed on an outside click or Escape.
   const [openMenuDocId, setOpenMenuDocId] = useState<string | null>(null);
+  // "Prepare" asks which voice model to use when there is more than one
+  // (ADR 0038); with only Kokoro it queues the book straight away.
+  const [preparingDocId, setPreparingDocId] = useState<string | null>(null);
+  const hasModelChoice = useModelsStore((s) => s.models.some((m) => m.optional));
   const [editingDocId, setEditingDocId] = useState<string | null>(null);
   const [collectingDocId, setCollectingDocId] = useState<string | null>(null);
   const openMenuRef = useRef<HTMLDivElement | null>(null);
@@ -782,7 +788,8 @@ export function Library({
                       title="Prepare this book's full audio"
                       onClick={() => {
                         setOpenMenuDocId(null);
-                        void enqueueGeneration(doc.id);
+                        if (hasModelChoice) setPreparingDocId(doc.id);
+                        else void enqueueGeneration(doc.id);
                       }}
                     >
                       <span className="library-item-menu-item-icon" aria-hidden="true">
@@ -979,6 +986,13 @@ export function Library({
         />
       )}
       <Toast toast={toast} onClose={closeToast} />
+      {preparingDocId && allDocuments.find((d) => d.id === preparingDocId) && (
+        <PrepareDialog
+          doc={allDocuments.find((d) => d.id === preparingDocId)!}
+          onClose={() => setPreparingDocId(null)}
+          onPrepared={() => setToast({ text: "Preparing 1 book" })}
+        />
+      )}
       {editingDocId != null && documents.find((d) => d.id === editingDocId) && (
         <EditDetailsDialog
           doc={documents.find((d) => d.id === editingDocId)!}

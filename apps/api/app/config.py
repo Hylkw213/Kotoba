@@ -107,7 +107,36 @@ def get_gpu_vram_budget_mb_override() -> int | None:
 # observed `vram_used_mb` after a successful `/load` (see EngineManager).
 DEFAULT_EXPECTED_VRAM_MB: dict[str, int] = {
     "kokoro": 1000,
+    "kitten": 1400,
+    "zonos": 4300,
+    "voxcpm": 7800,
 }
+
+
+class WeightsRef(BaseModel):
+    """A Hugging Face repository an engine downloads, at a pinned commit."""
+
+    repo: str
+    revision: str
+
+
+def get_engine_device() -> str:
+    """"gpu" or "cpu": what the engines run on here. The desktop app sets
+    `KOTOBA_DEVICE` from its runtime flavor; otherwise "cpu" unless
+    `ENGINE_DEVICE` says cuda (compose with the GPU overlay)."""
+    v = (os.environ.get("KOTOBA_DEVICE") or "").lower()
+    if v in ("gpu", "cpu"):
+        return v
+    return "gpu" if os.environ.get("ENGINE_DEVICE", "").lower() == "cuda" else "cpu"
+
+
+def get_engines_offered() -> list[str] | None:
+    """`KOTOBA_ENGINES` (comma separated, set by the desktop app): the
+    engine ids this installation can run. None = every catalog entry."""
+    v = os.environ.get("KOTOBA_ENGINES")
+    if v is None:
+        return None
+    return [e.strip() for e in v.split(",") if e.strip()]
 
 
 class EngineConfig(BaseModel):
@@ -138,6 +167,61 @@ class EngineConfig(BaseModel):
     # `ENGINE_UDS_<ID>` env override. Empty means every replica uses the
     # global `ENGINE_UDS` transport (or plain TCP).
     uds_paths: list[str] = Field(default_factory=list)
+    # Voice models (ADR 0038). `optional`: off until the user turns it on
+    # in Settings (Kokoro is always on). `gpu_only`: never offered without
+    # a GPU. `download_mb`/`speed`: per device ("gpu"/"cpu"), for Settings
+    # and the time estimate when preparing a book. `weights`: what it
+    # downloads, for "is it downloaded" and "remove the download".
+    description: str | None = None
+    license: str | None = None
+    # The languages its voices speak (as the engine's /info says once it
+    # runs), so Settings can say it while the model is off.
+    languages: list[str] = Field(default_factory=list)
+    optional: bool = False
+    gpu_only: bool = False
+    download_mb: dict[str, int] = Field(default_factory=dict)
+    speed: dict[str, float] = Field(default_factory=dict)
+    weights: list[WeightsRef] = Field(default_factory=list)
+    # CPU cores one engine process keeps busy while it prepares a book: its
+    # GPU-feeding thread, plus the aligner's threads for an engine without
+    # native word timings. The automatic pool runs at most
+    # cpu_count / cpu_per_engine of it (engine_scaler.py). None: no CPU
+    # limit (Kokoro: its CPU phase is small, VRAM decides).
+    cpu_per_engine: float | None = None
+
+
+# Why a catalog entry can't run on this installation (`unavailable_reason`).
+NEEDS_GPU = "needs_gpu"  # `gpu_only` on a computer without a usable GPU
+NOT_OFFERED = "not_offered"  # not in the desktop app's KOTOBA_ENGINES (e.g. Windows)
+
+
+def unavailable_reason(cfg: EngineConfig) -> str | None:
+    """Why `cfg` can't run here, or None when it can. The one rule for
+    every model: the desktop app's list (what it can start on this
+    platform), then the device (`gpu_only`). ADR 0038."""
+    offered = get_engines_offered()
+    if offered is not None and cfg.id not in offered:
+        return NOT_OFFERED
+    if cfg.gpu_only and get_engine_device() == "cpu":
+        return NEEDS_GPU
+    return None
+
+
+def _catalog(path: Path) -> list[EngineConfig]:
+    data = yaml.safe_load(path.read_text())
+    return [EngineConfig(**e) for e in data.get("engines", [])]
+
+
+def unavailable_engines(path: Path = ENGINES_CONFIG_PATH) -> list[tuple[EngineConfig, str]]:
+    """The catalog's voice models this installation can't run, with the
+    reason: Settings lists them as unavailable, and nothing else counts
+    them (no engine, no voices, their languages aren't supported)."""
+    out = []
+    for cfg in _catalog(path):
+        reason = unavailable_reason(cfg)
+        if reason is not None and cfg.optional:
+            out.append((cfg, reason))
+    return out
 
 
 def load_engine_configs(path: Path = ENGINES_CONFIG_PATH) -> list[EngineConfig]:
@@ -171,8 +255,8 @@ def load_engine_configs(path: Path = ENGINES_CONFIG_PATH) -> list[EngineConfig]:
       gives each `EngineInstance` its own transport; replaces any
       replica URLs. Unset keeps the single global `ENGINE_UDS` behavior.
     """
-    data = yaml.safe_load(path.read_text())
-    configs = [EngineConfig(**e) for e in data.get("engines", [])]
+    # Only what this installation can run (`unavailable_reason`).
+    configs = [c for c in _catalog(path) if unavailable_reason(c) is None]
     for cfg in configs:
         uds_override = os.environ.get(f"ENGINE_UDS_{cfg.id.upper()}")
         urls_override = os.environ.get(f"ENGINE_URLS_{cfg.id.upper()}")

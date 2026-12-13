@@ -71,6 +71,31 @@ share one runtime.
 | [Pydantic](https://github.com/pydantic/pydantic), [FastAPI](https://github.com/fastapi/fastapi), [Starlette](https://github.com/encode/starlette), [aiosqlite](https://github.com/omnilib/aiosqlite), [PyYAML](https://github.com/yaml/pyyaml) | MIT, MIT, BSD-3-Clause, MIT, MIT | |
 | [Uvicorn](https://github.com/encode/uvicorn), [HTTPX](https://github.com/encode/httpx) | BSD-3-Clause | |
 
+### Optional voice models
+
+Installed into the same runtime, but used only by the voice models you turn
+on in Settings > Voices (ADR 0038). Each model's weights are downloaded from
+Hugging Face, at a pinned revision, only when you turn it on.
+
+| Component | License | Notes |
+|---|---|---|
+| [Kitten TTS](https://github.com/KittenML/KittenTTS) (`kittenml` 0.9.9, installed without its dependencies) | Apache-2.0 | The Kitten TTS inference code. Its declared dependency `phonemizer` (GPL-3.0) is not installed: espeak-ng runs as a separate program, as for Kokoro. |
+| [kitten-tts-2-mini](https://huggingface.co/KittenML/kitten-tts-2-mini) model weights and voices | Apache-2.0 | |
+| [Zonos 3 Mini](https://huggingface.co/Zyphra/ZONOS3-Mini-hf) model weights and its model code (loaded with `trust_remote_code` from the pinned revision) | Apache-2.0 | |
+| [zyphra-textnorm](https://pypi.org/project/zyphra-textnorm/) 0.3.2 | MIT AND Apache-2.0 AND Unicode-3.0 | Zonos's text normalizer. |
+| [VoxCPM](https://github.com/OpenBMB/VoxCPM) (`voxcpm` 2.0.3, installed without its dependencies) | Apache-2.0 | Only with a GPU. |
+| [VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) model weights | Apache-2.0 | The two narrator reference clips in `engines/voxcpm/voices/` are VoxCPM2's own output; the two British ones (`*_gb.flac`) are Kokoro's (Apache-2.0) voices Emma and George. |
+| Voice samples (`apps/web/public/voice-samples/`) | Output of the models above | A sentence written for Kotoba, read by every voice of Kokoro, Kitten TTS, Zonos 3 and VoxCPM2 (`scripts/make-voice-samples.py`), so any voice can be heard before its model is downloaded. |
+| [faster-whisper](https://github.com/SYSTRAN/faster-whisper) 1.2.1, [CTranslate2](https://github.com/OpenNMT/CTranslate2) | MIT, MIT | The word aligner that times the highlighting for Kitten, Zonos and VoxCPM2. |
+| [faster-whisper-base](https://huggingface.co/Systran/faster-whisper-base) model (OpenAI Whisper base, converted) | MIT | Downloaded with the first voice model you turn on. |
+| [PyAV](https://github.com/PyAV-Org/PyAV) (`av`) | BSD-3-Clause | Its wheel bundles FFmpeg's libraries (LGPL-2.1-or-later) as separate shared libraries. Pulled in by faster-whisper; Kotoba passes it audio in memory. |
+| [python-soxr](https://github.com/dofuuz/python-soxr) | LGPL-2.1-or-later | Bundles libsoxr. Unmodified upstream wheel, imported in-process as a separate package (librosa's resampler); replaceable like num2words. |
+| [librosa](https://github.com/librosa/librosa) | ISC | Used by VoxCPM. |
+| [Numba](https://numba.pydata.org/), [llvmlite](https://github.com/numba/llvmlite) | BSD-2-Clause, BSD-2-Clause AND Apache-2.0 WITH LLVM-exception | librosa's dependencies; llvmlite's wheel bundles LLVM. |
+| [SciPy](https://scipy.org/), [scikit-learn](https://scikit-learn.org/), joblib, threadpoolctl, pooch, lazy-loader, decorator | BSD-3-Clause (decorator BSD-2-Clause) | SciPy's wheel bundles OpenBLAS (BSD-3-Clause) and the gfortran runtime (GPL-3.0 with the GCC Runtime Library Exception). |
+| [einops](https://github.com/arogozhnikov/einops), [platformdirs](https://github.com/tox-dev/platformdirs), [narwhals](https://github.com/narwhals-dev/narwhals) | MIT | |
+| [regex](https://github.com/mrabarnett/mrab-regex), [safetensors](https://github.com/huggingface/safetensors), [msgpack](https://github.com/msgpack/msgpack-python) | Apache-2.0 AND CNRI-Python, Apache-2.0, Apache-2.0 | |
+
 ## Programs from your distribution
 
 Installed by your package manager (the `.deb`, `.pacman` and AUR packages

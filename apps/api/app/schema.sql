@@ -312,7 +312,10 @@ CREATE TABLE IF NOT EXISTS settings (
     -- "ef_dora", ...}} keyed by primary language subtag. Used, without
     -- asking, when a new book in that language gets its voice
     -- (app/services/doc_language.py). SCHEMA_VERSION 38.
-    preferred_voices_json TEXT NOT NULL DEFAULT '{}'
+    preferred_voices_json TEXT NOT NULL DEFAULT '{}',
+    -- Voice models turned on besides Kokoro, as a JSON list of engine ids
+    -- (app/services/voice_models.py, ADR 0038). SCHEMA_VERSION 39.
+    enabled_engines_json TEXT NOT NULL DEFAULT '[]'
 );
 
 INSERT OR IGNORE INTO settings (id) VALUES (1);

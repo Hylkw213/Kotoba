@@ -1,0 +1,101 @@
+# 38. Voice models: Kokoro plus Kitten TTS, Zonos 3 and VoxCPM2, chosen per book
+
+Date: 2026-12-12
+
+## Status
+
+Accepted. Adds to ADR 1 (engines as HTTP services) and ADR 33 (preparing a
+book's audio). Brings back a word aligner, which an earlier engine used and
+was removed with it. Reverses the 2026-12-06 "notice only" choice for books
+in languages Kokoro can't read, for the languages the new models speak.
+
+## Context
+
+Kokoro is small, fast and good in English, but it speaks 7 languages (not
+Dutch or German), and it sounds flat over a whole book. A benchmark on this
+project's machines (2026-12) shortlisted three more open models:
+
+| Model | Languages | Download | Speed, GPU / CPU (× real time) | Timings |
+|---|---|---|---|---|
+| Kokoro | 7 | 330 MB | ~30 / ~5 | native |
+| Kitten TTS 2 Mini | 15 | 150 MB (CPU, ONNX) / 395 MB (GPU) | ~18 / ~4 | none |
+| Zonos 3 Mini | 20 | 2.4 GB | ~4 / ~1.5 | none |
+| VoxCPM2 | 30+ | 5 GB | ~1.2 / unusable | none |
+
+None is best at everything, so users should choose. A book takes from minutes
+to a day to prepare depending on the model, so the choice has to be made with
+the time in front of you, before preparing starts.
+
+## Decision
+
+- **Four engines, each its own process.** `engines/kitten`, `engines/zonos`
+  and `engines/voxcpm` implement the same HTTP contract as Kokoro. The api's
+  `engines.yaml` lists all four. Each entry gives the download size and a
+  first-guess speed per device, the languages, the license and the pinned
+  Hugging Face revision of the weights.
+- **Kokoro is always on; the others are off until turned on** in Settings >
+  Voices > Voice models, or from the Prepare dialog. The list of models that
+  are on is stored in `settings.enabled_engines_json` (schema 39). Turning a
+  model on starts its process (the desktop app polls
+  `GET /api/engines/processes`; `apps/desktop/src/voicemodels.js`) and loads
+  it, which downloads the weights with progress shown
+  (`engines/common/hf_download.py`). A download counts as complete only when
+  its marker file is written. "Remove download" deletes the weights.
+  Pickers show only engines that are on.
+- **VoxCPM2 is GPU only.** On a CPU it takes several times longer than the
+  audio it makes, so the catalog drops `gpu_only` engines when the device is
+  `cpu`. If the GPU is missing the engine refuses to load anyway. Windows
+  (CPU only, ADR 37) keeps Kokoro alone for now.
+- **Choose per book, with an estimate.** Library > Prepare opens a dialog
+  listing every model that speaks the book's language, each with the time it
+  would take on this computer. The estimate is the book's remaining audio
+  length (words at 155 a minute, divided by the book's speed) divided by the
+  model's speed. The speed is measured: `EngineSpeed` (`engine_speed.json`)
+  keeps a running average per engine and device of audio seconds made per
+  wall second. It is used once 60 s of audio has been made, and the
+  catalog's guess before that. A model that isn't downloaded can be
+  downloaded right there. Confirming switches the book's engine and voice.
+  Audio already prepared with another voice is redone, and the dialog says
+  so first. With only Kokoro available, Prepare queues the book directly, as
+  before.
+- **A word aligner for the three new engines** (`timing_source: "aligned"`,
+  a new value in the wire schema). `engines/common/align.py` runs
+  faster-whisper `base` (int8, CPU, 148 MB) on each take and lines the
+  recognized words up with the text (difflib). Each word then gets real
+  start and end times; words it didn't hear are spread out by length. The
+  aligner also tells the guard when a take stopped early (the last word heard
+  is short of 80% of the text). The guard retries those takes like any other
+  failure (`SynthAttempt.complete`). Kokoro keeps its native timings.
+- **Non-English books.** When a book's language isn't spoken by its engine,
+  `auto_pick_voice` moves it to the first engine that is on and has a voice
+  in that language (Kokoro first). If only a model that is off speaks it, the
+  player bar says which model to turn on.
+- **Licenses.** Every model and package is Apache-2.0, MIT or BSD-style,
+  except two LGPL libraries that are imported unmodified and can be replaced:
+  soxr, and PyAV's FFmpeg libraries. Kitten's GPL phonemizer dependency is
+  not installed. Kitten uses Kokoro's `espeak_cli` instead, so espeak-ng
+  runs as a separate program (ADR 26). VoxCPM's torchaudio import is
+  stubbed: nothing it calls at synthesis time uses it.
+
+## Consequences
+
+- The desktop runtime gains about 20 packages per flavor (faster-whisper,
+  CTranslate2, PyAV, librosa, numba, scikit-learn, SciPy, ...), plus the
+  three engines' own packages. They are installed on first run whether or
+  not a voice model is turned on. The weights, the large part, are
+  downloaded only when a model is turned on.
+- Up to four engine processes may run at once. ADR 36's scheduler and the
+  VRAM governor treat them like any other engine (`expected_vram_mb`).
+- An aligned engine spends extra CPU time on every chunk for the aligner,
+  which is included in the measured speed. In exchange, a model that skips
+  the end of a sentence is caught.
+- Compose: the three engines are under the `voice-models` profile, and the
+  api offers only Kokoro unless `KOTOBA_ENGINES` lists more. With compose the
+  api can't see the GPU, so set `KOTOBA_DEVICE=gpu` to offer VoxCPM2.
+- The app ships a short sample of every voice of every model
+  (`apps/web/public/voice-samples/<model>/<voice>.opus`, about 8 MB in all)
+  and `index.json`, the list of every model's voices. A model that isn't
+  running can't list its voices, so without the index the Prepare dialog
+  could only offer a model's voices once it was downloaded. When a model
+  adds or renames a voice, rerun `scripts/make-voice-samples.py` (it needs
+  the models downloaded and, for VoxCPM2, a GPU).

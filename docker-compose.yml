@@ -84,6 +84,9 @@ services:
       DATA_DIR: /data
       MODELS_DIR: /models
       HOST_HOME: ${HOME}
+      # Which engines the api offers (ADR 0038). Only Kokoro runs by
+      # default; add kitten/zonos/voxcpm with --profile voice-models.
+      KOTOBA_ENGINES: ${KOTOBA_ENGINES:-kokoro}
 
   engine-kokoro:
     <<: *x-engine-common
@@ -93,4 +96,55 @@ services:
     image: audiobook-engine-kokoro
     ports:
       - "127.0.0.1:8101:8101"
+
+  # Optional voice models (ADR 0038), started only with the profile:
+  #   KOTOBA_ENGINES=kokoro,kitten,zonos docker compose --profile voice-models up
+  # (voxcpm needs compose.gpu.yml). Turn each on in Settings > Voices too.
+  engine-kitten:
+    <<: *x-engine-common
+    build:
+      context: .
+      dockerfile: engines/kitten/Dockerfile
+    image: audiobook-engine-kitten
+    profiles: ["voice-models"]
+    environment:
+      ENGINE_ALLOWED_HOSTS: engine-kitten
+      ENGINE_DEVICE: ${ENGINE_DEVICE:-cpu}
+      HF_TOKEN: ${HF_TOKEN:-}
+      ENGINE_IDLE_UNLOAD_S: ${ENGINE_IDLE_UNLOAD_S:-900}
+      HF_HUB_OFFLINE: ${HF_HUB_OFFLINE:-0}
+    ports:
+      - "127.0.0.1:8102:8102"
+
+  engine-zonos:
+    <<: *x-engine-common
+    build:
+      context: .
+      dockerfile: engines/zonos/Dockerfile
+    image: audiobook-engine-zonos
+    profiles: ["voice-models"]
+    environment:
+      ENGINE_ALLOWED_HOSTS: engine-zonos
+      ENGINE_DEVICE: ${ENGINE_DEVICE:-cpu}
+      HF_TOKEN: ${HF_TOKEN:-}
+      ENGINE_IDLE_UNLOAD_S: ${ENGINE_IDLE_UNLOAD_S:-900}
+      HF_HUB_OFFLINE: ${HF_HUB_OFFLINE:-0}
+    ports:
+      - "127.0.0.1:8103:8103"
+
+  engine-voxcpm:
+    <<: *x-engine-common
+    build:
+      context: .
+      dockerfile: engines/voxcpm/Dockerfile
+    image: audiobook-engine-voxcpm
+    profiles: ["voice-models"]
+    environment:
+      ENGINE_ALLOWED_HOSTS: engine-voxcpm
+      ENGINE_DEVICE: ${ENGINE_DEVICE:-cpu}
+      HF_TOKEN: ${HF_TOKEN:-}
+      ENGINE_IDLE_UNLOAD_S: ${ENGINE_IDLE_UNLOAD_S:-900}
+      HF_HUB_OFFLINE: ${HF_HUB_OFFLINE:-0}
+    ports:
+      - "127.0.0.1:8104:8104"
 

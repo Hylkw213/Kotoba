@@ -4,7 +4,7 @@ Date: 2026-12-02
 
 ## Status
 
-Accepted. Supersedes ADR 11's "every other replica claims exactly one
+Accepted, amended 2026-12-13 (see the end). Supersedes ADR 11's "every other replica claims exactly one
 queued document at a time" and the engine scaler's "one engine per queued
 book".
 
@@ -78,3 +78,22 @@ The pool prepares one queued book at a time, and every engine works on it.
 `apps/api/app/services/scheduler/queue_selection.py` (`first_eligible`),
 `apps/api/app/services/engine_scaler.py` (`_count_want`),
 `apps/web/src/components/QueueTab.tsx` (engine count)
+
+## Amendment (2026-12-13): across engine types, and a fixed count
+
+- **One book at a time across all voice models.** With several models
+  (ADR 38) every model's first process ran its own work loop, and each
+  ranked only its own model's books. A Zonos book and a Kokoro book were
+  then prepared at once. Now only the engine of the book being prepared
+  (`QueueSelector.current_book`: first in queue order, not playing, not
+  stuck, on a running engine) is offered queued books
+  (`QueueSelector.docs_for_engine`). The others serve only the playing
+  book. The scaler follows the same book.
+- **"Engines per book" is Automatic or a fixed number.** Empty (the
+  default) is the automatic pool above. A number is no longer a ceiling for
+  it: it means exactly that many engines while a book waits. They're
+  started at once, and the free-VRAM, learning, throughput-ceiling and
+  game rules don't apply. The CPU per-engine limit doesn't either. It's
+  still 1 with nothing queued, with downloads paused, and on the CPU
+  (`EngineScaler._tick_fixed`). A value stored before now means that many
+  engines, where it used to mean "up to".

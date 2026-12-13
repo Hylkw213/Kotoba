@@ -54,6 +54,15 @@ def test_pick_voice_matches_by_primary_subtag():
     assert doc_language.pick_voice(VOICES, "en", "af_heart") is None
 
 
+def test_a_norwegian_book_tagged_nb_matches_the_models_no_voices():
+    """EPUBs say nb/nn; every voice model says "no". A book stored with the
+    old tag must still find a Norwegian voice."""
+    voices = [{"id": "no_Savannah", "language": "no"}, {"id": "en-US_Savannah", "language": "en-US"}]
+    assert doc_language.primary("nb-NO") == "no"
+    assert doc_language.same_language("nn", "no")
+    assert doc_language.pick_voice(voices, "nb", "en-US_Savannah") == "no_Savannah"
+
+
 def test_pick_voice_none_when_unknown_or_unsupported():
     assert doc_language.pick_voice(VOICES, None, "af_heart") is None
     assert doc_language.pick_voice(VOICES, "de", "af_heart") is None
@@ -400,3 +409,48 @@ async def test_doc_is_never_ready_in_the_old_voice(client, monkeypatch):
         await asyncio.sleep(0.01)
     assert doc["status"] == "ready", doc
     assert doc["voice_id"] == "pf_dora"
+
+
+class _Cfg:
+    def __init__(self, optional):
+        self.optional = optional
+
+
+class MultiEngines:
+    """Kokoro (no Dutch) plus Kitten (Dutch), as voice models."""
+
+    def __init__(self):
+        self.configs = {"kokoro": _Cfg(False), "kitten": _Cfg(True)}
+
+    async def voices(self, engine_id):
+        if engine_id == "kokoro":
+            return VOICES
+        return [{"id": "en_grace", "language": "en-US"}, {"id": "nl_sanne", "language": "nl"}]
+
+
+async def _engine(db, doc_id):
+    cur = await db.execute("SELECT engine_id, voice_id FROM documents WHERE id = ?", (doc_id,))
+    return tuple(await cur.fetchone())
+
+
+async def test_auto_pick_moves_a_dutch_book_to_an_enabled_engine(client):
+    db = client.app.state.db
+    await db.execute("UPDATE settings SET enabled_engines_json = '[\"kitten\"]' WHERE id = 1")
+    await _add_doc(db, "d1")
+    assert await doc_language.auto_pick_voice(db, MultiEngines(), "d1", "nl") == "nl_sanne"
+    assert await _engine(db, "d1") == ("kitten", "nl_sanne")
+
+
+async def test_auto_pick_leaves_a_dutch_book_when_no_engine_for_it_is_on(client):
+    db = client.app.state.db
+    await _add_doc(db, "d1")
+    assert await doc_language.auto_pick_voice(db, MultiEngines(), "d1", "nl") is None
+    assert await _engine(db, "d1") == ("kokoro", "af_heart")
+
+
+async def test_auto_pick_keeps_an_english_book_on_kokoro(client):
+    db = client.app.state.db
+    await db.execute("UPDATE settings SET enabled_engines_json = '[\"kitten\"]' WHERE id = 1")
+    await _add_doc(db, "d1")
+    assert await doc_language.auto_pick_voice(db, MultiEngines(), "d1", "en") is None
+    assert await _engine(db, "d1") == ("kokoro", "af_heart")

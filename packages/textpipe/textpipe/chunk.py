@@ -261,7 +261,9 @@ def _group_sentence_ids(group: list[Piece]) -> list[str]:
     return ids
 
 
-def chunk_block(document_text: str, block: Block, opts: PipelineOptions) -> list[Chunk]:
+def chunk_block(
+    document_text: str, block: Block, opts: PipelineOptions, language: str | None = None
+) -> list[Chunk]:
     """Build Chunk objects for one block's sentences. IDs/index are block-
     local (``<block.id>:<i>``, ``i``); pipeline.py renumbers them globally
     and fixes up the very first chunk's gap_before_ms to 0."""
@@ -285,7 +287,7 @@ def chunk_block(document_text: str, block: Block, opts: PipelineOptions) -> list
     chunks: list[Chunk] = []
     for i, group in enumerate(groups):
         text = _group_text(group)
-        nt = normalize(text)
+        nt = normalize(text, language)
         text_hash = hashlib.sha256(nt.text.encode("utf-8")).hexdigest()
         gap_before_ms = 0
         if i == 0:
@@ -304,6 +306,7 @@ def chunk_block(document_text: str, block: Block, opts: PipelineOptions) -> list
                 text_hash=text_hash,
                 gap_before_ms=gap_before_ms,
                 is_heading=is_heading,
+                language=language,
             )
         )
     return chunks

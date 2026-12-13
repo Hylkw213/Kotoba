@@ -64,6 +64,7 @@ def join_synths(pieces: list[tuple[int, SynthesizeResponse]], seed: int | None) 
     gen_time = 0.0
     retries = 0
     degraded = False
+    source = "native"
     for offset, synth in pieces:
         with wave.open(io.BytesIO(base64.b64decode(synth.audio_wav_b64)), "rb") as wf:
             p = (wf.getnchannels(), wf.getsampwidth(), wf.getframerate())
@@ -77,6 +78,7 @@ def join_synths(pieces: list[tuple[int, SynthesizeResponse]], seed: int | None) 
             if synth.words is None or synth.timing_source == "none":
                 words = None
             else:
+                source = synth.timing_source
                 for w in synth.words:
                     words.append(
                         {
@@ -106,6 +108,6 @@ def join_synths(pieces: list[tuple[int, SynthesizeResponse]], seed: int | None) 
         duration_s=elapsed,
         audio_wav_b64=base64.b64encode(buf.getvalue()).decode("ascii"),
         words=words,
-        timing_source="native" if words is not None else "none",
+        timing_source=source if words is not None else "none",
         meta={"seed": seed, "gen_time_s": gen_time, "retries": retries, "degraded": degraded},
     )

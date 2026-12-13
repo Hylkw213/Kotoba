@@ -75,6 +75,8 @@ const CONTENT_TYPES = {
   ".ttf": "font/ttf",
   ".txt": "text/plain; charset=utf-8",
   ".wasm": "application/wasm",
+  // The bundled voice samples (apps/web/public/voice-samples, Opus in Ogg).
+  ".opus": "audio/ogg",
 };
 
 function contentTypeFor(file) {
