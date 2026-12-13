@@ -33,6 +33,13 @@ version is also its GitHub release notes (`scripts/release.sh`).
 - The highlighting follows the voice for the new models too: a small speech
   recognizer times each word, and also catches a sentence the model cut
   short, which is then made again.
+- **Old phone download requests fall off**: a download asked for on the
+  phone that could not reach the computer within 24 hours (the phone did not
+  connect) is dropped, instead of putting the book in the computer's queue
+  whenever the phone connects again. The download itself stays, paused,
+  with what it already saved. Once the computer has
+  the request, the download carries on however long it takes. Paused
+  downloads stay; resuming one counts as a new request.
 - **Smaller AMD GPU install**: the ROCm runtime keeps GPU code only for the
   AMD GPUs in your computer, and drops a compiler Kotoba never uses: about
   8 GB on disk instead of 16 GB. An existing install is shrunk on the next
