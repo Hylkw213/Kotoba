@@ -109,9 +109,10 @@ class BookDownloader extends ChangeNotifier {
   final void Function()? onRequest;
 
   /// A request the computer has not got within this long (the phone did
-  /// not connect) is dropped on the phone and [onStale] is called (the
-  /// manager removes the download): sending it days later put old books
-  /// back in the computer's queue. Once the computer got it, the download
+  /// not connect) is dropped: the loop ends without sending it and
+  /// [onStale] is called (the manager pauses the download, keeping what it
+  /// saved): sending it days later put old books back in the computer's
+  /// queue. Once the computer got it, the download
   /// carries on however long it takes. A paused one is never dropped.
   final Duration staleAfter;
   final void Function()? onStale;

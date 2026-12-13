@@ -7,8 +7,9 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 - **Old phone download requests fall off**: a download asked for on the
   phone that could not reach the computer within 24 hours (the phone did not
-  connect) is dropped on the phone, instead of putting the book in the
-  computer's queue whenever the phone connects again. Once the computer has
+  connect) is dropped, instead of putting the book in the computer's queue
+  whenever the phone connects again. The download itself stays, paused,
+  with what it already saved. Once the computer has
   the request, the download carries on however long it takes. Paused
   downloads stay; resuming one counts as a new request.
 

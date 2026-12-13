@@ -887,10 +887,12 @@ void main() {
 
   test('the manager keeps when each download was asked for', () async {
     final d = FakeDesktop([for (var i = 0; i < 2; i++) ch(i)], ready: {0});
-    final first = downloader(d, id: 'doc2')..start();
-    await until(() => first.progress.saved == 1);
-    await first.stop(); // writes its book.json
-    first.dispose();
+    for (final id in ['doc2', 'doc4']) {
+      final first = downloader(d, id: id)..start();
+      await until(() => first.progress.saved == 1);
+      await first.stop(); // writes its book.json
+      first.dispose();
+    }
     SharedPreferences.setMockInitialValues({
       'chunk_books': jsonEncode([
         {
@@ -903,6 +905,12 @@ void main() {
         {'doc_id': 'doc2', 'title': 'Book', 'paused': true},
         // and without one: not
         {'doc_id': 'doc3', 'title': 'Book', 'paused': true},
+        // an old request the computer never got, with a part saved
+        {
+          'doc_id': 'doc4',
+          'title': 'Book',
+          'requested_at': '2026-11-02T10:00:00.000Z',
+        },
       ]),
     });
     final prefs = await SharedPreferences.getInstance();
@@ -922,6 +930,10 @@ void main() {
     expect(dm.books['doc1']!.reached, isFalse);
     expect(dm.books['doc2']!.reached, isTrue);
     expect(dm.books['doc3']!.reached, isFalse);
+    // Dropped request: paused, not deleted.
+    await until(() => dm.isPaused('doc4'));
+    expect(dm.books['doc4']!.status, BookDownloadStatus.paused);
+    expect(store.hasOpus('doc4', cid(0)), isTrue);
     await dm.resumeBook('doc2');
     final saved = jsonDecode(prefs.getString('chunk_books')!) as List;
     final at = DateTime.parse(saved[1]['requested_at'] as String);

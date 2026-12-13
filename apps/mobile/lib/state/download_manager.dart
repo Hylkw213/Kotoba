@@ -326,9 +326,10 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
       requestedAt: requestedAt,
       reached: reached,
       onRequest: () => unawaited(_saveBooks()),
-      // A request the computer never got in time falls off.
+      // A request the computer never got in time is dropped: the download
+      // and what it saved stay, paused (resuming asks again).
       onStale: () {
-        if (identical(books[docId], b)) unawaited(deleteBook(docId));
+        if (identical(books[docId], b)) unawaited(pauseBook(docId));
       },
       now: _now,
       slots: transferSlots,
