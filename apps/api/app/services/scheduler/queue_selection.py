@@ -253,22 +253,19 @@ class QueueSelector:
             (engine_id,),
         )
         rows = await cur.fetchall()
-        # One book at a time across ALL engines (ADR 36): of the queued,
-        # not-playing books only the current one (`current_book`) is offered,
-        # and only to its own engine. Without this every engine type
-        # prepared its own top book, so a Zonos book and a Kokoro book were
-        # both "Preparing" at once.
-        current: str | None = None
+        # One book at a time across ALL engines (ADR 36): queued, not-playing
+        # books are offered only to the engine of the book being prepared
+        # (`current_book`); within that engine they keep their queue order.
+        # Without this every engine type prepared its own top book, so a
+        # Zonos book and a Kokoro book were both "Preparing" at once.
+        offer_queued = False
         if not paused and any(r["background_synthesis"] and not self._is_playing(r["id"]) for r in rows):
             top = await self.current_book()
-            current = top["id"] if top is not None else None
+            offer_queued = top is not None and top["engine_id"] == engine_id
         return [
             r for r in rows
             if not self._is_deleted(r["id"])
-            and (
-                self._is_playing(r["id"])
-                or (r["background_synthesis"] and not paused and r["id"] == current)
-            )
+            and (self._is_playing(r["id"]) or (r["background_synthesis"] and offer_queued))
         ]
 
     async def current_book(self) -> aiosqlite.Row | None:
@@ -276,8 +273,8 @@ class QueueSelector:
         the first in queue order that is not playing (the playing book is
         served on its own), has work left (not stuck on failed parts), and
         whose engine is running. None when downloads are paused or nothing
-        is waiting. `docs_for_engine` offers only this book to background
-        work, and the engine scaler grows the pool of this book's engine."""
+        is waiting. `docs_for_engine` offers queued books only to this book's
+        engine, and the engine scaler grows that engine's pool."""
         if self.downloads_paused:
             return None
         cur = await self.db.execute(
@@ -286,7 +283,7 @@ class QueueSelector:
         )
         configs = getattr(self.engines, "configs", None)
         for d in await cur.fetchall():
-            if self._is_deleted(d["id"]) or self._is_playing(d["id"]) or self.is_capped(d):
+            if self._is_deleted(d["id"]) or self._is_playing(d["id"]):
                 continue
             if configs is not None:
                 cfg = configs.get(d["engine_id"])

@@ -98,6 +98,9 @@ class FakeSched:
     def playing_doc_id(self):
         return "p" if self.playing else None
 
+    async def current_book(self):
+        return None  # these docs aren't in the db: the scaler stays on Kokoro
+
 
 async def _scaler(tmp_path, *, queued, usage, device="cuda", playing=False, limit=None, sockets=1, host_load=None):
     db = await open_db(tmp_path / "s.sqlite")
@@ -600,6 +603,12 @@ async def test_tick_follows_the_engine_of_the_first_waiting_book_and_caps_it_by_
 
         async def is_stuck(self, doc):
             return False
+
+        async def current_book(self):
+            cur = await db.execute(
+                "SELECT * FROM documents WHERE background_synthesis = 1 ORDER BY queue_position LIMIT 1"
+            )
+            return await cur.fetchone()
 
     scaler = EngineScaler(mgr, Sched(), db, mgr.bus, up_hold_s=20.0, clock=lambda: 0.0)
     try:

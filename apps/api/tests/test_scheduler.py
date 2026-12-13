@@ -2223,6 +2223,36 @@ async def test_claim_next_document_puts_every_instance_on_the_top_book(data_dir,
         await db.close()
 
 
+async def test_only_the_first_books_engine_prepares_queued_books(data_dir, tmp_path):
+    """One book at a time across engine types too (ADR 36): with a Zonos book
+    first in the queue and a Kokoro book second, Kokoro gets no queued work
+    until the Zonos book is done. Before, each engine took its own top book
+    and two books were "Preparing" at once."""
+    write_doc_files("doc-z", [make_chunk(0, block_id="z")])
+    write_doc_files("doc-k", [make_chunk(0, block_id="k")])
+    zonos = FakeEngine("zonos", "http://zonos.test", coresident=True)
+    kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True)
+    db, bus, mgr, sched = await make_scheduler(tmp_path, [zonos, kokoro])
+    try:
+        await insert_doc(db, "doc-z", "zonos", "v1", queue_position=0)
+        await insert_doc(db, "doc-k", "kokoro", "v1", queue_position=1)
+
+        assert await sched._next_job("kokoro", set()) is None
+        assert await sched._claim_next_document("kokoro", "kokoro#1") is None
+        job = await sched._next_job("zonos", set())
+        assert job is not None and job["doc"]["id"] == "doc-z"
+
+        # The Zonos book leaves the queue: Kokoro's book is next.
+        await db.execute("UPDATE documents SET background_synthesis = 0, queue_position = NULL WHERE id = 'doc-z'")
+        await db.commit()
+        job = await sched._next_job("kokoro", set())
+        assert job is not None and job["doc"]["id"] == "doc-k"
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
 async def test_next_job_skips_a_chunk_in_flight_on_another_instance(data_dir, tmp_path):
     """Several instances drain the same book (ADR 36), so chunk selection
     must skip what a PEER has in flight, not just the caller's own set."""
