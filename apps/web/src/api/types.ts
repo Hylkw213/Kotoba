@@ -960,7 +960,7 @@ export interface EnginePool {
   desired: number;
   /** How many are in the pool right now. */
   running: number;
-  /** Effective cap: the `parallel_prepare` limit, or 24. */
+  /** Effective cap: the fixed `parallel_prepare` count, or 24. */
   limit: number;
   limit_setting?: number | null;
   /** VRAM one engine holds (measured, else the expected figure). */
@@ -969,7 +969,8 @@ export interface EnginePool {
   reserve_mb: number;
   /** False on the CPU, while downloads are paused, or without VRAM info. */
   auto_available: boolean;
-  /** available | cpu | no_vram_info | downloads_paused | busy | low_vram | limit | saturated */
+  /** available | cpu | no_vram_info | downloads_paused | busy | low_vram | limit | saturated | fixed
+   * (`fixed`: "Engines per book" is set, so exactly that many run while a book is prepared) */
   reason?: string;
   /** With reason `busy`: the other program using the graphics card (its
    * process name, e.g. "eu4"); the pool stays at one engine meanwhile. */

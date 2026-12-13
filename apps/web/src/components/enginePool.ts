@@ -3,8 +3,8 @@ import type { EnginePool } from "../api/types";
 /** The hard cap on engines (and so on the "Engines per book" setting). */
 export const MAX_ENGINES = 24;
 
-/** Parses the "Engines per book" field: empty = no limit (`null`), a
- * whole number 1-24 = that limit, anything else = `"invalid"`. */
+/** Parses the "Engines per book" field: empty = automatic (`null`), a
+ * whole number 1-24 = always that many, anything else = `"invalid"`. */
 export function parseParallel(text: string): number | null | "invalid" {
   const t = text.trim();
   if (t === "") return null;
@@ -25,6 +25,11 @@ export function busyName(pool: EnginePool): string {
 /** The live status line under "Engines per book". */
 export function poolStatusLine(pool: EnginePool | null): string {
   if (!pool) return "";
+  if (pool.reason === "fixed") {
+    // `desired` is the set number while a book is waiting, else 1.
+    const n = pool.desired;
+    return pool.running < n ? `Now: ${engines(pool.running)} · starting ${n}` : `Now: ${engines(pool.running)}`;
+  }
   if (!pool.auto_available) {
     if (pool.reason === "cpu") return "1 engine on this computer";
     if (pool.reason === "busy") return `1 engine while ${busyName(pool)} uses the graphics card`;

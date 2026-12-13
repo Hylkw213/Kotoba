@@ -741,7 +741,7 @@ export function SettingsDialog({
                         <>
                           <SettingItem
                             label="Engines per book"
-                            description="Kotoba prepares one book at a time and adds engines to it whenever there's video memory to spare, so the book is ready sooner. It gives them back as soon as another app — a game, say — needs the memory."
+                            description="Kotoba prepares one book at a time. Left on Automatic, it adds engines to that book whenever there's video memory to spare, so the book is ready sooner, and gives them back as soon as another app — a game, say — needs the memory. Enter a number to always use exactly that many."
                             htmlFor="settings-parallel-prepare"
                             status={{
                               id: "settings-pool-status",
@@ -756,8 +756,8 @@ export function SettingsDialog({
                                 min={1}
                                 max={MAX_ENGINES}
                                 step={1}
-                                placeholder="No limit"
-                                aria-label="Use up to this many engines per book"
+                                placeholder="Automatic"
+                                aria-label="Engines per book (empty for automatic)"
                                 aria-invalid={parallelInvalid}
                                 aria-describedby="settings-pool-status"
                                 value={parallelDraft ?? ""}

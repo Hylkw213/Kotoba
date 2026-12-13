@@ -27,11 +27,14 @@ Algorithm (`next_desired`, pure, unit-tested):
   at a time with every engine on it (ADR 36): one Kokoro process runs
   batch-1 forwards that leave most of the GPU idle, so a single book gets
   much faster with several engines. How many is left to the rules below
-  (free VRAM, the reserve, the learned size); `cap` = the `parallel_prepare`
-  setting ("engines per book"; NULL = no limit) <= 24, and <= the CPU
+  (free VRAM, the reserve, the learned size); `cap` = 24, and <= the CPU
   cores over the engine's `cpu_per_engine` (engines.yaml): an engine that
   listens to its own audio (the aligner) is CPU-bound well before VRAM
   runs out.
+- All of this is the AUTOMATIC mode (`parallel_prepare` NULL, the
+  default). With "Engines per book" set to a number the pool is exactly
+  that many while a book waits, started at once, and none of these rules
+  apply (`_tick_fixed`).
 - Pressure (free VRAM < the reserve, the governor's `vram_pressure`, or an
   extra instance refused admission): scale DOWN one engine per tick.
 - Otherwise, `want` below the current size: drop to `want` at once.
@@ -464,6 +467,8 @@ class EngineScaler:
         return max(1, int((os.cpu_count() or 1) // per))
 
     def _cap(self) -> int:
+        if self._limit_setting is not None and not self.engines._all_cpu():
+            return min(self._limit_setting, MAX_POOL_SIZE)  # fixed: the user's number, no CPU limit
         return min(self._limit_setting or MAX_POOL_SIZE, MAX_POOL_SIZE, self._cpu_cap())
 
     async def _count_want(self, cap: int) -> int:
@@ -493,6 +498,8 @@ class EngineScaler:
         if self.desired is None:
             self.desired = running
         self._limit_setting = await self._read_limit()
+        if self._limit_setting is not None and await self._tick_fixed(running):
+            return
         cap = self._cap()
         eligible, reason = self._eligibility()
         self._want = await self._count_want(cap) if eligible else 1
@@ -548,6 +555,29 @@ class EngineScaler:
             logger.info("engine pool: desired %d -> %d (running %d, free %s MB)", self.desired, new, running, free)
         self.desired = new
         await self.publish()
+
+    async def _tick_fixed(self, running: int) -> bool:
+        """A fixed "Engines per book" (`parallel_prepare` set): exactly that
+        many engines on the book being prepared, started at once. None of
+        the automatic rules apply (growth hold, free VRAM and the reserve,
+        learning, the throughput ceiling, making room for a game): the user
+        chose the number. Still 1 while no book is waiting, while downloads
+        are paused and on the CPU. Returns False on the CPU, where the
+        automatic path's own "1 engine" handling applies."""
+        if self.engines._all_cpu():
+            return False
+        n = max(1, min(self._limit_setting or 1, MAX_POOL_SIZE))
+        paused = getattr(self.scheduler, "downloads_paused", False)
+        self._want = 1 if paused else await self._count_want(n)
+        self._up_since = None
+        self._busy_with = None
+        new = self._want
+        if new != self.desired:
+            logger.info("engine pool: fixed size, desired %s -> %d (running %d)", self.desired, new, running)
+        self.desired = new
+        self._reason = "downloads_paused" if paused else "fixed"
+        await self.publish()
+        return True
 
     def snapshot(self) -> dict[str, Any]:
         eng = self.engines

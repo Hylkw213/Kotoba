@@ -466,8 +466,9 @@ def test_pool_history_predicts_the_usual_size_for_similar_vram(tmp_path):
 async def test_tick_learns_a_size_that_held_and_returns_to_it_fast(tmp_path):
     from app.services import pool_history as ph
 
-    # A size held without pressure for SAMPLE_EVERY_S is recorded.
-    db, mgr, scaler, clock = await _scaler(tmp_path, queued=1, usage=VramUsage(2000, 16000), limit=1)
+    # A size held without pressure for SAMPLE_EVERY_S is recorded (nothing
+    # queued: the automatic pool holds at 1).
+    db, mgr, scaler, clock = await _scaler(tmp_path, queued=0, usage=VramUsage(2000, 16000))
     scaler.history = ph.PoolHistory(tmp_path / "hist.json")
     try:
         await scaler.tick()
@@ -652,7 +653,8 @@ async def test_a_game_on_the_graphics_card_holds_the_pool_at_one_engine_until_it
 
     host = FakeHost()
     db, mgr, scaler, clock = await _scaler(
-        tmp_path, queued=6, usage=VramUsage(used_mb=2000, total_mb=16000), sockets=3, limit=3, host_load=host
+        # 4.5 GB free: above the 4 GB reserve, too little to grow past 3
+        tmp_path, queued=6, usage=VramUsage(used_mb=11500, total_mb=16000), sockets=3, host_load=host
     )
     try:
         await mgr.set_pool_sockets("kokoro", ["/r/engine.sock", "/r/engine-2.sock", "/r/engine-3.sock"])
@@ -740,3 +742,42 @@ async def test_tick_stops_growing_where_another_engine_no_longer_makes_more_audi
     finally:
         await mgr.stop()
         await db.close()
+
+
+async def test_a_fixed_count_runs_exactly_that_many_engines_at_once(tmp_path):
+    """"Engines per book" set to a number: exactly that many while a book is
+    waiting, started at once, whatever the free video memory or a game says;
+    1 with nothing queued or downloads paused. Empty is the automatic pool."""
+    host = FakeHost()
+    host.gpu = 0.5  # a game is running the whole time
+    # 1 GB free, under the 4 GB reserve: the automatic pool would shrink
+    db, mgr, scaler, clock = await _scaler(
+        tmp_path, queued=1, usage=VramUsage(used_mb=15000, total_mb=16000), limit=3, host_load=host
+    )
+    try:
+        for t in (0.0, 10.0, 20.0, 30.0):
+            clock["t"] = t
+            await scaler.tick()
+            snap = scaler.snapshot()
+            assert scaler.desired == 3 and snap["reason"] == "fixed" and snap["limit"] == 3
+
+        scaler.scheduler.queued = 0  # the book is done
+        await scaler.tick()
+        assert scaler.desired == 1 and scaler.snapshot()["reason"] == "fixed"
+
+        scaler.scheduler.queued = 1
+        scaler.scheduler.downloads_paused = True
+        await scaler.tick()
+        assert scaler.desired == 1 and scaler.snapshot()["reason"] == "downloads_paused"
+
+        scaler.scheduler.downloads_paused = False
+        await db.execute("UPDATE settings SET parallel_prepare = NULL")  # back to automatic
+        await db.commit()
+        await scaler.tick()
+        assert scaler.snapshot()["reason"] != "fixed"
+        assert scaler.desired < 3  # the automatic rules apply again (no room here)
+    finally:
+        await scaler.stop()
+        await mgr.stop()
+        await db.close()
+

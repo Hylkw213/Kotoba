@@ -25,6 +25,11 @@ version is also its GitHub release notes (`scripts/release.sh`).
   were spelled out in English ("Om seven forty-five vertrok..."). Books you
   already added are fixed on the next start, and only the parts that change
   are prepared again.
+- **Engines per book is Automatic or a number**: left empty, Kotoba adds
+  engines while there's video memory to spare, as before. A number now means
+  always exactly that many, started at once, where it used to mean "up to".
+- With books on different voice models in the queue, Kotoba again prepares
+  one book at a time. Before, each model prepared its own book at once.
 - The highlighting follows the voice for the new models too: a small speech
   recognizer times each word, and also catches a sentence the model cut
   short, which is then made again.

@@ -22,4 +22,12 @@ describe("poolStatusLine", () => {
       "Now: 3 engines · 2.9 GB of video memory · more wouldn't be faster",
     );
   });
+
+  it("shows the fixed count, including while it starts the engines", () => {
+    const fixed = { reason: "fixed", limit_setting: 3, limit: 3 };
+    expect(poolStatusLine(pool({ ...fixed, desired: 3, running: 3 }))).toBe("Now: 3 engines");
+    expect(poolStatusLine(pool({ ...fixed, desired: 3, running: 1 }))).toBe("Now: 1 engine · starting 3");
+    // no book waiting: the fixed mode keeps one engine for playback
+    expect(poolStatusLine(pool({ ...fixed, desired: 1, running: 1, auto_available: false }))).toBe("Now: 1 engine");
+  });
 });

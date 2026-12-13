@@ -528,15 +528,18 @@ describe("SettingsDialog", () => {
       });
     }
 
-    it("is a number input 1-24, empty (placeholder 'No limit') by default, with the engines-per-book description", async () => {
+    it("is a number input 1-24, empty (placeholder 'Automatic') by default, with the engines-per-book description", async () => {
       const input = await open();
       expect(input.type).toBe("number");
       expect([input.min, input.max, input.step]).toEqual(["1", "24", "1"]);
       expect(input.value).toBe("");
-      expect(input.placeholder).toBe("No limit");
+      expect(input.placeholder).toBe("Automatic");
       expect(container.textContent).toContain("Engines per book");
       expect(container.textContent).toContain(
-        "Kotoba prepares one book at a time and adds engines to it",
+        "Kotoba prepares one book at a time. Left on Automatic",
+      );
+      expect(container.textContent).toContain(
+        "Enter a number to always use exactly that many.",
       );
       expect(container.textContent).not.toContain(
         "Takes effect after restarting",
