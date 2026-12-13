@@ -54,6 +54,15 @@ def test_pick_voice_matches_by_primary_subtag():
     assert doc_language.pick_voice(VOICES, "en", "af_heart") is None
 
 
+def test_a_norwegian_book_tagged_nb_matches_the_models_no_voices():
+    """EPUBs say nb/nn; every voice model says "no". A book stored with the
+    old tag must still find a Norwegian voice."""
+    voices = [{"id": "no_Savannah", "language": "no"}, {"id": "en-US_Savannah", "language": "en-US"}]
+    assert doc_language.primary("nb-NO") == "no"
+    assert doc_language.same_language("nn", "no")
+    assert doc_language.pick_voice(voices, "nb", "en-US_Savannah") == "no_Savannah"
+
+
 def test_pick_voice_none_when_unknown_or_unsupported():
     assert doc_language.pick_voice(VOICES, None, "af_heart") is None
     assert doc_language.pick_voice(VOICES, "de", "af_heart") is None

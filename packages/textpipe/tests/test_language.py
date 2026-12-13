@@ -114,6 +114,22 @@ class TestNormalizeLanguageTag:
         assert normalize_language_tag("engl") is None    # 4 letters
         assert normalize_language_tag("english") is None # 7 letters
 
+    def test_normalize_codes_of_every_language_a_voice_model_speaks(self):
+        """EPUB metadata in 3-letter or legacy form: each comes back as the
+        code the voice models use."""
+        for raw, want in {
+            "nld": "nl", "dut": "nl", "swe": "sv", "dan": "da", "nob": "no", "nno": "no",
+            "fin": "fi", "pol": "pl", "ces": "cs", "cze": "cs", "ron": "ro", "rus": "ru",
+            "ukr": "uk", "tur": "tr", "kor": "ko", "swa": "sw",
+        }.items():
+            assert normalize_language_tag(raw) == want, raw
+
+    def test_normalize_norwegian_bokmal_and_nynorsk_to_no(self):
+        """Every model calls Norwegian "no"; a book tagged nb/nn must match."""
+        assert normalize_language_tag("nb") == "no"
+        assert normalize_language_tag("nn-NO") == "no-NO"
+        assert normalize_language_tag("nb_NO") == "no-NO"
+
     def test_normalize_unknown_three_letter_code(self):
         """Unknown 3-letter codes return None."""
         assert normalize_language_tag("zzz") is None

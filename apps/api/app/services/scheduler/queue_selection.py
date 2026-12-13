@@ -253,11 +253,49 @@ class QueueSelector:
             (engine_id,),
         )
         rows = await cur.fetchall()
+        # One book at a time across ALL engines (ADR 36): of the queued,
+        # not-playing books only the current one (`current_book`) is offered,
+        # and only to its own engine. Without this every engine type
+        # prepared its own top book, so a Zonos book and a Kokoro book were
+        # both "Preparing" at once.
+        current: str | None = None
+        if not paused and any(r["background_synthesis"] and not self._is_playing(r["id"]) for r in rows):
+            top = await self.current_book()
+            current = top["id"] if top is not None else None
         return [
             r for r in rows
             if not self._is_deleted(r["id"])
-            and (self._is_playing(r["id"]) or (r["background_synthesis"] and not paused))
+            and (
+                self._is_playing(r["id"])
+                or (r["background_synthesis"] and not paused and r["id"] == current)
+            )
         ]
+
+    async def current_book(self) -> aiosqlite.Row | None:
+        """The one queued book being prepared right now, whatever its engine:
+        the first in queue order that is not playing (the playing book is
+        served on its own), has work left (not stuck on failed parts), and
+        whose engine is running. None when downloads are paused or nothing
+        is waiting. `docs_for_engine` offers only this book to background
+        work, and the engine scaler grows the pool of this book's engine."""
+        if self.downloads_paused:
+            return None
+        cur = await self.db.execute(
+            "SELECT * FROM documents WHERE background_synthesis = 1 AND voice_id IS NOT NULL "
+            "AND deleted_at IS NULL ORDER BY queue_position IS NULL, queue_position, rowid"
+        )
+        configs = getattr(self.engines, "configs", None)
+        for d in await cur.fetchall():
+            if self._is_deleted(d["id"]) or self._is_playing(d["id"]) or self.is_capped(d):
+                continue
+            if configs is not None:
+                cfg = configs.get(d["engine_id"])
+                if cfg is None or not self.engines._pool(cfg):
+                    continue
+            if await self.is_stuck(d):
+                continue
+            return d
+        return None
 
     async def is_stuck(self, doc: aiosqlite.Row) -> bool:
         """The doc has failed parts and nothing else left to synthesize (see

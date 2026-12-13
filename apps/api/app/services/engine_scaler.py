@@ -260,24 +260,13 @@ class EngineScaler:
         return self.engines._pool(self.engines.configs[self.engine_id])
 
     async def _choose_engine(self) -> str | None:
-        """The engine of the first book waiting in the queue that has work
-        left (not playing, not stuck on failed parts, on a running engine),
-        or None when no book is waiting."""
-        sched = self.scheduler
-        if getattr(sched, "downloads_paused", False):
+        """The engine of the book being prepared (`QueueSelector.
+        current_book`: the first waiting book that has work left, not
+        playing, on a running engine), or None when no book is waiting."""
+        if getattr(self.scheduler, "downloads_paused", False):
             return None
-        cur = await self.db.execute(
-            "SELECT * FROM documents WHERE background_synthesis = 1 AND voice_id IS NOT NULL "
-            "AND deleted_at IS NULL ORDER BY queue_position IS NULL, queue_position, id"
-        )
-        for d in await cur.fetchall():
-            cfg = self.engines.configs.get(d["engine_id"])
-            if cfg is None or not self.engines._pool(cfg) or sched.is_playing(d["id"]):
-                continue
-            if await sched._queue.is_stuck(d):
-                continue
-            return d["engine_id"]
-        return None
+        book = await self.scheduler._queue.current_book()
+        return book["engine_id"] if book is not None else None
 
     def _reset_throughput(self) -> None:
         self._rate_at: dict[int, tuple[float, float]] = {}  # size -> (audio s per s, measured at)

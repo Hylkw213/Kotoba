@@ -51,11 +51,18 @@ _OLD_DETECTOR_LANGUAGES = {"en", "es", "fr", "it", "pt", "hi"}
 
 
 
+# Codes for a language the voice models call by another code: a Norwegian
+# EPUB says "nb"/"nn", every model says "no". Also covers books stored with
+# those tags before textpipe mapped them (textpipe.language._LANG_ALIASES).
+_ALIASES = {"nb": "no", "nn": "no", "iw": "he"}
+
+
 def primary(tag: str | None) -> str | None:
-    """"pt-BR" -> "pt"; None/"" -> None."""
+    """"pt-BR" -> "pt", "nb-NO" -> "no"; None/"" -> None."""
     if not tag:
         return None
-    return tag.replace("_", "-").split("-")[0].lower() or None
+    p = tag.replace("_", "-").split("-")[0].lower() or None
+    return _ALIASES.get(p, p) if p else None
 
 
 def same_language(a: str | None, b: str | None) -> bool:

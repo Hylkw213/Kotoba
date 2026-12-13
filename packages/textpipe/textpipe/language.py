@@ -15,7 +15,7 @@ This module provides two main functions:
    against per-language stopword lists.
 
    The Latin list covers more languages than any engine speaks (de, nl,
-   sv, da, no, ca, gl, ro, pl, cs, fi, tr next to en/es/fr/it/pt): a
+   sv, da, no, ca, gl, ro, pl, cs, fi, tr, sw next to en/es/fr/it/pt): a
    Dutch book must come back "nl", not be forced onto the nearest
    supported language (its "de"/"en" made it look French; Catalan looked
    Spanish, Galician Portuguese, Swedish Spanish). Callers decide what a
@@ -52,7 +52,32 @@ _LANG_3_TO_2 = {
     "jpn": "ja",
     "zho": "zh",
     "chi": "zh",  # alternate form for Chinese
+    # Every other language the detector or a voice model knows, so an EPUB
+    # tagged "nld" or "swe" gets its language instead of None.
+    "nld": "nl", "dut": "nl",
+    "dan": "da",
+    "swe": "sv",
+    "nor": "no", "nob": "no", "nno": "no",
+    "fin": "fi",
+    "pol": "pl",
+    "ces": "cs", "cze": "cs",
+    "ron": "ro", "rum": "ro",
+    "rus": "ru",
+    "ukr": "uk",
+    "bul": "bg",
+    "tur": "tr",
+    "kor": "ko",
+    "swa": "sw", "swh": "sw",
+    "cat": "ca",
+    "glg": "gl",
+    "ell": "el", "gre": "el",
+    "heb": "he",
+    "tha": "th",
 }
+
+# Two-letter codes that name the same language as the one the voice models
+# use: Norwegian Bokmal/Nynorsk are "no" to every model, "iw" is old Hebrew.
+_LANG_ALIASES = {"nb": "no", "nn": "no", "iw": "he"}
 
 # Languages the Latin-script stopword scoring can return (Hindi is found by
 # its script instead, see `_SCRIPT_RANGES`).
@@ -201,6 +226,15 @@ _STOPWORDS.update({
         "kadar", "sonra", "her", "şey", "değil", "olan", "onu", "ona",
         "diye", "yok", "en", "kendi", "şu", "nasıl",
     },
+    # Kitten speaks Swahili.
+    "sw": {
+        "na", "ya", "wa", "kwa", "ni", "katika", "za", "hii", "kama", "lakini",
+        "au", "yake", "huo", "ile", "hiyo", "pia", "sana", "bado", "kuwa",
+        "alikuwa", "walikuwa", "kwamba", "hata", "baada", "kabla", "mimi",
+        "wewe", "yeye", "sisi", "wao", "hapa", "ndani", "juu", "chini",
+        "kila", "sasa", "nini", "nani", "wapi", "hiki", "huyo", "zake",
+        "wake", "yao", "wetu", "hakuna", "ndiyo", "hapana", "tena",
+    },
 })
 
 # Cyrillic: Russian / Ukrainian / Bulgarian by function words (anything
@@ -298,6 +332,7 @@ def normalize_language_tag(raw: str | None) -> str | None:
     elif len(lang_code) != 2:
         # Not 2 or 3 letters, invalid
         return None
+    lang_code = _LANG_ALIASES.get(lang_code, lang_code)
 
     # Validate region code if present
     if region_code:
