@@ -2111,6 +2111,75 @@ body.is-resizing * {
   isolation: isolate;
 }
 
+/* Steam's download banner: the cover, blurred, fills the band from the left
+ * and fades into a dark panel on the right where the stats sit. The band is
+ * dark in both themes, like Steam's, so the text on it is light. */
+.dl-hero.has-cover {
+  --hero-fg: #f5f5f7;
+  --hero-fg-muted: rgba(245, 245, 247, 0.7);
+  --hero-dark: #141518;
+  background: var(--hero-dark);
+  /* keeps light text legible on a light cover */
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+.dl-hero-bgwrap {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  border-radius: inherit;
+  overflow: hidden;
+}
+
+.dl-hero-bg {
+  position: absolute;
+  top: -40px;
+  left: -40px;
+  width: calc(70% + 80px);
+  height: calc(100% + 80px);
+  object-fit: cover;
+  object-position: center 30%;
+  filter: blur(26px) saturate(1.5) brightness(0.62);
+}
+
+.dl-hero.has-cover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: linear-gradient(
+    90deg,
+    rgba(20, 21, 24, 0.3) 0%,
+    rgba(20, 21, 24, 0.4) 25%,
+    rgba(20, 21, 24, 0.8) 48%,
+    var(--hero-dark) 66%
+  );
+}
+
+.dl-hero.has-cover .dl-hero-pause {
+  background: #f5f5f7;
+  color: #1d1d1f;
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .dl-hero-bgwrap,
+  .dl-hero.has-cover::after {
+    display: none;
+  }
+
+  .dl-hero.has-cover {
+    --hero-fg: var(--text);
+    --hero-fg-muted: var(--text-muted);
+    background: var(--bg-banner);
+  }
+
+  .dl-hero.has-cover .dl-hero-pause {
+    background: var(--play-bg);
+    color: var(--play-fg);
+  }
+}
+
 .dl-hero-main {
   display: flex;
   align-items: flex-start;

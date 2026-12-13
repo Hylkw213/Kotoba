@@ -33,6 +33,9 @@ version is also its GitHub release notes (`scripts/release.sh`).
 - The highlighting follows the voice for the new models too: a small speech
   recognizer times each word, and also catches a sentence the model cut
   short, which is then made again.
+- **Queue banner with the book's cover again**: the book being prepared
+  shows its cover across the banner, fading into a dark panel with the
+  progress, like Steam's downloads page.
 - **Old phone download requests fall off**: a download asked for on the
   phone that could not reach the computer within 24 hours (the phone did not
   connect) is dropped, instead of putting the book in the computer's queue
