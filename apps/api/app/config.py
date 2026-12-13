@@ -190,6 +190,40 @@ class EngineConfig(BaseModel):
     cpu_per_engine: float | None = None
 
 
+# Why a catalog entry can't run on this installation (`unavailable_reason`).
+NEEDS_GPU = "needs_gpu"  # `gpu_only` on a computer without a usable GPU
+NOT_OFFERED = "not_offered"  # not in the desktop app's KOTOBA_ENGINES (e.g. Windows)
+
+
+def unavailable_reason(cfg: EngineConfig) -> str | None:
+    """Why `cfg` can't run here, or None when it can. The one rule for
+    every model: the desktop app's list (what it can start on this
+    platform), then the device (`gpu_only`). ADR 0038."""
+    offered = get_engines_offered()
+    if offered is not None and cfg.id not in offered:
+        return NOT_OFFERED
+    if cfg.gpu_only and get_engine_device() == "cpu":
+        return NEEDS_GPU
+    return None
+
+
+def _catalog(path: Path) -> list[EngineConfig]:
+    data = yaml.safe_load(path.read_text())
+    return [EngineConfig(**e) for e in data.get("engines", [])]
+
+
+def unavailable_engines(path: Path = ENGINES_CONFIG_PATH) -> list[tuple[EngineConfig, str]]:
+    """The catalog's voice models this installation can't run, with the
+    reason: Settings lists them as unavailable, and nothing else counts
+    them (no engine, no voices, their languages aren't supported)."""
+    out = []
+    for cfg in _catalog(path):
+        reason = unavailable_reason(cfg)
+        if reason is not None and cfg.optional:
+            out.append((cfg, reason))
+    return out
+
+
 def load_engine_configs(path: Path = ENGINES_CONFIG_PATH) -> list[EngineConfig]:
     """Loads `engines.yaml`, applying env overrides on top of the
     compose-hostname URLs baked into the catalog — lets the API run on the
@@ -221,15 +255,8 @@ def load_engine_configs(path: Path = ENGINES_CONFIG_PATH) -> list[EngineConfig]:
       gives each `EngineInstance` its own transport; replaces any
       replica URLs. Unset keeps the single global `ENGINE_UDS` behavior.
     """
-    data = yaml.safe_load(path.read_text())
-    configs = [EngineConfig(**e) for e in data.get("engines", [])]
-    # Only what this installation can run: the desktop app's list, and
-    # nothing GPU-only on a computer without a GPU (ADR 0038).
-    offered = get_engines_offered()
-    if offered is not None:
-        configs = [c for c in configs if c.id in offered]
-    if get_engine_device() == "cpu":
-        configs = [c for c in configs if not c.gpu_only]
+    # Only what this installation can run (`unavailable_reason`).
+    configs = [c for c in _catalog(path) if unavailable_reason(c) is None]
     for cfg in configs:
         uds_override = os.environ.get(f"ENGINE_UDS_{cfg.id.upper()}")
         urls_override = os.environ.get(f"ENGINE_URLS_{cfg.id.upper()}")

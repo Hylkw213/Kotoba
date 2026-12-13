@@ -25,6 +25,7 @@ import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { useModelsStore } from "../store/models";
 import { useReaderStore } from "../store/reader";
 import { IconCheck, IconClose, IconPlay, IconStop } from "./modalIcons";
+import { isAvailable } from "../lib/voiceModels";
 
 type Voice = Engine["voices"][number];
 
@@ -220,7 +221,8 @@ export function PrepareDialog({
     }
   }
 
-  const options = models.length > 0 ? models : [];
+  // A model this computer can't run isn't a choice here (Settings says why).
+  const options = models.filter(isAvailable);
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div

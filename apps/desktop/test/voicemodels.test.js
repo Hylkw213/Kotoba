@@ -31,11 +31,11 @@ function setup({ wanted = [], offered = ["kitten", "zonos", "voxcpm"], healthy =
   return { vm, events, alive, state };
 }
 
-test("voicemodels: VoxCPM2 is offered only with a GPU runtime, nothing on Windows", () => {
-  assert.deepEqual(offeredModels({ flavor: "rocm", platform: "linux" }), ["kitten", "zonos", "voxcpm"]);
-  assert.deepEqual(offeredModels({ flavor: "cuda", platform: "linux" }), ["kitten", "zonos", "voxcpm"]);
-  assert.deepEqual(offeredModels({ flavor: "cpu", platform: "linux" }), ["kitten", "zonos"]);
-  assert.deepEqual(offeredModels({ flavor: "cpu", platform: "win32" }), []);
+test("voicemodels: every model on Linux (the api applies the device rule), nothing on Windows", () => {
+  // Every model on Linux, whatever the GPU: the api decides what the device
+  // can run (engines.yaml gpu_only) and never asks for a process it can't.
+  assert.deepEqual(offeredModels({ platform: "linux" }), ["kitten", "zonos", "voxcpm"]);
+  assert.deepEqual(offeredModels({ platform: "win32" }), []);
 });
 
 test("voicemodels: starts the engines of models turned on, stops the ones turned off", async () => {

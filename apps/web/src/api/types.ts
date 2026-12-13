@@ -1005,7 +1005,11 @@ export interface LogsLocation {
 /** One voice model (ADR 0038), from `GET /api/models` and the
  * `models.changed` SSE event: Kokoro (always on) or one of the engines
  * the user turns on in Settings. */
-export type VoiceModelState = "off" | "starting" | "downloading" | "loading" | "ready" | "error";
+/** `unavailable`: this computer can't run it (see `VoiceModel.unavailable`). */
+export type VoiceModelState = "off" | "starting" | "downloading" | "loading" | "ready" | "error" | "unavailable";
+/** Why a model can't run here: no graphics card for a GPU-only model, or
+ * the app can't start it on this platform yet (Windows). */
+export type ModelUnavailable = "needs_gpu" | "not_offered";
 
 export interface VoiceModel {
   id: string;
@@ -1031,6 +1035,9 @@ export interface VoiceModel {
   speed_measured: boolean;
   languages: string[];
   timing_source: TimingSource | null;
+  /** Set when this computer can't run the model: it is listed (Settings
+   * says why) but has no voices, and its languages don't count. */
+  unavailable?: ModelUnavailable | null;
 }
 
 export interface ModelsChangedEvent {

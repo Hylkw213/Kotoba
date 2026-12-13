@@ -44,11 +44,12 @@ describe("VoiceModelsSetting", () => {
   const button = (id: string, text: string) =>
     [...row(id).querySelectorAll("button")].find((b) => b.textContent === text) as HTMLButtonElement | undefined;
 
-  it("offers download, shows progress, and says VoxCPM2 needs a GPU on a CPU-only computer", async () => {
+  it("offers download, shows progress, and lists a model this computer can't run, with the reason", async () => {
     store.models = [
       model("kokoro"),
       model("kitten", { enabled: false, downloaded: false, state: "off" }),
       model("zonos", { state: "downloading", downloaded: false, progress: { stage: "downloading", pct: 42 } }),
+      model("voxcpm", { enabled: false, downloaded: false, state: "unavailable", unavailable: "needs_gpu" }),
     ];
     act(() => root.render(<VoiceModelsSetting />));
     expect(row("kokoro").textContent).toContain("Always on");
@@ -56,7 +57,9 @@ describe("VoiceModelsSetting", () => {
     expect(row("kitten").textContent).toContain("300 MB download");
     expect(row("zonos").textContent).toContain("Downloading… 42%");
     expect(button("zonos", "Cancel")).toBeTruthy();
-    expect(container.textContent).toContain("VoxCPM2");
+    expect(row("voxcpm").textContent).toContain("Not available");
+    expect(row("voxcpm").textContent).toContain("Needs a graphics card");
+    expect(row("voxcpm").querySelector("button")).toBeNull();
     await act(async () => button("kitten", "Download")!.click());
     expect(store.setEnabled).toHaveBeenCalledWith("kitten", true);
   });

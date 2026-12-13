@@ -5,6 +5,7 @@
  * live progress (`models.changed` SSE, store/models.ts). */
 import { useEffect, useState } from "react";
 import type { VoiceModel } from "../api/types";
+import { unavailableText } from "../lib/voiceModels";
 import { formatSize, speedLabel } from "../lib/prepareEstimate";
 import { useModelsStore } from "../store/models";
 
@@ -22,12 +23,15 @@ function statusText(m: VoiceModel): string {
       return m.optional ? "On" : "Always on";
     case "error":
       return "Couldn't start";
+    case "unavailable":
+      return "Not available";
     default:
       return m.downloaded ? "Off (downloaded)" : "Not downloaded";
   }
 }
 
 function details(m: VoiceModel): string {
+  if (m.state === "unavailable") return unavailableText(m);
   const parts: string[] = [];
   const size = m.downloaded ? formatSize(m.on_disk_mb) : formatSize(m.download_mb);
   if (size) parts.push(m.downloaded ? `${size} on disk` : `${size} download`);
@@ -84,7 +88,7 @@ export function VoiceModelRow({ model }: { model: VoiceModel }) {
         {m.state === "error" && m.error && <p className="voice-model-error">{m.error}</p>}
         {error && <p className="voice-model-error">{error}</p>}
       </div>
-      {m.optional && (
+      {m.optional && m.state !== "unavailable" && (
         <div className="voice-model-actions">
           {confirmRemove ? (
             <>
@@ -168,18 +172,11 @@ export function VoiceModelsSetting() {
 
   if (!loaded) return <p className="settings-loading">Loading…</p>;
   if (models.length === 0) return null;
-  const cpu = models[0]?.device === "cpu";
-  const hasVox = models.some((m) => m.id === "voxcpm");
   return (
     <div className="voice-models" aria-label="Voice models">
       {models.map((m) => (
         <VoiceModelRow key={m.id} model={m} />
       ))}
-      {cpu && !hasVox && models.some((m) => m.optional) && (
-        <p className="settings-status">
-          VoxCPM2, the most natural of the voice models, needs a graphics card, so it isn't offered on this computer.
-        </p>
-      )}
     </div>
   );
 }

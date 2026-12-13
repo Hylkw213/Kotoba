@@ -26,6 +26,8 @@ def _models(request: Request):
 def _check(request: Request, engine_id: str):
     cfg = request.app.state.engines.configs.get(engine_id)
     if cfg is None:
+        if any(c.id == engine_id for c, _ in _models(request).unavailable):
+            raise HTTPException(409, f"{engine_id!r} can't run on this computer")
         raise HTTPException(404, f"unknown voice model {engine_id!r}")
     return cfg
 

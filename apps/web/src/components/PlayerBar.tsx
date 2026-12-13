@@ -44,6 +44,7 @@ import { docCoverUrl, postPhoneCommand } from "../api/client";
 import { aheadSeconds, chunkRunsToFractions, indicesToRuns } from "./bufferLayers";
 import type { PlaybackState } from "../store/audio";
 import type { Chunk, DocumentSettingsUpdate, GenerationItem, SynthesisProgress } from "../api/types";
+import { isAvailable } from "../lib/voiceModels";
 
 /** How long `buffering` has to persist before the bar names the reason
  * instead of the generic label — the doc's active engine reporting
@@ -653,7 +654,9 @@ export function PlayerBar({
   const mismatch = languageMismatch(doc, visibleEngines(engines, models));
   const modelForLanguage =
     mismatch && !mismatch.hasVoice
-      ? models.find((m) => !m.enabled && m.languages.some((l) => sameLanguage(l, mismatch.docLanguage)))
+      ? models.find(
+          (m) => !m.enabled && isAvailable(m) && m.languages.some((l) => sameLanguage(l, mismatch.docLanguage)),
+        )
       : undefined;
   const hasStatus = currentChunkFailed || !!notice || (makingAudio && !!genItem) || !!mismatch;
   const chapterLine = currentChapter?.title && currentChapter.title !== doc.title ? currentChapter.title : null;

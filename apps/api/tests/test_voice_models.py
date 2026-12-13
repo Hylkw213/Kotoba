@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 
-from app.config import EngineConfig, WeightsRef, load_engine_configs
+from app.config import EngineConfig, WeightsRef, load_engine_configs, unavailable_engines
 from app.services import voice_models
 from app.services.engine_speed import MIN_AUDIO_S, EngineSpeed
 from tests.fake_engine import FakeEngine, make_transport
@@ -20,6 +20,7 @@ def _swap(client, engines: list[FakeEngine], configs: list[EngineConfig]) -> Non
     mgr._client = mgr._client.__class__(timeout=mgr._client.timeout, transport=make_transport(engines))
     mgr.configs = {c.id: c for c in configs}
     mgr._cache = {}
+    client.app.state.models.unavailable = []  # the test's catalog is `configs` alone
 
 
 def _configs(tmp_path):
@@ -30,6 +31,38 @@ def _configs(tmp_path):
                      languages=["en-US", "nl"], speed={"cpu": 4}, download_mb={"cpu": 300},
                      weights=[WeightsRef(repo="KittenML/kitten-tts-2-mini", revision="abc")]),
     ]
+
+
+def test_unavailable_models_come_with_the_reason(monkeypatch):
+    """One rule for every model: what the desktop app can't start here is
+    not_offered, a gpu_only one without a GPU needs_gpu. Kokoro (not
+    optional) is never listed as unavailable."""
+    monkeypatch.delenv("KOTOBA_ENGINES", raising=False)
+    monkeypatch.setenv("KOTOBA_DEVICE", "gpu")
+    assert unavailable_engines() == []
+    monkeypatch.setenv("KOTOBA_DEVICE", "cpu")
+    assert [(c.id, r) for c, r in unavailable_engines()] == [("voxcpm", "needs_gpu")]
+    monkeypatch.setenv("KOTOBA_ENGINES", "kokoro")  # Windows
+    assert [(c.id, r) for c, r in unavailable_engines()] == [
+        ("kitten", "not_offered"), ("zonos", "not_offered"), ("voxcpm", "not_offered"),
+    ]
+
+
+async def test_an_unavailable_model_is_listed_but_cant_be_turned_on(client, tmp_path, monkeypatch):
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
+    kokoro = FakeEngine("kokoro", "http://kokoro:1", initially_loaded=True, device="cpu")
+    _swap(client, [kokoro], _configs(tmp_path)[:1])
+    vox = EngineConfig(id="voxcpm", display_name="VoxCPM2", url="http://voxcpm:1", optional=True, gpu_only=True,
+                       languages=["en-US", "nl"])
+    client.app.state.models.unavailable = [(vox, "needs_gpu")]
+
+    by_id = {m["id"]: m for m in (await client.get("/api/models")).json()}
+    assert by_id["voxcpm"]["state"] == "unavailable" and by_id["voxcpm"]["unavailable"] == "needs_gpu"
+    assert not by_id["voxcpm"]["enabled"] and by_id["voxcpm"]["languages"] == ["en-US", "nl"]
+    assert by_id["kokoro"]["unavailable"] is None
+    r = await client.put("/api/models/voxcpm", json={"enabled": True})
+    assert r.status_code == 409
+    assert (await client.get("/api/engines/processes")).json() == {"engines": ["kokoro"]}
 
 
 async def test_models_list_turn_on_and_off(client, tmp_path, monkeypatch):

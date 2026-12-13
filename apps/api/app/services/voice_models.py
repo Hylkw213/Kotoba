@@ -15,8 +15,11 @@ turns on in Settings:
 - **Off**: the desktop stops its process; the download stays. "Remove"
   turns it off and deletes the download.
 
-A GPU-only engine (VoxCPM2) never reaches here on a computer without a
-GPU: `load_engine_configs` leaves it out of the catalog.
+A model this installation can't run (`config.unavailable_reason`: a
+`gpu_only` one without a GPU, or one the desktop app can't start on this
+platform) has no engine at all; `describe` still lists it, with state
+"unavailable" and the reason, so Settings can say why it's missing. Its
+languages don't count as supported anywhere.
 """
 
 from __future__ import annotations
@@ -31,7 +34,7 @@ from typing import Any
 
 import aiosqlite
 
-from app.config import EngineConfig, get_engine_device
+from app.config import EngineConfig, get_engine_device, unavailable_engines
 from app.services.events import GLOBAL_TOPIC
 
 logger = logging.getLogger(__name__)
@@ -123,8 +126,12 @@ async def _write_enabled(db: aiosqlite.Connection, ids: list[str]) -> None:
 
 
 class VoiceModels:
-    def __init__(self, engines, db: aiosqlite.Connection, bus) -> None:
+    def __init__(self, engines, db: aiosqlite.Connection, bus, unavailable=None) -> None:
         self.engines = engines
+        # (config, reason) of the catalog's models that can't run here.
+        self.unavailable: list[tuple[EngineConfig, str]] = (
+            list(unavailable) if unavailable is not None else unavailable_engines()
+        )
         self.db = db
         self.bus = bus
         # Loaded since this api started (so downloaded, whatever the cache
@@ -203,6 +210,31 @@ class VoiceModels:
                     "speed_measured": measured,
                     "languages": cfg.languages or status.get("languages") or [],
                     "timing_source": status.get("timing_source"),
+                    "unavailable": None,
+                }
+            )
+        for cfg, reason in self.unavailable:
+            out.append(
+                {
+                    "id": cfg.id,
+                    "display_name": cfg.display_name,
+                    "description": cfg.description,
+                    "license": cfg.license,
+                    "optional": cfg.optional,
+                    "gpu_only": cfg.gpu_only,
+                    "enabled": False,
+                    "downloaded": False,
+                    "state": "unavailable",
+                    "progress": None,
+                    "error": None,
+                    "download_mb": None,
+                    "on_disk_mb": 0,
+                    "device": device,
+                    "speed_x": None,
+                    "speed_measured": False,
+                    "languages": cfg.languages,
+                    "timing_source": None,
+                    "unavailable": reason,
                 }
             )
         return out

@@ -7,18 +7,18 @@
 // (paths.js `modelSocks`); the api reaches it through ENGINE_UDS_<ID>, set
 // at launch for every model offered here (src/procs.js processSpecs).
 //
-// Which models are offered at all depends on the runtime: VoxCPM2 needs a
-// GPU (on 4 CPU cores it is three times slower than real time), so the CPU
-// flavor leaves it out, and the api is told the same through
-// KOTOBA_ENGINES. On Windows only Kokoro runs so far (its engines get
-// loopback ports the api learns at launch).
+// Which models this app can start depends on the platform: on Windows only
+// Kokoro runs so far (its engines get loopback ports the api learns at
+// launch). That list goes to the api as KOTOBA_ENGINES; the api adds the
+// device rule (a `gpu_only` model in engines.yaml, VoxCPM2 today, needs a
+// GPU) and is the one place that decides: a model it can't run gets no
+// process here (it never appears in /api/engines/processes) and is listed
+// in Settings as unavailable, with the reason.
 //
 // An engine that exits on its own is started again after a pause
 // (`RESTART_BACKOFF_MS`), as long as its model is still on. Nothing is
 // injected from Electron: tests drive `tick()`.
 "use strict";
-
-const { GPU_FLAVORS } = require("./gpu");
 
 const MODULES = {
   kokoro: "engine_kokoro.engine",
@@ -26,14 +26,14 @@ const MODULES = {
   zonos: "engine_zonos.engine",
   voxcpm: "engine_voxcpm.engine",
 };
-const GPU_ONLY = new Set(["voxcpm"]);
 const RESTART_BACKOFF_MS = 30_000;
 const HEALTHY_TIMEOUT_MS = 180_000;
 
-// The voice models this installation can run (Kokoro not included).
-function offeredModels({ flavor, platform = process.platform }) {
+// The voice models this app can start on this platform (Kokoro not
+// included). Device limits are the api's (engines.yaml `gpu_only`).
+function offeredModels({ platform = process.platform } = {}) {
   if (platform === "win32") return [];
-  return Object.keys(MODULES).filter((id) => id !== "kokoro" && (GPU_FLAVORS.includes(flavor) || !GPU_ONLY.has(id)));
+  return Object.keys(MODULES).filter((id) => id !== "kokoro");
 }
 
 function engineModule(engineId) {
@@ -128,4 +128,4 @@ function createVoiceModels({
   };
 }
 
-module.exports = { createVoiceModels, offeredModels, engineModule, MODULES, GPU_ONLY };
+module.exports = { createVoiceModels, offeredModels, engineModule, MODULES };

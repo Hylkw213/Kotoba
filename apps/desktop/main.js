@@ -537,7 +537,7 @@ async function start() {
 
     // Voice models this runtime can run (no VoxCPM2 without a GPU; none on
     // Windows yet) and their sockets.
-    const offered = voiceModelsMod.offeredModels({ flavor: gpuInfo.flavor });
+    const offered = voiceModelsMod.offeredModels();
     const modelSocks = Object.fromEntries(offered.map((id) => [id, paths.modelSocks[id]]));
     const p = procsMod.createProcs({
       specs: procsMod.processSpecs({
