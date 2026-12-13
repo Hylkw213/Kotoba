@@ -1,0 +1,578 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../app.dart';
+import '../logic/prepare_estimate.dart';
+import '../player/audio_backend.dart';
+import '../protocol/kotoba_api.dart';
+import '../protocol/models.dart';
+
+/// Plays the voice samples; tests put a fake here.
+AudioBackend Function() prepareSampleBackend = JustAudioBackend.new;
+
+/// "Prepare on computer" for one or several books (the Library's selection
+/// mode): the phone's copy of the desktop's Prepare dialog. Choose the voice
+/// model and voice, seeing about how long each model takes on that
+/// computer, then the books switch to that voice (when they aren't on it)
+/// and join the computer's queue.
+///
+/// Only the models that are ready on the computer can be chosen: turning
+/// one on or downloading it is done there. Returns how many books were
+/// queued, or null when the sheet was closed.
+Future<int?> showPrepareSheet(BuildContext context, List<DocSummary> docs) {
+  return showModalBottomSheet<int>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (ctx) => SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(ctx).height * 0.85,
+        ),
+        child: PrepareSheet(docs: docs, api: Deps.of(context).app.api!),
+      ),
+    ),
+  );
+}
+
+class PrepareSheet extends StatefulWidget {
+  const PrepareSheet({super.key, required this.docs, required this.api});
+  final List<DocSummary> docs;
+  final KotobaApi api;
+
+  @override
+  State<PrepareSheet> createState() => _PrepareSheetState();
+}
+
+class _PrepareSheetState extends State<PrepareSheet> {
+  List<VoiceModel>? _models;
+  Map<String, EngineInfo> _engines = const {};
+  Map<String, double> _fractions = const {};
+  String? _loadError;
+  String? _modelId;
+  String? _voiceId;
+  bool _busy = false;
+  String? _error;
+
+  /// The sample playing (or loading): `engine/voice`.
+  String? _playing;
+
+  /// Whether [_playing] is still being fetched from the computer.
+  bool _sampleLoading = false;
+
+  /// The samples already saved to a temporary file by this sheet.
+  final _fetched = <String>{};
+  AudioBackend? _player;
+  StreamSubscription<BackendState>? _playerSub;
+
+  List<DocSummary> get _docs => widget.docs;
+  DocSummary get _first => _docs.first;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    unawaited(_playerSub?.cancel());
+    final p = _player;
+    if (p != null) unawaited(p.dispose());
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loadError = null);
+    try {
+      final models = widget.api.listModels();
+      final engines = widget.api.listEngines();
+      // How much of each book is prepared in its current voice; a book the
+      // computer can't say about counts as not started.
+      final fractions = Future.wait([
+        for (final d in _docs)
+          widget.api
+              .synthesisProgress(d.id)
+              .then((p) => p.fraction, onError: (_) => 0.0),
+      ]);
+      final m = await models;
+      final e = await engines;
+      final f = await fractions;
+      if (!mounted) return;
+      setState(() {
+        _models = [
+          for (final x in m)
+            if (!x.isUnavailable) x,
+        ];
+        _engines = {for (final x in e) x.id: x};
+        _fractions = {for (var i = 0; i < _docs.length; i++) _docs[i].id: f[i]};
+        _pickStart();
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(
+        () => _loadError = e is ApiException && e.notFound
+            ? 'Update Kotoba on your computer to choose voices here.'
+            : 'Could not reach your computer.',
+      );
+    }
+  }
+
+  /// The books' shared language; null (every voice) when they differ.
+  String? get _language {
+    final l = _first.language;
+    if (l == null || l.isEmpty) return null;
+    return _docs.every((d) => sameLanguage(d.language, l)) ? l : null;
+  }
+
+  bool _usable(VoiceModel m) =>
+      m.isReady &&
+      modelSpeaks(m, _engines[m.id], _language) &&
+      voicesFor(_engines[m.id], _language).isNotEmpty;
+
+  /// Starts on the books' own model when it can be used, else the first
+  /// one that can.
+  void _pickStart() {
+    final models = _models ?? const <VoiceModel>[];
+    final own = models.where((m) => m.id == _first.engineId && _usable(m));
+    final start = own.isNotEmpty
+        ? own.first
+        : models.where(_usable).firstOrNull;
+    _modelId = start?.id;
+    _voiceId = start == null ? null : _defaultVoice(start.id);
+  }
+
+  /// The book's own voice when it is on this model, else the model's
+  /// default, else its first voice in the language.
+  String? _defaultVoice(String modelId) {
+    final voices = voicesFor(_engines[modelId], _language);
+    if (modelId == _first.engineId &&
+        voices.any((v) => v.id == _first.voiceId)) {
+      return _first.voiceId;
+    }
+    final def = _engines[modelId]?.defaultVoice;
+    if (voices.any((v) => v.id == def)) return def;
+    return voices.firstOrNull?.id;
+  }
+
+  double _fraction(DocSummary d) => _fractions[d.id] ?? 0;
+
+  /// Audio [modelId] would still have to make: what's left for books
+  /// already on it, the whole book for the others (switching starts over).
+  double? _audioFor(String modelId) {
+    var n = 0.0;
+    for (final d in _docs) {
+      n +=
+          remainingAudioSeconds(
+            d.totalWords,
+            speed: d.speed,
+            fractionDone: d.engineId == modelId ? _fraction(d) : 0,
+          ) ??
+          0;
+    }
+    return n > 0 ? n : null;
+  }
+
+  double get _fullS => _docs.fold(
+    0.0,
+    (n, d) => n + (remainingAudioSeconds(d.totalWords, speed: d.speed) ?? 0),
+  );
+
+  double get _fractionDone {
+    final full = _fullS;
+    if (full <= 0) return 0;
+    final left = _docs.fold(
+      0.0,
+      (n, d) =>
+          n +
+          (remainingAudioSeconds(
+                d.totalWords,
+                speed: d.speed,
+                fractionDone: _fraction(d),
+              ) ??
+              0),
+    );
+    return 1 - left / full;
+  }
+
+  bool get _sameModel => _docs.every((d) => d.engineId == _first.engineId);
+
+  bool get _switching =>
+      _docs.any((d) => d.engineId != _modelId || d.voiceId != _voiceId);
+
+  Future<void> _toggleSample(String engineId, String voiceId) async {
+    final key = '$engineId/$voiceId';
+    final player = _player ??= prepareSampleBackend();
+    _playerSub ??= player.stateStream.listen((s) {
+      if (s == BackendState.completed && mounted) {
+        setState(() => _playing = null);
+      }
+    });
+    if (_playing == key) {
+      setState(() => _playing = null);
+      await player.pause();
+      return;
+    }
+    // The book that is playing stops while a sample speaks.
+    final current = Deps.maybeOf(context)?.player?.current;
+    if (current != null && current.playing) unawaited(current.pause());
+    setState(() {
+      _playing = key;
+      _sampleLoading = true;
+    });
+    await player.pause();
+    try {
+      final dir = await _tempDir();
+      final file = File('${dir.path}/voice-sample-$engineId-$voiceId.opus');
+      // Fetched once per sheet: played again, it starts at once.
+      if (!_fetched.contains(key)) {
+        final bytes = await widget.api.voiceSample(engineId, voiceId);
+        if (bytes == null) throw StateError('no sample');
+        await file.writeAsBytes(bytes, flush: true);
+        _fetched.add(key);
+      }
+      if (!mounted || _playing != key) return;
+      await player.load(file.path);
+      if (!mounted || _playing != key) return;
+      setState(() => _sampleLoading = false);
+      await player.seek(Duration.zero);
+      await player.play();
+    } catch (_) {
+      if (!mounted || _playing != key) return;
+      setState(() {
+        _playing = null;
+        _error = 'Could not play that voice.';
+      });
+    }
+  }
+
+  static Future<Directory> _tempDir() async {
+    try {
+      return await getTemporaryDirectory();
+    } catch (_) {
+      return Directory.systemTemp;
+    }
+  }
+
+  Future<void> _prepare() async {
+    final modelId = _modelId, voiceId = _voiceId;
+    if (modelId == null || voiceId == null) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      for (final d in _docs) {
+        if (d.engineId != modelId || d.voiceId != voiceId) {
+          await widget.api.setVoice(d.id, modelId, voiceId);
+        }
+        await widget.api.synthesizeAll(d.id);
+      }
+      if (mounted) Navigator.of(context).pop(_docs.length);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = e is ApiException && e.status == 400
+            ? 'Your computer did not accept that voice. Try another.'
+            : 'Could not reach your computer. Try again.';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final language = _language;
+    final full = _fullS;
+    final done = _fractionDone;
+    final summary = [
+      if (language != null) languageName(language),
+      if (full > 0)
+        '${formatEstimate(full)} of audio'
+            '${done > 0 ? ', ${(done * 100).round()}% already prepared' : ''}',
+    ].join(' · ');
+
+    final header = Padding(
+      padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Prepare on computer', style: theme.textTheme.titleLarge),
+          const SizedBox(height: 4),
+          Text(
+            _docs.length == 1 ? _first.title : '${_docs.length} books',
+            style: theme.textTheme.titleSmall,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          if (summary.isNotEmpty)
+            Text(
+              summary,
+              key: const Key('prepare-summary'),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+        ],
+      ),
+    );
+
+    final models = _models;
+    final Widget body;
+    if (_loadError != null) {
+      body = Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(_loadError!, textAlign: TextAlign.center),
+            const SizedBox(height: 12),
+            OutlinedButton(onPressed: _load, child: const Text('Try again')),
+          ],
+        ),
+      );
+    } else if (models == null) {
+      body = const Padding(
+        padding: EdgeInsets.all(32),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    } else {
+      body = Flexible(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            _sectionHead(context, 'Voice model', 'Times for your computer'),
+            for (final m in models) _modelTile(context, m),
+            ..._voiceSection(context),
+            if (_switching && done > 0 && _voiceId != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
+                child: Text(
+                  _sameModel && _first.engineId != null
+                      ? 'The ${(done * 100).round()}% already prepared with '
+                            '${_modelName(_first.engineId!)} will be prepared '
+                            'again with the new voice.'
+                      : 'Audio already prepared in another voice will be '
+                            'prepared again with the new voice.',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        header,
+        if (_loadError != null || models == null)
+          body
+        else ...[
+          body,
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
+              child: Text(
+                _error!,
+                key: const Key('prepare-error'),
+                style: TextStyle(color: scheme.error),
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 12, 24, 8),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('Cancel'),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  key: const Key('prepare-confirm'),
+                  onPressed: _busy || _modelId == null || _voiceId == null
+                      ? null
+                      : _prepare,
+                  child: Text(
+                    _docs.length == 1 ? 'Prepare' : 'Prepare ${_docs.length}',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  String _modelName(String id) =>
+      _models?.where((m) => m.id == id).firstOrNull?.displayName ?? id;
+
+  Widget _sectionHead(BuildContext context, String title, String meta) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 16, 24, 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              title,
+              style: theme.textTheme.labelLarge?.copyWith(
+                color: theme.colorScheme.primary,
+              ),
+            ),
+          ),
+          Text(
+            meta,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _modelTile(BuildContext context, VoiceModel m) {
+    final language = _language;
+    final speaks = modelSpeaks(m, _engines[m.id], language);
+    final usable = _usable(m);
+    final selected = m.id == _modelId;
+    final est = formatEstimate(prepareSeconds(_audioFor(m.id), m));
+    final String? subtitle;
+    if (!speaks) {
+      subtitle =
+          "Doesn't speak ${language != null ? languageName(language) : 'this language'}";
+    } else if (!m.isReady) {
+      subtitle = switch (m.state) {
+        'error' => "Couldn't start on your computer",
+        'starting' ||
+        'downloading' ||
+        'loading' => 'Getting ready on your computer…',
+        _ => 'Turn it on in Kotoba on your computer',
+      };
+    } else if (est != null) {
+      subtitle = 'Ready in $est';
+    } else if (_audioFor(m.id) == null &&
+        _docs.every((d) => d.engineId == m.id) &&
+        _fullS > 0) {
+      subtitle = 'Already prepared';
+    } else {
+      subtitle = null;
+    }
+    return ListTile(
+      key: Key('prepare-model-${m.id}'),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+      enabled: usable && !_busy,
+      selected: selected,
+      title: Row(
+        children: [
+          Flexible(child: Text(m.displayName)),
+          if (_sameModel && m.id == _first.engineId) ...[
+            const SizedBox(width: 8),
+            const _Tag('current'),
+          ],
+        ],
+      ),
+      subtitle: subtitle == null ? null : Text(subtitle),
+      trailing: Icon(
+        selected
+            ? Icons.radio_button_checked_rounded
+            : Icons.radio_button_unchecked_rounded,
+      ),
+      onTap: () => setState(() {
+        _modelId = m.id;
+        final voices = voicesFor(_engines[m.id], _language);
+        if (!voices.any((v) => v.id == _voiceId)) {
+          _voiceId = _defaultVoice(m.id);
+        }
+      }),
+    );
+  }
+
+  List<Widget> _voiceSection(BuildContext context) {
+    final modelId = _modelId;
+    if (modelId == null) return const [];
+    final language = _language;
+    final voices = voicesFor(_engines[modelId], language);
+    if (voices.isEmpty) return const [];
+    final n = voices.length;
+    return [
+      _sectionHead(
+        context,
+        'Voice',
+        '$n ${n == 1 ? 'voice' : 'voices'}'
+            '${language != null ? ' in ${languageName(language)}' : ''}',
+      ),
+      for (final v in voices) _voiceTile(context, modelId, v, voices),
+    ];
+  }
+
+  Widget _voiceTile(
+    BuildContext context,
+    String modelId,
+    EngineVoice v,
+    List<EngineVoice> all,
+  ) {
+    final key = '$modelId/${v.id}';
+    final playing = _playing == key;
+    final selected = v.id == _voiceId;
+    final name = voiceName(v, all);
+    return ListTile(
+      key: Key('prepare-voice-${v.id}'),
+      contentPadding: const EdgeInsets.only(left: 12, right: 24),
+      enabled: !_busy,
+      selected: selected,
+      leading: IconButton(
+        key: Key('prepare-play-${v.id}'),
+        tooltip: '${playing ? 'Stop' : 'Play'} $name',
+        icon: playing && _sampleLoading
+            ? const SizedBox.square(
+                dimension: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : Icon(playing ? Icons.stop_rounded : Icons.play_arrow_rounded),
+        onPressed: _busy
+            ? null
+            : () {
+                setState(() => _voiceId = v.id);
+                unawaited(_toggleSample(modelId, v.id));
+              },
+      ),
+      title: Text(name),
+      subtitle: v.description == null ? null : Text(v.description!),
+      trailing: selected ? const Icon(Icons.check_rounded) : null,
+      onTap: () => setState(() => _voiceId = v.id),
+    );
+  }
+}
+
+class _Tag extends StatelessWidget {
+  const _Tag(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      decoration: BoxDecoration(
+        color: scheme.secondaryContainer,
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(
+        text,
+        style: Theme.of(
+          context,
+        ).textTheme.labelSmall?.copyWith(color: scheme.onSecondaryContainer),
+      ),
+    );
+  }
+}

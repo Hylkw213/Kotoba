@@ -1,0 +1,389 @@
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:kotoba_companion/app.dart';
+import 'package:kotoba_companion/logic/prepare_estimate.dart';
+import 'package:kotoba_companion/protocol/models.dart';
+import 'package:kotoba_companion/state/app_state.dart';
+import 'package:kotoba_companion/widgets/prepare_sheet.dart';
+
+import 'player_test.dart' show FakeBackend;
+import 'widget_test.dart' show FakeApi, makeDeps;
+
+DocSummary book(
+  String id, {
+  String title = 'T',
+  String? engine = 'kokoro',
+  String? voice = 'af_heart',
+  int? words = 15500, // 100 min of audio
+  String? language = 'en',
+  String status = 'ready',
+}) => DocSummary(
+  id: id,
+  title: title,
+  filename: '$id.epub',
+  format: 'epub',
+  status: status,
+  hasCover: false,
+  engineId: engine,
+  voiceId: voice,
+  totalWords: words,
+  language: language,
+);
+
+const _models = [
+  VoiceModel(
+    id: 'kokoro',
+    displayName: 'Kokoro',
+    state: 'ready',
+    speedX: 20,
+    languages: ['en', 'es'],
+  ),
+  VoiceModel(
+    id: 'kitten',
+    displayName: 'Kitten TTS',
+    state: 'ready',
+    speedX: 10,
+    languages: ['en', 'nl'],
+  ),
+  VoiceModel(
+    id: 'zonos',
+    displayName: 'Zonos 3',
+    state: 'off',
+    speedX: 2,
+    languages: ['en', 'nl'],
+  ),
+  VoiceModel(
+    id: 'voxcpm',
+    displayName: 'VoxCPM2',
+    state: 'unavailable',
+    languages: ['en'],
+  ),
+];
+
+const _engines = [
+  EngineInfo(
+    id: 'kokoro',
+    defaultVoice: 'af_heart',
+    voices: [
+      EngineVoice(id: 'af_heart', name: 'Heart', language: 'en-US'),
+      EngineVoice(id: 'bf_emma', name: 'Emma', language: 'en-GB'),
+      EngineVoice(id: 'ef_dora', name: 'Dora', language: 'es'),
+    ],
+  ),
+  EngineInfo(
+    id: 'kitten',
+    defaultVoice: 'en_iris',
+    voices: [
+      EngineVoice(
+        id: 'en_iris',
+        name: 'Iris',
+        language: 'en-US',
+        description: 'Calm narrator',
+      ),
+      EngineVoice(id: 'nl_sanne', name: 'Sanne', language: 'nl-NL'),
+      EngineVoice(id: 'nl_bram', name: 'Bram', language: 'nl-NL'),
+    ],
+  ),
+  EngineInfo(id: 'zonos'),
+];
+
+class _Api extends FakeApi {
+  _Api(this.docs);
+  final List<DocSummary> docs;
+  bool oldDesktop = false;
+  final voiceSet = <(String, String, String)>[];
+  final queued = <String>[];
+  final samples = <String>[];
+  double fraction = 0;
+
+  @override
+  Future<List<DocSummary>> listDocs() async => docs;
+  @override
+  Future<List<VoiceModel>> listModels() async {
+    if (oldDesktop) throw ApiException(404, 'Not found');
+    return _models;
+  }
+
+  @override
+  Future<List<EngineInfo>> listEngines() async => _engines;
+  @override
+  Future<SynthesisProgress> synthesisProgress(
+    String docId, {
+    String? engineId,
+    String? voiceId,
+  }) async => SynthesisProgress(total: 100, ready: (fraction * 100).round());
+  @override
+  Future<DocSummary> setVoice(String docId, String e, String v) async {
+    voiceSet.add((docId, e, v));
+    return docs.firstWhere((d) => d.id == docId);
+  }
+
+  @override
+  Future<bool?> synthesizeAll(String docId) async {
+    queued.add(docId);
+    return true;
+  }
+
+  @override
+  Future<Uint8List?> voiceSample(String engineId, String voiceId) async {
+    samples.add('$engineId/$voiceId');
+    return Uint8List.fromList([1, 2, 3]);
+  }
+}
+
+void main() {
+  group('estimates', () {
+    test('audio left from words, speed and what is done', () {
+      expect(remainingAudioSeconds(15500), 6000);
+      expect(remainingAudioSeconds(15500, speed: 2), 3000);
+      expect(remainingAudioSeconds(15500, fractionDone: .5), 3000);
+      expect(remainingAudioSeconds(null), isNull);
+      expect(remainingAudioSeconds(0), isNull);
+    });
+
+    test('said the way a person would', () {
+      expect(formatEstimate(30), 'under a minute');
+      expect(formatEstimate(4 * 60), 'about 4 min');
+      expect(formatEstimate(23 * 60), 'about 25 min');
+      expect(formatEstimate(2.2 * 3600), 'about 2 h');
+      expect(formatEstimate(2.3 * 3600), 'about 2.5 h');
+      expect(formatEstimate(20 * 3600), 'about 20 h');
+      expect(formatEstimate(72 * 3600), 'about 3 days');
+      expect(formatEstimate(null), isNull);
+    });
+
+    test('languages compare by their first part', () {
+      expect(sameLanguage('en', 'en-GB'), isTrue);
+      expect(sameLanguage('nb', 'no-NO'), isTrue);
+      expect(sameLanguage('nl', 'en'), isFalse);
+      expect(sameLanguage(null, null), isFalse);
+      expect(languageName('nl-NL'), 'Dutch');
+      expect(languageName('xx'), 'xx');
+    });
+
+    test('DocSummary reads the book length fields', () {
+      final d = DocSummary.fromJson({
+        'id': 'a',
+        'total_words': 1200,
+        'speed': 1.5,
+        'language': 'nl',
+      });
+      expect(d.totalWords, 1200);
+      expect(d.speed, 1.5);
+      expect(d.language, 'nl');
+      expect(DocSummary.fromJson(d.toJson()).totalWords, 1200);
+      expect(DocSummary.fromJson({'id': 'b'}).speed, 1);
+    });
+  });
+
+  group('Prepare on computer', () {
+    late FakeBackend sample;
+    setUp(() {
+      sample = FakeBackend();
+      prepareSampleBackend = () => sample;
+    });
+
+    Future<(Deps, _Api)> open(WidgetTester t, List<DocSummary> docs) async {
+      t.view.physicalSize = const Size(1080, 2400);
+      t.view.devicePixelRatio = 2.8125;
+      addTearDown(t.view.reset);
+      final d = await makeDeps(ConnStatus.connected);
+      final api = _Api(docs);
+      d.app.api = api;
+      await t.pumpWidget(KotobaApp(deps: d));
+      await t.pumpAndSettle();
+      await t.tap(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Library'),
+        ),
+      );
+      await t.pumpAndSettle();
+      return (d, api);
+    }
+
+    Future<void> selectAndPrepare(WidgetTester t, List<String> titles) async {
+      await t.longPress(find.text(titles.first).last);
+      await t.pumpAndSettle();
+      for (final title in titles.skip(1)) {
+        await t.tap(find.text(title).last);
+        await t.pumpAndSettle();
+      }
+      await t.tap(find.byKey(const Key('prepare-selected')));
+      await t.pumpAndSettle();
+    }
+
+    String? subtitleOf(WidgetTester t, String modelId) {
+      final tile = t.widget<ListTile>(
+        find.byKey(Key('prepare-model-$modelId')),
+      );
+      return (tile.subtitle as Text?)?.data;
+    }
+
+    testWidgets('lists the ready models with times; switches and queues', (
+      t,
+    ) async {
+      final (_, api) = await open(t, [
+        book('a', title: 'Alpha'),
+        book('b', title: 'Beta'),
+      ]);
+      await selectAndPrepare(t, ['Alpha', 'Beta']);
+
+      expect(find.text('Prepare on computer'), findsOneWidget);
+      expect(find.text('2 books'), findsOneWidget);
+      // 2 x 100 min of audio, in English.
+      expect(find.text('English · about 3.5 h of audio'), findsOneWidget);
+      // Kokoro at 20x: 200 min / 20; Kitten at 10x: 200 min / 10.
+      expect(subtitleOf(t, 'kokoro'), 'Ready in about 10 min');
+      expect(subtitleOf(t, 'kitten'), 'Ready in about 20 min');
+      // Not on yet: the phone can't turn it on.
+      expect(subtitleOf(t, 'zonos'), 'Turn it on in Kotoba on your computer');
+      expect(
+        t
+            .widget<ListTile>(find.byKey(const Key('prepare-model-zonos')))
+            .enabled,
+        isFalse,
+      );
+      // This computer can't run it at all: not listed.
+      expect(find.byKey(const Key('prepare-model-voxcpm')), findsNothing);
+      expect(find.text('current'), findsOneWidget);
+      // English voices only, the book's own picked.
+      expect(find.text('Heart'), findsOneWidget);
+      expect(find.text('Emma'), findsOneWidget);
+      expect(find.text('Dora'), findsNothing);
+      expect(
+        t
+            .widget<ListTile>(find.byKey(const Key('prepare-voice-af_heart')))
+            .selected,
+        isTrue,
+      );
+
+      // Another model: its default voice.
+      await t.tap(find.byKey(const Key('prepare-model-kitten')));
+      await t.pumpAndSettle();
+      expect(find.text('Iris'), findsOneWidget);
+      expect(find.text('Calm narrator'), findsOneWidget);
+      expect(find.text('Sanne'), findsNothing);
+      expect(
+        t
+            .widget<ListTile>(find.byKey(const Key('prepare-voice-en_iris')))
+            .selected,
+        isTrue,
+      );
+
+      await t.tap(find.byKey(const Key('prepare-confirm')));
+      await t.pumpAndSettle();
+      expect(api.voiceSet, [
+        ('a', 'kitten', 'en_iris'),
+        ('b', 'kitten', 'en_iris'),
+      ]);
+      expect(api.queued, ['a', 'b']);
+      expect(find.text('Preparing 2 books on your computer'), findsOneWidget);
+      expect(find.byKey(const Key('selection-bar')), findsNothing);
+    });
+
+    testWidgets('same voice: only queued; done part counts', (t) async {
+      final (_, api) = await open(t, [book('a', title: 'Alpha')]);
+      api.fraction = .5;
+      await selectAndPrepare(t, ['Alpha']);
+      expect(
+        find.text('English · about 1.5 h of audio, 50% already prepared'),
+        findsOneWidget,
+      );
+      // Kokoro has 50 min left (20x); Kitten starts over (10x).
+      expect(subtitleOf(t, 'kokoro'), 'Ready in about 3 min');
+      expect(subtitleOf(t, 'kitten'), 'Ready in about 10 min');
+      await t.tap(find.byKey(const Key('prepare-confirm')));
+      await t.pumpAndSettle();
+      expect(api.voiceSet, isEmpty);
+      expect(api.queued, ['a']);
+      expect(find.text('Preparing 1 book on your computer'), findsOneWidget);
+    });
+
+    testWidgets('a Dutch book: models without Dutch are out', (t) async {
+      final (_, api) = await open(t, [
+        book('a', title: 'Alpha', language: 'nl', engine: 'kokoro'),
+      ]);
+      await selectAndPrepare(t, ['Alpha']);
+      expect(subtitleOf(t, 'kokoro'), "Doesn't speak Dutch");
+      // Starts on the first model that can read it.
+      expect(find.text('Sanne'), findsOneWidget);
+      expect(find.text('Bram'), findsOneWidget);
+      expect(find.text('Iris'), findsNothing);
+      expect(find.text('2 voices in Dutch'), findsOneWidget);
+      expect(
+        find.textContaining('will be prepared again'),
+        findsNothing, // nothing prepared yet
+      );
+      await t.tap(find.byKey(const Key('prepare-voice-nl_bram')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('prepare-confirm')));
+      await t.pumpAndSettle();
+      expect(api.voiceSet, [('a', 'kitten', 'nl_bram')]);
+    });
+
+    testWidgets('plays a voice sample from the computer', (t) async {
+      final (_, api) = await open(t, [book('a', title: 'Alpha')]);
+      await selectAndPrepare(t, ['Alpha']);
+      await t.runAsync(() async {
+        await t.tap(find.byKey(const Key('prepare-play-bf_emma')));
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      });
+      await t.pump();
+      expect(api.samples, ['kokoro/bf_emma']);
+      expect(sample.playing, isTrue);
+      // Playing a voice also picks it.
+      expect(
+        t
+            .widget<ListTile>(find.byKey(const Key('prepare-voice-bf_emma')))
+            .selected,
+        isTrue,
+      );
+      expect(find.byTooltip('Stop Emma'), findsOneWidget);
+      await t.tap(find.byKey(const Key('prepare-play-bf_emma')));
+      await t.pump();
+      expect(sample.playing, isFalse);
+      // Played again: no second fetch.
+      await t.runAsync(() async {
+        await t.tap(find.byKey(const Key('prepare-play-bf_emma')));
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      });
+      await t.pump();
+      expect(sample.playing, isTrue);
+      expect(api.samples, ['kokoro/bf_emma']);
+      await t.tap(find.byKey(const Key('prepare-play-bf_emma')));
+      await t.pump();
+      // Cancel: nothing changes on the computer, still selecting.
+      await t.tap(find.text('Cancel'));
+      await t.pumpAndSettle();
+      expect(api.voiceSet, isEmpty);
+      expect(api.queued, isEmpty);
+      expect(find.byKey(const Key('selection-bar')), findsOneWidget);
+    });
+
+    testWidgets('an older computer says to update', (t) async {
+      final (_, api) = await open(t, [book('a', title: 'Alpha')]);
+      api.oldDesktop = true;
+      await selectAndPrepare(t, ['Alpha']);
+      expect(
+        find.text('Update Kotoba on your computer to choose voices here.'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('prepare-confirm')), findsNothing);
+    });
+
+    testWidgets('books still importing are left out', (t) async {
+      final (_, _) = await open(t, [
+        book('a', title: 'Alpha', status: 'extracting'),
+      ]);
+      await selectAndPrepare(t, ['Alpha']);
+      expect(find.text('Prepare on computer'), findsNothing);
+      expect(
+        find.text('None of these books is ready to prepare yet'),
+        findsOneWidget,
+      );
+    });
+  });
+}

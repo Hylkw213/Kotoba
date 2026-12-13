@@ -60,6 +60,10 @@ async function fakeApi() {
         return json(res, 200, { library_folder_path: "/home/u/Books", default_speed: 1.5, auto_rewind: true, skip_back_s: 15, skip_forward_s: 30, start_at_body: false });
       }
       if (req.url === "/api/docs/d1") return json(res, 200, { id: "d1", title: "Moby Dick" });
+      if (req.url === "/api/docs/d1/settings" && req.method === "PATCH") {
+        if (body.toString().includes("nope")) return json(res, 400, { detail: "unknown voice 'nope'" });
+        return json(res, 200, { id: "d1", title: "Moby Dick", ...JSON.parse(body.toString()) });
+      }
       if (req.url.startsWith("/api/docs/d1/audio/chunk-00001.opus")) {
         const data = Buffer.from("OggS-fake-audio");
         const r = /bytes=(\d+)-(\d+)?/.exec(req.headers.range || "");
@@ -168,8 +172,9 @@ async function fakePhone({ fingerprint, pin = fingerprint, handshake = true } = 
 
 const FAST = { knownMs: 80, pairingSweepMs: 80, netPollMs: 80, unreachableSweepMs: 60000, sweepConnectMs: 400, handshakeMs: 1500, candidateWaitMs: 5000, knownConnectMs: 500 };
 
-function makeService({ dataDir, api, phonePort, hosts = ["127.0.0.1"], extraHosts = [], interfaces = () => ({}), options = {}, timeouts, desktopName = "testbox" }) {
+function makeService({ dataDir, api, phonePort, hosts = ["127.0.0.1"], extraHosts = [], interfaces = () => ({}), options = {}, timeouts, desktopName = "testbox", samplesDirs = [] }) {
   return new PhoneService({
+    samplesDirs,
     userDataDir: dataDir,
     apiSocket: api.sock,
     apiToken: TOKEN,
@@ -274,6 +279,83 @@ test("settings: a phone reads and writes only the four player settings", async (
   const arr = await phone.request({ method: "PUT", path: "/api/settings", headers: { ...auth, "content-type": "application/json" }, body: "[1]" });
   assert.equal(arr.status, 400);
   assert.equal(api.seen.length, before);
+});
+
+test("allowlist: the Prepare sheet's routes, and nothing that changes a model", () => {
+  assert.ok(isAllowed("GET", "/api/models"));
+  assert.ok(!isAllowed("PUT", "/api/models/zonos"));
+  assert.ok(!isAllowed("DELETE", "/api/models/zonos/download"));
+  assert.ok(isAllowed("GET", "/api/engines/kokoro/voices/af_heart/preview.opus"));
+  assert.ok(!isAllowed("GET", "/api/engines/kokoro/voices/a.b/preview.opus"));
+  assert.ok(!isAllowed("POST", "/api/engines/kokoro/voices/blends"));
+  assert.ok(isAllowed("PATCH", "/api/docs/d1/settings"));
+  assert.ok(!isAllowed("PATCH", "/api/docs/d1/details"));
+  assert.ok(!isAllowed("PUT", "/api/docs/d1/settings"));
+});
+
+test("doc settings: a phone changes only a book's voice model and voice", async (t) => {
+  const { api, phone, pair } = await setup(t);
+  const { res: paired } = await pair();
+  const auth = authOf(paired.json);
+  const headers = { ...auth, "content-type": "application/json" };
+
+  const ok = await phone.request({
+    method: "PATCH",
+    path: "/api/docs/d1/settings",
+    headers,
+    body: JSON.stringify({ engine_id: "kitten", voice_id: "en_iris", finished: true, speed: 3, ephemeral: true }),
+  });
+  assert.equal(ok.status, 200);
+  const sent = api.seen.filter((r) => r.method === "PATCH").pop();
+  assert.deepEqual(JSON.parse(sent.body.toString()), { engine_id: "kitten", voice_id: "en_iris" });
+  assert.equal(sent.headers.authorization, `Bearer ${TOKEN}`);
+
+  // The api's errors reach the phone.
+  const bad = await phone.request({ method: "PATCH", path: "/api/docs/d1/settings", headers, body: JSON.stringify({ voice_id: "nope" }) });
+  assert.equal(bad.status, 400);
+
+  // Nothing the phone may change (or an odd id): never reaches the api.
+  const before = api.seen.length;
+  for (const body of [JSON.stringify({ finished: true }), JSON.stringify({ voice_id: "../x" }), "[1]", "not json"]) {
+    const r = await phone.request({ method: "PATCH", path: "/api/docs/d1/settings", headers, body });
+    assert.equal(r.status, 400);
+  }
+  assert.equal(api.seen.length, before);
+});
+
+test("voice samples: the shipped clip, read from disk; nothing else", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kotoba-samples-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, "kitten"));
+  fs.writeFileSync(path.join(dir, "kitten", "en_iris.opus"), "OggS-iris");
+  fs.writeFileSync(path.join(dir, "secret.opus"), "nope");
+  const { api, phone, pair } = await setup(t, { serviceOpts: { samplesDirs: [path.join(dir, "missing"), dir] } });
+  const { res: paired } = await pair();
+  const auth = authOf(paired.json);
+
+  const before = api.seen.length;
+  const ok = await phone.request({ path: "/phone/v1/voice-samples/kitten/en_iris.opus", headers: auth });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.headers["content-type"], "audio/ogg");
+  assert.equal(ok.text, "OggS-iris");
+  assert.equal(api.seen.length, before); // never asks the api (no synthesis)
+
+  const none = await phone.request({ path: "/phone/v1/voice-samples/kitten/mine.opus", headers: auth });
+  assert.equal(none.status, 404);
+  for (const p of ["/phone/v1/voice-samples/kitten/../secret.opus", "/phone/v1/voice-samples/secret.opus", "/phone/v1/voice-samples/kitten/en_iris.wav"]) {
+    const r = await phone.request({ path: p, headers: auth });
+    assert.equal(r.status, 404, p);
+  }
+  const anon = await phone.request({ path: "/phone/v1/voice-samples/kitten/en_iris.opus" });
+  assert.equal(anon.status, 401);
+});
+
+test("pickDocVoice keeps only the voice model and voice", () => {
+  const { pickDocVoice } = require("../src/phone/server");
+  assert.deepEqual(pickDocVoice({ engine_id: "zonos", voice_id: "v1", finished: true }), { engine_id: "zonos", voice_id: "v1" });
+  assert.deepEqual(pickDocVoice({ engine_id: 3, voice_id: "a b" }), {});
+  assert.deepEqual(pickDocVoice(null), {});
+  assert.deepEqual(pickDocVoice([1]), {});
 });
 
 test("pickPhoneSettings keeps only the phone's settings", () => {

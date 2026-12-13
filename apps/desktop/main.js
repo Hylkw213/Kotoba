@@ -880,7 +880,12 @@ function startPhone() {
   const extraHosts = DEV ? parseExtraHosts(process.env.KOTOBA_PHONE_EXTRA_HOSTS) : [];
   // apiSocket is a getter: on Windows each start (Retry) picks a new api port.
   const phoneParent = pathsMod.phoneParentDir({ userDataDir: app.getPath("userData"), env: process.env, homeDir: os.homedir() });
-  phone = new PhoneService({ userDataDir: phoneParent, apiSocket: () => schemeCtx.socketPath, apiToken: TOKEN, extraHosts });
+  // The shipped voice samples, for the phone's Prepare sheet: in the web
+  // build, and (dev, before a build) the web app's public folder.
+  const staticDir = schemeCtx.distDir;
+  const samplesDirs = [path.join(staticDir, "voice-samples")];
+  if (DEV) samplesDirs.push(path.join(path.dirname(staticDir), "public", "voice-samples"));
+  phone = new PhoneService({ userDataDir: phoneParent, apiSocket: () => schemeCtx.socketPath, apiToken: TOKEN, extraHosts, samplesDirs });
   if (DEV && !WIN) {
     process.on("SIGUSR2", () => {
       phone

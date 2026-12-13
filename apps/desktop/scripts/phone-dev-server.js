@@ -11,6 +11,7 @@
 // status events to stderr; SIGINT/SIGTERM stops it.
 "use strict";
 
+const path = require("node:path");
 const { PhoneService } = require("../src/phone");
 
 function parseArgs(argv) {
@@ -27,7 +28,7 @@ async function main() {
     console.error("usage: phone-dev-server.js --api-socket <path> [--api-token <t>] --data-dir <dir> [--extra-hosts h1,h2]");
     process.exit(2);
   }
-  const phone = new PhoneService({ userDataDir: args["data-dir"], apiSocket: args["api-socket"], apiToken: args["api-token"], extraHosts: (args["extra-hosts"] || "").split(",").filter(Boolean) });
+  const phone = new PhoneService({ userDataDir: args["data-dir"], apiSocket: args["api-socket"], apiToken: args["api-token"], extraHosts: (args["extra-hosts"] || "").split(",").filter(Boolean), samplesDirs: [path.join(__dirname, "..", "..", "web", "public", "voice-samples")] });
   phone.on("status", (evt) => console.error(`[phone] ${JSON.stringify(evt)}`));
   const { uri } = await phone.createPairing();
   console.log(JSON.stringify({ uri }));

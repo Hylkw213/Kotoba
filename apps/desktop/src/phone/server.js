@@ -13,7 +13,9 @@
 
 const { connectOpts } = require("../endpoint");
 
+const fs = require("node:fs");
 const http = require("node:http");
+const path = require("node:path");
 const { Transform } = require("node:stream");
 const { pipeline } = require("node:stream");
 
@@ -31,6 +33,8 @@ const ID = "[A-Za-z0-9_-]{1,128}";
 // The only api routes a phone may reach. Anything else is a 404.
 const EXPORT_START_RE = new RegExp(`^/api/docs/(${ID})/exports$`);
 const DELIVERED_RE = new RegExp(`^/api/exports/(${ID})/delivered$`);
+const DOC_SETTINGS_RE = new RegExp(`^/api/docs/(${ID})/settings$`);
+const SAMPLE_RE = new RegExp(`^/phone/v1/voice-samples/(${ID})/(${ID})\\.opus$`);
 const ALLOWLIST = [
   ["GET", /^\/api\/health$/],
   ["GET", /^\/api\/docs$/],
@@ -85,6 +89,14 @@ const ALLOWLIST = [
   // Bookmarks and notes: the phone syncs its offline copy (list changes since,
   // create/update by id, soft delete).
   ["GET", /^\/api\/bookmarks$/],
+  // The phone's Prepare sheet: the voice models and their state (read-only;
+  // the phone can't turn one on or download it), a voice's short sample
+  // (made once on the computer, then cached), and the book's voice. The
+  // settings PATCH is cut down to PHONE_DOC_SETTINGS (proxyDocVoice): no
+  // other per-book setting can be changed from the phone.
+  ["GET", /^\/api\/models$/],
+  ["GET", new RegExp(`^/api/engines/${ID}/voices/${ID}/preview\\.opus$`)],
+  ["PATCH", DOC_SETTINGS_RE],
   // Collections (shelves): read-only on the phone.
   ["GET", /^\/api\/collections$/],
   ["POST", new RegExp(`^/api/docs/${ID}/bookmarks$`)],
@@ -95,6 +107,18 @@ const ALLOWLIST = [
 
 // The settings a phone may read and write through /api/settings.
 const PHONE_SETTINGS = ["auto_rewind", "skip_back_s", "skip_forward_s", "start_at_body"];
+
+// The per-book settings a phone may change (PATCH /api/docs/{id}/settings):
+// the voice model and voice, from the Prepare sheet.
+const PHONE_DOC_SETTINGS = ["engine_id", "voice_id"];
+
+function pickDocVoice(obj) {
+  const out = {};
+  if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+    for (const k of PHONE_DOC_SETTINGS) if (typeof obj[k] === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(obj[k])) out[k] = obj[k];
+  }
+  return out;
+}
 
 function pickPhoneSettings(obj) {
   const out = {};
@@ -195,7 +219,7 @@ function tokenBucket(rate, now = Date.now) {
 // ECONNRESET" (a 502 for the phone; seen in a stress test).
 const API_AGENT = new http.Agent({ keepAlive: false });
 
-function createPhoneServer({ identity, devices, pairing, inbox, exportWatch = null, desktopName, apiSocket, apiToken, emit = () => {}, httpRequest = http.request, timeouts = {} }) {
+function createPhoneServer({ identity, devices, pairing, inbox, exportWatch = null, desktopName, apiSocket, apiToken, emit = () => {}, httpRequest = http.request, timeouts = {}, samplesDirs = [] }) {
   const preAuthIdleMs = timeouts.preAuthIdleMs ?? PRE_AUTH_IDLE_MS;
   const streamIdleMs = timeouts.streamIdleMs ?? STREAM_IDLE_MS;
   const pairDeadlineMs = timeouts.pairDeadlineMs ?? PAIR_DEADLINE_MS;
@@ -402,6 +426,52 @@ function createPhoneServer({ identity, devices, pairing, inbox, exportWatch = nu
     upstream.end(body || undefined);
   }
 
+  // GET /phone/v1/voice-samples/{engine}/{voice}.opus: the clip shipped with
+  // the app for that voice (the desktop Prepare dialog plays the same ones),
+  // read from disk: no engine has to make it. 404 for a voice with none
+  // (a mix of the user's own); the phone then asks the engine for one.
+  function serveSample(req, res, pathname) {
+    req.resume();
+    const [, engine, voice] = SAMPLE_RE.exec(pathname);
+    const file = samplesDirs.map((d) => path.join(d, engine, `${voice}.opus`)).find((f) => {
+      try {
+        return fs.statSync(f).isFile();
+      } catch {
+        return false;
+      }
+    });
+    if (!file) return sendJson(res, 404, { detail: "No sample" });
+    const size = fs.statSync(file).size;
+    res.writeHead(200, { "content-type": "audio/ogg", "content-length": size, "cache-control": "public, max-age=86400" });
+    pipeline(fs.createReadStream(file), res, () => {});
+  }
+
+  // PATCH /api/docs/{id}/settings: only the voice (PHONE_DOC_SETTINGS) goes
+  // through; anything else in the body is dropped.
+  async function proxyDocVoice(req, res, url, device) {
+    const parsed = await readJson(req);
+    const body = pickDocVoice(parsed);
+    if (Object.keys(body).length === 0) return sendJson(res, 400, { detail: "Bad request" });
+    const data = Buffer.from(JSON.stringify(body));
+    const headers = buildUpstreamRequest(req.headers, apiToken);
+    delete headers["x-kotoba-device-name"];
+    delete headers["x-kotoba-device-id"];
+    delete headers["transfer-encoding"];
+    headers["x-kotoba-device-id"] = device.id;
+    headers["content-type"] = "application/json";
+    headers["content-length"] = String(data.length);
+    const upstream = httpRequest({ ...connectOpts(apiSocket), method: "PATCH", path: url.pathname, headers, agent: API_AGENT });
+    upstream.on("error", (err) => {
+      if (res.headersSent) return res.destroy();
+      sendJson(res, 502, { detail: `Kotoba api unreachable: ${err.message}` });
+    });
+    upstream.on("response", (up) => {
+      res.writeHead(up.statusCode, Object.fromEntries(responseHeadersToForward(up.headers)));
+      pipeline(up, res, () => {});
+    });
+    upstream.end(data);
+  }
+
   async function onRequest(req, res) {
     let url;
     try {
@@ -422,8 +492,10 @@ function createPhoneServer({ identity, devices, pairing, inbox, exportWatch = nu
     if (pathname === "/phone/v1/inbox" && req.method === "GET") return handleInboxPoll(req, res, device, url);
     if (pathname === "/phone/v1/inbox/ack" && req.method === "POST") return handleInboxAck(req, res, device);
     if (pathname === "/phone/v1/exports/running" && req.method === "GET") return sendJson(res, 200, { exports: exportWatch ? exportWatch.list(device.id) : [] });
+    if (req.method === "GET" && SAMPLE_RE.test(pathname)) return serveSample(req, res, pathname);
     if (!isAllowed(req.method, pathname)) return sendJson(res, 404, { detail: "Not found" });
     if (pathname === "/api/settings") return proxySettings(req, res, device);
+    if (req.method === "PATCH" && DOC_SETTINGS_RE.test(pathname)) return proxyDocVoice(req, res, url, device);
     proxy(req, res, url, device);
   }
 
@@ -451,4 +523,4 @@ function createPhoneServer({ identity, devices, pairing, inbox, exportWatch = nu
   return { server, feed, close, destroyDeviceSockets };
 }
 
-module.exports = { createPhoneServer, isAllowed, tokenBucket, pickPhoneSettings, PHONE_SETTINGS, ALLOWLIST, MAX_UPLOAD_BYTES };
+module.exports = { createPhoneServer, isAllowed, tokenBucket, pickPhoneSettings, PHONE_SETTINGS, pickDocVoice, PHONE_DOC_SETTINGS, ALLOWLIST, MAX_UPLOAD_BYTES };

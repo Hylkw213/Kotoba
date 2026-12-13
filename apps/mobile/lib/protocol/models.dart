@@ -64,6 +64,9 @@ class DocSummary {
     this.seriesIndex,
     this.collectionIds = const [],
     this.startedOnPhone = false,
+    this.totalWords,
+    this.speed = 1,
+    this.language,
   });
   final String id;
   final String title;
@@ -115,6 +118,13 @@ class DocSummary {
   /// sent or stored: offline it is the only listening history there is.
   final bool startedOnPhone;
 
+  /// The book's word count (null until counted, or on an older desktop),
+  /// its playback speed and its language tag ("en", "nl-NL"): the Prepare
+  /// sheet's "about how long" comes from them.
+  final int? totalWords;
+  final double speed;
+  final String? language;
+
   /// This book as listened to on this phone: marked [startedOnPhone], and
   /// with [progress] (how far, 0-1, from the phone's own position and
   /// timeline) in place of the desktop's when given.
@@ -141,6 +151,9 @@ class DocSummary {
     seriesIndex: seriesIndex,
     collectionIds: collectionIds,
     startedOnPhone: true,
+    totalWords: totalWords,
+    speed: speed,
+    language: language,
   );
 
   bool get isReady => status == 'ready';
@@ -169,6 +182,9 @@ class DocSummary {
     collectionIds: [
       for (final c in (j['collection_ids'] as List?) ?? const []) c as String,
     ],
+    totalWords: (j['total_words'] as num?)?.toInt(),
+    speed: (j['speed'] as num?)?.toDouble() ?? 1,
+    language: j['language'] as String?,
   );
 
   /// The api's field names, so [DocSummary.fromJson] reads it back (the
@@ -195,7 +211,98 @@ class DocSummary {
     'series': ?series,
     'series_index': ?seriesIndex,
     'collection_ids': collectionIds,
+    'total_words': ?totalWords,
+    'speed': speed,
+    'language': ?language,
   };
+}
+
+/// A voice model on the computer (`GET /api/models`), as the Prepare sheet
+/// needs it. The phone only reads them: turning one on or downloading it
+/// happens on the computer.
+class VoiceModel {
+  const VoiceModel({
+    required this.id,
+    required this.displayName,
+    required this.state,
+    this.speedX,
+    this.languages = const [],
+  });
+  final String id;
+  final String displayName;
+
+  /// off / starting / downloading / loading / ready / error / unavailable.
+  final String state;
+
+  /// Times faster than real time it makes audio on that computer (measured
+  /// there once it has made some, a first guess before that).
+  final double? speedX;
+  final List<String> languages;
+
+  bool get isReady => state == 'ready';
+
+  /// This computer can't run it at all (no graphics card, ...).
+  bool get isUnavailable => state == 'unavailable';
+
+  factory VoiceModel.fromJson(Map<String, dynamic> j) => VoiceModel(
+    id: j['id'] as String,
+    displayName: (j['display_name'] as String?) ?? j['id'] as String,
+    state: (j['state'] as String?) ?? 'off',
+    speedX: (j['speed_x'] as num?)?.toDouble(),
+    languages: [
+      for (final l in (j['languages'] as List?) ?? const [])
+        if (l is String) l,
+    ],
+  );
+}
+
+/// One voice of a running engine (`GET /api/engines`).
+class EngineVoice {
+  const EngineVoice({
+    required this.id,
+    required this.name,
+    this.description,
+    this.language = 'en-US',
+    this.languageLabel,
+  });
+  final String id;
+  final String name;
+  final String? description;
+  final String language;
+  final String? languageLabel;
+
+  factory EngineVoice.fromJson(Map<String, dynamic> j) => EngineVoice(
+    id: j['id'] as String,
+    name: (j['name'] as String?) ?? j['id'] as String,
+    description: j['description'] as String?,
+    language: (j['language'] as String?) ?? 'en-US',
+    languageLabel: j['language_label'] as String?,
+  );
+}
+
+/// A voice engine as `GET /api/engines` lists it: its voices (empty while
+/// it isn't running) and the one it starts on.
+class EngineInfo {
+  const EngineInfo({
+    required this.id,
+    this.defaultVoice,
+    this.voices = const [],
+  });
+  final String id;
+  final String? defaultVoice;
+  final List<EngineVoice> voices;
+
+  factory EngineInfo.fromJson(Map<String, dynamic> j) => EngineInfo(
+    id: j['id'] as String,
+    defaultVoice: j['default_voice'] as String?,
+    voices: [
+      for (final v in (j['voices'] as List?) ?? const [])
+        // A voice the user mixed but hasn't installed can't read a book.
+        if (v is Map<String, dynamic> &&
+            !(v['blend'] == true && v['installed'] == false))
+          EngineVoice.fromJson(v),
+    ],
+  );
 }
 
 /// A desktop collection (shelf); the phone only reads them.
