@@ -48,6 +48,10 @@ version is also its GitHub release notes (`scripts/release.sh`).
   8 GB on disk instead of 16 GB. An existing install is shrunk on the next
   start, without downloading anything. If you later put in a different AMD
   GPU, Kotoba downloads the runtime again.
+- **No more stops after resuming**: after pressing play again (which rewinds
+  a few seconds) or skipping back, the player could stop with a spinner at
+  the end of every few sentences for a few seconds, although the audio was
+  ready.
 
 ## 0.1.0 (2026-12-08)
 

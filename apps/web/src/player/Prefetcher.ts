@@ -274,8 +274,25 @@ export class Prefetcher {
     // re-fetches an already-`decoded` chunk, its payload would never be
     // delivered. Only treat it as "already handled" when it's decoded AND
     // not still pending.
-    const alreadyDelivered = this.decoded.has(chunkId) && !this.pendingDelivery.has(chunkId);
-    this.deliveredThroughIndex = alreadyDelivered ? idx : idx - 1;
+    //
+    // The same goes for the chunks right AFTER it: a seek back inside the
+    // buffer (auto-rewind on resume, skip back) lands on a chunk whose
+    // successors were handed over too and are still in the engine's buffer.
+    // Anchoring at the target alone would make the walk wait on the next of
+    // those forever, holding back every chunk fetched from then on (a stall
+    // at the end of the buffer after every resume). So skip the whole run of
+    // already-delivered chunks. After a full buffer reset this is harmless:
+    // `walkOnNeedChunk` re-delivers that run from the cache itself, re-anchoring
+    // at each chunk, and the first chunk it can't serve re-anchors normally.
+    const all = this.deps.chunks;
+    const isDelivered = (id: string) => this.decoded.has(id) && !this.pendingDelivery.has(id);
+    let through = idx - 1;
+    for (let i = idx; i < all.length; i++) {
+      if (i > idx && this.deps.isChunkSkipped(all[i])) continue;
+      if (!isDelivered(all[i].id)) break;
+      through = i;
+    }
+    this.deliveredThroughIndex = through;
     this._flushDeliverable();
   }
 
