@@ -763,9 +763,24 @@ export function QueueTab({
     if (eta && heroActive && !held) stats.push({ label: "Time left", value: eta });
     const speed = heroActive && !held ? speedStatFor(generation?.rate_chunks_per_s) : null;
     if (speed) stats.push(speed);
+    // Steam's download banner: the book's art fills the band and fades into
+    // the dark side where the stats are.
+    const coverUrl = info?.has_cover ? api.docCoverUrl(item.doc_id) : null;
 
     return (
-      <section className="dl-hero" aria-label="Preparing now" data-doc-id={item.doc_id}>
+      <section className={`dl-hero${coverUrl ? " has-cover" : ""}`} aria-label="Preparing now" data-doc-id={item.doc_id}>
+        {coverUrl && (
+          <span className="dl-hero-bgwrap" aria-hidden="true">
+            <img
+              className="dl-hero-bg"
+              src={coverUrl}
+              alt=""
+              onError={(e) => {
+                e.currentTarget.style.display = "none";
+              }}
+            />
+          </span>
+        )}
         <div className="dl-hero-main">
           <div className="dl-hero-cover">
             <CoverThumb docId={item.doc_id} src={api.docCoverUrl(item.doc_id)} hasCover={info?.has_cover ?? false} />
