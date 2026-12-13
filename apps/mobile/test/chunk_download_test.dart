@@ -837,11 +837,11 @@ void main() {
       clock = clock.add(const Duration(days: 5)); // paused: never stale
       b.resume();
       expect(b.activeAt, clock);
-      clock = clock.add(const Duration(days: 1));
+      clock = clock.add(const Duration(hours: 20));
       d.ready.add(1);
       await until(() => b.progress.saved == 2);
       expect(b.activeAt, clock);
-      clock = clock.add(const Duration(days: 1, hours: 12));
+      clock = clock.add(const Duration(hours: 23));
       d.ready.add(2);
       await until(() => b.isComplete);
       expect(stale, 0);

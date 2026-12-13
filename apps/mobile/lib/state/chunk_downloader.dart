@@ -62,7 +62,7 @@ class BookDownloader extends ChangeNotifier {
     DateTime? activeAt,
     this.onActive,
     this.onStale,
-    this.staleAfter = const Duration(days: 2),
+    this.staleAfter = const Duration(hours: 24),
     this.poll = const Duration(seconds: 4),
     this.pollMax = const Duration(seconds: 60),
     this.retry = const Duration(seconds: 5),

@@ -6,7 +6,7 @@ version is also its GitHub release notes (`scripts/release.sh`).
 ## Unreleased
 
 - **Old phone downloads fall off**: a book download on the phone that has
-  not made progress for two days (no new part saved, not resumed) is removed
+  not made progress for 24 hours (no new part saved, not resumed) is removed
   instead of putting the book back in the computer's queue the next time the
   phone connects. Finished and paused downloads stay.
 - **Smaller AMD GPU install**: the ROCm runtime keeps GPU code only for the
