@@ -54,7 +54,9 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
     KeepAlive? keepAlive,
     BackgroundAllowance? background,
     DownloadApi Function(KotobaApi api)? downloadApi,
-  }) : _keepAlive = keepAlive ?? NoopKeepAlive(),
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now,
+       _keepAlive = keepAlive ?? NoopKeepAlive(),
        _background = background ?? NoopBackgroundAllowance(),
        _downloadApi = downloadApi ?? KotobaDownloadApi.new,
        chunkStore = ChunkStore(baseDir) {
@@ -121,6 +123,7 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   final DownloadApi Function(KotobaApi api) _downloadApi;
+  final DateTime Function() _now;
 
   /// The phone's chunk-by-chunk copies of books (see [startBook]).
   final ChunkStore chunkStore;
@@ -263,6 +266,9 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
           m['title'] as String? ?? '',
           start: m['paused'] != true,
           queuedByPhone: m['queued_by_phone'] == true,
+          activeAt:
+              DateTime.tryParse(m['active_at'] as String? ?? '') ??
+              _lastWritten(id),
         );
       }
     } catch (_) {}
@@ -277,17 +283,30 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
           'title': b.title,
           'paused': _pausedBooks.contains(b.docId),
           if (b.queuedByPhone) 'queued_by_phone': true,
+          'active_at': b.activeAt.toUtc().toIso8601String(),
         },
     ]),
   );
+
+  /// For a book saved before `active_at` was: when its chunk list was last
+  /// written (rewritten while parts arrive), else now.
+  DateTime _lastWritten(String docId) {
+    try {
+      final f = File(p.join(chunkStore.bookDir(docId).path, 'book.json'));
+      if (f.existsSync()) return f.lastModifiedSync();
+    } catch (_) {}
+    return _now();
+  }
 
   BookDownloader _attach(
     String docId,
     String title, {
     bool start = true,
     bool queuedByPhone = false,
+    DateTime? activeAt,
   }) {
-    final b = BookDownloader(
+    late final BookDownloader b;
+    b = BookDownloader(
       docId: docId,
       title: title,
       store: chunkStore,
@@ -299,6 +318,13 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
       onTransportError: app.noteTransportError,
       queuedByPhone: queuedByPhone,
       onQueuedByPhone: () => unawaited(_saveBooks()),
+      activeAt: activeAt,
+      onActive: () => unawaited(_saveBooks()),
+      // An old request falls off instead of queuing the book again.
+      onStale: () {
+        if (identical(books[docId], b)) unawaited(deleteBook(docId));
+      },
+      now: _now,
       slots: transferSlots,
       // One request at a time per book: [maxDownloading] books then use
       // 4 of the phone's 6 connections to the desktop, leaving room for

@@ -782,6 +782,131 @@ void main() {
     });
   });
 
+  group('old downloads fall off', () {
+    var clock = DateTime(2026, 12, 1);
+    BookDownloader aged(FakeDesktop d, DateTime activeAt, void Function() f) =>
+        BookDownloader(
+          docId: 'doc1',
+          title: 'Book',
+          store: store,
+          api: () => d.down ? null : d,
+          poll: const Duration(milliseconds: 20),
+          pollMax: const Duration(milliseconds: 160),
+          retry: const Duration(milliseconds: 20),
+          batch: 3,
+          activeAt: activeAt,
+          onStale: f,
+          now: () => clock,
+        );
+
+    setUp(() => clock = DateTime(2026, 12, 1));
+
+    test('an unfinished one days old is not asked for again', () async {
+      final d = FakeDesktop([for (var i = 0; i < 3; i++) ch(i)]);
+      var stale = 0;
+      final b = aged(d, clock.subtract(const Duration(days: 3)), () {
+        stale++;
+      })..start();
+      await until(() => stale == 1);
+      expect(d.synthesizeAllCalls, 0);
+      expect(d.fetched, isEmpty);
+      b.dispose();
+    });
+
+    test('waits while offline, falls off once connected', () async {
+      final d = FakeDesktop([for (var i = 0; i < 3; i++) ch(i)])..down = true;
+      var stale = 0;
+      final b = aged(d, clock, () => stale++)..start();
+      await until(() => b.status == BookDownloadStatus.offline);
+      clock = clock.add(const Duration(days: 3));
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(stale, 0);
+      d.down = false;
+      await until(() => stale == 1);
+      expect(d.synthesizeAllCalls, 0);
+      b.dispose();
+    });
+
+    test('new parts and resume keep it going', () async {
+      final d = FakeDesktop([for (var i = 0; i < 3; i++) ch(i)], ready: {0});
+      var stale = 0;
+      final b = aged(d, clock, () => stale++)..start();
+      await until(() => b.progress.saved == 1);
+      expect(b.activeAt, clock);
+      b.pause();
+      clock = clock.add(const Duration(days: 5)); // paused: never stale
+      b.resume();
+      expect(b.activeAt, clock);
+      clock = clock.add(const Duration(days: 1));
+      d.ready.add(1);
+      await until(() => b.progress.saved == 2);
+      expect(b.activeAt, clock);
+      clock = clock.add(const Duration(days: 1, hours: 12));
+      d.ready.add(2);
+      await until(() => b.isComplete);
+      expect(stale, 0);
+      b.dispose();
+    });
+
+    test('a complete book never falls off', () async {
+      final d = FakeDesktop([for (var i = 0; i < 2; i++) ch(i)], ready: {0, 1});
+      final first = downloader(d)..start();
+      await until(() => first.isComplete);
+      await first.stop();
+      first.dispose();
+      var stale = 0;
+      final b = aged(d, clock.subtract(const Duration(days: 30)), () {
+        stale++;
+      })..start();
+      await until(() => b.isComplete);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(stale, 0);
+      b.dispose();
+    });
+  });
+
+  test('the manager keeps when each download last moved', () async {
+    final d = FakeDesktop([for (var i = 0; i < 2; i++) ch(i)], ready: {0});
+    final first = downloader(d, id: 'doc2')..start();
+    await until(() => first.progress.saved == 1);
+    await first.stop(); // writes its book.json
+    first.dispose();
+    final written = File(
+      '${store.bookDir('doc2').path}/book.json',
+    ).lastModifiedSync();
+    SharedPreferences.setMockInitialValues({
+      'chunk_books': jsonEncode([
+        {
+          'doc_id': 'doc1',
+          'title': 'Book',
+          'paused': true,
+          'active_at': '2026-11-02T10:00:00.000Z',
+        },
+        // saved before active_at was: when its chunk list was written
+        {'doc_id': 'doc2', 'title': 'Book', 'paused': true},
+      ]),
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final app = AppState(
+      desktopStore: DesktopStore(prefs),
+      credentialStore: MemoryCredentialStore(),
+    );
+    addTearDown(app.dispose);
+    final dm = DownloadManager(prefs: prefs, baseDir: tmp, app: app);
+    addTearDown(() async {
+      for (final b in dm.books.values) {
+        await b.stop();
+      }
+      dm.dispose();
+    });
+    expect(dm.books['doc1']!.activeAt, DateTime.utc(2026, 11, 2, 10));
+    expect(dm.books['doc2']!.activeAt, written);
+    await dm.resumeBook('doc1');
+    final saved = jsonDecode(prefs.getString('chunk_books')!) as List;
+    final at = DateTime.parse(saved.first['active_at'] as String);
+    expect(DateTime.now().difference(at).inMinutes, 0);
+  });
+
   group('DownloadManager.noteLibrary', () {
     /// Two complete books on disk (doc1, doc2 paused), as an app start
     /// finds them.

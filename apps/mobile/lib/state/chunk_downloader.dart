@@ -59,6 +59,10 @@ class BookDownloader extends ChangeNotifier {
     this.onTransportError,
     this.queuedByPhone = false,
     this.onQueuedByPhone,
+    DateTime? activeAt,
+    this.onActive,
+    this.onStale,
+    this.staleAfter = const Duration(days: 2),
     this.poll = const Duration(seconds: 4),
     this.pollMax = const Duration(seconds: 60),
     this.retry = const Duration(seconds: 5),
@@ -69,7 +73,9 @@ class BookDownloader extends ChangeNotifier {
     this.slots,
     this.persistEvery = const Duration(seconds: 30),
     DateTime Function()? now,
-  }) : _now = now ?? DateTime.now;
+  }) : _now = now ?? DateTime.now {
+    this.activeAt = activeAt ?? _now();
+  }
 
   final String docId;
   final String title;
@@ -90,6 +96,24 @@ class BookDownloader extends ChangeNotifier {
 
   /// Called when [queuedByPhone] becomes true, so it can be saved.
   final void Function()? onQueuedByPhone;
+
+  /// When this download last moved: asked for (started, resumed, restarted
+  /// for a new voice) or a new part saved. Saved by the manager.
+  late DateTime activeAt;
+
+  /// Called when [activeAt] moved on (at most hourly while parts arrive),
+  /// so it can be saved.
+  final void Function()? onActive;
+  DateTime _reportedActiveAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// A download that has not moved for this long is an old request: once
+  /// the computer is reachable again it is not asked for again (that put
+  /// days-old books back in the computer's queue) but given up, and
+  /// [onStale] is called (the manager removes it). A complete or paused
+  /// book never goes stale.
+  final Duration staleAfter;
+  final void Function()? onStale;
+  bool _stale = false;
 
   /// How often to look for newly finished parts while waiting for the
   /// computer: [poll] at first, twice as long after each look that found
@@ -287,6 +311,7 @@ class BookDownloader extends ChangeNotifier {
 
   void resume() {
     if (_stopped) return;
+    _touch(report: true);
     _paused = false;
     _quietLooks = 0;
     if (_running) {
@@ -318,6 +343,7 @@ class BookDownloader extends ChangeNotifier {
     if (_stopped || _running || !isComplete) return false;
     _kicked = false;
     _quietLooks = 0;
+    _touch(report: true);
     _setStatus(BookDownloadStatus.starting);
     start();
     return true;
@@ -330,6 +356,17 @@ class BookDownloader extends ChangeNotifier {
     _bundles = null; // maybe a different (newer) desktop now
     _lastPrioKey = '';
     _wakeUp();
+  }
+
+  /// The download moved (see [activeAt]).
+  void _touch({bool report = false}) {
+    final now = _now();
+    activeAt = now;
+    if (report ||
+        now.difference(_reportedActiveAt) > const Duration(hours: 1)) {
+      _reportedActiveAt = now;
+      onActive?.call();
+    }
   }
 
   void _wakeUp() {
@@ -422,6 +459,7 @@ class BookDownloader extends ChangeNotifier {
   Future<void> _loop() async {
     try {
       await _restore();
+      var seen = progress.saved; // what earlier runs saved is not news
       while (!_stopped && status != BookDownloadStatus.complete) {
         if (_paused) {
           slots?.release(this);
@@ -438,8 +476,16 @@ class BookDownloader extends ChangeNotifier {
           await _sleep(retry);
           continue;
         }
+        if (_now().difference(activeAt) > staleAfter) {
+          _stale = true;
+          break;
+        }
         try {
           final again = await _cycle(a);
+          if (progress.saved > seen) {
+            seen = progress.saved;
+            _touch();
+          }
           _timeouts = 0;
           if (status == BookDownloadStatus.complete) break;
           error = null;
@@ -484,6 +530,7 @@ class BookDownloader extends ChangeNotifier {
       slots?.release(this);
       _running = false;
     }
+    if (_stale && !_stopped) onStale?.call();
   }
 
   Duration _nextPoll() {
