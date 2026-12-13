@@ -568,3 +568,34 @@ async def test_per_engine_mb_is_the_smallest_loaded_engine(tmp_path):
         await scaler.stop()
         await mgr.stop()
         await db.close()
+
+
+async def test_replica_removed_mid_synthesize_surfaces_the_real_error():
+    """The desktop scaler can stop a replica while a chunk is synthesizing
+    on it: `set_pool_sockets` drops its bookkeeping, then the request fails
+    with the closed connection. That error must come through, not a
+    KeyError from the in-flight counter."""
+    import httpx
+
+    started, release = asyncio.Event(), asyncio.Event()
+
+    class Transport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            if request.url.path.endswith("/synthesize"):
+                started.set()
+                await release.wait()
+                raise httpx.ReadError("connection closed", request=request)
+            return httpx.Response(404)
+
+    cfg = EngineConfig(
+        id="kokoro", display_name="K", url="http://kotoba", replica_urls=["http://kotoba"],
+        uds_paths=["/r/engine.sock", "/r/engine-2.sock"],
+    )
+    mgr = EngineManager(EventBus(), [cfg], transport=Transport())
+    second = [i for i in mgr._pool(mgr.configs["kokoro"]) if i.uds == "/r/engine-2.sock"][0]
+    task = asyncio.create_task(mgr.synthesize_instance(second.instance_id, "Hello there.", "v1"))
+    await started.wait()
+    await mgr.set_pool_sockets("kokoro", ["/r/engine.sock"])
+    release.set()
+    with pytest.raises(httpx.ReadError):
+        await task
