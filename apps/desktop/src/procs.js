@@ -97,7 +97,9 @@ function sleep(ms) {
 const ROCM_ENV = {
   ENGINE_DEVICE: "cuda",
   MIOPEN_FIND_MODE: "FAST",
-  TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL: "1",
+  // No TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL: the experimental attention
+  // kernels hung the GPU (engines/common/rocm.py), and engines use standard
+  // attention on ROCm anyway.
   ROCBLAS_USE_HIPBLASLT: "0",
 };
 

@@ -25,7 +25,7 @@ import time
 
 from fastapi import FastAPI, HTTPException, Response
 
-from common import cpu_memory, guard, vram
+from common import cpu_memory, guard, rocm, vram
 from common.audio import pcm16_to_wav_b64, trim_silence
 from common.backend import EngineBackend, VoiceManagementError
 from common.guard import SynthAttempt
@@ -134,6 +134,9 @@ class _EngineState:
                 with self._state_lock:
                     self.progress = Progress(stage=stage, pct=pct)  # type: ignore[arg-type]
 
+            # Before the model is built: AMD cards use standard attention
+            # (common/rocm.py).
+            rocm.use_standard_attention()
             with self._lifecycle_lock:  # not concurrently with backend.unload
                 self.backend.load(cb)
             with self._state_lock:
