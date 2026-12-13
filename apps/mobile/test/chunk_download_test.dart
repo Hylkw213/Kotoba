@@ -782,6 +782,164 @@ void main() {
     });
   });
 
+  group('requests the computer never got fall off', () {
+    var clock = DateTime(2026, 12, 1);
+    BookDownloader aged(
+      FakeDesktop d,
+      DateTime requestedAt,
+      void Function() f, {
+      bool reached = false,
+    }) => BookDownloader(
+      docId: 'doc1',
+      title: 'Book',
+      store: store,
+      api: () => d.down ? null : d,
+      poll: const Duration(milliseconds: 20),
+      pollMax: const Duration(milliseconds: 160),
+      retry: const Duration(milliseconds: 20),
+      batch: 3,
+      requestedAt: requestedAt,
+      reached: reached,
+      onStale: f,
+      now: () => clock,
+    );
+
+    setUp(() => clock = DateTime(2026, 12, 1));
+
+    test('not connected for 24 hours: dropped, never sent', () async {
+      final d = FakeDesktop([for (var i = 0; i < 3; i++) ch(i)])..down = true;
+      var stale = 0;
+      final b = aged(d, clock, () => stale++)..start();
+      await until(() => b.status == BookDownloadStatus.offline);
+      clock = clock.add(const Duration(hours: 23));
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(stale, 0);
+      clock = clock.add(const Duration(hours: 2));
+      await until(() => stale == 1);
+      d.down = false;
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(d.synthesizeAllCalls, 0);
+      b.dispose();
+    });
+
+    test('an old request found at app start is not sent', () async {
+      final d = FakeDesktop([for (var i = 0; i < 3; i++) ch(i)]);
+      var stale = 0;
+      final b = aged(d, clock.subtract(const Duration(days: 3)), () {
+        stale++;
+      })..start();
+      await until(() => stale == 1);
+      expect(d.synthesizeAllCalls, 0);
+      expect(d.fetched, isEmpty);
+      b.dispose();
+    });
+
+    test('once the computer got it, it carries on however long', () async {
+      final d = FakeDesktop([for (var i = 0; i < 3; i++) ch(i)], ready: {0});
+      var stale = 0;
+      final b = aged(d, clock, () => stale++)..start();
+      await until(() => b.progress.saved == 1);
+      expect(b.reached, isTrue);
+      d.down = true;
+      await until(() => b.status == BookDownloadStatus.offline);
+      clock = clock.add(const Duration(days: 5));
+      d.down = false;
+      d.ready.addAll({1, 2});
+      await until(() => b.isComplete);
+      expect(stale, 0);
+      b.dispose();
+    });
+
+    test('resume is a new request; paused is never dropped', () async {
+      final d = FakeDesktop([for (var i = 0; i < 3; i++) ch(i)], ready: {0});
+      var stale = 0;
+      final b = aged(d, clock, () => stale++)..start();
+      await until(() => b.progress.saved == 1);
+      b.pause();
+      clock = clock.add(const Duration(days: 5));
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(stale, 0);
+      d.down = true;
+      b.resume();
+      expect(b.requestedAt, clock);
+      expect(b.reached, isFalse);
+      clock = clock.add(const Duration(hours: 25));
+      await until(() => stale == 1);
+      b.dispose();
+    });
+
+    test('a complete book never falls off', () async {
+      final d = FakeDesktop([for (var i = 0; i < 2; i++) ch(i)], ready: {0, 1});
+      final first = downloader(d)..start();
+      await until(() => first.isComplete);
+      await first.stop();
+      first.dispose();
+      var stale = 0;
+      final b = aged(d, clock.subtract(const Duration(days: 30)), () {
+        stale++;
+      })..start();
+      await until(() => b.isComplete);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(stale, 0);
+      b.dispose();
+    });
+  });
+
+  test('the manager keeps when each download was asked for', () async {
+    final d = FakeDesktop([for (var i = 0; i < 2; i++) ch(i)], ready: {0});
+    for (final id in ['doc2', 'doc4']) {
+      final first = downloader(d, id: id)..start();
+      await until(() => first.progress.saved == 1);
+      await first.stop(); // writes its book.json
+      first.dispose();
+    }
+    SharedPreferences.setMockInitialValues({
+      'chunk_books': jsonEncode([
+        {
+          'doc_id': 'doc1',
+          'title': 'Book',
+          'paused': true,
+          'requested_at': '2026-11-02T10:00:00.000Z',
+        },
+        // saved before these were kept, with a chunk list: reached
+        {'doc_id': 'doc2', 'title': 'Book', 'paused': true},
+        // and without one: not
+        {'doc_id': 'doc3', 'title': 'Book', 'paused': true},
+        // an old request the computer never got, with a part saved
+        {
+          'doc_id': 'doc4',
+          'title': 'Book',
+          'requested_at': '2026-11-02T10:00:00.000Z',
+        },
+      ]),
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final app = AppState(
+      desktopStore: DesktopStore(prefs),
+      credentialStore: MemoryCredentialStore(),
+    );
+    addTearDown(app.dispose);
+    final dm = DownloadManager(prefs: prefs, baseDir: tmp, app: app);
+    addTearDown(() async {
+      for (final b in dm.books.values) {
+        await b.stop();
+      }
+      dm.dispose();
+    });
+    expect(dm.books['doc1']!.requestedAt, DateTime.utc(2026, 11, 2, 10));
+    expect(dm.books['doc1']!.reached, isFalse);
+    expect(dm.books['doc2']!.reached, isTrue);
+    expect(dm.books['doc3']!.reached, isFalse);
+    // Dropped request: paused, not deleted.
+    await until(() => dm.isPaused('doc4'));
+    expect(dm.books['doc4']!.status, BookDownloadStatus.paused);
+    expect(store.hasOpus('doc4', cid(0)), isTrue);
+    await dm.resumeBook('doc2');
+    final saved = jsonDecode(prefs.getString('chunk_books')!) as List;
+    final at = DateTime.parse(saved[1]['requested_at'] as String);
+    expect(DateTime.now().difference(at).inMinutes, 0);
+  });
+
   group('DownloadManager.noteLibrary', () {
     /// Two complete books on disk (doc1, doc2 paused), as an app start
     /// finds them.

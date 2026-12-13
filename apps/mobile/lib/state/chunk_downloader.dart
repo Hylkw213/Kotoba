@@ -59,6 +59,11 @@ class BookDownloader extends ChangeNotifier {
     this.onTransportError,
     this.queuedByPhone = false,
     this.onQueuedByPhone,
+    DateTime? requestedAt,
+    this.reached = false,
+    this.onRequest,
+    this.onStale,
+    this.staleAfter = const Duration(hours: 24),
     this.poll = const Duration(seconds: 4),
     this.pollMax = const Duration(seconds: 60),
     this.retry = const Duration(seconds: 5),
@@ -69,7 +74,9 @@ class BookDownloader extends ChangeNotifier {
     this.slots,
     this.persistEvery = const Duration(seconds: 30),
     DateTime Function()? now,
-  }) : _now = now ?? DateTime.now;
+  }) : _now = now ?? DateTime.now {
+    this.requestedAt = requestedAt ?? _now();
+  }
 
   final String docId;
   final String title;
@@ -90,6 +97,26 @@ class BookDownloader extends ChangeNotifier {
 
   /// Called when [queuedByPhone] becomes true, so it can be saved.
   final void Function()? onQueuedByPhone;
+
+  /// When the phone asked for this download (started, resumed, restarted
+  /// for a new voice).
+  late DateTime requestedAt;
+
+  /// Whether the computer got the request since [requestedAt].
+  bool reached;
+
+  /// Called when [requestedAt] or [reached] changed, so they can be saved.
+  final void Function()? onRequest;
+
+  /// A request the computer has not got within this long (the phone did
+  /// not connect) is dropped: the loop ends without sending it and
+  /// [onStale] is called (the manager pauses the download, keeping what it
+  /// saved): sending it days later put old books back in the computer's
+  /// queue. Once the computer got it, the download
+  /// carries on however long it takes. A paused one is never dropped.
+  final Duration staleAfter;
+  final void Function()? onStale;
+  bool _stale = false;
 
   /// How often to look for newly finished parts while waiting for the
   /// computer: [poll] at first, twice as long after each look that found
@@ -287,6 +314,7 @@ class BookDownloader extends ChangeNotifier {
 
   void resume() {
     if (_stopped) return;
+    _request();
     _paused = false;
     _quietLooks = 0;
     if (_running) {
@@ -318,6 +346,7 @@ class BookDownloader extends ChangeNotifier {
     if (_stopped || _running || !isComplete) return false;
     _kicked = false;
     _quietLooks = 0;
+    _request();
     _setStatus(BookDownloadStatus.starting);
     start();
     return true;
@@ -331,6 +360,16 @@ class BookDownloader extends ChangeNotifier {
     _lastPrioKey = '';
     _wakeUp();
   }
+
+  /// The phone asks for the download (again): a new request.
+  void _request() {
+    requestedAt = _now();
+    reached = false;
+    onRequest?.call();
+  }
+
+  /// The request was dropped: never reached the computer in [staleAfter].
+  bool get _expired => !reached && _now().difference(requestedAt) > staleAfter;
 
   void _wakeUp() {
     final w = _wake;
@@ -431,6 +470,10 @@ class BookDownloader extends ChangeNotifier {
           await _sleep(const Duration(hours: 1));
           continue;
         }
+        if (_expired) {
+          _stale = true;
+          break;
+        }
         final a = api();
         if (a == null) {
           slots?.release(this);
@@ -484,6 +527,7 @@ class BookDownloader extends ChangeNotifier {
       slots?.release(this);
       _running = false;
     }
+    if (_stale && !_stopped) onStale?.call();
   }
 
   Duration _nextPoll() {
@@ -684,6 +728,10 @@ class BookDownloader extends ChangeNotifier {
       }
       _kicked = true;
       _kickedAt = _now();
+    }
+    if (!reached) {
+      reached = true;
+      onRequest?.call();
     }
     if (!_extrasDone) _extras = _saveExtras(a);
 
