@@ -5,6 +5,10 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **Phone and computer stay closer in step**: while a book plays on the
+  phone and the computer is in reach, the phone sends its place every
+  minute, so the computer can pick up mid-chapter. Before, it only did so
+  on pause, at a new chapter or when leaving the app.
 - **More room for the text on the phone**: the player's buttons are
   smaller, and speed, chapters, sleep timer and bookmark sit in one thin
   row under them, showing the speed and a running sleep timer's countdown.
