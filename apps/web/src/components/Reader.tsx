@@ -277,19 +277,19 @@ function ChaptersMenu({
   );
 }
 
-/** Loading placeholder for the reader body: the measure of the text column
- * (or, in Listen mode, the cover) so nothing jumps when the book arrives. */
+/** Loading view for the reader body, the same in both modes: the book's
+ * cover and title with a quiet progress line under them (the extraction
+ * stage, when the book is still being prepared). It fades in after a short
+ * delay so a quick open goes straight to the book without flashing it. */
 function ReaderSkeleton({
   title,
   docId,
   hasCover,
-  listenMode,
   stage,
 }: {
   title: string;
   docId: string | null;
   hasCover: boolean;
-  listenMode: ListenMode;
   stage?: string | null;
 }) {
   const busyLabel = title ? `Loading ${title}\u2026` : "Loading\u2026";
@@ -299,37 +299,16 @@ function ReaderSkeleton({
         {busyLabel}
       </span>
       <div className="reader-main">
-        {listenMode === "listen" ? (
-          <div className="listen-view" aria-hidden="true">
-            {docId && hasCover ? (
-              <div className="listen-view-cover">
-                <CoverThumb docId={docId} src={docCoverUrl(docId)} hasCover />
-              </div>
-            ) : (
-              <div className="skeleton listen-view-cover-skeleton" />
-            )}
-            <div className="skeleton skeleton-line listen-view-title-skeleton" />
-            {stage && <div className="listen-view-chapter">{stage}</div>}
-          </div>
-        ) : (
-          <div className="reader-column-wrap" aria-hidden="true">
-            <div className="reader-column reader-skeleton">
-              <div className="skeleton skeleton-line reader-skeleton-title" />
-              {[0, 1, 2].map((p) => (
-                <div className="reader-skeleton-para" key={p}>
-                  {[0, 1, 2, 3].map((l) => (
-                    <div
-                      key={l}
-                      className="skeleton skeleton-line reader-skeleton-line"
-                      style={{ width: l === 3 ? "62%" : `${92 + ((p * 4 + l * 3) % 9)}%` }}
-                    />
-                  ))}
-                </div>
-              ))}
-              {stage && <div className="reader-skeleton-stage">{stage}</div>}
+        <div className="reader-loading" aria-hidden="true">
+          {docId && (
+            <div className="reader-loading-cover">
+              <CoverThumb docId={docId} src={docCoverUrl(docId)} hasCover={hasCover} />
             </div>
-          </div>
-        )}
+          )}
+          {title && <div className="reader-loading-title">{title}</div>}
+          <div className="reader-loading-bar" />
+          <div className="reader-loading-stage">{stage ?? "Opening\u2026"}</div>
+        </div>
       </div>
     </div>
   );
@@ -467,7 +446,6 @@ export function Reader({
         title={opening?.title ?? ""}
         docId={opening?.id ?? null}
         hasCover={!!opening?.has_cover}
-        listenMode={listenMode}
       />,
     );
   }
@@ -483,7 +461,6 @@ export function Reader({
         title={currentDoc.title}
         docId={currentDoc.id}
         hasCover={currentDoc.has_cover}
-        listenMode={listenMode}
         stage={!docLoading && extraction ? extractionStageLabel(extraction) : null}
       />,
     );
