@@ -36,4 +36,8 @@ textpipe = { path = "../../packages/textpipe", editable = true }
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+# Chaos tests (tests/chaos/, docs/chaos-testing-plan.md) are slow and
+# randomized: `just chaos` runs them, `just test` leaves them out.
+markers = ["chaos: randomized fault-injection tests, run with `just chaos`"]
+addopts = "-m 'not chaos'"
 

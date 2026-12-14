@@ -30,7 +30,7 @@ whatever caused it:
 6. **Errors are readable.** A failure shows up in the failed-parts list
    with a message (`job_runner.describe_exc`), not silently.
 
-A shared `assert_invariants(db, data_dir)` helper (in
+A shared `check_doc(db, doc_id, engine, voice)` helper (in
 `apps/api/tests/chaos/invariants.py`) checks 1-3 so every level below uses
 the same definition.
 
@@ -62,7 +62,8 @@ Cheap, in-process, finds the most per hour.
 
 ## Level 2: a misbehaving engine (in-process)
 
-Extend `apps/api/tests/fake_engine.py` with a `ChaosPolicy` (seeded RNG)
+Wrap `apps/api/tests/fake_engine.py` in a `ChaosPolicy` (seeded RNG,
+`apps/api/tests/chaos/policy.py`)
 that, per request, picks one of:
 
 | Fault | What the fake does |
@@ -108,7 +109,7 @@ loop picks a fault at a random moment:
 - Make the data dir read-only for a while.
 - Hold an exclusive SQLite lock from another connection for 10 s.
 
-After each round: graceful restart, then `assert_invariants`.
+After each round: graceful restart, then `check_doc`.
 
 Things worth aiming at, from reading the code:
 
@@ -178,7 +179,7 @@ running the requests one at a time".
 
 ## Order of work
 
-1. `assert_invariants` + level 2 `ChaosPolicy` on the fake engine (one PR):
+1. `check_doc` + level 2 `ChaosPolicy` on the fake engine (one PR):
    cheapest way into the scheduler, which is the most complex part.
 2. Level 1 fuzzing for textpipe and the api schema.
 3. Level 5 races (reuses level 2's setup).
@@ -187,3 +188,27 @@ running the requests one at a time".
 
 Each step is worth running for a while before starting the next; stop
 adding levels when they stop finding things.
+
+## Findings so far
+
+Level 2 (`just chaos`, `apps/api/tests/chaos/`) on its first runs. Each
+is pinned down in `apps/api/tests/test_chaos_findings.py` as an
+`xfail(strict=True)` test, to be fixed in its own PR:
+
+1. **An engine that dies mid-request fails the part for good.** httpx
+   raises `RemoteProtocolError`/`ReadError` there, which
+   `job_runner._is_engine_unreachable_exc` doesn't count as engine-side
+   (only `ConnectError`, timeouts, `EngineUnreachableError`), and
+   `EngineManager`'s retry loop doesn't retry it either. Three engine
+   crashes on one part (an OOM, a ROCm fault, the desktop restarting the
+   engine) and the part is `failed` without the `[transient]` tag, so it
+   is never healed when the engine comes back.
+2. **Zero-sample audio is saved as a part.** A real engine returns 0
+   samples when the output is all below `trim_silence`'s threshold
+   (`engines/common/audio.py`). The api records it as `degraded` with a
+   header-only Ogg file (ffprobe: "End of file") and never redoes it, so
+   that sentence is missing from the book.
+3. **Minor: engine word timings aren't sanity-checked.** A word with
+   `e < s` (an aligner glitch) is stored as-is, which can confuse the
+   read-along highlight. The engine's `_fit` clamps each time into
+   `[0, duration]` but doesn't keep their order.

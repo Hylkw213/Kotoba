@@ -56,6 +56,12 @@ test:
         (cd apps/web && npm run test)
     fi
 
+# Randomized fault-injection tests (docs/chaos-testing-plan.md), left out
+# of `just test`. `just chaos 50` runs 50 seeds; replay one with
+# `CHAOS_SEED=17 just chaos 1`.
+chaos seeds="20":
+    cd apps/api && CHAOS_SEEDS={{seeds}} uv run pytest -m chaos -n auto -p no:randomly tests/chaos
+
 # Pre-pull model weights into ./models/hf.
 models:
     ./scripts/download-models.sh
