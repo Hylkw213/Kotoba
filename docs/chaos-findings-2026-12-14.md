@@ -28,8 +28,15 @@ Kotoba restarts.
 | [F-8](#f-8-split_long_text-recurses-once-per-piece) | Low (latent) | `split_long_text` recurses once per piece: quadratic, crashes on huge input | 1 |
 | [F-9](#f-9-engine-word-timings-arent-sanity-checked) | Low | Engine word timings aren't sanity-checked | 2 |
 | [F-10](#f-10-a-control-character-in-a-voice-id-gives-a-500) | Low | A control character in a voice id gives a 500 | 1 |
+| [F-12](#f-12-the-sentence-splitter-cuts-words-in-two) | Medium | The sentence splitter cuts words in two ("tips taff"), in 1 of 8 real books | books |
+| [F-14](#f-14-a-scanned-pdf-can-take-45-to-68-gb-to-import) | Medium | A scanned PDF can take 4.5 to 6.8 GB to import | books |
+| [F-13](#f-13-gutenberg-back-links-are-read-aloud) | Low | Gutenberg "back" links on picture pages are read aloud | books |
+| [F-11](#f-11-a-stopped-export-leaves-its-part-synthesizing) | Low | A cancelled or failed export leaves its part `synthesizing` | session |
 
-F-1 to F-5 are pinned as `xfail(strict=True)` tests
+F-11 to F-14 come from the second round, [real books and long
+sessions](#real-books-and-long-sessions) (2026-12-15).
+
+F-1 to F-5 and F-11 to F-13 are pinned as `xfail(strict=True)` tests
 (`apps/api/tests/test_chaos_findings.py`,
 `packages/textpipe/tests/test_chaos_findings.py`): each fix turns its test
 green, and strict makes the leftover marker fail the suite so it gets
@@ -257,6 +264,123 @@ traceback in the log. The same helper serves the other voice routes.
 
 ---
 
+## Real books and long sessions
+
+Second round (2026-12-15), on `chaos-testing`, looking for edge cases
+that small generated books don't have.
+
+**A corpus of real books** (`just chaos-corpus [jobs]`).
+`scripts/chaos/fetch_corpus.py` downloads a seeded, repeatable sample of
+public-domain books into `~/.cache/kotoba-corpus/`: 169 Project Gutenberg
+EPUBs in 14 languages, 25 Internet Archive PDFs (mostly old scans with
+OCR text) and 12 arXiv papers, 353 MB in all. `scripts/chaos/corpus_run.py`
+imports each one through `textpipe.pipeline.run` in its own process
+(pinned to a slice of the CPU, so parallel runs don't slow each other)
+and checks the result:
+
+- no crash, no hang (600 s), no more than 4 GB of memory
+- text and chapters were found; no chunk over the engine's 300 characters
+  (after normalizing) and no empty chunk
+- every chunk's text matches the source text it points at, and no word
+  is split by a space that isn't in the source
+- every sentence is spoken once, in order
+- softer signs: repeated blocks (running headers), page numbers, very long
+  chapter titles, `�` or mojibake, the language Gutenberg gives
+  against the one detected
+
+Result: **206 of 206 imported**, no crash, no timeout, nothing over the
+engine limit, no empty chunk, nothing spoken twice or skipped. Median
+33 s and 2.1 GB a book (with 2 at once on this CPU). The hard issues
+were F-12 (32 books) and F-14 (3 books). Softer signs: 63 books with
+repeated short blocks (running headers in scans, and poems' repeated
+source lines in Gutenberg books), 6 with page numbers in the text, and 4
+chapter titles over 200 characters (scanned contents pages fused into one
+heading; titles aren't spoken, so they only look odd in the table of
+contents).
+
+**A random user session** (`apps/api/tests/chaos/test_state_machine.py`,
+part of `just chaos`). Like a hypothesis state machine: 70 random steps a
+seed (`CHAOS_STEPS`), over upload, trash, restore, re-extract, queue,
+dequeue, reorder, voice and speed changes, title/author edits (unicode,
+200 characters), position, bookmarks, collections, exports started and
+cancelled, and the audio mode, against the api with the fake engine. A
+model of what should be true is checked after every step (library and
+trash, settings, bookmarks, collections and counts, queue positions
+0..n-1 with no trashed or repeated books, no 5xx), and every 25 steps it
+waits for everything to settle and checks every book's audio. A failure
+prints the step log and `CHAOS_SEED=<n> CHAOS_SEEDS=1` to replay it.
+
+Result: 24 seeds clean. With `CHAOS_STRICT=1`, 3 of 24 fail, all on
+F-11.
+
+## F-11: a stopped export leaves its part `synthesizing`
+
+**Severity: low.** Found by the session test.
+
+An export synthesizes the parts it is missing itself
+(`export._synthesize_at_native_speed`). It sets the part to
+`synthesizing` first, and if the export is cancelled or the engine fails
+mid-part, nothing sets it back. `reconcile` leaves `synthesizing` rows
+alone while the api runs, so the part shows as in progress until the
+next restart. It heals: queueing the book makes it again, and a second
+export works, so the harm is a wrong status.
+
+- **Pinned:** `test_an_export_that_stops_mid_part_does_not_leave_it_synthesizing`
+  (cancelled, and engine down).
+- **Fix direction:** put the part back to `pending` (or what it was) in an
+  `except`/`finally` around the synthesis, unless it was saved.
+- Seen once along the way: an export re-made a part that was already
+  `ready`. Harmless, but wasted work; worth a look with the fix.
+
+## F-12: the sentence splitter cuts words in two
+
+**Severity: medium.** Found by the corpus run: 22 of 169 Gutenberg books
+(in English, Dutch, French, Italian and Swedish) and 10 of 25 scanned
+PDFs.
+
+The sentence splitter (wtpsplit) sometimes ends a sentence inside a
+word, and the chunker joins the pieces with a space, so the engine reads
+two half-words: "tips taff" for *tipstaff*, "department al",
+"present lie", "Chambre uil", "Cruso e's". Dialect spellings are hit most
+("fight in’", "plant in’", "land it wi'"), and one book has 74 (a
+surname, "Drew itt"). In the scans some of the hits are OCR noise, and
+a few are false alarms where the source itself ran two words together.
+
+- **Pinned:** `test_a_sentence_never_ends_inside_a_word` (textpipe).
+- **Fix direction:** after splitting, move a boundary that falls between
+  two letters with no space or punctuation between them to the nearest
+  word edge (or merge the two sentences).
+
+## F-13: Gutenberg "back" links are read aloud
+
+**Severity: low.** Found by the corpus run.
+
+Gutenberg EPUBs put each large illustration on its own page that ends
+with `<a href="...#fig" title="back">back</a>`. Kotoba reads every one
+as a line of text: "back", 60 times in one book (pg46274).
+
+- **Pinned:** `test_an_image_page_back_link_is_not_read_aloud` (textpipe).
+- **Fix direction:** drop a block whose only content is an in-book link
+  back to where you came from (or Gutenberg's `title="back"` link).
+
+## F-14: a scanned PDF can take 4.5 to 6.8 GB to import
+
+**Severity: medium.** Found by the corpus run.
+
+Three scanned PDFs (7 to 15 MB, ~280 pages) peaked at 5.7, 6.8 and
+4.6 GB in one extraction process, and the slowest took 340 s. The median
+book needs 2.1 GB, most of it the ONNX sentence splitter. The api runs
+four extraction workers, so a few scans at once could take a 16 GB
+machine down. The cause isn't pinned down yet (page rendering or the OCR
+text layer are the suspects).
+
+- **Not pinned** (it needs the files); `just chaos-corpus` shows it, and
+  `corpus_run.py --only ia-101305101` runs one book.
+- **Fix direction:** find which stage holds the memory, then work page by
+  page or cap it.
+
+---
+
 ## What held up
 
 - **Kills, restarts and a stalled engine** (`just chaos-kill`): `SIGKILL`
@@ -345,6 +469,8 @@ traceback in the log. The same helper serves the other voice routes.
 | `just chaos [seeds]` | levels 1, 2, 4, 5 plus the dead-worker check: api, textpipe, phone (needs `flutter` on PATH), dialer | ~4 min at 20 |
 | `just chaos-kill [rounds] [seed]` | level 3, the real-process kill loop | ~3 min at 30 |
 | `just chaos-api-fuzz [examples]` | schemathesis on every endpoint | ~3 min at 40 |
+| `just chaos-kill-real [rounds] [seed]` | the kill loop against the real Kokoro engine | ~10 min at 30 |
+| `just chaos-corpus [jobs]` | downloads ~350 MB of real books once, then imports each and checks it | ~1 h at 2 |
 
 - `CHAOS_SEED=<n>` replays a run. In the engine-fault and race tests,
   several requests run at once, so which part a fault hits can vary
@@ -364,4 +490,6 @@ traceback in the log. The same helper serves the other voice routes.
    disk-full message.
 3. **F-2**: reject empty audio.
 4. **F-5**: one line.
-5. **F-6, F-8, F-9, F-7** when convenient.
+5. **F-12**: real books, heard by every listener who hits one.
+6. **F-14**: find the memory first.
+7. **F-6, F-8, F-9, F-7, F-11, F-13** when convenient.

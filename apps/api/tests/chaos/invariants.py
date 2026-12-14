@@ -24,10 +24,13 @@ SETTLED = {"ready", "degraded", "failed"}
 
 async def check_doc(
     db: aiosqlite.Connection, doc_id: str, engine_id: str, voice_id: str, speed: float = 1.0,
-    *, probe_audio: bool = True,
+    *, probe_audio: bool = True, require_complete: bool = True, ignore: frozenset[str] = frozenset(),
 ) -> list[str]:
     """Every invariant violation for one document's audio, as readable
-    strings (empty when all hold)."""
+    strings (empty when all hold). Chunk ids in `ignore` are skipped.
+    `require_complete=False` for a book that
+    may legitimately not be generated (yet): parts without a row or still
+    `pending` are fine then, a part left `synthesizing` is not."""
     problems: list[str] = []
     chunks = chunk_store.load_chunks_sync(doc_id)
     rows = {
@@ -40,6 +43,8 @@ async def check_doc(
 
     for chunk in chunks:
         cid = chunk["id"]
+        if cid in ignore:  # the caller has already accounted for this one
+            continue
         row = rows.get(cid)
         status = row["status"] if row is not None else None
         opath = audio_store.opus_path(doc_id, engine_id, voice_id, speed, cid)
@@ -47,7 +52,7 @@ async def check_doc(
         files = opath.exists(), jpath.exists()
 
         # 1. No stuck work.
-        if status not in SETTLED:
+        if status not in SETTLED and (require_complete or status == "synthesizing"):
             problems.append(f"{cid}: not settled (status={status!r}, files={files})")
 
         # 6. A failure says why.
@@ -117,7 +122,7 @@ def _check_pair(
     elif probe_audio and shutil.which("ffprobe"):
         out = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(opath)],
-            capture_output=True, text=True, timeout=30,
+            capture_output=True, text=True, timeout=30, check=False,
         )
         try:
             probed = float(out.stdout.strip())

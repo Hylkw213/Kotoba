@@ -6,16 +6,18 @@ until its fix lands: the fix turns it into a pass, and strict makes the
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+
 import pytest
 
-from app.services import audio_store
-from app.services import engines as engines_mod
-from app.services.scheduler import MAX_ATTEMPTS, TRANSIENT_ERROR_PREFIX
-from app.services.scheduler import Scheduler
-from app.services.engines import EngineManager
-from app.services.events import EventBus
 from app.config import EngineConfig
 from app.db import open_db
+from app.services import audio_store
+from app.services import engines as engines_mod
+from app.services.engines import EngineManager
+from app.services.events import EventBus
+from app.services.scheduler import MAX_ATTEMPTS, TRANSIENT_ERROR_PREFIX, Scheduler
 from tests.chaos.policy import ChaosPolicy, chaos_transport
 from tests.fake_engine import FakeEngine
 from tests.test_scheduler import insert_doc, make_chunk, write_doc_files
@@ -130,3 +132,45 @@ async def test_imports_keep_working_after_an_extraction_worker_dies(client):
     from tests.chaos.test_worker_death import worker_death_scenario
 
     await worker_death_scenario(client)
+
+
+class _StuckEngine:
+    """`EngineManager` stand-in whose synthesis never answers (cancel) or
+    fails (engine down)."""
+
+    def __init__(self, fail: bool) -> None:
+        self.fail = fail
+
+    async def synthesize(self, *args, **kwargs):
+        if self.fail:
+            raise engines_mod.EngineUnreachableError("could not reach engine 'kokoro'")
+        await asyncio.Event().wait()
+
+
+@pytest.mark.xfail(strict=True, reason="chaos finding: a cancelled or failed export leaves its part 'synthesizing'")
+@pytest.mark.parametrize("how", ["cancelled", "engine down"])
+async def test_an_export_that_stops_mid_part_does_not_leave_it_synthesizing(data_dir, tmp_path, how):
+    """An export synthesizes missing parts itself and marks each
+    `synthesizing` first. Cancelled mid-part (the user's Cancel button), or
+    failing because the engine is unreachable, it left the mark behind: the
+    book's progress counted a part as being made that nobody was making,
+    until something generated the book again."""
+    from app.services import export
+
+    chunk = make_chunk(0, text="Hello there friend")
+    write_doc_files("doc-1", [chunk])
+    db = await open_db(tmp_path / "test.sqlite")
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1")
+        task = asyncio.create_task(export._synthesize_at_native_speed(
+            db=db, engines=_StuckEngine(fail=how == "engine down"), doc_id="doc-1", chunk=chunk,
+            engine_id="kokoro", voice_id="v1",
+        ))
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await task
+        row = await audio_store.get_chunk_audio(db, "doc-1", chunk["id"], "kokoro", "v1", 1.0)
+        assert row is None or row["status"] != "synthesizing", dict(row)
+    finally:
+        await db.close()

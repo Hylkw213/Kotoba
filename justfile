@@ -92,6 +92,14 @@ chaos-kill-real rounds="30" seed="1":
 chaos-api-fuzz examples="40":
     scripts/chaos/api-fuzz.sh {{examples}}
 
+# Real books: download a corpus of public-domain EPUBs and PDFs (Project
+# Gutenberg in 14 languages, scanned Internet Archive books, arXiv papers)
+# into ~/.cache/kotoba-corpus, politely and only what's missing, then run
+# every one through textpipe with checks (scripts/chaos/corpus_run.py).
+chaos-corpus jobs="2":
+    uv run --python 3.12 --no-project python -I scripts/chaos/fetch_corpus.py
+    cd packages/textpipe && uv run --python 3.12 python ../../scripts/chaos/corpus_run.py --jobs {{jobs}}
+
 # Pre-pull model weights into ./models/hf.
 models:
     ./scripts/download-models.sh

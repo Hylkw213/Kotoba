@@ -21,13 +21,13 @@ import time
 
 import pytest
 
+from app.config import EngineConfig
 from app.db import open_db
 from app.services import engines as engines_mod
 from app.services import scheduler as tunables
 from app.services.engines import EngineManager
 from app.services.events import EventBus
 from app.services.scheduler import Scheduler
-from app.config import EngineConfig
 from tests.chaos.invariants import SETTLED, check_doc
 from tests.chaos.policy import ChaosPolicy, chaos_transport
 from tests.fake_engine import FakeEngine
@@ -68,7 +68,7 @@ def fast_tunables(monkeypatch):
     monkeypatch.setattr(engines_mod, "SYNTH_BACKOFF_S", 0.01)
 
 
-_WORDS = "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike".split()
+_WORDS = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet", "kilo", "lima", "mike"]
 
 
 def _sentence(i: int) -> str:

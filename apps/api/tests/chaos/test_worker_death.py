@@ -41,7 +41,7 @@ async def worker_death_scenario(client):
     assert first["status"] == "ready", first
 
     pool = extraction.get_pool()
-    pids = list(pool._processes)  # noqa: SLF001 - the point is to kill one
+    pids = list(pool._processes)
     assert pids, "no live extraction workers"
     os.kill(pids[0], signal.SIGKILL)
     await asyncio.sleep(0.5)
