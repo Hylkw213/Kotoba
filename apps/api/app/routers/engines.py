@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import base64
 import os
+from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -230,11 +231,23 @@ def _engine_mgr(request: Request, engine_id: str) -> EngineManager:
     return mgr
 
 
+def _voice_path(voice_id: str, suffix: str = "") -> str:
+    """`/voices/<voice_id><suffix>` on the engine, with the id quoted so
+    that `?`, `#`, `/` or `..` in it can't reach another engine route, and
+    a control character (which httpx refuses as an invalid URL, a 500)
+    is a 404 instead: no engine has such a voice."""
+    if voice_id in ("", ".", "..") or any(ord(c) < 0x20 or ord(c) == 0x7F for c in voice_id):
+        raise HTTPException(404, f"unknown voice {voice_id!r}")
+    return f"/voices/{quote(voice_id, safe='')}{suffix}"
+
+
 async def _call_engine(
     mgr: EngineManager, engine_id: str, method: str, path: str, json: dict | None = None
 ) -> httpx.Response:
     try:
         r = await mgr.manage_voices(engine_id, method, path, json)
+    except httpx.InvalidURL as exc:  # not an `httpx.HTTPError`
+        raise HTTPException(400, f"invalid engine path: {exc}") from exc
     except httpx.HTTPError as exc:
         raise HTTPException(502, f"engine {engine_id!r} unreachable: {exc}") from exc
     if r.status_code >= 400:
@@ -256,7 +269,7 @@ async def create_blend(engine_id: str, body: _CreateBlendIn, request: Request) -
 @router.post("/api/engines/{engine_id}/voices/{voice_id}/install")
 async def install_voice(engine_id: str, voice_id: str, request: Request) -> dict:
     mgr = _engine_mgr(request, engine_id)
-    r = await _call_engine(mgr, engine_id, "POST", f"/voices/{voice_id}/install")
+    r = await _call_engine(mgr, engine_id, "POST", _voice_path(voice_id, "/install"))
     return r.json()
 
 
@@ -281,5 +294,5 @@ async def delete_voice(engine_id: str, voice_id: str, request: Request) -> Respo
             raise HTTPException(
                 409, f"this blend is used by {n} book{'s' if n != 1 else ''}; change their voice first"
             )
-    await _call_engine(mgr, engine_id, "DELETE", f"/voices/{voice_id}")
+    await _call_engine(mgr, engine_id, "DELETE", _voice_path(voice_id))
     return Response(status_code=204)

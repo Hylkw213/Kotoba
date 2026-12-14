@@ -69,6 +69,37 @@ def test_server_shifts_word_timings_by_trimmed_leading_silence():
     assert w1["s"] == 0.0 and w1["e"] == pytest.approx(body["duration_s"])
 
 
+def test_server_keeps_word_end_after_its_start():
+    """An aligner glitch with e < s: clamping each time on its own used to
+    keep it (docs/chaos-findings-2026-12-14.md, F-9)."""
+
+    class _B(_FakeBackend):
+        def synth(self, text, voice, speed=1.0, seed=None):
+            audio = np.full(SAMPLE_RATE * 2, 5000, dtype=np.int16)
+            words = [WordTiming(w="hi", s=1.5, e=0.5, char_start=0, char_end=2)]
+            return SynthResult(audio=audio, sample_rate=SAMPLE_RATE, words=words, seed=seed)
+
+    c = TestClient(create_app(_B()), base_url="http://127.0.0.1")
+    r = c.post("/synthesize", json={"text": "x" * 40, "voice": "v1"})
+    assert r.status_code == 200, r.text
+    (w,) = r.json()["words"]
+    assert w["s"] == pytest.approx(1.5) and w["e"] >= w["s"]
+
+
+def test_all_silent_audio_is_a_server_error():
+    """Nothing above the silence threshold: an empty clip would drop the
+    text from the book, so it's a 500 the api retries (F-2)."""
+
+    class _B(_FakeBackend):
+        def synth(self, text, voice, speed=1.0, seed=None):
+            return SynthResult(audio=np.zeros(SAMPLE_RATE, dtype=np.int16), sample_rate=SAMPLE_RATE, words=[], seed=seed)
+
+    c = TestClient(create_app(_B()), base_url="http://127.0.0.1")
+    r = c.post("/synthesize", json={"text": "x" * 40, "voice": "v1"})
+    assert r.status_code == 500
+    assert "no audible audio" in r.json()["detail"]
+
+
 # -- unload vs synth -----------------------------------------------------------
 
 

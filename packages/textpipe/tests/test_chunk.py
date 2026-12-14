@@ -249,3 +249,20 @@ def test_fuzz_fragments_tile_and_fit():
         assert all(e - s <= max_len for s, e in ranges)
         assert "".join(text[s:e] for s, e in ranges) == text
         assert "".join(_frags(text, max_len)).replace(" ", "") == text.replace(" ", "")
+
+
+def test_one_huge_sentence_splits_in_linear_time():
+    """A sentence splitter that returns one giant sentence used to make
+    `split_long_text` recurse once per piece (quadratic, and a
+    RecursionError from ~170k characters): docs/chaos-findings-2026-12-14.md
+    F-8."""
+    import time
+
+    for unit in ("word ", "$5 ", "Dr. "):
+        text = unit * (300_000 // len(unit))
+        t0 = time.monotonic()
+        ranges = split_long_text(text, max_len=350)
+        assert time.monotonic() - t0 < 5.0, unit
+        assert ranges[0][0] == 0 and ranges[-1][1] == len(text)
+        assert all(a[1] == b[0] for a, b in zip(ranges, ranges[1:]))
+        assert all(0 < e - s <= 350 for s, e in ranges)

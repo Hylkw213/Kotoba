@@ -8,9 +8,10 @@ served as-is (see `routers/documents.py`), not re-modeled here.
 
 from __future__ import annotations
 
-from typing import Literal
+import re
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 DocumentStatus = Literal["uploaded", "extracting", "ready", "failed"]
 JobStatus = Literal["pending", "running", "done", "failed", "cancelled"]
@@ -18,6 +19,26 @@ JobKind = Literal["extract", "export"]
 ChunkAudioStatus = Literal["pending", "synthesizing", "ready", "failed", "degraded"]
 DocumentFormat = Literal["pdf", "epub"]
 AudioMode = Literal["stream", "save", "full"]
+
+# A voice id ends up as a folder name under data/docs/<doc>/audio/
+# (audio_store.chunk_audio_dir), so it must look like a real voice or blend
+# id (kokoro: `af_heart`, `af_blend_1a2b3c4d`): never a path separator or
+# "..". Checked wherever one comes in: query params (routers/audio.py) and
+# request bodies (`VoiceId` below).
+VOICE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+-]{0,127}$")
+
+
+def is_valid_voice_id(v: str) -> bool:
+    return bool(VOICE_ID_RE.match(v)) and ".." not in v
+
+
+def _check_voice_id(v: str) -> str:
+    if not is_valid_voice_id(v):
+        raise ValueError("invalid voice id")
+    return v
+
+
+VoiceId = Annotated[str, AfterValidator(_check_voice_id)]
 # Allowed skip button intervals (seconds); anything else 422s.
 SkipInterval = Literal[10, 15, 30, 45, 60]
 OpusBitrate = Literal[16, 24, 32, 48]
@@ -132,7 +153,7 @@ class AudioModeUpdate(BaseModel):
 
 class DocumentSettingsUpdate(BaseModel):
     engine_id: str | None = None
-    voice_id: str | None = None
+    voice_id: VoiceId | None = None
     background_synthesis: bool | None = None
     # Range 0.5-3.5 (same as the web/phone UIs); anything outside it is a
     # 422 rather than silently clamped. Quantized to 0.05 by the routers
@@ -234,7 +255,7 @@ class Settings(BaseModel):
 
 class SettingsUpdate(BaseModel):
     default_engine_id: str | None = None
-    default_voice_id: str | None = None
+    default_voice_id: VoiceId | None = None
     # Same range/rounding contract as DocumentSettingsUpdate.speed above.
     default_speed: float | None = Field(default=None, ge=0.5, le=3.5)
     default_skip_captions: bool | None = None

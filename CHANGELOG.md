@@ -5,6 +5,25 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **Audio generation copes better with trouble that isn't the book's
+  fault**: when the voice engine crashes mid-sentence, answers with
+  garbage or with silence, or the disk is full, the parts it was working on
+  are tried again later instead of failing for good. On a full disk Kotoba
+  waits and carries on by itself once there is room again.
+- **One crashed import no longer breaks the next ones**: if reading a book's
+  text crashes (a damaged file, or too little memory), Kotoba starts its text
+  reader again, so later imports work without restarting the app. A file
+  that crashes it twice fails with a message that names it.
+- **A damaged EPUB** with one unreadable chapter imports the rest of the
+  book instead of failing with a raw "Error -3 while decompressing data".
+- **The read-along highlight no longer jumps** when a voice model reports
+  odd word times.
+- **A cancelled or failed export no longer leaves parts "being made"**:
+  before, the book's progress kept counting them as in progress until you
+  generated the book again.
+- **No more words split in two** at a sentence end: on some books a
+  sentence could end inside a word, so "tipstaff" was read as "tips taff".
+  For a book you already added, use Re-extract text in its Library menu.
 - **Phone and computer stay closer in step**: while a book plays on the
   phone and the computer is in reach, the phone sends its place every
   minute, so the computer can pick up mid-chapter. Before, it only did so

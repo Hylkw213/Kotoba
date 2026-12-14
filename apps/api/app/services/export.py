@@ -762,6 +762,8 @@ async def _synthesize_at_native_speed(
     speed: float = 1.0,
 ) -> None:
     chunk_id = chunk["id"]
+    before = await audio_store.get_chunk_audio(db, doc_id, chunk_id, engine_id, voice_id, speed)
+    finished = False
     try:
         await audio_store.set_status(db, doc_id, chunk_id, engine_id, voice_id, speed, "synthesizing")
         silent = not audio_store.has_speakable_text(chunk["normalized_text"])
@@ -789,8 +791,40 @@ async def _synthesize_at_native_speed(
             db, doc_id, chunk_id, engine_id, voice_id, speed, "degraded" if degraded else "ready",
             duration_s=synth.duration_s, timing_source=timing_source_out, path=str(opath),
         )
+        finished = True
     except audio_store.DocumentDeleted as exc:
         raise ValueError(f"document {doc_id!r} was deleted during synthesis") from exc
+    finally:
+        if not finished:
+            # Cancelled (the user's Cancel button) or failed (engine down,
+            # disk full, ...): take back the `synthesizing` mark, or the
+            # book's progress counts a part as being made that nobody is
+            # making. A part that had failed before keeps that failure.
+            await asyncio.shield(_unmark_synthesizing(db, doc_id, chunk_id, engine_id, voice_id, speed, before))
+
+
+async def _unmark_synthesizing(
+    db: aiosqlite.Connection,
+    doc_id: str,
+    chunk_id: str,
+    engine_id: str,
+    voice_id: str,
+    speed: float,
+    before: aiosqlite.Row | None,
+) -> None:
+    try:
+        row = await audio_store.get_chunk_audio(db, doc_id, chunk_id, engine_id, voice_id, speed)
+        if row is None or row["status"] != "synthesizing":
+            return
+        if before is not None and before["status"] == "synthesizing":
+            return  # someone else (the scheduler) was already making it
+        if before is not None and before["status"] == "failed":
+            status, error = "failed", before["error"]
+        else:
+            status, error = "pending", None
+        await audio_store.set_status(db, doc_id, chunk_id, engine_id, voice_id, speed, status, error=error)
+    except Exception:
+        logger.warning("could not reset chunk %s of %s after a stopped export", chunk_id, doc_id, exc_info=True)
 
 
 # -- assembly: decode -> silence gaps -> concat demuxer -> encode -----------
