@@ -183,3 +183,17 @@ async def test_unreachable_engine_502(client):
     eng.fake.set_unreachable(True)
     r = await client.post(f"/api/engines/{ENGINE_ID}/voices/af_bella/install")
     assert r.status_code == 502
+
+
+async def test_voice_ids_cant_break_or_escape_the_engine_path(client):
+    """docs/chaos-findings-2026-12-14.md F-10: a control character in a voice
+    id made httpx raise InvalidURL (a 500); `?`, `#` or `..` could reach
+    another engine route. Control characters are a 404, the rest is quoted."""
+    eng = _swap(client)
+    r = await client.delete(f"/api/engines/{ENGINE_ID}/voices/a%08b")
+    assert r.status_code == 404, r.text
+    eng.fail = (404, "unknown voice")
+    r = await client.post(f"/api/engines/{ENGINE_ID}/voices/..%3Funload/install")
+    assert r.status_code == 404, r.text
+    # One path segment, `?` included: not `/voices/..` with a query string.
+    assert ("POST", "/voices/..?unload/install") in eng.calls
