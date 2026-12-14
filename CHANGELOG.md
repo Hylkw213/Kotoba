@@ -9,6 +9,11 @@ version is also its GitHub release notes (`scripts/release.sh`).
   smaller, and speed, chapters, sleep timer and bookmark sit in one thin
   row under them, showing the speed and a running sleep timer's countdown.
   Show/Hide text moved to the ⋮ menu.
+- **Footnote numbers no longer read aloud** in EPUBs that mark them only
+  through their stylesheet (HarperCollins books, for example): "…removing
+  shoes'. 40 In recent years" is now "…removing shoes'. In recent years".
+  For a book you already added, use Re-extract text in its Library menu;
+  audio for unchanged text is kept.
 - **More voice models**: besides Kokoro you can now turn on Kitten TTS
   (15 languages, fast even without a graphics card), Zonos 3 (20 languages,
   more expressive) and, with a graphics card, VoxCPM2 (the most natural).
