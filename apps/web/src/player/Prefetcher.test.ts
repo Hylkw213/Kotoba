@@ -825,7 +825,7 @@ describe("Prefetcher: skip set changing mid-playback", () => {
 });
 
 describe("Prefetcher: recovering a wedged in-order walk", () => {
-  it("reports a held-back chunk and flushes it when re-anchored at the playhead", async () => {
+  it("re-anchoring behind chunks already delivered does not hold back the next one", async () => {
     const chunks = Array.from({ length: 6 }, (_, i) => makeChunk(`c${i}`, i));
     const delivered: string[] = [];
     const p = new Prefetcher({
@@ -846,14 +846,17 @@ describe("Prefetcher: recovering a wedged in-order walk", () => {
     });
     p.setPlayhead("c0"); // c0, c1, c2
     await vi.waitFor(() => expect(delivered).toEqual(["c0", "c1", "c2"]));
-    // Wedge it: the anchor falls back behind chunks the engine already has.
+    // Resuming from pause while playing c0: auto-rewind (or skip back) seeks
+    // back inside the buffer and re-anchors at c0, though c1 and c2 are
+    // already in the engine's buffer. This used to wedge the walk on c1
+    // (already handed over, never pending again), so c3 was held back and
+    // playback stalled at the end of c2 after every resume.
     p.resetDeliveryAnchor("c0");
-    p.setPlayhead("c1"); // fetches c3, which can't pass c1 (already delivered)
-    await vi.waitFor(() => expect(p.isAwaitingDelivery("c3")).toBe(true));
-    expect(delivered).toEqual(["c0", "c1", "c2"]);
-
-    p.resetDeliveryAnchor("c2"); // the watchdog's recovery
-    expect(delivered).toEqual(["c0", "c1", "c2", "c3"]);
+    p.setPlayhead("c1"); // fetches c3
+    await vi.waitFor(() => expect(delivered).toEqual(["c0", "c1", "c2", "c3"]));
     expect(p.isAwaitingDelivery("c3")).toBe(false);
+
+    p.resetDeliveryAnchor("c3"); // the watchdog's recovery: a harmless no-op here
+    expect(delivered).toEqual(["c0", "c1", "c2", "c3"]);
   });
 });
