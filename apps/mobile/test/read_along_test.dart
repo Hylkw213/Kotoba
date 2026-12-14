@@ -335,6 +335,8 @@ void main() {
       await tester.pump();
       expect(calls, [true]);
       // Text hidden: it may sleep; shown again: on again.
+      await tester.tap(find.byKey(const Key('player-options')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('read-along-toggle')));
       await tester.pump();
       expect(calls, [true, false]);

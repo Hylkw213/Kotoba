@@ -94,6 +94,8 @@ void main() {
     addTearDown(t.view.reset);
     await t.pumpWidget(MaterialApp(home: PlayerScreen(controller: c)));
     await t.pump();
+    await t.tap(find.byKey(const Key('player-options')));
+    await t.pump();
     await t.tap(find.byKey(const Key('sleep')));
     await t.pumpAndSettle();
     for (final m in [5, 10, 15, 30, 45, 60, 90]) {

@@ -346,6 +346,8 @@ void main() {
       await tester.tap(find.byKey(const Key('play-pause')));
       await tester.pump();
       expect(b.playing, isFalse);
+      await tester.tap(find.byKey(const Key('player-options')));
+      await tester.pump();
       expect(find.byKey(const Key('chapters')), findsNothing);
     });
   });

@@ -67,6 +67,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// The read-along text is shown (when the book has any) instead of the cover.
   bool _showText = true;
 
+  /// Speed, chapters, sleep, text and bookmark: folded away under the
+  /// transport until asked for, so the text gets the room on a phone.
+  bool _showOptions = false;
+
   void _onTextScrolled(bool scrolled) {
     if (scrolled == _compact) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -666,23 +670,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
         listenable: c,
         builder: (context, _) => _seekAndTimes(context, cs),
       ),
-      const SizedBox(height: 8),
+      const SizedBox(height: 2),
       Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
+          // Balances the options toggle on the right.
+          const SizedBox(width: 44),
           IconButton(
             key: const Key('prev-chapter'),
             tooltip: 'Previous chapter',
-            iconSize: 28,
-            style: IconButton.styleFrom(minimumSize: const Size(52, 52)),
+            iconSize: 24,
+            style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
             icon: const Icon(Icons.skip_previous_rounded),
             onPressed: c.hasChapters ? c.previousChapter : null,
           ),
           IconButton(
             key: const Key('skip-back'),
             tooltip: 'Back ${c.skipBack.inSeconds} seconds',
-            iconSize: 32,
-            style: IconButton.styleFrom(minimumSize: const Size(52, 52)),
+            iconSize: 28,
+            style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
             icon: SkipIcon(seconds: c.skipBack.inSeconds, forward: false),
             onPressed: c.rewind,
           ),
@@ -690,16 +696,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
           IconButton.filled(
             key: const Key('play-pause'),
             tooltip: c.playing ? 'Pause' : 'Play',
-            iconSize: 40,
+            iconSize: 32,
             style: IconButton.styleFrom(
-              fixedSize: const Size(72, 72),
+              fixedSize: const Size(56, 56),
               disabledBackgroundColor: busy ? cs.primary : null,
               disabledForegroundColor: busy ? cs.onPrimary : null,
             ),
             icon: busy
                 ? SizedBox(
-                    width: 32,
-                    height: 32,
+                    width: 26,
+                    height: 26,
                     child: CircularProgressIndicator(
                       strokeWidth: 3,
                       color: cs.onPrimary,
@@ -717,77 +723,98 @@ class _PlayerScreenState extends State<PlayerScreen> {
           IconButton(
             key: const Key('skip-fwd'),
             tooltip: 'Forward ${c.skipForward.inSeconds} seconds',
-            iconSize: 32,
-            style: IconButton.styleFrom(minimumSize: const Size(52, 52)),
+            iconSize: 28,
+            style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
             icon: SkipIcon(seconds: c.skipForward.inSeconds, forward: true),
             onPressed: c.forward,
           ),
           IconButton(
             key: const Key('next-chapter'),
             tooltip: 'Next chapter',
-            iconSize: 28,
-            style: IconButton.styleFrom(minimumSize: const Size(52, 52)),
+            iconSize: 24,
+            style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
             icon: const Icon(Icons.skip_next_rounded),
             onPressed: c.hasChapters ? c.nextChapter : null,
           ),
+          IconButton(
+            key: const Key('player-options'),
+            tooltip: _showOptions ? 'Hide options' : 'More options',
+            iconSize: 24,
+            style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
+            isSelected: _showOptions,
+            icon: Badge(
+              // A running sleep timer or a changed speed stays noticeable
+              // while the options are folded away.
+              isLabelVisible:
+                  !_showOptions && (c.sleep.active || c.speed != 1.0),
+              smallSize: 7,
+              child: const Icon(Icons.tune_rounded),
+            ),
+            selectedIcon: const Icon(Icons.expand_more_rounded),
+            onPressed: () => setState(() => _showOptions = !_showOptions),
+          ),
         ],
       ),
-      const SizedBox(height: 8),
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: Wrap(
-          alignment: WrapAlignment.center,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 8,
-          runSpacing: 4,
-          children: [
-            ActionChip(
-              key: const Key('speed'),
-              avatar: const Icon(Icons.speed_rounded, size: 18),
-              label: Text(
-                speedLabel(c.speed),
-                semanticsLabel: speedSemantics(c.speed),
-              ),
-              onPressed: () => _speedSheet(context),
-            ),
-            if (c.hasChapters)
+      if (_showOptions) ...[
+        const SizedBox(height: 4),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 4,
+            children: [
               ActionChip(
-                key: const Key('chapters'),
-                avatar: const Icon(Icons.list_rounded, size: 18),
-                label: const Text('Chapters'),
-                onPressed: () => _chapterSheet(context),
-              ),
-            ActionChip(
-              key: const Key('sleep'),
-              avatar: Icon(
-                c.sleep.active ? Icons.bedtime_rounded : Icons.bedtime_outlined,
-                size: 18,
-              ),
-              label: Text(
-                c.sleepRemaining == null
-                    ? 'Sleep'
-                    : formatHms(c.sleepRemaining!.inMilliseconds),
-                semanticsLabel: sleepSemantics(
-                  active: c.sleep.active,
-                  remaining: c.sleepRemaining,
+                key: const Key('speed'),
+                avatar: const Icon(Icons.speed_rounded, size: 18),
+                label: Text(
+                  speedLabel(c.speed),
+                  semanticsLabel: speedSemantics(c.speed),
                 ),
+                onPressed: () => _speedSheet(context),
               ),
-              onPressed: () => _sleepSheet(context),
-            ),
-            if (c.readAlong != null)
-              FilterChip(
-                key: const Key('read-along-toggle'),
-                tooltip: _showText ? 'Hide text' : 'Show text',
-                avatar: const Icon(Icons.subject_rounded, size: 18),
-                label: const Text('Text'),
-                selected: _showText,
-                showCheckmark: false,
-                onSelected: (v) => setState(() => _showText = v),
+              if (c.hasChapters)
+                ActionChip(
+                  key: const Key('chapters'),
+                  avatar: const Icon(Icons.list_rounded, size: 18),
+                  label: const Text('Chapters'),
+                  onPressed: () => _chapterSheet(context),
+                ),
+              ActionChip(
+                key: const Key('sleep'),
+                avatar: Icon(
+                  c.sleep.active
+                      ? Icons.bedtime_rounded
+                      : Icons.bedtime_outlined,
+                  size: 18,
+                ),
+                label: Text(
+                  c.sleepRemaining == null
+                      ? 'Sleep'
+                      : formatHms(c.sleepRemaining!.inMilliseconds),
+                  semanticsLabel: sleepSemantics(
+                    active: c.sleep.active,
+                    remaining: c.sleepRemaining,
+                  ),
+                ),
+                onPressed: () => _sleepSheet(context),
               ),
-            BookmarkChip(controller: c),
-          ],
+              if (c.readAlong != null)
+                FilterChip(
+                  key: const Key('read-along-toggle'),
+                  tooltip: _showText ? 'Hide text' : 'Show text',
+                  avatar: const Icon(Icons.subject_rounded, size: 18),
+                  label: const Text('Text'),
+                  selected: _showText,
+                  showCheckmark: false,
+                  onSelected: (v) => setState(() => _showText = v),
+                ),
+              BookmarkChip(controller: c),
+            ],
+          ),
         ),
-      ),
+      ],
     ];
   }
 

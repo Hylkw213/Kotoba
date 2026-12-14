@@ -128,7 +128,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(t.getSize(play), const Size(72, 72));
+    expect(t.getSize(play), const Size(56, 56));
     b.gate.complete();
     await t.pump();
     await t.pump();
@@ -215,6 +215,12 @@ void main() {
           .first,
     );
     expect(region.value.statusBarIconBrightness, Brightness.dark);
+    expect(
+      t.getSize(find.byKey(const Key('player-options'))).height,
+      greaterThanOrEqualTo(44),
+    );
+    await t.tap(find.byKey(const Key('player-options')));
+    await t.pump();
     for (final k in ['speed', 'sleep']) {
       expect(t.getSize(find.byKey(Key(k))).height, greaterThanOrEqualTo(48));
     }
