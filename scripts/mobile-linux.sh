@@ -9,6 +9,11 @@
 # restarts), and its fresh pairing link goes to the app as
 # --dart-define=KOTOBA_PAIR_URI, which pairs on startup when needed
 # (lib/main.dart `_devAutoPair`). Extra args go to `flutter run`.
+#
+# The window is a phone screen, 412x915 logical pixels (a common Android
+# size, e.g. Pixel 7/8), fixed so it floats instead of tiling; set
+# KOTOBA_PHONE_SIZE=WxH for another phone, or KOTOBA_PHONE_SIZE= for a
+# normal resizable window.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SOCK=${KOTOBA_API_SOCKET:-${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/kotoba/api.sock}
@@ -43,5 +48,7 @@ done
 URI=$(sed -n 's/.*"uri":"\([^"]*\)".*/\1/p' "$OUT" | head -1)
 [ -n "$URI" ] || { echo "phone-dev-server gave no pairing link" >&2; exit 1; }
 
+export KOTOBA_PHONE_SIZE=${KOTOBA_PHONE_SIZE-412x915}
+[ -n "$KOTOBA_PHONE_SIZE" ] || unset KOTOBA_PHONE_SIZE
 cd "$ROOT/apps/mobile"
 flutter run -d linux --dart-define=KOTOBA_PAIR_URI="$URI" "$@"
