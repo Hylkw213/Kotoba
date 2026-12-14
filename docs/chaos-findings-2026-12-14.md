@@ -1,0 +1,333 @@
+# Chaos testing findings (2026-12-14)
+
+Results of the first full chaos run over all five levels of
+[the chaos testing plan](chaos-testing-plan.md): bad input, a misbehaving
+engine, killed and starved processes, a flaky phone link, and racing
+requests. Everything ran on the laptop (CPU, fake engine), with small
+books.
+
+**Summary.** Kotoba recovers well from crashes and restarts. Across about
+100 rounds of `kill -9`/`SIGTERM`/`SIGSTOP` on the api and the engine, no
+book got stuck, no file was corrupt and the database stayed intact.
+Racing requests, damaged files, the phone downloader and the desktop's
+phone dialer held up too. The weak spot is **classifying failures**:
+several kinds of trouble that aren't the part's fault (an engine that
+crashes mid-answer, garbage from the engine, a full disk) fail parts for
+good, and one dead extraction worker breaks every later import until
+Kotoba restarts.
+
+| # | Severity | Finding | Level |
+|---|---|---|---|
+| [F-1](#f-1-engine-side-failures-other-than-connect-errors-fail-parts-for-good) | High | An engine that dies mid-answer (or sends garbage) fails parts for good | 2 |
+| [F-3](#f-3-one-dead-extraction-worker-breaks-every-later-import) | High | One dead extraction worker breaks every later import until restart | 3 |
+| [F-4](#f-4-a-full-or-read-only-disk-fails-parts-for-good-within-seconds) | Medium | A full or read-only disk fails parts for good, within seconds | 3 |
+| [F-2](#f-2-zero-sample-engine-audio-is-saved-as-a-part) | Medium | Zero-sample engine audio is saved as a part and never redone | 2 |
+| [F-5](#f-5-a-damaged-epub-shows-a-raw-zlib-error) | Low | A damaged EPUB shows a raw zlib error | 1 |
+| [F-6](#f-6-sigterm-during-an-extraction-logs-unhandled-task-errors) | Low | SIGTERM during an extraction logs unhandled-task tracebacks | 3 |
+| [F-7](#f-7-the-openapi-schema-doesnt-describe-the-errors-the-api-returns) | Low | The OpenAPI schema doesn't describe the errors the api returns | 1 |
+| [F-8](#f-8-split_long_text-recurses-once-per-piece) | Low (latent) | `split_long_text` recurses once per piece: quadratic, crashes on huge input | 1 |
+| [F-9](#f-9-engine-word-timings-arent-sanity-checked) | Low | Engine word timings aren't sanity-checked | 2 |
+
+F-1 to F-5 are pinned as `xfail(strict=True)` tests
+(`apps/api/tests/test_chaos_findings.py`,
+`packages/textpipe/tests/test_chaos_findings.py`): each fix turns its test
+green, and strict makes the leftover marker fail the suite so it gets
+removed with the fix. The chaos runs report known findings as
+`known (F-n)` and only fail on them with `CHAOS_STRICT=1`.
+
+---
+
+## F-1: engine-side failures other than connect errors fail parts for good
+
+**Severity: high.** This is the failure a GPU fault, an out-of-memory
+kill, or the desktop restarting the engine produces.
+
+`job_runner._is_engine_unreachable_exc` (`apps/api/app/services/scheduler/job_runner.py:63`)
+counts only `httpx.ConnectError`, `httpx.TimeoutException` and
+`EngineUnreachableError` as "not the part's fault". When the engine
+process dies *while answering*, httpx raises `RemoteProtocolError`
+("Server disconnected without sending a response") or `ReadError`
+instead. Neither is retried by `EngineManager`'s synthesize retry loop
+(`engines.py`, `SYNTH_RETRIES`: it retries only `ConnectError`, 503 and
+5xx), neither is tagged `[transient]`, and
+each one counts as one of the part's `MAX_ATTEMPTS` (3). The same goes for
+a 200 answer that fails schema validation or whose audio ffmpeg can't
+decode.
+
+After three such failures on one part, the part is `failed` without the
+`[transient]` tag, so `reset_failed_for_engine` never heals it when the
+engine comes back. The book stays incomplete until the user presses
+retry.
+
+- **Found by:** `tests/chaos/test_engine_faults.py`. Seeds 17, 27 and 31
+  ended with a part failed for good after the engine had recovered, with
+  `RemoteProtocolError` (27, 31) and a `ValidationError` (17) as the last
+  error. Which part a fault lands on depends on timing, so it shows up in
+  a few percent of runs.
+- **Pinned:** `test_engine_dying_mid_request_is_not_the_chunks_fault`
+  (three dropped connections → part `failed`, untagged).
+- **Fix direction:** treat `httpx.TransportError` as a whole (that covers
+  `RemoteProtocolError`, `ReadError` and `WriteError`) like `ConnectError`,
+  both in `EngineManager`'s retry loop and in `_is_engine_unreachable_exc`.
+  Garbage answers (schema validation, undecodable audio) are engine-side
+  too: at least tag them `[transient]` so they heal.
+
+## F-3: one dead extraction worker breaks every later import
+
+**Severity: high.** Every upload and every library-folder import fails
+until Kotoba restarts, and the error the user sees doesn't explain why.
+
+Extraction runs in one module-level `ProcessPoolExecutor`
+(`apps/api/app/services/extraction.py`, `init_pool`). When any worker
+process dies (the OOM killer; pdfium is C++ and a bad PDF can crash it),
+`concurrent.futures` marks the whole pool broken, and nothing in
+`extraction.py` replaces it. The book being extracted fails, and so does
+**every book after it**, with:
+
+> A child process terminated abruptly, the process pool is not usable anymore
+
+- **Found by:** `tests/chaos/test_worker_death.py`. One `SIGKILL` to one
+  worker; the next two uploads both fail.
+- **Pinned:** `test_imports_keep_working_after_an_extraction_worker_dies`.
+- **Fix direction:** in `_run_extraction_admitted`, catch `BrokenProcessPool`,
+  replace the pool (`shutdown_pool` + `init_pool`, under a lock so
+  concurrent extractions replace it once) and retry the book once. If it
+  breaks the pool again, fail that book with a message that names the file
+  ("Kotoba's text reader crashed on this file").
+- Side note: the api test suite reuses one pool across tests
+  (`tests/conftest.py::_reuse_extraction_pool`). It now also refuses to
+  reuse a broken pool, or one dead worker would have failed every later
+  test on that xdist worker.
+
+## F-4: a full or read-only disk fails parts for good within seconds
+
+**Severity: medium.** A full disk is ordinary on a laptop, and the
+recovery (free space, then press retry for each book) isn't obvious.
+
+When writing a part's audio fails (`OSError`: no space left, permission
+denied), `JobRunner.run_job` sends it through the generic "attempts" path:
+not engine-side, so untagged and with no backoff. The scheduler then
+tries the next parts straight away, so within a few seconds every part it
+reaches has used up its three attempts and is `failed` for good. Nothing
+retries them once there is room again.
+
+- **Found by:** `scripts/chaos/kill_loop.py`, action `disk_full` (the
+  audio folder read-only for 2–6 s). Seed 2 ended with 15 failed parts and
+  seed 3 with 21, out of 119 in `paper.pdf`, all `PermissionError` on the
+  `.opus.tmp` write. Without `disk_full`, the same loop ended clean.
+- **Pinned:** `test_disk_write_failure_does_not_fail_parts_for_good`.
+- **Fix direction:** handle a write `OSError` like an unreachable engine:
+  keep the part `pending` (or tag it `[transient]`) and back the whole
+  queue off for a while, since every other part will fail the same way.
+  Telling the user ("Not enough disk space to save audio") would help too.
+  The phone already does this for its own storage (`storageRetry` in
+  `BookDownloader`).
+
+## F-2: zero-sample engine audio is saved as a part
+
+**Severity: medium.** That sentence is silently missing from the book.
+
+A real engine can return zero samples: `engines/common/server.py` runs
+`trim_silence`, which returns `audio[:0]` when nothing is above the
+threshold (`engines/common/audio.py:29`), for example when a model's
+output is silent. The api accepts `duration_s = 0.0`, the duration guard
+marks the part `degraded` (not failed), and `audio_store.write` saves a
+135-byte Ogg file with headers and no audio. ffprobe can't read it ("End
+of file"), and it is never redone because the part counts as done.
+
+- **Found by:** `tests/chaos/test_engine_faults.py`, fault `empty_wav`;
+  9 of the first 20 seeds.
+- **Pinned:** `test_empty_engine_audio_is_not_saved_as_a_part`.
+- **Fix direction:** reject `duration_s <= 0` / zero samples before
+  writing, and count it as a failed attempt. Arguably the engine should
+  return a 5xx for it in the first place.
+
+## F-5: a damaged EPUB shows a raw zlib error
+
+**Severity: low.** The user sees "Error -3 while decompressing data:
+invalid distance too far back" instead of "This EPUB is damaged".
+
+`EpubReader.read` (`packages/textpipe/textpipe/epub_reader.py:244`)
+catches `BadZipFile`, `LargeZipFile`, `OSError`, `EOFError`,
+`NotImplementedError` and `RuntimeError` when reading an archive member,
+but a damaged deflate stream raises `zlib.error`, which isn't in that
+list. It escapes as is, and in non-strict mode the member isn't treated
+as empty either, so the whole import fails.
+
+- **Found by:** `tests/chaos/test_corrupt_files.py`; 1 of 40 damaged files.
+- **Pinned:** `packages/textpipe/tests/test_chaos_findings.py`.
+- **Fix:** add `zlib.error` to the tuple.
+
+## F-6: SIGTERM during an extraction logs unhandled-task errors
+
+**Severity: low.** Only log noise: the book is extracted again on the
+next start (`requeue_interrupted_extractions`).
+
+When the api shuts down (the desktop window closing) while a book is
+being extracted, `extraction.shutdown_pool()` stops the multiprocessing
+Manager under the running extraction task. The task's `progress_queue.put`
+then fails, and asyncio logs "Task exception was never retrieved" with
+`ConnectionRefusedError` (and `EOFError` from the progress drain thread).
+
+- **Found by:** `scripts/chaos/kill_loop.py` seed 4 (`term_api` right
+  after an upload).
+- **Fix direction:** cancel and await extraction tasks before
+  `shutdown_pool`, or treat a lost Manager during shutdown as a
+  cancellation.
+
+## F-7: the OpenAPI schema doesn't describe the errors the api returns
+
+**Severity: low.** It only matters for clients generated from the schema
+(none today) and for fuzzing.
+
+schemathesis (`scripts/chaos/api-fuzz.sh`): 92 operations, 3,802
+generated requests. **No 500s**: the three "server errors" it reported
+were all 502 "engine unreachable", correct with no engine running. The
+api log had no tracebacks other than those. What it did find is schema
+drift:
+
+- 85 undocumented status codes: 400/404/409/502 are returned but not
+  declared.
+- 15 responses that "violate the schema": hand-raised 422s carry a string
+  `detail` ("unknown engine id", "to must be YYYY-MM-DD"), while FastAPI
+  declares `detail` as the validation-error list.
+- 22 "valid requests rejected": the models forbid extra fields that the
+  schema doesn't say are forbidden.
+- 6 "invalid requests accepted": pydantic's lax mode turns `false` into
+  `0` for number fields.
+
+Settings validation held up: after the run every setting sat at the edge
+of its allowed range, none outside it.
+
+## F-8: `split_long_text` recurses once per piece
+
+**Severity: low, latent.** It isn't reachable through the pipeline in
+these tests.
+
+`textpipe.chunk.split_long_text` cuts the first piece at `len/N` (one
+piece's worth), then recurses on the rest, so it recurses once per
+350-character piece and rescans the remainder each time. That makes it
+quadratic, and it raises `RecursionError` from about 170k characters in
+one "sentence" (around 3.8k for runs of function words, where the cut
+walks back to the start). Measured: 200k characters of `"word "` split
+in 3.8 s, 200k of `"$5 "` took 40 s and then hit the recursion limit, and
+200k of `"Dr. "` hit it after 9.6 s.
+
+The pipeline only calls it on single sentences, and both sentence
+splitters (wtpsplit, and the punkt fallback) broke a 200 KB paragraph
+with no punctuation into ordinary sentences first, so the crash needs a
+splitter that returns one giant sentence.
+
+- **Found by:** `tests/chaos/test_text_fuzz.py::test_one_huge_sentence_splits_in_time`
+  (marked `xfail(strict=False)`, known F-8).
+- **Fix direction:** split into `N` pieces iteratively (cut, then continue
+  on the right-hand rest in a loop), or recurse on halves.
+
+## F-9: engine word timings aren't sanity-checked
+
+**Severity: low.** It can make the read-along highlight jump.
+
+A word whose end comes before its start, or a timing past the clip, is
+stored as is: `timings.compute_words` remaps character ranges but keeps
+the times. On the engine side, `server.py`'s `_fit` clamps each time into
+`[0, duration]` separately, so an aligner glitch with `e < s` survives
+it.
+
+- **Found by:** `tests/chaos/test_engine_faults.py`, fault `bad_timings`.
+- **Fix direction:** in `compute_words`, drop or repair words with
+  `e < s` or times outside `[0, duration_s]`, and keep the words in order.
+
+---
+
+## What held up
+
+- **Kills, restarts and a stalled engine** (`just chaos-kill`): 5 runs and
+  165 rounds of `SIGKILL` and `SIGTERM` on the api, `SIGKILL` and
+  `SIGSTOP` on the engine, and killing the api mid-extraction. Every
+  interrupted extraction was redone, every queued book finished, there were
+  no `.tmp` leftovers, SQLite `integrity_check` stayed ok, and every
+  ready part's audio decoded and matched its sidecar. The only problems
+  were F-4 (in the runs that included `disk_full`) and F-6.
+- **Racing requests** (`tests/chaos/test_races.py`): 72 runs (12 seeds × 6
+  scenarios), all clean:
+  - deleting and restoring a book mid-generation (nothing new starts for
+    a trashed book)
+  - three voice changes at once mid-generation (the book finishes in the
+    final voice)
+  - 40 random queue/dequeue/reorder/batch calls at once (positions stay
+    0..n-1 and match `/api/generation`)
+  - re-extracting mid-generation
+  - 20 position updates at once
+  - an export while its book is deleted (the job ends; no temp files)
+- **Damaged files** (`tests/chaos/test_corrupt_files.py`): 64 damaged
+  PDFs/EPUBs (truncated, flipped bytes, zeroed and duplicated ranges, lost
+  xref, missing/garbled/empty members, 50,000-deep nesting, a 100 KB
+  unpunctuated paragraph). No crash, no hang, no runaway memory. Outcomes
+  were a usable book, `PdfiumError` or `EpubError`, except F-5.
+- **Generated text** (`tests/chaos/test_text_fuzz.py`): `normalize`
+  spans always tile the normalized text and stay inside the source,
+  `map_norm_to_src` stays in range, sentence spans are ordered and
+  trimmed, `split_long_text` tiles and respects `max_len`, and the
+  cleaning stages never raise. That's 300 examples each, over messy
+  tokens (abbreviations, numbers, currencies, regnal numerals, URLs,
+  soft hyphens, zero-width and RTL marks, ligatures, CJK, emoji).
+- **Phone downloader** (`apps/mobile/test_chaos/`): 180 seeds of a 30-part
+  download through a link that drops, times out, fills the phone's
+  storage, switches between bundle and per-part requests, pauses and
+  resumes, and restarts the app. After the storm every download finished,
+  with every part saved byte-exact and no temp files.
+- **Desktop phone dialer** (`apps/desktop/test-chaos/`): 60 seeds of the
+  real dialer, over real TCP + TLS, against a fake phone that swallows
+  connections, resets them, uses them and disappears. The pool never
+  exceeded its 8-socket limit, always got back to 2 idle sockets once the
+  phone behaved, and `stop()` closed every socket.
+- **Engine faults the scheduler already handles:** 503s, 500s, refused
+  connections, timeouts and slow answers all healed without help (besides
+  F-1 and F-2).
+
+## Observations (not bugs)
+
+- **Extraction memory and speed:** an extraction worker holds about
+  1.2 GB (the ONNX sentence splitter), and the api runs four. A 200 KB
+  paragraph pushes one worker to 2.1 GB and takes about 45 s on this CPU,
+  punctuated or not, and time grows linearly (800 KB: 172 s). Capping a
+  worker's address space at 3 GB (`RLIMIT_AS`) makes ONNX abort, because
+  it reserves far more than it touches.
+- **A hung engine holds a part for up to 30 minutes:** `/synthesize` has
+  an 1800 s timeout (long Zonos chapters need it). In the kill loop an
+  engine paused for up to 8 s recovered fine, but a GPU hang would hold
+  its parts for the full 30 minutes before they move on.
+- **`normalize` isn't idempotent** (`"www.0"` → `"0"` → `"zero"`).
+  Nothing relies on that (the api compares `normalize(text)` once against
+  the stored normalized text), so it's not a bug.
+- **`NormalizedText`'s docstring** promises non-empty spans, but a
+  removed token (`"*"`) gives a zero-length span. `map_norm_to_src`
+  already handles that case; only the docstring is wrong.
+
+## How to run it again
+
+| Command | What | Time |
+|---|---|---|
+| `just chaos [seeds]` | levels 1, 2, 4, 5 plus the dead-worker check: api, textpipe, phone (needs `flutter` on PATH), dialer | ~4 min at 20 |
+| `just chaos-kill [rounds] [seed]` | level 3, the real-process kill loop | ~3 min at 30 |
+| `just chaos-api-fuzz [examples]` | schemathesis on every endpoint | ~3 min at 40 |
+
+- `CHAOS_SEED=<n>` replays a run. In the engine-fault and race tests,
+  several requests run at once, so which part a fault hits can vary
+  between replays of the same seed; the failure message prints the fault
+  log.
+- `CHAOS_STRICT=1` makes known findings fail the run too.
+- The kill loop keeps its temp folder (`/tmp/kotoba-chaos-*`) with
+  `api.log`, `engine.log` and `report.json`.
+
+## Suggested order of fixes
+
+1. **F-3**, the broken extraction pool: small, and an import that never
+   works again until restart is the worst user experience here.
+2. **F-1 and F-4** together: both are "a failure that isn't the part's
+   fault fails it for good". Widen what counts as engine-side or
+   environment-side, keep those parts `pending` with backoff, and add a
+   disk-full message.
+3. **F-2**: reject empty audio.
+4. **F-5**: one line.
+5. **F-6, F-8, F-9, F-7** when convenient.

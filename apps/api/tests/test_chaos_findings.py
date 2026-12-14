@@ -81,3 +81,50 @@ async def test_empty_engine_audio_is_not_saved_as_a_part(data_dir, tmp_path):
         await sched.stop()
         await mgr.stop()
         await db.close()
+
+
+@pytest.mark.xfail(strict=True, reason="chaos finding: a full/read-only disk fails parts for good")
+async def test_disk_write_failure_does_not_fail_parts_for_good(data_dir, tmp_path, monkeypatch):
+    """The disk is full (or the data folder briefly read-only) while a book
+    is generated. Writing each part fails with OSError, and the scheduler
+    runs through every part's `MAX_ATTEMPTS` within seconds; the parts end
+    `failed` without the `[transient]` tag, so nothing retries them once
+    there is room again. Like an unreachable engine, a disk error is not
+    the part's fault and should stay retryable."""
+    import errno
+
+    chunk = make_chunk(0, text="Hello there friend")
+    write_doc_files("doc-1", [chunk])
+    policy = ChaosPolicy(seed=0, fault_rate=0.0)
+    db, mgr, sched = await _scheduler(tmp_path, policy)
+
+    async def disk_full(**kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(audio_store, "write", disk_full)
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1")
+        for _ in range(MAX_ATTEMPTS):
+            job = await sched._next_job("kokoro", set())
+            assert job is not None
+            await sched._run_job("kokoro", job, set())
+        row = await audio_store.get_chunk_audio(db, "doc-1", chunk["id"], "kokoro", "v1", 1.0)
+        assert row["status"] == "pending" or (row["error"] or "").startswith(TRANSIENT_ERROR_PREFIX), (
+            dict(row)
+        )
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+@pytest.mark.xfail(strict=True, reason="chaos finding: one dead extraction worker breaks every later import")
+async def test_imports_keep_working_after_an_extraction_worker_dies(client):
+    """An extraction worker process dies (the OOM killer, a pdfium crash).
+    `concurrent.futures` then marks the whole `ProcessPoolExecutor` broken,
+    and `extraction.py` never makes a new one: every later upload and
+    library import fails with "A child process terminated abruptly, the
+    process pool is not usable anymore" until Kotoba is restarted."""
+    from tests.chaos.test_worker_death import worker_death_scenario
+
+    await worker_death_scenario(client)

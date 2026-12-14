@@ -43,4 +43,6 @@ and may describe work that has since changed.
   the plan)
 - [Chaos testing plan](chaos-testing-plan.md): fault injection, fuzzing
   and kill tests to find bugs off the happy path
+- [Chaos testing findings (2026-12-14)](chaos-findings-2026-12-14.md): what
+  the first run over all five levels found, and what held up
 - [Known PDF extraction gaps](known-gaps-pdf.md)

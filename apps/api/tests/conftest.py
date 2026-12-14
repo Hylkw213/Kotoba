@@ -40,7 +40,9 @@ def _reuse_extraction_pool():
 
     def keep_pool() -> None:
         pool = extraction._pool
-        if pool is None or pool._pending_work_items:
+        # A broken pool (a worker died, e.g. tests/chaos/test_worker_death.py)
+        # can't be reused either: every later submit would fail.
+        if pool is None or pool._pending_work_items or pool._broken:
             real_shutdown()
             return
         extraction._pool = None

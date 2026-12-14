@@ -32,6 +32,7 @@ dev = [
     "pytest",
     "reportlab",
     "pytest-xdist>=3.9",
+    "hypothesis>=6.173.3",
 ]
 
 [build-system]
@@ -40,3 +41,9 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["textpipe"]
+
+[tool.pytest.ini_options]
+# Chaos tests (tests/chaos/, docs/chaos-testing-plan.md): `just chaos`
+# runs them, `just test` leaves them out.
+markers = ["chaos: randomized fault-injection / fuzz tests, run with `just chaos`"]
+addopts = "-m 'not chaos'"

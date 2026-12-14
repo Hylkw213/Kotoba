@@ -189,26 +189,8 @@ running the requests one at a time".
 Each step is worth running for a while before starting the next; stop
 adding levels when they stop finding things.
 
-## Findings so far
+## Findings
 
-Level 2 (`just chaos`, `apps/api/tests/chaos/`) on its first runs. Each
-is pinned down in `apps/api/tests/test_chaos_findings.py` as an
-`xfail(strict=True)` test, to be fixed in its own PR:
-
-1. **An engine that dies mid-request fails the part for good.** httpx
-   raises `RemoteProtocolError`/`ReadError` there, which
-   `job_runner._is_engine_unreachable_exc` doesn't count as engine-side
-   (only `ConnectError`, timeouts, `EngineUnreachableError`), and
-   `EngineManager`'s retry loop doesn't retry it either. Three engine
-   crashes on one part (an OOM, a ROCm fault, the desktop restarting the
-   engine) and the part is `failed` without the `[transient]` tag, so it
-   is never healed when the engine comes back.
-2. **Zero-sample audio is saved as a part.** A real engine returns 0
-   samples when the output is all below `trim_silence`'s threshold
-   (`engines/common/audio.py`). The api records it as `degraded` with a
-   header-only Ogg file (ffprobe: "End of file") and never redoes it, so
-   that sentence is missing from the book.
-3. **Minor: engine word timings aren't sanity-checked.** A word with
-   `e < s` (an aligner glitch) is stored as-is, which can confuse the
-   read-along highlight. The engine's `_fit` clamps each time into
-   `[0, duration]` but doesn't keep their order.
+All five levels have been run: see
+[chaos-findings-2026-12-14.md](chaos-findings-2026-12-14.md) for the
+findings, what held up, and how to run each level again.
