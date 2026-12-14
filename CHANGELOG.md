@@ -6,9 +6,9 @@ version is also its GitHub release notes (`scripts/release.sh`).
 ## Unreleased
 
 - **More room for the text on the phone**: the player's buttons are
-  smaller, and speed, chapters, sleep timer, text and bookmark now sit
-  behind the options button next to the skip buttons. A dot on it shows
-  when a sleep timer runs or the speed isn't 1.0×.
+  smaller, and speed, chapters, sleep timer and bookmark sit in one thin
+  row under them, showing the speed and a running sleep timer's countdown.
+  Show/Hide text moved to the ⋮ menu.
 - **More voice models**: besides Kokoro you can now turn on Kitten TTS
   (15 languages, fast even without a graphics card), Zonos 3 (20 languages,
   more expressive) and, with a graphics card, VoxCPM2 (the most natural).

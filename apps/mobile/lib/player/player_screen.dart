@@ -14,6 +14,7 @@ import '../widgets/skeleton.dart';
 import 'logic/stream_plan.dart' show StreamStatus;
 import 'logic/timeline_map.dart';
 import 'book_actions.dart';
+import 'player_action.dart';
 import 'player_controller.dart';
 import 'player_entry.dart';
 import 'player_host.dart';
@@ -66,10 +67,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// The read-along text is shown (when the book has any) instead of the cover.
   bool _showText = true;
-
-  /// Speed, chapters, sleep, text and bookmark: folded away under the
-  /// transport until asked for, so the text gets the room on a phone.
-  bool _showOptions = false;
 
   void _onTextScrolled(bool scrolled) {
     if (scrolled == _compact) return;
@@ -241,6 +238,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       onSelected: (v) async {
                         if (v is BookAction) {
                           await runBookAction(context, c, v);
+                        } else if (v == 'text') {
+                          setState(() => _showText = !_showText);
                         } else if (v == 'stop') {
                           final host = Deps.maybeOf(context)?.player;
                           final nav = Navigator.of(context);
@@ -253,6 +252,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
                             Deps.maybeOf(context)?.app.isConnected ?? false;
                         final actions = bookActionsFor(context, c);
                         return [
+                          if (c.readAlong != null) ...[
+                            PopupMenuItem<Object>(
+                              key: const Key('read-along-toggle'),
+                              value: 'text',
+                              child: Text(
+                                _showText ? 'Hide text' : 'Show text',
+                              ),
+                            ),
+                            const PopupMenuDivider(),
+                          ],
                           for (final a in actions)
                             if (connected || !bookActionNeedsComputer(a))
                               PopupMenuItem<Object>(
@@ -598,6 +607,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         inset +
                         (c.leftOffMs! / dur).clamp(0.0, 1.0) *
                             (box.maxWidth - 2 * inset);
+                    final thumb =
+                        inset + pos / dur * (box.maxWidth - 2 * inset);
+                    // Not drawn while the thumb sits on it (they would
+                    // read as one smudge), but still announced.
+                    final covered = (x - thumb).abs() < 10;
                     return Stack(
                       children: [
                         Positioned(
@@ -610,7 +624,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                               width: 2,
                               height: 14,
                               decoration: BoxDecoration(
-                                color: cs.onSurfaceVariant,
+                                color: covered
+                                    ? Colors.transparent
+                                    : cs.onSurfaceVariant,
                                 borderRadius: BorderRadius.circular(1),
                               ),
                             ),
@@ -633,7 +649,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
           child: seek,
         ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
+          // Under the ends of the track: 8 outer padding + the slider's
+          // 24px overlay inset.
+          padding: const EdgeInsets.symmetric(horizontal: 32),
           child: waiting
               ? const Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -674,8 +692,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
       Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          // Balances the options toggle on the right.
-          const SizedBox(width: 44),
           IconButton(
             key: const Key('prev-chapter'),
             tooltip: 'Previous chapter',
@@ -736,85 +752,58 @@ class _PlayerScreenState extends State<PlayerScreen> {
             icon: const Icon(Icons.skip_next_rounded),
             onPressed: c.hasChapters ? c.nextChapter : null,
           ),
-          IconButton(
-            key: const Key('player-options'),
-            tooltip: _showOptions ? 'Hide options' : 'More options',
-            iconSize: 24,
-            style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
-            isSelected: _showOptions,
-            icon: Badge(
-              // A running sleep timer or a changed speed stays noticeable
-              // while the options are folded away.
-              isLabelVisible:
-                  !_showOptions && (c.sleep.active || c.speed != 1.0),
-              smallSize: 7,
-              child: const Icon(Icons.tune_rounded),
-            ),
-            selectedIcon: const Icon(Icons.expand_more_rounded),
-            onPressed: () => setState(() => _showOptions = !_showOptions),
-          ),
         ],
       ),
-      if (_showOptions) ...[
-        const SizedBox(height: 4),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Wrap(
-            alignment: WrapAlignment.center,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              ActionChip(
+      const SizedBox(height: 4),
+      // Always on screen, one line: what is set (speed, a running timer)
+      // stays readable without opening anything.
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Row(
+          children: [
+            Expanded(
+              child: PlayerAction(
                 key: const Key('speed'),
-                avatar: const Icon(Icons.speed_rounded, size: 18),
-                label: Text(
-                  speedLabel(c.speed),
-                  semanticsLabel: speedSemantics(c.speed),
-                ),
+                icon: const Icon(Icons.speed_rounded),
+                label: speedLabel(c.speed),
+                semanticsLabel: speedSemantics(c.speed),
+                active: c.speed != 1.0,
                 onPressed: () => _speedSheet(context),
               ),
-              if (c.hasChapters)
-                ActionChip(
+            ),
+            if (c.hasChapters)
+              Expanded(
+                child: PlayerAction(
                   key: const Key('chapters'),
-                  avatar: const Icon(Icons.list_rounded, size: 18),
-                  label: const Text('Chapters'),
+                  icon: const Icon(Icons.list_rounded),
+                  label: 'Chapters',
                   onPressed: () => _chapterSheet(context),
                 ),
-              ActionChip(
+              ),
+            Expanded(
+              child: PlayerAction(
                 key: const Key('sleep'),
-                avatar: Icon(
+                icon: Icon(
                   c.sleep.active
                       ? Icons.bedtime_rounded
                       : Icons.bedtime_outlined,
-                  size: 18,
                 ),
-                label: Text(
-                  c.sleepRemaining == null
-                      ? 'Sleep'
-                      : formatHms(c.sleepRemaining!.inMilliseconds),
-                  semanticsLabel: sleepSemantics(
-                    active: c.sleep.active,
-                    remaining: c.sleepRemaining,
-                  ),
+                label: c.sleepRemaining == null
+                    ? 'Sleep'
+                    : formatHms(c.sleepRemaining!.inMilliseconds),
+                semanticsLabel: sleepSemantics(
+                  active: c.sleep.active,
+                  remaining: c.sleepRemaining,
                 ),
+                active: c.sleep.active,
                 onPressed: () => _sleepSheet(context),
               ),
-              if (c.readAlong != null)
-                FilterChip(
-                  key: const Key('read-along-toggle'),
-                  tooltip: _showText ? 'Hide text' : 'Show text',
-                  avatar: const Icon(Icons.subject_rounded, size: 18),
-                  label: const Text('Text'),
-                  selected: _showText,
-                  showCheckmark: false,
-                  onSelected: (v) => setState(() => _showText = v),
-                ),
-              BookmarkChip(controller: c),
-            ],
-          ),
+            ),
+            if (Deps.maybeOf(context)?.player?.bookmarks != null)
+              Expanded(child: BookmarkButton(controller: c)),
+          ],
         ),
-      ],
+      ),
     ];
   }
 

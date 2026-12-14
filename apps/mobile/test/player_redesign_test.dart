@@ -215,12 +215,6 @@ void main() {
           .first,
     );
     expect(region.value.statusBarIconBrightness, Brightness.dark);
-    expect(
-      t.getSize(find.byKey(const Key('player-options'))).height,
-      greaterThanOrEqualTo(44),
-    );
-    await t.tap(find.byKey(const Key('player-options')));
-    await t.pump();
     for (final k in ['speed', 'sleep']) {
       expect(t.getSize(find.byKey(Key(k))).height, greaterThanOrEqualTo(48));
     }

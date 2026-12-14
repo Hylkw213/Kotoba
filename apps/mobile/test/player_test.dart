@@ -203,20 +203,27 @@ void main() {
     ); // at a chapter start: goes to the previous one
   });
 
-  testWidgets('options are folded away until the options button opens them', (
+  testWidgets('speed and sleep stay on screen and show what is set', (
     tester,
   ) async {
     final c = await makeController(FakeBackend());
     await openScreen(tester, c);
-    expect(find.byKey(const Key('speed')), findsNothing);
-    expect(find.byKey(const Key('sleep')), findsNothing);
-    await tester.tap(find.byKey(const Key('player-options')));
-    await tester.pump();
     expect(find.byKey(const Key('speed')), findsOneWidget);
     expect(find.byKey(const Key('sleep')), findsOneWidget);
-    await tester.tap(find.byKey(const Key('player-options')));
-    await tester.pump();
-    expect(find.byKey(const Key('speed')), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('speed')),
+        matching: find.text('1.0×'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('sleep')),
+        matching: find.text('Sleep'),
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('speed is chosen from steps and persisted per book', (
@@ -225,8 +232,6 @@ void main() {
     final b = FakeBackend();
     final c = await makeController(b);
     await openScreen(tester, c);
-    await tester.tap(find.byKey(const Key('player-options')));
-    await tester.pump();
     await tester.tap(find.byKey(const Key('speed')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('speed-1.5')));
@@ -266,8 +271,6 @@ void main() {
     b.emitPosition(15000);
     await tester.pump();
     await openScreen(tester, c);
-    await tester.tap(find.byKey(const Key('player-options')));
-    await tester.pump();
     await tester.tap(find.byKey(const Key('chapters')));
     await tester.pumpAndSettle();
     expect(
@@ -288,8 +291,6 @@ void main() {
     final b = FakeBackend();
     final c = await makeController(b);
     await openScreen(tester, c);
-    await tester.tap(find.byKey(const Key('player-options')));
-    await tester.pump();
     await tester.tap(find.byKey(const Key('sleep')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('sleep-cancel')), findsNothing);
@@ -328,8 +329,6 @@ void main() {
     final api = FakeApi();
     final c = await makeController(b, api: api, tl: null);
     await openScreen(tester, c);
-    await tester.tap(find.byKey(const Key('player-options')));
-    await tester.pump();
     expect(find.byKey(const Key('chapters')), findsNothing);
     await c.play();
     await c.pause();

@@ -335,13 +335,9 @@ void main() {
       await tester.pump();
       expect(calls, [true]);
       // Text hidden: it may sleep; shown again: on again.
-      await tester.tap(find.byKey(const Key('player-options')));
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('read-along-toggle')));
-      await tester.pump();
+      await toggleText(tester);
       expect(calls, [true, false]);
-      await tester.tap(find.byKey(const Key('read-along-toggle')));
-      await tester.pump();
+      await toggleText(tester);
       expect(calls, [true, false, true]);
       await c.pause();
       await tester.pump();
@@ -363,10 +359,8 @@ void main() {
       expect(calls.last, isTrue);
       await tester.pump(const Duration(minutes: 1));
       expect(calls.last, isFalse);
-      await tester.tap(find.byKey(const Key('read-along-toggle')));
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('read-along-toggle')));
-      await tester.pump();
+      await toggleText(tester);
+      await toggleText(tester);
       expect(calls.last, isTrue);
       // Leaving the player lets it sleep.
       await tester.pumpWidget(const SizedBox());
@@ -479,4 +473,14 @@ class _FakeText implements TextSource {
   BookText? book;
   @override
   Future<BookText?> loadBookText() async => book;
+}
+
+/// Show/Hide text lives in the player's overflow menu.
+Future<void> toggleText(WidgetTester tester) async {
+  await tester.tap(find.byKey(const Key('more')));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 400));
+  await tester.tap(find.byKey(const Key('read-along-toggle')));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 400));
 }

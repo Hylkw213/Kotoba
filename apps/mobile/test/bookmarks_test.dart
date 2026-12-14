@@ -568,7 +568,7 @@ void main() {
           tracker: base.tracker,
           player: host,
           child: MaterialApp(
-            home: Scaffold(body: BookmarkChip(controller: c)),
+            home: Scaffold(body: BookmarkButton(controller: c)),
           ),
         ),
       );
@@ -620,7 +620,7 @@ void main() {
             home: Scaffold(
               body: Align(
                 alignment: Alignment.bottomCenter,
-                child: BookmarkChip(controller: c),
+                child: BookmarkButton(controller: c),
               ),
             ),
           ),
