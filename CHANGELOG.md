@@ -17,6 +17,11 @@ version is also its GitHub release notes (`scripts/release.sh`).
   as Kotoba measures how fast each model runs on your computer. Every voice
   of every model has a short sample you can play there, also before the
   model is downloaded.
+- **Prepare from your phone**: in the phone's Library, hold a book (or
+  select several) and tap Prepare on computer to choose the voice model and
+  voice, with how long each model would take on your computer and a sample
+  of each voice. The books then join the computer's queue. Models are turned
+  on and downloaded on the computer.
 - **Dutch, German and more**: books in a language Kokoro doesn't speak
   switch to a voice model that does, if you have one turned on. The player
   tells you which one to turn on otherwise.

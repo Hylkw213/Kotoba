@@ -299,6 +299,46 @@ class KotobaApi {
         as Map<String, dynamic>,
   );
 
+  // --- the Prepare sheet ---
+
+  /// The computer's voice models and their state (read-only on the phone).
+  /// Throws [ApiException] 404 on a desktop too old to share them.
+  Future<List<VoiceModel>> listModels() async {
+    final j = await _json('GET', '/api/models', timeout: kStallTimeout) as List;
+    return [for (final m in j) VoiceModel.fromJson(m as Map<String, dynamic>)];
+  }
+
+  /// The computer's voice engines with the voices each running one has.
+  Future<List<EngineInfo>> listEngines() async {
+    final j =
+        await _json('GET', '/api/engines', timeout: kStallTimeout) as List;
+    return [for (final e in j) EngineInfo.fromJson(e as Map<String, dynamic>)];
+  }
+
+  /// Switches the book to [engineId]'s [voiceId] (the only per-book setting
+  /// a phone may change). Audio already made in the old voice is made again.
+  Future<DocSummary> setVoice(
+    String docId,
+    String engineId,
+    String voiceId,
+  ) async => DocSummary.fromJson(
+    await _json(
+          'PATCH',
+          '/api/docs/$docId/settings',
+          jsonBody: {'engine_id': engineId, 'voice_id': voiceId},
+          timeout: const Duration(seconds: 20),
+        )
+        as Map<String, dynamic>,
+  );
+
+  /// A few seconds of [voiceId] speaking (Ogg/Opus): the clip shipped with
+  /// Kotoba (read from disk on the computer, quick), else, for a voice with
+  /// none (a mix of the user's own) or an older computer, one the engine
+  /// makes the first time (slow). Null when there is neither.
+  Future<Uint8List?> voiceSample(String engineId, String voiceId) async =>
+      await _imageBytes('/phone/v1/voice-samples/$engineId/$voiceId.opus') ??
+      await _imageBytes('/api/engines/$engineId/voices/$voiceId/preview.opus');
+
   /// The desktop's global settings, as its JSON object.
   Future<Map<String, dynamic>> getSettings() async =>
       await _json('GET', '/api/settings') as Map<String, dynamic>;
