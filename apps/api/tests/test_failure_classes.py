@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import errno
 import json
 import os
@@ -222,3 +223,45 @@ async def test_a_file_that_kills_its_worker_twice_fails_with_a_clear_message(cli
 
 def _die(*_args):  # module level: it is pickled into the worker
     os._exit(1)
+
+
+# -- F-11: an export that stops mid-part takes back its `synthesizing` mark --
+
+
+class _StuckEngine:
+    """Synthesis that never answers (to be cancelled) or can't reach the engine."""
+
+    def __init__(self, fail: bool) -> None:
+        self.fail = fail
+
+    async def synthesize(self, *args, **kwargs):
+        if self.fail:
+            raise engines_mod.EngineUnreachableError("could not reach engine 'kokoro'")
+        await asyncio.Event().wait()
+
+
+@pytest.mark.parametrize("how", ["cancelled", "engine down"])
+@pytest.mark.parametrize("earlier", [None, "failed"])
+async def test_an_export_that_stops_mid_part_does_not_leave_it_synthesizing(data_dir, tmp_path, how, earlier):
+    from app.services import export
+
+    chunk = make_chunk(0, text="Hello there friend")
+    write_doc_files("doc-1", [chunk])
+    db = await open_db(tmp_path / "test.sqlite")
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1")
+        if earlier:
+            await audio_store.set_status(db, "doc-1", chunk["id"], "kokoro", "v1", 1.0, earlier, error="boom")
+        task = asyncio.create_task(export._synthesize_at_native_speed(
+            db=db, engines=_StuckEngine(fail=how == "engine down"), doc_id="doc-1", chunk=chunk,
+            engine_id="kokoro", voice_id="v1",
+        ))
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await task
+        row = await audio_store.get_chunk_audio(db, "doc-1", chunk["id"], "kokoro", "v1", 1.0)
+        assert row["status"] == (earlier or "pending")
+        assert row["error"] == ("boom" if earlier else None)
+    finally:
+        await db.close()

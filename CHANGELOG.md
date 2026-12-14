@@ -18,6 +18,12 @@ version is also its GitHub release notes (`scripts/release.sh`).
   book instead of failing with a raw "Error -3 while decompressing data".
 - **The read-along highlight no longer jumps** when a voice model reports
   odd word times.
+- **A cancelled or failed export no longer leaves parts "being made"**:
+  before, the book's progress kept counting them as in progress until you
+  generated the book again.
+- **No more words split in two** at a sentence end: on some books a
+  sentence could end inside a word, so "tipstaff" was read as "tips taff".
+  For a book you already added, use Re-extract text in its Library menu.
 - **Phone and computer stay closer in step**: while a book plays on the
   phone and the computer is in reach, the phone sends its place every
   minute, so the computer can pick up mid-chapter. Before, it only did so
