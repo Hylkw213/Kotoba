@@ -259,13 +259,29 @@ traceback in the log. The same helper serves the other voice routes.
 
 ## What held up
 
-- **Kills, restarts and a stalled engine** (`just chaos-kill`): 5 runs and
-  165 rounds of `SIGKILL` and `SIGTERM` on the api, `SIGKILL` and
-  `SIGSTOP` on the engine, and killing the api mid-extraction. Every
-  interrupted extraction was redone, every queued book finished, there were
-  no `.tmp` leftovers, SQLite `integrity_check` stayed ok, and every
-  ready part's audio decoded and matched its sidecar. The only problems
-  were F-4 (in the runs that included `disk_full`) and F-6.
+- **Kills, restarts and a stalled engine** (`just chaos-kill`): `SIGKILL`
+  and `SIGTERM` on the api, `SIGKILL` and `SIGSTOP` on the engine, and
+  killing the api mid-extraction. Every interrupted extraction was redone,
+  every queued book finished, there were no `.tmp` leftovers, SQLite
+  `integrity_check` stayed ok, and every ready part's audio decoded and
+  matched its sidecar. The only problems were F-4 (in the runs that
+  included `disk_full`) and F-6.
+
+  **Correction (same day):** in the first runs, a fake engine left over
+  from a manual test held the engine port. Every engine "restart" failed
+  to bind, so the engine kills and pauses hit nothing, while the api kills,
+  extraction kills and `disk_full` rounds were real. The kill loop now
+  refuses to start when its ports are taken, and flags a restart that
+  can't bind. Redone on the unfixed code (2 runs, 60 rounds of engine
+  kills and pauses plus api kills): no problems, but 12 and 16
+  `RemoteProtocolError`s ("Server disconnected without sending a
+  response"), F-1's trigger, just never three times on the same part.
+- **The real engine** (`just chaos-kill-real`): the same loop against the
+  real Kokoro engine (CPU, one instance, run as the desktop app runs it),
+  on the fixes branch. 2 runs, 60 rounds including 6 `disk_full` and real
+  engine kills and pauses, about 580 real syntheses: no problems, every
+  book finished. The few `degraded` parts are short headings that the
+  duration guard flags, as expected.
 - **Racing requests** (`tests/chaos/test_races.py`): 72 runs (12 seeds × 6
   scenarios), all clean:
   - deleting and restoring a book mid-generation (nothing new starts for

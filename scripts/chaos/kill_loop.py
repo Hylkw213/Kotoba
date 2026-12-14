@@ -91,6 +91,34 @@ class Proc:
             return False
 
 
+def real_engine_proc(work: Path, base_env: dict[str, str]) -> Proc:
+    """The real Kokoro engine, one instance on the CPU, run the way the
+    desktop app runs it: the Python runtime the desktop built
+    (`~/.local/share/kotoba/runtime/venv-*`, or `KOTOBA_RUNTIME_PYTHON`),
+    this checkout's engine source under the desktop's module names
+    (`apps/desktop/src/paths.js`), and the desktop's downloaded models,
+    offline. Start the desktop app once first so those exist."""
+    data_home = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "kotoba"
+    py = os.environ.get("KOTOBA_RUNTIME_PYTHON")
+    if not py:
+        venvs = sorted((data_home / "runtime").glob("venv-*/bin/python"))
+        if not venvs:
+            sys.exit(f"--real-engine: no desktop runtime under {data_home / 'runtime'} (or set KOTOBA_RUNTIME_PYTHON)")
+        py = str(venvs[0])
+    src = work / "engine-src"
+    src.mkdir()
+    for name, rel in {"common": "engines/common", "engine_kokoro": "engines/kokoro"}.items():
+        (src / name).symlink_to(ROOT / rel)
+    models = data_home / "models"
+    return Proc(
+        "engine", [py, "-m", "common.run"],
+        {**base_env, "PYTHONPATH": str(src), "ENGINE_MODULE": "engine_kokoro.engine", "ENGINE_DEVICE": "cpu",
+         "ENGINE_HOST": "127.0.0.1", "ENGINE_PORT": str(ENGINE_PORT), "HF_HOME": str(models / "hf"),
+         "MODELS_DIR": str(models), "NLTK_DATA": str(models / "nltk_data"), "HF_HUB_OFFLINE": "1"},
+        work / "engine.log",
+    )
+
+
 async def wait_health(client: httpx.AsyncClient, timeout: float = 90.0) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -134,8 +162,22 @@ async def main() -> int:
     ap.add_argument("--synth-delay", type=float, default=0.3)
     ap.add_argument("--settle-timeout", type=float, default=300)
     ap.add_argument("--actions", default=",".join(ACTIONS), help="comma list to pick from")
+    ap.add_argument(
+        "--real-engine", action="store_true",
+        help="run the real Kokoro engine (CPU, one instance) from the desktop runtime instead of the fake",
+    )
     args = ap.parse_args()
     rng = random.Random(args.seed)
+
+    # A leftover server on one of our ports would quietly stand in for the
+    # process we start (whose restarts then fail to bind), and the kills
+    # would hit nothing.
+    import socket
+
+    for port in (API_PORT, ENGINE_PORT):
+        with socket.socket() as sock:
+            if sock.connect_ex(("127.0.0.1", port)) == 0:
+                sys.exit(f"port {port} is already in use: stop whatever listens there first")
 
     work = Path(tempfile.mkdtemp(prefix="kotoba-chaos-"))
     data, home = work / "data", work / "home"
@@ -144,11 +186,14 @@ async def main() -> int:
     print(f"seed={args.seed} work dir: {work}", flush=True)
 
     base_env = {**os.environ, "HOME": str(home), "HF_HOME": os.environ.get("HF_HOME", str(Path.home() / ".cache" / "huggingface"))}
-    engine = Proc(
-        "engine",
-        ["uv", "run", "uvicorn", "tests.chaos.fake_engine_server:app", "--host", "127.0.0.1", "--port", str(ENGINE_PORT)],
-        {**base_env, "FAKE_SYNTH_DELAY_S": str(args.synth_delay)}, work / "engine.log",
-    )
+    if args.real_engine:
+        engine = real_engine_proc(work, base_env)
+    else:
+        engine = Proc(
+            "engine",
+            ["uv", "run", "uvicorn", "tests.chaos.fake_engine_server:app", "--host", "127.0.0.1", "--port", str(ENGINE_PORT)],
+            {**base_env, "FAKE_SYNTH_DELAY_S": str(args.synth_delay)}, work / "engine.log",
+        )
     api = Proc(
         "api",
         ["uv", "run", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(API_PORT)],
@@ -282,6 +327,11 @@ async def main() -> int:
         await db.close()
     for p in data.rglob("*.tmp"):
         problems.append(f"leftover temp file {p.relative_to(data)}")
+
+    for name in ("engine.log", "api.log"):
+        text = (work / name).read_text(errors="replace")
+        if "address already in use" in text:
+            problems.append(f"{name}: a restart couldn't bind its port (something else served instead)")
 
     log = (work / "api.log").read_text(errors="replace")
     tb_kinds: dict[str, int] = {}

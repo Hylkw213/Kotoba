@@ -92,7 +92,8 @@ def _check_pair(
     dur = sidecar.get("duration_s")
     if not isinstance(dur, (int, float)) or dur <= 0:
         problems.append(f"{cid}: sidecar duration {dur!r}")
-    elif row["duration_s"] is not None and abs(row["duration_s"] - dur) > 1e-6:
+    # the sidecar keeps 4 decimals (pack_sidecar), the DB the full float
+    elif row["duration_s"] is not None and abs(row["duration_s"] - dur) > 1e-3:
         problems.append(f"{cid}: DB duration {row['duration_s']} != sidecar {dur}")
     text_len = len(chunk.get("text") or "")
     prev_end = -1.0

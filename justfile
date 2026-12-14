@@ -81,6 +81,12 @@ chaos seeds="20":
 chaos-kill rounds="30" seed="1":
     cd apps/api && uv run python ../../scripts/chaos/kill_loop.py --rounds {{rounds}} --seed {{seed}}
 
+# The same kill loop against the real Kokoro engine (CPU, one instance),
+# run from the desktop app's Python runtime and models (start the desktop
+# app once first). Slower: each engine restart reloads the model.
+chaos-kill-real rounds="30" seed="1":
+    cd apps/api && uv run python ../../scripts/chaos/kill_loop.py --real-engine --rounds {{rounds}} --seed {{seed}} --settle-timeout 1500
+
 # Chaos level 1: schemathesis against every api endpoint of a throwaway
 # api instance (scripts/chaos/api-fuzz.sh).
 chaos-api-fuzz examples="40":
