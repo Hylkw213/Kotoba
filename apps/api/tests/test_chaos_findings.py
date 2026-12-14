@@ -91,17 +91,18 @@ async def test_disk_write_failure_does_not_fail_parts_for_good(data_dir, tmp_pat
     `failed` without the `[transient]` tag, so nothing retries them once
     there is room again. Like an unreachable engine, a disk error is not
     the part's fault and should stay retryable."""
-    import errno
+    import os
 
+    if os.geteuid() == 0:
+        pytest.skip("root ignores a read-only folder")
     chunk = make_chunk(0, text="Hello there friend")
     write_doc_files("doc-1", [chunk])
     policy = ChaosPolicy(seed=0, fault_rate=0.0)
     db, mgr, sched = await _scheduler(tmp_path, policy)
-
-    async def disk_full(**kwargs):
-        raise OSError(errno.ENOSPC, "No space left on device")
-
-    monkeypatch.setattr(audio_store, "write", disk_full)
+    # The real thing, not a stub: the part's audio folder can't be written.
+    audio_dir = audio_store.chunk_audio_dir("doc-1", "kokoro", "v1", 1.0)
+    audio_dir.mkdir(parents=True)
+    audio_dir.chmod(0o555)
     try:
         await insert_doc(db, "doc-1", "kokoro", "v1")
         for _ in range(MAX_ATTEMPTS):
@@ -113,6 +114,7 @@ async def test_disk_write_failure_does_not_fail_parts_for_good(data_dir, tmp_pat
             dict(row)
         )
     finally:
+        audio_dir.chmod(0o755)
         await sched.stop()
         await mgr.stop()
         await db.close()

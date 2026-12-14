@@ -40,11 +40,15 @@ def _epub_with_broken_deflate_stream() -> bytes:
 
 
 @pytest.mark.xfail(strict=True, reason="chaos finding: a damaged EPUB shows a raw zlib error")
-def test_broken_deflate_stream_is_reported_as_a_damaged_epub(tmp_path):
-    """The api shows the exception text to the user, so a damaged EPUB should
-    say "This EPUB is damaged ..." (EpubError), as it does for a bad CRC,
-    not "Error -3 while decompressing data: invalid distance too far back"."""
+def test_broken_deflate_stream_is_handled_like_a_bad_crc(tmp_path):
+    """The api shows the exception text to the user, so a raw "Error -3 while
+    decompressing data" must never escape. Like a bad CRC, a damaged member
+    is skipped with a warning (the rest of the book imports) or, where it
+    is essential, reported as "This EPUB is damaged" (EpubError)."""
     path = tmp_path / "damaged.epub"
     path.write_bytes(_epub_with_broken_deflate_stream())
-    with pytest.raises(EpubError):
-        pipeline.run(str(path))
+    try:
+        _doc, chunks = pipeline.run(str(path))
+    except EpubError:
+        return
+    assert chunks, "nothing imported"

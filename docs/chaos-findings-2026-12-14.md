@@ -27,6 +27,7 @@ Kotoba restarts.
 | [F-7](#f-7-the-openapi-schema-doesnt-describe-the-errors-the-api-returns) | Low | The OpenAPI schema doesn't describe the errors the api returns | 1 |
 | [F-8](#f-8-split_long_text-recurses-once-per-piece) | Low (latent) | `split_long_text` recurses once per piece: quadratic, crashes on huge input | 1 |
 | [F-9](#f-9-engine-word-timings-arent-sanity-checked) | Low | Engine word timings aren't sanity-checked | 2 |
+| [F-10](#f-10-a-control-character-in-a-voice-id-gives-a-500) | Low | A control character in a voice id gives a 500 | 1 |
 
 F-1 to F-5 are pinned as `xfail(strict=True)` tests
 (`apps/api/tests/test_chaos_findings.py`,
@@ -236,6 +237,23 @@ it.
 - **Found by:** `tests/chaos/test_engine_faults.py`, fault `bad_timings`.
 - **Fix direction:** in `compute_words`, drop or repair words with
   `e < s` or times outside `[0, duration_s]`, and keep the words in order.
+
+## F-10: a control character in a voice id gives a 500
+
+**Severity: low.** Found in the retest of the fixes, by a second
+schemathesis run; it was there before them too.
+
+`routers/engines.py::_call_engine` puts the voice id from the URL into
+the engine path (`f"/voices/{voice_id}"`) and turns `httpx.HTTPError`
+into a 502. A voice id with a control character (`DELETE
+/api/engines/kokoro/voices/a%08b`) makes httpx raise `httpx.InvalidURL`,
+which is not an `HTTPError`, so the request ends in a 500 with a
+traceback in the log. The same helper serves the other voice routes.
+
+- **Fix direction:** validate voice ids (the engines' own ids are plain
+  `[A-Za-z0-9_-]`) and answer 404/422, and quote the id when it goes into
+  the engine path, so `..`, `?` or `#` can't change which engine route it
+  reaches.
 
 ---
 
