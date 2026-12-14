@@ -729,6 +729,38 @@ void main() {
       expect(c.positionMs, 40000);
     });
 
+    test('pushes every minute while playing, only when online', () async {
+      final b = FakeBackend()..duration = const Duration(seconds: 60);
+      FakeApi? api;
+      SharedPreferences.setMockInitialValues({});
+      final store = PlayerStore(await SharedPreferences.getInstance());
+      final c = PlayerController(
+        download: download,
+        backend: b,
+        store: store,
+        timeline: longTl,
+        syncer: PositionSyncer(store: store, api: () => api),
+        fetchDoc: () async => doc('b233:s1', 0, '2020-01-01T00:00:00Z'),
+        pushEvery: const Duration(milliseconds: 20),
+      );
+      addTearDown(c.close);
+      await c.init();
+      await c.play();
+      // Offline: the tick skips, nothing is queued.
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(store.pending(), isEmpty);
+      // Online: the tick pushes without a pause.
+      api = FakeApi();
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(api.puts, isNotEmpty);
+      // Paused: no more ticks.
+      await c.pause();
+      await pumpEventQueue();
+      final n = api.puts.length;
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(api.puts.length, n);
+    });
+
     test('syncs only after the user plays', () async {
       final b = FakeBackend()..duration = const Duration(seconds: 60);
       final api = FakeApi();
