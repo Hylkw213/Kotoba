@@ -41,4 +41,6 @@ and may describe work that has since changed.
   sleep timer, skip/speed, collections, stats (all nine items
   implemented 2026-11-29, desktop + phone; device-only checks are listed in
   the plan)
+- [Chaos testing plan](chaos-testing-plan.md): fault injection, fuzzing
+  and kill tests to find bugs off the happy path
 - [Known PDF extraction gaps](known-gaps-pdf.md)
