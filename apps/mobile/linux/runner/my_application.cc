@@ -1,6 +1,7 @@
 #include "my_application.h"
 
 #include <flutter_linux/flutter_linux.h>
+#include <cstdio>
 #ifdef GDK_WINDOWING_X11
 #include <gdk/gdkx.h>
 #endif
@@ -33,6 +34,18 @@ static void my_application_activate(GApplication* application) {
   // If running on Wayland assume the header bar will work (may need changing
   // if future cases occur).
   gboolean use_header_bar = TRUE;
+  // KOTOBA_PHONE_SIZE=WxH (scripts/mobile-linux.sh sets it) makes the
+  // window a fixed phone screen in logical pixels, to see the layout as a
+  // phone would. A fixed-size window also floats in tiling window managers
+  // (Hyprland) instead of being stretched to a tile.
+  int phone_width = 0, phone_height = 0;
+  const gchar* phone_size = g_getenv("KOTOBA_PHONE_SIZE");
+  if (phone_size != nullptr &&
+      (sscanf(phone_size, "%dx%d", &phone_width, &phone_height) != 2 ||
+       phone_width <= 0 || phone_height <= 0)) {
+    phone_width = phone_height = 0;
+  }
+  if (phone_width > 0) use_header_bar = FALSE;
 #ifdef GDK_WINDOWING_X11
   GdkScreen* screen = gtk_window_get_screen(window);
   if (GDK_IS_X11_SCREEN(screen)) {
@@ -52,7 +65,12 @@ static void my_application_activate(GApplication* application) {
     gtk_window_set_title(window, "kotoba_companion");
   }
 
-  gtk_window_set_default_size(window, 1280, 720);
+  if (phone_width > 0) {
+    gtk_window_set_default_size(window, phone_width, phone_height);
+    gtk_window_set_resizable(window, FALSE);
+  } else {
+    gtk_window_set_default_size(window, 1280, 720);
+  }
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(
@@ -64,6 +82,9 @@ static void my_application_activate(GApplication* application) {
   // for transparent.
   gdk_rgba_parse(&background_color, "#000000");
   fl_view_set_background_color(view, &background_color);
+  if (phone_width > 0) {
+    gtk_widget_set_size_request(GTK_WIDGET(view), phone_width, phone_height);
+  }
   gtk_widget_show(GTK_WIDGET(view));
   gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
 

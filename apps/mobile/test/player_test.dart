@@ -203,6 +203,29 @@ void main() {
     ); // at a chapter start: goes to the previous one
   });
 
+  testWidgets('speed and sleep stay on screen and show what is set', (
+    tester,
+  ) async {
+    final c = await makeController(FakeBackend());
+    await openScreen(tester, c);
+    expect(find.byKey(const Key('speed')), findsOneWidget);
+    expect(find.byKey(const Key('sleep')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('speed')),
+        matching: find.text('1.0×'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('sleep')),
+        matching: find.text('Sleep'),
+      ),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('speed is chosen from steps and persisted per book', (
     tester,
   ) async {
