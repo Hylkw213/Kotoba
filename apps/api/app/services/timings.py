@@ -18,6 +18,7 @@ word covering that source token, with `s = min(...)`, `e = max(...)`.
 from __future__ import annotations
 
 import logging
+import math
 import re
 from typing import Any, Literal
 
@@ -109,6 +110,33 @@ def interpolate_words(chunk_text: str, duration_s: float) -> list[dict[str, Any]
     return words
 
 
+def sanitize_word_times(words: list[dict[str, Any]], duration_s: float) -> list[dict[str, Any]]:
+    """Repairs engine word times in place so the read-along highlight can't
+    jump around: every time inside `[0, duration_s]` (a time that isn't a
+    number becomes the previous word's end), each word's end no earlier
+    than its start, and starts that never go backwards. The words are in
+    text order already; their times now are too. Returns `words`."""
+    limit = duration_s if duration_s and duration_s > 0 and math.isfinite(duration_s) else None
+
+    def clamp(t: Any, fallback: float) -> float:
+        try:
+            t = float(t)
+        except (TypeError, ValueError):
+            return fallback
+        if not math.isfinite(t):
+            return fallback
+        t = max(t, 0.0)
+        return min(t, limit) if limit is not None else t
+
+    prev_s = prev_e = 0.0
+    for w in words:
+        s = max(clamp(w.get("s"), prev_e), prev_s)
+        e = max(clamp(w.get("e"), s), s)
+        w["s"], w["e"] = s, e
+        prev_s, prev_e = s, e
+    return words
+
+
 def compute_words(
     *,
     chunk_text: str,
@@ -135,4 +163,5 @@ def compute_words(
         )
         return interpolate_words(chunk_text, duration_s), "interpolated"
     mapped = map_words_to_source(engine_words, chunk_text, chunk_normalized_text, language)
+    sanitize_word_times(mapped, duration_s)
     return mapped, "aligned" if engine_timing_source == "aligned" else "native"

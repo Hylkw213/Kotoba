@@ -10,6 +10,8 @@ import logging
 
 from fastapi import FastAPI, Request
 
+from app.services import shutdown
+
 logger = logging.getLogger(__name__)
 
 
@@ -23,6 +25,23 @@ def track_background_task(app: FastAPI, coro) -> None:
     tasks: set = app.state.background_tasks
     tasks.add(task)
     task.add_done_callback(tasks.discard)
+    task.add_done_callback(_log_task_failure)
+
+
+def _log_task_failure(task: asyncio.Task) -> None:
+    """Retrieves a finished background task's exception, so asyncio doesn't
+    print "Task exception was never retrieved" for it. While the api shuts
+    down, a task cut off mid-way (an extraction whose Manager process just
+    stopped) fails as a matter of course: that's only worth a debug line."""
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is None:
+        return
+    if shutdown.is_shutting_down():
+        logger.debug("background task %s ended during shutdown: %r", task.get_name(), exc)
+    else:
+        logger.error("background task %s failed", task.get_name(), exc_info=exc)
 
 
 def track_background(request: Request, coro) -> None:

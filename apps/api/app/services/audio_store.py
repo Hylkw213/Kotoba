@@ -52,8 +52,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import binascii
 import copy
 import datetime
+import errno
 import io
 import json
 import logging
@@ -96,6 +98,29 @@ def current_opus_bitrate() -> str:
 
 FileStatus = Literal["ready", "pending"]
 ChunkAudioStatus = Literal["pending", "synthesizing", "ready", "failed", "degraded"]
+
+
+class AudioDecodeError(RuntimeError):
+    """The engine's audio couldn't be read (bad base64, or ffmpeg can't
+    decode the WAV). The engine's fault, not the part's: see
+    `_is_engine_side_exc` in `services/scheduler/job_runner.py`."""
+
+
+class AudioWriteError(OSError):
+    """Saving a part's audio failed: the disk is full, or the data folder
+    isn't writable. Not the part's fault, and every other part would fail
+    the same way, so the scheduler keeps it pending and backs off (see
+    `JobRunner.record_transient_failure`). `str()` is the message the user
+    sees."""
+
+    def __init__(self, exc: OSError) -> None:
+        if exc.errno in (errno.ENOSPC, errno.EDQUOT):
+            message = "Not enough disk space to save audio"
+        elif exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
+            message = "Can't save audio: Kotoba's data folder isn't writable"
+        else:
+            message = "Can't save audio"
+        super().__init__(exc.errno, f"{message} ({exc.strerror or exc})")
 
 
 class DocumentDeleted(Exception):
@@ -372,8 +397,14 @@ async def write(
     sidecar. Returns the `.opus` path.
 
     Raises `DocumentDeleted` if the document's base directory has been deleted."""
-    wav_bytes = base64.b64decode(synth.audio_wav_b64)
-    opus_bytes = await encode_wav_to_opus(wav_bytes)
+    try:
+        wav_bytes = base64.b64decode(synth.audio_wav_b64, validate=True)
+    except binascii.Error as exc:
+        raise AudioDecodeError(f"engine audio isn't valid base64: {exc}") from exc
+    try:
+        opus_bytes = await encode_wav_to_opus(wav_bytes)
+    except RuntimeError as exc:  # ffmpeg ran and couldn't read it
+        raise AudioDecodeError(str(exc)) from exc
 
     d = chunk_audio_dir(doc_id, engine_id, voice_id, speed)
     doc_dir = d.parents[3]  # <docs>/<doc_id>/audio/<engine_id>/...
@@ -389,7 +420,6 @@ async def write(
     if not doc_dir.exists():
         raise DocumentDeleted(f"document {doc_id!r} has been deleted")
 
-    d.mkdir(parents=True, exist_ok=True)
     opath = d / f"{chunk_id}.opus"
     jpath = d / f"{chunk_id}.json"
 
@@ -407,8 +437,21 @@ async def write(
     }
     tmp_opath = opath.with_suffix(".opus.tmp")
     tmp_jpath = jpath.with_suffix(".json.tmp")
-    tmp_opath.write_bytes(opus_bytes)
-    tmp_jpath.write_text(pack_sidecar(sidecar), encoding="utf-8")
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        tmp_opath.write_bytes(opus_bytes)
+        tmp_jpath.write_text(pack_sidecar(sidecar), encoding="utf-8")
+    except OSError as exc:
+        # Disk full or read-only: don't leave half-written temp files
+        # behind, and say what went wrong (`AudioWriteError`).
+        for tmp in (tmp_opath, tmp_jpath):
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+        if not doc_dir.exists():
+            raise DocumentDeleted(f"document {doc_id!r} has been deleted") from exc
+        raise AudioWriteError(exc) from exc
     # Drop the stale padded files of the previous `.opus` before swapping
     # in the new one (ensure_padded regenerates them lazily).
     _unlink_derived(opath)

@@ -51,6 +51,7 @@ import logging
 import posixpath
 import re
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import unquote
@@ -241,8 +242,11 @@ class EpubBook:
         try:
             with self._zf.open(info) as fh:
                 data = fh.read(budget + 1)
-        except (zipfile.BadZipFile, zipfile.LargeZipFile, OSError, EOFError, NotImplementedError, RuntimeError) as exc:
-            # RuntimeError: encrypted member (zip-level password).
+        except (
+            zipfile.BadZipFile, zipfile.LargeZipFile, OSError, EOFError, NotImplementedError, RuntimeError, zlib.error,
+        ) as exc:
+            # RuntimeError: encrypted member (zip-level password). zlib.error:
+            # a damaged deflate stream ("invalid distance too far back").
             if strict:
                 raise EpubError(f"This EPUB is damaged: can't read {name!r} ({exc})") from None
             _log.warning("corrupt zip entry %r in %s -- treating as empty (%s)", name, self.path, exc)

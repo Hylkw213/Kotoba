@@ -387,7 +387,7 @@ async def get_job(job_id: str, request: Request) -> Job:
     )
 
 
-@router.api_route("/api/exports/{job_id}/download", methods=["GET", "HEAD"])
+@router.get("/api/exports/{job_id}/download")
 async def download_export(job_id: str, request: Request) -> FileResponse:
     db = request.app.state.db
     cur = await db.execute("SELECT * FROM jobs WHERE id = ? AND kind = 'export'", (job_id,))
@@ -406,6 +406,13 @@ async def download_export(job_id: str, request: Request) -> FileResponse:
     ext = path.suffix
     media_type = "audio/mp4" if ext == ".m4b" else "audio/mpeg"
     return FileResponse(path, media_type=media_type, filename=f"{_safe_filename(title)}{ext}")
+
+
+# HEAD as its own route: one route with both methods gave the two the same
+# OpenAPI operation id.
+router.add_api_route(
+    "/api/exports/{job_id}/download", download_export, methods=["HEAD"], operation_id="download_export_head"
+)
 
 
 @router.get("/api/exports/{job_id}/timeline")
