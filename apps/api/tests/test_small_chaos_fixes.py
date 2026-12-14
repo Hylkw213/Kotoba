@@ -8,6 +8,8 @@ import logging
 import math
 import queue
 
+import pytest
+
 from app.services import background, extraction, shutdown, timings
 
 
@@ -94,3 +96,24 @@ def test_progress_drain_stops_when_the_manager_is_gone():
     q = queue.Queue()
     q.put(None)
     extraction._drain_progress(q, asyncio.new_event_loop(), lambda item: None)
+
+
+# -- voice ids in request bodies are checked like the audio query params --
+# (they become folder names under data/docs/<doc>/audio/)
+
+
+@pytest.mark.parametrize("voice", ["../../etc", "a/b", "..", "af..x", " af_heart", "a\\b"])
+@pytest.mark.parametrize("method,url,field", [
+    ("post", "/api/docs/some-doc/exports", {"format": "m4b", "engine_id": "kokoro"}),
+    ("patch", "/api/docs/some-doc/settings", {"engine_id": "kokoro"}),
+    ("put", "/api/settings", {"default_engine_id": "kokoro"}),
+])
+async def test_path_like_voice_ids_are_refused(client, voice, method, url, field):
+    key = "default_voice_id" if url == "/api/settings" else "voice_id"
+    r = await getattr(client, method)(url, json={**field, key: voice})
+    assert r.status_code == 422, r.text
+
+
+async def test_ordinary_voice_ids_still_pass(client):
+    r = await client.put("/api/settings", json={"default_engine_id": "kokoro", "default_voice_id": "af_blend_1a2b3c4d"})
+    assert r.status_code == 200, r.text

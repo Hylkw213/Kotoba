@@ -30,7 +30,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
-from app.models import Job
+from app.models import Job, VoiceId
 from app.routers.documents import _fetch_doc_row
 from app.services import audio_retention, export
 
@@ -60,7 +60,7 @@ def _safe_filename(title: str) -> str:
 class ExportRequest(BaseModel):
     format: Literal["m4b", "mp3"]
     engine_id: str | None = None
-    voice_id: str | None = None
+    voice_id: VoiceId | None = None
     #: Deprecated — exports are now always produced at the engine's native
     #: 1.0x speed (cheaper, lossless; every audiobook player has its own
     #: speed control). Kept only so old web clients that still send this
