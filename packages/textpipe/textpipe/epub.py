@@ -260,6 +260,19 @@ def _is_noteref(el) -> bool:
     return False
 
 
+def _is_back_link(el) -> bool:
+    """Project Gutenberg gives each enlarged illustration its own page,
+    ending in a link back to the text: ``<a href="...#fig1"
+    title="back">back</a>``. Only a link that is all the text its parent
+    has, so the word in a sentence stays."""
+    if _tagname(el) != "a" or not _has_note_href(el):
+        return False
+    if (el.get("title", "") or "").strip().lower() != "back" or _el_text(el).lower() != "back":
+        return False
+    parent = el.getparent()
+    return parent is None or _el_text(parent).lower() == "back"
+
+
 _SPACE_BEFORE_PUNCT_RE = re.compile(r"\s+([.,;:!?)\]\u201d\u2019])")
 
 
@@ -267,7 +280,10 @@ def _flatten_text(el) -> str:
     """Flatten an element's full descendant text content into one string,
     turning ``<br>`` into a space (per spec) and ignoring ``<img alt>``
     (attributes are never read here, only ``.text``/``.tail``). Inline
-    footnote reference markers (see ``_is_noteref``) are dropped."""
+    footnote reference markers (see ``_is_noteref``) and illustration
+    pages' "back" links (see ``_is_back_link``) are dropped."""
+    if _is_back_link(el):
+        return ""
     parts: list[str] = []
     dropped = False
 
@@ -279,7 +295,7 @@ def _flatten_text(el) -> str:
             tag = _tagname(child)
             if tag == "br":
                 parts.append(" ")
-            elif _is_noteref(child):
+            elif _is_noteref(child) or _is_back_link(child):
                 dropped = True
             else:
                 walk(child)

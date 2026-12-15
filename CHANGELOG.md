@@ -20,7 +20,13 @@ version is also its GitHub release notes (`scripts/release.sh`).
   odd word times.
 - **A cancelled or failed export no longer leaves parts "being made"**:
   before, the book's progress kept counting them as in progress until you
-  generated the book again.
+  generated the book again. The same goes for a book you deleted and
+  restored while it was being made.
+- **Big scanned PDFs need far less memory**: importing one could take 4 to
+  7 GB, and now takes 1 to 2 GB.
+- **No more "back" read aloud** after the pictures in Project Gutenberg
+  books. For a book you already added, use Re-extract text in its Library
+  menu.
 - **No more words split in two** at a sentence end: on some books a
   sentence could end inside a word, so "tipstaff" was read as "tips taff".
   For a book you already added, use Re-extract text in its Library menu.

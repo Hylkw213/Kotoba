@@ -307,6 +307,9 @@ class JobRunner:
             # Re-check if document was deleted while synthesize was running
             if doc_id in s._deleted_docs:
                 logger.debug("discarding synthesis result for deleted document %s", doc_id)
+                # The book may come back from the trash: without this its
+                # part would say `synthesizing` with nobody making it.
+                await self._requeue_cancelled(doc_id, chunk, engine_id, voice_id, speed)
                 return
             words, timing_source_out = timings.compute_words(
                 chunk_text=chunk["text"],
@@ -335,6 +338,7 @@ class JobRunner:
                 audio_store._remove_pair(
                     opath, audio_store.json_path(doc_id, engine_id, voice_id, speed, chunk_id)
                 )
+                await self._requeue_cancelled(doc_id, chunk, engine_id, voice_id, speed)
                 return
             duration_s = synth.duration_s
 
@@ -346,6 +350,7 @@ class JobRunner:
             # Re-check if document was deleted right before the final status update/publish
             if doc_id in s._deleted_docs:
                 logger.debug("discarding status update and publish for deleted document %s", doc_id)
+                await self._requeue_cancelled(doc_id, chunk, engine_id, voice_id, speed)
                 return
             await audio_store.set_status(
                 s.db, doc_id, chunk_id, engine_id, voice_id, speed, final_status,
@@ -402,6 +407,7 @@ class JobRunner:
         except audio_store.DocumentDeleted:
             # Document was deleted while this job was in-flight; discard the result
             logger.debug("synthesis result discarded for deleted document %s", doc_id)
+            await self._requeue_cancelled(doc_id, chunk, engine_id, voice_id, speed)
         except httpx.HTTPStatusError as exc:
             # `EngineManager.synthesize` already retries 503s, connection
             # errors and 5xx, so a 4xx here means the *input* is the problem
@@ -443,7 +449,7 @@ class JobRunner:
         self, doc_id: str, chunk: dict[str, Any], engine_id: str, voice_id: str, speed: float
     ) -> None:
         """A job cancelled because its engine instance was deliberately
-        removed (scale-down): put the chunk back to `pending` WITHOUT
+        removed (scale-down), or dropped because its book went to the trash: put the chunk back to `pending` WITHOUT
         touching its attempt counter, so another instance simply redoes it.
 
         Unless its audio made it to disk anyway: `audio_store.write` runs in

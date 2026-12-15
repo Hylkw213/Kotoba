@@ -1711,10 +1711,8 @@ def extract_document(
         page_count = len(pdf)
         indices = pages if pages is not None else list(range(page_count))
         datas: list[_PageData] = []
-        handles = {}
         for pi in indices:
             page = pdf[pi]
-            handles[pi] = page
             pd = _PageData(pi, 0.0, 0.0, [])
             pd.lines, pd.native_chars, obj_chars = _page_lines(page, pd)
             _page_objects(page, pd, obj_chars, pd.native_chars)
@@ -1735,6 +1733,9 @@ def extract_document(
                     pd.images, pd.figures, pd.tables = [], [], []
                 except Exception:
                     pass  # tesseract missing -> keep (empty) native layer; ocr.py may retry
+            # pdfium keeps a page's decoded images for as long as the page
+            # is open: a few hundred open scans took 4.5 to 6.8 GB
+            page.close()
             datas.append(pd)
 
         # document statistics
@@ -1766,7 +1767,9 @@ def extract_document(
 
         raw_pages: list[Page] = []
         for pd in datas:
-            boxes = _boxes_for_page(pd, handles[pd.index], attach_images=True)
+            page = pdf[pd.index]
+            boxes = _boxes_for_page(pd, page, attach_images=True)
+            page.close()
             raw_pages.append(Page(page_number=pd.index, width=pd.width, height=pd.height, boxes=boxes, full_ocred=pd.ocred))
 
         metadata = _metadata(pdf)

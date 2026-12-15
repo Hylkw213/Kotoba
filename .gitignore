@@ -34,3 +34,7 @@ skills-lock.json
 # Maintainer-only notes (private machines, old handoff log): kept locally, not published
 CLAUDE.local.md
 PROGRESS.md
+
+# chaos test caches (hypothesis / schemathesis example databases)
+.hypothesis/
+.schemathesis/

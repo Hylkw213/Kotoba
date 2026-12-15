@@ -73,6 +73,7 @@ from app.services.engines import EngineManager
 from app.services.events import EventBus
 from app.services.progress import ProgressTracker
 from app.services.scheduler import GUARD_MAX_S_PER_CHAR, GUARD_MIN_S_PER_CHAR, _duration_guard_degraded
+from app.services.scheduler.job_runner import _landed_from_disk
 
 logger = logging.getLogger(__name__)
 
@@ -762,6 +763,10 @@ async def _synthesize_at_native_speed(
     speed: float = 1.0,
 ) -> None:
     chunk_id = chunk["id"]
+    # The list of missing parts was made when the export started; the
+    # generation queue may have made this one since.
+    if audio_store.status(chunk, doc_id, engine_id, voice_id, speed) == "ready":
+        return
     before = await audio_store.get_chunk_audio(db, doc_id, chunk_id, engine_id, voice_id, speed)
     finished = False
     try:
@@ -800,21 +805,32 @@ async def _synthesize_at_native_speed(
             # disk full, ...): take back the `synthesizing` mark, or the
             # book's progress counts a part as being made that nobody is
             # making. A part that had failed before keeps that failure.
-            await asyncio.shield(_unmark_synthesizing(db, doc_id, chunk_id, engine_id, voice_id, speed, before))
+            await asyncio.shield(_unmark_synthesizing(db, doc_id, chunk, engine_id, voice_id, speed, before))
 
 
 async def _unmark_synthesizing(
     db: aiosqlite.Connection,
     doc_id: str,
-    chunk_id: str,
+    chunk: dict[str, Any],
     engine_id: str,
     voice_id: str,
     speed: float,
     before: aiosqlite.Row | None,
 ) -> None:
+    chunk_id = chunk["id"]
     try:
         row = await audio_store.get_chunk_audio(db, doc_id, chunk_id, engine_id, voice_id, speed)
         if row is None or row["status"] != "synthesizing":
+            return
+        # Its audio can be there anyway: the write runs in a thread a cancel
+        # doesn't stop, and the queue may have made the part meanwhile. The
+        # queue never redoes a part with audio, so it must not say `pending`.
+        landed = _landed_from_disk(chunk, doc_id, engine_id, voice_id, speed)
+        if landed is not None:
+            await audio_store.set_status(
+                db, doc_id, chunk_id, engine_id, voice_id, speed, landed["status"],
+                duration_s=landed["duration_s"], timing_source=landed["timing_source"], path=landed["path"],
+            )
             return
         if before is not None and before["status"] == "synthesizing":
             return  # someone else (the scheduler) was already making it

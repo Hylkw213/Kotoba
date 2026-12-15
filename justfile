@@ -56,6 +56,50 @@ test:
         (cd apps/web && npm run test)
     fi
 
+# Chaos tests (docs/chaos-testing-plan.md, findings in
+# docs/chaos-findings-2026-12-14.md), left out of `just test`: the api
+# (engine faults, races, a dead extraction worker), textpipe fuzzing, the
+# phone's downloader and the desktop's phone dialer. `just chaos 50` runs
+# more seeds; `CHAOS_SEED=17 just chaos 1` replays one. Known findings are
+# reported but don't fail the run unless CHAOS_STRICT=1.
+chaos seeds="20":
+    #!/usr/bin/env bash
+    set -uo pipefail
+    status=0
+    (cd apps/api && CHAOS_SEEDS={{seeds}} uv run pytest -m chaos -n auto -p no:randomly tests/chaos) || status=1
+    (cd packages/textpipe && CHAOS_FILES={{seeds}} uv run --python 3.12 pytest -m chaos -n auto -p no:randomly tests/chaos) || status=1
+    (cd apps/desktop && CHAOS_SEEDS={{seeds}} node --test test-chaos/*.test.js) || status=1
+    if command -v flutter >/dev/null; then
+        (cd apps/mobile && CHAOS_SEEDS={{seeds}} flutter test test_chaos) || status=1
+    else
+        echo "skip: flutter not on PATH (phone downloader chaos)"
+    fi
+    exit $status
+
+# Chaos level 3: kill/pause/starve the real api and engine processes, then
+# check everything recovered (scripts/chaos/kill_loop.py).
+chaos-kill rounds="30" seed="1":
+    cd apps/api && uv run python ../../scripts/chaos/kill_loop.py --rounds {{rounds}} --seed {{seed}}
+
+# The same kill loop against the real Kokoro engine (CPU, one instance),
+# run from the desktop app's Python runtime and models (start the desktop
+# app once first). Slower: each engine restart reloads the model.
+chaos-kill-real rounds="30" seed="1":
+    cd apps/api && uv run python ../../scripts/chaos/kill_loop.py --real-engine --rounds {{rounds}} --seed {{seed}} --settle-timeout 1500
+
+# Chaos level 1: schemathesis against every api endpoint of a throwaway
+# api instance (scripts/chaos/api-fuzz.sh).
+chaos-api-fuzz examples="40":
+    scripts/chaos/api-fuzz.sh {{examples}}
+
+# Real books: download a corpus of public-domain EPUBs and PDFs (Project
+# Gutenberg in 14 languages, scanned Internet Archive books, arXiv papers)
+# into ~/.cache/kotoba-corpus, politely and only what's missing, then run
+# every one through textpipe with checks (scripts/chaos/corpus_run.py).
+chaos-corpus jobs="2":
+    uv run --python 3.12 --no-project python -I scripts/chaos/fetch_corpus.py
+    cd packages/textpipe && uv run --python 3.12 python ../../scripts/chaos/corpus_run.py --jobs {{jobs}}
+
 # Pre-pull model weights into ./models/hf.
 models:
     ./scripts/download-models.sh

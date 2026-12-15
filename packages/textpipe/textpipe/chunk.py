@@ -105,7 +105,7 @@ def _word_cut(text: str, target: float, start: int = 0) -> int:
         spaces = [c for m in _SPACE_RE.finditer(text, start) if 0 < (c := m.end() - start) < n]
     if not spaces:
         return max(1, min(int(target), n - 1))
-    cut = min(spaces, key=lambda c: abs(c - target))
+    cut = nearest = min(spaces, key=lambda c: abs(c - target))
     while True:
         # `text[start:start + cut].rstrip()`, then its last word, without
         # copying the piece on every step back.
@@ -115,7 +115,11 @@ def _word_cut(text: str, target: float, start: int = 0) -> int:
         k = text.rfind(" ", start, e)
         j = k - start if k != -1 else -1
         if j <= 0:
-            break
+            # Back at the first word. If that's a function word too, the
+            # whole piece is nothing but them: no cut is better than another,
+            # so keep the even one rather than a one-word piece.
+            first = text[start:e].lower().strip("\"'()[] ")
+            return nearest if first in _FUNCTION_WORDS else cut
         last = text[k + 1 : e].lower().strip("\"'()[]")
         if last not in _FUNCTION_WORDS:
             break
