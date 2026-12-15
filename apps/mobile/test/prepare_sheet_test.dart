@@ -324,13 +324,20 @@ void main() {
       expect(api.voiceSet, [('a', 'kitten', 'nl_bram')]);
     });
 
+    /// Taps Emma's play button and waits (real time: the sample is written
+    /// to a real file) until it plays, not a fixed while: a slow CI machine
+    /// took longer than the 200 ms this used to give it.
+    Future<void> playSample(WidgetTester t) => t.runAsync(() async {
+      await t.tap(find.byKey(const Key('prepare-play-bf_emma')));
+      for (var i = 0; i < 100 && !sample.playing; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+    });
+
     testWidgets('plays a voice sample from the computer', (t) async {
       final (_, api) = await open(t, [book('a', title: 'Alpha')]);
       await selectAndPrepare(t, ['Alpha']);
-      await t.runAsync(() async {
-        await t.tap(find.byKey(const Key('prepare-play-bf_emma')));
-        await Future<void>.delayed(const Duration(milliseconds: 200));
-      });
+      await playSample(t);
       await t.pump();
       expect(api.samples, ['kokoro/bf_emma']);
       expect(sample.playing, isTrue);
@@ -346,10 +353,7 @@ void main() {
       await t.pump();
       expect(sample.playing, isFalse);
       // Played again: no second fetch.
-      await t.runAsync(() async {
-        await t.tap(find.byKey(const Key('prepare-play-bf_emma')));
-        await Future<void>.delayed(const Duration(milliseconds: 200));
-      });
+      await playSample(t);
       await t.pump();
       expect(sample.playing, isTrue);
       expect(api.samples, ['kokoro/bf_emma']);
