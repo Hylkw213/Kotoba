@@ -174,7 +174,7 @@ running the requests one at a time".
   `data/chaos/<timestamp>/`.
 - Every bug found becomes an ordinary, deterministic regression test in the
   normal suite, then gets fixed in its own PR.
-- Optional: a nightly `just remote chaos 60` on `arch-server` for long runs
+- Optional: a nightly `just remote chaos 60` on a GPU machine for long runs
   and the real ROCm engines (that's where the Zonos GPU hangs lived).
 
 ## Order of work
