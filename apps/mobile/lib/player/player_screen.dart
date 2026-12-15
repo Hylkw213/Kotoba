@@ -70,7 +70,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// The read-along text is shown (when the book has any) instead of the cover.
   bool _showText = true;
 
-  /// Skipping, seeking and chapters are unfolded while reading along.
+  /// The folded controls (seek bar, chapters, sleep, bookmark) are unfolded
+  /// while reading along.
   bool _moreControls = false;
 
   void _onTextScrolled(bool scrolled) {
@@ -688,9 +689,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
-  /// Reading along needs no skipping (tapping a sentence goes there), so
-  /// with the text on screen the controls fold to one row: what is set, play
-  /// and an arrow for the rest. Without text everything is always there.
+  /// With the text on screen the controls fold to one row: speed, skip
+  /// back, play, skip forward and an arrow for the rest (seek bar, chapters,
+  /// sleep, bookmark). Without text everything is always there.
   List<Widget> _controls(BuildContext context, ColorScheme cs) {
     final text = c.readAlong;
     return [
@@ -731,25 +732,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
         child: Row(
           children: [
             Expanded(child: _speedAction(context)),
-            Expanded(child: _sleepAction(context)),
+            Expanded(child: Center(child: _skipBackButton())),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4),
               child: _playButton(cs),
             ),
-            Expanded(
-              child: Deps.maybeOf(context)?.player?.bookmarks != null
-                  ? BookmarkButton(controller: c)
-                  : const SizedBox.shrink(),
-            ),
-            Expanded(
-              child: PlayerAction(
-                key: const Key('more-controls'),
-                icon: const Icon(Icons.keyboard_arrow_up_rounded),
-                label: 'Skip',
-                semanticsLabel: 'Show skip and chapter controls',
-                onPressed: () => setState(() => _moreControls = true),
-              ),
-            ),
+            Expanded(child: Center(child: _skipForwardButton())),
+            Expanded(child: Center(child: _foldButton(cs, more: true))),
           ],
         ),
       ),
@@ -789,10 +778,65 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   key: const Key('remaining'),
                   style: style,
                 ),
+                // Sleep is folded away: a running timer still shows.
+                if (c.sleep.active) ...[
+                  const SizedBox(width: 12),
+                  Icon(
+                    Icons.bedtime_rounded,
+                    key: const Key('sleep-running'),
+                    size: 14,
+                    color: cs.onSurface,
+                    semanticLabel: sleepSemantics(
+                      active: true,
+                      remaining: c.sleepRemaining,
+                    ),
+                  ),
+                  if (c.sleepRemaining != null) ...[
+                    const SizedBox(width: 4),
+                    ExcludeSemantics(
+                      child: Text(
+                        formatHms(c.sleepRemaining!.inMilliseconds),
+                        style: style?.copyWith(color: cs.onSurface),
+                      ),
+                    ),
+                  ],
+                ],
               ],
             ),
     );
   }
+
+  Widget _skipBackButton() => IconButton(
+    key: const Key('skip-back'),
+    tooltip: 'Back ${c.skipBack.inSeconds} seconds',
+    iconSize: 28,
+    style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
+    icon: SkipIcon(seconds: c.skipBack.inSeconds, forward: false),
+    onPressed: c.rewind,
+  );
+
+  Widget _skipForwardButton() => IconButton(
+    key: const Key('skip-fwd'),
+    tooltip: 'Forward ${c.skipForward.inSeconds} seconds',
+    iconSize: 28,
+    style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
+    icon: SkipIcon(seconds: c.skipForward.inSeconds, forward: true),
+    onPressed: c.forward,
+  );
+
+  /// Unfolds ([more]) or folds the rest of the controls. No label: it is
+  /// not about any one of them.
+  Widget _foldButton(ColorScheme cs, {required bool more}) => IconButton(
+    key: Key(more ? 'more-controls' : 'fewer-controls'),
+    tooltip: more ? 'More controls' : 'Fewer controls',
+    color: cs.onSurfaceVariant,
+    icon: Icon(
+      more
+          ? Icons.keyboard_arrow_up_rounded
+          : Icons.keyboard_arrow_down_rounded,
+    ),
+    onPressed: () => setState(() => _moreControls = more),
+  );
 
   Widget _playButton(ColorScheme cs) {
     final busy = c.loading && c.error == null;
@@ -868,25 +912,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
             icon: const Icon(Icons.skip_previous_rounded),
             onPressed: c.hasChapters ? c.previousChapter : null,
           ),
-          IconButton(
-            key: const Key('skip-back'),
-            tooltip: 'Back ${c.skipBack.inSeconds} seconds',
-            iconSize: 28,
-            style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
-            icon: SkipIcon(seconds: c.skipBack.inSeconds, forward: false),
-            onPressed: c.rewind,
-          ),
+          _skipBackButton(),
           gap,
           _playButton(cs),
           gap,
-          IconButton(
-            key: const Key('skip-fwd'),
-            tooltip: 'Forward ${c.skipForward.inSeconds} seconds',
-            iconSize: 28,
-            style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
-            icon: SkipIcon(seconds: c.skipForward.inSeconds, forward: true),
-            onPressed: c.forward,
-          ),
+          _skipForwardButton(),
           IconButton(
             key: const Key('next-chapter'),
             tooltip: 'Next chapter',
@@ -917,16 +947,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             Expanded(child: _sleepAction(context)),
             if (Deps.maybeOf(context)?.player?.bookmarks != null)
               Expanded(child: BookmarkButton(controller: c)),
-            if (foldable)
-              Expanded(
-                child: PlayerAction(
-                  key: const Key('fewer-controls'),
-                  icon: const Icon(Icons.keyboard_arrow_down_rounded),
-                  label: 'Less',
-                  semanticsLabel: 'Hide skip and chapter controls',
-                  onPressed: () => setState(() => _moreControls = false),
-                ),
-              ),
+            if (foldable) _foldButton(cs, more: false),
           ],
         ),
       ),

@@ -169,26 +169,31 @@ void main() {
     await c.pause();
   });
 
-  testWidgets('reading along: skipping is folded away until asked for', (
+  testWidgets('reading along: the extra controls are folded until asked for', (
     tester,
   ) async {
-    const skipping = ['seek', 'skip-back', 'skip-fwd', 'next-chapter'];
+    const extra = ['seek', 'sleep', 'prev-chapter', 'next-chapter'];
     final (c, b) = await open(tester);
     b.emitPosition(20000);
     await tester.pump();
     await tester.pump();
-    for (final k in skipping) {
+    for (final k in extra) {
       expect(find.byKey(Key(k)), findsNothing, reason: k);
     }
-    // What is set, and play, stay in view.
-    for (final k in ['speed', 'sleep', 'play-pause', 'reading-progress']) {
+    for (final k in [
+      'speed',
+      'skip-back',
+      'play-pause',
+      'skip-fwd',
+      'reading-progress',
+    ]) {
       expect(find.byKey(Key(k)), findsOneWidget, reason: k);
     }
     final folded = tester.getSize(find.byType(ReadAlongView)).height;
     await tester.tap(find.byKey(const Key('more-controls')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    for (final k in skipping) {
+    for (final k in extra) {
       expect(find.byKey(Key(k)), findsOneWidget, reason: k);
     }
     expect(
@@ -202,8 +207,14 @@ void main() {
     await tester.tap(find.byKey(const Key('fewer-controls')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.byKey(const Key('skip-back')), findsNothing);
+    expect(find.byKey(const Key('sleep')), findsNothing);
+    // A running sleep timer still shows with its button folded away.
+    expect(find.byKey(const Key('sleep-running')), findsNothing);
+    c.setSleepAfter(const Duration(minutes: 10));
+    await tester.pump();
+    expect(find.byKey(const Key('sleep-running')), findsOneWidget);
     expect(tester.takeException(), isNull);
+    c.cancelSleep();
   });
 
   testWidgets('a book without its text has every control', (tester) async {
