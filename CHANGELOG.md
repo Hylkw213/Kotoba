@@ -23,7 +23,7 @@ version is also its GitHub release notes (`scripts/release.sh`).
   generated the book again. The same goes for a book you deleted and
   restored while it was being made.
 - **Big scanned PDFs need far less memory**: importing one could take 4 to
-  7 GB, and now stays under 1.5 GB.
+  7 GB, and now takes 1 to 2 GB.
 - **No more "back" read aloud** after the pictures in Project Gutenberg
   books. For a book you already added, use Re-extract text in its Library
   menu.

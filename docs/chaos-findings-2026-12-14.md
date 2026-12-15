@@ -44,6 +44,10 @@ changed. The tests that pinned them are now ordinary regression tests
 `packages/textpipe/tests/test_chaos_findings.py`). Pin a new finding there
 as `xfail(strict=True)` until its fix lands.
 
+The 52 corpus books that had F-12, F-13 or F-14 were imported again with
+the fixes: no word cut in two, no repeated "back", and no book over 2.3 GB
+(the scanned PDFs 1.2 to 1.7 GB).
+
 ---
 
 ## F-1: engine-side failures other than connect errors fail parts for good
