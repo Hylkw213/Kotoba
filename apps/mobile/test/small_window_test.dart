@@ -20,12 +20,25 @@ const _channel = MethodChannel('app.kotoba.companion/small_window');
 /// One long paragraph, so following it needs scrolling inside the chunk.
 final _long = List.generate(40, (i) => 'This is sentence number $i.').join(' ');
 
+/// A long book: [_parts] paragraphs of uneven length, 10 s each.
+const _parts = 700;
+
 class _Text implements TextSource {
-  _Text({this.fail = false});
+  _Text({this.fail = false, this.long = false});
   final bool fail;
+  final bool long;
   @override
   Future<List<TextChunk>> loadChunks() async => fail
       ? throw TextUnavailable()
+      : long
+      ? [
+          for (var i = 0; i < _parts; i++)
+            TextChunk(
+              id: 'c$i',
+              index: i,
+              text: 'Part $i. ${'And so it went on and on. ' * (1 + i % 7)}',
+            ),
+        ]
       : [TextChunk(id: 'c1', index: 0, text: _long)];
   @override
   Future<List<ChunkWord>?> loadWords(String chunkId) async => null;
@@ -52,6 +65,7 @@ void main() {
   Future<(PlayerController, FakeBackend)> open(
     WidgetTester tester, {
     bool fail = false,
+    bool long = false,
   }) async {
     sent = [];
     final messenger = tester.binding.defaultBinaryMessenger;
@@ -61,7 +75,8 @@ void main() {
     });
     addTearDown(() => messenger.setMockMethodCallHandler(_channel, null));
     SharedPreferences.setMockInitialValues({});
-    final b = FakeBackend()..duration = const Duration(seconds: 40);
+    final b = FakeBackend()
+      ..duration = Duration(seconds: long ? _parts * 10 : 40);
     final c = PlayerController(
       download: Download(
         exportId: 'e1',
@@ -75,14 +90,25 @@ void main() {
       ),
       backend: b,
       store: PlayerStore(await SharedPreferences.getInstance()),
-      timeline: const Timeline(
-        exportId: 'e1',
-        docId: 'd1',
-        durationMs: 40000,
-        chapters: [],
-        segments: [TimelineSegment('c1', 's1', 0, 40000)],
-      ),
-      textSource: _Text(fail: fail),
+      timeline: long
+          ? Timeline(
+              exportId: 'e1',
+              docId: 'd1',
+              durationMs: _parts * 10000,
+              chapters: const [],
+              segments: [
+                for (var i = 0; i < _parts; i++)
+                  TimelineSegment('c$i', 's$i', i * 10000, i * 10000 + 9000),
+              ],
+            )
+          : const Timeline(
+              exportId: 'e1',
+              docId: 'd1',
+              durationMs: 40000,
+              chapters: [],
+              segments: [TimelineSegment('c1', 's1', 0, 40000)],
+            ),
+      textSource: _Text(fail: fail, long: long),
     );
     addTearDown(c.close);
     await c.init();
@@ -222,6 +248,54 @@ void main() {
     expect(find.byKey(const Key('skip-back')), findsOneWidget);
     expect(find.byKey(const Key('seek')), findsOneWidget);
     expect(find.byKey(const Key('fewer-controls')), findsNothing);
+  });
+
+  testWidgets('far into a long book the window opens on the spoken text', (
+    tester,
+  ) async {
+    // Each frame here is one the phone would draw anyway; the window must
+    // not need more of them (it used to search down from the top, frame by
+    // frame, showing wrong text for seconds).
+    final (c, b) = await open(tester, long: true);
+    b.emitPosition(600 * 10000 + 2000);
+    await c.play();
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.textContaining('Part 600.'), findsOneWidget); // big player
+    final small = find.byKey(const Key('small-player'));
+    Finder spoken(int part) => find.descendant(
+      of: small,
+      matching: find.textContaining('Part $part.'),
+    );
+    await fromAndroid(tester, 'onMode', true);
+    tester.view.physicalSize = const Size(600, 450);
+    await tester.pump();
+    await tester.pump();
+    final window = tester.getRect(small);
+    expect(spoken(600), findsOneWidget);
+    expect(window.contains(tester.getCenter(spoken(600))), isTrue);
+    // A jump far back while small (the notification's controls).
+    b.emitPosition(120 * 10000 + 2000);
+    await tester.pump();
+    await tester.pump();
+    expect(spoken(120), findsOneWidget);
+    expect(window.contains(tester.getCenter(spoken(120))), isTrue);
+    // Playing on, the next parts follow.
+    for (final part in [121, 122, 123]) {
+      b.emitPosition(part * 10000 + 2000);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(
+        window.contains(tester.getTopLeft(spoken(part)) + const Offset(1, 8)),
+        isTrue,
+        reason: 'part $part',
+      );
+    }
+    expect(tester.takeException(), isNull);
+    await fromAndroid(tester, 'onMode', false);
+    await c.pause();
   });
 
   testWidgets("Android's buttons on the window control the book", (

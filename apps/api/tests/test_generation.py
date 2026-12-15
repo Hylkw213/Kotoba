@@ -734,25 +734,27 @@ async def test_queued_doc_with_only_failed_parts_left_reads_failed_and_is_not_re
     db = client.app.state.db
     await _seed_doc(db, "stuck", n_chunks=3)
     await _seed_doc(db, "ok", n_chunks=3)
-    await client.post("/api/generation/queue", json={"doc_id": "stuck"})
-    await client.post("/api/generation/queue", json={"doc_id": "ok"})
+    # States before queueing: queued first, the live scheduler starts on the
+    # pending parts (no engine here) and puts them back to `pending` under us.
     await _mark_ready(db, "stuck", "chunk-00000")
     await _mark_ready(db, "stuck", "chunk-00001")
     await _fail(db, "stuck", "chunk-00002")
+    await client.post("/api/generation/queue", json={"doc_id": "stuck"})
+    await client.post("/api/generation/queue", json={"doc_id": "ok"})
 
     state = (await client.get("/api/generation")).json()
     by = {i["doc_id"]: i for i in state["items"]}
     assert by["stuck"]["state"] == "failed" and by["stuck"]["failed"] == 1
-    assert by["ok"]["state"] == "queued"
+    assert by["ok"]["state"] in ("queued", "generating")  # the scheduler may have picked it up
     assert state["remaining_total"] == 3  # only "ok"'s parts
     assert [i["position"] for i in state["items"]] == [0, 1]  # still in the queue table
 
     # one part still pending -> not failed yet
     await _seed_doc(db, "partial", n_chunks=3)
-    await client.post("/api/generation/queue", json={"doc_id": "partial"})
     await _fail(db, "partial", "chunk-00000")
+    await client.post("/api/generation/queue", json={"doc_id": "partial"})
     by = {i["doc_id"]: i for i in (await client.get("/api/generation")).json()["items"]}
-    assert by["partial"]["state"] == "queued"
+    assert by["partial"]["state"] in ("queued", "generating")
 
 
 async def test_stuck_book_is_not_claimed_and_does_not_block_the_next(client):
@@ -760,10 +762,12 @@ async def test_stuck_book_is_not_claimed_and_does_not_block_the_next(client):
     sched = client.app.state.scheduler
     await _seed_doc(db, "stuck", n_chunks=2)
     await _seed_doc(db, "next", n_chunks=2)
-    await client.post("/api/generation/queue", json={"doc_id": "stuck"})
-    await client.post("/api/generation/queue", json={"doc_id": "next"})
+    # States before queueing (see above): otherwise the live scheduler can put
+    # "stuck"'s parts back to `pending` and it gets claimed after all.
     await _mark_ready(db, "stuck", "chunk-00000")
     await _fail(db, "stuck", "chunk-00001")
+    await client.post("/api/generation/queue", json={"doc_id": "stuck"})
+    await client.post("/api/generation/queue", json={"doc_id": "next"})
 
     assert await sched._claim_next_document("kokoro", "kokoro#2") == "next"
 

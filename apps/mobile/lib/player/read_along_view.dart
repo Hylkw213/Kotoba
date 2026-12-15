@@ -44,7 +44,15 @@ class ReadAlongView extends StatefulWidget {
 }
 
 class _ReadAlongViewState extends State<ReadAlongView> {
-  final _scroll = ScrollController();
+  // The small window starts where the voice is, never where the big
+  // player's list was.
+  late final _scroll = ScrollController(keepScrollOffset: !widget.small);
+
+  /// Small window: the first entry its list holds. It starts at the spoken
+  /// paragraph, so that is always laid out and nothing has to be searched
+  /// for (a long way into a book, that search was seconds of wrong text:
+  /// each step waited for the next word to bring a frame).
+  int _base = -1;
   final _currentKey = GlobalKey();
   bool _follow = true;
   int _lastEntry = -1;
@@ -97,10 +105,13 @@ class _ReadAlongViewState extends State<ReadAlongView> {
   void _queueScroll(int entry, int total) {
     if (_scrollQueued) return;
     _scrollQueued = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _scrollQueued = false;
-      if (mounted && _follow) _scrollTo(entry, total, 0);
-    });
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        _scrollQueued = false;
+        if (mounted && _follow) _scrollTo(entry, total, 0);
+      })
+      // Nothing else may be drawing (the small window): ask for the frame.
+      ..scheduleFrame();
   }
 
   void _scrollTo(int entry, int total, int attempt) {
@@ -157,9 +168,11 @@ class _ReadAlongViewState extends State<ReadAlongView> {
     _builtMin = 1 << 30;
     _builtMax = -1;
     _scroll.jumpTo(target.clamp(0.0, pos.maxScrollExtent));
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _follow) _scrollTo(entry, total, attempt + 1);
-    });
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (mounted && _follow) _scrollTo(entry, total, attempt + 1);
+      })
+      ..scheduleFrame();
   }
 
   void _backToCurrent() {
@@ -230,10 +243,25 @@ class _ReadAlongViewState extends State<ReadAlongView> {
       final wi = wordWindow(cur.entry, idx.entries.length);
       m.prefetchWords([for (final i in wi) idx.entries[i].id]);
     }
+    if (widget.small &&
+        cur != null &&
+        (_base < 0 ||
+            cur.entry < _base ||
+            cur.entry > _base + 40 ||
+            (_lastEntry >= 0 && cur.entry > _lastEntry + 1))) {
+      // First build, a jump, or far down the list: start it over here.
+      _base = cur.entry;
+      _lastEntry = -1;
+      _line = null;
+      _lineEntry = -1;
+    }
+    final first = widget.small ? math.max(0, _base) : 0;
     if (_follow &&
         cur != null &&
         (cur.entry != _lastEntry || cur.sentence != _lastSentence)) {
-      if (cur.entry != _lastEntry) _queueScroll(cur.entry, idx.entries.length);
+      if (cur.entry != _lastEntry) {
+        _queueScroll(cur.entry - first, idx.entries.length - first);
+      }
       _lastEntry = cur.entry;
       _lastSentence = cur.sentence;
     }
@@ -290,7 +318,11 @@ class _ReadAlongViewState extends State<ReadAlongView> {
                 ).createShader(r),
                 child: LayoutBuilder(
                   builder: (context, box) => ListView.builder(
-                    key: const Key('read-along-list'),
+                    // A new list (scrolled to its top) each time the small
+                    // window's list starts over.
+                    key: widget.small
+                        ? ValueKey('read-along-small-$first')
+                        : const Key('read-along-list'),
                     controller: _scroll,
                     // Lines no wider than 680 (centred) on a tablet or in
                     // landscape; the whole width still scrolls.
@@ -301,15 +333,17 @@ class _ReadAlongViewState extends State<ReadAlongView> {
                       40,
                     ),
                     itemCount:
-                        idx.entries.length +
-                        (idx.trailingImages.isEmpty ? 0 : 1),
-                    itemBuilder: (context, i) {
+                        idx.entries.length -
+                        first +
+                        (idx.trailingImages.isEmpty || widget.small ? 0 : 1),
+                    itemBuilder: (context, item) {
+                      final i = first + item; // the entry
                       // Pictures after the last chunk of text.
                       if (i == idx.entries.length) {
                         return _images(context, idx.trailingImages);
                       }
-                      if (i < _builtMin) _builtMin = i;
-                      if (i > _builtMax) _builtMax = i;
+                      if (item < _builtMin) _builtMin = item;
+                      if (item > _builtMax) _builtMax = item;
                       final e = idx.entries[i];
                       final isCur = cur != null && cur.entry == i;
                       // The current-text key sits on the text alone, so
@@ -347,7 +381,11 @@ class _ReadAlongViewState extends State<ReadAlongView> {
                                 wordColor: cs.onSurfaceVariant,
                                 onTapSentence: (s) => _tap(i, s),
                                 onLine: widget.small && isCur
-                                    ? (r) => _onLine(i, idx.entries.length, r)
+                                    ? (r) => _onLine(
+                                        item,
+                                        idx.entries.length - first,
+                                        r,
+                                      )
                                     : null,
                               ),
                             ),
