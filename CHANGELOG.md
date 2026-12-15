@@ -5,6 +5,15 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **The text in a small window on the phone**: leave the app while a book
+  plays with its text open, and it shrinks to a small floating window (like
+  a video) where the text keeps following the voice. Tap it for play/pause.
+  Android's settings for Kotoba can turn it off
+  (Picture-in-picture).
+- **A calmer phone player while you read along**: with the text open, only
+  play, the two skip buttons and speed show under it, so more text fits.
+  The arrow next to them unfolds the seek bar, chapters, sleep timer and
+  bookmark. Books without text keep all the controls in view.
 - **Audio generation copes better with trouble that isn't the book's
   fault**: when the voice engine crashes mid-sentence, answers with
   garbage or with silence, or the disk is full, the parts it was working on
