@@ -106,6 +106,7 @@ import shutil
 import time
 import uuid
 from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 import threading
 from multiprocessing.managers import SyncManager
 from pathlib import Path, PurePosixPath
@@ -185,13 +186,52 @@ def get_pool() -> ProcessPoolExecutor:
     return _pool
 
 
+def _replace_broken_pool(broken: ProcessPoolExecutor) -> None:
+    """When one worker process dies (the OOM killer; pdfium is C++ and a bad
+    PDF can crash it), `concurrent.futures` marks the whole pool broken and
+    every later submit fails with `BrokenProcessPool`. Swap in a fresh pool.
+    Only if `broken` is still the current one: several extractions that ran
+    in the same broken pool all call this, and only the first replaces it.
+    Runs on the event loop with no `await`, so it can't interleave."""
+    global _pool
+    if _pool is not broken:
+        return
+    _log.warning("an extraction worker process died; starting a new process pool")
+    broken.shutdown(wait=False, cancel_futures=True)
+    _pool = ProcessPoolExecutor(max_workers=MAX_WORKERS, mp_context=multiprocessing.get_context("spawn"))
+
+
+async def run_in_pool(fn: Any, *args: Any) -> Any:
+    """`loop.run_in_executor(get_pool(), fn, *args)`, but if the pool is (or
+    breaks while running it) broken, replace it and try once more. The
+    second `BrokenProcessPool` propagates: then `fn` itself very likely
+    killed its worker."""
+    loop = asyncio.get_running_loop()
+    pool = get_pool()
+    try:
+        return await loop.run_in_executor(pool, fn, *args)
+    except BrokenProcessPool:
+        _replace_broken_pool(pool)
+    pool = get_pool()
+    try:
+        return await loop.run_in_executor(pool, fn, *args)
+    except BrokenProcessPool:
+        _replace_broken_pool(pool)  # so the next book gets a working pool
+        raise
+
+
 def get_manager() -> SyncManager:
-    """The shared Manager, started on first use. Blocks while the Manager
-    process spawns, so call it from an executor thread, not the loop."""
+    """The shared Manager, started on first use (and again if its process
+    died). Blocks while the Manager process spawns, so call it from an
+    executor thread, not the loop."""
     global _manager
     if _pool is None:
         raise RuntimeError("extraction process pool not initialized")
     with _manager_lock:
+        process = getattr(_manager, "_process", None)
+        if _manager is not None and process is not None and not process.is_alive():
+            _log.warning("the extraction progress Manager process died; starting a new one")
+            _manager = None
         if _manager is None:
             _manager = multiprocessing.get_context("spawn").Manager()
         return _manager
@@ -422,10 +462,18 @@ def _drain_progress(queue: Any, loop: asyncio.AbstractEventLoop, on_progress) ->
     Manager queue and hands each item to the event loop thread-safely.
     """
     while True:
-        item = queue.get()
+        try:
+            item = queue.get()
+        except (EOFError, OSError):
+            # The Manager process is gone (the api shutting down, or it was
+            # killed): no more progress will come.
+            return
         if item is None:
             return
-        loop.call_soon_threadsafe(on_progress, item)
+        try:
+            loop.call_soon_threadsafe(on_progress, item)
+        except RuntimeError:  # the loop closed under us (shutdown)
+            return
 
 
 async def run_extraction(
@@ -484,7 +532,6 @@ async def _run_extraction_admitted(
     await bus.publish(GLOBAL_TOPIC, "extract.progress", {"doc_id": doc_id, "stage": "starting", "pct": None})
 
     loop = asyncio.get_running_loop()
-    pool = get_pool()
     manager = await loop.run_in_executor(None, get_manager)
     progress_queue = manager.Queue()
 
@@ -517,18 +564,28 @@ async def _run_extraction_admitted(
     error: str | None = None
     result: dict[str, Any] | None = None
     try:
-        result = await loop.run_in_executor(
-            pool,
+        result = await run_in_pool(
             _run_pipeline_in_worker,
             str(source_file_path),
             opts_dict,
             str(doc_dir),
             progress_queue,
         )
+    except BrokenProcessPool:
+        # `run_in_pool` already tried it twice in a fresh pool.
+        error = (
+            f"Kotoba's text reader crashed on this file ({source_file_path.name}): "
+            "it may be damaged, or too big for this computer's memory"
+        )
     except Exception as exc:  # noqa: BLE001 - surface any worker failure to the doc
         error = _friendly_error(str(exc) or exc.__class__.__name__)
     finally:
-        progress_queue.put(None)
+        try:
+            progress_queue.put(None)
+        except (EOFError, OSError):
+            # The Manager is gone (shutdown, or it was killed); the drain
+            # thread notices that by itself.
+            pass
         await drain_future
 
     elapsed = time.perf_counter() - start
@@ -671,9 +728,7 @@ async def _run_extraction_admitted(
         # found" result -- so the frontend can flip the thumbnail in
         # without needing to poll or reload.
         try:
-            cover_ext = await loop.run_in_executor(
-                pool, _extract_cover_in_worker, str(source_file_path), str(doc_dir)
-            )
+            cover_ext = await run_in_pool(_extract_cover_in_worker, str(source_file_path), str(doc_dir))
             if cover_ext is not None:
                 cover_payload = {"doc_id": doc_id}
                 await bus.publish(f"doc:{doc_id}", "cover.ready", cover_payload)

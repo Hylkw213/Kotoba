@@ -199,6 +199,11 @@ _NOTE_MARKER_RE = re.compile(
     r"^[\[(]?\s*(?:\d{1,3}|[*\u2020\u2021\u00a7]+|[a-z]|[ivxlc]{1,4})\s*[\])]?$", re.IGNORECASE
 )
 _NOTE_HREF_HINT_RE = re.compile(r"note|fn|ref|cite|endn|footn", re.IGNORECASE)
+# A class that styles a marker as a note reference or a superscript (e.g.
+# HarperCollins' ``<a href="notes.xhtml#x1_41."><span class="ref">41</span>``,
+# where only the stylesheet raises it): "ref" / "note" / "fn" / "sup" as a
+# whole word or word part, so "noteref", "fn-ref" and "sup" match.
+_NOTE_CLASS_RE = re.compile(r"(?:^|[\s_-])(?:note\w*|\w*ref|fn\w*|sup\w*)(?:$|[\s_-])", re.IGNORECASE)
 
 
 def _el_text(el) -> str:
@@ -237,7 +242,13 @@ def _is_noteref(el) -> bool:
         inner_sup = any(_tagname(d) == "sup" for d in el.iter() if d is not el)
         href = el.get("href", "") or ""
         symbolic = not any(c.isalnum() for c in text)
-        return inner_sup or symbolic or bool(_NOTE_HREF_HINT_RE.search(href.split("#", 1)[-1]))
+        note_class = any(_NOTE_CLASS_RE.search(d.get("class", "") or "") for d in el.iter())
+        return (
+            inner_sup
+            or symbolic
+            or note_class
+            or bool(_NOTE_HREF_HINT_RE.search(href.split("#", 1)[-1]))
+        )
     # <sup>: needs a link, either inside it or around it
     if any(_tagname(d) == "a" and _has_note_href(d) for d in el.iter() if d is not el):
         return True

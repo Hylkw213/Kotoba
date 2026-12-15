@@ -203,6 +203,29 @@ void main() {
     ); // at a chapter start: goes to the previous one
   });
 
+  testWidgets('speed and sleep stay on screen and show what is set', (
+    tester,
+  ) async {
+    final c = await makeController(FakeBackend());
+    await openScreen(tester, c);
+    expect(find.byKey(const Key('speed')), findsOneWidget);
+    expect(find.byKey(const Key('sleep')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('speed')),
+        matching: find.text('1.0×'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('sleep')),
+        matching: find.text('Sleep'),
+      ),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('speed is chosen from steps and persisted per book', (
     tester,
   ) async {
@@ -704,6 +727,38 @@ void main() {
         fetchDoc: () async => doc('b233:s1', 0, '2030-01-01T00:00:00Z'),
       );
       expect(c.positionMs, 40000);
+    });
+
+    test('pushes every minute while playing, only when online', () async {
+      final b = FakeBackend()..duration = const Duration(seconds: 60);
+      FakeApi? api;
+      SharedPreferences.setMockInitialValues({});
+      final store = PlayerStore(await SharedPreferences.getInstance());
+      final c = PlayerController(
+        download: download,
+        backend: b,
+        store: store,
+        timeline: longTl,
+        syncer: PositionSyncer(store: store, api: () => api),
+        fetchDoc: () async => doc('b233:s1', 0, '2020-01-01T00:00:00Z'),
+        pushEvery: const Duration(milliseconds: 20),
+      );
+      addTearDown(c.close);
+      await c.init();
+      await c.play();
+      // Offline: the tick skips, nothing is queued.
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(store.pending(), isEmpty);
+      // Online: the tick pushes without a pause.
+      api = FakeApi();
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(api.puts, isNotEmpty);
+      // Paused: no more ticks.
+      await c.pause();
+      await pumpEventQueue();
+      final n = api.puts.length;
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(api.puts.length, n);
     });
 
     test('syncs only after the user plays', () async {

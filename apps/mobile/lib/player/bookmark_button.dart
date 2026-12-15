@@ -3,23 +3,25 @@ import 'package:flutter/material.dart';
 import '../app.dart';
 import '../widgets/bookmark_note_sheet.dart';
 import '../widgets/top_snack_bar.dart';
+import 'player_action.dart';
 import 'player_controller.dart';
 
-/// The player screen's "Bookmark" chip: saves a bookmark at the sentence being
+/// The player screen's "Bookmark" action: saves a bookmark at the sentence being
 /// played right away (offline too), then offers to add a note. Absent when the
 /// app has no bookmark store (tests).
-class BookmarkChip extends StatelessWidget {
-  const BookmarkChip({super.key, required this.controller});
+class BookmarkButton extends StatelessWidget {
+  const BookmarkButton({super.key, required this.controller});
   final PlayerController controller;
 
   @override
   Widget build(BuildContext context) {
     final repo = Deps.maybeOf(context)?.player?.bookmarks;
     if (repo == null) return const SizedBox.shrink();
-    return ActionChip(
+    return PlayerAction(
       key: const Key('bookmark'),
-      avatar: const Icon(Icons.bookmark_add_outlined, size: 18),
-      label: const Text('Bookmark'),
+      icon: const Icon(Icons.bookmark_add_outlined),
+      label: 'Bookmark',
+      semanticsLabel: 'Add a bookmark here',
       onPressed: () {
         final messenger = ScaffoldMessenger.of(context);
         messenger.hideCurrentSnackBar();

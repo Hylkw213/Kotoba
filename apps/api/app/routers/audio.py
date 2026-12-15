@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 import struct
 from collections import OrderedDict
 from pathlib import Path
@@ -28,6 +27,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from pydantic import BaseModel, Field
 
 from app.config import get_docs_dir
+from app.models import is_valid_voice_id
 from app.routers.documents import _fetch_doc_row, _skip_kinds, _with_skipped_sync
 from app.services import audio_retention, audio_store, chunk_pause, chunk_store, generation
 from app.services.background import track_acquire
@@ -36,10 +36,8 @@ from app.services.scheduler import TRANSIENT_ERROR_PREFIX
 
 # `e` (engine id) and `v` (voice id) end up as path segments under
 # data/docs/<doc>/audio/ (audio_store.chunk_audio_dir), so they are
-# validated once here: `e` must be a configured engine, `v` must look like
-# a real voice/blend id (kokoro: `af_heart`, `af_blend_1a2b3c4d`) and so can
-# never contain a path separator or "..".
-_VOICE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+-]{0,127}$")
+# validated once here: `e` must be a configured engine, `v` a valid voice
+# id (`models.is_valid_voice_id`).
 
 
 def valid_engine_opt(request: Request, e: str | None = Query(None)) -> str | None:
@@ -53,7 +51,7 @@ def valid_engine(request: Request, e: str = Query(...)) -> str:
 
 
 def valid_voice_opt(v: str | None = Query(None)) -> str | None:
-    if v is not None and (not _VOICE_ID_RE.match(v) or ".." in v):
+    if v is not None and not is_valid_voice_id(v):
         raise HTTPException(422, "invalid voice id")
     return v
 

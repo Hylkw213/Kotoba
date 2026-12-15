@@ -128,7 +128,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(t.getSize(play), const Size(72, 72));
+    expect(t.getSize(play), const Size(56, 56));
     b.gate.complete();
     await t.pump();
     await t.pump();

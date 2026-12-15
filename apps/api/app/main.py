@@ -23,6 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 
 from app.config import get_api_token, get_data_dir, get_db_path, get_docs_dir, load_engine_configs
+from app import openapi_errors
 from app.db import open_db
 from app.routers import audio, bookmarks, collections, documents, engines, events, exports, library, phone, settings, stats, storage
 from app.routers import generation as generation_router
@@ -350,6 +351,7 @@ app.include_router(collections.router)
 app.include_router(stats.router)
 app.include_router(generation_router.router)
 app.include_router(lifecycle.router)
+openapi_errors.install(app)
 
 
 if STATIC_DIR.exists():

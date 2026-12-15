@@ -167,7 +167,28 @@ def split_sentences(text: str) -> list[tuple[int, int]]:
     surrounding whitespace. Empty/whitespace-only input returns []."""
     if not text or not text.strip():
         return []
-    return _split_glued_ellipses(text, _split_backend(text))
+    return _split_glued_ellipses(text, _join_mid_word_cuts(text, _split_backend(text)))
+
+
+def _spaced_word_char(c: str) -> bool:
+    # Latin, Greek, Cyrillic, Armenian: scripts that put spaces between
+    # words. Thai, Chinese or Japanese can end a sentence between two
+    # letters, so a cut there stays.
+    return c.isalnum() and ord(c) < 0x0590
+
+
+def _join_mid_word_cuts(text: str, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """wtpsplit sometimes cuts inside a word ("tipstaff" -> "tips" | "taff",
+    found on a Gutenberg book). Chunks join sentences with a space, so the
+    engine then says two words. A cut with a letter or digit on both sides
+    and nothing between is no sentence end: join the two spans."""
+    out: list[tuple[int, int]] = []
+    for s, e in spans:
+        if out and out[-1][1] == s and _spaced_word_char(text[s - 1]) and _spaced_word_char(text[s]):
+            out[-1] = (out[-1][0], e)
+        else:
+            out.append((s, e))
+    return out
 
 
 def _split_backend(text: str) -> list[tuple[int, int]]:

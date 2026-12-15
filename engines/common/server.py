@@ -404,6 +404,12 @@ def create_app(backend: EngineBackend) -> FastAPI:
         result = outcome.result
         audio, start_samples = trim_silence(result.audio, result.sample_rate)
         duration_s = len(audio) / result.sample_rate if result.sample_rate else 0.0
+        if duration_s <= 0:
+            # All of it was below the silence threshold (or the model gave
+            # nothing back): an empty clip would drop this text from the
+            # book. A 5xx makes the api retry it.
+            logger.warning("synthesis for engine_id=%s produced no audible audio", backend.engine_id)
+            raise HTTPException(status_code=500, detail="the engine produced no audible audio for this text")
         words = result.words
         if words:
             # Timestamps are relative to the untrimmed audio: shift them by
@@ -414,7 +420,10 @@ def create_app(backend: EngineBackend) -> FastAPI:
             def _fit(t: float) -> float:
                 return min(max(t - offset_s, 0.0), duration_s)
 
-            words = [w.model_copy(update={"s": _fit(w.s), "e": _fit(w.e)}) for w in words]
+            # `max`: an aligner glitch can put a word's end before its start.
+            words = [
+                w.model_copy(update={"s": _fit(w.s), "e": max(_fit(w.e), _fit(w.s))}) for w in words
+            ]
         if outcome.degraded:
             logger.warning(
                 "synthesis for engine_id=%s marked degraded after %d retries "

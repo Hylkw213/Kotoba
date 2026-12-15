@@ -24,6 +24,7 @@ Rules (from the plan):
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import re
 from dataclasses import dataclass
@@ -83,25 +84,45 @@ def _nearest(
     return min(ok, key=lambda c: abs(c - target))
 
 
-def _word_cut(text: str, target: float) -> int:
-    """Word-boundary cut nearest `target`, moved back so the left piece
-    doesn't end on a dangling function word."""
-    spaces = [m.end() for m in re.finditer(r"\s+", text) if 0 < m.end() < len(text)]
+_SPACE_RE = re.compile(r"\s+")
+# How far past a cut's furthest possible position `split_long_text` and
+# `_word_cut` look: enough for `_CUT_TIERS`' lookahead (", although").
+_SCAN_MARGIN = 64
+
+
+def _word_cut(text: str, target: float, start: int = 0) -> int:
+    """Word-boundary cut nearest `target` in `text[start:]` (the result is
+    relative to `start` too), moved back so the left piece doesn't end on a
+    dangling function word.
+
+    Only scans up to a little past `target`, where the cut almost always
+    is; the rest of the text only when no space there can be the nearest."""
+    n = len(text) - start
+    window = min(n, int(target) + _SCAN_MARGIN)
+    limit = n if window == n else window  # a space run cut off at the window's end doesn't count
+    spaces = [c for m in _SPACE_RE.finditer(text, start, start + window) if 0 < (c := m.end() - start) < limit]
+    if window < n and (not spaces or min(abs(c - target) for c in spaces) >= window - target):
+        spaces = [c for m in _SPACE_RE.finditer(text, start) if 0 < (c := m.end() - start) < n]
     if not spaces:
-        return max(1, min(int(target), len(text) - 1))
+        return max(1, min(int(target), n - 1))
     cut = min(spaces, key=lambda c: abs(c - target))
     while True:
-        left = text[:cut].rstrip()
-        j = left.rfind(" ")
+        # `text[start:start + cut].rstrip()`, then its last word, without
+        # copying the piece on every step back.
+        e = start + cut
+        while e > start and text[e - 1].isspace():
+            e -= 1
+        k = text.rfind(" ", start, e)
+        j = k - start if k != -1 else -1
         if j <= 0:
             break
-        last = left[j + 1 :].lower().strip("\"'()[]")
+        last = text[k + 1 : e].lower().strip("\"'()[]")
         if last not in _FUNCTION_WORDS:
             break
-        prev = [c for c in spaces if c <= j + 1 and c < cut]
-        if not prev:
+        i = bisect.bisect_right(spaces, min(j + 1, cut - 1)) - 1  # `spaces` is ascending
+        if i < 0:
             break
-        cut = max(prev)
+        cut = spaces[i]
     return cut
 
 
@@ -113,24 +134,33 @@ def split_long_text(text: str, max_len: int = 350) -> list[tuple[int, int]]:
     nearest len/N, at the best boundary available (``; : - -`` and spaced
     hyphen, then comma before a conjunction, then any comma/ellipsis, then
     a word boundary that avoids stranding a function word), and the rest is
-    split recursively."""
-    n = len(text)
-    if n <= max_len:
-        return [(0, n)]
-    parts = -(-n // max_len)
-    target = n / parts
-    lo, hi = target * _MIN_SIDE, target * (2 - _MIN_SIDE)
-    cut = None
-    for rx in _CUT_TIERS:
-        cut = _nearest([m.end() for m in rx.finditer(text)], target, n, lo, hi, max_len, parts)
-        if cut is not None:
-            break
-    if cut is None:
-        cut = _word_cut(text, target)
-    cut = max(1, min(cut, n - 1))
-    left_ranges = split_long_text(text[:cut], max_len)
-    right_ranges = [(s + cut, e + cut) for s, e in split_long_text(text[cut:], max_len)]
-    return left_ranges + right_ranges
+    split the same way, in a loop. Each cut only scans the text up to a
+    little past where it can fall, so even a huge input splits in linear
+    time (it used to recurse once per piece, rescanning the rest each time)."""
+    out: list[tuple[int, int]] = []
+    offset = 0
+    total = len(text)
+    while total - offset > max_len:
+        n = total - offset
+        parts = -(-n // max_len)
+        target = n / parts
+        lo, hi = target * _MIN_SIDE, target * (2 - _MIN_SIDE)
+        # A cut lands at `hi` at most; a match ending there may need a few
+        # characters of lookahead past it.
+        end = offset + int(hi) + _SCAN_MARGIN
+        cut = None
+        for rx in _CUT_TIERS:
+            ends = [m.end() - offset for m in rx.finditer(text, offset, end)]
+            cut = _nearest(ends, target, n, lo, hi, max_len, parts)
+            if cut is not None:
+                break
+        if cut is None:
+            cut = _word_cut(text, target, offset)
+        cut = max(1, min(cut, n - 1))
+        out.extend((s + offset, e + offset) for s, e in split_long_text(text[offset : offset + cut], max_len))
+        offset += cut
+    out.append((offset, total))
+    return out
 
 
 def _sentence_to_pieces(

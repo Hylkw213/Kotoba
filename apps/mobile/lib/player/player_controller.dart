@@ -45,6 +45,7 @@ class PlayerController extends ChangeNotifier {
     TextSource? textSource,
     DateTime Function()? now,
     this.saveEvery = const Duration(seconds: 5),
+    this.pushEvery = const Duration(minutes: 1),
   }) : _now = now ?? DateTime.now {
     final t = timeline;
     map = t == null ? null : TimelineMap(t);
@@ -114,6 +115,11 @@ class PlayerController extends ChangeNotifier {
   /// book is still connecting.
   DocSummary? knownDoc;
   final Duration saveEvery;
+
+  /// How often the position goes to the desktop while playing, so another
+  /// device can pick up mid-chapter. Only while connected: offline the
+  /// pause / background / close pushes queue the position anyway.
+  final Duration pushEvery;
   final DateTime Function() _now;
   TimelineMap? map;
 
@@ -158,6 +164,7 @@ class PlayerController extends ChangeNotifier {
 
   final _subs = <StreamSubscription<dynamic>>[];
   Timer? _saveTimer;
+  Timer? _pushTimer;
   Timer? _sleepTimer;
   int _lastChapter = -1;
   int _lastNotifiedMs = -1000;
@@ -344,10 +351,15 @@ class PlayerController extends ChangeNotifier {
       _resume.playing();
       onStartedPlaying?.call();
       _saveTimer ??= Timer.periodic(saveEvery, (_) => _savePosition());
+      _pushTimer ??= Timer.periodic(pushEvery, (_) {
+        if (syncer?.online ?? false) _pushPosition();
+      });
     } else {
       _resume.paused(_now());
       _saveTimer?.cancel();
       _saveTimer = null;
+      _pushTimer?.cancel();
+      _pushTimer = null;
       _savePosition();
       _pushPosition();
     }
@@ -726,6 +738,7 @@ class PlayerController extends ChangeNotifier {
     _pushPosition();
     _closed = true;
     nowPlaying?.clear(this);
+    _pushTimer?.cancel();
     _saveTimer?.cancel();
     _sleepTimer?.cancel();
     await _shakeSub?.cancel();

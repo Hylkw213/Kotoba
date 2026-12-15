@@ -5,6 +5,38 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **Audio generation copes better with trouble that isn't the book's
+  fault**: when the voice engine crashes mid-sentence, answers with
+  garbage or with silence, or the disk is full, the parts it was working on
+  are tried again later instead of failing for good. On a full disk Kotoba
+  waits and carries on by itself once there is room again.
+- **One crashed import no longer breaks the next ones**: if reading a book's
+  text crashes (a damaged file, or too little memory), Kotoba starts its text
+  reader again, so later imports work without restarting the app. A file
+  that crashes it twice fails with a message that names it.
+- **A damaged EPUB** with one unreadable chapter imports the rest of the
+  book instead of failing with a raw "Error -3 while decompressing data".
+- **The read-along highlight no longer jumps** when a voice model reports
+  odd word times.
+- **A cancelled or failed export no longer leaves parts "being made"**:
+  before, the book's progress kept counting them as in progress until you
+  generated the book again.
+- **No more words split in two** at a sentence end: on some books a
+  sentence could end inside a word, so "tipstaff" was read as "tips taff".
+  For a book you already added, use Re-extract text in its Library menu.
+- **Phone and computer stay closer in step**: while a book plays on the
+  phone and the computer is in reach, the phone sends its place every
+  minute, so the computer can pick up mid-chapter. Before, it only did so
+  on pause, at a new chapter or when leaving the app.
+- **More room for the text on the phone**: the player's buttons are
+  smaller, and speed, chapters, sleep timer and bookmark sit in one thin
+  row under them, showing the speed and a running sleep timer's countdown.
+  Show/Hide text moved to the ⋮ menu.
+- **Footnote numbers no longer read aloud** in EPUBs that mark them only
+  through their stylesheet (HarperCollins books, for example): "…removing
+  shoes'. 40 In recent years" is now "…removing shoes'. In recent years".
+  For a book you already added, use Re-extract text in its Library menu;
+  audio for unchanged text is kept.
 - **More voice models**: besides Kokoro you can now turn on Kitten TTS
   (15 languages, fast even without a graphics card), Zonos 3 (20 languages,
   more expressive) and, with a graphics card, VoxCPM2 (the most natural).
@@ -53,6 +85,10 @@ version is also its GitHub release notes (`scripts/release.sh`).
   8 GB on disk instead of 16 GB. An existing install is shrunk on the next
   start, without downloading anything. If you later put in a different AMD
   GPU, Kotoba downloads the runtime again.
+- **No more stops after resuming**: after pressing play again (which rewinds
+  a few seconds) or skipping back, the player could stop with a spinner at
+  the end of every few sentences for a few seconds, although the audio was
+  ready.
 
 ## 0.1.0 (2026-12-08)
 

@@ -155,6 +155,9 @@ class PositionSyncer {
   final KotobaApi? Function() api;
   final void Function(Object error)? onTransportError;
 
+  /// Connected to the desktop right now (the same check [flush] uses).
+  bool get online => api() != null;
+
   /// Called after a position reached the desktop (the library refreshes).
   final void Function()? onPushed;
   bool _flushing = false;

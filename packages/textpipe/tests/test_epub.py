@@ -571,6 +571,26 @@ def test_linked_sup_digit_removed(tmp_path):
     assert out == ["First. Second."]
 
 
+def test_linked_marker_with_note_class_removed(tmp_path):
+    # HarperCollins: the marker is raised only by the stylesheet (span.ref).
+    out = _texts(
+        tmp_path,
+        '<p>about removing shoes’.<a id="x1_40"/><a href="notes.xhtml#x1_40.">'
+        '<span class="ref">40</span></a> In recent years.</p>'
+        '<p>Blue.<a href="n.xhtml#q7"><span class="fn-marker">7</span></a> Next.</p>',
+    )
+    assert out == ["about removing shoes’. In recent years.", "Blue. Next."]
+
+
+def test_linked_number_without_note_signal_kept(tmp_path):
+    out = _texts(
+        tmp_path,
+        '<p>See part <a href="#p3"><span class="chapter">3</span></a> and '
+        '<a href="#c2"><span class="preface">2</span></a>.</p>',
+    )
+    assert out == ["See part 3 and 2."]
+
+
 def test_content_superscripts_kept(tmp_path):
     out = _texts(
         tmp_path,

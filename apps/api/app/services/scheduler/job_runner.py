@@ -20,7 +20,7 @@ import httpx
 
 from app.services import audio_retention, audio_store, chunk_store, timings
 from app.services import scheduler as tunables  # tunables are read at call time
-from app.services.engines import EngineUnreachableError
+from app.services.engines import EngineBadResponseError, EngineUnreachableError
 
 if TYPE_CHECKING:
     from app.services.scheduler.core import Scheduler
@@ -61,21 +61,28 @@ def _duration_guard_degraded(text: str, duration_s: float) -> bool:
 
 
 def _is_engine_unreachable_exc(exc: Exception) -> bool:
-    """True when we could not talk to the engine at all: DNS/connection
-    failure, or `EngineManager`'s `EngineUnreachableError` (couldn't
-    `/load` it, it never warmed up, or `/synthesize` 503'd until the
-    manager gave up). Never the chunk's fault, so it must not burn
-    `MAX_ATTEMPTS` into a permanent `failed` (see
-    `JobRunner.record_transient_failure`)."""
-    return isinstance(exc, (httpx.ConnectError, httpx.TimeoutException, EngineUnreachableError))
+    """True when we could not talk to the engine, or lost it mid-answer:
+    any httpx transport error (refused connection, timeout, but also
+    `RemoteProtocolError`/`ReadError` when the engine process dies while
+    answering: a GPU fault, the OOM killer, the desktop restarting it), or
+    `EngineManager`'s `EngineUnreachableError` (couldn't `/load` it, it
+    never warmed up, or `/synthesize` 503'd until the manager gave up).
+    Never the chunk's fault, so it must not burn `MAX_ATTEMPTS` into a
+    permanent `failed` (see `JobRunner.record_transient_failure`)."""
+    return isinstance(exc, (httpx.TransportError, EngineUnreachableError))
 
 
 def _is_engine_side_exc(exc: Exception) -> bool:
     """Broader than `_is_engine_unreachable_exc`: also a *reachable* engine
-    responding 5xx after the manager's own retries. Tagged
+    responding 5xx after the manager's own retries, or answering garbage
+    (`EngineBadResponseError`: an answer that doesn't parse, no audio;
+    `audio_store.AudioDecodeError`: audio ffmpeg can't read). Tagged
     `TRANSIENT_ERROR_PREFIX` and backs the instance off, but (unlike a pure
-    connectivity failure) can still exhaust `MAX_ATTEMPTS` into `failed`."""
+    connectivity failure) can still exhaust `MAX_ATTEMPTS` into `failed`,
+    which the re-arm rounds then retry."""
     if _is_engine_unreachable_exc(exc):
+        return True
+    if isinstance(exc, (EngineBadResponseError, audio_store.AudioDecodeError)):
         return True
     return isinstance(exc, httpx.HTTPStatusError) and exc.response is not None and exc.response.status_code >= 500
 
@@ -288,6 +295,11 @@ class JobRunner:
                 synth = await s.engines.synthesize_instance(
                     instance_id, chunk["normalized_text"], voice_id, speed
                 )
+                if not synth.duration_s or synth.duration_s <= 0:
+                    # The engine's output was all silence (`trim_silence`
+                    # cut it to nothing): saving it would drop this
+                    # sentence from the book for good.
+                    raise EngineBadResponseError("the engine returned no audio for this text")
             else:
                 # Nothing to say (e.g. a `* * *` scene break): the engine
                 # would 400, so complete it as a short silent clip.
@@ -346,6 +358,9 @@ class JobRunner:
             rearm_key = (doc_id, chunk_id, engine_id, voice_id, speed)
             s._rearm_rounds.pop(rearm_key, None)
             s._rearm_next_at.pop(rearm_key, None)
+            # This instance works again: a later failure backs off from the
+            # start, not from wherever an earlier run of failures left it.
+            s._engine_backoff_delay.pop(instance_id, None)
             # Throughput / activity telemetry for `recent_chunk_rate` and
             # `active_doc_ids`: every chunk of every doc, queued or playing.
             s._chunk_completions.append((time.monotonic(), engine_id))
@@ -412,6 +427,11 @@ class JobRunner:
                 await s._notify_doc_stuck_if_settled(doc_id, engine_id, voice_id)
             else:
                 await self.record_transient_failure(doc_id, chunk_id, instance_id, voice_id, speed, exc)
+        except audio_store.AudioWriteError as exc:
+            # Disk full / read-only: not this part's fault (see
+            # `record_transient_failure`), so no traceback.
+            logger.warning("couldn't save audio for %s/%s: %s", doc_id, chunk_id, exc)
+            await self.record_transient_failure(doc_id, chunk_id, instance_id, voice_id, speed, exc)
         except Exception as exc:  # noqa: BLE001
             logger.exception("synthesis failed for %s/%s", doc_id, chunk_id)
             await self.record_transient_failure(doc_id, chunk_id, instance_id, voice_id, speed, exc)
@@ -481,21 +501,37 @@ class JobRunner:
         self, doc_id: str, chunk_id: str, instance_id: str, voice_id: str, speed: float, exc: Exception
     ) -> None:
         """Attempts-counter path for failures that might succeed later
-        (repeated 5xx, connection errors, guard/derive issues).
+        (repeated 5xx, connection errors, garbage from the engine, a disk
+        that is full or read-only, guard/derive issues).
 
         Engine-side failures (`_is_engine_side_exc`) back `instance_id`'s
         queue off and are tagged `TRANSIENT_ERROR_PREFIX` so
         `reset_failed_for_engine` and `routers/audio.py`'s 404-vs-410
         branch can tell them from permanent failures. A pure connectivity
         failure never reaches `MAX_ATTEMPTS`: it was never the chunk's
-        fault, so it stays `pending` (paced by the backoff). Anything else
+        fault, so it stays `pending` (paced by the backoff). Neither does a
+        failed audio write (`audio_store.AudioWriteError`): it stays
+        `pending` and backs the instance off, so the scheduler keeps trying
+        every 30 s or so and carries on by itself once there is room. Anything else
         keeps the untagged, eventually-permanent behavior and must not
         auto-resurrect just because the engine came back."""
         s = self._s
         engine_id = instance_id.split("#", 1)[0]
-        engine_side = _is_engine_side_exc(exc)
+        storage = isinstance(exc, audio_store.AudioWriteError)
+        engine_side = storage or _is_engine_side_exc(exc)
         if engine_side:
+            # For a full or read-only disk too: every other part would fail
+            # the same way, so the queue waits a while before the next one.
             s._note_engine_unreachable(instance_id)
+
+        if storage:
+            # Attempts untouched: once there is room again the part gets its
+            # full `MAX_ATTEMPTS` for real failures.
+            await audio_store.set_status(
+                s.db, doc_id, chunk_id, engine_id, voice_id, speed, "pending",
+                error=f"{tunables.TRANSIENT_ERROR_PREFIX}{exc.strerror}",
+            )
+            return
 
         if _is_engine_unreachable_exc(exc):
             await audio_store.increment_attempts(s.db, doc_id, chunk_id, engine_id, voice_id, speed)

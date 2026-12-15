@@ -184,6 +184,17 @@ class EngineUnreachableError(RuntimeError):
     `failed`."""
 
 
+class EngineBadResponseError(RuntimeError):
+    """The engine answered `/synthesize` with something unusable: a body
+    that isn't valid JSON or doesn't match `SynthesizeResponse`, audio that
+    can't be decoded, or no audio at all for speakable text. That's the
+    engine's fault (a model glitch, a half-written answer from a process
+    that was dying), not the part's, so the scheduler tags it
+    `[transient]` and backs the engine off (`_is_engine_side_exc` in
+    `services/scheduler/job_runner.py`) instead of failing the part for
+    good."""
+
+
 class EngineVramWaitError(EngineUnreachableError):
     """Raised by `acquire()` when the VRAM governor refuses to load
     `engine_id` — loading it (even after unloading idle engines to try to
@@ -1537,10 +1548,23 @@ class EngineManager:
                     else:
                         r.raise_for_status()
                         self.note_activity(instance_id)
-                        resp = SynthesizeResponse.model_validate(r.json())
+                        try:
+                            resp = SynthesizeResponse.model_validate(r.json())
+                        except ValueError as exc:  # bad JSON, or pydantic's ValidationError
+                            raise EngineBadResponseError(
+                                f"engine {instance_id!r} sent an unusable answer: {exc}"
+                            ) from exc
                         self._record_speed(instance, resp.duration_s, time.monotonic() - t0)
                         return resp
-                except httpx.ConnectError as exc:
+                except httpx.TimeoutException:
+                    # Not retried here: `/synthesize`'s timeout is 30 minutes.
+                    # The scheduler treats it as "engine unreachable".
+                    raise
+                except (httpx.TransportError, EngineBadResponseError) as exc:
+                    # A refused connection, but also an engine that died
+                    # while answering (RemoteProtocolError/ReadError: a GPU
+                    # fault, the OOM killer, the desktop restarting it) or
+                    # answered garbage. Worth another try.
                     last_exc = exc
                 except httpx.HTTPStatusError as exc:
                     # 4xx (bad text) won't be fixed by retrying.

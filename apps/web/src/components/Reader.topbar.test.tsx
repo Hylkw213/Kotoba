@@ -246,7 +246,7 @@ describe("Reader top bar and chapter list", () => {
     const body = container.querySelector(".reader")!;
     expect(body.getAttribute("aria-busy")).toBe("true");
     expect(body.textContent).toContain("Loading A Long Book Title");
-    expect(body.querySelectorAll(".skeleton-line").length).toBeGreaterThan(10);
+    expect(body.querySelector(".reader-loading-title")?.textContent).toBe("A Long Book Title");
   });
 
   it("shows the opening book's title in the top bar before its document has loaded", () => {
