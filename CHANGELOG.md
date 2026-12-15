@@ -5,6 +5,8 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+## 0.2.0 (2026-12-15)
+
 The big one: **three more voice models** next to Kokoro (Kitten TTS, Zonos 3
 and VoxCPM2), chosen per book, which also bring voices for Dutch, German and
 other languages Kokoro doesn't speak. You can prepare books on the computer
