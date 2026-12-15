@@ -61,7 +61,7 @@ function fakePhone(port, rng) {
       setTimeout(() => sock.destroy(), Math.floor(rng() * 50));
       return;
     }
-    const t = tls.connect({ socket: sock, rejectUnauthorized: false });
+    const t = tls.connect({ socket: sock, ca: identity.cert, servername: "Kotoba" });
     t.on("error", () => {});
     t.on("secureConnect", () => phone.secured.add(t));
     t.on("close", () => phone.secured.delete(t));
