@@ -21,6 +21,7 @@ import 'player_host.dart';
 import 'player_parts.dart';
 import 'logic/speed.dart';
 import 'skip_icon.dart';
+import 'read_along_model.dart' show TextStatus;
 import 'read_along_view.dart';
 import 'small_window.dart';
 import '../widgets/top_snack_bar.dart';
@@ -68,6 +69,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// The read-along text is shown (when the book has any) instead of the cover.
   bool _showText = true;
+
+  /// Skipping, seeking and chapters are unfolded while reading along.
+  bool _moreControls = false;
 
   void _onTextScrolled(bool scrolled) {
     if (scrolled == _compact) return;
@@ -684,8 +688,168 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
+  /// Reading along needs no skipping (tapping a sentence goes there), so
+  /// with the text on screen the controls fold to one row: what is set, play
+  /// and an arrow for the rest. Without text everything is always there.
   List<Widget> _controls(BuildContext context, ColorScheme cs) {
+    final text = c.readAlong;
+    return [
+      ListenableBuilder(
+        listenable: text ?? c,
+        builder: (context, _) {
+          final reading =
+              _hasText &&
+              c.error == null &&
+              text?.status != TextStatus.unavailable;
+          return AnimatedSize(
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: reading && !_moreControls
+                  ? _readingControls(context, cs)
+                  : _allControls(context, cs, foldable: reading),
+            ),
+          );
+        },
+      ),
+    ];
+  }
+
+  List<Widget> _readingControls(BuildContext context, ColorScheme cs) {
+    return [
+      ListenableBuilder(
+        listenable: c,
+        builder: (context, _) => _progressLine(context, cs),
+      ),
+      const SizedBox(height: 4),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Row(
+          children: [
+            Expanded(child: _speedAction(context)),
+            Expanded(child: _sleepAction(context)),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: _playButton(cs),
+            ),
+            Expanded(
+              child: Deps.maybeOf(context)?.player?.bookmarks != null
+                  ? BookmarkButton(controller: c)
+                  : const SizedBox.shrink(),
+            ),
+            Expanded(
+              child: PlayerAction(
+                key: const Key('more-controls'),
+                icon: const Icon(Icons.keyboard_arrow_up_rounded),
+                label: 'Skip',
+                semanticsLabel: 'Show skip and chapter controls',
+                onPressed: () => setState(() => _moreControls = true),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ];
+  }
+
+  /// Where the book is, to look at only: the seek bar is in the full set.
+  Widget _progressLine(BuildContext context, ColorScheme cs) {
+    final dur = c.durationMs;
+    final pos = math.min(c.positionMs, dur);
+    final style = Theme.of(context).textTheme.labelSmall?.copyWith(
+      color: cs.onSurfaceVariant,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    final waiting = c.loading && c.error == null && dur == 0;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 8, 24, 4),
+      child: waiting
+          ? const Skeleton(key: Key('seek-skeleton'), height: 3, radius: 2)
+          : Row(
+              children: [
+                Text(formatHms(pos), key: const Key('elapsed'), style: style),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: LinearProgressIndicator(
+                    key: const Key('reading-progress'),
+                    value: dur > 0 ? pos / dur : 0,
+                    minHeight: 3,
+                    borderRadius: BorderRadius.circular(2),
+                    color: cs.primary,
+                    backgroundColor: inactiveTrack(cs),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Text(
+                  '-${formatHms(dur - pos)}',
+                  key: const Key('remaining'),
+                  style: style,
+                ),
+              ],
+            ),
+    );
+  }
+
+  Widget _playButton(ColorScheme cs) {
     final busy = c.loading && c.error == null;
+    return IconButton.filled(
+      key: const Key('play-pause'),
+      tooltip: c.playing ? 'Pause' : 'Play',
+      iconSize: 32,
+      style: IconButton.styleFrom(
+        fixedSize: const Size(56, 56),
+        disabledBackgroundColor: busy ? cs.primary : null,
+        disabledForegroundColor: busy ? cs.onPrimary : null,
+      ),
+      icon: busy
+          ? SizedBox(
+              width: 26,
+              height: 26,
+              child: CircularProgressIndicator(
+                strokeWidth: 3,
+                color: cs.onPrimary,
+              ),
+            )
+          : Icon(c.playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
+      // A streamed book can be paused while it waits.
+      onPressed: c.error != null || (c.loading && !c.isStream)
+          ? null
+          : c.togglePlay,
+    );
+  }
+
+  Widget _speedAction(BuildContext context) => PlayerAction(
+    key: const Key('speed'),
+    icon: const Icon(Icons.speed_rounded),
+    label: speedLabel(c.speed),
+    semanticsLabel: speedSemantics(c.speed),
+    active: c.speed != 1.0,
+    onPressed: () => _speedSheet(context),
+  );
+
+  Widget _sleepAction(BuildContext context) => PlayerAction(
+    key: const Key('sleep'),
+    icon: Icon(c.sleep.active ? Icons.bedtime_rounded : Icons.bedtime_outlined),
+    label: c.sleepRemaining == null
+        ? 'Sleep'
+        : formatHms(c.sleepRemaining!.inMilliseconds),
+    semanticsLabel: sleepSemantics(
+      active: c.sleep.active,
+      remaining: c.sleepRemaining,
+    ),
+    active: c.sleep.active,
+    onPressed: () => _sleepSheet(context),
+  );
+
+  List<Widget> _allControls(
+    BuildContext context,
+    ColorScheme cs, {
+    required bool foldable,
+  }) {
     const gap = SizedBox(width: 4);
     return [
       ListenableBuilder(
@@ -713,32 +877,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             onPressed: c.rewind,
           ),
           gap,
-          IconButton.filled(
-            key: const Key('play-pause'),
-            tooltip: c.playing ? 'Pause' : 'Play',
-            iconSize: 32,
-            style: IconButton.styleFrom(
-              fixedSize: const Size(56, 56),
-              disabledBackgroundColor: busy ? cs.primary : null,
-              disabledForegroundColor: busy ? cs.onPrimary : null,
-            ),
-            icon: busy
-                ? SizedBox(
-                    width: 26,
-                    height: 26,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 3,
-                      color: cs.onPrimary,
-                    ),
-                  )
-                : Icon(
-                    c.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                  ),
-            // A streamed book can be paused while it waits.
-            onPressed: c.error != null || (c.loading && !c.isStream)
-                ? null
-                : c.togglePlay,
-          ),
+          _playButton(cs),
           gap,
           IconButton(
             key: const Key('skip-fwd'),
@@ -765,16 +904,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 16),
         child: Row(
           children: [
-            Expanded(
-              child: PlayerAction(
-                key: const Key('speed'),
-                icon: const Icon(Icons.speed_rounded),
-                label: speedLabel(c.speed),
-                semanticsLabel: speedSemantics(c.speed),
-                active: c.speed != 1.0,
-                onPressed: () => _speedSheet(context),
-              ),
-            ),
+            Expanded(child: _speedAction(context)),
             if (c.hasChapters)
               Expanded(
                 child: PlayerAction(
@@ -784,27 +914,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   onPressed: () => _chapterSheet(context),
                 ),
               ),
-            Expanded(
-              child: PlayerAction(
-                key: const Key('sleep'),
-                icon: Icon(
-                  c.sleep.active
-                      ? Icons.bedtime_rounded
-                      : Icons.bedtime_outlined,
-                ),
-                label: c.sleepRemaining == null
-                    ? 'Sleep'
-                    : formatHms(c.sleepRemaining!.inMilliseconds),
-                semanticsLabel: sleepSemantics(
-                  active: c.sleep.active,
-                  remaining: c.sleepRemaining,
-                ),
-                active: c.sleep.active,
-                onPressed: () => _sleepSheet(context),
-              ),
-            ),
+            Expanded(child: _sleepAction(context)),
             if (Deps.maybeOf(context)?.player?.bookmarks != null)
               Expanded(child: BookmarkButton(controller: c)),
+            if (foldable)
+              Expanded(
+                child: PlayerAction(
+                  key: const Key('fewer-controls'),
+                  icon: const Icon(Icons.keyboard_arrow_down_rounded),
+                  label: 'Less',
+                  semanticsLabel: 'Hide skip and chapter controls',
+                  onPressed: () => setState(() => _moreControls = false),
+                ),
+              ),
           ],
         ),
       ),

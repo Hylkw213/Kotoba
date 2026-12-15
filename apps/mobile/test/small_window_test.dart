@@ -136,7 +136,7 @@ void main() {
     await shrink(tester);
     final small = find.byKey(const Key('small-player'));
     expect(small, findsOneWidget);
-    expect(find.byKey(const Key('seek')), findsNothing); // offstage
+    expect(find.byKey(const Key('more-controls')), findsNothing); // offstage
     expect(tester.takeException(), isNull);
 
     Rect line() {
@@ -164,9 +164,53 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(small, findsNothing);
-    expect(find.byKey(const Key('seek')), findsOneWidget);
+    expect(find.byKey(const Key('more-controls')), findsOneWidget);
     expect(tester.takeException(), isNull);
     await c.pause();
+  });
+
+  testWidgets('reading along: skipping is folded away until asked for', (
+    tester,
+  ) async {
+    const skipping = ['seek', 'skip-back', 'skip-fwd', 'next-chapter'];
+    final (c, b) = await open(tester);
+    b.emitPosition(20000);
+    await tester.pump();
+    await tester.pump();
+    for (final k in skipping) {
+      expect(find.byKey(Key(k)), findsNothing, reason: k);
+    }
+    // What is set, and play, stay in view.
+    for (final k in ['speed', 'sleep', 'play-pause', 'reading-progress']) {
+      expect(find.byKey(Key(k)), findsOneWidget, reason: k);
+    }
+    final folded = tester.getSize(find.byType(ReadAlongView)).height;
+    await tester.tap(find.byKey(const Key('more-controls')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    for (final k in skipping) {
+      expect(find.byKey(Key(k)), findsOneWidget, reason: k);
+    }
+    expect(
+      tester.getSize(find.byType(ReadAlongView)).height,
+      lessThan(folded - 60),
+    );
+    final at = c.positionMs;
+    await tester.tap(find.byKey(const Key('skip-back')));
+    await tester.pump();
+    expect(c.positionMs, lessThan(at));
+    await tester.tap(find.byKey(const Key('fewer-controls')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const Key('skip-back')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a book without its text has every control', (tester) async {
+    await open(tester, fail: true);
+    expect(find.byKey(const Key('skip-back')), findsOneWidget);
+    expect(find.byKey(const Key('seek')), findsOneWidget);
+    expect(find.byKey(const Key('fewer-controls')), findsNothing);
   });
 
   testWidgets("Android's buttons on the window control the book", (
@@ -182,9 +226,6 @@ void main() {
     expect(sent.last['playing'], isFalse); // the button turns into Play
     await fromAndroid(tester, 'onAction', 'play');
     expect(c.playing, isTrue);
-    final at = c.positionMs;
-    await fromAndroid(tester, 'onAction', 'rewind');
-    expect(c.positionMs, lessThan(at));
     await fromAndroid(tester, 'onMode', false);
     await c.pause();
   });

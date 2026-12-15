@@ -54,11 +54,10 @@ class SmallWindow(private val activity: Activity, messenger: BinaryMessenger) {
         val b = PictureInPictureParams.Builder()
             .setAspectRatio(Rational(4, 3))
             .setActions(
+                // No skipping here: that is in the app's full player.
                 listOf(
-                    action("rewind", R.drawable.ic_pip_rewind, "Skip back"),
                     if (playing) action("pause", R.drawable.ic_pip_pause, "Pause")
-                    else action("play", R.drawable.ic_pip_play, "Play"),
-                    action("forward", R.drawable.ic_pip_forward, "Skip forward")
+                    else action("play", R.drawable.ic_pip_play, "Play")
                 )
             )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

@@ -72,10 +72,6 @@ class SmallWindow extends ChangeNotifier {
             await c?.play();
           case 'pause':
             await c?.pause();
-          case 'rewind':
-            await c?.rewind();
-          case 'forward':
-            await c?.forward();
         }
     }
   }
