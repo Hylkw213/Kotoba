@@ -5,6 +5,17 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+The big one: **three more voice models** next to Kokoro (Kitten TTS, Zonos 3
+and VoxCPM2), chosen per book, which also bring voices for Dutch, German and
+other languages Kokoro doesn't speak. You can prepare books on the computer
+**from your phone**, and the phone **shows the text in a small floating
+window** when you leave the app. Phone and computer stay in step better, and
+the phone asks which place to continue from when they differ. Audio
+generation and imports **recover from crashes** by themselves, big scanned
+PDFs need far less memory, and the AMD GPU install is half the size. Plus a
+batch of reading fixes (no more split words, footnote numbers or "back" read
+aloud).
+
 - **The text in a small window on the phone**: leave the app while a book
   plays with its text open, and it shrinks to a small floating window (like
   a video) where the text keeps following the voice. Tap it for play/pause.
@@ -39,6 +50,10 @@ version is also its GitHub release notes (`scripts/release.sh`).
 - **No more words split in two** at a sentence end: on some books a
   sentence could end inside a word, so "tipstaff" was read as "tips taff".
   For a book you already added, use Re-extract text in its Library menu.
+- **The phone asks where to continue** when it and the computer stopped
+  at different places (more than 30 seconds apart): it shows both, with
+  chapter and time, and marks the newer one. The book still opens at the
+  newer one, so playing from the lock screen or headset works as before.
 - **Phone and computer stay closer in step**: while a book plays on the
   phone and the computer is in reach, the phone sends its place every
   minute, so the computer can pick up mid-chapter. Before, it only did so
@@ -85,6 +100,9 @@ version is also its GitHub release notes (`scripts/release.sh`).
 - The highlighting follows the voice for the new models too: a small speech
   recognizer times each word, and also catches a sentence the model cut
   short, which is then made again.
+- **A calm loading view in the reader**: while a book opens, the reader
+  shows its cover, title and what it is doing, instead of a wall of grey
+  bars. Fast opens show nothing at all.
 - **Queue banner with the book's cover again**: the book being prepared
   shows its cover across the banner, fading into a dark panel with the
   progress, like Steam's downloads page.
