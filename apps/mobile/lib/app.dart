@@ -9,6 +9,7 @@ import 'state/export_tracker.dart';
 import 'state/inbox_manager.dart';
 import 'connect/connect_service.dart';
 import 'player/player_host.dart';
+import 'player/small_window.dart';
 import 'theme/kotoba_theme.dart';
 import 'state/upload_manager.dart';
 
@@ -65,7 +66,7 @@ class KotobaApp extends StatelessWidget {
         themeMode: ThemeMode.system,
         builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
           value: kotobaOverlayStyle(Theme.of(context).brightness),
-          child: child ?? const SizedBox.shrink(),
+          child: SmallWindowHost(child: child ?? const SizedBox.shrink()),
         ),
         home: const _Root(),
       ),

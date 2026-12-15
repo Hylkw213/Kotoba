@@ -22,6 +22,7 @@ import 'player_parts.dart';
 import 'logic/speed.dart';
 import 'skip_icon.dart';
 import 'read_along_view.dart';
+import 'small_window.dart';
 import '../widgets/top_snack_bar.dart';
 import 'bookmark_button.dart';
 
@@ -125,6 +126,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void dispose() {
     _idleTimer?.cancel();
     _screenOn(false);
+    smallWindow.detach(this);
     _structure.dispose();
     c.removeListener(_onShakeExtended);
     // A book only looked at (never played) while another one stays loaded
@@ -158,6 +160,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _idleTimer = Timer(PlayerScreen.keepScreenOnFor, _wentIdle);
     }
     _screenOn(want);
+    // Leaving the app now keeps the text in view in a small window.
+    smallWindow.attach(this, c, auto: _hasText && c.playing);
   }
 
   void _wentIdle() {

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 
 import '../app.dart';
 import '../protocol/book_text.dart' show BookImage;
@@ -22,8 +23,13 @@ class ReadAlongView extends StatefulWidget {
     required this.controller,
     this.onScrolled,
     this.imageLoader,
+    this.small = false,
   });
   final PlayerController controller;
+
+  /// For the small floating window: text sized to the window, no pictures,
+  /// and the spoken line (not just its paragraph) is kept in view.
+  final bool small;
 
   /// Where the book's pictures come from; the app's (saved copy, then the
   /// desktop) by default. Without a loader or app, no pictures are shown.
@@ -78,6 +84,16 @@ class _ReadAlongViewState extends State<ReadAlongView> {
     super.dispose();
   }
 
+  /// Small window: the spoken word's line within entry [_lineEntry].
+  Rect? _line;
+  int _lineEntry = -1;
+
+  void _onLine(int entry, int total, Rect line) {
+    _line = line;
+    _lineEntry = entry;
+    _queueScroll(entry, total);
+  }
+
   void _queueScroll(int entry, int total) {
     if (_scrollQueued) return;
     _scrollQueued = true;
@@ -94,6 +110,25 @@ class _ReadAlongViewState extends State<ReadAlongView> {
       // scroll every ancestor too: on a short landscape screen, the whole
       // player page, taking the controls off screen).
       final still = MediaQuery.disableAnimationsOf(context);
+      final line = _line;
+      if (widget.small && line != null && _lineEntry == entry) {
+        final pos = _scroll.position;
+        final to = RenderAbstractViewport.of(ro)
+            .getOffsetToReveal(ro, 0.35, rect: line)
+            .offset
+            .clamp(pos.minScrollExtent, pos.maxScrollExtent);
+        if ((to - pos.pixels).abs() < 1) return;
+        if (still || attempt > 0) {
+          pos.jumpTo(to);
+        } else {
+          pos.animateTo(
+            to,
+            duration: const Duration(milliseconds: 300),
+            curve: Curves.easeOut,
+          );
+        }
+        return;
+      }
       _scroll.position.ensureVisible(
         ro,
         alignment: 0.3,
@@ -167,6 +202,7 @@ class _ReadAlongViewState extends State<ReadAlongView> {
 
   Widget _images(BuildContext context, List<BookImage> images) {
     final deps = Deps.maybeOf(context);
+    if (widget.small) return const SizedBox.shrink();
     final loader =
         widget.imageLoader ?? (deps == null ? null : bookImageLoader(deps));
     if (loader == null || images.isEmpty) return const SizedBox.shrink();
@@ -201,11 +237,19 @@ class _ReadAlongViewState extends State<ReadAlongView> {
       _lastEntry = cur.entry;
       _lastSentence = cur.sentence;
     }
-    final base =
+    final body =
         Theme.of(
           context,
         ).textTheme.bodyLarge?.copyWith(height: 1.6, color: cs.onSurface) ??
         const TextStyle(height: 1.6);
+    // Small window: about 30 characters a line, so resizing it resizes the text.
+    final base = widget.small
+        ? body.copyWith(
+            height: 1.45,
+            fontSize: (MediaQuery.sizeOf(context).width / 16).clamp(10.0, 20.0),
+          )
+        : body;
+    final side = widget.small ? 12.0 : 24.0;
     return Column(
       children: [
         Expanded(
@@ -251,9 +295,9 @@ class _ReadAlongViewState extends State<ReadAlongView> {
                     // Lines no wider than 680 (centred) on a tablet or in
                     // landscape; the whole width still scrolls.
                     padding: EdgeInsets.fromLTRB(
-                      math.max(24, (box.maxWidth - 680) / 2),
+                      math.max(side, (box.maxWidth - 680) / 2),
                       20,
-                      math.max(24, (box.maxWidth - 680) / 2),
+                      math.max(side, (box.maxWidth - 680) / 2),
                       40,
                     ),
                     itemCount:
@@ -302,6 +346,9 @@ class _ReadAlongViewState extends State<ReadAlongView> {
                                 ),
                                 wordColor: cs.onSurfaceVariant,
                                 onTapSentence: (s) => _tap(i, s),
+                                onLine: widget.small && isCur
+                                    ? (r) => _onLine(i, idx.entries.length, r)
+                                    : null,
                               ),
                             ),
                           ),
@@ -398,6 +445,7 @@ class _ChunkText extends StatefulWidget {
     required this.sentenceColor,
     required this.wordColor,
     required this.onTapSentence,
+    this.onLine,
   });
   final String text;
   final List<SentenceSpan> sentences;
@@ -407,6 +455,10 @@ class _ChunkText extends StatefulWidget {
   final Color sentenceColor;
   final Color wordColor;
   final void Function(int sentence) onTapSentence;
+
+  /// Told the line being read (the word's, else the sentence's first) each
+  /// time the highlight moved or was laid out again.
+  final ValueChanged<Rect>? onLine;
 
   @override
   State<_ChunkText> createState() => _ChunkTextState();
@@ -519,6 +571,8 @@ class _ChunkTextState extends State<_ChunkText> {
           );
           tp.dispose();
           _rectsKey = key;
+          final line = _rects.$2.firstOrNull ?? _rects.$1.firstOrNull;
+          if (line != null) w.onLine?.call(line);
         }
         final (sentenceRects, wordRects) = _rects;
         return CustomPaint(

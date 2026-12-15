@@ -10,6 +10,7 @@ import android.app.PendingIntent
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -31,6 +32,7 @@ class MainActivity : AudioServiceActivity() {
     private val main = Handler(Looper.getMainLooper())
     private var networkChannel: MethodChannel? = null
     private var netCallback: ConnectivityManager.NetworkCallback? = null
+    private var smallWindow: SmallWindow? = null
 
     // Set while Android blocks this app's network (battery saver / data saver
     // in the background); the default network then looks gone to us.
@@ -99,13 +101,27 @@ class MainActivity : AudioServiceActivity() {
             }
         }
         netCallback = null
+        smallWindow?.dispose()
+        smallWindow = null
         super.onDestroy()
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        smallWindow?.onUserLeaveHint()
+    }
+
+    override fun onPictureInPictureModeChanged(small: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(small, newConfig)
+        smallWindow?.onModeChanged(small)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         watchNetwork(messenger)
+        smallWindow?.dispose()
+        smallWindow = SmallWindow(this, messenger)
         MethodChannel(messenger, "app.kotoba.companion/platform")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
