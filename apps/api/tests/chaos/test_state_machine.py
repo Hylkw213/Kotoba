@@ -45,7 +45,6 @@ BASE = int(os.environ.get("CHAOS_SEED", "1"))
 SEEDS = list(range(BASE, BASE + int(os.environ.get("CHAOS_SEEDS", "4"))))
 STEPS = int(os.environ.get("CHAOS_STEPS", "70"))
 SETTLE_EVERY = 25
-STRICT = os.environ.get("CHAOS_STRICT") == "1"
 VOICES = ["af_heart", "v1"]
 SPEEDS = [0.75, 1.0, 1.25, 1.5, 2.0]
 NAMES = ["Ünïcødé ✓", "  spaced  ", "Mrs. O'Neill — vol. 2", "日本語のタイトル", "a" * 200, "x"]
@@ -359,7 +358,7 @@ class Run:
         book's audio. A part still marked `synthesizing` then has no job
         behind it: on a trashed book that's harmless (the job was told to
         drop its result; nothing reads the row while it's in the trash),
-        one an export left behind is F-11, anything else is a problem."""
+        anything else is a problem (F-11 was one)."""
 
         async def quiet_once() -> bool:
             if any(j["how"] == "running" for k, js in self.trace.items() if k[0] != "status" for j in js):
@@ -384,15 +383,10 @@ class Run:
             "SELECT doc_id, chunk_id, voice_id FROM chunk_audio WHERE status = 'synthesizing'"
         )
         trashed = {b.id for b in self.m.trashed()}
-        ignore: dict[str, set[str]] = {}
         for r in rows:
             if r["doc_id"] in trashed:
                 continue
             writes = self.trace.get(("status", r["doc_id"], r["chunk_id"], r["voice_id"]), [])
-            last = writes[-1]["how"] if writes else "?"
-            if " by export." in last and not STRICT:
-                ignore.setdefault(r["doc_id"], set()).add(r["chunk_id"])
-                continue
             history = [w["how"] for w in writes] + [
                 j["how"] for j in self.trace.get(("marks", r["doc_id"]), [])
             ]
@@ -405,7 +399,7 @@ class Run:
             d = (await self.c.get(f"/api/docs/{b.id}")).json()
             found = await check_doc(
                 self.c.app.state.db, b.id, d["engine_id"], d["voice_id"], 1.0,
-                require_complete=False, ignore=frozenset(ignore.get(b.id, ())),
+                require_complete=False,
             )
             for p in found:
                 self.problems.append(f"audio after step {step}: {b.id}: {p}")

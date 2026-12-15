@@ -36,12 +36,13 @@ Kotoba restarts.
 F-11 to F-14 come from the second round, [real books and long
 sessions](#real-books-and-long-sessions) (2026-12-15).
 
-F-1 to F-5 and F-11 to F-13 are pinned as `xfail(strict=True)` tests
+**Status (2026-12-15): all fixed.** F-1 to F-12 in PR #43, F-13, F-14 and
+two leftovers of F-8 and F-11 on the `chaos-testing` branch. The sections
+below describe each problem as it was found; "Fixed" lines say what
+changed. The tests that pinned them are now ordinary regression tests
 (`apps/api/tests/test_chaos_findings.py`,
-`packages/textpipe/tests/test_chaos_findings.py`): each fix turns its test
-green, and strict makes the leftover marker fail the suite so it gets
-removed with the fix. The chaos runs report known findings as
-`known (F-n)` and only fail on them with `CHAOS_STRICT=1`.
+`packages/textpipe/tests/test_chaos_findings.py`). Pin a new finding there
+as `xfail(strict=True)` until its fix lands.
 
 ---
 
@@ -230,6 +231,9 @@ splitter that returns one giant sentence.
   (marked `xfail(strict=False)`, known F-8).
 - **Fix direction:** split into `N` pieces iteratively (cut, then continue
   on the right-hand rest in a loop), or recurse on halves.
+- **Fixed** in PR #43 (a loop, linear time). One leftover: text of nothing
+  but function words ("of the and a to in") was cut into one-word pieces,
+  because the cut steps back over such words. It now keeps the even cut.
 
 ## F-9: engine word timings aren't sanity-checked
 
@@ -329,8 +333,13 @@ export works, so the harm is a wrong status.
   (cancelled, and engine down).
 - **Fix direction:** put the part back to `pending` (or what it was) in an
   `except`/`finally` around the synthesis, unless it was saved.
-- Seen once along the way: an export re-made a part that was already
-  `ready`. Harmless, but wasted work; worth a look with the fix.
+- **Fixed** in PR #43, with two leftovers the session test then found:
+  - An export lists its missing parts once, at the start, so it re-made
+    parts the queue had finished since, and cancelled there it marked a
+    part `pending` with its audio on disk. It now skips those, and a
+    stopped export records audio that landed.
+  - A part dropped because its book went to the trash kept its
+    `synthesizing` mark after a restore. The job now takes it back.
 
 ## F-12: the sentence splitter cuts words in two
 
@@ -360,8 +369,9 @@ with `<a href="...#fig" title="back">back</a>`. Kotoba reads every one
 as a line of text: "back", 60 times in one book (pg46274).
 
 - **Pinned:** `test_an_image_page_back_link_is_not_read_aloud` (textpipe).
-- **Fix direction:** drop a block whose only content is an in-book link
-  back to where you came from (or Gutenberg's `title="back"` link).
+- **Fixed:** a link titled and reading "back", to a place in the book, is
+  dropped when it is all the text its parent has. A count over the corpus
+  found these links in 21 of the 169 Gutenberg books, up to 226 in one.
 
 ## F-14: a scanned PDF can take 4.5 to 6.8 GB to import
 
@@ -371,13 +381,16 @@ Three scanned PDFs (7 to 15 MB, ~280 pages) peaked at 5.7, 6.8 and
 4.6 GB in one extraction process, and the slowest took 340 s. The median
 book needs 2.1 GB, most of it the ONNX sentence splitter. The api runs
 four extraction workers, so a few scans at once could take a 16 GB
-machine down. The cause isn't pinned down yet (page rendering or the OCR
-text layer are the suspects).
+machine down.
 
-- **Not pinned** (it needs the files); `just chaos-corpus` shows it, and
-  `corpus_run.py --only ia-101305101` runs one book.
-- **Fix direction:** find which stage holds the memory, then work page by
-  page or cap it.
+**Cause:** `pdf_heuristic.extract_document` kept every page open until the
+end, and pdfium holds an open page's decoded images. Memory grew with
+every page rendered for OCR.
+
+- **Fixed:** each page is closed as soon as it has been read. The three
+  scans now peak at 1.2, 1.4 and 1.2 GB, in about the same time. The
+  extraction result of 24 PDFs (compared with OCR off) is exactly the same.
+- **Test:** `test_pdf_pages_are_closed_as_they_are_read` (textpipe).
 
 ---
 
@@ -479,17 +492,3 @@ text layer are the suspects).
 - `CHAOS_STRICT=1` makes known findings fail the run too.
 - The kill loop keeps its temp folder (`/tmp/kotoba-chaos-*`) with
   `api.log`, `engine.log` and `report.json`.
-
-## Suggested order of fixes
-
-1. **F-3**, the broken extraction pool: small, and an import that never
-   works again until restart is the worst user experience here.
-2. **F-1 and F-4** together: both are "a failure that isn't the part's
-   fault fails it for good". Widen what counts as engine-side or
-   environment-side, keep those parts `pending` with backoff, and add a
-   disk-full message.
-3. **F-2**: reject empty audio.
-4. **F-5**: one line.
-5. **F-12**: real books, heard by every listener who hits one.
-6. **F-14**: find the memory first.
-7. **F-6, F-8, F-9, F-7, F-11, F-13** when convenient.

@@ -1,7 +1,6 @@
 """Bugs the chaos tests (`tests/chaos/`, `docs/chaos-testing-plan.md`)
-found, pinned down as small deterministic tests. Each is `xfail(strict=True)`
-until its fix lands: the fix turns it into a pass, and strict makes the
-"unexpectedly passed" fail the suite so the marker gets removed with it.
+found, kept as small deterministic regression tests. All are fixed. Pin a
+new finding here with `xfail(strict=True)` until its fix lands.
 """
 
 from __future__ import annotations
@@ -9,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 
+import httpx
 import pytest
 
 from app.config import EngineConfig
@@ -32,7 +32,6 @@ async def _scheduler(tmp_path, policy: ChaosPolicy):
     return db, mgr, Scheduler(db, bus, mgr)
 
 
-@pytest.mark.xfail(strict=True, reason="chaos finding: a dropped engine connection fails the part for good")
 async def test_engine_dying_mid_request_is_not_the_chunks_fault(data_dir, tmp_path, monkeypatch):
     """The engine process dies (OOM, GPU fault, killed) while answering:
     httpx raises `RemoteProtocolError`, not `ConnectError`. That is an
@@ -61,7 +60,6 @@ async def test_engine_dying_mid_request_is_not_the_chunks_fault(data_dir, tmp_pa
         await db.close()
 
 
-@pytest.mark.xfail(strict=True, reason="chaos finding: zero-sample engine audio is saved as a part")
 async def test_empty_engine_audio_is_not_saved_as_a_part(data_dir, tmp_path):
     """A real engine sends zero samples when the model's output is all
     below `trim_silence`'s threshold (`engines/common/audio.py`). The api
@@ -85,7 +83,6 @@ async def test_empty_engine_audio_is_not_saved_as_a_part(data_dir, tmp_path):
         await db.close()
 
 
-@pytest.mark.xfail(strict=True, reason="chaos finding: a full/read-only disk fails parts for good")
 async def test_disk_write_failure_does_not_fail_parts_for_good(data_dir, tmp_path, monkeypatch):
     """The disk is full (or the data folder briefly read-only) while a book
     is generated. Writing each part fails with OSError, and the scheduler
@@ -122,7 +119,6 @@ async def test_disk_write_failure_does_not_fail_parts_for_good(data_dir, tmp_pat
         await db.close()
 
 
-@pytest.mark.xfail(strict=True, reason="chaos finding: one dead extraction worker breaks every later import")
 async def test_imports_keep_working_after_an_extraction_worker_dies(client):
     """An extraction worker process dies (the OOM killer, a pdfium crash).
     `concurrent.futures` then marks the whole `ProcessPoolExecutor` broken,
@@ -147,7 +143,6 @@ class _StuckEngine:
         await asyncio.Event().wait()
 
 
-@pytest.mark.xfail(strict=True, reason="chaos finding: a cancelled or failed export leaves its part 'synthesizing'")
 @pytest.mark.parametrize("how", ["cancelled", "engine down"])
 async def test_an_export_that_stops_mid_part_does_not_leave_it_synthesizing(data_dir, tmp_path, how):
     """An export synthesizes missing parts itself and marks each
@@ -173,4 +168,95 @@ async def test_an_export_that_stops_mid_part_does_not_leave_it_synthesizing(data
         row = await audio_store.get_chunk_audio(db, "doc-1", chunk["id"], "kokoro", "v1", 1.0)
         assert row is None or row["status"] != "synthesizing", dict(row)
     finally:
+        await db.close()
+
+
+async def _land(doc_id, chunk):
+    await audio_store.write(
+        doc_id=doc_id, chunk_id=chunk["id"], engine_id="kokoro", voice_id="v1", speed=1.0,
+        synth=audio_store.silent_synth(), words=[], timing_source="none", text_hash=chunk["text_hash"],
+        degraded=False,
+    )
+
+
+async def test_an_export_does_not_remake_a_part_the_queue_made_meanwhile(data_dir, tmp_path):
+    from app.services import export
+
+    class NoEngine:
+        async def synthesize(self, *args, **kwargs):
+            raise AssertionError("the part already has its audio")
+
+    chunk = make_chunk(0, text="Hello there friend")
+    write_doc_files("doc-1", [chunk])
+    db = await open_db(tmp_path / "test.sqlite")
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1")
+        await _land("doc-1", chunk)
+        await audio_store.set_status(db, "doc-1", chunk["id"], "kokoro", "v1", 1.0, "ready")
+        await export._synthesize_at_native_speed(
+            db=db, engines=NoEngine(), doc_id="doc-1", chunk=chunk, engine_id="kokoro", voice_id="v1",
+        )
+        row = await audio_store.get_chunk_audio(db, "doc-1", chunk["id"], "kokoro", "v1", 1.0)
+        assert row["status"] == "ready"
+    finally:
+        await db.close()
+
+
+async def test_a_cancelled_export_keeps_audio_that_landed(data_dir, tmp_path):
+    """`pending` with its audio on disk is a part the queue never redoes."""
+    from app.services import export
+
+    chunk = make_chunk(0, text="Hello there friend")
+    write_doc_files("doc-1", [chunk])
+    db = await open_db(tmp_path / "test.sqlite")
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1")
+        task = asyncio.create_task(export._synthesize_at_native_speed(
+            db=db, engines=_StuckEngine(fail=False), doc_id="doc-1", chunk=chunk,
+            engine_id="kokoro", voice_id="v1",
+        ))
+        await asyncio.sleep(0.05)
+        await _land("doc-1", chunk)
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        row = await audio_store.get_chunk_audio(db, "doc-1", chunk["id"], "kokoro", "v1", 1.0)
+        assert row["status"] in ("ready", "degraded")
+        assert row["path"]
+    finally:
+        await db.close()
+
+
+async def test_a_part_dropped_by_a_trashed_book_is_not_left_synthesizing(data_dir, tmp_path):
+    """Trashing a book drops the part being made; restored, the book showed
+    it as being made until the next restart."""
+    engine = FakeEngine("kokoro", "http://kokoro.test", coresident=True, initially_loaded=True)
+    cfg = EngineConfig(id="kokoro", display_name="kokoro", url=engine.base_url, coresident=True)
+    db = await open_db(tmp_path / "test.sqlite")
+    bus = EventBus()
+    mgr = EngineManager(bus, [cfg], transport=httpx.MockTransport(engine.handle))
+    sched = Scheduler(db, bus, mgr)
+    chunk = make_chunk(0, text="Hello there friend")
+    write_doc_files("doc-1", [chunk])
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1")
+        real = mgr.synthesize_instance
+
+        async def trashed_while_synthesizing(*args, **kwargs):
+            synth = await real(*args, **kwargs)
+            sched.stop_document("doc-1")
+            return synth
+
+        mgr.synthesize_instance = trashed_while_synthesizing
+        key = ("doc-1", chunk["id"], "kokoro", "v1", 1.0)
+        await sched._run_job(
+            "kokoro",
+            {"doc": {"id": "doc-1", "background_synthesis": 0}, "chunk": chunk, "voice_id": "v1", "speed": 1.0,
+             "key": key},
+            {key},
+        )
+        row = await audio_store.get_chunk_audio(db, "doc-1", chunk["id"], "kokoro", "v1", 1.0)
+        assert row["status"] == "pending"
+    finally:
+        await mgr.stop()
         await db.close()

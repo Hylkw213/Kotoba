@@ -76,6 +76,7 @@ def detect_scanned_pages_pdf(pdf_path: str | Path) -> list[int]:
             text_len = len(tp.get_text_range().strip())
             tp.close()
             coverage = _pdfium_image_coverage(page)
+            page.close()  # or pdfium keeps its decoded images
             if text_len < _SCAN_MIN_CHARS or coverage > _SCAN_IMAGE_COVERAGE:
                 scanned.append(pi)
     finally:

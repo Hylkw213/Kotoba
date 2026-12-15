@@ -1,5 +1,6 @@
 """Bugs the chaos tests (tests/chaos/, docs/chaos-testing-plan.md) found,
-pinned as small deterministic tests, `xfail(strict=True)` until fixed."""
+kept as small deterministic regression tests. All are fixed. Pin a new
+finding here with `xfail(strict=True)` until its fix lands."""
 
 from __future__ import annotations
 
@@ -40,7 +41,6 @@ def _epub_with_broken_deflate_stream() -> bytes:
     pytest.skip("couldn't make a zlib-level corruption of the sample")
 
 
-@pytest.mark.xfail(strict=True, reason="chaos finding: a damaged EPUB shows a raw zlib error")
 def test_broken_deflate_stream_is_handled_like_a_bad_crc(tmp_path):
     """The api shows the exception text to the user, so a raw "Error -3 while
     decompressing data" must never escape. Like a bad CRC, a damaged member
@@ -55,7 +55,6 @@ def test_broken_deflate_stream_is_handled_like_a_bad_crc(tmp_path):
     assert chunks, "nothing imported"
 
 
-@pytest.mark.xfail(strict=True, reason="chaos finding: the sentence splitter can cut inside a word")
 def test_a_sentence_never_ends_inside_a_word():
     """Found on a real book (Project Gutenberg #40212): wtpsplit cut
     "tipstaff" into "tips" | "taff". The chunk joins its sentences with a
@@ -73,7 +72,6 @@ def test_a_sentence_never_ends_inside_a_word():
 _PROSE = " ".join(["The river ran quietly past the old mill, and nobody in the village remembered why."] * 6)
 
 
-@pytest.mark.xfail(strict=True, reason="chaos finding: Gutenberg's 'back' links from enlarged images are read aloud")
 def test_an_image_page_back_link_is_not_read_aloud(tmp_path):
     """Found on real books (Project Gutenberg #46274 says "back" 60 times):
     Gutenberg EPUBs give every enlarged illustration its own page, which
@@ -96,3 +94,51 @@ def test_an_image_page_back_link_is_not_read_aloud(tmp_path):
     spoken = [c.text.strip() for c in chunks]
     assert "back" not in spoken, spoken
 
+
+def test_the_word_back_in_a_sentence_is_kept():
+    from lxml import html
+
+    from textpipe.epub import _flatten_text
+
+    p = html.fromstring('<p>They went <a href="#x" title="back">back</a> home.</p>')
+    assert _flatten_text(p) == "They went back home."
+
+
+def test_pdf_pages_are_closed_as_they_are_read(monkeypatch):
+    """pdfium keeps an open page's decoded images, so reading a scanned book
+    with every page open took 4.5 to 6.8 GB."""
+    import pypdfium2 as pdfium
+
+    from textpipe.extract import extract_document
+    from textpipe.ocr import detect_scanned_pages_pdf
+
+    pages = []
+    most_open = 0
+    get_page = pdfium.PdfDocument.get_page
+
+    def counting(self, index):
+        nonlocal most_open
+        page = get_page(self, index)
+        pages.append(page)
+        most_open = max(most_open, sum(1 for p in pages if p.raw))
+        return page
+
+    monkeypatch.setattr(pdfium.PdfDocument, "get_page", counting)
+    pdf = SAMPLE.parent / "paper.pdf"
+    extract_document(pdf, use_ocr=False)
+    detect_scanned_pages_pdf(pdf)
+    assert len(pages) > 10
+    assert most_open == 1
+
+
+def test_text_of_only_function_words_is_cut_evenly():
+    """The word cut steps back over function words ("of", "the"); with
+    nothing else in the text it stepped back to one-word pieces."""
+    from textpipe.chunk import split_long_text
+
+    text = "of the and a to in " * 200
+    ranges = split_long_text(text, 350)
+    assert [s for s, _ in ranges[1:]] == [e for _, e in ranges[:-1]]
+    assert ranges[-1][1] == len(text)
+    assert len(ranges) <= 2 * len(text) / 350, len(ranges)
+    assert max(e - s for s, e in ranges) <= 350

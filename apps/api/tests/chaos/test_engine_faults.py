@@ -39,14 +39,10 @@ BASE_SEED = int(os.environ.get("CHAOS_SEED", "1"))
 N_SEEDS = int(os.environ.get("CHAOS_SEEDS", "20"))
 SEEDS = list(range(BASE_SEED, BASE_SEED + N_SEEDS))
 
-# Problems a known finding explains (docs/chaos-findings-2026-12-14.md):
-# reported, but they only fail the run with CHAOS_STRICT=1, so a new bug
-# stands out. Remove an entry when its fix lands.
-KNOWN = [
-    (re.compile(r"sidecar duration 0\.0|ffprobe can't read the audio"), "F-2 empty engine audio saved as a part"),
-    (re.compile(r"still failed after the engine recovered"), "F-1 engine-side failures fail parts for good"),
-    (re.compile(r"word timing out of range|word timings go backwards"), "F-9 engine word timings not checked"),
-]
+# Problems an unfixed finding explains, as (regex, why): reported, but they
+# only fail the run with CHAOS_STRICT=1, so a new bug stands out. Remove an
+# entry when its fix lands. Empty: F-1 to F-14 are fixed.
+KNOWN: list[tuple[re.Pattern[str], str]] = []
 STRICT = os.environ.get("CHAOS_STRICT") == "1"
 
 N_CHUNKS = 12

@@ -103,7 +103,6 @@ def test_clean_stages_never_raise(lines):
     clean_box_text(lines)
 
 
-@pytest.mark.xfail(strict=False, reason="known: F-8 split_long_text recursion (docs/chaos-findings-2026-12-14.md)")
 @pytest.mark.parametrize("words", [
     "the quick brown fox jumps over the lazy dog",
     "Doctor Smith met Mister Jones on Main Street",

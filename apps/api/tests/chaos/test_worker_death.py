@@ -31,7 +31,6 @@ async def _upload_and_wait(client, timeout=120.0) -> dict:
     raise TimeoutError(doc_id)
 
 
-@pytest.mark.xfail(strict=False, reason="known: F-3 broken extraction pool (docs/chaos-findings-2026-12-14.md)")
 async def test_imports_keep_working_after_a_worker_dies(client):
     await worker_death_scenario(client)
 
