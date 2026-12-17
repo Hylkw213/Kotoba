@@ -2,6 +2,7 @@
 // opens: Edit details, Add to collection, Manage collections.
 import 'package:flutter/material.dart';
 
+import '../logic/history.dart' show progressText;
 import '../logic/library_view.dart' show seriesLabel;
 import '../protocol/kotoba_api.dart';
 import '../protocol/models.dart';
@@ -69,21 +70,48 @@ IconData _icon(BookMenuAction a) => switch (a) {
   BookMenuAction.prepare => Icons.record_voice_over_outlined,
   BookMenuAction.prepareNext => Icons.vertical_align_top_rounded,
   BookMenuAction.dequeue => Icons.remove_circle_outline_rounded,
-  BookMenuAction.unprepare => Icons.remove_done_rounded,
-  BookMenuAction.download => Icons.download_rounded,
+  BookMenuAction.unprepare => Icons.remove_circle_outline_rounded,
+  BookMenuAction.download => Icons.download_outlined,
   BookMenuAction.collections => Icons.playlist_add_rounded,
   BookMenuAction.edit => Icons.edit_outlined,
   BookMenuAction.reextract => Icons.refresh_rounded,
   BookMenuAction.delete => Icons.delete_outline_rounded,
 };
 
-String? _hint(BookMenuAction a, DesktopQueueItem? q) => switch (a) {
+String? _hint(BookMenuAction a) => switch (a) {
   BookMenuAction.dequeue => 'The audio made so far is kept',
   BookMenuAction.unprepare => 'Clears the mark; the audio is kept',
-  BookMenuAction.prepareNext when q != null =>
-    'Currently #${q.position + 1} in the queue',
+  BookMenuAction.prepareNext => 'Moves it to the front of the queue',
   _ => null,
 };
+
+/// The book menu header's state line: "55% read · #2 in your computer's
+/// queue · On this phone".
+String bookMenuState(
+  DocSummary doc, {
+  DesktopQueueItem? queued,
+  bool prepared = false,
+  bool onPhone = false,
+}) {
+  if (!doc.isReady) {
+    return doc.status == 'error' || doc.status == 'failed'
+        ? 'Could not be prepared on your computer'
+        : 'Being read in on your computer';
+  }
+  final q = queued;
+  return [
+    doc.finished ? 'Finished' : progressText(doc),
+    if (q != null)
+      q.isFailed
+          ? "Couldn't finish preparing"
+          : q.isGenerating
+          ? 'Preparing on your computer'
+          : "#${q.position + 1} in your computer's queue"
+    else if (prepared)
+      'Prepared',
+    if (onPhone) 'On this phone',
+  ].join(' · ');
+}
 
 /// The book menu: a sheet with the book's cover and title, then its
 /// actions. Everything here changes the book on the computer, so offline the
@@ -113,6 +141,14 @@ Future<BookMenuAction?> showBookMenu(
         if ((doc.author ?? '').trim().isNotEmpty) doc.author!.trim(),
         ?seriesLabel(doc),
       ].join(' · ');
+      // Where the book stands, so the entries below make sense ("Remove
+      // from Prepared" only reads right next to "Prepared").
+      final state = bookMenuState(
+        doc,
+        queued: queued,
+        prepared: prepared,
+        onPhone: onPhone,
+      );
       return SafeArea(
         child: ConstrainedBox(
           constraints: BoxConstraints(
@@ -150,37 +186,69 @@ Future<BookMenuAction?> showBookMenu(
                               ),
                             ),
                           ],
+                          const SizedBox(height: 4),
+                          Text(
+                            state,
+                            key: const Key('book-menu-state'),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
                         ],
                       ),
                     ),
                   ],
                 ),
               ),
-              if (!connected)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-                  child: Text(
-                    'Connect to your computer to change this book.',
-                    key: const Key('book-menu-offline'),
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: cs.onSurfaceVariant,
-                    ),
-                  ),
-                ),
               const Divider(height: 1),
               const SizedBox(height: 8),
-              for (final a in actions) ...[
-                // Three groups: the book's state and audio, organizing it,
-                // and the destructive end.
-                if (a == BookMenuAction.delete ||
-                    (a == BookMenuAction.collections && a != actions.first))
-                  const Divider(height: 17, indent: 24, endIndent: 24),
-                _MenuEntry(
-                  action: a,
-                  hint: _hint(a, queued),
-                  enabled: connected,
-                ),
-              ],
+              // Every entry changes the book on the computer: offline, one
+              // line saying so instead of a column of greyed-out rows.
+              if (!connected)
+                Padding(
+                  key: const Key('book-menu-offline'),
+                  padding: const EdgeInsets.fromLTRB(24, 12, 24, 16),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(Icons.wifi_off_rounded, color: cs.onSurfaceVariant),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Connect to your computer to change this book',
+                              style: theme.textTheme.bodyLarge,
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Make sure Kotoba is open on your computer and '
+                              'on the same Wi-Fi.',
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                for (final a in actions) ...[
+                  // Three groups: the book's state and audio, organizing
+                  // it, and upkeep (re-extract, delete).
+                  if (a != actions.first &&
+                      (a == BookMenuAction.collections ||
+                          a == BookMenuAction.reextract ||
+                          (a == BookMenuAction.delete &&
+                              !actions.contains(BookMenuAction.reextract))))
+                    const Divider(height: 17, indent: 24, endIndent: 24),
+                  _MenuEntry(action: a, hint: _hint(a), enabled: true),
+                ],
             ],
           ),
         ),
