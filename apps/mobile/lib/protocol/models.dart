@@ -67,6 +67,8 @@ class DocSummary {
     this.totalWords,
     this.speed = 1,
     this.language,
+    this.audioMode,
+    this.preparedAt,
   });
   final String id;
   final String title;
@@ -125,6 +127,14 @@ class DocSummary {
   final double speed;
   final String? language;
 
+  /// `stream`, `save` or `full` (the whole book was asked for: Prepare);
+  /// null on an older desktop.
+  final String? audioMode;
+
+  /// When the computer finished preparing the whole book; null when it never
+  /// has, or its audio was removed since.
+  final String? preparedAt;
+
   /// This book as listened to on this phone: marked [startedOnPhone], and
   /// with [progress] (how far, 0-1, from the phone's own position and
   /// timeline) in place of the desktop's when given.
@@ -154,6 +164,8 @@ class DocSummary {
     totalWords: totalWords,
     speed: speed,
     language: language,
+    audioMode: audioMode,
+    preparedAt: preparedAt,
   );
 
   bool get isReady => status == 'ready';
@@ -185,6 +197,8 @@ class DocSummary {
     totalWords: (j['total_words'] as num?)?.toInt(),
     speed: (j['speed'] as num?)?.toDouble() ?? 1,
     language: j['language'] as String?,
+    audioMode: j['audio_mode'] as String?,
+    preparedAt: j['prepared_at'] as String?,
   );
 
   /// The api's field names, so [DocSummary.fromJson] reads it back (the
@@ -214,6 +228,8 @@ class DocSummary {
     'total_words': ?totalWords,
     'speed': speed,
     'language': ?language,
+    'audio_mode': ?audioMode,
+    'prepared_at': ?preparedAt,
   };
 }
 

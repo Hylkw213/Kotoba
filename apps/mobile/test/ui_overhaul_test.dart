@@ -366,54 +366,13 @@ void main() {
       await t.tap(find.byKey(const Key('select-all'))); // all -> none
       await t.pumpAndSettle();
       expect(find.text('Select books'), findsOneWidget);
-      final download = t.widget<IconButton>(
-        find.byKey(const Key('download-selected')),
+      final prepare = t.widget<InkResponse>(
+        find.byKey(const Key('prepare-selected')),
       );
-      expect(download.onPressed, isNull);
+      expect(prepare.onTap, isNull);
       await t.tap(find.byKey(const Key('selection-close')));
       await t.pumpAndSettle();
       expect(find.byKey(const Key('selection-bar')), findsNothing);
-    });
-
-    testWidgets('Download saves every selected book, skipping ones here', (
-      t,
-    ) async {
-      final (d, _) = await deps(t, docs: docs);
-      // A started download keeps a progress indicator moving, so this test
-      // pumps fixed frames instead of pumpAndSettle.
-      Future<void> settle() async {
-        for (var i = 0; i < 5; i++) {
-          await t.pump(const Duration(milliseconds: 100));
-        }
-      }
-
-      await open(t, d);
-      await t.runAsync(() => d.downloads.startBook(docs[0])); // already here
-      await settle();
-      await t.tap(find.byKey(const Key('select-button')));
-      await settle();
-      await t.tap(find.byKey(const Key('select-all')));
-      await settle();
-      await t.runAsync(() async {
-        await t.tap(find.byKey(const Key('download-selected')));
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      });
-      await settle(); // the snackbar slides in
-      expect(d.downloads.books.keys, containsAll(['a', 'b', 'c']));
-      expect(
-        find.text('Downloading 2 books · 1 already on this phone'),
-        findsOneWidget,
-      );
-      expect(find.byKey(const Key('selection-bar')), findsNothing);
-      await t.tap(find.text('View'));
-      await t.pump();
-      expect(homeTab.value, kDownloadsTab);
-      await t.runAsync(() async {
-        for (final id in ['a', 'b', 'c']) {
-          await d.downloads.deleteBook(id);
-        }
-      });
-      await t.pumpWidget(const SizedBox());
     });
 
     testWidgets('the Select action enters selection mode', (t) async {

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../app.dart';
 import '../logic/labels.dart';
+import '../logic/library_cache.dart';
 import '../protocol/models.dart';
 import '../screens/bookmarks_section.dart';
 import '../screens/home_shell.dart' show homeTab, kDownloadsTab;
@@ -12,7 +13,25 @@ import 'player_controller.dart';
 
 /// What the player's overflow menu can do for the book it is playing (there
 /// is no separate book page: tapping a book plays it).
-enum BookAction { bookmarks, download, showDownloads, saveM4b, saveMp3 }
+enum BookAction {
+  bookmarks,
+  finish,
+  unfinish,
+  download,
+  showDownloads,
+  saveM4b,
+  saveMp3,
+}
+
+/// Whether the library (as last read from the computer) has [docId] marked
+/// as finished; null when it doesn't know the book.
+bool? _markedFinished(Deps deps, String docId) {
+  final cached = decodeLibraryCache(deps.app.desktopStore.cachedLibrary);
+  for (final d in cached?.docs ?? const <DocSummary>[]) {
+    if (d.id == docId) return d.finished;
+  }
+  return null;
+}
 
 /// The menu entries that apply to [c]'s book right now, in menu order.
 List<BookAction> bookActionsFor(BuildContext context, PlayerController c) {
@@ -27,6 +46,12 @@ List<BookAction> bookActionsFor(BuildContext context, PlayerController c) {
   final parts = dm.books[id];
   return [
     if (deps.player?.bookmarks != null) BookAction.bookmarks,
+    // "Mark as finished" for a book you stop before the end (credits,
+    // an index, the next book's preview).
+    if (_markedFinished(deps, id) == true)
+      BookAction.unfinish
+    else
+      BookAction.finish,
     if (parts == null && files.isEmpty)
       BookAction.download
     else if (parts != null && !parts.isComplete)
@@ -38,6 +63,8 @@ List<BookAction> bookActionsFor(BuildContext context, PlayerController c) {
 
 String bookActionLabel(BookAction a) => switch (a) {
   BookAction.bookmarks => 'Bookmarks',
+  BookAction.finish => 'Mark as finished',
+  BookAction.unfinish => 'Mark as unfinished',
   BookAction.download => 'Download to this phone',
   BookAction.showDownloads => 'Downloading — see Downloads',
   BookAction.saveM4b => 'Save as audiobook file (M4B)',
@@ -46,6 +73,8 @@ String bookActionLabel(BookAction a) => switch (a) {
 
 /// Needs the computer: everything but bookmarks and the Downloads link.
 bool bookActionNeedsComputer(BookAction a) =>
+    a == BookAction.finish ||
+    a == BookAction.unfinish ||
     a == BookAction.download ||
     a == BookAction.saveM4b ||
     a == BookAction.saveMp3;
@@ -58,6 +87,9 @@ Future<void> runBookAction(
   switch (a) {
     case BookAction.bookmarks:
       return showBookmarksSheet(context, c);
+    case BookAction.finish:
+    case BookAction.unfinish:
+      return _setFinished(context, c, a == BookAction.finish);
     case BookAction.download:
       return _download(context, c);
     case BookAction.showDownloads:
@@ -100,6 +132,51 @@ void _say(BuildContext context, String text, {bool withView = false}) {
                 onPressed: () => _goToDownloads(nav),
               )
             : null,
+      ),
+    );
+}
+
+/// "Mark as finished" / "Mark as unfinished", on the computer; the Library
+/// reads the change back.
+Future<void> _setFinished(
+  BuildContext context,
+  PlayerController c,
+  bool finished,
+) async {
+  final deps = Deps.of(context);
+  final api = deps.app.api;
+  if (api == null || !deps.app.isConnected) {
+    _say(context, 'Connect to your computer first');
+    return;
+  }
+  final messenger = ScaffoldMessenger.of(context);
+  Future<bool> set(bool v) async {
+    try {
+      await api.setFinished(c.download.docId, v);
+      deps.app.bumpLibrary();
+      return true;
+    } catch (e) {
+      deps.app.noteTransportError(e);
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text("Couldn't reach your computer"),
+            persist: false,
+          ),
+        );
+      return false;
+    }
+  }
+
+  if (!await set(finished)) return;
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: Text(finished ? 'Marked as finished' : 'Marked as unfinished'),
+        persist: false,
+        action: SnackBarAction(label: 'Undo', onPressed: () => set(!finished)),
       ),
     );
 }

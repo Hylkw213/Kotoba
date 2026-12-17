@@ -5,6 +5,17 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **The phone's Library does what the computer's does**: each book has a
+  "⋯" menu with Mark as finished (handy when the last part of a book is
+  credits or an index), Prepare, Prepare next and Remove from queue, Add to
+  collection, Edit details, Re-extract text and Delete (to the computer's
+  Trash). Several selected books can be prepared (with switches to download them
+  to the phone and to put them first in the queue), added to a collection or
+  marked as finished at once; More holds marking them unfinished, removing them
+  from the queue, re-extracting their text and deleting them. Collections can be made, renamed and removed
+  from the phone, there is a **Prepared** shelf, and the cards say when a book
+  is up next or being prepared. The player's ⋮ menu has Mark as finished too.
+
 ## 0.2.0 (2026-12-15)
 
 The big one: **three more voice models** next to Kokoro (Kitten TTS, Zonos 3
