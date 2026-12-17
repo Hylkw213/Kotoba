@@ -264,13 +264,15 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('Two').last);
       await t.pumpAndSettle();
-      await t.tap(find.byKey(const Key('selection-more')));
-      await t.pumpAndSettle();
+      // The action bar takes the navigation bar's place while selecting.
+      expect(find.byType(NavigationBar), findsNothing);
+      expect(find.byKey(const Key('selection-actions')), findsOneWidget);
       await t.tap(find.byKey(const Key('selection-finished')));
       await t.pumpAndSettle();
       expect(api.calls, containsAll(['finished a true', 'finished b true']));
       expect(find.text('2 books marked as finished'), findsOneWidget);
       expect(find.byKey(const Key('selection-bar')), findsNothing);
+      expect(find.byType(NavigationBar), findsOneWidget);
     });
 
     testWidgets('the shelves include Prepared and a Manage chip', (t) async {

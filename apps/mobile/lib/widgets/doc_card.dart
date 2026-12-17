@@ -117,18 +117,28 @@ class DocCard extends StatelessWidget {
                   Positioned(
                     top: 6,
                     right: 6,
-                    child: Container(
-                      key: Key('select-badge-${doc.id}'),
-                      decoration: BoxDecoration(
+                    // A white ring inside a thin dark keyline, so the badge
+                    // reads on pale and dark covers alike.
+                    child: DecoratedBox(
+                      decoration: const BoxDecoration(
                         shape: BoxShape.circle,
-                        color: sel ? cs.primary : Colors.black38,
-                        border: Border.all(color: Colors.white, width: 2),
+                        border: Border.fromBorderSide(
+                          BorderSide(color: Colors.black38),
+                        ),
                       ),
-                      padding: const EdgeInsets.all(2),
-                      child: Icon(
-                        Icons.check_rounded,
-                        size: 18,
-                        color: sel ? cs.onPrimary : Colors.transparent,
+                      child: Container(
+                        key: Key('select-badge-${doc.id}'),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: sel ? cs.primary : Colors.black12,
+                          border: Border.all(color: Colors.white, width: 2),
+                        ),
+                        padding: const EdgeInsets.all(2),
+                        child: Icon(
+                          Icons.check_rounded,
+                          size: 18,
+                          color: sel ? cs.onPrimary : Colors.transparent,
+                        ),
                       ),
                     ),
                   ),

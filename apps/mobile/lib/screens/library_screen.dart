@@ -26,7 +26,8 @@ import '../widgets/error_state.dart';
 import '../widgets/prepare_sheet.dart';
 import '../widgets/skeleton.dart';
 import 'book_menu.dart';
-import 'home_shell.dart' show homeTab, kDownloadsTab, kLibraryTab;
+import 'home_shell.dart'
+    show homeTab, kDownloadsTab, kLibraryTab, librarySelecting;
 
 class LibraryScreen extends StatefulWidget {
   const LibraryScreen({super.key});
@@ -71,6 +72,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   @override
   void dispose() {
+    librarySelecting.value = false;
     _queueTimer?.cancel();
     _scroll.dispose();
     _searchCtl.dispose();
@@ -158,15 +160,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
   /// Selection mode downloads books, so it needs the computer.
   bool get _canSelect => Deps.of(context).app.isConnected;
 
-  void _startSelecting([String? docId]) => setState(() {
-    _selecting = true;
-    if (docId != null) _selected.add(docId);
-  });
+  void _startSelecting([String? docId]) {
+    setState(() {
+      _selecting = true;
+      if (docId != null) _selected.add(docId);
+    });
+    librarySelecting.value = true;
+  }
 
-  void _exitSelecting() => setState(() {
-    _selecting = false;
-    _selected.clear();
-  });
+  void _exitSelecting() {
+    setState(() {
+      _selecting = false;
+      _selected.clear();
+    });
+    librarySelecting.value = false;
+  }
 
   void _toggle(String docId) => setState(() {
     if (!_selected.remove(docId)) _selected.add(docId);
@@ -1054,46 +1062,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ),
                     onPressed: _toggleAll,
                   ),
-                  IconButton(
-                    key: const Key('prepare-selected'),
-                    tooltip: 'Prepare on computer',
-                    icon: const Icon(Icons.record_voice_over_rounded),
-                    onPressed: n == 0 ? null : () => _prepareSelected(deps),
-                  ),
-                  IconButton(
-                    key: const Key('download-selected'),
-                    tooltip: 'Download to this phone',
-                    icon: const Icon(Icons.download_rounded),
-                    onPressed: n == 0 ? null : () => _downloadSelected(deps),
-                  ),
-                  PopupMenuButton<_SelectionMore>(
-                    key: const Key('selection-more'),
-                    tooltip: 'More actions',
-                    enabled: n > 0,
-                    icon: const Icon(Icons.more_vert_rounded),
-                    onSelected: (v) => switch (v) {
-                      _SelectionMore.prepareNext => _prepareNextSelected(deps),
-                      _SelectionMore.collection => _collectSelected(deps),
-                      _SelectionMore.finished => _finishSelected(deps),
-                    },
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(
-                        key: Key('selection-prepare-next'),
-                        value: _SelectionMore.prepareNext,
-                        child: Text('Prepare next'),
-                      ),
-                      PopupMenuItem(
-                        key: Key('selection-collection'),
-                        value: _SelectionMore.collection,
-                        child: Text('Add to collection…'),
-                      ),
-                      PopupMenuItem(
-                        key: Key('selection-finished'),
-                        value: _SelectionMore.finished,
-                        child: Text('Mark as finished'),
-                      ),
-                    ],
-                  ),
                 ],
               )
             : _searching
@@ -1142,6 +1110,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
             }
           },
           child: Scaffold(
+            bottomNavigationBar: _selecting
+                ? _SelectionActions(
+                    enabled: n > 0,
+                    onPrepare: () => _prepareSelected(deps),
+                    onPrepareNext: () => _prepareNextSelected(deps),
+                    onDownload: () => _downloadSelected(deps),
+                    onCollection: () => _collectSelected(deps),
+                    onFinished: () => _finishSelected(deps),
+                  )
+                : null,
             body: RefreshIndicator(
               onRefresh: _load,
               child: CustomScrollView(
@@ -1502,7 +1480,133 @@ class _UploadsCard extends StatelessWidget {
   }
 }
 
-enum _SelectionMore { prepareNext, collection, finished }
+/// Selection mode's action bar, in the navigation bar's place: every bulk
+/// action as an icon over a word (the desktop's selection bar names them
+/// too), so nothing hides in an overflow menu.
+class _SelectionActions extends StatelessWidget {
+  const _SelectionActions({
+    required this.enabled,
+    required this.onPrepare,
+    required this.onPrepareNext,
+    required this.onDownload,
+    required this.onCollection,
+    required this.onFinished,
+  });
+  final bool enabled;
+  final VoidCallback onPrepare;
+  final VoidCallback onPrepareNext;
+  final VoidCallback onDownload;
+  final VoidCallback onCollection;
+  final VoidCallback onFinished;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    Widget action(
+      String key,
+      IconData icon,
+      String label,
+      String tooltip,
+      VoidCallback onTap,
+    ) => Expanded(
+      child: Tooltip(
+        message: tooltip,
+        child: InkResponse(
+          key: Key(key),
+          onTap: enabled ? onTap : null,
+          radius: 40,
+          child: Semantics(
+            button: true,
+            enabled: enabled,
+            label: tooltip,
+            excludeSemantics: true,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: 24),
+                  const SizedBox(height: 4),
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.labelMedium,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    return Material(
+      key: const Key('selection-actions'),
+      color: cs.surfaceContainer,
+      child: SafeArea(
+        top: false,
+        child: IconTheme.merge(
+          data: IconThemeData(
+            color: enabled
+                ? cs.onSurface
+                : cs.onSurface.withValues(alpha: 0.38),
+          ),
+          child: DefaultTextStyle.merge(
+            style: TextStyle(
+              color: enabled
+                  ? cs.onSurface
+                  : cs.onSurface.withValues(alpha: 0.38),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              child: Row(
+                children: [
+                  action(
+                    'prepare-selected',
+                    Icons.record_voice_over_outlined,
+                    'Prepare',
+                    'Prepare on computer',
+                    onPrepare,
+                  ),
+                  action(
+                    'selection-prepare-next',
+                    Icons.vertical_align_top_rounded,
+                    'Next',
+                    'Prepare next',
+                    onPrepareNext,
+                  ),
+                  action(
+                    'download-selected',
+                    Icons.download_rounded,
+                    'Download',
+                    'Download to this phone',
+                    onDownload,
+                  ),
+                  action(
+                    'selection-collection',
+                    Icons.playlist_add_rounded,
+                    'Collection',
+                    'Add to collection',
+                    onCollection,
+                  ),
+                  action(
+                    'selection-finished',
+                    Icons.check_circle_outline_rounded,
+                    'Finished',
+                    'Mark as finished',
+                    onFinished,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// A book's newest listening position on this phone, and what to read its
 /// timeline from.

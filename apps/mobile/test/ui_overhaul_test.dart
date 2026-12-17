@@ -366,10 +366,10 @@ void main() {
       await t.tap(find.byKey(const Key('select-all'))); // all -> none
       await t.pumpAndSettle();
       expect(find.text('Select books'), findsOneWidget);
-      final download = t.widget<IconButton>(
+      final download = t.widget<InkResponse>(
         find.byKey(const Key('download-selected')),
       );
-      expect(download.onPressed, isNull);
+      expect(download.onTap, isNull);
       await t.tap(find.byKey(const Key('selection-close')));
       await t.pumpAndSettle();
       expect(find.byKey(const Key('selection-bar')), findsNothing);
