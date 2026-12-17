@@ -375,19 +375,6 @@ class _PrepareSheetState extends State<PrepareSheet> {
             _sectionHead(context, 'Voice model', 'Times for your computer'),
             for (final m in models) _modelTile(context, m),
             ..._voiceSection(context),
-            if (_switching && done > 0 && _voiceId != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
-                child: Text(
-                  _sameModel && _first.engineId != null
-                      ? 'The ${(done * 100).round()}% already prepared with '
-                            '${_modelName(_first.engineId!)} will be prepared '
-                            'again with the new voice.'
-                      : 'Audio already prepared in another voice will be '
-                            'prepared again with the new voice.',
-                  style: theme.textTheme.bodySmall,
-                ),
-              ),
           ],
         ),
       );
@@ -412,6 +399,37 @@ class _PrepareSheetState extends State<PrepareSheet> {
               ),
             ),
           const Divider(height: 17),
+          // Pinned, not at the end of the voice list: it is what the
+          // choice above costs, and a long list would scroll it away.
+          if (_switching && done > 0 && _voiceId != null)
+            Padding(
+              key: const Key('prepare-redo-warning'),
+              padding: const EdgeInsets.fromLTRB(24, 4, 24, 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.info_outline_rounded,
+                    size: 20,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      _sameModel && _first.engineId != null
+                          ? 'The ${(done * 100).round()}% already prepared '
+                                'with ${_modelName(_first.engineId!)} will be '
+                                'prepared again with the new voice.'
+                          : 'Audio already prepared in another voice will be '
+                                'prepared again with the new voice.',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           SwitchListTile(
             key: const Key('prepare-download'),
             contentPadding: const EdgeInsets.symmetric(horizontal: 24),
@@ -587,9 +605,24 @@ class _PrepareSheetState extends State<PrepareSheet> {
                 unawaited(_toggleSample(modelId, v.id));
               },
       ),
-      title: Text(name),
+      title: Row(
+        children: [
+          Flexible(child: Text(name)),
+          if (_sameModel &&
+              modelId == _first.engineId &&
+              _docs.every((d) => d.voiceId == v.id)) ...[
+            const SizedBox(width: 8),
+            const _Tag('current'),
+          ],
+        ],
+      ),
       subtitle: v.description == null ? null : Text(v.description!),
-      trailing: selected ? const Icon(Icons.check_rounded) : null,
+      // The same pick-one marker as the models above.
+      trailing: Icon(
+        selected
+            ? Icons.radio_button_checked_rounded
+            : Icons.radio_button_unchecked_rounded,
+      ),
       onTap: () => setState(() => _voiceId = v.id),
     );
   }

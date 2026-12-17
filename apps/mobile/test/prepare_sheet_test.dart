@@ -267,7 +267,21 @@ void main() {
       );
       // This computer can't run it at all: not listed.
       expect(find.byKey(const Key('prepare-model-voxcpm')), findsNothing);
-      expect(find.text('current'), findsOneWidget);
+      // The book's model and its voice are both marked.
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('prepare-model-kokoro')),
+          matching: find.text('current'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('prepare-voice-af_heart')),
+          matching: find.text('current'),
+        ),
+        findsOneWidget,
+      );
       // English voices only, the book's own picked.
       expect(find.text('Heart'), findsOneWidget);
       expect(find.text('Emma'), findsOneWidget);
