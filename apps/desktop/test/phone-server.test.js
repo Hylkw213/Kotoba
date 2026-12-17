@@ -217,13 +217,29 @@ test("allowlist: exact routes and id validation", () => {
   assert.ok(isAllowed("GET", "/api/docs"));
   assert.ok(isAllowed("POST", "/api/docs"));
   assert.ok(isAllowed("PUT", "/api/docs/abc_-1/position"));
-  assert.ok(!isAllowed("DELETE", "/api/docs/abc"));
+  // The Library's book menu: Trash (soft delete), re-extract, details.
+  assert.ok(isAllowed("DELETE", "/api/docs/abc"));
+  assert.ok(!isAllowed("DELETE", "/api/docs/trash/abc"));
+  assert.ok(!isAllowed("POST", "/api/docs/abc/restore"));
+  assert.ok(isAllowed("POST", "/api/docs/abc/reextract"));
   assert.ok(isAllowed("GET", "/api/bookmarks"));
+  // Collections: everything but reordering.
   assert.ok(isAllowed("GET", "/api/collections"));
-  assert.ok(!isAllowed("POST", "/api/collections"));
+  assert.ok(isAllowed("POST", "/api/collections"));
+  assert.ok(isAllowed("PATCH", "/api/collections/abc"));
+  assert.ok(isAllowed("DELETE", "/api/collections/abc"));
+  assert.ok(isAllowed("PUT", "/api/collections/abc/items/d"));
+  assert.ok(isAllowed("DELETE", "/api/collections/abc/items/d"));
   assert.ok(!isAllowed("PUT", "/api/collections/order"));
-  assert.ok(!isAllowed("DELETE", "/api/collections/abc"));
-  assert.ok(!isAllowed("PUT", "/api/collections/abc/items/d"));
+  assert.ok(!isAllowed("PUT", "/api/collections/abc/items"));
+  // The preparation queue: add, move to the front, take out; not reorder,
+  // pause or retry.
+  assert.ok(isAllowed("POST", "/api/generation/queue"));
+  assert.ok(isAllowed("POST", "/api/generation/queue/batch"));
+  assert.ok(isAllowed("DELETE", "/api/generation/queue/d1"));
+  assert.ok(!isAllowed("POST", "/api/generation/order"));
+  assert.ok(!isAllowed("PUT", "/api/generation/paused"));
+  assert.ok(!isAllowed("POST", "/api/generation/retry/d1"));
   assert.ok(isAllowed("POST", "/api/docs/abc/bookmarks"));
   assert.ok(isAllowed("POST", "/api/docs/abc/audio/bundle"));
   assert.ok(!isAllowed("GET", "/api/docs/abc/audio/bundle"));
@@ -289,11 +305,11 @@ test("allowlist: the Prepare sheet's routes, and nothing that changes a model", 
   assert.ok(!isAllowed("GET", "/api/engines/kokoro/voices/a.b/preview.opus"));
   assert.ok(!isAllowed("POST", "/api/engines/kokoro/voices/blends"));
   assert.ok(isAllowed("PATCH", "/api/docs/d1/settings"));
-  assert.ok(!isAllowed("PATCH", "/api/docs/d1/details"));
+  assert.ok(isAllowed("PATCH", "/api/docs/d1/details"));
   assert.ok(!isAllowed("PUT", "/api/docs/d1/settings"));
 });
 
-test("doc settings: a phone changes only a book's voice model and voice", async (t) => {
+test("doc settings: a phone changes only a book's voice and finished", async (t) => {
   const { api, phone, pair } = await setup(t);
   const { res: paired } = await pair();
   const auth = authOf(paired.json);
@@ -307,7 +323,7 @@ test("doc settings: a phone changes only a book's voice model and voice", async 
   });
   assert.equal(ok.status, 200);
   const sent = api.seen.filter((r) => r.method === "PATCH").pop();
-  assert.deepEqual(JSON.parse(sent.body.toString()), { engine_id: "kitten", voice_id: "en_iris" });
+  assert.deepEqual(JSON.parse(sent.body.toString()), { engine_id: "kitten", voice_id: "en_iris", finished: true });
   assert.equal(sent.headers.authorization, `Bearer ${TOKEN}`);
 
   // The api's errors reach the phone.
@@ -316,7 +332,7 @@ test("doc settings: a phone changes only a book's voice model and voice", async 
 
   // Nothing the phone may change (or an odd id): never reaches the api.
   const before = api.seen.length;
-  for (const body of [JSON.stringify({ finished: true }), JSON.stringify({ voice_id: "../x" }), "[1]", "not json"]) {
+  for (const body of [JSON.stringify({ speed: 2 }), JSON.stringify({ finished: "yes" }), JSON.stringify({ voice_id: "../x" }), "[1]", "not json"]) {
     const r = await phone.request({ method: "PATCH", path: "/api/docs/d1/settings", headers, body });
     assert.equal(r.status, 400);
   }
@@ -350,12 +366,13 @@ test("voice samples: the shipped clip, read from disk; nothing else", async (t) 
   assert.equal(anon.status, 401);
 });
 
-test("pickDocVoice keeps only the voice model and voice", () => {
-  const { pickDocVoice } = require("../src/phone/server");
-  assert.deepEqual(pickDocVoice({ engine_id: "zonos", voice_id: "v1", finished: true }), { engine_id: "zonos", voice_id: "v1" });
-  assert.deepEqual(pickDocVoice({ engine_id: 3, voice_id: "a b" }), {});
-  assert.deepEqual(pickDocVoice(null), {});
-  assert.deepEqual(pickDocVoice([1]), {});
+test("pickDocSettings keeps only the voice model, voice and finished", () => {
+  const { pickDocSettings } = require("../src/phone/server");
+  assert.deepEqual(pickDocSettings({ engine_id: "zonos", voice_id: "v1", finished: true, speed: 2 }), { engine_id: "zonos", voice_id: "v1", finished: true });
+  assert.deepEqual(pickDocSettings({ finished: false }), { finished: false });
+  assert.deepEqual(pickDocSettings({ engine_id: 3, voice_id: "a b", finished: 1 }), {});
+  assert.deepEqual(pickDocSettings(null), {});
+  assert.deepEqual(pickDocSettings([1]), {});
 });
 
 test("pickPhoneSettings keeps only the phone's settings", () => {
@@ -396,8 +413,8 @@ test("allowlist: streaming playback routes are exact", () => {
   assert.ok(!isAllowed("DELETE", "/api/docs/d1/synthesis/all/x"));
   assert.ok(!isAllowed("POST", "/api/docs/d1/synthesis/all/x"));
   assert.ok(!isAllowed("POST", "/api/docs/../synthesis/all"));
-  assert.ok(!isAllowed("POST", "/api/generation/queue"));
-  // the preparation queue is readable, never changeable
+  // the preparation queue is readable; the book menu adds to it (see above),
+  // nothing reorders or pauses it
   assert.ok(isAllowed("GET", "/api/generation"));
   assert.ok(!isAllowed("PUT", "/api/generation"));
   assert.ok(!isAllowed("GET", "/api/generation/queue"));
@@ -475,7 +492,7 @@ test("pairing via sweep, hello, allowlisted proxy, Range, 404, 401, last_ip", as
 
   const before = s.api.seen.length;
   assert.equal((await s.phone.request({ path: "/api/docs/d1/events", headers: auth })).status, 404);
-  assert.equal((await s.phone.request({ method: "DELETE", path: "/api/docs/abc", headers: auth })).status, 404);
+  assert.equal((await s.phone.request({ method: "DELETE", path: "/api/docs/abc/audio", headers: auth })).status, 404);
   assert.equal((await s.phone.request({ path: "/", headers: auth })).status, 404);
   assert.equal((await s.phone.request({ method: "DELETE", path: "/api/exports/e1", headers: auth })).status, 404);
   assert.equal(s.api.seen.length, before);

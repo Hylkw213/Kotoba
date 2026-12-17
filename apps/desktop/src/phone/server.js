@@ -92,13 +92,29 @@ const ALLOWLIST = [
   // The phone's Prepare sheet: the voice models and their state (read-only;
   // the phone can't turn one on or download it), a voice's short sample
   // (made once on the computer, then cached), and the book's voice. The
-  // settings PATCH is cut down to PHONE_DOC_SETTINGS (proxyDocVoice): no
-  // other per-book setting can be changed from the phone.
+  // settings PATCH is cut down to PHONE_DOC_SETTINGS (proxyDocSettings):
+  // the voice and "finished", no other per-book setting.
   ["GET", /^\/api\/models$/],
   ["GET", new RegExp(`^/api/engines/${ID}/voices/${ID}/preview\\.opus$`)],
   ["PATCH", DOC_SETTINGS_RE],
-  // Collections (shelves): read-only on the phone.
+  // The Library's book menu, the same as the desktop card's: edit a book's
+  // details, re-extract its text, move it to the Trash (soft delete, undone
+  // from the desktop's Trash for 7 days), and Prepare / Prepare next /
+  // Remove from queue.
+  ["PATCH", new RegExp(`^/api/docs/${ID}/details$`)],
+  ["POST", new RegExp(`^/api/docs/${ID}/reextract$`)],
+  ["DELETE", new RegExp(`^/api/docs/${ID}$`)],
+  ["POST", /^\/api\/generation\/queue$/],
+  ["POST", /^\/api\/generation\/queue\/batch$/],
+  ["DELETE", new RegExp(`^/api/generation/queue/${ID}$`)],
+  // Collections (shelves): make, rename and remove them, and put books on
+  // and off them. Reordering stays on the desktop.
   ["GET", /^\/api\/collections$/],
+  ["POST", /^\/api\/collections$/],
+  ["PATCH", new RegExp(`^/api/collections/${ID}$`)],
+  ["DELETE", new RegExp(`^/api/collections/${ID}$`)],
+  ["PUT", new RegExp(`^/api/collections/${ID}/items/${ID}$`)],
+  ["DELETE", new RegExp(`^/api/collections/${ID}/items/${ID}$`)],
   ["POST", new RegExp(`^/api/docs/${ID}/bookmarks$`)],
   ["DELETE", new RegExp(`^/api/bookmarks/${ID}$`)],
   // Listening stats: the phone syncs its offline sessions (upsert by uuid).
@@ -109,13 +125,15 @@ const ALLOWLIST = [
 const PHONE_SETTINGS = ["auto_rewind", "skip_back_s", "skip_forward_s", "start_at_body"];
 
 // The per-book settings a phone may change (PATCH /api/docs/{id}/settings):
-// the voice model and voice, from the Prepare sheet.
-const PHONE_DOC_SETTINGS = ["engine_id", "voice_id"];
+// the voice model and voice (the Prepare sheet), and "Mark as finished"
+// (the Library's book menu).
+const PHONE_DOC_SETTINGS = ["engine_id", "voice_id", "finished"];
 
-function pickDocVoice(obj) {
+function pickDocSettings(obj) {
   const out = {};
   if (obj && typeof obj === "object" && !Array.isArray(obj)) {
-    for (const k of PHONE_DOC_SETTINGS) if (typeof obj[k] === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(obj[k])) out[k] = obj[k];
+    for (const k of ["engine_id", "voice_id"]) if (typeof obj[k] === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(obj[k])) out[k] = obj[k];
+    if (typeof obj.finished === "boolean") out.finished = obj.finished;
   }
   return out;
 }
@@ -446,11 +464,11 @@ function createPhoneServer({ identity, devices, pairing, inbox, exportWatch = nu
     pipeline(fs.createReadStream(file), res, () => {});
   }
 
-  // PATCH /api/docs/{id}/settings: only the voice (PHONE_DOC_SETTINGS) goes
-  // through; anything else in the body is dropped.
-  async function proxyDocVoice(req, res, url, device) {
+  // PATCH /api/docs/{id}/settings: only PHONE_DOC_SETTINGS (voice, finished)
+  // go through; anything else in the body is dropped.
+  async function proxyDocSettings(req, res, url, device) {
     const parsed = await readJson(req);
-    const body = pickDocVoice(parsed);
+    const body = pickDocSettings(parsed);
     if (Object.keys(body).length === 0) return sendJson(res, 400, { detail: "Bad request" });
     const data = Buffer.from(JSON.stringify(body));
     const headers = buildUpstreamRequest(req.headers, apiToken);
@@ -495,7 +513,7 @@ function createPhoneServer({ identity, devices, pairing, inbox, exportWatch = nu
     if (req.method === "GET" && SAMPLE_RE.test(pathname)) return serveSample(req, res, pathname);
     if (!isAllowed(req.method, pathname)) return sendJson(res, 404, { detail: "Not found" });
     if (pathname === "/api/settings") return proxySettings(req, res, device);
-    if (req.method === "PATCH" && DOC_SETTINGS_RE.test(pathname)) return proxyDocVoice(req, res, url, device);
+    if (req.method === "PATCH" && DOC_SETTINGS_RE.test(pathname)) return proxyDocSettings(req, res, url, device);
     proxy(req, res, url, device);
   }
 
@@ -523,4 +541,4 @@ function createPhoneServer({ identity, devices, pairing, inbox, exportWatch = nu
   return { server, feed, close, destroyDeviceSockets };
 }
 
-module.exports = { createPhoneServer, isAllowed, tokenBucket, pickPhoneSettings, PHONE_SETTINGS, pickDocVoice, PHONE_DOC_SETTINGS, ALLOWLIST, MAX_UPLOAD_BYTES };
+module.exports = { createPhoneServer, isAllowed, tokenBucket, pickPhoneSettings, PHONE_SETTINGS, pickDocSettings, PHONE_DOC_SETTINGS, ALLOWLIST, MAX_UPLOAD_BYTES };

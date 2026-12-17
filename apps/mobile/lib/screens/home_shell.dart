@@ -17,6 +17,11 @@ const int kLibraryTab = 0, kDownloadsTab = 1, kSettingsTab = 2;
 /// shell switch it (e.g. the book screen's "View" action jumps to Downloads).
 final ValueNotifier<int> homeTab = ValueNotifier<int>(kLibraryTab);
 
+/// The Library is selecting books: its action bar takes the bottom of the
+/// screen, so the shell leaves out the mini-player and the navigation bar
+/// (as a photo gallery does while selecting).
+final ValueNotifier<bool> librarySelecting = ValueNotifier<bool>(false);
+
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
 
@@ -30,11 +35,13 @@ class _HomeShellState extends State<HomeShell> {
     super.initState();
     homeTab.value = kLibraryTab;
     homeTab.addListener(_onTab);
+    librarySelecting.addListener(_onTab);
   }
 
   @override
   void dispose() {
     homeTab.removeListener(_onTab);
+    librarySelecting.removeListener(_onTab);
     super.dispose();
   }
 
@@ -81,33 +88,38 @@ class _HomeShellState extends State<HomeShell> {
     );
     return Scaffold(
       body: SafeArea(bottom: false, child: content),
-      bottomNavigationBar: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const DesktopBar(),
-          const MiniPlayer(),
-          NavigationBar(
-            selectedIndex: _tab,
-            onDestinationSelected: (i) => homeTab.value = i,
-            destinations: [
-              const NavigationDestination(
-                icon: Icon(Icons.library_books_outlined),
-                selectedIcon: Icon(Icons.library_books_rounded),
-                label: 'Library',
-              ),
-              NavigationDestination(
-                icon: _downloadsIcon(deps, selected: _tab == kDownloadsTab),
-                label: 'Downloads',
-              ),
-              const NavigationDestination(
-                icon: Icon(Icons.settings_outlined),
-                selectedIcon: Icon(Icons.settings_rounded),
-                label: 'Settings',
-              ),
-            ],
-          ),
-        ],
-      ),
+      bottomNavigationBar: librarySelecting.value && _tab == kLibraryTab
+          ? null
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const DesktopBar(),
+                const MiniPlayer(),
+                NavigationBar(
+                  selectedIndex: _tab,
+                  onDestinationSelected: (i) => homeTab.value = i,
+                  destinations: [
+                    const NavigationDestination(
+                      icon: Icon(Icons.library_books_outlined),
+                      selectedIcon: Icon(Icons.library_books_rounded),
+                      label: 'Library',
+                    ),
+                    NavigationDestination(
+                      icon: _downloadsIcon(
+                        deps,
+                        selected: _tab == kDownloadsTab,
+                      ),
+                      label: 'Downloads',
+                    ),
+                    const NavigationDestination(
+                      icon: Icon(Icons.settings_outlined),
+                      selectedIcon: Icon(Icons.settings_rounded),
+                      label: 'Settings',
+                    ),
+                  ],
+                ),
+              ],
+            ),
     );
   }
 }

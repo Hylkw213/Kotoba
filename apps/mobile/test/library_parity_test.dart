@@ -1,0 +1,370 @@
+// The Library's book menu, bulk actions and shelves, on par with the
+// desktop's library page.
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:kotoba_companion/app.dart';
+import 'package:kotoba_companion/logic/library_view.dart';
+import 'package:kotoba_companion/protocol/models.dart';
+import 'package:kotoba_companion/screens/book_menu.dart';
+import 'package:kotoba_companion/state/app_state.dart';
+
+import 'widget_test.dart' show FakeApi, makeDeps;
+
+DocSummary book(
+  String id, {
+  String? title,
+  bool finished = false,
+  String status = 'ready',
+  String? audioMode,
+  String? preparedAt,
+  List<String> collections = const [],
+}) => DocSummary(
+  id: id,
+  title: title ?? 'Book $id',
+  filename: '$id.epub',
+  format: 'epub',
+  status: status,
+  hasCover: false,
+  finished: finished,
+  audioMode: audioMode,
+  preparedAt: preparedAt,
+  collectionIds: collections,
+);
+
+DesktopQueueItem queued(String id, {String state = 'queued', int pos = 1}) =>
+    DesktopQueueItem(
+      docId: id,
+      title: id,
+      position: pos,
+      state: state,
+      total: 10,
+      ready: 4,
+    );
+
+class _Api extends FakeApi {
+  _Api(this.docs, {this.queue = const DesktopQueue()});
+  List<DocSummary> docs;
+  DesktopQueue queue;
+  List<PhoneCollection> collections = const [
+    PhoneCollection(id: 'k1', name: 'Holiday'),
+  ];
+  final calls = <String>[];
+
+  @override
+  Future<List<DocSummary>> listDocs() async => docs;
+  @override
+  Future<List<PhoneCollection>> listCollections() async => collections;
+  @override
+  Future<DesktopQueue> desktopQueue() async => queue;
+  @override
+  Future<DocSummary> setFinished(String docId, bool finished) async {
+    calls.add('finished $docId $finished');
+    docs = [
+      for (final d in docs)
+        d.id == docId ? book(d.id, title: d.title, finished: finished) : d,
+    ];
+    return docs.firstWhere((d) => d.id == docId);
+  }
+
+  @override
+  Future<void> deleteDoc(String docId) async {
+    calls.add('delete $docId');
+    docs = [
+      for (final d in docs)
+        if (d.id != docId) d,
+    ];
+  }
+
+  @override
+  Future<DesktopQueue> enqueue(List<String> docIds, {int? position}) async {
+    calls.add('enqueue ${docIds.join(',')} @$position');
+    return queue;
+  }
+
+  @override
+  Future<DesktopQueue> dequeue(String docId) async {
+    calls.add('dequeue $docId');
+    return queue;
+  }
+
+  @override
+  Future<void> setInCollection(String id, String docId, bool inIt) async {
+    calls.add('collection $id $docId $inIt');
+  }
+}
+
+void main() {
+  group('book menu entries', () {
+    test('a plain ready book', () {
+      expect(bookMenuActions(book('a')), [
+        BookMenuAction.finish,
+        BookMenuAction.prepare,
+        BookMenuAction.collections,
+        BookMenuAction.edit,
+        BookMenuAction.reextract,
+        BookMenuAction.delete,
+      ]);
+    });
+
+    test('finished, waiting in the queue, already on the phone', () {
+      final a = bookMenuActions(
+        book('a', finished: true),
+        queued: queued('a'),
+        onPhone: true,
+      );
+      expect(a, contains(BookMenuAction.unfinish));
+      expect(a, isNot(contains(BookMenuAction.finish)));
+      expect(
+        a,
+        containsAllInOrder([
+          BookMenuAction.prepareNext,
+          BookMenuAction.dequeue,
+        ]),
+      );
+      expect(a, isNot(contains(BookMenuAction.prepare)));
+      expect(a, isNot(contains(BookMenuAction.download)));
+    });
+
+    test('being made: only Remove from queue', () {
+      final a = bookMenuActions(
+        book('a'),
+        queued: queued('a', state: 'generating', pos: 0),
+      );
+      expect(a, contains(BookMenuAction.dequeue));
+      expect(a, isNot(contains(BookMenuAction.prepareNext)));
+    });
+
+    test('prepared: Remove from Prepared and Download, no Prepare', () {
+      final a = bookMenuActions(book('a'), prepared: true);
+      expect(a, contains(BookMenuAction.unprepare));
+      expect(a, contains(BookMenuAction.download));
+      expect(a, isNot(contains(BookMenuAction.prepare)));
+    });
+
+    test('a book still being read in: no finish, prepare or re-extract', () {
+      final a = bookMenuActions(book('a', status: 'extracting'));
+      expect(a, [
+        BookMenuAction.collections,
+        BookMenuAction.edit,
+        BookMenuAction.delete,
+      ]);
+    });
+  });
+
+  group('Prepared shelf and queue status', () {
+    final full = book('p', audioMode: 'full', preparedAt: '2026-12-01T10:00');
+    test('prepared = asked for, finished, and out of the queue', () {
+      expect(isPrepared(full), isTrue);
+      expect(isPrepared(full, queued: {'p'}), isFalse);
+      expect(isPrepared(book('x', audioMode: 'full')), isFalse);
+      expect(isPrepared(book('y', preparedAt: '2026-12-01T10:00')), isFalse);
+      expect(filterShelf([full, book('z')], shelfPrepared).map((d) => d.id), [
+        'p',
+      ]);
+    });
+
+    test('card status words', () {
+      expect(queueStatus(null), isNull);
+      expect(queueStatus(queued('a', pos: 1)), 'Up next · #2');
+      expect(
+        queueStatus(queued('a', state: 'generating', pos: 0)),
+        'Preparing 40%',
+      );
+      expect(queueStatus(queued('a'), paused: true), 'Paused');
+      expect(queueStatus(queued('a', state: 'failed')), "Couldn't finish");
+    });
+  });
+
+  group('library screen', () {
+    Future<(Deps, _Api)> open(WidgetTester t, _Api api) async {
+      t.view.physicalSize = const Size(1080, 2400);
+      t.view.devicePixelRatio = 2.8125;
+      addTearDown(t.view.reset);
+      final d = await makeDeps(ConnStatus.connected);
+      d.app.api = api;
+      await t.pumpWidget(KotobaApp(deps: d));
+      await t.pumpAndSettle();
+      await t.tap(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Library'),
+        ),
+      );
+      await t.pumpAndSettle();
+      return (d, api);
+    }
+
+    testWidgets('Mark as finished from the book menu, with undo', (t) async {
+      final (_, api) = await open(t, _Api([book('a', title: 'Credits')]));
+      await t.tap(find.byKey(const Key('book-more-a')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('book-menu')), findsOneWidget);
+      await t.tap(find.byKey(const Key('book-menu-finish')));
+      await t.pumpAndSettle();
+      expect(api.calls, ['finished a true']);
+      expect(find.text('Marked as finished'), findsOneWidget);
+      // The card reads the change back.
+      expect(find.text('Finished'), findsWidgets);
+      await t.tap(find.text('Undo'));
+      await t.pumpAndSettle();
+      expect(api.calls, ['finished a true', 'finished a false']);
+    });
+
+    testWidgets('a queued book says so and can go first', (t) async {
+      final (_, api) = await open(
+        t,
+        _Api([
+          book('a'),
+          book('b'),
+        ], queue: DesktopQueue(items: [queued('a', pos: 2)])),
+      );
+      expect(find.text('Up next · #3'), findsOneWidget);
+      await t.tap(find.byKey(const Key('book-more-a')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('book-menu-prepare')), findsNothing);
+      await t.tap(find.byKey(const Key('book-menu-prepareNext')));
+      await t.pumpAndSettle();
+      expect(api.calls, ['enqueue a @0']);
+      // Leave the 10 s queue refresh behind.
+      await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Delete asks first, then the book leaves the grid', (t) async {
+      final (_, api) = await open(t, _Api([book('a', title: 'Gone')]));
+      await t.tap(find.byKey(const Key('book-more-a')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('book-menu-delete')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('confirm-delete-book')), findsOneWidget);
+      await t.tap(find.byKey(const Key('confirm-delete')));
+      await t.pumpAndSettle();
+      expect(api.calls, ['delete a']);
+      expect(find.text('Gone'), findsNothing);
+    });
+
+    testWidgets('Add to collection toggles the book on a shelf', (t) async {
+      final (_, api) = await open(t, _Api([book('a')]));
+      await t.tap(find.byKey(const Key('book-more-a')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('book-menu-collections')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('collection-k1')));
+      await t.pumpAndSettle();
+      expect(api.calls, ['collection k1 a true']);
+    });
+
+    testWidgets('selection: Mark as finished for every selected book', (
+      t,
+    ) async {
+      final (_, api) = await open(
+        t,
+        _Api([book('a', title: 'One'), book('b', title: 'Two')]),
+      );
+      await t.longPress(find.text('One').last);
+      await t.pumpAndSettle();
+      await t.tap(find.text('Two').last);
+      await t.pumpAndSettle();
+      // The action bar takes the navigation bar's place while selecting.
+      expect(find.byType(NavigationBar), findsNothing);
+      expect(find.byKey(const Key('selection-actions')), findsOneWidget);
+      await t.tap(find.byKey(const Key('selection-finished')));
+      await t.pumpAndSettle();
+      expect(api.calls, containsAll(['finished a true', 'finished b true']));
+      expect(find.text('2 books marked as finished'), findsOneWidget);
+      expect(find.byKey(const Key('selection-bar')), findsNothing);
+      expect(find.byType(NavigationBar), findsOneWidget);
+    });
+
+    testWidgets('selection More: Delete asks, then every book leaves', (
+      t,
+    ) async {
+      final (_, api) = await open(
+        t,
+        _Api([
+          book('a', title: 'One'),
+          book('b', title: 'Two'),
+          book('c', title: 'Three'),
+        ]),
+      );
+      await t.longPress(find.text('One').last);
+      await t.pumpAndSettle();
+      await t.tap(find.text('Two').last);
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('selection-more')));
+      await t.pumpAndSettle();
+      expect(find.text('2 books selected'), findsOneWidget);
+      // Nothing selected is queued, so no Remove from queue.
+      expect(find.byKey(const Key('selection-more-dequeue')), findsNothing);
+      await t.tap(find.byKey(const Key('selection-more-delete')));
+      await t.pumpAndSettle();
+      expect(find.text('Delete 2 books?'), findsOneWidget);
+      await t.tap(find.byKey(const Key('confirm-delete')));
+      await t.pumpAndSettle();
+      expect(api.calls, ['delete a', 'delete b']);
+      expect(
+        find.text('2 books moved to the Trash on your computer'),
+        findsOneWidget,
+      );
+      expect(find.text('One'), findsNothing);
+      expect(find.text('Three'), findsWidgets);
+      expect(find.byType(NavigationBar), findsOneWidget);
+    });
+
+    testWidgets(
+      'selection More: Mark as unfinished, and cancel deletes nothing',
+      (t) async {
+        final (_, api) = await open(
+          t,
+          _Api([book('a', title: 'One', finished: true)]),
+        );
+        await t.longPress(find.text('One').last);
+        await t.pumpAndSettle();
+        await t.tap(find.byKey(const Key('selection-more')));
+        await t.pumpAndSettle();
+        await t.tap(find.byKey(const Key('selection-more-delete')));
+        await t.pumpAndSettle();
+        await t.tap(find.text('Cancel'));
+        await t.pumpAndSettle();
+        expect(api.calls, isEmpty);
+        await t.tap(find.byKey(const Key('selection-more')));
+        await t.pumpAndSettle();
+        await t.tap(find.byKey(const Key('selection-more-unfinish')));
+        await t.pumpAndSettle();
+        expect(api.calls, ['finished a false']);
+        expect(find.text('1 book marked as unfinished'), findsOneWidget);
+      },
+    );
+
+    testWidgets('the shelves include Prepared and a Manage chip', (t) async {
+      await open(
+        t,
+        _Api([
+          book('a', audioMode: 'full', preparedAt: '2026-12-01T10:00'),
+          book('b'),
+        ]),
+      );
+      // The chip row is a horizontal list: chips past the edge aren't built.
+      final chips = find
+          .descendant(
+            of: find.byKey(const Key('shelf-chips')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await t.scrollUntilVisible(
+        find.byKey(const Key('shelf-prepared')),
+        100,
+        scrollable: chips,
+      );
+      expect(find.text('Prepared  1'), findsOneWidget);
+      await t.scrollUntilVisible(
+        find.byKey(const Key('manage-collections-chip')),
+        100,
+        scrollable: chips,
+      );
+      await t.tap(find.byKey(const Key('manage-collections-chip')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('manage-collections')), findsOneWidget);
+      expect(find.text('Holiday'), findsWidgets);
+    });
+  });
+}
