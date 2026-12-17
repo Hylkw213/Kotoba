@@ -20,24 +20,13 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 The big one: **three more voice models** next to Kokoro (Kitten TTS, Zonos 3
 and VoxCPM2), chosen per book, which also bring voices for Dutch, German and
-other languages Kokoro doesn't speak. You can prepare books on the computer
-**from your phone**, and the phone **shows the text in a small floating
-window** when you leave the app. Phone and computer stay in step better, and
-the phone asks which place to continue from when they differ. Audio
-generation and imports **recover from crashes** by themselves, big scanned
-PDFs need far less memory, and the AMD GPU install is half the size. Plus a
-batch of reading fixes (no more split words, footnote numbers or "back" read
-aloud).
+other languages Kokoro doesn't speak. Audio generation and imports **recover
+from crashes** by themselves, big scanned PDFs need far less memory, and the
+AMD GPU install is half the size. Plus a batch of reading fixes (no more
+split words, footnote numbers or "back" read aloud).
 
-- **The text in a small window on the phone**: leave the app while a book
-  plays with its text open, and it shrinks to a small floating window (like
-  a video) where the text keeps following the voice. Tap it for play/pause.
-  Android's settings for Kotoba can turn it off
-  (Picture-in-picture).
-- **A calmer phone player while you read along**: with the text open, only
-  play, the two skip buttons and speed show under it, so more text fits.
-  The arrow next to them unfolds the seek bar, chapters, sleep timer and
-  bookmark. Books without text keep all the controls in view.
+Also in the works, not released yet: a phone companion app.
+
 - **Audio generation copes better with trouble that isn't the book's
   fault**: when the voice engine crashes mid-sentence, answers with
   garbage or with silence, or the disk is full, the parts it was working on
@@ -63,18 +52,6 @@ aloud).
 - **No more words split in two** at a sentence end: on some books a
   sentence could end inside a word, so "tipstaff" was read as "tips taff".
   For a book you already added, use Re-extract text in its Library menu.
-- **The phone asks where to continue** when it and the computer stopped
-  at different places (more than 30 seconds apart): it shows both, with
-  chapter and time, and marks the newer one. The book still opens at the
-  newer one, so playing from the lock screen or headset works as before.
-- **Phone and computer stay closer in step**: while a book plays on the
-  phone and the computer is in reach, the phone sends its place every
-  minute, so the computer can pick up mid-chapter. Before, it only did so
-  on pause, at a new chapter or when leaving the app.
-- **More room for the text on the phone**: the player's buttons are
-  smaller, and speed, chapters, sleep timer and bookmark sit in one thin
-  row under them, showing the speed and a running sleep timer's countdown.
-  Show/Hide text moved to the ⋮ menu.
 - **Footnote numbers no longer read aloud** in EPUBs that mark them only
   through their stylesheet (HarperCollins books, for example): "…removing
   shoes'. 40 In recent years" is now "…removing shoes'. In recent years".
@@ -92,11 +69,6 @@ aloud).
   as Kotoba measures how fast each model runs on your computer. Every voice
   of every model has a short sample you can play there, also before the
   model is downloaded.
-- **Prepare from your phone**: in the phone's Library, hold a book (or
-  select several) and tap Prepare on computer to choose the voice model and
-  voice, with how long each model would take on your computer and a sample
-  of each voice. The books then join the computer's queue. Models are turned
-  on and downloaded on the computer.
 - **Dutch, German and more**: books in a language Kokoro doesn't speak
   switch to a voice model that does, if you have one turned on. The player
   tells you which one to turn on otherwise.
@@ -119,13 +91,6 @@ aloud).
 - **Queue banner with the book's cover again**: the book being prepared
   shows its cover across the banner, fading into a dark panel with the
   progress, like Steam's downloads page.
-- **Old phone download requests fall off**: a download asked for on the
-  phone that could not reach the computer within 24 hours (the phone did not
-  connect) is dropped, instead of putting the book in the computer's queue
-  whenever the phone connects again. The download itself stays, paused,
-  with what it already saved. Once the computer has
-  the request, the download carries on however long it takes. Paused
-  downloads stay; resuming one counts as a new request.
 - **Smaller AMD GPU install**: the ROCm runtime keeps GPU code only for the
   AMD GPUs in your computer, and drops a compiler Kotoba never uses: about
   8 GB on disk instead of 16 GB. An existing install is shrunk on the next
