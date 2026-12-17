@@ -21,6 +21,10 @@ const shelfInProgress = 'in-progress';
 const shelfFinished = 'finished';
 const shelfNotStarted = 'not-started';
 
+/// The computer has the whole book's audio, asked for with Prepare (the
+/// desktop's "Prepared" shelf).
+const shelfPrepared = 'prepared';
+
 /// Books that play without the computer (downloaded, or partly saved).
 /// Not a desktop shelf: it depends on this phone, so it takes the set of
 /// such books ([filterShelf]'s `onPhone`).
@@ -30,13 +34,42 @@ const smartShelves = <(String, String)>[
   (shelfInProgress, 'In progress'),
   (shelfFinished, 'Finished'),
   (shelfNotStarted, 'Not started'),
+  (shelfPrepared, 'Prepared'),
 ];
+
+/// Whether the computer has prepared all of [d]: it was asked for the whole
+/// book (`audio_mode` full), it has left the queue ([queued] holds the ids
+/// still in it) and the computer says when it finished (`prepared_at`, which
+/// it clears again when the audio is removed).
+bool isPrepared(DocSummary d, {Set<String> queued = const {}}) =>
+    d.isReady &&
+    d.audioMode == 'full' &&
+    d.preparedAt != null &&
+    !queued.contains(d.id);
 
 String collectionShelf(String id) => 'c:$id';
 
-bool inShelf(DocSummary d, String? shelf, {Set<String> onPhone = const {}}) {
+/// What the computer is doing with a book in its preparation queue, for the
+/// card's meta line (the desktop card's words): "Couldn't finish",
+/// "Preparing 40%", "Paused" (the whole queue is held) or "Up next · #2".
+/// Null for a book not in the queue.
+String? queueStatus(DesktopQueueItem? q, {bool paused = false}) {
+  if (q == null) return null;
+  if (q.isFailed) return "Couldn't finish";
+  if (paused) return 'Paused';
+  if (q.isGenerating) return 'Preparing ${(q.fraction * 100).round()}%';
+  return 'Up next · #${q.position + 1}';
+}
+
+bool inShelf(
+  DocSummary d,
+  String? shelf, {
+  Set<String> onPhone = const {},
+  Set<String> queued = const {},
+}) {
   if (shelf == null) return true;
   if (shelf == shelfOnPhone) return onPhone.contains(d.id);
+  if (shelf == shelfPrepared) return isPrepared(d, queued: queued);
   final started =
       (d.readingProgress ?? 0) > 0 ||
       (d.readingProgress == null && d.positionSentenceId != null) ||
@@ -58,11 +91,12 @@ List<DocSummary> filterShelf(
   List<DocSummary> docs,
   String? shelf, {
   Set<String> onPhone = const {},
+  Set<String> queued = const {},
 }) => shelf == null
     ? docs
     : [
         for (final d in docs)
-          if (inShelf(d, shelf, onPhone: onPhone)) d,
+          if (inShelf(d, shelf, onPhone: onPhone, queued: queued)) d,
       ];
 
 /// Books whose title or file name contains every word of [query].

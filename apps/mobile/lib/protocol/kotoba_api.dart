@@ -285,6 +285,133 @@ class KotobaApi {
     );
   }
 
+  // --- the Library's book menu (the desktop card's ⋯ menu) ---
+
+  /// "Mark as finished" / "Mark as unfinished".
+  Future<DocSummary> setFinished(String docId, bool finished) async =>
+      DocSummary.fromJson(
+        await _json(
+              'PATCH',
+              '/api/docs/$docId/settings',
+              jsonBody: {'finished': finished},
+              retry: true,
+              timeout: const Duration(seconds: 20),
+            )
+            as Map<String, dynamic>,
+      );
+
+  /// "Edit details": only the fields given are sent; an empty author or
+  /// series (or a null [seriesIndex] in [update]) clears it on the computer.
+  Future<DocSummary> updateDetails(
+    String docId,
+    Map<String, Object?> update,
+  ) async => DocSummary.fromJson(
+    await _json(
+          'PATCH',
+          '/api/docs/$docId/details',
+          jsonBody: update,
+          retry: true,
+          timeout: const Duration(seconds: 20),
+        )
+        as Map<String, dynamic>,
+  );
+
+  /// "Re-extract text": the computer reads the book's file again (409 while
+  /// it already is).
+  Future<void> reextract(String docId) async {
+    await _json(
+      'POST',
+      '/api/docs/$docId/reextract',
+      timeout: const Duration(seconds: 20),
+    );
+  }
+
+  /// "Delete": moves the book to the computer's Trash (restorable there for
+  /// 7 days).
+  Future<void> deleteDoc(String docId) async {
+    await _json(
+      'DELETE',
+      '/api/docs/$docId',
+      retry: true,
+      timeout: const Duration(seconds: 20),
+    );
+  }
+
+  /// Adds books to the computer's preparation queue: at the end ([position]
+  /// null; a book already queued keeps its place), or first (0, "Prepare
+  /// next").
+  Future<DesktopQueue> enqueue(List<String> docIds, {int? position}) async =>
+      DesktopQueue.fromJson(
+        await _json(
+              'POST',
+              docIds.length == 1
+                  ? '/api/generation/queue'
+                  : '/api/generation/queue/batch',
+              jsonBody: docIds.length == 1
+                  ? {'doc_id': docIds.single, 'position': position}
+                  : {'doc_ids': docIds, 'position': position},
+              retry: true,
+              timeout: const Duration(seconds: 20),
+            )
+            as Map<String, dynamic>,
+      );
+
+  /// "Remove from queue" (and "Remove from Prepared"): the audio made so far
+  /// stays on the computer.
+  Future<DesktopQueue> dequeue(String docId) async => DesktopQueue.fromJson(
+    await _json(
+          'DELETE',
+          '/api/generation/queue/$docId',
+          retry: true,
+          timeout: const Duration(seconds: 20),
+        )
+        as Map<String, dynamic>,
+  );
+
+  // --- collections ---
+
+  Future<PhoneCollection> createCollection(String name) async =>
+      PhoneCollection.fromJson(
+        await _json(
+              'POST',
+              '/api/collections',
+              jsonBody: {'name': name},
+              timeout: const Duration(seconds: 20),
+            )
+            as Map<String, dynamic>,
+      );
+
+  Future<PhoneCollection> renameCollection(String id, String name) async =>
+      PhoneCollection.fromJson(
+        await _json(
+              'PATCH',
+              '/api/collections/$id',
+              jsonBody: {'name': name},
+              retry: true,
+              timeout: const Duration(seconds: 20),
+            )
+            as Map<String, dynamic>,
+      );
+
+  Future<void> deleteCollection(String id) async {
+    await _json(
+      'DELETE',
+      '/api/collections/$id',
+      retry: true,
+      timeout: const Duration(seconds: 20),
+    );
+  }
+
+  /// Puts a book on a collection (idempotent) or takes it off.
+  Future<void> setInCollection(String id, String docId, bool inIt) async {
+    await _json(
+      inIt ? 'PUT' : 'DELETE',
+      '/api/collections/$id/items/$docId',
+      retry: true,
+      timeout: const Duration(seconds: 20),
+    );
+  }
+
   /// The desktop's preparation queue (read-only on the phone). Throws
   /// [ApiException] 404 on a desktop too old to share it.
   Future<DesktopQueue> desktopQueue() async => DesktopQueue.fromJson(

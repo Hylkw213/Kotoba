@@ -25,7 +25,8 @@ import '../widgets/doc_card.dart';
 import '../widgets/error_state.dart';
 import '../widgets/prepare_sheet.dart';
 import '../widgets/skeleton.dart';
-import 'home_shell.dart' show homeTab, kDownloadsTab;
+import 'book_menu.dart';
+import 'home_shell.dart' show homeTab, kDownloadsTab, kLibraryTab;
 
 class LibraryScreen extends StatefulWidget {
   const LibraryScreen({super.key});
@@ -44,6 +45,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
   LibrarySort _sort = LibrarySort.recent;
   List<PhoneCollection> _collections = const [];
   String? _shelf;
+
+  /// The computer's preparation queue (for the cards' "Up next · #2" and the
+  /// book menu's Prepare next / Remove from queue); null until read, or on
+  /// a desktop too old to share it.
+  DesktopQueue? _queue;
+  Timer? _queueTimer;
 
   /// The last filtered and sorted lists, and what they were made from.
   ({int key, List<DocSummary> inView, List<DocSummary> shown})? _memo;
@@ -64,6 +71,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   @override
   void dispose() {
+    _queueTimer?.cancel();
     _scroll.dispose();
     _searchCtl.dispose();
     super.dispose();
@@ -272,10 +280,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _downloadFor(deps, docId) != null ||
       (deps.downloads.books[docId]?.progress.saved ?? 0) > 0;
 
+  Set<String> get _queuedIds => {
+    for (final i in _queue?.items ?? const <DesktopQueueItem>[]) i.docId,
+  };
+
   Widget _tile(DocSummary d, {bool showSeries = false}) => DocCard(
     doc: d,
     showSeries: showSeries,
     onPhone: _playsOffline(Deps.of(context), d.id),
+    status: queueStatus(
+      _queue?.itemFor(d.id),
+      paused: (_queue?.paused ?? false) || (_queue?.downloadsPaused ?? false),
+    ),
+    onMore: _selecting ? null : () => _bookMenu(Deps.of(context), d),
     selected: _selecting ? _selected.contains(d.id) : null,
     onTap: _selecting
         ? () => _toggle(d.id)
@@ -325,6 +342,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       try {
         collections = await app.api!.listCollections();
       } catch (_) {}
+      await _loadQueue();
       // Kept for when the computer is out of reach.
       await app.desktopStore.saveCachedLibrary(
         encodeLibraryCache(docs, collections),
@@ -347,6 +365,245 @@ class _LibraryScreenState extends State<LibraryScreen> {
       }
     } finally {
       _loading = false;
+    }
+  }
+
+  /// Reads the computer's preparation queue; while books are in it, again
+  /// every 10 s for as long as the Library is in view (the cards' "Preparing
+  /// 40%" moves on).
+  Future<void> _loadQueue() async {
+    _queueTimer?.cancel();
+    _queueTimer = null;
+    final api = Deps.of(context).app.api;
+    if (api == null) return;
+    DesktopQueue? q;
+    try {
+      q = await api.desktopQueue();
+    } catch (_) {
+      // An older desktop has no queue to share: the cards just don't say.
+    }
+    if (!mounted) return;
+    setState(() => _queue = q);
+    if (q != null && q.items.isNotEmpty) {
+      _queueTimer = Timer(const Duration(seconds: 10), () {
+        if (!mounted) return;
+        final app = Deps.of(context).app;
+        if (app.isConnected && homeTab.value == kLibraryTab) {
+          unawaited(_loadQueue());
+        } else {
+          // Picked up again by the next library load.
+          _queueTimer = null;
+        }
+      });
+    }
+  }
+
+  void _say(String text, {SnackBarAction? action}) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(text), action: action, persist: false),
+      );
+  }
+
+  static const _noComputer =
+      "Couldn't reach your computer. Check that Kotoba is open.";
+
+  /// The book menu (the "⋯" under a cover): the desktop card's menu.
+  Future<void> _bookMenu(Deps deps, DocSummary d) async {
+    final q = _queue?.itemFor(d.id);
+    final a = await showBookMenu(
+      context,
+      d,
+      connected: deps.app.isConnected,
+      queued: q,
+      prepared: isPrepared(d, queued: _queuedIds),
+      onPhone: _onPhone(deps, d.id),
+    );
+    if (a == null || !mounted) return;
+    final api = deps.app.api;
+    if (api == null) return;
+    Future<bool> attempt(Future<void> Function() fn) async {
+      try {
+        await fn();
+        return true;
+      } catch (e) {
+        deps.app.noteTransportError(e);
+        if (mounted) _say(_noComputer);
+        return false;
+      }
+    }
+
+    switch (a) {
+      case BookMenuAction.finish:
+      case BookMenuAction.unfinish:
+        final finish = a == BookMenuAction.finish;
+        if (!await attempt(() => api.setFinished(d.id, finish))) return;
+        if (!mounted) return;
+        _say(
+          finish ? 'Marked as finished' : 'Marked as unfinished',
+          action: SnackBarAction(
+            label: 'Undo',
+            onPressed: () async {
+              if (await attempt(() => api.setFinished(d.id, !finish))) {
+                unawaited(_load());
+              }
+            },
+          ),
+        );
+      case BookMenuAction.prepare:
+        final n = await showPrepareSheet(context, [d]);
+        if (n == null || !mounted) return;
+        _say(
+          'Preparing on your computer',
+          action: SnackBarAction(
+            label: 'View',
+            onPressed: () => homeTab.value = kDownloadsTab,
+          ),
+        );
+      case BookMenuAction.prepareNext:
+        if (!await attempt(() => api.enqueue([d.id], position: 0))) return;
+        if (mounted) _say('Moved to the front of the queue');
+      case BookMenuAction.dequeue:
+      case BookMenuAction.unprepare:
+        if (!await attempt(() => api.dequeue(d.id))) return;
+        if (mounted) {
+          _say(
+            a == BookMenuAction.dequeue
+                ? 'Removed from the queue'
+                : 'Removed from Prepared',
+          );
+        }
+      case BookMenuAction.download:
+        await deps.downloads.startBook(d);
+        if (!mounted) return;
+        _say(
+          'Downloading to this phone',
+          action: SnackBarAction(
+            label: 'View',
+            onPressed: () => homeTab.value = kDownloadsTab,
+          ),
+        );
+        return;
+      case BookMenuAction.collections:
+        final changed = await showAddToCollectionSheet(
+          context,
+          api,
+          docs: [d],
+          collections: _collections,
+        );
+        if (!changed) return;
+      case BookMenuAction.edit:
+        final saved = await showEditDetailsSheet(context, api, d);
+        if (saved == null || !mounted) return;
+        _say('Details saved');
+      case BookMenuAction.reextract:
+        if (!await confirmReextract(context)) return;
+        if (!await attempt(() => api.reextract(d.id))) return;
+        if (mounted) _say('Extracting the text again on your computer');
+      case BookMenuAction.delete:
+        if (!await confirmDeleteBook(context, d)) return;
+        if (!await attempt(() => api.deleteDoc(d.id))) return;
+        if (!mounted) return;
+        setState(
+          () => _docs = [
+            for (final x in _docs ?? const <DocSummary>[])
+              if (x.id != d.id) x,
+          ],
+        );
+        _say('Moved to the Trash on your computer');
+    }
+    if (mounted) unawaited(_load());
+  }
+
+  /// "Prepare next" in selection mode: every selected book the computer
+  /// hasn't prepared yet goes to the front of its queue, in grid order.
+  Future<void> _prepareNextSelected(Deps deps) async {
+    final queued = _queuedIds;
+    final ids = [
+      for (final d in _shown)
+        if (_selected.contains(d.id) &&
+            d.isReady &&
+            !isPrepared(d, queued: queued))
+          d.id,
+    ];
+    if (ids.isEmpty) {
+      _say('Everything selected is already prepared or not ready yet');
+      return;
+    }
+    try {
+      await deps.app.api!.enqueue(ids, position: 0);
+    } catch (e) {
+      deps.app.noteTransportError(e);
+      if (mounted) _say(_noComputer);
+      return;
+    }
+    if (!mounted) return;
+    _exitSelecting();
+    _say(
+      'Preparing ${ids.length == 1 ? '1 book' : '${ids.length} books'} next',
+      action: SnackBarAction(
+        label: 'View',
+        onPressed: () => homeTab.value = kDownloadsTab,
+      ),
+    );
+    unawaited(_load());
+  }
+
+  /// "Mark as finished" in selection mode.
+  Future<void> _finishSelected(Deps deps) async {
+    final ids = [
+      for (final d in _shown)
+        if (_selected.contains(d.id) && d.isReady) d.id,
+    ];
+    if (ids.isEmpty) return;
+    try {
+      for (final id in ids) {
+        await deps.app.api!.setFinished(id, true);
+      }
+    } catch (e) {
+      deps.app.noteTransportError(e);
+      if (mounted) _say(_noComputer);
+      unawaited(_load());
+      return;
+    }
+    if (!mounted) return;
+    _exitSelecting();
+    _say(
+      '${ids.length == 1 ? '1 book' : '${ids.length} books'} marked as finished',
+    );
+    unawaited(_load());
+  }
+
+  /// "Add to collection…" in selection mode.
+  Future<void> _collectSelected(Deps deps) async {
+    final docs = [
+      for (final d in _shown)
+        if (_selected.contains(d.id)) d,
+    ];
+    if (docs.isEmpty) return;
+    String? to;
+    final changed = await showAddToCollectionSheet(
+      context,
+      deps.app.api!,
+      docs: docs,
+      collections: _collections,
+      onAdded: (name) => to = name,
+    );
+    if (!mounted) return;
+    if (to != null) {
+      _exitSelecting();
+      final n = docs.length;
+      _say('${n == 1 ? '1 book' : '$n books'} added to $to');
+    }
+    if (changed) unawaited(_load());
+  }
+
+  Future<void> _manageCollections(Deps deps) async {
+    final api = deps.app.api;
+    if (api == null) return;
+    if (await showManageCollectionsSheet(context, api, _collections)) {
+      if (mounted) unawaited(_load());
     }
   }
 
@@ -570,13 +827,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
     // Filtering and sorting a big library is redone only when an input
     // changed (a rebuild for the selection or a player tick reuses it).
-    final key = Object.hashAll([docsKey, shelf, _query, _sort]);
+    final key = Object.hashAll([
+      docsKey,
+      shelf,
+      _query,
+      _sort,
+      Object.hashAllUnordered(_queuedIds),
+    ]);
     final memo = _memo;
     final List<DocSummary> inView, shown;
     if (memo != null && memo.key == key) {
       (inView, shown) = (memo.inView, memo.shown);
     } else {
-      inView = filterShelf(docs, shelf, onPhone: onPhone);
+      inView = filterShelf(docs, shelf, onPhone: onPhone, queued: _queuedIds);
       shown = sortDocs(filterDocs(inView, _query), _sort, phoneTimes: phone);
       _memo = (key: key, inView: inView, shown: shown);
     }
@@ -610,8 +873,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
           collections: _collections,
           // Offline "All" already is "On this phone": no chip of its own.
           onPhone: offline ? const {} : onPhone,
+          queued: _queuedIds,
           value: shelf,
           onChanged: (v) => setState(() => _shelf = v),
+          onManage: offline ? null : () => _manageCollections(deps),
         ),
       ),
       if (shelf != null && inView.isEmpty)
@@ -801,6 +1066,34 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     icon: const Icon(Icons.download_rounded),
                     onPressed: n == 0 ? null : () => _downloadSelected(deps),
                   ),
+                  PopupMenuButton<_SelectionMore>(
+                    key: const Key('selection-more'),
+                    tooltip: 'More actions',
+                    enabled: n > 0,
+                    icon: const Icon(Icons.more_vert_rounded),
+                    onSelected: (v) => switch (v) {
+                      _SelectionMore.prepareNext => _prepareNextSelected(deps),
+                      _SelectionMore.collection => _collectSelected(deps),
+                      _SelectionMore.finished => _finishSelected(deps),
+                    },
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(
+                        key: Key('selection-prepare-next'),
+                        value: _SelectionMore.prepareNext,
+                        child: Text('Prepare next'),
+                      ),
+                      PopupMenuItem(
+                        key: Key('selection-collection'),
+                        value: _SelectionMore.collection,
+                        child: Text('Add to collection…'),
+                      ),
+                      PopupMenuItem(
+                        key: Key('selection-finished'),
+                        value: _SelectionMore.finished,
+                        child: Text('Mark as finished'),
+                      ),
+                    ],
+                  ),
                 ],
               )
             : _searching
@@ -937,9 +1230,17 @@ class _ShelfChips extends StatelessWidget {
     required this.value,
     required this.onChanged,
     this.onPhone = const {},
+    this.queued = const {},
+    this.onManage,
   });
   final List<DocSummary> docs;
   final List<PhoneCollection> collections;
+
+  /// Books in the computer's preparation queue (not Prepared yet).
+  final Set<String> queued;
+
+  /// "Manage" / "New collection" (online only).
+  final VoidCallback? onManage;
 
   /// Books that play without the computer ("On this phone" when any).
   final Set<String> onPhone;
@@ -957,7 +1258,9 @@ class _ShelfChips extends StatelessWidget {
     ];
     for (final d in docs) {
       for (final k in keys) {
-        if (inShelf(d, k, onPhone: onPhone)) counts[k] = (counts[k] ?? 0) + 1;
+        if (inShelf(d, k, onPhone: onPhone, queued: queued)) {
+          counts[k] = (counts[k] ?? 0) + 1;
+        }
       }
     }
     Widget chip(String? key, String label) {
@@ -978,6 +1281,7 @@ class _ShelfChips extends StatelessWidget {
       // each chip's 48dp touch area is the row's full height.
       height: 8 + MediaQuery.textScalerOf(context).scale(40),
       child: ListView(
+        key: const Key('shelf-chips'),
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.fromLTRB(16, 0, 8, 0),
         children: [
@@ -985,6 +1289,19 @@ class _ShelfChips extends StatelessWidget {
           if (onPhone.isNotEmpty) chip(shelfOnPhone, 'On this phone'),
           for (final (key, label) in smartShelves) chip(key, label),
           for (final c in collections) chip(collectionShelf(c.id), c.name),
+          if (onManage != null)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: ActionChip(
+                key: const Key('manage-collections-chip'),
+                avatar: Icon(
+                  collections.isEmpty ? Icons.add_rounded : Icons.edit_outlined,
+                  size: 18,
+                ),
+                label: Text(collections.isEmpty ? 'New collection' : 'Manage'),
+                onPressed: onManage,
+              ),
+            ),
         ],
       ),
     );
@@ -1184,6 +1501,8 @@ class _UploadsCard extends StatelessWidget {
     );
   }
 }
+
+enum _SelectionMore { prepareNext, collection, finished }
 
 /// A book's newest listening position on this phone, and what to read its
 /// timeline from.

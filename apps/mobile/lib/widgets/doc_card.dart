@@ -20,8 +20,17 @@ class DocCard extends StatelessWidget {
     this.showSeries = false,
     this.selected,
     this.onPhone = false,
+    this.onMore,
+    this.status,
   });
   final DocSummary doc;
+
+  /// The book's menu (the "⋯" under the cover); none while selecting.
+  final VoidCallback? onMore;
+
+  /// What the computer is doing with the book ("Up next · #2", "Preparing
+  /// 40%"), shown on the meta line in place of the reading progress.
+  final String? status;
 
   /// The book plays without the computer: a small badge on the cover.
   final bool onPhone;
@@ -66,6 +75,7 @@ class DocCard extends StatelessWidget {
       borderRadius: BorderRadius.circular(8),
       child: LayoutBuilder(
         builder: (context, c) => Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Stack(
@@ -132,14 +142,19 @@ class DocCard extends StatelessWidget {
               style: theme.textTheme.titleSmall,
             ),
             const SizedBox(height: 2),
-            Text(
-              notReady ??
-                  (showSeries ? seriesLabel(doc) : null) ??
-                  shortProgress(doc),
-              key: const Key('doc-history'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: muted,
+            Padding(
+              // Room for the "⋯" at the end of the line.
+              padding: EdgeInsets.only(right: onMore == null ? 0 : 22),
+              child: Text(
+                notReady ??
+                    status ??
+                    (showSeries ? seriesLabel(doc) : null) ??
+                    shortProgress(doc),
+                key: const Key('doc-history'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: muted,
+              ),
             ),
           ],
         ),
@@ -147,7 +162,7 @@ class DocCard extends StatelessWidget {
     );
     // While selecting, TalkBack hears "selected / not selected" and what a
     // tap does; otherwise the card is a plain button.
-    return Semantics(
+    final semantic = Semantics(
       button: true,
       selected: sel,
       checked: sel,
@@ -158,6 +173,46 @@ class DocCard extends StatelessWidget {
           : 'add to selection',
       onLongPressHint: sel == null ? 'select books' : null,
       child: card,
+    );
+    final more = onMore;
+    if (more == null) return semantic;
+    // The "⋯" sits at the end of the meta line; its touch area (44dp square)
+    // reaches up over the end of the title. Aligned to the top so the
+    // stack ends where the meta line does, not at the bottom of the cell.
+    return Align(
+      alignment: Alignment.topLeft,
+      child: Stack(
+        children: [
+          semantic,
+          Positioned(
+            right: 0,
+            bottom: 0,
+            width: 44,
+            height: 44,
+            child: Tooltip(
+              message: 'More options',
+              child: Semantics(
+                button: true,
+                label: 'More options for ${doc.title}',
+                excludeSemantics: true,
+                child: InkResponse(
+                  key: Key('book-more-${doc.id}'),
+                  onTap: more,
+                  radius: 20,
+                  child: Align(
+                    alignment: Alignment.bottomRight,
+                    child: Icon(
+                      Icons.more_horiz_rounded,
+                      size: 18,
+                      color: cs.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
