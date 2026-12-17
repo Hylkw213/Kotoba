@@ -11,7 +11,8 @@ version is also its GitHub release notes (`scripts/release.sh`).
   collection, Edit details, Re-extract text and Delete (to the computer's
   Trash). Several selected books can be prepared (with switches to download them
   to the phone and to put them first in the queue), added to a collection or
-  marked as finished at once. Collections can be made, renamed and removed
+  marked as finished at once; More holds marking them unfinished, removing them
+  from the queue, re-extracting their text and deleting them. Collections can be made, renamed and removed
   from the phone, there is a **Prepared** shelf, and the cards say when a book
   is up next or being prepared. The player's ⋮ menu has Mark as finished too.
 

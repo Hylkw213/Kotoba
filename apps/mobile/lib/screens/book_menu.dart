@@ -319,6 +319,112 @@ Future<bool> confirmDeleteBook(BuildContext context, DocSummary doc) async {
   return ok == true;
 }
 
+/// Asks before moving [count] selected books to the computer's Trash.
+Future<bool> confirmDeleteBooks(BuildContext context, int count) async {
+  final noun = count == 1 ? '1 book' : '$count books';
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      key: const Key('confirm-delete-books'),
+      title: Text('Delete $noun?'),
+      content: Text(
+        '${count == 1 ? 'It moves' : 'They move'} to the Trash in Kotoba on '
+        'your computer, where you can restore '
+        '${count == 1 ? 'it' : 'them'} for 7 days. Anything downloaded to '
+        'this phone stays until you remove it in Downloads.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(c, false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const Key('confirm-delete'),
+          style: FilledButton.styleFrom(
+            backgroundColor: Theme.of(c).colorScheme.error,
+            foregroundColor: Theme.of(c).colorScheme.onError,
+          ),
+          onPressed: () => Navigator.pop(c, true),
+          child: Text('Delete $noun'),
+        ),
+      ],
+    ),
+  );
+  return ok == true;
+}
+
+/// Selection mode's More sheet: the bulk actions the action bar has no room
+/// for. Returns the chosen one.
+enum SelectionMoreAction { unfinish, dequeue, reextract, delete }
+
+Future<SelectionMoreAction?> showSelectionMore(
+  BuildContext context, {
+  required int count,
+  required bool anyQueued,
+}) => showModalBottomSheet<SelectionMoreAction>(
+  context: context,
+  showDragHandle: true,
+  builder: (ctx) {
+    final theme = Theme.of(ctx);
+    final error = theme.colorScheme.error;
+    Widget entry(
+      SelectionMoreAction a,
+      IconData icon,
+      String label, {
+      String? hint,
+      Color? color,
+    }) => ListTile(
+      key: Key('selection-more-${a.name}'),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+      leading: Icon(icon, color: color),
+      title: Text(label, style: color == null ? null : TextStyle(color: color)),
+      subtitle: hint == null ? null : Text(hint),
+      onTap: () => Navigator.pop(ctx, a),
+    );
+    return SafeArea(
+      child: Column(
+        key: const Key('selection-more-sheet'),
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+            child: Text(
+              count == 1 ? '1 book selected' : '$count books selected',
+              style: theme.textTheme.titleMedium,
+            ),
+          ),
+          entry(
+            SelectionMoreAction.unfinish,
+            Icons.undo_rounded,
+            'Mark as unfinished',
+          ),
+          if (anyQueued)
+            entry(
+              SelectionMoreAction.dequeue,
+              Icons.remove_circle_outline_rounded,
+              'Remove from queue',
+              hint: 'The audio made so far is kept',
+            ),
+          const Divider(height: 17, indent: 24, endIndent: 24),
+          entry(
+            SelectionMoreAction.reextract,
+            Icons.refresh_rounded,
+            'Re-extract text',
+          ),
+          entry(
+            SelectionMoreAction.delete,
+            Icons.delete_outline_rounded,
+            'Delete',
+            color: error,
+          ),
+          const SizedBox(height: 8),
+        ],
+      ),
+    );
+  },
+);
+
 /// Asks before re-reading [doc]'s file on the computer. True = go ahead.
 Future<bool> confirmReextract(BuildContext context) async {
   final ok = await showDialog<bool>(

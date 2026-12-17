@@ -523,6 +523,78 @@ class _LibraryScreenState extends State<LibraryScreen> {
     unawaited(_load());
   }
 
+  /// Selection mode's More: Mark as unfinished, Remove from queue,
+  /// Re-extract text and Delete for every selected book.
+  Future<void> _moreSelected(Deps deps) async {
+    final api = deps.app.api;
+    if (api == null) return;
+    final docs = [
+      for (final d in _shown)
+        if (_selected.contains(d.id)) d,
+    ];
+    if (docs.isEmpty) return;
+    final queued = _queuedIds;
+    final a = await showSelectionMore(
+      context,
+      count: docs.length,
+      anyQueued: docs.any((d) => queued.contains(d.id)),
+    );
+    if (a == null || !mounted) return;
+    if (a == SelectionMoreAction.delete &&
+        !await confirmDeleteBooks(context, docs.length)) {
+      return;
+    }
+    if (a == SelectionMoreAction.reextract &&
+        (!mounted || !await confirmReextract(context))) {
+      return;
+    }
+    String books(int n) => n == 1 ? '1 book' : '$n books';
+    var done = 0;
+    try {
+      for (final d in docs) {
+        switch (a) {
+          case SelectionMoreAction.unfinish:
+            if (!d.isReady) continue;
+            await api.setFinished(d.id, false);
+          case SelectionMoreAction.dequeue:
+            if (!queued.contains(d.id)) continue;
+            await api.dequeue(d.id);
+          case SelectionMoreAction.reextract:
+            if (d.status == 'extracting') continue;
+            await api.reextract(d.id);
+          case SelectionMoreAction.delete:
+            await api.deleteDoc(d.id);
+        }
+        done++;
+      }
+    } catch (e) {
+      deps.app.noteTransportError(e);
+      if (mounted) _say(_noComputer);
+      unawaited(_load());
+      return;
+    }
+    if (!mounted) return;
+    if (a == SelectionMoreAction.delete) {
+      final gone = {for (final d in docs) d.id};
+      setState(
+        () => _docs = [
+          for (final x in _docs ?? const <DocSummary>[])
+            if (!gone.contains(x.id)) x,
+        ],
+      );
+    }
+    _exitSelecting();
+    _say(switch (a) {
+      SelectionMoreAction.unfinish => '${books(done)} marked as unfinished',
+      SelectionMoreAction.dequeue => '${books(done)} removed from the queue',
+      SelectionMoreAction.reextract =>
+        'Extracting the text of ${books(done)} again on your computer',
+      SelectionMoreAction.delete =>
+        '${books(done)} moved to the Trash on your computer',
+    });
+    unawaited(_load());
+  }
+
   /// "Add to collection…" in selection mode.
   Future<void> _collectSelected(Deps deps) async {
     final docs = [
@@ -1054,6 +1126,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ? _SelectionActions(
                     enabled: n > 0,
                     onPrepare: () => _prepareSelected(deps),
+                    onMore: () => _moreSelected(deps),
                     onCollection: () => _collectSelected(deps),
                     onFinished: () => _finishSelected(deps),
                   )
@@ -1425,11 +1498,13 @@ class _SelectionActions extends StatelessWidget {
   const _SelectionActions({
     required this.enabled,
     required this.onPrepare,
+    required this.onMore,
     required this.onCollection,
     required this.onFinished,
   });
   final bool enabled;
   final VoidCallback onPrepare;
+  final VoidCallback onMore;
   final VoidCallback onCollection;
   final VoidCallback onFinished;
 
@@ -1517,6 +1592,13 @@ class _SelectionActions extends StatelessWidget {
                     'Finished',
                     'Mark as finished',
                     onFinished,
+                  ),
+                  action(
+                    'selection-more',
+                    Icons.more_horiz_rounded,
+                    'More',
+                    'More actions',
+                    onMore,
                   ),
                 ],
               ),

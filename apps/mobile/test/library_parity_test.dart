@@ -275,6 +275,66 @@ void main() {
       expect(find.byType(NavigationBar), findsOneWidget);
     });
 
+    testWidgets('selection More: Delete asks, then every book leaves', (
+      t,
+    ) async {
+      final (_, api) = await open(
+        t,
+        _Api([
+          book('a', title: 'One'),
+          book('b', title: 'Two'),
+          book('c', title: 'Three'),
+        ]),
+      );
+      await t.longPress(find.text('One').last);
+      await t.pumpAndSettle();
+      await t.tap(find.text('Two').last);
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('selection-more')));
+      await t.pumpAndSettle();
+      expect(find.text('2 books selected'), findsOneWidget);
+      // Nothing selected is queued, so no Remove from queue.
+      expect(find.byKey(const Key('selection-more-dequeue')), findsNothing);
+      await t.tap(find.byKey(const Key('selection-more-delete')));
+      await t.pumpAndSettle();
+      expect(find.text('Delete 2 books?'), findsOneWidget);
+      await t.tap(find.byKey(const Key('confirm-delete')));
+      await t.pumpAndSettle();
+      expect(api.calls, ['delete a', 'delete b']);
+      expect(
+        find.text('2 books moved to the Trash on your computer'),
+        findsOneWidget,
+      );
+      expect(find.text('One'), findsNothing);
+      expect(find.text('Three'), findsWidgets);
+      expect(find.byType(NavigationBar), findsOneWidget);
+    });
+
+    testWidgets(
+      'selection More: Mark as unfinished, and cancel deletes nothing',
+      (t) async {
+        final (_, api) = await open(
+          t,
+          _Api([book('a', title: 'One', finished: true)]),
+        );
+        await t.longPress(find.text('One').last);
+        await t.pumpAndSettle();
+        await t.tap(find.byKey(const Key('selection-more')));
+        await t.pumpAndSettle();
+        await t.tap(find.byKey(const Key('selection-more-delete')));
+        await t.pumpAndSettle();
+        await t.tap(find.text('Cancel'));
+        await t.pumpAndSettle();
+        expect(api.calls, isEmpty);
+        await t.tap(find.byKey(const Key('selection-more')));
+        await t.pumpAndSettle();
+        await t.tap(find.byKey(const Key('selection-more-unfinish')));
+        await t.pumpAndSettle();
+        expect(api.calls, ['finished a false']);
+        expect(find.text('1 book marked as unfinished'), findsOneWidget);
+      },
+    );
+
     testWidgets('the shelves include Prepared and a Manage chip', (t) async {
       await open(
         t,
