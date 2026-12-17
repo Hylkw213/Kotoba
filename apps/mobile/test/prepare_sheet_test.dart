@@ -6,7 +6,9 @@ import 'package:kotoba_companion/app.dart';
 import 'package:kotoba_companion/logic/prepare_estimate.dart';
 import 'package:kotoba_companion/protocol/models.dart';
 import 'package:kotoba_companion/state/app_state.dart';
+import 'package:kotoba_companion/state/download_manager.dart';
 import 'package:kotoba_companion/widgets/prepare_sheet.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'player_test.dart' show FakeBackend;
 import 'widget_test.dart' show FakeApi, makeDeps;
@@ -126,11 +128,26 @@ class _Api extends FakeApi {
     return true;
   }
 
+  final first = <String>[];
+  @override
+  Future<DesktopQueue> enqueue(List<String> docIds, {int? position}) async {
+    if (position == 0) first.addAll(docIds);
+    return const DesktopQueue();
+  }
+
   @override
   Future<Uint8List?> voiceSample(String engineId, String voiceId) async {
     samples.add('$engineId/$voiceId');
     return Uint8List.fromList([1, 2, 3]);
   }
+}
+
+class _Downloads extends DownloadManager {
+  _Downloads(Deps base, SharedPreferences prefs)
+    : super(prefs: prefs, baseDir: base.downloads.baseDir, app: base.app);
+  final started = <String>[];
+  @override
+  Future<void> startBook(DocSummary doc) async => started.add(doc.id);
 }
 
 void main() {
@@ -183,6 +200,8 @@ void main() {
     setUp(() {
       sample = FakeBackend();
       prepareSampleBackend = () => sample;
+      // The older cases here only prepare; the download switch has its own.
+      prepareDownloadDefault = false;
     });
 
     Future<(Deps, _Api)> open(WidgetTester t, List<DocSummary> docs) async {
@@ -261,6 +280,8 @@ void main() {
       );
 
       // Another model: its default voice.
+      await t.ensureVisible(find.byKey(const Key('prepare-model-kitten')));
+      await t.pumpAndSettle();
       await t.tap(find.byKey(const Key('prepare-model-kitten')));
       await t.pumpAndSettle();
       expect(find.text('Iris'), findsOneWidget);
@@ -302,6 +323,54 @@ void main() {
       expect(find.text('Preparing 1 book on your computer'), findsOneWidget);
     });
 
+    testWidgets('Prepare first puts the books at the front of the queue', (
+      t,
+    ) async {
+      final (_, api) = await open(t, [
+        book('a', title: 'Alpha'),
+        book('b', title: 'Beta'),
+      ]);
+      await selectAndPrepare(t, ['Alpha', 'Beta']);
+      await t.tap(find.byKey(const Key('prepare-first')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('prepare-confirm')));
+      await t.pumpAndSettle();
+      expect(api.first, ['a', 'b']);
+      expect(api.queued, isEmpty);
+    });
+
+    testWidgets('with Download on, the books come to this phone too', (
+      t,
+    ) async {
+      t.view.physicalSize = const Size(1080, 2400);
+      t.view.devicePixelRatio = 2.8125;
+      addTearDown(t.view.reset);
+      final base = await makeDeps(ConnStatus.connected);
+      final api = _Api([book('a', title: 'Alpha'), book('b', title: 'Beta')]);
+      base.app.api = api;
+      // Records the downloads instead of running them (no network here).
+      final downloads = _Downloads(base, await SharedPreferences.getInstance());
+      final d = Deps(
+        app: base.app,
+        downloads: downloads,
+        uploads: base.uploads,
+        tracker: base.tracker,
+        child: const SizedBox(),
+      );
+      await t.pumpWidget(KotobaApp(deps: d));
+      await t.pumpAndSettle();
+      await selectAndPrepare(t, ['Alpha', 'Beta']);
+      await t.tap(find.byKey(const Key('prepare-download')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('prepare-confirm')));
+      await t.pumpAndSettle();
+      expect(api.queued, ['a', 'b']);
+      expect(downloads.started, ['a', 'b']);
+      expect(find.text('Preparing and downloading 2 books'), findsOneWidget);
+      // The switch remembers its last position.
+      expect(prepareDownloadDefault, isTrue);
+    });
+
     testWidgets('a Dutch book: models without Dutch are out', (t) async {
       final (_, api) = await open(t, [
         book('a', title: 'Alpha', language: 'nl', engine: 'kokoro'),
@@ -317,6 +386,8 @@ void main() {
         find.textContaining('will be prepared again'),
         findsNothing, // nothing prepared yet
       );
+      await t.ensureVisible(find.byKey(const Key('prepare-voice-nl_bram')));
+      await t.pumpAndSettle();
       await t.tap(find.byKey(const Key('prepare-voice-nl_bram')));
       await t.pumpAndSettle();
       await t.tap(find.byKey(const Key('prepare-confirm')));
@@ -328,6 +399,8 @@ void main() {
     /// to a real file) until it plays, not a fixed while: a slow CI machine
     /// took longer than the 200 ms this used to give it.
     Future<void> playSample(WidgetTester t) => t.runAsync(() async {
+      await t.ensureVisible(find.byKey(const Key('prepare-play-bf_emma')));
+      await t.pumpAndSettle();
       await t.tap(find.byKey(const Key('prepare-play-bf_emma')));
       for (var i = 0; i < 100 && !sample.playing; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 50));
@@ -349,6 +422,8 @@ void main() {
         isTrue,
       );
       expect(find.byTooltip('Stop Emma'), findsOneWidget);
+      await t.ensureVisible(find.byKey(const Key('prepare-play-bf_emma')));
+      await t.pumpAndSettle();
       await t.tap(find.byKey(const Key('prepare-play-bf_emma')));
       await t.pump();
       expect(sample.playing, isFalse);
@@ -357,6 +432,8 @@ void main() {
       await t.pump();
       expect(sample.playing, isTrue);
       expect(api.samples, ['kokoro/bf_emma']);
+      await t.ensureVisible(find.byKey(const Key('prepare-play-bf_emma')));
+      await t.pumpAndSettle();
       await t.tap(find.byKey(const Key('prepare-play-bf_emma')));
       await t.pump();
       // Cancel: nothing changes on the computer, still selecting.

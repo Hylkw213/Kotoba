@@ -197,51 +197,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return b != null && (b.isComplete || !deps.downloads.isPaused(docId));
   }
 
-  /// "Download" in selection mode: saves every selected book on the phone,
-  /// the same as each book's "Download to this phone". Books already
-  /// here (or downloading) and books that failed to import are skipped.
-  Future<void> _downloadSelected(Deps deps) async {
-    final byId = {for (final d in _docs ?? const <DocSummary>[]) d.id: d};
-    final messenger = ScaffoldMessenger.of(context);
-    var started = 0, here = 0, broken = 0;
-    for (final id in _selected.toList()) {
-      final d = byId[id];
-      if (d == null) continue;
-      if (d.status == 'error' || d.status == 'failed') {
-        broken++;
-      } else if (_onPhone(deps, id)) {
-        here++;
-      } else {
-        await deps.downloads.startBook(d);
-        started++;
-      }
-    }
-    if (!mounted) return;
-    _exitSelecting();
-    String books(int n) => '$n book${n == 1 ? '' : 's'}';
-    final parts = [
-      if (started > 0) 'Downloading ${books(started)}',
-      if (here > 0)
-        started > 0
-            ? '$here already on this phone'
-            : '${here == 1 ? 'Already' : 'All already'} on this phone',
-      if (broken > 0) '$broken could not be prepared',
-    ];
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(parts.join(' · ')),
-          action: started > 0
-              ? SnackBarAction(
-                  label: 'View',
-                  onPressed: () => homeTab.value = kDownloadsTab,
-                )
-              : null,
-        ),
-      );
-  }
-
   /// "Prepare on computer" in selection mode: the desktop's Prepare dialog
   /// (voice model and voice, with how long each model takes) for every
   /// selected book the computer has finished importing.
@@ -262,24 +217,48 @@ class _LibraryScreenState extends State<LibraryScreen> {
         );
       return;
     }
-    final n = await showPrepareSheet(context, ready);
-    if (n == null || !mounted) return;
+    final choice = await showPrepareSheet(context, ready);
+    if (choice == null || !mounted) return;
     _exitSelecting();
-    // The books' voices may have changed.
+    await _afterPrepare(deps, ready, choice);
+  }
+
+  /// After the Prepare sheet: start the downloads it asked for (books
+  /// already on this phone are left alone), reload the library (the voices
+  /// may have changed) and say what happens now.
+  Future<void> _afterPrepare(
+    Deps deps,
+    List<DocSummary> docs,
+    PrepareChoice choice,
+  ) async {
+    var downloading = 0, here = 0;
+    if (choice.download) {
+      for (final d in docs) {
+        if (_onPhone(deps, d.id)) {
+          here++;
+        } else {
+          await deps.downloads.startBook(d);
+          downloading++;
+        }
+      }
+    }
+    if (!mounted) return;
     unawaited(_load());
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            'Preparing ${n == 1 ? '1 book' : '$n books'} on your computer',
-          ),
-          action: SnackBarAction(
-            label: 'View',
-            onPressed: () => homeTab.value = kDownloadsTab,
-          ),
-        ),
-      );
+    String books(int n) => n == 1 ? '1 book' : '$n books';
+    final n = choice.count;
+    final parts = [
+      downloading > 0
+          ? 'Preparing and downloading ${books(n)}'
+          : 'Preparing ${books(n)} on your computer',
+      if (here > 0) '$here already on this phone',
+    ];
+    _say(
+      parts.join(' · '),
+      action: SnackBarAction(
+        label: 'View',
+        onPressed: () => homeTab.value = kDownloadsTab,
+      ),
+    );
   }
 
   /// Whether [docId] plays without the computer: a downloaded file, or
@@ -460,15 +439,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
         );
       case BookMenuAction.prepare:
-        final n = await showPrepareSheet(context, [d]);
-        if (n == null || !mounted) return;
-        _say(
-          'Preparing on your computer',
-          action: SnackBarAction(
-            label: 'View',
-            onPressed: () => homeTab.value = kDownloadsTab,
-          ),
-        );
+        final choice = await showPrepareSheet(context, [d]);
+        if (choice == null || !mounted) return;
+        await _afterPrepare(deps, [d], choice);
+        return;
       case BookMenuAction.prepareNext:
         if (!await attempt(() => api.enqueue([d.id], position: 0))) return;
         if (mounted) _say('Moved to the front of the queue');
@@ -522,40 +496,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
         _say('Moved to the Trash on your computer');
     }
     if (mounted) unawaited(_load());
-  }
-
-  /// "Prepare next" in selection mode: every selected book the computer
-  /// hasn't prepared yet goes to the front of its queue, in grid order.
-  Future<void> _prepareNextSelected(Deps deps) async {
-    final queued = _queuedIds;
-    final ids = [
-      for (final d in _shown)
-        if (_selected.contains(d.id) &&
-            d.isReady &&
-            !isPrepared(d, queued: queued))
-          d.id,
-    ];
-    if (ids.isEmpty) {
-      _say('Everything selected is already prepared or not ready yet');
-      return;
-    }
-    try {
-      await deps.app.api!.enqueue(ids, position: 0);
-    } catch (e) {
-      deps.app.noteTransportError(e);
-      if (mounted) _say(_noComputer);
-      return;
-    }
-    if (!mounted) return;
-    _exitSelecting();
-    _say(
-      'Preparing ${ids.length == 1 ? '1 book' : '${ids.length} books'} next',
-      action: SnackBarAction(
-        label: 'View',
-        onPressed: () => homeTab.value = kDownloadsTab,
-      ),
-    );
-    unawaited(_load());
   }
 
   /// "Mark as finished" in selection mode.
@@ -1114,8 +1054,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ? _SelectionActions(
                     enabled: n > 0,
                     onPrepare: () => _prepareSelected(deps),
-                    onPrepareNext: () => _prepareNextSelected(deps),
-                    onDownload: () => _downloadSelected(deps),
                     onCollection: () => _collectSelected(deps),
                     onFinished: () => _finishSelected(deps),
                   )
@@ -1487,15 +1425,11 @@ class _SelectionActions extends StatelessWidget {
   const _SelectionActions({
     required this.enabled,
     required this.onPrepare,
-    required this.onPrepareNext,
-    required this.onDownload,
     required this.onCollection,
     required this.onFinished,
   });
   final bool enabled;
   final VoidCallback onPrepare;
-  final VoidCallback onPrepareNext;
-  final VoidCallback onDownload;
   final VoidCallback onCollection;
   final VoidCallback onFinished;
 
@@ -1567,22 +1501,8 @@ class _SelectionActions extends StatelessWidget {
                     'prepare-selected',
                     Icons.record_voice_over_outlined,
                     'Prepare',
-                    'Prepare on computer',
+                    'Prepare, and download to this phone',
                     onPrepare,
-                  ),
-                  action(
-                    'selection-prepare-next',
-                    Icons.vertical_align_top_rounded,
-                    'Next',
-                    'Prepare next',
-                    onPrepareNext,
-                  ),
-                  action(
-                    'download-selected',
-                    Icons.download_rounded,
-                    'Download',
-                    'Download to this phone',
-                    onDownload,
                   ),
                   action(
                     'selection-collection',

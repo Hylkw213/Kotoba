@@ -99,7 +99,6 @@ void main() {
       expect(bookMenuActions(book('a')), [
         BookMenuAction.finish,
         BookMenuAction.prepare,
-        BookMenuAction.download,
         BookMenuAction.collections,
         BookMenuAction.edit,
         BookMenuAction.reextract,
@@ -135,9 +134,10 @@ void main() {
       expect(a, isNot(contains(BookMenuAction.prepareNext)));
     });
 
-    test('prepared: Remove from Prepared, no Prepare', () {
+    test('prepared: Remove from Prepared and Download, no Prepare', () {
       final a = bookMenuActions(book('a'), prepared: true);
       expect(a, contains(BookMenuAction.unprepare));
+      expect(a, contains(BookMenuAction.download));
       expect(a, isNot(contains(BookMenuAction.prepare)));
     });
 

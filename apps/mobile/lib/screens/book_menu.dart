@@ -42,7 +42,10 @@ List<BookMenuAction> bookMenuActions(
       BookMenuAction.prepareNext,
     if (ready && queued != null) BookMenuAction.dequeue,
     if (ready && queued == null && prepared) BookMenuAction.unprepare,
-    if (ready && !onPhone) BookMenuAction.download,
+    // Prepare's sheet downloads too; on its own only for a book the
+    // computer already has (or is making).
+    if (ready && !onPhone && (queued != null || prepared))
+      BookMenuAction.download,
     BookMenuAction.collections,
     BookMenuAction.edit,
     if (doc.status != 'extracting') BookMenuAction.reextract,
@@ -53,7 +56,7 @@ List<BookMenuAction> bookMenuActions(
 String bookMenuLabel(BookMenuAction a) => switch (a) {
   BookMenuAction.finish => 'Mark as finished',
   BookMenuAction.unfinish => 'Mark as unfinished',
-  BookMenuAction.prepare => 'Prepare on computer',
+  BookMenuAction.prepare => 'Prepare',
   BookMenuAction.prepareNext => 'Prepare next',
   BookMenuAction.dequeue => 'Remove from queue',
   BookMenuAction.unprepare => 'Remove from Prepared',
@@ -81,6 +84,7 @@ IconData _icon(BookMenuAction a) => switch (a) {
 String? _hint(BookMenuAction a) => switch (a) {
   BookMenuAction.dequeue => 'The audio made so far is kept',
   BookMenuAction.unprepare => 'Clears the mark; the audio is kept',
+  BookMenuAction.prepare => 'On your computer, and download to this phone',
   BookMenuAction.prepareNext => 'Moves it to the front of the queue',
   _ => null,
 };

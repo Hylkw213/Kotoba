@@ -10,6 +10,16 @@ import '../player/audio_backend.dart';
 import '../protocol/kotoba_api.dart';
 import '../protocol/models.dart';
 
+/// What the Prepare sheet was confirmed with: how many books went to the
+/// computer's queue, whether they go before the other books there, and
+/// whether they should also come to this phone.
+typedef PrepareChoice = ({int count, bool first, bool download});
+
+/// The sheet's "Download to this phone" switch starts where it was left
+/// last time (for as long as the app runs); on at first, since preparing
+/// from the phone is mostly for listening on it.
+bool prepareDownloadDefault = true;
+
 /// Plays the voice samples; tests put a fake here.
 AudioBackend Function() prepareSampleBackend = JustAudioBackend.new;
 
@@ -20,10 +30,15 @@ AudioBackend Function() prepareSampleBackend = JustAudioBackend.new;
 /// and join the computer's queue.
 ///
 /// Only the models that are ready on the computer can be chosen: turning
-/// one on or downloading it is done there. Returns how many books were
-/// queued, or null when the sheet was closed.
-Future<int?> showPrepareSheet(BuildContext context, List<DocSummary> docs) {
-  return showModalBottomSheet<int>(
+/// one on or downloading it is done there. Two switches cover what used to
+/// be separate actions: Prepare first (to the front of the queue) and
+/// Download to this phone (the caller starts those downloads). Returns the
+/// choice, or null when the sheet was closed.
+Future<PrepareChoice?> showPrepareSheet(
+  BuildContext context,
+  List<DocSummary> docs,
+) {
+  return showModalBottomSheet<PrepareChoice>(
     context: context,
     showDragHandle: true,
     isScrollControlled: true,
@@ -56,6 +71,8 @@ class _PrepareSheetState extends State<PrepareSheet> {
   String? _voiceId;
   bool _busy = false;
   String? _error;
+  bool _jumpQueue = false;
+  bool _download = prepareDownloadDefault;
 
   /// The sample playing (or loading): `engine/voice`.
   String? _playing;
@@ -269,9 +286,18 @@ class _PrepareSheetState extends State<PrepareSheet> {
         if (d.engineId != modelId || d.voiceId != voiceId) {
           await widget.api.setVoice(d.id, modelId, voiceId);
         }
-        await widget.api.synthesizeAll(d.id);
+        if (!_jumpQueue) await widget.api.synthesizeAll(d.id);
       }
-      if (mounted) Navigator.of(context).pop(_docs.length);
+      // First: the whole selection to the front, in order, in one go.
+      if (_jumpQueue) {
+        await widget.api.enqueue([for (final d in _docs) d.id], position: 0);
+      }
+      prepareDownloadDefault = _download;
+      if (mounted) {
+        Navigator.of(
+          context,
+        ).pop((count: _docs.length, first: _jumpQueue, download: _download));
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -385,8 +411,23 @@ class _PrepareSheetState extends State<PrepareSheet> {
                 style: TextStyle(color: scheme.error),
               ),
             ),
+          const Divider(height: 17),
+          SwitchListTile(
+            key: const Key('prepare-download'),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+            title: const Text('Download to this phone'),
+            value: _download,
+            onChanged: _busy ? null : (v) => setState(() => _download = v),
+          ),
+          SwitchListTile(
+            key: const Key('prepare-first'),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+            title: const Text('Prepare before other books'),
+            value: _jumpQueue,
+            onChanged: _busy ? null : (v) => setState(() => _jumpQueue = v),
+          ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(24, 12, 24, 8),
+            padding: const EdgeInsets.fromLTRB(24, 4, 24, 8),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
