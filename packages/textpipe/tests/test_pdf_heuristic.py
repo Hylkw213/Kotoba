@@ -797,6 +797,28 @@ def test_header_of_a_grid_of_figures_goes_with_it(tmp_path):
     _assert_numbered_in_order(spoken, 4)
 
 
+@pytest.mark.parametrize("margin", ["right", "left"])
+@pytest.mark.parametrize("n", [14, 24])
+def test_numbered_verse_is_read_without_its_line_numbers(tmp_path, margin, n):
+    """Every fifth line numbered: four numbers on a page made their lines
+    look like contents entries, and those lines were skipped."""
+
+    def draw(c, i):
+        c.setFont("Helvetica", 10)
+        y = H - 80
+        for k in range(1, n + 1):
+            c.drawString(110, y, f"Here is verse line {k + 100} of the poem")
+            if k % 5 == 0:
+                if margin == "right":
+                    c.drawRightString(420, y, str(k + 100))
+                else:
+                    c.drawString(72, y, str(k + 100))
+            y -= 14 if k % 4 else 26  # stanzas
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    assert _spoken(raw).split() == " ".join(f"Here is verse line {k + 100} of the poem" for k in range(1, n + 1)).split()
+
+
 def test_heading_right_above_a_table_is_not_its_header(tmp_path):
     """An appendix that starts with its table: the gap after the section's
     letter doesn't make the heading a row of cells."""
