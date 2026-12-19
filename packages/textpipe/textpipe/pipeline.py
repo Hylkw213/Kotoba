@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from . import clean, images, layout, ocr, ocr_language, sentences, structure
+from . import clean, images, layout, ocr, ocr_language, positions, sentences, structure
 from .body_start import BodyStart, find_body_start
 from .chunk import chunk_block
 from .ebook import is_ebook
@@ -68,6 +68,8 @@ class DraftBlock:
     img_width: int | None = None
     img_height: int | None = None
     emphasis: list[tuple[int, int, str]] = field(default_factory=list)
+    # Every box the text was made from: more than `box_ref` when stitched.
+    box_refs: list[tuple[int, int]] = field(default_factory=list)
 
 
 # Total, post-dedup/post-downscale image bytes a single document may embed
@@ -228,6 +230,7 @@ def _build_draft_blocks(
                     text=text,
                     box_ref=(page.page_number, bi),
                     emphasis=clean.move_ranges(box.lines[0].text, text, box.emphasis) if box.emphasis else [],
+                    box_refs=[(page.page_number, bi)],
                 )
             )
     return drafts
@@ -267,6 +270,7 @@ def _stitch_cross_page(
                 skippable=False,
                 text=clean.stitch(cur.text, nxt.text, word_counts),
                 box_ref=cur.box_ref,
+                box_refs=cur.box_refs + nxt.box_refs,
             )
             last_page = nxt.page
             i += 1
@@ -406,6 +410,7 @@ def run(
     extract_log_path: str | Path | None = None,
     assets_dir: str | Path | None = None,
     early_cb: EarlyCallback | None = None,
+    positions_path: str | Path | None = None,
 ) -> tuple[DocumentText, list[Chunk]]:
     """Dispatches on ``source_path``'s suffix: ``.pdf`` -> the pypdfium2 +
     heuristics extraction path (``extract.extract_document``), ``.epub`` and the other
@@ -424,6 +429,9 @@ def run(
 
     ``early_cb``, when given, is called at most once, with the start of a
     long book as soon as that is ready (see ``EarlyText``).
+
+    ``positions_path``, when given, is where a PDF's sentence positions are
+    written (see ``positions.py``). Nothing is written for an e-book.
     """
     opts = opts or PipelineOptions()
     suffix = Path(source_path).suffix.lower()
@@ -566,6 +574,10 @@ def run(
         if early_chunks:
             early_cb(EarlyText(early, early_chunks, sum(len(b.text.split()) for b in blocks), body_start))
     find_sentences(n_early, n_drafts, background=n_early > 0)
+
+    if positions_path is not None and not is_epub:
+        refs = [d.box_refs for d in drafts]
+        positions.write(positions.locate(raw, blocks, refs, word_counts), positions_path)
 
     chunks = _build_chunks(blocks, document_text, document_text_str, opts, report)
     return document_text, chunks

@@ -116,6 +116,10 @@ export type ChunksResponse = Omit<
   "chunks"
 > & { chunks: Chunk[] };
 
+/** `GET /api/docs/{id}/positions`: where the sentences of a PDF stand on its
+ * pages. Empty when that isn't known. */
+export type SentencePositions = components["schemas"]["SentencePositions"];
+
 /** `GET /api/docs/{id}/audio/durations`. */
 export type ChunkDurationsResponse =
   components["schemas"]["ChunkDurationsResponse"];

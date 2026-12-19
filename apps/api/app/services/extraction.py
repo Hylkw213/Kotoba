@@ -457,6 +457,10 @@ def _run_pipeline_in_worker(
     # First chapters an interrupted run never got to open.
     for left in outdir.glob(f"*{audio_rematch.EARLY_SUFFIX}"):
         left.unlink(missing_ok=True)
+    # Left by a run that was interrupted: an e-book writes none, so it would
+    # be taken for this run's.
+    positions_path = outdir / f"positions.json{audio_rematch.NEW_SUFFIX}"
+    positions_path.unlink(missing_ok=True)
 
     def progress(stage: str, current: int, total: int) -> None:
         try:
@@ -488,6 +492,7 @@ def _run_pipeline_in_worker(
         extract_log_path=outdir / "extract.log",
         assets_dir=images_dir,
         early_cb=early if open_early else None,
+        positions_path=positions_path,
     )
     _write_new_outputs(document_text, chunks, outdir)
 

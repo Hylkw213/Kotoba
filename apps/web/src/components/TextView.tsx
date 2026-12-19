@@ -11,6 +11,9 @@ import { COLUMN_WIDTH, layoutKey, LINE_HEIGHT, useReadingStore } from "../store/
 import { coveredSentenceIds, sentenceOrder } from "../lib/bookmarks";
 import { BookmarkGlyph } from "./BookmarkIcons";
 import { useSentenceContextMenu } from "./SentenceContextMenu";
+import { useManualScroll } from "./useManualScroll";
+
+const readerWrap = () => document.querySelector<HTMLElement>(".reader-column-wrap");
 
 /** How long the reading place is held after the text is laid out again. */
 const LAYOUT_SETTLE_MS = 300;
@@ -31,7 +34,18 @@ const LAYOUT_SETTLE_MS = 300;
  * `docId` is optional — only used for rendering embedded images (passed
  * to `docImageUrl` to build the fetch URL).
  */
-export function TextView({ text, chapterId, docId }: { text: DocumentText; chapterId: string; docId?: string }) {
+export function TextView({
+  text,
+  chapterId,
+  docId,
+  startAt = null,
+}: {
+  text: DocumentText;
+  chapterId: string;
+  docId?: string;
+  /** Show this sentence first instead of the one being read. */
+  startAt?: string | null;
+}) {
   const blocks = useMemo(
     () => text.blocks.filter((b) => b.chapter_id === chapterId),
     [text, chapterId],
@@ -90,7 +104,7 @@ export function TextView({ text, chapterId, docId }: { text: DocumentText; chapt
 
   const { intervals, offsets, inViewportWindow, leadFor } = useBlockWindow(
     blocks,
-    [activeBlockIndex],
+    [activeBlockIndex, startAt ? blockIndexForSentence.get(startAt) : undefined],
     columnRef,
     chapterId,
     activeBlockIndex !== undefined,
@@ -137,30 +151,22 @@ export function TextView({ text, chapterId, docId }: { text: DocumentText; chapt
     [setFollowingPlayback],
   );
 
+  useManualScroll(
+    readerWrap,
+    useCallback(() => setFollowing(false), [setFollowing]),
+  );
+
+  // Coming from the Pages view, scrolled away from the voice: show the same
+  // sentence here, and don't follow.
+  const startAtRef = useRef(startAt);
   useEffect(() => {
-    const container = document.querySelector<HTMLElement>(".reader-column-wrap");
-    if (!container) return;
-
-    const scrollKeys = new Set(["PageUp", "PageDown", "ArrowUp", "ArrowDown", "Home", "End", " "]);
-    function onManualScroll() {
-      setFollowing(false);
-    }
-    function onKey(e: KeyboardEvent) {
-      if (!scrollKeys.has(e.key) || e.ctrlKey || e.metaKey || e.altKey) return;
-      const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "BUTTON" || t.isContentEditable)) return;
-      setFollowing(false);
-    }
-
-    container.addEventListener("wheel", onManualScroll, { passive: true });
-    container.addEventListener("touchmove", onManualScroll, { passive: true });
-    container.addEventListener("keydown", onKey);
-    return () => {
-      container.removeEventListener("wheel", onManualScroll);
-      container.removeEventListener("touchmove", onManualScroll);
-      container.removeEventListener("keydown", onKey);
-    };
-  }, [setFollowing]);
+    const id = startAtRef.current;
+    const el = id ? document.querySelector<HTMLElement>(`[data-sentence-id="${id}"]`) : null;
+    if (!el || didInitialScrollRef.current === chapterId) return;
+    didInitialScrollRef.current = chapterId;
+    setFollowing(false);
+    el.scrollIntoView({ block: "start", behavior: "auto" });
+  }, [chapterId, setFollowing]);
 
   useEffect(() => {
     if (!currentSentenceId) return;
