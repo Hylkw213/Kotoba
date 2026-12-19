@@ -22,8 +22,8 @@ async def test_the_opened_book_goes_first_and_the_rest_keeps_its_order():
     slots, order = extraction._Slots(1), []
     async with slots.hold("busy"):
         tasks = [await _start(slots, order, d) for d in "abcd"]
-        slots.move_to_front("c")
-        slots.move_to_front("not waiting")
+        slots.open("c")
+        slots.open("not waiting")
         assert order == []
     await asyncio.gather(*tasks)
     assert order == ["c", "a", "b", "d"]
@@ -61,6 +61,47 @@ async def test_a_place_freed_while_the_next_book_is_being_cancelled():
         first.cancel()  # still in line until its task runs
     await asyncio.gather(first, second, return_exceptions=True)
     assert order == ["b"]
+    assert slots._free == 1
+
+
+async def test_an_opened_book_starts_at_once_in_an_extra_place():
+    slots, order = extraction._Slots(1, extra=1), []
+    async with slots.hold("busy"):
+        tasks = [await _start(slots, order, d) for d in "abcd"]
+        done = asyncio.Event()
+
+        async def read_opened():
+            async with slots.hold("opened"):
+                order.append("opened")
+                await done.wait()
+
+        opened = asyncio.create_task(read_opened())
+        await asyncio.sleep(0)
+        slots.open("opened")
+        await asyncio.sleep(0)
+        assert order == ["opened"]  # while "busy" is still being read
+        slots.open("c")  # the extra place is taken: first in line
+        await asyncio.sleep(0)
+        assert order == ["opened"]
+        done.set()
+        await opened
+        await tasks[2]
+        await asyncio.sleep(0.01)
+        # The extra place went to the other opened book, not to the rest.
+        assert order == ["opened", "c"]
+    await asyncio.gather(*tasks)
+    assert order == ["opened", "c", "a", "b", "d"]
+    assert (slots._free, slots._extra_used) == (1, 0)
+
+
+async def test_cancelling_a_book_in_an_extra_place():
+    slots, order = extraction._Slots(1, extra=1), []
+    async with slots.hold("busy"):
+        task = await _start(slots, order, "a")
+        slots.open("a")
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        assert (slots._free, slots._extra_used) == (0, 0)
     assert slots._free == 1
 
 

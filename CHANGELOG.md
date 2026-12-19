@@ -10,7 +10,8 @@ version is also its GitHub release notes (`scripts/release.sh`).
   complete early on. Books that aren't ready look like any other and stay where
   they are; one line above them says how many are ready. Long file names with
   an author, year and publisher in them are shortened to the title. Open a book
-  that isn't ready and it goes to the front of the line.
+  that isn't ready and it is read right away, without waiting for the others:
+  its first chapters are there within seconds, the rest follows by itself.
 - **Settings, tidied up**: everything now sits where you'd look for it, under
   Listening (Voices, Playback, Text to skip), Books (Library, Storage, Backup)
   and App (General, Performance, Listening stats). The default voice is with

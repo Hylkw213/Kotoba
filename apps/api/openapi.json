@@ -10649,7 +10649,7 @@
     },
     "/api/docs/{doc_id}/read-next": {
       "post": {
-        "description": "The user opened this book while its text still has to be read: it goes\nbefore the other waiting books (see `extraction.read_next`). Does nothing\nfor a book that isn't waiting.",
+        "description": "The user opened this book while its text still has to be read: it\ndoesn't wait for the other books (see `extraction.read_next`). Does nothing\nfor a book that isn't waiting.",
         "operationId": "read_document_next_api_docs__doc_id__read_next_post",
         "parameters": [
           {

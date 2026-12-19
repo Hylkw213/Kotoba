@@ -6,7 +6,8 @@ Process pool: one module-level `ProcessPoolExecutor`, shared across
 requests. It is made on first use and shut down again after `POOL_IDLE_S`
 without work, because every worker keeps the sentence-splitting model
 loaded (about 1 GB each); see `_in_use`. How many workers it gets depends
-on the cores and free memory at that moment (`_choose_workers`). The
+on the cores and free memory at that moment (`_choose_workers`), plus spare
+ones for books the user opens (`_choose_spare`). The
 `Manager()` below follows the same rule: made on the first extraction
 (`get_manager`; starting it spawns a whole server process), closed with the
 pool. Both are
@@ -113,6 +114,7 @@ import uuid
 from collections.abc import AsyncIterator, Iterator
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
+from dataclasses import dataclass
 import threading
 from multiprocessing.managers import SyncManager
 from pathlib import Path, PurePosixPath
@@ -126,6 +128,8 @@ from app.services.events import GLOBAL_TOPIC, EventBus
 _log = logging.getLogger(__name__)
 
 MAX_WORKERS = 4
+# Workers on top of those, only for books the user opens while all are busy.
+MAX_SPARE = 2
 # One worker with the sentence-splitting model loaded and a book in it
 # (900 MB idle, 1.2 GB measured while extracting).
 WORKER_MEMORY_BYTES = 1_200_000_000
@@ -148,26 +152,42 @@ _manager: SyncManager | None = None
 # Guards the lazy `Manager()` start in `get_manager`, which runs in executor
 # threads -- two extractions starting at once must not start two Managers.
 _manager_lock = threading.Lock()
-class _Slots:
-    """`count` places, given out in order of arrival, except that a waiting
-    book can be moved to the front. Event loop only."""
 
-    def __init__(self, count: int) -> None:
+
+@dataclass(eq=False)
+class _Waiting:
+    doc_id: str
+    turn: asyncio.Future[None]
+    opened: bool = False
+
+
+class _Slots:
+    """`count` places, given out in order of arrival, and `extra` more that
+    only go to books the user opened: those start at once, or go to the front
+    when the extra places are taken too. Event loop only."""
+
+    def __init__(self, count: int, extra: int = 0) -> None:
         self.count = count
+        self.extra = extra
         self._free = count  # only above 0 while nobody waits
-        self._waiting: list[tuple[str, asyncio.Future[None]]] = []
+        self._extra_used = 0  # only above 0 while `_free` is 0
+        self._waiting: list[_Waiting] = []
+
+    @property
+    def full(self) -> bool:
+        return self._free == 0
 
     @contextlib.asynccontextmanager
     async def hold(self, doc_id: str) -> AsyncIterator[None]:
         if self._free:
             self._free -= 1
         else:
-            entry = (doc_id, asyncio.get_running_loop().create_future())
+            entry = _Waiting(doc_id, asyncio.get_running_loop().create_future())
             self._waiting.append(entry)
             try:
-                await entry[1]
+                await entry.turn
             except asyncio.CancelledError:
-                if not entry[1].cancelled():  # its turn had just come
+                if not entry.turn.cancelled():  # its turn had just come
                     self.release()
                 elif entry in self._waiting:
                     self._waiting.remove(entry)
@@ -179,19 +199,35 @@ class _Slots:
 
     def release(self) -> None:
         while self._waiting:
-            turn = self._waiting.pop(0)[1]
-            if not turn.done():  # else cancelled, and about to leave the line
-                turn.set_result(None)
+            first = self._waiting[0]
+            if not first.turn.done():  # else cancelled, and about to leave the line
+                if self._extra_used and not first.opened:
+                    break  # back to `count` at once before the others go on
+                self._waiting.pop(0)
+                first.turn.set_result(None)
                 return
-        self._free += 1
+            self._waiting.pop(0)
+        if self._extra_used:
+            self._extra_used -= 1
+        else:
+            self._free += 1
 
-    def move_to_front(self, doc_id: str) -> None:
-        # Stable: the rest keeps its order.
-        self._waiting.sort(key=lambda entry: entry[0] != doc_id)
+    def open(self, doc_id: str) -> None:
+        """The user opened this book; nothing to do if it isn't waiting."""
+        entry = next((e for e in self._waiting if e.doc_id == doc_id and not e.turn.done()), None)
+        if entry is None:
+            return
+        self._waiting.remove(entry)
+        if self._extra_used < self.extra:
+            self._extra_used += 1
+            entry.turn.set_result(None)
+        else:
+            entry.opened = True
+            self._waiting.insert(0, entry)
 
 
 # Admission gate for `run_extraction`: only as many extractions as
-# there are workers are "in flight" (job row, `extracting` status, Manager queue, drain thread)
+# there are workers (the spare ones aside) are "in flight" (job row, `extracting` status, Manager queue, drain thread)
 # at once; the rest wait here still marked `uploaded` (the UI shows that as
 # "queued"). Without it a 60-book library sync started 60 extractions at
 # once, and each one parked a `_drain_progress` thread in the *default*
@@ -201,7 +237,10 @@ class _Slots:
 # library sync's own file copies included. Made together with the pool,
 # whose size it has.
 _slots: _Slots | None = None
-_workers = MAX_WORKERS  # the current pool's size
+_workers = MAX_WORKERS  # the current pool's size, without the spare ones
+_spare = 0  # workers on top of those, for books the user opens
+_warmed: ProcessPoolExecutor | None = None  # the pool whose spare worker was started
+_warming: asyncio.Task[None] | None = None  # kept, or it could be garbage collected
 
 
 class _Usage:
@@ -228,7 +267,7 @@ def init_pool() -> None:
 
 
 def shutdown_pool() -> None:
-    global _pool, _manager, _slots, _usage
+    global _pool, _manager, _slots, _usage, _warmed
     if _usage is not None:
         _usage.cancel_timer()
         _usage = None
@@ -239,7 +278,7 @@ def shutdown_pool() -> None:
     if _manager is not None:
         _manager.shutdown()
         _manager = None
-    _slots = None
+    _slots = _warmed = None
 
 
 def _choose_workers() -> int:
@@ -252,19 +291,30 @@ def _choose_workers() -> int:
     return max(1, workers)
 
 
+def _choose_spare(workers: int) -> int:
+    """How many spare workers fit next to `workers`, in three quarters of the
+    memory that is free now. May be none."""
+    free = host_load.available_memory()
+    if free is None:
+        return 1
+    return max(0, min(MAX_SPARE, free * 3 // 4 // WORKER_MEMORY_BYTES - workers))
+
+
 def _new_pool() -> ProcessPoolExecutor:
-    return ProcessPoolExecutor(max_workers=_workers, mp_context=multiprocessing.get_context("spawn"))
+    # It starts its processes one by one, as they are needed.
+    return ProcessPoolExecutor(max_workers=_workers + _spare, mp_context=multiprocessing.get_context("spawn"))
 
 
 def _ensure_pool() -> None:
-    global _pool, _slots, _workers
+    global _pool, _slots, _workers, _spare
     if _usage is None:
         raise RuntimeError("extraction process pool not initialized")
     if _pool is None:
         _workers = _choose_workers()
+        _spare = _choose_spare(_workers)
         _pool = _new_pool()
     if _slots is None:
-        _slots = _Slots(_workers)
+        _slots = _Slots(_workers, _spare)
 
 
 def get_slots() -> _Slots:
@@ -274,10 +324,37 @@ def get_slots() -> _Slots:
 
 
 def read_next(doc_id: str) -> None:
-    """Gives a waiting book the next free worker. Nothing to do for one that
+    """The user opened this book: a spare worker starts on it now, or if
+    there is none the next free worker does. Nothing to do for a book that
     isn't waiting. Books already being read are never interrupted."""
     if _slots is not None:
-        _slots.move_to_front(doc_id)
+        _slots.open(doc_id)
+
+
+def _load_models() -> None:
+    """In a worker: loads what reading a book needs, which takes many times
+    longer than reading the first chapters does."""
+    from textpipe import pipeline, sentences  # noqa: F401
+
+    sentences.split_sentences("One sentence. And another one.")
+
+
+def _warm_spare() -> None:
+    """Starts one spare worker ahead of time, once per pool. Called when a
+    book has to wait: the user may open it any moment."""
+    global _warmed, _warming
+    pool = get_pool()
+    if _spare == 0 or _warmed is pool:
+        return
+
+    async def warm() -> None:
+        try:
+            await run_in_pool(_load_models)
+        except Exception:
+            _log.warning("couldn't start the spare extraction worker", exc_info=True)
+
+    _warmed = pool
+    _warming = asyncio.create_task(warm())
 
 
 def get_pool() -> ProcessPoolExecutor:
@@ -308,12 +385,12 @@ def _retire_pool(usage: _Usage) -> None:
     """Ends the idle workers and the Manager. The module forgets them first,
     with no `await` in between, so an import arriving while they close
     simply starts new ones."""
-    global _pool, _slots, _manager
+    global _pool, _slots, _manager, _warmed
     if usage is not _usage or usage.users:
         return
     usage.timer = None
     import_preview.close()
-    pool, _pool, _slots = _pool, None, None
+    pool, _pool, _slots, _warmed = _pool, None, None, None
     if pool is not None:
         pool.shutdown(wait=False)
     # Only busy if a cancelled extraction is still starting a Manager; then
@@ -741,7 +818,10 @@ async def run_extraction(
         if scheduler is not None and not await _was_complete(db, doc_id):
             preview = asyncio.create_task(import_preview.run(db, bus, doc_id, doc_dir, source_file_path))
         try:
-            async with get_slots().hold(doc_id):
+            slots = get_slots()
+            if slots.full:
+                _warm_spare()
+            async with slots.hold(doc_id):
                 try:
                     await _run_extraction_admitted(
                         db=db, bus=bus, doc_id=doc_id, doc_dir=doc_dir,

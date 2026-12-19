@@ -514,8 +514,8 @@ async def _reextract_and_resume(
 
 @router.post("/{doc_id}/read-next", status_code=204)
 async def read_document_next(doc_id: str, request: Request) -> None:
-    """The user opened this book while its text still has to be read: it goes
-    before the other waiting books (see `extraction.read_next`). Does nothing
+    """The user opened this book while its text still has to be read: it
+    doesn't wait for the other books (see `extraction.read_next`). Does nothing
     for a book that isn't waiting."""
     await _fetch_doc_row(request.app.state.db, doc_id)
     read_next(doc_id)
