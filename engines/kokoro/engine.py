@@ -1,30 +1,23 @@
 """Kokoro-82M engine backend.
 
 Fast/default engine, coresident with a heavy engine (<1 GB VRAM). Word
-timings are native FOR ENGLISH ONLY: `KPipeline`'s `en.G2P` frontend (lang
-codes "a"/"b") attaches `start_ts`/`end_ts` to each `misaki.token.MToken` it
-produces (see `kokoro.pipeline.KPipeline.join_timestamps`). Punctuation-only
+timings are native FOR ENGLISH ONLY: misaki's `en.G2P` (lang codes "a"/"b")
+returns tokens, and `frontend.join_timestamps` gives each one a
+`start_ts`/`end_ts` from the model's per-phoneme durations. Punctuation-only
 tokens (and, in principle, any token the aligner skips) never get a
 timestamp assigned — those are interpolated from neighbouring tokens here so
 `words[]` never contains a `None`.
 
 Every other language (es/fr/hi/it/pt-BR, lang codes "e"/"f"/"h"/"i"/"p")
 goes through `misaki.espeak.EspeakG2P` instead, which returns phonemes with
-no token list at all (`kokoro.pipeline.KPipeline.__call__`'s non-English
-branch calls `self.g2p(chunk)` and gets back `(phonemes, None)` — confirmed
-against the installed `kokoro==0.9.4`/`misaki==0.9.4`). `result.tokens` is
-therefore always `None`/empty for those languages, so `words[]` comes back
-empty for that chunk — the audio itself still synthesizes correctly, there
-is just no word-level highlighting data for it. `info().timing_source`
-stays `"native"` (it describes the engine's *capability*, and English is
-still native); this module-level limitation is the accurate per-request
-caveat.
+no tokens, so `words[]` comes back empty for that chunk — the audio itself
+still synthesizes correctly, there is just no word-level highlighting data
+for it. `info().timing_source` stays `"native"` (it describes the engine's
+*capability*, and English is still native); this module-level limitation is
+the accurate per-request caveat.
 
-`KPipeline` instances are per-language (one G2P frontend per `lang_code`,
-picked at construction time); `self._pipelines` caches one per language
-actually used — see `_get_pipeline()`. Only the "a" pipeline owns a
-`KModel`; the others are built `model=False`, since inference runs through
-`KPipeline.infer(self._model(), ...)` against that one model.
+There is one `Frontend` (G2P, see `frontend.py`) per language actually used,
+cached in `self._frontends`, and one model for all of them.
 
 Synthesis is split in two (`prepare` -> `synth_prepared`, see
 `common/backend.py`) so the server can run the CPU-bound G2P of one
@@ -44,8 +37,10 @@ timings are unaffected.
 
 Model runtime: PyTorch (`KModel`) by default; `KOKORO_RUNTIME=onnx` runs
 the same weights on ONNX Runtime instead (`onnx_model.py`: the route to
-NPUs and other accelerators torch can't use). G2P, voice packs and word
-timings are shared; only the forward pass differs (`_infer`).
+NPUs and other accelerators torch can't use). G2P, voice packs (numpy
+arrays) and word timings are shared; only the forward pass differs
+(`_infer`). With ONNX nothing here imports torch or the `kokoro` package,
+so neither has to be installed.
 """
 
 from __future__ import annotations
@@ -68,8 +63,10 @@ from common.backend import (
     UnknownVoiceError,
 )
 from common.schemas import BlendComponent, InfoResponse, Voice, WordTiming
+from common.vram import release_cached
 
 from . import espeak_cli, names
+from .frontend import MAX_PHONEMES, Frontend, join_timestamps
 from .onnx_model import (
     ONNX_REPO_ID,
     ONNX_REVISION,
@@ -78,6 +75,7 @@ from .onnx_model import (
     thread_count,
     variant_file,
 )
+from .voice_pack import load_pack
 from .voice_store import VoiceStore, default_voices_dir
 
 logger = logging.getLogger("engine.kokoro")
@@ -88,43 +86,26 @@ REPO_ID = "hexgrad/Kokoro-82M"
 # Commit of hexgrad/Kokoro-82M (looked up 2026-10-28) that everything is
 # fetched at: the model (config.json, kokoro-v1_0.pth, see `_load_model`)
 # and the voice packs. A moved or compromised `main` can't swap any of them.
-# kokoro's own KModel/KPipeline would download with no revision (following
-# `main`), so the engine builds the KModel from pinned local files and
-# never lets KPipeline fetch a model or voice itself.
+# kokoro's own KModel would download with no revision (following `main`), so
+# the engine builds it from pinned local files.
 REVISION: str | None = "f3ff3571791e39611d31c381e3a41a3af07b4987"
 MODEL_FILE = "kokoro-v1_0.pth"
-# `KModel`'s phoneme context window: `KPipeline.infer` indexes the voice
-# pack by `len(ps) - 1`, so a longer phoneme string would IndexError.
-# Upstream truncates at exactly this; so do we (see `prepare`).
-MAX_PHONEMES = 510
 VOICES_PATH = Path(__file__).parent / "voices.json"
 _WORDISH = re.compile(r"[A-Za-z0-9]")
 
-# `KPipeline` is per-language (its G2P is picked once at construction time
-# from `lang_code` — see `kokoro.pipeline.KPipeline.__init__`), so one
-# instance is kept per language actually in use, keyed by this single-char
-# code. Every voice id in voices.json is prefixed with its code
-# (`af_*`/`am_*` -> "a", `bf_*`/`bm_*` -> "b", `ef_*`/`em_*` -> "e", ...),
-# so the pipeline a given voice needs is just its id's first character —
-# no separate "lang_code" field needed on the wire `Voice` model.
+# The G2P is per language, keyed by this single-char code. Every voice id in
+# voices.json is prefixed with its code (`af_*`/`am_*` -> "a", `bf_*`/`bm_*`
+# -> "b", `ef_*`/`em_*` -> "e", ...), so the one a given voice needs is just
+# its id's first character — no separate "lang_code" field needed on the wire
+# `Voice` model.
 _ALL_LANG_CODES = "abefhip"  # a=en-US b=en-GB e=es f=fr h=hi i=it p=pt-BR
 _LANGUAGES = ["en-US", "en-GB", "es", "fr", "hi", "it", "pt-BR"]
-
-
-def _kpipeline():
-    """`kokoro.KPipeline`, imported only after `misaki.espeak` has been
-    swapped for the espeak-ng-as-a-subprocess version (`espeak_cli`):
-    misaki is installed without its GPL `[en]` extra, so the stock
-    `misaki.espeak` (which kokoro imports at import time) can't load."""
-    espeak_cli.install()
-    from kokoro import KPipeline
-
-    return KPipeline
 
 
 def _load_model(device: str):
     """The KModel, from config.json and the weights at REVISION (downloaded
     into the HF cache on first use), on `device`, in eval mode."""
+    espeak_cli.install()  # `import kokoro` imports misaki.espeak
     from huggingface_hub import hf_hub_download
     from kokoro import KModel
 
@@ -160,12 +141,6 @@ def _cached_pack(voice_id: str) -> Path | None:
 
     found = try_to_load_from_cache(REPO_ID, f"voices/{voice_id}.pt", revision=REVISION)
     return Path(found) if isinstance(found, str) else None
-
-
-def _load_pack_tensor(path: Path):
-    import torch
-
-    return torch.load(path, weights_only=True)
 
 
 def _lang_code_for_voice(voice_id: str) -> str:
@@ -285,8 +260,8 @@ class _KokoroPrepared(PreparedSynth):
     """`prepare`'s output: the request's text already phonemized.
 
     `segments` is one entry per phoneme string the model will be run on --
-    `(graphemes, phonemes, tokens)`, mirroring what `KPipeline.__call__`
-    iterates internally. For English `tokens` are `misaki` `MToken`s whose
+    `(graphemes, phonemes, tokens)`, from `Frontend.segments`. For English
+    `tokens` are `misaki` `MToken`s whose
     `start_ts`/`end_ts` the GPU phase fills in from `pred_dur`; for every
     other language it's empty (see this module's docstring).
     """
@@ -299,22 +274,15 @@ class Backend(EngineBackend):
     engine_id = "kokoro"
 
     def __init__(self) -> None:
-        # `self.pipeline` is kept as the "a" (American English) pipeline —
-        # loaded eagerly in `load()`, same as before this change — while
-        # `self._pipelines` holds every lang_code's `KPipeline`, populated
-        # lazily on first use by `_get_pipeline()`. Both point at the same
-        # dict entries once "a" exists; `self.pipeline` is kept as a
-        # separate attribute only because `common/server.py`'s warm-up
-        # synth and `load()`'s own default-voice preload run before
-        # `_get_pipeline()` would otherwise be called.
-        self.pipeline = None
-        self._pipelines: dict[str, object] = {}
+        # lang code -> G2P; "a" is made in `load()`, the rest on first use.
+        self._frontends: dict[str, Frontend] = {}
+        self._kmodel = None  # the torch model, unless KOKORO_RUNTIME=onnx
         self._store: VoiceStore | None = None
         requested = os.environ.get("ENGINE_DEVICE", "cuda")
         self._requested_device = requested
         self.device = "cpu"  # refined once torch is imported in load()
         # "torch" or "onnx" (KOKORO_RUNTIME); with onnx, `self._onnx` runs
-        # the model and the "a" pipeline is model-less like the others.
+        # the model instead of `self._kmodel`.
         self._runtime = runtime_from_env(os.environ)
         self._onnx: OnnxKokoro | None = None
 
@@ -341,7 +309,7 @@ class Backend(EngineBackend):
                 default_voices_dir(),
                 catalog,
                 downloader=_download_pack,
-                tensor_loader=_load_pack_tensor,
+                tensor_loader=load_pack,
                 cache_lookup=_cached_pack,
             )
         return self._store
@@ -363,7 +331,6 @@ class Backend(EngineBackend):
             self._load_onnx_runtime(progress_cb)
             return
         import torch
-        KPipeline = _kpipeline()
 
         progress_cb("downloading", 0)
 
@@ -377,142 +344,97 @@ class Backend(EngineBackend):
             device = self._requested_device
 
         # The model is downloaded at the pinned REVISION on first use (HF_HOME
-        # points at the models dir), then handed to the "a" pipeline. No
-        # fine-grained progress hook is exposed, so we report coarse
-        # before/after stages.
-        self.pipeline = KPipeline(lang_code="a", repo_id=REPO_ID, model=_load_model(device), device=device)
-        # Proper names from CMUdict (see names.py); American English only.
-        names.install(self.pipeline.g2p)
-        self._pipelines = {"a": self.pipeline}
+        # points at the models dir). No fine-grained progress hook is
+        # exposed, so we report coarse before/after stages.
+        model = _load_model(device)
         self.device = device
         # ROCm workaround: MIOpen's RNN path JIT-compiles a dropout kernel
         # whenever an LSTM carries a non-zero `dropout`, and that kernel
         # #includes rocrand headers the PyTorch ROCm wheel doesn't ship ->
         # "miopenStatusUnknownError". The model runs in eval mode where
-        # dropout is a no-op, so zeroing it is output-identical. Every
-        # other-language `KPipeline` below reuses this SAME `KModel`
-        # instance (see `_get_pipeline`), so zeroing it here once is
-        # enough — there's only ever one underlying `nn.Module`.
-        if self.pipeline.model is not None:
-            for m in self.pipeline.model.modules():
-                if isinstance(m, torch.nn.LSTM) and m.dropout:
-                    m.dropout = 0.0
-        progress_cb("loading", 80)
-        # Pre-load the default voice pack so the warm-up synth in
-        # common/server.py doesn't pay for it on top of MIOpen search.
-        # (Packs come from our voice store, never from KPipeline's own HF
-        # fetch; the default voice is downloaded here if it is missing.)
-        store = self._voice_store()
-        store.ensure_default()
-        store.pack(store.default_voice)
-        progress_cb("loading", 100)
+        # dropout is a no-op, so zeroing it is output-identical.
+        for m in model.modules():
+            if isinstance(m, torch.nn.LSTM) and m.dropout:
+                m.dropout = 0.0
+        self._kmodel = model
+        self._load_frontend_and_voice(progress_cb)
 
     def _load_onnx_runtime(self, progress_cb: ProgressCallback) -> None:
-        KPipeline = _kpipeline()
         progress_cb("downloading", 0)
         self._onnx = _load_onnx(os.environ)
-        self.pipeline = KPipeline(lang_code="a", repo_id=REPO_ID, model=False)
-        names.install(self.pipeline.g2p)
-        self._pipelines = {"a": self.pipeline}
         self.device = self._onnx.device
+        self._load_frontend_and_voice(progress_cb)
+
+    def _load_frontend_and_voice(self, progress_cb: ProgressCallback) -> None:
+        """What the warm-up synth in common/server.py needs besides the
+        model: American English G2P and the default voice (downloaded here
+        if it is missing)."""
+        frontend = Frontend("a")
+        # Proper names from CMUdict (see names.py); American English only.
+        names.install(frontend.g2p)
+        self._frontends = {"a": frontend}
         progress_cb("loading", 80)
         store = self._voice_store()
         store.ensure_default()
         store.pack(store.default_voice)
         progress_cb("loading", 100)
 
-    def _infer(self, phonemes: str, pack, speed: float):
-        """One forward pass: (audio as float32 numpy, pred_dur or None), on
-        whichever runtime is loaded. `pack` is the voice's style tensor."""
+    def _loaded(self) -> bool:
+        return self._onnx is not None or self._kmodel is not None
+
+    def _infer(self, phonemes: str, pack: np.ndarray, speed: float):
+        """One forward pass: (audio as float32, pred_dur or None), both
+        numpy, on whichever runtime is loaded. `pack` is the voice's style
+        array, one row per phoneme count."""
+        ref_s = pack[len(phonemes) - 1]
         if self._onnx is not None:
-            ref_s = pack[len(phonemes) - 1]
-            out = self._onnx.run(phonemes, ref_s.detach().cpu().numpy() if hasattr(ref_s, "detach") else ref_s, speed)
+            out = self._onnx.run(phonemes, ref_s, speed)
             return out.audio, out.pred_dur
-        KPipeline = _kpipeline()
-        output = KPipeline.infer(self._model(), phonemes, pack, speed)
-        if output is None or output.audio is None:
+        import torch
+
+        model = self._kmodel
+        output = model(phonemes, torch.from_numpy(ref_s).to(model.device), speed, return_output=True)
+        if output.audio is None:
             return None, None
-        return output.audio.detach().to("cpu").numpy().astype(np.float32), output.pred_dur
+        pred_dur = None if output.pred_dur is None else output.pred_dur.detach().cpu().numpy()
+        return output.audio.detach().cpu().numpy().astype(np.float32), pred_dur
 
-    def _get_pipeline(self, lang_code: str):
-        """Returns the cached `KPipeline` for `lang_code`, lazily creating
-        (and caching) it on first use — used as a G2P frontend and voice-
-        pack loader, *not* to run the model.
-
-        Every non-"a" pipeline is constructed `model=False`: inference goes
-        through `KPipeline.infer(self._model(), ...)` in `synth_prepared`,
-        against the single `KModel` the "a" pipeline loaded, so the other
-        languages never need a model reference at all (they used to be
-        handed the shared one). Only the cheap, CPU-side G2P differs per
-        language, and there is exactly one of those per language."""
-        pipeline = self._pipelines.get(lang_code)
-        if pipeline is not None:
-            return pipeline
-        if self.pipeline is None:
+    def _get_frontend(self, lang_code: str) -> Frontend:
+        """The cached G2P for `lang_code`, made on first use."""
+        if not self._loaded():
             raise RuntimeError("engine not loaded")
-        KPipeline = _kpipeline()
-
-        pipeline = KPipeline(lang_code=lang_code, repo_id=REPO_ID, model=False)
-        self._pipelines[lang_code] = pipeline
-        return pipeline
-
-    def _model(self):
-        """The one loaded `KModel` (owned by the "a" pipeline)."""
-        if self.pipeline is None or self.pipeline.model is None:
-            raise RuntimeError("engine not loaded")
-        return self.pipeline.model
+        frontend = self._frontends.get(lang_code)
+        if frontend is None:
+            frontend = self._frontends[lang_code] = Frontend(lang_code)
+        return frontend
 
     def unload(self) -> None:
-        self.pipeline = None
-        self._pipelines = {}
+        self._frontends = {}
+        self._kmodel = None
         self._onnx = None
         # Collect first so the dropped model's tensors are actually freed;
         # empty_cache only releases blocks nothing references any more.
         gc.collect()
-        try:
-            import torch
-
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
-        except Exception:  # noqa: BLE001
-            pass
+        release_cached()
 
     def prepare(self, text: str, voice: str, speed: float = 1.0) -> _KokoroPrepared:
         """CPU phase: grapheme-to-phoneme, no GPU touched.
 
         This is roughly half of a short chunk's wall time (misaki's G2P is
         pure Python), which is why it runs outside the server's GPU lock —
-        see `EngineBackend.prepare`. It mirrors what `KPipeline.__call__`
-        does before calling `KPipeline.infer`: for English the G2P emits
-        `MToken`s and `en_tokenize` groups them into model-sized phoneme
-        strings; every other language goes through espeak, which returns
-        phonemes with no tokens, and is chunked by `KPipeline` itself (run
-        here with a model-less pipeline, so it yields phonemes and
-        synthesizes nothing)."""
+        see `EngineBackend.prepare`."""
         lang_code = _lang_code_for_voice(voice)
-        pipeline = self._get_pipeline(lang_code)
         segments: list[tuple[str, str, list]] = []
-
-        if lang_code in "ab":
-            _, tokens = pipeline.g2p(text)
-            for graphemes, phonemes, tks in pipeline.en_tokenize(tokens):
-                if not phonemes:
-                    continue
-                if len(phonemes) > MAX_PHONEMES:
-                    pieces = _split_segment(graphemes, phonemes, tks)
-                    logger.warning(
-                        "phoneme segment too long (%d > %d); split into %d pieces: %.80r",
-                        len(phonemes), MAX_PHONEMES, len(pieces), graphemes,
-                    )
-                    segments.extend(pieces)
-                else:
-                    segments.append((graphemes, phonemes, tks))
-        else:
-            # `pipeline` is model-less, so KPipeline never loads `voice`
-            # (no HF fetch even for a blend id); it only phonemizes/chunks.
-            for result in pipeline(text, voice=voice, speed=speed):
-                if result.phonemes:
-                    segments.append((result.graphemes, result.phonemes, list(result.tokens or [])))
+        for graphemes, phonemes, tokens in self._get_frontend(lang_code).segments(text):
+            if len(phonemes) > MAX_PHONEMES:
+                pieces = _split_segment(graphemes, phonemes, tokens)
+                logger.warning(
+                    "phoneme segment too long (%d > %d); split into %d pieces: %.80r",
+                    len(phonemes), MAX_PHONEMES, len(pieces), graphemes,
+                )
+                segments.extend(pieces)
+            else:
+                segments.append((graphemes, phonemes, tokens))
 
         return _KokoroPrepared(
             text=text, voice=voice, speed=speed, lang_code=lang_code, segments=segments
@@ -525,22 +447,16 @@ class Backend(EngineBackend):
         leave `prepared` reusable — `join_timestamps` only overwrites the
         tokens' timestamps, which this recomputes from each run's own
         `pred_dur` anyway."""
-        KPipeline = _kpipeline()
-
         assert isinstance(prepared, _KokoroPrepared)
-        if self._onnx is not None:
-            if self.pipeline is None:
-                raise RuntimeError("engine not loaded")
-            # ONNX Runtime's random ops take no seed: a retry still gets
-            # fresh noise, it just isn't reproducible.
-            pack = self._voice_store().pack(prepared.voice)
-        else:
+        if not self._loaded():
+            raise RuntimeError("engine not loaded")
+        # ONNX Runtime's random ops take no seed: a retry still gets fresh
+        # noise, it just isn't reproducible.
+        if self._onnx is None and seed is not None:
             import torch
 
-            model = self._model()
-            if seed is not None:
-                torch.manual_seed(seed)
-            pack = self._voice_store().pack(prepared.voice).to(model.device)
+            torch.manual_seed(seed)
+        pack = self._voice_store().pack(prepared.voice)
 
         audio_chunks: list[np.ndarray] = []
         words: list[WordTiming] = []
@@ -564,7 +480,7 @@ class Backend(EngineBackend):
             audio_chunks.append(audio_f32)
 
             if tokens and pred_dur is not None:
-                KPipeline.join_timestamps(tokens, pred_dur)
+                join_timestamps(tokens, pred_dur)
 
             spans = _fill_timestamps(tokens, chunk_duration)
             for token, (s, e) in zip(tokens, spans):

@@ -274,15 +274,28 @@ def _populate_stale_dir(n: int):
     return chunks, stale, ready
 
 
-def test_bulk_status_many_stale_chunks_is_not_quadratic(data_dir):
+def test_bulk_status_many_stale_chunks_is_not_quadratic(data_dir, monkeypatch):
     import time
 
     chunks, stale, ready = _populate_stale_dir(2000)
     d = audio_store.chunk_audio_dir("doc", "eng", "voice", 1.0)
+    # Counted in directory scans, not seconds (a busy computer took 2.6 s):
+    # one listing for the whole batch, not one per stale chunk (1000 here).
+    scans = 0
+    real_scandir = os.scandir
+
+    def counting_scandir(path=".", /):
+        nonlocal scans
+        scans += 1
+        return real_scandir(path)
+
+    monkeypatch.setattr(audio_store.os, "scandir", counting_scandir)
     t = time.perf_counter()
     out = audio_store._bulk_file_status(chunks, "doc", "eng", "voice", 1.0)
     elapsed = time.perf_counter() - t
-    assert elapsed < 2.0, elapsed
+    monkeypatch.undo()
+    assert scans <= 3, scans
+    assert elapsed < 30.0, elapsed  # backstop only
     assert all(out[c] == "pending" for c in stale)
     assert all(out[c] == "ready" for c in ready)
     names = {p.name for p in d.iterdir()}

@@ -181,7 +181,7 @@ def test_failed_run_means_no_phonemes(fake_espeak, misaki_espeak, kw):
 
 def test_missing_binary_disables_fallback(monkeypatch, misaki_espeak):
     monkeypatch.setattr(espeak_cli, "find_espeak", lambda: None)
-    # kokoro's KPipeline catches this and runs misaki with fallback=None.
+    # frontend.Frontend catches this and runs misaki with fallback=None.
     with pytest.raises(RuntimeError, match="espeak-ng not found"):
         misaki_espeak.EspeakFallback(british=False)
 

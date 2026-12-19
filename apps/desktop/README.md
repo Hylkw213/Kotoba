@@ -173,6 +173,11 @@ speed. `/health` reports `device: "onnx:cpu"`. `onnxruntime` is already in
 every lock file (the api's sentence splitter uses it), so nothing extra is
 downloaded except the 325 MB model, on first use.
 
+In this mode the engine needs neither PyTorch nor the `kokoro` package: text
+to phonemes and word timings are in `engines/kokoro/frontend.py`, and voice
+packs are read by `engines/kokoro/voice_pack.py`. The desktop runtime still
+installs both, since PyTorch is the default (#108).
+
 ```sh
 KOKORO_RUNTIME=onnx kotoba-audiobooks           # or: KOKORO_RUNTIME=onnx npm start
 KOKORO_ONNX_MODEL=fp32|fp16|quantized|uint8     # default fp32; 8-bit differs audibly more
