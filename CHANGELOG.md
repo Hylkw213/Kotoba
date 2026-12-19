@@ -5,6 +5,17 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **See the original pages of a PDF while you listen**: PDFs have a **Text /
+  Pages** switch in the reader. Pages shows the book as it was printed, with
+  its figures, tables and equations, highlights the sentence being read and
+  scrolls along. Click a sentence to listen from there, or right-click it to
+  bookmark it. Zoom with the buttons or Ctrl + scroll. The choice is
+  remembered per book. PDFs you already have show their pages right away; to
+  get the highlighting too, choose **Re-extract text** in the book's menu.
+  (#86, #87, #88)
+- **Italics and bold** in EPUB and MOBI books are shown in the reader: stressed
+  words, book titles, thoughts. What is read aloud doesn't change. Books you
+  already have show them after **Re-extract text**; their audio is kept. (#85)
 - **Reading settings**: the new **Aa** button in an open book sets the font
   (serif, sans, or OpenDyslexic, made for readers with dyslexia), the text size
   (80 to 200 %), the line spacing and the width of the text, for all books. The

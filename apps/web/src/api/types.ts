@@ -116,6 +116,10 @@ export type ChunksResponse = Omit<
   "chunks"
 > & { chunks: Chunk[] };
 
+/** `GET /api/docs/{id}/positions`: where the sentences of a PDF stand on its
+ * pages. Empty when that isn't known. */
+export type SentencePositions = components["schemas"]["SentencePositions"];
+
 /** `GET /api/docs/{id}/audio/durations`. */
 export type ChunkDurationsResponse =
   components["schemas"]["ChunkDurationsResponse"];
@@ -351,6 +355,13 @@ export interface Sentence {
   char_end: number;
 }
 
+/** Italic or bold text; offsets into the block's own `text`. */
+export interface Emphasis {
+  start: number;
+  end: number;
+  style: "italic" | "bold";
+}
+
 export interface Block {
   id: string;
   chapter_id: string;
@@ -361,6 +372,8 @@ export interface Block {
   char_start: number;
   char_end: number;
   sentences: Sentence[];
+  /** EPUB and MOBI only; missing for a book not re-extracted since it exists. */
+  emphasis?: Emphasis[];
   // Only set for kind == "image" (null for every other kind).
   // `image_path` is relative to the document's output dir, e.g.
   // "images/ab12cd34ef56.jpg" — content-hash-named so identical bytes

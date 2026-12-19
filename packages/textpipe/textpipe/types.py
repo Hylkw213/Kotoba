@@ -71,6 +71,16 @@ class Sentence(BaseModel):
     char_end: int
 
 
+class Emphasis(BaseModel):
+    """Italic or bold text. ``start``/``end`` are offsets into the block's
+    own ``text``, not into the document's. Text that is both has two, which
+    may overlap partly."""
+
+    start: int
+    end: int
+    style: Literal["italic", "bold"]
+
+
 class Block(BaseModel):
     id: str
     chapter_id: str
@@ -81,6 +91,10 @@ class Block(BaseModel):
     char_start: int
     char_end: int
     sentences: list[Sentence] = Field(default_factory=list)
+    # For display only: `text` is plain, so nothing spoken, and no offset or
+    # `text_hash`, depends on it. Always empty for a PDF, and missing in a
+    # text.json from before it existed (a re-extract adds it).
+    emphasis: list[Emphasis] = Field(default_factory=list)
     # Only ever set for kind=="image" (None for every other kind).
     # `image_path` is relative to the document's output dir, e.g.
     # "images/ab12cd34ef56.jpg" -- content-hash-named so identical image

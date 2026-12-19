@@ -453,6 +453,16 @@ class ChunkReadiness(BaseModel):
     status: ChunkAudioStatus = "pending"
 
 
+class SentencePositions(BaseModel):
+    """`positions.json`, written by `textpipe.positions` (see there)."""
+
+    version: int = 1
+    # Width and height of each page, in PDF points.
+    pages: list[tuple[float, float]] = []
+    # Sentence id -> rectangles [page, x0, y0, x1, y1], pages from 0.
+    sentences: dict[str, list[tuple[int, float, float, float, float]]] = {}
+
+
 class ChunksResponse(BaseModel):
     """`chunks.json` contents plus a readiness map for the doc's active
     (engine, voice, speed). Empty/all-pending until M3 wires up synthesis.

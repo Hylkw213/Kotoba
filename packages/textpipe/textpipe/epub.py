@@ -48,6 +48,7 @@ from lxml import etree
 
 from . import images as _images
 from .ebook import open_book
+from .emphasis import BOLD, Stylesheet, ranges, respace
 from .epub_reader import (
     MAX_XML_BYTES,
     EpubBook,
@@ -282,31 +283,47 @@ def _flatten_text(el) -> str:
     (attributes are never read here, only ``.text``/``.tail``). Inline
     footnote reference markers (see ``_is_noteref``) and illustration
     pages' "back" links (see ``_is_back_link``) are dropped."""
+    return _flatten_styled(el, None)[0]
+
+
+def _flatten_styled(el, sheet: Stylesheet | None) -> tuple[str, bytes | None]:
+    """``_flatten_text``, and the italic/bold style of each character (see
+    ``emphasis.py``; ``None``: no emphasis, or no ``sheet`` given)."""
     if _is_back_link(el):
-        return ""
+        return "", None
     parts: list[str] = []
+    styles: list[int] = []  # one per part
     dropped = False
 
-    def walk(node) -> None:
+    def add(text: str, style: int) -> None:
+        parts.append(text)
+        styles.append(style)
+
+    def walk(node, inherited: int) -> None:
         nonlocal dropped
+        style = sheet.style_of(node, inherited) if sheet else 0
         if node.text:
-            parts.append(node.text)
+            add(node.text, style)
         for child in node:
             tag = _tagname(child)
             if tag == "br":
-                parts.append(" ")
+                add(" ", style)
             elif _is_noteref(child) or _is_back_link(child):
                 dropped = True
             else:
-                walk(child)
+                walk(child, style)
             if child.tail:
-                parts.append(child.tail)
+                add(child.tail, style)
 
-    walk(el)
-    out = "".join(parts)
+    walk(el, sheet.inherited_by(el) if sheet else 0)
+    raw = "".join(parts)
+    out = raw
     if dropped:
         out = _SPACE_BEFORE_PUNCT_RE.sub(r"\1", _WS_RE.sub(" ", out))
-    return _WS_RE.sub(" ", out).strip()
+    out = _WS_RE.sub(" ", out).strip()
+    if not any(styles):
+        return out, None
+    return out, respace(raw, b"".join(bytes([s]) * len(p) for p, s in zip(parts, styles)), out)
 
 
 def _is_footnote_type(types: set[str]) -> bool:
@@ -318,8 +335,9 @@ class _WalkState:
         self.seen_h1 = False
         self.box_index = 0
         self.y = 0.0
+        self.sheet = Stylesheet()  # of the current spine document
 
-    def next_box(self, kind: str, text: str, *, header_level: int = 0, fontsize: float = 12.0, bold: bool = False, has_table: bool = False) -> Box:
+    def next_box(self, kind: str, text: str, *, header_level: int = 0, fontsize: float = 12.0, bold: bool = False, has_table: bool = False, styles: bytes | None = None) -> Box:
         index = self.box_index
         self.box_index += 1
         y0 = self.y
@@ -336,6 +354,7 @@ class _WalkState:
             header_level=header_level,
             lines=[line],
             has_table=has_table,
+            emphasis=ranges(styles),
         )
 
     def next_image_box(
@@ -420,13 +439,19 @@ def _append_descendant_images(el, boxes: list[Box], state: _WalkState, book, bas
                 boxes.append(box)
 
 
-def _flush_inline_buffer(buffer: list[str], boxes: list[Box], state: _WalkState) -> None:
+def _flush_inline_buffer(
+    buffer: list[tuple[str, bytes | None]], boxes: list[Box], state: _WalkState
+) -> None:
     if not buffer:
         return
-    text = _WS_RE.sub(" ", "".join(buffer)).strip()
+    raw = "".join(part for part, _ in buffer)
+    text = _WS_RE.sub(" ", raw).strip()
+    styles = None
+    if any(s for _, s in buffer):
+        styles = respace(raw, b"".join(s or bytes(len(part)) for part, s in buffer), text)
     buffer.clear()
     if text:
-        boxes.append(state.next_box("text", text))
+        boxes.append(state.next_box("text", text, styles=styles))
 
 
 def _is_recognized_container_child(child) -> bool:
@@ -458,9 +483,14 @@ def _walk_mixed_content(el, boxes: list[Box], state: _WalkState, book, base_href
     so that child's own text is only ever emitted by its own recursion,
     never duplicated into the buffer -- and once more after the last
     child."""
-    buffer: list[str] = []
+    buffer: list[tuple[str, bytes | None]] = []
+    style = state.sheet.style_of(el, state.sheet.inherited_by(el))
+
+    def add(text: str) -> None:
+        buffer.append((text, bytes([style]) * len(text) if style else None))
+
     if el.text:
-        buffer.append(el.text)
+        add(el.text)
     for child in el:
         if _is_recognized_container_child(child):
             _flush_inline_buffer(buffer, boxes, state)
@@ -468,13 +498,13 @@ def _walk_mixed_content(el, boxes: list[Box], state: _WalkState, book, base_href
         else:
             tag = _tagname(child)
             if tag == "br":
-                buffer.append(" ")
+                add(" ")
             elif tag:
-                inline_text = _flatten_text(child)
-                if inline_text:
-                    buffer.append(inline_text)
+                inline = _flatten_styled(child, state.sheet)
+                if inline[0]:
+                    buffer.append(inline)
         if child.tail:
-            buffer.append(child.tail)
+            add(child.tail)
     _flush_inline_buffer(buffer, boxes, state)
 
 
@@ -507,19 +537,19 @@ def _walk_element(el, boxes: list[Box], state: _WalkState, book=None, base_href:
         return  # e.g. a landmarks/toc section embedded in a content doc
 
     if tag in ("aside", "section") and _is_footnote_type(types):
-        text = _flatten_text(el)
+        text, styles = _flatten_styled(el, state.sheet)
         if text:
-            boxes.append(state.next_box("footnote", text))
+            boxes.append(state.next_box("footnote", text, styles=styles))
         return
 
     if tag == "section" and (types & _METADATA_EPUB_TYPES):
-        text = _flatten_text(el)
+        text, styles = _flatten_styled(el, state.sheet)
         if text:
-            boxes.append(state.next_box("metadata", text))
+            boxes.append(state.next_box("metadata", text, styles=styles))
         return
 
     if tag in _HEADING_TAGS:
-        text = _flatten_text(el)
+        text, styles = _flatten_styled(el, state.sheet)
         if not text:
             return
         level_num = int(tag[1])
@@ -531,19 +561,24 @@ def _walk_element(el, boxes: list[Box], state: _WalkState, book=None, base_href:
             kind = "section-header"
         fontsize = _HEADING_FONTSIZE.get(tag, 12.0)
         bold = tag in ("h1", "h2", "h3")
-        boxes.append(state.next_box(kind, text, header_level=header_level, fontsize=fontsize, bold=bold))
+        # Headings are shown bold anyway.
+        if styles:
+            styles = bytes(s & ~BOLD for s in styles)
+        boxes.append(
+            state.next_box(kind, text, header_level=header_level, fontsize=fontsize, bold=bold, styles=styles)
+        )
         return
 
     if tag == "figcaption":
-        text = _flatten_text(el)
+        text, styles = _flatten_styled(el, state.sheet)
         if text:
             kind = "credit" if _has_credit_marker(_class_tokens(el), types) else "caption"
-            boxes.append(state.next_box(kind, text))
+            boxes.append(state.next_box(kind, text, styles=styles))
         return
 
     if tag == "p":
         _append_descendant_images(el, boxes, state, book, base_href)
-        text = _flatten_text(el)
+        text, styles = _flatten_styled(el, state.sheet)
         if not text:
             return
         tokens = _class_tokens(el)
@@ -553,14 +588,14 @@ def _walk_element(el, boxes: list[Box], state: _WalkState, book=None, base_href:
             kind = "caption"
         else:
             kind = "text"
-        boxes.append(state.next_box(kind, text))
+        boxes.append(state.next_box(kind, text, styles=styles))
         return
 
     if tag == "li":
         _append_descendant_images(el, boxes, state, book, base_href)
-        text = _flatten_text(el)
+        text, styles = _flatten_styled(el, state.sheet)
         if text:
-            boxes.append(state.next_box("list-item", text))
+            boxes.append(state.next_box("list-item", text, styles=styles))
         return
 
     if tag == "table":
@@ -570,9 +605,9 @@ def _walk_element(el, boxes: list[Box], state: _WalkState, book=None, base_href:
         return
 
     if tag in ("pre", "code"):
-        text = _flatten_text(el)
+        text, styles = _flatten_styled(el, state.sheet)
         if text:
-            boxes.append(state.next_box("text", text))
+            boxes.append(state.next_box("text", text, styles=styles))
         return
 
     if tag == "div":
@@ -580,9 +615,9 @@ def _walk_element(el, boxes: list[Box], state: _WalkState, book=None, base_href:
             _walk_mixed_content(el, boxes, state, book, base_href)
         else:
             _append_descendant_images(el, boxes, state, book, base_href)
-            text = _flatten_text(el)
+            text, styles = _flatten_styled(el, state.sheet)
             if text:
-                boxes.append(state.next_box("text", text))
+                boxes.append(state.next_box("text", text, styles=styles))
         return
 
     if tag in ("section", "aside", "ul", "ol", "figure", "body", "html", "blockquote", "svg"):
@@ -899,6 +934,40 @@ def spine_content_items(book: EpubBook, *, include_nav: bool = False) -> list[Ma
     ]
 
 
+class _Stylesheets:
+    """Loads the stylesheets a book's content documents use. They nearly
+    always all use the same ones, so each set is parsed once."""
+
+    def __init__(self, book: EpubBook) -> None:
+        self._book = book
+        self._css: dict[str, str] = {}
+        self._sheets: dict[tuple[str, ...], Stylesheet] = {}
+
+    def _read(self, path: str) -> str:
+        if path not in self._css:
+            item = self._book.get_item_with_path(path)
+            try:
+                data = self._book.read(item) if item is not None else b""
+            except ValueError:  # too large: the book is fine without it
+                data = b""
+            self._css[path] = data.decode("utf-8", "replace")
+        return self._css[path]
+
+    def for_document(self, root, base_href: str) -> Stylesheet:
+        sources: list[str] = []
+        for el in root.iter("link", "style"):
+            if el.tag == "style":
+                sources.append(el.text or "")
+            elif "stylesheet" in (el.get("rel") or "").lower().split():
+                resolved = resolve_href(base_href, el.get("href") or "")
+                if resolved is not None:
+                    sources.append(self._read(resolved[0]))
+        key = tuple(sources)
+        if key not in self._sheets:
+            self._sheets[key] = Stylesheet(sources)
+        return self._sheets[key]
+
+
 def _first_metadata(book: EpubBook, name: str) -> str:
     values = book.metadata_values(name)
     return (values[0] or "").strip() if values else ""
@@ -931,6 +1000,7 @@ def extract_epub(path: str | Path) -> RawDocument:
         file_to_page = {item.path: i + 1 for i, item in enumerate(spine_items)}
 
         state = _WalkState()
+        sheets = _Stylesheets(book)
         pages: list[Page] = []
         for i, item in enumerate(spine_items):
             content = book.read(item)
@@ -945,6 +1015,7 @@ def extract_epub(path: str | Path) -> RawDocument:
             state.box_index = 0
             state.y = 0.0
             if body is not None:
+                state.sheet = sheets.for_document(root, item.path)
                 _walk_element(body, boxes, state, book, item.path)
                 mark_credit_boxes(boxes)
             pages.append(Page(page_number=i, width=1000.0, height=1000.0, boxes=boxes))

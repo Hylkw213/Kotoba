@@ -33,6 +33,7 @@ Where the components come from (ADR 0028):
 | [uv](https://github.com/astral-sh/uv) | MIT OR Apache-2.0 | Bundled as `resources/bin/uv`; builds the Python runtime on first run. |
 | [React](https://react.dev/), React DOM, [Zustand](https://github.com/pmndrs/zustand) | MIT | Compiled into the web UI's JavaScript bundle. |
 | [OpenDyslexic](https://opendyslexic.org/) (via [Fontsource](https://fontsource.org/)) | OFL-1.1 | Font offered in the reading settings, shipped with the web UI. License text: `licenses/OpenDyslexic-OFL.txt` in the web UI's files. |
+| [PDF.js](https://mozilla.github.io/pdf.js/) | Apache-2.0 | Shows the pages of PDFs. Bundled with the web UI; its license and data files are in `pdfjs/` there, each with its own license next to it: Adobe's CMap resources (BSD-3-Clause), the Foxit (BSD-3-Clause) and Liberation (GPL-2.0 with a font exception) standard fonts, a CMYK color profile (CC0), and the OpenJPEG (BSD-2-Clause), PDFium JBIG2 (BSD-3-Clause; the wrapper Apache-2.0) and qcms (MIT) decoders. |
 
 The launcher has no runtime npm dependencies (see `apps/desktop/electron-builder.yml`).
 

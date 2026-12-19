@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   useReaderStore,
   type ExtractionProgress,
@@ -8,6 +8,7 @@ import type {
   ChunkReadyEvent,
 } from "../api/types";
 import { TextView } from "./TextView";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { RecenterButton } from "./RecenterButton";
 import { BannerSlot } from "./bannerSlot";
 import { KeyboardShortcuts } from "./KeyboardShortcuts";
@@ -23,6 +24,7 @@ import { chapterLengthsS, formatChapterLength } from "./chapterLengths";
 import { docCoverUrl } from "../api/client";
 import { type ListenMode } from "../lib/listenMode";
 import { isReadable } from "../lib/readable";
+import { loadPdfView, storePdfView, type PdfView } from "../lib/pageViewPrefs";
 import { languageName, otherChapterLanguage, primaryLanguage } from "../lib/language";
 import { AudioModeButton, AudioModeCaption, useAudioModeToggle, type AudioModeToggle } from "./AudioModeButton";
 
@@ -50,6 +52,45 @@ function ListenModeTabs({ mode, onChange }: { mode: ListenMode; onChange: (mode:
   );
 }
 
+// Only PDFs need it.
+const PageView = lazy(() => import("./PageView").then((m) => ({ default: m.PageView })));
+
+/** For a PDF: its text, or its pages as they were printed. */
+function PdfViewTabs({ view, onChange }: { view: PdfView; onChange: (view: PdfView) => void }) {
+  return (
+    <div className="listen-mode-tabs" role="tablist" aria-label="How to show the book">
+      {(
+        [
+          ["text", "Text"],
+          ["pages", "Pages"],
+        ] as const
+      ).map(([value, label]) => (
+        <button
+          key={value}
+          type="button"
+          role="tab"
+          aria-selected={view === value}
+          className={`listen-mode-tab${view === value ? " active" : ""}`}
+          onClick={() => view !== value && onChange(value)}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The sentence at the top of the text column (the first one on screen). */
+function topSentenceOfText(): string | null {
+  const wrap = document.querySelector<HTMLElement>(".reader-column-wrap");
+  if (!wrap) return null;
+  const top = wrap.getBoundingClientRect().top;
+  for (const el of wrap.querySelectorAll<HTMLElement>("[data-sentence-id]")) {
+    if (el.getBoundingClientRect().bottom > top) return el.dataset.sentenceId ?? null;
+  }
+  return null;
+}
+
 /** The reader's top bar: [nav toggle] book title | Listen / Read & Listen |
  * focus + close. Present in every load state so closing is always possible. */
 function ReaderTopBar({
@@ -60,6 +101,7 @@ function ReaderTopBar({
   onClose,
   chapters,
   audioMode,
+  pdfView,
 }: {
   title: string;
   /** Per-book audio mode toggle (right of the title); absent while loading. */
@@ -67,6 +109,8 @@ function ReaderTopBar({
   leading?: ReactNode;
   /** The Chapters button + popover, once the book's text is loaded. */
   chapters?: ReactNode;
+  /** The Text / Pages switch of a PDF. */
+  pdfView?: ReactNode;
   /** `null` while there is nothing to switch between (loading, failed...). */
   mode: ListenMode | null;
   onModeChange: (mode: ListenMode) => void;
@@ -85,6 +129,7 @@ function ReaderTopBar({
       </div>
       <div className="reader-topbar-centre">
         {mode && <ListenModeTabs mode={mode} onChange={onModeChange} />}
+        {mode === "read" && pdfView}
       </div>
       <div className="reader-topbar-end">
         {chapters}
@@ -405,11 +450,41 @@ export function Reader({
     currentDoc?.audio_mode,
   );
 
+  // Text or Pages, remembered per book. `startAt` carries the place over when
+  // the reader has scrolled away from the voice; otherwise both views go to
+  // the sentence being read by themselves.
+  const [pdfView, setPdfView] = useState<{ docId: string | null; view: PdfView; startAt: string | null }>({
+    docId: null,
+    view: "text",
+    startAt: null,
+  });
+  if (docId && pdfView.docId !== docId) {
+    setPdfView({ docId, view: loadPdfView(docId), startAt: null });
+  }
+  const pageSpotRef = useRef<(() => string | null) | null>(null);
+  const player = usePlayer();
+  const browseChapter = player.browseChapter;
+  const changePdfView = useCallback(
+    (view: PdfView) => {
+      if (!docId) return;
+      const away = !useReaderStore.getState().followingPlayback || !useAudioStore.getState().currentSentenceId;
+      const startAt = away ? (view === "text" ? (pageSpotRef.current?.() ?? null) : topSentenceOfText()) : null;
+      const chapter = startAt && text?.blocks.find((b) => b.sentences.some((s) => s.id === startAt))?.chapter_id;
+      if (chapter && chapter !== useReaderStore.getState().currentChapterId) browseChapter(chapter);
+      storePdfView(docId, view);
+      setPdfView({ docId, view, startAt });
+    },
+    [docId, text, browseChapter],
+  );
+  const isPdf = currentDoc?.format === "pdf";
+  const showPages = isPdf && pdfView.view === "pages" && pdfView.docId === docId;
+
   const frame = (mode: ListenMode | null, body: ReactNode, chapters?: ReactNode) => (
     <div className="reader-shell">
       <ReaderTopBar
         chapters={chapters}
         audioMode={audioToggle}
+        pdfView={chapters && isPdf && <PdfViewTabs view={pdfView.view} onChange={changePdfView} />}
         title={opening?.title ?? ""}
         leading={navToggle}
         mode={mode}
@@ -496,25 +571,42 @@ export function Reader({
                 chapterTitle={text.chapters.find((c) => c.id === chapterId)?.title}
               />
             )}
-            {/* Stays mounted (just hidden) in Listen mode, so switching back
-                lands on the highlighted sentence without a remount. */}
-            <div className="reader-column-wrap" hidden={listenMode === "listen"}>
-              {chapterId && <TextView text={text} chapterId={chapterId} docId={docId ?? undefined} />}
-              {textPartial && chapterId === text.chapters[text.chapters.length - 1]?.id && (
-                <p className="reader-more-coming" role="status">
-                  The rest of this book is still being prepared
-                  {extraction?.stage === "blocks" && extraction.pct != null ? ` (${Math.round(extraction.pct)}%)` : ""}. It
-                  appears here by itself.
-                </p>
-              )}
-            </div>
+            {/* Either view stays mounted (just hidden) in Listen mode, so
+                switching back lands on the highlighted sentence without a
+                remount. */}
+            {showPages && docId ? (
+              <ErrorBoundary key={docId}>
+                <Suspense fallback={<div className="reader-column-wrap page-view" hidden={listenMode === "listen"} />}>
+                  <PageView
+                    text={text}
+                    docId={docId}
+                    hidden={listenMode === "listen"}
+                    startAt={pdfView.startAt}
+                    spotRef={pageSpotRef}
+                  />
+                </Suspense>
+              </ErrorBoundary>
+            ) : (
+              <div className="reader-column-wrap" hidden={listenMode === "listen"}>
+                {chapterId && (
+                  <TextView text={text} chapterId={chapterId} docId={docId ?? undefined} startAt={pdfView.startAt} />
+                )}
+                {textPartial && chapterId === text.chapters[text.chapters.length - 1]?.id && (
+                  <p className="reader-more-coming" role="status">
+                    The rest of this book is still being prepared
+                    {extraction?.stage === "blocks" && extraction.pct != null ? ` (${Math.round(extraction.pct)}%)` : ""}. It
+                    appears here by itself.
+                  </p>
+                )}
+              </div>
+            )}
             {listenMode !== "listen" && <RecenterButton text={text} chapterId={chapterId} />}
           </div>
         </div>,
         <>
           <BookmarksMenu />
           <BookSearch />
-          {listenMode !== "listen" && <ReadingSettingsMenu />}
+          {listenMode !== "listen" && <ReadingSettingsMenu pages={showPages} />}
           <ChaptersMenu chapters={text.chapters} activeChapterId={chapterId} />
         </>,
       )}

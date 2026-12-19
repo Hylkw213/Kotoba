@@ -28,12 +28,13 @@ export function RecenterButton({ text, chapterId }: { text: DocumentText; chapte
   // Is the current sentence on screen? Only matters while following.
   const [inView, setInView] = useState(true);
   useEffect(() => {
-    const wrap = document.querySelector<HTMLElement>(".reader-column-wrap");
-    if (!wrap || !currentSentenceId) {
+    if (!currentSentenceId) {
       setInView(true);
       return;
     }
     function check() {
+      // Looked up each time: Text and Pages each have their own.
+      const wrap = document.querySelector<HTMLElement>(".reader-column-wrap");
       const el = document.querySelector<HTMLElement>(`[data-sentence-id="${currentSentenceId}"]`);
       if (!el || !wrap) return setInView(false);
       const r = el.getBoundingClientRect();
@@ -41,8 +42,10 @@ export function RecenterButton({ text, chapterId }: { text: DocumentText; chapte
       setInView(r.bottom > w.top && r.top < w.bottom);
     }
     check();
-    wrap.addEventListener("scroll", check, { passive: true });
-    return () => wrap.removeEventListener("scroll", check);
+    // `capture`: scroll events don't bubble.
+    const opts = { capture: true, passive: true };
+    document.addEventListener("scroll", check, opts);
+    return () => document.removeEventListener("scroll", check, opts);
   }, [currentSentenceId, chapterId, following]);
 
   const wanted =

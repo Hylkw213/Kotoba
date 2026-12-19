@@ -57,6 +57,7 @@ def main(argv: list[str] | None = None) -> int:
         progress_cb=progress,
         extract_log_path=outdir / "extract.log",
         assets_dir=outdir / "images",
+        positions_path=outdir / "positions.json",
     )
     pipeline.write(document_text, chunks, outdir)
 

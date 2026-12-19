@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
 import type { Block, Chunk, DocumentText, Sentence, WordTiming } from "../api/types";
 import { useAudioStore } from "../store/audio";
 import { useReaderStore } from "../store/reader";
@@ -11,6 +11,9 @@ import { COLUMN_WIDTH, layoutKey, LINE_HEIGHT, useReadingStore } from "../store/
 import { coveredSentenceIds, sentenceOrder } from "../lib/bookmarks";
 import { BookmarkGlyph } from "./BookmarkIcons";
 import { useSentenceContextMenu } from "./SentenceContextMenu";
+import { useManualScroll } from "./useManualScroll";
+
+const readerWrap = () => document.querySelector<HTMLElement>(".reader-column-wrap");
 
 /** How long the reading place is held after the text is laid out again. */
 const LAYOUT_SETTLE_MS = 300;
@@ -31,7 +34,18 @@ const LAYOUT_SETTLE_MS = 300;
  * `docId` is optional — only used for rendering embedded images (passed
  * to `docImageUrl` to build the fetch URL).
  */
-export function TextView({ text, chapterId, docId }: { text: DocumentText; chapterId: string; docId?: string }) {
+export function TextView({
+  text,
+  chapterId,
+  docId,
+  startAt = null,
+}: {
+  text: DocumentText;
+  chapterId: string;
+  docId?: string;
+  /** Show this sentence first instead of the one being read. */
+  startAt?: string | null;
+}) {
   const blocks = useMemo(
     () => text.blocks.filter((b) => b.chapter_id === chapterId),
     [text, chapterId],
@@ -90,7 +104,7 @@ export function TextView({ text, chapterId, docId }: { text: DocumentText; chapt
 
   const { intervals, offsets, inViewportWindow, leadFor } = useBlockWindow(
     blocks,
-    [activeBlockIndex],
+    [activeBlockIndex, startAt ? blockIndexForSentence.get(startAt) : undefined],
     columnRef,
     chapterId,
     activeBlockIndex !== undefined,
@@ -137,30 +151,22 @@ export function TextView({ text, chapterId, docId }: { text: DocumentText; chapt
     [setFollowingPlayback],
   );
 
+  useManualScroll(
+    readerWrap,
+    useCallback(() => setFollowing(false), [setFollowing]),
+  );
+
+  // Coming from the Pages view, scrolled away from the voice: show the same
+  // sentence here, and don't follow.
+  const startAtRef = useRef(startAt);
   useEffect(() => {
-    const container = document.querySelector<HTMLElement>(".reader-column-wrap");
-    if (!container) return;
-
-    const scrollKeys = new Set(["PageUp", "PageDown", "ArrowUp", "ArrowDown", "Home", "End", " "]);
-    function onManualScroll() {
-      setFollowing(false);
-    }
-    function onKey(e: KeyboardEvent) {
-      if (!scrollKeys.has(e.key) || e.ctrlKey || e.metaKey || e.altKey) return;
-      const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "BUTTON" || t.isContentEditable)) return;
-      setFollowing(false);
-    }
-
-    container.addEventListener("wheel", onManualScroll, { passive: true });
-    container.addEventListener("touchmove", onManualScroll, { passive: true });
-    container.addEventListener("keydown", onKey);
-    return () => {
-      container.removeEventListener("wheel", onManualScroll);
-      container.removeEventListener("touchmove", onManualScroll);
-      container.removeEventListener("keydown", onKey);
-    };
-  }, [setFollowing]);
+    const id = startAtRef.current;
+    const el = id ? document.querySelector<HTMLElement>(`[data-sentence-id="${id}"]`) : null;
+    if (!el || didInitialScrollRef.current === chapterId) return;
+    didInitialScrollRef.current = chapterId;
+    setFollowing(false);
+    el.scrollIntoView({ block: "start", behavior: "auto" });
+  }, [chapterId, setFollowing]);
 
   useEffect(() => {
     if (!currentSentenceId) return;
@@ -606,6 +612,23 @@ export function buildChunkedSegments(
   return out;
 }
 
+/** `block.text` from `start` to `end` (block offsets), with its italic and
+ * bold parts marked up. Plain text stays one string. */
+export function emphasized(block: Block, start: number, end: number): ReactNode {
+  const text = block.text;
+  const inside = (block.emphasis ?? []).filter((e) => e.start < end && e.end > start);
+  if (inside.length === 0) return text.slice(start, end);
+  const cuts = new Set([start, end]);
+  for (const e of inside) cuts.add(Math.max(start, e.start)).add(Math.min(end, e.end));
+  const at = [...cuts].sort((a, b) => a - b);
+  return at.slice(0, -1).map((from, i) => {
+    const piece = text.slice(from, at[i + 1]);
+    const has = (style: "italic" | "bold") => inside.some((e) => e.style === style && e.start <= from && e.end > from);
+    const italic = has("italic") ? <em>{piece}</em> : piece;
+    return <Fragment key={from}>{has("bold") ? <strong>{italic}</strong> : italic}</Fragment>;
+  });
+}
+
 function ActiveSentenceContent({
   block,
   sentence,
@@ -621,25 +644,27 @@ function ActiveSentenceContent({
   currentWordIndex: number | null;
   wordsForChunk: (chunkId: string) => WordTiming[] | undefined;
 }): ReactNode {
-  const plainText = block.text.slice(
-    sentence.char_start - block.char_start,
-    sentence.char_end - block.char_start,
-  );
   const segments = buildChunkedSegments(block.text, block.char_start, sentence, chunks, wordsForChunk);
-  if (!segments.some((seg) => seg.wordIndex !== null)) return plainText;
+  let end = sentence.char_start - block.char_start;
+  if (!segments.some((seg) => seg.wordIndex !== null)) {
+    return emphasized(block, end, sentence.char_end - block.char_start);
+  }
 
-  return segments.map((seg, i) =>
-    seg.wordIndex === null ? (
-      seg.text
+  return segments.map((seg, i) => {
+    const start = end; // segments follow each other without gaps
+    end += seg.text.length;
+    const content = emphasized(block, start, end);
+    return seg.wordIndex === null ? (
+      <Fragment key={`t-${i}`}>{content}</Fragment>
     ) : (
       <span
         className={`word${seg.chunkId === currentChunkId && seg.wordIndex === currentWordIndex ? " current-word" : ""}`}
         key={`w-${i}-${seg.chunkId}-${seg.wordIndex}`}
       >
-        {seg.text}
+        {content}
       </span>
-    ),
-  );
+    );
+  });
 }
 
 function BlockSentences({
@@ -658,7 +683,7 @@ function BlockSentences({
     const start = sentence.char_start - block.char_start;
     const end = sentence.char_end - block.char_start;
     if (start > cursor) {
-      parts.push(block.text.slice(cursor, start));
+      parts.push(<Fragment key={`t-${cursor}`}>{emphasized(block, cursor, start)}</Fragment>);
     }
     const isActive = sentence.id === currentSentenceId;
     const markerFor = bookmarks?.starts.get(sentence.id);
@@ -679,7 +704,7 @@ function BlockSentences({
             wordsForChunk={wordsForChunk}
           />
         ) : (
-          block.text.slice(start, end)
+          emphasized(block, start, end)
         )}
         {markerFor && (
           <button
@@ -700,7 +725,7 @@ function BlockSentences({
     cursor = end;
   }
   if (cursor < block.text.length) {
-    parts.push(block.text.slice(cursor));
+    parts.push(<Fragment key={`t-${cursor}`}>{emphasized(block, cursor, block.text.length)}</Fragment>);
   }
   return parts;
 }

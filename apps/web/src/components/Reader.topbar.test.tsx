@@ -6,6 +6,7 @@ import { useReaderStore } from "../store/reader";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 vi.mock("./TextView", () => ({ TextView: () => <div data-testid="text-view" /> }));
+vi.mock("./PageView", () => ({ PageView: () => <div data-testid="page-view" /> }));
 vi.mock("./KeyboardShortcuts", () => ({ KeyboardShortcuts: () => null }));
 vi.mock("./BookmarksHost", () => ({ BookmarksHost: () => null }));
 vi.mock("../api/sse", () => ({
@@ -89,6 +90,33 @@ describe("Reader top bar and chapter list", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     act(() => bar.querySelector<HTMLButtonElement>(".reader-focus-button")!.click());
     expect(useReaderStore.getState().focusMode).toBe(true);
+  });
+
+  it("has a Text / Pages switch for a PDF only, remembered for that book", async () => {
+    localStorage.clear();
+    const tabs = () => Array.from(container.querySelectorAll<HTMLButtonElement>('.reader-topbar [role="tab"]'));
+    useReaderStore.setState({ currentDoc: { ...(doc as object), format: "epub" } as never });
+    render();
+    expect(tabs().map((t) => t.textContent)).toEqual(["Listen", "Read & Listen"]);
+
+    act(() => useReaderStore.setState({ currentDoc: { ...(doc as object), format: "pdf" } as never }));
+    expect(tabs().map((t) => t.textContent)).toEqual(["Listen", "Read & Listen", "Text", "Pages"]);
+    expect(container.querySelector('[data-testid="text-view"]')).toBeTruthy();
+    await act(async () => tabs()[3].click());
+    await act(async () => {});
+    expect(container.querySelector('[data-testid="page-view"]')).toBeTruthy();
+    expect(container.querySelector('[data-testid="text-view"]')).toBeNull();
+
+    act(() => root.unmount());
+    root = createRoot(container);
+    render();
+    await act(async () => {});
+    expect(tabs()[3].getAttribute("aria-selected")).toBe("true");
+    act(() => useReaderStore.setState({ currentDoc: { ...(doc as object), id: "d2", format: "pdf" } as never }));
+    expect(tabs()[2].getAttribute("aria-selected")).toBe("true");
+    render("listen");
+    expect(tabs().map((t) => t.textContent)).toEqual(["Listen", "Read & Listen"]);
+    localStorage.clear();
   });
 
   it("puts the audio-mode button at the right of the title, inside the start group", () => {

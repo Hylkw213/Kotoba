@@ -36,6 +36,7 @@ import type {
   FailedPart,
   LogsLocation,
   VoiceModel,
+  SentencePositions,
 } from "./types";
 import type { ExportListItem, ResumedFrom } from "./exports";
 
@@ -158,6 +159,15 @@ export function getDocumentText(id: string): Promise<DocumentText> {
 
 export function getDocumentChunks(id: string): Promise<ChunksResponse> {
   return request<ChunksResponse>(`/api/docs/${id}/chunks`, undefined, OPEN_TIMEOUT_MS);
+}
+
+export function getDocumentPositions(id: string): Promise<SentencePositions> {
+  return request<SentencePositions>(`/api/docs/${id}/positions`, undefined, OPEN_TIMEOUT_MS);
+}
+
+/** The book's original file; answers range requests (`lib/pdf.ts`). */
+export function docSourceUrl(id: string): string {
+  return `/api/docs/${encodeURIComponent(id)}/source`;
 }
 
 export function updateDocumentSettings(

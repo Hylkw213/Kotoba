@@ -20,6 +20,7 @@ module directly.
 
 from __future__ import annotations
 
+from array import array
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -44,11 +45,25 @@ class Span:
 
 
 @dataclass
+class LineExtent:
+    """Where a line's characters stand on the page, for ``positions.py``:
+    the left and right edge of each character of ``Line.text`` (arrays, a
+    long book has millions) and the height of the line, all in the page's
+    reading frame."""
+
+    left: array
+    right: array
+    top: float
+    bottom: float
+
+
+@dataclass
 class Line:
     text: str
     bbox: tuple[float, float, float, float]
     spans: list[Span] = field(default_factory=list)
     max_size: float = 0.0
+    extent: LineExtent | None = None  # None: only ``bbox`` is known
 
 
 @dataclass
@@ -60,6 +75,9 @@ class Box:
     header_level: int
     lines: list[Line] = field(default_factory=list)
     has_table: bool = False
+    # Italic/bold parts of the box's one line of text, as (start, end,
+    # "italic" | "bold"). EPUB only (emphasis.py).
+    emphasis: list[tuple[int, int, str]] = field(default_factory=list)
     # Filled in by layout.py: "drop" | "skippable" | "speak"
     role: str = "speak"
     drop_reason: str | None = None
@@ -90,6 +108,10 @@ class Page:
     boxes: list[Box] = field(default_factory=list)
     full_ocred: bool = False
     ocr_error: str | None = None  # why the page could not be OCR'd
+    # Clockwise quarter turn (0/90/180/270) from the reading frame, in which
+    # all boxes are given, to the page as a viewer shows it. Only a page
+    # whose text runs sideways or top to bottom has one.
+    turn: int = 0
 
 
 @dataclass

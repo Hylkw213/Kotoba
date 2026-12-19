@@ -206,7 +206,8 @@ def _apply(plan: _Plan) -> dict[str, _Pair]:
 
 
 def install(doc_dir: Path, suffix: str = NEW_SUFFIX) -> Installed:
-    """Renames the worker's `text.json.tmp`/`chunks.json.tmp` into place
+    """Renames the worker's `text.json.tmp`/`chunks.json.tmp` (and a PDF's
+    `positions.json.tmp`, which only a complete text has) into place
     (atomically, so a reader sees the old or the new file, never half of
     one) and gives every chunk whose text already had audio that audio, for
     every engine, voice and speed. Blocking: call off the event loop.
@@ -227,6 +228,13 @@ def install(doc_dir: Path, suffix: str = NEW_SUFFIX) -> Installed:
                 new = doc_dir / f"{name}{suffix}"
                 if new.exists():
                     new.replace(doc_dir / name)
+            if suffix == NEW_SUFFIX:
+                # Sentence ids in here are the new text's: never keep the old.
+                new = doc_dir / f"positions.json{suffix}"
+                if new.exists():
+                    new.replace(doc_dir / "positions.json")
+                else:
+                    (doc_dir / "positions.json").unlink(missing_ok=True)
         except OSError:
             for plan in plans:
                 if plan.staging is not None:

@@ -210,6 +210,43 @@ describe("TextView DOM behavior", () => {
     expect(container.querySelector(".current-word")?.textContent).toBe("Sentence");
   });
 
+  describe("italic and bold", () => {
+    // "Sentence c1-b0 here.": "ce c1-" is italic, "c1-b0 here" bold.
+    const styled = makeText();
+    styled.blocks[0].emphasis = [
+      { start: 6, end: 12, style: "italic" },
+      { start: 9, end: 19, style: "bold" },
+    ];
+    const show = () => act(async () => root.render(<TextView text={styled} chapterId="c1" />));
+    const texts = (sel: string) => [...container.querySelectorAll(sel)].map((e) => e.textContent);
+    const sentence = () => container.querySelector('[data-sentence-id="c1-b0-s"]')!;
+
+    it("marks them up without changing the text", async () => {
+      await show();
+      expect(texts("em").join("")).toBe("ce c1-");
+      expect(texts("strong").join("")).toBe("c1-b0 here");
+      expect(sentence().textContent).toBe("Sentence c1-b0 here.");
+    });
+
+    it("keeps one highlighted word when a range starts in the middle of it", async () => {
+      readerState.chunks = [{ id: "k1", char_start: 0, char_end: 20, sentence_ids: ["c1-b0-s"] }];
+      player.wordsForChunk = () => [
+        { w: "Sentence", s: 0, e: 1, char_start: 0, char_end: 8 },
+        { w: "c1-b0", s: 1, e: 2, char_start: 9, char_end: 14 },
+        { w: "here", s: 2, e: 3, char_start: 15, char_end: 19 },
+      ];
+      Object.assign(state, { currentSentenceId: "c1-b0-s", currentChunkId: "k1", currentWordIndex: 0 });
+      await show();
+      expect(texts(".current-word")).toEqual(["Sentence"]);
+      expect(texts(".current-word em")).toEqual(["ce"]);
+      state.currentWordIndex = 1;
+      await show();
+      expect(texts(".current-word")).toEqual(["c1-b0"]);
+      expect(texts(".current-word strong").join("")).toBe("c1-b0");
+      expect(sentence().textContent).toBe("Sentence c1-b0 here.");
+    });
+  });
+
   it("auto-scrolls the ACTIVE sentence's element into view, following playback", async () => {
     state.currentSentenceId = "c1-b0-s";
     await render();
