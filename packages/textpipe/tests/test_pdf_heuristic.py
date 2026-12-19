@@ -655,6 +655,50 @@ def test_indented_list_item_with_inline_math_is_read(tmp_path):
     assert any(k == "formula" and t.startswith("q(z)") for k, t in kinds), kinds
 
 
+def test_fragments_of_a_tall_equation_are_silent(tmp_path):
+    """A loss function with sums, limits and indicator functions, laid out
+    like equation 3 of arXiv:1506.02640: it falls apart into small blocks,
+    and the limits and "1obj ij" were read aloud. The prose around it,
+    inline math and a short bullet right above a formula stay."""
+    prose = b"The quick brown fox jumps over the lazy dog while the reader listens to it."
+    ops = []
+
+    def put(font: bytes, size: int, x: int, y: int, text: bytes) -> None:
+        ops.append(b"BT /%s %d Tf %d %d Td (%s) Tj ET" % (font, size, x, y, text))
+
+    for i in range(5):
+        put(b"F1", 10, 72, 760 - 12 * i, prose)
+    put(b"F1", 10, 72, 700, b"training we optimize the following")
+    put(b"F1", 10, 72, 688, b"loss function:")
+    for y in (650, 610):  # two rows: sum, sum, indicator, squared difference
+        put(b"F2", 10, 120, y, b"+ X")
+        put(b"F1", 7, 137, y + 9, b"S2")
+        put(b"F1", 7, 130, y - 12, b"i=0")
+        put(b"F2", 10, 150, y, b"X")
+        put(b"F1", 7, 150, y - 12, b"j=0")
+        put(b"F1", 7, 164, y + 1, b"1obj")
+        put(b"F1", 7, 166, y - 7, b"ij")
+        put(b"F2", 10, 184, y, b"x - y + z")
+        put(b"F1", 7, 232, y + 6, b"2")
+    put(b"F1", 10, 250, 610, b"(3)")
+    ops.append(b"BT /F1 10 Tf 72 570 Td (where each cell predicts ) Tj /F2 10 Tf (B) Tj /F1 10 Tf ( bounding boxes and confidence scores for those boxes.) Tj ET")
+    for i in range(4):
+        put(b"F1", 10, 72, 558 - 12 * i, prose)
+    put(b"F1", 10, 90, 490, b"\\225 Then compute")
+    put(b"F2", 10, 180, 490, b"x + y - z")
+    fonts = {
+        b"F1": b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+        b"F2": b"<< /Type /Font /Subtype /Type1 /BaseFont /CMMI10 >>",
+    }
+    raw = pdf_heuristic.extract_document(_raw_pdf(tmp_path, b"\n".join(ops), fonts), use_ocr=False)
+    spoken = _spoken(raw)
+    for piece in ("obj", "ij", "i=0", "j=0", "S2", "(3)"):
+        assert piece not in spoken, _kinds(raw)
+    assert "loss function:" in spoken
+    assert "each cell predicts B bounding boxes" in spoken
+    assert "Then compute" in spoken
+
+
 def test_unruled_statistical_table_is_silent(tmp_path):
     """A statistical table without rules: a row label with leader dots,
     then columns of figures (census-style), and a plain grid of numbers.
