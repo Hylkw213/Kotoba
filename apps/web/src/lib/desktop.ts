@@ -21,6 +21,9 @@ export interface KotobaDesktopBridge {
    * process knows the directory; no path is passed. Resolves "" or an error
    * message. Optional like `setOverlay`. */
   openLogFolder?(): Promise<string>;
+  /** Files opened with Kotoba from the file manager. Optional like the
+   * others. */
+  openedFiles?: OpenedFilesBridge;
   /** Settings -> "Speech engine runs on". Optional so a newer web build
    * still runs inside an older desktop shell. */
   compute?: ComputeBridge;
@@ -30,6 +33,14 @@ export interface KotobaDesktopBridge {
   /** First-run setup (the Python runtime and models download) shown as a
    * popup over the app (`SetupDialog`). Optional like the others. */
   setup?: SetupBridge;
+}
+
+export interface OpenedFilesBridge {
+  /** What happened since the last call: the book to show (or null), and
+   * whether books were added to the library. */
+  take(): Promise<{ docId: string | null; changed: boolean }>;
+  /** There is something to take. Returns an unsubscribe function. */
+  onChanged(cb: () => void): () => void;
 }
 
 /** One button the desktop offers on a setup error (retry, use-cpu, quit). */

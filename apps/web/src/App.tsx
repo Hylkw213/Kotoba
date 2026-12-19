@@ -47,6 +47,7 @@ import { activeDevice, showPhoneBar, useConnectStore } from "./connect/connectSt
 import { isActivePlaybackState } from "./player/playerRuntime";
 import { attachLibrarySpace } from "./player/keyboardShortcuts";
 import { phoneBridge } from "./lib/desktop";
+import { useOpenedFiles } from "./lib/useOpenedFiles";
 import { navigateToDoc, parseDocIdFromHash } from "./lib/navigate";
 import { loadStoredSidebarTab, storeSidebarTab, type SidebarTab } from "./lib/sidebarTab";
 import "./settings.css";
@@ -274,6 +275,16 @@ export default function App() {
     // `GenerationPanel.tsx`) only starts once it's mounted.
     void refreshGeneration();
   }, [loadLibrary, loadEngines, refreshGeneration]);
+
+  // "Open with > Kotoba" in the file manager (desktop app).
+  useOpenedFiles({
+    onLibraryChanged: () => void loadLibrary(),
+    onOpen: (docId) => {
+      setSettingsOpen(false);
+      setPhoneOpen(false);
+      navigateToDoc(docId);
+    },
+  });
 
   // Hash-based routing (`#/doc/<id>`) — no router library, per the plan.
   useEffect(() => {

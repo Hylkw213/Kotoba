@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import filecmp
 import json
 import uuid
 import zipfile
@@ -181,8 +182,27 @@ async def _fetch_doc_row(
     return row
 
 
+def _same_source(new_source: Path, doc_ids: list[str]) -> str | None:
+    """The first of `doc_ids` whose stored source file is byte for byte
+    `new_source`. Sizes are compared first, so almost nothing is read."""
+    size = new_source.stat().st_size
+    for doc_id in doc_ids:
+        try:
+            stored = source_path(get_docs_dir() / doc_id)
+            if stored.stat().st_size == size and filecmp.cmp(new_source, stored, shallow=False):
+                return doc_id
+        except OSError:
+            continue  # no source file (any more), or it can't be read
+    return None
+
+
 @router.post("", response_model=Document, status_code=201)
-async def upload_document(request: Request, file: UploadFile = File(...)) -> Document:
+async def upload_document(
+    request: Request, response: Response, file: UploadFile = File(...), reuse: bool = False
+) -> Document:
+    """`reuse=true` ("Open with > Kotoba", `apps/desktop/src/openfiles.js`):
+    if a book that isn't in the Trash was made from this very file, answer
+    200 with that book instead of adding a copy."""
     filename = file.filename or "upload.pdf"
     suffix = filename_name(filename).suffix.lower()
     content_type = (file.content_type or "").lower()
@@ -243,6 +263,18 @@ async def upload_document(request: Request, file: UploadFile = File(...)) -> Doc
         raise
     finally:
         await file.close()
+
+    if reuse:
+        db: aiosqlite.Connection = request.app.state.db
+        cur = await db.execute(
+            "SELECT id FROM documents WHERE deleted_at IS NULL ORDER BY created_at DESC, id"
+        )
+        doc_ids = [r["id"] for r in await cur.fetchall()]
+        existing = await asyncio.to_thread(_same_source, stored_source_path, doc_ids)
+        if existing is not None:
+            delete_doc_dir(doc_dir)
+            response.status_code = 200
+            return _row_to_document(await _fetch_doc_row(db, existing), await _start_at_body(db))
 
     return await create_document_from_source(
         request.app,

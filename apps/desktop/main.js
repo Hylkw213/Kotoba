@@ -27,6 +27,7 @@ const endpointMod = require("./src/endpoint");
 const gpuMod = require("./src/gpu");
 const rocmpruneMod = require("./src/rocmprune");
 const hostdepsMod = require("./src/hostdeps");
+const openFilesMod = require("./src/openfiles");
 const overlayMod = require("./src/overlay");
 const pathsMod = require("./src/paths");
 const procsMod = require("./src/procs");
@@ -113,6 +114,10 @@ let schemeCtx = null; // { socketPath, distDir }
 // listens, it dials out to paired phones. Started once the api socket is
 // known and runs until the app quits.
 let phone = null;
+// "Open with > Kotoba" (src/openfiles.js): this launch's own arguments, and
+// what the window still has to be told (it fetches that: it may be loading).
+const OWN_ARGS = openFilesMod.appArgs(process.argv, { appPath: process.defaultApp ? app.getAppPath() : null });
+let openedFiles = { docId: null, changed: false };
 let activeFlavor = null; // the runtime flavor this launch runs on (src/gpu.js), once detected
 // First-run setup (building the Python runtime, fetching models) happens
 // with the app window already open and a progress popup over it, not on the
@@ -391,6 +396,7 @@ async function start() {
     return;
   }
   starting = true;
+  openFiles.notReady();
   // Shutdown can land during any await below; every await is followed by
   // this check so a quitting app never builds windows or reports errors.
   const bail = () => quitting;
@@ -632,6 +638,8 @@ async function start() {
       setupMode = false;
       await new Promise((r) => setTimeout(r, 700));
       if (bail() || !appWin || appWin.isDestroyed()) return;
+      // After the reload, or the page that is going away could take the news.
+      appWin.webContents.once("did-finish-load", () => openFiles.ready());
       appWin.webContents.reloadIgnoringCache();
       engineScaler.start();
       voiceModels.start();
@@ -661,6 +669,7 @@ async function start() {
     engineScaler.start();
     voiceModels.start();
     console.log("[kotoba] ready");
+    openFiles.ready();
     if (fallbackFrom) warnCpuFallback(win, fallbackFrom);
   } catch (err) {
     if (bail()) return; // errors from a killed child / closed window on the way out
@@ -703,6 +712,7 @@ function warnCpuFallback(win, from) {
 function handleCrash(p, name, code) {
   if (quitting || p !== procs) return;
   console.error(`[kotoba] ${name} exited unexpectedly (${code})`);
+  openFiles.notReady();
   // During setup start() is still waiting for the api and reports it there.
   if (setupMode || !appWin || appWin.isDestroyed()) return;
   const detail = `The ${name === "api" ? "Kotoba server" : "speech engine"} stopped (exit ${code}).\n\n${p.logs()}`;
@@ -855,6 +865,30 @@ ipcMain.handle("kotoba:pick-folder", async (event, defaultPath) => {
   return chosen;
 });
 
+// "Open with > Kotoba": imports through the api like an upload, then the web
+// app (window.kotobaDesktop.openedFiles) refreshes its library and shows
+// the book.
+function tellOpenedFiles(patch) {
+  openedFiles = { ...openedFiles, ...patch };
+  if (appWin && !appWin.isDestroyed()) appWin.webContents.send("kotoba:opened-files:changed");
+}
+const openFiles = openFilesMod.createOpenFiles({
+  upload: (file) => openFilesMod.uploadFile({ endpoint: schemeCtx.socketPath, token: TOKEN, file }),
+  changed: () => tellOpenedFiles({ changed: true }),
+  openDoc: (docId) => tellOpenedFiles({ docId }),
+  report: (problems) => {
+    const win = currentWindow();
+    if (quitting || !win) return;
+    dialog.showMessageBox(win, { type: "warning", buttons: ["OK"], ...openFilesMod.problemMessage(problems) }).catch(() => {});
+  },
+});
+ipcMain.handle("kotoba:opened-files:take", (event) => {
+  if (!fromAppWindow(event)) throw new Error("not allowed");
+  const news = openedFiles;
+  openedFiles = { docId: null, changed: false };
+  return news;
+});
+
 // Queue -> "Couldn't finish" details -> "Open log folder": always the fixed
 // log directory, never a renderer-supplied path (src/openlogs.js).
 ipcMain.handle("kotoba:open-logs", (event) =>
@@ -955,7 +989,7 @@ const COMPUTE_HANDLERS = {
     return true;
   },
   restart: () => {
-    app.relaunch();
+    app.relaunch({ args: [...process.argv.slice(1, process.argv.length - OWN_ARGS.length), ...openFilesMod.argsWithoutFiles(OWN_ARGS, process.cwd())] });
     shutdown();
     return true;
   },
@@ -967,10 +1001,17 @@ for (const [name, fn] of Object.entries(COMPUTE_HANDLERS)) {
   });
 }
 
-if (!app.requestSingleInstanceLock()) {
+// A second start hands its files over as `additionalData`: resolved against
+// its own working directory, and without the switches Chromium mixes into
+// the argv that `second-instance` gets.
+const launchFiles = openFilesMod.filesFromArgs(OWN_ARGS, process.cwd());
+if (!app.requestSingleInstanceLock({ files: launchFiles })) {
   app.quit();
 } else {
-  app.on("second-instance", () => {
+  openFiles.add(launchFiles);
+  app.on("second-instance", (_event, _argv, _cwd, data) => {
+    const files = data && Array.isArray(data.files) ? data.files.filter((f) => typeof f === "string") : [];
+    openFiles.add(files);
     const win = currentWindow();
     if (win) {
       if (win.isMinimized()) win.restore();
