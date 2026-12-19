@@ -34,6 +34,12 @@ version is also its GitHub release notes (`scripts/release.sh`).
   calmer too, in light and dark. The keyboard works properly in it: the arrow
   keys move between categories, Tab stays inside, and Escape in the voice
   picker no longer closes Settings as well.
+- **Windows: updating while Kotoba is open works.** Parts of the old version could
+  stay behind and block the new one's setup ("Setup couldn't finish") until
+  Windows was restarted. Kotoba now clears them away, and no longer leaves
+  any behind. (#119)
+- **Starting Kotoba from a terminal** or another program that closes later no
+  longer ends in a "JavaScript error" when Kotoba quits or restarts. (#119)
 - **A clearer start-up screen**: when a program Kotoba needs is missing, it says
   which one and what it's for, and continues by itself once you've installed it.
   Other start-up errors explain themselves without opening "Show details". The

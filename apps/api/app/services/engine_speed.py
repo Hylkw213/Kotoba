@@ -45,7 +45,7 @@ class EngineSpeed:
         self._saved_at = 0.0
         if self._path is not None:
             try:
-                raw = json.loads(self._path.read_text())
+                raw = json.loads(self._path.read_text(encoding="utf-8"))
                 if isinstance(raw, dict):
                     self._data = {
                         k: {"x": float(v["x"]), "audio_s": float(v["audio_s"])}
@@ -92,7 +92,7 @@ class EngineSpeed:
             return
         try:
             tmp = self._path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self._data))
+            tmp.write_text(json.dumps(self._data), encoding="utf-8")
             os.replace(tmp, self._path)
             self._dirty = False
         except OSError:

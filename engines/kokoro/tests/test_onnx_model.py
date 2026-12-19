@@ -6,6 +6,7 @@ No onnxruntime or model needed; run like the other engine tests:
         --with fastapi pytest engines/kokoro/tests
 """
 
+import contextlib
 import os
 import sys
 
@@ -232,3 +233,23 @@ def test_the_old_torch_model_is_removed_only_from_the_apps_own_cache(monkeypatch
     assert not (snap / eng.MODEL_FILE).is_symlink() and not (repo / "blobs" / "w").exists()
     assert (snap / "config.json").read_bytes() == b"c"
     eng._remove_torch_model()  # nothing left: no error
+
+
+def test_the_model_config_is_read_as_utf8(monkeypatch, tmp_path):
+    """Its vocabulary is IPA; Windows' default encoding can't read it (#119)."""
+    import huggingface_hub
+    from common import hf_download
+
+    from kokoro import engine as eng
+
+    config = tmp_path / "config.json"
+    config.write_text('{"vocab": {"\u201d": 1, "\u02a4": 2}}', encoding="utf-8")
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", lambda **kw: str(config))
+    encodings = []
+    real = eng.Path.read_text
+    monkeypatch.setattr(eng.Path, "read_text", lambda self, encoding=None, errors=None: encodings.append(encoding) or real(self, encoding, errors))
+    monkeypatch.setattr(hf_download, "snapshot", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("enough")))
+    monkeypatch.setattr(eng, "snapshot", hf_download.snapshot)
+    with contextlib.suppress(Exception):
+        eng._load_onnx({}, lambda *a, **k: None)
+    assert encodings and set(encodings) == {"utf-8"}

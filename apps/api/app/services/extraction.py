@@ -123,6 +123,7 @@ from typing import Any
 import aiosqlite
 
 from app.services import audio_rematch, audio_store, bookmarks, chunk_store, doc_language, early_text, host_load, import_preview, pronunciation, reading_progress
+from app.services.child_process import exit_with_parent
 from app.services.events import GLOBAL_TOPIC, EventBus
 
 _log = logging.getLogger(__name__)
@@ -302,7 +303,9 @@ def _choose_spare(workers: int) -> int:
 
 def _new_pool() -> ProcessPoolExecutor:
     # It starts its processes one by one, as they are needed.
-    return ProcessPoolExecutor(max_workers=_workers + _spare, mp_context=multiprocessing.get_context("spawn"))
+    return ProcessPoolExecutor(
+        max_workers=_workers + _spare, mp_context=multiprocessing.get_context("spawn"), initializer=exit_with_parent
+    )
 
 
 def _ensure_pool() -> None:
@@ -456,7 +459,9 @@ def get_manager() -> SyncManager:
             _log.warning("the extraction progress Manager process died; starting a new one")
             _manager = None
         if _manager is None:
-            _manager = multiprocessing.get_context("spawn").Manager()
+            manager = SyncManager(ctx=multiprocessing.get_context("spawn"))
+            manager.start(exit_with_parent)
+            _manager = manager
         return _manager
 
 

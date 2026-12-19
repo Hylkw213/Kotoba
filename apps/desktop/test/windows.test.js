@@ -124,6 +124,38 @@ test("runtime: Windows install copies the bundled C++ runtime next to the real p
   assert.ok(rt.isReady());
 });
 
+test("runtime: Windows ends what an older version left running before it replaces files, and leaves identical DLLs alone", async () => {
+  const lockDir = tmp();
+  fs.writeFileSync(path.join(lockDir, "requirements-cpu-windows.txt"), "onnxruntime==1\n");
+  fs.writeFileSync(path.join(lockDir, "requirements-cpu-models.txt"), "torch==2.9.1+cpu\n");
+  const [home, vc, baseDir] = [tmp(), tmp(), tmp()];
+  fs.writeFileSync(path.join(vc, "msvcp140.dll"), "same");
+  fs.writeFileSync(path.join(home, "msvcp140.dll"), "same");
+  fs.chmodSync(path.join(home, "msvcp140.dll"), 0o444); // writing it would fail, as with a DLL in use
+  const order = [];
+  const uv = fakeUv(home, []);
+  const rt = runtimeMod.createRuntime({
+    baseDir, flavor: "cpu", lockDir, uv: "uv.exe", platform: "win32", vcRuntimeDir: vc, log: () => {},
+    stopLeftovers: (dir) => (order.push(`stop ${dir}`), [688]),
+    run: (...a) => (order.push(a[1][0]), uv(...a)),
+  });
+  await rt.install();
+  assert.deepEqual(order.slice(0, 2), [`stop ${baseDir}`, "venv"]);
+  assert.ok(rt.isReady());
+});
+
+test("runtime: winStopLeftovers looks only inside the runtime folder", () => {
+  let seen;
+  const pids = runtimeMod.winStopLeftovers("C:\\K\\runtime", (cmd, args, opts) => {
+    seen = { cmd, script: args.at(-1), dir: opts.env.KOTOBA_LEFTOVERS_IN };
+    return { status: 0, stdout: "688\r\n5528\r\n" };
+  });
+  assert.deepEqual(pids, [688, 5528]);
+  assert.equal(seen.cmd, "powershell.exe");
+  assert.equal(seen.dir, "C:\\K\\runtime\\");
+  assert.match(seen.script, /ExecutablePath\.StartsWith/);
+});
+
 test("runtime: without a bundled C++ runtime (dev mode, Linux) nothing is copied", async () => {
   const lockDir = tmp();
   fs.writeFileSync(path.join(lockDir, "requirements-cpu.txt"), "torch==2.9.1+cpu\n");
@@ -446,4 +478,11 @@ test("paths: Windows keeps phone keys out of roaming %APPDATA%, moving old ones 
   assert.equal(fs.existsSync(path.join(userData, "phone")), false);
   // Linux: Electron's userData, untouched.
   assert.equal(pathsMod.phoneParentDir({ userDataDir: userData, env, homeDir: root, platform: "linux" }), userData);
+});
+
+test("procs: every Python process reads and writes UTF-8, whatever the system's code page", () => {
+  const { processSpecs, engineSpec } = require("../src/procs");
+  const o = { python: "p", pythonPath: "s", flavor: "cpu", dataDir: "d", modelsDir: "m", homeDir: "h" };
+  const specs = [...processSpecs({ ...o, apiSock: "/a", engineSock: "/e", staticDir: "st" }), engineSpec({ ...o, sock: "/k", engineId: "kitten" })];
+  assert.deepEqual(specs.map((s) => s.env.PYTHONUTF8), ["1", "1", "1"]);
 });
