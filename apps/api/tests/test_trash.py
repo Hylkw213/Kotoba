@@ -8,6 +8,7 @@ source file off the (temp, fixture) library folder while leaving
 
 from __future__ import annotations
 
+import asyncio
 import datetime
 import shutil
 
@@ -261,6 +262,12 @@ async def test_one_undeletable_file_does_not_keep_a_document_in_the_trash(client
     doc_id = await _upload_and_delete(client)
     await _backdate(client, doc_id, days_ago=trash.TRASH_RETENTION_DAYS + 1)
     doc_dir = get_docs_dir() / doc_id
+    # The cover is made just after the book is ready. Written after the purge,
+    # it would be a second leftover.
+    for _ in range(200):
+        if any(doc_dir.glob("cover.*")):
+            break
+        await asyncio.sleep(0.05)
     (doc_dir / "audio").mkdir(exist_ok=True)
     (doc_dir / "audio" / "locked.opus").write_bytes(b"x")
     unlock = _break_rmtree(monkeypatch, "locked.opus")
