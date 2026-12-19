@@ -49,6 +49,9 @@ export interface PlayerRuntime {
    * field: nothing renders differently off it, it only gates whether
    * natural playback may call `setCurrentChapter`. */
   browsingChapter: boolean;
+  /** Seconds of audio the current voice model makes per second on this
+   * computer, as last reported by the api; null = not known yet. */
+  synthSpeedX: number | null;
   /** Pause/seek bookkeeping for auto-rewind on resume -- see `autoRewind.ts`. */
   resume: ResumeState;
 }
@@ -65,6 +68,7 @@ export function createPlayerRuntime(): PlayerRuntime {
     lastSettingsKey: null,
     lastPlayheadChunk: null,
     browsingChapter: false,
+    synthSpeedX: null,
     resume: { kind: "new" },
   };
 }

@@ -1,8 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Prefetcher } from "./Prefetcher";
 import { deliverToEngine } from "./hooks/usePrefetch";
 import type { Chunk } from "../api/types";
-import { MediaElementEngine, type ChunkTiming, type TimeRangesLike } from "./MediaElementEngine";
+import { MAX_START_HOLD_S, MediaElementEngine, type ChunkTiming, type TimeRangesLike } from "./MediaElementEngine";
 
 /** Hand-written fakes for `<audio>`/`MediaSource`/`SourceBuffer` -- none of
  * these exist (or exist meaningfully) in jsdom. Same spirit as
@@ -193,7 +193,11 @@ const CHUNK_A = { id: "c1" };
 const CHUNK_B = { id: "c2" };
 const CHUNK_C = { id: "c3" };
 
-function setup(opts?: { hasMoreAfter?: (id: string) => boolean; behindWindowS?: number }) {
+function setup(opts?: {
+  hasMoreAfter?: (id: string) => boolean;
+  behindWindowS?: number;
+  startHoldS?: (target: { chunkId: string }, bufferedS: number, lastChunkId: string) => number;
+}) {
   const element = new FakeAudioElement();
   const mediaSource = new FakeMediaSource();
   const states: string[] = [];
@@ -206,6 +210,7 @@ function setup(opts?: { hasMoreAfter?: (id: string) => boolean; behindWindowS?: 
     hasMoreAfter: opts?.hasMoreAfter ?? (() => false),
     onNeedChunk: (id) => needed.push(id),
     behindWindowS: opts?.behindWindowS,
+    startHoldS: opts?.startHoldS,
   });
   engine.setListener((s) => states.push(s));
   return { element, mediaSource, engine, states, needed };
@@ -258,6 +263,119 @@ describe("MediaElementEngine", () => {
       const { engine, mediaSource } = setup();
       engine.appendChunk(CHUNK_A, new ArrayBuffer(8), 0);
       expect(mediaSource.sourceBuffers[0].mode).toBe("sequence");
+    });
+  });
+
+  describe("a held-back start", () => {
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => void vi.useRealTimers());
+
+    it("buffers for as long as asked, then starts at the target", () => {
+      const { engine, mediaSource, element, states } = setup({ startHoldS: () => 5 });
+      engine.primeAt(CHUNK_A.id, 0.5);
+      engine.play();
+      appendAndComplete(mediaSource, engine, CHUNK_A, 2);
+      expect(element.playCalls).toBe(0);
+      expect(states.at(-1)).toBe("buffering");
+      expect(engine.isHoldingStart()).toBe(true);
+      expect(engine.currentPosition()).toEqual({ chunkId: CHUNK_A.id, offsetS: 0.5 });
+      vi.advanceTimersByTime(5000);
+      expect(element.playCalls).toBe(1);
+      expect(element.currentTime).toBe(0.5);
+      expect(states.at(-1)).toBe("playing");
+      expect(engine.isHoldingStart()).toBe(false);
+    });
+
+    it("asks again when the next part lands, with the audio on hand", () => {
+      const asked: Array<[number, string]> = [];
+      const { engine, mediaSource, element } = setup({
+        startHoldS: (_t, bufferedS, last) => {
+          asked.push([bufferedS, last]);
+          return bufferedS > 5 ? 0 : 10;
+        },
+      });
+      engine.primeAt(CHUNK_A.id, 0.5);
+      engine.play();
+      appendAndComplete(mediaSource, engine, CHUNK_A, 2);
+      appendAndComplete(mediaSource, engine, CHUNK_B, 18);
+      expect(asked).toEqual([[1.5, CHUNK_A.id], [19.5, CHUNK_B.id]]);
+      expect(element.playCalls).toBe(1);
+      expect(element.currentTime).toBe(0.5);
+      vi.advanceTimersByTime(20_000);
+      expect(element.playCalls).toBe(1);
+    });
+
+    it("never waits longer than the cap, however often it asks", () => {
+      const { engine, mediaSource, element } = setup({ startHoldS: () => 60 });
+      engine.primeAt(CHUNK_A.id, 0);
+      engine.play();
+      appendAndComplete(mediaSource, engine, CHUNK_A, 2);
+      vi.advanceTimersByTime(10_000);
+      appendAndComplete(mediaSource, engine, CHUNK_B, 2);
+      expect(element.playCalls).toBe(0);
+      vi.advanceTimersByTime((MAX_START_HOLD_S - 10) * 1000);
+      expect(element.playCalls).toBe(1);
+    });
+
+    it("a pause or a seek ends the wait", () => {
+      const { engine, mediaSource, element } = setup({ startHoldS: () => 5 });
+      engine.primeAt(CHUNK_A.id, 0.5);
+      engine.play();
+      appendAndComplete(mediaSource, engine, CHUNK_A, 2);
+      engine.pause();
+      vi.advanceTimersByTime(10_000);
+      expect(element.playCalls).toBe(0);
+      expect(engine.currentPosition()).toEqual({ chunkId: CHUNK_A.id, offsetS: 0.5 });
+      engine.play();
+      engine.seekToChunk(CHUNK_B.id, 0);
+      vi.advanceTimersByTime(10_000);
+      expect(element.playCalls).toBe(0);
+    });
+  });
+
+  describe("a target whose offset depends on its word timings (voice switch)", () => {
+    it("starts at the resolved offset without a blip from the start of the part", () => {
+      const { engine, mediaSource, element } = setup();
+      engine.primeAt(CHUNK_A.id, 0);
+      engine.play();
+      const sb = appendAndComplete(mediaSource, engine, CHUNK_A, 4);
+      element.currentTime = 2.7;
+      const resolveOffsetS = vi.fn(() => 3.1);
+      engine.seekToChunk(CHUNK_A.id, 2.7, { force: true, resolveOffsetS });
+      expect(element.paused).toBe(true); // silent until the new audio is in place
+      expect(engine.currentPosition()).toMatchObject({ chunkId: CHUNK_A.id, offsetS: 2.7 });
+      expect(resolveOffsetS).not.toHaveBeenCalled();
+      sb.completeRemove();
+      appendAndComplete(mediaSource, engine, CHUNK_A, 5, 0, engine.getGeneration());
+      expect(element.currentTime).toBe(3.1);
+      expect(element.paused).toBe(false);
+    });
+
+    it("also when switching while paused, then pressing Play", () => {
+      const { engine, mediaSource, element } = setup();
+      engine.primeAt(CHUNK_A.id, 0);
+      engine.play();
+      const sb = appendAndComplete(mediaSource, engine, CHUNK_A, 4);
+      engine.pause();
+      engine.seekToChunk(CHUNK_A.id, 2.7, { force: true, resolveOffsetS: () => 3.1 });
+      sb.completeRemove();
+      engine.play();
+      appendAndComplete(mediaSource, engine, CHUNK_A, 5, 0, engine.getGeneration());
+      expect(element.currentTime).toBe(3.1);
+      expect(element.paused).toBe(false);
+    });
+
+    it("keeps the target through a pause before its audio arrives", () => {
+      const { engine, mediaSource, element } = setup();
+      engine.primeAt(CHUNK_A.id, 0);
+      engine.play();
+      const sb = appendAndComplete(mediaSource, engine, CHUNK_A, 4);
+      engine.seekToChunk(CHUNK_A.id, 2.7, { force: true, resolveOffsetS: () => 3.1 });
+      sb.completeRemove();
+      engine.pause();
+      engine.play();
+      appendAndComplete(mediaSource, engine, CHUNK_A, 5, 0, engine.getGeneration());
+      expect(element.currentTime).toBe(3.1);
     });
   });
 

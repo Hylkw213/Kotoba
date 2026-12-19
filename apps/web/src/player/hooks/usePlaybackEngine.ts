@@ -14,6 +14,7 @@ import { mediaPositionStateFor, wholeDocumentPositionState } from "../playbackMa
 import { syncChapterForChunk } from "../chapterSync";
 import { StallWatchdog } from "../stallWatchdog";
 import { classifyStall, isAudioReady } from "../stallDiagnosis";
+import { HOLD_LOOKAHEAD, startHoldS, type UpcomingPart } from "../startHold";
 import {
   chunkInfoMapFor,
   defaultStartChunk,
@@ -39,6 +40,9 @@ function getMediaSourceCtor(): typeof MediaSource {
   return ctor;
 }
 
+/** Length of a part that isn't made yet (the api's scheduler assumes the same). */
+const ESTIMATED_CHARS_PER_S = 15;
+
 /** Why the player looks wedged, or null if it is legitimately waiting.
  * "Wedged" = the audio the element needs next (the chunk at the playhead,
  * or the one after it) is ready on the server per the readiness map, yet
@@ -46,7 +50,7 @@ function getMediaSourceCtor(): typeof MediaSource {
 function diagnoseStall(rt: PlayerRuntime): string | null {
   const engine = rt.engine;
   const pos = engine?.currentPosition();
-  if (!engine || !pos) return null;
+  if (!engine || !pos || engine.isHoldingStart()) return null;
   const readiness = useAudioStore.getState().readiness;
   const next = nextPlayableChunkId(pos.chunkId);
   const stall = classifyStall(pos.chunkId, next, readiness, new Set(engine.getBufferedChunkIds()));
@@ -61,6 +65,22 @@ function diagnoseStall(rt: PlayerRuntime): string | null {
     return `${stall.chunkId} and ${stall.nextId} are both buffered but the element is waiting (timeline gap?)`;
   }
   return null;
+}
+
+/** The next `count` parts to be played after `chunkId`, for `startHoldS`. */
+function upcomingParts(chunkId: string, count: number): UpcomingPart[] {
+  const { chunkDurationsS, readiness } = useAudioStore.getState();
+  const chunks = getChunks();
+  const out: UpcomingPart[] = [];
+  for (let id = nextPlayableChunkId(chunkId); id && out.length < count; id = nextPlayableChunkId(id)) {
+    const i = chunks.findIndex((c) => c.id === id);
+    const text = chunks[i].normalized_text || chunks[i].text;
+    out.push({
+      audioS: chunkDurationsS?.[i] ?? text.length / ESTIMATED_CHARS_PER_S,
+      ready: isAudioReady(readiness[id]) || chunkDurationsS?.[i] != null,
+    });
+  }
+  return out;
 }
 
 /** One recovery attempt: rebuild the engine's buffer from the playhead
@@ -84,7 +104,7 @@ function recoverFromStall(rt: PlayerRuntime, reason: string): void {
   }
   // Seek first: it bumps the engine's generation, so the forced fetches
   // below are stamped with the new one and aren't dropped as stale.
-  engine.seekToChunk(pos.chunkId, pos.offsetS, { force: true });
+  engine.seekToChunk(pos.chunkId, pos.offsetS, { force: true, resolveOffsetS: pos.resolveOffsetS });
   const readiness = useAudioStore.getState().readiness;
   let id: string | undefined = pos.chunkId;
   for (let i = 0; i < 3 && id; i++) {
@@ -167,6 +187,8 @@ export function usePlaybackEngine(rt: PlayerRuntime): void {
         if (!skip || !chunks.some((c) => c.id === chunkId)) return true;
         return hasPlayableAfter(chunks, skip.blocks, skip.prefs, chunkId);
       },
+      startHoldS: (_target, bufferedS, lastChunkId) =>
+        startHoldS(bufferedS, upcomingParts(lastChunkId, HOLD_LOOKAHEAD), getDoc()?.speed ?? 1, rt.synthSpeedX),
       onAppendFailed: (chunkId, err) => {
         // The Prefetcher already counts this chunk delivered and never
         // resends it. Rebuild from the playhead (re-delivers from the decoded

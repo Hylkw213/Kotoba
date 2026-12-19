@@ -423,6 +423,9 @@ export interface ChunkReadyEvent {
   speed: number;
   duration_s: number;
   degraded: boolean;
+  /** Seconds of audio this engine makes per second on this computer; null
+   * until it has made some. */
+  synth_speed_x?: number | null;
 }
 
 export interface ChunkFailedEvent {
