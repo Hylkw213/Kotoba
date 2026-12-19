@@ -126,6 +126,7 @@ from typing import Any, Awaitable, Callable
 import httpx
 
 from app.config import (
+    get_engine_device,
     get_engine_token,
     get_engine_uds,
     DEFAULT_EXPECTED_VRAM_MB,
@@ -1504,6 +1505,26 @@ class EngineManager:
                 (start, await self._synthesize_one(instance, instance_id, text[start:end], voice, speed, seed))
             )
         return synth_split.join_synths(pieces, seed)
+
+    def instance_on_cpu(self, instance_id: str) -> bool:
+        """Whether this replica runs on the CPU. An engine only knows its
+        device once loaded (`/health` says "cpu" before that), so until then
+        it's what this installation is set up for."""
+        try:
+            _cfg, instance = self._resolve_instance(instance_id)
+        except KeyError:
+            return False
+        if (instance.cache or {}).get("loaded"):
+            return self._is_cpu_instance(instance)
+        return get_engine_device() == "cpu"
+
+    def synth_speed_x(self, engine_id: str) -> float | None:
+        """Seconds of audio `engine_id` makes per second here (see
+        `engine_speed.py`), None until it has made some."""
+        if self.speed is None or engine_id not in self.configs:
+            return None
+        kind = "cpu" if self.instance_on_cpu(engine_id) else "gpu"
+        return self.speed.latest(f"{engine_id}:{kind}")
 
     def _record_speed(self, instance: EngineInstance, audio_s: float, wall_s: float) -> None:
         if self.speed is None:

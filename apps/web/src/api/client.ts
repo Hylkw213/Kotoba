@@ -289,6 +289,9 @@ export function audioUrl(
 export interface ChunkDurationsResponse {
   base_speed: number;
   durations: (number | null)[];
+  /** Seconds of audio this engine makes per second on this computer; null
+   * until it has made some. */
+  synth_speed_x?: number | null;
 }
 
 /** Fetches real chunk durations (base speed) for a document and engine/voice.

@@ -18,12 +18,14 @@ See the plan's "Architecture -> Engine HTTP contract" table and
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import threading
 import time
 
-from fastapi import FastAPI, HTTPException, Response
+from fastapi import FastAPI, HTTPException, Request, Response
+from starlette.concurrency import run_in_threadpool
 
 from common import cpu_memory, guard, rocm, vram
 from common.audio import pcm16_to_wav_b64, trim_silence
@@ -43,6 +45,10 @@ from common.schemas import (
 )
 
 logger = logging.getLogger("engine.server")
+
+
+class SynthesisCancelled(Exception):
+    """The caller hung up before its request got its turn."""
 
 
 class _EngineState:
@@ -238,11 +244,18 @@ class _EngineState:
             time.sleep(0.2)
         raise TimeoutError("timed out waiting for engine to load")
 
-    def synthesize(self, req: SynthesizeRequest) -> guard.GuardOutcome:
+    def synthesize(
+        self, req: SynthesizeRequest, cancelled: threading.Event | None = None
+    ) -> guard.GuardOutcome:
+        """`cancelled` is set when the caller hangs up (the api drops its
+        requests for the old voice when a listener picks another). A request
+        still waiting for a lock then raises `SynthesisCancelled` instead of
+        making audio nobody will fetch; a forward pass that already started
+        can't be interrupted and finishes."""
         with self._state_lock:
             self._inflight += 1
         try:
-            return self._synthesize(req)
+            return self._synthesize(req, cancelled or threading.Event())
         finally:
             with self._state_lock:
                 self._inflight -= 1
@@ -261,19 +274,25 @@ class _EngineState:
             self._touch()  # idle clock starts when the request ends
             self._run_pending_unload()  # deferred unload, now that we may be idle
 
-    def _synthesize(self, req: SynthesizeRequest) -> guard.GuardOutcome:
+    def _synthesize(self, req: SynthesizeRequest, cancelled: threading.Event) -> guard.GuardOutcome:
+        def check() -> None:
+            if cancelled.is_set():
+                raise SynthesisCancelled()
+
         self._touch()
         self.ensure_loaded_blocking()
 
         # CPU phase first, off the GPU lock (see `_prepare_lock`). Done
         # once even when the guard retries -- it's seed-independent.
         with self._prepare_lock:
+            check()
             prepared = self.backend.prepare(req.text, req.voice, req.speed)
 
         def attempt(seed: int | None):
             self._touch()
             t0 = time.monotonic()
             with self._synth_lock:
+                check()
                 result = self.backend.synth_prepared(prepared, seed=seed)
                 # Never idle while a book is prepared, so the between-
                 # requests release above doesn't run: trim a grown cache
@@ -285,6 +304,7 @@ class _EngineState:
                 # GPU lock so the next request's forward pass can run).
                 from common import align
 
+                check()
                 found = align.align(req.text, result.audio, result.sample_rate, result.language)
                 result.words = found.words
                 return (
@@ -382,7 +402,22 @@ def create_app(backend: EngineBackend) -> FastAPI:
         return state.health()
 
     @app.post("/synthesize", response_model=SynthesizeResponse)
-    def synthesize(req: SynthesizeRequest) -> SynthesizeResponse:
+    async def synthesize(req: SynthesizeRequest, request: Request) -> SynthesizeResponse:
+        cancelled = threading.Event()
+
+        async def watch_disconnect() -> None:
+            # The body has been read, so the next message is the disconnect.
+            while (await request.receive())["type"] != "http.disconnect":
+                pass
+            cancelled.set()
+
+        watcher = asyncio.create_task(watch_disconnect())
+        try:
+            return await run_in_threadpool(_synthesize, req, cancelled)
+        finally:
+            watcher.cancel()
+
+    def _synthesize(req: SynthesizeRequest, cancelled: threading.Event) -> SynthesizeResponse:
         text = req.text.strip()
         if not text:
             raise HTTPException(status_code=400, detail="text must not be empty")
@@ -392,7 +427,9 @@ def create_app(backend: EngineBackend) -> FastAPI:
                 detail=f"text exceeds max_chars ({len(req.text)} > {info.max_chars})",
             )
         try:
-            outcome = state.synthesize(req)
+            outcome = state.synthesize(req, cancelled)
+        except SynthesisCancelled as exc:
+            raise HTTPException(status_code=499, detail="the caller hung up") from exc
         except TimeoutError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         except VoiceManagementError as exc:  # e.g. UnknownVoiceError -> 404

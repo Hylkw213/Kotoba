@@ -179,6 +179,11 @@ export interface ChunkTiming {
 export interface EnginePosition {
   chunkId: string;
   offsetS: number;
+  /** Set on a seek whose exact offset depends on the target's word timings,
+   * which arrive with its audio (a voice switch continues at the same
+   * sentence). Called once that audio is appended, before it makes a sound;
+   * until then `offsetS` is an estimate. */
+  resolveOffsetS?: () => number;
 }
 
 /** Structural subset of `TimeRanges` -- kept minimal (rather than
@@ -248,6 +253,8 @@ const DEFAULT_MIME = 'audio/webm; codecs="opus"';
  * full-reset seek path, while still bounding a 12-hour book's buffer to a
  * small, constant window rather than its whole history. */
 const DEFAULT_BEHIND_WINDOW_S = 60;
+/** A held-back start (see `startHoldS`) begins after this long regardless. */
+export const MAX_START_HOLD_S = 15;
 /** Tries per append (the first plus quota-eviction retries) before giving up and reporting. */
 const MAX_APPEND_ATTEMPTS = 3;
 
@@ -283,6 +290,11 @@ export interface MediaElementEngineOptions {
    * caller never scheduled) -- same contract as `AudioEngine`'s option of
    * the same name. */
   onNeedChunk?: (chunkId: string) => void;
+  /** How many seconds to wait before starting at `target`, whose audio is
+   * appended with `bufferedS` (media seconds) ready to play from there, so
+   * that playback doesn't run dry right after its first sentence (see
+   * `startHold.ts`). Asked again after every append. Absent = never wait. */
+  startHoldS?: (target: EnginePosition, bufferedS: number, lastChunkId: string) => number;
   /** Seconds of buffered history behind the playhead to retain before
    * eviction -- see `DEFAULT_BEHIND_WINDOW_S`. */
   behindWindowS?: number;
@@ -317,6 +329,10 @@ export class MediaElementEngine {
   private isPlaying = false;
   private pendingStart: EnginePosition | null = null;
   private lastKnown: EnginePosition | null = null;
+  /** Running while a start is held back (`opts.startHoldS`). */
+  private holdTimer: ReturnType<typeof setTimeout> | null = null;
+  /** When the current hold began; bounds it to `MAX_START_HOLD_S`. */
+  private holdSinceMs: number | null = null;
   private state: PlaybackState = "idle";
   private listener: ((s: PlaybackState) => void) | null = null;
   /** Bumped on every `seekToChunk()`/`destroy()` -- see the module
@@ -560,7 +576,8 @@ export class MediaElementEngine {
           // stream" a moment sooner or later than it otherwise would.
         }
       }
-      if (this.isPlaying && this.pendingStart?.chunkId === entry.chunkId) {
+      if (this.pendingStart?.chunkId === entry.chunkId) this._resolvePendingOffset();
+      if (this.isPlaying && (this.holdTimer !== null || this.pendingStart?.chunkId === entry.chunkId)) {
         this._tryStartPending();
       } else if (this.isPlaying && !this.pendingStart && this.entries.length === 1) {
         // Cold start: `play()` was called before anything was ever
@@ -591,10 +608,63 @@ export class MediaElementEngine {
       this.opts.onNeedChunk?.(target.chunkId);
       return;
     }
+    this._resolvePendingOffset();
+    const holdMs = this._startHoldMs(entry);
+    this._clearHoldTimer();
+    if (holdMs > 0) {
+      this.holdSinceMs ??= Date.now();
+      this.holdTimer = setTimeout(() => {
+        this.holdTimer = null;
+        this._startAt(entry);
+      }, holdMs);
+      if (this.state !== "buffering") this._setState("buffering");
+      return;
+    }
+    this._startAt(entry);
+  }
+
+  private _startAt(entry: TimelineEntry): void {
+    const target = this.pendingStart;
+    if (!target || !this.element || !this.isPlaying) return;
+    this.holdSinceMs = null;
     this.pendingStart = null;
     this.element.currentTime = seekTargetTimeS(entry, target.offsetS);
     this._playElement();
     this._setState("playing");
+  }
+
+  /** Turns a pending target's estimated offset into the exact one, now that
+   * its audio (and with it, its word timings) is here. */
+  private _resolvePendingOffset(): void {
+    const target = this.pendingStart;
+    if (!target?.resolveOffsetS) return;
+    this.pendingStart = { chunkId: target.chunkId, offsetS: target.resolveOffsetS() };
+    this.lastKnown = { ...this.pendingStart };
+  }
+
+  /** Milliseconds to hold back a start at `entry` (the pending target's). */
+  private _startHoldMs(entry: TimelineEntry): number {
+    if (!this.opts.startHoldS || !this.pendingStart) return 0;
+    const last = this.entries[this.entries.length - 1];
+    const bufferedS = Math.max(0, segmentEnd(last) - seekTargetTimeS(entry, this.pendingStart.offsetS));
+    const holdS = this.opts.startHoldS(this.pendingStart, bufferedS, last.chunkId);
+    const heldS = this.holdSinceMs === null ? 0 : (Date.now() - this.holdSinceMs) / 1000;
+    return Math.max(0, Math.min(holdS, MAX_START_HOLD_S - heldS) * 1000);
+  }
+
+  private _clearHoldTimer(): void {
+    if (this.holdTimer !== null) clearTimeout(this.holdTimer);
+    this.holdTimer = null;
+  }
+
+  private _cancelHold(): void {
+    this._clearHoldTimer();
+    this.holdSinceMs = null;
+  }
+
+  /** True while a start is deliberately held back to build up a buffer. */
+  isHoldingStart(): boolean {
+    return this.holdTimer !== null;
   }
 
   private _playElement(): void {
@@ -644,6 +714,7 @@ export class MediaElementEngine {
       return;
     }
     const pos = this.currentPosition();
+    this._cancelHold();
     this.element?.pause();
     this.isPlaying = false;
     this._stopGapPoll();
@@ -729,8 +800,15 @@ export class MediaElementEngine {
    * "Seeking: free vs. a full reset" section:
    *  - still buffered (not evicted): free -- just move `currentTime`.
    *  - evicted, or never appended: full reset + `onNeedChunk`, mirroring
-   *    `AudioEngine.seekToChunk`'s always-discard-and-rebuild model. */
-  seekToChunk(chunkId: string, offsetS: number, opts?: { force?: boolean }): void {
+   *    `AudioEngine.seekToChunk`'s always-discard-and-rebuild model. The
+   *    element is paused until the new audio is placed at the target, so it
+   *    plays neither the old buffer's tail nor the new chunk's start. */
+  seekToChunk(
+    chunkId: string,
+    offsetS: number,
+    opts?: { force?: boolean; resolveOffsetS?: () => number },
+  ): void {
+    this._cancelHold();
     if (!opts?.force && isBuffered(this.entries, chunkId)) {
       const entry = this.entries.find((e) => e.chunkId === chunkId);
       if (entry && this.element) {
@@ -754,8 +832,10 @@ export class MediaElementEngine {
     }
 
     this.generation++;
+    this.element?.pause();
     this._resetBuffer();
     this.pendingStart = { chunkId, offsetS };
+    if (opts?.resolveOffsetS) this.pendingStart.resolveOffsetS = opts.resolveOffsetS;
     this.lastKnown = { chunkId, offsetS };
     if (this.isPlaying) {
       this._setState("seeking");
@@ -770,8 +850,10 @@ export class MediaElementEngine {
    * (nothing currently buffered at `currentTime`, or the element doesn't
    * exist yet). */
   currentPosition(): EnginePosition | null {
-    if (this.pendingStart && !this.isPlaying) return { ...this.pendingStart };
-    if (!this.element) return this.pendingStart ? { ...this.pendingStart } : this.lastKnown;
+    // Also while playing: the target's audio can already be appended while
+    // the element hasn't been moved there (a held-back start).
+    if (this.pendingStart) return { ...this.pendingStart };
+    if (!this.element) return this.lastKnown;
     const t = this.element.currentTime;
     const idx = findEntryIndexAtTime(this.entries, t);
     if (idx !== -1) {
@@ -780,7 +862,6 @@ export class MediaElementEngine {
       this.lastKnown = pos;
       return pos;
     }
-    if (this.pendingStart) return { ...this.pendingStart };
     return this.lastKnown;
   }
 
@@ -963,6 +1044,7 @@ export class MediaElementEngine {
    * to call even if `play()` was never invoked. */
   destroy(): void {
     this.generation++;
+    this._cancelHold();
     this._stopGapPoll();
     this._clearWaitTimer();
     this.queue = [];

@@ -15,12 +15,13 @@ import {
   defaultStartChunk,
   getBlockMap,
   getChunks,
+  getSentenceMap,
   getSkipPrefs,
   isActivePlaybackState,
   isChunkSkipped,
   type PlayerRuntime,
 } from "../playerRuntime";
-import { chunkForSentence } from "../textIndex";
+import { chunkForSentence, offsetForSentenceInChunk } from "../textIndex";
 
 /** Hands a Prefetcher delivery to the engine, tagged with `payload.generation`.
  *
@@ -44,6 +45,22 @@ export function deliverToEngine(
   engine.appendChunk({ id: chunkId }, payload.buffer, gapBeforeMs, payload.generation);
 }
 
+/** Where `sentenceId` starts in `chunkId`'s decoded audio; 0 (the start of
+ * the chunk) when that can't be told: no word timings, another chunk's
+ * sentence. */
+function sentenceOffsetS(chunkId: string, sentenceId: string | null): number {
+  const chunk = getChunks().find((c) => c.id === chunkId);
+  const sentence = sentenceId ? getSentenceMap().get(sentenceId) : undefined;
+  if (!chunk || !sentence || !chunk.sentence_ids.includes(sentence.id)) return 0;
+  // A chunk's first sentence starts with the chunk, not at its first word.
+  if (sentence.char_start <= chunk.char_start) return 0;
+  return offsetForSentenceInChunk(
+    chunk,
+    { id: sentence.id, charStart: sentence.char_start, charEnd: sentence.char_end },
+    decodedChunks.get(chunkId)?.words,
+  );
+}
+
 /** (Re)creates the Prefetcher for `d`'s current (engine, voice) settings.
  * Idempotent -- a no-op if that key hasn't actually changed.
  *
@@ -52,11 +69,11 @@ export function deliverToEngine(
  * speed is applied as `element.playbackRate`, so a pure speed change
  * returns here before touching the Prefetcher or the engine.
  *
- * On an actual engine/voice switch mid-doc, resumes at the same chunk
- * (chunking is engine-independent) from its start -- the exact
- * same-sentence offset isn't knowable until the new engine's word timings
- * arrive, so this is a coarse (chunk-granularity, usually 1-3 sentences)
- * approximation of "resume at the same sentence". */
+ * On an actual engine/voice switch mid-doc, continues in the same chunk
+ * (chunking is engine-independent) at the start of the sentence that was
+ * being spoken. Its offset isn't known until the new voice's word timings
+ * arrive with the audio, so the engine asks for it then
+ * (`resolveOffsetS`), before making a sound. */
 export function ensurePrefetcherForSettings(rt: PlayerRuntime, d: Document): void {
   if (!d.engine_id || !d.voice_id) return;
   const key = `${d.engine_id}|${d.voice_id}`;
@@ -65,6 +82,7 @@ export function ensurePrefetcherForSettings(rt: PlayerRuntime, d: Document): voi
   rt.lastSettingsKey = key;
 
   const previousPosition = rt.engine?.currentPosition() ?? null;
+  const spokenSentenceId = useAudioStore.getState().currentSentenceId;
 
   rt.prefetcher?.destroy();
   const settingsKey = { e: d.engine_id, v: d.voice_id, s: api.formatSpeed(d.speed) };
@@ -85,10 +103,12 @@ export function ensurePrefetcherForSettings(rt: PlayerRuntime, d: Document): voi
   }
   if (!isFirstForDoc && previousPosition) {
     startChunkId = previousPosition.chunkId;
+    const chunkId = previousPosition.chunkId;
     rt.lastPlayheadChunk = null;
-    // A genuine engine/voice switch always restarts this chunk from its
-    // beginning -- see the docstring above.
-    rt.engine?.seekToChunk(startChunkId, 0, { force: true });
+    rt.engine?.seekToChunk(chunkId, previousPosition.offsetS, {
+      force: true,
+      resolveOffsetS: () => sentenceOffsetS(chunkId, spokenSentenceId),
+    });
   }
 
   if (!startChunkId) return;
@@ -143,7 +163,7 @@ export const DURATIONS_REFRESH_DEBOUNCE_MS = 500;
 let durationsRequestSeq = 0;
 let durationsTimer: ReturnType<typeof setTimeout> | null = null;
 
-export function refreshChunkDurations(doc: Document): void {
+export function refreshChunkDurations(doc: Document, rt?: PlayerRuntime): void {
   if (!doc.engine_id || !doc.voice_id) return;
   const seq = ++durationsRequestSeq;
   void api
@@ -153,6 +173,7 @@ export function refreshChunkDurations(doc: Document): void {
       const cur = useReaderStore.getState().currentDoc;
       if (!cur || cur.id !== doc.id) return;
       useAudioStore.getState().setChunkDurations(res.durations);
+      if (rt) rt.synthSpeedX = res.synth_speed_x ?? null;
     })
     .catch(() => {
       // Silently ignore errors on fetching durations
@@ -181,7 +202,7 @@ export function usePrefetch(rt: PlayerRuntime): void {
 
   // Fetch chunk durations when engine/voice changes.
   useEffect(() => {
-    if (doc) refreshChunkDurations(doc);
+    if (doc) refreshChunkDurations(doc, rt);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc?.id, doc?.engine_id, doc?.voice_id]);
 
@@ -203,6 +224,10 @@ export function usePrefetch(rt: PlayerRuntime): void {
     if (!doc) return;
     const sub = subscribeToEvents(docEventsUrl(doc.id), {
       "chunk.ready": (evt: ChunkReadyEvent) => {
+        // A part in the voice just switched away from is not this voice's.
+        const cur = useReaderStore.getState().currentDoc;
+        if (cur?.id === doc.id && (evt.engine_id !== cur.engine_id || evt.voice_id !== cur.voice_id)) return;
+        if (evt.synth_speed_x != null) rt.synthSpeedX = evt.synth_speed_x;
         useAudioStore.getState().markChunkStatus(evt.chunk_id, evt.degraded ? "degraded" : "ready");
         rt.prefetcher?.onChunkReadyEvent(evt.chunk_id);
         // A chunk landing ready is a sign the engine is producing audio

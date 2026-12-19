@@ -15,6 +15,8 @@ from __future__ import annotations
 import asyncio
 import time
 import json
+
+import httpx
 import pytest
 
 from app.config import EngineConfig, get_docs_dir
@@ -2946,7 +2948,8 @@ async def test_reset_failed_for_engine_only_clears_backoff_for_instances_actuall
         await db.close()
 
 
-async def test_background_instance_rechecks_is_playing_inside_dispatch_batch(data_dir, tmp_path, monkeypatch):
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+async def test_background_instance_rechecks_is_playing_inside_dispatch_batch(data_dir, tmp_path, monkeypatch, device):
     """Code-review finding #5: the real bug is a narrow timing race -- a
     `POST .../priority` call landing in the exact window BETWEEN two of a
     background instance's up-to-`concurrency` dispatches for its claimed
@@ -2976,6 +2979,8 @@ async def test_background_instance_rechecks_is_playing_inside_dispatch_batch(dat
     r0 = FakeEngine("kokoro", "http://kokoro-0.test", coresident=True)
     r1 = FakeEngine("kokoro", "http://kokoro-1.test", coresident=True)
     db, bus, mgr, sched = await make_pool_scheduler(tmp_path, [r0, r1])
+    # On a CPU, playing also lowers how many parts an instance gets at once.
+    monkeypatch.setattr(mgr, "instance_on_cpu", lambda _instance_id: device == "cpu")
     try:
         await insert_doc(db, "doc-1", "kokoro", "v1", queue_position=0)
         # Park the reserved instance in backoff for the whole test so only
@@ -3001,6 +3006,13 @@ async def test_background_instance_rechecks_is_playing_inside_dispatch_batch(dat
             return job
 
         monkeypatch.setattr(sched, "_next_job", spying_next_job)
+
+        # The dispatched parts stay in flight: one finishing would bring the
+        # loop back to its once-per-iteration check, which also hands back.
+        async def never_finishes(*_args) -> None:
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(sched, "_run_job", never_finishes)
         # ENGINE_CONCURRENCY["kokoro"] == 3, so a single outer-loop pass can
         # fire up to 3 assigned_doc_id dispatches back to back with no
         # await of a completed job in between -- exactly the batch window
@@ -3533,3 +3545,157 @@ def test_reference_chunk_gated_by_skip_references(skip):
 
     row = {"skip_captions": 1, "skip_footnotes": 1, "skip_tables": 1, "skip_front_matter": 1, "skip_references": int(skip)}
     assert QueueSelector.is_skipped(None, {"block_id": "r"}, {"r": "reference"}, row) is skip
+
+
+# -- voice switch and CPU concurrency (#74) ---------------------------------
+
+
+class _OneAtATimeEngine(FakeEngine):
+    """Like `engines/common/server.py`: one part is generated at a time and
+    can't be interrupted, requests waiting for their turn are dropped when
+    the caller hangs up. `release()` lets the running part finish."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.started: list[tuple[str, str]] = []  # (voice, text), generation order
+        self.waiting = 0
+        self._busy = asyncio.Lock()
+        self._gate = asyncio.Semaphore(0)
+
+    def release(self) -> None:
+        self._gate.release()
+
+    async def _generate(self, body: dict) -> httpx.Response:
+        try:
+            self.started.append((body["voice"], body["text"]))
+            await self._gate.acquire()
+            return httpx.Response(200, json=self.do_synthesize(body["text"], body["voice"], 1.0))
+        finally:
+            self._busy.release()
+
+    async def handle_async(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path != "/synthesize":
+            return self.handle(request)
+        self.waiting += 1
+        try:
+            await self._busy.acquire()
+        finally:
+            self.waiting -= 1
+        return await asyncio.shield(asyncio.ensure_future(self._generate(json.loads(request.content))))
+
+
+async def _make_one_at_a_time_scheduler(tmp_path, device: str):
+    eng = _OneAtATimeEngine(
+        "kokoro", "http://kokoro.test", coresident=True, device=device, initially_loaded=True,
+    )
+    db = await open_db(tmp_path / "test.sqlite")
+    cfg = EngineConfig(id="kokoro", display_name="kokoro", url=eng.base_url, coresident=True)
+    mgr = EngineManager(EventBus(), [cfg], transport=httpx.MockTransport(eng.handle_async))
+    return eng, db, mgr, Scheduler(db, mgr.bus, mgr)
+
+
+async def test_voice_switch_waits_for_at_most_one_old_part(data_dir, tmp_path):
+    write_doc_files("doc-1", [make_chunk(i) for i in range(8)])
+    write_doc_files("doc-2", [make_chunk(i) for i in range(2)])
+    eng, db, mgr, sched = await _make_one_at_a_time_scheduler(tmp_path, "cuda")
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1", background_synthesis=False, audio_mode="save")
+        sched.resume("doc-1")
+        assert await _wait_until(lambda: len(eng.started) == 1 and eng.waiting == 2)
+
+        await db.execute("UPDATE documents SET voice_id = 'v2' WHERE id = 'doc-1'")
+        await db.commit()
+        sched.retarget("doc-1")
+        # The new voice is requested before any old part has finished.
+        assert await _wait_until(lambda: {k[3] for k in sched._reserved["kokoro"]} == {"v2"})
+        eng.release()
+        assert await _wait_until(lambda: len(eng.started) == 2)
+        assert [v for v, _ in eng.started] == ["v1", "v2"]
+        assert eng.started[1][1] == make_chunk(0)["normalized_text"]
+
+        rows = await db.execute_fetchall(
+            "SELECT status, attempts, error FROM chunk_audio WHERE voice_id = 'v1'"
+        )
+        assert rows and all(tuple(r) == ("pending", 0, None) for r in rows)
+        assert not sched._outdated_jobs
+        # And the loop survived its jobs being cancelled.
+        for _ in range(8):
+            eng.release()
+        assert await _wait_until(lambda: len(eng.started) == 9)
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_voice_switch_leaves_other_books_alone(data_dir, tmp_path):
+    write_doc_files("doc-1", [make_chunk(0)])
+    write_doc_files("doc-2", [make_chunk(i) for i in range(4)])
+    eng, db, mgr, sched = await _make_one_at_a_time_scheduler(tmp_path, "cuda")
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v2", background_synthesis=False)
+        await insert_doc(db, "doc-2", "kokoro", "v1", queue_position=0)
+        sched.retarget("doc-2")
+        assert await _wait_until(lambda: len(sched._reserved.get("kokoro", ())) == 3)
+        before = set(sched._job_tasks)
+        await sched._retarget_async("doc-1")
+        # Same voice: a plain retarget (every seek does one) cancels nothing.
+        await sched._retarget_async("doc-2")
+        await asyncio.sleep(0.05)
+        assert set(sched._job_tasks) == before and not sched._outdated_jobs
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+async def test_cpu_engine_gets_one_part_at_a_time_while_a_book_plays(data_dir, tmp_path):
+    """Several at once keep a GPU busy; on a CPU they compete with the part
+    the listener is waiting for. Preparing with nobody listening, and GPUs,
+    are unchanged."""
+    write_doc_files("doc-1", [make_chunk(i) for i in range(8)])
+    eng, db, mgr, sched = await _make_one_at_a_time_scheduler(tmp_path, "cpu")
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1", background_synthesis=False)
+        sched.resume("doc-1")
+        assert await _wait_until(lambda: len(eng.started) == 1)
+        await asyncio.sleep(0.1)
+        assert len(sched._reserved["kokoro"]) == 1
+
+        eng.release()
+        assert await _wait_until(lambda: len(eng.started) == 2)
+        assert [t for _, t in eng.started] == [make_chunk(i)["normalized_text"] for i in range(2)]
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
+@pytest.mark.parametrize(("device", "playing", "expected"), [
+    ("cpu", True, 1), ("cpu", False, 3), ("cuda", True, 3), ("cuda", False, 3),
+])
+async def test_concurrency_depends_on_the_device_and_on_playing(data_dir, tmp_path, device, playing, expected):
+    _eng, db, mgr, sched = await _make_one_at_a_time_scheduler(tmp_path, device)
+    try:
+        await mgr.fresh_status("kokoro")
+        if playing:
+            sched._mark_playing("doc-1")
+        assert sched._dispatcher.concurrency("kokoro", "kokoro") == expected
+    finally:
+        await mgr.stop()
+        await db.close()
+
+
+@pytest.mark.parametrize(("env", "expected"), [("gpu", 3), ("cpu", 1)])
+async def test_concurrency_before_the_engine_has_loaded(data_dir, tmp_path, monkeypatch, env, expected):
+    """An engine that hasn't loaded reports "cpu" whatever it will run on."""
+    monkeypatch.setenv("KOTOBA_DEVICE", env)
+    eng, db, mgr, sched = await _make_one_at_a_time_scheduler(tmp_path, "cpu")
+    try:
+        eng.do_unload()
+        await mgr.fresh_status("kokoro")
+        sched._mark_playing("doc-1")
+        assert sched._dispatcher.concurrency("kokoro", "kokoro") == expected
+    finally:
+        await mgr.stop()
+        await db.close()
