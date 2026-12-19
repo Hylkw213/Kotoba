@@ -10647,6 +10647,149 @@
         ]
       }
     },
+    "/api/docs/{doc_id}/read-next": {
+      "post": {
+        "description": "The user opened this book while its text still has to be read: it goes\nbefore the other waiting books (see `extraction.read_next`). Does nothing\nfor a book that isn't waiting.",
+        "operationId": "read_document_next_api_docs__doc_id__read_next_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "doc_id",
+            "required": true,
+            "schema": {
+              "title": "Doc Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Missing or wrong api token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Cross-site request refused"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Conflict with the current state"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Gone for good"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Upload too large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unsupported file type"
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Wrong Host header"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "An engine couldn't be reached"
+          }
+        },
+        "summary": "Read Document Next",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
     "/api/docs/{doc_id}/reextract": {
       "post": {
         "description": "Re-runs text extraction against a document's already-stored\nsource file -- for a doc whose chapters/blocks were\nproduced by an older, since-improved `textpipe` and can't otherwise be\nrefreshed without delete + re-upload (losing settings/position/cached\naudio). `engine_id`/`voice_id`/`speed`/`skip_*` are untouched (this only\nupdates `status`/`title`/`page_count`/`total_words`/`error`, same\ncolumns `run_extraction` always touches); a `position_sentence_id`\nmoves to the same sentence in the new text, or near it if that sentence\nis gone (see `extraction._relocate_position`). Cached audio for chunks whose\ntext is unchanged is kept, in every voice: it is renamed along when\ntheir chunk ids change (see `services/audio_rematch.py`).",

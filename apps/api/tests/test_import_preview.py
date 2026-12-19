@@ -27,7 +27,7 @@ async def _until(check, timeout=30.0):
 
 
 async def test_a_waiting_book_already_has_its_cover(client, monkeypatch):
-    no_slots = asyncio.Semaphore(0)
+    no_slots = extraction._Slots(0)
     monkeypatch.setattr(extraction, "get_slots", lambda: no_slots)
     sub = await client.app.state.bus.subscribe(GLOBAL_TOPIC)
     doc_id = await _upload(client)

@@ -74,7 +74,7 @@ async def test_pool_and_slots_follow_the_worker_count(pool, monkeypatch):
     for workers in (2, 4):
         monkeypatch.setattr(extraction, "_choose_workers", lambda n=workers: n)
         assert extraction.get_pool()._max_workers == workers
-        assert extraction.get_slots()._value == workers
+        assert extraction.get_slots().count == workers
         extraction._retire_pool(extraction._usage)
 
 

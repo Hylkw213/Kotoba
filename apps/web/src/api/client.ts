@@ -220,6 +220,12 @@ export function updateDocumentPosition(
   });
 }
 
+/** Lets a book whose text still has to be read go before the other waiting
+ * ones. Does nothing for a book that isn't waiting. */
+export function readDocumentNext(id: string): Promise<void> {
+  return request<void>(`/api/docs/${id}/read-next`, { method: "POST" });
+}
+
 /** Re-runs text extraction against a document's already-stored source PDF
  * (same worker-pool path as upload) -- rebuilds chapters/blocks after a
  * `textpipe` improvement without losing settings/position/cached audio.

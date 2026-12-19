@@ -35,7 +35,7 @@ from app.services import book_details
 from app.services import audio_store, chunk_store, doc_language, early_text, generation, reading_progress
 from app.services.background import track_acquire, track_background, track_background_task
 from app.services.events import GLOBAL_TOPIC
-from app.services.extraction import delete_doc_dir, filename_name, run_extraction, source_extension, source_path, title_from_filename
+from app.services.extraction import delete_doc_dir, filename_name, read_next, run_extraction, source_extension, source_path, title_from_filename
 
 router = APIRouter(prefix="/api/docs", tags=["documents"])
 
@@ -510,6 +510,15 @@ async def _reextract_and_resume(
         )
     finally:
         scheduler.resume_document(doc_id)
+
+
+@router.post("/{doc_id}/read-next", status_code=204)
+async def read_document_next(doc_id: str, request: Request) -> None:
+    """The user opened this book while its text still has to be read: it goes
+    before the other waiting books (see `extraction.read_next`). Does nothing
+    for a book that isn't waiting."""
+    await _fetch_doc_row(request.app.state.db, doc_id)
+    read_next(doc_id)
 
 
 @router.post("/{doc_id}/reextract", response_model=Document, status_code=202)

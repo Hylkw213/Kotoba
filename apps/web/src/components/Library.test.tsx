@@ -1100,12 +1100,12 @@ describe("Library extraction status line", () => {
     expect(container.querySelector(".library-item-progress-extraction")).toBeNull();
   });
 
-  it("says that the open book waits", () => {
+  it("says that the open book is next", () => {
     documents = [testDoc({ id: "doc-a", status: "uploaded" })];
     act(() => {
       root.render(<Library currentDocId="doc-a" onSelect={() => {}} />);
     });
-    expect(container.querySelector(".library-item-progress-label")?.textContent).toBe("Waiting");
+    expect(container.querySelector(".library-item-progress-label")?.textContent).toBe("Next in line");
   });
 
   it("shows books that aren't open like any other, apart from the tooltip", () => {
