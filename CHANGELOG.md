@@ -5,6 +5,14 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **All Kokoro voices are there from the start**: no more downloading them one
+  by one. They are fetched in the background with the voice model (about 21 MB
+  in all), so they also work offline afterwards. The play button that lets you
+  hear a voice is easier to spot.
+- **Blend voices where you pick them**: choose **Blend voices** in the Voice
+  panel, tick two to four voices, set how much of each and use the result. The
+  separate "Manage voices" window is gone; delete a blend with the bin icon next
+  to it.
 - **A calmer library while books are added**: covers, titles and authors now
   appear first, before the slower reading of the text, so a big library looks
   complete early on. Books that aren't ready look like any other and stay where

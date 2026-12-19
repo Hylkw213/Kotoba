@@ -376,13 +376,6 @@ export function getEnginePool(): Promise<EnginePool> {
   return request<EnginePool>("/api/engines/pool");
 }
 
-export function installVoice(engineId: string, voiceId: string): Promise<EngineVoice> {
-  return request<EngineVoice>(
-    `/api/engines/${engineId}/voices/${encodeURIComponent(voiceId)}/install`,
-    { method: "POST" },
-  );
-}
-
 export function deleteVoice(engineId: string, voiceId: string): Promise<void> {
   return request<void>(`/api/engines/${engineId}/voices/${encodeURIComponent(voiceId)}`, {
     method: "DELETE",

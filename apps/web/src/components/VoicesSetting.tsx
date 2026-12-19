@@ -6,16 +6,14 @@ import { SettingItem, SettingsGroup } from "./settingsUi";
 import { VoiceModelsSetting } from "./VoiceModelsSetting";
 
 /** Settings > Voices: what new books are read with, and the voices and
- * voice models on this computer. The voice picker and the voice library are
- * modals of their own, which `SettingsDialog` opens over itself. */
+ * voice models on this computer. The voice picker is a
+ * modal of its own, which `SettingsDialog` opens over itself. */
 export function VoicesSetting({
   saver: { settings, save, errorFor },
   onChooseVoice,
-  onManageVoices,
 }: {
   saver: SettingsSaver;
   onChooseVoice: () => void;
-  onManageVoices: () => void;
 }) {
   const engines = useReaderStore((s) => s.engines);
   const hasModels = useModelsStore((s) => s.models.some((m) => m.optional));
@@ -47,13 +45,6 @@ export function VoicesSetting({
             {engine?.display_name ?? engineId} · {voice?.name ?? voiceId}
           </button>
         </SettingItem>
-        {engines.some((e) => e.supports_voice_management) && (
-          <SettingItem label="Voice library" description="Download, delete and blend voices.">
-            <button type="button" className="settings-voice-button" onClick={onManageVoices}>
-              Manage voices…
-            </button>
-          </SettingItem>
-        )}
       </SettingsGroup>
 
       {hasModels && (

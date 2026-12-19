@@ -1106,19 +1106,6 @@ describe("SettingsDialog", () => {
     );
   });
 
-  it("offers voice management when an engine supports it", async () => {
-    await act(async () => {
-      root.render(<SettingsDialog onClose={() => {}} />);
-    });
-    await selectCategory("Voices");
-    expect(container.textContent).not.toContain("Manage voices");
-    state.engines = [{ ...kokoroEngine(), supports_voice_management: true }];
-    await act(async () => {
-      root.render(<SettingsDialog onClose={() => {}} />);
-    });
-    expect(container.textContent).toContain("Manage voices");
-  });
-
   it("has theme and updates under General in the desktop app", async () => {
     window.kotobaDesktop = {
       pickFolder: vi.fn(async () => null),

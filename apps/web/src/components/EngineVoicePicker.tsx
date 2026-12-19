@@ -9,8 +9,8 @@ import { AVAILABILITY_LABEL, availabilityReason, gpuHint, isEngineSelectable, sh
 import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { useModalFocus } from "../lib/useModalFocus";
 import { useAsyncAction } from "../lib/useAsyncAction";
-import { VoiceManager } from "./VoiceManager";
-import { IconClose, IconCheck, IconPlay, IconStar, IconStop } from "./modalIcons";
+import { BlendForm, MAX_BLEND, type BlendPart } from "./BlendForm";
+import { IconClose, IconCheck, IconPlay, IconStar, IconStop, IconTrash } from "./modalIcons";
 import { formatSize } from "../lib/prepareEstimate";
 import { useFavouriteVoices } from "../lib/useFavouriteVoices";
 import { useVoicePreview } from "../lib/useVoicePreview";
@@ -109,20 +109,6 @@ export function orderLanguageLabels(
   });
 }
 
-/** Voices the picker lists for one engine: installed ones and blends,
- * `currentVoiceId` always, and -- when the engine can download voices --
- * the not-yet-downloaded ones too (shown with a Download button). Within
- * the catalog order, downloaded voices come first. Exported for tests. */
-export function listedVoices(engine: Engine, currentVoiceId: string | null): Engine["voices"] {
-  const canDownload = !!engine.supports_voice_management;
-  const shown = engine.voices.filter((v) => canDownload || v.installed !== false || v.id === currentVoiceId);
-  const rank = (v: Engine["voices"][number]) => (v.installed === false && v.id !== currentVoiceId ? 1 : 0);
-  return shown
-    .map((v, i) => [v, i] as const)
-    .sort(([a, i], [b, j]) => rank(a) - rank(b) || i - j)
-    .map(([v]) => v);
-}
-
 /** Case-insensitive match on name, id, gender, description and language. */
 export function matchesQuery(voice: Engine["voices"][number], query: string): boolean {
   const q = query.trim().toLowerCase();
@@ -155,10 +141,12 @@ function sectionsOf(
  * a search box, a chip per language (plus Blends), and every voice with
  * ▶ preview (installed or not, see `previewUrls`) and a favourite star.
  * Favourites, and the voices this book already has audio in, are listed
- * first, across every engine. Click a voice to use it. A voice that isn't downloaded yet
- * has a Download button; clicking it (or the voice) downloads it and then
- * selects it. Deleting voices and making blends stay in `VoiceManager`
- * ("Manage voices…"). With more than one engine, tabs switch between them.
+ * first, across every engine. Click a voice to use it. With more than one
+ * engine, tabs switch between them.
+ *
+ * "Blend voices" (engines with `supports_blends`) turns the list into a
+ * multiple choice: the ticked voices get a slider each in the footer
+ * (`BlendForm`). Blends are deleted from their own row.
  *
  * By default, selecting a voice calls `player.setEngineVoice` for the open
  * book. If that book is downloaded (`audio_mode = 'full'`), it asks first:
@@ -214,8 +202,11 @@ export function EngineVoicePicker({
     currentEngineId ?? engines.find(isEngineSelectable)?.id ?? engines[0]?.id ?? null,
   );
   const engine = engines.find((e) => e.id === engineId) ?? engines[0];
-  const [managerOpen, setManagerOpen] = useState(false);
-  const [downloading, setDownloading] = useState<string | null>(null);
+  /** The voices being blended; null = not blending. */
+  const [blend, setBlend] = useState<BlendPart[] | null>(null);
+  const [creating, setCreating] = useState(false);
+  /** Blends made here: each one brings up the Blends list. */
+  const [blendsMade, setBlendsMade] = useState(0);
   const [confirm, setConfirm] = useState<{ engineId: string; voiceId: string } | null>(null);
 
   const preview = useVoicePreview();
@@ -248,7 +239,7 @@ export function EngineVoicePicker({
   const isCurrent = (engineId: string, voiceId: string) => engineId === currentEngineId && voiceId === currentVoiceId;
   const showPrepared = prepared.some((p) => !isCurrent(p.engine_id, p.voice_id));
 
-  useEscapeToClose(onClose, { modal: !panel });
+  useEscapeToClose(() => (blend ? setBlend(null) : onClose()), { modal: !panel });
   const modalRef = useModalFocus<HTMLDivElement>(".voice-row.selected .voice-row-select", !panel);
 
   // The panel is the next stop for the keyboard, but it doesn't trap it.
@@ -289,14 +280,40 @@ export function EngineVoicePicker({
     void apply(eId, voiceId);
   }
 
-  async function downloadThenChoose(eId: string, voiceId: string): Promise<void> {
-    setDownloading(`${eId}:${voiceId}`);
-    const ok = await run(async () => {
-      await api.installVoice(eId, voiceId);
+  function startBlend(): void {
+    // Start from the current voice, unless that is a blend itself.
+    const current = engine?.id === currentEngineId ? engine?.voices.find((v) => v.id === currentVoiceId) : undefined;
+    setBlend(current && !current.blend ? [{ id: current.id, name: current.name, weight: 50 }] : []);
+  }
+
+  function toggleBlendVoice(voice: Voice): void {
+    setBlend((parts) => {
+      if (!parts) return parts;
+      if (parts.some((p) => p.id === voice.id)) return parts.filter((p) => p.id !== voice.id);
+      return parts.length < MAX_BLEND ? [...parts, { id: voice.id, name: voice.name, weight: 50 }] : parts;
+    });
+  }
+
+  async function createBlend(eId: string, name: string): Promise<void> {
+    if (!blend) return;
+    setCreating(true);
+    let id: string | null = null;
+    await run(async () => {
+      id = (await api.createBlend(eId, name, blend.map((p) => ({ voice: p.id, weight: p.weight })))).id;
       await loadEngines();
     });
-    setDownloading(null);
-    if (ok) choose(eId, voiceId);
+    setCreating(false);
+    if (id === null) return;
+    setBlend(null);
+    setBlendsMade((n) => n + 1);
+    choose(eId, id);
+  }
+
+  async function deleteBlend(eId: string, voiceId: string): Promise<void> {
+    await run(async () => {
+      await api.deleteVoice(eId, voiceId);
+      await loadEngines();
+    });
   }
 
   async function turnModelOn(eId: string): Promise<void> {
@@ -316,10 +333,8 @@ export function EngineVoicePicker({
       onTogglePreview: () => togglePreview(eId, voice),
       favourite: isFavourite(eId, voice.id),
       onToggleFavourite: () => toggleFavourite(eId, voice.id),
-      busy: downloading === `${eId}:${voice.id}`,
-      downloadsBlocked: downloading !== null,
       onChoose: () => choose(eId, voice.id),
-      onDownload: () => void downloadThenChoose(eId, voice.id),
+      onDelete: voice.blend ? () => void deleteBlend(eId, voice.id) : undefined,
     };
   }
 
@@ -360,15 +375,15 @@ export function EngineVoicePicker({
               {!mismatch.hasVoice
                 ? ` No voice speaks ${languageName(mismatch.docLanguage)} yet, so it is read with ${mismatch.voiceLabel} pronunciation.`
                 : !hasVoiceForBook &&
-                  ` No ${languageName(mismatch.docLanguage)} voice is installed yet: download one below.`}
+                  ` No ${languageName(mismatch.docLanguage)} voice is installed yet.`}
             </p>
           )}
-          {showPrepared && (
+          {showPrepared && !blend && (
             <VoiceGroup title="Already prepared for this book">
               {prepared.map((p) => refRow(p, formatMinutes(p.duration_s)))}
             </VoiceGroup>
           )}
-          {favourites.length > 0 && (
+          {favourites.length > 0 && !blend && (
             <VoiceGroup title="Favourites">{favourites.map((f) => refRow(f))}</VoiceGroup>
           )}
           {engines.length === 0 && <p className="voice-picker-empty">No engines configured.</p>}
@@ -381,7 +396,10 @@ export function EngineVoicePicker({
                   role="tab"
                   aria-selected={e.id === engine?.id}
                   className="voice-picker-engine-tab"
-                  onClick={() => setEngineId(e.id)}
+                  onClick={() => {
+                    setEngineId(e.id);
+                    setBlend(null);
+                  }}
                 >
                   <span className={`status-dot ${e.availability}`} />
                   {e.display_name}
@@ -417,6 +435,9 @@ export function EngineVoicePicker({
               currentVoiceId={engine.id === currentEngineId ? currentVoiceId : null}
               bookLanguage={bookLanguage}
               rowProps={(voice) => rowProps(engine.id, voice)}
+              blend={blend?.map((p) => p.id) ?? null}
+              onToggleBlend={toggleBlendVoice}
+              blendsMade={blendsMade}
               scrollToCurrent={!showPrepared && favourites.length === 0}
             />
           )}
@@ -444,22 +465,34 @@ export function EngineVoicePicker({
             </div>
           </div>
         ) : (
-          engines.some((e) => e.supports_voice_management) && (
+          engine?.supports_blends &&
+          selectable && (
             <div className="voice-picker-footer">
-              <button type="button" className="voice-picker-manage" onClick={() => setManagerOpen(true)}>
-                Manage voices…
-              </button>
+              {blend ? (
+                <BlendForm
+                  parts={blend}
+                  busy={creating}
+                  onWeight={(id, weight) =>
+                    setBlend((parts) => parts && parts.map((p) => (p.id === id ? { ...p, weight } : p)))
+                  }
+                  onRemove={(id) => setBlend((parts) => parts && parts.filter((p) => p.id !== id))}
+                  onCancel={() => setBlend(null)}
+                  onCreate={(name) => void createBlend(engine.id, name)}
+                />
+              ) : (
+                <button type="button" className="voice-picker-manage" onClick={startBlend}>
+                  Blend voices
+                </button>
+              )}
             </div>
           )
         )}
     </>
   );
-  const manager = managerOpen && <VoiceManager onClose={() => setManagerOpen(false)} />;
 
   if (panel) {
     // Outside the player bar, whose own stacking would trap it.
     return createPortal(
-      <>
         <section
           id={VOICE_PANEL_ID}
           ref={panelRef}
@@ -472,9 +505,7 @@ export function EngineVoicePicker({
           }}
         >
           {content}
-        </section>
-        {manager}
-      </>,
+        </section>,
       document.body,
     );
   }
@@ -491,7 +522,6 @@ export function EngineVoicePicker({
       >
         {content}
       </div>
-      {manager}
     </div>
   );
 }
@@ -523,7 +553,8 @@ function VoiceGroup({ title, children }: { title: string; children: ReactNode })
 }
 
 /** One voice: ▶ sample (if there is one), the voice itself, its favourite
- * star and, when it can't be used yet, what to do about that. */
+ * star and, when it can't be used yet, what to do about that. While
+ * blending (`ticked` set) the row is a checkbox instead. */
 function VoiceRow({
   voice,
   selected,
@@ -534,10 +565,10 @@ function VoiceRow({
   onTogglePreview,
   favourite,
   onToggleFavourite,
-  busy,
-  downloadsBlocked,
   onChoose,
-  onDownload,
+  onDelete,
+  ticked,
+  tickDisabled,
   modelAction,
   onModelAction,
   rowRef,
@@ -552,18 +583,21 @@ function VoiceRow({
   onTogglePreview: () => void;
   favourite: boolean;
   onToggleFavourite: () => void;
-  busy: boolean;
-  downloadsBlocked: boolean;
   onChoose: () => void;
-  onDownload: () => void;
+  /** Only blends can be deleted. */
+  onDelete?: () => void;
+  ticked?: boolean;
+  tickDisabled?: boolean;
   modelAction?: string;
   onModelAction?: () => void;
   rowRef?: React.Ref<HTMLDivElement>;
 }) {
   const ready = state === "ready";
   const description = about ?? voice.description;
+  const blending = ticked !== undefined;
+  const highlighted = blending ? ticked : selected;
   return (
-    <div ref={rowRef} className={`voice-row${selected ? " selected" : ""}${ready ? "" : " not-installed"}`}>
+    <div ref={rowRef} className={`voice-row${highlighted ? " selected" : ""}${ready ? "" : " not-installed"}`}>
       {hasPreview ? (
         <button
           type="button"
@@ -579,34 +613,25 @@ function VoiceRow({
       <button
         type="button"
         className="voice-row-select"
-        aria-current={selected || undefined}
-        disabled={busy || !(ready || state === "download")}
-        onClick={ready ? onChoose : onDownload}
+        role={blending ? "checkbox" : undefined}
+        aria-checked={blending ? ticked : undefined}
+        aria-current={(!blending && selected) || undefined}
+        disabled={!ready || tickDisabled}
+        onClick={onChoose}
       >
-        {selected && (
+        {highlighted && (
           <span className="voice-row-check" aria-hidden="true">
             <IconCheck />
           </span>
         )}
         <span className="voice-row-name">{voice.name}</span>
-        {voice.gender && !isGenderRedundant(voice) && <span className="voice-row-gender">{voice.gender}</span>}
+        {voice.gender && !voice.blend && !isGenderRedundant(voice) && <span className="voice-row-gender">{voice.gender}</span>}
         {description && (
           <span className="voice-row-description" title={description}>
             {description}
           </span>
         )}
       </button>
-      {state === "download" && (
-        <button
-          type="button"
-          className="voice-manager-action voice-row-download"
-          aria-label={`Download ${voice.name}`}
-          disabled={downloadsBlocked}
-          onClick={onDownload}
-        >
-          {busy ? "Downloading…" : "Download"}
-        </button>
-      )}
       {modelAction && (
         <button type="button" className="voice-manager-action voice-row-download" onClick={onModelAction}>
           {modelAction}
@@ -614,9 +639,20 @@ function VoiceRow({
       )}
       {state === "waiting" && <span className="voice-row-state">Not ready yet</span>}
       {state === "unavailable" && <span className="voice-row-state">Not available</span>}
+      {onDelete && !blending && (
+        <button
+          type="button"
+          className="voice-row-icon"
+          aria-label={`Delete ${voice.name}`}
+          title="Delete this blend"
+          onClick={onDelete}
+        >
+          <IconTrash />
+        </button>
+      )}
       <button
         type="button"
-        className="voice-row-favourite"
+        className="voice-row-icon voice-row-favourite"
         aria-label={`Favourite ${voice.name}`}
         aria-pressed={favourite}
         title={favourite ? "Remove from favourites" : "Add to favourites"}
@@ -635,6 +671,9 @@ function VoiceList({
   currentVoiceId,
   bookLanguage,
   rowProps,
+  blend,
+  onToggleBlend,
+  blendsMade,
   scrollToCurrent,
 }: {
   engine: Engine;
@@ -643,11 +682,16 @@ function VoiceList({
    * language's chip goes first and starts selected. */
   bookLanguage: string | null;
   rowProps: (voice: Voice) => Omit<Parameters<typeof VoiceRow>[0], "selected" | "state">;
+  /** The ids ticked for a blend; null = not blending. */
+  blend: string[] | null;
+  onToggleBlend: (voice: Voice) => void;
+  blendsMade: number;
   /** Bring the current voice into view on open (not past the groups above
    * the list). */
   scrollToCurrent: boolean;
 }) {
-  const voices = listedVoices(engine, currentVoiceId);
+  // A blend is made of the engine's own voices, not of other blends.
+  const voices = pickableVoices(engine.voices, currentVoiceId).filter((v) => !blend || !v.blend);
   const currentVoice = currentVoiceId != null ? voices.find((v) => v.id === currentVoiceId) : undefined;
   const currentLabel = currentVoice ? (currentVoice.blend ? BLENDS : languageLabelOf(currentVoice)) : null;
   const bookVoice = bookLanguage
@@ -661,6 +705,12 @@ function VoiceList({
   const [chip, setChip] = useState<string | null>(bookLabel ?? currentLabel ?? labels[0] ?? null);
   const activeChip = chip && labels.includes(chip) ? chip : labels[0] ?? null;
   const searching = query.trim() !== "";
+
+  useEffect(() => {
+    if (blendsMade === 0) return;
+    setQuery("");
+    setChip(BLENDS);
+  }, [blendsMade]);
 
   const selectedRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -679,7 +729,12 @@ function VoiceList({
         key={voice.id}
         {...rowProps(voice)}
         selected={isSelected}
-        state={voice.installed !== false ? "ready" : "download"}
+        state="ready"
+        {...(blend && {
+          ticked: blend.includes(voice.id),
+          tickDisabled: blend.length >= MAX_BLEND && !blend.includes(voice.id),
+          onChoose: () => onToggleBlend(voice),
+        })}
         rowRef={isSelected ? selectedRef : undefined}
       />
     );
@@ -708,7 +763,7 @@ function VoiceList({
               onClick={() => setChip(label)}
             >
               {label}
-              <span className="voice-picker-chip-count">{vs.filter((v) => v.installed !== false).length}</span>
+              <span className="voice-picker-chip-count">{vs.length}</span>
             </button>
           ))}
         </div>

@@ -6,7 +6,6 @@ import { getDesktopBridge } from "../lib/desktop";
 import { saveLibraryFolder } from "../lib/libraryFolder";
 import { type SettingsSaver, useSettingsSaver } from "../lib/useSettingsSaver";
 import { EngineVoicePicker } from "./EngineVoicePicker";
-import { VoiceManager } from "./VoiceManager";
 import {
   IconChip,
   IconNavBackup,
@@ -234,7 +233,6 @@ export function SettingsDialog({
   const desktop = getDesktopBridge();
 
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [voiceManagerOpen, setVoiceManagerOpen] = useState(false);
   const [category, setCategoryState] = useState<CategoryId>(initialCategory ?? lastCategory);
   function setCategory(id: CategoryId): void {
     lastCategory = id;
@@ -304,7 +302,6 @@ export function SettingsDialog({
           <VoicesSetting
             saver={saver}
             onChooseVoice={() => setPickerOpen(true)}
-            onManageVoices={() => setVoiceManagerOpen(true)}
           />
         );
       case "playback":
@@ -387,8 +384,6 @@ export function SettingsDialog({
           </div>
         </div>
       </div>
-
-      {voiceManagerOpen && <VoiceManager onClose={() => setVoiceManagerOpen(false)} />}
 
       {pickerOpen && saver && (
         <EngineVoicePicker
