@@ -96,6 +96,7 @@ function makeFixture(id: string, prefix: string, savedSentence: string | null): 
     skip_footnotes: false,
     skip_tables: false,
     skip_front_matter: true,
+    skip_references: true,
     position_sentence_id: savedSentence,
     position_offset_s: 0,
     total_words: 3,

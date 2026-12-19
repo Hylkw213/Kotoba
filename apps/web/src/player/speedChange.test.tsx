@@ -104,6 +104,7 @@ function makeFixture(): { doc: Document; text: DocumentText; chunks: Chunk[] } {
     skip_footnotes: false,
     skip_tables: false,
     skip_front_matter: true,
+    skip_references: true,
     position_sentence_id: null,
     position_offset_s: 0,
     total_words: 2,

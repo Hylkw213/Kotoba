@@ -3525,3 +3525,11 @@ async def test_background_instances_stay_idle_while_gated_then_claim_the_top_boo
         await sched.stop()
         await mgr.stop()
         await db.close()
+
+
+@pytest.mark.parametrize("skip", [True, False])
+def test_reference_chunk_gated_by_skip_references(skip):
+    from app.services.scheduler.queue_selection import QueueSelector
+
+    row = {"skip_captions": 1, "skip_footnotes": 1, "skip_tables": 1, "skip_front_matter": 1, "skip_references": int(skip)}
+    assert QueueSelector.is_skipped(None, {"block_id": "r"}, {"r": "reference"}, row) is skip

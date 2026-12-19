@@ -52,16 +52,22 @@ import { isAvailable } from "../lib/voiceModels";
  * enough that a normal first-chunk synth (a few seconds) never shows it. */
 const LONG_BUFFERING_MS = 20_000;
 
-type SkipField = "skip_captions" | "skip_footnotes" | "skip_tables" | "skip_front_matter";
+type SkipField =
+  | "skip_captions"
+  | "skip_footnotes"
+  | "skip_tables"
+  | "skip_front_matter"
+  | "skip_references";
 
 const SKIP_TOGGLES: Array<{ field: SkipField; label: string }> = [
   { field: "skip_captions", label: "Captions" },
   { field: "skip_footnotes", label: "Footnotes" },
   { field: "skip_tables", label: "Tables" },
   // Copyright page / bylines-affiliations / dedication ("metadata" blocks)
-  // -- see `player/textIndex.ts`'s `isBlockSkipped`. Defaults on (see
-  // `Document.skip_front_matter`), unlike the other three toggles.
+  // -- see `player/textIndex.ts`'s `isBlockSkipped`. Defaults on, like
+  // references and unlike the other three toggles.
   { field: "skip_front_matter", label: "Front matter" },
+  { field: "skip_references", label: "References" },
 ];
 
 /** Same cadence as GenerationPanel's own poll. */

@@ -21,7 +21,7 @@ const front = mk("c0", 0, "front");
 const body = mk("c1", 1, "body");
 const docFor = (id: string, skipFront: boolean) =>
   ({ id, status: "ready", speed: 1, skip_captions: false, skip_footnotes: false, skip_tables: false,
-    skip_front_matter: skipFront }) as unknown as Document;
+    skip_front_matter: skipFront, skip_references: false }) as unknown as Document;
 
 function open(id: string, skipFront = true) {
   useReaderStore.setState({ currentDocId: id, currentDoc: docFor(id, skipFront), text, chunks: [front, body], settings: null } as never);

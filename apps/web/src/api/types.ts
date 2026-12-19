@@ -30,6 +30,7 @@ export interface Document {
    * blocks) — defaults true for new documents, unlike the other skip_*
    * toggles (see `apps/api/app/schema.sql`). */
   skip_front_matter: boolean;
+  skip_references: boolean;
   position_sentence_id: string | null;
   position_offset_s: number;
   /** Effective start of the book's real content (after cover/copyright/
@@ -127,6 +128,7 @@ export interface DocumentSettingsUpdate {
   skip_footnotes?: boolean | null;
   skip_tables?: boolean | null;
   skip_front_matter?: boolean | null;
+  skip_references?: boolean | null;
   finished?: boolean | null;
   /** Only `false` ("Keep this book") is accepted -- 400 otherwise. */
   ephemeral?: boolean | null;
@@ -151,6 +153,8 @@ export type BoxKind =
   // page — always `skippable: true`, gated by the skip_front_matter
   // toggle (see `isBlockSkipped` in `player/textIndex.ts`).
   | "metadata"
+  // An entry of a reference list, gated by the skip_references toggle.
+  | "reference"
   // Embedded images from EPUB/PDF — never chunked/spoken, always
   // `skippable: true`. Placed above captions in document order. Carries
   // image_path/alt/width/height instead of text (which is always "").
@@ -502,6 +506,7 @@ export interface Settings {
   default_skip_footnotes: boolean;
   default_skip_tables: boolean;
   default_skip_front_matter: boolean;
+  default_skip_references: boolean;
   /** VRAM (MB) the governor always keeps free for the desktop/games (see
    * `apps/api/app/services/vram.py`) — live: applied to
    * the running governor immediately on `PUT /api/settings`, not just
@@ -564,6 +569,7 @@ export interface SettingsUpdate {
   default_skip_footnotes?: boolean | null;
   default_skip_tables?: boolean | null;
   default_skip_front_matter?: boolean | null;
+  default_skip_references?: boolean | null;
   vram_reserve_mb?: number | null;
   skip_credits?: boolean | null;
   start_at_body?: boolean | null;

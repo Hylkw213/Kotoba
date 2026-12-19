@@ -95,7 +95,7 @@ def backfill_text_json(doc_dir: Path, stored_language: str | None, *, has_row_la
     text = DocumentText.model_validate(data)
     # Only the running text: front matter, notes, captions and tables can
     # be in another language than the chapter (a Latin epigraph...).
-    opts = PipelineOptions(skip_captions=True, skip_footnotes=True, skip_tables=True, skip_front_matter=True)
+    opts = PipelineOptions(skip_captions=True, skip_footnotes=True, skip_tables=True, skip_front_matter=True, skip_references=True)
     detected = detect_languages(text.chapters, text.blocks, opts, None)
 
     if any(raw.get("language", "absent") != ch.language for raw, ch in zip(raw_chapters, text.chapters)):

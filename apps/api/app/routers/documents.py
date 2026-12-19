@@ -142,6 +142,7 @@ def _row_to_document(row: aiosqlite.Row, start_at_body: bool = True) -> Document
         skip_footnotes=bool(row["skip_footnotes"]),
         skip_tables=bool(row["skip_tables"]),
         skip_front_matter=bool(row["skip_front_matter"]),
+        skip_references=bool(row["skip_references"]),
         position_sentence_id=row["position_sentence_id"],
         position_offset_s=row["position_offset_s"],
         start_sentence_id=row["body_start_sentence_id"] if start_at_body else None,
@@ -330,6 +331,7 @@ async def create_document_from_source(
             "skip_footnotes": 0,
             "skip_tables": 0,
             "skip_front_matter": 1,
+            "skip_references": 1,
             "ephemeral": 0,
         }
     else:
@@ -341,6 +343,7 @@ async def create_document_from_source(
             "skip_footnotes": settings_row["default_skip_footnotes"],
             "skip_tables": settings_row["default_skip_tables"],
             "skip_front_matter": settings_row["default_skip_front_matter"],
+            "skip_references": settings_row["default_skip_references"],
             # "Listen only" is for books you upload to hear once -- a
             # library import is by definition one you keep on disk.
             "ephemeral": 0 if library_book_id else settings_row["default_ephemeral"],
@@ -350,9 +353,9 @@ async def create_document_from_source(
         """
         INSERT INTO documents
             (id, title, filename, status, created_at, engine_id, voice_id, speed,
-             skip_captions, skip_footnotes, skip_tables, skip_front_matter, library_book_id,
-             ephemeral)
-        VALUES (?, ?, ?, 'uploaded', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             skip_captions, skip_footnotes, skip_tables, skip_front_matter, skip_references,
+             library_book_id, ephemeral)
+        VALUES (?, ?, ?, 'uploaded', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             doc_id,
@@ -366,6 +369,7 @@ async def create_document_from_source(
             defaults["skip_footnotes"],
             defaults["skip_tables"],
             defaults["skip_front_matter"],
+            defaults["skip_references"],
             library_book_id,
             defaults["ephemeral"],
         ),
@@ -730,6 +734,7 @@ async def _skip_kinds(db: aiosqlite.Connection, row) -> dict[str, bool]:
         "footnote": bool(row["skip_footnotes"]),
         "metadata": bool(row["skip_front_matter"]),
         "table": bool(row["skip_tables"]),
+        "reference": bool(row["skip_references"]),
         "credit": await read_skip_credits(db),
     }
 
@@ -792,6 +797,7 @@ async def update_document_settings(
         "skip_footnotes",
         "skip_tables",
         "skip_front_matter",
+        "skip_references",
         "finished",
         "ephemeral",
     ):
