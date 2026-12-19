@@ -14,7 +14,9 @@ import {
 import { Segmented } from "./Segmented";
 import { Switch } from "./SettingsDialog";
 
-export function ReadingSettingsMenu() {
+/** `pages`: a PDF's own pages are shown, so only the sentence highlight
+ * applies; what is about the text is left out. */
+export function ReadingSettingsMenu({ pages = false }: { pages?: boolean }) {
   const reading = useReadingStore((s) => s.reading);
   const setReading = useReadingStore((s) => s.setReading);
   const resetReading = useReadingStore((s) => s.resetReading);
@@ -77,46 +79,50 @@ export function ReadingSettingsMenu() {
       </button>
       {open && (
         <div className="chapters-menu-popover reading-settings" role="dialog" aria-label="Reading settings">
-          {choice("font", "Font", [
-            ["serif", "Serif"],
-            ["sans", "Sans"],
-            ["dyslexic", "Dyslexia"],
-          ])}
-          <div className="reading-settings-row" role="group" aria-label="Text size">
-            <span className="reading-settings-label">Size</span>
-            <div className="reading-settings-size">
-              <button
-                type="button"
-                aria-label="Smaller text"
-                disabled={reading.size <= SIZE_MIN}
-                onClick={() => setReading({ size: Math.max(SIZE_MIN, reading.size - SIZE_STEP) })}
-              >
-                −
-              </button>
-              <output className="tabular" aria-live="polite">
-                {reading.size}%
-              </output>
-              <button
-                type="button"
-                aria-label="Larger text"
-                disabled={reading.size >= SIZE_MAX}
-                onClick={() => setReading({ size: Math.min(SIZE_MAX, reading.size + SIZE_STEP) })}
-              >
-                +
-              </button>
-            </div>
-          </div>
-          {choice("spacing", "Line spacing", [
-            ["compact", "Compact"],
-            ["normal", "Normal"],
-            ["open", "Open"],
-          ])}
-          {choice("width", "Width", [
-            ["narrow", "Narrow"],
-            ["normal", "Normal"],
-            ["wide", "Wide"],
-          ])}
-          <hr />
+          {!pages && (
+            <>
+              {choice("font", "Font", [
+                ["serif", "Serif"],
+                ["sans", "Sans"],
+                ["dyslexic", "Dyslexia"],
+              ])}
+              <div className="reading-settings-row" role="group" aria-label="Text size">
+                <span className="reading-settings-label">Size</span>
+                <div className="reading-settings-size">
+                  <button
+                    type="button"
+                    aria-label="Smaller text"
+                    disabled={reading.size <= SIZE_MIN}
+                    onClick={() => setReading({ size: Math.max(SIZE_MIN, reading.size - SIZE_STEP) })}
+                  >
+                    −
+                  </button>
+                  <output className="tabular" aria-live="polite">
+                    {reading.size}%
+                  </output>
+                  <button
+                    type="button"
+                    aria-label="Larger text"
+                    disabled={reading.size >= SIZE_MAX}
+                    onClick={() => setReading({ size: Math.min(SIZE_MAX, reading.size + SIZE_STEP) })}
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+              {choice("spacing", "Line spacing", [
+                ["compact", "Compact"],
+                ["normal", "Normal"],
+                ["open", "Open"],
+              ])}
+              {choice("width", "Width", [
+                ["narrow", "Narrow"],
+                ["normal", "Normal"],
+                ["wide", "Wide"],
+              ])}
+              <hr />
+            </>
+          )}
           <div className="reading-settings-row">
             <label className="reading-settings-label" htmlFor="reading-highlight-sentence">
               Highlight sentence
@@ -127,16 +133,18 @@ export function ReadingSettingsMenu() {
               onChange={(highlightSentence) => setReading({ highlightSentence })}
             />
           </div>
-          <div className="reading-settings-row">
-            <label className="reading-settings-label" htmlFor="reading-highlight-word">
-              Highlight word
-            </label>
-            <Switch
-              id="reading-highlight-word"
-              checked={reading.highlightWord}
-              onChange={(highlightWord) => setReading({ highlightWord })}
-            />
-          </div>
+          {!pages && (
+            <div className="reading-settings-row">
+              <label className="reading-settings-label" htmlFor="reading-highlight-word">
+                Highlight word
+              </label>
+              <Switch
+                id="reading-highlight-word"
+                checked={reading.highlightWord}
+                onChange={(highlightWord) => setReading({ highlightWord })}
+              />
+            </div>
+          )}
           {choice(
             "strength",
             "Strength",
@@ -145,7 +153,7 @@ export function ReadingSettingsMenu() {
               ["normal", "Normal"],
               ["strong", "Strong"],
             ],
-            !reading.highlightSentence && !reading.highlightWord,
+            !reading.highlightSentence && (pages || !reading.highlightWord),
           )}
           <hr />
           <button
