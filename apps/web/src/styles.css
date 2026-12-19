@@ -1509,7 +1509,8 @@ body.is-resizing * {
   color: var(--text-muted);
 }
 
-.edit-details-field input {
+.edit-details-field input,
+.edit-details-field select {
   height: 34px;
   padding: 0 10px;
   border: 1px solid var(--border);
@@ -1517,6 +1518,12 @@ body.is-resizing * {
   background: var(--bg);
   color: var(--text);
   font-size: 14px;
+}
+
+.edit-details-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-muted);
 }
 
 .edit-details-error {

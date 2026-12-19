@@ -79,9 +79,12 @@ class Document(BaseModel):
     # phone companion compares it with its own saved position's time.
     last_active_at: str | None = None
     total_words: int | None = None
-    # The book's language ("en", "es", "pt-BR"...) as detected at
-    # extraction, None = unknown. See app/services/doc_language.py.
+    # The book's EFFECTIVE language ("en", "es", "pt-BR"...): the one chosen
+    # in "Edit details" (`language_override`, None = automatic), else the one
+    # detected at extraction. None = unknown. See services/doc_language.py.
     language: str | None = None
+    detected_language: str | None = None
+    language_override: str | None = None
     # The imported file's path relative to the library folder root, set
     # only for documents auto-imported from the configured library folder
     # (see app/services/library_sync.py -- via `POST /api/library/sync` or
@@ -173,12 +176,24 @@ class DocumentSettingsUpdate(BaseModel):
 
 class DocumentDetailsUpdate(BaseModel):
     """`PATCH /api/docs/{id}/details`: only the fields sent are applied; a
-    blank/null author, series or series_index clears it."""
+    blank/null author, series or series_index clears it, and a blank/null
+    language means automatic."""
 
     title: str | None = Field(default=None, max_length=500)
     author: str | None = Field(default=None, max_length=500)
     series: str | None = Field(default=None, max_length=500)
     series_index: float | None = Field(default=None, ge=0, le=100000)
+    language: str | None = Field(default=None, max_length=35)
+
+
+class LanguageImpact(BaseModel):
+    """`GET /api/docs/{id}/language-impact`: what choosing a language would
+    do to the book's audio."""
+
+    # Parts of the book that would be spoken differently, and how many of
+    # those already have audio in the book's voice.
+    changed_chunks: int
+    prepared_chunks: int
 
 
 class Settings(BaseModel):
