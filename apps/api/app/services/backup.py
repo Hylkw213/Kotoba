@@ -223,7 +223,7 @@ def estimate(data_dir: Path, home: str | None) -> dict[str, Any]:
     library = _library_files(folder) if folder else []
     return {
         "books": books,
-        "base_bytes": core + db_path.stat().st_size,
+        "base_bytes": core + sum(p.stat().st_size for n in _DB_FILES if (p := data_dir / n).exists()),
         "audio_bytes": audio,
         "library_bytes": sum(size for _, _, size in library),
         "library_files": len(library),
@@ -349,7 +349,7 @@ def _write_archive(
             info = zipfile.ZipInfo.from_file(path, name, strict_timestamps=False)
             info.external_attr = 0o600 << 16
             # Audio, EPUBs, PDFs and pictures are compressed already.
-            text = path.suffix.lower() in (".json", ".sqlite")
+            text = path.suffix.lower() in (".json", ".sqlite", ".txt", ".md")
             info.compress_type = zipfile.ZIP_DEFLATED if text else zipfile.ZIP_STORED
             with zf.open(info, "w") as dst:
                 while block := src.read(_CHUNK):

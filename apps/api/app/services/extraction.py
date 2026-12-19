@@ -331,12 +331,18 @@ def get_manager() -> SyncManager:
         return _manager
 
 
-_SOURCE_EXTENSIONS = ("pdf", "epub", "mobi")
+_SOURCE_EXTENSIONS = ("pdf", "epub", "mobi", "docx", "md", "txt")
+
+
+def source_extension(filename: str) -> str:
+    """The format a file's name claims, as its `source.<ext>` is called."""
+    ext = filename_name(filename).suffix.lower().lstrip(".")
+    return "md" if ext == "markdown" else ext
 
 
 def source_path(doc_dir: Path) -> Path:
-    """Returns the doc's stored source file -- `source.pdf`,
-    `.epub` or `.mobi`, whichever exists on disk -- so every call site that used
+    """Returns the doc's stored source file -- `source.<ext>`,
+    whichever of `_SOURCE_EXTENSIONS` exists on disk -- so every call site that used
     to hardcode `source.pdf` (upload, reextract, backfill, export) can
     support every input format without duplicating this lookup. Raises
     `FileNotFoundError` if none exists (a doc dir that was never fully
@@ -345,7 +351,7 @@ def source_path(doc_dir: Path) -> Path:
         candidate = doc_dir / f"source.{ext}"
         if candidate.exists():
             return candidate
-    raise FileNotFoundError(f"no source.pdf, source.epub or source.mobi in {doc_dir}")
+    raise FileNotFoundError(f"no source file in {doc_dir}")
 
 
 def resolve_title(current_title: str, extracted_title: str, title_override: str | None = None) -> str:
@@ -528,7 +534,7 @@ def _generate_cover(source_file_path: Path, doc_dir: Path) -> str | None:
     suffix = source_file_path.suffix.lower()
     if suffix == ".pdf":
         result = _covers.extract_pdf_cover(source_file_path)
-    elif suffix in (".epub", ".mobi"):
+    elif suffix.lstrip(".") in _SOURCE_EXTENSIONS:
         result = _covers.extract_epub_cover(source_file_path)
     else:
         result = None
@@ -817,8 +823,9 @@ async def _run_extraction_admitted(
         # nothing to play; surface it as a failure rather than a `ready` doc
         # with 0 chunks (which used to hang the UI forever).
         ext = source_file_path.suffix.lower().lstrip(".")
-        if ext in ("epub", "mobi"):
-            error = f"No readable text found in this {ext.upper()} (empty or unsupported content)"
+        if ext != "pdf":
+            name = {"txt": "text file", "md": "Markdown file", "docx": "Word document"}.get(ext, ext.upper())
+            error = f"No readable text found in this {name} (empty or unsupported content)"
         else:
             error = (
                 "No readable text found in this PDF (blank or image-only pages "

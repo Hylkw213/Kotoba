@@ -25,6 +25,8 @@ engines:
     speed: {gpu: 30, cpu: 5}
     weights:
       - {repo: hexgrad/Kokoro-82M, revision: f3ff3571791e39611d31c381e3a41a3af07b4987}
+      # The model on a CPU (ADR 41); the voices come from the one above.
+      - {repo: onnx-community/Kokoro-82M-v1.0-ONNX-timestamped, revision: dd4401a9add81ac692d20e240d22ec9dda82cc29}
 
   - id: kitten
     display_name: Kitten TTS

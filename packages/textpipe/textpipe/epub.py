@@ -57,6 +57,7 @@ from .epub_reader import (
     parse_html_document,
     resolve_href,
 )
+from .generated_book import CODE_CLASS
 from .extract import Box, Line, Page, RawDocument, Span
 from .metadata import epub_series
 
@@ -604,6 +605,12 @@ def _walk_element(el, boxes: list[Box], state: _WalkState, book=None, base_href:
             boxes.append(state.next_box("table", text, has_table=True))
         return
 
+    if tag == "pre" and CODE_CLASS in _class_tokens(el):
+        text = el.text_content().strip("\n").rstrip()
+        if text.strip():
+            boxes.append(state.next_box("code", text))
+        return
+
     if tag in ("pre", "code"):
         text, styles = _flatten_styled(el, state.sheet)
         if text:
@@ -985,8 +992,8 @@ def extract_epub(path: str | Path) -> RawDocument:
     and ``metadata`` carrying ``format="epub"`` plus ``title``/``authors``/
     ``language`` pulled from the OPF ``<dc:*>`` elements.
 
-    Also reads a MOBI (``ebook.open_book``): its reader presents the book as
-    if it were an EPUB, and ``format`` stays ``"epub"`` as it describes this
+    Also reads the other formats of ``ebook.open_book`` (MOBI, text,
+    Markdown, Word): their readers present the book as if it were an EPUB, and ``format`` stays ``"epub"`` as it describes this
     tree's shape, not the file.
 
     Raises ``ValueError`` (``epub_reader.EpubError``,
@@ -1031,6 +1038,8 @@ def extract_epub(path: str | Path) -> RawDocument:
             "language": _first_metadata(book, "language"),
         }
         metadata["series"], metadata["series_index"] = epub_series(book)
+        if not getattr(book, "title_from_headings", True):
+            metadata["title_from_headings"] = False
     if toc_anchors:
         metadata["toc_anchors"] = toc_anchors
 

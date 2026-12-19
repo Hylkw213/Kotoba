@@ -17,7 +17,7 @@ DocumentStatus = Literal["uploaded", "extracting", "ready", "failed"]
 JobStatus = Literal["pending", "running", "done", "failed", "cancelled"]
 JobKind = Literal["extract", "export"]
 ChunkAudioStatus = Literal["pending", "synthesizing", "ready", "failed", "degraded"]
-DocumentFormat = Literal["pdf", "epub", "mobi"]
+DocumentFormat = Literal["pdf", "epub", "mobi", "txt", "md", "docx"]
 AudioMode = Literal["stream", "save", "full"]
 
 # A voice id ends up as a folder name under data/docs/<doc>/audio/
@@ -52,7 +52,7 @@ class Document(BaseModel):
     # _format_from_filename`) rather than a DB column -- cheap to derive,
     # and it's exactly what decided which `source.<ext>` was written at
     # upload time. `page_count` is pages for pdf, spine-document count
-    # ("sections") for epub/mobi -- the web layer picks the label.
+    # ("sections") for the other formats -- the web layer picks the label.
     format: DocumentFormat = "pdf"
     page_count: int | None = None
     status: DocumentStatus

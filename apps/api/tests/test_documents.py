@@ -94,7 +94,7 @@ async def test_upload_extract_text_chunks_delete(client):
 
 
 async def test_upload_rejects_non_pdf(client):
-    r = await client.post("/api/docs", files={"file": ("notes.txt", b"hello world", "text/plain")})
+    r = await client.post("/api/docs", files={"file": ("notes.rtf", b"{}", "application/rtf")})
     assert r.status_code == 400
 
 

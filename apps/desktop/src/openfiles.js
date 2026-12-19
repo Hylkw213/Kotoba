@@ -20,8 +20,8 @@ const { UPSTREAM_HOST } = require("./scheme");
 
 // Keep in step with electron-builder.yml's mimeTypes, build/installer.nsh and
 // packaging/aur/kotoba-audiobooks.desktop.
-const EXTENSIONS = new Set([".pdf", ".epub", ".mobi"]);
-const SUPPORTED_TEXT = "Kotoba opens PDF, EPUB and MOBI files.";
+const EXTENSIONS = new Set([".pdf", ".epub", ".mobi", ".docx", ".txt", ".md", ".markdown"]);
+const SUPPORTED_TEXT = "Kotoba opens PDF, EPUB, MOBI, Word (.docx), text and Markdown files.";
 
 const READ_ERRORS = {
   ENOENT: "The file isn't there any more.",

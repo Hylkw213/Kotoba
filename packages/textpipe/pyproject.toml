@@ -13,6 +13,8 @@ dependencies = [
     # BSD-3-Clause. Was previously only pulled in transitively by EbookLib
     # (AGPL, removed -- see epub_reader.py's module docstring).
     "lxml>=6.2.1",
+    # Markdown files (markdown_reader.py). MIT.
+    "markdown-it-py>=4.3.0",
     # Image downscaling/decoding for embedded EPUB/PDF images (see
     # images.py) -- a real dependency (not optional/"if available") so
     # this works identically under `uv run` and in the apps/api Docker

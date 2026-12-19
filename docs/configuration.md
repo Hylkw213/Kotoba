@@ -53,7 +53,7 @@ automatically for `${VAR}` substitution in `docker-compose.yml`.
 
 | Var | Default | Effect |
 |---|---|---|
-| `ENGINE_DEVICE` | `cuda` | `"cuda"` (ROCm reports itself as the CUDA device API; this is correct, not a typo) or `"cpu"`. Forwarded to every engine container via `x-engine-common`'s `environment:` block (the GPU overlay in `compose.gpu.yml` overrides to `cuda` on a detected ROCm host). |
+| `ENGINE_DEVICE` | `cuda` | `"cuda"` (ROCm reports itself as the CUDA device API; this is correct, not a typo) or `"cpu"`. Forwarded to every engine container via `x-engine-common`'s `environment:` block (the GPU overlay in `compose.gpu.yml` overrides to `cuda` on a detected ROCm host). With `"cpu"` Kokoro runs on ONNX Runtime, otherwise on PyTorch (ADR 41). |
 | `ENGINE_IDLE_UNLOAD_S` | `900` | Seconds of inactivity before an engine unloads its model (`0` = never). Read by each container's own watchdog (`engines/common/server.py::_EngineState._idle_watchdog`); forwarded to every engine container via `x-engine-common`'s `environment:` block. This is a *per-container* timer keyed off `/synthesize` calls, not a `coresident`-aware one: `coresident` (`apps/api/app/engines.yaml`) only affects the API's own arbitration (`EngineManager.acquire`: which *other* loaded engine to evict), never this watchdog, so Kokoro unloads on 900s of inactivity exactly like every other engine. See [GPU sharing](#gpu-sharing) for the app-level idle unload, which also covers Kokoro. |
 | `HF_HUB_OFFLINE` | `0` | Set to `1` after `just models` has pre-pulled everything, to stop Hugging Face Hub calls at load time. Forwarded to every engine container via `x-engine-common`'s `environment:` block. The `api` container is unaffected either way: its own `Dockerfile` hardcodes `HF_HUB_OFFLINE=1` at build time, after prefetching `textpipe`'s sentence-splitter weights, and never touches this var. |
 | `HF_TOKEN` | (empty) | Optional; every engine uses fully public weights. Only raises Hugging Face's download rate limits. Forwarded to every engine container. |
@@ -160,7 +160,7 @@ Layout under `data/` and `models/`:
 
 ```
 data/app.sqlite                         # SQLite DB (WAL mode): documents, chunk_audio, jobs
-data/docs/<doc_id>/source.pdf|source.epub|source.mobi
+data/docs/<doc_id>/source.<ext>   # pdf, epub, mobi, docx, md or txt
 data/docs/<doc_id>/text.json            # extracted chapters/blocks/sentences
 data/docs/<doc_id>/chunks.json          # TTS-ready chunks + text_hash per chunk
 data/docs/<doc_id>/extract.log

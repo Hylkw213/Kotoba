@@ -11,7 +11,12 @@ export function uploadErrorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** Drag-drop + file-picker PDF/EPUB/MOBI upload. Extraction progress itself is
+const EXTENSIONS = [".pdf", ".epub", ".mobi", ".docx", ".txt", ".md", ".markdown"];
+/** For a file without a known extension. The other formats go by name only:
+ * browsers don't agree on their type, or use text/plain for any text. */
+const MIME_TYPES = ["application/pdf", "application/epub+zip"];
+
+/** Drag-drop + file-picker upload. Extraction progress itself is
  * shown by the Reader once the doc is open (via SSE) — this component only
  * handles the upload request and navigates to the new doc.
  */
@@ -27,12 +32,12 @@ export function Upload({ onUploaded }: { onUploaded: (docId: string) => void }) 
   async function handleFile(file: File | undefined) {
     if (!file) return;
     const name = file.name.toLowerCase();
-    const isPdf = name.endsWith(".pdf") || file.type === "application/pdf";
-    const isEpub = name.endsWith(".epub") || file.type === "application/epub+zip";
-    // By name only: browsers don't know a type for .mobi.
-    const isMobi = name.endsWith(".mobi");
-    if (!isPdf && !isEpub && !isMobi) {
-      setError("Only PDF, EPUB and MOBI files are supported.");
+    if (name.endsWith(".doc")) {
+      setError("Old Word documents (.doc) can't be read. Save it as .docx first.");
+      return;
+    }
+    if (!EXTENSIONS.some((e) => name.endsWith(e)) && !MIME_TYPES.includes(file.type)) {
+      setError("Only PDF, EPUB, MOBI, Word (.docx), text and Markdown files are supported.");
       return;
     }
     setBusy(true);
@@ -66,13 +71,13 @@ export function Upload({ onUploaded }: { onUploaded: (docId: string) => void }) 
         "Uploading…"
       ) : (
         <>
-          Drop a PDF, EPUB or MOBI here or{" "}
+          Drop a book or document here or{" "}
           <label htmlFor="upload-input">choose a file</label>
           <input
             id="upload-input"
             ref={inputRef}
             type="file"
-            accept="application/pdf,.pdf,application/epub+zip,.epub,application/x-mobipocket-ebook,.mobi"
+            accept={[...MIME_TYPES, ...EXTENSIONS].join(",")}
             onChange={(e) => void handleFile(e.target.files?.[0])}
           />
         </>

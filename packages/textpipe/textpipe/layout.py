@@ -37,6 +37,8 @@ SKIPPABLE_CLASSES = {"caption", "footnote", "table", "metadata", "reference"}
 # skip_* toggle. Kept as a separate set (rather than folded into
 # SKIPPABLE_CLASSES) so that distinction is visible at a glance here too.
 IMAGE_CLASSES = {"image"}
+# A code listing (Markdown): shown, but like an image never spoken.
+CODE_CLASSES = {"code"}
 # "credit" (photo credit lines, epub.py's mark_credit_boxes): skippable and
 # chunked like a caption, but gated by the global skip_credits app setting
 # (api/web, not a per-document toggle) rather than a PipelineOptions field.
@@ -78,7 +80,7 @@ _REPEAT_THRESHOLD = 0.30
 def base_role(boxclass: str) -> str:
     if boxclass in DROP_CLASSES:
         return "drop"
-    if boxclass in SKIPPABLE_CLASSES or boxclass in IMAGE_CLASSES or boxclass in CREDIT_CLASSES:
+    if boxclass in SKIPPABLE_CLASSES | IMAGE_CLASSES | CODE_CLASSES | CREDIT_CLASSES:
         return "skippable"
     return "speak"
 

@@ -10,6 +10,7 @@ end: anything unreadable gives an empty result, never an exception.
   or EPUB3 ``<meta property="belongs-to-collection" id="c1">`` refined by
   ``group-position`` (and ``collection-type`` = ``series`` when given).
 * MOBI: the EXTH author records (no series).
+* Text, Markdown, Word: what the file itself says (no series).
 * PDF: the info dictionary's ``/Author`` (no series).
 """
 
@@ -98,7 +99,7 @@ def _read_pdf(path: Path) -> dict:
 
 def read_metadata(path: str | Path) -> dict:
     """``{"authors": [...], "author": "A; B" | None, "series": str | None,
-    "series_index": float | None}`` for a PDF, EPUB or MOBI at ``path``."""
+    "series_index": float | None}`` for the book at ``path``."""
     path = Path(path)
     try:
         if is_ebook(path):

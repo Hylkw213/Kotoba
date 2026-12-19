@@ -1037,7 +1037,10 @@
             "enum": [
               "pdf",
               "epub",
-              "mobi"
+              "mobi",
+              "txt",
+              "md",
+              "docx"
             ],
             "title": "Format",
             "type": "string"

@@ -209,7 +209,7 @@ export function BackupSetting({ desktop, bridge }: { desktop: KotobaDesktopBridg
         </SettingItem>
         <SettingItem
           label="Include prepared audio"
-          description={`Without it, books are prepared again after a restore.${estimate ? ` Adds ${formatBytes(estimate.audio_bytes)}.` : ""}`}
+          description={`Without it, books are prepared again after a restore.${!estimate ? "" : estimate.audio_bytes ? ` Adds ${formatBytes(estimate.audio_bytes)}.` : " There is none yet."}`}
           htmlFor="settings-backup-audio"
         >
           <Switch id="settings-backup-audio" checked={audio} disabled={busy} onChange={setAudio} />
@@ -252,7 +252,7 @@ export function BackupSetting({ desktop, bridge }: { desktop: KotobaDesktopBridg
               </p>
             )}
             <p className="settings-desc">
-              <strong>This replaces {estimate ? `the ${books(estimate.books)}` : "the books"} and all settings Kotoba has now.</strong>{" "}
+              <strong>This replaces {estimate?.books ? `the ${books(estimate.books)} and all settings` : "everything"} Kotoba has now.</strong>{" "}
               On a new computer, pair your phone again afterwards. Kotoba restarts to finish.
             </p>
             <div className="settings-backup-actions">

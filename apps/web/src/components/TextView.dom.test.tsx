@@ -210,6 +210,15 @@ describe("TextView DOM behavior", () => {
     expect(container.querySelector(".current-word")?.textContent).toBe("Sentence");
   });
 
+  it("shows a code listing as it is, with nothing to click", async () => {
+    const code = makeText();
+    code.blocks[1] = { ...code.blocks[1], kind: "code", text: "if x:\n    go()", sentences: [], skippable: true };
+    await act(async () => root.render(<TextView text={code} chapterId="c1" />));
+    const pre = container.querySelector("pre.code-block");
+    expect(pre?.textContent).toBe("if x:\n    go()");
+    expect(pre?.querySelector(".sentence")).toBeNull();
+  });
+
   describe("italic and bold", () => {
     // "Sentence c1-b0 here.": "ce c1-" is italic, "c1-b0 here" bold.
     const styled = makeText();

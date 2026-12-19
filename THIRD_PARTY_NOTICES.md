@@ -46,7 +46,7 @@ share one runtime.
 |---|---|---|
 | [Python](https://www.python.org/) 3.12 ([python-build-standalone](https://github.com/astral-sh/python-build-standalone)) | PSF-2.0 | The build statically includes further libraries (OpenSSL, SQLite, zlib, ...) under their own licenses, listed in the build's own license file. |
 | [Kokoro](https://github.com/hexgrad/kokoro) (`kokoro` 0.9.4) | Apache-2.0 | The TTS inference code. `engines/kokoro/frontend.py` is adapted from its `pipeline.py` (changes listed in the file). |
-| [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) model weights and voices | Apache-2.0 | Downloaded from Hugging Face on first use into the models folder. |
+| [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) model weights and voices | Apache-2.0 | Downloaded from Hugging Face on first use into the models folder. On a CPU the weights come as an [ONNX export](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX-timestamped) by onnx-community (Apache-2.0). |
 | [misaki](https://github.com/hexgrad/misaki) (`misaki` 0.9.4, without its `[en]` extra) | Apache-2.0 | Kokoro's grapheme-to-phoneme frontend. Its dependency `addict` is MIT. |
 | [spaCy](https://spacy.io/) | MIT | Used by misaki for English tokenization, with its own dependencies (thinc, blis, srsly, catalogue, confection, weasel, typer, ...: MIT / BSD). |
 | [en_core_web_sm](https://huggingface.co/spacy/en_core_web_sm) 3.8.0 | MIT | spaCy's small English pipeline. |
@@ -64,11 +64,12 @@ share one runtime.
 | [pytesseract](https://github.com/madmaze/pytesseract) 0.3.13 | Apache-2.0 | Runs the `tesseract` program as a subprocess. |
 | [wtpsplit-lite](https://github.com/superlinear-ai/wtpsplit-lite) | MIT | Sentence splitting. |
 | [sat-3l-sm](https://huggingface.co/segment-any-text/sat-3l-sm) model | MIT | Downloaded from Hugging Face on first run into the models folder. |
-| [ONNX Runtime](https://github.com/microsoft/onnxruntime), [tokenizers](https://github.com/huggingface/tokenizers), huggingface_hub | MIT, Apache-2.0, Apache-2.0 | wtpsplit-lite's dependencies. |
+| [ONNX Runtime](https://github.com/microsoft/onnxruntime), [tokenizers](https://github.com/huggingface/tokenizers), huggingface_hub | MIT, Apache-2.0, Apache-2.0 | wtpsplit-lite's dependencies. ONNX Runtime also runs Kokoro on a CPU. |
 | [NLTK](https://www.nltk.org/) | Apache-2.0 | Fallback sentence splitter. |
 | NLTK `punkt_tab` data | Not stated in the NLTK data index | Downloaded from the NLTK project on first run into the models folder; distributed by the NLTK project with NLTK (Apache-2.0). |
 | [inflect](https://github.com/jaraco/inflect) | MIT | |
 | [Pillow](https://python-pillow.github.io/) | MIT-CMU | Image decoding. |
+| [markdown-it-py](https://github.com/executablebooks/markdown-it-py) 4.3 (with mdurl) | MIT | Reading Markdown files. Downloaded from PyPI by `uv` on the user's machine, not redistributed by Kotoba (ADR 0028). |
 | [lxml](https://lxml.de/) 6.1 | BSD-3-Clause | EPUB parsing (textpipe's own `epub_reader.py`; EbookLib, AGPL, is no longer used). The PyPI binary wheel, which statically links libxml2, libxslt and libexslt (MIT), zlib (zlib) and GNU libiconv (LGPL-2.1); downloaded from PyPI by `uv` on the user's machine, not redistributed by Kotoba (ADR 0028). |
 | [Pydantic](https://github.com/pydantic/pydantic), [FastAPI](https://github.com/fastapi/fastapi), [Starlette](https://github.com/encode/starlette), [aiosqlite](https://github.com/omnilib/aiosqlite), [PyYAML](https://github.com/yaml/pyyaml) | MIT, MIT, BSD-3-Clause, MIT, MIT | |
 | [Uvicorn](https://github.com/encode/uvicorn), [HTTPX](https://github.com/encode/httpx) | BSD-3-Clause | |
