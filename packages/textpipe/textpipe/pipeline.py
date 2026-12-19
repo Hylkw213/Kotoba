@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import warnings
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
@@ -26,7 +26,7 @@ from .ebook import is_ebook
 from .epub import extract_epub
 from .extract import RawDocument, extract_document
 from .language import detect_language, normalize_language_tag
-from .types import Block, Chapter, Chunk, DocumentText, PipelineOptions, Sentence
+from .types import Block, Chapter, Chunk, DocumentText, Emphasis, PipelineOptions, Sentence
 from .structure import ChapterSeed
 
 ProgressCallback = Callable[[str, int, int], None]
@@ -67,6 +67,7 @@ class DraftBlock:
     alt: str | None = None
     img_width: int | None = None
     img_height: int | None = None
+    emphasis: list[tuple[int, int, str]] = field(default_factory=list)
 
 
 # Total, post-dedup/post-downscale image bytes a single document may embed
@@ -221,6 +222,7 @@ def _build_draft_blocks(
                     skippable=skippable,
                     text=text,
                     box_ref=(page.page_number, bi),
+                    emphasis=clean.move_ranges(box.lines[0].text, text, box.emphasis) if box.emphasis else [],
                 )
             )
     return drafts
@@ -511,6 +513,7 @@ def run(
             alt=db.alt,
             width=db.img_width,
             height=db.img_height,
+            emphasis=[Emphasis(start=s, end=e, style=style) for s, e, style in db.emphasis],  # type: ignore[arg-type]
         )
         blocks.append(block)
         doc_text_parts.append(text)

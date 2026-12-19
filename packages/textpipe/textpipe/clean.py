@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from bisect import bisect_left
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from functools import lru_cache
@@ -209,3 +210,64 @@ def clean_box_text(raw_lines: list[str], word_counts: Mapping[str, int] | None =
     joined = strip_urls(joined)
     joined = collapse_whitespace(joined)
     return joined
+
+
+def _clean_with_origins(line: str) -> tuple[str, list[int]]:
+    """`clean_box_text([line])` for a line without line breaks, done step by
+    step to know which character of `line` each resulting one came from."""
+    chars: list[str] = []
+    origins: list[int] = []
+    start = 0
+    while start < len(line):
+        # A letter and its combining marks are normalized together.
+        end = start + 1
+        while end < len(line) and unicodedata.combining(line[end]):
+            end += 1
+        for c in nfkc(line[start:end]):
+            chars.append(c)
+            origins.append(start)
+        start = end
+    text = "".join(chars)
+
+    def delete(pattern: re.Pattern[str]) -> None:
+        nonlocal text, origins
+        pos = 0
+        kept: list[tuple[int, int]] = []
+        for m in pattern.finditer(text):
+            kept.append((pos, m.start()))
+            pos = m.end()
+        kept.append((pos, len(text)))
+        text, origins = "".join(text[a:b] for a, b in kept), [o for a, b in kept for o in origins[a:b]]
+
+    for pattern in (_SOFT_HYPHEN_RE, _OUTER_SPACE_RE, _SUPERSCRIPT_RE, _BRACKET_CITATION_RE, _AUTHOR_YEAR_RE, _URL_RE):
+        delete(pattern)
+    delete(_EXTRA_SPACE_RE)
+    delete(_OUTER_SPACE_RE)
+    return text.replace("\t", " "), origins
+
+
+_SOFT_HYPHEN_RE = re.compile(_SOFT_HYPHEN)
+_OUTER_SPACE_RE = re.compile(r"\A\s+|\s+\Z")
+_EXTRA_SPACE_RE = re.compile(r"(?<=[ \t])[ \t]+")
+
+
+def move_ranges(line: str, cleaned: str, ranges: list[tuple[int, int, str]]) -> list[tuple[int, int, str]]:
+    """`ranges` of `line` (start, end, anything) as ranges of `cleaned`,
+    which is `clean_box_text([line])`. Ranges of which nothing is left are
+    dropped -- and all of them if the characters can't be followed, as a
+    range in the wrong place is worse than none."""
+    if line == cleaned:
+        return list(ranges)
+    text, origins = _clean_with_origins(line)
+    if text != cleaned:
+        return []
+    moved = []
+    for start, end, style in ranges:
+        a, b = bisect_left(origins, start), bisect_left(origins, end)
+        while a < b and text[a].isspace():
+            a += 1
+        while a < b and text[b - 1].isspace():
+            b -= 1
+        if a < b:
+            moved.append((a, b, style))
+    return moved

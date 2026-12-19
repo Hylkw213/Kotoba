@@ -60,6 +60,9 @@ class Box:
     header_level: int
     lines: list[Line] = field(default_factory=list)
     has_table: bool = False
+    # Italic/bold parts of the box's one line of text, as (start, end,
+    # "italic" | "bold"). EPUB only (emphasis.py).
+    emphasis: list[tuple[int, int, str]] = field(default_factory=list)
     # Filled in by layout.py: "drop" | "skippable" | "speak"
     role: str = "speak"
     drop_reason: str | None = None

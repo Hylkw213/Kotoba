@@ -128,6 +128,10 @@ the text looks, at once and for every book:
   scrolling along with the voice when both are off.
 - **Reset** brings back the normal look.
 
+**Italics and bold** of an EPUB or MOBI book are shown as in the book; its own
+fonts, colours and layout are not. A book added before Kotoba did this needs
+**Re-extract text** first, which keeps its audio. PDFs are shown without them.
+
 **Light or dark**: Kotoba follows your system. In the desktop app, **Settings >
 Appearance** can keep it light or dark instead. In a browser there is no such
 setting: there it follows the browser.

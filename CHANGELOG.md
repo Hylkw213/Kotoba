@@ -5,6 +5,9 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **Italics and bold** in EPUB and MOBI books are shown in the reader: stressed
+  words, book titles, thoughts. What is read aloud doesn't change. Books you
+  already have show them after **Re-extract text**; their audio is kept. (#85)
 - **Reading settings**: the new **Aa** button in an open book sets the font
   (serif, sans, or OpenDyslexic, made for readers with dyslexia), the text size
   (80 to 200 %), the line spacing and the width of the text, for all books. The
