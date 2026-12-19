@@ -15,7 +15,7 @@
 // (app-preload.js, not splash's preload.js), so the contextBridge API
 // splash.html gets (retry/quit/status) can never reach the loaded Kotoba
 // app, and vice versa (see createAppWindow).
-const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, protocol, session } = require("electron");
+const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, protocol, session, net } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -38,6 +38,7 @@ const runMod = require("./src/run");
 const runtimeMod = require("./src/runtime");
 const schemeMod = require("./src/scheme");
 const securityMod = require("./src/security");
+const updatesMod = require("./src/updates");
 const { PhoneService, parseExtraHosts } = require("./src/phone");
 
 // Lets users skip `--ozone-platform-hint=auto` on the command line; Electron
@@ -118,6 +119,7 @@ let schemeCtx = null; // { socketPath, distDir }
 // listens, it dials out to paired phones. Started once the api socket is
 // known and runs until the app quits.
 let phone = null;
+let updates = null; // src/updates.js: "Check for updates", weekly only if turned on (ADR 0039)
 let activeFlavor = null; // the runtime flavor this launch runs on (src/gpu.js), once detected
 // First-run setup (building the Python runtime, fetching models) happens
 // with the app window already open and a progress popup over it, not on the
@@ -643,6 +645,7 @@ async function start() {
       appWin.webContents.reloadIgnoringCache();
       engineScaler.start();
       voiceModels.start();
+      updateChecker().start();
       console.log("[kotoba] ready (after first-run setup)");
       if (fallbackFrom) warnCpuFallback(appWin, fallbackFrom);
       return;
@@ -668,6 +671,7 @@ async function start() {
     if (splashWin && !splashWin.isDestroyed()) splashWin.destroy();
     engineScaler.start();
     voiceModels.start();
+    updateChecker().start();
     console.log("[kotoba] ready");
     if (fallbackFrom) warnCpuFallback(win, fallbackFrom);
     openFiles.ready();
@@ -754,6 +758,7 @@ async function shutdown() {
   quitting = true;
   console.log("[kotoba] shutting down…");
   if (overlay) overlay.hide();
+  if (updates) updates.stop();
   if (phone) await phone.stop().catch(() => {});
   // Kill in-flight runtime installs / model downloads (src/run.js) so a
   // quit during first-run setup doesn't orphan uv/python, and stop the big
@@ -966,6 +971,41 @@ const PHONE_HANDLERS = {
 };
 for (const [name, fn] of Object.entries(PHONE_HANDLERS)) {
   ipcMain.handle(`kotoba:phone:${name}`, async (event, arg) => {
+    if (!fromAppWindow(event)) throw new Error("not allowed");
+    return fn(arg);
+  });
+}
+
+// Settings -> "Updates" (window.kotobaDesktop.updates in app-preload.js).
+// The window can't reach the network (ADR 0030), so the request is made
+// here; src/updates.js says when and what. Electron's fetch, unlike Node's,
+// uses the system's proxy settings.
+function updateChecker() {
+  if (!updates) {
+    updates = updatesMod.createUpdates({
+      fetch: (url, opts) => net.fetch(url, opts),
+      readSettings,
+      writeSettings,
+      currentVersion: app.getVersion(),
+      packageManager: updatesMod.installedBy(process.resourcesPath),
+      onFound: (release) => {
+        if (appWin && !appWin.isDestroyed()) appWin.webContents.send("kotoba:updates:found", release);
+      },
+      log: (m) => console.log(`[kotoba] ${m}`),
+    });
+  }
+  return updates;
+}
+
+// check() answers { error } instead of throwing: Electron puts "Error
+// invoking remote method" in front of a thrown message.
+const UPDATE_HANDLERS = {
+  get: () => updateChecker().state(),
+  check: () => updateChecker().check().catch((err) => ({ error: err.message })),
+  setWeekly: (on) => updateChecker().setWeekly(on === true),
+};
+for (const [name, fn] of Object.entries(UPDATE_HANDLERS)) {
+  ipcMain.handle(`kotoba:updates:${name}`, async (event, arg) => {
     if (!fromAppWindow(event)) throw new Error("not allowed");
     return fn(arg);
   });

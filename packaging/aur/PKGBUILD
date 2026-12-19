@@ -65,6 +65,9 @@ package() {
 
     install -dm755 "$pkgdir/opt/$_appname"
     cp -a --no-preserve=ownership . "$pkgdir/opt/$_appname/"
+    # Settings -> Updates then points to the package manager instead of a
+    # download (apps/desktop/src/updates.js).
+    echo aur > "$pkgdir/opt/$_appname/resources/package-type"
 
     install -dm755 "$pkgdir/usr/bin"
     ln -s "/opt/$_appname/$_appname" "$pkgdir/usr/bin/$_appname"

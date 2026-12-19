@@ -37,6 +37,20 @@ contextBridge.exposeInMainWorld("kotobaDesktop", {
     set: (choice) => ipcRenderer.invoke("kotoba:compute:set", choice),
     restart: () => ipcRenderer.invoke("kotoba:compute:restart"),
   },
+  // Settings -> "Updates" (src/updates.js): get() and setWeekly(on) -> the
+  // state, without any network use; check() asks GitHub and resolves to the
+  // state or {error}; onFound(cb) (a weekly check found a new version)
+  // returns an unsubscribe function.
+  updates: {
+    get: () => ipcRenderer.invoke("kotoba:updates:get"),
+    check: () => ipcRenderer.invoke("kotoba:updates:check"),
+    setWeekly: (on) => ipcRenderer.invoke("kotoba:updates:setWeekly", on),
+    onFound: (cb) => {
+      const handler = (_event, release) => cb(release);
+      ipcRenderer.on("kotoba:updates:found", handler);
+      return () => ipcRenderer.removeListener("kotoba:updates:found", handler);
+    },
+  },
   // First-run setup: get() -> the latest status ({phase: "progress" |
   // "error" | "ready", text, fraction, detail, ...}); onStatus(cb) returns an
   // unsubscribe function; action(id) is retry/use-cpu/quit/copy (accepted

@@ -467,6 +467,50 @@ async def test_reextract_clears_position_that_no_longer_resolves(client):
     assert doc["position_offset_s"] == 0.0
 
 
+async def test_reextract_moves_the_position_with_its_sentence(client, data_dir):
+    """The stored text is made to look like an older extraction with one
+    block fewer/more in front; the position, saved on that text, must name
+    the same sentence afterwards (#107)."""
+    import json
+
+    from app.services import chunk_store
+
+    doc_id, _ = await _upload_and_configure(client)
+    doc_dir = data_dir / "docs" / doc_id
+    text = json.loads((doc_dir / "text.json").read_text())
+    real_ids = [b["id"] for b in text["blocks"]]
+    target = text["blocks"][3]["sentences"][0]["id"]
+
+    # Older extraction: block 1 wasn't there, so everything after it is one lower.
+    del text["blocks"][1]
+    chunks = [c for c in json.loads((doc_dir / "chunks.json").read_text()) if c["block_id"] != real_ids[1]]
+    rename = {b["id"]: real_ids[i] for i, b in enumerate(text["blocks"])}
+    for b in text["blocks"]:
+        b["id"] = rename[b["id"]]
+        for s in b["sentences"]:
+            s["id"] = f"{b['id']}:{s['id'].split(':')[1]}"
+    for c in chunks:
+        c["block_id"] = rename[c["block_id"]]
+        c["sentence_ids"] = [f"{c['block_id']}:{sid.split(':')[1]}" for sid in c["sentence_ids"]]
+    (doc_dir / "text.json").write_text(json.dumps(text))
+    (doc_dir / "chunks.json").write_text(json.dumps(chunks))
+    chunk_store.invalidate_dir(doc_dir)
+    saved = text["blocks"][2]["sentences"][0]["id"]
+    assert saved != target
+
+    r = await client.put(
+        f"/api/docs/{doc_id}/position", json={"position_sentence_id": saved, "position_offset_s": 2.5}
+    )
+    assert r.status_code == 200, r.text
+    progress = r.json()["reading_progress"]
+    assert (await client.post(f"/api/docs/{doc_id}/reextract")).status_code == 202
+    doc = await _poll_status(client, doc_id, timeout=120.0)
+    assert doc["status"] == "ready", doc
+    assert doc["position_sentence_id"] == target
+    assert doc["position_offset_s"] == 2.5
+    assert doc["reading_progress"] >= progress > 0
+
+
 async def test_reextract_while_already_extracting_returns_409(client):
     doc_id, _sentence_id = await _upload_and_configure(client)
 
