@@ -859,8 +859,7 @@ def test_vertical_cjk_page_is_not_treated_as_a_scan(tmp_path):
     """A tategaki (vertical Japanese) page has a full native text layer,
     but every char runs sideways relative to the page. It used to count
     as "no text", so the page was OCR'd with the Latin model into noise
-    that became chapters. Reading vertical text in order is still an
-    open item; at least it must not be OCR'd."""
+    that became chapters."""
     pytest.importorskip("pytesseract")
     import shutil
 
@@ -1068,7 +1067,7 @@ def test_japanese_ruby_is_not_read(tmp_path):
     assert len(texts) == 1 and "とたん" not in texts[0] and "こわ" not in texts[0], kinds
 
 
-def _inkless_font(chars: str) -> tuple[dict[bytes, bytes], dict[str, str]]:
+def _inkless_font(chars: str, glyph: bytes = b"1000 0 0 0 0 0 d1") -> tuple[dict[bytes, bytes], dict[str, str]]:
     """A Type 3 font (resource /F1) whose glyphs, one per char of
     ``chars``, are a full em wide and draw nothing: every glyph box is
     empty, the way pdfium sees a font that isn't embedded when no
@@ -1085,7 +1084,6 @@ def _inkless_font(chars: str) -> tuple[dict[bytes, bytes], dict[str, str]]:
         f"1 begincodespacerange <00> <FF> endcodespacerange {len(chars)} beginbfchar {bfchar} endbfchar "
         "endcmap CMapName currentdict /CMap defineresource pop end end"
     ).encode()
-    glyph = b"1000 0 0 0 0 0 d1"
     fonts = {
         b"F1": (
             f"<< /Type /Font /Subtype /Type3 /FontBBox [0 0 0 0] /FontMatrix [0.001 0 0 0.001 0 0] "
@@ -1276,3 +1274,102 @@ def test_single_column_table_of_prose_cells_is_read(tmp_path):
     spoken = _spoken(raw)
     assert all(f"FAL{k}:" in spoken for k in (1, 2, 3)), _kinds(raw)
     assert "IAL1: At IAL1" in spoken, _kinds(raw)
+
+
+# --- vertical Japanese (tategaki) -------------------------------------------
+
+_TATE = (
+    "一九二五年に梅鉢工場という所でこしらえられたその機関車は、同じ工場で同じころ製作された三等客車三輛と、"
+    "食堂車、二等客車、二等寝台車、各々一輛ずつと、ほかに郵便やら荷物やらの貨車三輛と、都合九つの箱に、"
+    "ざっと二百名からの旅客と十万を越える通信とを載せ、午後の二時半になれば、上野から青森へ向けて走った。"
+)
+
+
+def _tate_text(raw) -> str:
+    return _spoken(raw).replace(" ", "")
+
+
+def _block_font(chars: str):
+    """``_inkless_font`` with a solid block for every glyph: an embedded
+    Japanese font as far as the geometry goes, on any machine."""
+    return _inkless_font(chars, b"1000 0 0 0 900 900 d1 0 0 900 900 re f")
+
+
+_RUBY = "うめばち"
+
+
+@pytest.mark.parametrize("per_column", [18, 34])
+def test_vertical_text_drawn_as_turned_runs_is_read(tmp_path, per_column):
+    """Word-style tategaki: runs of a horizontal font turned a quarter. With
+    short columns every char was dropped as a margin stamp (#59). Broken up
+    at punctuation, with ruby, as real ones are; the ruby is not read."""
+    import re
+
+    fonts, codes = _block_font("".join(sorted(set(_TATE + _RUBY))))
+    ops = []
+    for k in range(0, len(_TATE), per_column):
+        x = 500 - 22 * (k // per_column)
+        for m in re.finditer("[、。]|[^、。]+", _TATE[k : k + per_column]):
+            ops.append(_inkless_run(codes, 12, f"0 -1 1 0 {x} {760 - 12 * m.start()}", m.group()))
+        ops.append(_inkless_run(codes, 6, f"0 -1 1 0 {x + 12} {760 - 24}", _RUBY))
+    raw = pdf_heuristic.extract_document(_raw_pdf(tmp_path, b"\n".join(ops), fonts), use_ocr=False)
+    assert _tate_text(raw) == _TATE
+
+
+@pytest.mark.parametrize("tiers", [1, 2])
+@pytest.mark.parametrize("left_first", [False, True])
+def test_vertical_text_drawn_upright_is_read_right_to_left(tmp_path, tiers, left_first):
+    """Upright glyphs below each other (as Chromium prints it): every column
+    was a paragraph of its own, whatever order they came in."""
+    fonts, codes = _block_font("".join(sorted(set(_TATE + _RUBY))))
+    n, cols = 16, -(-len(_TATE) // 16)
+    per_tier = -(-cols // tiers)
+    columns = []
+    for k in range(cols):
+        tier, col = divmod(k, per_tier)
+        x, y = 500 - 22 * col, 760 - 260 * tier
+        columns.append([_inkless_run(codes, 12, f"1 0 0 1 {x} {y - 12 * i}", ch) for i, ch in enumerate(_TATE[k * n : (k + 1) * n])])
+        if k == 0:
+            columns[0] += [_inkless_run(codes, 6, f"1 0 0 1 {x + 12} {y - 18 - 6 * i}", ch) for i, ch in enumerate(_RUBY)]
+    if left_first:
+        columns.reverse()
+    ops = [op for c in columns for op in c]
+    raw = pdf_heuristic.extract_document(_raw_pdf(tmp_path, b"\n".join(ops), fonts), use_ocr=False)
+    assert _tate_text(raw) == _TATE
+
+
+def test_vertical_text_in_a_vertical_font_is_read_right_to_left(tmp_path):
+    """A font with vertical metrics, as in most printed books. pdfium lists
+    such columns left to right. reportlab can't embed one, so this needs an
+    installed Japanese font."""
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+
+    font = UnicodeCIDFont("HeiseiMin-W3", isVertical=True)
+    pdfmetrics.registerFont(font)
+
+    def draw(c, i):
+        c.setFont(font.fontName, 12)
+        for k in range(0, len(_TATE), 16):
+            c.drawString(500 - 22 * (k // 16), H - 80, _TATE[k : k + 16])
+
+    path = _pdf(tmp_path, draw)
+    tp = pdf_heuristic.pdfium.PdfDocument(path)[0].get_textpage()
+    box = tp.get_charbox(0)
+    if box[2] - box[0] < 1 or box[3] - box[1] < 1:
+        pytest.skip("no Japanese font installed")
+    assert _tate_text(pdf_heuristic.extract_document(path, use_ocr=False)) == _TATE
+
+
+def test_horizontal_japanese_is_not_taken_for_vertical(tmp_path):
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+
+    pdfmetrics.registerFont(UnicodeCIDFont("HeiseiMin-W3"))
+
+    def draw(c, i):
+        c.setFont("HeiseiMin-W3", 12)
+        for k in range(0, len(_TATE), 30):
+            c.drawString(60, H - 80 - 20 * (k // 30), _TATE[k : k + 30])
+
+    assert _tate_text(pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)) == _TATE

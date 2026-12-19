@@ -29,10 +29,12 @@ Fixed by the second corpus run:
 
 Follow-ups:
 
-- [ ] **Vertical (tategaki) Japanese is not read.** The page is no longer
-      OCR'd into noise, but nothing is spoken (the old backend read nothing
-      either). Needs a column-geometric reading order for vertical text
-      (pdfium's char order is scrambled by ruby and punctuation).
+- [x] Vertical (tategaki) Japanese with a text layer is read, column by
+      column from the right, without its ruby (#59). Tested on synthetic PDFs
+      (turned runs, vertical fonts, two tiers) and Chromium's, not yet on the
+      Aozora one from the corpus run.
+- [ ] *Scanned* vertical Japanese is not handled: it would need Tesseract's
+      `jpn_vert` data.
 - [ ] Scanned books without an outline: some OCR-heading noise remains
       (contents-page column labels such as "Page" / "Figure", ad
       headlines), and running heads are still often read on OCR'd pages.

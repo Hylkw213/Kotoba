@@ -453,6 +453,87 @@ def _sideways(items) -> int:
     return 0
 
 
+def _is_cjk(u: int) -> bool:
+    return 0x3000 <= u <= 0x30FF or 0x3400 <= u <= 0x9FFF or 0xF900 <= u <= 0xFAFF or 0x20000 <= u <= 0x3FFFF
+
+
+def _vertical(items, disp) -> bool:
+    """True if the page is set vertically (Japanese tategaki): most of its
+    CJK chars follow the previous one *downwards* on screen. That holds for
+    both ways PDFs draw it, upright glyphs placed below each other and a
+    horizontal run turned a quarter, however short the columns are."""
+    down = across = 0
+    prev = None
+    for it in items:
+        if len(it) == 1 or not _is_cjk(it[0]):
+            prev = None
+            continue
+        x, y = _apply(disp, it[7], it[8])
+        if prev is not None:
+            dx, dy = x - prev[0], y - prev[1]
+            if dy > 2 * abs(dx):
+                down += 1
+            elif abs(dx) > 2 * abs(dy):
+                across += 1
+        prev = (x, y)
+    return down >= 8 and down >= 2 * across
+
+
+def _order_columns(items, frame) -> list:
+    """Reading order for upright vertical text: ``items``' runs (pdfium makes
+    each column one, but may list them left to right) sorted right to left,
+    tier by tier on a page split into an upper and a lower half. ``frame`` is
+    the turned page, where a column is a line. Ruby follows its column."""
+    runs: list[list] = [[]]
+    for it in items:
+        if it[0] == "\n":
+            runs.append([])
+        else:
+            runs[-1].append(it)
+    geo = []  # (x0, x1, y centre, size, run)
+    for run in runs:
+        boxes = [(_map_box(frame, *it[3:7]), it[1].size) for it in run if len(it) > 1]
+        if boxes:
+            ys = sorted((b[1] + b[3]) / 2 for b, _ in boxes)
+            geo.append((min(b[0] for b, _ in boxes), max(b[2] for b, _ in boxes), ys[len(ys) // 2], boxes[0][1], run))
+    if not geo:
+        return items
+    sizes: Counter = Counter()
+    for g in geo:
+        sizes[g[3]] += len(g[4])
+    body = sizes.most_common(1)[0][0]
+
+    tiers: list[list] = []
+    right = -math.inf
+    for g in sorted(geo, key=lambda g: g[0]):
+        if g[0] > right + body:  # a band no column crosses
+            tiers.append([])
+        tiers[-1].append(g)
+        right = max(right, g[1])
+
+    out: list = []
+    for tier in tiers:
+        cols: list[list] = []
+        for g in sorted((g for g in tier if g[3] > 0.7 * body), key=lambda g: g[2]):
+            if cols and g[2] - cols[-1][0][2] < 0.6 * body:
+                cols[-1].append(g)  # pieces of one column
+            else:
+                cols.append([g])
+        for col in cols:
+            col.sort(key=lambda g: g[0])
+        for g in (g for g in tier if g[3] <= 0.7 * body):
+            # ruby sits right of its column, so just above it in the frame
+            at = next((c for c in cols if c[0][2] > g[2]), cols[-1] if cols else None)
+            if at is None:
+                cols.append([g])
+            else:
+                at.append(g)
+        for g in (g for col in cols for g in col):
+            out.extend(g[4])
+            out.append(("\n",))
+    return out
+
+
 def _unlisted_text_ems(page, seen: set) -> int:
     """Roughly how many chars the page's text objects draw that pdfium's
     text page leaves out: it drops a text object whose bounds have no
@@ -505,10 +586,20 @@ def _page_lines(page, pd: "_PageData") -> tuple[list[_Line], int, Counter]:
     chars drawn by each text object (for telling a figure form apart from
     a page-wrapping form)."""
     items, disp, dw, dh = _read_chars(page)
-    top = _sideways(items)
+    vertical = _vertical(items, disp)
+    # Turned a quarter, columns read top to bottom and right to left become
+    # lines read left to right and top to bottom, with ruby above them.
+    top = 90 if vertical else _sideways(items)
+    upright = vertical and 2 * sum(1 for it in items if len(it) > 1 and it[2] == 0) > sum(1 for it in items if len(it) > 1)
     if top:
         page.set_rotation((page.get_rotation() - top) % 360)
-        items, disp, dw, dh = _read_chars(page)
+        if upright:
+            # Not read again: pdfium has each column as a line now, but on
+            # the turned page it would make every char a line of its own.
+            disp, dw, dh = _display_affine(page)
+            items = _order_columns(items, disp)
+        else:
+            items, disp, dw, dh = _read_chars(page)
     frame, fw, fh = disp, dw, dh
     pd.frame, pd.width, pd.height = frame, fw, fh
     seen = {ctypes.cast(it[9], ctypes.c_void_p).value for it in items if len(it) > 1 and it[9]}
@@ -537,7 +628,7 @@ def _page_lines(page, pd: "_PageData") -> tuple[list[_Line], int, Counter]:
             pending_space = True
             continue
         u, font, d, ul, ub, ur, ut, uox, uoy, obj = it
-        if d != q:
+        if d != q and not (upright and d == 90):  # 90: Latin turned in an upright column
             continue  # rotated/vertical relative to the page's text -- never spoken
         x0, y0, x1, y1 = _map_box(frame, ul, ub, ur, ut)
         _, base = _apply(frame, uox, uoy)
@@ -1721,9 +1812,8 @@ def extract_document(
                     for c in ln.chars:
                         c.in_fig = c.obj in pd.form_text
             coverage = _coverage(pd.images, pd.width, pd.height)
-            # a page of vertical (tategaki) CJK text has a full text layer
-            # that this backend can't read in order yet; OCR'ing it with
-            # the Latin model only makes noise, so it isn't "scanned"
+            # any direction: a page of turned text (tategaki) has a text
+            # layer too, and OCR'ing it with the Latin model makes noise
             scanned = pd.any_chars < _SCAN_MIN_CHARS or coverage > _SCAN_IMAGE_COVERAGE
             if (use_ocr and scanned) or force_ocr:
                 try:
