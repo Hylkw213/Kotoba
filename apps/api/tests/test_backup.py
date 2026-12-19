@@ -47,8 +47,8 @@ async def make_library(data: Path, home: Path, *, docs=("doc-a", "doc-b")) -> Pa
         (d / "exports" / "exp-unfinished.m4b").write_bytes(b"half")
         await db.execute(
             "INSERT INTO documents (id, title, filename, status, created_at, position_sentence_id, position_offset_s,"
-            " finished, audio_mode, prepared_at, audio_last_used_at, library_book_id)"
-            " VALUES (?, ?, 'f.epub', 'ready', ?, 'b1:s2', 1.5, ?, 'full', ?, '2020-01-01', ?)",
+            " finished, audio_mode, prepared_at, library_book_id)"
+            " VALUES (?, ?, 'f.epub', 'ready', ?, 'b1:s2', 1.5, ?, 'full', ?, ?)",
             (doc, f"Book {doc}", NOW, n, NOW, "Asimov/Fundação.epub" if n == 0 else None),
         )
         await db.execute(
@@ -117,7 +117,7 @@ USER_DATA = [
     "SELECT * FROM collections",
     "SELECT * FROM collection_items",
     "SELECT * FROM listening_sessions ORDER BY id",
-    "SELECT default_speed, default_voice_id, keep_synthesized_audio FROM settings",
+    "SELECT default_speed, default_voice_id, skip_credits FROM settings",
 ]
 
 
@@ -152,8 +152,6 @@ async def test_everything_comes_back_for_another_user_and_folder(old, new, tmp_p
         ("e1-doc-a", str(data / "docs" / "doc-a" / "exports" / "exp-1.m4b")), ("e3-doc-a", None)]
     assert rows(data, "SELECT library_folder_path FROM settings") == [(str(home / "Elsewhere"),)]
     assert tree(home / "Elsewhere") == {"Asimov/Fundação.epub": b"epub-original"}
-    # An old backup's audio isn't cleaned up an hour later.
-    assert rows(data, "SELECT MIN(audio_last_used_at) FROM documents")[0][0] > "2026"
 
 
 async def test_without_audio_the_books_are_prepared_again(old, new, tmp_path):

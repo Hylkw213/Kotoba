@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StorageAudio, StorageDoc } from "../api/types";
 import { useReaderStore } from "../store/reader";
-import { StorageAudioList, expiryLabel, formatBytes } from "./StorageAudioList";
+import { StorageAudioList, formatBytes } from "./StorageAudioList";
 
 const h = vi.hoisted(() => ({
   getStorageAudio: vi.fn(),
@@ -30,8 +30,6 @@ function doc(over: Partial<StorageDoc>): StorageDoc {
     total_bytes: 13_000_000,
     audio_bytes: 13_000_000,
     exports_bytes: 0,
-    last_used_at: null,
-    expires_at: null,
     downloaded: true,
     voices: [],
     exports: [],
@@ -39,7 +37,7 @@ function doc(over: Partial<StorageDoc>): StorageDoc {
   };
 }
 function payload(docs: StorageDoc[] = [doc({})], over: Partial<StorageAudio> = {}): StorageAudio {
-  return { total_bytes: 2_400_000_000, keep_synthesized_audio: false, audio_retention_days: 7, docs, ...over };
+  return { total_bytes: 2_400_000_000, docs, ...over };
 }
 
 describe("StorageAudioList", () => {
@@ -69,7 +67,6 @@ describe("StorageAudioList", () => {
           title: "Cached",
           downloaded: false,
           audio_bytes: 3_000_000,
-          expires_at: new Date(Date.now() + 4 * 86_400_000 - 60_000).toISOString(),
         }),
       ]),
     );
@@ -78,7 +75,7 @@ describe("StorageAudioList", () => {
     expect(rows[0]).toContain("Moby Dick");
     expect(rows[0]).toContain("Prepared");
     expect(rows[0]).toContain("12 MB");
-    expect(rows[1]).toContain("Audio made while listening · Removed in 4 days");
+    expect(rows[1]).toContain("Audio made while listening");
     expect(rows[1]).toContain("2.9 MB");
     expect(container.querySelector(".storage-audio-total")!.textContent).toBe("2.2 GB on this computer");
   });
@@ -133,12 +130,8 @@ describe("StorageAudioList", () => {
     }
   });
 
-  it("formats sizes and expiry", () => {
+  it("formats sizes", () => {
     expect(formatBytes(512)).toBe("512 B");
     expect(formatBytes(1536)).toBe("1.5 KB");
-    const d = doc({ expires_at: new Date(Date.now() - 1000).toISOString() });
-    expect(expiryLabel(d, false)).toBe("Removed soon");
-    expect(expiryLabel(doc({ expires_at: null }), false)).toBe("");
-    expect(expiryLabel(d, true)).toBe("Kept on this computer");
   });
 });

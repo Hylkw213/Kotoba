@@ -66,8 +66,6 @@ vi.mock("../api/client", async (importOriginal) => {
     getEnginePool: () => getEnginePool(),
     getStorageAudio: async () => ({
       total_bytes: 0,
-      keep_synthesized_audio: false,
-      audio_retention_days: 7,
       docs: [],
     }),
   };
@@ -100,8 +98,6 @@ function baseSettings(): Settings {
     // returns (see the defaults in apps/api/app/models.py).
     default_ephemeral: false,
     skip_credits: true,
-    keep_synthesized_audio: false,
-    audio_retention_days: 7,
     start_at_body: true,
     auto_rewind: true,
     skip_back_s: 15,
@@ -1224,11 +1220,6 @@ describe("SettingsDialog", () => {
   });
 
   describe("Storage category", () => {
-    const input = () =>
-      document.querySelector<HTMLInputElement>("#settings-retention-days")!;
-    const keep = () =>
-      document.querySelector<HTMLInputElement>("#settings-keep-audio")!;
-
     it("offers four audio qualities, defaults to 24 kbps, and saves a change", async () => {
       await act(async () => {
         root.render(<SettingsDialog onClose={() => {}} />);
@@ -1254,58 +1245,6 @@ describe("SettingsDialog", () => {
       });
       expect(state.saveSettings).toHaveBeenCalledWith({
         opus_bitrate_kbps: 16,
-      });
-    });
-
-    it("defaults to not keeping, 7 days, and saves the toggle", async () => {
-      await act(async () => {
-        root.render(<SettingsDialog onClose={() => {}} />);
-      });
-      await selectCategory("Storage");
-      expect(keep().checked).toBe(false);
-      expect(input().value).toBe("7");
-      expect(input().disabled).toBe(false);
-      await act(async () => {
-        keep().click();
-      });
-      expect(state.saveSettings).toHaveBeenCalledWith({
-        keep_synthesized_audio: true,
-      });
-    });
-
-    it("disables the days input while keeping", async () => {
-      state.settings = {
-        ...baseSettings(),
-        keep_synthesized_audio: true,
-        audio_retention_days: 30,
-      };
-      await act(async () => {
-        root.render(<SettingsDialog onClose={() => {}} />);
-      });
-      await selectCategory("Storage");
-      expect(input().disabled).toBe(true);
-      expect(input().value).toBe("30");
-    });
-
-    it("clamps days to 1-365 and saves on blur", async () => {
-      await act(async () => {
-        root.render(<SettingsDialog onClose={() => {}} />);
-      });
-      await selectCategory("Storage");
-      const setter = Object.getOwnPropertyDescriptor(
-        HTMLInputElement.prototype,
-        "value",
-      )!.set!;
-      await act(async () => {
-        input().focus();
-        setter.call(input(), "9999");
-        input().dispatchEvent(new Event("input", { bubbles: true }));
-      });
-      await act(async () => {
-        input().blur();
-      });
-      expect(state.saveSettings).toHaveBeenCalledWith({
-        audio_retention_days: 365,
       });
     });
   });

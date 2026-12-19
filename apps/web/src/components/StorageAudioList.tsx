@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "../api/client";
 import { globalEventsUrl, subscribeToEvents } from "../api/sse";
-import type { StorageAudio, StorageDoc } from "../api/types";
+import type { StorageAudio } from "../api/types";
 import { useReaderStore } from "../store/reader";
 
 /** While a book is being prepared storage changes with no event, so it is
@@ -21,22 +21,8 @@ export function formatBytes(bytes: number): string {
   return `${v.toFixed(v < 10 ? 1 : 0)} ${units[i]}`;
 }
 
-/** "Removed in N days" / "Removed soon" from `expires_at`, or "Kept on this
- * computer" when the global keep switch is on. Empty for prepared audio,
- * which never expires. */
-export function expiryLabel(doc: StorageDoc, keep: boolean, now = Date.now()): string {
-  if (keep) return "Kept on this computer";
-  if (!doc.expires_at) return "";
-  const ms = new Date(doc.expires_at).getTime() - now;
-  if (Number.isNaN(ms)) return "";
-  const days = Math.ceil(ms / 86_400_000);
-  if (days <= 0) return "Removed soon";
-  return `Removed in ${days} day${days === 1 ? "" : "s"}`;
-}
-
-/** Settings → Storage: the audio kept on this computer, per book. Prepared
- * books are kept for good; audio made while listening expires. "Delete
- * audio" asks inline before it runs. */
+/** Settings → Storage: the audio kept on this computer, per book,
+ * until it is deleted here. "Delete audio" asks inline before it runs. */
 export function StorageAudioList() {
   const [data, setData] = useState<StorageAudio | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -108,7 +94,6 @@ export function StorageAudioList() {
   if (!data) return <p className="settings-loading">{loadError ?? "Loading…"}</p>;
 
   const docs = data.docs.filter((d) => d.audio_bytes > 0);
-  const keep = data.keep_synthesized_audio ?? false;
 
   return (
     <div className="storage-audio">
@@ -136,7 +121,7 @@ export function StorageAudioList() {
                 : `In the queue · ${pct}% prepared`
               : prepared
               ? "Prepared"
-              : ["Audio made while listening", expiryLabel(d, keep)].filter(Boolean).join(" · ");
+              : "Audio made while listening";
             return (
               <li key={d.doc_id} className="storage-audio-row" data-doc-id={d.doc_id}>
                 <div className="storage-audio-info">

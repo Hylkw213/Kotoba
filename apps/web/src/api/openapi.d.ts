@@ -363,8 +363,7 @@ export interface paths {
         post?: never;
         /**
          * Delete Doc Audio
-         * @description Same safety skips as the hourly cleanup, except the playing doc is
-         *     allowed once playback has stopped (409 while it is playing). An
+         * @description 409 while the doc is playing; allowed once playback has stopped. An
          *     exporting doc is also 409. A queued/downloaded doc is allowed: this is
          *     the user removing a download, so it is dequeued and its audio mode
          *     drops to 'save' first (else the scheduler would re-synthesize it at
@@ -901,9 +900,7 @@ export interface paths {
          * @description Asks for the WHOLE book to be synthesized in the background (the
          *     phone's "download while it is still busy"): appends the document to the
          *     generation queue (idempotent -- a book already queued keeps its place)
-         *     unless every chunk already has audio. A queued document is never swept
-         *     by the audio-retention cleanup, and this also restarts that clock, so
-         *     audio the phone has not fetched yet survives until it has.
+         *     unless every chunk already has audio.
          *
          *     `added` says whether THIS call put the book in the queue (it was not
          *     there before). The phone remembers that and only undoes it (`DELETE`)
@@ -2811,11 +2808,6 @@ export interface components {
          */
         Settings: {
             /**
-             * Audio Retention Days
-             * @default 7
-             */
-            audio_retention_days: number;
-            /**
              * Auto Rewind
              * @default true
              */
@@ -2873,11 +2865,6 @@ export interface components {
             /** Favourite Voices */
             favourite_voices?: components["schemas"]["VoiceRef"][];
             /**
-             * Keep Synthesized Audio
-             * @default false
-             */
-            keep_synthesized_audio: boolean;
-            /**
              * Learn Pool Size
              * @default true
              */
@@ -2928,8 +2915,6 @@ export interface components {
         };
         /** SettingsUpdate */
         SettingsUpdate: {
-            /** Audio Retention Days */
-            audio_retention_days?: number | null;
             /** Auto Rewind */
             auto_rewind?: boolean | null;
             /** Default Engine Id */
@@ -2954,8 +2939,6 @@ export interface components {
             downloads_paused?: boolean | null;
             /** Favourite Voices */
             favourite_voices?: components["schemas"]["VoiceRef"][] | null;
-            /** Keep Synthesized Audio */
-            keep_synthesized_audio?: boolean | null;
             /** Learn Pool Size */
             learn_pool_size?: boolean | null;
             /** Library Folder Path */

@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 import aiosqlite
 import httpx
 
-from app.services import audio_retention, audio_store, chunk_store, timings
+from app.services import audio_store, chunk_store, timings
 from app.services import scheduler as tunables  # tunables are read at call time
 from app.services.engines import EngineBadResponseError, EngineUnreachableError
 
@@ -357,7 +357,6 @@ class JobRunner:
                 duration_s=duration_s, timing_source=timing_source_out, path=str(opath),
             )
             s._ready_cache.add((doc_id, chunk_id, engine_id, voice_id, speed))
-            await audio_retention.touch(s.db, doc_id)
             # A chunk that landed starts any future failure's re-arm round
             # count fresh.
             rearm_key = (doc_id, chunk_id, engine_id, voice_id, speed)

@@ -1,5 +1,12 @@
 # Audio retention + Downloads tab — plan (2026-11-12)
 
+> **Changed on 2026-12-20:** audio is no longer removed after some days
+> without use. `keep_synthesized_audio`, `audio_retention_days`, the "last
+> used" tracking and the cleanup of unused audio below are gone: audio stays
+> until it is deleted. The export delivery rule always applies, and the
+> storage endpoints no longer report the settings, `last_used_at` or
+> `expires_at`.
+
 User decision: synthesized audio should **not** pile up on this PC unless the
 user says so. One global switch, auto-cleanup of unused audio after N days,
 exports deleted from the PC once the phone has them, and a **Downloads** tab

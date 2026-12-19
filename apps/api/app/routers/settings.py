@@ -47,8 +47,6 @@ def _row_to_settings(row: aiosqlite.Row) -> Settings:
         library_folder_path=row["library_folder_path"],
         default_ephemeral=bool(row["default_ephemeral"]),
         skip_credits=bool(row["skip_credits"]),
-        keep_synthesized_audio=bool(row["keep_synthesized_audio"]),
-        audio_retention_days=row["audio_retention_days"],
         start_at_body=bool(row["start_at_body"]),
         auto_rewind=bool(row["auto_rewind"]),
         skip_back_s=row["skip_back_s"],
@@ -170,8 +168,6 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         "vram_reserve_mb",
         "default_ephemeral",
         "skip_credits",
-        "keep_synthesized_audio",
-        "audio_retention_days",
         "start_at_body",
         "auto_rewind",
         "skip_back_s",
@@ -236,10 +232,6 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
     # narrowing the reserve to force pressure) doesn't have to wait one out.
     if update.vram_reserve_mb is not None:
         engines_mgr.set_vram_reserve_mb(update.vram_reserve_mb)
-
-    # Retention changes shift every Downloads row's expiry: tell clients.
-    if update.keep_synthesized_audio is not None or update.audio_retention_days is not None:
-        await request.app.state.bus.publish(GLOBAL_TOPIC, "storage.changed", {"reason": "settings"})
 
     # Every Document's effective start changes: the scheduler re-ranks from
     # the new start and clients refetch their documents.

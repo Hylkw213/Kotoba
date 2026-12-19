@@ -76,7 +76,7 @@ CREATE TABLE IF NOT EXISTS documents (
     --   'stream' = listen only: <= LOOKAHEAD_BUFFER_S ahead of the playhead,
     --              audio deleted once another book becomes the playing one
     --              (and at startup);
-    --   'save'   = same 15-min lookahead, audio kept (normal retention);
+    --   'save'   = same 15-min lookahead, audio kept;
     --   'full'   = in the generation queue, whole book.
     -- 'full' is kept in step with `background_synthesis` / `queue_position`
     -- by app/services/generation.py (enqueue sets it, an explicit dequeue
@@ -161,12 +161,6 @@ CREATE TABLE IF NOT EXISTS documents (
     -- app/db.py's SCHEMA_VERSION 15 migration.
     extract_stage TEXT,
     extract_pct REAL,
-    -- Last time this document's chunk audio was served, synthesized into or
-    -- exported (UTC isoformat, bumped at most once a minute) -- the clock
-    -- for app/services/audio_retention.py's auto-cleanup. NULL = no audio
-    -- (or not yet backfilled at startup). See db.py's SCHEMA_VERSION 19
-    -- migration and docs/audio-retention-plan.md.
-    audio_last_used_at TEXT,
     -- Bibliographic metadata read from the source file (textpipe.metadata):
     -- author(s) joined with ", ", series name and index within it. The
     -- *_override columns hold the user's manual edits ("Edit details"); a
@@ -287,12 +281,6 @@ CREATE TABLE IF NOT EXISTS settings (
     -- skipped by playback, synthesis and export. See db.py's SCHEMA_VERSION 18
     -- migration.
     skip_credits INTEGER NOT NULL DEFAULT 1,
-    -- GLOBAL audio retention (see app/services/audio_retention.py): 1 = never
-    -- auto-delete synthesized audio / delivered exports. Otherwise chunk
-    -- audio unused for `audio_retention_days` days is removed. See db.py's
-    -- SCHEMA_VERSION 19 migration.
-    keep_synthesized_audio INTEGER NOT NULL DEFAULT 0,
-    audio_retention_days INTEGER NOT NULL DEFAULT 7,
     -- GLOBAL: 1 = books start at their first chapter (documents.body_start_*).
     start_at_body INTEGER NOT NULL DEFAULT 1,
     -- GLOBAL: 1 = playback resumes a few seconds back (apps' auto-rewind).
