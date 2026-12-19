@@ -58,7 +58,7 @@ def default_voices_dir() -> Path:
 
 def _atomic_write_text(path: Path, text: str) -> None:
     tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
-    tmp.write_text(text)
+    tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, path)
 
 
@@ -129,7 +129,7 @@ class VoiceStore:
         if not path.exists():
             return []
         try:
-            data = json.loads(path.read_text())
+            data = json.loads(path.read_text(encoding="utf-8"))
             return data if isinstance(data, list) else []
         except (OSError, ValueError):
             logger.warning("unreadable %s; treating as empty", path)

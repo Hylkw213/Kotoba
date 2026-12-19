@@ -208,7 +208,7 @@ def unavailable_reason(cfg: EngineConfig) -> str | None:
 
 
 def _catalog(path: Path) -> list[EngineConfig]:
-    data = yaml.safe_load(path.read_text())
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
     return [EngineConfig(**e) for e in data.get("engines", [])]
 
 
