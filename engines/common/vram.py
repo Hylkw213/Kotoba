@@ -12,11 +12,15 @@ did, kept adding one that didn't fit, and counted the rest as other apps.
 So: the kernel's own per-process accounting when it has one (DRM fdinfo,
 `drm-memory-vram`, amdgpu and others on Linux), which includes everything;
 otherwise `torch.cuda.memory_reserved()`, which at least counts the cache.
+
+Nothing here imports torch: a process that hasn't (Kokoro on ONNX Runtime)
+holds no VRAM through it, and importing it costs hundreds of MB of memory.
 """
 
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 _UNITS = {"": 1, "B": 1, "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3}
@@ -56,8 +60,7 @@ def fdinfo_vram_bytes(proc: Path = Path("/proc/self")) -> int | None:
 def vram_used_mb() -> float | None:
     """This process's VRAM in MB, or None on CPU / when unknown."""
     try:
-        import torch
-
+        torch = sys.modules["torch"]
         if not torch.cuda.is_available():
             return None
     except Exception:  # noqa: BLE001
@@ -85,8 +88,7 @@ def release_cached_over(limit_mb: float = BUSY_CACHE_LIMIT_MB) -> bool:
     but unused memory. Call it where no synthesis can run concurrently
     (under the synth lock). Returns whether it released."""
     try:
-        import torch
-
+        torch = sys.modules["torch"]
         if not torch.cuda.is_available():
             return False
         cached = torch.cuda.memory_reserved() - torch.cuda.memory_allocated()
@@ -103,8 +105,7 @@ def release_cached() -> None:
     idle engine holds what its model needs rather than its biggest chunk's
     peak (one engine had grown to 4.7 GB this way)."""
     try:
-        import torch
-
+        torch = sys.modules["torch"]
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
     except Exception:  # noqa: BLE001

@@ -44,7 +44,7 @@ share one runtime.
 | Component | License | Notes |
 |---|---|---|
 | [Python](https://www.python.org/) 3.12 ([python-build-standalone](https://github.com/astral-sh/python-build-standalone)) | PSF-2.0 | The build statically includes further libraries (OpenSSL, SQLite, zlib, ...) under their own licenses, listed in the build's own license file. |
-| [Kokoro](https://github.com/hexgrad/kokoro) (`kokoro` 0.9.4) | Apache-2.0 | The TTS inference code. |
+| [Kokoro](https://github.com/hexgrad/kokoro) (`kokoro` 0.9.4) | Apache-2.0 | The TTS inference code. `engines/kokoro/frontend.py` is adapted from its `pipeline.py` (changes listed in the file). |
 | [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) model weights and voices | Apache-2.0 | Downloaded from Hugging Face on first use into the models folder. |
 | [misaki](https://github.com/hexgrad/misaki) (`misaki` 0.9.4, without its `[en]` extra) | Apache-2.0 | Kokoro's grapheme-to-phoneme frontend. Its dependency `addict` is MIT. |
 | [spaCy](https://spacy.io/) | MIT | Used by misaki for English tokenization, with its own dependencies (thinc, blis, srsly, catalogue, confection, weasel, typer, ...: MIT / BSD). |
