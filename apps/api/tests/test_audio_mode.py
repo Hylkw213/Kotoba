@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 
 import aiosqlite
@@ -10,8 +11,9 @@ import pytest
 
 from app.config import get_docs_dir
 from app.db import SCHEMA_PATH, SCHEMA_VERSION, open_db
+from app.services import audio_store
 from tests.test_audio_retention import _make_audio
-from tests.test_export import _insert_doc, _write_doc_files
+from tests.test_export import CHUNKS, _insert_doc, _write_doc_files
 
 
 async def _doc(client, doc_id: str, mode: str = "save") -> None:
@@ -185,12 +187,10 @@ async def _downloaded(client, doc_id: str, voice: str = "af_heart") -> None:
         (voice, doc_id),
     )
     await _ready_rows(client, doc_id, voice)
-    _make_audio(doc_id, voice=voice)
+    _make_all_audio(doc_id, voice)
 
 
 async def _ready_rows(client, doc_id: str, voice: str) -> None:
-    from tests.test_export import CHUNKS
-
     db = client.app.state.db
     for c in CHUNKS:
         await db.execute(
@@ -199,6 +199,18 @@ async def _ready_rows(client, doc_id: str, voice: str) -> None:
             (doc_id, c["id"], voice),
         )
     await db.commit()
+
+
+def _make_all_audio(doc_id: str, voice: str) -> None:
+    """Audio for every chunk that the app accepts as current. The scheduler
+    runs during these tests: a part with a `ready` row but no valid audio
+    (`_make_audio`) is one it may start making again at any moment, and then
+    the book isn't complete."""
+    d = audio_store.chunk_audio_dir(doc_id, "kokoro", voice, 1.0)
+    d.mkdir(parents=True, exist_ok=True)
+    for c in CHUNKS:
+        (d / f"{c['id']}.opus").write_bytes(b"x" * 100)
+        (d / f"{c['id']}.json").write_text(json.dumps({"chunk_id": c["id"], "text_hash": c["text_hash"]}))
 
 
 def _voices_on_disk(doc_id: str) -> set[str]:
@@ -254,7 +266,7 @@ async def test_downloading_a_book_already_fully_made_finishes_at_once(client):
         "UPDATE documents SET engine_id = 'kokoro', voice_id = 'af_heart' WHERE id = 'd1'"
     )
     await _ready_rows(client, "d1", "af_heart")
-    _make_audio("d1")
+    _make_all_audio("d1", "af_heart")
     r = await client.post("/api/docs/d1/audio-mode", json={"mode": "full"})
     assert r.status_code == 200
     row = await _row(client, "d1")
