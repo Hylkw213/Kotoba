@@ -315,6 +315,7 @@ def _docx() -> bytes:
         ("report.docx", DOCX_TYPE, _docx(), "docx", "source.docx"),
         ("download", DOCX_TYPE, _docx(), "docx", "source.docx"),
     ],
+    ids=["txt", "markdown", "md", "docx", "docx-by-type"],  # a zip has the time in it
 )
 async def test_upload_text_and_word(client, fake_extraction, filename, content_type, data, fmt, stored):
     r = await client.post("/api/docs", files={"file": (filename, data, content_type)})
