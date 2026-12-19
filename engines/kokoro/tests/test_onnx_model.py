@@ -1,4 +1,4 @@
-"""The ONNX runtime option (`KOKORO_RUNTIME=onnx`, onnx_model.py): provider
+"""The ONNX runtime option (onnx_model.py, the default on a CPU): provider
 choice, durations, input ids, threads, and the engine's dispatch to it.
 No onnxruntime or model needed; run like the other engine tests:
 
@@ -18,9 +18,14 @@ from kokoro import onnx_model as om
 
 
 def test_runtime_from_env():
-    assert om.runtime_from_env({}) == "torch"
-    assert om.runtime_from_env({"KOKORO_RUNTIME": "ONNX "}) == "onnx"
-    assert om.runtime_from_env({"KOKORO_RUNTIME": "tensorrt"}) == "torch"
+    # ONNX on a CPU, PyTorch on a GPU ("cuda", also ENGINE_DEVICE's default)
+    assert om.runtime_from_env({"ENGINE_DEVICE": "cpu"}) == ("onnx", False)
+    assert om.runtime_from_env({"ENGINE_DEVICE": "cuda"}) == ("torch", False)
+    assert om.runtime_from_env({}) == ("torch", False)
+    # ... unless asked otherwise
+    assert om.runtime_from_env({"KOKORO_RUNTIME": "ONNX "}) == ("onnx", True)
+    assert om.runtime_from_env({"KOKORO_RUNTIME": "torch", "ENGINE_DEVICE": "cpu"}) == ("torch", True)
+    assert om.runtime_from_env({"KOKORO_RUNTIME": "tensorrt", "ENGINE_DEVICE": "cpu"}) == ("onnx", False)
 
 
 def test_variant_file():
@@ -47,7 +52,7 @@ def test_choose_providers_keeps_order_drops_missing_and_ends_on_cpu():
 
 def test_device_label():
     assert om.device_label(["VitisAIExecutionProvider", "CPUExecutionProvider"]) == "onnx:npu-amd"
-    assert om.device_label(["CPUExecutionProvider"]) == "onnx:cpu"
+    assert om.device_label(["CPUExecutionProvider"]) == "cpu"  # what the api looks for
     assert om.device_label(["SomeNewExecutionProvider"]) == "onnx:SomeNewExecutionProvider"
 
 
@@ -105,3 +110,97 @@ def test_backend_infers_through_onnx_when_loaded(monkeypatch):
     assert seen["speed"] == 1.2
     b.unload()
     assert b._onnx is None
+
+
+def _failing_onnx(monkeypatch, *, torch_ready: bool, **env):
+    """A backend whose ONNX model can't be downloaded."""
+    from kokoro import engine as eng
+
+    monkeypatch.delenv("KOKORO_RUNTIME", raising=False)
+    monkeypatch.setenv("ENGINE_DEVICE", "cpu")
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    tries = []
+
+    def no_network(env, progress_cb):
+        tries.append(1)
+        raise OSError("offline")
+
+    class FakeModel:
+        def modules(self):
+            return []
+
+    fake_torch = type(sys)("torch")
+    fake_torch.nn = type("nn", (), {"LSTM": type("LSTM", (), {})})
+    fake_torch.cuda = type("cuda", (), {"is_available": staticmethod(lambda: False)})
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setattr(eng, "_load_onnx", no_network)
+    monkeypatch.setattr(eng, "_torch_model_ready", lambda: torch_ready)
+    monkeypatch.setattr(eng, "_load_model", lambda device: FakeModel())
+    monkeypatch.setattr(eng.Backend, "_load_frontend_and_voice", lambda self, cb: None)
+    return eng.Backend(), tries
+
+
+def test_without_the_onnx_model_an_older_install_keeps_speaking(monkeypatch):
+    b, tries = _failing_onnx(monkeypatch, torch_ready=True)
+    b.load(lambda *a: None)
+    assert b._kmodel is not None and b._onnx is None
+    assert b.device == "cpu"
+    # Not tried again at every load (the engine unloads when idle).
+    b.unload()
+    b.load(lambda *a: None)
+    assert len(tries) == 1
+
+
+def test_without_any_model_loading_says_why(monkeypatch):
+    b, _ = _failing_onnx(monkeypatch, torch_ready=False)
+    with pytest.raises(OSError, match="offline"):
+        b.load(lambda *a: None)
+
+
+def test_an_onnx_runtime_that_was_asked_for_is_not_replaced(monkeypatch):
+    b, _ = _failing_onnx(monkeypatch, torch_ready=True, KOKORO_RUNTIME="onnx")
+    with pytest.raises(OSError, match="offline"):
+        b.load(lambda *a: None)
+
+
+def test_the_api_knows_the_same_models():
+    """`engines.yaml` names what Settings counts as Kokoro's disk use."""
+    from kokoro import engine as eng
+
+    root = os.path.join(os.path.dirname(__file__), "..", "..", "..")
+    with open(os.path.join(root, "apps", "api", "app", "engines.yaml")) as f:
+        catalog = f.read()
+    for repo, revision in ((eng.REPO_ID, eng.REVISION), (om.ONNX_REPO_ID, om.ONNX_REVISION)):
+        assert f"{{repo: {repo}, revision: {revision}}}" in catalog
+
+
+def test_run_matches_torchs_loudness_and_gives_memory_back(monkeypatch):
+    class Options:
+        def __init__(self):
+            self.entries = {}
+
+        def add_run_config_entry(self, key, value):
+            self.entries[key] = value
+
+    class Session:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def get_providers(self):
+            return ["CPUExecutionProvider"]
+
+        def run(self, outputs, inputs, options):
+            assert options.entries == {"memory.enable_memory_arena_shrinkage": "cpu:0"}
+            assert inputs["input_ids"].tolist() == [[0, 5, 0]]
+            return np.array([[1.44, -0.72]], np.float32), np.array([[1.0, 2.0, 1.0]], np.float32)
+
+    ort = type(sys)("onnxruntime")
+    ort.SessionOptions, ort.RunOptions, ort.InferenceSession = Options, Options, Session
+    ort.GraphOptimizationLevel = type("G", (), {"ORT_ENABLE_ALL": 99})
+    ort.get_available_providers = lambda: ["CPUExecutionProvider"]
+    monkeypatch.setitem(sys.modules, "onnxruntime", ort)
+    out = om.OnnxKokoro("m.onnx", {"a": 5}, 512).run("a", np.zeros((1, 256)), 1.0)
+    assert out.audio.dtype == np.float32
+    assert out.audio.tolist() == pytest.approx([1.0, -0.5])
+    assert out.pred_dur.tolist() == [1, 2, 1]

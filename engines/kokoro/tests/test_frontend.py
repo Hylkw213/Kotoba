@@ -77,7 +77,7 @@ def test_onnx_path_imports_neither_torch_nor_the_kokoro_package(monkeypatch):
     from kokoro import engine as eng
 
     class FakeOnnx:
-        device = "onnx:cpu"
+        device = "cpu"
 
         def run(self, phonemes, ref_s, speed):
             n = len(phonemes) + 2

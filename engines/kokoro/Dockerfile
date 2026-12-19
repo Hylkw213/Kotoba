@@ -12,10 +12,11 @@ FROM audiobook-engine-base
 # declares `misaki[en]`, so it goes in with --no-deps and its remaining
 # deps are listed here (torch comes from engines/base), plus attrs: kokoro's
 # custom_stft.py does `from attr import attr` without declaring it (misaki[en]
-# used to bring attrs in by accident).
+# used to bring attrs in by accident). onnxruntime runs the model on a CPU
+# (ADR 41); torch does on a GPU.
 RUN pip install --no-cache-dir \
         "misaki==0.9.4" num2words spacy \
-        huggingface-hub loguru numpy transformers attrs \
+        huggingface-hub loguru numpy transformers attrs onnxruntime \
         soundfile fastapi "uvicorn[standard]" python-multipart \
     && pip install --no-cache-dir --no-deps kokoro==0.9.4 \
     && python -c "import importlib.util as u, sys; bad = [m for m in ('phonemizer', 'espeakng_loader') if u.find_spec(m)]; sys.exit(f'GPL in-process espeak present: {bad}' if bad else 0)" \
