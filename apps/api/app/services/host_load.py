@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -135,3 +136,28 @@ class HostLoad:
         gpu_share = sum(per_pid.values())
         top = top_gpu if top_gpu is not None and per_pid[top_gpu] >= 0.01 else top_cpu
         return Load(cpu_cores=sum(cpu_d.values()), gpu_share=gpu_share, top=names.get(top) if top else None)
+
+
+def available_memory(meminfo: str = "/proc/meminfo") -> int | None:
+    """Bytes programs can still use without swapping; None when unknown.
+    Unlike the rest of this module, also on Windows."""
+    if sys.platform == "win32":
+        import ctypes
+
+        class MemoryStatusEx(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong)] + [
+                (name, ctypes.c_ulonglong) for name in (
+                    "ullTotalPhys", "ullAvailPhys", "ullTotalPageFile", "ullAvailPageFile",
+                    "ullTotalVirtual", "ullAvailVirtual", "ullAvailExtendedVirtual",
+                )
+            ]
+
+        status = MemoryStatusEx(dwLength=ctypes.sizeof(MemoryStatusEx))
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return None
+        return int(status.ullAvailPhys)
+    try:
+        m = re.search(r"^MemAvailable:\s*(\d+) kB", Path(meminfo).read_text(), re.M)
+    except OSError:
+        return None
+    return int(m[1]) * 1024 if m else None
