@@ -15,6 +15,8 @@ version is also its GitHub release notes (`scripts/release.sh`).
   from the queue, re-extracting their text and deleting them. Collections can be made, renamed and removed
   from the phone, there is a **Prepared** shelf, and the cards say when a book
   is up next or being prepared. The player's ⋮ menu has Mark as finished too.
+- **Playback no longer stops** when you switch to another book right after
+  changing the speed or another setting of the first one (#57).
 
 ## 0.2.0 (2026-12-15)
 

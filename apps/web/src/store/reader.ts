@@ -514,7 +514,8 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     if (!id) return;
     const doc = await api.updateDocumentSettings(id, update);
     set((s) => ({
-      currentDoc: doc,
+      // The user may have switched books while we awaited.
+      currentDoc: s.currentDocId === id ? doc : s.currentDoc,
       documents: s.documents.map((d) => (d.id === id ? doc : d)),
     }));
   },

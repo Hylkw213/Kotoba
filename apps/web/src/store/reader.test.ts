@@ -151,6 +151,24 @@ describe("updateSettings (skip toggles)", () => {
     expect(useReaderStore.getState().currentDoc?.skip_footnotes).toBe(false);
   });
 
+  it("a reply that lands after switching books updates its library entry, not the open book", async () => {
+    const other = { ...baseDoc, id: "doc-b", title: "Other book" };
+    let reply!: (r: Response) => void;
+    globalThis.fetch = vi.fn(
+      () => new Promise<Response>((resolve) => (reply = resolve)),
+    ) as unknown as typeof fetch;
+    useReaderStore.setState({ documents: [baseDoc, other] });
+
+    const pending = useReaderStore.getState().updateSettings({ speed: 1.5 });
+    useReaderStore.setState({ currentDocId: other.id, currentDoc: other });
+    reply(new Response(JSON.stringify({ ...baseDoc, speed: 1.5 }), { status: 200 }));
+    await pending;
+
+    const s = useReaderStore.getState();
+    expect(s.currentDoc).toEqual(other);
+    expect(s.documents.find((d) => d.id === baseDoc.id)?.speed).toBe(1.5);
+  });
+
   it("does nothing when there's no open document", async () => {
     resetStore();
     const fetchMock = vi.fn();
