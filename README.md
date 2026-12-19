@@ -1,17 +1,21 @@
-# Kotoba
+# Kotoba: listen to your books and papers, offline
 
 [![CI](https://github.com/Hylkw213/Kotoba/actions/workflows/ci.yml/badge.svg)](https://github.com/Hylkw213/Kotoba/actions/workflows/ci.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/Hylkw213/Kotoba)](https://github.com/Hylkw213/Kotoba/releases)
 
-Kotoba is a fully local EPUB and PDF reader that reads your books aloud,
-for Linux (and, CPU only, Windows). Open a
-PDF or EPUB, and it extracts clean text, splits it into segments,
-synthesizes them with a locally running TTS model, and plays them back with
-the spoken text highlighted as it plays. Audio starts streaming as soon as
-the first segments are ready, and whole documents can be exported as
-M4B or MP3 audio. There are no cloud calls at inference time:
-everything runs on your own machine, on its GPU when it has an AMD one.
+Kotoba is a free, open-source desktop app that reads your EPUBs and PDFs
+aloud, for Linux (and, CPU only, Windows). Open a novel, a report or a
+scientific paper and press play: a text-to-speech (TTS) model running on your
+own computer reads it to you, with the spoken text highlighted as it plays.
+You can also turn a whole book into an audiobook: M4B with chapters, or MP3.
+
+It's a local alternative to cloud readers like Speechify: no account, no
+subscription, and your books never leave your own devices. It runs on the
+CPU, or on an AMD GPU when you have a supported one.
+
+**[Download for Linux or Windows](https://github.com/Hylkw213/Kotoba/releases/latest)**
+· [Install steps](#install) · [User guide](docs/user-guide.md)
 
 ![Opening a book from the library and pressing play: the sentence being read is highlighted and the spoken word underlined as it reads](docs/images/demo.gif)
 
@@ -48,11 +52,13 @@ everything runs on your own machine, on its GPU when it has an AMD one.
 - **OCR for scanned PDFs** (Tesseract).
 - **Read-along highlighting**: the current sentence is highlighted while it
   is spoken, using word-level timings from the engine.
-- **Streaming playback**: audio plays while the rest is still being
-  generated. Speed control, keyboard shortcuts, and OS media keys / MPRIS.
+- **Streaming playback**: audio starts with the first segments and plays
+  while the rest is still being generated. Speed control, keyboard shortcuts,
+  and OS media keys / MPRIS.
 - **Per-document skip toggles** for captions, footnotes, tables and front
   matter, plus built-in proper-name pronunciation fixes.
-- **Export** a whole book as M4B (with chapters) or MP3.
+- **EPUB or PDF to audiobook**: export a whole book as M4B (with chapters)
+  or MP3.
 - **Library folder**: point Kotoba at a folder of PDFs, EPUBs and MOBIs and
   it imports them.
 - **Four voice models**: Kokoro by default; turn on Kitten TTS, Zonos 3
