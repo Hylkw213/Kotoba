@@ -5,6 +5,12 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **Less memory for the voice on computers without a supported GPU**: Kokoro
+  now runs on ONNX Runtime there instead of PyTorch. The speech engine uses
+  about 0.7 GB instead of 1.9 GB and is a little faster. Voices and word
+  highlighting are the same, and audio you already have is kept. The first
+  playback after the update downloads the voice model once more (325 MB);
+  without internet, Kotoba keeps using the old one until it can. (#108)
 - **Text, Markdown and Word files**: `.txt`, `.md` and `.docx` can be dropped on
   the window, opened from the file manager or put in the library folder.
   Headings become chapters; a text file's cut-off lines become paragraphs again;

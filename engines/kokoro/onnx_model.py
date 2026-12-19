@@ -1,4 +1,5 @@
-"""Kokoro on ONNX Runtime instead of PyTorch (`KOKORO_RUNTIME=onnx`).
+"""Kokoro on ONNX Runtime instead of PyTorch: the default on a CPU
+(`ENGINE_DEVICE=cpu`), see ADR 41. GPUs use PyTorch.
 
 The same Kokoro-82M v1.0 weights, exported to ONNX by onnx-community with a
 second output, `durations` (per-phoneme frame counts, before rounding), so
@@ -9,12 +10,14 @@ against the torch model on CPU (2026-12-06, an English paragraph, voice
 af_heart): identical rounded durations, log-spectrogram correlation 0.993
 (the generator injects random noise, so 1.0 isn't expected), same speed.
 
-Why: ONNX Runtime is the way onto accelerators torch doesn't drive -- NPUs
+Why: the same speech without PyTorch, which is most of the CPU install and
+of the engine's memory. It is also the way onto accelerators torch doesn't
+drive -- NPUs
 (AMD Ryzen AI via the VitisAI execution provider, Intel Core Ultra via
 OpenVINO), DirectML on Windows -- chosen with `KOKORO_ONNX_PROVIDERS`. None
 of those is tested yet (no such hardware here); the CPU provider is.
 
-    KOKORO_RUNTIME=onnx                 use this instead of torch
+    KOKORO_RUNTIME=onnx|torch           use this, or torch, whatever the device
     KOKORO_ONNX_MODEL=fp32              which export: fp32 | fp16 | quantized | uint8
     KOKORO_ONNX_PROVIDERS=A,B           execution providers to try, in order;
                                         CPUExecutionProvider is always last
@@ -50,6 +53,10 @@ ONNX_VARIANTS = {
     "quantized": "onnx/model_quantized.onnx",
     "uint8": "onnx/model_uint8.onnx",
 }
+# The export speaks 1.44 times (3.2 dB) louder than the torch model: the same
+# in every voice, and within 0.1 dB over a whole chapter (2026-12-19). Loud
+# enough to clip, and to hear the change in a book that has audio from both.
+OUTPUT_GAIN = 1 / 1.44
 CPU_PROVIDER = "CPUExecutionProvider"
 # Short names for the device string /health reports.
 _PROVIDER_LABELS = {
@@ -64,13 +71,16 @@ _PROVIDER_LABELS = {
 }
 
 
-def runtime_from_env(env) -> str:
-    """'onnx' or 'torch' (the default, and anything unrecognized)."""
-    value = (env.get("KOKORO_RUNTIME") or "torch").strip().lower()
-    if value not in ("torch", "onnx"):
-        logger.warning("KOKORO_RUNTIME=%r isn't torch or onnx; using torch", value)
-        return "torch"
-    return value
+def runtime_from_env(env) -> tuple[str, bool]:
+    """('onnx' or 'torch', was it asked for?). Not asked for, or not
+    recognized: ONNX on a CPU, PyTorch on a GPU."""
+    default = "onnx" if (env.get("ENGINE_DEVICE") or "cuda").strip().lower() == "cpu" else "torch"
+    value = (env.get("KOKORO_RUNTIME") or "").strip().lower()
+    if value in ("torch", "onnx"):
+        return value, True
+    if value:
+        logger.warning("KOKORO_RUNTIME=%r isn't torch or onnx; using %s", value, default)
+    return default, False
 
 
 def variant_file(env) -> str:
@@ -99,8 +109,12 @@ def choose_providers(requested: str | None, available: list[str]) -> list[str]:
 
 
 def device_label(providers_in_use: list[str]) -> str:
-    """What /health says the engine runs on: the first (preferred) provider."""
+    """What /health says the engine runs on: the first (preferred) provider.
+    The CPU is plain "cpu", as with torch: the api goes by that name to keep
+    such an engine out of the video memory budget."""
     first = providers_in_use[0] if providers_in_use else CPU_PROVIDER
+    if first == CPU_PROVIDER:
+        return "cpu"
     return f"onnx:{_PROVIDER_LABELS.get(first, first)}"
 
 
@@ -159,6 +173,11 @@ class OnnxKokoro:
             opts.intra_op_num_threads = threads
         self.session = ort.InferenceSession(model_path, opts, providers=chosen)
         self.providers = self.session.get_providers()
+        # ONNX Runtime keeps the memory of its biggest run so far, and every
+        # chunk has another size: 1 GB and growing. Handing it back after each
+        # run holds the engine at about 600 MB, at the same speed.
+        self._run_options = ort.RunOptions()
+        self._run_options.add_run_config_entry("memory.enable_memory_arena_shrinkage", "cpu:0")
         logger.info("Kokoro ONNX session on %s (%s)", ", ".join(self.providers), model_path)
 
     @property
@@ -173,5 +192,6 @@ class OnnxKokoro:
                 "style": np.asarray(ref_s, dtype=np.float32).reshape(1, -1),
                 "speed": np.array([speed], dtype=np.float32),
             },
+            self._run_options,
         )
-        return OnnxOutput(audio=np.asarray(waveform, dtype=np.float32).reshape(-1), pred_dur=round_durations(durations))
+        return OnnxOutput(audio=np.asarray(waveform, dtype=np.float32).reshape(-1) * np.float32(OUTPUT_GAIN), pred_dur=round_durations(durations))

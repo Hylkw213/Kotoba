@@ -35,9 +35,9 @@ exactly are looked up in the vendored CMU Pronouncing Dictionary first
 (fixes "Abbas" -> "Abba's"); see `names.py`. Only phonemes change, so word
 timings are unaffected.
 
-Model runtime: PyTorch (`KModel`) by default; `KOKORO_RUNTIME=onnx` runs
-the same weights on ONNX Runtime instead (`onnx_model.py`: the route to
-NPUs and other accelerators torch can't use). G2P, voice packs (numpy
+Model runtime: PyTorch (`KModel`) on a GPU, ONNX Runtime with the same
+weights on a CPU (`onnx_model.py`, ADR 41); `KOKORO_RUNTIME=torch|onnx`
+overrides that. G2P, voice packs (numpy
 arrays) and word timings are shared; only the forward pass differs
 (`_infer`). With ONNX nothing here imports torch or the `kokoro` package,
 so neither has to be installed.
@@ -46,6 +46,7 @@ so neither has to be installed.
 from __future__ import annotations
 
 import gc
+import importlib.util
 import json
 import logging
 import os
@@ -62,6 +63,7 @@ from common.backend import (
     SynthResult,
     UnknownVoiceError,
 )
+from common.hf_download import snapshot
 from common.schemas import BlendComponent, InfoResponse, Voice, WordTiming
 from common.vram import release_cached
 
@@ -114,19 +116,30 @@ def _load_model(device: str):
     return KModel(repo_id=REPO_ID, config=config, model=weights).to(device).eval()
 
 
-def _load_onnx(env) -> OnnxKokoro:
+def _load_onnx(env, progress_cb: ProgressCallback) -> OnnxKokoro:
     """The ONNX export at ONNX_REVISION, with the vocab and context length
     from the same config.json the torch model uses."""
     from huggingface_hub import hf_hub_download
 
     config = json.loads(Path(hf_hub_download(repo_id=REPO_ID, filename="config.json", revision=REVISION)).read_text())
-    model = hf_hub_download(repo_id=ONNX_REPO_ID, filename=variant_file(env), revision=ONNX_REVISION)
+    variant = variant_file(env)
+    folder = snapshot(ONNX_REPO_ID, ONNX_REVISION, [variant], progress_cb, end=70.0)
     return OnnxKokoro(
-        model,
+        str(Path(folder) / variant),
         vocab=config["vocab"],
         context_length=config["plbert"]["max_position_embeddings"],
         providers=env.get("KOKORO_ONNX_PROVIDERS"),
         threads=thread_count(env),
+    )
+
+
+def _torch_model_ready() -> bool:
+    """Is the PyTorch model downloaded, and PyTorch there to run it? (An
+    install from before ONNX Runtime was the default on a CPU.)"""
+    from huggingface_hub import try_to_load_from_cache
+
+    return all(importlib.util.find_spec(m) for m in ("torch", "kokoro")) and all(
+        isinstance(try_to_load_from_cache(REPO_ID, f, revision=REVISION), str) for f in ("config.json", MODEL_FILE)
     )
 
 
@@ -281,9 +294,9 @@ class Backend(EngineBackend):
         requested = os.environ.get("ENGINE_DEVICE", "cuda")
         self._requested_device = requested
         self.device = "cpu"  # refined once torch is imported in load()
-        # "torch" or "onnx" (KOKORO_RUNTIME); with onnx, `self._onnx` runs
-        # the model instead of `self._kmodel`.
-        self._runtime = runtime_from_env(os.environ)
+        # "torch" or "onnx"; with onnx, `self._onnx` runs the model instead
+        # of `self._kmodel`.
+        self._runtime, self._runtime_forced = runtime_from_env(os.environ)
         self._onnx: OnnxKokoro | None = None
 
     def info(self) -> InfoResponse:
@@ -328,8 +341,18 @@ class Backend(EngineBackend):
 
     def load(self, progress_cb: ProgressCallback) -> None:
         if self._runtime == "onnx":
-            self._load_onnx_runtime(progress_cb)
-            return
+            try:
+                self._load_onnx_model(progress_cb)
+            except Exception:
+                # Updated while offline, say: keep speaking with the model
+                # that is already here. The next start tries ONNX again.
+                if self._runtime_forced or not _torch_model_ready():
+                    raise
+                logger.warning("couldn't load Kokoro's ONNX model; using PyTorch until the next start", exc_info=True)
+                self._runtime = "torch"
+            else:
+                self._load_frontend_and_voice(progress_cb)
+                return
         import torch
 
         progress_cb("downloading", 0)
@@ -359,11 +382,10 @@ class Backend(EngineBackend):
         self._kmodel = model
         self._load_frontend_and_voice(progress_cb)
 
-    def _load_onnx_runtime(self, progress_cb: ProgressCallback) -> None:
+    def _load_onnx_model(self, progress_cb: ProgressCallback) -> None:
         progress_cb("downloading", 0)
-        self._onnx = _load_onnx(os.environ)
+        self._onnx = _load_onnx(os.environ, progress_cb)
         self.device = self._onnx.device
-        self._load_frontend_and_voice(progress_cb)
 
     def _load_frontend_and_voice(self, progress_cb: ProgressCallback) -> None:
         """What the warm-up synth in common/server.py needs besides the

@@ -114,7 +114,7 @@ if command -v curl >/dev/null 2>&1; then
     }
     probe "PyPI" https://pypi.org/simple/pip/
     probe "GitHub downloads" https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
-    if [ ! -d models/hf/hub/models--hexgrad--Kokoro-82M ]; then
+    if [ ! -d models/hf/hub/models--hexgrad--Kokoro-82M ] || [ ! -d models/hf/hub/models--onnx-community--Kokoro-82M-v1.0-ONNX-timestamped ]; then
         probe "Hugging Face (voice model download)" https://huggingface.co/hexgrad/Kokoro-82M/resolve/main/kokoro-v1_0.pth
     fi
 fi
