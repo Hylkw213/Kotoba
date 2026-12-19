@@ -12,8 +12,9 @@
 #
 # Like scripts/release-app.sh (the Linux packages) it first checks the
 # runtime lock files are current and publishable. CI runs it in
-# .github/workflows/package.yml (job `windows`). The installer is unsigned,
-# so SmartScreen asks users to "Run anyway".
+# .github/workflows/package.yml (job `windows`). The installer it makes is
+# unsigned; CI has a release's installer signed afterwards, once that is set
+# up (docs/windows-desktop-plan.md, "Code signing").
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
