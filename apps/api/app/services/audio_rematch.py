@@ -41,6 +41,7 @@ from app.services import audio_store, chunk_store
 _log = logging.getLogger(__name__)
 
 NEW_SUFFIX = ".tmp"  # what the extraction worker appends to both file names
+EARLY_SUFFIX = ".early"  # ... and to the first chapters of a book (early_text.py)
 _STAGING_PREFIX = ".moving-"
 
 _Sig = tuple[int, int, int]
@@ -204,7 +205,7 @@ def _apply(plan: _Plan) -> dict[str, _Pair]:
     return out
 
 
-def install(doc_dir: Path) -> Installed:
+def install(doc_dir: Path, suffix: str = NEW_SUFFIX) -> Installed:
     """Renames the worker's `text.json.tmp`/`chunks.json.tmp` into place
     (atomically, so a reader sees the old or the new file, never half of
     one) and gives every chunk whose text already had audio that audio, for
@@ -212,7 +213,7 @@ def install(doc_dir: Path) -> Installed:
 
     Raises only when the new files can't be put in place; audio that can't
     be moved is logged and left to be made again."""
-    new_chunks = doc_dir / f"chunks.json{NEW_SUFFIX}"
+    new_chunks = doc_dir / f"chunks.json{suffix}"
     done = Installed(_hashes(doc_dir / "chunks.json"), _hashes(new_chunks), {})
     plans: list[_Plan] = []
     # An extraction that found no text (reported as failed) moves nothing.
@@ -223,7 +224,7 @@ def install(doc_dir: Path) -> Installed:
     with audio_store.AUDIO_DELETE_LOCK:
         try:
             for name in ("text.json", "chunks.json"):
-                new = doc_dir / f"{name}{NEW_SUFFIX}"
+                new = doc_dir / f"{name}{suffix}"
                 if new.exists():
                     new.replace(doc_dir / name)
         except OSError:

@@ -21,6 +21,7 @@ import { useAudioStore } from "../store/audio";
 import { chapterLengthsS, formatChapterLength } from "./chapterLengths";
 import { docCoverUrl } from "../api/client";
 import { type ListenMode } from "../lib/listenMode";
+import { isReadable } from "../lib/readable";
 import { languageName, otherChapterLanguage, primaryLanguage } from "../lib/language";
 import { AudioModeButton, AudioModeCaption, useAudioModeToggle, type AudioModeToggle } from "./AudioModeButton";
 
@@ -357,6 +358,7 @@ export function Reader({
   const openError = useReaderStore((s) => s.openError);
   const openDocument = useReaderStore((s) => s.openDocument);
   const extraction = useReaderStore((s) => s.extraction);
+  const textPartial = useReaderStore((s) => s.textPartial);
   const currentChapterId = useReaderStore((s) => s.currentChapterId);
   const refreshSynthesisProgress = useReaderStore((s) => s.refreshSynthesisProgress);
 
@@ -455,7 +457,7 @@ export function Reader({
     return frame(null, <div className="reader-error">Extraction failed: {currentDoc.error ?? "unknown error"}</div>);
   }
 
-  if (currentDoc.status !== "ready" || !text) {
+  if (!isReadable(currentDoc) || !text) {
     return frame(
       listenMode,
       <ReaderSkeleton
@@ -497,6 +499,13 @@ export function Reader({
                 lands on the highlighted sentence without a remount. */}
             <div className="reader-column-wrap" hidden={listenMode === "listen"}>
               {chapterId && <TextView text={text} chapterId={chapterId} docId={docId ?? undefined} />}
+              {textPartial && chapterId === text.chapters[text.chapters.length - 1]?.id && (
+                <p className="reader-more-coming" role="status">
+                  The rest of this book is still being prepared
+                  {extraction?.stage === "blocks" && extraction.pct != null ? ` (${Math.round(extraction.pct)}%)` : ""}. It
+                  appears here by itself.
+                </p>
+              )}
             </div>
             {listenMode !== "listen" && <RecenterButton text={text} chapterId={chapterId} />}
           </div>

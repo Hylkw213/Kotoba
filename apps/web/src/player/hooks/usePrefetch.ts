@@ -116,7 +116,10 @@ export function ensurePrefetcherForSettings(rt: PlayerRuntime, d: Document): voi
   const prefetcher = new Prefetcher({
     docId: d.id,
     settings: settingsKey,
-    chunks: getChunks(),
+    // Read live: a book opened early gets the rest of its chunks later.
+    get chunks() {
+      return getChunks();
+    },
     isChunkSkipped,
     audioUrl: api.audioUrl,
     startChunkId,

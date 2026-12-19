@@ -12,7 +12,7 @@ from typing import Any, Awaitable, Callable
 
 import aiosqlite
 
-from app.services import audio_store
+from app.services import audio_store, early_text
 from app.services import scheduler as tunables  # tunables are read at call time
 from app.services.engines import EngineManager
 from app.services.events import EventBus
@@ -457,6 +457,8 @@ class Scheduler:
             logger.exception("stuck-document check failed for doc %s", doc_id)
 
     async def _doc_fully_synthesized(self, doc_id: str, engine_id: str, voice_id: str) -> bool:
+        if early_text.is_open(doc_id):
+            return False  # more chunks are coming
         chunks, _block_kind = self._queue.load_doc_data(doc_id)
         return await doc_fully_synthesized(self.db, chunks, doc_id, engine_id, voice_id)
 

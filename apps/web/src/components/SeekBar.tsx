@@ -50,6 +50,7 @@ export function SeekBar({
   onSeekSentence,
   layers,
   className,
+  partial = false,
 }: {
   elapsedS: number;
   totalS: number;
@@ -59,6 +60,8 @@ export function SeekBar({
   onSeekSentence: (sentenceId: string) => void;
   layers?: React.ReactNode;
   className?: string;
+  /** Only the start of the book is here yet: what remains isn't known. */
+  partial?: boolean;
 }): React.ReactElement {
   // Where the scrubber thumb is while it's being dragged (0-1), `null` otherwise.
   const [scrubFraction, setScrubFraction] = useState<number | null>(null);
@@ -100,9 +103,9 @@ export function SeekBar({
       </div>
       <span
         className="player-bar-time player-bar-time-remaining"
-        title={hasUnknownDurations ? "Estimated — some sentence durations aren't known yet" : undefined}
+        title={partial ? "The rest of the book is still being prepared" : hasUnknownDurations ? "Estimated — some sentence durations aren't known yet" : undefined}
       >
-        -{formatClock(Math.max(totalS - shownElapsedS, 0))}
+        {partial ? "--:--" : `-${formatClock(Math.max(totalS - shownElapsedS, 0))}`}
       </span>
     </div>
   );

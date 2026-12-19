@@ -122,6 +122,7 @@ function testDoc(overrides: Partial<Document> = {}): Document {
     deleted_at: null,
     ephemeral: false,
     bookmark_count: 0,
+    readable: false,
     collection_ids: [],
     ...overrides,
   };
@@ -1062,6 +1063,18 @@ describe("Library extraction status line", () => {
     const bar = container.querySelector(".library-item-progress-extraction");
     expect(bar?.querySelector(".library-item-progress-label")?.textContent).toBe("Splitting sentences 45%");
     expect(bar?.querySelector<HTMLDivElement>(".library-item-progress-fill")?.style.width).toBe("45.2%");
+  });
+
+  it("says so when the first chapters of a long book can be read already", () => {
+    documents = [
+      testDoc({ id: "doc-a", status: "extracting", readable: true, extract_stage: "blocks", extract_pct: 45.2 }),
+    ];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} />);
+    });
+    expect(container.querySelector(".library-item-progress-label")?.textContent).toBe(
+      "You can start reading \u00b7 rest 45%",
+    );
   });
 
   it("shows a plain label with no bar for a stage with no percent yet", () => {

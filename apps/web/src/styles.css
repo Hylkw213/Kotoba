@@ -795,6 +795,12 @@ body.is-resizing * {
   color: var(--text-muted);
 }
 
+.reader-more-coming {
+  margin: 2rem 0 0;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
 .reader-empty,
 .reader-error {
   flex: 1;

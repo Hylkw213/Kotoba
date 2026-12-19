@@ -66,7 +66,7 @@ async def _poll_has_cover(client, doc_id: str, timeout: float = 10.0) -> dict:
     raise TimeoutError(f"document {doc_id} did not get a cover within {timeout}s (last seen: {doc})")
 
 
-async def _fake_run_extraction_no_cover(*, db, bus, doc_id, doc_dir, source_file_path, opts_dict, engines=None):
+async def _fake_run_extraction_no_cover(*, db, bus, doc_id, doc_dir, source_file_path, opts_dict, engines=None, scheduler=None):
     """Stand-in for `extraction.run_extraction` that flips a doc straight
     to `ready` without ever calling the real pipeline OR the cover-
     generation step -- so the doc ends up `ready` with no `cover.*` file,
@@ -297,7 +297,7 @@ async def _insert_stub_document(db, doc_id: str) -> None:
     await db.commit()
 
 
-def _fake_pipeline_success(source_file_path, opts_dict, doc_dir, progress_queue):
+def _fake_pipeline_success(source_file_path, opts_dict, doc_dir, progress_queue, open_early=False):
     """Stand-in for `_run_pipeline_in_worker`: a successful extraction
     with a few chunks (so `run_extraction` doesn't treat it as the
     "no readable text" failure case), writing no files -- nothing after

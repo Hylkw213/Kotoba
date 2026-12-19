@@ -5,6 +5,7 @@
 
 import { useMemo } from "react";
 import { decodedChunks, useAudioStore } from "../../store/audio";
+import { isReadable } from "../../lib/readable";
 import { useReaderStore } from "../../store/reader";
 import type { PlayerApi } from "../PlayerContext";
 import { browseChapter, recenter } from "../chapterSync";
@@ -56,7 +57,7 @@ function createPlayerMethods(rt: PlayerRuntime): PlayerMethods {
 
 export function usePlayerApi(rt: PlayerRuntime): PlayerApi {
   const isReady = useReaderStore(
-    (s) => !!s.currentDoc && s.currentDoc.status === "ready" && !!s.text && s.chunks.length > 0,
+    (s) => !!s.currentDoc && isReadable(s.currentDoc) && !!s.text && s.chunks.length > 0,
   );
   const volume = useAudioStore((s) => s.volume);
   const methods = useMemo(() => createPlayerMethods(rt), [rt]);

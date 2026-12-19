@@ -2,9 +2,10 @@
  * once per opened, ready document, applies speed changes, gates synthesis
  * on playback state, and tears everything down on unmount. */
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import * as api from "../../api/client";
 import { decodedChunks, useAudioStore } from "../../store/audio";
+import { isReadable } from "../../lib/readable";
 import { useReaderStore } from "../../store/reader";
 import { MediaElementEngine } from "../MediaElementEngine";
 import { Highlighter } from "../Highlighter";
@@ -29,7 +30,7 @@ import {
   type PlayerRuntime,
 } from "../playerRuntime";
 import { chunkForSentence, hasPlayableAfter, sentenceRangesForChunk } from "../textIndex";
-import { ensurePrefetcherForSettings } from "./usePrefetch";
+import { ensurePrefetcherForSettings, refreshChunkDurations } from "./usePrefetch";
 
 /** `MediaElementEngine`'s `mediaSourceFactory` dependency -- reads the
  * GLOBAL rather than an imported binding so tests can stub
@@ -128,7 +129,7 @@ export function usePlaybackEngine(rt: PlayerRuntime): void {
   // server keeps going regardless (see scheduler.py `pause()`).
   useEffect(() => {
     const d = getDoc();
-    if (!d || d.status !== "ready") return;
+    if (!d || !isReadable(d)) return;
     if (isActivePlaybackState(playbackState)) {
       rt.prefetcher?.arm();
       void api.postSynthesisResume(d.id).catch(() => {});
@@ -152,7 +153,7 @@ export function usePlaybackEngine(rt: PlayerRuntime): void {
 
   // --- Set up engine/highlighter once per opened, ready document. ---
   useEffect(() => {
-    if (!doc || doc.status !== "ready" || !text || chunkCount === 0) return;
+    if (!doc || !isReadable(doc) || !text || chunkCount === 0) return;
     if (rt.docId === doc.id && rt.engine) return;
     rt.docId = doc.id;
     rt.resume = { kind: "new" };
@@ -185,6 +186,7 @@ export function usePlaybackEngine(rt: PlayerRuntime): void {
         const skip = getSkipState();
         const chunks = getChunks();
         if (!skip || !chunks.some((c) => c.id === chunkId)) return true;
+        if (useReaderStore.getState().textPartial) return true; // the rest is being prepared
         return hasPlayableAfter(chunks, skip.blocks, skip.prefs, chunkId);
       },
       startHoldS: (_target, bufferedS, lastChunkId) =>
@@ -368,6 +370,24 @@ export function usePlaybackEngine(rt: PlayerRuntime): void {
     // else is read live through the store.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc?.id, doc?.status, text, chunkCount]);
+
+  // --- The rest of a book that was opened early has arrived. ---
+  // Playback may be waiting at the end of what there was: look ahead again.
+  const textPartial = useReaderStore((s) => s.textPartial);
+  const wasPartial = useRef(false);
+  useEffect(() => {
+    const completed = wasPartial.current && !textPartial && rt.docId === doc?.id && chunkCount > 0;
+    wasPartial.current = textPartial;
+    if (!completed) return;
+    const audio = useAudioStore.getState();
+    // Audio that landed while the list was being fetched stays `ready`.
+    const landed = Object.entries(audio.readiness).filter(([, status]) => isAudioReady(status));
+    audio.setReadiness({ ...useReaderStore.getState().readiness, ...Object.fromEntries(landed) });
+    const playhead = audio.currentChunkId ?? rt.lastPlayheadChunk;
+    if (playhead) rt.prefetcher?.setPlayhead(playhead);
+    if (doc) refreshChunkDurations(doc);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [textPartial, chunkCount, doc?.id]);
 
   // --- React to engine/voice/speed settings changes (cold-open with
   // settings already set, or a live switch via setSpeed/setEngineVoice).

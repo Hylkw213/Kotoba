@@ -419,6 +419,7 @@ export function PlayerBar({
   const readiness = useAudioStore((s) => s.readiness);
   const failedReason = useAudioStore((s) => s.failedReason);
   const chunkDurationsS = useAudioStore((s) => s.chunkDurationsS);
+  const textPartial = useReaderStore((s) => s.textPartial);
 
   // "Preparing" line: same data GenerationPanel shows -- the doc's entry
   // in the generation queue (or the playing-but-unqueued `playing_item`),
@@ -649,6 +650,9 @@ export function PlayerBar({
     // Generation is behind playback: honest wait, not a player fault.
     notice = BUFFERING_WAITING_LABEL;
     noticeTitle = "The next chunk hasn't been synthesized yet";
+  } else if (textPartial && playbackState === "buffering" && currentChunkId && !nextPlayableChunkId(currentChunkId)) {
+    notice = "Preparing the rest of the book\u2026";
+    noticeTitle = "Playback goes on by itself when the next part is ready";
   } else if (
     !currentChunkFailed &&
     playbackState === "buffering" &&
@@ -840,6 +844,7 @@ export function PlayerBar({
           hasUnknownDurations={hasUnknownDurations}
           chunks={chunks}
           chunkDurationsS={chunkDurationsS}
+          partial={textPartial}
           onSeekSentence={(id) => player.seekToSentence(id)}
           layers={
             <BufferLayers

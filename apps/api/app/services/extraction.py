@@ -119,7 +119,7 @@ from typing import Any
 
 import aiosqlite
 
-from app.services import audio_rematch, audio_store, bookmarks, chunk_store, doc_language, host_load, pronunciation, reading_progress
+from app.services import audio_rematch, audio_store, bookmarks, chunk_store, doc_language, early_text, host_load, pronunciation, reading_progress
 from app.services.events import GLOBAL_TOPIC, EventBus
 
 _log = logging.getLogger(__name__)
@@ -405,14 +405,16 @@ def _friendly_error(raw_error: str) -> str:
     return raw_error
 
 
-def _write_new_outputs(document_text: Any, chunks: list[Any], outdir: Path) -> None:
+def _write_new_outputs(
+    document_text: Any, chunks: list[Any], outdir: Path, suffix: str = audio_rematch.NEW_SUFFIX
+) -> None:
     """Writes `text.json.tmp`/`chunks.json.tmp` with the content
     `textpipe.pipeline.write` would give `text.json`/`chunks.json`;
     `audio_rematch.install` puts them in place (see the module docstring's
     "Re-extraction" section)."""
     outdir.mkdir(parents=True, exist_ok=True)
-    tmp_text_path = outdir / f"text.json{audio_rematch.NEW_SUFFIX}"
-    tmp_chunks_path = outdir / f"chunks.json{audio_rematch.NEW_SUFFIX}"
+    tmp_text_path = outdir / f"text.json{suffix}"
+    tmp_chunks_path = outdir / f"chunks.json{suffix}"
 
     tmp_text_path.write_text(document_text.model_dump_json(indent=2), encoding="utf-8")
     chunks_payload = [c.model_dump() for c in chunks]
@@ -426,6 +428,7 @@ def _run_pipeline_in_worker(
     opts_dict: dict[str, Any],
     doc_dir: str,
     progress_queue: Any,
+    open_early: bool = False,
 ) -> dict[str, Any]:
     """Runs in the worker process. Must be picklable (module-level, plain
     args only — no queue/DB/event-loop objects other than the Manager queue
@@ -445,6 +448,9 @@ def _run_pipeline_in_worker(
     # removes, so the directory is cleared first. A no-op for a fresh
     # upload (the directory doesn't exist yet).
     shutil.rmtree(images_dir, ignore_errors=True)
+    # First chapters an interrupted run never got to open.
+    for left in outdir.glob(f"*{audio_rematch.EARLY_SUFFIX}"):
+        left.unlink(missing_ok=True)
 
     def progress(stage: str, current: int, total: int) -> None:
         try:
@@ -452,12 +458,30 @@ def _run_pipeline_in_worker(
         except Exception:
             pass
 
+    def early(part: Any) -> None:
+        """The first chapters are done: the api opens the book with them
+        (`_open_early`). Never fails the import."""
+        from app.services import body_start
+
+        try:
+            _write_new_outputs(part.text, part.chunks, outdir, audio_rematch.EARLY_SUFFIX)
+            start = body_start.resolve(part.text, part.body_start)
+            progress_queue.put_nowait({
+                "title": part.text.title,
+                "page_count": part.text.page_count,
+                "language": part.text.language,
+                "body_start": (start.chapter_id, start.sentence_id, start.reason),
+            })
+        except Exception:
+            _log.warning("couldn't hand over the first chapters of %s", outdir.name, exc_info=True)
+
     document_text, chunks = pipeline.run(
         source_file_path,
         opts,
         progress_cb=progress,
         extract_log_path=outdir / "extract.log",
         assets_dir=images_dir,
+        early_cb=early if open_early else None,
     )
     _write_new_outputs(document_text, chunks, outdir)
 
@@ -558,6 +582,51 @@ async def _publish_extract_progress(
     await bus.publish(GLOBAL_TOPIC, "extract.progress", {"doc_id": doc_id, "stage": stage, "pct": pct})
 
 
+async def _open_early(
+    db: aiosqlite.Connection,
+    bus: EventBus,
+    doc_id: str,
+    doc_dir: Path,
+    part: dict[str, Any],
+    engines: Any,
+    scheduler: Any,
+) -> None:
+    """Puts the first chapters of a book in place and lets it be opened,
+    while the worker goes on with the rest. They are exactly how the finished
+    text begins, so positions, bookmarks and audio made now stay valid.
+    Never raises: at worst the book opens when it is complete."""
+    try:
+        cur = await db.execute("SELECT title, title_override, language_override, deleted_at FROM documents WHERE id = ?", (doc_id,))
+        row = await cur.fetchone()
+        if row is None or row["deleted_at"] is not None:
+            return
+        installed = await asyncio.to_thread(audio_rematch.install, doc_dir, audio_rematch.EARLY_SUFFIX)
+        await audio_rematch.sync_rows(db, doc_id, installed)
+        # Before it opens, like for a finished book: nothing may be made in
+        # the old voice.
+        await doc_language.auto_pick_voice(db, engines, doc_id, row["language_override"] or part["language"])
+        from app.services import body_start as body_start_service
+
+        # `total_words` stays empty: it marks a completed import.
+        await db.execute(
+            "UPDATE documents SET title = ?, page_count = ?, language = ?, language_version = ?, "
+            "body_start_chapter_id = ?, body_start_sentence_id = ?, body_start_reason = ?, "
+            "body_start_version = ? WHERE id = ?",
+            (
+                resolve_title(row["title"], part["title"], row["title_override"]), part["page_count"],
+                part["language"], doc_language.LANGUAGE_VERSION, *part["body_start"],
+                body_start_service.BODY_START_VERSION, doc_id,
+            ),
+        )
+        await db.commit()
+        scheduler.invalidate_doc(doc_id)
+        early_text.opened(doc_id)
+        await bus.publish(f"doc:{doc_id}", "extract.readable", {"doc_id": doc_id})
+        await bus.publish(GLOBAL_TOPIC, "extract.readable", {"doc_id": doc_id})
+    except Exception:
+        _log.warning("couldn't open document %s early", doc_id, exc_info=True)
+
+
 def _drain_progress(queue: Any, loop: asyncio.AbstractEventLoop, on_progress) -> None:
     """Runs in a plain thread (via run_in_executor). Blocks on the
     Manager queue and hands each item to the event loop thread-safely.
@@ -586,6 +655,7 @@ async def run_extraction(
     source_file_path: Path,
     opts_dict: dict[str, Any],
     engines: Any = None,
+    scheduler: Any = None,
 ) -> None:
     """Drives one document's extraction end to end. Fire-and-forget from the
     upload endpoint (`asyncio.create_task`); updates `documents`/`jobs` and
@@ -598,13 +668,21 @@ async def run_extraction(
     `engines` (the app's `EngineManager`), when given, lets a document's
     first extraction switch it to a voice in its language (see
     `doc_language.auto_pick_voice`); re-extraction leaves it out.
+
+    `scheduler`, when given, lets a first extraction open a long book as
+    soon as its first chapters are done (`_open_early`); re-extraction
+    leaves it out, its book has a complete text already.
     """
     with _in_use():  # the books waiting for a slot count too
         async with get_slots():
-            await _run_extraction_admitted(
-                db=db, bus=bus, doc_id=doc_id, doc_dir=doc_dir,
-                source_file_path=source_file_path, opts_dict=opts_dict, engines=engines,
-            )
+            try:
+                await _run_extraction_admitted(
+                    db=db, bus=bus, doc_id=doc_id, doc_dir=doc_dir,
+                    source_file_path=source_file_path, opts_dict=opts_dict, engines=engines,
+                    scheduler=scheduler,
+                )
+            finally:
+                early_text.closed(doc_id)
 
 
 async def _run_extraction_admitted(
@@ -616,6 +694,7 @@ async def _run_extraction_admitted(
     source_file_path: Path,
     opts_dict: dict[str, Any],
     engines: Any = None,
+    scheduler: Any = None,
 ) -> None:
     job_id = f"job-{uuid.uuid4().hex[:12]}"
     now = _now_iso()
@@ -651,8 +730,19 @@ async def _run_extraction_admitted(
     last_pct: float | None = None
     last_published_at = time.monotonic()
 
-    def on_progress(item: tuple[str, int, int]) -> None:
-        nonlocal last_stage, last_pct, last_published_at
+    # Never for a book that was complete once (an interrupted re-extraction):
+    # that would put its first chapters in place of the whole text.
+    cur = await db.execute("SELECT total_words FROM documents WHERE id = ?", (doc_id,))
+    first_row = await cur.fetchone()
+    open_early = scheduler is not None and first_row is not None and first_row["total_words"] is None
+    opening: asyncio.Task[None] | None = None
+
+    def on_progress(item: tuple[str, int, int] | dict[str, Any]) -> None:
+        nonlocal last_stage, last_pct, last_published_at, opening
+        if isinstance(item, dict):
+            if opening is None:
+                opening = asyncio.ensure_future(_open_early(db, bus, doc_id, doc_dir, item, engines, scheduler))
+            return
         stage, current, total = item
         pct = round(current / total * 100, 1) if total else None
         now_mono = time.monotonic()
@@ -689,8 +779,13 @@ async def _run_extraction_admitted(
             opts_dict,
             str(doc_dir),
             progress_queue,
+            open_early,
         )
+        if opening is not None:
+            await opening
         installed = await asyncio.to_thread(audio_rematch.install, doc_dir)
+        if scheduler is not None:
+            scheduler.invalidate_doc(doc_id)
     except BrokenProcessPool:
         # `run_in_pool` already tried it twice in a fresh pool.
         error = (
@@ -803,6 +898,7 @@ async def _run_extraction_admitted(
             (f"extracted in {elapsed:.2f}s", finished_at, job_id),
         )
         await db.commit()
+        early_text.closed(doc_id)  # only now: `readable` must not drop out in between
         # Author / series from the source file (overrides stay untouched).
         from app.services import book_details
 
@@ -821,6 +917,10 @@ async def _run_extraction_admitted(
         # "ready" for every document, not just whichever one is currently
         # open (the only one the per-doc topic above reaches).
         await bus.publish(GLOBAL_TOPIC, "extract.done", done_payload)
+        if scheduler is not None and opening is not None:
+            # Chunks were added while it may have been playing or queued.
+            await scheduler.complete_if_finished(doc_id)
+            scheduler.wake_all_engines()
 
         # A library book may have a KOReader `.sdr` sidecar next to it in
         # the library folder: now that text.json/chunks.json exist its
@@ -864,6 +964,7 @@ async def _run_extraction_admitted(
         except Exception:
             _log.warning("cover generation failed for document %s", doc_id, exc_info=True)
     else:
+        early_text.closed(doc_id)
         await db.execute(
             "UPDATE documents SET status = 'failed', error = ?, extract_stage = NULL, extract_pct = NULL "
             "WHERE id = ?",
