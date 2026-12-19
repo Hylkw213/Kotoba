@@ -16,6 +16,17 @@ contextBridge.exposeInMainWorld("kotobaDesktop", {
   // Opens the app's log folder in the system file manager (no path is
   // passed; the main process knows the directory). Resolves "" or an error.
   openLogFolder: () => ipcRenderer.invoke("kotoba:open-logs"),
+  // "Open with > Kotoba": take() -> {docId, changed}, once: the book to show
+  // (or null), and whether the library has new books. onChanged(cb): there
+  // is something to take; returns an unsubscribe function.
+  openedFiles: {
+    take: () => ipcRenderer.invoke("kotoba:opened-files:take"),
+    onChanged: (cb) => {
+      const handler = () => cb();
+      ipcRenderer.on("kotoba:opened-files:changed", handler);
+      return () => ipcRenderer.removeListener("kotoba:opened-files:changed", handler);
+    },
+  },
   // {visible, text, title}; fire and forget, validated in the main process.
   setOverlay: (state) => ipcRenderer.send("kotoba:overlay", state),
   // Settings -> "Speech engine runs on": get() -> {choice, active, overridden,

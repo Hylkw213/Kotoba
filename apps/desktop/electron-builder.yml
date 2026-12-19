@@ -87,6 +87,15 @@ linux:
   # name in step with it.
   syncDesktopName: true
   category: AudioVideo
+  # "Open with > Kotoba" in file managers (src/openfiles.js reads the paths
+  # from the command line). Keep in step with packaging/aur/*.desktop,
+  # build/installer.nsh and openfiles.js's EXTENSIONS. Not `fileAssociations`:
+  # on Linux that also ships its own definition of these standard types, and
+  # on Windows it makes Kotoba the default app for them.
+  mimeTypes:
+    - application/pdf
+    - application/epub+zip
+    - application/x-mobipocket-ebook
   artifactName: "${productName}-${version}-x86_64.${ext}"
   desktop:
     entry:
