@@ -1502,6 +1502,45 @@ def _heading_like(ln: _Line, body: float) -> bool:
     return ln.size >= 1.15 * body or (ln.bold and ln.size >= 0.95 * body and len(ln.text) <= 100)
 
 
+def _drop_line_numbers(pd: _PageData) -> None:
+    """Line numbers beside verse or a play (5, 10, 15 ... in either margin)
+    aren't read, and don't make the lines they count look like a contents
+    page. They say how many lines of text there are from one to the next,
+    which page numbers, figures and list numbers don't."""
+    lines = [l for l in pd.lines if not l.absorbed and l.text]
+    by_edge: dict[tuple[str, int], list[_Line]] = {}
+    for l in lines:
+        if re.fullmatch(r"\d{1,4}", l.text):
+            by_edge.setdefault(("right", round(l.x1 / 3)), []).append(l)
+            by_edge.setdefault(("left", round(l.x0 / 3)), []).append(l)
+    if not any(len(g) >= 2 for g in by_edge.values()):
+        return
+    rows = _rows_of(lines)
+    row_of = {id(l): i for i, row in enumerate(rows) for l in row}
+    dropped: set[int] = set()
+    for group in by_edge.values():
+        group.sort(key=lambda l: l.base)
+        if len(group) < 2 or len({row_of[id(l)] for l in group}) < len(group):
+            continue
+        steps = {int(b.text) - int(a.text) for a, b in zip(group, group[1:])}
+        step = steps.pop()
+        if steps or step < 2:
+            continue
+        # the text the numbers stand beside: the nearest line in their row
+        beside = [
+            min((l for l in rows[row_of[id(n)]] if l is not n), key=lambda l: max(l.x0 - n.x1, n.x0 - l.x1), default=None)
+            for n in group
+        ]
+        if any(l is None or not any(ch.isalpha() for ch in l.text) for l in beside):
+            continue
+        x0, x1 = min(l.x0 for l in beside), max(l.x1 for l in beside)
+        counted = [i for i, row in enumerate(rows) if any(l.x0 < x1 and l.x1 > x0 for l in row)]
+        at = [counted.index(row_of[id(n)]) for n in group]
+        if all(b - a == step for a, b in zip(at, at[1:])):
+            dropped |= {id(n) for n in group}
+    pd.lines = [l for l in pd.lines if id(l) not in dropped]
+
+
 def _leader_rows(pd: _PageData) -> None:
     """Table-of-contents style rows -- an entry, a run of leader dots, a
     page number -- become silent ``table`` regions (as the layout model's
@@ -2116,6 +2155,7 @@ def extract_document(
                 _region_blocks(pd, body)
                 pd.lines = _merge_visual_lines([ln for ln in pd.lines if not ln.absorbed])
                 pd.lines = _drop_ruby(pd.lines)
+                _drop_line_numbers(pd)
                 _leader_rows(pd)
                 _aligned_tables(pd, body)
             else:
