@@ -784,6 +784,15 @@ async def test_chunks_carry_skipped_flag(client):
     got = {c["block_id"]: c["skipped"] for c in (await client.get(f"/api/docs/{doc_id}/chunks")).json()["chunks"]}
     assert got[second] is True
 
+    by_id[second].update(kind="reference")
+    text_path.write_text(json.dumps(text), encoding="utf-8")
+    got = {c["block_id"]: c["skipped"] for c in (await client.get(f"/api/docs/{doc_id}/chunks")).json()["chunks"]}
+    assert got[second] is True  # skip_references defaults on
+    r = await client.patch(f"/api/docs/{doc_id}/settings", json={"skip_references": False})
+    assert r.json()["skip_references"] is False
+    got = {c["block_id"]: c["skipped"] for c in (await client.get(f"/api/docs/{doc_id}/chunks")).json()["chunks"]}
+    assert got[second] is False
+
 
 async def test_put_position_publishes_doc_position_on_global_topic(client):
     from app.services.events import GLOBAL_TOPIC

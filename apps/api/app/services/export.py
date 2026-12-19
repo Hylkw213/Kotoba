@@ -285,6 +285,12 @@ def _make_throttled_publisher(
 # -- export planning: what needs synthesizing, what's already cached -------
 
 
+async def read_skip_references(db: aiosqlite.Connection, doc_id: str) -> bool:
+    cur = await db.execute("SELECT skip_references FROM documents WHERE id = ?", (doc_id,))
+    row = await cur.fetchone()
+    return True if row is None else bool(row["skip_references"])
+
+
 async def read_skip_credits(db: aiosqlite.Connection) -> bool:
     """The global `settings.skip_credits` flag (default on)."""
     cur = await db.execute("SELECT skip_credits FROM settings WHERE id = 1")
@@ -350,6 +356,8 @@ def compute_export_plan(
     skip_credits: bool = True,
     start_chapter_id: str | None = None,
     start_sentence_id: str | None = None,
+    *,
+    skip_references: bool = True,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, dict], dict[str, str]]:
     """Reads `chunks.json`/`text.json` and returns
     `(included, pending, blocks_by_id, chapter_titles)`: `included` is
@@ -378,6 +386,9 @@ def compute_export_plan(
         if block.get("kind") == "credit":
             # Follows the global setting, not the per-export flag alone.
             return include_skippable or not skip_credits
+        if block.get("kind") == "reference":
+            # Follows the book's own toggle.
+            return include_skippable or not skip_references
         return include_skippable or not block.get("skippable", False)
 
     # Filter by the start BEFORE the skippable filter, so the start
@@ -557,6 +568,7 @@ async def _run_export(
         included, pending, _blocks_by_id, chapter_titles = compute_export_plan(
             doc_id, engine_id, voice_id, speed, include_skippable, await read_skip_credits(db),
             *await read_start(db, doc_id),
+            skip_references=await read_skip_references(db, doc_id),
         )
         pending_ids = {c["id"] for c in pending}
 

@@ -27,7 +27,7 @@ DROP_CLASSES = {"page-header", "page-footer", "picture", "formula"}
 # mark_page0_front_matter, which currently sets role explicitly rather
 # than relying on this set -- included here mainly so EPUB metadata boxes,
 # which get no such follow-up pass, land skippable via base_role alone).
-SKIPPABLE_CLASSES = {"caption", "footnote", "table", "metadata"}
+SKIPPABLE_CLASSES = {"caption", "footnote", "table", "metadata", "reference"}
 # "image" boxes (set at extraction time by epub.py/pdf_heuristic.py -- see
 # pdf_heuristic.py's `_attach_image`/epub.py's `_walk_element` -- only
 # when real image bytes were actually resolved) are always skippable
@@ -417,6 +417,113 @@ def mark_epub_front_matter(raw: RawDocument) -> None:
             box.role = "skippable"
 
 
+# --------------------------------------------------------------------------
+# Reference lists
+# --------------------------------------------------------------------------
+
+_REFERENCE_TITLES = frozenset(
+    title
+    for titles in (
+        "references|reference list|list of references|references cited|references and notes|"
+        "bibliography|select bibliography|selected bibliography|works cited|literature|literature cited",
+        "referenties|literatuur|literatuurlijst|bibliografie|bronvermelding|geraadpleegde literatuur",  # nl
+        "literatur|literaturverzeichnis|quellenverzeichnis|bibliographie|bibliografie|referenzen",  # de
+        "références|références bibliographiques|bibliographie|ouvrages cités",  # fr
+        "referencias|referencias bibliográficas|bibliografía|obras citadas",  # es
+        "referências|referências bibliográficas|bibliografia|obras citadas",  # pt
+        "riferimenti|riferimenti bibliografici|bibliografia|opere citate",  # it
+        "referenser|källförteckning|litteraturförteckning|litteratur|litteraturliste|referencer|referanser",  # sv, da, no
+        "literatura|literatura cytowana|seznam literatury",  # pl, cs
+        "литература|список литературы|библиография",  # ru
+        "参考文献|引用文献|参考資料|參考文獻",  # ja, zh
+    )
+    for title in titles.split("|")
+)
+# "7. References", "VII. REFERENCES", "A) Bibliography"
+_HEADING_NUMBER_RE = re.compile(r"^(?:\d+(?:\.\d+)*|[ivxlc]+|[a-z])[.):]?\s+", re.IGNORECASE)
+_HEADING_CLASSES = {"title", "section-header"}
+
+# What a reference has and running text seldom does: a label at the start,
+# a year, or where it was published.
+_REFERENCE_LABEL_RE = re.compile(r"^\s*(?:\[[\w+.,\- ]{1,20}\]|\(\d{1,3}\)|\d{1,3}[.)]\s)")
+_REFERENCE_DETAIL_RE = re.compile(
+    r"(?<!\d)(?:1[5-9]|20)\d\d(?!\d)|\bet al\b|\bpp?\.\s*\d|\bvol\.|\bno\.\s*\d|\bdoi\b|arxiv|https?://|"
+    r"\b(?:eds?|ed|hrsg|trans)\.|\b(?:university )?press\b|\bproceedings\b|\bjournal\b|\bn\.d\.",
+    re.IGNORECASE,
+)
+# A block longer than this with no label is a paragraph that mentions a year.
+_MAX_UNLABELLED_REFERENCE_CHARS = 600
+# So many blocks in a row that aren't references end the list, even when the
+# heading of what follows wasn't recognized as one.
+_MAX_REFERENCE_GAP = 2
+
+
+def _is_reference_heading(box: Box) -> bool:
+    """By its words alone: at the top of a page the heading can come out as
+    a running header, and in a paper as plain text."""
+    text = re.sub(r"\s+", " ", box.raw_text).strip()
+    if not text or len(text) > 60:
+        return False
+    text = text.rstrip(".:").lower()
+    return text in _REFERENCE_TITLES or _HEADING_NUMBER_RE.sub("", text) in _REFERENCE_TITLES
+
+
+def _looks_like_reference(box: Box) -> bool:
+    text = box.raw_text.strip()
+    if _REFERENCE_LABEL_RE.match(text):
+        return True
+    return len(text) <= _MAX_UNLABELLED_REFERENCE_CHARS and bool(_REFERENCE_DETAIL_RE.search(text))
+
+
+def _mark_reference_section(boxes: list[Box], is_epub: bool, level: int) -> None:
+    """`boxes` is everything after the heading, to the end of the document."""
+    section: list[Box] = []
+    last = gap = entries = 0  # `last`: how much of `section` is the list
+    for box in boxes:
+        if box.role == "drop":
+            continue
+        if box.boxclass in _HEADING_CLASSES:
+            # A book's bibliography can have parts ("Primary sources") under
+            # it. A PDF's heading levels are guesses, so there any heading
+            # ends the list: better to read too much than to lose an appendix.
+            if is_epub and level and box.header_level > level:
+                continue
+            break
+        if box.role != "speak":
+            continue
+        section.append(box)
+        if _looks_like_reference(box):
+            entries += 1
+            last, gap = len(section), 0
+        else:
+            gap += 1
+            if gap > _MAX_REFERENCE_GAP:
+                break
+    labelled = [i for i, box in enumerate(section) if _REFERENCE_LABEL_RE.match(box.raw_text)]
+    if len(labelled) > 1 and labelled[0] <= 1 and len(labelled) * 2 > labelled[-1] + 1:
+        # A numbered list ends at its last number: what follows may mention
+        # years and journals too ("About the authors").
+        last = labelled[-1] + 1
+        entries = len(labelled)
+    # Mostly references, or it is a chapter that happens to be called
+    # "Literature".
+    if entries * 2 <= last:
+        return
+    for box in section[:last]:
+        box.boxclass = "reference"
+        box.role = "skippable"
+
+
+def mark_references(raw: RawDocument, is_epub: bool) -> None:
+    """Mutates raw in place: the entries of every reference list become
+    boxclass="reference", role="skippable". The heading above them stays."""
+    boxes = [box for page in raw.pages for box in page.boxes]
+    for i, box in enumerate(boxes):
+        if box.boxclass in ("image", "table", "reference") or not _is_reference_heading(box):
+            continue
+        _mark_reference_section(boxes[i + 1 :], is_epub, box.header_level)
+
+
 def classify(raw: RawDocument) -> None:
     """Full layout classification pass, mutating raw.pages[*].boxes[*].role.
 
@@ -426,6 +533,7 @@ def classify(raw: RawDocument) -> None:
        empties a box, drop the whole box.
     4. page-0 front-matter heuristic (author/affiliation/email byline,
        copyright/permission footnote) -- see mark_page0_front_matter.
+    5. reference lists -- see mark_references (EPUB too).
 
     Steps 2-4 are all position/page-geometry heuristics that exist to
     correct for things a real PDF layout model gets wrong (running
@@ -446,6 +554,7 @@ def classify(raw: RawDocument) -> None:
 
     if (raw.metadata or {}).get("format") == "epub":
         mark_epub_front_matter(raw)
+        mark_references(raw, is_epub=True)
         return
 
     strip_running_headers_footers(raw)
@@ -467,3 +576,4 @@ def classify(raw: RawDocument) -> None:
                 box.drop_reason = box.drop_reason or "empty-after-page-number-strip"
 
     mark_page0_front_matter(raw)
+    mark_references(raw, is_epub=False)

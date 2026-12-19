@@ -28,6 +28,9 @@ CREATE TABLE IF NOT EXISTS documents (
     -- so upgrading doesn't retroactively turn front matter back on for
     -- docs a user already had playing.
     skip_front_matter INTEGER NOT NULL DEFAULT 1,
+    -- Reference lists. On by default, for existing books too: their text has
+    -- no "reference" blocks until it is extracted again.
+    skip_references INTEGER NOT NULL DEFAULT 1,
     position_sentence_id TEXT,
     position_offset_s REAL NOT NULL DEFAULT 0,
     total_words INTEGER,
@@ -260,6 +263,7 @@ CREATE TABLE IF NOT EXISTS settings (
     default_skip_footnotes INTEGER NOT NULL DEFAULT 0,
     default_skip_tables INTEGER NOT NULL DEFAULT 0,
     default_skip_front_matter INTEGER NOT NULL DEFAULT 1,
+    default_skip_references INTEGER NOT NULL DEFAULT 1,
     -- VRAM (MB) the governor keeps free for the desktop/games (see
     -- app/services/vram.py) -- a live, global switch, not a
     -- per-document default; default mirrors GPU_VRAM_RESERVE_MB's own

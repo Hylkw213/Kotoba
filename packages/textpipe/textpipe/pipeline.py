@@ -301,6 +301,8 @@ def _should_skip_chunks(kind: str, opts: PipelineOptions) -> bool:
         return opts.skip_front_matter
     if kind == "table":
         return opts.skip_tables
+    if kind == "reference":
+        return opts.skip_references
     return False
 
 

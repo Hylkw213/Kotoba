@@ -336,6 +336,7 @@ export function TextView({ text, chapterId, docId }: { text: DocumentText; chapt
             currentChunkId={isActiveBlock ? currentChunkId : null}
             onSentenceClick={onSentenceClick}
             isSkipped={player.isBlockSkipped(block.id)}
+            continuesList={block.kind === "reference" && blocks[i - 1]?.kind === "reference"}
             wordsForChunk={player.wordsForChunk}
             docId={docId}
             bookmarks={bookmarksByBlock.get(block.id)}
@@ -621,11 +622,14 @@ export function skippableLabelText(kind: Block["kind"], isSkipped: boolean): str
   if (kind === "metadata") {
     return isSkipped ? "FRONT MATTER (SKIPPED)" : "FRONT MATTER";
   }
-  return `${kind}${isSkipped ? " (skipped)" : ""}`;
+  const name = kind === "reference" ? "references" : kind;
+  return `${name}${isSkipped ? " (skipped)" : ""}`;
 }
 
 interface BlockViewProps extends SentencesProps {
   isSkipped: boolean;
+  /** Not the first entry of a reference list: the label stands above that one. */
+  continuesList: boolean;
   docId?: string;
 }
 
@@ -637,6 +641,7 @@ const BlockView = memo(function BlockView({
   currentChunkId,
   onSentenceClick,
   isSkipped,
+  continuesList,
   wordsForChunk,
   docId,
   bookmarks,
@@ -690,7 +695,7 @@ const BlockView = memo(function BlockView({
 
   return (
     <p className={classes.join(" ")}>
-      {block.skippable && (
+      {block.skippable && !continuesList && (
         <span className="skippable-label">{skippableLabelText(block.kind, isSkipped)}</span>
       )}
       {content}

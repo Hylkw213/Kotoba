@@ -89,11 +89,11 @@ export function orderedSentenceIds(chunks: Chunk[]): string[] {
  * (`Settings.skip_credits`; absent = on, the default). */
 export type SkipPrefs = Pick<
   Document,
-  "skip_captions" | "skip_footnotes" | "skip_tables" | "skip_front_matter"
+  "skip_captions" | "skip_footnotes" | "skip_tables" | "skip_front_matter" | "skip_references"
 > & { skip_credits?: boolean };
 
 /** A block is skipped when it's marked `skippable` AND the matching
- * skip_* toggle is on (captions/footnotes/tables/front-matter — see
+ * skip_* toggle is on (captions/footnotes/tables/front-matter/references — see
  * `Document`). `metadata` (author bylines/affiliations/emails/copyright
  * lines, dedication, copyright page) is gated by its own `skip_front_
  * matter` toggle, matching the API. */
@@ -107,6 +107,7 @@ export function isBlockSkipped(
     footnote: doc.skip_footnotes,
     metadata: doc.skip_front_matter,
     table: doc.skip_tables,
+    reference: doc.skip_references,
     // Global app setting, not a per-document toggle.
     credit: doc.skip_credits ?? true,
   };

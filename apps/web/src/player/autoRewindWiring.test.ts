@@ -59,6 +59,7 @@ const doc = {
   skip_footnotes: false,
   skip_tables: false,
   skip_front_matter: true,
+  skip_references: true,
   start_sentence_id: null,
 } as unknown as Document;
 

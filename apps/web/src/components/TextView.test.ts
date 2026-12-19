@@ -89,6 +89,7 @@ describe("skippableLabelText", () => {
   it("labels other skippable kinds with the raw kind name and a lowercase '(skipped)' suffix", () => {
     expect(skippableLabelText("footnote", false)).toBe("footnote");
     expect(skippableLabelText("footnote", true)).toBe("footnote (skipped)");
+    expect(skippableLabelText("reference", true)).toBe("references (skipped)");
     expect(skippableLabelText("caption", true)).toBe("caption (skipped)");
     expect(skippableLabelText("table", true)).toBe("table (skipped)");
     expect(skippableLabelText("image", false)).toBe("image");

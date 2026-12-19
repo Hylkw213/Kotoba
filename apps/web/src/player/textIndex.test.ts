@@ -41,7 +41,7 @@ describe("isBlockSkipped", () => {
     } as unknown as Block;
   }
 
-  const doc = { skip_captions: false, skip_footnotes: false, skip_tables: false, skip_front_matter: false };
+  const doc = { skip_captions: false, skip_footnotes: false, skip_tables: false, skip_front_matter: false, skip_references: false };
 
   it("returns false for an undefined block", () => {
     expect(isBlockSkipped(undefined, doc)).toBe(false);
@@ -75,6 +75,12 @@ describe("isBlockSkipped", () => {
     expect(isBlockSkipped(footnoteBlock, { ...doc, skip_footnotes: true })).toBe(true);
     // Not gated by skip_front_matter.
     expect(isBlockSkipped(footnoteBlock, { ...doc, skip_front_matter: true })).toBe(false);
+  });
+
+  it("gates 'reference' by skip_references alone", () => {
+    const entry = makeBlock("reference", true);
+    expect(isBlockSkipped(entry, { ...doc, skip_references: true })).toBe(true);
+    expect(isBlockSkipped(entry, { ...doc, skip_footnotes: true, skip_front_matter: true })).toBe(false);
   });
 
   it("gates 'caption'/'table' by their own toggles, not skip_footnotes/skip_front_matter", () => {
@@ -139,7 +145,7 @@ describe("hasPlayableAfter", () => {
       ["b2", skippableBlock("b2", "ch-1")],
       ["b3", block("b3", "ch-1")],
     ]);
-    const doc = { skip_captions: true, skip_footnotes: false, skip_tables: false, skip_front_matter: false };
+    const doc = { skip_captions: true, skip_footnotes: false, skip_tables: false, skip_front_matter: false, skip_references: false };
     expect(hasPlayableAfter(chunks, blockMap, doc, "c2")).toBe(true);
   });
 
@@ -154,7 +160,7 @@ describe("hasPlayableAfter", () => {
       ["b2", skippableBlock("b2", "ch-1")],
       ["b3", skippableBlock("b3", "ch-1")],
     ]);
-    const doc = { skip_captions: true, skip_footnotes: false, skip_tables: false, skip_front_matter: false };
+    const doc = { skip_captions: true, skip_footnotes: false, skip_tables: false, skip_front_matter: false, skip_references: false };
     expect(hasPlayableAfter(chunks, blockMap, doc, "c2")).toBe(false);
   });
 
@@ -169,7 +175,7 @@ describe("hasPlayableAfter", () => {
       ["b2", block("b2", "ch-1")],
       ["b3", skippableBlock("b3", "ch-1")],
     ]);
-    const doc = { skip_captions: true, skip_footnotes: false, skip_tables: false, skip_front_matter: false };
+    const doc = { skip_captions: true, skip_footnotes: false, skip_tables: false, skip_front_matter: false, skip_references: false };
     expect(hasPlayableAfter(chunks, blockMap, doc, "c2")).toBe(false);
   });
 
@@ -182,7 +188,7 @@ describe("hasPlayableAfter", () => {
       ["b1", block("b1", "ch-1")],
       ["b2", block("b2", "ch-1")],
     ]);
-    const doc = { skip_captions: false, skip_footnotes: false, skip_tables: false, skip_front_matter: false };
+    const doc = { skip_captions: false, skip_footnotes: false, skip_tables: false, skip_front_matter: false, skip_references: false };
     expect(hasPlayableAfter(chunks, blockMap, doc, "c99")).toBe(false);
   });
 
@@ -197,7 +203,7 @@ describe("hasPlayableAfter", () => {
       ["b2", block("b2", "ch-1")],
       ["b3", block("b3", "ch-1")],
     ]);
-    const doc = { skip_captions: false, skip_footnotes: false, skip_tables: false, skip_front_matter: false };
+    const doc = { skip_captions: false, skip_footnotes: false, skip_tables: false, skip_front_matter: false, skip_references: false };
     expect(hasPlayableAfter(chunks, blockMap, doc, "c2")).toBe(true);
   });
 });
