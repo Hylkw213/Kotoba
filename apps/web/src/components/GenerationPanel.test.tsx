@@ -69,6 +69,9 @@ function testDoc(overrides: Partial<Document> = {}): Document {
     audio_mode: "save",
     finished: false,
     deleted_at: null,
+    ephemeral: false,
+    bookmark_count: 0,
+    collection_ids: [],
     ...overrides,
   };
 }
@@ -111,6 +114,7 @@ function testState(overrides: Partial<GenerationState> = {}): GenerationState {
   return {
     paused: false,
     vram_pressure: false,
+    downloads_paused: false,
     active_doc_id: null,
     playing_doc_id: null,
     items: [],

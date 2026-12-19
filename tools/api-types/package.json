@@ -1,0 +1,9 @@
+{
+  "name": "kotoba-api-types",
+  "private": true,
+  "description": "Generates the web app's API types from the api's OpenAPI schema (scripts/generate-api-types.sh). Own package on purpose: openapi-typescript's peer wants typescript 5, which must not shadow the web app's own compiler.",
+  "devDependencies": {
+    "openapi-typescript": "7.13.0",
+    "typescript": "^5.9.0"
+  }
+}

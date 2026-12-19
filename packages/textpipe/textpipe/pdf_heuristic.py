@@ -1338,6 +1338,48 @@ def _classify(pages: list[_PageData], body: float) -> None:
                 b.level = min(6, ranks.get(round(b.size * 2) / 2, 1))
 
 
+def _is_equation_piece(b: _Block, column_lefts: list[float], body: float) -> bool:
+    """Could this block be a fragment of a display equation (a sum's limits,
+    an exponent, "1obj ij")? Only asked of blocks next to a formula."""
+    text = b.text.strip()
+    if b.kind != "text" or len(b.lines) > 4 or _text_words(b) > 2:
+        return False
+    if _EQ_NUMBER_RE.fullmatch(text):
+        return True
+    if all(l.size <= 0.85 * body for l in b.lines):
+        return len(text) <= 40  # limits and scripts, set in script size
+    share = sum(l.math_share * len(l.text) for l in b.lines) / max(1, len(text))
+    if _text_words(b) == 0:
+        return share > 0
+    # "Var[x]" or "if x > 0" beside a brace, but not "loss function:", a
+    # table's "depth #1x1", or "where x > 0" at the text margin
+    return _text_words(b) == 1 and share >= 0.2 and all(abs(b.bbox[0] - left) > 1.5 * body for left in column_lefts)
+
+
+def _join_equation_pieces(pd: _PageData, body: float) -> None:
+    """A tall display equation (sums with limits, big brackets) falls apart
+    into many small blocks, and most miss the formula thresholds on their
+    own. Grow each formula over the fragments that touch it."""
+    grown = [b.bbox for b in pd.blocks if b.kind == "formula"]
+    if not grown or pd.ocred:
+        return
+    lefts = [b.bbox[0] for b in pd.blocks if b.kind == "text" and _text_words(b) >= 6]
+    pieces = [b for b in pd.blocks if _is_equation_piece(b, lefts, body)]
+    while grown:
+        x0, y0, x1, y1 = grown.pop()
+        rest = []
+        for b in pieces:
+            bx0, by0, bx1, by1 = b.bbox
+            dx = max(bx0 - x1, x0 - bx1, 0.0)
+            dy = max(by0 - y1, y0 - by1, 0.0)
+            if dx <= 1.5 * body and dy <= 0.5 * body:
+                b.kind = "formula"
+                grown.append(b.bbox)
+            else:
+                rest.append(b)
+        pieces = rest
+
+
 # --------------------------------------------------------------------------
 # assembly
 # --------------------------------------------------------------------------
@@ -1866,6 +1908,8 @@ def extract_document(
         for pd in datas:
             pd.blocks = _build_blocks(pd.lines, pitch, body)
         _classify(datas, body)
+        for pd in datas:
+            _join_equation_pieces(pd, body)
 
         raw_pages: list[Page] = []
         for pd in datas:

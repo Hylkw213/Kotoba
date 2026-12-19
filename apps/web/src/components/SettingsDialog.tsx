@@ -1382,7 +1382,10 @@ export function SettingsDialog({
                           disabled={storageSaving}
                           onChange={(e) =>
                             void handleStorageChange({
-                              opus_bitrate_kbps: Number(e.target.value),
+                              // The <select> only renders AUDIO_QUALITY_OPTIONS
+                              // (16/24/32/48), which is exactly the api's
+                              // Literal -- the cast just says that.
+                              opus_bitrate_kbps: Number(e.target.value) as 16 | 24 | 32 | 48,
                             })
                           }
                         >

@@ -207,7 +207,7 @@ export function ReadingProgressBar({ fraction, finished }: { fraction: number | 
  * nothing while there's no position to report. */
 function readingLabel(doc: Document): string | null {
   if (doc.finished) return "Finished";
-  if (doc.reading_progress === null || doc.reading_progress <= 0) return null;
+  if (doc.reading_progress == null || doc.reading_progress <= 0) return null;
   const pct = Math.min(100, Math.round(doc.reading_progress * 100));
   return pct >= 100 ? "Finished" : `${pct}% read`;
 }
