@@ -822,3 +822,41 @@ def test_upload_names_are_read_the_same_on_every_os():
     assert filename_name("..\\..\\evil.pdf").stem == "evil"
     assert filename_name("dir/sub/My Book.epub").suffix == ".epub"
     assert filename_name("O'Brien Łódź.pdf").stem == "O'Brien Łódź"
+
+
+async def _upload(client, path, name: str, **params) -> httpx.Response:
+    return await client.post(
+        "/api/docs", params=params, files={"file": (name, path.read_bytes(), "application/octet-stream")}
+    )
+
+
+async def test_upload_reuse_returns_the_book_made_from_the_same_file(client, data_dir):
+    """"Open with > Kotoba" (#93): the same file again is the same book,
+    whatever it's called now; other uploads still add a copy."""
+    first = (await _upload(client, OUTLINE_PDF, "outline.pdf", reuse=True)).json()
+    other = await _upload(client, PAPER_PDF, "outline.pdf", reuse=True)
+    assert other.status_code == 201
+
+    again = await _upload(client, OUTLINE_PDF, "renamed 本.pdf", reuse=True)
+    assert again.status_code == 200
+    assert again.json()["id"] == first["id"]
+
+    copy = await _upload(client, OUTLINE_PDF, "outline.pdf")
+    assert copy.status_code == 201
+    ids = {first["id"], other.json()["id"], copy.json()["id"]}
+    assert len(ids) == 3
+    assert {d["id"] for d in (await client.get("/api/docs")).json()} == ids
+    # The compared upload leaves nothing behind.
+    assert {p.name for p in (data_dir / "docs").iterdir() if p.is_dir()} == ids
+    for doc_id in ids:
+        await _poll_status(client, doc_id)
+
+
+async def test_upload_reuse_ignores_books_in_the_trash(client):
+    first = (await _upload(client, OUTLINE_PDF, "outline.pdf", reuse=True)).json()
+    await _poll_status(client, first["id"])
+    assert (await client.delete(f"/api/docs/{first['id']}")).status_code in (200, 204)
+    again = await _upload(client, OUTLINE_PDF, "outline.pdf", reuse=True)
+    assert again.status_code == 201
+    assert again.json()["id"] != first["id"]
+    await _poll_status(client, again.json()["id"])

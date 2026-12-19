@@ -237,6 +237,18 @@ has them). Renderer console warnings/errors, renderer crashes, hangs and
 preload errors are appended to `renderer.log` in the app's logs dir (next to
 `api.log`/`engine.log`; rotated to `renderer.log.1` past 2 MB).
 
+### Opening files from the file manager
+
+"Open with > Kotoba" passes the files on the command line (`src/openfiles.js`).
+They wait until the api answers, also during first-run setup, and are then
+imported like an upload; the first one opens. A second start hands its files
+to the running app and quits. `POST /api/docs?reuse=true` returns the book
+that was already made from the same file, unless it's in the Trash. The file
+types are listed in four places that a test keeps in step:
+`electron-builder.yml`, `build/installer.nsh`,
+`packaging/aur/kotoba-audiobooks.desktop` and `src/openfiles.js`. Kotoba never
+makes itself the default app. In dev mode: `npm start -- /path/to/book.epub`.
+
 ### Screen overlay (Omarchy)
 
 Settings -> Reading defaults -> "Show text overlay on screen" (off by
