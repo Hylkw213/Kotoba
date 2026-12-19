@@ -25,6 +25,7 @@ import type {
   EnginePool,
   GpuStatus,
   Job,
+  LanguageImpact,
   LibrarySyncResult,
   PositionUpdate,
   Settings,
@@ -176,6 +177,11 @@ export function updateDocumentDetails(id: string, update: DocumentDetailsUpdate)
     headers: { "content-type": "application/json" },
     body: JSON.stringify(update),
   });
+}
+
+export function getLanguageImpact(id: string, language: string | null): Promise<LanguageImpact> {
+  const query = language ? `?language=${encodeURIComponent(language)}` : "";
+  return request<LanguageImpact>(`/api/docs/${id}/language-impact${query}`);
 }
 
 export function setAudioMode(id: string, mode: AudioMode): Promise<Document> {

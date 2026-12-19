@@ -58,8 +58,12 @@ books with no author go under **Unknown author**. A book in a series shows
 "Book 2 of Saga" under its title, and search matches author and series too.
 
 If a file has the wrong or missing details, open the card's **...** menu and
-choose **Edit details** to set title, author, series and book number. Your
-edits are kept when you re-extract the book. The phone's library has the same
+choose **Edit details** to set title, author, series, book number and
+language. Your edits are kept when you re-extract the book. Set the
+**Language** when Kotoba detected the wrong one: it decides which voices are
+suggested, how numbers are read, and how scanned pages are recognized the next
+time you re-extract. If audio you already prepared would change, the dialog
+says so before you save. The phone's library has the same
 **Author** and **Series** options in its sort menu (editing is desktop only).
 
 ### Collections

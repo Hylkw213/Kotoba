@@ -39,6 +39,9 @@ CREATE TABLE IF NOT EXISTS documents (
     -- (`language_version` NULL = not yet). See app/services/doc_language.py.
     language TEXT,
     language_version INTEGER,
+    -- The language chosen in "Edit details" (NULL = automatic: `language`).
+    -- A re-extract rewrites `language` only.
+    language_override TEXT,
     -- The imported file's path relative to the library folder root (e.g.
     -- "Asimov/Foundation/Foundation.epub"), stored as TEXT like every
     -- other id column here -- NULL for documents that weren't imported

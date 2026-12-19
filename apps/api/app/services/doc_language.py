@@ -18,6 +18,13 @@ Spanish chapters say "es" while the book says "en"); the reader shows the
 chapters whose language differs from the book's. That is display only:
 the book is still read by one voice.
 
+The user can correct the language in "Edit details"
+(`documents.language_override`, NULL = automatic). It then goes for the
+whole book, chapters included, wherever the detected one is used. English
+text is normalized differently (numbers spelled out...), so `set_override`
+also updates the stored chunks; only the ones whose spoken text changes
+lose their audio.
+
 `LANGUAGE_VERSION` marks rows whose language has been worked out (NULL =
 not yet; `language` itself stays NULL when it couldn't be detected), so the
 startup backfill handles each old document once:
@@ -40,6 +47,9 @@ from pathlib import Path
 from typing import Any
 
 import aiosqlite
+
+from app.models import LanguageImpact
+from app.services import audio_store, chunk_store, pronunciation
 
 _log = logging.getLogger(__name__)
 
@@ -152,6 +162,79 @@ def pick_voice(
         return None
     installed = [v for v in matching if v.get("installed", True)]
     return (installed or matching)[0]["id"]
+
+
+def effective(row: Any) -> str | None:
+    """A `documents` row's language: the user's choice, else the detected one."""
+    return row["language_override"] or row["language"]
+
+
+def _retag(doc_dir: Path, override: str | None, detected: str | None) -> tuple[list[dict[str, Any]], set[str]]:
+    """The book's chunks as they are with `override` (None = automatic: each
+    chapter's own language, else `detected`, as textpipe does), and the ids
+    of those whose spoken text differs from now. Reads only."""
+    from textpipe.normalize import normalize
+
+    chunks = [dict(c) for c in chunk_store.load_chunks_from_dir_sync(doc_dir)]
+    by_chapter: dict[str, str | None] = {}
+    if override is None:
+        text = json.loads((doc_dir / "text.json").read_text(encoding="utf-8"))
+        by_chapter = {ch["id"]: ch.get("language") for ch in text.get("chapters") or []}
+    changed: set[str] = set()
+    for c in chunks:
+        old, new = c.get("language"), override or by_chapter.get(c.get("chapter_id")) or detected
+        c["language"] = new
+        # Compared with today's normalizer on both sides: a chunk stored by an
+        # older one must not lose its audio over an unrelated difference.
+        now = normalize(c["text"], new).text
+        if now != normalize(c["text"], old).text:
+            c["normalized_text"] = now
+            c["text_hash"] = pronunciation.chunk_hash(now)
+            changed.add(c["id"])
+    return chunks, changed
+
+
+async def impact(row: Any, doc_dir: Path, override: str | None) -> LanguageImpact:
+    """What `set_override` would do to the book's audio."""
+    try:
+        _, changed = await asyncio.to_thread(_retag, doc_dir, override, row["language"])
+        chunks = await asyncio.to_thread(chunk_store.load_chunks_from_dir_sync, doc_dir)
+    except FileNotFoundError:  # not extracted yet
+        return LanguageImpact(changed_chunks=0, prepared_chunks=0)
+    prepared = 0
+    if changed and row["engine_id"] and row["voice_id"]:
+        files = await audio_store.file_status_map(
+            [c for c in chunks if c["id"] in changed], row["id"], row["engine_id"], row["voice_id"], audio_store.BASE_SPEED
+        )
+        prepared = sum(s == "ready" for s in files.values())
+    return LanguageImpact(changed_chunks=len(changed), prepared_chunks=prepared)
+
+
+async def set_override(db: aiosqlite.Connection, doc_dir: Path, doc_id: str, override: str | None) -> bool:
+    """Stores the user's choice (None = automatic) and brings the chunks in
+    step. Returns whether any part is now spoken differently; its audio no
+    longer matches its `text_hash`, so it is made again when needed."""
+    cur = await db.execute("SELECT language FROM documents WHERE id = ?", (doc_id,))
+    row = await cur.fetchone()
+
+    def write() -> set[str]:
+        try:
+            chunks, changed = _retag(doc_dir, override, row["language"])
+        except FileNotFoundError:  # not extracted yet: the extraction uses it
+            return set()
+        tmp = doc_dir / "chunks.json.lang-tmp"
+        tmp.write_text(json.dumps(chunks, indent=2), encoding="utf-8")
+        os.replace(tmp, doc_dir / "chunks.json")
+        chunk_store.invalidate_dir(doc_dir)
+        return changed
+
+    changed = await asyncio.to_thread(write)
+    await db.execute("UPDATE documents SET language_override = ? WHERE id = ?", (override, doc_id))
+    await db.executemany(
+        "DELETE FROM chunk_audio WHERE doc_id = ? AND chunk_id = ?", [(doc_id, c) for c in sorted(changed)]
+    )
+    await db.commit()
+    return bool(changed)
 
 
 async def auto_pick_voice(db: aiosqlite.Connection, engines: Any, doc_id: str, language: str | None) -> str | None:

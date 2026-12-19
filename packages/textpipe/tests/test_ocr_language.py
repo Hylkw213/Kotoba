@@ -168,3 +168,10 @@ def test_ocr_puts_no_spaces_inside_japanese(tmp_path, monkeypatch):
     monkeypatch.setattr(tesseract, "image_to_data", lambda img, lang: data)
     raw = extract.extract_document(_scan(tmp_path), ocr_language="jpn")
     assert raw.pages[0].boxes[0].raw_text == "一九二五年に Tokyo Station で"
+
+
+def test_a_language_the_user_set_picks_its_model_when_installed(monkeypatch):
+    monkeypatch.setattr(ocr_language.tesseract, "languages", lambda: {"eng", "nld"})
+    assert ocr_language.installed_model("nl-BE") == "nld"
+    assert ocr_language.installed_model("fr") is None  # no data: detect instead
+    assert ocr_language.installed_model(None) is None

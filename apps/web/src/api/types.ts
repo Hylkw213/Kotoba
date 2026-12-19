@@ -39,10 +39,13 @@ export interface Document {
   start_sentence_id?: string | null;
   start_chapter_id?: string | null;
   total_words: number | null;
-  /** The book's language as detected at extraction ("en", "es", "pt-BR"...),
+  /** The book's language: the one chosen in "Edit details", else as detected ("en", "es", "pt-BR"...),
    * from the file's metadata or its text; null/absent = unknown. See
    * `apps/api/app/services/doc_language.py` and `lib/language.ts`. */
   language?: string | null;
+  /** What was detected, and the user's choice (null = automatic). */
+  detected_language?: string | null;
+  language_override?: string | null;
   /** The imported file's path relative to the configured library folder
    * root (e.g. "Asimov/Foundation/Foundation.epub"), or `null` for a
    * plain upload -- the discriminator the sidebar's "Documents"/"Library"
@@ -896,6 +899,15 @@ export interface DocumentDetailsUpdate {
   author?: string | null;
   series?: string | null;
   series_index?: number | null;
+  /** null = automatic. */
+  language?: string | null;
+}
+
+/** `GET /api/docs/{id}/language-impact`: parts that would be spoken
+ * differently, and how many of those already have audio. */
+export interface LanguageImpact {
+  changed_chunks: number;
+  prepared_chunks: number;
 }
 
 /** A user shelf (`GET /api/collections`). `document_ids` are the live
