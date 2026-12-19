@@ -29,6 +29,7 @@ from app.models import (
     DocumentSettingsUpdate,
     LanguageImpact,
     PositionUpdate,
+    SentencePositions,
 )
 from app.services import book_details
 from app.services import audio_store, chunk_store, doc_language, early_text, generation, reading_progress
@@ -674,6 +675,52 @@ async def get_document_text(doc_id: str, request: Request) -> Response:
     if not text_path.exists():
         raise HTTPException(409, f"document {doc_id!r} is not ready yet (status={row['status']!r})")
     return Response(content=text_path.read_bytes(), media_type="application/json")
+
+
+_SOURCE_MEDIA_TYPES = {
+    ".pdf": "application/pdf",
+    ".epub": "application/epub+zip",
+    ".mobi": "application/x-mobipocket-ebook",
+}
+
+
+@router.get("/{doc_id}/source", response_class=FileResponse)
+async def get_document_source(doc_id: str, request: Request) -> FileResponse:
+    """The file the book was made from, for the reader's page view.
+    `FileResponse` answers range requests, so only the part of a big PDF
+    that is being looked at has to be read."""
+    db: aiosqlite.Connection = request.app.state.db
+    row = await _fetch_doc_row(db, doc_id)
+    try:
+        path = source_path(get_docs_dir() / row["id"])
+    except FileNotFoundError:
+        raise HTTPException(404, f"document {doc_id!r} has no source file") from None
+    return FileResponse(
+        path,
+        media_type=_SOURCE_MEDIA_TYPES[path.suffix],
+        headers={
+            "Cache-Control": "private, max-age=3600",
+            # Keeps `GZipMiddleware` off it: a compressed answer has no
+            # length, and byte ranges of it mean nothing.
+            "Content-Encoding": "identity",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.get("/{doc_id}/positions", response_model=SentencePositions)
+async def get_document_positions(doc_id: str, request: Request) -> Response:
+    """Where each sentence of a PDF stands on its pages (ADR 40). Both
+    fields are empty when that isn't known: an e-book, a book whose text was
+    extracted before positions were kept, or one that isn't finished."""
+    db: aiosqlite.Connection = request.app.state.db
+    row = await _fetch_doc_row(db, doc_id)
+    path = get_docs_dir() / row["id"] / "positions.json"
+    try:
+        content = await asyncio.to_thread(path.read_bytes)
+    except FileNotFoundError:
+        content = SentencePositions().model_dump_json().encode()
+    return Response(content=content, media_type="application/json")
 
 
 @router.get("/{doc_id}/images/{name}")

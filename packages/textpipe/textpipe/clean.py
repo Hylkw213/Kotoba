@@ -43,6 +43,9 @@ _AUTHOR_YEAR_RE = re.compile(
 # keeps its period (and the sentence boundary).
 _URL_RE = re.compile(r"https?://\S+?(?=[.,;:!?)\"']*(?:\s|$))")
 
+# What `clean_box_text` takes out, in its order (`positions.py` does the same).
+DELETED_PATTERNS = (_SUPERSCRIPT_RE, _BRACKET_CITATION_RE, _AUTHOR_YEAR_RE, _URL_RE)
+
 # Last resort of `_keeps_hyphen`, for a word neither the document nor the
 # word list knows. These are nearly always written with a hyphen...
 _HYPHEN_PREFIXES = frozenset({"self", "well", "non", "half", "cross", "semi", "quasi", "mid"})
@@ -205,9 +208,8 @@ def clean_box_text(raw_lines: list[str], word_counts: Mapping[str, int] | None =
     """Full clean pipeline for one box's raw lines -> one cleaned paragraph string."""
     cleaned_lines = [clean_line_text(l) for l in raw_lines]
     joined = join_lines(cleaned_lines, word_counts)
-    joined = strip_superscript_markers(joined)
-    joined = strip_citations(joined)
-    joined = strip_urls(joined)
+    for pattern in DELETED_PATTERNS:
+        joined = pattern.sub("", joined)
     joined = collapse_whitespace(joined)
     return joined
 

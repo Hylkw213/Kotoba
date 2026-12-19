@@ -50,6 +50,7 @@ import logging
 import math
 import re
 import unicodedata
+from array import array
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -58,7 +59,7 @@ import pypdfium2 as pdfium
 import pypdfium2.raw as R
 
 from . import ocr_language as _ocr_language
-from .extract import SUPERSCRIPT_END, SUPERSCRIPT_START, Box, Line, Page, RawDocument, Span
+from .extract import SUPERSCRIPT_END, SUPERSCRIPT_START, Box, Line, LineExtent, Page, RawDocument, Span
 
 _log = logging.getLogger(__name__)
 
@@ -278,6 +279,7 @@ class _PageData:
     form_figs: list = field(default_factory=list)  # bboxes of figure form XObjects
     frame: tuple | None = None  # user space -> this page's reading frame (affine)
     display_size: tuple = (0.0, 0.0)  # width, height as a viewer shows the page
+    turn: int = 0  # quarter turn the page was given for reading (Page.turn)
 
 
 # --------------------------------------------------------------------------
@@ -604,6 +606,7 @@ def _page_lines(page, pd: "_PageData") -> tuple[list[_Line], int, Counter]:
     top = 90 if vertical else _sideways(items)
     upright = vertical and 2 * sum(1 for it in items if len(it) > 1 and it[2] == 0) > sum(1 for it in items if len(it) > 1)
     if top:
+        pd.turn = top
         page.set_rotation((page.get_rotation() - top) % 360)
         if upright:
             # Not read again: pdfium has each column as a line now, but on
@@ -1392,6 +1395,38 @@ def _join_equation_pieces(pd: _PageData, body: float) -> None:
 # --------------------------------------------------------------------------
 
 
+def _extent(ln: _Line, text: str) -> LineExtent | None:
+    """Where each character of ``text`` (made from ``ln``) stands. Spaces and
+    superscript markers, which no glyph stands for, take the edge before them."""
+    left, right = array("f"), array("f")
+    k = 0
+    last = ln.x0
+    for c in ln.chars:
+        step = (c.x1 - c.x0) / len(c.c)  # an OCR "character" is a whole word
+        for i, ch in enumerate(c.c):
+            while k < len(text) and text[k] != ch and text[k] in (" ", SUPERSCRIPT_START, SUPERSCRIPT_END):
+                left.append(last)
+                right.append(last)
+                k += 1
+            if k >= len(text) or text[k] != ch:
+                if ch.isspace():
+                    continue
+                return None
+            last = c.x0 + (i + 1) * step
+            left.append(c.x0 + i * step)
+            right.append(last)
+            k += 1
+    for _ in range(len(text) - k):
+        left.append(last)
+        right.append(last)
+    # As high as the type, not as the letters in it: "area" and "flag" get
+    # the same box. (OCR only knows the boxes of the words.)
+    top, bottom = ln.y0, ln.y1
+    if ln.chars[0].font.name != "OCR":
+        top, bottom = min(top, ln.base - 0.75 * ln.size), max(bottom, ln.base + 0.22 * ln.size)
+    return LineExtent(left, right, top, bottom)
+
+
 def _line_to_line(ln: _Line) -> Line:
     spans: list[Span] = []
     text = ""
@@ -1421,11 +1456,11 @@ def _line_to_line(ln: _Line) -> Line:
         cur_chars.append(c)
     flush()
     text = re.sub(r" {2,}", " ", text).strip()
-    return Line(text=text, bbox=(ln.x0, ln.y0, ln.x1, ln.y1), spans=spans, max_size=max((s.size for s in spans), default=0.0))
+    return Line(text=text, bbox=(ln.x0, ln.y0, ln.x1, ln.y1), spans=spans, max_size=max((s.size for s in spans), default=0.0), extent=_extent(ln, text))
 
 
 def _ocr_line_to_line(ln: _Line) -> Line:
-    return Line(text=ln.text, bbox=(ln.x0, ln.y0, ln.x1, ln.y1), spans=[], max_size=0.0)
+    return Line(text=ln.text, bbox=(ln.x0, ln.y0, ln.x1, ln.y1), spans=[], max_size=0.0, extent=_extent(ln, ln.text))
 
 
 def _attach_image(box: Box, page, pd: _PageData) -> None:
@@ -2172,7 +2207,7 @@ def extract_document(
             page = pdf[pd.index]
             boxes = _boxes_for_page(pd, page, attach_images=True)
             page.close()
-            raw_pages.append(Page(page_number=pd.index, width=pd.width, height=pd.height, boxes=boxes, full_ocred=pd.ocred, ocr_error=pd.ocr_error))
+            raw_pages.append(Page(page_number=pd.index, width=pd.width, height=pd.height, boxes=boxes, full_ocred=pd.ocred, ocr_error=pd.ocr_error, turn=pd.turn))
 
         metadata = _metadata(pdf)
         metadata["format"] = "pdf"
