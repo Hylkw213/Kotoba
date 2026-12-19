@@ -43,6 +43,7 @@ import { PlayerProvider, usePlayer } from "./player/PlayerContext";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { PhonePanel } from "./components/PhonePanel";
 import { SetupDialog } from "./components/SetupDialog";
+import { WelcomeDialog } from "./components/WelcomeDialog";
 import { UpdateToast } from "./components/UpdateToast";
 import { NowPlayingBar, useNowPlaying } from "./components/NowPlayingBar";
 import { activeDevice, showPhoneBar, useConnectStore } from "./connect/connectStore";
@@ -591,6 +592,7 @@ export default function App() {
         />
       )}
       {phoneOpen && <PhonePanel onClose={() => setPhoneOpen(false)} />}
+      <WelcomeDialog />
       <SetupDialog />
       <UpdateToast
         onView={() => {
