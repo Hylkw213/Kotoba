@@ -476,8 +476,9 @@ export interface paths {
         head?: never;
         /**
          * Update Document Details
-         * @description "Edit details": title, author, series, series index. Stored as
-         *     overrides so a re-extract never undoes them.
+         * @description "Edit details": title, author, series, series index, language. Stored
+         *     as overrides so a re-extract never undoes them. 409 for a new language
+         *     while the book is being extracted (its text is about to be replaced).
          */
         patch: operations["update_document_details_api_docs__doc_id__details_patch"];
         trace?: never;
@@ -541,6 +542,27 @@ export interface paths {
          *     can never later resolve to different bytes.
          */
         get: operations["get_document_image_api_docs__doc_id__images__name__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/docs/{doc_id}/language-impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Language Impact
+         * @description How much audio choosing `language` (left out = automatic) would
+         *     change, for "Edit details" to say so before saving.
+         */
+        get: operations["language_impact_api_docs__doc_id__language_impact_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1819,6 +1841,8 @@ export interface components {
             created_at: string;
             /** Deleted At */
             deleted_at?: string | null;
+            /** Detected Language */
+            detected_language?: string | null;
             /** Engine Id */
             engine_id?: string | null;
             /**
@@ -1854,6 +1878,8 @@ export interface components {
             id: string;
             /** Language */
             language?: string | null;
+            /** Language Override */
+            language_override?: string | null;
             /** Last Active At */
             last_active_at?: string | null;
             /** Library Book Id */
@@ -1891,6 +1917,11 @@ export interface components {
              */
             skip_front_matter: boolean;
             /**
+             * Skip References
+             * @default true
+             */
+            skip_references: boolean;
+            /**
              * Skip Tables
              * @default false
              */
@@ -1919,11 +1950,14 @@ export interface components {
         /**
          * DocumentDetailsUpdate
          * @description `PATCH /api/docs/{id}/details`: only the fields sent are applied; a
-         *     blank/null author, series or series_index clears it.
+         *     blank/null author, series or series_index clears it, and a blank/null
+         *     language means automatic.
          */
         DocumentDetailsUpdate: {
             /** Author */
             author?: string | null;
+            /** Language */
+            language?: string | null;
             /** Series */
             series?: string | null;
             /** Series Index */
@@ -1947,6 +1981,8 @@ export interface components {
             skip_footnotes?: boolean | null;
             /** Skip Front Matter */
             skip_front_matter?: boolean | null;
+            /** Skip References */
+            skip_references?: boolean | null;
             /** Skip Tables */
             skip_tables?: boolean | null;
             /** Speed */
@@ -2200,6 +2236,17 @@ export interface components {
              */
             status: "pending" | "running" | "done" | "failed" | "cancelled";
         };
+        /**
+         * LanguageImpact
+         * @description `GET /api/docs/{id}/language-impact`: what choosing a language would
+         *     do to the book's audio.
+         */
+        LanguageImpact: {
+            /** Changed Chunks */
+            changed_chunks: number;
+            /** Prepared Chunks */
+            prepared_chunks: number;
+        };
         /** LibrarySyncResult */
         LibrarySyncResult: {
             /**
@@ -2409,6 +2456,11 @@ export interface components {
              */
             default_skip_front_matter: boolean;
             /**
+             * Default Skip References
+             * @default true
+             */
+            default_skip_references: boolean;
+            /**
              * Default Skip Tables
              * @default false
              */
@@ -2498,6 +2550,8 @@ export interface components {
             default_skip_footnotes?: boolean | null;
             /** Default Skip Front Matter */
             default_skip_front_matter?: boolean | null;
+            /** Default Skip References */
+            default_skip_references?: boolean | null;
             /** Default Skip Tables */
             default_skip_tables?: boolean | null;
             /** Default Speed */
@@ -6956,6 +7010,129 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Missing or wrong api token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Cross-site request refused */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Conflict with the current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Gone for good */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Upload too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unsupported file type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Wrong Host header */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description An engine couldn't be reached */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    language_impact_api_docs__doc_id__language_impact_get: {
+        parameters: {
+            query?: {
+                language?: string | null;
+            };
+            header?: never;
+            path: {
+                doc_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LanguageImpact"];
                 };
             };
             /** @description Bad request */

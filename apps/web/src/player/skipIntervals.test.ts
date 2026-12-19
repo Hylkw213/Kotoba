@@ -15,7 +15,7 @@ function chunk(id: string, index: number): Chunk {
 }
 const chunks = [chunk("c0", 0), chunk("c1", 1), chunk("c2", 2)];
 const doc = { id: "d1", status: "ready", speed: 1, skip_captions: false, skip_footnotes: false,
-  skip_tables: false, skip_front_matter: true } as unknown as Document;
+  skip_tables: false, skip_front_matter: true, skip_references: false } as unknown as Document;
 
 function fakeRuntime(pos: { chunkId: string; offsetS: number }, state = "playing") {
   const engine = {

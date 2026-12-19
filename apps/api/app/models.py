@@ -68,6 +68,7 @@ class Document(BaseModel):
     # -- see textpipe's `BoxKind`) -- skipped by default for new documents,
     # unlike the other skip_* toggles (see schema.sql).
     skip_front_matter: bool = True
+    skip_references: bool = True
     position_sentence_id: str | None = None
     position_offset_s: float = 0.0
     # EFFECTIVE start of the book: the detected first-chapter start when the
@@ -78,9 +79,12 @@ class Document(BaseModel):
     # phone companion compares it with its own saved position's time.
     last_active_at: str | None = None
     total_words: int | None = None
-    # The book's language ("en", "es", "pt-BR"...) as detected at
-    # extraction, None = unknown. See app/services/doc_language.py.
+    # The book's EFFECTIVE language ("en", "es", "pt-BR"...): the one chosen
+    # in "Edit details" (`language_override`, None = automatic), else the one
+    # detected at extraction. None = unknown. See services/doc_language.py.
     language: str | None = None
+    detected_language: str | None = None
+    language_override: str | None = None
     # The imported file's path relative to the library folder root, set
     # only for documents auto-imported from the configured library folder
     # (see app/services/library_sync.py -- via `POST /api/library/sync` or
@@ -163,6 +167,7 @@ class DocumentSettingsUpdate(BaseModel):
     skip_footnotes: bool | None = None
     skip_tables: bool | None = None
     skip_front_matter: bool | None = None
+    skip_references: bool | None = None
     finished: bool | None = None
     # Only `false` is accepted ("Keep this book") -- a kept document can't
     # be turned back into a listen-only one (400, see update_settings).
@@ -171,12 +176,24 @@ class DocumentSettingsUpdate(BaseModel):
 
 class DocumentDetailsUpdate(BaseModel):
     """`PATCH /api/docs/{id}/details`: only the fields sent are applied; a
-    blank/null author, series or series_index clears it."""
+    blank/null author, series or series_index clears it, and a blank/null
+    language means automatic."""
 
     title: str | None = Field(default=None, max_length=500)
     author: str | None = Field(default=None, max_length=500)
     series: str | None = Field(default=None, max_length=500)
     series_index: float | None = Field(default=None, ge=0, le=100000)
+    language: str | None = Field(default=None, max_length=35)
+
+
+class LanguageImpact(BaseModel):
+    """`GET /api/docs/{id}/language-impact`: what choosing a language would
+    do to the book's audio."""
+
+    # Parts of the book that would be spoken differently, and how many of
+    # those already have audio in the book's voice.
+    changed_chunks: int
+    prepared_chunks: int
 
 
 class Settings(BaseModel):
@@ -192,6 +209,7 @@ class Settings(BaseModel):
     default_skip_footnotes: bool = False
     default_skip_tables: bool = False
     default_skip_front_matter: bool = True
+    default_skip_references: bool = True
     # VRAM (MB) the governor always keeps free for the desktop compositor /
     # games / anything else on the card -- see `app/services/vram.py` and
     # `EngineManager`'s governor docstring. NOT a per-document default like
@@ -262,6 +280,7 @@ class SettingsUpdate(BaseModel):
     default_skip_footnotes: bool | None = None
     default_skip_tables: bool | None = None
     default_skip_front_matter: bool | None = None
+    default_skip_references: bool | None = None
     skip_credits: bool | None = None
     keep_synthesized_audio: bool | None = None
     audio_retention_days: int | None = Field(default=None, ge=1, le=365)

@@ -14,18 +14,23 @@ fetched (offline, etc).
 Set the ``TEXTPIPE_SENTENCE_BACKEND`` environment variable to ``wtpsplit``
 or ``punkt`` to force a backend (mainly for tests); default is ``auto``.
 
-``TEXTPIPE_ONNX_THREADS`` caps the SaT model's ONNX threads (and turns off
-spin-waiting). Set it when several processes split sentences at once --
-the api's extraction pool does: by default each ONNX session wants every
-core, and 4 workers x 8 spinning threads on 8 cores ran at 44 paragraphs/s
-where 4 x 2 non-spinning threads ran at 79. Unset = ONNX's defaults, which
-are right for a single process (the CLI, tests).
+The model's time is proportional to the amount of text and nearly the same
+per call, so `split_many` runs one paragraph per thread, each with a model
+call of its own: the boundaries are the ones the paragraph gets alone, and
+no time goes to padding or to threads waiting for each other inside a call.
+
+``TEXTPIPE_ONNX_THREADS`` sets how many run at once. Unset = half of the
+logical CPUs, which is the number of cores on most computers.
 """
 
 from __future__ import annotations
 
 import os
 import re
+import threading
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from functools import cache
 from pathlib import Path
 
 _PACKAGE_DIR = Path(__file__).resolve().parent
@@ -52,21 +57,54 @@ def _load_wtpsplit():
         return _sat_model
     from wtpsplit_lite import SaT
 
-    _sat_model = SaT("sat-3l-sm", ort_kwargs=_ort_kwargs())
-    return _sat_model
-
-
-def _ort_kwargs() -> dict | None:
-    threads = os.environ.get("TEXTPIPE_ONNX_THREADS")
-    if not threads:
-        return None
     import onnxruntime as ort
 
     options = ort.SessionOptions()
-    options.intra_op_num_threads = max(1, int(threads))
+    options.intra_op_num_threads = 1  # the threads are in `_pool`
     options.inter_op_num_threads = 1
-    options.add_session_config_entry("session.intra_op.allow_spinning", "0")
-    return {"sess_options": options}
+    model = SaT("sat-3l-sm", ort_kwargs={"sess_options": options})
+    model.model = _WindowByWindow(model.model)
+    _sat_model = model
+    return _sat_model
+
+
+def _threads() -> int:
+    value = os.environ.get("TEXTPIPE_ONNX_THREADS")
+    return max(1, int(value) if value else (os.cpu_count() or 1) // 2)
+
+
+_worker = threading.local()
+
+
+@cache
+def _pool() -> ThreadPoolExecutor:
+    def mark() -> None:
+        _worker.busy = True
+
+    return ThreadPoolExecutor(_threads(), thread_name_prefix="sentences", initializer=mark)
+
+
+class _WindowByWindow:
+    """Wraps wtpsplit's model. A long text reaches it as a batch of
+    overlapping windows; this runs them one at a time, which needs far less
+    memory than all at once, and on the pool's threads unless this already is
+    one of those."""
+
+    def __init__(self, model):
+        self._model = model
+        self.config = model.config
+
+    def __call__(self, input_ids, attention_mask):
+        if len(input_ids) == 1:
+            return self._model(input_ids=input_ids, attention_mask=attention_mask)
+        import numpy as np
+
+        def run(i: int):
+            return self._model(input_ids=input_ids[i : i + 1], attention_mask=attention_mask[i : i + 1])["logits"]
+
+        windows = range(len(input_ids))
+        in_pool = getattr(_worker, "busy", False)
+        return {"logits": np.concatenate(list(map(run, windows) if in_pool else _pool().map(run, windows)))}
 
 
 def _load_punkt():
@@ -120,9 +158,16 @@ def get_backend() -> str:
     return _active_backend
 
 
+# Text over 510 tokens (about 2,000 characters) goes through the model in
+# windows that start this many tokens apart. wtpsplit's own default of 64
+# reads every part of it 8 times; 128 reads it 4 times and moves about 1% of
+# the boundaries in such long paragraphs.
+_STRIDE = 128
+
+
 def _split_wtpsplit(text: str) -> list[tuple[int, int]]:
     model = _load_wtpsplit()
-    segments = model.split(text)
+    segments = model.split(text, stride=_STRIDE)
     offsets: list[tuple[int, int]] = []
     pos = 0
     for seg in segments:
@@ -168,6 +213,27 @@ def split_sentences(text: str) -> list[tuple[int, int]]:
     if not text or not text.strip():
         return []
     return _split_glued_ellipses(text, _join_mid_word_cuts(text, _split_backend(text)))
+
+
+# A text this long takes a thread more than a second. It gets all threads, a
+# window each, instead of one thread that the rest then has to wait for.
+_LONG_TEXT_CHARS = 4000
+
+
+def split_many(texts: list[str]) -> Iterator[list[tuple[int, int]]]:
+    """`split_sentences` for each of `texts`, in order, several at once."""
+    if len(texts) < 2 or _threads() == 1 or get_backend() != "wtpsplit":
+        yield from map(split_sentences, texts)
+        return
+    pool = _pool()
+    pending = [None if len(t) > _LONG_TEXT_CHARS else pool.submit(split_sentences, t) for t in texts]
+    try:
+        for text, future in zip(texts, pending):
+            yield split_sentences(text) if future is None else future.result()
+    finally:
+        for future in pending:
+            if future is not None:
+                future.cancel()  # the import failed or was stopped halfway
 
 
 def _spaced_word_char(c: str) -> bool:

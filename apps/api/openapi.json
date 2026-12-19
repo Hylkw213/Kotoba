@@ -711,6 +711,17 @@
             ],
             "title": "Deleted At"
           },
+          "detected_language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detected Language"
+          },
           "engine_id": {
             "anyOf": [
               {
@@ -798,6 +809,17 @@
               }
             ],
             "title": "Language"
+          },
+          "language_override": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language Override"
           },
           "last_active_at": {
             "anyOf": [
@@ -907,6 +929,11 @@
             "title": "Skip Front Matter",
             "type": "boolean"
           },
+          "skip_references": {
+            "default": true,
+            "title": "Skip References",
+            "type": "boolean"
+          },
           "skip_tables": {
             "default": false,
             "title": "Skip Tables",
@@ -987,7 +1014,7 @@
         "type": "object"
       },
       "DocumentDetailsUpdate": {
-        "description": "`PATCH /api/docs/{id}/details`: only the fields sent are applied; a\nblank/null author, series or series_index clears it.",
+        "description": "`PATCH /api/docs/{id}/details`: only the fields sent are applied; a\nblank/null author, series or series_index clears it, and a blank/null\nlanguage means automatic.",
         "properties": {
           "author": {
             "anyOf": [
@@ -1000,6 +1027,18 @@
               }
             ],
             "title": "Author"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "maxLength": 35,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
           },
           "series": {
             "anyOf": [
@@ -1120,6 +1159,17 @@
               }
             ],
             "title": "Skip Front Matter"
+          },
+          "skip_references": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skip References"
           },
           "skip_tables": {
             "anyOf": [
@@ -1812,6 +1862,25 @@
         "title": "Job",
         "type": "object"
       },
+      "LanguageImpact": {
+        "description": "`GET /api/docs/{id}/language-impact`: what choosing a language would\ndo to the book's audio.",
+        "properties": {
+          "changed_chunks": {
+            "title": "Changed Chunks",
+            "type": "integer"
+          },
+          "prepared_chunks": {
+            "title": "Prepared Chunks",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "changed_chunks",
+          "prepared_chunks"
+        ],
+        "title": "LanguageImpact",
+        "type": "object"
+      },
       "LibrarySyncResult": {
         "properties": {
           "deduplicated": {
@@ -2306,6 +2375,11 @@
             "title": "Default Skip Front Matter",
             "type": "boolean"
           },
+          "default_skip_references": {
+            "default": true,
+            "title": "Default Skip References",
+            "type": "boolean"
+          },
           "default_skip_tables": {
             "default": false,
             "title": "Default Skip Tables",
@@ -2506,6 +2580,17 @@
               }
             ],
             "title": "Default Skip Front Matter"
+          },
+          "default_skip_references": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Skip References"
           },
           "default_skip_tables": {
             "anyOf": [
@@ -7806,7 +7891,7 @@
     },
     "/api/docs/{doc_id}/details": {
       "patch": {
-        "description": "\"Edit details\": title, author, series, series index. Stored as\noverrides so a re-extract never undoes them.",
+        "description": "\"Edit details\": title, author, series, series index, language. Stored\nas overrides so a re-extract never undoes them. 409 for a new language\nwhile the book is being extracted (its text is about to be replaced).",
         "operationId": "update_document_details_api_docs__doc_id__details_patch",
         "parameters": [
           {
@@ -8575,6 +8660,172 @@
           }
         },
         "summary": "Get Document Image",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/api/docs/{doc_id}/language-impact": {
+      "get": {
+        "description": "How much audio choosing `language` (left out = automatic) would\nchange, for \"Edit details\" to say so before saving.",
+        "operationId": "language_impact_api_docs__doc_id__language_impact_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "doc_id",
+            "required": true,
+            "schema": {
+              "title": "Doc Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "language",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Language"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LanguageImpact"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Missing or wrong api token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Cross-site request refused"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Conflict with the current state"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Gone for good"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Upload too large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unsupported file type"
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Wrong Host header"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "An engine couldn't be reached"
+          }
+        },
+        "summary": "Language Impact",
         "tags": [
           "documents"
         ]

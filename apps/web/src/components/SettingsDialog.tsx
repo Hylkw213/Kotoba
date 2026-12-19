@@ -251,6 +251,7 @@ interface SettingsDraft {
   skip_footnotes: boolean;
   skip_tables: boolean;
   skip_front_matter: boolean;
+  skip_references: boolean;
   ephemeral: boolean;
   preferred_voices: PreferredVoices;
 }
@@ -414,6 +415,7 @@ export function SettingsDialog({
         skip_footnotes: settings.default_skip_footnotes,
         skip_tables: settings.default_skip_tables,
         skip_front_matter: settings.default_skip_front_matter,
+        skip_references: settings.default_skip_references,
         ephemeral: settings.default_ephemeral ?? false,
         preferred_voices: settings.preferred_voices ?? {},
       });
@@ -630,6 +632,7 @@ export function SettingsDialog({
         default_skip_footnotes: draft.skip_footnotes,
         default_skip_tables: draft.skip_tables,
         default_skip_front_matter: draft.skip_front_matter,
+        default_skip_references: draft.skip_references,
         default_ephemeral: draft.ephemeral,
         preferred_voices: draft.preferred_voices,
       });
@@ -1225,6 +1228,19 @@ export function SettingsDialog({
                           checked={draft.skip_front_matter}
                           onChange={(v) =>
                             setDraft({ ...draft, skip_front_matter: v })
+                          }
+                        />
+                      </SettingItem>
+                      <SettingItem
+                        label="References"
+                        description="The list of sources at the end of a paper or book."
+                        htmlFor="settings-skip-references"
+                      >
+                        <Switch
+                          id="settings-skip-references"
+                          checked={draft.skip_references}
+                          onChange={(v) =>
+                            setDraft({ ...draft, skip_references: v })
                           }
                         />
                       </SettingItem>

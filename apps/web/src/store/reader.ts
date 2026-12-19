@@ -534,6 +534,9 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
       currentDoc: s.currentDocId === id ? doc : s.currentDoc,
       documents: s.documents.map((d) => (d.id === id ? doc : d)),
     }));
+    // Another language changes how parts are spoken: the open book's chunks
+    // and audio states are out of date.
+    if (update.language !== undefined && get().currentDocId === id) await get().onExtractDone(id);
   },
 
   updatePosition: async (update: PositionUpdate) => {

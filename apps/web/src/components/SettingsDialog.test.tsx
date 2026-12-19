@@ -93,6 +93,7 @@ function baseSettings(): Settings {
     default_skip_footnotes: false,
     default_skip_tables: false,
     default_skip_front_matter: true,
+    default_skip_references: true,
     vram_reserve_mb: 4096,
     library_folder_path: null,
     // The generated Settings type requires the fields the api always
@@ -269,6 +270,7 @@ describe("SettingsDialog", () => {
       default_skip_footnotes: false,
       default_skip_tables: false,
       default_skip_front_matter: true,
+      default_skip_references: true,
       default_ephemeral: false,
       preferred_voices: {},
     });

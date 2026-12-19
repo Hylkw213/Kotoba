@@ -310,6 +310,31 @@ async def test_v38_gets_no_enabled_voice_models(tmp_path):
         cur = await migrated.execute("SELECT enabled_engines_json FROM settings WHERE id = 1")
         assert (await cur.fetchone())[0] == "[]"
         cur = await migrated.execute("PRAGMA user_version")
-        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 39
+        assert (await cur.fetchone())[0] == SCHEMA_VERSION
+    finally:
+        await migrated.close()
+
+
+async def test_v39_gets_skip_references_default_on(tmp_path):
+    """Schema 40: books added before it skip reference lists too."""
+    path = tmp_path / "v39.sqlite"
+    conn = await open_db(path)
+    try:
+        await conn.execute("ALTER TABLE settings DROP COLUMN default_skip_references")
+        await conn.execute("ALTER TABLE documents DROP COLUMN skip_references")
+        await conn.execute(
+            "INSERT INTO documents (id, title, filename, status, created_at) VALUES ('d', 't', 't.pdf', 'ready', '2026-01-01')"
+        )
+        await conn.execute("PRAGMA user_version = 39")
+        await conn.commit()
+    finally:
+        await conn.close()
+
+    migrated = await open_db(path)
+    try:
+        cur = await migrated.execute("SELECT default_skip_references FROM settings WHERE id = 1")
+        assert (await cur.fetchone())[0] == 1
+        cur = await migrated.execute("SELECT skip_references FROM documents WHERE id = 'd'")
+        assert (await cur.fetchone())[0] == 1
     finally:
         await migrated.close()

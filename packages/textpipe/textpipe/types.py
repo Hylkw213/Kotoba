@@ -38,6 +38,8 @@ BoxKind = Literal[
     # skippable=True and chunked like a caption; skipped at playback time by
     # the global skip_credits app setting (not a per-document skip_* toggle).
     "credit",
+    # An entry of a reference list / bibliography (layout.mark_references).
+    "reference",
     # Never chunked/spoken (skippable=True, unconditionally -- not gated by
     # any skip_* toggle, unlike every other skippable kind above). Carries
     # image_path/alt/width/height instead of a real `text` (always "").
@@ -149,6 +151,11 @@ class PipelineOptions(BaseModel):
     # and front matter are different kinds of "cruft a listener doesn't
     # need read aloud" and a caller may want to skip one but not the other.
     skip_front_matter: bool = False
+    skip_references: bool = False
+    # The book's language as the user set it: every chunk is normalized for
+    # it and scanned pages are read in it. None = detect. What was detected
+    # is in `DocumentText.language` either way.
+    language: str | None = None
     ocr: OcrMode = "auto"
     max_chunk_chars: int = 300
     min_chunk_chars: int = 60

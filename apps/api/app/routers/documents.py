@@ -27,10 +27,11 @@ from app.models import (
     Document,
     DocumentDetailsUpdate,
     DocumentSettingsUpdate,
+    LanguageImpact,
     PositionUpdate,
 )
 from app.services import book_details
-from app.services import audio_store, chunk_store, generation, reading_progress
+from app.services import audio_store, chunk_store, doc_language, generation, reading_progress
 from app.services.background import track_acquire, track_background, track_background_task
 from app.services.events import GLOBAL_TOPIC
 from app.services.extraction import delete_doc_dir, filename_name, run_extraction, source_path
@@ -142,13 +143,16 @@ def _row_to_document(row: aiosqlite.Row, start_at_body: bool = True) -> Document
         skip_footnotes=bool(row["skip_footnotes"]),
         skip_tables=bool(row["skip_tables"]),
         skip_front_matter=bool(row["skip_front_matter"]),
+        skip_references=bool(row["skip_references"]),
         position_sentence_id=row["position_sentence_id"],
         position_offset_s=row["position_offset_s"],
         start_sentence_id=row["body_start_sentence_id"] if start_at_body else None,
         start_chapter_id=row["body_start_chapter_id"] if start_at_body else None,
         last_active_at=row["last_active_at"],
         total_words=row["total_words"],
-        language=row["language"],
+        language=doc_language.effective(row),
+        detected_language=row["language"],
+        language_override=row["language_override"],
         library_book_id=row["library_book_id"],
         background_synthesis=bool(row["background_synthesis"]),
         has_cover=cover is not None,
@@ -330,6 +334,7 @@ async def create_document_from_source(
             "skip_footnotes": 0,
             "skip_tables": 0,
             "skip_front_matter": 1,
+            "skip_references": 1,
             "ephemeral": 0,
         }
     else:
@@ -341,6 +346,7 @@ async def create_document_from_source(
             "skip_footnotes": settings_row["default_skip_footnotes"],
             "skip_tables": settings_row["default_skip_tables"],
             "skip_front_matter": settings_row["default_skip_front_matter"],
+            "skip_references": settings_row["default_skip_references"],
             # "Listen only" is for books you upload to hear once -- a
             # library import is by definition one you keep on disk.
             "ephemeral": 0 if library_book_id else settings_row["default_ephemeral"],
@@ -350,9 +356,9 @@ async def create_document_from_source(
         """
         INSERT INTO documents
             (id, title, filename, status, created_at, engine_id, voice_id, speed,
-             skip_captions, skip_footnotes, skip_tables, skip_front_matter, library_book_id,
-             ephemeral)
-        VALUES (?, ?, ?, 'uploaded', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             skip_captions, skip_footnotes, skip_tables, skip_front_matter, skip_references,
+             library_book_id, ephemeral)
+        VALUES (?, ?, ?, 'uploaded', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             doc_id,
@@ -366,6 +372,7 @@ async def create_document_from_source(
             defaults["skip_footnotes"],
             defaults["skip_tables"],
             defaults["skip_front_matter"],
+            defaults["skip_references"],
             library_book_id,
             defaults["ephemeral"],
         ),
@@ -730,6 +737,7 @@ async def _skip_kinds(db: aiosqlite.Connection, row) -> dict[str, bool]:
         "footnote": bool(row["skip_footnotes"]),
         "metadata": bool(row["skip_front_matter"]),
         "table": bool(row["skip_tables"]),
+        "reference": bool(row["skip_references"]),
         "credit": await read_skip_credits(db),
     }
 
@@ -792,6 +800,7 @@ async def update_document_settings(
         "skip_footnotes",
         "skip_tables",
         "skip_front_matter",
+        "skip_references",
         "finished",
         "ephemeral",
     ):
@@ -858,16 +867,46 @@ async def update_document_settings(
 
 @router.patch("/{doc_id}/details", response_model=Document)
 async def update_document_details(doc_id: str, update: DocumentDetailsUpdate, request: Request) -> Document:
-    """"Edit details": title, author, series, series index. Stored as
-    overrides so a re-extract never undoes them."""
+    """"Edit details": title, author, series, series index, language. Stored
+    as overrides so a re-extract never undoes them. 409 for a new language
+    while the book is being extracted (its text is about to be replaced)."""
     db: aiosqlite.Connection = request.app.state.db
-    await _fetch_doc_row(db, doc_id)
+    row = await _fetch_doc_row(db, doc_id)
     fields = {k: getattr(update, k) for k in update.model_fields_set}
     if "title" in fields and not (fields["title"] or "").strip():
         raise HTTPException(400, "title can't be empty")
+    new_language = _language_choice(fields.pop("language")) if "language" in fields else row["language_override"]
+    if new_language != row["language_override"] and row["status"] == "extracting":
+        raise HTTPException(409, "the book is still being read: change its language when that is done")
     await book_details.apply_details(db, doc_id, fields)
+    if new_language != row["language_override"]:
+        changed = await doc_language.set_override(db, get_docs_dir() / doc_id, doc_id, new_language)
+        if changed and row["audio_mode"] == "full":
+            await generation.revoice(request.app, doc_id)  # a downloaded book: make the changed parts again
+        elif changed:
+            request.app.state.scheduler.retarget(doc_id)
     row = await _fetch_doc_row(db, doc_id)
     return _row_to_document(row, await _start_at_body(db))
+
+
+def _language_choice(value: str | None) -> str | None:
+    """The tag to store for a language typed or picked; None = automatic."""
+    from textpipe.language import normalize_language_tag
+
+    if not (value or "").strip():
+        return None
+    tag = normalize_language_tag(value)
+    if tag is None:
+        raise HTTPException(400, f"unknown language {value!r}")
+    return tag
+
+
+@router.get("/{doc_id}/language-impact", response_model=LanguageImpact)
+async def language_impact(doc_id: str, request: Request, language: str | None = None) -> LanguageImpact:
+    """How much audio choosing `language` (left out = automatic) would
+    change, for "Edit details" to say so before saving."""
+    row = await _fetch_doc_row(request.app.state.db, doc_id)
+    return await doc_language.impact(row, get_docs_dir() / doc_id, _language_choice(language))
 
 
 @router.post("/{doc_id}/audio-mode", response_model=Document)

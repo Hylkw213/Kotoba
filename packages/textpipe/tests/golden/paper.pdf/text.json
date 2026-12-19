@@ -400,185 +400,185 @@
     },
     {
       "chapter_title": "References",
-      "kind": "list-item",
+      "kind": "reference",
       "page": 3,
-      "skippable": false,
+      "skippable": true,
       "text": "J. U. Poulsen et al., “A diabetes management system empowering patients to reach optimised glucose control: from monitor to advisor,” in 2010 Annual International Conference of the IEEE Engineering in Medicine and Biology, pp. 5270–5271, IEEE, 2010.",
       "n_sentences": 1
     },
     {
       "chapter_title": "References",
-      "kind": "list-item",
+      "kind": "reference",
       "page": 3,
-      "skippable": false,
+      "skippable": true,
       "text": "L. Mertz, “Automated insulin delivery: taking the guesswork out of diabetes management,” IEEE pulse, vol. 9, no. 1, pp. 8–9, 2018.",
       "n_sentences": 1
     },
     {
       "chapter_title": "References",
-      "kind": "list-item",
+      "kind": "reference",
       "page": 3,
-      "skippable": false,
+      "skippable": true,
       "text": "H. A. Klein et al., “Self management of medication and diabetes: Cognitive control,” IEEE Transactions on Systems, Man, and Cybernetics-Part A: Systems and Humans, vol. 34, no. 6, pp. 718–725, 2004.",
       "n_sentences": 1
     },
     {
       "chapter_title": "References",
-      "kind": "list-item",
+      "kind": "reference",
       "page": 3,
-      "skippable": false,
+      "skippable": true,
       "text": "G. Fico et al., “Integration of personalized healthcare pathways in an ict platform for diabetes managements: a small-scale exploratory study,” IEEE Journal of Biomedical and Health Informatics, vol. 20, no. 1, pp. 29–38, 2014.",
       "n_sentences": 1
     },
     {
       "chapter_title": "References",
-      "kind": "list-item",
+      "kind": "reference",
       "page": 3,
-      "skippable": false,
+      "skippable": true,
       "text": "I. Shalahuddin et al., “Blood sugar levels regulation in diabetes mellitus type 2 patients through diet management,” Jurnal Aisyah : Jurnal Ilmu Kesehatan, 2022.",
       "n_sentences": 1
     },
     {
       "chapter_title": "References",
-      "kind": "list-item",
+      "kind": "reference",
       "page": 3,
-      "skippable": false,
+      "skippable": true,
       "text": "W. Russell et al., “Nutritional management of blood glucose levels,” Annals of Nutrition and Metabolism, vol. 63, pp. 1339–1340, 2013.",
       "n_sentences": 1
     },
     {
       "chapter_title": "References",
-      "kind": "list-item",
+      "kind": "reference",
       "page": 3,
-      "skippable": false,
+      "skippable": true,
       "text": "G. G. R. Sng et al., “Potential and pitfalls of chatgpt and naturallanguage artificial intelligence models for diabetes education,” Diabetes Care, vol. 46, no. 5, pp. e103–e105, 2023.",
       "n_sentences": 1
     },
     {
       "chapter_title": "References",
-      "kind": "list-item",
+      "kind": "reference",
       "page": 3,
-      "skippable": false,
+      "skippable": true,
       "text": "H. Yang et al., “Exploring the potential of large language models in personalized diabetes treatment strategies,” medRxiv, pp. 2023–06, 2023.",
       "n_sentences": 1
     },
     {
       "chapter_title": "References",
-      "kind": "list-item",
+      "kind": "reference",
       "page": 3,
-      "skippable": false,
+      "skippable": true,
       "text": "H. Sun et al., “An ai dietitian for type 2 diabetes mellitus management based on large language and image recognition models: Preclinical concept validation study,” Journal of Medical Internet Research, vol. 25, p. e51300, 2023.",
       "n_sentences": 1
     },
     {
       "chapter_title": "References",
-      "kind": "list-item",
+      "kind": "reference",
       "page": 3,
-      "skippable": false,
+      "skippable": true,
       "text": "X. Liu et al., “P-tuning: Prompt tuning can be comparable to fine-tuning across scales and tasks,” in Proceedings of the 60th Annual Meeting of the Association for Computational Linguistics (Volume 2: Short Papers), pp. 61–68, 2022.",
       "n_sentences": 1
     },
     {
       "chapter_title": "References",
-      "kind": "list-item",
+      "kind": "reference",
       "page": 3,
-      "skippable": false,
+      "skippable": true,
       "text": "E. J. Hu et al., “Lora: Low-rank adaptation of large language models,” arXiv preprint arXiv:2106.09685, 2021.",
       "n_sentences": 1
     },
     {
       "chapter_title": "References",
-      "kind": "list-item",
+      "kind": "reference",
       "page": 3,
-      "skippable": false,
+      "skippable": true,
       "text": "M. Abbasian et al., “Conversational health agents: A personalized llm-powered agent framework,” arXiv preprint arXiv:2310.02374, 2023.",
       "n_sentences": 1
     },
     {
       "chapter_title": "References",
-      "kind": "list-item",
+      "kind": "reference",
       "page": 3,
-      "skippable": false,
+      "skippable": true,
       "text": "Y. Li et al., “Personal llm agents: Insights and survey about the capability, efficiency and security,” arXiv preprint arXiv:2401.05459, 2024.",
       "n_sentences": 1
     },
     {
       "chapter_title": "References",
-      "kind": "list-item",
+      "kind": "reference",
       "page": 3,
-      "skippable": false,
+      "skippable": true,
       "text": "U. Neisser, “Perceiving, anticipating, and imagining,” in Perception and Cognition: Issues in the Foundations of Psychology, University of Minnesota Press, Minneapolis, 1978.",
       "n_sentences": 1
     },
     {
       "chapter_title": "References",
-      "kind": "list-item",
+      "kind": "reference",
       "page": 3,
-      "skippable": false,
+      "skippable": true,
       "text": "OpenAI, “Chatgpt: Openai’s conversational ai model.” . com/chatgpt, Accessed: January 2024.",
       "n_sentences": 1
     },
     {
       "chapter_title": "References",
-      "kind": "list-item",
+      "kind": "reference",
       "page": 3,
-      "skippable": false,
+      "skippable": true,
       "text": "S. Yao et al., “Tree of thoughts: Deliberate problem solving with large language models,” arXiv preprint arXiv:2305.10601, 2023.",
       "n_sentences": 1
     },
     {
       "chapter_title": "References",
-      "kind": "list-item",
+      "kind": "reference",
       "page": 3,
-      "skippable": false,
+      "skippable": true,
       "text": "Syndigo Company, “Nutritionx: The world’s largest verified nutrition database.” .",
       "n_sentences": 1
     },
     {
       "chapter_title": "References",
-      "kind": "list-item",
+      "kind": "reference",
       "page": 3,
-      "skippable": false,
+      "skippable": true,
       "text": "“5. Lifestyle Management: Standards of Medical Care in Diabetes- 2019,” Diabetes care, vol. 42, pp. S46–S60, 1 2019.",
       "n_sentences": 1
     },
     {
       "chapter_title": "References",
-      "kind": "list-item",
+      "kind": "reference",
       "page": 3,
-      "skippable": false,
+      "skippable": true,
       "text": "A. Gray and R. J. Threlkeld, “Nutritional Recommendations for Individuals with Diabetes,” Diabetologia, vol. 54, 10 2019.",
       "n_sentences": 1
     },
     {
       "chapter_title": "References",
-      "kind": "list-item",
+      "kind": "reference",
       "page": 3,
-      "skippable": false,
+      "skippable": true,
       "text": "B. E. Millen et al., “2013 American Heart Association/American College of Cardiology Guideline on Lifestyle Management to Reduce Cardiovascular Risk: practice opportunities for registered dietitian nutritionists,” Journal of the Academy of Nutrition and Dietetics, vol. 114, pp. 1723– 1729, 11 2014.",
       "n_sentences": 1
     },
     {
       "chapter_title": "References",
-      "kind": "list-item",
+      "kind": "reference",
       "page": 3,
-      "skippable": false,
+      "skippable": true,
       "text": "J. K. Snell-Bergeon et al., “Adults with type 1 diabetes eat a high fat, atherogenic diet which is associated with coronary artery calcium,” Diabetologia, vol. 52, p. 801, 5 2009.",
       "n_sentences": 1
     },
     {
       "chapter_title": "References",
-      "kind": "list-item",
+      "kind": "reference",
       "page": 3,
-      "skippable": false,
+      "skippable": true,
       "text": "L. Van Horn et al., “The evidence for dietary prevention and treatment of cardiovascular disease,” Journal of the American Dietetic Association, vol. 108, pp. 287–331, 2 2008.",
       "n_sentences": 1
     },
     {
       "chapter_title": "References",
-      "kind": "list-item",
+      "kind": "reference",
       "page": 3,
-      "skippable": false,
+      "skippable": true,
       "text": "R. K. Johnson et al., “American heart association nutrition committee of the council on nutrition, physical activity, and metabolism and the council on epidemiology and prevention. dietary sugars intake and cardiovascular health: a scientific statement from the american heart association,” 2009.",
       "n_sentences": 2
     }

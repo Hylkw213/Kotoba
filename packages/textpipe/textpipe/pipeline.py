@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from . import clean, images, layout, ocr, sentences, structure
+from . import clean, images, layout, ocr, ocr_language, sentences, structure
 from .chunk import chunk_block
 from .ebook import is_ebook
 from .epub import extract_epub
@@ -308,6 +308,8 @@ def _should_skip_chunks(kind: str, opts: PipelineOptions) -> bool:
         return opts.skip_front_matter
     if kind == "table":
         return opts.skip_tables
+    if kind == "reference":
+        return opts.skip_references
     return False
 
 
@@ -345,6 +347,7 @@ def run(
             source_path,
             use_ocr=(opts.ocr != "off"),
             force_ocr=(opts.ocr == "force"),
+            ocr_language=ocr_language.installed_model(opts.language) if opts.language else None,
         )
     elif is_ebook(source_path):
         raw = extract_epub(source_path)
@@ -405,7 +408,8 @@ def run(
     doc_text_parts: list[str] = []
     pos = 0
     n_drafts = len(drafts)
-    for i, db in enumerate(drafts):
+    sentence_spans = sentences.split_many([db.text for db in drafts])
+    for i, (db, spans) in enumerate(zip(drafts, sentence_spans)):
         chapter_id = chapter_id_by_index[db.chapter_index]
         block_id = f"b{i}"
         text = db.text
@@ -426,7 +430,7 @@ def run(
             width=db.img_width,
             height=db.img_height,
         )
-        for k, (s0, s1) in enumerate(sentences.split_sentences(text)):
+        for k, (s0, s1) in enumerate(spans):
             block.sentences.append(
                 Sentence(
                     id=f"{block_id}:s{k}",
@@ -456,13 +460,13 @@ def run(
     chunks: list[Chunk] = []
     n_blocks = len(blocks)
     # Each chunk is normalized for its chapter's language (a bilingual book's
-    # chapters differ), else the book's.
+    # chapters differ), else the book's; a language the user set goes for all.
     chapter_language = {ch.id: ch.language for ch in chapters}
     for i, block in enumerate(blocks):
         if _should_skip_chunks(block.kind, opts):
             report("chunk", i + 1, n_blocks)
             continue
-        language = chapter_language.get(block.chapter_id) or detected_language
+        language = opts.language or chapter_language.get(block.chapter_id) or detected_language
         block_chunks = chunk_block(document_text_str, block, opts, language)
         chunks.extend(block_chunks)
         report("chunk", i + 1, n_blocks)

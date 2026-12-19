@@ -10,7 +10,7 @@ function chunk(index: number, sentence: string): Chunk {
   };
 }
 const chunks = [chunk(0, "s0"), chunk(1, "s1"), chunk(2, "s2")];
-const prefs = { skip_captions: false, skip_footnotes: false, skip_tables: false, skip_front_matter: false };
+const prefs = { skip_captions: false, skip_footnotes: false, skip_tables: false, skip_front_matter: false, skip_references: false };
 
 describe("defaultStartChunk", () => {
   it("starts at the chunk holding start_sentence_id", () => {

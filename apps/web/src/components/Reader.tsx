@@ -13,6 +13,7 @@ import { BannerSlot } from "./bannerSlot";
 import { KeyboardShortcuts } from "./KeyboardShortcuts";
 import { BookmarksHost } from "./BookmarksHost";
 import { BookmarksMenu } from "./BookmarksMenu";
+import { BookSearch } from "./BookSearch";
 import { usePlayer } from "../player/PlayerContext";
 import { CoverThumb } from "./CoverThumb";
 import { IconChapters, IconClose, IconCollapse, IconExpand } from "./icons";
@@ -246,7 +247,7 @@ function ChaptersMenu({
             const ids = text?.chapters.find((c) => c.id === ch.id)?.block_ids ?? [];
             const skipped = ids.length > 0 && ids.every((id) => player.isBlockSkipped(id));
             const current = ch.id === activeChapterId;
-            const otherLanguage = otherChapterLanguage(ch.language, doc?.language);
+            const otherLanguage = doc?.language_override ? null : otherChapterLanguage(ch.language, doc?.language);
             return (
               <button
                 key={ch.id}
@@ -502,6 +503,7 @@ export function Reader({
         </div>,
         <>
           <BookmarksMenu />
+          <BookSearch />
           <ChaptersMenu chapters={text.chapters} activeChapterId={chapterId} />
         </>,
       )}

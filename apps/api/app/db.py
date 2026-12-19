@@ -18,7 +18,7 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 39
+SCHEMA_VERSION = 41
 
 
 # Same statements as the bookmarks block in schema.sql (kept here so a
@@ -628,6 +628,25 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
                 "ALTER TABLE settings ADD COLUMN enabled_engines_json TEXT NOT NULL DEFAULT '[]'"
             )
         await conn.execute("PRAGMA user_version = 39")
+        await conn.commit()
+
+    if version < 40:
+        # `skip_references` per document and its default for new ones: reference
+        # lists ("reference" blocks) aren't read aloud unless asked for.
+        for table, column in (("documents", "skip_references"), ("settings", "default_skip_references")):
+            cur = await conn.execute(f"PRAGMA table_info({table})")
+            if column not in {r[1] for r in await cur.fetchall()}:
+                await conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} INTEGER NOT NULL DEFAULT 1")
+        await conn.execute("PRAGMA user_version = 40")
+        await conn.commit()
+
+    if version < 41:
+        # `documents.language_override`: the language chosen in "Edit details"
+        # (app/services/doc_language.py).
+        cur = await conn.execute("PRAGMA table_info(documents)")
+        if "language_override" not in {r[1] for r in await cur.fetchall()}:
+            await conn.execute("ALTER TABLE documents ADD COLUMN language_override TEXT")
+        await conn.execute("PRAGMA user_version = 41")
         await conn.commit()
 
     # Future migrations: `if version < 21: ... ALTER TABLE ...`

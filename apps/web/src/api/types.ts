@@ -44,6 +44,9 @@ export type AudioMode = "stream" | "save" | "full";
  *   epub/mobi -- see `Library.tsx`.
  * - `skip_front_matter` defaults `true` for new documents, unlike the other
  *   skip_* toggles (copyright/bylines/dedication "metadata" blocks).
+ * - `language`: the one chosen in "Edit details" (`language_override`, null =
+ *   automatic), else `detected_language`; null = unknown. See
+ *   `apps/api/app/services/doc_language.py` and `lib/language.ts`.
  * - `start_sentence_id`/`start_chapter_id`: effective start of the book's
  *   real content, null when `Settings.start_at_body` is off or there is
  *   nothing to skip -- where a book with no saved position starts.
@@ -270,6 +273,10 @@ export type BookmarkCreate = components["schemas"]["BookmarkCreate"];
 export type DocumentDetailsUpdate =
   components["schemas"]["DocumentDetailsUpdate"];
 
+/** `GET /api/docs/{id}/language-impact`: parts that would be spoken
+ * differently, and how many of those already have audio. */
+export type LanguageImpact = components["schemas"]["LanguageImpact"];
+
 /** A user shelf (`GET /api/collections`). `document_ids` are the live
  * (not trashed) books in shelf order. */
 export type Collection = components["schemas"]["Collection"];
@@ -317,6 +324,8 @@ export type BoxKind =
   // page — always `skippable: true`, gated by the skip_front_matter
   // toggle (see `isBlockSkipped` in `player/textIndex.ts`).
   | "metadata"
+  // An entry of a reference list, gated by the skip_references toggle.
+  | "reference"
   // Embedded images from EPUB/PDF — never chunked/spoken, always
   // `skippable: true`. Placed above captions in document order. Carries
   // image_path/alt/width/height instead of text (which is always "").

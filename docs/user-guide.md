@@ -58,8 +58,12 @@ books with no author go under **Unknown author**. A book in a series shows
 "Book 2 of Saga" under its title, and search matches author and series too.
 
 If a file has the wrong or missing details, open the card's **...** menu and
-choose **Edit details** to set title, author, series and book number. Your
-edits are kept when you re-extract the book. The phone's library has the same
+choose **Edit details** to set title, author, series, book number and
+language. Your edits are kept when you re-extract the book. Set the
+**Language** when Kotoba detected the wrong one: it decides which voices are
+suggested, how numbers are read, and how scanned pages are recognized the next
+time you re-extract. If audio you already prepared would change, the dialog
+says so before you save. The phone's library has the same
 **Author** and **Series** options in its sort menu (editing is desktop only).
 
 ### Collections
@@ -98,14 +102,15 @@ The item shows `EXTRACTING` until it finishes.
 ## Reading and playback
 
 **Skip toggles**: the player bar has "Skip: Captions / Footnotes / Tables /
-Front matter" checkboxes next to the speed control. Each toggles a
+Front matter / References" checkboxes next to the speed control. Each toggles a
 per-document setting (`PATCH /api/docs/{id}/settings`) that excludes blocks
 of that kind from playback. Toggling one mid-playback doesn't stop or
 rebuffer audio, it just takes effect from the next chunk onward. "Front
 matter" (copyright page, bylines/affiliations, dedication; the `metadata`
-block kind) is **on by default** for new documents, unlike the other three
-toggles, which all default off, so an EPUB doesn't start by reading its
-copyright page aloud.
+block kind) is **on by default** for new documents, so an EPUB doesn't start
+by reading its copyright page aloud. "References" (the entries of a reference
+list or bibliography) is on by default too; books added before this existed
+need **Re-extract text** first. The other three default off.
 
 **Keyboard shortcuts** (active whenever a document is open and the focus
 isn't in a text field):
@@ -148,7 +153,7 @@ hardware media keys, a Bluetooth headset, and Linux MPRIS (`playerctl`), via
 the browser's Media Session API.
 
 **Default voice**: new documents pick up an app-level default (`Kokoro ·
-Heart` at 1.0x, front matter skipped, out of the box) from `GET
+Heart` at 1.0x, front matter and references skipped, out of the box) from `GET
 /api/settings`, applied once at upload time. Change the defaults from the
 Settings button in the sidebar header (`PUT /api/settings`): a voice picker
 for the default engine/voice, a default speed selector (0.5x to 3.5x), and default skip
