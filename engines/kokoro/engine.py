@@ -104,16 +104,19 @@ _ALL_LANG_CODES = "abefhip"  # a=en-US b=en-GB e=es f=fr h=hi i=it p=pt-BR
 _LANGUAGES = ["en-US", "en-GB", "es", "fr", "hi", "it", "pt-BR"]
 
 
-def _load_model(device: str):
+def _load_model(device: str, progress_cb: ProgressCallback):
     """The KModel, from config.json and the weights at REVISION (downloaded
     into the HF cache on first use), on `device`, in eval mode."""
     espeak_cli.install()  # `import kokoro` imports misaki.espeak
-    from huggingface_hub import hf_hub_download
     from kokoro import KModel
 
-    config = hf_hub_download(repo_id=REPO_ID, filename="config.json", revision=REVISION)
-    weights = hf_hub_download(repo_id=REPO_ID, filename=MODEL_FILE, revision=REVISION)
-    return KModel(repo_id=REPO_ID, config=config, model=weights).to(device).eval()
+    folder = Path(snapshot(REPO_ID, REVISION, ["config.json", MODEL_FILE], progress_cb, end=70.0))
+    progress_cb("loading", 70)
+    return (
+        KModel(repo_id=REPO_ID, config=str(folder / "config.json"), model=str(folder / MODEL_FILE))
+        .to(device)
+        .eval()
+    )
 
 
 def _load_onnx(env, progress_cb: ProgressCallback) -> OnnxKokoro:
@@ -337,7 +340,8 @@ class Backend(EngineBackend):
             coresident=True,
             sample_rate=SAMPLE_RATE,
             languages=_LANGUAGES,
-            supports_voice_management=True,
+            # Every voice comes with the model: nothing to install or delete.
+            supports_voice_management=False,
             supports_blends=True,
         )
 
@@ -382,8 +386,6 @@ class Backend(EngineBackend):
                 return
         import torch
 
-        progress_cb("downloading", 0)
-
         if self._requested_device == "cuda" and not torch.cuda.is_available():
             logger.warning(
                 "ENGINE_DEVICE=cuda requested but torch.cuda.is_available() is "
@@ -394,9 +396,8 @@ class Backend(EngineBackend):
             device = self._requested_device
 
         # The model is downloaded at the pinned REVISION on first use (HF_HOME
-        # points at the models dir). No fine-grained progress hook is
-        # exposed, so we report coarse before/after stages.
-        model = _load_model(device)
+        # points at the models dir).
+        model = _load_model(device, progress_cb)
         self.device = device
         # ROCm workaround: MIOpen's RNN path JIT-compiles a dropout kernel
         # whenever an LSTM carries a non-zero `dropout`, and that kernel
@@ -410,7 +411,6 @@ class Backend(EngineBackend):
         self._load_frontend_and_voice(progress_cb)
 
     def _load_onnx_model(self, progress_cb: ProgressCallback) -> None:
-        progress_cb("downloading", 0)
         self._onnx = _load_onnx(os.environ, progress_cb)
         self.device = self._onnx.device
 
@@ -426,6 +426,7 @@ class Backend(EngineBackend):
         store = self._voice_store()
         store.ensure_default()
         store.pack(store.default_voice)
+        store.fetch_missing_in_background()
         progress_cb("loading", 100)
 
     def _loaded(self) -> bool:

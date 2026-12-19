@@ -1,8 +1,10 @@
 """Local storage for Kokoro voice packs and user-made blends.
 
-Kokoro ships only `af_heart` (the protected default); every other preset in
-`voices.json` is an optional download. A preset is *installed* iff its
-`<voices_dir>/<id>.pt` file exists. Blends are named, immutable weighted
+Every preset in `voices.json` is part of Kokoro: they are always listed as
+installed and can't be deleted (a pack is ~0.5 MB; all of them together are
+a fraction of the model). Their packs, `<voices_dir>/<id>.pt`, are fetched in
+the background once the model has loaded (`fetch_missing`), and one that is
+needed before that is downloaded on the spot (`pack`). Blends are named, immutable weighted
 sums of 2-4 preset packs, stored in `<voices_dir>/blends.json`; their packs
 are computed on demand (`sum(w_i * pack_i)`), never written to disk.
 
@@ -84,6 +86,7 @@ class VoiceStore:
         # across the network would freeze list_voices/pack (and with them all
         # synthesis) for the whole download.
         self._dl_locks: dict[str, threading.Lock] = {}
+        self._fetcher: threading.Thread | None = None
         self.dir.mkdir(parents=True, exist_ok=True)
         self._migrate()
 
@@ -92,18 +95,18 @@ class VoiceStore:
     def _pack_path(self, voice_id: str) -> Path:
         return self.dir / f"{voice_id}.pt"
 
-    def is_installed(self, voice_id: str) -> bool:
+    def has_pack(self, voice_id: str) -> bool:
+        """Is the preset's pack on disk?"""
         return self._pack_path(voice_id).is_file()
 
     def _migrate(self) -> None:
-        """One-time: adopt packs already in the HF cache (so users keep the
-        voices they used before voices became opt-in downloads)."""
+        """One-time: adopt packs already in the HF cache."""
         marker = self.dir / MIGRATED_MARKER
         if marker.exists():
             return
         if self._cache_lookup is not None:
             for vid in self._order:
-                if self.is_installed(vid):
+                if self.has_pack(vid):
                     continue
                 try:
                     cached = self._cache_lookup(vid)
@@ -140,9 +143,9 @@ class VoiceStore:
     def _preset_voice(self, voice_id: str) -> Voice:
         return self._catalog[voice_id].model_copy(
             update={
-                "installed": self.is_installed(voice_id),
+                "installed": True,
                 "size_bytes": APPROX_PACK_BYTES,
-                "removable": voice_id != self.default_voice,
+                "removable": False,
             }
         )
 
@@ -188,12 +191,12 @@ class VoiceStore:
                 if self._is_blend(voice_id):
                     raise VoiceManagementError(400, f"{voice_id!r} is a blend; blends need no install")
                 raise VoiceManagementError(404, f"unknown voice {voice_id!r}")
-            if self.is_installed(voice_id):
+            if self.has_pack(voice_id):
                 return self._preset_voice(voice_id)
             dl_lock = self._dl_locks.setdefault(voice_id, threading.Lock())
         with dl_lock:
             # Re-check: a concurrent install may have finished while we waited.
-            if not self.is_installed(voice_id):
+            if not self.has_pack(voice_id):
                 try:
                     src = self._download(voice_id)  # slow; no store lock held
                     dest = self._pack_path(voice_id)
@@ -215,11 +218,7 @@ class VoiceStore:
     def delete(self, voice_id: str) -> None:
         with self._lock:
             if voice_id in self._catalog:
-                if voice_id == self.default_voice:
-                    raise VoiceManagementError(409, f"{voice_id!r} is the default voice and cannot be removed")
-                self._pack_path(voice_id).unlink(missing_ok=True)
-                self._packs.pop(voice_id, None)
-                return
+                raise VoiceManagementError(409, f"{voice_id!r} comes with Kokoro and cannot be removed")
             blends = self._read_blends()
             kept = [b for b in blends if b["id"] != voice_id]
             if len(kept) == len(blends):
@@ -229,6 +228,25 @@ class VoiceStore:
 
     def ensure_default(self) -> None:
         self.install(self.default_voice)
+
+    def fetch_missing(self) -> None:
+        """Downloads every preset pack that isn't here yet. Stops at the
+        first failure (offline, most likely): the next load tries again, and
+        until then a voice is downloaded when it is first used."""
+        for voice_id in self._order:
+            if self.has_pack(voice_id):
+                continue
+            try:
+                self.install(voice_id)
+            except VoiceManagementError:  # logged by `install`
+                return
+
+    def fetch_missing_in_background(self) -> None:
+        with self._lock:
+            if self._fetcher is not None and self._fetcher.is_alive():
+                return
+            self._fetcher = threading.Thread(target=self.fetch_missing, name="kokoro-voices", daemon=True)
+            self._fetcher.start()
 
     # -- blends ------------------------------------------------------------
 
@@ -266,17 +284,16 @@ class VoiceStore:
     # -- tensors -----------------------------------------------------------
 
     def pack(self, voice_id: str) -> Any:
-        """The voice pack tensor for a preset or blend id. An uninstalled
-        preset is installed first (books whose voice was deleted keep
-        working)."""
-        if voice_id in self._catalog and not self.is_installed(voice_id):
+        """The voice pack tensor for a preset or blend id. A preset
+        whose pack isn't here yet is downloaded first."""
+        if voice_id in self._catalog and not self.has_pack(voice_id):
             self.install(voice_id)  # may download; must not hold the lock
         with self._lock:
             cached = self._packs.get(voice_id)
             if cached is not None:
                 return cached
             if voice_id in self._catalog:
-                self.install(voice_id)  # no-op unless deleted in the meantime
+                self.install(voice_id)  # no-op: it was downloaded above
                 t = self._load_tensor(self._pack_path(voice_id))
             else:
                 blend = next((b for b in self._read_blends() if b["id"] == voice_id), None)

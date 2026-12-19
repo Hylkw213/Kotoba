@@ -1,5 +1,5 @@
 /* Small stroke icons shared by the modal-style panels (settings, phone,
- * voice picker, voice manager). One 16px grid, 1.8 stroke, currentColor. */
+ * voice picker). One 16px grid, 1.8 stroke, currentColor. */
 import type { SVGProps } from "react";
 
 function Svg(props: SVGProps<SVGSVGElement>) {
@@ -64,6 +64,14 @@ export function IconPlus(props: SVGProps<SVGSVGElement>) {
   return (
     <Svg {...props}>
       <path d="M8 3.5v9M3.5 8h9" />
+    </Svg>
+  );
+}
+
+export function IconTrash(props: SVGProps<SVGSVGElement>) {
+  return (
+    <Svg {...props} strokeWidth="1.4">
+      <path d="M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.6 8.5h6.8l.6-8.5M6.8 7v3.5M9.2 7v3.5" />
     </Svg>
   );
 }

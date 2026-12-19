@@ -130,7 +130,8 @@ class _EngineState:
                 return
             self.status = "loading"
             self.error = None
-            self.progress = Progress(stage="downloading", pct=0)
+            # "downloading" only once the backend really downloads something.
+            self.progress = Progress(stage="loading", pct=0)
         thread = threading.Thread(target=self._do_load, daemon=True)
         thread.start()
 

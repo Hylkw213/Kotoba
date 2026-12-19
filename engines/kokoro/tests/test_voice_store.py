@@ -80,22 +80,38 @@ def test_default_dir_derivation(monkeypatch, tmp_path):
     assert vs.default_voices_dir() == tmp_path / "x"
 
 
-def test_listing_nothing_installed(env):
+def test_every_preset_is_listed_as_installed(env):
     voices = env.store().list_voices()
     assert [v.id for v in voices] == list(VALUES)
-    assert all(not v.installed for v in voices)
-    assert all(v.size_bytes for v in voices)
-    assert [v.id for v in voices if not v.removable] == ["af_heart"]
+    assert all(v.installed and not v.removable for v in voices)
+    assert env.downloads == []
 
 
-def test_install_and_delete(env):
+def test_install_is_idempotent(env):
     s = env.store()
-    v = s.install("af_bella")
-    assert v.installed and (env.dir / "af_bella.pt").is_file()
+    assert s.install("af_bella").installed and (env.dir / "af_bella.pt").is_file()
     s.install("af_bella")
-    assert env.downloads == ["af_bella"]  # idempotent
-    s.delete("af_bella")
-    assert not s.get("af_bella").installed
+    assert env.downloads == ["af_bella"]
+
+
+def test_fetch_missing_gets_every_pack_once(env):
+    s = env.store()
+    s.ensure_default()
+    s.fetch_missing()
+    assert sorted(env.downloads) == sorted(VALUES)
+    s.fetch_missing_in_background()
+    s._fetcher.join(timeout=5)
+    assert len(env.downloads) == len(VALUES)
+
+
+def test_fetch_missing_stops_at_the_first_failure_and_can_be_retried(env):
+    s = env.store()
+    env.fail = True
+    s.fetch_missing()
+    assert len(env.downloads) == 1
+    env.fail = False
+    s.fetch_missing()
+    assert all(s.has_pack(v) for v in VALUES)
 
 
 def test_install_errors(env):
@@ -111,12 +127,12 @@ def test_install_errors(env):
     assert not [p for p in env.dir.iterdir() if p.name.endswith(".tmp")]
 
 
-def test_delete_default_409_and_unknown_404(env):
+def test_delete_preset_409_and_unknown_404(env):
     s = env.store()
-    s.ensure_default()
-    with pytest.raises(VoiceManagementError) as e:
-        s.delete("af_heart")
-    assert e.value.status_code == 409
+    for vid in ("af_heart", "af_bella"):
+        with pytest.raises(VoiceManagementError) as e:
+            s.delete(vid)
+        assert e.value.status_code == 409
     with pytest.raises(VoiceManagementError) as e:
         s.delete("zz_nope")
     assert e.value.status_code == 404
@@ -125,12 +141,9 @@ def test_delete_default_409_and_unknown_404(env):
 def test_migration_copies_cached_once(tmp_path):
     env = Env(tmp_path, cached=("af_bella", "em_alex"))
     s = env.store()
-    assert s.get("af_bella").installed and s.get("em_alex").installed
-    assert not s.get("bm_george").installed
+    assert s.has_pack("af_bella") and s.has_pack("em_alex")
+    assert not s.has_pack("bm_george")
     assert (env.dir / ".migrated").exists()
-    # After the marker exists, a deleted voice stays deleted even if cached.
-    s.delete("af_bella")
-    assert not env.store().get("af_bella").installed
 
 
 def test_blend_create_and_semantics(env):
@@ -143,7 +156,7 @@ def test_blend_create_and_semantics(env):
     assert v.description == "Blend: 25% Bella, 75% George"
     assert [round(c.weight, 4) for c in v.blend] == [0.25, 0.75]
     # components auto-installed
-    assert s.get("af_bella").installed and s.get("bm_george").installed
+    assert s.has_pack("af_bella") and s.has_pack("bm_george")
     # listing: presets first, then blends
     assert s.list_voices()[-1].id == v.id
     assert s.pack(v.id) == pytest.approx(0.25 * 2.0 + 0.75 * 4.0)
@@ -200,13 +213,11 @@ def test_delete_blend(env):
     assert e.value.status_code == 404
 
 
-def test_pack_auto_installs_deleted_preset(env):
+def test_pack_downloads_a_voice_that_is_not_here_yet(env):
     s = env.store()
-    s.install("af_bella")
-    s.delete("af_bella")
     assert s.pack("af_bella") == 2.0
-    assert s.get("af_bella").installed
-    assert env.downloads == ["af_bella", "af_bella"]
+    assert s.has_pack("af_bella")
+    assert env.downloads == ["af_bella"]
 
 
 def test_download_does_not_block_listing(env):
@@ -235,4 +246,4 @@ def test_download_does_not_block_listing(env):
     assert done, "list_voices blocked behind a download"
     release.set()
     t.join(timeout=5)
-    assert store.is_installed("af_bella")
+    assert store.has_pack("af_bella")

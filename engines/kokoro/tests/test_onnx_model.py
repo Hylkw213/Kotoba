@@ -136,7 +136,7 @@ def _failing_onnx(monkeypatch, *, torch_ready: bool, **env):
     monkeypatch.setitem(sys.modules, "torch", fake_torch)
     monkeypatch.setattr(eng, "_load_onnx", no_network)
     monkeypatch.setattr(eng, "_torch_model_ready", lambda: torch_ready)
-    monkeypatch.setattr(eng, "_load_model", lambda device: FakeModel())
+    monkeypatch.setattr(eng, "_load_model", lambda device, progress_cb: FakeModel())
     monkeypatch.setattr(eng.Backend, "_load_frontend_and_voice", lambda self, cb: None)
     return eng.Backend(), tries
 

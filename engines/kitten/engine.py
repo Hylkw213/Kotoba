@@ -212,7 +212,7 @@ class Backend(EngineBackend):
         return catalog(config)
 
     def load(self, progress_cb: ProgressCallback) -> None:
-        progress_cb("downloading", 0)
+        progress_cb("loading", 0)
         use_gpu = False
         if self._requested_device == "cuda":
             try:

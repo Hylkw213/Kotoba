@@ -7,9 +7,9 @@ import { isEngineSelectable } from "../components/engineAvailability";
 import { isAvailable } from "./voiceModels";
 import { sampleUrlFor, type SampleIndex, type Voice } from "./voiceSamples";
 
-/** What can be done with the voice right now: use it, download it, turn its
+/** What can be done with the voice right now: use it, turn its
  * model on, wait for its model, or nothing. */
-export type VoiceRefState = "ready" | "download" | "model-off" | "waiting" | "unavailable";
+export type VoiceRefState = "ready" | "model-off" | "waiting" | "unavailable";
 
 export interface ResolvedVoice {
   engineId: string;
@@ -36,8 +36,7 @@ export function resolveVoiceRef(
   else if (!engine) state = "unavailable";
   else if (!isEngineSelectable(engine) || engine.voices.length === 0) state = "waiting";
   else if (!own) state = "unavailable";
-  else if (own.installed !== false) state = "ready";
-  else state = engine.supports_voice_management ? "download" : "unavailable";
+  else state = own.installed !== false ? "ready" : "unavailable";
   return {
     engineId: ref.engine_id,
     voice,

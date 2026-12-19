@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Engine } from "../api/types";
 import { useAudioStore } from "../store/audio";
 import { useModelsStore } from "../store/models";
-import { EngineVoicePicker, groupVoicesByLanguage, listedVoices, matchesQuery, orderLanguageLabels } from "./EngineVoicePicker";
+import { EngineVoicePicker, groupVoicesByLanguage, matchesQuery, orderLanguageLabels, pickableVoices } from "./EngineVoicePicker";
 
 // `vi.hoisted` so `state` is initialized before the (hoisted) `vi.mock`
 // factory below runs, and mutable so individual tests/describe blocks can
@@ -32,7 +32,8 @@ vi.mock("../store/reader", () => ({
 }));
 
 const apiMock = vi.hoisted(() => ({
-  installVoice: vi.fn(),
+  createBlend: vi.fn(),
+  deleteVoice: vi.fn(),
   getPreparedVoices: vi.fn(async () => [] as { engine_id: string; voice_id: string; duration_s: number }[]),
 }));
 vi.mock("../lib/voiceSamples", async (orig) => ({
@@ -44,7 +45,8 @@ vi.mock("../lib/voiceSamples", async (orig) => ({
 }));
 vi.mock("../api/client", () => ({
   enginePreviewUrl: (e: string, v: string) => `/preview/${e}/${v}`,
-  installVoice: apiMock.installVoice,
+  createBlend: apiMock.createBlend,
+  deleteVoice: apiMock.deleteVoice,
   getPreparedVoices: apiMock.getPreparedVoices,
 }));
 // Mutable (like `state` above) so the "no PlayerProvider ancestor" test
@@ -310,24 +312,6 @@ describe("EngineVoicePicker language chips", () => {
     expect(names(container)).toEqual(["Dora"]);
   });
 
-  it("says to download one when no voice of the book's language is installed", async () => {
-    const engine = { ...multiLangEngine(), supports_voice_management: true };
-    engine.voices = engine.voices.map((v) => (v.id === "ef_dora" ? { ...v, installed: false } : v));
-    state.engines = [engine];
-    state.currentDoc = { engine_id: "kokoro", voice_id: "af_heart", language: "es" };
-
-    await act(async () => {
-      root.render(<EngineVoicePicker onClose={() => {}} />);
-    });
-
-    expect(container.querySelector(".voice-picker-language-note")?.textContent).toContain(
-      "No Spanish voice is installed yet: download one below.",
-    );
-    // ...and it is right there, with its Download button.
-    expect(pressedChip(container)).toBe("Spanish");
-    expect(container.querySelector('[aria-label="Download Dora"]')).toBeTruthy();
-  });
-
   it("says plainly when no voice speaks the book's language at all", async () => {
     state.engines = [multiLangEngine()];
     state.currentDoc = { engine_id: "kokoro", voice_id: "af_heart", language: "nl" };
@@ -426,17 +410,17 @@ describe("EngineVoicePicker onSelect/selected (choose-default mode)", () => {
   });
 });
 
-describe("EngineVoicePicker downloads, search and downloaded books", () => {
+describe("EngineVoicePicker blends, search and downloaded books", () => {
   let root: Root;
   let container: HTMLDivElement;
 
   function managed(): Engine {
     return {
       ...testEngine(),
-      supports_voice_management: true,
+      supports_blends: true,
       voices: [
         { id: "af_heart", name: "Heart", installed: true },
-        { id: "af_bella", name: "Bella", installed: false },
+        { id: "af_bella", name: "Bella", installed: true },
         { id: "af_sky", name: "Sky", installed: true },
         { id: "af_blend_1", name: "Mix", installed: true, blend: [{ voice: "af_heart", weight: 1 }] },
       ],
@@ -447,7 +431,8 @@ describe("EngineVoicePicker downloads, search and downloaded books", () => {
     state.engines = [managed()];
     state.currentDoc = { engine_id: "kokoro", voice_id: "af_heart", audio_mode: "save" };
     playerState.player = { setEngineVoice: vi.fn().mockResolvedValue(undefined) };
-    apiMock.installVoice.mockReset().mockResolvedValue({});
+    apiMock.createBlend.mockReset().mockResolvedValue({ id: "af_blend_2", name: "New" });
+    apiMock.deleteVoice.mockReset().mockResolvedValue(undefined);
     state.loadEngines.mockReset().mockResolvedValue(undefined);
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -466,42 +451,75 @@ describe("EngineVoicePicker downloads, search and downloaded books", () => {
     });
   }
 
-  it("lists not-downloaded voices after the downloaded ones, with a Download button, blends in their own chip", async () => {
+  const byText = (text: string) => Array.from(container.querySelectorAll("button")).find((b) => b.textContent === text);
+  const voiceButton = (name: string) =>
+    Array.from(container.querySelectorAll<HTMLButtonElement>(".voice-row-select")).find((b) => b.textContent?.includes(name));
+
+  it("lists every voice ready to use, blends in their own chip", async () => {
     await open();
     expect(chips(container)).toEqual(["English", "Blends"]);
-    expect(names(container)).toEqual(["Heart", "Sky", "Bella"]);
-    expect(container.querySelectorAll(".voice-row-download").length).toBe(1);
-    expect(container.querySelector(".voice-row.not-installed .voice-row-name")?.textContent).toBe("Bella");
+    expect(names(container)).toEqual(["Heart", "Bella", "Sky"]);
+    expect(container.textContent).not.toContain("Download");
     await click(Array.from(container.querySelectorAll(".voice-picker-chip"))[1]);
     expect(names(container)).toEqual(["Mix"]);
   });
 
-  it("hides not-downloaded voices when the engine can't download them", async () => {
-    state.engines = [{ ...managed(), supports_voice_management: false }];
+  it("blends voices ticked in the list and uses the result", async () => {
     await open();
-    expect(names(container)).toEqual(["Heart", "Sky"]);
-    expect(container.textContent).not.toContain("Manage voices…");
+    await click(byText("Blend voices"));
+    // Starts from the current voice; blends can't be blended.
+    expect(chips(container)).toEqual([]);
+    expect(voiceButton("Heart")?.getAttribute("aria-checked")).toBe("true");
+    expect((byText("Create and use") as HTMLButtonElement).disabled).toBe(true);
+    await click(voiceButton("Sky"));
+    expect(playerState.player!.setEngineVoice).not.toHaveBeenCalled();
+    expect(Array.from(container.querySelectorAll('[data-testid="blend-pct"]')).map((n) => n.textContent)).toEqual(["50%", "50%"]);
+    await act(async () => byText("Create and use")!.click());
+    expect(apiMock.createBlend).toHaveBeenCalledWith("kokoro", "Heart + Sky", [
+      { voice: "af_heart", weight: 50 },
+      { voice: "af_sky", weight: 50 },
+    ]);
+    expect(state.loadEngines).toHaveBeenCalled();
+    expect(playerState.player!.setEngineVoice).toHaveBeenCalledWith("kokoro", "af_blend_2");
+    expect(pressedChip(container)).toBe("Blends");
   });
 
-  it("downloads a voice and then switches the book to it", async () => {
+  it("keeps the blend when creating it fails", async () => {
+    apiMock.createBlend.mockRejectedValue(new Error("no network"));
+    await open();
+    await click(byText("Blend voices"));
+    await click(voiceButton("Sky"));
+    await act(async () => byText("Create and use")!.click());
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("no network");
+    expect(container.querySelectorAll(".blend-form-row")).toHaveLength(2);
+    expect(playerState.player!.setEngineVoice).not.toHaveBeenCalled();
+  });
+
+  it("Escape leaves blending first, then closes", async () => {
     const onClose = vi.fn();
+    const escape = () =>
+      act(async () => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })));
     await open(onClose);
-    await click(container.querySelector('[aria-label="Download Bella"]'));
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(apiMock.installVoice).toHaveBeenCalledWith("kokoro", "af_bella");
-    expect(state.loadEngines).toHaveBeenCalled();
-    expect(playerState.player!.setEngineVoice).toHaveBeenCalledWith("kokoro", "af_bella");
+    await click(byText("Blend voices"));
+    await escape();
+    expect(container.querySelector(".blend-form")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    await escape();
     expect(onClose).toHaveBeenCalled();
   });
 
-  it("shows a failed download inline and does not switch", async () => {
-    apiMock.installVoice.mockRejectedValue(new Error("no network"));
+  it("deletes a blend from its row; the model's own voices can't be deleted", async () => {
     await open();
-    await click(container.querySelector('[aria-label="Download Bella"]'));
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain("no network");
-    expect(playerState.player!.setEngineVoice).not.toHaveBeenCalled();
+    expect(container.querySelector('[aria-label^="Delete"]')).toBeNull();
+    await click(Array.from(container.querySelectorAll(".voice-picker-chip"))[1]);
+    await click(container.querySelector('[aria-label="Delete Mix"]'));
+    expect(apiMock.deleteVoice).toHaveBeenCalledWith("kokoro", "af_blend_1");
+  });
+
+  it("offers no blending for an engine that can't", async () => {
+    state.engines = [{ ...managed(), supports_blends: false }];
+    await open();
+    expect(byText("Blend voices")).toBeUndefined();
   });
 
   it("searches every language at once", async () => {
@@ -572,11 +590,11 @@ describe("EngineVoicePicker downloads, search and downloaded books", () => {
   });
 });
 
-describe("listedVoices / matchesQuery", () => {
-  it("keeps the current voice even when the engine can't download and it isn't installed", () => {
+describe("pickableVoices / matchesQuery", () => {
+  it("keeps the current voice even when it isn't installed", () => {
     const e = { ...testEngine(), voices: [{ id: "a", name: "A" }, { id: "b", name: "B", installed: false }] };
-    expect(listedVoices(e, "b").map((v) => v.id)).toEqual(["a", "b"]);
-    expect(listedVoices(e, "a").map((v) => v.id)).toEqual(["a"]);
+    expect(pickableVoices(e.voices, "b").map((v) => v.id)).toEqual(["a", "b"]);
+    expect(pickableVoices(e.voices, "a").map((v) => v.id)).toEqual(["a"]);
   });
 
   it("matches name, description and language label, case-insensitively", () => {
@@ -607,11 +625,10 @@ describe("EngineVoicePicker as the docked panel", () => {
     state.engines = [
       {
         ...testEngine(),
-        supports_voice_management: true,
         voices: [
           { id: "af_heart", name: "Heart", installed: true },
-          { id: "af_bella", name: "Bella", installed: false },
-          { id: "af_sky", name: "Sky", installed: false },
+          { id: "af_bella", name: "Bella", installed: true },
+          { id: "af_sky", name: "Sky", installed: true },
           { id: "am_adam", name: "Adam", installed: true },
         ],
       },
@@ -648,12 +665,14 @@ describe("EngineVoicePicker as the docked panel", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("plays the shipped clip of a voice that isn't installed, and has no button without one", async () => {
+  it("plays the shipped clip while the engine isn't loaded, its own voice once it is", async () => {
+    state.engines = [{ ...state.engines[0], availability: "idle" }];
     await render();
     await click(byLabel("Preview Bella"));
     expect(FakeAudio.instances[0].src).toContain("voice-samples/kokoro/af_bella.opus");
-    expect(byLabel("Preview Sky")).toBeNull();
-    // Installed: the engine itself; and only one sample at a time.
+    state.engines = [{ ...state.engines[0], availability: "ready" }];
+    await render();
+    // Only one sample at a time.
     await click(byLabel("Preview Heart"));
     expect(FakeAudio.instances).toHaveLength(1);
     expect(FakeAudio.instances[0].src).toBe("/preview/kokoro/af_heart");
@@ -726,7 +745,7 @@ describe("EngineVoicePicker as the docked panel", () => {
     expect(rows[0].querySelector('[aria-label="Preview Sanne"]')).not.toBeNull();
     await click([...rows[0].querySelectorAll("button")].find((b) => b.textContent!.startsWith("Download Kitten"))!);
     expect(setEnabled).toHaveBeenCalledWith("kitten", true);
-    expect(rows[1].querySelector('[aria-label="Download Bella"]')).not.toBeNull();
+    expect(rows[1].querySelector<HTMLButtonElement>(".voice-row-select")!.disabled).toBe(false);
     expect(rows[1].querySelector('[aria-label="Favourite Bella"]')!.getAttribute("aria-pressed")).toBe("true");
     expect(rows[2].textContent).toContain("Not available");
   });
