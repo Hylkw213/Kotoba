@@ -25,6 +25,9 @@ from .types import PipelineOptions
 
 _SCAN_MIN_CHARS = 50
 _SCAN_IMAGE_COVERAGE = 0.8
+# A scanned page with less native text than this has a stamp or a running
+# head, not a text layer (~10 times as much is a full page).
+_SPARSE_TEXT_CHARS = 200
 
 
 def page_text_length(page: Page) -> int:
@@ -45,6 +48,15 @@ def page_image_coverage(page: Page) -> float:
 
 def is_scanned_page(page: Page) -> bool:
     return page_text_length(page) < _SCAN_MIN_CHARS or page_image_coverage(page) > _SCAN_IMAGE_COVERAGE
+
+
+def needs_ocr_retry(page: Page) -> bool:
+    """True for a page that still lacks its text: next to nothing on it, or
+    a scan whose OCR failed and that has no real text layer to fall back on
+    (a library's "Digitised by ..." stamp used to hide that)."""
+    if is_scanned_page(page):
+        return True
+    return page.ocr_error is not None and page_text_length(page) < _SPARSE_TEXT_CHARS
 
 
 def detect_scanned_pages(raw: RawDocument) -> list[int]:
@@ -148,6 +160,8 @@ def run_ocr_if_needed(pdf_path: str | Path, raw: RawDocument, opts: PipelineOpti
     """Reports which pages are scanned and tops up OCR for any that
     ``extract_document``'s own ``use_ocr``/``force_ocr`` pass didn't
     already fill in (e.g. its OCR attempt failed for a page). Mutates raw in place.
+    Raises if that fails too: a book that is silently missing pages is worse
+    than an import that says what is wrong.
     Returns the list of page indices considered scanned (for reporting),
     regardless of whether a top-up OCR pass was needed."""
     if opts.ocr == "off":
@@ -157,9 +171,9 @@ def run_ocr_if_needed(pdf_path: str | Path, raw: RawDocument, opts: PipelineOpti
     else:
         reported = detect_scanned_pages_pdf(pdf_path)
     still_needed = [
-        pi for pi in reported if pi < len(raw.pages) and is_scanned_page(raw.pages[pi])
+        pi for pi in reported if pi < len(raw.pages) and needs_ocr_retry(raw.pages[pi])
     ]
     if still_needed:
-        results = ocr_pages(pdf_path, still_needed)
+        results = ocr_pages(pdf_path, still_needed, lang=raw.ocr_language)
         apply_ocr_results(raw, results)
     return reported

@@ -24,6 +24,14 @@ version is also its GitHub release notes (`scripts/release.sh`).
 - **Vertical Japanese** in PDFs is read in the right order, without the small
   reading aids (ruby) next to the kanji. Such pages used to be skipped, or
   read column by column from the wrong side (#59).
+- **Scanned books in other languages** are read with Tesseract's data for that
+  language instead of always the English one: "Brücke" no longer becomes
+  "Briicke". The Windows installer and the `.deb` include the languages the
+  voices speak; on other systems, install the ones you need (see the README)
+  (#58).
+- **Scanned pages that cannot be read** because Tesseract fails now always make
+  the import stop with the reason. A page with a small text stamp on it used
+  to be imported with only that stamp (#60).
 - **A word split over two pages** of a PDF ("hydra-" / "ulic") is read as one
   word (#66).
 

@@ -44,6 +44,7 @@ grouping becomes boxes, which then go through the same classification.
 from __future__ import annotations
 
 import ctypes
+import logging
 import math
 import re
 import unicodedata
@@ -54,7 +55,10 @@ from pathlib import Path
 import pypdfium2 as pdfium
 import pypdfium2.raw as R
 
+from . import ocr_language as _ocr_language
 from .extract import SUPERSCRIPT_END, SUPERSCRIPT_START, Box, Line, Page, RawDocument, Span
+
+_log = logging.getLogger(__name__)
 
 # Span.flags bits (the convention downstream code expects; originally
 # PyMuPDF's).
@@ -260,6 +264,7 @@ class _PageData:
     tables: list[tuple[float, float, float, float]] = field(default_factory=list)
     hrules: list[tuple[float, float, float, float]] = field(default_factory=list)
     ocred: bool = False
+    ocr_error: str | None = None
     native_chars: int = 0
     any_chars: int = 0  # native chars in any direction (vertical CJK included)
     form_text: set = field(default_factory=set)  # text-object addresses inside figure forms
@@ -1029,11 +1034,13 @@ def _ocr_page_lines(page, width: float, height: float, lang: str, dpi: int = 300
             y0 = data["top"][k] / scale
             x1 = x0 + data["width"][k] / scale
             y1 = y0 + data["height"][k] / scale
-            chars.append(_Char(data["text"][k].strip(), x0, y0, x1, y1, y1, font, space_before=wi > 0))
+            word = data["text"][k].strip()
+            # no space between Chinese/Japanese "words": they aren't written apart
+            spaced = wi > 0 and not (_is_cjk(ord(word[0])) and _is_cjk(ord(chars[-1].c[-1])))
+            chars.append(_Char(word, x0, y0, x1, y1, y1, font, space_before=spaced))
         ln = _Line(chars).finish()
         for c in chars:
             c.sup = False
-        ln.text = " ".join(c.c for c in chars)
         ln.par = key[:2]  # type: ignore[attr-defined]
         lines.append(ln)
     return lines
@@ -1795,7 +1802,7 @@ def extract_document(
     pages: list[int] | None = None,
     use_ocr: bool = True,
     force_ocr: bool = False,
-    ocr_language: str = "eng",
+    ocr_language: str | None = None,
 ) -> RawDocument:
     pdf = pdfium.PdfDocument(str(pdf_path))
     try:
@@ -1816,13 +1823,18 @@ def extract_document(
             # layer too, and OCR'ing it with the Latin model makes noise
             scanned = pd.any_chars < _SCAN_MIN_CHARS or coverage > _SCAN_IMAGE_COVERAGE
             if (use_ocr and scanned) or force_ocr:
+                if ocr_language is None:
+                    ocr_language = _ocr_language.detect(pdf)
                 try:
                     pd.width, pd.height = pd.display_size
                     pd.lines = _ocr_page_lines(page, pd.width, pd.height, ocr_language)
                     pd.ocred = True
                     pd.images, pd.figures, pd.tables = [], [], []
-                except Exception:
-                    pass  # tesseract missing -> keep (empty) native layer; ocr.py may retry
+                except Exception as exc:
+                    # keep the native layer; ocr.py retries a page that has
+                    # (next to) none, and reports what is wrong if it can't
+                    pd.ocr_error = str(exc) or type(exc).__name__
+                    _log.warning("OCR failed on page %d: %s", pi + 1, pd.ocr_error)
             # pdfium keeps a page's decoded images for as long as the page
             # is open: a few hundred open scans took 4.5 to 6.8 GB
             page.close()
@@ -1860,7 +1872,7 @@ def extract_document(
             page = pdf[pd.index]
             boxes = _boxes_for_page(pd, page, attach_images=True)
             page.close()
-            raw_pages.append(Page(page_number=pd.index, width=pd.width, height=pd.height, boxes=boxes, full_ocred=pd.ocred))
+            raw_pages.append(Page(page_number=pd.index, width=pd.width, height=pd.height, boxes=boxes, full_ocred=pd.ocred, ocr_error=pd.ocr_error))
 
         metadata = _metadata(pdf)
         metadata["format"] = "pdf"
@@ -1870,4 +1882,7 @@ def extract_document(
         toc = _toc(pdf)
     finally:
         pdf.close()
-    return RawDocument(page_count=page_count, pages=raw_pages, toc=toc, metadata=metadata)
+    return RawDocument(
+        page_count=page_count, pages=raw_pages, toc=toc, metadata=metadata,
+        ocr_language=ocr_language or _ocr_language.DEFAULT,
+    )

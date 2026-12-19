@@ -70,7 +70,7 @@ jobs:
           cache-dependency-glob: packages/textpipe/uv.lock
       # tesseract is used by the OCR tests (they skip without it).
       - name: Host programs
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng tesseract-ocr-deu
       - run: uv run --python 3.12 pytest -n auto --dist loadgroup
 
   api:

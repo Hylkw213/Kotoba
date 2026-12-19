@@ -42,6 +42,8 @@ depends=('ffmpeg' 'espeak-ng' 'tesseract' 'tesseract-data-eng'
          'glibc' 'cairo' 'dbus' 'expat' 'glib2' 'hicolor-icon-theme' 'libcups' 'libgcc'
          'libx11' 'libxcb' 'libxcomposite' 'libxdamage' 'libxext' 'libxfixes'
          'libxkbcommon' 'libxrandr' 'mesa' 'nspr' 'pango' 'systemd-libs')
+optdepends=('tesseract-data-deu: scanned German books (likewise -nld, -fra, -spa, ...)'
+            'tesseract-data-osd: scanned books in other scripts, such as Cyrillic')
 # The same app as built by scripts/install-app.sh (package kotoba-audiobooks).
 provides=("$_appname")
 conflicts=("$_appname")

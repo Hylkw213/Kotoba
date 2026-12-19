@@ -89,6 +89,7 @@ class Page:
     height: float
     boxes: list[Box] = field(default_factory=list)
     full_ocred: bool = False
+    ocr_error: str | None = None  # why the page could not be OCR'd
 
 
 @dataclass
@@ -97,6 +98,7 @@ class RawDocument:
     pages: list[Page]
     toc: list[tuple[int, str, int]]  # (level, title, 1-based page)
     metadata: dict
+    ocr_language: str = "eng"  # Tesseract model its scanned pages were read with
 
 
 def extract_document(
@@ -104,13 +106,14 @@ def extract_document(
     pages: list[int] | None = None,
     use_ocr: bool = True,
     force_ocr: bool = False,
-    ocr_language: str = "eng",
+    ocr_language: str | None = None,
 ) -> RawDocument:
     """Extract a PDF's layout tree (see the module docstring).
 
     ``pages`` limits extraction to those 0-based page indices. ``use_ocr``
     OCRs pages with too little native text (scanned pages); ``force_ocr``
-    OCRs every page. ``pipeline.py`` sets these from
+    OCRs every page. ``ocr_language`` is a Tesseract model name; by default
+    it is detected (``ocr_language.py``). ``pipeline.py`` sets these from
     ``PipelineOptions.ocr`` ("off" -> use_ocr=False, "auto" ->
     use_ocr=True, "force" -> force_ocr=True); ``ocr.py`` then runs a
     page-level top-up pass for anything still under-texted."""

@@ -13,26 +13,57 @@ and `image_to_data(output_type=Output.DICT)` (whose TSV parser is reused).
 from __future__ import annotations
 
 import io
+import re
 import subprocess
 import sys
 
 TESSERACT = "tesseract"
 
 
+def _exec(args: list[str], data: bytes = b"") -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(
+            [TESSERACT, *args],
+            input=data,
+            capture_output=True,
+            # No console window flashing up per page on Windows.
+            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+        )
+    except FileNotFoundError:
+        raise RuntimeError("tesseract is not installed") from None
+
+
 def _run(img, lang: str, *config: str) -> str:
     buf = io.BytesIO()
     img.save(buf, format="PNG")
-    proc = subprocess.run(
-        [TESSERACT, "stdin", "stdout", "-l", lang, *config],
-        input=buf.getvalue(),
-        capture_output=True,
-        # No console window flashing up per page on Windows.
-        creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
-    )
+    proc = _exec(["stdin", "stdout", "-l", lang, *config], buf.getvalue())
     if proc.returncode != 0:
         raise RuntimeError(f"tesseract exited {proc.returncode}: {proc.stderr.decode('utf-8', 'replace').strip()[:300]}")
     # Windows' tesseract writes stdout in text mode (CRLF).
     return proc.stdout.decode("utf-8", "replace").replace("\r\n", "\n")
+
+
+def languages() -> set[str]:
+    """The installed models ("eng", "deu", "osd", ...)."""
+    proc = _exec(["--list-langs"])
+    if proc.returncode != 0:
+        raise RuntimeError(f"tesseract --list-langs exited {proc.returncode}")
+    # The first line is a heading (on stderr in some versions).
+    out = proc.stdout.decode("utf-8", "replace").splitlines()
+    return {line.strip() for line in out if re.fullmatch(r"[\w/-]+", line.strip())}
+
+
+def script(img) -> str | None:
+    """The script Tesseract thinks the page is in ("Latin", "Cyrillic",
+    "Japanese", ...), or None when there is too little text or it isn't
+    sure. Needs the `osd` data."""
+    try:
+        out = _run(img, "osd", "--psm", "0")
+    except RuntimeError:  # "Too few characters"
+        return None
+    name = re.search(r"^Script: (\S+)", out, re.M)
+    conf = re.search(r"^Script confidence: ([\d.]+)", out, re.M)
+    return name.group(1) if name and conf and float(conf.group(1)) >= 1.0 else None
 
 
 def image_to_string(img, lang: str) -> str:

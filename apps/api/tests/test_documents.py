@@ -322,6 +322,13 @@ def test_friendly_error_maps_password_errors_and_passes_others_through():
     assert _friendly_error("ValueError: something else") == "ValueError: something else"
 
 
+def test_friendly_error_explains_ocr_that_cannot_run():
+    from app.services.extraction import _friendly_error
+
+    assert "Tesseract, which is not installed" in _friendly_error("tesseract is not installed")
+    assert "language data" in _friendly_error("tesseract exited 1: Failed loading language 'eng'")
+
+
 async def test_skip_front_matter_defaults_true_and_is_patchable(client):
     """Front matter (metadata blocks: copyright page, bylines/affiliations,
     dedication...) is skipped by default for new documents -- unlike the

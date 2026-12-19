@@ -17,6 +17,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ffmpeg \
         tesseract-ocr \
         tesseract-ocr-eng \
+        tesseract-ocr-ces tesseract-ocr-dan tesseract-ocr-deu \
+        tesseract-ocr-fin tesseract-ocr-fra tesseract-ocr-hin \
+        tesseract-ocr-ita tesseract-ocr-kor tesseract-ocr-nld \
+        tesseract-ocr-nor tesseract-ocr-pol tesseract-ocr-por \
+        tesseract-ocr-ron tesseract-ocr-rus tesseract-ocr-spa \
+        tesseract-ocr-swa tesseract-ocr-swe tesseract-ocr-tur \
+        tesseract-ocr-ukr \
         curl \
     && rm -rf /var/lib/apt/lists/*
 

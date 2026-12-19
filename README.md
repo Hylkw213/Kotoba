@@ -101,6 +101,12 @@ Docker. Get it from the
 
    If one is missing, Kotoba tells you at startup and shows the command
    for your distribution.
+
+   Scanned books in another language need Tesseract's data for it too, for
+   example `tesseract-ocr-deu` (Debian / Ubuntu), `tesseract-langpack-deu`
+   (Fedora) or `tesseract-data-deu` (Arch) for German. Without it they are
+   read as if they were English, with many mistakes. The Windows installer
+   and the `.deb` bring these along.
 2. Make the AppImage executable and run it:
 
    ```sh
