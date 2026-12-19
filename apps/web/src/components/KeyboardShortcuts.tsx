@@ -17,6 +17,7 @@ const SHORTCUT_ROWS: Array<[string, string]> = [
   ["↑ / ↓", "Speed up / down (0.1; Shift 0.05)"],
   ["F", "Toggle focus mode (Esc leaves it)"],
   ["B", "Bookmark this sentence"],
+  ["Ctrl + F", "Search this book"],
   ["Shift + B", "Hide / show the sidebar"],
   ["?", "Toggle this help"],
 ];
