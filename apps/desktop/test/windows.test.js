@@ -80,14 +80,15 @@ test("runtime: Windows uses its own lock file and Scripts\\python.exe", () => {
   assert.equal(runtimeMod.venvPython("/v", "win32"), path.join("/v", "Scripts", "python.exe"));
   const lockDir = tmp();
   fs.writeFileSync(path.join(lockDir, "requirements-cpu-windows.txt"), "torch==2.14.1+cpu\n");
-  fs.writeFileSync(path.join(lockDir, "requirements-nodeps.txt"), "kokoro\n");
+  fs.writeFileSync(path.join(lockDir, "requirements-cpu-models.txt"), "torch==2.9.1+cpu\n");
   const rt = runtimeMod.createRuntime({ baseDir: "/rt", flavor: "cpu", lockDir, uv: "uv.exe", run: async () => ({ code: 0, out: "" }), platform: "win32" });
   assert.equal(rt.python, path.join(rt.venvDir, "Scripts", "python.exe"));
 });
 
-test("runtime: the committed Windows lock file exists and pins CPU torch", () => {
+test("runtime: the committed Windows lock file exists, without PyTorch", () => {
   const text = fs.readFileSync(path.join(__dirname, "..", "runtime", "requirements-cpu-windows.txt"), "utf8");
-  assert.match(text, /^torch==2\.14\.1\+cpu /m);
+  assert.match(text, /^onnxruntime==/m);
+  assert.doesNotMatch(text, /^(torch|transformers|kokoro)==/m);
   assert.doesNotMatch(text, /^uvloop==/m);
 });
 
@@ -107,7 +108,7 @@ function fakeUv(home, calls) {
 test("runtime: Windows install copies the bundled C++ runtime next to the real python.exe", async () => {
   const lockDir = tmp();
   fs.writeFileSync(path.join(lockDir, "requirements-cpu-windows.txt"), "torch==2.9.1+cpu\n");
-  fs.writeFileSync(path.join(lockDir, "requirements-nodeps.txt"), "kokoro\n");
+  fs.writeFileSync(path.join(lockDir, "requirements-cpu-models.txt"), "torch==2.9.1+cpu\n");
   const home = tmp();
   fs.writeFileSync(path.join(home, "vcruntime140.dll"), "old");
   const vc = tmp();
@@ -118,7 +119,7 @@ test("runtime: Windows install copies the bundled C++ runtime next to the real p
   await rt.install(() => {});
   assert.deepEqual(fs.readdirSync(home).sort(), ["msvcp140.dll", "vcomp140.dll", "vcruntime140.dll"]);
   assert.equal(fs.readFileSync(path.join(home, "vcruntime140.dll"), "utf8"), "new vcruntime140.dll");
-  // The copy happens after `uv venv` and before anything imports torch.
+  // The copy happens after `uv venv` and before anything is imported.
   assert.equal(calls[0][1], "venv");
   assert.ok(rt.isReady());
 });
@@ -126,7 +127,7 @@ test("runtime: Windows install copies the bundled C++ runtime next to the real p
 test("runtime: without a bundled C++ runtime (dev mode, Linux) nothing is copied", async () => {
   const lockDir = tmp();
   fs.writeFileSync(path.join(lockDir, "requirements-cpu.txt"), "torch==2.9.1+cpu\n");
-  fs.writeFileSync(path.join(lockDir, "requirements-nodeps.txt"), "kokoro\n");
+  fs.writeFileSync(path.join(lockDir, "requirements-cpu-models.txt"), "torch==2.9.1+cpu\n");
   const home = tmp();
   const rt = runtimeMod.createRuntime({ baseDir: tmp(), flavor: "cpu", lockDir, uv: "uv", run: fakeUv(home, []), platform: "linux", vcRuntimeDir: null });
   await rt.install(() => {});

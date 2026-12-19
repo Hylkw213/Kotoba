@@ -551,6 +551,12 @@ async function start() {
     // Windows yet) and their sockets.
     const offered = voiceModelsMod.offeredModels();
     const modelSocks = Object.fromEntries(offered.map((id) => [id, paths.modelSocks[id]]));
+    // On a CPU they need more than the base runtime has: installed when the
+    // first one is turned on (ADR 43).
+    const modelPackages =
+      gpuInfo.flavor === "cpu" && offered.length
+        ? runtimeMod.createModelPackages({ baseDir: paths.runtimeDir, lockDir: paths.lockDir, uv, run: runMod.run, python: runtime.python })
+        : null;
     const p = procsMod.createProcs({
       specs: procsMod.processSpecs({
         modelSocks,
@@ -587,7 +593,7 @@ async function start() {
           : null,
     });
     // The engine pool grows/shrinks with free video memory (GPU flavor).
-    const engineEnv = { python: runtime.python, pythonPath: paths.pythonPath, flavor: gpuInfo.flavor, dataDir: paths.dataDir, modelsDir: paths.modelsDir, homeDir: os.homedir(), token: TOKEN, baseEnv: childBaseEnv() };
+    const engineEnv = { python: runtime.python, pythonPath: paths.pythonPath, flavor: gpuInfo.flavor, dataDir: paths.dataDir, modelsDir: paths.modelsDir, homeDir: os.homedir(), token: TOKEN, baseEnv: childBaseEnv(), modelPackages: modelPackages?.dir };
     engineScaler = scalerMod.createEngineScaler({
       procs: p,
       specFor: (engineId, name, sock) => procsMod.engineSpec({ ...engineEnv, engineId, name, sock }),
@@ -606,6 +612,7 @@ async function start() {
     voiceModels = voiceModelsMod.createVoiceModels({
       procs: p,
       specFor: (engineId, name, sock) => procsMod.engineSpec({ ...engineEnv, engineId, name, sock }),
+      packages: modelPackages,
       socketFor: (id) => paths.modelSocks[id],
       apiRequest: (opts) => schemeMod.requestOverSocket(apiEp, { ...opts, token: TOKEN }),
       offered,
@@ -768,12 +775,12 @@ async function shutdown() {
   // quit during first-run setup doesn't orphan uv/python, and stop the big
   // wheel downloads (their .part files stay, for the next launch to resume).
   if (setupAbort) setupAbort.abort();
+  if (voiceModels) voiceModels.stop(); // also stops installing their packages
   await runMod.killAll();
   if (procs) {
     console.log("[kotoba] stopping processes…");
     showStoppingOverlay();
     if (engineScaler) engineScaler.stop();
-    if (voiceModels) voiceModels.stop();
     try {
       await procs.down();
       console.log("[kotoba] processes stopped");

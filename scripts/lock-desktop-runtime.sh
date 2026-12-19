@@ -3,18 +3,24 @@
 # installs into its native runtime on first run (ADR 0028,
 # apps/desktop/src/runtime.js):
 #
-#   apps/desktop/runtime/requirements-cpu.txt   torch from the cpu index
+#   apps/desktop/runtime/requirements-cpu.txt   the api and Kokoro on ONNX
+#                                               Runtime: no torch (ADR 43)
+#   apps/desktop/runtime/requirements-cpu-models.txt  what the other voice
+#                                               models need on top of it,
+#                                               installed when one is turned on
 #   apps/desktop/runtime/requirements-rocm.txt  torch from the rocm7.2 index
 #   apps/desktop/runtime/requirements-cuda.txt  torch from the cu130 index
 #                                               (NVIDIA; untested on hardware)
 #   apps/desktop/runtime/requirements-cpu-windows.txt  the Windows app's
-#                                               (ADR 0037), cpu index
+#                                               (ADR 0037): only Kokoro there
 #   apps/desktop/runtime/requirements-nodeps.txt  kokoro, kittenml, voxcpm,
-#                                               installed --no-deps
+#                                               installed --no-deps (GPU flavors)
 #
-# All flavors resolve the same inputs (requirements.in, written here from
-# packages/textpipe/pyproject.toml, apps/api/pyproject.toml and the Kokoro
-# list below); only the torch wheel index differs.
+# The GPU flavors resolve the same inputs (requirements.in, written here from
+# packages/textpipe/pyproject.toml, apps/api/pyproject.toml and the lists
+# below); only the torch wheel index differs. For the CPU those inputs are
+# resolved too, and then split: base.in (no torch) held to the same versions,
+# and the rest. So the two parts always fit together.
 #
 #   ./scripts/lock-desktop-runtime.sh            # update the files for changed inputs
 #   ./scripts/lock-desktop-runtime.sh --check    # exit 1 if they're stale
@@ -39,6 +45,17 @@ case "${1:-}" in
     "") ;;
     *) echo "FAIL: unknown argument $1 (--help for usage)" >&2; exit 1 ;;
 esac
+
+# What Kokoro needs on ONNX Runtime, without torch or the kokoro package
+# (engines/kokoro/onnx_model.py): the CPU's base, with the api and textpipe.
+KOKORO_ONNX_DEPS='misaki==0.9.4
+num2words
+spacy
+huggingface-hub
+numpy
+onnxruntime
+soundfile
+en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl'
 
 # Kokoro's runtime deps, mirroring engines/kokoro/Dockerfile: misaki WITHOUT
 # its [en] extra (GPL phonemizer-fork / espeakng-loader), plus the [en]
@@ -99,11 +116,12 @@ print("\n".join(deps("packages/textpipe/pyproject.toml")))
 print("# api (apps/api/pyproject.toml); textpipe itself is installed from source")
 print("\n".join(d for d in deps("apps/api/pyproject.toml") if d != "textpipe"))
 EOF
+{ cat "$work/requirements.in"; echo "# kokoro engine on ONNX Runtime"; echo "$KOKORO_ONNX_DEPS"; } > "$work/base.in"
 { echo "# kokoro engine (engines/kokoro/Dockerfile)"; echo "$KOKORO_DEPS"; } >> "$work/requirements.in"
 { echo "# kitten, zonos, voxcpm engines and the aligner"; echo "$EXTRA_ENGINE_DEPS"; } >> "$work/requirements.in"
 printf '%s\n' "kokoro==0.9.4" "kittenml==0.9.9" "voxcpm==2.0.3" > "$work/nodeps.in"
 
-compile() {  # compile IN OUT TORCH_BACKEND [PLATFORM]
+compile() {  # compile IN OUT TORCH_BACKEND [PLATFORM] [CONSTRAINTS]
     # Runs inside $work with relative names, so uv's "# via -r requirements.in"
     # annotations don't embed the temp path; --no-header drops the header that
     # would also carry it. That keeps the output stable for --check's diff.
@@ -112,23 +130,32 @@ compile() {  # compile IN OUT TORCH_BACKEND [PLATFORM]
     [ "$UPGRADE" -eq 1 ] || cp "$OUT_DIR/$2" "$work/$2" 2>/dev/null || true
     (cd "$work" && uv pip compile "$1" -o "$2" --quiet --python-version 3.12 \
         --python-platform "${4:-x86_64-manylinux_2_28}" --generate-hashes \
-        --torch-backend "$3" --no-header)
+        --torch-backend "$3" --no-header ${5:+-c "$5"})
 }
 
-echo "==> resolving cpu"
-compile requirements.in requirements-cpu.txt cpu
-echo "==> resolving rocm7.2"
-compile requirements.in requirements-rocm.txt rocm7.2
-echo "==> resolving cu130"
-compile requirements.in requirements-cuda.txt cu130
-echo "==> resolving cpu (windows)"
-compile requirements.in requirements-cpu-windows.txt cpu x86_64-pc-windows-msvc
 echo "==> resolving kokoro, kittenml, voxcpm (no deps)"
 [ "$UPGRADE" -eq 1 ] || cp "$OUT_DIR/requirements-nodeps.txt" "$work/" 2>/dev/null || true
 (cd "$work" && uv pip compile nodeps.in -o requirements-nodeps.txt --quiet --python-version 3.12 \
     --python-platform x86_64-manylinux_2_28 --generate-hashes --no-deps --no-header)
 
-FILES=(requirements-cpu.txt requirements-rocm.txt requirements-cuda.txt requirements-cpu-windows.txt requirements-nodeps.txt)
+echo "==> resolving cpu"
+# Everything first, starting from the pins in both committed parts...
+[ "$UPGRADE" -eq 1 ] || cat "$OUT_DIR/requirements-cpu.txt" "$OUT_DIR/requirements-cpu-models.txt" 2>/dev/null \
+    | grep -v '^kittenml==' | python3 "$REPO_ROOT/scripts/split-lock.py" --pins > "$work/cpu-all.txt" || true
+compile requirements.in cpu-all.txt cpu
+# ... then the base at those versions, and what is left.
+python3 "$REPO_ROOT/scripts/split-lock.py" --pins < "$work/cpu-all.txt" > "$work/cpu-pins.txt"
+compile base.in requirements-cpu.txt cpu "" cpu-pins.txt
+python3 "$REPO_ROOT/scripts/split-lock.py" "$work/cpu-all.txt" "$work/requirements-cpu.txt" "$work/requirements-nodeps.txt" \
+    > "$work/requirements-cpu-models.txt"
+echo "==> resolving rocm7.2"
+compile requirements.in requirements-rocm.txt rocm7.2
+echo "==> resolving cu130"
+compile requirements.in requirements-cuda.txt cu130
+echo "==> resolving cpu (windows)"
+compile base.in requirements-cpu-windows.txt cpu x86_64-pc-windows-msvc
+
+FILES=(requirements-cpu.txt requirements-cpu-models.txt requirements-rocm.txt requirements-cuda.txt requirements-cpu-windows.txt requirements-nodeps.txt)
 if [ "$CHECK" -eq 1 ]; then
     stale=0
     for f in "${FILES[@]}"; do

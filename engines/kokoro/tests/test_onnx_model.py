@@ -204,3 +204,31 @@ def test_run_matches_torchs_loudness_and_gives_memory_back(monkeypatch):
     assert out.audio.dtype == np.float32
     assert out.audio.tolist() == pytest.approx([1.0, -0.5])
     assert out.pred_dur.tolist() == [1, 2, 1]
+
+
+def test_the_old_torch_model_is_removed_only_from_the_apps_own_cache(monkeypatch, tmp_path):
+    from huggingface_hub import constants
+
+    from kokoro import engine as eng
+
+    repo = tmp_path / f"models--{eng.REPO_ID.replace('/', '--')}"
+    snap = repo / "snapshots" / eng.REVISION
+    snap.mkdir(parents=True)
+    (repo / "blobs").mkdir()
+    (repo / "blobs" / "w").write_bytes(b"w")
+    (repo / "blobs" / "c").write_bytes(b"c")
+    (snap / eng.MODEL_FILE).symlink_to("../../blobs/w")
+    (snap / "config.json").symlink_to("../../blobs/c")
+    monkeypatch.setattr(constants, "HF_HUB_CACHE", str(tmp_path))
+    monkeypatch.setattr("huggingface_hub.file_download.HF_HUB_CACHE", str(tmp_path), raising=False)
+    monkeypatch.setattr(eng.importlib.util, "find_spec", lambda name: None)
+
+    monkeypatch.delenv("KOTOBA_OWN_MODELS", raising=False)
+    eng._remove_torch_model()
+    assert (snap / eng.MODEL_FILE).exists()
+
+    monkeypatch.setenv("KOTOBA_OWN_MODELS", "1")
+    eng._remove_torch_model()
+    assert not (snap / eng.MODEL_FILE).is_symlink() and not (repo / "blobs" / "w").exists()
+    assert (snap / "config.json").read_bytes() == b"c"
+    eng._remove_torch_model()  # nothing left: no error

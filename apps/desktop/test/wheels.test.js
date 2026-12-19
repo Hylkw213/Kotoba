@@ -31,7 +31,8 @@ test("wheels: only the PyTorch index's giants get a resumable download", () => {
 test("wheels: the real lock files resolve their giants", () => {
   const lock = (f) => fs.readFileSync(path.join(__dirname, "..", "runtime", `requirements-${f}.txt`), "utf8");
   assert.deepEqual(wheels.bigEntries(lock("rocm")).map((e) => e.name), ["torch", "triton-rocm"]);
-  assert.deepEqual(wheels.bigEntries(lock("cpu")).map((e) => e.name), ["torch"]);
+  assert.deepEqual(wheels.bigEntries(lock("cpu")).map((e) => e.name), []);
+  assert.deepEqual(wheels.bigEntries(lock("cpu-models")).map((e) => e.name), ["torch"]);
   assert.ok(wheels.bigEntries(lock("cuda")).length > 10);
 });
 

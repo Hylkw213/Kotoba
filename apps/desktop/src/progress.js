@@ -41,7 +41,11 @@ function formatDuration(s) {
 //   Installed 97 packages in 1.2s
 const UV_SIZE = { B: 1, KiB: 1024, MiB: 1024 ** 2, GiB: 1024 ** 3 };
 
-function createProgressReporter(emit, { resumed = false, now = Date.now } = {}) {
+// `pythonWeight` / `restWeight`: for installs that aren't the whole runtime.
+function createProgressReporter(
+  emit,
+  { resumed = false, now = Date.now, pythonWeight = PYTHON_WEIGHT, restWeight = REST_WEIGHT } = {},
+) {
   let bigTotal = 0;
   let bigDone = 0;
   let pythonDone = 0;
@@ -55,8 +59,8 @@ function createProgressReporter(emit, { resumed = false, now = Date.now } = {}) 
   const pending = new Map(); // uv "Downloading X (size)" not yet " Downloaded X"
 
   function fraction() {
-    const total = PYTHON_WEIGHT + bigTotal + REST_WEIGHT + FINISH_WEIGHT;
-    const done = pythonDone + Math.min(bigDone, bigTotal) + restFrac * REST_WEIGHT + finishDone;
+    const total = pythonWeight + bigTotal + restWeight + FINISH_WEIGHT;
+    const done = pythonDone + Math.min(bigDone, bigTotal) + restFrac * restWeight + finishDone;
     return Math.max(0, Math.min(1, done / total));
   }
 
@@ -86,7 +90,7 @@ function createProgressReporter(emit, { resumed = false, now = Date.now } = {}) 
       send(true);
     },
     done(name) {
-      if (name === "python") pythonDone = PYTHON_WEIGHT;
+      if (name === "python") pythonDone = pythonWeight;
       if (name === "big") bigDone = bigTotal;
       if (name === "rest") restFrac = 1;
       if (name === "finish") {
@@ -108,7 +112,7 @@ function createProgressReporter(emit, { resumed = false, now = Date.now } = {}) 
       const parts = [`${formatBytes(bigDone)} of ${formatBytes(bigTotal)}`];
       if (r > 0) {
         parts.push(`${formatBytes(r)}/s`);
-        const left = formatDuration((bigTotal - bigDone + (1 - restFrac) * REST_WEIGHT) / r);
+        const left = formatDuration((bigTotal - bigDone + (1 - restFrac) * restWeight) / r);
         if (left) parts.push(left);
       }
       detail = parts.join(" · ");
@@ -123,7 +127,7 @@ function createProgressReporter(emit, { resumed = false, now = Date.now } = {}) 
       else if ((m = /^Downloaded (\S+)/.exec(l)) && pending.has(m[1])) {
         restBytes += pending.get(m[1]);
         pending.delete(m[1]);
-        restFrac = Math.max(restFrac, Math.min(0.85, 0.05 + (0.8 * restBytes) / REST_WEIGHT));
+        restFrac = Math.max(restFrac, Math.min(0.85, 0.05 + (0.8 * restBytes) / restWeight));
       } else if (/^Prepared \d+ package/.test(l)) restFrac = Math.max(restFrac, 0.9);
       else if (/^(Installed|Uninstalled|Audited) \d+ package/.test(l)) restFrac = Math.max(restFrac, 0.97);
       // uv's own line is the most honest "what's happening now".

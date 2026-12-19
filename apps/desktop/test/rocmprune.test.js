@@ -162,6 +162,7 @@ function setupRuntime() {
   const root = tmp();
   const lockDir = path.join(root, "locks");
   write(path.join(lockDir, "requirements-cpu.txt"), "torch==2.14.1+cpu\n");
+  write(path.join(lockDir, "requirements-cpu-models.txt"), "torch==2.14.1+cpu\n");
   write(path.join(lockDir, "requirements-rocm.txt"), "torch==2.14.1+rocm7.2\n");
   write(path.join(lockDir, "requirements-nodeps.txt"), "kokoro==0.9.4\n");
   return { lockDir, baseDir: path.join(root, "runtime") };

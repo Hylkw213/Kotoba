@@ -12,7 +12,7 @@
 - **NVIDIA GPU problems**: NVIDIA support is untested on real hardware.
   Run with `KOTOBA_FLAVOR=cpu` to get going, and please open an issue with
   your card, driver version (`nvidia-smi`) and the logs.
-- **First launch is slow**: it downloads the Python runtime (about 1.3 GB,
+- **First launch is slow**: it downloads the Python runtime (about 0.6 GB,
   about 15 GB with an AMD GPU). See [configuration](configuration.md).
 
 ## Source/Docker stack
