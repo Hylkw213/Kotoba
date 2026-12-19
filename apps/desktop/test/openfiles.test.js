@@ -88,13 +88,13 @@ test("after a crash files wait for the next start", async () => {
 test("problems are reported together; the first file that works opens", async () => {
   const { s, open } = setup({ fail: { "/bad.epub": "not a valid EPUB", "/gone.pdf": "The file isn't there any more." } });
   await open.ready();
-  await open.add(["/notes.docx", "/gone.pdf", "/bad.epub", "/ok.pdf"]);
+  await open.add(["/notes.odt", "/gone.pdf", "/bad.epub", "/ok.pdf"]);
   assert.deepEqual(s.opened, ["doc:/ok.pdf"]);
   assert.equal(s.problems.length, 1);
   const { message, detail } = problemMessage(s.problems[0]);
   assert.equal(message, "Kotoba can't open 3 files");
-  assert.match(detail, /notes\.docx: Kotoba opens PDF, EPUB and MOBI files\.\ngone\.pdf: .*\nbad\.epub: not a valid EPUB/);
-  assert.equal(problemMessage([s.problems[0][0]]).message, "Kotoba can't open notes.docx");
+  assert.match(detail, /notes\.odt: Kotoba opens PDF, EPUB, MOBI, Word \(\.docx\), text and Markdown files\.\ngone\.pdf: .*\nbad\.epub: not a valid EPUB/);
+  assert.equal(problemMessage([s.problems[0][0]]).message, "Kotoba can't open notes.odt");
 });
 
 async function fakeApi(t, dir, answer) {
@@ -142,7 +142,7 @@ test("uploadFile rejects with the api's message, or the file's error", async (t)
 
 test("the launcher entries and the Windows installer offer the same types", () => {
   const root = path.join(__dirname, "..");
-  const types = ["application/pdf", "application/epub+zip", "application/x-mobipocket-ebook"];
+  const types = ["application/pdf", "application/epub+zip", "application/x-mobipocket-ebook", "text/plain", "text/markdown", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"];
   const builder = fs.readFileSync(path.join(root, "electron-builder.yml"), "utf8");
   assert.deepEqual([.../^  mimeTypes:\n((?: {4}- .*\n)+)/m.exec(builder)[1].matchAll(/- (.*)/g)].map((m) => m[1]), types);
   const aur = fs.readFileSync(path.join(root, "..", "..", "packaging", "aur", "kotoba-audiobooks.desktop"), "utf8");

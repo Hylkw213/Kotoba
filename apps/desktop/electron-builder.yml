@@ -96,6 +96,9 @@ linux:
     - application/pdf
     - application/epub+zip
     - application/x-mobipocket-ebook
+    - text/plain
+    - text/markdown
+    - application/vnd.openxmlformats-officedocument.wordprocessingml.document
   artifactName: "${productName}-${version}-x86_64.${ext}"
   desktop:
     entry:

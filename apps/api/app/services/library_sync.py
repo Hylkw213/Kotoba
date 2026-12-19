@@ -1,4 +1,4 @@
-"""Library-folder auto-import ("sync"): pulls every PDF/EPUB/MOBI under the
+"""Library-folder auto-import ("sync"): pulls every book under the
 configured library folder into the normal document library, with no
 manual per-book "Import" step. See `app/services/library_scan.py` for the
 path model and the recursive scan itself; this module turns a scanned
@@ -40,7 +40,7 @@ from app import config
 from app.config import get_docs_dir
 from app.routers.documents import create_document_from_source
 from app.services import koreader_sidecar, library_scan
-from app.services.extraction import delete_doc_dir
+from app.services.extraction import delete_doc_dir, source_extension
 
 _log = logging.getLogger(__name__)
 
@@ -89,7 +89,7 @@ async def resolve_configured_library(db: aiosqlite.Connection) -> Path:
 
 async def _import_one(app: FastAPI, library_path: Path, rel_id: str) -> None:
     source_file_path = library_scan.resolve_book_path(library_path, rel_id)
-    ext = source_file_path.suffix.lstrip(".").lower() or "epub"
+    ext = source_extension(source_file_path.name) or "epub"
     doc_id = f"doc-{uuid.uuid4().hex[:12]}"
     doc_dir = get_docs_dir() / doc_id
     doc_dir.mkdir(parents=True, exist_ok=True)

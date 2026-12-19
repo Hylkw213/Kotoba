@@ -175,6 +175,8 @@ def _guess_title(
     meta_title = meta_title.strip()
     if meta_title:
         return meta_title
+    if not (raw.metadata or {}).get("title_from_headings", True):
+        return fallback_title.strip()
     heading_title = _first_heading_title(raw, word_counts)
     if heading_title:
         return heading_title
@@ -211,7 +213,10 @@ def _build_draft_blocks(
                     )
                 )
                 continue
-            text = clean.clean_box_text([l.text for l in box.lines], word_counts)
+            if box.boxclass == "code":
+                text = box.raw_text  # as it is: its line breaks and spaces matter
+            else:
+                text = clean.clean_box_text([l.text for l in box.lines], word_counts)
             if not text.strip():
                 continue
             skippable = box.role == "skippable"
@@ -326,7 +331,7 @@ def detect_languages(
 
 
 def _should_skip_chunks(kind: str, opts: PipelineOptions) -> bool:
-    if kind == "image":
+    if kind in ("image", "code"):
         return True  # never gated by a skip_* toggle -- always silent
     # "credit" is chunked like a caption: whether it is spoken is the user's
     # GLOBAL skip_credits app setting, applied at playback/synthesis time.
@@ -403,7 +408,8 @@ def run(
     early_cb: EarlyCallback | None = None,
 ) -> tuple[DocumentText, list[Chunk]]:
     """Dispatches on ``source_path``'s suffix: ``.pdf`` -> the pypdfium2 +
-    heuristics extraction path (``extract.extract_document``), ``.epub``/``.mobi`` -> ``epub.extract_epub`` (same
+    heuristics extraction path (``extract.extract_document``), ``.epub`` and the other
+    reflowable formats (``ebook.EBOOK_SUFFIXES``) -> ``epub.extract_epub`` (same
     ``RawDocument`` shape, so every stage below runs unchanged). Any other
     suffix is a hard error (``ValueError``) -- a closed set rather than a
     "try to sniff the format" fallback, so callers get a clear failure for
@@ -533,7 +539,9 @@ def run(
     )
 
     def find_sentences(start: int, end: int, background: bool = False) -> None:
-        spans_per_block = sentences.split_many([b.text for b in blocks[start:end]], background)
+        spans_per_block = sentences.split_many(
+            ["" if b.kind == "code" else b.text for b in blocks[start:end]], background
+        )
         for i, spans in enumerate(spans_per_block, start):
             block = blocks[i]
             block.sentences = [

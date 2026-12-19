@@ -68,6 +68,7 @@ share one runtime.
 | NLTK `punkt_tab` data | Not stated in the NLTK data index | Downloaded from the NLTK project on first run into the models folder; distributed by the NLTK project with NLTK (Apache-2.0). |
 | [inflect](https://github.com/jaraco/inflect) | MIT | |
 | [Pillow](https://python-pillow.github.io/) | MIT-CMU | Image decoding. |
+| [markdown-it-py](https://github.com/executablebooks/markdown-it-py) 4.3 (with mdurl) | MIT | Reading Markdown files. Downloaded from PyPI by `uv` on the user's machine, not redistributed by Kotoba (ADR 0028). |
 | [lxml](https://lxml.de/) 6.1 | BSD-3-Clause | EPUB parsing (textpipe's own `epub_reader.py`; EbookLib, AGPL, is no longer used). The PyPI binary wheel, which statically links libxml2, libxslt and libexslt (MIT), zlib (zlib) and GNU libiconv (LGPL-2.1); downloaded from PyPI by `uv` on the user's machine, not redistributed by Kotoba (ADR 0028). |
 | [Pydantic](https://github.com/pydantic/pydantic), [FastAPI](https://github.com/fastapi/fastapi), [Starlette](https://github.com/encode/starlette), [aiosqlite](https://github.com/omnilib/aiosqlite), [PyYAML](https://github.com/yaml/pyyaml) | MIT, MIT, BSD-3-Clause, MIT, MIT | |
 | [Uvicorn](https://github.com/encode/uvicorn), [HTTPX](https://github.com/encode/httpx) | BSD-3-Clause | |

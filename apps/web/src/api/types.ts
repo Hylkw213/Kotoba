@@ -25,7 +25,7 @@ import type { ProgressSnapshot } from "./exports";
 import type { components } from "./openapi";
 
 export type DocumentStatus = "uploaded" | "extracting" | "ready" | "failed";
-export type DocumentFormat = "pdf" | "epub" | "mobi";
+export type DocumentFormat = "pdf" | "epub" | "mobi" | "txt" | "md" | "docx";
 
 export type AudioMode = "stream" | "save" | "full";
 
@@ -326,6 +326,8 @@ export type BoxKind =
   | "metadata"
   // An entry of a reference list, gated by the skip_references toggle.
   | "reference"
+  /** A code listing: shown, never read aloud. Has no sentences. */
+  | "code"
   // Embedded images from EPUB/PDF — never chunked/spoken, always
   // `skippable: true`. Placed above captions in document order. Carries
   // image_path/alt/width/height instead of text (which is always "").

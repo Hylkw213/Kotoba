@@ -18,6 +18,7 @@ import zipfile
 
 import pytest
 
+from app.config import get_docs_dir
 from app.routers import documents as documents_router
 
 
@@ -266,7 +267,7 @@ async def test_upload_invalid_mobi_rejected(client, data):
 async def test_upload_other_format_rejected(client):
     r = await client.post("/api/docs", files={"file": ("book.azw3", MOBI_BYTES, "application/octet-stream")})
     assert r.status_code == 400, r.text
-    assert "pdf, epub and mobi" in r.json()["detail"].lower()
+    assert "only pdf, epub, mobi, word" in r.json()["detail"].lower()
 
 
 async def test_pdf_upload_still_reports_pdf_format(client):
@@ -293,3 +294,47 @@ async def test_reextract_works_on_epub_doc(client, fake_extraction):
     doc = await _poll_status(client, doc_id)
     assert doc["status"] == "ready", doc
     assert doc["format"] == "epub"
+
+
+DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+
+def _docx() -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as zf:
+        zf.writestr("word/document.xml", "<w/>")
+    return out.getvalue()
+
+
+@pytest.mark.parametrize(
+    "filename, content_type, data, fmt, stored",
+    [
+        ("notes.txt", "text/plain", b"Hello there.", "txt", "source.txt"),
+        ("Notes.MARKDOWN", "application/octet-stream", b"# Hello", "md", "source.md"),
+        ("notes.md", "text/plain", b"# Hello", "md", "source.md"),
+        ("report.docx", DOCX_TYPE, _docx(), "docx", "source.docx"),
+        ("download", DOCX_TYPE, _docx(), "docx", "source.docx"),
+    ],
+)
+async def test_upload_text_and_word(client, fake_extraction, filename, content_type, data, fmt, stored):
+    r = await client.post("/api/docs", files={"file": (filename, data, content_type)})
+    assert r.status_code == 201, r.text
+    assert r.json()["format"] == fmt
+    assert (get_docs_dir() / r.json()["id"] / stored).read_bytes() == data
+
+
+@pytest.mark.parametrize(
+    "filename, data, message",
+    [
+        ("photo.txt", b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + bytes(50), "isn't a text file"),
+        ("a.docx", b"not a zip", "not a valid word document"),
+        ("a.docx", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(600), "save it as .docx"),
+        ("a.doc", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(600), "save it as .docx"),
+        ("empty.txt", b"", "empty file"),
+    ],
+)
+async def test_upload_unreadable_text_and_word_rejected(client, filename, data, message):
+    r = await client.post("/api/docs", files={"file": (filename, data, "application/octet-stream")})
+    assert r.status_code in (400, 415)
+    assert message in r.json()["detail"].lower()
+    assert not any(get_docs_dir().glob("doc-*"))

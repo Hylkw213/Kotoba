@@ -6,21 +6,40 @@ How to use Kotoba day to day. For installing, see the
 
 ## Adding books
 
-**PDF, EPUB and MOBI**: all are dropped/uploaded the same way; each
-document's Library entry shows a `PDF`/`EPUB`/`MOBI` badge and, for EPUB and
-MOBI, "N sections" in place of "N pages" (`page_count` there counts the files
-or parts the book is made of, not print pages).
+**PDF, EPUB, MOBI, Word, text and Markdown**: all are dropped/uploaded the same
+way; each document's Library entry shows its format as a badge and, for anything
+but a PDF, "N sections" in place of "N pages" (`page_count` there counts the
+files or parts the book is made of, not print pages).
 
 For MOBI, both the old format and the newer one (KF8) are read, but not books
 with copy protection (DRM), which includes most books bought from Amazon.
 `.azw`, `.azw3` and `.kfx` files aren't supported.
 
+**Word** (`.docx`): paragraphs with a heading style become the chapters, and
+tables, captions, footnotes and endnotes follow the skip switches. Comments,
+deleted text that is still tracked, page headers and footers and Word's own
+table of contents are left out. An old `.doc` file, or one with a password, has
+to be saved as a `.docx` without one first.
+
+**Text** (`.txt`): lines that were cut off at a fixed width are joined into
+paragraphs. Headings are recognized by how they look: "Chapter 1", a line of
+capitals with extra space above it, or a line underlined with `===`. The legal
+text of a Project Gutenberg file counts as front matter.
+
+**Markdown** (`.md`, `.markdown`): headings become chapters and a link is read as
+its text. Code blocks are shown, but not read. Pictures are left out.
+
+The phone app can't send Word, text and Markdown files yet; add those on the
+computer.
+
 ### Library folder
 
 The Library tab (Settings, "Library folder path") scans a folder on your
-machine for `*.pdf`/`*.epub`/`*.mobi` (a `.mobi` next to an
-`.epub` of the same name is skipped as the same book; other formats and KOReader's `.sdr` sidecar
-folders are ignored) and imports each as a Library document. It runs once
+machine for all the formats above (of files with the same name in one folder,
+only the best one is taken: EPUB, then MOBI, Word, Markdown and text; a PDF is
+always taken, and then Word, Markdown and text are not. Those three are also
+ignored in hidden folders. Other formats and KOReader's `.sdr` sidecar folders
+are ignored) and imports each as a Library document. It runs once
 at api startup and on the Library tab's **Rescan folder** button; there is
 no file watcher. Syncs are serialized and a book is imported exactly once
 per `library_book_id` (a sync also removes any duplicate imports it finds).

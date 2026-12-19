@@ -47,7 +47,7 @@ CPU, or on an AMD GPU when you have a supported one.
 
 ## Features
 
-- **PDF, EPUB and MOBI** import, with text cleanup (headers, footers, footnotes,
+- **PDF, EPUB, MOBI, Word, text and Markdown** import, with text cleanup (headers, footers, footnotes,
   captions, tables, front matter) and chapter detection.
 - **OCR for scanned PDFs** (Tesseract).
 - **Read-along highlighting**: the current sentence is highlighted while it
@@ -197,7 +197,7 @@ NVIDIA GPU. Expect rough edges.
 
 1. Open **Kotoba** (the AppImage, your app launcher, or the Start menu on
    Windows) and wait for the first-run setup.
-2. Drop a PDF, EPUB or MOBI onto the window (or set a library folder in Settings).
+2. Drop a book or document onto the window (or set a library folder in Settings).
 3. When extraction finishes, open the book and press play. The first
    playback downloads the Kokoro voice model (about 0.3 GB) and loads it,
    which takes under a minute.

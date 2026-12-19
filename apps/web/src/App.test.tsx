@@ -751,7 +751,7 @@ describe("App Library page (LibraryTab -- real component, store/api mocked)", ()
     });
 
     expect(capturedLibraryProps?.emptyMessage).toBe(
-      "No books found in /home/me/Books — add PDF, EPUB or MOBI files there and Rescan.",
+      "No books found in /home/me/Books — add books there (PDF, EPUB, MOBI, Word, text or Markdown) and Rescan.",
     );
     expect(capturedLibraryProps?.filter?.(testDoc({ library_book_id: "x.epub" }))).toBe(true);
     expect(capturedLibraryProps?.filter?.(testDoc({ library_book_id: null }))).toBe(false);

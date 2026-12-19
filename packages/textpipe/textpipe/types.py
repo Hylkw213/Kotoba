@@ -46,6 +46,9 @@ BoxKind = Literal[
     # Placement is document order, which naturally puts it immediately
     # before a following caption/figcaption block -- see epub.py/extract.py.
     "image",
+    # A code listing. Never chunked/spoken either, and has no sentences; its
+    # `text` keeps its line breaks and spaces.
+    "code",
 ]
 
 OcrMode = Literal["auto", "force", "off"]

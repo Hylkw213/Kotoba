@@ -1028,7 +1028,7 @@ export function SettingsDialog({
                             )}
                           </div>
                           <p className="settings-library-caption">
-                            A folder of PDF, EPUB and MOBI books, auto-imported into the
+                            A folder of books (PDF, EPUB, MOBI, Word, text, Markdown), auto-imported into the
                             Library tab. Must be inside your home folder.
                           </p>
                         </div>
@@ -1060,7 +1060,7 @@ export function SettingsDialog({
                             }}
                           />
                           <p className="settings-library-caption">
-                            A folder of PDF, EPUB and MOBI books on the machine running
+                            A folder of books (PDF, EPUB, MOBI, Word, text, Markdown) on the machine running
                             Kotoba, auto-imported into the Library tab. Must be
                             inside that machine&apos;s home directory (mounted
                             automatically; <code>~/</code> works) — see README.

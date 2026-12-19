@@ -1,7 +1,7 @@
 """`/api/docs` — upload, list, fetch, delete, settings/position, text/chunks.
 
 Extraction itself lives in `app/services/extraction.py`; this router just
-validates the upload, writes `source.pdf`/`.epub`/`.mobi` (see
+validates the upload, writes `source.<format>` (see
 `extraction.source_path` for how call sites find it again), inserts the
 `documents` row, and kicks off extraction as a background task.
 """
@@ -34,7 +34,7 @@ from app.services import book_details
 from app.services import audio_store, chunk_store, doc_language, early_text, generation, reading_progress
 from app.services.background import track_acquire, track_background, track_background_task
 from app.services.events import GLOBAL_TOPIC
-from app.services.extraction import delete_doc_dir, filename_name, run_extraction, source_path
+from app.services.extraction import delete_doc_dir, filename_name, run_extraction, source_extension, source_path
 
 router = APIRouter(prefix="/api/docs", tags=["documents"])
 
@@ -49,10 +49,17 @@ def _now_iso() -> str:
 # "%PDF-", an EPUB (a zip) with "PK\x03\x04"; a MOBI is a Palm database whose
 # type and creator follow a 60-byte header.
 _UPLOAD_MAGIC = {"pdf": (0, b"%PDF-"), "epub": (0, b"PK\x03\x04"), "mobi": (60, b"BOOKMOBI")}
+# Formats without magic bytes worth checking: `textpipe.ebook.check_file`
+# looks at the whole file instead.
+_UPLOAD_CHECKED = {"txt", "md", "docx"}
+_UPLOAD_FORMATS = {*_UPLOAD_MAGIC, *_UPLOAD_CHECKED}
 _UPLOAD_CONTENT_TYPES = {
     "application/pdf": "pdf",
     "application/epub+zip": "epub",
     "application/x-mobipocket-ebook": "mobi",
+    "text/plain": "txt",
+    "text/markdown": "md",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
 }
 
 
@@ -60,8 +67,19 @@ def _format_from_filename(filename: str) -> str:
     """Derived from the stored filename's extension rather than a DB column
     -- cheap, and the extension is exactly what decided which `source.<ext>`
     was written at upload time (see `upload_document`)."""
-    ext = filename_name(filename).suffix.lower().lstrip(".")
-    return ext if ext in _UPLOAD_MAGIC else "pdf"
+    ext = source_extension(filename)
+    return ext if ext in _UPLOAD_FORMATS else "pdf"
+
+
+def _file_problem(path: Path) -> str | None:
+    """Why a `_UPLOAD_CHECKED` file can't be read, for the user."""
+    from textpipe.ebook import check_file
+
+    try:
+        check_file(path)
+    except ValueError as exc:
+        return str(exc)
+    return None
 
 
 def _is_valid_epub(path: Path) -> bool:
@@ -211,13 +229,15 @@ async def upload_document(
     filename = file.filename or "upload.pdf"
     suffix = filename_name(filename).suffix.lower()
     content_type = (file.content_type or "").lower()
-    ext = suffix.lstrip(".")
-    if ext not in _UPLOAD_MAGIC:
+    ext = source_extension(filename)
+    if ext == "doc":
+        raise HTTPException(400, "old Word documents (.doc) can't be read; save it as .docx first")
+    if ext not in _UPLOAD_FORMATS:
         ext = _UPLOAD_CONTENT_TYPES.get(content_type, "")
     if not ext:
-        raise HTTPException(400, "only PDF, EPUB and MOBI uploads are supported")
+        raise HTTPException(400, "only PDF, EPUB, MOBI, Word (.docx), text and Markdown files are supported")
 
-    if suffix != f".{ext}":
+    if source_extension(filename) != ext:
         # The upload was accepted by content-type alone (no recognized
         # extension, or a mismatched one, e.g. filename "upload" with
         # content-type application/epub+zip) -- normalize the stored
@@ -235,7 +255,7 @@ async def upload_document(
     max_bytes = get_max_upload_bytes()
     # Sniff the magic bytes before writing anything. The first chunk can be
     # too short to hold them, so hold bytes back until there are enough.
-    magic_at, magic = _UPLOAD_MAGIC[ext]
+    magic_at, magic = _UPLOAD_MAGIC.get(ext, (0, b""))
     head = b""
     sniffed = False
     try:
@@ -263,6 +283,8 @@ async def upload_document(
             raise HTTPException(415, f"not a valid {ext.upper()}")
         if ext == "epub" and not await asyncio.to_thread(_is_valid_epub, stored_source_path):
             raise HTTPException(400, "not a valid EPUB")
+        if ext in _UPLOAD_CHECKED and (problem := await asyncio.to_thread(_file_problem, stored_source_path)):
+            raise HTTPException(415, problem)
     except HTTPException:
         delete_doc_dir(doc_dir)
         raise
