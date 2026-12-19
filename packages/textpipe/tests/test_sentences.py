@@ -1,5 +1,8 @@
+import time
+
 import pytest
 
+from textpipe import sentences
 from textpipe.sentences import get_backend, split_sentences
 
 
@@ -74,3 +77,39 @@ def test_ellipsis_glued_to_capital_is_a_boundary():
     assert any(p.startswith("Nobody noticed") for p in pieces)
     assert all(a[1] <= b[0] for a, b in zip(spans, spans[1:]))
     assert "".join(pieces).replace(" ", "") == text.replace(" ", "")
+
+
+def test_split_many_gives_each_text_the_boundaries_it_gets_alone(monkeypatch):
+    monkeypatch.setenv("TEXTPIPE_ONNX_THREADS", "4")
+    texts = [
+        "It rained. She stayed in. Why not?",
+        "",
+        "CHAPTER I",
+        "Dr. Smith paid 3.14 dollars. He left.",
+        "\ufffd",
+        "The rabbit ran down the hole. Alice went after it, never once wondering how. " * 60,  # several windows
+        "One last line.",
+    ]
+    many = list(sentences.split_many(texts))
+    assert many == [split_sentences(t) for t in texts]
+    assert [len(spans) for spans in many[:4]] == [3, 0, 1, 2]
+    assert len(many[5]) >= 120
+
+
+def test_split_many_cancels_the_rest_when_stopped(monkeypatch):
+    """A failed import must not keep the cores busy with a book nobody waits for."""
+    monkeypatch.setenv("TEXTPIPE_ONNX_THREADS", "2")
+    done = []
+
+    def slow(text):
+        time.sleep(0.02)
+        done.append(text)
+        return [(0, len(text))]
+
+    monkeypatch.setattr(sentences, "get_backend", lambda: "wtpsplit")
+    monkeypatch.setattr(sentences, "split_sentences", slow)
+    spans = sentences.split_many([f"text {i}" for i in range(200)])
+    assert next(spans) == [(0, 6)]
+    spans.close()
+    time.sleep(0.2)
+    assert len(done) < 50

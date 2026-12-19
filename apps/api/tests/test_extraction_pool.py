@@ -39,8 +39,9 @@ async def _gone(pid: int, timeout: float = 15.0) -> bool:
 
 
 async def test_idle_workers_and_manager_exit_and_come_back(pool):
-    worker = await extraction.run_in_pool(os.getpid)
-    manager = (await asyncio.to_thread(extraction.get_manager))._process.pid
+    with extraction._in_use():  # as an import does; starting the Manager can outlast the idle time
+        worker = await extraction.run_in_pool(os.getpid)
+        manager = (await asyncio.to_thread(extraction.get_manager))._process.pid
     assert await _gone(worker) and await _gone(manager)
     assert extraction._pool is None and extraction._manager is None
 
@@ -69,19 +70,12 @@ async def test_the_pool_stays_while_anything_runs_or_waits(pool):
         assert await extraction.run_in_pool(os.getpid) == first
 
 
-async def test_threads_follow_the_worker_count(pool, monkeypatch):
-    monkeypatch.setattr(extraction, "_own_threads", None)
-    monkeypatch.delenv("TEXTPIPE_ONNX_THREADS", raising=False)
-    monkeypatch.setattr(os, "cpu_count", lambda: 8)
-    for workers, threads in ((2, "4"), (4, "2")):
+async def test_pool_and_slots_follow_the_worker_count(pool, monkeypatch):
+    for workers in (2, 4):
         monkeypatch.setattr(extraction, "_choose_workers", lambda n=workers: n)
         assert extraction.get_pool()._max_workers == workers
         assert extraction.get_slots()._value == workers
-        assert await extraction.run_in_pool(os.getenv, "TEXTPIPE_ONNX_THREADS") == threads
         extraction._retire_pool(extraction._usage)
-    # Set by the user: left alone.
-    monkeypatch.setenv("TEXTPIPE_ONNX_THREADS", "7")
-    assert await extraction.run_in_pool(os.getenv, "TEXTPIPE_ONNX_THREADS") == "7"
 
 
 @pytest.mark.parametrize("cores, free_gb, workers", [

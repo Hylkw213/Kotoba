@@ -407,7 +407,8 @@ def run(
     doc_text_parts: list[str] = []
     pos = 0
     n_drafts = len(drafts)
-    for i, db in enumerate(drafts):
+    sentence_spans = sentences.split_many([db.text for db in drafts])
+    for i, (db, spans) in enumerate(zip(drafts, sentence_spans)):
         chapter_id = chapter_id_by_index[db.chapter_index]
         block_id = f"b{i}"
         text = db.text
@@ -428,7 +429,7 @@ def run(
             width=db.img_width,
             height=db.img_height,
         )
-        for k, (s0, s1) in enumerate(sentences.split_sentences(text)):
+        for k, (s0, s1) in enumerate(spans):
             block.sentences.append(
                 Sentence(
                     id=f"{block_id}:s{k}",
