@@ -5,6 +5,6 @@ Comment=Local, offline EPUB and PDF reader that reads aloud
 Exec=/usr/bin/kotoba-audiobooks %U
 Icon=kotoba-audiobooks
 Terminal=false
-MimeType=application/pdf;application/epub+zip;application/x-mobipocket-ebook;
+MimeType=application/pdf;application/epub+zip;application/x-mobipocket-ebook;text/plain;text/markdown;application/vnd.openxmlformats-officedocument.wordprocessingml.document;
 Categories=AudioVideo;Audio;Player;
 StartupWMClass=kotoba-audiobooks

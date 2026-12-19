@@ -1,0 +1,329 @@
+"""Plain text, Markdown and Word files (#89)."""
+
+from __future__ import annotations
+
+import io
+
+import pytest
+from PIL import Image
+
+from textpipe.ebook import check_file
+from textpipe.metadata import read_metadata
+from textpipe.pipeline import run
+from textpipe.types import PipelineOptions
+
+from .docx_builder import W, note_ref, p, r, report, table, write_docx
+
+
+def read(tmp_path, text: str | bytes, name: str = "book.txt", **options):
+    path = tmp_path / name
+    path.write_bytes(text if isinstance(text, bytes) else text.encode())
+    return run(path, PipelineOptions(fallback_title="File name", **options))
+
+
+def chapters(doc) -> list[tuple[int, str]]:
+    return [(c.level, c.title) for c in doc.chapters]
+
+
+def blocks(doc, *kinds: str) -> list[str]:
+    return [b.text for b in doc.blocks if not kinds or b.kind in kinds]
+
+
+def emphasis(doc) -> list[str]:
+    return [b.text[e.start : e.end] for b in doc.blocks for e in b.emphasis]
+
+
+# -- plain text ---------------------------------------------------------------
+
+PROSE = """Alice was beginning to get very tired of sitting by her sister on the
+bank, and of having nothing to do: once or twice she had peeped into
+the book her sister was reading, but it had no pictures or waistcoat-
+pockets in it.
+
+So she was _considering_ in her own mind (as well as she could, for the
+hot day made her feel very sleepy and stupid), whether the pleasure of
+making a daisy-chain would be worth the trouble.
+"""
+
+
+def test_wrapped_lines_become_paragraphs(tmp_path):
+    doc, chunks = read(tmp_path, PROSE.replace("\n", "\r\n"))
+    texts = blocks(doc)
+    assert len(texts) == 2
+    assert "on the bank, and" in texts[0] and "waistcoat-pockets" in texts[0]
+    assert emphasis(doc) == ["considering"]
+    assert doc.title == "File name"
+    assert chunks
+
+
+def test_lines_that_were_not_cut_off_stay_apart(tmp_path):
+    doc, _ = read(tmp_path, "Buy milk\nCall the doctor about Tuesday\nTea\nWater the plants in the garden\n")
+    assert len(blocks(doc)) == 4
+    long = "This is a paragraph on one very long line. " * 8
+    doc, _ = read(tmp_path, f"{long}\n{long}\nShort.\n{long}\n")
+    assert len(blocks(doc)) == 4
+
+
+def test_gutenberg_file(tmp_path):
+    text = f"""The Project Gutenberg eBook of Alice
+
+This eBook is for the use of anyone anywhere.
+
+Title: Alice's Adventures
+        in Wonderland
+
+Author: Lewis Carroll
+
+*** START OF THE PROJECT GUTENBERG EBOOK ALICE ***
+
+[Illustration]
+
+Contents
+
+ CHAPTER I.     Down the Rabbit-Hole
+ CHAPTER II.    The Pool of Tears
+
+
+CHAPTER I.
+Down the Rabbit-Hole
+
+
+{PROSE}
+      *      *      *
+
+CHAPTER II.
+The Pool of Tears
+
+
+{PROSE}
+
+*** END OF THE PROJECT GUTENBERG EBOOK ALICE ***
+
+Updated editions will replace the previous one.
+"""
+    doc, _ = read(tmp_path, text)
+    assert doc.title == "Alice's Adventures in Wonderland"
+    assert [t for _, t in chapters(doc)][1:] == [
+        "Contents", "CHAPTER I. Down the Rabbit-Hole", "CHAPTER II. The Pool of Tears", "Project Gutenberg License",
+    ]
+    assert "Updated editions will replace the previous one." in blocks(doc, "metadata")
+    assert not any("*" in t or "Illustration" in t for t in blocks(doc, "text"))
+    assert read_metadata(tmp_path / "book.txt")["author"] == "Lewis Carroll"
+
+
+@pytest.mark.parametrize(
+    "heading, title",
+    [
+        ("Chapter 1\n\nThe Beginning", "Chapter 1 The Beginning"),
+        ("CHAPTER ONE: The Beginning", "CHAPTER ONE: The Beginning"),
+        ("Hoofdstuk 3", "Hoofdstuk 3"),
+        ("第三章 始まり", "第三章 始まり"),
+        ("The Beginning\n=============", "The Beginning"),
+        ("Prologue", "Prologue"),
+    ],
+)
+def test_headings(tmp_path, heading, title):
+    doc, _ = read(tmp_path, f"{heading}\n\n\n{PROSE}")
+    assert [t for _, t in chapters(doc)] == [title]
+
+
+def test_parts_are_above_chapters(tmp_path):
+    doc, _ = read(tmp_path, f"PART ONE\n\nCHAPTER 1\n\n{PROSE}\n\nCHAPTER 2\n\n{PROSE}\n\nPART TWO\n\nCHAPTER 3\n\n{PROSE}")
+    assert chapters(doc) == [(2, "PART ONE"), (3, "CHAPTER 1"), (3, "CHAPTER 2"), (2, "PART TWO"), (3, "CHAPTER 3")]
+
+
+def test_sentences_are_not_headings(tmp_path):
+    for line in ("Part two of the plan was ready.", "Chapter 3 was the one that she had liked most of all.", "STOP!"):
+        doc, _ = read(tmp_path, f"{PROSE}\n\n\n{line}\n\n\n{PROSE}")
+        assert chapters(doc) == [(1, "File name")], line
+
+
+def test_lists_and_names_with_underscores(tmp_path):
+    doc, _ = read(tmp_path, "- use the file_name_here option\n- second\n")
+    assert blocks(doc, "list-item") == ["use the file_name_here option", "second"]
+
+
+@pytest.mark.parametrize(
+    "text, encoding",
+    [
+        ("Café “quoted” – één.", "cp1252"),
+        ("Café “quoted” – één.", "utf-8-sig"),
+        ("Café “quoted” – één.", "utf-16"),
+        ("吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。", "cp932"),
+        ("吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。", "euc_jp"),
+    ],
+)
+def test_encodings(tmp_path, text, encoding):
+    doc, _ = read(tmp_path, text.encode(encoding))
+    assert " ".join(blocks(doc)) == text
+
+
+def test_binary_file_is_refused(tmp_path):
+    buffer = io.BytesIO()
+    Image.effect_noise((64, 64), 90).save(buffer, "PNG")
+    with pytest.raises(ValueError, match="isn't a text file"):
+        read(tmp_path, buffer.getvalue())
+    with pytest.raises(ValueError, match="isn't a text file"):
+        check_file(tmp_path / "book.txt")
+
+
+# -- Markdown -----------------------------------------------------------------
+
+MARKDOWN = """---
+author: "Some One"
+tags: [a, b]
+---
+# The guide
+
+Read the [manual](https://example.org/x) *first*.[^1]
+
+## Install
+
+1. Get it
+   - from the site
+
+   ```sh
+   inside --a-list
+   ```
+2. [x] Run it
+
+```python
+def f(x):
+    return x  # SILENT
+```
+
+### On Linux
+
+| Distro | Package |
+|--------|---------|
+| Arch   | kotoba  |
+
+![a picture](x.png) Use `make` <script>alert(1)</script>
+
+## Use
+
+Done.
+
+[^1]: Short.
+"""
+
+
+def test_markdown(tmp_path):
+    doc, chunks = read(tmp_path, MARKDOWN, "guide.md")
+    assert doc.title == "The guide"
+    assert chapters(doc) == [(1, "The guide"), (2, "Install"), (3, "On Linux"), (2, "Use")]
+    assert blocks(doc, "text") == ["Read the manual first.", "Use make", "Done."]
+    assert blocks(doc, "list-item") == ["Get it", "from the site", "Run it"]
+    assert blocks(doc, "footnote") == ["Short."]
+    assert len(blocks(doc, "table")) == 1
+    assert emphasis(doc) == ["first"]
+    assert read_metadata(tmp_path / "guide.md")["author"] == "Some One"
+
+    # Code is shown as it was written, and never read.
+    assert blocks(doc, "code") == ["inside --a-list", "def f(x):\n    return x  # SILENT"]
+    assert all(not b.sentences and b.skippable for b in doc.blocks if b.kind == "code")
+    assert not any("SILENT" in c.text or "--a-list" in c.text for c in chunks)
+    text = "\n\n".join(b.text for b in doc.blocks)
+    assert all(text[b.char_start : b.char_end] == b.text for b in doc.blocks)
+
+
+def test_markdown_without_headings(tmp_path):
+    doc, _ = read(tmp_path, "Just a note.\nStill the same paragraph.\n", "note.markdown")
+    assert chapters(doc) == [(1, "File name")]
+    assert blocks(doc) == ["Just a note. Still the same paragraph."]
+
+
+def test_empty_files(tmp_path):
+    for name in ("a.txt", "a.md"):
+        assert read(tmp_path, "\n \n", name)[1] == []
+
+
+# -- Word ---------------------------------------------------------------------
+
+
+def test_word_document(tmp_path):
+    path = report(tmp_path / "report.docx")
+    doc, chunks = run(path)
+    assert doc.title == "Yearly report"
+    assert read_metadata(path)["author"] == "A. Writer"
+    assert chapters(doc) == [(1, "Costs"), (2, "Details"), (1, "Income")]
+    assert [(b.kind, b.text) for b in doc.blocks if b.kind not in ("title", "section-header", "table")] == [
+        ("text", "Tea is very cheap."),
+        ("footnote", "In the shop on the corner."),
+        ("caption", "Table 1: prices"),
+        ("text", "We paid five euros."),
+        ("text", "There was none this year."),
+        ("footnote", "The year before was better."),
+    ]
+    assert "Tea" in blocks(doc, "table")[0]
+    assert emphasis(doc) == ["very"]
+
+
+def test_word_skip_switches(tmp_path):
+    path = report(tmp_path / "report.docx")
+
+    def spoken(skip: bool) -> str:
+        options = PipelineOptions(skip_captions=skip, skip_footnotes=skip, skip_tables=skip)
+        return " ".join(c.text for c in run(path, options)[1])
+
+    for text in ("In the shop on the corner.", "Table 1: prices", "Price"):
+        assert text in spoken(False)
+        assert text not in spoken(True)
+    assert "We paid five euros." in spoken(True)
+
+
+def test_word_odds_and_ends(tmp_path):
+    picture = io.BytesIO()
+    Image.new("RGB", (200, 200), "red").save(picture, "PNG")
+    body = (
+        p("My book", style="Titel")
+        + p(r("secret", "<w:vanish/>"), "a", "<w:r><w:tab/></w:r>", "b", r("c", '<w:rStyle w:val="Nadruk"/>'))
+        + p(r("not bold", '<w:b w:val="0"/>'))
+        + p("item", props='<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>')
+        + f"<w:tbl><w:tr><w:tc>{p('One cell')}{p('is a frame')}</w:tc></w:tr></w:tbl>"
+        + p(
+            '<w:r><w:drawing><wp:docPr descr="A red square"/><a:blip r:embed="img"/></w:drawing></w:r>',
+            "<w:r><mc:AlternateContent>"
+            f"<mc:Choice><w:drawing><w:txbxContent>{p('In a box')}</w:txbxContent></w:drawing></mc:Choice>"
+            f"<mc:Fallback><w:pict><w:txbxContent>{p('In a box')}</w:txbxContent></w:pict></mc:Fallback>"
+            "</mc:AlternateContent></w:r>",
+        )
+        + p("loop", note_ref(1))
+    )
+    path = write_docx(tmp_path / "b.docx", body, footnotes={1: "note"}, title="Document1", image=picture.getvalue())
+    doc, _ = run(path, assets_dir=tmp_path / "assets")
+    assert doc.title == "My book"
+    assert blocks(doc, "text") == ["a bc", "not bold", "One cell", "is a frame", "In a box", "loop"]
+    assert blocks(doc, "list-item") == ["item"]
+    assert emphasis(doc) == ["c"]
+    images = [b for b in doc.blocks if b.kind == "image"]
+    assert [i.alt for i in images] == ["A red square"]
+
+
+def test_strict_open_xml(tmp_path):
+    path = write_docx(tmp_path / "s.docx", p("Hi there.", style="Kop1"), namespace="http://purl.oclc.org/ooxml/w/main")
+    assert chapters(run(path)[0]) == [(1, "Hi there.")]
+
+
+def test_word_files_that_cannot_be_read(tmp_path):
+    ole = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(600)
+    path = tmp_path / "x.docx"
+    for data, message in (
+        (ole, r"old Word document \(.doc\)"),
+        (ole + "EncryptedPackage".encode("utf-16-le"), "password"),
+        (b"plain", "not a valid Word document"),
+    ):
+        path.write_bytes(data)
+        for read_it in (check_file, run):
+            with pytest.raises(ValueError, match=message):
+                read_it(path)
+
+
+def test_damaged_zip_header_is_refused(tmp_path):
+    path = report(tmp_path / "x.docx")
+    data = bytearray(path.read_bytes())
+    data[data.index(b"PK\x01\x02") + 6] = 200  # "needs zip version 20.0"
+    path.write_bytes(data)
+    for read_it in (check_file, run):
+        with pytest.raises(ValueError, match="not a valid Word document"):
+            read_it(path)

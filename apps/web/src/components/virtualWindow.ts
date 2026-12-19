@@ -12,6 +12,9 @@ const CHAR_PX = 8.3;
 const BLOCK_MARGIN_PX = 18;
 const FALLBACK_COLUMN_PX = 620;
 
+/** A line of a code listing (`.code-block`), which doesn't wrap. */
+const CODE_LINE_PX = 21;
+
 /** Estimated rendered height (px, including margins) of one block. */
 export function estimateBlockHeight(block: Block, columnWidth: number, textScale = 1, lineHeight = LINE_HEIGHT): number {
   const width = columnWidth > 0 ? columnWidth : FALLBACK_COLUMN_PX;
@@ -20,6 +23,9 @@ export function estimateBlockHeight(block: Block, columnWidth: number, textScale
     const h = block.height || 0;
     const imgH = w > 0 && h > 0 ? h * Math.min(1, width / w) : 300;
     return imgH + 48;
+  }
+  if (block.kind === "code") {
+    return block.text.split("\n").length * CODE_LINE_PX * textScale + 48;
   }
   const scale = block.kind === "title" ? 1.6 : block.kind === "section-header" ? 1.2 : 1;
   const charsPerLine = Math.max(10, Math.floor(width / (CHAR_PX * scale * textScale)));

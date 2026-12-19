@@ -1946,7 +1946,7 @@ export interface components {
              * @default pdf
              * @enum {string}
              */
-            format: "pdf" | "epub" | "mobi";
+            format: "pdf" | "epub" | "mobi" | "txt" | "md" | "docx";
             /**
              * Has Cover
              * @default false

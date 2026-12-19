@@ -33,7 +33,12 @@ _log = logging.getLogger(__name__)
 # Only files with one of these extensions are importable -- this app can't
 # ingest anything else (see app/routers/documents.py). Matched case-
 # insensitively against a file's suffix.
-_IMPORTABLE_EXTENSIONS = {".pdf", ".epub", ".mobi"}
+_IMPORTABLE_EXTENSIONS = {".pdf", ".epub", ".mobi", ".docx", ".md", ".markdown", ".txt"}
+# Best first: what is imported of a book that is there in several formats.
+# Not .pdf: next to an EPUB it has always been imported as well.
+_FORMAT_ORDER = (".epub", ".mobi", ".docx", ".md", ".markdown", ".txt")
+# Formats that are also used for all kinds of files that aren't books.
+_DOCUMENT_EXTENSIONS = {".docx", ".md", ".markdown", ".txt"}
 
 
 class LibraryScanError(Exception):
@@ -123,16 +128,45 @@ def _long_path(p: Path) -> Path:
     return Path("\\\\?\\" + s)
 
 
+def _is_clutter(book_id: str) -> bool:
+    path = PurePosixPath(book_id)
+    return path.suffix.lower() in _DOCUMENT_EXTENSIONS and (
+        path.name.startswith(("~$", ".")) or any(part.startswith(".") for part in path.parts[:-1])
+    )
+
+
+def _without_duplicates(ids: list[str]) -> list[str]:
+    formats: dict[str, set[str]] = {}
+    for i in ids:
+        path = PurePosixPath(i)
+        formats.setdefault(str(path.with_suffix("")), set()).add(path.suffix.lower())
+
+    def is_best(book_id: str) -> bool:
+        path = PurePosixPath(book_id)
+        suffix = path.suffix.lower()
+        others = formats[str(path.with_suffix(""))]
+        if suffix in _DOCUMENT_EXTENSIONS and ".pdf" in others:
+            return False
+        if suffix not in _FORMAT_ORDER:
+            return True
+        return not others.intersection(_FORMAT_ORDER[: _FORMAT_ORDER.index(suffix)])
+
+    return [i for i in ids if is_best(i)]
+
+
 def scan_library(library_path: Path) -> list[str]:
-    """Recursively walks `library_path` for `*.pdf`/`*.epub`/`*.mobi` files (case-
+    """Recursively walks `library_path` for files with an `_IMPORTABLE_EXTENSIONS` name (case-
     insensitive extension match), returning each file's path relative to
     `library_path` as a forward-slash string (`PurePosixPath.as_posix()`
     via `.relative_to()` -- this only ever runs on Linux in Docker, but
     explicit is safer than relying on `Path.__str__`'s platform-dependent
     separator), sorted case-insensitively.
 
-    A `.mobi` next to an `.epub` of the same name is left out: Calibre keeps
-    a book's formats side by side, and it is the same book twice.
+    Of files with the same name next to each other, only the best format is
+    listed (`_FORMAT_ORDER`): Calibre keeps a book's formats side by side, and
+    it is the same book twice. A text, Markdown or Word file next to a PDF of
+    the same name is left out too, and so are those in a hidden folder
+    (`.obsidian`, `.git`) and the `~$name.docx` Word keeps of an open file.
 
     A broken symlink, a permission error, or any other per-entry failure is
     logged and skipped rather than failing the whole scan -- one bad entry
@@ -171,8 +205,7 @@ def scan_library(library_path: Path) -> list[str]:
                 _log.warning("skipping unreadable library entry under %s", library_path, exc_info=True)
                 continue
 
-    epubs = {i[: -len(".epub")] for i in ids if i.lower().endswith(".epub")}
-    ids = [i for i in ids if not (i.lower().endswith(".mobi") and i[: -len(".mobi")] in epubs)]
+    ids = _without_duplicates([i for i in ids if not _is_clutter(i)])
     ids.sort(key=str.lower)
     return ids
 

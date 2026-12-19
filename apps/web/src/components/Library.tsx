@@ -338,7 +338,7 @@ export function Library({
   currentDocId,
   onSelect,
   filter,
-  emptyMessage = "No documents yet — upload a PDF, EPUB or MOBI to get started.",
+  emptyMessage = "No documents yet — upload a book or document to get started.",
   header,
   heading,
   sort = "recent",

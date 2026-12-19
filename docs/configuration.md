@@ -160,7 +160,7 @@ Layout under `data/` and `models/`:
 
 ```
 data/app.sqlite                         # SQLite DB (WAL mode): documents, chunk_audio, jobs
-data/docs/<doc_id>/source.pdf|source.epub|source.mobi
+data/docs/<doc_id>/source.<ext>   # pdf, epub, mobi, docx, md or txt
 data/docs/<doc_id>/text.json            # extracted chapters/blocks/sentences
 data/docs/<doc_id>/chunks.json          # TTS-ready chunks + text_hash per chunk
 data/docs/<doc_id>/extract.log

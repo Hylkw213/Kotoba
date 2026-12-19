@@ -799,6 +799,7 @@ const BlockView = memo(function BlockView({
     />
   );
 
+  if (block.kind === "code") return <pre className="code-block">{block.text}</pre>;
   if (block.kind === "title") {
     return <h2 className="block-title">{content}</h2>;
   }

@@ -5,6 +5,12 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **Text, Markdown and Word files**: `.txt`, `.md` and `.docx` can be dropped on
+  the window, opened from the file manager or put in the library folder.
+  Headings become chapters; a text file's cut-off lines become paragraphs again;
+  tables, captions and footnotes of a Word file follow the skip switches. Code
+  blocks in Markdown are shown but not read. Old `.doc` files are not supported.
+  Such files already in your library folder are added at the next scan. (#89)
 - **See the original pages of a PDF while you listen**: PDFs have a **Text /
   Pages** switch in the reader. Pages shows the book as it was printed, with
   its figures, tables and equations, highlights the sentence being read and

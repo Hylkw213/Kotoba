@@ -18,6 +18,10 @@
   WriteRegStr SHELL_CONTEXT "Software\Classes\.pdf\OpenWithProgids" "Kotoba.Book" ""
   WriteRegStr SHELL_CONTEXT "Software\Classes\.epub\OpenWithProgids" "Kotoba.Book" ""
   WriteRegStr SHELL_CONTEXT "Software\Classes\.mobi\OpenWithProgids" "Kotoba.Book" ""
+  WriteRegStr SHELL_CONTEXT "Software\Classes\.docx\OpenWithProgids" "Kotoba.Book" ""
+  WriteRegStr SHELL_CONTEXT "Software\Classes\.txt\OpenWithProgids" "Kotoba.Book" ""
+  WriteRegStr SHELL_CONTEXT "Software\Classes\.md\OpenWithProgids" "Kotoba.Book" ""
+  WriteRegStr SHELL_CONTEXT "Software\Classes\.markdown\OpenWithProgids" "Kotoba.Book" ""
   !insertmacro kotobaRefreshExplorer
 !macroend
 
@@ -31,6 +35,10 @@
   DeleteRegValue SHELL_CONTEXT "Software\Classes\.pdf\OpenWithProgids" "Kotoba.Book"
   DeleteRegValue SHELL_CONTEXT "Software\Classes\.epub\OpenWithProgids" "Kotoba.Book"
   DeleteRegValue SHELL_CONTEXT "Software\Classes\.mobi\OpenWithProgids" "Kotoba.Book"
+  DeleteRegValue SHELL_CONTEXT "Software\Classes\.docx\OpenWithProgids" "Kotoba.Book"
+  DeleteRegValue SHELL_CONTEXT "Software\Classes\.txt\OpenWithProgids" "Kotoba.Book"
+  DeleteRegValue SHELL_CONTEXT "Software\Classes\.md\OpenWithProgids" "Kotoba.Book"
+  DeleteRegValue SHELL_CONTEXT "Software\Classes\.markdown\OpenWithProgids" "Kotoba.Book"
   !insertmacro kotobaRefreshExplorer
   ${ifNot} ${isUpdated}
     MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 \

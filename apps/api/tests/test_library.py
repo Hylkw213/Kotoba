@@ -72,7 +72,7 @@ def _make_library(root: Path) -> Path:
     (root / "Fiction" / "Foundation.epub").write_bytes(_build_epub_bytes())
     (root / "Fiction" / "Series" / "Second Foundation.epub").write_bytes(_build_epub_bytes())
     (root / "Nonfiction" / "Report.PDF").write_bytes(_build_pdf_bytes())
-    (root / "notes.txt").write_text("not a book")
+    (root / "notes.rtf").write_text("not a book")
 
     return root
 
@@ -164,7 +164,7 @@ def test_resolve_library_path_not_a_directory(tmp_path):
 def test_scan_library_finds_nested_files_and_excludes_unsupported(library_root):
     ids = set(library_scan.scan_library(library_root))
     assert ids == LIBRARY_BOOK_IDS
-    assert "notes.txt" not in ids
+    assert "notes.rtf" not in ids
 
 
 def test_scan_library_case_insensitive_extension_match(library_root):
@@ -176,6 +176,21 @@ def test_scan_library_skips_mobi_next_to_its_epub(library_root):
     (library_root / "Nonfiction" / "Only Here.mobi").write_bytes(b"")
     ids = set(library_scan.scan_library(library_root))
     assert ids == LIBRARY_BOOK_IDS | {"Nonfiction/Only Here.mobi"}
+
+
+def test_scan_library_text_and_word_files(library_root):
+    for name in (
+        "Notes/a.txt", "Notes/b.md", "Notes/c.MARKDOWN", "Notes/d.docx",
+        "Notes/d.txt",  # the same as d.docx
+        "Notes/e.pdf", "Notes/e.txt",  # the same as e.pdf
+        "Notes/~$d.docx", "Notes/.hidden.txt", "Notes/.obsidian/x.md",  # not books
+        "Notes/old.doc",
+    ):
+        path = library_root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"")
+    ids = {i for i in library_scan.scan_library(library_root) if i.startswith("Notes/")}
+    assert ids == {"Notes/a.txt", "Notes/b.md", "Notes/c.MARKDOWN", "Notes/d.docx", "Notes/e.pdf"}
 
 
 def test_scan_library_sorted_case_insensitively(library_root):
