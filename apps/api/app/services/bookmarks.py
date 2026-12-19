@@ -27,6 +27,7 @@ import hashlib
 import json
 import logging
 import re
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -37,6 +38,7 @@ _log = logging.getLogger(__name__)
 
 FUZZY_MIN_RATIO = 0.85
 MAX_RANGE_SENTENCES = 40
+MAX_ANCHOR_REPEATS = 20  # see `relocate`
 
 
 def now_iso() -> str:
@@ -190,6 +192,57 @@ def resolve(
                     best = (score, k)
         if best is not None:
             return best[1], best[1]
+    return None
+
+
+def relocate(old: list[Sent], new: list[Sent], sentence_id: str) -> tuple[str, bool] | None:
+    """Where the reading position `sentence_id` (an id in `old`) belongs in
+    `new`: `(sentence id, same sentence?)`, or None when `old` doesn't have
+    that id or `new` is empty.
+
+    `resolve` has only a quote to go by; here both full texts are known, so
+    the two are aligned. That tells repeated sentences apart by everything
+    around them, and gives a sentence that is gone a place between its old
+    neighbours (a position, unlike a bookmark, has to point somewhere)."""
+    i = _index(old).get(sentence_id)
+    if i is None or not new:
+        return None
+    a = [s.text for s in old]
+    b = [s.text for s in new]
+    text = a[i]
+    # The usual case, and the only one that finds a passage that moved.
+    if a.count(text) == 1 and b.count(text) == 1:
+        return new[b.index(text)].id, True
+    # Align only what differs: most of a book is the same at both ends.
+    lo = 0
+    while lo < min(len(a), len(b)) and a[lo] == b[lo]:
+        lo += 1
+    if i < lo:
+        return new[i].id, True
+    tail = 0
+    while tail < min(len(a), len(b)) - lo and a[-1 - tail] == b[-1 - tail]:
+        tail += 1
+    if i >= len(a) - tail:
+        return new[i - len(a) + len(b)].id, True
+    # A line repeated all over the book ("* * *") is matched next to other
+    # text but not searched for by itself: that is quadratic.
+    counts = Counter(b)
+    sm = difflib.SequenceMatcher(
+        lambda t: counts[t] > MAX_ANCHOR_REPEATS, a[lo : len(a) - tail], b[lo : len(b) - tail], autojunk=False
+    )
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        i1, i2, j1, j2 = i1 + lo, i2 + lo, j1 + lo, j2 + lo
+        if not i1 <= i < i2:
+            continue
+        if tag == "equal":
+            return new[j1 + i - i1].id, True
+        # Reworded (say, a repaired hyphenation)? Only looked for between the
+        # same neighbours, so a short sentence can't match one far away.
+        hit = resolve(new[j1:j2], sentence_id=sentence_id, end_sentence_id=None, quote=text, ctx_hash="")
+        if hit is not None:
+            return new[j1 + hit[0]].id, False
+        near = j1 + (i - i1) * (j2 - j1) // (i2 - i1)
+        return new[min(near, len(new) - 1)].id, False
     return None
 
 
