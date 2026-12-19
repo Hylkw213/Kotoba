@@ -233,8 +233,10 @@ class _StuckEngine:
 
     def __init__(self, fail: bool) -> None:
         self.fail = fail
+        self.started = asyncio.Event()
 
     async def synthesize(self, *args, **kwargs):
+        self.started.set()
         if self.fail:
             raise engines_mod.EngineUnreachableError("could not reach engine 'kokoro'")
         await asyncio.Event().wait()
@@ -252,12 +254,16 @@ async def test_an_export_that_stops_mid_part_does_not_leave_it_synthesizing(data
         await insert_doc(db, "doc-1", "kokoro", "v1")
         if earlier:
             await audio_store.set_status(db, "doc-1", chunk["id"], "kokoro", "v1", 1.0, earlier, error="boom")
+        engine = _StuckEngine(fail=how == "engine down")
         task = asyncio.create_task(export._synthesize_at_native_speed(
-            db=db, engines=_StuckEngine(fail=how == "engine down"), doc_id="doc-1", chunk=chunk,
+            db=db, engines=engine, doc_id="doc-1", chunk=chunk,
             engine_id="kokoro", voice_id="v1",
         ))
-        await asyncio.sleep(0.05)
-        task.cancel()
+        if how == "cancelled":
+            # Not after a fixed time: a cancel landing in the cleanup returns
+            # while that still runs, and the row is read too early.
+            await asyncio.wait_for(engine.started.wait(), 10)
+            task.cancel()
         with contextlib.suppress(asyncio.CancelledError, Exception):
             await task
         row = await audio_store.get_chunk_audio(db, "doc-1", chunk["id"], "kokoro", "v1", 1.0)
