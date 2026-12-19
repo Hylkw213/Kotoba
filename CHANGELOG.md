@@ -17,6 +17,8 @@ version is also its GitHub release notes (`scripts/release.sh`).
   is up next or being prepared. The player's ⋮ menu has Mark as finished too.
 - **Playback no longer stops** when you switch to another book right after
   changing the speed or another setting of the first one (#57).
+- **A word split over two pages** of a PDF ("hydra-" / "ulic") is read as one
+  word (#66).
 
 ## 0.2.0 (2026-12-15)
 

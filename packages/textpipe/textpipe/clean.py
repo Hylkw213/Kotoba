@@ -135,7 +135,9 @@ def should_stitch(prev_block_text: str, next_block_text: str) -> bool:
 
 
 def stitch(prev_block_text: str, next_block_text: str) -> str:
-    return prev_block_text.rstrip() + " " + next_block_text.lstrip()
+    """Join a paragraph across a page break, the way two lines inside a page
+    are joined: a word hyphenated at the break becomes one word again."""
+    return dehyphenate_join(prev_block_text, next_block_text)
 
 
 def clean_line_text(text: str) -> str:
