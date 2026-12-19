@@ -9,6 +9,8 @@ version is also its GitHub release notes (`scripts/release.sh`).
   which one and what it's for, and continues by itself once you've installed it.
   Other start-up errors explain themselves without opening "Show details". The
   screen now looks like the rest of the app, in light and dark.
+- **A new install asks where your books are**: pick the folder and they show up
+  in your library right away. You can change it later in Settings.
 - **Back up and restore**: Settings > Backup in the desktop app saves your
   library in one file: books, reading positions, bookmarks, collections,
   listening stats and settings, and if you want the prepared audio and the files

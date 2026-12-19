@@ -168,3 +168,20 @@
   .setup-bar-fill { transition: none; }
   .setup-pill-spinner { animation: none; }
 }
+
+/* Books folder on a new install (components/WelcomeDialog.tsx). */
+/* Focused on opening for screen readers; a ring around it says nothing. */
+.modal.welcome-dialog:focus-visible { outline: none; }
+/* Full width, so a quiet fill: the white primary is too loud at this size. */
+.settings-save.welcome-choose {
+  min-height: 44px;
+  margin-top: 4px;
+  border-color: var(--border);
+  background: var(--bg-selected);
+  color: var(--text);
+}
+.settings-save.welcome-choose:hover:not(:disabled) {
+  border-color: var(--text-muted);
+  opacity: 1;
+}
+.welcome-choose svg { width: 18px; height: 18px; }
