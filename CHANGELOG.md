@@ -17,6 +17,10 @@ version is also its GitHub release notes (`scripts/release.sh`).
   is up next or being prepared. The player's ⋮ menu has Mark as finished too.
 - **Playback no longer stops** when you switch to another book right after
   changing the speed or another setting of the first one (#57).
+- **A file that cannot be deleted** (open in another program, for example) no
+  longer keeps a book in the Trash forever, or makes closing a "listen only"
+  book fail. Kotoba removes the book and tries the leftover file again later
+  (#62).
 - **A word split over two pages** of a PDF ("hydra-" / "ulic") is read as one
   word (#66).
 
