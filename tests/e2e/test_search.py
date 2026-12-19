@@ -87,26 +87,36 @@ def uploaded_doc_selfcontained(page, base_url):
         _api_delete(f"/api/docs/{doc_id}")
 
 
-def _distinctive_word(text: dict) -> tuple[str, str]:
-    """Picks a distinctive word from the extracted text and returns
-    `(word, sentence_id)` for the first sentence (document order) that
-    contains one -- long enough that the query is not trivially ambiguous."""
+def _late_unique_word(text: dict) -> tuple[str, str, int]:
+    """Returns `(word, sentence_id, page)` for a word that occurs in exactly
+    one sentence, taken from the last page it can be. Late on purpose:
+    offsets count from the start of the document, so a search that treats
+    them as offsets into the block only works in the first block."""
+    sentences = []
     for block in text["blocks"]:
-        if not block.get("sentences"):
+        for sent in block.get("sentences") or []:
+            # Offsets are document-relative; `block["text"]` starts at the
+            # block's own `char_start`.
+            base = block["char_start"]
+            sentences.append(
+                (sent["id"], block["page"], block["text"][sent["char_start"] - base : sent["char_end"] - base])
+            )
+    for sentence_id, page_index, sentence_text in reversed(sentences):
+        if page_index == 0:
             continue
-        for sent in block["sentences"]:
-            sentence_text = block["text"][sent["char_start"]:sent["char_end"]]
-            words = [w.strip(".,;:!?\"'()[]") for w in sentence_text.split()]
-            words = [w for w in words if len(w) >= 6]
-            if words:
-                return words[0], sent["id"]
+        for word in sentence_text.split():
+            word = word.strip(".,;:!?\"'()[]")
+            if len(word) < 6 or not word.isascii() or not word.isalpha():
+                continue
+            if sum(word.lower() in t.lower() for _, _, t in sentences) == 1:
+                return word, sentence_id, page_index
     raise AssertionError("no suitable sentence found in sample document")
 
 
 def test_search_in_book(page, uploaded_doc_selfcontained, doc_text, console_errors):
     doc_id = uploaded_doc_selfcontained()
     text = doc_text(doc_id)
-    word, expected_sentence = _distinctive_word(text)
+    word, expected_sentence, page_index = _late_unique_word(text)
 
     # Move focus off any focused element so Ctrl+F reaches the window
     # handler (the panel ignores it inside editable targets).
@@ -120,13 +130,14 @@ def test_search_in_book(page, uploaded_doc_selfcontained, doc_text, console_erro
     page.fill(".book-search-input", word)
     page.wait_for_selector(".book-search-hit", timeout=scaled_ms(10_000))
     count = page.eval_on_selector(".book-search-count", "el => el.textContent")
-    assert "match" in count.lower(), f"unexpected count line: {count!r}"
+    assert count == "1 match", f"unexpected count line: {count!r}"
 
     # Each hit carries its chapter, page and a quoted match marked in place.
     first = page.query_selector(".book-search-hit")
-    assert first.query_selector("mark") is not None, "hit does not mark the match"
+    assert first.query_selector("mark").inner_text().lower() == word.lower()
     assert first.query_selector(".book-search-hit-chapter") is not None
-    assert first.query_selector(".book-search-hit-page") is not None
+    # `page` counts from 0 in the text, from 1 on screen.
+    assert first.query_selector(".book-search-hit-page").inner_text() == f"p. {page_index + 1}"
 
     # Enter jumps to the active (first) hit: the playhead lands on that
     # sentence and the reader mounts/scrolls to it.

@@ -3,7 +3,7 @@ import type { Block, BoxKind, DocumentText, Sentence } from "../api/types";
 import { buildQuote, normalizeForSearch, searchBook } from "./bookSearch";
 
 /** Builds a block whose `text` is the direct concatenation of its
- * sentences (the way textpipe emits it), with correct char offsets. */
+ * sentences. Offsets start at 0 here; `placeInDocument` shifts them. */
 function makeBlock(id: string, chapterId: string, page: number, sentenceTexts: string[], kind: BoxKind = "text"): Block {
   const sentences: Sentence[] = [];
   let offset = 0;
@@ -25,8 +25,24 @@ function makeBlock(id: string, chapterId: string, page: number, sentenceTexts: s
   };
 }
 
+/** Lays blocks out one after another, as textpipe does: block and sentence
+ * offsets count from the start of the DOCUMENT, not of their own block. */
+function placeInDocument(blocks: Block[]): Block[] {
+  let base = 0;
+  return blocks.map((b) => {
+    const placed = {
+      ...b,
+      char_start: base,
+      char_end: base + b.text.length,
+      sentences: b.sentences.map((s) => ({ ...s, char_start: base + s.char_start, char_end: base + s.char_end })),
+    };
+    base = placed.char_end + 1;
+    return placed;
+  });
+}
+
 function makeText(): DocumentText {
-  const blocks = [
+  const blocks = placeInDocument([
     // Chapter 1: one sentence matching a lowercase query in Title Case,
     // and one with accented text.
     makeBlock("b1", "c1", 1, ["Kotoba plays the words."]),
@@ -48,7 +64,7 @@ function makeText(): DocumentText {
     // in two different sentences (two hits, document order).
     makeBlock("b3", "c2", 6, ["Kotoba and kotoba, twice.", "Nothing here."]),
     makeBlock("b4", "c2", 7, ["A second Kotoba line.", "Kotoba again at the end."]),
-  ];
+  ]);
   return {
     title: "Test Book",
     page_count: 12,
@@ -108,6 +124,26 @@ describe("searchBook", () => {
     expect(second.sentenceText.slice(second.matchStart, second.matchEnd)).toBe("cafe");
   });
 
+  it("finds text in every block, with the sentence's own text", () => {
+    const text = makeText();
+    for (const [query, id, sentence] of [
+      ["plays", "b1-s0", "Kotoba plays the words."],
+      ["quiet", "b2-s0", "The café was quiet."],
+      ["hummed", "b2-s1", "The cafe hummed."],
+      ["nothing", "b3-s1", "Nothing here."],
+      ["again", "b4-s1", "Kotoba again at the end."],
+    ]) {
+      const { hits } = searchBook(text, query);
+      expect(hits.map((h) => [h.sentenceId, h.sentenceText]), query).toEqual([[id, sentence]]);
+    }
+  });
+
+  it("treats straight and curly apostrophes as the same", () => {
+    const text = { ...makeText(), blocks: [makeBlock("b1", "c1", 0, ["I don\u2019t know.", "I don't care."])] };
+    expect(searchBook(text, "don't").total).toBe(2);
+    expect(searchBook(text, "don\u2019t").total).toBe(2);
+  });
+
   it("matches multi-word phrases", () => {
     const { total } = searchBook(makeText(), "the cafe");
     expect(total).toBe(2);
@@ -143,26 +179,36 @@ describe("buildQuote", () => {
     expect(q.match).toBe(text.slice(100, 110));
     expect(q.truncatedBefore).toBe(true);
     expect(q.truncatedAfter).toBe(true);
-    // The before-part is a prefix of the sentence that ends exactly at
-    // the word boundary before the match...
-    expect(text.slice(0, matchStart).startsWith(q.before)).toBe(true);
+    // The before-part is the text right before the match, starting at a
+    // whole word...
+    expect(q.before).not.toBe("");
+    expect(text.slice(0, matchStart).endsWith(q.before)).toBe(true);
+    expect(text[matchStart - q.before.length - 1]).toBe(" ");
     // ...and the after-part ends right after a whole word (space or end).
     const afterEnd = matchEnd + q.after.length;
     expect(afterEnd === text.length || /\s/.test(text[afterEnd])).toBe(true);
     // 40/60-char windows, extended at most one word past (10-letter words).
-    // The before-window can only be trimmed *back*, so it never exceeds
-    // the 40-char budget.
-    expect(q.before.length).toBeLessThanOrEqual(40);
+    expect(q.before.length).toBeLessThanOrEqual(40 + 10);
     expect(q.after.length).toBeGreaterThanOrEqual(60);
     expect(q.after.length).toBeLessThanOrEqual(60 + 9);
   });
 
   it("does not cut a long word in half at the boundary", () => {
     const text = "word " + "x".repeat(80) + " tail";
-    // Match right after the 80-x word: the 40-char before-window lands
-    // inside the word, so it must be trimmed back to the preceding space.
+    // Match right after the 80-x word: the 40-char before-window starts
+    // inside that word, so the quote has the whole word or none of it.
     const q = buildQuote(text, 86, 90);
     expect(q.truncatedBefore).toBe(true);
-    expect(q.before.endsWith("word ")).toBe(true);
+    expect(text.slice(0, 86).endsWith(q.before)).toBe(true);
+    expect(text[86 - q.before.length - 1]).toBe(" ");
+  });
+
+  it("quotes the words next to the match, not the start of the sentence", () => {
+    const text =
+      "It was the best of times, it was the worst of times, it was the age of wisdom, and there stood the old lighthouse.";
+    const start = text.indexOf("lighthouse");
+    const q = buildQuote(text, start, start + "lighthouse".length);
+    expect(q.truncatedBefore).toBe(true);
+    expect(q.before.endsWith("there stood the old ")).toBe(true);
   });
 });

@@ -31,10 +31,16 @@ export interface BookSearchResult {
 }
 
 /** Case-folds and strips accents so "RÉSUMÉ" and "resume" match each
- * other. NFD decomposes `é` to `e` + combining acute; the combining
- * range U+0300–U+036F is then dropped. */
+ * other, and folds curly apostrophes (U+2018, U+2019) to the straight
+ * one, so either way of writing "don't" finds the other. NFD decomposes
+ * `é` to `e` + combining acute; the combining range U+0300–U+036F is then
+ * dropped. */
 export function normalizeForSearch(s: string): string {
-  return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  return s
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[\u2018\u2019]/g, "'")
+    .toLowerCase();
 }
 
 interface CorpusEntry {
@@ -61,7 +67,10 @@ function corpusFor(text: DocumentText): CorpusEntry[] {
   for (const block of text.blocks) {
     if (block.sentences.length === 0) continue;
     for (const sentence of block.sentences) {
-      const t = block.text.slice(sentence.char_start, sentence.char_end);
+      // `Sentence.char_start`/`char_end` count from the start of the
+      // DOCUMENT, not of the block (as in `bookmarks.ts`), so shift them
+      // into `block.text` before slicing.
+      const t = block.text.slice(sentence.char_start - block.char_start, sentence.char_end - block.char_start);
       corpus.push({
         sentenceId: sentence.id,
         blockId: block.id,
@@ -142,31 +151,29 @@ const QUOTE_BEFORE = 40;
 const QUOTE_AFTER = 60;
 
 /** A short excerpt around a match for the hit list row: up to
- * `QUOTE_BEFORE`/`QUOTE_AFTER` original characters of context, each
- * trimmed back/forward to a word boundary so quotes don't cut words in
- * half. */
+ * `QUOTE_BEFORE` original characters of context *immediately before*
+ * the match and `QUOTE_AFTER` immediately after it (not the whole
+ * sentence), each extended to a word boundary so the quote starts and
+ * ends on a whole word — a window that cuts a word keeps that whole
+ * word. */
 export function buildQuote(text: string, start: number, end: number): SearchQuote {
-  let before = "";
-  let truncatedBefore = false;
-  if (start > QUOTE_BEFORE) {
-    truncatedBefore = true;
-    let s = QUOTE_BEFORE;
-    while (s > 0 && !/\s/.test(text[s - 1])) s--;
-    before = text.slice(0, s);
-  } else {
-    before = text.slice(0, start);
-  }
+  // The before-window ends at the match; a cut mid-word backs up to that
+  // word's start so the quote begins on a whole word.
+  let s = Math.max(0, start - QUOTE_BEFORE);
+  while (s > 0 && !/\s/.test(text[s - 1])) s--;
+  const before = text.slice(s, start);
 
-  let after = "";
-  let truncatedAfter = false;
-  if (text.length - end > QUOTE_AFTER) {
-    truncatedAfter = true;
-    let e = end + QUOTE_AFTER;
-    while (e < text.length && !/\s/.test(text[e])) e++;
-    after = text.slice(end, e);
-  } else {
-    after = text.slice(end);
-  }
+  // The after-window starts at the match; a cut mid-word extends it to
+  // that word's end so the quote ends on a whole word.
+  let e = Math.min(text.length, end + QUOTE_AFTER);
+  while (e < text.length && !/\s/.test(text[e])) e++;
+  const after = text.slice(end, e);
 
-  return { before, match: text.slice(start, end), after, truncatedBefore, truncatedAfter };
+  return {
+    before,
+    match: text.slice(start, end),
+    after,
+    truncatedBefore: s > 0,
+    truncatedAfter: e < text.length,
+  };
 }
