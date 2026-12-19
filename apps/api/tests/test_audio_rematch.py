@@ -193,6 +193,32 @@ def test_a_full_disk_still_installs_the_new_text(data_dir, monkeypatch):
     assert len(chunks) == 11 and _sounds(chunks)[0] == TEXTS[0]
 
 
+@pytest.mark.parametrize("busy", ["chunk-00003.opus", "chunk-00003.json", "chunk-00003.pad400.webm"])
+def test_a_file_in_use_costs_only_its_own_audio(data_dir, monkeypatch, busy):
+    """Windows refuses to rename or delete a file that is being played."""
+    for c in _write_chunks(TEXTS):
+        _add_audio(c)
+    folder = audio_store.chunk_audio_dir(DOC, *KOKORO)
+    (folder / "chunk-00003.pad400.webm").write_text(TEXTS[3])
+
+    def refusing(real):
+        def call(self, *a, **k):
+            if folder / busy in (self, *a):
+                raise PermissionError(13, "in use", str(self))
+            return real(self, *a, **k)
+        return call
+
+    new = ["New.", *TEXTS]
+    with monkeypatch.context() as m:
+        for name in ("rename", "replace", "unlink"):
+            m.setattr(Path, name, refusing(getattr(Path, name)))
+        chunks, done = _reextract(new)
+    sounds = _sounds(chunks)
+    assert all(s in (None, t) for s, t in zip(sounds, new))
+    assert sum(s is None for s in sounds) <= 3  # the new one, and who left or wanted the busy file
+    assert set(done.audio[("kokoro", "af_heart", "1.0")]) == {c["id"] for c, s in zip(chunks, sounds) if s}
+
+
 async def test_rows_follow_the_audio(client):
     db = client.app.state.db
     old = _write_chunks(["A.", "B.", "C.", "D."])

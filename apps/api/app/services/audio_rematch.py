@@ -156,14 +156,18 @@ def _plan(folder: Path, new_hashes: dict[str, Any]) -> _Plan:
 
 
 def _apply(plan: _Plan) -> dict[str, _Pair]:
-    """Carries out `plan` (lock held). Returns every chunk's current pair."""
+    """Carries out `plan` (lock held). Returns every chunk's current pair.
+
+    A pair that can't be moved is left out and made again; the others go on.
+    On Windows that happens to a file somebody is playing: it can't be
+    renamed or deleted while it is open."""
     folder, staging = plan.folder, plan.staging
     out = dict(plan.kept)
     if staging is not None:
         derived = audio_store._index_derived(e.name for e in os.scandir(folder))
 
         def drop_derived(chunk_id: str) -> None:
-            for name in derived.pop(chunk_id, ()):
+            for name in derived.get(chunk_id, ()):
                 (folder / name).unlink(missing_ok=True)
 
         # All out of the way first, so no move lands on a pair still to go.
@@ -177,16 +181,23 @@ def _apply(plan: _Plan) -> dict[str, _Pair]:
             except OSError:
                 (staging / f"{new_id}.json").unlink(missing_ok=True)
                 continue
-            old_json.unlink(missing_ok=True)
-            if pair.folder == folder:
-                drop_derived(pair.chunk_id)
             staged.append((pair, new_id))
+            try:
+                old_json.unlink(missing_ok=True)
+                if pair.folder == folder:
+                    drop_derived(pair.chunk_id)
+            except OSError:
+                pass  # no audio without its `.opus`; whatever comes here next clears it
         for pair, new_id in staged:
             # What is still here under this name is audio of text that is gone.
-            (folder / f"{new_id}.json").unlink(missing_ok=True)
-            drop_derived(new_id)
-            (staging / f"{new_id}.opus").replace(folder / f"{new_id}.opus")
-            (staging / f"{new_id}.json").replace(folder / f"{new_id}.json")
+            try:
+                (folder / f"{new_id}.json").unlink(missing_ok=True)
+                drop_derived(new_id)
+                (staging / f"{new_id}.opus").replace(folder / f"{new_id}.opus")
+                (staging / f"{new_id}.json").replace(folder / f"{new_id}.json")
+            except OSError:
+                _log.warning("can't move cached audio to %s in %s", new_id, folder, exc_info=True)
+                continue
             out[new_id] = pair
     for left in folder.glob(f"{_STAGING_PREFIX}*"):
         shutil.rmtree(left, ignore_errors=True)
