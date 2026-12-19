@@ -60,7 +60,9 @@ everything runs on your own machine, on its GPU when it has an AMD one.
   (Dutch and German among them) or more natural voices. When you prepare a
   book you pick the model, seeing how long each would take.
 - **Offline after first run**: the only network use is downloading the
-  runtime and each voice model once.
+  runtime and each voice model once. Kotoba looks for a new version only
+  when you press **Check for updates** in Settings, or once a week if you
+  turn that on (it's off by default).
 - **AMD ROCm GPU optional**: used automatically when present, with a CPU
   fallback and GPU-sharing modes for when you game on the same card.
 - **NVIDIA GPU: experimental, untested.** See below.

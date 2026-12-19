@@ -19,11 +19,13 @@ import {
   IconChip,
   IconFolder,
   IconNavStats,
+  IconNavUpdates,
   IconTextCleanup,
   IconVoices,
 } from "./icons";
 import { StatsTab } from "./StatsTab";
 import { ComputeDeviceSetting } from "./ComputeDeviceSetting";
+import { UpdatesSetting } from "./UpdatesSetting";
 import type { GpuStatus, PreferredVoices, SettingsUpdate } from "../api/types";
 import { languageVoiceRows } from "../lib/language";
 import { formatSpeedValue, speedSteps } from "../player/constants";
@@ -81,7 +83,8 @@ type CategoryId =
   | "reading"
   | "cleanup"
   | "storage"
-  | "stats";
+  | "stats"
+  | "updates";
 
 /** The Performance subtitle where the engine can only run on the CPU. */
 const CPU_ONLY_PERFORMANCE_SUBTITLE =
@@ -144,6 +147,13 @@ const CATEGORIES: Array<{
     subtitle: "How much you listened, per day and per book.",
     Icon: IconNavStats,
   },
+  {
+    id: "updates",
+    label: "Updates",
+    title: "Updates",
+    subtitle: "Find out when there's a new version of Kotoba.",
+    Icon: IconNavUpdates,
+  },
 ];
 
 // Remembered for the rest of the session (module state, not persisted).
@@ -151,7 +161,7 @@ let lastCategory: CategoryId = "performance";
 
 /** A labelled setting row: label + muted description on the left, control
  * on the right. */
-function SettingItem({
+export function SettingItem({
   label,
   description,
   htmlFor,
@@ -190,7 +200,7 @@ function SettingItem({
   );
 }
 
-function SettingsGroup({
+export function SettingsGroup({
   title,
   id,
   children,
@@ -207,7 +217,7 @@ function SettingsGroup({
   );
 }
 
-function Switch({
+export function Switch({
   id,
   checked,
   disabled,
@@ -600,7 +610,9 @@ export function SettingsDialog({
   const hasVoiceManagement = engines.some((e) => e.supports_voice_management);
   const hasVoiceModels = useModelsStore((s) => s.models.some((m) => m.optional));
   const visibleCategories = CATEGORIES.filter(
-    (c) => c.id !== "voices" || hasVoiceManagement || hasVoiceModels,
+    (c) =>
+      (c.id !== "voices" || hasVoiceManagement || hasVoiceModels) &&
+      (c.id !== "updates" || desktop?.updates),
   );
   const active =
     visibleCategories.find((c) => c.id === category) ?? visibleCategories[0];
@@ -1327,6 +1339,10 @@ export function SettingsDialog({
                     )}
                   </SettingsGroup>
                 ))}
+
+              {active.id === "updates" && desktop?.updates && (
+                <UpdatesSetting bridge={desktop.updates} />
+              )}
 
               {active.id === "stats" && (
                 <StatsTab onSelect={(docId) => onOpenBook?.(docId)} />

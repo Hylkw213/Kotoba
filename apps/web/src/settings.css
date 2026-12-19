@@ -857,3 +857,23 @@ button.voice-row-preview:hover { background: var(--bg-selected); color: var(--te
 .prepare-voice-row.selected .prepare-voice-name { font-weight: 600; }
 .prepare-voice-desc { font-size: 12.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prepare-voice-main input:focus-visible + .prepare-voice-name { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 3px; }
+
+/* Settings > Updates: the new version, with its release notes (plain text). */
+.settings-update {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 0;
+}
+.settings-update-notes {
+  align-self: stretch;
+  max-height: 14rem;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}

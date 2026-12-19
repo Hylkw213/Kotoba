@@ -42,6 +42,7 @@ import { PlayerProvider, usePlayer } from "./player/PlayerContext";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { PhonePanel } from "./components/PhonePanel";
 import { SetupDialog } from "./components/SetupDialog";
+import { UpdateToast } from "./components/UpdateToast";
 import { NowPlayingBar, useNowPlaying } from "./components/NowPlayingBar";
 import { activeDevice, showPhoneBar, useConnectStore } from "./connect/connectStore";
 import { isActivePlaybackState } from "./player/playerRuntime";
@@ -200,7 +201,7 @@ function PageHeader({ title, children }: { title: string; children?: ReactNode }
 export default function App() {
   const [hashDocId, setHashDocId] = useState(() => parseDocIdFromHash(window.location.hash));
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTarget, setSettingsTarget] = useState<{ category: "performance"; scrollTo: string } | null>(null);
+  const [settingsTarget, setSettingsTarget] = useState<{ category: "performance" | "updates"; scrollTo?: string } | null>(null);
   const [phoneOpen, setPhoneOpen] = useState(false);
   // "Documents" (upload + the cover-grid of ad-hoc uploads) is the
   // default -- "Library" (the auto-imported contents of the folder
@@ -563,6 +564,12 @@ export default function App() {
       )}
       {phoneOpen && <PhonePanel onClose={() => setPhoneOpen(false)} />}
       <SetupDialog />
+      <UpdateToast
+        onView={() => {
+          setSettingsTarget({ category: "updates" });
+          setSettingsOpen(true);
+        }}
+      />
     </div>
     </ShellActionsContext.Provider>
     </PlayerProvider>
