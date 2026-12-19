@@ -267,3 +267,49 @@ async def test_bookmark_changes_reach_the_phone_remote_topic(client):
         assert data == {"doc_id": "d1", "id": r.json()["id"]}
     finally:
         await bus.unsubscribe(REMOTE_TOPIC, sub)
+
+
+# -- the reading position across a re-extract (`bookmarks.relocate`) --------
+
+
+def _sents(blocks: list[list[str]]) -> list[svc.Sent]:
+    return [svc.Sent(f"b{i}:s{k}", t, None) for i, ss in enumerate(blocks) for k, t in enumerate(ss)]
+
+
+def test_relocate_follows_the_sentence_when_blocks_are_added_or_removed():
+    old = [[f"Paragraph {i}."] for i in range(10)]
+    assert svc.relocate(_sents(old), _sents(old), "b5:s0") == ("b5:s0", True)
+    inserted = [*old[:2], ["New."], *old[2:]]
+    assert svc.relocate(_sents(old), _sents(inserted), "b5:s0") == ("b6:s0", True)
+    assert svc.relocate(_sents(old), _sents(old[3:]), "b5:s0") == ("b2:s0", True)
+
+
+def test_relocate_tells_repeated_sentences_apart():
+    # "Yes." is b1, b3 and b4. One block more in front: b4 is now the second
+    # one, and both the same-id and the nearest-id rule would pick it.
+    old = [["One."], ["Yes."], ["Two."], ["Yes."], ["Yes."], ["Three."], ["Four."]]
+    new = [["New."], *old[:5], ["Three, reworded."], ["Four."]]
+    for before, after in (("b1:s0", "b2:s0"), ("b3:s0", "b4:s0"), ("b4:s0", "b5:s0")):
+        assert svc.relocate(_sents(old), _sents(new), before) == (after, True)
+
+
+def test_relocate_lands_near_a_sentence_that_is_gone():
+    old = [[f"Paragraph {i}."] for i in range(10)]
+    # Gone: the one that followed it. Gone at the very end: the last one left.
+    assert svc.relocate(_sents(old), _sents([["New."], *old[:5], *old[6:]]), "b5:s0") == ("b6:s0", False)
+    assert svc.relocate(_sents(old), _sents(old[:7]), "b9:s0") == ("b6:s0", False)
+    # Not the other "Yes." far away.
+    old[5] = ["Yes."]
+    old[0] = ["Yes."]
+    assert svc.relocate(_sents(old), _sents([*old[:5], *old[6:]]), "b5:s0") == ("b5:s0", False)
+
+
+def test_relocate_reworded_sentence_restarts_it():
+    old = [[S[0]], [S[1]], [S[2]]]
+    new = [["New."], [S[0]], ["Also new here.", "Nobody had seen that ship arrive."], [S[2]]]
+    assert svc.relocate(_sents(old), _sents(new), "b1:s0") == ("b2:s1", False)
+
+
+def test_relocate_unknown_id_or_empty_text():
+    assert svc.relocate(_sents([["A."]]), _sents([["A."]]), "b9:s9") is None
+    assert svc.relocate(_sents([["A."]]), [], "b0:s0") is None
