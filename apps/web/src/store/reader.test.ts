@@ -5,7 +5,7 @@ import {
   chapterSynthesisStatus,
   useReaderStore,
 } from "./reader";
-import type { Document, DocumentText, GenerationState } from "../api/types";
+import type { Document, DocumentText, GenerationState, Settings } from "../api/types";
 
 const baseDoc: Document = {
   id: "doc-a",
@@ -36,6 +36,9 @@ const baseDoc: Document = {
   audio_mode: "save",
   finished: false,
   deleted_at: null,
+  ephemeral: false,
+  bookmark_count: 0,
+  collection_ids: [],
 };
 
 function resetStore() {
@@ -58,7 +61,7 @@ function resetStore() {
   });
 }
 
-const baseSettings = {
+const baseSettings: Settings = {
   default_engine_id: "kokoro",
   default_voice_id: "af_heart",
   default_speed: 1.0,
@@ -68,6 +71,19 @@ const baseSettings = {
   default_skip_front_matter: true,
   default_skip_references: true,
   vram_reserve_mb: 4096,
+  // The generated Settings type requires the fields the api always
+  // returns (see the defaults in apps/api/app/models.py).
+  default_ephemeral: false,
+  skip_credits: true,
+  keep_synthesized_audio: false,
+  audio_retention_days: 7,
+  start_at_body: true,
+  auto_rewind: true,
+  skip_back_s: 15,
+  skip_forward_s: 30,
+  learn_pool_size: true,
+  opus_bitrate_kbps: 24,
+  downloads_paused: false,
 };
 
 describe("useReaderStore", () => {
@@ -897,6 +913,7 @@ describe("generation queue (M11)", () => {
     return {
           paused: false,
       vram_pressure: false,
+      downloads_paused: false,
       active_doc_id: "doc-a",
       playing_doc_id: null,
       items: [

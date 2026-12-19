@@ -165,7 +165,7 @@ export function ContinueRow({
               <CoverThumb src={api.docCoverUrl(doc.id, doc.cover_version)} hasCover={doc.has_cover} title={doc.title} />
               <NowPlayingBadge docId={doc.id} />
             </div>
-            <ReadingBar fraction={doc.reading_progress} />
+            <ReadingBar fraction={doc.reading_progress ?? null} />
             <div className="library-item-info">
               <div className="library-item-title">{doc.title}</div>
               <div className="library-item-meta">

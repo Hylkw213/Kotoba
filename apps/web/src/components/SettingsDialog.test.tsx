@@ -96,6 +96,19 @@ function baseSettings(): Settings {
     default_skip_references: true,
     vram_reserve_mb: 4096,
     library_folder_path: null,
+    // The generated Settings type requires the fields the api always
+    // returns (see the defaults in apps/api/app/models.py).
+    default_ephemeral: false,
+    skip_credits: true,
+    keep_synthesized_audio: false,
+    audio_retention_days: 7,
+    start_at_body: true,
+    auto_rewind: true,
+    skip_back_s: 15,
+    skip_forward_s: 30,
+    learn_pool_size: true,
+    opus_bitrate_kbps: 24,
+    downloads_paused: false,
   };
 }
 

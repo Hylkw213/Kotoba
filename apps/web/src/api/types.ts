@@ -1,147 +1,315 @@
-/** Wire types mirroring `apps/api/app/models.py` (documents/jobs) and
- * `packages/textpipe/textpipe/types.py` (text.json/chunks.json). Keep in
- * sync by hand — there's no shared schema generation yet.
+/** The web app's view of the api's wire format, in two layers (issue #110):
+ *
+ * 1. GENERATED -- `./openapi.d.ts`, written by `openapi-typescript` from the
+ *    api's OpenAPI schema (`apps/api/openapi.json`, itself written from the
+ *    app object, no server, by `scripts/generate-api-types.sh` -- run it via
+ *    `just generate-api-types` after touching any Python model). Everything
+ *    the api declares with a response model is re-exported below under the
+ *    same name the app already used, so import sites are unchanged.
+ *    `scripts/check-api-types.sh` (CI) fails when the committed generated
+ *    files no longer match what the schema currently produces.
+ *
+ * 2. HANDWRITTEN -- the parts that have no response model yet, each marked
+ *    "no response model": textpipe's wire format (`Block`/`Sentence`/
+ *    `DocumentText`/`Chunk` -- `GET /api/docs/{id}/text` and `.../chunks`
+ *    return raw file contents), the SSE payloads, and the engine catalog /
+ *    audio meta files (engine-owned). Give one of them a response model in
+ *    `apps/api/app/models.py` and move it to the generated section.
+ *
+ * The doc comments on the generated re-exports keep the field-level notes
+ * that live nowhere else (the Python model's `#` comments don't reach the
+ * schema); where a note conflicts with the generated shape, the generated
+ * shape wins -- that is the point.
  */
+import type { ProgressSnapshot } from "./exports";
+import type { components } from "./openapi";
 
 export type DocumentStatus = "uploaded" | "extracting" | "ready" | "failed";
 export type DocumentFormat = "pdf" | "epub" | "mobi";
 
 export type AudioMode = "stream" | "save" | "full";
 
-export interface Document {
-  id: string;
-  title: string;
-  filename: string;
-  /** Derived from `filename`'s extension (see `apps/api/app/routers/
-   * documents.py::_format_from_filename`). `page_count` is pages for pdf,
-   * spine-document count ("sections") for epub/mobi -- see `Library.tsx`. */
-  format: DocumentFormat;
-  page_count: number | null;
-  status: DocumentStatus;
-  error: string | null;
-  created_at: string;
-  engine_id: string | null;
-  voice_id: string | null;
-  speed: number;
-  skip_captions: boolean;
-  skip_footnotes: boolean;
-  skip_tables: boolean;
-  /** Copyright page / bylines-affiliations / dedication ("metadata"
-   * blocks) — defaults true for new documents, unlike the other skip_*
-   * toggles (see `apps/api/app/schema.sql`). */
-  skip_front_matter: boolean;
-  skip_references: boolean;
-  position_sentence_id: string | null;
-  position_offset_s: number;
-  /** Effective start of the book's real content (after cover/copyright/
-   * contents...), or null when `Settings.start_at_body` is off or there is
-   * nothing to skip. Where a book with no saved position starts. */
-  start_sentence_id?: string | null;
-  start_chapter_id?: string | null;
-  total_words: number | null;
-  /** The book's language: the one chosen in "Edit details", else as detected ("en", "es", "pt-BR"...),
-   * from the file's metadata or its text; null/absent = unknown. See
-   * `apps/api/app/services/doc_language.py` and `lib/language.ts`. */
-  language?: string | null;
-  /** What was detected, and the user's choice (null = automatic). */
-  detected_language?: string | null;
-  language_override?: string | null;
-  /** The imported file's path relative to the configured library folder
-   * root (e.g. "Asimov/Foundation/Foundation.epub"), or `null` for a
-   * plain upload -- the discriminator the sidebar's "Documents"/"Library"
-   * tabs filter on (see `App.tsx`). Read-only: set once, at auto-import
-   * time (`POST /api/library/sync`), never touched afterward. */
-  library_book_id: string | null;
-  /** Whether a cover-art thumbnail was extracted for this document (see
-   * `GET /api/docs/{id}/cover`, `docCoverUrl` in `api/client.ts`) --
-   * `Library.tsx`'s grid points an `<img>` straight at that URL when this
-   * is `true`, falling back to a placeholder tile otherwise (or if the
-   * image itself still 404s/fails despite this flag -- don't trust it
-   * blindly, see that component's `onError` handler). */
-  has_cover: boolean;
-  cover_version: number | null;
-  /** How far through the document's text the saved reading position is,
-   * as a 0..1 fraction -- kept in step with `position_sentence_id` by the
-   * API on every position write, and filled from a KOReader `.sdr`
-   * sidecar next to a library book when one exists (see
-   * `apps/api/app/services/koreader_sidecar.py`). `null` = never
-   * positioned / not computable yet. Drives the "N% read" bar on
-   * `Library.tsx`'s cards. */
-  reading_progress: number | null;
-  /** When the saved position was last written (ISO UTC) -- by the desktop
-   * player or the phone companion. `null` = never written (e.g. progress
-   * only imported from a KOReader sidecar). Orders `ContinueRow.tsx`. */
-  last_active_at: string | null;
-  /** True = the scheduler synthesizes this whole document in the
-   * background (a library card's "Download audiobook"). False (the
-   * default) = audio is only synthesized
-   * while the document is actually playing -- opening a book never
-   * starts the GPU. See `apps/api/app/services/scheduler.py`. */
-  background_synthesis: boolean;
-  /** Per-book audio mode (ADR 0033), cycled by the reader's top-bar icon:
-   * `stream` = listen only, 15 min ahead, audio not kept; `save` = 15 min
-   * ahead, audio kept; `full` = whole book via the generation queue. */
-  audio_mode: AudioMode;
-  /** When the book finished preparing from the queue (ISO, UTC); absent/null = never or audio removed. */
-  prepared_at?: string | null;
-  /** Explicit "mark as finished" toggle (library card's hamburger menu) --
-   * independent of `reading_progress`/`position_sentence_id`, so resuming
-   * playback doesn't silently clear it. See `apps/api/app/schema.sql`. */
-  finished: boolean;
-  /** Recycle-bin timestamp: `null` = active, otherwise when `DELETE
-   * /api/docs/{id}` moved this document to the trash -- only ever
-   * non-`null` on a document returned by `GET /api/docs/trash`
-   * (`listTrash` in `api/client.ts`); every other endpoint filters
-   * trashed documents out. See `Trash.tsx` and `apps/api/app/services/
-   * trash.py`. */
-  deleted_at: string | null;
-  /** "Listen only": the user doesn't want this book kept -- closing it
-   * deletes it for good, skipping the trash (see `store/reader.ts`'s
-   * `openDocument`/`closeDocument`). Absent = `false`. */
-  ephemeral?: boolean;
-  /** Live bookmarks/notes in this book (see `Bookmark`). */
-  bookmark_count?: number;
-  /** Ids of the collections (user shelves) this book is in. */
-  collection_ids?: string[];
-  /** Effective author / series (a manual override, else detected from the
-   * file); `null` = unknown. `series_index` is `null` without a series. */
-  author?: string | null;
-  series?: string | null;
-  series_index?: number | null;
-  /** Latest extraction progress while `status === "extracting"` -- one of
-   * textpipe's pipeline stages (`extract`/`ocr`/`structure`/`blocks`/
-   * `chunk`) or `"starting"`, mirrored from the `extract.progress` SSE
-   * payload so a freshly-loaded library grid shows the current stage
-   * immediately (see `apps/api/app/services/extraction.py`). `null`/absent
-   * once extraction finishes, whichever way. `Library.tsx` turns this (plus
-   * `extract_pct`) into a stage label -- see `extractionStageLabel`. */
-  extract_stage?: string | null;
-  /** 0..100 within `extract_stage`, or `null` when that stage doesn't
-   * report fine-grained progress (most of them just go 0 -> 100 almost
-   * instantly -- only `blocks`, sentence-splitting, ticks per paragraph). */
-  extract_pct?: number | null;
-}
+/* =====================================================================
+ * Generated: re-exported from ./openapi.d.ts
+ * (do not hand-edit the shapes -- regenerate, see the file header)
+ * ===================================================================== */
 
-export interface DocumentSettingsUpdate {
-  engine_id?: string | null;
-  voice_id?: string | null;
-  background_synthesis?: boolean | null;
-  speed?: number | null;
-  skip_captions?: boolean | null;
-  skip_footnotes?: boolean | null;
-  skip_tables?: boolean | null;
-  skip_front_matter?: boolean | null;
-  skip_references?: boolean | null;
-  finished?: boolean | null;
-  /** Only `false` ("Keep this book") is accepted -- 400 otherwise. */
-  ephemeral?: boolean | null;
-}
+/** One document row (`GET /api/docs`, `POST /api/docs`, the settings/
+ * details/position mutations, ...).
+ *
+ * Field notes that live nowhere else:
+ * - `format` is derived from `filename`'s extension (see
+ *   `apps/api/app/routers/documents.py::_format_from_filename`);
+ *   `page_count` is pages for pdf, spine-document count ("sections") for
+ *   epub/mobi -- see `Library.tsx`.
+ * - `skip_front_matter` defaults `true` for new documents, unlike the other
+ *   skip_* toggles (copyright/bylines/dedication "metadata" blocks).
+ * - `language`: the one chosen in "Edit details" (`language_override`, null =
+ *   automatic), else `detected_language`; null = unknown. See
+ *   `apps/api/app/services/doc_language.py` and `lib/language.ts`.
+ * - `start_sentence_id`/`start_chapter_id`: effective start of the book's
+ *   real content, null when `Settings.start_at_body` is off or there is
+ *   nothing to skip -- where a book with no saved position starts.
+ * - `library_book_id`: the imported file's path relative to the configured
+ *   library folder root (e.g. "Asimov/Foundation/Foundation.epub"), null
+ *   for a plain upload -- the discriminator the sidebar's
+ *   "Documents"/"Library" tabs filter on (see `App.tsx`). Read-only: set
+ *   once at auto-import time (`POST /api/library/sync`).
+ * - `has_cover`: whether a cover thumbnail was extracted (served by
+ *   `GET /api/docs/{id}/cover`, `docCoverUrl` in `api/client.ts`) --
+ *   `Library.tsx` points an `<img>` at it when true, but don't trust it
+ *   blindly (it can be true while the image still 404s; see that
+ *   component's `onError` handler).
+ * - `reading_progress`: 0..1 how far the saved position is into the text,
+ *   kept in step with `position_sentence_id` by the API and filled from a
+ *   KOReader `.sdr` sidecar when one exists; drives the "N% read" bar.
+ * - `last_active_at`: when the saved position was last written (ISO UTC),
+ *   by the desktop player or the phone; null = never (e.g. progress only
+ *   imported from a sidecar). Orders `ContinueRow.tsx`.
+ * - `background_synthesis`: true = the scheduler synthesizes this whole
+ *   document in the background (a library card's "Generate audiobook");
+ *   false (default) = audio is only synthesized while playing -- opening
+ *   a book never starts the GPU.
+ * - `audio_mode`: per-book audio mode (ADR 0033), cycled by the reader's
+ *   top-bar icon: `stream` = listen only, 15 min ahead, audio not kept;
+ *   `save` = 15 min ahead, audio kept; `full` = whole book via the
+ *   generation queue.
+ * - `prepared_at`: when the book finished preparing from the queue (ISO,
+ *   UTC); null = never or audio removed.
+ * - `finished`: explicit "mark as finished" toggle (library card's
+ *   hamburger menu) -- independent of `reading_progress`/
+ *   `position_sentence_id`, so resuming playback doesn't silently clear
+ *   it.
+ * - `deleted_at`: recycle-bin timestamp; null = active, otherwise when
+ *   `DELETE /api/docs/{id}` moved this document to the trash -- only ever
+ *   non-null on a document returned by `GET /api/docs/trash`
+ *   (`listTrash` in `api/client.ts`). See `Trash.tsx`.
+ * - `ephemeral`: "Listen only" -- closing the book deletes it for good,
+ *   skipping the trash (see `store/reader.ts`'s `openDocument`/
+ *   `closeDocument`).
+ * - `bookmark_count`: live bookmarks/notes in this book (see `Bookmark`).
+ * - `collection_ids`: ids of the collections (user shelves) this book is
+ *   in.
+ * - `author`/`series`/`series_index`: effective author/series (a manual
+ *   override, else detected from the file); null = unknown.
+ * - `extract_stage`/`extract_pct`: latest extraction progress while
+ *   `status === "extracting"` -- one of textpipe's pipeline stages
+ *   (`extract`/`ocr`/`structure`/`blocks`/`chunk`) or `"starting"`,
+ *   mirrored from the `extract.progress` SSE payload; null/absent once
+ *   extraction finishes. `Library.tsx` turns these into a stage label
+ *   (see `extractionStageLabel`). */
+export type Document = components["schemas"]["Document"];
 
-export interface PositionUpdate {
-  position_sentence_id: string | null;
-  position_offset_s: number;
-}
+/** `PATCH /api/docs/{id}/settings`. Only `ephemeral: false` ("Keep this
+ * book") is accepted -- 400 otherwise. */
+export type DocumentSettingsUpdate =
+  components["schemas"]["DocumentSettingsUpdate"];
 
+/** `PUT /api/docs/{id}/position` body (also `DocPositionEvent`'s meaning). */
+export type PositionUpdate = components["schemas"]["PositionUpdate"];
+
+/** `GET /api/docs/{id}/chunks`. `chunks` is overridden with the handwritten
+ * `Chunk` (textpipe's wire type): the api returns raw file contents with no
+ * response model, so the schema can only say "a list of objects". */
+export type ChunksResponse = Omit<
+  components["schemas"]["ChunksResponse"],
+  "chunks"
+> & { chunks: Chunk[] };
+
+/** `GET /api/docs/{id}/audio/durations`. */
+export type ChunkDurationsResponse =
+  components["schemas"]["ChunkDurationsResponse"];
+
+/** App-level settings, the singleton `GET/PUT /api/settings` row. Applied
+ * to a document only at upload time (see
+ * `apps/api/app/routers/documents.py::upload_document`); changing them
+ * later never touches documents that already exist -- except the live,
+ * global switches (`vram_reserve_mb`, `skip_credits`, `downloads_paused`,
+ * ...), applied immediately.
+ *
+ * Field notes that live nowhere else:
+ * - `vram_reserve_mb`: VRAM (MB) the governor always keeps free for the
+ *   desktop/games (see `apps/api/app/services/vram.py`) -- live: applied
+ *   to the running governor immediately on `PUT /api/settings`.
+ * - `library_folder_path`: filesystem path to a folder of PDF/EPUB/MOBI
+ *   books auto-imported into the "Library" sidebar tab (recursively
+ *   scanned, no database), or null when not configured -- see
+ *   `LibraryTab.tsx` and `SettingsDialog.tsx`'s Library section. Must
+ *   resolve under the api host's `$HOME` (bind-mounted read-write into
+ *   the container, see docker-compose.yml); `PUT /api/settings` 400s
+ *   with an actionable `detail` message otherwise.
+ * - `downloads_paused`: "Pause all downloads" -- queued books aren't
+ *   synthesized in the background; the playing book still is.
+ * - `default_ephemeral`: "Listen only" -- new uploads are created
+ *   `ephemeral` (see `Document.ephemeral`), discarded once closed.
+ *   Library imports never are.
+ * - `skip_credits` (default on): don't read photo-credit lines ("credit"
+ *   blocks). Live.
+ * - `keep_synthesized_audio` (default off): keep synthesized audio on
+ *   this computer forever (nothing is auto-deleted).
+ * - `audio_retention_days` (1-365, default 7): days of non-use before
+ *   audio is removed; only used while `keep_synthesized_audio` is false.
+ * - `start_at_body` (default on): start books at the first chapter (skip
+ *   cover/copyright/contents...).
+ * - `auto_rewind` (default on): jump back a few seconds when playback
+ *   resumes after a pause.
+ * - `skip_back_s`/`skip_forward_s` (defaults 15/30): skip button seconds
+ *   (10, 15, 30, 45 or 60).
+ * - `parallel_prepare` (null = no limit): upper limit (1-24) on how many
+ *   books are prepared at once; null/absent = the engine pool grows and
+ *   shrinks with free video memory (live, no restart).
+ * - `learn_pool_size` (default on): remember which pool size held before
+ *   (pool size and video memory used by other apps, nothing else) and
+ *   return to it fast; off deletes what was learned.
+ * - `opus_bitrate_kbps` (16/24/32/48, default 24): Opus bitrate (kbps)
+ *   new audio is encoded at; audio already made keeps its own.
+ * - `preferred_voices`: preferred voice per book language
+ *   (`{engine_id: {"es": "ef_dora"}}`, keyed by primary language) -- a
+ *   new book in that language gets this voice without asking; unlisted
+ *   languages are automatic. */
+export type Settings = components["schemas"]["Settings"];
+
+/** `PUT /api/settings` body.
+ * - `preferred_voices` replaces the whole map; omit to leave unchanged,
+ *   `{}` = all automatic.
+ * - `library_folder_path`: omit (or `undefined`) to leave unchanged,
+ *   `""` clears it to `null`; a non-empty string is validated
+ *   server-side (see `Settings.library_folder_path`). */
+export type SettingsUpdate = components["schemas"]["SettingsUpdate"];
+
+/** `POST /api/docs/{id}/export` body (see `api/exports.ts`). */
+export type ExportRequest = components["schemas"]["ExportRequest"];
+
+/** One background job row (`GET /api/jobs/{id}` -- extract or export). */
+export type Job = components["schemas"]["Job"];
+
+/** `GET /api/docs/{id}/synthesis` ("how much of this book is generated").
+ * Always reports base-speed (1.0) coverage, since every other speed is
+ * derived from the base file.
+ * - `fraction`: (ready + degraded) / total -- both count as "generated"
+ *   (a degraded chunk has real, playable audio, just from a fallback
+ *   path). 1.0 for a document with zero chunks (vacuously "nothing left
+ *   to generate").
+ * - `per_chapter`: per-chapter breakdown (see `ChapterSynthesisProgress`). */
+export type SynthesisProgress =
+  components["schemas"]["SynthesisProgressResponse"];
+
+/** One chapter of `SynthesisProgress.per_chapter`. */
+export type ChapterSynthesisProgress =
+  components["schemas"]["ChapterSynthesisProgress"];
+
+/** One book in the generation queue (or, for
+ * `GenerationState.playing_item`, a book that ISN'T in the queue at all).
+ * `position` is 0-based (`-1` sentinel for `playing_item`, meaningless
+ * there). `state` is OBSERVED by the backend (`Scheduler.active_doc_ids()`,
+ * ground truth from what's actually reserved/dispatching), never guessed
+ * from queue position -- several items can read `"generating"` at once
+ * (independent engines), and NONE do while `GenerationState.paused` is
+ * true; `"failed"` = every part is ready or failed and some failed, so
+ * the book can never finish on its own (the Queue page's "Couldn't
+ * finish"). `total`/`ready`/`failed`/`fraction` come from the same
+ * `synthesis_summary` helper `GET /api/docs/{id}/synthesis` uses, so this
+ * number and a library card's own bar can never disagree.
+ * - `ready`: ready + degraded, i.e. "generated" -- same convention as
+ *   `SynthesisProgress`, just pre-summed (this shape has no separate
+ *   `degraded` count).
+ * - `remaining`: `total - ready` -- how many chunks are left.
+ * - `eta_s`: `remaining / rate_chunks_per_s`, or null when the rate is. */
+export type GenerationItem = components["schemas"]["GenerationItem"];
+
+/** `GET /api/generation`'s shape, and what every queue-mutation endpoint
+ * (`POST .../queue`, `DELETE .../queue/{id}`, `POST .../order`) returns
+ * too -- callers never need a follow-up GET after a mutation (see
+ * `store/reader.ts`).
+ * - `paused`: nothing is synthesized at all -- today only
+ *   `vram_pressure` (another app is hogging the GPU). "Pause all
+ *   downloads" is `downloads_paused`.
+ * - `active_doc_id`: a SINGLE primary doc for a caller that doesn't want
+ *   to walk `items`/`playing_item` itself -- the playing doc when it's
+ *   genuinely active right now, else the lowest-position active queued
+ *   item, else null. Several docs can independently be `"generating"`
+ *   (different engines) and this field can only ever name one of them.
+ * - `playing_doc_id`: a doc being listened to right now, if any -- it
+ *   outranks the queue (`services/scheduler.py`'s `_next_job` ranking).
+ * - `items`: the queue itself, in order -- `items[i].position === i`,
+ *   ALWAYS (a playing-but-unqueued doc is never smuggled in here).
+ * - `playing_item`: the playing-but-UNQUEUED doc's own progress
+ *   (title/cover/%) when the scheduler is actively synthesizing it
+ *   purely because it's being listened to and it has no queue slot of
+ *   its own; null whenever there's no playing doc, the playing doc IS
+ *   queued, or the playing doc isn't actually being synthesized right
+ *   now. Render this as its own row ("generating because you're
+ *   listening"), not folded into the queue list -- see
+ *   `GenerationPanel.tsx`.
+ * - `rate_chunks_per_s`: chunks/second over a recent rolling window, or
+ *   null when there isn't enough recent throughput to say anything
+ *   honest (see `Scheduler.recent_chunk_rate`) -- never a fabricated
+ *   number.
+ * - `eta_s`: `remaining_total / rate_chunks_per_s`, or null when the
+ *   rate is. */
+export type GenerationState = components["schemas"]["GenerationState"];
+
+/** What the phone companion is playing (`GET /api/phone/now-playing`,
+ * SSE `now_playing` carries this, or null when nothing is loaded any
+ * more).
+ * - `offset_s`: offset into `sentence_id`'s chunk, same meaning as a
+ *   saved position's `position_offset_s`. */
+export type NowPlaying = components["schemas"]["NowPlaying"];
+
+/** The summary `POST /api/library/sync` returns (see `LibraryTab.tsx`'s
+ * "Rescan folder" button and `SettingsDialog.tsx`'s post-save sync). */
+export type LibrarySyncResult = components["schemas"]["LibrarySyncResult"];
+
+/** A bookmark or note (`apps/api/app/routers/bookmarks.py`).
+ * `end_sentence_id` makes it a range; `lost` = a re-extract couldn't find
+ * the passage again. */
+export type Bookmark = components["schemas"]["Bookmark"];
+
+/** `POST /api/docs/{id}/bookmarks` body. */
+export type BookmarkCreate = components["schemas"]["BookmarkCreate"];
+
+/** `PATCH /api/docs/{id}/details` ("Edit details"): only the keys present
+ * are applied; blank/null author, series or index clears it. */
+export type DocumentDetailsUpdate =
+  components["schemas"]["DocumentDetailsUpdate"];
+
+/** `GET /api/docs/{id}/language-impact`: parts that would be spoken
+ * differently, and how many of those already have audio. */
+export type LanguageImpact = components["schemas"]["LanguageImpact"];
+
+/** A user shelf (`GET /api/collections`). `document_ids` are the live
+ * (not trashed) books in shelf order. */
+export type Collection = components["schemas"]["Collection"];
+
+/** One listening session (`POST /api/listening-sessions`). `device` is
+ * always `"desktop"` today -- the phone reports via `NowPlaying` instead. */
+export type ListeningSessionPayload =
+  components["schemas"]["ListeningSession"];
+
+/** `GET /api/stats` (listening stats, `apps/api/app/routers/stats.py`). */
+export type Stats = components["schemas"]["Stats"];
+
+/** One day of `Stats.days`. `date` is a local day, YYYY-MM-DD. */
+export type StatsDay = components["schemas"]["StatsDay"];
+
+/** One book of `Stats.books`. */
+export type StatsBook = components["schemas"]["StatsBook"];
+
+/** One finished book of `Stats.finished`. */
+export type StatsFinished = components["schemas"]["StatsFinished"];
+
+/** One part that gave up, from `GET /api/docs/{id}/synthesis/failures`.
+ * `index` is 0-based (show `index + 1`); `text` is the first ~300
+ * characters of the part. */
+export type FailedPart = components["schemas"]["FailedPart"];
+
+/* =====================================================================
+ * Handwritten: no response model (see the file header)
+ * ===================================================================== */
+
+/** textpipe's wire format (`text.json`, `packages/textpipe/textpipe/
+ * types.py`) -- `GET /api/docs/{id}/text` returns raw file contents, so
+ * there is no response model to generate from. */
 export type BoxKind =
   | "title"
   | "section-header"
@@ -227,16 +395,6 @@ export interface Chunk {
 }
 
 export type ChunkAudioStatus = "pending" | "synthesizing" | "ready" | "failed" | "degraded";
-
-export interface ChunksResponse {
-  chunks: Chunk[];
-  readiness: Record<string, ChunkAudioStatus>;
-}
-
-export interface ChunkDurationsResponse {
-  base_speed: number;
-  durations: (number | null)[];
-}
 
 // SSE event payloads (see apps/api/app/services/extraction.py,
 // app/services/engine_status.py).
@@ -445,30 +603,8 @@ export type EngineStatusEvent = Engine;
 
 // ---- M4: export ----
 
-import type { ProgressSnapshot } from "./exports";
-
 export type ExportFormat = "m4b" | "mp3";
 export type JobStatus = "pending" | "running" | "done" | "failed" | "cancelled";
-
-export interface ExportRequest {
-  format: ExportFormat;
-  engine_id?: string | null;
-  voice_id?: string | null;
-  speed?: number | null;
-  include_skippable?: boolean;
-}
-
-export interface Job {
-  id: string;
-  doc_id: string;
-  kind: "extract" | "export";
-  status: JobStatus;
-  progress: number;
-  message: string | null;
-  result_path: string | null;
-  created_at: string;
-  finished_at: string | null;
-}
 
 // SSE payloads for `export.*` on the doc's topic.
 export interface ExportProgressEvent {
@@ -493,105 +629,7 @@ export interface ExportCancelledEvent {
   job_id: string;
 }
 
-// ---- App-level settings (defaults for newly uploaded documents) ----
-
-/** Mirrors `apps/api/app/models.py::Settings` -- the singleton `GET/PUT
- * /api/settings` row. Applied to a document only at upload time (see
- * `apps/api/app/routers/documents.py::upload_document`); changing these
- * later never touches documents that already exist -- except the live,
- * global switches (`vram_reserve_mb`, `skip_credits`, `downloads_paused`,
- * ...), applied immediately. */
-export interface Settings {
-  default_engine_id: string;
-  default_voice_id: string;
-  default_speed: number;
-  default_skip_captions: boolean;
-  default_skip_footnotes: boolean;
-  default_skip_tables: boolean;
-  default_skip_front_matter: boolean;
-  default_skip_references: boolean;
-  /** VRAM (MB) the governor always keeps free for the desktop/games (see
-   * `apps/api/app/services/vram.py`) — live: applied to
-   * the running governor immediately on `PUT /api/settings`, not just
-   * persisted. Mirrors `apps/api/app/models.py::Settings.vram_reserve_mb`. */
-  vram_reserve_mb: number;
-  /** Filesystem path to a folder of PDF/EPUB/MOBI books auto-imported into the
-   * "Library" sidebar tab (recursively scanned, no database), or `null`
-   * when not configured -- see `LibraryTab.tsx` and `SettingsDialog.tsx`'s
-   * Library section. Must resolve under the api host's `$HOME` (bind-
-   * mounted read-write into the container, see docker-compose.yml);
-   * `PUT /api/settings` 400s with an actionable `detail` message
-   * otherwise. */
-  library_folder_path?: string | null;
-  /** "Listen only": new uploads are created `ephemeral` (see `Document.
-   * ephemeral`) -- discarded once closed. Library imports never are. */
-  default_ephemeral?: boolean;
-  /** GLOBAL (not per-document): don't read photo-credit lines ("credit"
-   * blocks). Live; absent/true = on (the default). */
-  skip_credits?: boolean;
-  /** GLOBAL: keep synthesized audio on this computer forever (nothing is
-   * auto-deleted). Default false. See `docs/audio-retention-plan.md`. */
-  keep_synthesized_audio?: boolean;
-  /** Days of non-use before audio is removed (1-365, default 7); only
-   * used while `keep_synthesized_audio` is false. */
-  audio_retention_days?: number;
-  /** GLOBAL: start books at the first chapter (skip cover/copyright/
-   * contents...). Default true. */
-  start_at_body?: boolean;
-  /** GLOBAL: jump back a few seconds when playback resumes after a pause.
-   * Default true. */
-  auto_rewind?: boolean;
-  /** GLOBAL: skip back / forward button seconds (10, 15, 30, 45 or 60).
-   * Defaults 15 / 30. */
-  skip_back_s?: number;
-  skip_forward_s?: number;
-  /** GLOBAL: upper limit (1-24) on how many books are prepared at once.
-   * `null`/absent = no limit: the engine pool grows and shrinks with free
-   * video memory (live, no restart). */
-  parallel_prepare?: number | null;
-  /** GLOBAL: remember which pool size held before (pool size and video
-   * memory used by other apps, nothing else) and return to it fast. Off
-   * deletes what was learned. Default true. */
-  learn_pool_size?: boolean;
-  /** GLOBAL: Opus bitrate (kbps) new audio is encoded at: 16, 24, 32 or 48.
-   * Audio already made keeps its own. Default 24. */
-  opus_bitrate_kbps?: number;
-  /** Preferred voice per book language: `{engine_id: {"es": "ef_dora"}}`,
-   * keyed by primary language. A new book in that language gets this
-   * voice without asking; unlisted languages are automatic. */
-  preferred_voices?: PreferredVoices;
-}
-
 export type PreferredVoices = Record<string, Record<string, string>>;
-
-export interface SettingsUpdate {
-  default_engine_id?: string | null;
-  default_voice_id?: string | null;
-  default_speed?: number | null;
-  default_skip_captions?: boolean | null;
-  default_skip_footnotes?: boolean | null;
-  default_skip_tables?: boolean | null;
-  default_skip_front_matter?: boolean | null;
-  default_skip_references?: boolean | null;
-  vram_reserve_mb?: number | null;
-  skip_credits?: boolean | null;
-  start_at_body?: boolean | null;
-  auto_rewind?: boolean | null;
-  skip_back_s?: number | null;
-  skip_forward_s?: number | null;
-  parallel_prepare?: number | null;
-  learn_pool_size?: boolean | null;
-  opus_bitrate_kbps?: number | null;
-  /** Replaces the whole map; omit to leave unchanged, `{}` = all automatic. */
-  preferred_voices?: PreferredVoices;
-  /** Omit (or `undefined`) to leave unchanged; `""` clears it to `null`;
-   * a non-empty string is validated server-side (see `Settings.
-   * library_folder_path` above). */
-  library_folder_path?: string | null;
-  default_ephemeral?: boolean | null;
-  keep_synthesized_audio?: boolean | null;
-  audio_retention_days?: number | null;
-}
 
 // ---- Audio storage (`GET /api/storage/audio`) ----
 export interface StorageVoice {
@@ -631,18 +669,6 @@ export interface StorageAudio {
   docs: StorageDoc[];
 }
 
-// ---- Library folder auto-import ("sync") ----
-// Mirrors `apps/api/app/services/library_sync.py::LibrarySyncResult` --
-// the summary `POST /api/library/sync` returns (see `LibraryTab.tsx`'s
-// "Rescan folder" button and `SettingsDialog.tsx`'s post-save sync).
-
-export interface LibrarySyncResult {
-  imported: number;
-  skipped: number;
-  total: number;
-  errors: number;
-}
-
 // ---- VRAM governor (`GET /api/gpu`) ----
 // Mirrors `apps/api/app/services/engines.py::EngineManager.vram_status`.
 
@@ -672,126 +698,7 @@ export interface GpuStatus {
   pressure: boolean;
 }
 
-// ---- Synthesis coverage ("how much of this book is generated") --
-// Mirrors `apps/api/app/routers/audio.py::SynthesisProgressResponse`
-// (`GET /api/docs/{id}/synthesis`) -- always reports base-speed (1.0)
-// coverage, since every other speed is derived from the base file.
-
-export interface ChapterSynthesisProgress {
-  chapter_id: string;
-  total: number;
-  ready: number;
-}
-
-export interface SynthesisProgress {
-  engine_id: string;
-  voice_id: string;
-  total: number;
-  ready: number;
-  degraded: number;
-  failed: number;
-  pending: number;
-  synthesizing: number;
-  /** (ready + degraded) / total -- both count as "generated" (a degraded
-   * chunk has real, playable audio, just from a fallback path). 1.0 for a
-   * document with zero chunks (vacuously "nothing left to generate"). */
-  fraction: number;
-  per_chapter: ChapterSynthesisProgress[];
-}
-
 // ---- M11: the explicit generation queue ----
-// Mirrors `apps/api/app/models.py::GenerationItem`/`GenerationState` (see
-// `apps/api/app/services/generation.py` and `apps/api/app/routers/
-// generation.py`) -- the panel's "Now generating"/"Queue" sections, the
-// library card's `#N queued` badge, and the Reader's inline generate
-// button all read off this same shape, so a book's position/percentage can
-// never disagree between them.
-
-/** One book in the queue (or, for `GenerationState.playing_item`, a book
- * that ISN'T in the queue at all -- see that field). `position` is
- * 0-based (`-1` sentinel for `playing_item`, meaningless there). `state`
- * is OBSERVED by the backend (`Scheduler.active_doc_ids()`, ground truth
- * from what's actually reserved/dispatching), never guessed from queue
- * position -- several items can read `"generating"` at once (independent
- * engines), and NONE do while `GenerationState.paused` is true. Note the
- * scheduler can also be busy synthesizing a *playing* document that isn't
- * queued at all -- see `GenerationState.playing_item` for that case,
- * which is reported separately, not as an item here.
- * `total`/`ready`/`failed`/`fraction` come from the same `synthesis_summary`
- * helper `GET /api/docs/{id}/synthesis` uses, so this number and a library
- * card's own bar can never disagree. */
-export interface GenerationItem {
-  doc_id: string;
-  title: string;
-  position: number;
-  /** `"failed"`: every part is ready or failed and some failed, so the book
-   * can never finish on its own (the Queue page's "Couldn't finish"). */
-  state: "generating" | "queued" | "failed";
-  engine_id: string | null;
-  voice_id: string | null;
-  total: number;
-  /** ready + degraded, i.e. "generated" -- same convention as
-   * `SynthesisProgress`, just pre-summed since this shape has no separate
-   * `degraded` count of its own. */
-  ready: number;
-  failed: number;
-  /** 0..1, same definition (and "a doc with no chunks is 100%" rule) as
-   * `SynthesisProgress.fraction` above. */
-  fraction: number;
-  /** `total - ready` -- how many chunks are left to generate. */
-  remaining: number;
-  /** `remaining / rate_chunks_per_s`, or `null` when the rate itself is
-   * `null` (see `GenerationState.rate_chunks_per_s`). */
-  eta_s: number | null;
-}
-
-/** `GET /api/generation`'s shape, and what every queue-mutation endpoint
- * (`POST .../queue`, `DELETE .../queue/{id}`, `POST .../order`) returns
- * too -- callers never need a follow-up GET after a mutation, they just
- * take the response straight into the store (see `store/reader.ts`). */
-export interface GenerationState {
-  /** Nothing is synthesized at all -- today only `vram_pressure` (another
-   * app is hogging the GPU). "Pause all downloads" is `downloads_paused`. */
-  paused: boolean;
-  vram_pressure: boolean;
-  /** "Pause all downloads": queued books aren't synthesized in the
-   * background; the playing book still is. */
-  downloads_paused?: boolean;
-  /** A SINGLE primary doc for a caller that doesn't want to walk
-   * `items`/`playing_item` itself -- the playing doc when it's genuinely
-   * active right now, else the lowest-position active queued item, else
-   * `null`. `GenerationPanel`/`Library`/`Reader` all use `items[*].state`
-   * (and `playing_item`) instead, since several docs can independently be
-   * `"generating"` (different engines) and this field can only ever name
-   * one of them. */
-  active_doc_id: string | null;
-  /** A doc being listened to right now, if any -- it outranks the queue
-   * (`services/scheduler.py`'s `_next_job` ranking), so the panel says so
-   * plainly rather than letting the queue's own numbers look stalled. */
-  playing_doc_id: string | null;
-  /** The queue itself, in order -- `items[i].position === i`, ALWAYS (a
-   * playing-but-unqueued doc is never smuggled in here, see
-   * `playing_item`). */
-  items: GenerationItem[];
-  /** The playing-but-UNQUEUED doc's own progress (title/cover/%), when the
-   * scheduler is actively synthesizing it purely because it's being
-   * listened to right now and it has no queue slot of its own. `null`
-   * whenever there's no playing doc, the playing doc IS queued (it
-   * already has an `items` entry, marked `"generating"` there when
-   * that's true), or the playing doc isn't actually being synthesized
-   * right now (paused, vram_pressure, or nothing left to generate for
-   * it). Render this as its own row ("generating because you're
-   * listening"), not folded into the queue list -- see
-   * `GenerationPanel.tsx`. */
-  playing_item: GenerationItem | null;
-  /** Chunks/second over a recent rolling window, or `null` when there
-   * isn't enough recent throughput to say anything honest (see
-   * `Scheduler.recent_chunk_rate`) -- never a fabricated number. */
-  rate_chunks_per_s: number | null;
-  remaining_total: number;
-  /** `remaining_total / rate_chunks_per_s`, or `null` when the rate is. */
-  eta_s: number | null;
-}
 
 /** `generation.queue` (global SSE topic, see `api/sse.ts`'s
  * `globalEventsUrl`) publishes the FULL `GenerationState` on every queue
@@ -802,25 +709,6 @@ export interface GenerationState {
 export type GenerationQueueEvent = GenerationState;
 
 // ---- phone "now playing" (`/api/phone/now-playing`, SSE `now_playing`) ----
-
-/** What the phone companion is playing. The SSE event `now_playing` carries
- * this, or `null` when nothing is loaded any more. */
-export interface NowPlaying {
-  doc_id: string | null;
-  export_id: string | null;
-  title: string | null;
-  chapter_title: string | null;
-  playing: boolean;
-  position_ms: number;
-  duration_ms: number | null;
-  speed: number;
-  sentence_id: string | null;
-  /** Offset into `sentence_id`'s chunk, same meaning as a saved position's
-   * `position_offset_s`. */
-  offset_s?: number | null;
-  updated_at: string;
-  device_name: string | null;
-}
 
 /** What the desktop web player reports about itself
  * (`PUT /api/desktop/now-playing`); see docs/kotoba-connect.md. */
@@ -861,112 +749,11 @@ export interface PhoneRemoteStatus {
   device_name: string | null;
 }
 
-/** A bookmark or note (`apps/api/app/routers/bookmarks.py`). `end_sentence_id`
- * makes it a range; `lost` = a re-extract couldn't find the passage again. */
-export interface Bookmark {
-  id: string;
-  document_id: string;
-  sentence_id: string;
-  offset_s: number;
-  end_sentence_id: string | null;
-  quote: string;
-  chapter_title: string | null;
-  note: string | null;
-  lost: boolean;
-  created_at: string;
-  updated_at: string;
-  deleted_at: string | null;
-}
-
-export interface BookmarkCreate {
-  sentence_id: string;
-  end_sentence_id?: string | null;
-  offset_s?: number;
-  note?: string | null;
-}
-
 /** SSE `bookmarks.changed` (global topic): a bookmark was created, edited or
  * deleted, here or by the phone. */
 export interface BookmarksChangedEvent {
   doc_id: string;
   id: string;
-}
-
-/** `PATCH /api/docs/{id}/details` ("Edit details"): only the keys present
- * are applied; blank/null author, series or index clears it. */
-export interface DocumentDetailsUpdate {
-  title?: string;
-  author?: string | null;
-  series?: string | null;
-  series_index?: number | null;
-  /** null = automatic. */
-  language?: string | null;
-}
-
-/** `GET /api/docs/{id}/language-impact`: parts that would be spoken
- * differently, and how many of those already have audio. */
-export interface LanguageImpact {
-  changed_chunks: number;
-  prepared_chunks: number;
-}
-
-/** A user shelf (`GET /api/collections`). `document_ids` are the live
- * (not trashed) books in shelf order. */
-export interface Collection {
-  id: string;
-  name: string;
-  sort_order: number;
-  created_at: string;
-  book_count: number;
-  document_ids: string[];
-}
-
-// ---- Listening stats (`apps/api/app/routers/stats.py`) ----
-
-export interface ListeningSessionPayload {
-  id: string;
-  document_id: string;
-  device: "desktop";
-  started_at: string;
-  ended_at: string;
-  listened_s: number;
-  content_s: number;
-  start_sentence_id: string | null;
-  end_sentence_id: string | null;
-  reached_end: boolean;
-}
-
-export interface StatsDay {
-  date: string; // local day, YYYY-MM-DD
-  listened_s: number;
-  content_s: number;
-}
-
-export interface StatsBook {
-  document_id: string;
-  title: string;
-  listened_s: number;
-  content_s: number;
-  sessions: number;
-  last_listened_at: string;
-}
-
-export interface StatsFinished {
-  document_id: string;
-  title: string;
-  finished_at: string;
-}
-
-export interface Stats {
-  from_date: string;
-  to_date: string;
-  days: StatsDay[];
-  books: StatsBook[];
-  total_listened_s: number;
-  total_content_s: number;
-  finished: StatsFinished[];
-  finished_this_year: number;
-  streak_days: number;
 }
 
 /** `GET /api/engines/pool` (and the `engines.pool` SSE event): the
@@ -1001,25 +788,14 @@ export interface EnginePool {
   learned?: number | null;
 }
 
-/** One part that gave up, from `GET /api/docs/{id}/synthesis/failures`. */
-export interface FailedPart {
-  chunk_id: string;
-  /** 0-based; show `index + 1`. */
-  index: number;
-  chapter_title: string | null;
-  /** The first ~300 characters of the part. */
-  text: string;
-  error: string | null;
-  attempts: number;
-  updated_at: string | null;
-}
-
 /** `GET /api/logs/location`: where the desktop app keeps its logs. */
 export interface LogsLocation {
   dir: string | null;
   files: string[];
   version: string | null;
 }
+
+// ---- ADR 0038: the voice models (`GET /api/models`) ----
 
 /** One voice model (ADR 0038), from `GET /api/models` and the
  * `models.changed` SSE event: Kokoro (always on) or one of the engines

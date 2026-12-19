@@ -5,7 +5,7 @@
 
 import { useEffect } from "react";
 import * as api from "../../api/client";
-import type { Document, DocPositionEvent } from "../../api/types";
+import type { DocPositionEvent, Document, PositionUpdate } from "../../api/types";
 import { decodedChunks, useAudioStore } from "../../store/audio";
 import { isOwnPositionWrite, useReaderStore } from "../../store/reader";
 import { syncChapterForChunk } from "../chapterSync";
@@ -84,7 +84,7 @@ export function currentSpot(
  * no-op while actively playing, or when the text/chunks aren't loaded. */
 export function applyPositionToRuntime(
   rt: PlayerRuntime,
-  pos: { position_sentence_id: string | null; position_offset_s: number | null },
+  pos: PositionUpdate,
 ): void {
   if (!pos.position_sentence_id || !rt.engine) return;
   if (isActivePlaybackState(useAudioStore.getState().playbackState)) return;

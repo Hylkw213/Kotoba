@@ -105,8 +105,8 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       ? findMatchingExport(existingItems, {
           format,
           includeSkippable,
-          engineId: doc.engine_id,
-          voiceId: doc.voice_id,
+          engineId: doc.engine_id ?? null,
+          voiceId: doc.voice_id ?? null,
         })
       : null;
 

@@ -20,6 +20,12 @@ declare -A AREAS=(
     [desktop]='^apps/desktop/'
     [mobile]='^apps/mobile/'
     [schema_mirror]='^(engines/common/|apps/api/app/engine_schemas\.py$|scripts/check-schema-mirror\.sh$)'
+    # The web's API types are generated from the api's OpenAPI schema
+    # (scripts/generate-api-types.sh): any api change (models, routers,
+    # dependencies) can move the schema, textpipe changes can move the
+    # handwritten wire types the generated file sits next to, and the
+    # generated files / generator themselves obviously run it too.
+    [api_types]='^(apps/api/|packages/textpipe/|tools/api-types/|apps/web/src/api/openapi\.d\.ts$|scripts/(generate-api-types|check-api-types)\.sh$)'
     [runtime_locks]='^(apps/desktop/runtime/|apps/api/(pyproject\.toml|uv\.lock)$|packages/textpipe/(pyproject\.toml|uv\.lock)$|engines/(kokoro|kitten|zonos|voxcpm)/|scripts/lock-desktop-runtime\.sh$)'
 )
 ALL_RE='^(\.github/workflows/ci\.yml|scripts/ci-changes\.sh)$'

@@ -59,7 +59,13 @@ export const useBookmarksStore = create<BookmarksState>((set, get) => ({
       (b) => b.sentence_id === body.sentence_id && (b.end_sentence_id ?? null) === (body.end_sentence_id ?? null),
     );
     if (existing && get().docId === docId) return existing;
-    const bm = await api.createBookmark(docId, body);
+    const bm = await api.createBookmark(docId, {
+      sentence_id: body.sentence_id,
+      end_sentence_id: body.end_sentence_id ?? null,
+      // The api defaults this to 0 too; the generated type wants it spelled out.
+      offset_s: body.offset_s ?? 0,
+      note: body.note ?? null,
+    });
     if (get().docId === docId) set((s) => ({ items: upsert(s.items, bm), addedNonce: s.addedNonce + 1 }));
     return bm;
   },

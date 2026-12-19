@@ -40,6 +40,7 @@ jobs:
       desktop: ${{ steps.filter.outputs.desktop }}
       mobile: ${{ steps.filter.outputs.mobile }}
       schema_mirror: ${{ steps.filter.outputs.schema_mirror }}
+      api_types: ${{ steps.filter.outputs.api_types }}
       runtime_locks: ${{ steps.filter.outputs.runtime_locks }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -180,6 +181,30 @@ jobs:
         with:
           persist-credentials: false
       - run: scripts/check-schema-mirror.sh
+
+  # The web app's API types are generated from the api's OpenAPI schema
+  # (scripts/generate-api-types.sh): a Python model change that doesn't
+  # regenerate apps/api/openapi.json + apps/web/src/api/openapi.d.ts fails
+  # here instead of still compiling and only misbehaving in use.
+  api-types:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.api_types == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          enable-cache: true
+          cache-dependency-glob: apps/api/uv.lock
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: tools/api-types/package-lock.json
+      - run: scripts/check-api-types.sh
 
   # The desktop runtime's pinned requirements must match the api/textpipe/
   # Kokoro dependencies, or the release build refuses to run. Checking here
