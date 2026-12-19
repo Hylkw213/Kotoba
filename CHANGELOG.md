@@ -5,6 +5,11 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **A calmer library while books are added**: covers, titles and authors now
+  appear first, before the slower reading of the text, so a big library looks
+  complete early on. Books that aren't ready look like any other and stay where
+  they are; one line above them says how many are ready. Long file names with
+  an author, year and publisher in them are shortened to the title.
 - **A clearer start-up screen**: when a program Kotoba needs is missing, it says
   which one and what it's for, and continues by itself once you've installed it.
   Other start-up errors explain themselves without opening "Show details". The

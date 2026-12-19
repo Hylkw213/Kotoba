@@ -1230,3 +1230,28 @@ describe("openDocument failure and retry", () => {
     expect(useReaderStore.getState().openError).toBe("database is locked");
   });
 });
+
+describe("onDocPreview", () => {
+  beforeEach(resetStore);
+  afterEach(() => vi.unstubAllGlobals());
+
+  const serve = (doc: Document) =>
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(doc), { headers: { "Content-Type": "application/json" } })));
+
+  it("fills in the cover and title, but not a status that has moved on", async () => {
+    useReaderStore.setState({ documents: [{ ...baseDoc, title: "file", status: "ready" }] });
+    serve({ ...baseDoc, title: "Real", author: "Someone", status: "uploaded", has_cover: true, cover_version: 5 });
+    await useReaderStore.getState().onDocPreview("doc-a");
+    expect(useReaderStore.getState().documents).toEqual([
+      expect.objectContaining({ title: "Real", author: "Someone", status: "ready", has_cover: true, cover_version: 5 }),
+    ]);
+  });
+
+  it("adds a book the list doesn't have yet, newest first", async () => {
+    const at = (id: string, created_at: string) => ({ ...baseDoc, id, created_at });
+    useReaderStore.setState({ documents: [at("new", "2026-03-01"), at("old", "2026-01-01")] });
+    serve(at("mid", "2026-02-01"));
+    await useReaderStore.getState().onDocPreview("mid");
+    expect(useReaderStore.getState().documents.map((d) => d.id)).toEqual(["new", "mid", "old"]);
+  });
+});

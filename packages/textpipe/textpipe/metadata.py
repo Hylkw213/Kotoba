@@ -1,4 +1,4 @@
-"""Bibliographic metadata (author, series, series index) read straight from
+"""Bibliographic metadata (title, author, series, series index) read straight from
 a source file, without extracting any text.
 
 Used by the api both on a fresh extraction and for the one-off backfill of
@@ -26,7 +26,7 @@ _log = logging.getLogger(__name__)
 
 
 def _empty() -> dict:
-    return {"authors": [], "author": None, "series": None, "series_index": None}
+    return {"title": None, "authors": [], "author": None, "series": None, "series_index": None}
 
 
 def _parse_index(raw: str | None) -> float | None:
@@ -77,6 +77,7 @@ def epub_series(book: EpubBook) -> tuple[str | None, float | None]:
 def _read_epub(path: Path) -> dict:
     out = _empty()
     with open_book(path) as book:
+        out["title"] = (book.metadata_values("title") or [None])[0]
         out["authors"] = [v.strip() for v in book.metadata_values("creator") if v and v.strip()]
         out["series"], out["series_index"] = epub_series(book)
     return out
@@ -88,17 +89,18 @@ def _read_pdf(path: Path) -> dict:
     out = _empty()
     pdf = pdfium.PdfDocument(str(path))
     try:
-        raw = (pdf.get_metadata_dict(skip_empty=True) or {}).get("Author") or ""
+        info = pdf.get_metadata_dict(skip_empty=True) or {}
     finally:
         pdf.close()
-    raw = raw.strip()
+    out["title"] = info.get("Title")
+    raw = (info.get("Author") or "").strip()
     if raw:
         out["authors"] = [raw]
     return out
 
 
 def read_metadata(path: str | Path) -> dict:
-    """``{"authors": [...], "author": "A; B" | None, "series": str | None,
+    """``{"title": str | None, "authors": [...], "author": "A; B" | None, "series": str | None,
     "series_index": float | None}`` for the book at ``path``."""
     path = Path(path)
     try:
@@ -109,6 +111,7 @@ def read_metadata(path: str | Path) -> dict:
     except Exception:
         _log.warning("could not read metadata from %s", path, exc_info=True)
         out = _empty()
+    out["title"] = (out["title"] or "").strip() or None
     out["author"] = ", ".join(out["authors"]) or None
     if out["series"] is not None:
         out["series"] = out["series"].strip() or None

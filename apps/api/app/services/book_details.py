@@ -78,7 +78,10 @@ async def backfill(db: aiosqlite.Connection, docs_dir: Path) -> int:
     """One-off, idempotent: documents whose `metadata_version` is NULL get
     their detected metadata from the stored source file (no extraction).
     Returns how many were processed."""
-    cur = await db.execute("SELECT id FROM documents WHERE metadata_version IS NULL")
+    cur = await db.execute(
+        "SELECT id FROM documents WHERE metadata_version IS NULL "
+        "AND status NOT IN ('uploaded', 'extracting')"  # those read it while importing
+    )
     rows = await cur.fetchall()
     done = 0
     for row in rows:

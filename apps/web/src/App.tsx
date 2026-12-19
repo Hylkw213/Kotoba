@@ -6,6 +6,7 @@ import { docEventsUrl, globalEventsUrl, subscribeToEvents } from "./api/sse";
 import type {
   ModelsChangedEvent,
   CoverReadyEvent,
+  DocPreviewEvent,
   Document,
   DocPositionEvent,
   EngineStatusEvent,
@@ -258,6 +259,7 @@ export default function App() {
   const textPartial = useReaderStore((s) => s.textPartial);
   const onLibraryExtractFailed = useReaderStore((s) => s.onLibraryExtractFailed);
   const onCoverReady = useReaderStore((s) => s.onCoverReady);
+  const onDocPreview = useReaderStore((s) => s.onDocPreview);
   const onDocPosition = useReaderStore((s) => s.onDocPosition);
   const loadEngines = useReaderStore((s) => s.loadEngines);
   const applyEngineStatus = useReaderStore((s) => s.applyEngineStatus);
@@ -344,6 +346,7 @@ export default function App() {
       // already ran) -- only published when a cover was actually written,
       // so there's no "missing cover" case to also handle here.
       "cover.ready": (data: CoverReadyEvent) => onCoverReady(data.doc_id),
+      "doc.preview": (data: DocPreviewEvent) => void onDocPreview(data.doc_id),
       // Another client moved a reading position: patch the library card.
       "doc.position": (data: DocPositionEvent) => onDocPosition(data),
     });
@@ -356,6 +359,7 @@ export default function App() {
     onExtractReadable,
     onLibraryExtractFailed,
     onCoverReady,
+    onDocPreview,
     onDocPosition,
   ]);
 

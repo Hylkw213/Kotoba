@@ -52,6 +52,7 @@ def test_epub3_collection(tmp_path):
 
 def test_epub_without_series(tmp_path):
     m = read_metadata(_book(tmp_path, "", authors=[]))
+    assert m.pop("title")
     assert m == {"authors": [], "author": None, "series": None, "series_index": None}
 
 
