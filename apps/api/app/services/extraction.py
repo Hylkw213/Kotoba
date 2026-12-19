@@ -448,6 +448,9 @@ def _run_pipeline_in_worker(
     # removes, so the directory is cleared first. A no-op for a fresh
     # upload (the directory doesn't exist yet).
     shutil.rmtree(images_dir, ignore_errors=True)
+    # First chapters an interrupted run never got to open.
+    for left in outdir.glob(f"*{audio_rematch.EARLY_SUFFIX}"):
+        left.unlink(missing_ok=True)
 
     def progress(stage: str, current: int, total: int) -> None:
         try:
@@ -781,9 +784,6 @@ async def _run_extraction_admitted(
         if opening is not None:
             await opening
         installed = await asyncio.to_thread(audio_rematch.install, doc_dir)
-        # Too late or too short to open early: don't leave its files.
-        for name in ("text.json", "chunks.json"):
-            (doc_dir / f"{name}{audio_rematch.EARLY_SUFFIX}").unlink(missing_ok=True)
         if scheduler is not None:
             scheduler.invalidate_doc(doc_id)
     except BrokenProcessPool:
