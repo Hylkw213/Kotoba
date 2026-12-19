@@ -105,6 +105,15 @@ describe("BackupSetting", () => {
     expect(bridge.restore).toHaveBeenCalledWith(null);
   });
 
+  it("drops the last job's error once another backup is chosen", async () => {
+    status({ kind: "restore", state: "failed", error: "This file is damaged, or it isn't a Kotoba backup." });
+    await show();
+    expect(container.textContent).toContain("This file is damaged");
+    await click("Restore…");
+    expect(container.textContent).toContain(FOUND.name);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it("shows errors from the file, the job and the last start", async () => {
     bridge.choose.mockResolvedValue({ error: "This file is damaged." });
     status({ kind: "backup", state: "failed", error: "Not enough disk space to write the backup.", last_restore: "failed" });

@@ -69,6 +69,9 @@ export function BackupSetting({ desktop, bridge }: { desktop: KotobaDesktopBridg
   async function call<T>(fn: () => Promise<BridgeResult<T>>): Promise<T | undefined> {
     setBusy(true);
     setError(null);
+    // The api reports how the last job ended until the next one starts; next
+    // to a newly chosen file that would look like it is about that file.
+    setStatus((s) => (s && ["done", "failed", "cancelled"].includes(s.state) ? { ...s, state: "idle" } : s));
     try {
       const result = await fn();
       if (result.error === undefined) return result.value;
