@@ -11,8 +11,6 @@ install it.
 - [Configuration](configuration.md): GPU and ROCm, GPU sharing modes,
   `.env` options, model downloads, engines, and where data lives.
 - [Troubleshooting](troubleshooting.md): common problems and fixes.
-- [Code signing policy](code-signing-policy.md): who signs the Windows
-  installer, and what Kotoba uses the network for.
 
 ## Working on Kotoba
 

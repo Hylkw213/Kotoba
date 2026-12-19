@@ -159,50 +159,7 @@ whose extraction failed, logging a traceback each time.
   the newest installer. Works (first published at 752fb83), but the repo
   is private, so the link 404s for anyone not logged in with access until
   it's public.
-- **Code signing (#64): the build is ready, the certificate isn't there yet.**
-  Signing goes through [SignPath Foundation](https://signpath.org), which is
-  free for open source and signs with its own certificate, so Windows shows
-  "SignPath Foundation" as the publisher. A certificate file in the CI secrets
-  isn't possible any more: the keys have to stay in the issuer's hardware.
-  Also looked at: Certum's open source certificate (a phone code for every
-  login, so not from CI) and Azure Artifact Signing (not open to individuals
-  everywhere). SmartScreen may go on warning for a while after the first
-  signed release, until the file or publisher has built up reputation.
-
-  Only the installer is signed, not `Kotoba.exe` inside it. SmartScreen looks
-  at the file that was downloaded, and signing both would take two approvals
-  per release.
-
-  To turn it on:
-  1. Apply at <https://signpath.org/apply>. They want a project with some
-     verifiable reputation and may say no. Mention that the installer includes
-     Microsoft's C++ runtime DLLs: their terms allow no proprietary parts
-     except system libraries, so ask whether these count.
-  2. In SignPath: connect the predefined trusted build system "GitHub.com" to
-     a project with the slug `Kotoba`, with a signing policy `release-signing`
-     and this as the default artifact configuration:
-
-     ```xml
-     <artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
-       <zip-file>
-         <pe-file path="Kotoba-*-windows-x64-setup.exe" product-name="Kotoba">
-           <authenticode-sign/>
-         </pe-file>
-       </zip-file>
-     </artifact-configuration>
-     ```
-
-     If SignPath gives the project other slugs, change them in
-     `.github/workflows/package.yml` (job `sign-windows`).
-  3. Make an API token for a user who may submit requests, and store it as a
-     secret of the `release` environment:
-     `gh secret set SIGNPATH_API_TOKEN --env release`.
-  4. Last, because this switches it on:
-     `gh variable set SIGNPATH_ORGANIZATION_ID --body <id>`.
-  5. At the next release, approve the request at SignPath within 5.5 hours of
-     the build. Otherwise re-run the failed job within a day. Then check the
-     installer on Windows, and remove the "not signed" notes from the README,
-     `apps/desktop/README.md` and `docs/code-signing-policy.md`.
+- **Code signing**, so SmartScreen stops warning.
 - **Lock freshness.** `lock-desktop-runtime.sh --check` fails whenever an
   upstream patch release lands (fastapi 0.165.0 -> 0.165.1, later
   smart-open 10.0.1 -> 10.0.2); regenerate right before tagging a release.

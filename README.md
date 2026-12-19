@@ -248,12 +248,6 @@ on first use; they are not covered by Kotoba's license.
 The sample documents in `samples/` (test fixtures) carry their own terms,
 listed in [samples/README.md](samples/README.md).
 
-## Code signing policy
-
-Releases aren't signed yet. How the Windows installer will be signed, by whom,
-and what Kotoba uses the network for:
-[code signing policy](docs/code-signing-policy.md).
-
 ## Acknowledgements
 
 Kotoba builds on [Kokoro](https://github.com/hexgrad/kokoro) and
