@@ -21,7 +21,9 @@ import json
 import struct
 from collections import OrderedDict
 from pathlib import Path
+from typing import Any
 
+import aiosqlite
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
@@ -68,6 +70,16 @@ class ChunkDurationsResponse(BaseModel):
     durations: list[float | None]
     # Seconds of audio this engine makes per second here; None = not known.
     synth_speed_x: float | None = None
+
+
+class PreparedVoice(BaseModel):
+    engine_id: str
+    voice_id: str
+    duration_s: float
+
+
+class PreparedVoicesResponse(BaseModel):
+    voices: list[PreparedVoice]
 
 
 class ChapterSynthesisProgress(BaseModel):
@@ -203,33 +215,16 @@ async def _not_ready_response(
     return JSONResponse({"status": body_status}, status_code=404, headers={"Retry-After": "2"})
 
 
-@router.get("/audio/durations")
-async def get_chunk_durations(
-    doc_id: str,
-    request: Request,
-    e: str = Depends(valid_engine),
-    v: str = Depends(valid_voice),
-) -> ChunkDurationsResponse:
-    """Fetch real base-speed (1.0x) chunk durations, indexed by chunk index.
-
-    Returns durations for chunks that have been synthesized at the base speed,
-    and falls back to back-computing from derived-speed rows if available.
-    Chunks with no audio at any speed get null in the durations array.
-    """
-    await _fetch_doc_row(request.app.state.db, doc_id)
-    try:
-        chunks = await chunk_store.load_chunks(doc_id)
-    except FileNotFoundError:
-        raise HTTPException(404, f"document {doc_id!r} has no chunks yet") from None
-    # Sort by index to ensure correct ordering
-    chunks_by_index = sorted(chunks, key=lambda c: c.get("index", 0))
-
-    db = request.app.state.db
+async def _ready_durations(
+    db: aiosqlite.Connection, chunks: list[dict[str, Any]], doc_id: str, e: str, v: str
+) -> dict[str, float]:
+    """Base-speed seconds of audio per chunk id, for the parts of `chunks`
+    whose audio really exists in this voice."""
     # File status is ground truth for "generated": a stale `ready` row whose
     # audio was deleted (cache cleared/pruned) must not report a duration, or
     # the seek bar draws audio that does not exist. Checked off the event
     # loop.
-    readiness = await audio_store.file_status_map(chunks_by_index, doc_id, e, v, audio_store.BASE_SPEED)
+    readiness = await audio_store.file_status_map(chunks, doc_id, e, v, audio_store.BASE_SPEED)
 
     rows = await db.execute_fetchall(
         "SELECT chunk_id, duration_s FROM chunk_audio WHERE doc_id=? AND engine_id=? AND voice_id=? "
@@ -252,11 +247,40 @@ async def get_chunk_durations(
     def _derived_durations() -> dict[str, float]:
         out: dict[str, float] = {}
         for cid, (dur, spd) in derived_rows.items():
-            if cid not in base_duration and audio_store.opus_path(doc_id, e, v, spd, cid).exists():
+            if cid in readiness and cid not in base_duration and audio_store.opus_path(doc_id, e, v, spd, cid).exists():
                 out[cid] = dur * spd
         return out
 
     derived = await asyncio.to_thread(_derived_durations) if derived_rows else {}
+
+    return {
+        **derived,
+        **{cid: d for cid, d in base_duration.items() if readiness.get(cid) == "ready"},
+    }
+
+
+@router.get("/audio/durations")
+async def get_chunk_durations(
+    doc_id: str,
+    request: Request,
+    e: str = Depends(valid_engine),
+    v: str = Depends(valid_voice),
+) -> ChunkDurationsResponse:
+    """Fetch real base-speed (1.0x) chunk durations, indexed by chunk index.
+
+    Returns durations for chunks that have been synthesized at the base speed,
+    and falls back to back-computing from derived-speed rows if available.
+    Chunks with no audio at any speed get null in the durations array.
+    """
+    await _fetch_doc_row(request.app.state.db, doc_id)
+    try:
+        chunks = await chunk_store.load_chunks(doc_id)
+    except FileNotFoundError:
+        raise HTTPException(404, f"document {doc_id!r} has no chunks yet") from None
+    # Sort by index to ensure correct ordering
+    chunks_by_index = sorted(chunks, key=lambda c: c.get("index", 0))
+
+    ready = await _ready_durations(request.app.state.db, chunks_by_index, doc_id, e, v)
 
     # Continuous playback serves each chunk with trailing silence, so its
     # playable length is the audio plus that pause.
@@ -265,15 +289,38 @@ async def get_chunk_durations(
     durations: list[float | None] = []
     for chunk in chunks_by_index:
         cid = chunk["id"]
-        if readiness.get(cid) == "ready" and cid in base_duration:
-            d: float | None = base_duration[cid]
-        else:
-            d = derived.get(cid)
+        d = ready.get(cid)
         durations.append(None if d is None else d + pauses.get(cid, chunk_pause.CHUNK_PAUSE_MS) / 1000.0)
 
     return ChunkDurationsResponse(
         base_speed=1.0, durations=durations, synth_speed_x=request.app.state.engines.synth_speed_x(e)
     )
+
+
+@router.get("/audio/voices")
+async def get_prepared_voices(doc_id: str, request: Request) -> PreparedVoicesResponse:
+    """The voices this book already has audio in, most audio first (the
+    voice picker's "Already prepared for this book"). Counted from the files
+    on disk, like the durations above, so audio that was cleaned up doesn't
+    count."""
+    db = request.app.state.db
+    await _fetch_doc_row(db, doc_id)
+    try:
+        chunks = await chunk_store.load_chunks(doc_id)
+    except FileNotFoundError:
+        return PreparedVoicesResponse(voices=[])
+    pairs = await db.execute_fetchall(
+        "SELECT DISTINCT engine_id, voice_id FROM chunk_audio WHERE doc_id=? "
+        "AND status IN ('ready','degraded') AND duration_s IS NOT NULL",
+        (doc_id,),
+    )
+    voices = []
+    for engine_id, voice_id in pairs:
+        ready = await _ready_durations(db, chunks, doc_id, engine_id, voice_id)
+        if ready:
+            voices.append(PreparedVoice(engine_id=engine_id, voice_id=voice_id, duration_s=sum(ready.values())))
+    voices.sort(key=lambda p: -p.duration_s)
+    return PreparedVoicesResponse(voices=voices)
 
 
 @router.get("/synthesis")

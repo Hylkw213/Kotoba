@@ -67,3 +67,12 @@ export function IconPlus(props: SVGProps<SVGSVGElement>) {
     </Svg>
   );
 }
+
+/** A star: filled when `on`. */
+export function IconStar({ on, ...props }: SVGProps<SVGSVGElement> & { on: boolean }) {
+  return (
+    <Svg {...props} fill={on ? "currentColor" : "none"} strokeWidth="1.4">
+      <path d="M8 2l1.85 3.75 4.15.6-3 2.93.7 4.12L8 11.45 4.3 13.4l.7-4.12-3-2.93 4.15-.6z" />
+    </Svg>
+  );
+}

@@ -322,7 +322,10 @@ CREATE TABLE IF NOT EXISTS settings (
     preferred_voices_json TEXT NOT NULL DEFAULT '{}',
     -- Voice models turned on besides Kokoro, as a JSON list of engine ids
     -- (app/services/voice_models.py, ADR 0038). SCHEMA_VERSION 39.
-    enabled_engines_json TEXT NOT NULL DEFAULT '[]'
+    enabled_engines_json TEXT NOT NULL DEFAULT '[]',
+    -- Voices marked as favourites, as a JSON list of {engine_id, voice_id}.
+    -- SCHEMA_VERSION 42.
+    favourite_voices_json TEXT NOT NULL DEFAULT '[]'
 );
 
 INSERT OR IGNORE INTO settings (id) VALUES (1);

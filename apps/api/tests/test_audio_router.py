@@ -528,3 +528,26 @@ async def test_synthesize_whole_book_added_is_false_for_a_book_already_queued(cl
     assert (await client.post("/api/generation/queue", json={"doc_id": DOC_ID})).status_code < 300
     r = (await client.post(f"/api/docs/{DOC_ID}/synthesis/all")).json()
     assert r["queued"] is True and r["added"] is False
+
+
+async def test_prepared_voices_count_what_is_on_disk(client):
+    await _seed_doc(client)
+    chunk2 = {"id": "chunk-00001", "index": 1, "text": "Goodbye", "text_hash": "hash-2"}
+    (get_docs_dir() / DOC_ID / "chunks.json").write_text(json.dumps([CHUNK, chunk2]))
+    url = f"/api/docs/{DOC_ID}/audio/voices"
+    assert (await client.get(url)).json() == {"voices": []}
+
+    await _mark_ready(client, CHUNK["id"], text_hash=CHUNK["text_hash"])
+    await _mark_ready(client, chunk2["id"], text_hash=chunk2["text_hash"])
+    # A voice whose rows say "ready" but whose files are gone isn't listed.
+    await audio_store.set_status(
+        client.app.state.db, DOC_ID, CHUNK["id"], "kokoro", "af_bella", 1.0, "ready",
+        duration_s=9.0, timing_source="native",
+    )
+    assert (await client.get(url)).json() == {
+        "voices": [{"engine_id": "kokoro", "voice_id": "af_heart", "duration_s": pytest.approx(2.0)}]
+    }
+
+    audio_store.opus_path(DOC_ID, "kokoro", "af_heart", 1.0, chunk2["id"]).unlink()
+    assert (await client.get(url)).json()["voices"][0]["duration_s"] == pytest.approx(1.0)
+    assert (await client.get("/api/docs/doc-nope/audio/voices")).status_code == 404
