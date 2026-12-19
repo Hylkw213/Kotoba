@@ -632,7 +632,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final messenger = ScaffoldMessenger.of(context);
     final res = await FilePicker.pickFiles(
       type: FileType.custom,
-      allowedExtensions: const ['pdf', 'epub'],
+      allowedExtensions: const ['pdf', 'epub', 'mobi'],
     );
     var n = 0;
     for (final f in res) {
@@ -1192,7 +1192,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         title: 'No books yet',
                         message:
                             'Books you add to Kotoba on your computer show up '
-                            'here. You can also send a PDF or EPUB from this '
+                            'here. You can also send a PDF, EPUB or MOBI from this '
                             'phone.',
                         actionLabel: 'Send a book',
                         onAction: _pick,

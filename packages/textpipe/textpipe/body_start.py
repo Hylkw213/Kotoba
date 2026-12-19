@@ -46,6 +46,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from .ebook import is_ebook, open_book
 from .types import Block, Chapter, DocumentText
 
 _log = logging.getLogger(__name__)
@@ -327,10 +328,10 @@ class _EpubInfo:
         self._book = None
         try:
             from .epub import spine_content_items
-            from .epub_reader import open_epub, parse_html_document, resolve_href
+            from .epub_reader import parse_html_document, resolve_href
 
             self._parse = parse_html_document
-            self._book = open_epub(path)
+            self._book = open_book(path)
             self._items = spine_content_items(self._book)
             self.spine_paths = [it.path for it in self._items]
             index = {p: i for i, p in enumerate(self.spine_paths)}
@@ -655,7 +656,7 @@ def find_body_start(text: DocumentText, source_path: Path | None = None) -> Body
     epub: _EpubInfo | None = None
     if source_path is not None:
         p = Path(source_path)
-        if p.suffix.lower() == ".epub" and p.exists():
+        if is_ebook(p) and p.exists():
             epub = _EpubInfo(p)
     try:
         return _find(text, chaps, total_words, epub)

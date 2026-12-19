@@ -1017,6 +1017,8 @@ class KotobaApi {
     final lower = name.toLowerCase();
     final mime = lower.endsWith('.epub')
         ? 'application/epub+zip'
+        : lower.endsWith('.mobi')
+        ? 'application/x-mobipocket-ebook'
         : 'application/pdf';
     final boundary =
         '----kotoba${Random.secure().nextInt(1 << 32).toRadixString(16)}'

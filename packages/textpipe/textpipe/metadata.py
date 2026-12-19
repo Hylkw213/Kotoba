@@ -9,6 +9,7 @@ end: anything unreadable gives an empty result, never an exception.
   ``<meta name="calibre:series" content=...>`` / ``calibre:series_index``,
   or EPUB3 ``<meta property="belongs-to-collection" id="c1">`` refined by
   ``group-position`` (and ``collection-type`` = ``series`` when given).
+* MOBI: the EXTH author records (no series).
 * PDF: the info dictionary's ``/Author`` (no series).
 """
 
@@ -17,7 +18,8 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from .epub_reader import EpubBook, open_epub
+from .ebook import is_ebook, open_book
+from .epub_reader import EpubBook
 
 _log = logging.getLogger(__name__)
 
@@ -73,7 +75,7 @@ def epub_series(book: EpubBook) -> tuple[str | None, float | None]:
 
 def _read_epub(path: Path) -> dict:
     out = _empty()
-    with open_epub(path) as book:
+    with open_book(path) as book:
         out["authors"] = [v.strip() for v in book.metadata_values("creator") if v and v.strip()]
         out["series"], out["series_index"] = epub_series(book)
     return out
@@ -96,10 +98,10 @@ def _read_pdf(path: Path) -> dict:
 
 def read_metadata(path: str | Path) -> dict:
     """``{"authors": [...], "author": "A; B" | None, "series": str | None,
-    "series_index": float | None}`` for a PDF or EPUB at ``path``."""
+    "series_index": float | None}`` for a PDF, EPUB or MOBI at ``path``."""
     path = Path(path)
     try:
-        if path.suffix.lower() == ".epub":
+        if is_ebook(path):
             out = _read_epub(path)
         else:
             out = _read_pdf(path)

@@ -22,7 +22,7 @@ import {
  * tab for the inverse). There is no manual per-book import step anymore
  * (see the old `PROGRESS.md` in git history): saving a library folder path in Settings, and the
  * "Rescan folder" button here, both call `POST /api/library/sync`, which
- * pulls in every PDF/EPUB under the folder that isn't already a document.
+ * pulls in every PDF/EPUB/MOBI under the folder that isn't already a document.
  *
  * A folder can hold hundreds of books, so this keeps the old tab's
  * client-side title search (no server round trip -- filters the store's
@@ -144,7 +144,7 @@ export function LibraryTab({
     ? "No books match your search."
     : activeShelf
       ? "No books on this shelf."
-      : `No books found in ${libraryFolderPath} — add PDF/EPUB files there and Rescan.`;
+      : `No books found in ${libraryFolderPath} — add PDF, EPUB or MOBI files there and Rescan.`;
 
   const sortSelect = (
     <select

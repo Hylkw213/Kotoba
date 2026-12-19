@@ -2,7 +2,7 @@
 
 ```
 data/app.sqlite                      documents, chunk_audio, jobs, settings, library_ignored
-data/docs/<id>/source.pdf|.epub
+data/docs/<id>/source.pdf|.epub|.mobi
 data/docs/<id>/text.json             chapters, blocks, sentences
 data/docs/<id>/chunks.json           TTS-ready chunks + per-chunk text_hash
 data/docs/<id>/images/               deduplicated, size-capped

@@ -149,11 +149,19 @@ void main() {
   });
 
   test('L6: magic bytes', () {
-    expect(hasBookMagic('%PDF-1.7'.codeUnits, epub: false), isTrue);
-    expect(hasBookMagic([0x50, 0x4B, 0x03, 0x04, 0], epub: true), isTrue);
-    expect(hasBookMagic('%PDF-1.7'.codeUnits, epub: true), isFalse);
-    expect(hasBookMagic([0x50, 0x4B, 0x03, 0x04, 0], epub: false), isFalse);
-    expect(hasBookMagic([1, 2], epub: false), isFalse);
+    expect(hasBookMagic('%PDF-1.7'.codeUnits, BookFormat.pdf), isTrue);
+    expect(hasBookMagic([0x50, 0x4B, 0x03, 0x04, 0], BookFormat.epub), isTrue);
+    expect(hasBookMagic('%PDF-1.7'.codeUnits, BookFormat.epub), isFalse);
+    expect(hasBookMagic([0x50, 0x4B, 0x03, 0x04, 0], BookFormat.pdf), isFalse);
+    expect(hasBookMagic([1, 2], BookFormat.pdf), isFalse);
+    final mobi = [...List.filled(60, 0), ...'BOOKMOBI'.codeUnits];
+    expect(mobi.length, kBookMagicBytes);
+    expect(hasBookMagic(mobi, BookFormat.mobi), isTrue);
+    expect(hasBookMagic(mobi, BookFormat.pdf), isFalse);
+    expect(hasBookMagic(mobi.sublist(0, 64), BookFormat.mobi), isFalse);
+    expect(bookFormat('Book.MOBI'), BookFormat.mobi);
+    expect(bookFormat('Book', 'application/epub+zip'), BookFormat.epub);
+    expect(bookFormat('notes.txt'), isNull);
   });
 
   group('uploads', () {

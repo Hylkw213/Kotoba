@@ -47,12 +47,12 @@ from pathlib import Path
 from lxml import etree
 
 from . import images as _images
+from .ebook import open_book
 from .epub_reader import (
     MAX_XML_BYTES,
     EpubBook,
     ManifestItem,
     TocEntry,
-    open_epub,
     parse_html_document,
     resolve_href,
 )
@@ -916,10 +916,15 @@ def extract_epub(path: str | Path) -> RawDocument:
     and ``metadata`` carrying ``format="epub"`` plus ``title``/``authors``/
     ``language`` pulled from the OPF ``<dc:*>`` elements.
 
-    Raises ``ValueError`` (``epub_reader.EpubError``) for a file that
-    isn't a readable EPUB, or one that is DRM-protected.
+    Also reads a MOBI (``ebook.open_book``): its reader presents the book as
+    if it were an EPUB, and ``format`` stays ``"epub"`` as it describes this
+    tree's shape, not the file.
+
+    Raises ``ValueError`` (``epub_reader.EpubError``,
+    ``mobi_reader.MobiError``) for a file that isn't a readable book, or one
+    that is DRM-protected.
     """
-    with open_epub(path) as book:
+    with open_book(path) as book:
         _check_not_drm(book)
 
         spine_items = spine_content_items(book)

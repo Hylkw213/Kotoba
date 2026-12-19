@@ -1,7 +1,7 @@
 """`/api/docs` — upload, list, fetch, delete, settings/position, text/chunks.
 
 Extraction itself lives in `app/services/extraction.py`; this router just
-validates the upload, writes `source.pdf`/`source.epub` (see
+validates the upload, writes `source.pdf`/`.epub`/`.mobi` (see
 `extraction.source_path` for how call sites find it again), inserts the
 `documents` row, and kicks off extraction as a background task.
 """
@@ -43,11 +43,23 @@ def _now_iso() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 
+# Per format: where its magic bytes are, and what they say. A PDF starts with
+# "%PDF-", an EPUB (a zip) with "PK\x03\x04"; a MOBI is a Palm database whose
+# type and creator follow a 60-byte header.
+_UPLOAD_MAGIC = {"pdf": (0, b"%PDF-"), "epub": (0, b"PK\x03\x04"), "mobi": (60, b"BOOKMOBI")}
+_UPLOAD_CONTENT_TYPES = {
+    "application/pdf": "pdf",
+    "application/epub+zip": "epub",
+    "application/x-mobipocket-ebook": "mobi",
+}
+
+
 def _format_from_filename(filename: str) -> str:
     """Derived from the stored filename's extension rather than a DB column
     -- cheap, and the extension is exactly what decided which `source.<ext>`
     was written at upload time (see `upload_document`)."""
-    return "epub" if filename_name(filename).suffix.lower() == ".epub" else "pdf"
+    ext = filename_name(filename).suffix.lower().lstrip(".")
+    return ext if ext in _UPLOAD_MAGIC else "pdf"
 
 
 def _is_valid_epub(path: Path) -> bool:
@@ -174,16 +186,11 @@ async def upload_document(request: Request, file: UploadFile = File(...)) -> Doc
     filename = file.filename or "upload.pdf"
     suffix = filename_name(filename).suffix.lower()
     content_type = (file.content_type or "").lower()
-    if suffix == ".pdf":
-        ext = "pdf"
-    elif suffix == ".epub":
-        ext = "epub"
-    elif content_type == "application/epub+zip":
-        ext = "epub"
-    elif content_type == "application/pdf":
-        ext = "pdf"
-    else:
-        raise HTTPException(400, "only PDF and EPUB uploads are supported")
+    ext = suffix.lstrip(".")
+    if ext not in _UPLOAD_MAGIC:
+        ext = _UPLOAD_CONTENT_TYPES.get(content_type, "")
+    if not ext:
+        raise HTTPException(400, "only PDF, EPUB and MOBI uploads are supported")
 
     if suffix != f".{ext}":
         # The upload was accepted by content-type alone (no recognized
@@ -201,10 +208,9 @@ async def upload_document(request: Request, file: UploadFile = File(...)) -> Doc
 
     size = 0
     max_bytes = get_max_upload_bytes()
-    # Sniff the magic bytes before writing anything: a PDF starts with
-    # "%PDF-", an EPUB (a zip) with "PK\x03\x04". The first chunk can be
-    # shorter than the magic, so hold bytes back until there are enough.
-    magic = b"%PDF-" if ext == "pdf" else b"PK\x03\x04"
+    # Sniff the magic bytes before writing anything. The first chunk can be
+    # too short to hold them, so hold bytes back until there are enough.
+    magic_at, magic = _UPLOAD_MAGIC[ext]
     head = b""
     sniffed = False
     try:
@@ -218,9 +224,10 @@ async def upload_document(request: Request, file: UploadFile = File(...)) -> Doc
                     raise HTTPException(413, f"file too large (max {max_bytes // (1024 * 1024)} MB)")
                 if not sniffed:
                     head += chunk
-                    if len(head) < len(magic) and magic.startswith(head):
+                    found = head[magic_at : magic_at + len(magic)]
+                    if len(found) < len(magic) and magic.startswith(found):
                         continue  # still a possible prefix; keep accumulating
-                    if not head.startswith(magic):
+                    if found != magic:
                         raise HTTPException(415, f"not a valid {ext.upper()}")
                     sniffed = True
                     chunk, head = head, b""
@@ -443,7 +450,7 @@ async def _reextract_and_resume(
 @router.post("/{doc_id}/reextract", response_model=Document, status_code=202)
 async def reextract_document(doc_id: str, request: Request) -> Document:
     """Re-runs text extraction against a document's already-stored
-    `source.pdf`/`source.epub` -- for a doc whose chapters/blocks were
+    source file -- for a doc whose chapters/blocks were
     produced by an older, since-improved `textpipe` and can't otherwise be
     refreshed without delete + re-upload (losing settings/position/cached
     audio). `engine_id`/`voice_id`/`speed`/`skip_*` are untouched (this only

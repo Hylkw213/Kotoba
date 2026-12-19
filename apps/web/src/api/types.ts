@@ -4,7 +4,7 @@
  */
 
 export type DocumentStatus = "uploaded" | "extracting" | "ready" | "failed";
-export type DocumentFormat = "pdf" | "epub";
+export type DocumentFormat = "pdf" | "epub" | "mobi";
 
 export type AudioMode = "stream" | "save" | "full";
 
@@ -14,7 +14,7 @@ export interface Document {
   filename: string;
   /** Derived from `filename`'s extension (see `apps/api/app/routers/
    * documents.py::_format_from_filename`). `page_count` is pages for pdf,
-   * spine-document count ("sections") for epub -- see `Library.tsx`. */
+   * spine-document count ("sections") for epub/mobi -- see `Library.tsx`. */
   format: DocumentFormat;
   page_count: number | null;
   status: DocumentStatus;
@@ -507,7 +507,7 @@ export interface Settings {
    * the running governor immediately on `PUT /api/settings`, not just
    * persisted. Mirrors `apps/api/app/models.py::Settings.vram_reserve_mb`. */
   vram_reserve_mb: number;
-  /** Filesystem path to a folder of PDF/EPUB books auto-imported into the
+  /** Filesystem path to a folder of PDF/EPUB/MOBI books auto-imported into the
    * "Library" sidebar tab (recursively scanned, no database), or `null`
    * when not configured -- see `LibraryTab.tsx` and `SettingsDialog.tsx`'s
    * Library section. Must resolve under the api host's `$HOME` (bind-

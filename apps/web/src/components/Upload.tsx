@@ -11,7 +11,7 @@ export function uploadErrorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** Drag-drop + file-picker PDF/EPUB upload. Extraction progress itself is
+/** Drag-drop + file-picker PDF/EPUB/MOBI upload. Extraction progress itself is
  * shown by the Reader once the doc is open (via SSE) — this component only
  * handles the upload request and navigates to the new doc.
  */
@@ -29,8 +29,10 @@ export function Upload({ onUploaded }: { onUploaded: (docId: string) => void }) 
     const name = file.name.toLowerCase();
     const isPdf = name.endsWith(".pdf") || file.type === "application/pdf";
     const isEpub = name.endsWith(".epub") || file.type === "application/epub+zip";
-    if (!isPdf && !isEpub) {
-      setError("Only PDF and EPUB files are supported.");
+    // By name only: browsers don't know a type for .mobi.
+    const isMobi = name.endsWith(".mobi");
+    if (!isPdf && !isEpub && !isMobi) {
+      setError("Only PDF, EPUB and MOBI files are supported.");
       return;
     }
     setBusy(true);
@@ -64,13 +66,13 @@ export function Upload({ onUploaded }: { onUploaded: (docId: string) => void }) 
         "Uploading…"
       ) : (
         <>
-          Drop a PDF or EPUB here or{" "}
+          Drop a PDF, EPUB or MOBI here or{" "}
           <label htmlFor="upload-input">choose a file</label>
           <input
             id="upload-input"
             ref={inputRef}
             type="file"
-            accept="application/pdf,.pdf,application/epub+zip,.epub"
+            accept="application/pdf,.pdf,application/epub+zip,.epub,application/x-mobipocket-ebook,.mobi"
             onChange={(e) => void handleFile(e.target.files?.[0])}
           />
         </>

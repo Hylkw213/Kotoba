@@ -171,6 +171,13 @@ def test_scan_library_case_insensitive_extension_match(library_root):
     assert "Nonfiction/Report.PDF" in library_scan.scan_library(library_root)
 
 
+def test_scan_library_skips_mobi_next_to_its_epub(library_root):
+    (library_root / "Fiction" / "Foundation.mobi").write_bytes(b"")
+    (library_root / "Nonfiction" / "Only Here.mobi").write_bytes(b"")
+    ids = set(library_scan.scan_library(library_root))
+    assert ids == LIBRARY_BOOK_IDS | {"Nonfiction/Only Here.mobi"}
+
+
 def test_scan_library_sorted_case_insensitively(library_root):
     ids = library_scan.scan_library(library_root)
     assert ids == sorted(ids, key=str.lower)

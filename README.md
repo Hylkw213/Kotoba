@@ -43,7 +43,7 @@ everything runs on your own machine, on its GPU when it has an AMD one.
 
 ## Features
 
-- **PDF and EPUB** import, with text cleanup (headers, footers, footnotes,
+- **PDF, EPUB and MOBI** import, with text cleanup (headers, footers, footnotes,
   captions, tables, front matter) and chapter detection.
 - **OCR for scanned PDFs** (Tesseract).
 - **Read-along highlighting**: the current sentence is highlighted while it
@@ -53,8 +53,8 @@ everything runs on your own machine, on its GPU when it has an AMD one.
 - **Per-document skip toggles** for captions, footnotes, tables and front
   matter, plus built-in proper-name pronunciation fixes.
 - **Export** a whole book as M4B (with chapters) or MP3.
-- **Library folder**: point Kotoba at a folder of PDFs and EPUBs and it
-  imports them.
+- **Library folder**: point Kotoba at a folder of PDFs, EPUBs and MOBIs and
+  it imports them.
 - **Four voice models**: Kokoro by default; turn on Kitten TTS, Zonos 3
   or (with a graphics card) VoxCPM2 in Settings for more languages
   (Dutch and German among them) or more natural voices. When you prepare a
@@ -189,7 +189,7 @@ NVIDIA GPU. Expect rough edges.
 
 1. Open **Kotoba** (the AppImage, your app launcher, or the Start menu on
    Windows) and wait for the first-run setup.
-2. Drop a PDF or EPUB onto the window (or set a library folder in Settings).
+2. Drop a PDF, EPUB or MOBI onto the window (or set a library folder in Settings).
 3. When extraction finishes, open the book and press play. The first
    playback downloads the Kokoro voice model (about 0.3 GB) and loads it,
    which takes under a minute.
@@ -216,8 +216,8 @@ Start with [docs/development.md](docs/development.md).
 
 ## Your books
 
-Kotoba is for books you have the right to read: your own DRM-free PDFs and
-EPUBs, or public-domain texts. It does not remove DRM and cannot open
+Kotoba is for books you have the right to read: your own DRM-free PDFs,
+EPUBs and MOBIs, or public-domain texts. It does not remove DRM and cannot open
 DRM-protected files. The audio it makes stays on your machine (and your
 phone, if you pair one); sharing audiobooks made from copyrighted books
 may infringe their authors' and publishers' rights.

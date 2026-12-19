@@ -237,21 +237,21 @@ def get_manager() -> SyncManager:
         return _manager
 
 
-_SOURCE_EXTENSIONS = ("pdf", "epub")
+_SOURCE_EXTENSIONS = ("pdf", "epub", "mobi")
 
 
 def source_path(doc_dir: Path) -> Path:
-    """Returns the doc's stored source file -- `source.pdf` or
-    `source.epub`, whichever exists on disk -- so every call site that used
+    """Returns the doc's stored source file -- `source.pdf`,
+    `.epub` or `.mobi`, whichever exists on disk -- so every call site that used
     to hardcode `source.pdf` (upload, reextract, backfill, export) can
-    support both input formats without duplicating this lookup. Raises
-    `FileNotFoundError` if neither exists (a doc dir that was never fully
+    support every input format without duplicating this lookup. Raises
+    `FileNotFoundError` if none exists (a doc dir that was never fully
     written, or was deleted out from under a concurrent request)."""
     for ext in _SOURCE_EXTENSIONS:
         candidate = doc_dir / f"source.{ext}"
         if candidate.exists():
             return candidate
-    raise FileNotFoundError(f"no source.pdf or source.epub in {doc_dir}")
+    raise FileNotFoundError(f"no source.pdf, source.epub or source.mobi in {doc_dir}")
 
 
 def resolve_title(current_title: str, extracted_title: str, title_override: str | None = None) -> str:
@@ -402,7 +402,7 @@ def _generate_cover(source_file_path: Path, doc_dir: Path) -> str | None:
     suffix = source_file_path.suffix.lower()
     if suffix == ".pdf":
         result = _covers.extract_pdf_cover(source_file_path)
-    elif suffix == ".epub":
+    elif suffix in (".epub", ".mobi"):
         result = _covers.extract_epub_cover(source_file_path)
     else:
         result = None
@@ -600,8 +600,9 @@ async def _run_extraction_admitted(
         # "succeeded" in the sense that the PDF backend didn't raise, but there is
         # nothing to play; surface it as a failure rather than a `ready` doc
         # with 0 chunks (which used to hang the UI forever).
-        if source_file_path.suffix.lower() == ".epub":
-            error = "No readable text found in this EPUB (empty or unsupported content)"
+        ext = source_file_path.suffix.lower().lstrip(".")
+        if ext in ("epub", "mobi"):
+            error = f"No readable text found in this {ext.upper()} (empty or unsupported content)"
         else:
             error = (
                 "No readable text found in this PDF (blank or image-only pages "

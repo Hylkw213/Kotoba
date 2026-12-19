@@ -12,8 +12,8 @@ from .types import PipelineOptions
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="textpipe", description="PDF/EPUB -> clean text -> chunks")
-    p.add_argument("pdf", type=str, help="Path to the input PDF or EPUB")
+    p = argparse.ArgumentParser(prog="textpipe", description="PDF/EPUB/MOBI -> clean text -> chunks")
+    p.add_argument("pdf", type=str, help="Path to the input PDF, EPUB or MOBI")
     p.add_argument("--out", type=str, required=True, help="Output directory for text.json/chunks.json/extract.log")
     p.add_argument("--skip-captions", action="store_true")
     p.add_argument("--skip-footnotes", action="store_true")

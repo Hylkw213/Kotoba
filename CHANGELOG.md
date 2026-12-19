@@ -5,6 +5,11 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **MOBI books**: `.mobi` files can be added like PDFs and EPUBs, from the
+  computer, the library folder or the phone, with their chapters, cover,
+  author and pictures. Books with copy protection (DRM) can't be opened. In
+  the library folder, a MOBI next to an EPUB of the same name is skipped, so a
+  Calibre folder doesn't give you the book twice. (#55)
 - **The phone's Library does what the computer's does**: each book has a
   "⋯" menu with Mark as finished (handy when the last part of a book is
   credits or an index), Prepare, Prepare next and Remove from queue, Add to
