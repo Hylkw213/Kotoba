@@ -2,13 +2,14 @@
 process, persists `text.json`/`chunks.json`/`extract.log`, and updates the
 `jobs`/`documents` rows + SSE events as it goes.
 
-Process pool: a single module-level `ProcessPoolExecutor(max_workers=4)`,
-created in the app lifespan (`app/main.py`) so it's shared across requests
-and shut down cleanly on exit. The `Manager()` below is created lazily, on
-the first extraction (`get_manager`): starting it spawns a whole server
-process, which every app start -- and so every api test using the `client`
-fixture -- used to pay even when nothing was ever extracted. The pool's own
-workers are already lazy. Both the pool and the `Manager()` are
+Process pool: one module-level `ProcessPoolExecutor`, shared across
+requests. It is made on first use and shut down again after `POOL_IDLE_S`
+without work, because every worker keeps the sentence-splitting model
+loaded (about 1 GB each); see `_in_use`. How many workers it gets depends
+on the cores and free memory at that moment (`_choose_workers`). The
+`Manager()` below follows the same rule: made on the first extraction
+(`get_manager`; starting it spawns a whole server process), closed with the
+pool. Both are
 built with an explicit `multiprocessing.get_context("spawn")` instead of
 the platform default (`"fork"` on Linux) -- this process is long-lived and
 multi-threaded (asyncio's default executor, the progress-drain thread,
@@ -99,6 +100,7 @@ documents whose directory predates this feature.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import multiprocessing
@@ -107,6 +109,7 @@ import re
 import shutil
 import time
 import uuid
+from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 import threading
@@ -116,12 +119,18 @@ from typing import Any
 
 import aiosqlite
 
-from app.services import audio_rematch, audio_store, bookmarks, chunk_store, doc_language, pronunciation, reading_progress
+from app.services import audio_rematch, audio_store, bookmarks, chunk_store, doc_language, host_load, pronunciation, reading_progress
 from app.services.events import GLOBAL_TOPIC, EventBus
 
 _log = logging.getLogger(__name__)
 
 MAX_WORKERS = 4
+# One worker with the sentence-splitting model loaded and a book in it
+# (900 MB idle, 1.2 GB measured while extracting).
+WORKER_MEMORY_BYTES = 1_200_000_000
+# How long the workers stay after the last import. Long enough that books
+# added one after another don't each wait for the model to load again.
+POOL_IDLE_S = 180.0
 
 # Throttle for `on_progress` below: `blocks` (sentence-splitting) ticks once
 # per paragraph -- a 1,600-paragraph book would otherwise publish 1,600 SSE
@@ -138,35 +147,48 @@ _manager: SyncManager | None = None
 # Guards the lazy `Manager()` start in `get_manager`, which runs in executor
 # threads -- two extractions starting at once must not start two Managers.
 _manager_lock = threading.Lock()
-# Admission gate for `run_extraction`: only MAX_WORKERS extractions are
-# "in flight" (job row, `extracting` status, Manager queue, drain thread)
+# Admission gate for `run_extraction`: only as many extractions as
+# there are workers are "in flight" (job row, `extracting` status, Manager queue, drain thread)
 # at once; the rest wait here still marked `uploaded` (the UI shows that as
 # "queued"). Without it a 60-book library sync started 60 extractions at
 # once, and each one parked a `_drain_progress` thread in the *default*
 # asyncio executor (20 threads on a 16-core box) for as long as it sat
 # behind the 4-worker process pool -- exhausting that executor and
 # stalling every other `run_in_executor(None, ...)` in the api, the
-# library sync's own file copies included. Created in `init_pool` (inside
-# the app's loop) rather than at import time, see `_sync_lock` in
-# services/library_sync.py for the same reasoning.
+# library sync's own file copies included. Made together with the pool,
+# whose size it has.
 _slots: asyncio.Semaphore | None = None
+_workers = MAX_WORKERS  # the current pool's size
+
+
+class _Usage:
+    """Who is using the pool, from `init_pool` to `shutdown_pool`."""
+
+    def __init__(self) -> None:
+        self.users = 0
+        self.timer: asyncio.TimerHandle | None = None
+
+    def cancel_timer(self) -> None:
+        if self.timer is not None:
+            self.timer.cancel()
+            self.timer = None
+
+
+_usage: _Usage | None = None
 
 
 def init_pool() -> None:
-    global _pool, _slots
-    # MAX_WORKERS processes each run textpipe's ONNX sentence splitter;
-    # give each its share of the cores instead of all of them (see
-    # TEXTPIPE_ONNX_THREADS in textpipe/sentences.py: 1.8x throughput).
-    # Spawned workers inherit the environment.
-    os.environ.setdefault("TEXTPIPE_ONNX_THREADS", str(max(1, (os.cpu_count() or 1) // MAX_WORKERS)))
-    ctx = multiprocessing.get_context("spawn")
-    if _pool is None:
-        _pool = ProcessPoolExecutor(max_workers=MAX_WORKERS, mp_context=ctx)
-    _slots = asyncio.Semaphore(MAX_WORKERS)
+    """Allows extractions; the pool itself is made by the first one."""
+    global _usage
+    if _usage is None:
+        _usage = _Usage()
 
 
 def shutdown_pool() -> None:
-    global _pool, _manager, _slots
+    global _pool, _manager, _slots, _usage
+    if _usage is not None:
+        _usage.cancel_timer()
+        _usage = None
     if _pool is not None:
         _pool.shutdown(wait=False, cancel_futures=True)
         _pool = None
@@ -176,16 +198,92 @@ def shutdown_pool() -> None:
     _slots = None
 
 
-def get_slots() -> asyncio.Semaphore:
-    if _slots is None:
+def _choose_workers() -> int:
+    """One worker per core up to MAX_WORKERS, as long as they fit in half of
+    the memory that is free now; at least one."""
+    workers = min(MAX_WORKERS, os.cpu_count() or 1)
+    free = host_load.available_memory()
+    if free is not None:
+        workers = min(workers, free // 2 // WORKER_MEMORY_BYTES)
+    return max(1, workers)
+
+
+def _new_pool() -> ProcessPoolExecutor:
+    global _own_threads
+    # Every worker runs textpipe's ONNX sentence splitter; give each its
+    # share of the cores instead of all of them (see TEXTPIPE_ONNX_THREADS
+    # in textpipe/sentences.py: 1.8x throughput). Spawned workers inherit
+    # the environment. A value set from outside wins.
+    if os.environ.get("TEXTPIPE_ONNX_THREADS") in (None, _own_threads):
+        _own_threads = str(max(1, (os.cpu_count() or 1) // _workers))
+        os.environ["TEXTPIPE_ONNX_THREADS"] = _own_threads
+    return ProcessPoolExecutor(max_workers=_workers, mp_context=multiprocessing.get_context("spawn"))
+
+
+_own_threads: str | None = None  # the value `_new_pool` set itself
+
+
+def _ensure_pool() -> None:
+    global _pool, _slots, _workers
+    if _usage is None:
         raise RuntimeError("extraction process pool not initialized")
+    if _pool is None:
+        _workers = _choose_workers()
+        _pool = _new_pool()
+    if _slots is None:
+        _slots = asyncio.Semaphore(_workers)
+
+
+def get_slots() -> asyncio.Semaphore:
+    _ensure_pool()
+    assert _slots is not None
     return _slots
 
 
 def get_pool() -> ProcessPoolExecutor:
-    if _pool is None:
-        raise RuntimeError("extraction process pool not initialized")
+    _ensure_pool()
+    assert _pool is not None
     return _pool
+
+
+@contextlib.contextmanager
+def _in_use() -> Iterator[None]:
+    """Keeps the pool while work is running or waiting for it. When the last
+    user leaves, the idle countdown starts; the next one stops it. Event
+    loop only, like everything that touches `_pool`."""
+    usage = _usage
+    if usage is None:
+        raise RuntimeError("extraction process pool not initialized")
+    usage.cancel_timer()
+    usage.users += 1
+    try:
+        yield
+    finally:
+        usage.users -= 1
+        if usage.users == 0 and usage is _usage:
+            usage.timer = asyncio.get_running_loop().call_later(POOL_IDLE_S, _retire_pool, usage)
+
+
+def _retire_pool(usage: _Usage) -> None:
+    """Ends the idle workers and the Manager. The module forgets them first,
+    with no `await` in between, so an import arriving while they close
+    simply starts new ones."""
+    global _pool, _slots, _manager
+    if usage is not _usage or usage.users:
+        return
+    usage.timer = None
+    pool, _pool, _slots = _pool, None, None
+    if pool is not None:
+        pool.shutdown(wait=False)
+    # Only busy if a cancelled extraction is still starting a Manager; then
+    # that one stays until the next time.
+    if _manager_lock.acquire(blocking=False):
+        try:
+            manager, _manager = _manager, None
+        finally:
+            _manager_lock.release()
+        if manager is not None:  # waits for its process: not on the loop
+            asyncio.get_running_loop().run_in_executor(None, manager.shutdown)
 
 
 def _replace_broken_pool(broken: ProcessPoolExecutor) -> None:
@@ -200,7 +298,7 @@ def _replace_broken_pool(broken: ProcessPoolExecutor) -> None:
         return
     _log.warning("an extraction worker process died; starting a new process pool")
     broken.shutdown(wait=False, cancel_futures=True)
-    _pool = ProcessPoolExecutor(max_workers=MAX_WORKERS, mp_context=multiprocessing.get_context("spawn"))
+    _pool = _new_pool()
 
 
 async def run_in_pool(fn: Any, *args: Any) -> Any:
@@ -208,6 +306,11 @@ async def run_in_pool(fn: Any, *args: Any) -> Any:
     breaks while running it) broken, replace it and try once more. The
     second `BrokenProcessPool` propagates: then `fn` itself very likely
     killed its worker."""
+    with _in_use():
+        return await _run_in_pool(fn, *args)
+
+
+async def _run_in_pool(fn: Any, *args: Any) -> Any:
     loop = asyncio.get_running_loop()
     pool = get_pool()
     try:
@@ -227,7 +330,7 @@ def get_manager() -> SyncManager:
     died). Blocks while the Manager process spawns, so call it from an
     executor thread, not the loop."""
     global _manager
-    if _pool is None:
+    if _usage is None:
         raise RuntimeError("extraction process pool not initialized")
     with _manager_lock:
         process = getattr(_manager, "_process", None)
@@ -500,18 +603,19 @@ async def run_extraction(
     publishes `extract.progress` / `extract.done` / `extract.failed` on the
     doc's SSE topic as it goes.
 
-    Waits for one of the MAX_WORKERS admission slots first (see `_slots`);
+    Waits for one of the admission slots first (see `_slots`);
     the doc stays `uploaded` ("queued" in the UI) until then.
 
     `engines` (the app's `EngineManager`), when given, lets a document's
     first extraction switch it to a voice in its language (see
     `doc_language.auto_pick_voice`); re-extraction leaves it out.
     """
-    async with get_slots():
-        await _run_extraction_admitted(
-            db=db, bus=bus, doc_id=doc_id, doc_dir=doc_dir,
-            source_file_path=source_file_path, opts_dict=opts_dict, engines=engines,
-        )
+    with _in_use():  # the books waiting for a slot count too
+        async with get_slots():
+            await _run_extraction_admitted(
+                db=db, bus=bus, doc_id=doc_id, doc_dir=doc_dir,
+                source_file_path=source_file_path, opts_dict=opts_dict, engines=engines,
+            )
 
 
 async def _run_extraction_admitted(
