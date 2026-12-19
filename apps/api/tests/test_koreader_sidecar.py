@@ -224,12 +224,14 @@ def _extract_into(doc_dir: Path, epub_bytes: bytes) -> tuple[dict, list]:
     from textpipe import pipeline
     from textpipe.types import PipelineOptions
 
-    from app.services.extraction import _write_outputs_atomically
+    from app.services import audio_rematch
+    from app.services.extraction import _write_new_outputs
 
     doc_dir.mkdir(parents=True, exist_ok=True)
     (doc_dir / "source.epub").write_bytes(epub_bytes)
     doc, chunks = pipeline.run(doc_dir / "source.epub", PipelineOptions())
-    _write_outputs_atomically(doc, chunks, doc_dir)
+    _write_new_outputs(doc, chunks, doc_dir)
+    audio_rematch.install(doc_dir)
     return json.loads((doc_dir / "text.json").read_text()), json.loads((doc_dir / "chunks.json").read_text())
 
 

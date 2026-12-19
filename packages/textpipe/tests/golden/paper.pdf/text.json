@@ -75,7 +75,7 @@
       "kind": "text",
       "page": 0,
       "skippable": false,
-      "text": "Abstract—Effective diabetes management is crucial for maintaining health in diabetic patients. Large Language Models (LLMs) have opened new avenues for diabetes management, facilitating their efficacy. However, current LLM-based approaches are limited by their dependence on general sources and lack of integration with domain-specific knowledge, leading to inaccurate responses. In this paper, we propose a knowledge-infused LLMpowered conversational health agent (CHA) for diabetic patients. We customize and leverage the open-source openCHA framework, enhancing our CHA with external knowledge and analytical capabilities. This integration involves two key components: 1) incorporating the American Diabetes Association dietary guidelines and the Nutritionix information and 2) deploying analytical tools that enable nutritional intake calculation and comparison with the guidelines. We compare the proposed CHA with GPT4. Our evaluation includes 100 diabetes-related questions on daily meal choices and assessing the potential risks associated with the suggested diet. Our findings show that the proposed agent demonstrates superior performance in generating responses to manage essential nutrients.",
+      "text": "Abstract—Effective diabetes management is crucial for maintaining health in diabetic patients. Large Language Models (LLMs) have opened new avenues for diabetes management, facilitating their efficacy. However, current LLM-based approaches are limited by their dependence on general sources and lack of integration with domain-specific knowledge, leading to inaccurate responses. In this paper, we propose a knowledge-infused LLM-powered conversational health agent (CHA) for diabetic patients. We customize and leverage the open-source openCHA framework, enhancing our CHA with external knowledge and analytical capabilities. This integration involves two key components: 1) incorporating the American Diabetes Association dietary guidelines and the Nutritionix information and 2) deploying analytical tools that enable nutritional intake calculation and comparison with the guidelines. We compare the proposed CHA with GPT4. Our evaluation includes 100 diabetes-related questions on daily meal choices and assessing the potential risks associated with the suggested diet. Our findings show that the proposed agent demonstrates superior performance in generating responses to manage essential nutrients.",
       "n_sentences": 9
     },
     {
@@ -99,7 +99,7 @@
       "kind": "text",
       "page": 0,
       "skippable": false,
-      "text": "Effective diabetes management plays a pivotal role in maintaining optimal health in individuals diagnosed with diabetes. Given the widespread prevalence of diabetes and its significant impact on both global healthcare infrastructures and personal health outcomes, the availability and utilization of robust management strategies are essential –. Such services require holistic approaches integrating a healthy lifestyle, nutritious diet, and physical activity assessment . Particularly, a critical aspect is dietary regulation, which plays a direct role in controlling blood glucose levels and influencing the pro-gression of the disease , . The recent surge in advanced technologies, particularly in Large Language Models (LLMs), has substantially enhanced the accessibility and efficacy of diabetes management as transformative educational and assistive tools, enabling patients to acquire comprehensive knowledge and bridge the gap in diabetes self-management –.",
+      "text": "Effective diabetes management plays a pivotal role in maintaining optimal health in individuals diagnosed with diabetes. Given the widespread prevalence of diabetes and its significant impact on both global healthcare infrastructures and personal health outcomes, the availability and utilization of robust management strategies are essential –. Such services require holistic approaches integrating a healthy lifestyle, nutritious diet, and physical activity assessment . Particularly, a critical aspect is dietary regulation, which plays a direct role in controlling blood glucose levels and influencing the progression of the disease , . The recent surge in advanced technologies, particularly in Large Language Models (LLMs), has substantially enhanced the accessibility and efficacy of diabetes management as transformative educational and assistive tools, enabling patients to acquire comprehensive knowledge and bridge the gap in diabetes self-management –.",
       "n_sentences": 5
     },
     {
@@ -203,7 +203,7 @@
       "kind": "text",
       "page": 1,
       "skippable": false,
-      "text": "The Orchestrator serves as the core component of the CHA and is responsible for problem-solving, planning, executing actions, and generating appropriate responses based on user queries. It operates on the principles of the Perceptual Cycle Model and involves perceiving, transforming, and analyzing the world (i.e., input query and metadata). It interacts with external sources, acquires information, performs data integration, and extracts insights. The Orchestrator comprises four major components: 1) Task Planner: to perform decisionmaking and planning, 2) Task Executor: to enable actuation and data conversion, 3) Data Pipe: to act as a repository for acquired metadata and intermediate data, 4) and Response Generator: to refine information and delivers conclusive re-sponses. For the Orchestrator setup, we use the OpenAI’s",
+      "text": "The Orchestrator serves as the core component of the CHA and is responsible for problem-solving, planning, executing actions, and generating appropriate responses based on user queries. It operates on the principles of the Perceptual Cycle Model and involves perceiving, transforming, and analyzing the world (i.e., input query and metadata). It interacts with external sources, acquires information, performs data integration, and extracts insights. The Orchestrator comprises four major components: 1) Task Planner: to perform decision-making and planning, 2) Task Executor: to enable actuation and data conversion, 3) Data Pipe: to act as a repository for acquired metadata and intermediate data, 4) and Response Generator: to refine information and delivers conclusive responses. For the Orchestrator setup, we use the OpenAI’s",
       "n_sentences": 7
     },
     {
@@ -491,7 +491,7 @@
       "kind": "list-item",
       "page": 3,
       "skippable": false,
-      "text": "M. Abbasian et al., “Conversational health agents: A personalized llmpowered agent framework,” arXiv preprint arXiv:2310.02374, 2023.",
+      "text": "M. Abbasian et al., “Conversational health agents: A personalized llm-powered agent framework,” arXiv preprint arXiv:2310.02374, 2023.",
       "n_sentences": 1
     },
     {

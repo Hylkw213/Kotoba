@@ -469,11 +469,11 @@ async def test_reextract_clears_position_that_no_longer_resolves(client):
 
 async def test_reextract_moves_the_position_with_its_sentence(client, data_dir):
     """The stored text is made to look like an older extraction with one
-    block fewer/more in front; the position, saved on that text, must name
-    the same sentence afterwards (#107)."""
+    block fewer in front; the position, saved on that text, must name the
+    same sentence afterwards (#107)."""
     import json
 
-    from app.services import chunk_store
+    from app.services import audio_store, chunk_store
 
     doc_id, _ = await _upload_and_configure(client)
     doc_dir = data_dir / "docs" / doc_id
@@ -492,11 +492,18 @@ async def test_reextract_moves_the_position_with_its_sentence(client, data_dir):
     for c in chunks:
         c["block_id"] = rename[c["block_id"]]
         c["sentence_ids"] = [f"{c['block_id']}:{sid.split(':')[1]}" for sid in c["sentence_ids"]]
+    for i, c in enumerate(chunks):  # chunk ids count on through the book
+        c["id"] = f"chunk-{i:05d}"
     (doc_dir / "text.json").write_text(json.dumps(text))
     (doc_dir / "chunks.json").write_text(json.dumps(chunks))
     chunk_store.invalidate_dir(doc_dir)
     saved = text["blocks"][2]["sentences"][0]["id"]
     assert saved != target
+    audio = audio_store.chunk_audio_dir(doc_id, "kokoro", "af_heart", 1.0)
+    audio.mkdir(parents=True)
+    for c in chunks:
+        (audio / f"{c['id']}.opus").write_text(c["text_hash"])
+        (audio / f"{c['id']}.json").write_text(json.dumps({"chunk_id": c["id"], "text_hash": c["text_hash"]}))
 
     r = await client.put(
         f"/api/docs/{doc_id}/position", json={"position_sentence_id": saved, "position_offset_s": 2.5}
@@ -509,6 +516,16 @@ async def test_reextract_moves_the_position_with_its_sentence(client, data_dir):
     assert doc["position_sentence_id"] == target
     assert doc["position_offset_s"] == 2.5
     assert doc["reading_progress"] >= progress > 0
+
+    # The audio moved along too (#98): only the block that is new has none.
+    new_chunks = (await client.get(f"/api/docs/{doc_id}/chunks")).json()["chunks"]
+    hashes = {c["text_hash"] for c in chunks}
+    for c in new_chunks:
+        ready = audio_store.status(c, doc_id, "kokoro", "af_heart", 1.0) == "ready"
+        assert ready == (c["text_hash"] in hashes)
+        if ready:
+            assert (audio / f"{c['id']}.opus").read_text() == c["text_hash"]
+    assert len(new_chunks) > len(chunks) > 1
 
 
 async def test_reextract_while_already_extracting_returns_409(client):

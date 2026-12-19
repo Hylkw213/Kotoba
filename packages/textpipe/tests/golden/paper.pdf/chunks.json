@@ -19,7 +19,7 @@
     "chapter_id": "ch-front",
     "block_id": "b2",
     "text": "{abbasiam, zhongqy4, ekhatibi, pengfz5, nnagesh1, azimii, rcjain, a.rahmani}@uci.edu",
-    "normalized_text": "{abbasiam, zhongqyfour, ekhatibi, pengfzfive, nnageshone, azimii, rcjain, a.rahmani}@uci.edu",
+    "normalized_text": "{abbasiam, zhongqy four, ekhatibi, pengfz five, nnagesh one, azimii, rcjain, a.rahmani}@uci.edu",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -34,8 +34,8 @@
   {
     "chapter_id": "ch-front",
     "block_id": "b3",
-    "text": "However, current LLM-based approaches are limited by their dependence on general sources and lack of integration with domain-specific knowledge, leading to inaccurate responses. In this paper, we propose a knowledge-infused LLMpowered conversational health agent (CHA) for diabetic patients.",
-    "normalized_text": "However, current LLM-based approaches are limited by their dependence on general sources and lack of integration with domain-specific knowledge, leading to inaccurate responses. In this paper, we propose a knowledge-infused LLMpowered conversational health agent (CHA) for diabetic patients.",
+    "text": "However, current LLM-based approaches are limited by their dependence on general sources and lack of integration with domain-specific knowledge, leading to inaccurate responses. In this paper, we propose a knowledge-infused LLM-powered conversational health agent (CHA) for diabetic patients.",
+    "normalized_text": "However, current LLM-based approaches are limited by their dependence on general sources and lack of integration with domain-specific knowledge, leading to inaccurate responses. In this paper, we propose a knowledge-infused LLM-powered conversational health agent (CHA) for diabetic patients.",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -59,7 +59,7 @@
     "chapter_id": "ch-front",
     "block_id": "b3",
     "text": "We compare the proposed CHA with GPT4. Our evaluation includes 100 diabetes-related questions on daily meal choices and assessing the potential risks associated with the suggested diet.",
-    "normalized_text": "We compare the proposed CHA with GPTfour. Our evaluation includes one hundred diabetes-related questions on daily meal choices and assessing the potential risks associated with the suggested diet.",
+    "normalized_text": "We compare the proposed CHA with GPT four. Our evaluation includes one hundred diabetes-related questions on daily meal choices and assessing the potential risks associated with the suggested diet.",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -106,8 +106,8 @@
   {
     "chapter_id": "ch-0",
     "block_id": "b6",
-    "text": "Such services require holistic approaches integrating a healthy lifestyle, nutritious diet, and physical activity assessment . Particularly, a critical aspect is dietary regulation, which plays a direct role in controlling blood glucose levels and influencing the pro-gression of the disease , .",
-    "normalized_text": "Such services require holistic approaches integrating a healthy lifestyle, nutritious diet, and physical activity assessment . Particularly, a critical aspect is dietary regulation, which plays a direct role in controlling blood glucose levels and influencing the pro-gression of the disease , .",
+    "text": "Such services require holistic approaches integrating a healthy lifestyle, nutritious diet, and physical activity assessment . Particularly, a critical aspect is dietary regulation, which plays a direct role in controlling blood glucose levels and influencing the progression of the disease , .",
+    "normalized_text": "Such services require holistic approaches integrating a healthy lifestyle, nutritious diet, and physical activity assessment . Particularly, a critical aspect is dietary regulation, which plays a direct role in controlling blood glucose levels and influencing the progression of the disease , .",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -283,7 +283,7 @@
     "chapter_id": "ch-0",
     "block_id": "b15",
     "text": "We also incorporate an analysis tool to precisely calculate the total daily nutritional intake and compare it against the guidelines. We evaluate the proposed approach with real-world diabetes-related questions focusing on daily meals in comparison to GPT4.",
-    "normalized_text": "We also incorporate an analysis tool to precisely calculate the total daily nutritional intake and compare it against the guidelines. We evaluate the proposed approach with real-world diabetes-related questions focusing on daily meals in comparison to GPTfour.",
+    "normalized_text": "We also incorporate an analysis tool to precisely calculate the total daily nutritional intake and compare it against the guidelines. We evaluate the proposed approach with real-world diabetes-related questions focusing on daily meals in comparison to GPT four.",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -346,16 +346,16 @@
   {
     "chapter_id": "ch-1",
     "block_id": "b19",
-    "text": "The Orchestrator comprises four major components: 1) Task Planner: to perform decisionmaking and planning, 2) Task Executor: to enable actuation and data conversion, 3) Data Pipe: to act as a repository for acquired metadata and intermediate data, 4) and Response Generator:",
-    "normalized_text": "The Orchestrator comprises four major components: one) Task Planner: to perform decisionmaking and planning, two) Task Executor: to enable actuation and data conversion, three) Data Pipe: to act as a repository for acquired metadata and intermediate data, four) and Response Generator:",
+    "text": "The Orchestrator comprises four major components: 1) Task Planner: to perform decision-making and planning, 2) Task Executor: to enable actuation and data conversion, 3) Data Pipe: to act as a repository for acquired metadata and intermediate data, 4) and Response Generator:",
+    "normalized_text": "The Orchestrator comprises four major components: one) Task Planner: to perform decision-making and planning, two) Task Executor: to enable actuation and data conversion, three) Data Pipe: to act as a repository for acquired metadata and intermediate data, four) and Response Generator:",
     "gap_before_ms": 0,
     "is_heading": false
   },
   {
     "chapter_id": "ch-1",
     "block_id": "b19",
-    "text": "to refine information and delivers conclusive re-sponses. For the Orchestrator setup, we use the OpenAI’s",
-    "normalized_text": "to refine information and delivers conclusive re-sponses. For the Orchestrator setup, we use the OpenAI’s",
+    "text": "to refine information and delivers conclusive responses. For the Orchestrator setup, we use the OpenAI’s",
+    "normalized_text": "to refine information and delivers conclusive responses. For the Orchestrator setup, we use the OpenAI’s",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -443,7 +443,7 @@
     "chapter_id": "ch-1",
     "block_id": "b27",
     "text": "Fig. 3. A sample question and responses from the proposed CHA and GPT4. The green text indicates matching the identified risk with the ground truth, the red text indicates mismatching.",
-    "normalized_text": "Fig. three. A sample question and responses from the proposed CHA and GPTfour. The green text indicates matching the identified risk with the ground truth, the red text indicates mismatching.",
+    "normalized_text": "Fig. three. A sample question and responses from the proposed CHA and GPT four. The green text indicates matching the identified risk with the ground truth, the red text indicates mismatching.",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -531,7 +531,7 @@
     "chapter_id": "ch-2",
     "block_id": "b32",
     "text": "comprehensive food knowledge and analytical capabilities, with the OpenAI’s GPT4 model .",
-    "normalized_text": "comprehensive food knowledge and analytical capabilities, with the OpenAI’s GPTfour model .",
+    "normalized_text": "comprehensive food knowledge and analytical capabilities, with the OpenAI’s GPT four model .",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -563,7 +563,7 @@
     "chapter_id": "ch-2",
     "block_id": "b35",
     "text": "These questions are posed to both our CHA and GPT4",
-    "normalized_text": "These questions are posed to both our CHA and GPTfour",
+    "normalized_text": "These questions are posed to both our CHA and GPT four",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -571,7 +571,7 @@
     "chapter_id": "ch-2",
     "block_id": "b36",
     "text": "in order to compare their responses with the ground truth. Figure 3 provides an illustrative instance of a question and responses from the proposed CHA and GPT4.",
-    "normalized_text": "in order to compare their responses with the ground truth. Figure three provides an illustrative instance of a question and responses from the proposed CHA and GPTfour.",
+    "normalized_text": "in order to compare their responses with the ground truth. Figure three provides an illustrative instance of a question and responses from the proposed CHA and GPT four.",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -603,7 +603,7 @@
     "chapter_id": "ch-2",
     "block_id": "b37",
     "text": "For GPT4, we formulate a customized prompt to instruct GPT4 to estimate the nutritional information of the mentioned foods and assess their alignment with recommended guidelines and rules.",
-    "normalized_text": "For GPTfour, we formulate a customized prompt to instruct GPTfour to estimate the nutritional information of the mentioned foods and assess their alignment with recommended guidelines and rules.",
+    "normalized_text": "For GPT four, we formulate a customized prompt to instruct GPT four to estimate the nutritional information of the mentioned foods and assess their alignment with recommended guidelines and rules.",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -611,7 +611,7 @@
     "chapter_id": "ch-2",
     "block_id": "b38",
     "text": "Table II indicates the responses to the 100 questions of both GPT4 and the proposed CHA. Our CHA outperforms GPT4 across all seven nutrients.",
-    "normalized_text": "Table Two indicates the responses to the one hundred questions of both GPTfour and the proposed CHA. Our CHA outperforms GPTfour across all seven nutrients.",
+    "normalized_text": "Table Two indicates the responses to the one hundred questions of both GPT four and the proposed CHA. Our CHA outperforms GPT four across all seven nutrients.",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -723,7 +723,7 @@
     "chapter_id": "ch-5",
     "block_id": "b43",
     "text": "Moreover, we developed a food risk assessment tool based on the American Diabetes Association dietary guidelines. We evaluated the effectiveness of our proposed CHA, in comparison to GPT4, in food-related risks for individuals with diabetes.",
-    "normalized_text": "Moreover, we developed a food risk assessment tool based on the American Diabetes Association dietary guidelines. We evaluated the effectiveness of our proposed CHA, in comparison to GPTfour, in food-related risks for individuals with diabetes.",
+    "normalized_text": "Moreover, we developed a food risk assessment tool based on the American Diabetes Association dietary guidelines. We evaluated the effectiveness of our proposed CHA, in comparison to GPT four, in food-related risks for individuals with diabetes.",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -731,7 +731,7 @@
     "chapter_id": "ch-5",
     "block_id": "b43",
     "text": "Our findings showed that the proposed CHA outperforms the generalpurpose GPT4 in responding to 100 diabetes-related queries regarding daily meal choices.",
-    "normalized_text": "Our findings showed that the proposed CHA outperforms the generalpurpose GPTfour in responding to one hundred diabetes-related queries regarding daily meal choices.",
+    "normalized_text": "Our findings showed that the proposed CHA outperforms the generalpurpose GPT four in responding to one hundred diabetes-related queries regarding daily meal choices.",
     "gap_before_ms": 0,
     "is_heading": false
   },
@@ -803,7 +803,7 @@
     "chapter_id": "ch-5",
     "block_id": "b50",
     "text": "G. G. R. Sng et al., “Potential and pitfalls of chatgpt and naturallanguage artificial intelligence models for diabetes education,” Diabetes Care, vol. 46, no. 5, pp. e103–e105, 2023.",
-    "normalized_text": "G. G. R. Sng et al., “Potential and pitfalls of chatgpt and naturallanguage artificial intelligence models for diabetes education,” Diabetes Care, vol. forty-six, no. five, pp. eone hundred and three, eone hundred and five, twenty twenty-three.",
+    "normalized_text": "G. G. R. Sng et al., “Potential and pitfalls of chatgpt and naturallanguage artificial intelligence models for diabetes education,” Diabetes Care, vol. forty-six, no. five, pp. e one hundred and three, e one hundred and five, twenty twenty-three.",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -819,7 +819,7 @@
     "chapter_id": "ch-5",
     "block_id": "b52",
     "text": "H. Sun et al., “An ai dietitian for type 2 diabetes mellitus management based on large language and image recognition models: Preclinical concept validation study,” Journal of Medical Internet Research, vol. 25, p. e51300, 2023.",
-    "normalized_text": "H. Sun et al., “An ai dietitian for type two diabetes mellitus management based on large language and image recognition models: Preclinical concept validation study,” Journal of Medical Internet Research, vol. twenty-five, p. efifty-one thousand, three hundred, twenty twenty-three.",
+    "normalized_text": "H. Sun et al., “An ai dietitian for type two diabetes mellitus management based on large language and image recognition models: Preclinical concept validation study,” Journal of Medical Internet Research, vol. twenty-five, p. e five one three zero zero, twenty twenty-three.",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -842,8 +842,8 @@
   {
     "chapter_id": "ch-5",
     "block_id": "b55",
-    "text": "M. Abbasian et al., “Conversational health agents: A personalized llmpowered agent framework,” arXiv preprint arXiv:2310.02374, 2023.",
-    "normalized_text": "M. Abbasian et al., “Conversational health agents: A personalized llmpowered agent framework,” arXiv preprint arXiv:two thousand, three hundred and ten point zero two three seven four, twenty twenty-three.",
+    "text": "M. Abbasian et al., “Conversational health agents: A personalized llm-powered agent framework,” arXiv preprint arXiv:2310.02374, 2023.",
+    "normalized_text": "M. Abbasian et al., “Conversational health agents: A personalized llm-powered agent framework,” arXiv preprint arXiv:two thousand, three hundred and ten point zero two three seven four, twenty twenty-three.",
     "gap_before_ms": 400,
     "is_heading": false
   },
@@ -891,7 +891,7 @@
     "chapter_id": "ch-5",
     "block_id": "b61",
     "text": "“5. Lifestyle Management: Standards of Medical Care in Diabetes- 2019,” Diabetes care, vol. 42, pp. S46–S60, 1 2019.",
-    "normalized_text": "“five. Lifestyle Management: Standards of Medical Care in Diabetes- twenty nineteen,” Diabetes care, vol. forty-two, pp. Sforty-six, Ssixty, one twenty nineteen.",
+    "normalized_text": "“five. Lifestyle Management: Standards of Medical Care in Diabetes- twenty nineteen,” Diabetes care, vol. forty-two, pp. S forty-six, S sixty, one twenty nineteen.",
     "gap_before_ms": 400,
     "is_heading": false
   },
