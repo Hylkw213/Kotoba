@@ -21,6 +21,9 @@ version is also its GitHub release notes (`scripts/release.sh`).
   longer keeps a book in the Trash forever, or makes closing a "listen only"
   book fail. Kotoba removes the book and tries the leftover file again later
   (#62).
+- **Vertical Japanese** in PDFs is read in the right order, without the small
+  reading aids (ruby) next to the kanji. Such pages used to be skipped, or
+  read column by column from the wrong side (#59).
 - **A word split over two pages** of a PDF ("hydra-" / "ulic") is read as one
   word (#66).
 
