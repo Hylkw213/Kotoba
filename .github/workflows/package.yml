@@ -337,7 +337,12 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           scripts/release.sh --notes "$version" > notes.md
           [ -s notes.md ] || { echo "::error::CHANGELOG.md has no section for $version"; exit 1; }
-          (cd dist && sha256sum -- *) > dist/SHA256SUMS.txt
+          # Written outside dist/ first: the shell creates the output file
+          # before it expands `*`, so in dist/ the list would include itself
+          # (while still empty) and checking a download would always fail.
+          (cd dist && sha256sum -- *) > SHA256SUMS.txt
+          mv SHA256SUMS.txt dist/
+          (cd dist && sha256sum --check --strict SHA256SUMS.txt)
           { echo; echo '### SHA-256'; echo; echo '```'; cat dist/SHA256SUMS.txt; echo '```'; } >> notes.md
           apk=(); if ls dist/*.apk >/dev/null 2>&1; then apk=(dist/*.apk); fi
           gh release create "$GITHUB_REF_NAME" \
