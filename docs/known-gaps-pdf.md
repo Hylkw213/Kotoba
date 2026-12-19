@@ -42,6 +42,8 @@ Follow-ups:
 - [ ] Existing OCR text layers (IA / Google / HathiTrust / Paper Capture
       scans) are thrown away and the page is re-OCR'd (~1 s/page). Decide
       whether and when to trust the publisher's layer.
+- [ ] Tables with rules, and rows of nothing but figures, are silent even with
+      "Skip tables" off; only tables without borders can be read (#69).
 - [ ] Tables made of words (IF/THEN tables, photo lists, Unicode block
       tables, list-of-illustrations pages) are read row by row; the old
       layout model silenced them. Arguably fine for TTS, but noisy.
