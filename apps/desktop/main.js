@@ -22,6 +22,11 @@ const os = require("node:os");
 
 const { spawn } = require("node:child_process");
 
+// The log lines below go to whoever started the app. If that's gone (a closed
+// terminal, another program that ended), writing fails, and without a handler
+// that ends in Electron's "A JavaScript error occurred" instead of a shutdown.
+for (const stream of [process.stdout, process.stderr]) stream.on("error", () => {});
+
 const devtoolsMod = require("./src/devtools");
 const endpointMod = require("./src/endpoint");
 const gpuMod = require("./src/gpu");
@@ -731,7 +736,7 @@ function warnCpuFallback(win, from) {
   if (readSettings().hideCpuFallbackWarning === true) return;
   const { message, detail } = gpuMod.fallbackWarning(from);
   dialog
-    .showMessageBox(win, { type: "warning", message, detail, buttons: ["OK"], checkboxLabel: "Don't show this again" })
+    .showMessageBox(win, { type: "warning", title: "Kotoba", message, detail, buttons: ["OK"], checkboxLabel: "Don't show this again" })
     .then(({ checkboxChecked }) => {
       if (checkboxChecked) writeSettings({ hideCpuFallbackWarning: true });
     })
@@ -892,6 +897,7 @@ ipcMain.handle("kotoba:pick-folder", async (event, defaultPath) => {
   if (!insideHome) {
     await dialog.showMessageBox(win, {
       type: "error",
+      title: "Kotoba", // Windows shows the package name otherwise
       message: "That folder is outside your home folder",
       detail: `Kotoba can only use folders inside ${home}, since that's where it looks for your library.`,
     });
@@ -914,7 +920,7 @@ const openFiles = openFilesMod.createOpenFiles({
   report: (problems) => {
     const win = currentWindow();
     if (quitting || !win) return;
-    dialog.showMessageBox(win, { type: "warning", buttons: ["OK"], ...openFilesMod.problemMessage(problems) }).catch(() => {});
+    dialog.showMessageBox(win, { type: "warning", title: "Kotoba", buttons: ["OK"], ...openFilesMod.problemMessage(problems) }).catch(() => {});
   },
 });
 ipcMain.handle("kotoba:opened-files:take", (event) => {
