@@ -633,6 +633,13 @@ async def _run_extraction_admitted(
     await bus.publish(f"doc:{doc_id}", "extract.progress", {"stage": "starting", "pct": None})
     await bus.publish(GLOBAL_TOPIC, "extract.progress", {"doc_id": doc_id, "stage": "starting", "pct": None})
 
+    # A language chosen in "Edit details" (it can't change while extracting).
+    cur = await db.execute("SELECT language_override FROM documents WHERE id = ?", (doc_id,))
+    row = await cur.fetchone()
+    chosen_language = row["language_override"] if row else None
+    if chosen_language:
+        opts_dict = {**opts_dict, "language": chosen_language}
+
     loop = asyncio.get_running_loop()
     manager = await loop.run_in_executor(None, get_manager)
     progress_queue = manager.Queue()
@@ -765,7 +772,9 @@ async def _run_extraction_admitted(
         # ready (and maybe already queued for audio) in the old voice.
         if engines is not None and doc_row is not None and doc_row["total_words"] is None:
             try:
-                await doc_language.auto_pick_voice(db, engines, doc_id, result.get("language"))
+                await doc_language.auto_pick_voice(
+                    db, engines, doc_id, chosen_language or result.get("language")
+                )
             except Exception:
                 _log.warning("picking a voice for document %s failed", doc_id, exc_info=True)
         # Last, so a position saved during any of the above is moved too.
@@ -996,7 +1005,7 @@ async def backfill_normalization_fixes(db: aiosqlite.Connection, docs_dir: Path)
     # The same goes for a number glued to the letter before it: "H2O" used to
     # become "Htwo O", which no longer shows where the number was.
     glued_number_re = re.compile(r"[^\W\d_][$]?\d")
-    cur = await db.execute("SELECT id, language FROM documents")
+    cur = await db.execute("SELECT id, COALESCE(language_override, language) AS language FROM documents")
     rows = await cur.fetchall()
     changed_total = 0
     for row in rows:

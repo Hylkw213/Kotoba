@@ -46,6 +46,20 @@ export function otherChapterLanguage(
   return chapterLanguage;
 }
 
+/** Languages Kotoba can detect (textpipe's language.py); "Edit details"
+ * offers these plus whatever the voices speak. */
+const KNOWN_LANGUAGES =
+  "bg ca cs da de el en es fi fr gl he hi it ja ko nl no pl pt ro ru sv sw th tr uk zh".split(" ");
+
+/** `{code, name}` per language to choose from, by name. `extra`: tags that
+ * must be in the list (the book's own). */
+export function languageChoices(engines: Engine[], extra: (string | null | undefined)[]): { code: string; name: string }[] {
+  const codes = new Set(KNOWN_LANGUAGES);
+  for (const e of engines) for (const v of e.voices) codes.add(primaryLanguage(voiceLanguage(v)) ?? "en");
+  for (const tag of extra) if (tag) codes.add(tag);
+  return [...codes].map((code) => ({ code, name: languageName(code) })).sort((a, b) => a.name.localeCompare(b.name));
+}
+
 export interface LanguageMismatch {
   /** The book's language tag, e.g. "es". */
   docLanguage: string;

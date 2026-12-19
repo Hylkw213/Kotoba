@@ -454,3 +454,130 @@ async def test_auto_pick_keeps_an_english_book_on_kokoro(client):
     await _add_doc(db, "d1")
     assert await doc_language.auto_pick_voice(db, MultiEngines(), "d1", "en") is None
     assert await _engine(db, "d1") == ("kokoro", "af_heart")
+
+
+# ---- a language chosen in "Edit details" ---------------------------------------
+
+
+async def _chosen_language_doc(client, monkeypatch, **cols):
+    """A ready Dutch book that was detected as English, with audio for both
+    of its parts; only the first has a number in it."""
+    from app.services import audio_store, pronunciation
+    from textpipe.normalize import normalize
+
+    db = client.app.state.db
+    doc_dir = config.get_docs_dir() / "d1"
+    doc_dir.mkdir(parents=True)
+    texts = ["Er waren 12 mannen.", "Zij liepen naar huis."]
+    chunks = []
+    for i, text in enumerate(texts):
+        spoken = normalize(text, "en").text
+        chunks.append({
+            "id": f"chunk-{i:05d}", "index": i, "chapter_id": "ch0", "block_id": f"b{i}", "sentence_ids": [f"b{i}:s0"],
+            "char_start": 0, "char_end": len(text), "text": text, "normalized_text": spoken,
+            "text_hash": pronunciation.chunk_hash(spoken), "gap_before_ms": 0, "is_heading": False, "language": "en",
+        })
+    (doc_dir / "chunks.json").write_text(json.dumps(chunks))
+    (doc_dir / "text.json").write_text(json.dumps({"chapters": [{"id": "ch0", "language": "en"}], "blocks": []}))
+    await db.execute(
+        "INSERT INTO documents (id, title, filename, status, created_at, engine_id, voice_id, language, language_version) "
+        "VALUES ('d1', 'T', 'f.epub', 'ready', 'now', 'kokoro', 'af_heart', 'en', 3)"
+    )
+    for k, v in cols.items():
+        await db.execute(f"UPDATE documents SET {k} = ? WHERE id = 'd1'", (v,))
+    audio_dir = audio_store.chunk_audio_dir("d1", "kokoro", "af_heart", 1.0)
+    audio_dir.mkdir(parents=True)
+    for c in chunks:
+        (audio_dir / f"{c['id']}.opus").write_bytes(b"x")
+        (audio_dir / f"{c['id']}.json").write_text(json.dumps({"text_hash": c["text_hash"], "duration_s": 1.0, "words": []}))
+        await db.execute(
+            "INSERT INTO chunk_audio (doc_id, chunk_id, engine_id, voice_id, speed, status, updated_at) "
+            "VALUES ('d1', ?, 'kokoro', 'af_heart', 1.0, 'ready', 'now')",
+            (c["id"],),
+        )
+    await db.commit()
+    monkeypatch.setattr(client.app.state.scheduler, "retarget", lambda doc_id: None)
+    return doc_dir
+
+
+def _chunks(doc_dir):
+    return json.loads((doc_dir / "chunks.json").read_text())
+
+
+async def test_choosing_a_language_remakes_only_the_audio_that_changes(client, monkeypatch):
+    doc_dir = await _chosen_language_doc(client, monkeypatch)
+    before = _chunks(doc_dir)
+    assert "twelve" in before[0]["normalized_text"]
+
+    impact = (await client.get("/api/docs/d1/language-impact?language=nl")).json()
+    assert impact == {"changed_chunks": 1, "prepared_chunks": 1}
+    assert _chunks(doc_dir) == before  # only looked
+
+    doc = (await client.patch("/api/docs/d1/details", json={"language": "nl"})).json()
+    assert (doc["language"], doc["detected_language"], doc["language_override"]) == ("nl", "en", "nl")
+    after = _chunks(doc_dir)
+    assert "12" in after[0]["normalized_text"] and after[0]["text_hash"] != before[0]["text_hash"]
+    assert after[1]["text_hash"] == before[1]["text_hash"]
+    assert {c["language"] for c in after} == {"nl"}
+    rows = await client.app.state.db.execute_fetchall("SELECT chunk_id FROM chunk_audio WHERE doc_id = 'd1'")
+    assert [r["chunk_id"] for r in rows] == ["chunk-00001"]
+
+
+async def test_automatic_restores_the_detected_language(client, monkeypatch):
+    doc_dir = await _chosen_language_doc(client, monkeypatch)
+    before = _chunks(doc_dir)
+    await client.patch("/api/docs/d1/details", json={"language": "nl"})
+    doc = (await client.patch("/api/docs/d1/details", json={"language": None})).json()
+    assert (doc["language"], doc["language_override"]) == ("en", None)
+    assert _chunks(doc_dir) == before
+
+
+async def test_other_details_leave_the_chosen_language_alone(client, monkeypatch):
+    await _chosen_language_doc(client, monkeypatch)
+    await client.patch("/api/docs/d1/details", json={"language": "nl"})
+    doc = (await client.patch("/api/docs/d1/details", json={"author": "Iemand"})).json()
+    assert doc["language"] == "nl"
+
+
+async def test_choosing_a_language_is_refused_when_unknown_or_while_extracting(client, monkeypatch):
+    await _chosen_language_doc(client, monkeypatch, status="extracting")
+    assert (await client.patch("/api/docs/d1/details", json={"language": "nl"})).status_code == 409
+    assert (await client.patch("/api/docs/d1/details", json={"language": "klingonish"})).status_code == 400
+    assert (await client.patch("/api/docs/d1/details", json={"author": "x"})).status_code == 200
+
+
+async def test_a_downloaded_book_is_queued_again_for_the_changed_parts(client, monkeypatch):
+    from app.services import generation
+
+    await _chosen_language_doc(client, monkeypatch, audio_mode="full", prepared_at="now")
+    asked = []
+
+    async def revoice(app, doc_id):
+        asked.append(doc_id)
+
+    monkeypatch.setattr(generation, "revoice", revoice)
+    await client.patch("/api/docs/d1/details", json={"language": "nl"})
+    assert asked == ["d1"]
+
+
+async def test_the_chosen_language_reaches_a_re_extraction_and_survives_it(client, monkeypatch):
+    from app.services import extraction
+    from app.services.events import EventBus
+
+    doc_dir = await _chosen_language_doc(client, monkeypatch, language_override="nl", total_words=8)
+    seen = []
+
+    async def fake_pool(fn, source, opts, *rest):
+        seen.append(opts)
+        return {"title": "T", "page_count": 1, "chapter_count": 1, "chunk_count": 2, "total_words": 8, "language": "en"}
+
+    monkeypatch.setattr(extraction, "run_in_pool", fake_pool)
+    monkeypatch.setattr(extraction.audio_rematch, "install", lambda d: None)
+    (doc_dir / "source.epub").write_bytes(b"")
+    await extraction.run_extraction(
+        db=client.app.state.db, bus=EventBus(), doc_id="d1", doc_dir=doc_dir,
+        source_file_path=doc_dir / "source.epub", opts_dict={"fallback_title": "T"},
+    )
+    assert seen[0]["language"] == "nl"
+    doc = (await client.get("/api/docs/d1")).json()
+    assert (doc["language"], doc["detected_language"]) == ("nl", "en")
