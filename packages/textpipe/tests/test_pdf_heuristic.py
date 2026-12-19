@@ -738,6 +738,99 @@ def test_unruled_statistical_table_is_silent(tmp_path):
     _assert_numbered_in_order(spoken, 4)
 
 
+def _results_table(c, x: float, y: float) -> None:
+    """Labels, then three columns of figures, no rules; one row is bold
+    (the best result), which used to turn its figures into headings."""
+    c.setFont("Helvetica", 9)
+    for dx, head in ((110, "mAP"), (150, "Combined"), (205, "Gain")):
+        c.drawString(x + dx, y, head)
+    rows = [("Fast model (2007 data)", "66.9", "72.4", ".6"), ("Fast model (small)", "59.2", "72.4", ".6"),
+            ("Another network", "57.1", "72.1", ".3"), ("Ours", "63.4", "75.0", "3.2")]
+    for k, (label, *figures) in enumerate(rows):
+        c.setFont("Helvetica-Bold" if k == 3 else "Helvetica", 9)
+        c.drawString(x, y - 14 - 12 * k, label)
+        for dx, v in zip((130, 180, 225), figures):
+            c.drawRightString(x + dx, y - 14 - 12 * k, v)
+
+
+def test_table_without_borders_is_one_table_in_row_order(tmp_path):
+    """Tables 1 and 2 of arXiv:1506.02640: each cell was a paragraph (or a
+    heading), so "Skip tables" couldn't help. Prose above and below, the
+    caption, and the other text column on the same lines stay."""
+
+    def draw(c, i):
+        _numbered_lines(c, 320, H - 60, n=4, size=9)
+        _results_table(c, 320, H - 130)
+        c.setFont("Helvetica", 9)
+        c.drawString(320, H - 205, "Table 2: Model combination experiments on a data set.")
+        _paragraph(c, 50, H - 60, n=24, size=9, width=50)  # the left column
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    tables = [t for k, t in _kinds(raw) if k == "table"]
+    assert tables == [
+        "mAP · Combined · Gain · Fast model (2007 data) · 66.9 · 72.4 · .6 · Fast model (small) · 59.2 · 72.4 · .6 · "
+        "Another network · 57.1 · 72.1 · .3 · Ours · 63.4 · 75.0 · 3.2"
+    ]
+    others = " ".join(t for k, t in _kinds(raw) if k != "table")
+    assert not any(v in others for v in ("66.9", "75.0", "3.2", "Ours", "Combined")), others
+    assert "Table 2: Model combination" in others
+    assert others.count("quick brown fox") >= 5  # the left column is whole
+    assert not any(k == "section-header" for k, _ in _kinds(raw)), _kinds(raw)
+
+
+def test_header_of_a_grid_of_figures_goes_with_it(tmp_path):
+    """Table 3 of the same paper: short words above rows of figures."""
+
+    def draw(c, i):
+        _numbered_lines(c, 72, H - 60, n=4, size=10)
+        c.setFont("Helvetica", 7)
+        for x, t in ((72, "VOC 2012 test"), (160, "mAP aero bike bird"), (300, "boat bottle bus")):
+            c.drawString(x, H - 130, t)
+        for k in range(5):
+            c.drawString(72, H - 140 - 9 * k, f"Model {k}")
+            c.drawString(160, H - 140 - 9 * k, f"7{k}.7 85.0 7{k}.6 71.1")
+            c.drawString(300, H - 140 - 9 * k, f"5{k}.3 4{k}.8 81.6")
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    spoken = _spoken(raw)
+    assert "bottle" not in spoken and "VOC" not in spoken and "85.0" not in spoken, _kinds(raw)
+    _assert_numbered_in_order(spoken, 4)
+
+
+def test_heading_right_above_a_table_is_not_its_header(tmp_path):
+    """An appendix that starts with its table: the gap after the section's
+    letter doesn't make the heading a row of cells."""
+
+    def draw(c, i):
+        _numbered_lines(c, 72, H - 60, n=6, size=10)
+        c.setFont("Helvetica-Bold", 10)
+        c.drawString(72, H - 160, "H")
+        c.drawString(92, H - 160, "Results on All Tasks")
+        _results_table(c, 72, H - 178)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    assert "Results on All Tasks" in _spoken(raw), _kinds(raw)
+    assert [t[:14] for k, t in _kinds(raw) if k == "table"] == ["mAP · Combined"]
+
+
+def test_numbered_lists_and_verse_are_not_tables(tmp_path):
+    """One column of numbers is a numbered list, or verse with line
+    numbers: no table, and all of it is read."""
+
+    def draw(c, i):
+        c.setFont("Helvetica", 10)
+        for k in range(6):
+            c.drawString(72, H - 80 - 14 * k, f"{k + 1}.")
+            c.drawString(110, H - 80 - 14 * k, f"Item {k} of the list")
+        for k in range(15):
+            c.drawString(72, H - 220 - 14 * k, f"A line of verse, the number {k} one")
+            if k % 5 == 0:
+                c.drawRightString(400, H - 220 - 14 * k, str(100 + k))
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    assert "Item 3 of the list" in _spoken(raw) and "the number 5 one" in _spoken(raw), _kinds(raw)
+
+
 def test_contents_page_without_leaders_is_silent(tmp_path):
     """A thesis-style contents page: entries, no leader dots, page numbers
     right-aligned in one column."""
@@ -923,7 +1016,7 @@ def test_vertical_cjk_page_is_not_treated_as_a_scan(tmp_path):
         c.translate(500, H - 80)
         c.rotate(-90)
         c.setFont("HeiseiMin-W3", 12)
-        for k in range(16):
+        for k in range(15):
             c.drawString(0, -22 * k, col[k % 7 :][:18])
         c.restoreState()
 

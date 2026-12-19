@@ -28,7 +28,9 @@ Pipeline, per page:
    Text lines inside a figure are absorbed into the picture box (not spoken,
    same as the layout model); tables become empty ``table`` boxes (the
    layout model's table boxes had no text lines either -- their content was
-   never spoken by the old path, and still isn't).
+   never spoken by the old path, and still isn't). A table without borders,
+   found by its aligned columns of figures, does carry its rows as text: it
+   is read in row order unless the book skips tables (`_aligned_tables`).
 5. **Classification** with document-level statistics (modal body size):
    page-header/footer (edge band + page number / repetition / small font /
    all caps), caption (``Figure N:``/``Table N:``), footnote (small font in
@@ -94,6 +96,9 @@ _LEADER_FIGURES_RE = re.compile(r"(?:[.·…‧∙]\s?){4,}\s*[-–−(]?\$?\d")
 _FIGURE_RE = re.compile(
     r"^[(\[]?[-–−+±]?[$€£¥]?\d[\d,.]*%?[)\]]?[*†‡¹²³⁴⁵]?$|^[-–—]$|^\(?(?:N|NA|X|Z|B|S|D)\)?$"
 )
+# ... and what else stands in a column of them: .6  2007+2012  ±  3×10
+_FIGURE_CELL_RE = re.compile(r"^[-–−+]?\.\d+%?$|^\d[\d.,]*(?:[+/×x±:–-]\d[\d.,]*)+%?$|^±$")
+_SECTION_NUMBER_RE = re.compile(r"^(?:\d{1,2}(?:\.\d{1,2}){0,3}|[A-Z](?:\.\d{1,2}){0,3})\.?\s+[A-Z][a-z]")
 _EQ_NUMBER_RE = re.compile(r"\(\d{1,3}[a-z]?\)$")
 _BOLD_NAME_RE = re.compile(
     # TeX's bold fonts are named by Berry codes: CMBX10, CMB10, CMSSBX10,
@@ -220,6 +225,8 @@ class _Block:
     kind: str = "text"
     level: int = 0
     image_bbox: tuple[float, float, float, float] | None = None
+    figures: bool = False  # a table of rows of figures (`_leader_rows`)
+    table_text: str = ""  # a table that can be read aloud: its rows, in order
 
     @property
     def bbox(self) -> tuple[float, float, float, float]:
@@ -1472,6 +1479,9 @@ def _boxes_for_page(pd: _PageData, page, attach_images: bool) -> list[Box]:
     for k, b in enumerate(out_blocks):
         conv = _ocr_line_to_line if pd.ocred else _line_to_line
         lines = [] if b.kind == "table" else [conv(l) for l in b.lines]
+        if b.table_text:
+            span = Span(text=b.table_text, size=b.size, font="", flags=0, bbox=b.bbox)
+            lines = [Line(text=b.table_text, bbox=b.bbox, spans=[span], max_size=b.size)]
         sizes = [l.max_size for l in lines if l.max_size]
         box = Box(
             index=k,
@@ -1557,7 +1567,8 @@ def _leader_rows(pd: _PageData) -> None:
             bb = (min(l.x0 for l in run), min(l.y0 for l in run), max(l.x1 for l in run), max(l.y1 for l in run))
             for l in run:
                 l.absorbed = True
-            regions.append(_Block(lines=list(run), kind="table", image_bbox=bb))
+            figures = not any(id(l) in toc for l in run)
+            regions.append(_Block(lines=list(run), kind="table", image_bbox=bb, figures=figures))
             run.clear()
 
     for ln in lines:  # stream order: an interleaved heading ends a run
@@ -1567,6 +1578,210 @@ def _leader_rows(pd: _PageData) -> None:
             close()
     close()
     pd.region_blocks = regions  # type: ignore[attr-defined]
+    pd.lines = [ln for ln in pd.lines if not ln.absorbed]
+
+
+def _figure_cell(ln: _Line) -> bool:
+    """Only figures: "30.4", ".6", "2007+2012", "91.9 ± 0.2"."""
+    return len(ln.text) <= 40 and any(ch.isdigit() for ch in ln.text) and all(
+        _FIGURE_RE.match(t) or _FIGURE_CELL_RE.match(t) for t in ln.text.split()
+    )
+
+
+def _rows_of(lines: list[_Line]) -> list[list[_Line]]:
+    """Lines grouped by baseline, top to bottom, each row left to right."""
+    rows: list[list[_Line]] = []
+    for ln in sorted(lines, key=lambda l: l.base):
+        if rows and abs(rows[-1][0].base - ln.base) <= 0.4 * max(ln.size, rows[-1][0].size):
+            rows[-1].append(ln)
+        else:
+            rows.append([ln])
+    return [sorted(row, key=lambda l: l.x0) for row in rows]
+
+
+def _figure_grids(cells: list[_Line]) -> list[list[_Line]]:
+    """Groups of figure cells in >= 2 columns that share >= 3 rows. A
+    column is cells with the same left edge, right edge or middle."""
+    columns: list[list[_Line]] = []
+    for key in (lambda l: l.x1, lambda l: l.x0, lambda l: (l.x0 + l.x1) / 2):
+        run: list[_Line] = []
+        for ln in sorted(cells, key=key):
+            if run and key(ln) - key(run[-1]) > 1.0:
+                columns.append(run)
+                run = []
+            run.append(ln)
+        columns.append(run)
+    parts: list[list[_Line]] = []
+    for col in columns:  # two tables above each other are two columns
+        part: list[_Line] = []
+        for ln in sorted(col, key=lambda l: l.base):
+            if part and ln.base - part[-1].base > 4 * ln.size:
+                parts.append(part)
+                part = []
+            part.append(ln)
+        parts.append(part)
+    row_of = {id(l): i for i, row in enumerate(_rows_of(cells)) for l in row}
+    grids: list[tuple[dict[int, _Line], set[int]]] = []
+    for part in parts:
+        rows = {row_of[id(l)] for l in part}
+        if len(rows) < 3:
+            continue
+        members = {id(l): l for l in part}
+        grids.append((members, rows))
+    # join columns that stand side by side
+    linked = [False] * len(grids)
+    parent = list(range(len(grids)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            i = parent[i]
+        return i
+
+    for i, (a, rows_a) in enumerate(grids):
+        for j in range(i):
+            b, rows_b = grids[j]
+            if a.keys() & b.keys():
+                parent[find(i)] = find(j)  # one column, found by two of its edges
+            elif len(rows_a & rows_b) >= 3:
+                parent[find(i)] = find(j)
+                linked[i] = linked[j] = True
+    out: dict[int, dict[int, _Line]] = {}
+    side_by_side: set[int] = set()
+    for i, (members, _) in enumerate(grids):
+        out.setdefault(find(i), {}).update(members)
+        if linked[i]:
+            side_by_side.add(find(i))
+    return [list(m.values()) for root, m in out.items() if root in side_by_side]
+
+
+def _union(lines: list[_Line]) -> tuple[float, float, float, float]:
+    return (min(l.x0 for l in lines), min(l.y0 for l in lines), max(l.x1 for l in lines), max(l.y1 for l in lines))
+
+
+def _beside_grid(table: list[_Line], lines: list[_Line], body: float, side: int) -> list[_Line]:
+    """The column of cells next to the table on one side (-1 left, 1 right):
+    row labels, or a last column of words. Empty when the nearest lines
+    aren't cells: too few rows have one, they don't line up, or they are
+    running text (the other text column of the page)."""
+    found: list[_Line] = []
+    rows = _rows_of(table)
+    for row in rows:
+        base, size = row[0].base, row[0].size
+        edge = row[0].x0 if side < 0 else row[-1].x1
+        near = [
+            l for l in lines
+            if abs(l.base - base) <= 0.4 * max(size, l.size) and (l.x1 <= edge + 1 if side < 0 else l.x0 >= edge - 1)
+        ]
+        if near:
+            found.append(max(near, key=lambda l: l.x1) if side < 0 else min(near, key=lambda l: l.x0))
+    # (some row labels are as long as a line of text, but not most of them)
+    if len(found) < max(3, 0.5 * len(rows)) or sum(_prose_line(l, body, min_len=30) for l in found) > 0.5 * len(found):
+        return []
+    for edge_of in (lambda l: l.x0, lambda l: l.x1, lambda l: (l.x0 + l.x1) / 2):
+        mode = Counter(round(edge_of(l)) for l in found).most_common(1)[0][0]
+        if sum(abs(edge_of(l) - mode) <= 1.5 for l in found) >= 0.6 * len(found):
+            return found
+    return []
+
+
+def _header_rows(bb, lines: list[_Line], body: float) -> list[_Line]:
+    """Up to four rows right above a table and within its width. The top
+    one has >= 2 separate cells: a single one is a caption or a paragraph's
+    last line, unless it stands between two rows of a stacked header."""
+    out: list[_Line] = []
+    pending: list[_Line] = []
+    top = bb[1]
+    above = [l for l in lines if l.y1 <= top + 1 and l.x0 >= bb[0] - 3 and l.x1 <= bb[2] + 3]
+    for row in list(reversed(_rows_of(above)))[:4]:
+        size = max(l.size for l in row)
+        if top - max(l.y1 for l in row) > 2 * size or any(_CAPTION_RE.match(l.text) for l in row):
+            break
+        if size >= 1.15 * body or _SECTION_NUMBER_RE.match(row[0].text):
+            break  # "H  Results on all tasks": a heading, with a gap after its number
+        pending += row
+        # (pdfium may give the whole row as one line, with wide gaps in it)
+        cells = [c for l in row for c in l.chars if c.c.strip()]
+        if any(b.x0 - a.x1 >= 0.8 * size for a, b in zip(cells, cells[1:])):
+            out += pending
+            pending = []
+        elif out and len(row) == 1 and len(row[0].text.split()) <= 3:
+            # the top of one column's stacked header ("ELMo +" over
+            # "baseline"): over a column, not at the margin or centered
+            x0, x1, width = row[0].x0, row[0].x1, bb[2] - bb[0]
+            if x0 - bb[0] > 0.2 * width and abs((x0 + x1) - (bb[0] + bb[2])) > 0.2 * width:
+                out += pending
+                pending = []
+        top = min(l.y0 for l in row)
+    return out
+
+
+def _rest_of_table(bb, regions: list[_Block], body: float) -> _Block | None:
+    """A ruled region right above or below the table and about as wide: the
+    same table, with rules around some of its rows only."""
+    for rb in regions:
+        if rb.kind != "table" or rb.figures or not rb.lines:
+            continue
+        x0, y0, x1, y1 = rb.bbox
+        overlap = min(x1, bb[2]) - max(x0, bb[0])
+        if max(y0 - bb[3], bb[1] - y1) <= 1.5 * body and overlap >= 0.8 * max(x1 - x0, bb[2] - bb[0]):
+            return rb
+    return None
+
+
+def _aligned_tables(pd: _PageData, body: float) -> None:
+    """Tables without borders whose rows aren't mostly figures (those went
+    in `_leader_rows`): a label and two or more columns of figures. Each
+    cell is a line of its own and used to be read as a paragraph, or taken
+    for a heading. The rows `_leader_rows` did find in such a table join it.
+    Header rows go with their table."""
+    regions: list[_Block] = getattr(pd, "region_blocks", [])
+    loose = [l for l in pd.lines if not l.absorbed and l.text]
+    loose_ids = {id(l) for l in loose}
+    taken: set[int] = set()
+    found: list[_Block] = []
+    pool = loose + [l for r in regions if r.figures for l in r.lines]
+    for grid in _figure_grids([l for l in pool if _figure_cell(l)]):
+        table = [l for l in grid if id(l) not in taken]
+        if not table:
+            continue
+        for side in (-1, 1):
+            for _ in range(8):
+                have = {id(l) for l in table} | taken
+                more = _beside_grid(table, [l for l in pool if id(l) not in have], body, side)
+                if not more:
+                    break
+                table += more
+        # mostly rows of figures: silent, as those are by themselves
+        rows = _rows_of(table)
+        readable = sum(any(id(l) in loose_ids for l in row) for row in rows) >= 0.5 * len(rows)
+        ruled: list[_Line] = []
+        left = regions
+        while (part := _rest_of_table(_union(table + ruled), left, body)) is not None:
+            left = [rb for rb in left if rb is not part]
+            ruled += part.lines
+        table += ruled
+        table += _header_rows(_union(table), [l for l in pool if id(l) not in taken], body)
+        bb = _union(table)
+        table = ruled + [l for l in pool if id(l) not in taken and _inside(l, bb, pad=1.0)]
+        if any(id(l) in loose_ids and _prose_line(l, body) for l in table):
+            continue  # figures that happen to line up around running text
+        regions = left
+        text = " · ".join(l.text for row in _rows_of(table) for l in row) if readable else ""
+        taken |= {id(l) for l in table}
+        found.append(_Block(lines=table, kind="table", image_bbox=bb, table_text=text))
+    for rb in regions:
+        rest = [l for l in rb.lines if id(l) not in taken]
+        if rb.figures and rest:
+            if len(_rows_of(rest)) >= 3:
+                head = _header_rows(_union(rest), [l for l in loose if id(l) not in taken], body)
+                taken |= {id(l) for l in head}
+                rest += head
+            found.append(_Block(lines=rest, kind="table", image_bbox=_union(rest), figures=True))
+        elif not rb.figures:
+            found.append(rb)
+    for ln in loose:
+        ln.absorbed = ln.absorbed or id(ln) in taken
+    pd.region_blocks = found  # type: ignore[attr-defined]
     pd.lines = [ln for ln in pd.lines if not ln.absorbed]
 
 
@@ -1902,6 +2117,7 @@ def extract_document(
                 pd.lines = _merge_visual_lines([ln for ln in pd.lines if not ln.absorbed])
                 pd.lines = _drop_ruby(pd.lines)
                 _leader_rows(pd)
+                _aligned_tables(pd, body)
             else:
                 pd.region_blocks = []  # type: ignore[attr-defined]
         pitch = _modal_pitch([d for d in datas if not d.ocred], body)
