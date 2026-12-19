@@ -54,6 +54,15 @@ describe("ReadingSettingsMenu", () => {
     expect(q<HTMLButtonElement>('[aria-label="Smaller text"]').disabled).toBe(true);
   });
 
+  it("offers only the sentence highlight for a PDF's own pages", async () => {
+    await act(async () => root.render(<ReadingSettingsMenu pages />));
+    expect(q('input[name="reading-font"]')).toBeNull();
+    expect(q("#reading-highlight-word")).toBeNull();
+    expect(q<HTMLInputElement>('input[name="reading-strength"]').disabled).toBe(false);
+    await click("#reading-highlight-sentence");
+    expect(q<HTMLInputElement>('input[name="reading-strength"]').disabled).toBe(true);
+  });
+
   it("has no strength to choose with both highlights off", async () => {
     await click("#reading-highlight-sentence");
     await click("#reading-highlight-word");
