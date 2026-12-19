@@ -35,7 +35,7 @@ from app.services import book_details
 from app.services import audio_store, chunk_store, doc_language, early_text, generation, reading_progress
 from app.services.background import track_acquire, track_background, track_background_task
 from app.services.events import GLOBAL_TOPIC
-from app.services.extraction import delete_doc_dir, filename_name, run_extraction, source_extension, source_path
+from app.services.extraction import delete_doc_dir, filename_name, run_extraction, source_extension, source_path, title_from_filename
 
 router = APIRouter(prefix="/api/docs", tags=["documents"])
 
@@ -338,7 +338,7 @@ async def create_document_from_source(
     (`app.state.db`/`bus`/`background_tasks`) is reachable the same way
     either kind of caller reaches it (`request.app` for a request handler).
     """
-    title = filename_name(filename).stem or "Untitled"
+    title = title_from_filename(filename)
     now = _now_iso()
     db: aiosqlite.Connection = app.state.db
 

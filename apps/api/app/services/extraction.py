@@ -84,7 +84,8 @@ path live here rather than there:
   and the position is moved to the same sentence in the new text, or near
   it when it is gone (`_relocate_position`).
 
-Cover generation: after a successful extraction, `run_extraction` also
+Cover generation: a new book's cover, title and author are read before its
+text, see `import_preview`. After a successful re-extraction, `run_extraction`
 renders a small cover-thumbnail image (`data/docs/<id>/cover.<ext>`) via
 `textpipe.covers`, dispatching on `source_path(doc_dir)`'s extension the
 same way the rest of this file already dispatches pdf-vs-epub. It runs in
@@ -119,7 +120,7 @@ from typing import Any
 
 import aiosqlite
 
-from app.services import audio_rematch, audio_store, bookmarks, chunk_store, doc_language, early_text, host_load, pronunciation, reading_progress
+from app.services import audio_rematch, audio_store, bookmarks, chunk_store, doc_language, early_text, host_load, import_preview, pronunciation, reading_progress
 from app.services.events import GLOBAL_TOPIC, EventBus
 
 _log = logging.getLogger(__name__)
@@ -189,6 +190,7 @@ def shutdown_pool() -> None:
     if _usage is not None:
         _usage.cancel_timer()
         _usage = None
+    import_preview.close()
     if _pool is not None:
         _pool.shutdown(wait=False, cancel_futures=True)
         _pool = None
@@ -261,6 +263,7 @@ def _retire_pool(usage: _Usage) -> None:
     if usage is not _usage or usage.users:
         return
     usage.timer = None
+    import_preview.close()
     pool, _pool, _slots = _pool, None, None
     if pool is not None:
         pool.shutdown(wait=False)
@@ -685,15 +688,33 @@ async def run_extraction(
     leaves it out, its book has a complete text already.
     """
     with _in_use():  # the books waiting for a slot count too
-        async with get_slots():
-            try:
-                await _run_extraction_admitted(
-                    db=db, bus=bus, doc_id=doc_id, doc_dir=doc_dir,
-                    source_file_path=source_file_path, opts_dict=opts_dict, engines=engines,
-                    scheduler=scheduler,
-                )
-            finally:
-                early_text.closed(doc_id)
+        preview: asyncio.Task[None] | None = None
+        if scheduler is not None and not await _was_complete(db, doc_id):
+            preview = asyncio.create_task(import_preview.run(db, bus, doc_id, doc_dir, source_file_path))
+        try:
+            async with get_slots():
+                try:
+                    await _run_extraction_admitted(
+                        db=db, bus=bus, doc_id=doc_id, doc_dir=doc_dir,
+                        source_file_path=source_file_path, opts_dict=opts_dict, engines=engines,
+                        scheduler=scheduler, make_cover=preview is None,
+                    )
+                finally:
+                    early_text.closed(doc_id)
+            if preview is not None:
+                await preview
+        finally:
+            if preview is not None and not preview.done():
+                preview.cancel()
+                await asyncio.gather(preview, return_exceptions=True)
+
+
+async def _was_complete(db: aiosqlite.Connection, doc_id: str) -> bool:
+    """Whether the book's text was ever read to the end: every successful
+    extraction sets `total_words`."""
+    cur = await db.execute("SELECT total_words FROM documents WHERE id = ?", (doc_id,))
+    row = await cur.fetchone()
+    return row is None or row["total_words"] is not None
 
 
 async def _run_extraction_admitted(
@@ -706,6 +727,7 @@ async def _run_extraction_admitted(
     opts_dict: dict[str, Any],
     engines: Any = None,
     scheduler: Any = None,
+    make_cover: bool = True,
 ) -> None:
     job_id = f"job-{uuid.uuid4().hex[:12]}"
     now = _now_iso()
@@ -743,9 +765,7 @@ async def _run_extraction_admitted(
 
     # Never for a book that was complete once (an interrupted re-extraction):
     # that would put its first chapters in place of the whole text.
-    cur = await db.execute("SELECT total_words FROM documents WHERE id = ?", (doc_id,))
-    first_row = await cur.fetchone()
-    open_early = scheduler is not None and first_row is not None and first_row["total_words"] is None
+    open_early = scheduler is not None and not await _was_complete(db, doc_id)
     opening: asyncio.Task[None] | None = None
 
     def on_progress(item: tuple[str, int, int] | dict[str, Any]) -> None:
@@ -950,6 +970,8 @@ async def _run_extraction_admitted(
             except Exception:
                 _log.warning("KOReader sidecar import failed for document %s", doc_id, exc_info=True)
 
+        if not make_cover:  # `import_preview` does
+            return
         # Best-effort cover thumbnail for the library grid -- never allowed
         # to fail extraction itself (already `ready`/committed above), so
         # any failure here just logs a warning and leaves the doc
@@ -1056,7 +1078,8 @@ async def backfill_covers(db: aiosqlite.Connection, docs_dir: Path) -> int:
     with no findable cover, just skips that doc; never raises. Returns the
     number of covers actually generated, matching `backfill_titles`'s
     return-count convention."""
-    cur = await db.execute("SELECT id, language FROM documents")
+    # Unfinished imports get theirs from `import_preview`.
+    cur = await db.execute("SELECT id FROM documents WHERE status NOT IN ('uploaded', 'extracting')")
     rows = await cur.fetchall()
     generated = 0
     for row in rows:
@@ -1173,6 +1196,24 @@ def filename_name(filename: str) -> PurePosixPath:
     `Path(filename)` on Windows would read `a:b.pdf` as drive `a:` plus
     `b.pdf` (titling the book "b")."""
     return PurePosixPath(filename.replace("\\", "/").rsplit("/", 1)[-1])
+
+
+def title_from_filename(filename: str) -> str:
+    """What to call a book until (or unless) its file says. Names with a
+    ` -- ` separated catalogue entry ("Title_ Subtitle -- Author -- 2017 --
+    Publisher -- ...") keep the title only, and an underscore that stands for
+    a character file names can't have is put back: "Rome_ Climate" is "Rome:
+    Climate". A name without spaces is left alone."""
+    stem = filename_name(filename).stem
+    title = stem
+    if " " in title:
+        parts = re.split(r"\s+--\s+", title)
+        if len(parts) >= 3:
+            title = parts[0]
+        title = re.sub(r"(?<=\w)_(?= )", ":", title)
+        title = re.sub(r"(?<=\w)_s\b", "'s", title)
+        title = title.strip(" _")
+    return title or stem or "Untitled"
 
 
 def delete_doc_dir(doc_dir: Path) -> None:

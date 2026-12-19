@@ -167,7 +167,7 @@ def test_metadata_and_cover(tmp_path):
     exth = [(100, b"Ann Author"), (100, b"Bob &amp; Co"), (503, b"Real Title"), (524, b"nl"), (201, struct.pack(">L", 1))]
     path = write(tmp_path, build(kf8(exth=exth, images=[jpeg(), jpeg(400, 800)])))
     assert read_metadata(path) == {
-        "authors": ["Ann Author", "Bob & Co"], "author": "Ann Author, Bob & Co", "series": None, "series_index": None,
+        "title": "Real Title", "authors": ["Ann Author", "Bob & Co"], "author": "Ann Author, Bob & Co", "series": None, "series_index": None,
     }
     metadata = extract_epub(path).metadata
     assert (metadata["title"], metadata["language"]) == ("Real Title", "nl")

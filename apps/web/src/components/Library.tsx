@@ -44,39 +44,9 @@ function generationQueueItem(generation: GenerationState | null, docId: string):
   return generation?.items.find((i) => i.doc_id === docId);
 }
 
-/** Badge text per status. `ready` is the normal state of every book and
- * gets no badge at all -- only the states that need attention (queued /
- * extracting / failed) are shown. */
-const STATUS_LABEL: Record<Document["status"], string | null> = {
-  uploaded: "queued",
-  extracting: "extracting",
-  ready: null,
-  failed: "failed",
-};
-
-/** Grid ordering: ready books first (what you're here for), then ones
- * actively being extracted (making progress on their own), then ones still
- * waiting for a slot (also resolve on their own, just not yet started),
- * and failed ones last. Failed goes last rather than grouped with waiting
- * -- despite both being "not ready" -- because it's the one status that
- * does NOT resolve by itself: it needs the user to act (re-extract or
- * delete), so burying it at the bottom keeps the top of a large library
- * focused on books that are readable now or genuinely in progress, while
- * still leaving it visible (not hidden) below the fold for cleanup. */
-const GRID_GROUP: Record<Document["status"], number> = {
-  ready: 0,
-  extracting: 1,
-  uploaded: 2,
-  failed: 3,
-};
-
-/** Reorders `docs` into the grid's group order (see `GRID_GROUP`),
- * preserving each group's relative order (`Array.prototype.sort` is
- * stable per spec) -- a within-group reshuffle would otherwise make
- * "recently added" or "generation order" (whatever `documents`' own order
- * already encodes) unpredictable every time a doc's status changes. */
-function sortForGrid(docs: Document[]): Document[] {
-  return [...docs].sort((a, b) => GRID_GROUP[a.status] - GRID_GROUP[b.status]);
+/** Its text is being read, or waits for that. */
+function isPending(doc: Document): boolean {
+  return doc.status === "uploaded" || doc.status === "extracting";
 }
 
 /** One-line label for an extracting card's current stage, per the spec's
@@ -103,24 +73,9 @@ function extractionStageLabel(stage: string | null | undefined, pct: number | nu
   }
 }
 
-/** Third status line under a card's title/meta, for the two states that
- * aren't just "ready": which stage extraction is at (with a progress bar
- * once there's a percent to show), or this document's place in line
- * behind the ones already extracting (see `MAX_WORKERS`/`_slots` in
- * `apps/api/app/services/extraction.py`) -- `position`/`total` come from
- * `Library`'s own pass over the (unsorted, `created_at`-descending)
- * document list, since extraction admission is FIFO and the API doesn't
- * compute this itself. `null` for every other status (nothing to add
- * beyond the cover badge). */
-function ExtractionStatus({
-  doc,
-  waitingPosition,
-  waitingTotal,
-}: {
-  doc: Document;
-  waitingPosition: number | undefined;
-  waitingTotal: number;
-}) {
+/** The line under the title of the open book while its text is being read:
+ * the stage (with a bar once there's a percent), or that it waits. */
+function ExtractionStatus({ doc }: { doc: Document }) {
   if (doc.status === "extracting") {
     const label = isReadable(doc)
       ? `You can start reading${doc.extract_pct != null ? ` \u00b7 rest ${Math.round(doc.extract_pct)}%` : ""}`
@@ -139,9 +94,7 @@ function ExtractionStatus({
   if (doc.status === "uploaded") {
     return (
       <div className="library-item-progress library-item-progress-waiting">
-        <span className="library-item-progress-label">
-          {waitingPosition != null ? `Waiting · ${waitingPosition} of ${waitingTotal}` : "Waiting"}
-        </span>
+        <span className="library-item-progress-label">Waiting</span>
       </div>
     );
   }
@@ -163,6 +116,7 @@ const SYNTHESIS_POLL_INTERVAL_MS = 10_000;
  * distinguishable by hovering. */
 function libraryItemMeta(doc: Document, engines: Engine[]): string {
   const parts: string[] = [];
+  if (isPending(doc)) parts.push("getting ready");
   if (doc.page_count != null) {
     const unit = doc.format === "pdf" ? "page" : "section";
     parts.push(doc.page_count === 1 ? `1 ${unit}` : `${doc.page_count} ${unit}s`);
@@ -288,17 +242,15 @@ export function NowPlayingBadge({ docId }: { docId: string }) {
 }
 
 /** The single muted line under a card's title: what needs attention first
- * (extraction, a failure, an active preparation), then reading position, then
+ * (a failure, the open book's extraction, an active preparation), then reading position, then
  * "Prepared", and the file format as the quiet fallback. */
 function cardMeta(
   doc: Document,
   prepared: ReturnType<typeof prepareState>,
-  waitingPosition: number | undefined,
-  waitingTotal: number,
+  isOpen: boolean,
 ) {
-  if (doc.status === "extracting" || doc.status === "uploaded") {
-    return <ExtractionStatus doc={doc} waitingPosition={waitingPosition} waitingTotal={waitingTotal} />;
-  }
+  // Others look like any book: one line above the grid speaks for them all.
+  if (isOpen && isPending(doc)) return <ExtractionStatus doc={doc} />;
   if (doc.status === "failed") {
     return <span className="library-item-meta library-item-meta-failed">Extraction failed</span>;
   }
@@ -404,7 +356,7 @@ export function Library({
 
   // Grid order (what you see, section by section). Only ready books can be
   // selected: nothing else can be prepared.
-  const sections = sectionsFor(sortForGrid(documents), sort);
+  const sections = sectionsFor(documents, sort);
   const orderedReady = sections.flatMap((sec) => sec.docs).filter((d) => d.status === "ready");
   const orderedReadyRef = useRef(orderedReady);
   orderedReadyRef.current = orderedReady;
@@ -631,34 +583,17 @@ export function Library({
     return <div className="library-empty">{emptyMessage}</div>;
   }
 
-  // Waiting-queue position ("Waiting · 12 of 54"): `documents` is in
-  // `created_at` DESC order (see `GET /api/docs`), and extraction admission
-  // is FIFO (the `_slots` semaphore in `apps/api/app/services/
-  // extraction.py`) -- the OLDEST upload goes first, so reversing the
-  // `uploaded`-status subset gives queue order (index 0 = next up). This is
-  // an approximation (a semaphore's wake order isn't a hard guarantee, and
-  // nothing here tracks the live scheduler) but close enough to be useful,
-  // and self-corrects on every extraction start/finish.
-  const waitingQueueOrder = documents.filter((d) => d.status === "uploaded").slice().reverse();
-  const waitingPositionById = new Map(waitingQueueOrder.map((d, i) => [d.id, i + 1]));
-
-  // Top-of-grid summary ("Extracting 4 · 54 waiting · 2 ready") -- hidden
-  // once nothing is pending (extracting + waiting), so it isn't permanent
-  // grid furniture once a library has caught up.
-  const extractingCount = documents.filter((d) => d.status === "extracting").length;
-  const waitingCount = waitingQueueOrder.length;
-  const readyCount = documents.filter((d) => d.status === "ready").length;
-  const pendingCount = extractingCount + waitingCount;
-  // Zero counts are left out ("Extracting 3 · 3 ready", not "· 0 waiting").
-  const summaryParts = [
-    extractingCount > 0 && `Extracting ${extractingCount}`,
-    waitingCount > 0 && `${waitingCount} waiting`,
-    readyCount > 0 && `${readyCount} ready`,
-  ].filter(Boolean);
+  // One line for the whole library, gone once every book is ready.
+  const importable = allDocuments.filter((d) => d.status !== "failed");
+  const readyCount = importable.filter((d) => d.status === "ready").length;
 
   return (
     <>
-      {pendingCount > 0 && <div className="library-summary">{summaryParts.join(" · ")}</div>}
+      {readyCount < importable.length && (
+        <div className="library-summary">
+          Getting your books ready · {readyCount} of {importable.length}
+        </div>
+      )}
       <div className="library">
       {header && <div className="library-header">{header}</div>}
       {heading &&
@@ -710,9 +645,7 @@ export function Library({
         >
           <div className="library-item-cover-wrap">
             <CoverThumb src={api.docCoverUrl(doc.id, doc.cover_version)} hasCover={doc.has_cover} title={doc.title} />
-            {STATUS_LABEL[doc.status] && (
-              <span className={`cover-status ${doc.status}`}>{STATUS_LABEL[doc.status]}</span>
-            )}
+            {doc.status === "failed" && <span className="cover-status failed">failed</span>}
             {/* Queue-aware: `generation` is the source of truth for where a
                 book actually stands (see `api/types.ts`'s `GenerationItem`);
                 it's `null` only for the brief window before `App.tsx`'s
@@ -953,7 +886,7 @@ export function Library({
           <div className="library-item-info">
             <span className="library-item-title">{doc.title}</span>
             {seriesLabel(doc) && <span className="library-item-series">{seriesLabel(doc)}</span>}
-            {cardMeta(doc, prepared, waitingPositionById.get(doc.id), waitingCount)}
+            {cardMeta(doc, prepared, doc.id === currentDocId)}
           </div>
         </div>
         );

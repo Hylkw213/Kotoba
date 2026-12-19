@@ -244,6 +244,10 @@ export interface ReaderState {
    * document is already correct) fixes that the moment the real event
    * arrives. */
   onCoverReady: (docId: string) => void;
+  /** `doc.preview` -- a new book's cover, title and author are known. Also adds
+   * a book the list doesn't have yet: a folder is imported book by book, and
+   * the list itself is only fetched at the end. */
+  onDocPreview: (docId: string) => Promise<void>;
   /** `doc.position` -- another client (the phone) moved a document's
    * reading position. Patches that doc's list entry (the library card's
    * "N% read") and, if it is the open document, `currentDoc` (the player
@@ -698,6 +702,31 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     set((s) => ({
       documents: s.documents.map((d) => (d.id === docId ? { ...d, has_cover: true } : d)),
     }));
+  },
+
+  onDocPreview: async (docId: string) => {
+    let doc: Document;
+    try {
+      doc = await api.getDocument(docId);
+    } catch {
+      return; // deleted in the meantime
+    }
+    set((s) => {
+      if (!s.documents.some((d) => d.id === docId)) {
+        // Newest first, as the API lists them.
+        const at = s.documents.findIndex((d) => d.created_at < doc.created_at);
+        const i = at === -1 ? s.documents.length : at;
+        return { documents: [...s.documents.slice(0, i), doc, ...s.documents.slice(i)] };
+      }
+      // Only what the preview found: an event that came in during the fetch
+      // may have moved the status on.
+      const { title, author, series, series_index, has_cover, cover_version } = doc;
+      const found = { title, author, series, series_index, has_cover, cover_version };
+      return {
+        documents: s.documents.map((d) => (d.id === docId ? { ...d, ...found } : d)),
+        currentDoc: s.currentDoc?.id === docId ? { ...s.currentDoc, ...found } : s.currentDoc,
+      };
+    });
   },
 
   lastDocPositionEvent: null,

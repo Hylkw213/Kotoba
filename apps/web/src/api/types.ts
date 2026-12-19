@@ -454,6 +454,12 @@ export interface CoverReadyEvent {
   doc_id: string;
 }
 
+/** The cover, title and author of a book that was just added have been read,
+ * before its text is. Global topic. See `onDocPreview` in `store/reader.ts`. */
+export interface DocPreviewEvent {
+  doc_id: string;
+}
+
 /** Published on the global topic after every `PUT /api/docs/{id}/position`
  * (the phone companion's, and the desktop's own -- which echoes back). The
  * library card patches these fields in place; see `onDocPosition` in
