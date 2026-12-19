@@ -1,0 +1,78 @@
+"""Which waiting book's text is read next (`extraction._Slots`)."""
+
+from __future__ import annotations
+
+import asyncio
+
+from app.services import extraction
+
+
+async def _start(slots, order, doc_id):
+    async def read():
+        async with slots.hold(doc_id):
+            order.append(doc_id)
+            await asyncio.sleep(0)
+
+    task = asyncio.create_task(read())
+    await asyncio.sleep(0)
+    return task
+
+
+async def test_the_opened_book_goes_first_and_the_rest_keeps_its_order():
+    slots, order = extraction._Slots(1), []
+    async with slots.hold("busy"):
+        tasks = [await _start(slots, order, d) for d in "abcd"]
+        slots.move_to_front("c")
+        slots.move_to_front("not waiting")
+        assert order == []
+    await asyncio.gather(*tasks)
+    assert order == ["c", "a", "b", "d"]
+
+
+async def test_no_more_at_once_than_there_are_slots():
+    slots, order = extraction._Slots(2), []
+    async with slots.hold("x"):
+        async with slots.hold("y"):
+            task = await _start(slots, order, "a")
+            assert order == []
+        await task
+    assert slots._free == 2
+
+
+async def test_a_cancelled_book_gives_its_place_back():
+    slots, order = extraction._Slots(1), []
+    async with slots.hold("busy"):
+        waiting = await _start(slots, order, "a")
+        called = await _start(slots, order, "b")
+        waiting.cancel()
+        await asyncio.gather(waiting, return_exceptions=True)
+    called.cancel()  # its turn has come, but it hasn't run yet
+    await asyncio.gather(called, return_exceptions=True)
+    assert order == []
+    async with asyncio.timeout(1), slots.hold("c"):
+        pass
+
+
+async def test_a_place_freed_while_the_next_book_is_being_cancelled():
+    slots, order = extraction._Slots(1), []
+    async with slots.hold("busy"):
+        first = await _start(slots, order, "a")
+        second = await _start(slots, order, "b")
+        first.cancel()  # still in line until its task runs
+    await asyncio.gather(first, second, return_exceptions=True)
+    assert order == ["b"]
+    assert slots._free == 1
+
+
+async def test_read_next_endpoint(client, monkeypatch):
+    slots, order = extraction._Slots(1), []
+    monkeypatch.setattr(extraction, "_slots", slots)
+    await client.app.state.db.execute(
+        "INSERT INTO documents (id, title, filename, status, created_at) VALUES ('b', 'B', 'b.pdf', 'uploaded', '2026')"
+    )
+    async with slots.hold("busy"):
+        tasks = [await _start(slots, order, d) for d in "ab"]
+        assert (await client.post("/api/docs/b/read-next")).status_code == 204
+    await asyncio.gather(*tasks)
+    assert order == ["b", "a"]
+    assert (await client.post("/api/docs/nope/read-next")).status_code == 404

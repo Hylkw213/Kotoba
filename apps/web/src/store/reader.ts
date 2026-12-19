@@ -380,7 +380,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   openDocument: async (id: string) => {
     discardIfEphemeral(id);
     openStartedAt = Date.now();
-    set({ docLoading: true, error: null, openError: null, currentDocId: id, currentDoc: null, text: null, chunks: [], textPartial: false });
+    set({ docLoading: true, error: null, openError: null, currentDocId: id, currentDoc: null, text: null, chunks: [], textPartial: false, extraction: null });
     try {
       const doc = await api.getDocument(id);
       // Stale-response guard: the user may have clicked another document (or
@@ -418,6 +418,8 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
         });
       } else {
         set({ docLoading: false });
+        // Best effort: without it the book just waits its turn.
+        if (doc.status !== "failed") void api.readDocumentNext(id).catch(() => {});
       }
     } catch (err) {
       if (get().currentDocId !== id) return; // a superseded open's failure is irrelevant

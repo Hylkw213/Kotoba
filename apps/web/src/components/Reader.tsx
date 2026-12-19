@@ -540,7 +540,9 @@ export function Reader({
         title={currentDoc.title}
         docId={currentDoc.id}
         hasCover={currentDoc.has_cover}
-        stage={!docLoading && extraction ? extractionStageLabel(extraction) : null}
+        stage={
+          docLoading ? null : extraction ? extractionStageLabel(extraction) : currentDoc.status === "uploaded" ? "Next in line\u2026" : null
+        }
       />,
     );
   }

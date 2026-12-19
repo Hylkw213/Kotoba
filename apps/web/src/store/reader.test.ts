@@ -1255,3 +1255,30 @@ describe("onDocPreview", () => {
     expect(useReaderStore.getState().documents.map((d) => d.id)).toEqual(["new", "mid", "old"]);
   });
 });
+
+describe("opening a book whose text isn't read yet", () => {
+  beforeEach(resetStore);
+  afterEach(() => vi.unstubAllGlobals());
+
+  const open = async (status: Document["status"]) => {
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? "GET"} ${url}`);
+      return init?.method === "POST"
+        ? new Response(null, { status: 204 })
+        : new Response(JSON.stringify({ ...baseDoc, status }));
+    }));
+    useReaderStore.setState({ extraction: { stage: "blocks", pct: 40 } }); // the book that was open before
+    await useReaderStore.getState().openDocument("doc-a");
+    return calls;
+  };
+
+  it("moves it to the front of the line", async () => {
+    expect(await open("uploaded")).toContain("POST /api/docs/doc-a/read-next");
+    expect(useReaderStore.getState().extraction).toBeNull();
+  });
+
+  it("asks nothing for a failed one", async () => {
+    expect(await open("failed")).toEqual(["GET /api/docs/doc-a"]);
+  });
+});

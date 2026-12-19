@@ -110,7 +110,7 @@ import re
 import shutil
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 import threading
@@ -148,6 +148,48 @@ _manager: SyncManager | None = None
 # Guards the lazy `Manager()` start in `get_manager`, which runs in executor
 # threads -- two extractions starting at once must not start two Managers.
 _manager_lock = threading.Lock()
+class _Slots:
+    """`count` places, given out in order of arrival, except that a waiting
+    book can be moved to the front. Event loop only."""
+
+    def __init__(self, count: int) -> None:
+        self.count = count
+        self._free = count  # only above 0 while nobody waits
+        self._waiting: list[tuple[str, asyncio.Future[None]]] = []
+
+    @contextlib.asynccontextmanager
+    async def hold(self, doc_id: str) -> AsyncIterator[None]:
+        if self._free:
+            self._free -= 1
+        else:
+            entry = (doc_id, asyncio.get_running_loop().create_future())
+            self._waiting.append(entry)
+            try:
+                await entry[1]
+            except asyncio.CancelledError:
+                if not entry[1].cancelled():  # its turn had just come
+                    self.release()
+                elif entry in self._waiting:
+                    self._waiting.remove(entry)
+                raise
+        try:
+            yield
+        finally:
+            self.release()
+
+    def release(self) -> None:
+        while self._waiting:
+            turn = self._waiting.pop(0)[1]
+            if not turn.done():  # else cancelled, and about to leave the line
+                turn.set_result(None)
+                return
+        self._free += 1
+
+    def move_to_front(self, doc_id: str) -> None:
+        # Stable: the rest keeps its order.
+        self._waiting.sort(key=lambda entry: entry[0] != doc_id)
+
+
 # Admission gate for `run_extraction`: only as many extractions as
 # there are workers are "in flight" (job row, `extracting` status, Manager queue, drain thread)
 # at once; the rest wait here still marked `uploaded` (the UI shows that as
@@ -158,7 +200,7 @@ _manager_lock = threading.Lock()
 # stalling every other `run_in_executor(None, ...)` in the api, the
 # library sync's own file copies included. Made together with the pool,
 # whose size it has.
-_slots: asyncio.Semaphore | None = None
+_slots: _Slots | None = None
 _workers = MAX_WORKERS  # the current pool's size
 
 
@@ -222,13 +264,20 @@ def _ensure_pool() -> None:
         _workers = _choose_workers()
         _pool = _new_pool()
     if _slots is None:
-        _slots = asyncio.Semaphore(_workers)
+        _slots = _Slots(_workers)
 
 
-def get_slots() -> asyncio.Semaphore:
+def get_slots() -> _Slots:
     _ensure_pool()
     assert _slots is not None
     return _slots
+
+
+def read_next(doc_id: str) -> None:
+    """Gives a waiting book the next free worker. Nothing to do for one that
+    isn't waiting. Books already being read are never interrupted."""
+    if _slots is not None:
+        _slots.move_to_front(doc_id)
 
 
 def get_pool() -> ProcessPoolExecutor:
@@ -692,7 +741,7 @@ async def run_extraction(
         if scheduler is not None and not await _was_complete(db, doc_id):
             preview = asyncio.create_task(import_preview.run(db, bus, doc_id, doc_dir, source_file_path))
         try:
-            async with get_slots():
+            async with get_slots().hold(doc_id):
                 try:
                     await _run_extraction_admitted(
                         db=db, bus=bus, doc_id=doc_id, doc_dir=doc_dir,

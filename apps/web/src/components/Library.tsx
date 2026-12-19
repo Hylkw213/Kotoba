@@ -74,7 +74,7 @@ function extractionStageLabel(stage: string | null | undefined, pct: number | nu
 }
 
 /** The line under the title of the open book while its text is being read:
- * the stage (with a bar once there's a percent), or that it waits. */
+ * the stage (with a bar once there's a percent), or that it's next (opening a book moves it to the front). */
 function ExtractionStatus({ doc }: { doc: Document }) {
   if (doc.status === "extracting") {
     const label = isReadable(doc)
@@ -94,7 +94,7 @@ function ExtractionStatus({ doc }: { doc: Document }) {
   if (doc.status === "uploaded") {
     return (
       <div className="library-item-progress library-item-progress-waiting">
-        <span className="library-item-progress-label">Waiting</span>
+        <span className="library-item-progress-label">Next in line</span>
       </div>
     );
   }
