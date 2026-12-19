@@ -262,15 +262,19 @@ class PhoneService extends EventEmitter {
     if (job.status !== 200) throw codedError("api_unreachable", `Kotoba api answered ${job.status}`);
     if (job.json.status !== "done") throw codedError("export_not_ready", `Export is ${job.json.status}`);
     const docId = job.json.doc_id;
-    // format and size come from the export list item, the title from the document.
+    // format, size and the chapter selection come from the export list item
+    // (?partial=true: a chapter export would be missing from the plain list),
+    // the title from the document.
     let format = null;
     let sizeBytes = null;
+    let chaptersLabel = null;
     try {
-      const list = await this._apiGet(`/api/docs/${docId}/exports`);
+      const list = await this._apiGet(`/api/docs/${docId}/exports?partial=true`);
       const item = Array.isArray(list.json) ? list.json.find((x) => x.job_id === exportId) : null;
       if (!item || item.status !== "done") throw codedError("export_not_ready", "Export file is missing");
       format = item.format;
       sizeBytes = item.size_bytes;
+      chaptersLabel = item.chapters_label;
     } catch (err) {
       if (err.code) throw err;
       throw codedError("api_unreachable", `Kotoba api unreachable: ${err.message}`);
@@ -280,6 +284,7 @@ class PhoneService extends EventEmitter {
       const doc = await this._apiGet(`/api/docs/${docId}`);
       if (doc.status === 200 && doc.json && typeof doc.json.title === "string" && doc.json.title) title = doc.json.title;
     } catch {}
+    if (typeof chaptersLabel === "string" && chaptersLabel) title = `${title} - ${chaptersLabel}`; // a partial export names its chapters
     if (!this.devices.list().some((d) => d.id === deviceId)) throw codedError("device_not_found", "Unknown phone"); // revoked meanwhile
     const pending = this.inbox.add(deviceId, { exportId, docId, title, format, sizeBytes });
     this._emit({ type: "inbox", deviceId, pending });

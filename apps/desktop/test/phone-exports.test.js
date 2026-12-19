@@ -56,7 +56,10 @@ async function fakeApi() {
       }
       if (req.url.startsWith("/api/exports?")) return json(res, 200, state.active || []);
       if (req.url === "/api/docs/d1/exports" && req.method === "POST") return json(res, 202, { job_id: "e3", resumed_from: null });
-      if (req.url === "/api/docs/d1/exports") return json(res, 200, [...exportsOf.d1, { job_id: "e3", status: state.e3.status, format: "mp3", size_bytes: state.e3.status === "done" ? 99 : null, progress_snapshot: { stage: "encoding" } }]);
+      if (req.url.startsWith("/api/docs/d1/exports")) return json(res, 200, [...exportsOf.d1, { job_id: "e3", status: state.e3.status, format: "mp3", size_bytes: state.e3.status === "done" ? 99 : null, progress_snapshot: { stage: "encoding" } }]);
+      if (req.url === "/api/docs/d2") return json(res, 200, { id: "d2", title: "Alice" });
+      if (req.url === "/api/docs/d2/exports?partial=true") return json(res, 200, [{ job_id: "e4", status: "done", format: "m4b", size_bytes: 1234, chapters_label: "Chapters 3-4" }]);
+      if (req.url === "/api/docs/d2/exports") return json(res, 200, []); // partials hidden without ?partial=true
       if (req.url === "/api/docs/d1") return json(res, 200, { id: "d1", title: "Moby Dick" });
       if (req.url.endsWith("/download")) {
         const data = Buffer.from("0123456789");
@@ -282,12 +285,35 @@ test("exports not started from the phone are discovered, delivered to the inbox,
   }, 3000, "discovered export");
   assert.equal(running[0].job_id, "e3");
   assert.equal(running[0].title, "Moby Dick");
+  // discovery polls the plain list: never ?partial=true, so chapter exports are not pushed
+  const polls = s.api.seen.filter((r) => r.url.startsWith("/api/exports"));
+  assert.ok(polls.length > 0);
+  assert.ok(polls.every((r) => r.url === "/api/exports?status=pending,running"));
   s.api.state.e3 = { status: "done", progress: 100, message: null };
   s.api.state.active = [];
   await until(() => s.svc.inbox.list(id).length === 1, 3000, "inbox");
   const w = s.svc.exportWatch;
   // single paired phone: forwarded at once
   assert.equal(w.noteDelivered(id, "e3"), true);
+});
+
+test("explicit sendToPhone asks ?partial=true; a chapter export queues its chapter title", async (t) => {
+  const s = await setup(t);
+  const { id } = await pairedStart(s);
+  // e4: a chapter export of d2 ("Alice"), listed only behind ?partial=true
+  s.api.state.e4 = { doc_id: "d2", status: "done", progress: 100, message: null };
+  assert.deepEqual(await s.svc.sendToPhone(id, "e4"), { queued: true });
+  assert.ok(s.api.seen.some((r) => r.url === "/api/docs/d2/exports?partial=true"));
+  assert.ok(!s.api.seen.some((r) => r.url === "/api/docs/d2/exports"));
+  const partial = s.svc.inbox.list(id).find((i) => i.export_id === "e4");
+  assert.equal(partial.title, "Alice - Chapters 3-4");
+  assert.equal(partial.format, "m4b");
+  assert.equal(partial.size_bytes, 1234);
+  // a whole-book export keeps the plain title (still fetched with ?partial=true)
+  const before = s.api.seen.length;
+  assert.deepEqual(await s.svc.sendToPhone(id, "e1"), { queued: true });
+  assert.ok(s.api.seen.slice(before).some((r) => r.url === "/api/docs/d1/exports?partial=true"));
+  assert.equal(s.svc.inbox.list(id).find((i) => i.export_id === "e1").title, "Moby Dick");
 });
 
 test("noteDelivered with two paired phones waits for both", () => {

@@ -132,6 +132,8 @@ def timeline_path_for(export_path: Path) -> Path:
 
 # An export file nothing references is only removed once it's this old, so
 # one still being encoded (written to continuously) is never touched.
+#: Longest `chapters_label` that still spells the chapters out.
+MAX_CHAPTERS_LABEL = 60
 ORPHAN_MIN_AGE_S = 3600
 
 
@@ -347,6 +349,44 @@ def skipped_chapter_ids(chapters: list[dict[str, Any]], start_chapter_id: str | 
     return set(ids[: ids.index(start_chapter_id)])
 
 
+def chapters_label(positions: list[int]) -> str:
+    """`[3, 4]` -> "Chapters 3-4", `[1, 3, 4, 5]` -> "Chapters 1, 3-5", from
+    1-based positions (ascending). A long
+    selection becomes "12 chapters": the label ends up in file names."""
+    runs: list[list[int]] = []
+    for p in positions:
+        if runs and p == runs[-1][1] + 1:
+            runs[-1][1] = p
+        else:
+            runs.append([p, p])
+    parts = ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in runs)
+    label = f"Chapter {parts}" if len(positions) == 1 else f"Chapters {parts}"
+    return label if len(label) <= MAX_CHAPTERS_LABEL else f"{len(positions)} chapters"
+
+
+def resolve_chapters(
+    chapter_ids: list[str], known: dict[str, str], whole_book: list[dict[str, Any]]
+) -> tuple[list[str] | None, str | None]:
+    """A request's chapter selection as `(ids in book order, label)`, or
+    `(None, None)` when it covers the whole book.
+
+    `known` is the book's `{chapter id: title}` and `whole_book` the chunks a
+    whole-book export includes (both from `compute_export_plan`). Only
+    chapters with something to read count, also for the numbers in the label:
+    with an unread cover page first, "Chapter 1" is still the first chapter.
+    Raises `ValueError` for an unknown id or when nothing is left to read."""
+    wanted = set(chapter_ids)
+    if unknown := sorted(wanted - set(known)):
+        raise ValueError(f"unknown chapter(s): {', '.join(unknown)}")
+    readable = list(dict.fromkeys(c["chapter_id"] for c in whole_book))
+    positions = [i for i, cid in enumerate(readable, start=1) if cid in wanted]
+    if not positions:
+        raise ValueError("there is nothing to read in the selected chapters")
+    if len(positions) == len(readable):
+        return None, None
+    return [readable[p - 1] for p in positions], chapters_label(positions)
+
+
 def compute_export_plan(
     doc_id: str,
     engine_id: str,
@@ -358,6 +398,7 @@ def compute_export_plan(
     start_sentence_id: str | None = None,
     *,
     skip_references: bool = True,
+    chapter_ids: list[str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, dict], dict[str, str]]:
     """Reads `chunks.json`/`text.json` and returns
     `(included, pending, blocks_by_id, chapter_titles)`: `included` is
@@ -365,6 +406,10 @@ def compute_export_plan(
     skip-skippable filter; `pending` is the subset of those that still
     need synthesis at `(engine_id, voice_id, speed)` per
     `audio_store.status`. Raises `ValueError` on a missing/empty doc.
+
+    `chapter_ids` narrows that to the selected chapters (None = whole book).
+    An id the book no longer has (re-extracted since) is an error, never
+    silently the whole book.
 
     The one source of truth for "what counts as already done" -- used both
     by the `/exports` router (to report `resumed_from` immediately in its
@@ -395,6 +440,13 @@ def compute_export_plan(
     # sentence's chunk is found even if it would be skipped itself.
     from_start = chunks_from_start(chunks, text_doc.get("chapters", []), start_chapter_id, start_sentence_id)
     included = [c for c in from_start if _wanted(c)]
+    if chapter_ids is not None:
+        if any(cid not in chapter_titles for cid in chapter_ids):
+            raise ValueError("the selected chapters are no longer in this book; choose them again")
+        selected = set(chapter_ids)
+        included = [c for c in included if c["chapter_id"] in selected]
+        if not included:
+            raise ValueError("there is nothing to read in the selected chapters")
     if not included:
         raise ValueError("no chunks to export (document is empty, or all content is skippable)")
 
@@ -417,6 +469,8 @@ async def create_export(
     voice_id: str,
     speed: float,
     include_skippable: bool,
+    chapter_ids: list[str] | None = None,
+    chapters_label: str | None = None,
 ) -> str:
     """Inserts the `jobs` row and schedules the export as a background
     `asyncio.Task` (tracked on `background_tasks`, mirroring
@@ -425,15 +479,17 @@ async def create_export(
     `GET /api/jobs/{id}` or listen for `export.*` on the doc's SSE topic."""
     await audio_retention.touch(db, doc_id)
     job_id = f"job-{uuid.uuid4().hex[:12]}"
-    params_json = json.dumps(
-        {
-            "format": fmt,
-            "engine_id": engine_id,
-            "voice_id": voice_id,
-            "speed": speed,
-            "include_skippable": include_skippable,
-        }
-    )
+    params: dict[str, Any] = {
+        "format": fmt,
+        "engine_id": engine_id,
+        "voice_id": voice_id,
+        "speed": speed,
+        "include_skippable": include_skippable,
+    }
+    if chapter_ids is not None:
+        params["chapter_ids"] = chapter_ids
+        params["chapters_label"] = chapters_label
+    params_json = json.dumps(params)
     await db.execute(
         "INSERT INTO jobs (id, doc_id, kind, status, progress, message, params_json, created_at) "
         "VALUES (?, ?, 'export', 'running', 0, 'queued', ?, ?)",
@@ -453,6 +509,8 @@ async def create_export(
         voice_id=voice_id,
         speed=speed,
         include_skippable=include_skippable,
+        chapter_ids=chapter_ids,
+        chapters_label=chapters_label,
     )
     return job_id
 
@@ -470,6 +528,8 @@ def _spawn_export(
     voice_id: str,
     speed: float,
     include_skippable: bool,
+    chapter_ids: list[str] | None,
+    chapters_label: str | None,
 ) -> asyncio.Task:
     task = asyncio.create_task(
         _run_export(
@@ -483,6 +543,8 @@ def _spawn_export(
             voice_id=voice_id,
             speed=speed,
             include_skippable=include_skippable,
+            chapter_ids=chapter_ids,
+            chapters_label=chapters_label,
         )
     )
     background_tasks.add(task)
@@ -525,6 +587,8 @@ async def resume_interrupted_exports(
             voice_id = params["voice_id"]
             speed = float(params["speed"])
             include_skippable = bool(params.get("include_skippable", False))
+            chapter_ids = params.get("chapter_ids")
+            label = params.get("chapters_label")
         except (ValueError, KeyError, TypeError):
             await _update_job(
                 db, row["id"], status="failed",
@@ -536,6 +600,7 @@ async def resume_interrupted_exports(
             db=db, bus=bus, engines=engines, background_tasks=background_tasks,
             doc_id=row["doc_id"], job_id=row["id"], fmt=fmt, engine_id=engine_id,
             voice_id=voice_id, speed=speed, include_skippable=include_skippable,
+            chapter_ids=chapter_ids, chapters_label=label,
         )
         resumed += 1
     return resumed
@@ -556,6 +621,8 @@ async def _run_export(
     voice_id: str,
     speed: float,
     include_skippable: bool,
+    chapter_ids: list[str] | None = None,
+    chapters_label: str | None = None,
 ) -> None:
     tracker: ProgressTracker | None = None
     try:
@@ -564,11 +631,14 @@ async def _run_export(
         if doc_row is None:
             raise ValueError(f"document {doc_id!r} not found")
         title = doc_row["title"]
+        if chapters_label:
+            title = f"{title} - {chapters_label}"
 
         included, pending, _blocks_by_id, chapter_titles = compute_export_plan(
             doc_id, engine_id, voice_id, speed, include_skippable, await read_skip_credits(db),
             *await read_start(db, doc_id),
             skip_references=await read_skip_references(db, doc_id),
+            chapter_ids=chapter_ids,
         )
         pending_ids = {c["id"] for c in pending}
 

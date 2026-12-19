@@ -132,6 +132,103 @@ never by colour alone. */
   accent-color: var(--accent);
 }
 
+.export-chapters > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.export-chapters > summary::after {
+  content: "▸";
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.export-chapters[open] > summary::after {
+  content: "▾";
+}
+
+.export-chapters > summary .export-option-value {
+  margin-left: auto;
+}
+
+.export-chapters > summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.export-chapters fieldset {
+  min-width: 0;
+  margin: 0 0 12px;
+  padding: 0;
+  border: 0;
+}
+
+.export-chapters-all {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.export-chapters-all button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-size: 13px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.export-chapters-all button:disabled {
+  color: var(--text-muted);
+  text-decoration: none;
+  cursor: default;
+}
+
+.export-chapters-list {
+  max-height: 220px;
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  list-style: none;
+}
+
+.export-chapters-list label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px;
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.export-chapters-list label:hover {
+  background: var(--bg-selected);
+}
+
+.export-chapters-list input {
+  flex-shrink: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.export-chapters-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.export-chapters-length {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .export-estimate {
   margin: 4px 0 0;
   font-size: 13px;

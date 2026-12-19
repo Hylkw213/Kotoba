@@ -4,6 +4,31 @@
       "ActiveExportItem": {
         "description": "One row of `GET /api/exports` (export jobs across all documents).",
         "properties": {
+          "chapter_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chapter Ids"
+          },
+          "chapters_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chapters Label"
+          },
           "doc_id": {
             "title": "Doc Id",
             "type": "string"
@@ -1290,6 +1315,31 @@
       "ExportListItem": {
         "description": "One row of `GET /api/docs/{doc_id}/exports` \u2014 a `jobs` row\n(`kind='export'`) merged with its `params_json` (format/engine/voice/\nspeed/include_skippable \u2014 see `services/export.create_export`, the only\nwriter of that column) and, once `done`, the result file's size/name.\n\n`status` mirrors the job's `pending|running|done|failed|cancelled`,\nplus a client-only `missing` for a `done` job whose result file has\nsince been deleted from disk (e.g. by `scripts/prune.sh` or a manual\ncleanup) -- the download link is meaningless at that point but the job\nhistory is still worth showing.\n\n`progress_snapshot` is the job's latest `ProgressTracker.snapshot()`\n(see `services/progress.py`), persisted on the row's `progress_json`\ncolumn -- richer than the plain `progress`/`message` pair (stage,\ndone/total unit counts, current rate, ETA). `None` for a job created\nbefore this column existed, or one that hasn't published a snapshot\nyet. Included here (not just on the `export.progress` SSE event) so a\nfreshly-fetched list already has enough to render a progress bar before\nthe first SSE tick arrives (e.g. right after reopening the dialog).",
         "properties": {
+          "chapter_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chapter Ids"
+          },
+          "chapters_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chapters Label"
+          },
           "created_at": {
             "title": "Created At",
             "type": "string"
@@ -1462,6 +1512,21 @@
       },
       "ExportRequest": {
         "properties": {
+          "chapter_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chapter Ids"
+          },
           "engine_id": {
             "anyOf": [
               {
@@ -8446,6 +8511,7 @@
     },
     "/api/docs/{doc_id}/exports": {
       "get": {
+        "description": "`partial=true` also lists exports of selected chapters (see the module\ndocstring for why they are left out otherwise).",
         "operationId": "list_exports_api_docs__doc_id__exports_get",
         "parameters": [
           {
@@ -8455,6 +8521,16 @@
             "schema": {
               "title": "Doc Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "partial",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Partial",
+              "type": "boolean"
             }
           }
         ],
@@ -12574,7 +12650,7 @@
     },
     "/api/exports": {
       "get": {
-        "description": "Export jobs of every document filtered by `status` (comma separated,\ndefault `pending,running`). The desktop's phone service polls this to\nlearn about exports started from the web UI or resumed after a restart.",
+        "description": "Export jobs of every document filtered by `status` (comma separated,\ndefault `pending,running`). The desktop's phone service polls this to\nlearn about exports started from the web UI or resumed after a restart.\n`partial=true` also lists exports of selected chapters.",
         "operationId": "list_active_exports_api_exports_get",
         "parameters": [
           {
@@ -12585,6 +12661,16 @@
               "default": "pending,running",
               "title": "Status",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "partial",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Partial",
+              "type": "boolean"
             }
           }
         ],

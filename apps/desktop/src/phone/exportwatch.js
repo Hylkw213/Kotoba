@@ -72,7 +72,9 @@ function createExportWatcher({ phoneDir, fs = nodeFs, apiGet, onDone, deviceIds 
   async function refreshMeta(w, listCache) {
     // format/stage come from the export list, the title from the document.
     try {
-      if (!listCache.has(w.docId)) listCache.set(w.docId, (await apiGet(`/api/docs/${w.docId}/exports`)).json);
+      // ?partial=true so a chapter export (invisible in the plain list) still
+      // resolves to its format/stage.
+      if (!listCache.has(w.docId)) listCache.set(w.docId, (await apiGet(`/api/docs/${w.docId}/exports?partial=true`)).json);
       const list = listCache.get(w.docId);
       const item = Array.isArray(list) ? list.find((x) => x.job_id === w.jobId) : null;
       if (item) {
@@ -129,6 +131,8 @@ function createExportWatcher({ phoneDir, fs = nodeFs, apiGet, onDone, deviceIds 
     if (!ids.length) return;
     let res;
     try {
+      // Deliberately no ?partial=true: partial (chapter) exports are never
+      // pushed to the phones automatically.
       res = await apiGet("/api/exports?status=pending,running");
     } catch {
       return;
