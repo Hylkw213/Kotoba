@@ -66,7 +66,8 @@ Usage, from most to least common:
 ## Brand Commitments
 
 - Name: **Kotoba** (supersedes the old "Local Speechify" header).
-- Must support both light and dark, following the system theme.
+- Must support both light and dark, following the system theme unless the
+  user picks one (Settings > Appearance, desktop app). No coloured themes.
 - Desired feel (user-stated): a quiet reading room. Calm and bookish. The
   book covers are the hero and the interface recedes.
 - The current dark/orange look is explicitly being replaced (full

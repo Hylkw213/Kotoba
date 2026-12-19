@@ -32,6 +32,7 @@ Where the components come from (ADR 0028):
 | [Electron](https://www.electronjs.org/) | MIT | The app's runtime, bundled. Its own `LICENSE.electron.txt` and Chromium's `LICENSES.chromium.html` (Chromium is BSD-3-Clause plus the many licenses listed there) ship in the app directory. |
 | [uv](https://github.com/astral-sh/uv) | MIT OR Apache-2.0 | Bundled as `resources/bin/uv`; builds the Python runtime on first run. |
 | [React](https://react.dev/), React DOM, [Zustand](https://github.com/pmndrs/zustand) | MIT | Compiled into the web UI's JavaScript bundle. |
+| [OpenDyslexic](https://opendyslexic.org/) (via [Fontsource](https://fontsource.org/)) | OFL-1.1 | Font offered in the reading settings, shipped with the web UI. License text: `licenses/OpenDyslexic-OFL.txt` in the web UI's files. |
 
 The launcher has no runtime npm dependencies (see `apps/desktop/electron-builder.yml`).
 

@@ -19,12 +19,14 @@ import {
   IconChip,
   IconFolder,
   IconNavStats,
+  IconNavAppearance,
   IconNavUpdates,
   IconTextCleanup,
   IconVoices,
 } from "./icons";
 import { StatsTab } from "./StatsTab";
 import { ComputeDeviceSetting } from "./ComputeDeviceSetting";
+import { AppearanceSetting } from "./AppearanceSetting";
 import { UpdatesSetting } from "./UpdatesSetting";
 import type { GpuStatus, PreferredVoices, SettingsUpdate } from "../api/types";
 import { languageVoiceRows } from "../lib/language";
@@ -84,6 +86,7 @@ type CategoryId =
   | "cleanup"
   | "storage"
   | "stats"
+  | "appearance"
   | "updates";
 
 /** The Performance subtitle where the engine can only run on the CPU. */
@@ -146,6 +149,13 @@ const CATEGORIES: Array<{
     title: "Listening stats",
     subtitle: "How much you listened, per day and per book.",
     Icon: IconNavStats,
+  },
+  {
+    id: "appearance",
+    label: "Appearance",
+    title: "Appearance",
+    subtitle: "Light or dark. Text size and font are under Aa in an open book.",
+    Icon: IconNavAppearance,
   },
   {
     id: "updates",
@@ -614,6 +624,7 @@ export function SettingsDialog({
   const visibleCategories = CATEGORIES.filter(
     (c) =>
       (c.id !== "voices" || hasVoiceManagement || hasVoiceModels) &&
+      (c.id !== "appearance" || desktop?.theme) &&
       (c.id !== "updates" || desktop?.updates),
   );
   const active =
@@ -1355,6 +1366,10 @@ export function SettingsDialog({
                     )}
                   </SettingsGroup>
                 ))}
+
+              {active.id === "appearance" && desktop?.theme && (
+                <AppearanceSetting bridge={desktop.theme} />
+              )}
 
               {active.id === "updates" && desktop?.updates && (
                 <UpdatesSetting bridge={desktop.updates} />

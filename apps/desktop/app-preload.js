@@ -37,6 +37,12 @@ contextBridge.exposeInMainWorld("kotobaDesktop", {
     set: (choice) => ipcRenderer.invoke("kotoba:compute:set", choice),
     restart: () => ipcRenderer.invoke("kotoba:compute:restart"),
   },
+  // Settings -> "Appearance" (src/theme.js): get() and set("system" |
+  // "light" | "dark") -> the choice; it applies at once.
+  theme: {
+    get: () => ipcRenderer.invoke("kotoba:theme:get"),
+    set: (choice) => ipcRenderer.invoke("kotoba:theme:set", choice),
+  },
   // Settings -> "Updates" (src/updates.js): get() and setWeekly(on) -> the
   // state, without any network use; check() asks GitHub and resolves to the
   // state or {error}; onFound(cb) (a weekly check found a new version)

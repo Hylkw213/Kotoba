@@ -116,14 +116,15 @@ describe("Reader top bar and chapter list", () => {
     expect(btns.map((b) => b.getAttribute("aria-label"))).toEqual([
       "Bookmarks (0)",
       "Search this book (Ctrl+F)",
+      "Reading settings",
       "Chapters",
       "Focus mode: hide the sidebar",
       "Close document",
     ]);
     expect(btns[1].getAttribute("aria-haspopup")).toBe("dialog");
     expect(btns[1].getAttribute("aria-expanded")).toBe("false");
-    expect(btns[2].getAttribute("aria-haspopup")).toBe("menu");
-    expect(btns[2].getAttribute("aria-expanded")).toBe("false");
+    expect(btns[3].getAttribute("aria-haspopup")).toBe("menu");
+    expect(btns[3].getAttribute("aria-expanded")).toBe("false");
     expect(container.querySelector(".chapter-nav, .panel-divider")).toBeNull();
   });
 

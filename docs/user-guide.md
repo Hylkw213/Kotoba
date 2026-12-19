@@ -118,6 +118,20 @@ by reading its copyright page aloud. "References" (the entries of a reference
 list or bibliography) is on by default too; books added before this existed
 need **Re-extract text** first. The other three default off.
 
+**Reading settings**: the **Aa** button at the top of an open book changes how
+the text looks, at once and for every book:
+
+- **Font** (Serif, Sans, or Dyslexia, which is OpenDyslexic), **Size** (80 to
+  200 %), **Line spacing** and **Width**. The sentence being read stays in view.
+- **Highlight sentence** and **Highlight word** turn the two markers off
+  separately, and **Strength** makes them subtler or stronger. The text keeps
+  scrolling along with the voice when both are off.
+- **Reset** brings back the normal look.
+
+**Light or dark**: Kotoba follows your system. In the desktop app, **Settings >
+Appearance** can keep it light or dark instead. In a browser there is no such
+setting: there it follows the browser.
+
 **Keyboard shortcuts** (active whenever a document is open and the focus
 isn't in a text field):
 

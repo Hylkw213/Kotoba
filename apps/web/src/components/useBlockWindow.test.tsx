@@ -21,10 +21,12 @@ function rectFor(top: number, bottom: number): DOMRect {
   return { top, bottom, left: 0, right: 0, width: 0, height: bottom - top, x: 0, y: top, toJSON() {} } as DOMRect;
 }
 
+const LAYOUT = { key: "normal", textScale: 1, lineHeight: 1.65 };
+
 function Harness() {
   renders++;
   const ref = useRef<HTMLDivElement>(null);
-  const win = useBlockWindow(blocks, [], ref, "c1", false);
+  const win = useBlockWindow(blocks, [], ref, "c1", false, LAYOUT);
   const shown: number[] = [];
   for (const [a, b] of win.intervals) for (let i = a; i <= b; i++) shown.push(i);
   return (
