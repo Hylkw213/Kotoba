@@ -3,7 +3,7 @@
 The same Kokoro-82M v1.0 weights, exported to ONNX by onnx-community with a
 second output, `durations` (per-phoneme frame counts, before rounding), so
 word timings stay native: `KModel` rounds them the same way
-(`round(duration).clamp(min=1)`, kokoro/model.py) and `KPipeline.join_timestamps`
+(`round(duration).clamp(min=1)`, kokoro/model.py) and `frontend.join_timestamps`
 walks the result exactly as it walks the torch model's `pred_dur`. Compared
 against the torch model on CPU (2026-12-06, an English paragraph, voice
 af_heart): identical rounded durations, log-spectrogram correlation 0.993
@@ -126,9 +126,7 @@ def thread_count(env) -> int:
 
 def round_durations(durations: np.ndarray) -> np.ndarray:
     """The export's raw per-phoneme durations -> `pred_dur` as KModel makes
-    it: rounded, at least one frame each, int64. A numpy array works with
-    `KPipeline.join_timestamps` as is (it only indexes, slices, sums and
-    calls `.item()`)."""
+    it: rounded, at least one frame each, int64."""
     return np.maximum(np.rint(np.asarray(durations, dtype=np.float32).reshape(-1)), 1).astype(np.int64)
 
 

@@ -28,7 +28,7 @@ each clause in a `<break/>` -- see `_espeak`), cached per string.
 The result is installed as `sys.modules["misaki.espeak"]` by `install()`,
 which must run before `kokoro` is imported (kokoro's pipeline does `from
 misaki import en, espeak` at import time; without this, that import fails
-because `phonemizer` is not installed). See engine.py's `_kpipeline()`.
+because `phonemizer` is not installed). See frontend.py.
 
 Debian's espeak-ng (1.52.0 in python:3.12-slim) is the same version as
 the library espeakng-loader 0.2.4 bundled, with byte-identical en/es/fr/
@@ -37,7 +37,7 @@ in-process path on ~1,800 words/sentences with no differences (see
 tests/test_espeak_cli.py, which pins a sample).
 
 Failure behaviour: if the `espeak-ng` binary is missing, constructing a
-backend raises; kokoro's `KPipeline` catches that for English, logs it and
+backend raises; `frontend.Frontend` catches that for English, logs it and
 runs misaki with no fallback (OOV words are dropped, as upstream does). A
 failing/timing-out call at synthesis time is logged and treated as "no
 phonemes" for that word or chunk -- synthesis never crashes on it.
