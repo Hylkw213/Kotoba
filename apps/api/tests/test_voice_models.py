@@ -97,6 +97,48 @@ async def test_models_list_turn_on_and_off(client, tmp_path, monkeypatch):
     assert (await client.get("/api/engines/processes")).json() == {"engines": ["kokoro"]}
 
 
+async def test_packages_the_models_need_show_up_as_part_of_the_download(client, tmp_path, monkeypatch):
+    """On a CPU the desktop app installs PyTorch & co when a model is turned
+    on (ADR 43)."""
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
+    kokoro = FakeEngine("kokoro", "http://kokoro:1", initially_loaded=True, device="cpu")
+    kitten = FakeEngine("kitten", "http://kitten:1", device="cpu")
+    _swap(client, [kokoro], _configs(tmp_path))  # kitten's process isn't there yet
+
+    async def model(engine_id):
+        return {m["id"]: m for m in (await client.get("/api/models")).json()}[engine_id]
+
+    async def packages(**body):
+        assert (await client.put("/api/engines/packages", json=body)).status_code == 204
+
+    await packages(download_mb=380)
+    assert (await model("kitten"))["download_mb"] == 680 and (await model("kitten"))["state"] == "off"
+    assert (await model("kokoro"))["download_mb"] == 330 and (await model("kokoro"))["state"] == "ready"
+
+    await client.put("/api/models/kitten", json={"enabled": True})
+    await packages(download_mb=380, pct=42.5)
+    row = await model("kitten")
+    assert row["state"] == "downloading" and row["progress"] == {"stage": "installing", "pct": 42.5}
+
+    await packages(download_mb=380, error="no room")
+    row = await model("kitten")
+    assert row["state"] == "error" and row["error"] == "no room"
+    await client.put("/api/models/kitten", json={"enabled": True})  # "Try again"
+    assert (await model("kitten"))["state"] == "starting"
+
+    # Installed: the engine starts and is loaded.
+    mgr = client.app.state.engines
+    mgr._client = mgr._client.__class__(timeout=mgr._client.timeout, transport=make_transport([kokoro, kitten]))
+    await packages(download_mb=0)
+    for _ in range(60):
+        if kitten.load_calls:
+            break
+        await asyncio.sleep(0.05)
+    assert kitten.load_calls == 1
+    assert (await model("kitten"))["download_mb"] == 300
+    assert (await client.put("/api/engines/packages", json={"download_mb": -1})).status_code == 422
+
+
 async def test_kokoro_cant_be_turned_off_and_unknown_is_404(client, tmp_path):
     _swap(client, [FakeEngine("kokoro", "http://kokoro:1")], _configs(tmp_path))
     assert (await client.put("/api/models/kokoro", json={"enabled": False})).status_code == 409

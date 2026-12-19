@@ -5,16 +5,17 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { createRuntime, runtimeKey, venvPython } = require("../src/runtime");
+const { createRuntime, createModelPackages, runtimeKey, venvPython } = require("../src/runtime");
 
 // Real temp dirs for the lock files and runtime base (the module's job is
 // mostly "manage these directories"); run() is a recording fake, so no uv
 // or python ever executes.
-function setup({ cpu = "torch==2.14.1+cpu\n", rocm = "torch==2.14.1+rocm7.2\n", nodeps = "kokoro==0.9.4\n" } = {}) {
+function setup({ cpu = "onnxruntime==1.0\n", models = "torch==2.14.1+cpu\n", rocm = "torch==2.14.1+rocm7.2\n", nodeps = "kokoro==0.9.4\n" } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "kotoba-runtime-test-"));
   const lockDir = path.join(root, "locks");
   fs.mkdirSync(lockDir);
   fs.writeFileSync(path.join(lockDir, "requirements-cpu.txt"), cpu);
+  fs.writeFileSync(path.join(lockDir, "requirements-cpu-models.txt"), models);
   fs.writeFileSync(path.join(lockDir, "requirements-rocm.txt"), rocm);
   fs.writeFileSync(path.join(lockDir, "requirements-nodeps.txt"), nodeps);
   return { lockDir, baseDir: path.join(root, "runtime") };
@@ -81,6 +82,66 @@ test("runtime: cpu flavor uses the cpu torch backend and lock file", async () =>
   const sync = run.calls[1];
   assert.equal(sync.args[sync.args.indexOf("--torch-backend") + 1], "cpu");
   assert.equal(sync.args.at(-1), path.join(lockDir, "requirements-cpu.txt"));
+});
+
+test("runtime: the cpu flavor has no PyTorch and no kokoro package, the gpu flavors check for both", async () => {
+  const { lockDir, baseDir } = setup();
+  const cpu = recordingRun();
+  await createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run: cpu }).install();
+  assert.deepEqual(cpu.calls.map((c) => c.args[0]), ["venv", "pip", "-c"], "no --no-deps step");
+  assert.doesNotMatch(cpu.calls.at(-1).args[1], /torch|kokoro/);
+  const rocm = recordingRun();
+  await createRuntime({ baseDir, flavor: "rocm", lockDir, uv: "uv", run: rocm }).install();
+  assert.match(rocm.calls.at(-1).args[1], /torch.*kokoro/);
+});
+
+test("model packages: installed next to the venv with the locked hashes, then kept by gc until their lock changes", async () => {
+  const { lockDir, baseDir } = setup();
+  const run = recordingRun();
+  const rt = createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run });
+  await rt.install();
+  const opts = { baseDir, lockDir, uv: "uv", run, python: rt.python, log: () => {} };
+  const pk = createModelPackages(opts);
+  assert.equal(pk.isReady(), false);
+  run.calls.length = 0;
+  fs.mkdirSync(pk.dir, { recursive: true }); // what uv would fill
+  const origRun = run;
+  const filling = async (cmd, args, o) => {
+    if (args[0] === "pip") fs.mkdirSync(args[args.indexOf("--target") + 1], { recursive: true });
+    return origRun(cmd, args, o);
+  };
+  await createModelPackages({ ...opts, run: filling }).install();
+  const [install, smoke] = run.calls;
+  assert.equal(install.args[install.args.indexOf("--target") + 1], pk.dir);
+  assert.equal(install.args[install.args.indexOf("--python") + 1], rt.python);
+  assert.ok(install.args.includes("--require-hashes") && install.args.includes("--no-deps"));
+  assert.equal(install.args.at(-1), path.join(lockDir, "requirements-cpu-models.txt"));
+  assert.equal(smoke.opts.env.PYTHONPATH, pk.dir);
+  assert.equal(pk.isReady(), true);
+  assert.equal(fs.existsSync(`${pk.dir}.partial`), false);
+
+  // Another base (an app update) keeps them; another lock of theirs doesn't.
+  fs.writeFileSync(path.join(lockDir, "requirements-cpu.txt"), "onnxruntime==2.0\n");
+  createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run }).gc();
+  assert.equal(pk.isReady(), true);
+  fs.writeFileSync(path.join(lockDir, "requirements-cpu-models.txt"), "torch==3\n");
+  createRuntime({ baseDir, flavor: "cpu", lockDir, uv: "uv", run }).gc();
+  assert.equal(fs.existsSync(pk.dir), false);
+});
+
+test("model packages: a failed install isn't ready, and keeps what was downloaded", async () => {
+  const { lockDir, baseDir } = setup();
+  const pk = createModelPackages({ baseDir, lockDir, uv: "uv", run: recordingRun(() => true), python: "py", log: () => {} });
+  await assert.rejects(pk.install(), /Installing Python packages failed/);
+  assert.equal(pk.isReady(), false);
+  assert.equal(fs.existsSync(`${pk.dir}.partial`), true);
+});
+
+test("model packages: gc on a gpu flavor removes the cpu's", () => {
+  const { lockDir, baseDir } = setup();
+  fs.mkdirSync(path.join(baseDir, "models-cpu-0123456789ab"), { recursive: true });
+  createRuntime({ baseDir, flavor: "rocm", lockDir, uv: "uv", run: recordingRun() }).gc();
+  assert.deepEqual(fs.readdirSync(baseDir), []);
 });
 
 test("runtime: a failed step throws with its output and leaves the venv not ready", async () => {

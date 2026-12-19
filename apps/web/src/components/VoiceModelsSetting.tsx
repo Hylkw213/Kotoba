@@ -13,7 +13,7 @@ function statusText(m: VoiceModel): string {
   switch (m.state) {
     case "downloading": {
       const pct = Math.round(m.progress?.pct ?? 0);
-      return `Downloading… ${pct}%`;
+      return m.progress?.stage === "installing" ? `Installing what it needs… ${pct}%` : `Downloading… ${pct}%`;
     }
     case "starting":
       return "Starting…";

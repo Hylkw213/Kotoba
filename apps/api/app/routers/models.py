@@ -10,13 +10,22 @@ Settings and the Prepare dialog follow a download without polling.
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 router = APIRouter()
 
 
 class ModelUpdate(BaseModel):
     enabled: bool
+
+
+class PackagesUpdate(BaseModel):
+    """How far the desktop app is with installing the Python packages the
+    voice models need besides their weights (a CPU runtime, ADR 43)."""
+
+    download_mb: int = Field(ge=0, le=100_000)  # still to download; 0: all there
+    pct: float | None = Field(default=None, ge=0, le=100)  # while installing
+    error: str | None = Field(default=None, max_length=500)
 
 
 def _models(request: Request):
@@ -67,3 +76,9 @@ async def engine_processes(request: Request) -> dict:
     """For the desktop app: the engines whose processes should run now
     (Kokoro, plus every voice model that is on)."""
     return {"engines": await _models(request).running_ids()}
+
+
+@router.put("/api/engines/packages", status_code=204)
+async def update_packages(body: PackagesUpdate, request: Request) -> None:
+    """For the desktop app: see `PackagesUpdate`."""
+    await _models(request).set_packages(body.download_mb, body.pct, body.error)

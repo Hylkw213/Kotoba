@@ -4,10 +4,10 @@ const assert = require("node:assert/strict");
 const { createVoiceModels, offeredModels } = require("../src/voicemodels");
 const { processSpecs, engineSpec } = require("../src/procs");
 
-function setup({ wanted = [], offered = ["kitten", "zonos", "voxcpm"], healthy = true } = {}) {
+function setup({ wanted = [], offered = ["kitten", "zonos", "voxcpm"], healthy = true, packages = null } = {}) {
   const events = [];
   const alive = new Set();
-  const state = { wanted, healthy, t: 1_000_000 };
+  const state = { wanted, healthy, t: 1_000_000, reports: [] };
   const procs = {
     isRunning: (n) => alive.has(n),
     startExtra: (spec) => {
@@ -24,8 +24,16 @@ function setup({ wanted = [], offered = ["kitten", "zonos", "voxcpm"], healthy =
     procs,
     specFor: (id, name, sock) => ({ name, env: { ENGINE_UDS: sock, ENGINE_ID: id } }),
     socketFor: (id) => `/r/engine-${id}.sock`,
-    apiRequest: async () => ({ status: 200, body: { engines: ["kokoro", ...state.wanted] } }),
+    apiRequest: async ({ method, path, json }) => {
+      if (method === "PUT" && path === "/api/engines/packages") {
+        state.reports.push(json);
+        return { status: 204, body: "" };
+      }
+      return { status: 200, body: { engines: ["kokoro", ...state.wanted] } };
+    },
+    packages,
     offered,
+    log: () => {},
     now: () => state.t,
   });
   return { vm, events, alive, state };
@@ -77,6 +85,86 @@ test("voicemodels: an engine that never answers is stopped and retried later", a
   state.t += 31_000;
   await vm.tick();
   assert.deepEqual(events.slice(2), ["start engine-zonos /r/engine-zonos.sock"]);
+});
+
+// Packages whose install the test finishes (or fails) by hand.
+function fakePackages() {
+  const p = {
+    ready: false,
+    installs: 0,
+    downloadMb: 380,
+    isReady: () => p.ready,
+    install: ({ onProgress, signal }) => {
+      p.installs += 1;
+      return new Promise((resolve, reject) => {
+        p.progress = (fraction) => onProgress({ fraction });
+        p.finish = () => {
+          p.ready = true;
+          resolve();
+        };
+        p.fail = reject;
+        signal.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+    },
+  };
+  return p;
+}
+const settle = () => new Promise((r) => setImmediate(r));
+
+test("voicemodels: the packages are installed when a model is turned on, and its engine starts after", async () => {
+  const packages = fakePackages();
+  const { vm, events, state } = setup({ packages });
+  await vm.tick();
+  assert.equal(packages.installs, 0, "nothing on: nothing installed");
+  assert.deepEqual(state.reports, [{ download_mb: 380 }]);
+  state.wanted = ["kitten"];
+  await vm.tick();
+  await settle();
+  packages.progress(0.5);
+  await vm.tick();
+  assert.equal(packages.installs, 1);
+  assert.deepEqual(events, []);
+  assert.deepEqual(state.reports.slice(1), [{ download_mb: 380, pct: 0 }, { download_mb: 380, pct: 50 }]);
+  packages.finish();
+  await settle();
+  await vm.tick();
+  assert.deepEqual(state.reports.at(-1), { download_mb: 0 });
+  assert.deepEqual(events, ["start engine-kitten /r/engine-kitten.sock"]);
+});
+
+test("voicemodels: a failed package install is reported, and tried again after the back-off", async () => {
+  const packages = fakePackages();
+  const { vm, state } = setup({ wanted: ["zonos"], packages });
+  await vm.tick();
+  await settle();
+  packages.fail(new Error("no network"));
+  await settle();
+  assert.match(state.reports.at(-1).error, /internet connection/);
+  await vm.tick();
+  assert.equal(packages.installs, 1);
+  assert.match(state.reports.at(-1).error, /internet connection/, "the message stays until the next try");
+  state.t += 31_000;
+  await vm.tick();
+  assert.equal(packages.installs, 2);
+});
+
+test("voicemodels: turning the model off stops the package install", async () => {
+  const packages = fakePackages();
+  const { vm, state } = setup({ wanted: ["kitten"], packages });
+  await vm.tick();
+  await settle();
+  state.wanted = [];
+  await vm.tick();
+  await settle();
+  assert.equal(state.reports.at(-1).error, null);
+  await vm.tick();
+  assert.equal(packages.installs, 1);
+});
+
+test("procs: only the voice models get their packages on PYTHONPATH", () => {
+  const o = { python: "/py", sock: "/s", pythonPath: "/src", flavor: "cpu", dataDir: "/d", modelsDir: "/m", homeDir: "/h", modelPackages: "/pk" };
+  assert.equal(engineSpec({ ...o, engineId: "kitten" }).env.PYTHONPATH, ["/src", "/pk"].join(require("node:path").delimiter));
+  assert.equal(engineSpec({ ...o, engineId: "kokoro" }).env.PYTHONPATH, "/src");
 });
 
 test("procs: a voice model engine spec runs its own module; the api gets every model's socket", () => {

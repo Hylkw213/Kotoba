@@ -111,8 +111,9 @@ const DEVICE_ENV = { rocm: ROCM_ENV, cuda: CUDA_ENV };
 // or a loopback port on Windows). The first engine is "engine"; the
 // scaler's extra ones (src/scaler.js) are "engine-2", "engine-3", ...
 // `engineId` picks the engine (src/voicemodels.js MODULES): Kokoro, or a
-// voice model (ADR 0038) the user turned on.
-function engineSpec({ python, sock, name = "engine", engineId = "kokoro", pythonPath, flavor, dataDir, modelsDir, homeDir, token, baseEnv = {} }) {
+// voice model (ADR 0038) the user turned on. `modelPackages` is the folder
+// with what those need and Kokoro doesn't (CPU flavor, ADR 43), or null.
+function engineSpec({ python, sock, name = "engine", engineId = "kokoro", pythonPath, modelPackages = null, flavor, dataDir, modelsDir, homeDir, token, baseEnv = {} }) {
   return {
     name,
     // A loopback port 0 is filled in by procs once the engine reports the
@@ -122,8 +123,11 @@ function engineSpec({ python, sock, name = "engine", engineId = "kokoro", python
     args: ["-m", "common.run"],
     env: {
       ...baseEnv,
-      PYTHONPATH: pythonPath,
+      PYTHONPATH: modelPackages && engineId !== "kokoro" ? [pythonPath, modelPackages].join(path.delimiter) : pythonPath,
       HF_HOME: path.join(modelsDir, "hf"),
+      // No other program uses that cache: the engine may remove what it no
+      // longer needs from it.
+      KOTOBA_OWN_MODELS: "1",
       // Same token as the api's: the api sends it with every engine request,
       // the engine requires it from the api.
       ...(token ? { ENGINE_TOKEN: token } : {}),

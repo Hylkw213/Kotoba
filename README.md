@@ -130,7 +130,7 @@ On Debian or Ubuntu you can install the `.deb` instead
 above and adds **Kotoba** to your app launcher.
 
 **First launch** downloads Kotoba's Python runtime into
-`~/.local/share/kotoba/runtime`: about 1.3 GB on disk, or about 8 GB with
+`~/.local/share/kotoba/runtime`: about 0.6 GB on disk, or about 8 GB with
 an AMD GPU (most of that is the ROCm libraries; GPU code for AMD chips your
 computer doesn't have is deleted after the download). It takes a few minutes on
 a typical connection; after that it starts in seconds, offline.
@@ -158,7 +158,7 @@ installer and are only used by Kotoba.
 - It runs on the **CPU only**; no GPU support on Windows yet. Preparing a
   book is slower than on a Linux machine with a GPU, but playback can start
   while the rest is still being prepared.
-- First launch downloads the Python runtime (about 1 GB) into
+- First launch downloads the Python runtime (about 0.6 GB on disk) into
   `%LOCALAPPDATA%\Kotoba`, which also holds the library, models and logs
   (`%LOCALAPPDATA%\Kotoba\logs`). Uninstalling asks whether to delete it;
   the default keeps it. To update, run the new installer over the old one.

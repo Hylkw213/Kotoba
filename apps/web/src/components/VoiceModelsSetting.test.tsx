@@ -44,6 +44,13 @@ describe("VoiceModelsSetting", () => {
   const button = (id: string, text: string) =>
     [...row(id).querySelectorAll("button")].find((b) => b.textContent === text) as HTMLButtonElement | undefined;
 
+  it("says when it is installing what the model needs, before the model's own download (ADR 43)", () => {
+    store.models = [model("kitten", { state: "downloading", downloaded: false, progress: { stage: "installing", pct: 42 } })];
+    act(() => root.render(<VoiceModelsSetting />));
+    expect(row("kitten").textContent).toContain("Installing what it needs… 42%");
+    expect(row("kitten").querySelector('[role="progressbar"]')!.getAttribute("aria-valuenow")).toBe("42");
+  });
+
   it("offers download, shows progress, and lists a model this computer can't run, with the reason", async () => {
     store.models = [
       model("kokoro"),

@@ -12,6 +12,10 @@ turns on in Settings:
 - **Downloaded**: every repository in its `weights` is complete in the
   Hugging Face cache (the engine's `common/hf_download.py` marks a
   snapshot complete), or the engine has loaded since this api started.
+- **Packages**: on a CPU the desktop app installs what these models need
+  besides their weights (PyTorch, ...) when the first one is turned on, and
+  tells how far it is (`set_packages`, ADR 43). Until then a model that is
+  on is "downloading", with `progress.stage` "installing".
 - **Off**: the desktop stops its process; the download stays. "Remove"
   turns it off and deletes the download.
 
@@ -142,6 +146,11 @@ class VoiceModels:
         # clicks must not both read the old list (the second would undo the
         # first).
         self._enable_lock = asyncio.Lock()
+        # The models' packages (`set_packages`): MB still to download, percent
+        # while installing, and why it failed.
+        self._packages_mb = 0
+        self._packages_pct: float | None = None
+        self._packages_error: str | None = None
 
     # -- state -------------------------------------------------------------
 
@@ -177,8 +186,18 @@ class VoiceModels:
             downloaded = not cfg.optional or cfg.id in self._loaded_once or is_downloaded(cfg)
             progress = status.get("progress") or None
             availability = status.get("availability")
+            # Kokoro needs none of the packages.
+            packages_mb = self._packages_mb if cfg.optional else 0
+            error = status.get("error")
+            if packages_mb and on:
+                error = self._packages_error
+                progress = None
+                if self._packages_pct is not None:
+                    progress = {"stage": "installing", "pct": self._packages_pct}
             if not on:
                 state = "off"
+            elif packages_mb:
+                state = "error" if error else "downloading" if progress else "starting"
             elif progress and progress.get("stage") == "downloading":
                 state = "downloading"
             elif availability == "error":
@@ -202,8 +221,8 @@ class VoiceModels:
                     "downloaded": downloaded,
                     "state": state,
                     "progress": progress,
-                    "error": status.get("error") if state == "error" else None,
-                    "download_mb": cfg.download_mb.get(device),
+                    "error": error if state == "error" else None,
+                    "download_mb": (cfg.download_mb.get(device) or 0) + packages_mb or None,
                     "on_disk_mb": round(download_size_bytes(cfg) / 1e6) if downloaded else 0,
                     "device": device,
                     "speed_x": speed,
@@ -244,6 +263,14 @@ class VoiceModels:
 
     # -- actions -----------------------------------------------------------
 
+    async def set_packages(self, download_mb: int, pct: float | None, error: str | None) -> None:
+        installed = self._packages_mb > 0 and download_mb == 0
+        self._packages_mb, self._packages_pct, self._packages_error = download_mb, pct, error
+        if installed:
+            # The engines start now; loading one may have given up waiting.
+            self.resume(await enabled_ids(self.db))
+        await self.publish()
+
     async def set_enabled(self, engine_id: str, on: bool) -> None:
         cfg = self.engines.configs[engine_id]
         if not cfg.optional:
@@ -261,6 +288,7 @@ class VoiceModels:
                     task.cancel()
             await _write_enabled(self.db, list(ids))
         if on:
+            self._packages_error = None  # "Try again"
             self._start_loading(engine_id)
         await self.publish()
 
@@ -306,6 +334,10 @@ class VoiceModels:
                 status = await self.engines.fresh_status(engine_id)
                 avail = status.get("availability")
                 if avail in (None, "unreachable"):
+                    if self._packages_pct is not None:
+                        unreachable_since = None  # it starts after the install
+                        await asyncio.sleep(1.0)
+                        continue
                     unreachable_since = unreachable_since or loop.time()
                     if loop.time() - unreachable_since > START_TIMEOUT_S:
                         logger.warning("engine %s didn't start within %.0fs", engine_id, START_TIMEOUT_S)

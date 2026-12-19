@@ -12,6 +12,8 @@
 //   downloads/      the big wheels (torch, ...), resumable; deleted likewise
 //   venv-<key>/     the venv; <key> = flavor + hash of the lock files
 //   venv-<key>/.kotoba-ready   written last, only after a smoke import
+//   models-<key>/   cpu: what the other voice models need on top (torch, ...),
+//                   installed when one is turned on (createModelPackages)
 //   venv-<key>/.kotoba-gpu-targets   rocm: the GPUs the venv was shrunk
 //                   for (src/rocmprune.js); another GPU means a rebuild
 // All shell-outs go through the injected `run` (src/run.js's run(), or a
@@ -34,12 +36,23 @@ const TORCH_BACKEND = { cpu: "cpu", rocm: "rocm7.2", cuda: "cu130" };
 // kokoro is only checked for, not imported: importing it outside the
 // engine (which first swaps misaki.espeak for its espeak-ng subprocess
 // shim) tries to load the GPL phonemizer, which is deliberately absent.
-const SMOKE_IMPORTS =
-  "import importlib.util, torch, misaki, spacy, en_core_web_sm, fastapi, uvicorn, " +
-  "wtpsplit_lite, nltk, pypdfium2, pytesseract, lxml.etree; " +
-  "assert importlib.util.find_spec('kokoro'), 'kokoro is not installed'";
+const BASE_IMPORTS =
+  "import importlib.util, onnxruntime, misaki, spacy, en_core_web_sm, fastapi, uvicorn, " +
+  "wtpsplit_lite, nltk, pypdfium2, pytesseract, lxml.etree";
+const SMOKE_IMPORTS = `${BASE_IMPORTS}, torch; assert importlib.util.find_spec('kokoro'), 'kokoro is not installed'`;
+// kittenml, like kokoro, can't be imported outside its engine.
+const MODEL_SMOKE_IMPORTS =
+  "import importlib.util, torch, transformers, scipy.signal, safetensors, faster_whisper; " +
+  "assert importlib.util.find_spec('kittenml'), 'kittenml is not installed'";
+// What the CPU's base (~85 small packages) and the voice models' part
+// without torch come to as downloads.
+const CPU_REST_WEIGHT = 220e6;
+const MODELS_REST_WEIGHT = 190e6;
+// The voice models' part as a whole, for Settings' "... download".
+const MODEL_PACKAGES_MB = 380;
 
 const READY_MARKER = ".kotoba-ready";
+const MODELS_LOCK = "requirements-cpu-models.txt";
 
 function runtimeKey(flavor, lockTexts) {
   const h = crypto.createHash("sha256");
@@ -49,7 +62,8 @@ function runtimeKey(flavor, lockTexts) {
 
 // The lock file for a flavor: wheels are platform-specific, so Windows has
 // its own (requirements-cpu-windows.txt; CPU only so far, ADR 0037).
-// requirements-nodeps.txt (kokoro, a pure-Python wheel) is shared.
+// requirements-nodeps.txt (kokoro and two other engines' own packages) is
+// for the GPU flavors: on a CPU Kokoro runs without it (ADR 41, 43).
 function lockFileName(flavor, platform = process.platform) {
   return platform === "win32" ? `requirements-${flavor}-windows.txt` : `requirements-${flavor}.txt`;
 }
@@ -83,6 +97,56 @@ function venvPython(venvDir, platform = process.platform) {
   return platform === "win32" ? path.join(venvDir, "Scripts", "python.exe") : path.join(venvDir, "bin", "python");
 }
 
+// The big wheels of a lock file, found on the PyTorch index, with sizes.
+async function locateBig(lockText, { backend, platform, fetchImpl, log, signal }) {
+  const out = [];
+  await Promise.all(
+    wheels.bigEntries(lockText).map(async (entry) => {
+      try {
+        const hit = await wheels.locate(entry, { backend, platform, fetchImpl, signal });
+        if (!hit) return;
+        const size = await wheels.remoteSize(hit.url, { fetchImpl, signal });
+        out.push({ entry, ...hit, size });
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        // Offline index, a proxy Node's fetch doesn't use, ...: uv gets
+        // this package the ordinary way (and reports any real failure).
+        log(`[runtime] no resumable download for ${entry.name}: ${err.message}`);
+      }
+    }),
+  );
+  // Lock-file order, so the bar moves the same way every time.
+  return out.sort((a, b) => a.entry.start - b.entry.start);
+}
+
+// Downloads them, and returns the lock file uv should install from: the
+// given one, or a copy that names the downloaded files.
+async function downloadBig(big, { lockText, reqFile, key, downloadsDir, progress, fetchImpl, signal }) {
+  const replaced = [];
+  let doneBefore = 0;
+  for (const b of big) {
+    progress.stage("big", `Downloading ${b.entry.name} (${formatBytes(b.size)})…`);
+    const file = path.join(downloadsDir, b.filename);
+    await wheels.download({
+      url: b.url,
+      dest: file,
+      sha256: b.sha256,
+      fetchImpl,
+      signal,
+      onBytes: (n) => progress.bigBytes(doneBefore + Math.min(n, b.size || n)),
+    });
+    doneBefore += b.size || 0;
+    progress.bigBytes(doneBefore);
+    replaced.push({ entry: b.entry, file, sha256: b.sha256 });
+  }
+  progress.done("big");
+  if (!replaced.length) return reqFile;
+  const syncFile = path.join(downloadsDir, `requirements-${key}.txt`);
+  fs.mkdirSync(downloadsDir, { recursive: true });
+  fs.writeFileSync(syncFile, wheels.localLock(lockText, replaced));
+  return syncFile;
+}
+
 // `vcRuntimeDir`: the bundled C++ runtime (Windows; null in dev mode, where
 // the developer's own Windows is expected to have it). `gpuTargets`: the
 // AMD chips found (rocmprune.detectTargets()); with the rocm flavor the
@@ -103,11 +167,13 @@ function createRuntime({
   if (!TORCH_BACKEND[flavor]) throw new Error(`unknown runtime flavor: ${flavor}`);
   const reqFile = path.join(lockDir, lockFileName(flavor, platform));
   const nodepsFile = path.join(lockDir, "requirements-nodeps.txt");
-  const key = runtimeKey(flavor, [fs.readFileSync(reqFile, "utf8"), fs.readFileSync(nodepsFile, "utf8")]);
+  const small = flavor === "cpu";
+  const key = runtimeKey(flavor, [reqFile, ...(small ? [] : [nodepsFile])].map((f) => fs.readFileSync(f, "utf8")));
   const venvDir = path.join(baseDir, `venv-${key}`);
   const python = venvPython(venvDir, platform);
   const cacheDir = path.join(baseDir, "cache");
   const downloadsDir = path.join(baseDir, "downloads");
+  const modelsName = small ? modelPackagesName(lockDir) : null;
   const shrinkFor = flavor === "rocm" && platform === "linux" ? [...gpuTargets] : [];
 
   // UV_NO_CONFIG: ignore any uv.toml/pyproject the user has lying around.
@@ -164,7 +230,10 @@ function createRuntime({
   // goes 0..1 over the whole install. `signal` aborts the downloads (uv and
   // python children are stopped by run.js's killAll).
   async function install({ onProgress = () => {}, signal } = {}) {
-    const progress = createProgressReporter(onProgress, { resumed: hasPartialInstall() });
+    const progress = createProgressReporter(onProgress, {
+      resumed: hasPartialInstall(),
+      ...(small ? { restWeight: CPU_REST_WEIGHT } : {}),
+    });
     try {
       await installOnce(progress, signal, false);
     } catch (err) {
@@ -191,7 +260,7 @@ function createRuntime({
     // the start; a lookup that fails leaves the package to uv.
     progress.stage("lookup", "Getting ready to download…");
     const lockText = fs.readFileSync(reqFile, "utf8");
-    const big = await locateBig(lockText, signal);
+    const big = await locateBig(lockText, { backend: TORCH_BACKEND[flavor], platform, fetchImpl, log, signal });
     progress.setBigTotal(big.reduce((n, b) => n + (b.size || 0), 0));
 
     // 2. Python itself and the venv (uv downloads CPython once).
@@ -204,32 +273,9 @@ function createRuntime({
     if (platform === "win32" && vcRuntimeDir) installVcRuntime(vcRuntimeDir, venvHome(venvDir));
     progress.done("python");
 
-    const replaced = [];
-    let doneBefore = 0;
-    for (const b of big) {
-      progress.stage("big", `Downloading ${b.entry.name} (${formatBytes(b.size)})…`);
-      const file = path.join(downloadsDir, b.filename);
-      await wheels.download({
-        url: b.url,
-        dest: file,
-        sha256: b.sha256,
-        fetchImpl,
-        signal,
-        onBytes: (n) => progress.bigBytes(doneBefore + Math.min(n, b.size || n)),
-      });
-      doneBefore += b.size || 0;
-      progress.bigBytes(doneBefore);
-      replaced.push({ entry: b.entry, file, sha256: b.sha256 });
-    }
-    progress.done("big");
+    const syncFile = await downloadBig(big, { lockText, reqFile, key, downloadsDir, progress, fetchImpl, signal });
 
     // 3. Everything else, through uv (its cache is the resume).
-    let syncFile = reqFile;
-    if (replaced.length) {
-      syncFile = path.join(downloadsDir, `requirements-${key}.txt`);
-      fs.mkdirSync(downloadsDir, { recursive: true });
-      fs.writeFileSync(syncFile, wheels.localLock(lockText, replaced));
-    }
     progress.stage("rest", "Installing Python packages…");
     await step(
       ["pip", "sync", "--python", python, "--require-hashes", "--torch-backend", TORCH_BACKEND[flavor], syncFile],
@@ -237,20 +283,22 @@ function createRuntime({
       "Installing Python packages",
       reuse,
     );
-    progress.stage("finish", "Installing Kokoro…");
-    await step(
-      ["pip", "install", "--python", python, "--require-hashes", "--no-deps", "-r", nodepsFile],
-      null,
-      "Installing Kokoro",
-      reuse,
-    );
+    if (!small) {
+      progress.stage("finish", "Installing Kokoro…");
+      await step(
+        ["pip", "install", "--python", python, "--require-hashes", "--no-deps", "-r", nodepsFile],
+        null,
+        "Installing Kokoro",
+        reuse,
+      );
+    }
     if (shrinkFor.length) {
       progress.stage("finish", "Removing GPU code this computer doesn't need…");
       const freed = pruneImpl(venvDir, shrinkFor);
       log(`[runtime] kept GPU kernels for ${shrinkFor.join(", ")} only; freed ${formatBytes(freed)}`);
     }
     progress.stage("finish", "Checking the installation…");
-    const smoke = await run(python, ["-c", SMOKE_IMPORTS], {});
+    const smoke = await run(python, ["-c", small ? BASE_IMPORTS : SMOKE_IMPORTS], {});
     if (smoke.code !== 0) {
       throw Object.assign(new Error(`The installed Python environment doesn't work:\n${smoke.out.slice(-2000)}`), { reusedVenv: reuse });
     }
@@ -258,28 +306,8 @@ function createRuntime({
     progress.done("finish");
   }
 
-  async function locateBig(lockText, signal) {
-    const out = [];
-    await Promise.all(
-      wheels.bigEntries(lockText).map(async (entry) => {
-        try {
-          const hit = await wheels.locate(entry, { backend: TORCH_BACKEND[flavor], platform, fetchImpl, signal });
-          if (!hit) return;
-          const size = await wheels.remoteSize(hit.url, { fetchImpl, signal });
-          out.push({ entry, ...hit, size });
-        } catch (err) {
-          if (signal?.aborted) throw err;
-          // Offline index, a proxy Node's fetch doesn't use, ...: uv gets
-          // this package the ordinary way (and reports any real failure).
-          log(`[runtime] no resumable download for ${entry.name}: ${err.message}`);
-        }
-      }),
-    );
-    // Lock-file order, so the bar moves the same way every time.
-    return out.sort((a, b) => a.entry.start - b.entry.start);
-  }
-
-  // Removes venvs for other flavors / older lock files, the finished big
+  // Removes venvs for other flavors / older lock files, the voice models'
+  // packages of another flavor or lock file, the finished big
   // wheels (downloads/), and uv's download cache (several GB for rocm, and nothing reads it once the venv exists).
   // Best effort, run on every start: on Windows a file uv has just written
   // can stay locked for a moment (Defender scans it), and rmSync then
@@ -294,7 +322,8 @@ function createRuntime({
     }
     const failed = [];
     for (const name of entries) {
-      if ((name.startsWith("venv-") && name !== `venv-${key}`) || name === "cache" || name === "downloads") {
+      const oldModels = name.startsWith("models-") && !(modelsName && name.startsWith(modelsName));
+      if ((name.startsWith("venv-") && name !== `venv-${key}`) || oldModels || name === "cache" || name === "downloads") {
         try {
           rm(path.join(baseDir, name), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
         } catch (e) {
@@ -308,7 +337,69 @@ function createRuntime({
   return { key, venvDir, python, isReady, install, gc, shrink };
 }
 
+function modelPackagesName(lockDir) {
+  return `models-${runtimeKey("cpu", [fs.readFileSync(path.join(lockDir, MODELS_LOCK), "utf8")])}`;
+}
+
+// CPU flavor: the packages the voice models other than Kokoro need on top of
+// the base venv (ADR 43), in a folder of their own that only those engines
+// get on their PYTHONPATH. So nothing changes in the venv the api and Kokoro
+// are running from, and a base update leaves this part alone. Its versions
+// are locked together with the base's (scripts/lock-desktop-runtime.sh).
+// `python` is the base venv's. Work in progress (downloads, uv's cache) is
+// kept in `<dir>.partial`, so an interrupted install carries on.
+function createModelPackages({ baseDir, lockDir, uv, run, python, fetchImpl = globalThis.fetch, log = console.log }) {
+  const reqFile = path.join(lockDir, MODELS_LOCK);
+  const name = modelPackagesName(lockDir);
+  const dir = path.join(baseDir, name);
+  const workDir = `${dir}.partial`;
+
+  function isReady() {
+    try {
+      return fs.readFileSync(path.join(dir, READY_MARKER), "utf8").trim() === name;
+    } catch {
+      return false;
+    }
+  }
+
+  async function install({ onProgress = () => {}, signal } = {}) {
+    const downloadsDir = path.join(workDir, "downloads");
+    const progress = createProgressReporter(onProgress, {
+      resumed: fs.existsSync(workDir),
+      pythonWeight: 0,
+      restWeight: MODELS_REST_WEIGHT,
+    });
+    const failed = (what, r) => new Error(`${what} failed (exit ${r.code}):\n${r.out.slice(-2000)}`);
+    // uv doesn't repair a half-filled --target folder; its cache makes
+    // filling it again quick.
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(workDir, { recursive: true });
+    progress.stage("lookup", "Getting ready to download…");
+    const lockText = fs.readFileSync(reqFile, "utf8");
+    const big = await locateBig(lockText, { backend: TORCH_BACKEND.cpu, platform: "linux", fetchImpl, log, signal });
+    progress.setBigTotal(big.reduce((n, b) => n + (b.size || 0), 0));
+    const file = await downloadBig(big, { lockText, reqFile, key: name, downloadsDir, progress, fetchImpl, signal });
+    signal?.throwIfAborted();
+    progress.stage("rest", "Installing Python packages…");
+    const r = await run(
+      uv,
+      ["pip", "install", "--python", python, "--target", dir, "--no-deps", "--require-hashes", "--torch-backend", TORCH_BACKEND.cpu, "-r", file],
+      { env: { UV_CACHE_DIR: path.join(workDir, "cache"), UV_NO_CONFIG: "1" }, onLine: (line) => progress.uvLine(line) },
+    );
+    if (r.code !== 0) throw failed("Installing Python packages", r);
+    progress.stage("finish", "Checking the installation…");
+    const smoke = await run(python, ["-c", MODEL_SMOKE_IMPORTS], { env: { PYTHONPATH: dir } });
+    if (smoke.code !== 0) throw failed("Checking the installed packages", smoke);
+    fs.writeFileSync(path.join(dir, READY_MARKER), `${name}\n`);
+    fs.rmSync(workDir, { recursive: true, force: true });
+    progress.done("finish");
+  }
+
+  return { dir, isReady, install, downloadMb: MODEL_PACKAGES_MB };
+}
+
 module.exports = {
+  createModelPackages,
   createRuntime,
   runtimeKey,
   lockFileName,

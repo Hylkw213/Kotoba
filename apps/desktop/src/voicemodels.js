@@ -15,6 +15,11 @@
 // process here (it never appears in /api/engines/processes) and is listed
 // in Settings as unavailable, with the reason.
 //
+// On a CPU these models need packages the small base runtime doesn't have
+// (`packages`, runtime.js createModelPackages, ADR 43). They are installed
+// the first time a model is on, before its engine starts; the api hears how
+// far it is (PUT /api/engines/packages) and shows it in Settings.
+//
 // An engine that exits on its own is started again after a pause
 // (`RESTART_BACKOFF_MS`), as long as its model is still on. Nothing is
 // injected from Electron: tests drive `tick()`.
@@ -28,6 +33,7 @@ const MODULES = {
 };
 const RESTART_BACKOFF_MS = 30_000;
 const HEALTHY_TIMEOUT_MS = 180_000;
+const REPORT_EVERY_MS = 1000;
 
 // The voice models this app can start on this platform (Kokoro not
 // included). Device limits are the api's (engines.yaml `gpu_only`).
@@ -46,7 +52,8 @@ function createVoiceModels({
   procs,
   specFor, // (engineId, name, sock) -> process spec (src/procs.js engineSpec)
   socketFor, // (engineId) -> socket path
-  apiRequest, // ({ method, path }) -> { status, body }
+  apiRequest, // ({ method, path, json }) -> { status, body }
+  packages = null, // { isReady, install, downloadMb }, or null: nothing to install
   offered, // offeredModels(...)
   now = Date.now,
   healthyTimeoutMs = HEALTHY_TIMEOUT_MS,
@@ -60,6 +67,63 @@ function createVoiceModels({
   let busy = false;
   let timer = null;
   const nameOf = (id) => `engine-${id}`;
+  let installing = null; // AbortController while `packages` are being installed
+  let reportedReady = null; // what the api was last told
+  let noInstallUntil = 0;
+
+  async function report(json) {
+    const r = await apiRequest({ method: "PUT", path: "/api/engines/packages", json });
+    return r.status === 204;
+  }
+
+  // Not awaited by tick(): turning the model off again must still be seen.
+  async function installPackages() {
+    const abort = new AbortController();
+    installing = abort;
+    const missing = { download_mb: packages.downloadMb };
+    let last = 0;
+    log("voice models: installing the packages they need");
+    try {
+      await report({ ...missing, pct: 0 });
+      await packages.install({
+        signal: abort.signal,
+        onProgress: ({ fraction }) => {
+          if (now() - last < REPORT_EVERY_MS || abort.signal.aborted) return;
+          last = now();
+          report({ ...missing, pct: Math.round(fraction * 1000) / 10 }).catch(() => {});
+        },
+      });
+      log("voice models: packages installed");
+    } catch (err) {
+      const stoppedByUs = abort.signal.aborted;
+      if (!stoppedByUs) {
+        log(`voice models: couldn't install the packages: ${err.message}`);
+        noInstallUntil = now() + restartBackoffMs;
+      }
+      if (!stopped) {
+        await report({ ...missing, error: stoppedByUs ? null : "Couldn't install what this voice model needs. Check your internet connection and free disk space." }).catch(() => {});
+      }
+    } finally {
+      installing = null;
+      reportedReady = null;
+    }
+  }
+
+  // True once the models' packages are there. Tells the api when that
+  // changes, and starts installing them if a model is on.
+  async function packagesReady(wanted) {
+    if (!packages) return true;
+    if (installing) {
+      if (wanted.size === 0) installing.abort();
+      return false;
+    }
+    const ready = packages.isReady();
+    if (ready !== reportedReady && (ready || now() >= noInstallUntil)) {
+      if (await report({ download_mb: ready ? 0 : packages.downloadMb })) reportedReady = ready;
+    }
+    if (!ready && wanted.size > 0 && now() >= noInstallUntil) void installPackages();
+    return ready;
+  }
 
   async function tick() {
     if (stopped || offered.length === 0) return;
@@ -81,6 +145,7 @@ function createVoiceModels({
         await procs.stopExtra(nameOf(id));
       }
     }
+    if (!(await packagesReady(wanted))) return;
     for (const id of wanted) {
       if (started.has(id) || now() < (noStartUntil.get(id) || 0)) continue;
       const name = nameOf(id);
@@ -121,6 +186,7 @@ function createVoiceModels({
     // Stop reconciling; the processes themselves are stopped by procs.down().
     stop() {
       stopped = true;
+      installing?.abort();
       if (timer) clearInterval(timer);
       timer = null;
     },

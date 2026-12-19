@@ -12,12 +12,18 @@ version is also its GitHub release notes (`scripts/release.sh`).
   another user name. Your current library is only replaced once the backup has
   been unpacked and checked. Phones have to be paired again on a new computer.
   (#136)
+- **A much smaller install on computers without a supported GPU**, Windows
+  included: about 0.6 GB instead of 2 GB. Kokoro no longer needs PyTorch there,
+  so Kotoba leaves it out. The other voice models do need it: the first time you
+  turn one on in Settings, Kotoba installs what it needs (about 380 MB to
+  download, 1.4 GB on disk) and shows how far it is. The first start after this
+  update sets Kotoba up again, which needs internet, and then deletes the old
+  files. Your books, audio and settings stay. (#108)
 - **Less memory for the voice on computers without a supported GPU**: Kokoro
   now runs on ONNX Runtime there instead of PyTorch. The speech engine uses
   about 0.7 GB instead of 1.9 GB and is a little faster. Voices and word
   highlighting are the same, and audio you already have is kept. The first
-  playback after the update downloads the voice model once more (325 MB);
-  without internet, Kotoba keeps using the old one until it can. (#108)
+  playback after the update downloads the voice model once more (325 MB). (#108)
 - **Text, Markdown and Word files**: `.txt`, `.md` and `.docx` can be dropped on
   the window, opened from the file manager or put in the library folder.
   Headings become chapters; a text file's cut-off lines become paragraphs again;

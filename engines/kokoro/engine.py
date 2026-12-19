@@ -143,6 +143,32 @@ def _torch_model_ready() -> bool:
     )
 
 
+def _remove_torch_model() -> None:
+    """Deletes the PyTorch weights (330 MB) an older install left behind,
+    where there is no PyTorch any more to run them (ADR 43). Only when the
+    desktop app says the model cache is its own (`KOTOBA_OWN_MODELS`):
+    anywhere else other programs may share it. Never fails."""
+    if os.environ.get("KOTOBA_OWN_MODELS") != "1" or importlib.util.find_spec("torch"):
+        return
+    try:
+        from huggingface_hub import constants, try_to_load_from_cache
+
+        found = try_to_load_from_cache(REPO_ID, MODEL_FILE, revision=REVISION)
+        if not isinstance(found, str):
+            return
+        cache = Path(constants.HF_HUB_CACHE).resolve()
+        # The snapshot's file links to a blob, which may link to a shared one.
+        chain = [Path(found)]
+        while chain[-1].is_symlink():
+            chain.append(chain[-1].parent / os.readlink(chain[-1]))
+        for path in chain:
+            if (path.parent.resolve() / path.name).is_relative_to(cache):
+                path.unlink(missing_ok=True)
+        logger.info("removed the PyTorch model, which nothing uses any more")
+    except OSError:
+        logger.warning("couldn't remove the PyTorch model", exc_info=True)
+
+
 def _download_pack(voice_id: str) -> Path:
     from huggingface_hub import hf_hub_download
 
@@ -352,6 +378,7 @@ class Backend(EngineBackend):
                 self._runtime = "torch"
             else:
                 self._load_frontend_and_voice(progress_cb)
+                _remove_torch_model()
                 return
         import torch
 

@@ -71,8 +71,8 @@ engine when the window closes.
    ticked (`hideCpuFallbackWarning`). `KOTOBA_FLAVOR=cpu|rocm|cuda` overrides all of this.
 3. **Runtime**: `~/.local/share/kotoba/runtime/venv-<flavor>-<hash>/`,
    built by `uv` from `runtime/requirements-<flavor>.txt` plus
-   `requirements-nodeps.txt` (kokoro itself, `--no-deps`). It's only
-   rebuilt when the lock files change. Other venvs, uv's cache and
+   `requirements-nodeps.txt` (kokoro itself, `--no-deps`; GPU flavors only).
+   It's only rebuilt when the lock files change. Other venvs, uv's cache and
    `downloads/` are deleted after a successful build.
 
    **First-run setup** (this step or the next still to do) doesn't keep
@@ -104,6 +104,13 @@ engine when the window closes.
    `venv-<key>/.kotoba-gpu-targets`; a new GPU makes the venv not ready, so
    it's rebuilt. A venv installed before this existed is shrunk in place on
    the next start (`runtime.shrink()`).
+   **Voice models on a CPU** (ADR 43): the CPU runtime has no PyTorch. What
+   the models other than Kokoro need is in `requirements-cpu-models.txt` and
+   goes into `runtime/models-cpu-<hash>/` when the first one is turned on
+   (`createModelPackages`, started by `src/voicemodels.js`). Only their
+   engines get that folder, on `PYTHONPATH`. The app tells the api how far it
+   is (`PUT /api/engines/packages`), which shows it in Settings. Both lock
+   files come from one resolution, so they can't disagree on a version.
 4. **Models**: the api's sentence-splitter and NLTK data are fetched once
    into `~/.local/share/kotoba/models` (huggingface_hub resumes its own
    partial files). Kokoro's weights come on first use,
@@ -169,16 +176,16 @@ On the CPU flavor the engine runs Kokoro on ONNX Runtime instead of PyTorch
 Kokoro v1.0 model (the `onnx-community/Kokoro-82M-v1.0-ONNX-timestamped`
 export, pinned), so voices, blends and word timings are unchanged.
 `engine.log` says which one is in use ("Kokoro ONNX session on ..."). The
-325 MB model is downloaded on first use; if that fails and the PyTorch model
-is there from before, that one is used until the next start.
+325 MB model is downloaded on first use. After that a PyTorch model left by
+an older version is deleted.
 
 In this mode the engine needs neither PyTorch nor the `kokoro` package: text
 to phonemes and word timings are in `engines/kokoro/frontend.py`, and voice
-packs are read by `engines/kokoro/voice_pack.py`. The CPU runtime still
-installs both, for the other voice models (#108).
+packs are read by `engines/kokoro/voice_pack.py`. The CPU runtime has neither
+(ADR 43).
 
 ```sh
-KOKORO_RUNTIME=torch kotoba-audiobooks          # PyTorch on a CPU; onnx: ONNX Runtime on any flavor
+KOKORO_RUNTIME=onnx kotoba-audiobooks           # ONNX Runtime on a GPU flavor too
 KOKORO_ONNX_MODEL=fp32|fp16|quantized|uint8     # default fp32; 8-bit differs audibly more
 KOKORO_ONNX_PROVIDERS=VitisAIExecutionProvider  # accelerators to try, in order; CPU is always the fallback
 KOKORO_ONNX_THREADS=8                           # default: physical cores
@@ -346,7 +353,7 @@ SmartScreen asks "Run anyway" the first time. What differs from Linux:
 - Data, models, runtime and logs live in `%LOCALAPPDATA%\Kotoba`.
 - ffmpeg, espeak-ng and tesseract are bundled (`scripts/fetch-windows-tools.sh`),
   and so is Microsoft's C++ runtime (`tools/vcruntime`): a fresh Windows
-  lacks it and torch's DLLs need it. `src/runtime.js` copies it next to the
+  lacks it and ONNX Runtime's DLLs need it. `src/runtime.js` copies it next to the
   runtime's `python.exe`, since extension modules don't search PATH.
 - The runtime is always the CPU flavor (`runtime/requirements-cpu-windows.txt`).
 - Closing the app asks the api to exit (`POST /api/shutdown`), then
