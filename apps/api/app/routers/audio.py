@@ -225,9 +225,8 @@ async def get_chunk_durations(
     db = request.app.state.db
     # File status is ground truth for "generated": a stale `ready` row whose
     # audio was deleted (cache cleared/pruned) must not report a duration, or
-    # the seek bar draws audio that does not exist. (Not `readiness_map`: it
-    # lets a DB 'ready' row through when the file is missing.) Checked off
-    # the event loop.
+    # the seek bar draws audio that does not exist. Checked off the event
+    # loop.
     readiness = await audio_store.file_status_map(chunks_by_index, doc_id, e, v, audio_store.BASE_SPEED)
 
     rows = await db.execute_fetchall(

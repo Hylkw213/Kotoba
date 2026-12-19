@@ -470,3 +470,24 @@ def test_compact_sidecars_never_brings_back_a_deleted_sidecar(data_dir, monkeypa
     deleter[0].join()
     assert not opath.exists() and not jpath.exists()
     assert not list(d.iterdir())
+
+
+async def test_readiness_map_reports_a_ready_row_without_audio_as_pending(data_dir):
+    """The files can go while the `chunk_audio` row stays (scripts/prune.sh,
+    a deleted folder). `/chunks` must then agree with `synthesis_summary`
+    (#61), while the states that don't need a file are passed through."""
+    import aiosqlite
+
+    ids = ["ready", "degraded", "failed", "synthesizing", "none"]
+    chunks = [{"id": i, "text_hash": "h"} for i in ids]
+    async with aiosqlite.connect(":memory:") as db:
+        db.row_factory = aiosqlite.Row
+        await db.execute("CREATE TABLE chunk_audio (doc_id, chunk_id, engine_id, voice_id, speed, status)")
+        await db.executemany(
+            "INSERT INTO chunk_audio VALUES ('d', ?, 'kokoro', 'v', 1.0, ?)", [(i, i) for i in ids[:-1]]
+        )
+        got = await audio_store.readiness_map(db, "d", chunks, "kokoro", "v", 1.0)
+    assert got == {
+        "ready": "pending", "degraded": "pending", "failed": "failed",
+        "synthesizing": "synthesizing", "none": "pending",
+    }
