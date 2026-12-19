@@ -10,6 +10,15 @@ version is also its GitHub release notes (`scripts/release.sh`).
   complete early on. Books that aren't ready look like any other and stay where
   they are; one line above them says how many are ready. Long file names with
   an author, year and publisher in them are shortened to the title.
+- **Settings, tidied up**: everything now sits where you'd look for it, under
+  Listening (Voices, Playback, Text to skip), Books (Library, Storage, Backup)
+  and App (General, Performance, Listening stats). The default voice is with
+  the voices, all the skip switches are in one place, and the theme and updates
+  are under General. Changes are saved as you make them, so the Save button is
+  gone, and a change that can't be saved says why next to the setting. It looks
+  calmer too, in light and dark. The keyboard works properly in it: the arrow
+  keys move between categories, Tab stays inside, and Escape in the voice
+  picker no longer closes Settings as well.
 - **A clearer start-up screen**: when a program Kotoba needs is missing, it says
   which one and what it's for, and continues by itself once you've installed it.
   Other start-up errors explain themselves without opening "Show details". The
@@ -57,7 +66,7 @@ version is also its GitHub release notes (`scripts/release.sh`).
   (80 to 200 %), the line spacing and the width of the text, for all books. The
   highlight can be made subtler or stronger there too, or turned off for the
   sentence, the word or both. Reset brings back the normal look. (#82)
-- **Light or dark, whatever the system does**: Settings > Appearance in the
+- **Light or dark, whatever the system does**: Settings > General in the
   desktop app has System, Light and Dark. The start screen follows it too. (#82)
 - **MOBI books**: `.mobi` files can be added like PDFs and EPUBs, from the
   computer, the library folder or the phone, with their chapters, cover,

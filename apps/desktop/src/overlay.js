@@ -1,4 +1,4 @@
-// The "screen overlay" hand-off (opt-in, Settings -> Reading defaults ->
+// The "screen overlay" hand-off (opt-in, Settings -> Playback ->
 // "Show text overlay on screen"): the web app pushes the sentence being read
 // through app-preload.js, and this module publishes it as a small JSON file,
 // <socket dir>/now-reading.json, which the Omarchy shell plugin

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { UpdatesBridge, UpdatesState } from "../lib/desktop";
-import { SettingItem, SettingsGroup, Switch } from "./SettingsDialog";
+import { SettingItem, SettingsGroup, Switch } from "./settingsUi";
 
 function statusText(state: UpdatesState): string {
   if (state.available) return `Kotoba ${state.available.version} is available. You have ${state.currentVersion}.`;
@@ -9,7 +9,7 @@ function statusText(state: UpdatesState): string {
   return `${have} No newer version on ${new Date(state.checkedAt).toLocaleDateString()}.`;
 }
 
-/** Desktop only: the Updates pane (ADR 0039). Nothing here uses the network
+/** Desktop only: the Updates group in Settings > General (ADR 0039). Nothing here uses the network
  * except the button and, once turned on, the weekly check. */
 export function UpdatesSetting({ bridge }: { bridge: UpdatesBridge }) {
   const [state, setState] = useState<UpdatesState | null>(null);
@@ -56,18 +56,23 @@ export function UpdatesSetting({ bridge }: { bridge: UpdatesBridge }) {
     }
   }
 
-  if (!state) return error ? <div className="settings-error">{error}</div> : <p className="settings-loading">Loading…</p>;
+  if (!state)
+    return (
+      <SettingsGroup title="Updates">
+        {error ? <div className="settings-error">{error}</div> : <p className="settings-loading">Loading…</p>}
+      </SettingsGroup>
+    );
   const { available, packageManager } = state;
   return (
     <>
-      <SettingsGroup>
+      <SettingsGroup title="Updates">
         <SettingItem
           label="Check for updates"
           description="Asks GitHub, where Kotoba is published, for the latest version. Nothing about you, your computer or your books is sent; like any website, GitHub sees your IP address."
           status={{ id: "settings-updates-status", text: statusText(state) }}
         >
           <button type="button" className="settings-voice-button" disabled={checking} onClick={() => void check()}>
-            {checking ? "Checking…" : "Check for updates"}
+            {checking ? "Checking…" : "Check now"}
           </button>
         </SettingItem>
         {error && (
@@ -77,7 +82,7 @@ export function UpdatesSetting({ bridge }: { bridge: UpdatesBridge }) {
         )}
         <SettingItem
           label="Check once a week"
-          description="Does the same check by itself, once a week while Kotoba is open, and tells you when there's a new version. Off: Kotoba only checks when you press the button."
+          description="Kotoba checks by itself while it's open, and tells you when there's a new version. Off: it only checks when you press the button."
           htmlFor="settings-updates-weekly"
         >
           <Switch id="settings-updates-weekly" checked={state.weekly} onChange={(on) => void setWeekly(on)} />

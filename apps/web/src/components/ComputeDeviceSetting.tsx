@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ComputeBridge, ComputeChoice, ComputeInfo } from "../lib/desktop";
+import { SettingItem, SettingsGroup } from "./settingsUi";
 
 const LABELS: Record<ComputeChoice, string> = {
   auto: "Automatic",
@@ -15,7 +16,7 @@ const FLAVOR_NAMES: Record<string, string> = { cuda: "NVIDIA GPU (CUDA)", rocm: 
 function platformNote(info: ComputeInfo): string {
   const gpus = info.choices.some((c) => c === "cuda" || c === "rocm");
   return gpus
-    ? "Automatic uses an NVIDIA GPU if there is one, then an AMD GPU, then the CPU. A GPU choice downloads its own runtime (several GB) the first time."
+    ? "Automatic uses an NVIDIA GPU if there is one, then an AMD GPU, then the CPU, which is slower. A GPU choice downloads its own runtime (several GB) the first time."
     : "On Windows, Kotoba runs on the CPU for now: GPU support isn't there yet.";
 }
 
@@ -26,8 +27,7 @@ function optionLabel(choice: ComputeChoice, info: ComputeInfo): string {
 
 /** Desktop only: which device the speech engine runs on. The choice is
  * stored by the desktop shell and applies on the next start, so a change
- * offers "Restart now". Renders the control and status only; the caller
- * wraps it in a settings row. */
+ * offers "Restart now". */
 export function ComputeDeviceSetting({ bridge }: { bridge: ComputeBridge }) {
   const [info, setInfo] = useState<ComputeInfo | null>(null);
   const [saved, setSaved] = useState<ComputeChoice | null>(null);
@@ -49,8 +49,12 @@ export function ComputeDeviceSetting({ bridge }: { bridge: ComputeBridge }) {
     };
   }, [bridge]);
 
-  if (error && !info) return <div className="settings-error">{error}</div>;
-  if (!info || saved == null) return <p className="settings-loading">Loading…</p>;
+  if (!info || saved == null)
+    return (
+      <SettingsGroup>
+        {error ? <div className="settings-error">{error}</div> : <p className="settings-loading">Loading…</p>}
+      </SettingsGroup>
+    );
 
   // The saved choice differs from what this launch started with.
   const pending = saved !== info.choice;
@@ -76,38 +80,40 @@ export function ComputeDeviceSetting({ bridge }: { bridge: ComputeBridge }) {
   }
 
   const activeName = info.active ? FLAVOR_NAMES[info.active] ?? info.active : null;
+  const why = info.overridden
+    ? " (set by KOTOBA_FLAVOR, which overrides this setting)"
+    : info.fallbackFrom
+      ? ` (no ${LABELS[info.fallbackFrom]} found)`
+      : "";
   return (
-    <div className="settings-compute">
-      <p className="settings-status">{platformNote(info)}</p>
-      <select
-        id="settings-compute-device"
-        className="settings-speed-select"
-        value={saved}
-        disabled={restarting}
-        onChange={(e) => void choose(e.target.value as ComputeChoice)}
+    <SettingsGroup>
+      <SettingItem
+        label="Speech engine runs on"
+        description={platformNote(info)}
+        htmlFor="settings-compute-device"
+        status={activeName ? { id: "settings-compute-status", text: `Running on: ${activeName}${why}` } : undefined}
+        error={error}
       >
-        {info.choices.map((c) => (
-          <option key={c} value={c}>
-            {optionLabel(c, info)}
-          </option>
-        ))}
-      </select>
-      {activeName && (
-        <p className="settings-status" role="status">
-          Running on: {activeName}
-          {info.overridden ? " (set by KOTOBA_FLAVOR, which overrides this setting)" : ""}
-          {!info.overridden && info.fallbackFrom ? ` (no ${LABELS[info.fallbackFrom]} found)` : ""}
-        </p>
-      )}
+        <select
+          id="settings-compute-device"
+          value={saved}
+          disabled={restarting}
+          onChange={(e) => void choose(e.target.value as ComputeChoice)}
+        >
+          {info.choices.map((c) => (
+            <option key={c} value={c}>
+              {optionLabel(c, info)}
+            </option>
+          ))}
+        </select>
+      </SettingItem>
       {pending && (
-        <p className="settings-status">
-          Applies after a restart.{" "}
-          <button type="button" className="settings-library-choose-button" disabled={restarting} onClick={() => void restart()}>
+        <SettingItem label="Applies after a restart.">
+          <button type="button" className="settings-voice-button" disabled={restarting} onClick={() => void restart()}>
             {restarting ? "Restarting…" : "Restart now"}
           </button>
-        </p>
+        </SettingItem>
       )}
-      {error && <div className="settings-error">{error}</div>}
-    </div>
+    </SettingsGroup>
   );
 }

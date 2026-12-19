@@ -27,9 +27,9 @@ export interface KotobaDesktopBridge {
   /** Settings -> "Speech engine runs on". Optional so a newer web build
    * still runs inside an older desktop shell. */
   compute?: ComputeBridge;
-  /** Settings -> "Appearance". Optional like the others. */
+  /** Settings -> General -> "Theme". Optional like the others. */
   theme?: ThemeBridge;
-  /** Settings -> "Updates". Optional like the others. */
+  /** Settings -> General -> "Updates". Optional like the others. */
   updates?: UpdatesBridge;
   /** Settings -> "Backup". Optional like the others. */
   backup?: BackupBridge;

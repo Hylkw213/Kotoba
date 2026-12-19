@@ -7,6 +7,7 @@ import * as api from "../api/client";
 import type { Engine, VoiceRef } from "../api/types";
 import { AVAILABILITY_LABEL, availabilityReason, gpuHint, isEngineSelectable, shortReason } from "./engineAvailability";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
+import { useModalFocus } from "../lib/useModalFocus";
 import { useAsyncAction } from "../lib/useAsyncAction";
 import { VoiceManager } from "./VoiceManager";
 import { IconClose, IconCheck, IconPlay, IconStar, IconStop } from "./modalIcons";
@@ -248,6 +249,7 @@ export function EngineVoicePicker({
   const showPrepared = prepared.some((p) => !isCurrent(p.engine_id, p.voice_id));
 
   useEscapeToClose(onClose, { modal: !panel });
+  const modalRef = useModalFocus<HTMLDivElement>(".voice-row.selected .voice-row-select", !panel);
 
   // The panel is the next stop for the keyboard, but it doesn't trap it.
   const panelRef = useRef<HTMLElement | null>(null);
@@ -478,7 +480,15 @@ export function EngineVoicePicker({
   }
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal voice-picker" onClick={(e) => e.stopPropagation()}>
+      <div
+        ref={modalRef}
+        className="modal voice-picker"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Voice"
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+      >
         {content}
       </div>
       {manager}

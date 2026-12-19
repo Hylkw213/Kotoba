@@ -160,7 +160,7 @@ fonts, colours and layout are not. A book added before Kotoba did this needs
 **Re-extract text** first, which keeps its audio. PDFs are shown without them.
 
 **Light or dark**: Kotoba follows your system. In the desktop app, **Settings >
-Appearance** can keep it light or dark instead. In a browser there is no such
+General** can keep it light or dark instead. In a browser there is no such
 setting: there it follows the browser.
 
 **Keyboard shortcuts** (active whenever a document is open and the focus
@@ -205,11 +205,11 @@ the browser's Media Session API.
 
 **Default voice**: new documents pick up an app-level default (`Kokoro ·
 Heart` at 1.0x, front matter and references skipped, out of the box) from `GET
-/api/settings`, applied once at upload time. Change the defaults from the
-Settings button in the sidebar header (`PUT /api/settings`): a voice picker
-for the default engine/voice, a default speed selector (0.5x to 3.5x), and default skip
-toggles, all applied only to documents uploaded *after* the change. A
-document you're already reading keeps its own settings, changeable as
+/api/settings`, applied once at upload time. Change the defaults in Settings
+(`PUT /api/settings`): the voice under **Voices**, the speed (0.5x to 3.5x)
+under **Playback**, and what is left out under **Text to skip**. They apply
+only to documents uploaded *after* the change, and, like everything in
+Settings, are saved as you change them. A document you're already reading keeps its own settings, changeable as
 always from the player bar.
 
 **GPU sharing**: there is no GPU mode to pick. Each book's audio mode
@@ -230,7 +230,7 @@ it rewinds by plain time. It never goes back past the start of the chapter,
 and if you seek, skip a sentence or chapter, or otherwise move the spot while
 paused, nothing is rewound. It applies to Space, the play button, the
 media keys, the lock screen and Bluetooth buttons alike. Turn it off with
-**Rewind a little when resuming** in Settings (Reading defaults on the
+**Rewind a little when resuming** in Settings (Playback on the
 desktop, Listening on the phone); it is one global setting (`auto_rewind`),
 cached on the phone so it works offline. It can be changed on the phone
 offline too: the change reaches the desktop the next time the phone
@@ -241,7 +241,7 @@ either side of play/pause (the arrow shows the number of seconds), and the
 phone player has the same pair; `J` / `L` do the same on the desktop. The
 notification, lock screen, Bluetooth buttons and the OS media keys use them too. Choose
 10, 15, 30, 45 or 60 seconds for each direction (defaults 15 back, 30
-forward) under **Skip back** / **Skip forward** in Settings (Reading defaults
+forward) under **Skip back** / **Skip forward** in Settings (Playback
 on the desktop, Listening on the phone). They are global settings
 (`skip_back_s`, `skip_forward_s`), applied at once, and cached on the phone
 so they work, and can be changed, offline (like auto-rewind). Skipping moves by seconds of real listening time, so
