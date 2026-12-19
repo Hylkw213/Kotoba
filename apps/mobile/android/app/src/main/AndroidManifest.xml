@@ -45,15 +45,17 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:mimeType="application/pdf"/>
                 <data android:mimeType="application/epub+zip"/>
+                <data android:mimeType="application/x-mobipocket-ebook"/>
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND_MULTIPLE"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:mimeType="application/pdf"/>
                 <data android:mimeType="application/epub+zip"/>
+                <data android:mimeType="application/x-mobipocket-ebook"/>
             </intent-filter>
             <!-- Some apps label epubs as octet-stream; the Dart side filters
-                 by extension and ignores anything that is not .pdf/.epub. -->
+                 by extension and ignores anything that is not .pdf/.epub/.mobi. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND"/>
                 <category android:name="android.intent.category.DEFAULT"/>

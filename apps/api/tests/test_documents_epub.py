@@ -241,12 +241,32 @@ async def test_upload_invalid_epub_not_a_zip_at_all_rejected(client):
     assert "not a valid epub" in r.json()["detail"].lower()
 
 
-async def test_upload_mobi_rejected(client):
-    r = await client.post(
-        "/api/docs", files={"file": ("book.mobi", b"whatever bytes", "application/x-mobipocket-ebook")}
-    )
+MOBI_BYTES = bytes(60) + b"BOOKMOBI" + bytes(100)
+
+
+@pytest.mark.parametrize(
+    "filename, content_type",
+    [("Book.MOBI", "application/octet-stream"), ("download", "application/x-mobipocket-ebook")],
+)
+async def test_upload_mobi_reports_mobi_format(client, fake_extraction, filename, content_type):
+    r = await client.post("/api/docs", files={"file": (filename, MOBI_BYTES, content_type)})
+    assert r.status_code == 201, r.text
+    assert r.json()["format"] == "mobi"
+    doc = await _poll_status(client, r.json()["id"])
+    assert doc["status"] == "ready", doc
+
+
+@pytest.mark.parametrize("data", [b"whatever bytes", bytes(60) + b"TEXtREAd" + bytes(100)])
+async def test_upload_invalid_mobi_rejected(client, data):
+    r = await client.post("/api/docs", files={"file": ("book.mobi", data, "application/x-mobipocket-ebook")})
+    assert r.status_code == 415, r.text
+    assert "not a valid mobi" in r.json()["detail"].lower()
+
+
+async def test_upload_other_format_rejected(client):
+    r = await client.post("/api/docs", files={"file": ("book.azw3", MOBI_BYTES, "application/octet-stream")})
     assert r.status_code == 400, r.text
-    assert "pdf and epub" in r.json()["detail"].lower()
+    assert "pdf, epub and mobi" in r.json()["detail"].lower()
 
 
 async def test_pdf_upload_still_reports_pdf_format(client):

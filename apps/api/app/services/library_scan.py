@@ -1,5 +1,5 @@
 """Library-folder auto-import ("sync"): scans a plain folder on the host
-filesystem for PDF/EPUB files so they can be pulled straight into this
+filesystem for PDF/EPUB/MOBI files so they can be pulled straight into this
 app's document library with no manual per-book step -- no external
 catalog (no Calibre `metadata.db`, no database of any kind), just a
 recursive directory walk. See `app/services/library_sync.py` for what
@@ -33,7 +33,7 @@ _log = logging.getLogger(__name__)
 # Only files with one of these extensions are importable -- this app can't
 # ingest anything else (see app/routers/documents.py). Matched case-
 # insensitively against a file's suffix.
-_IMPORTABLE_EXTENSIONS = {".pdf", ".epub"}
+_IMPORTABLE_EXTENSIONS = {".pdf", ".epub", ".mobi"}
 
 
 class LibraryScanError(Exception):
@@ -124,12 +124,15 @@ def _long_path(p: Path) -> Path:
 
 
 def scan_library(library_path: Path) -> list[str]:
-    """Recursively walks `library_path` for `*.pdf`/`*.epub` files (case-
+    """Recursively walks `library_path` for `*.pdf`/`*.epub`/`*.mobi` files (case-
     insensitive extension match), returning each file's path relative to
     `library_path` as a forward-slash string (`PurePosixPath.as_posix()`
     via `.relative_to()` -- this only ever runs on Linux in Docker, but
     explicit is safer than relying on `Path.__str__`'s platform-dependent
     separator), sorted case-insensitively.
+
+    A `.mobi` next to an `.epub` of the same name is left out: Calibre keeps
+    a book's formats side by side, and it is the same book twice.
 
     A broken symlink, a permission error, or any other per-entry failure is
     logged and skipped rather than failing the whole scan -- one bad entry
@@ -168,6 +171,8 @@ def scan_library(library_path: Path) -> list[str]:
                 _log.warning("skipping unreadable library entry under %s", library_path, exc_info=True)
                 continue
 
+    epubs = {i[: -len(".epub")] for i in ids if i.lower().endswith(".epub")}
+    ids = [i for i in ids if not (i.lower().endswith(".mobi") and i[: -len(".mobi")] in epubs)]
     ids.sort(key=str.lower)
     return ids
 

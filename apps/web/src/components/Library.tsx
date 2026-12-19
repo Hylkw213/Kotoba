@@ -161,7 +161,7 @@ const SYNTHESIS_POLL_INTERVAL_MS = 10_000;
 function libraryItemMeta(doc: Document, engines: Engine[]): string {
   const parts: string[] = [];
   if (doc.page_count != null) {
-    const unit = doc.format === "epub" ? "section" : "page";
+    const unit = doc.format === "pdf" ? "page" : "section";
     parts.push(doc.page_count === 1 ? `1 ${unit}` : `${doc.page_count} ${unit}s`);
   }
   if (doc.language) parts.push(languageName(doc.language));
@@ -315,7 +315,7 @@ function cardMeta(
       </span>
     );
   }
-  return <span className="library-item-meta">{doc.format === "epub" ? "EPUB" : "PDF"}</span>;
+  return <span className="library-item-meta">{doc.format.toUpperCase()}</span>;
 }
 
 /** Keeps a card menu inside the library pane: it opens right-aligned to the
@@ -335,7 +335,7 @@ export function Library({
   currentDocId,
   onSelect,
   filter,
-  emptyMessage = "No documents yet — upload a PDF or EPUB to get started.",
+  emptyMessage = "No documents yet — upload a PDF, EPUB or MOBI to get started.",
   header,
   heading,
   sort = "recent",

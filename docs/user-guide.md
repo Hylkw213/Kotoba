@@ -6,15 +6,20 @@ How to use Kotoba day to day. For installing, see the
 
 ## Adding books
 
-**PDF and EPUB**: both are dropped/uploaded the same way; each document's
-Library entry shows a `PDF`/`EPUB` badge and, for EPUB, "N sections" in
-place of "N pages" (`page_count` there is the EPUB's spine-document count,
-not a print page count).
+**PDF, EPUB and MOBI**: all are dropped/uploaded the same way; each
+document's Library entry shows a `PDF`/`EPUB`/`MOBI` badge and, for EPUB and
+MOBI, "N sections" in place of "N pages" (`page_count` there counts the files
+or parts the book is made of, not print pages).
+
+For MOBI, both the old format and the newer one (KF8) are read, but not books
+with copy protection (DRM), which includes most books bought from Amazon.
+`.azw`, `.azw3` and `.kfx` files aren't supported.
 
 ### Library folder
 
 The Library tab (Settings, "Library folder path") scans a folder on your
-machine for `*.pdf`/`*.epub` (other formats and KOReader's `.sdr` sidecar
+machine for `*.pdf`/`*.epub`/`*.mobi` (a `.mobi` next to an
+`.epub` of the same name is skipped as the same book; other formats and KOReader's `.sdr` sidecar
 folders are ignored) and imports each as a Library document. It runs once
 at api startup and on the Library tab's **Rescan folder** button; there is
 no file watcher. Syncs are serialized and a book is imported exactly once

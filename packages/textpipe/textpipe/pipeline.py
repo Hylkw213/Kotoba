@@ -15,6 +15,7 @@ from typing import Callable
 
 from . import clean, images, layout, ocr, sentences, structure
 from .chunk import chunk_block
+from .ebook import is_ebook
 from .epub import extract_epub
 from .extract import RawDocument, extract_document
 from .language import detect_language, normalize_language_tag
@@ -311,7 +312,7 @@ def run(
     assets_dir: str | Path | None = None,
 ) -> tuple[DocumentText, list[Chunk]]:
     """Dispatches on ``source_path``'s suffix: ``.pdf`` -> the pypdfium2 +
-    heuristics extraction path (``extract.extract_document``), ``.epub`` -> ``epub.extract_epub`` (same
+    heuristics extraction path (``extract.extract_document``), ``.epub``/``.mobi`` -> ``epub.extract_epub`` (same
     ``RawDocument`` shape, so every stage below runs unchanged). Any other
     suffix is a hard error (``ValueError``) -- a closed set rather than a
     "try to sniff the format" fallback, so callers get a clear failure for
@@ -338,13 +339,13 @@ def run(
             use_ocr=(opts.ocr != "off"),
             force_ocr=(opts.ocr == "force"),
         )
-    elif suffix == ".epub":
+    elif is_ebook(source_path):
         raw = extract_epub(source_path)
     else:
         raise ValueError(f"unsupported input format: {suffix}")
     report("extract", 1, 1)
 
-    is_epub = suffix == ".epub"
+    is_epub = is_ebook(source_path)  # reflowable: no OCR, no page breaks
 
     report("ocr", 0, 1)
     scanned_pages: list[int] = []

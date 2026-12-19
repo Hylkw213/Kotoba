@@ -9,32 +9,49 @@ import '../protocol/models.dart';
 import '../storage/stores.dart';
 import 'app_state.dart';
 
-bool isBookFile(String name, [String? mime]) {
-  final n = name.toLowerCase();
-  return n.endsWith('.pdf') ||
-      n.endsWith('.epub') ||
-      mime == 'application/pdf' ||
-      mime == 'application/epub+zip';
+/// The book formats Kotoba reads, with their mime type and magic bytes
+/// (a MOBI's come after its 60-byte database header).
+enum BookFormat {
+  pdf('application/pdf', 0, [0x25, 0x50, 0x44, 0x46, 0x2D]), // %PDF-
+  epub('application/epub+zip', 0, [0x50, 0x4B, 0x03, 0x04]), // zip
+  mobi('application/x-mobipocket-ebook', 60, [
+    0x42, 0x4F, 0x4F, 0x4B, 0x4D, 0x4F, 0x42, 0x49, // BOOKMOBI
+  ]);
+
+  const BookFormat(this.mime, this.magicOffset, this.magic);
+
+  final String mime;
+  final int magicOffset;
+  final List<int> magic;
 }
 
-/// True when [head] (a file's first bytes) matches the kind the name/mime
-/// claims: `%PDF-` for a PDF, `PK\x03\x04` (zip) for an EPUB.
-bool hasBookMagic(List<int> head, {required bool epub}) {
-  final magic = epub
-      ? const [0x50, 0x4B, 0x03, 0x04]
-      : const [0x25, 0x50, 0x44, 0x46, 0x2D];
-  if (head.length < magic.length) return false;
+/// How many of a file's first bytes [hasBookMagic] needs.
+const int kBookMagicBytes = 68;
+
+/// The format the name claims, else the one the mime type claims.
+BookFormat? bookFormat(String name, [String? mime]) {
+  final n = name.toLowerCase();
+  for (final f in BookFormat.values) {
+    if (n.endsWith('.${f.name}')) return f;
+  }
+  for (final f in BookFormat.values) {
+    if (mime == f.mime) return f;
+  }
+  return null;
+}
+
+bool isBookFile(String name, [String? mime]) => bookFormat(name, mime) != null;
+
+/// True when [head] (a file's first [kBookMagicBytes]) matches the format
+/// the name/mime claims.
+bool hasBookMagic(List<int> head, BookFormat format) {
+  final at = format.magicOffset;
+  final magic = format.magic;
+  if (head.length < at + magic.length) return false;
   for (var i = 0; i < magic.length; i++) {
-    if (head[i] != magic[i]) return false;
+    if (head[at + i] != magic[i]) return false;
   }
   return true;
-}
-
-bool isEpubName(String name, [String? mime]) {
-  final n = name.toLowerCase();
-  if (n.endsWith('.epub')) return true;
-  if (n.endsWith('.pdf')) return false;
-  return mime == 'application/epub+zip';
 }
 
 /// Sends books to the desktop; queues them persistently while it's not
@@ -65,16 +82,17 @@ class UploadManager extends ChangeNotifier {
   }
 
   /// Copies [path] into app storage (the source may be a cache file) and
-  /// queues it. Returns false when it isn't a PDF/EPUB.
+  /// queues it. Returns false when it isn't a PDF, EPUB or MOBI.
   Future<bool> enqueue(String path, {String? name, String? mime}) async {
     final fname = name ?? p.basename(path);
-    if (!isBookFile(fname, mime)) return false;
+    final format = bookFormat(fname, mime);
+    if (format == null) return false;
     // Cheap content check before queueing: the extension/mime is only a claim.
     try {
       final raf = await File(path).open();
       try {
-        final head = await raf.read(5);
-        if (!hasBookMagic(head, epub: isEpubName(fname, mime))) return false;
+        final head = await raf.read(kBookMagicBytes);
+        if (!hasBookMagic(head, format)) return false;
       } finally {
         await raf.close();
       }
@@ -85,7 +103,7 @@ class UploadManager extends ChangeNotifier {
     final stamp = DateTime.now().microsecondsSinceEpoch;
     var safe = fname;
     if (!isBookFile(safe)) {
-      safe = '$safe.${mime == 'application/epub+zip' ? 'epub' : 'pdf'}';
+      safe = '$safe.${format.name}';
     }
     final dest = File(p.join(stagingDir.path, '$stamp-$safe'));
     await File(path).copy(dest.path);

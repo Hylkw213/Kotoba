@@ -21,6 +21,7 @@ import logging
 from pathlib import Path
 
 from . import images as _images
+from .ebook import open_book
 from .epub import (
     IMAGE_EXT_BY_MEDIA_TYPE,
     _get_href,
@@ -28,7 +29,7 @@ from .epub import (
     _resolve_manifest_item,
     spine_content_items,
 )
-from .epub_reader import EpubBook, ManifestItem, open_epub, parse_html_document, resolve_href
+from .epub_reader import EpubBook, ManifestItem, parse_html_document, resolve_href
 
 _log = logging.getLogger(__name__)
 
@@ -177,7 +178,7 @@ def _cover_item_from_first_spine_image(book: EpubBook) -> ManifestItem | None:
 
 
 def extract_epub_cover(path: Path) -> tuple[bytes, str] | None:
-    """Finds the EPUB's designated cover image, trying four resolution
+    """Finds the EPUB's (or MOBI's) designated cover image, trying four resolution
     strategies in order (see the helpers above): the OPF `<meta
     name="cover">` declaration, the EPUB3 `cover-image` manifest property,
     the OPF `<guide>` `type="cover"` reference, and finally the first
@@ -187,7 +188,7 @@ def extract_epub_cover(path: Path) -> tuple[bytes, str] | None:
     EPUB, unresolvable media type, decode failure).
     """
     try:
-        with open_epub(path) as book:
+        with open_book(path) as book:
             item = (
                 _cover_item_from_opf_meta(book)
                 or _cover_item_from_manifest_property(book)

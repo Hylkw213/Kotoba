@@ -1,4 +1,4 @@
-"""Library-folder auto-import ("sync"): pulls every PDF/EPUB under the
+"""Library-folder auto-import ("sync"): pulls every PDF/EPUB/MOBI under the
 configured library folder into the normal document library, with no
 manual per-book "Import" step. See `app/services/library_scan.py` for the
 path model and the recursive scan itself; this module turns a scanned

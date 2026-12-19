@@ -1,4 +1,4 @@
-"""`/api/library` — auto-import ("sync") PDF/EPUB files from a plain
+"""`/api/library` — auto-import ("sync") PDF/EPUB/MOBI files from a plain
 folder on the host filesystem straight into the normal document library,
 with no manual per-book step. See `app/services/library_scan.py` for the
 two-layered path model and the recursive scan, and `app/services/

@@ -17,7 +17,7 @@ DocumentStatus = Literal["uploaded", "extracting", "ready", "failed"]
 JobStatus = Literal["pending", "running", "done", "failed", "cancelled"]
 JobKind = Literal["extract", "export"]
 ChunkAudioStatus = Literal["pending", "synthesizing", "ready", "failed", "degraded"]
-DocumentFormat = Literal["pdf", "epub"]
+DocumentFormat = Literal["pdf", "epub", "mobi"]
 AudioMode = Literal["stream", "save", "full"]
 
 # A voice id ends up as a folder name under data/docs/<doc>/audio/
@@ -52,7 +52,7 @@ class Document(BaseModel):
     # _format_from_filename`) rather than a DB column -- cheap to derive,
     # and it's exactly what decided which `source.<ext>` was written at
     # upload time. `page_count` is pages for pdf, spine-document count
-    # ("sections") for epub -- the web layer picks the label.
+    # ("sections") for epub/mobi -- the web layer picks the label.
     format: DocumentFormat = "pdf"
     page_count: int | None = None
     status: DocumentStatus
@@ -201,7 +201,7 @@ class Settings(BaseModel):
     # default (see `config.get_gpu_vram_reserve_mb_default`).
     vram_reserve_mb: int = Field(default=4096, ge=0, le=24000)
     # The actual, specific absolute host path to the folder to scan for
-    # PDF/EPUB files -- must resolve to a subpath of (or exactly) the
+    # PDF/EPUB/MOBI files -- must resolve to a subpath of (or exactly) the
     # host's home directory, which is bind-mounted into the api container
     # automatically (see config.get_host_home_dir, docker-compose.yml).
     # None means "not configured yet" -- see SettingsUpdate.library_folder_path
