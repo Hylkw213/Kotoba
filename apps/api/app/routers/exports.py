@@ -16,6 +16,10 @@ missing|cancelled`) is UNCHANGED. A delivered export keeps `status: "done"`
 `delivered_at` (ISO|null) and `file_present` (bool). A delivered export whose
 file was removed has `file_present: false`, `download_url: null`, and
 `GET .../download` (and `/timeline`) answer 410 Gone.
+
+Partial exports (selected chapters, `chapter_ids`) are left out of both lists
+unless the caller asks with `?partial=true`. Phone apps that don't know about
+them take the newest finished export for the whole book.
 """
 
 from __future__ import annotations
@@ -24,11 +28,11 @@ import json
 import logging
 import re
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.models import Job, VoiceId
 from app.routers.documents import _fetch_doc_row
@@ -47,14 +51,17 @@ _WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 1
 _MAX_FILENAME_CHARS = 150
 
 
-def _safe_filename(title: str) -> str:
-    cleaned = " ".join(_FILENAME_UNSAFE_RE.sub("_", title).split())[:_MAX_FILENAME_CHARS].strip(" .")
+def _safe_filename(title: str, chapters_label: str | None = None) -> str:
+    # A long title is shortened, never the chapters after it.
+    suffix = f" - {chapters_label}" if chapters_label else ""
+    room = _MAX_FILENAME_CHARS - len(suffix)
+    cleaned = " ".join(_FILENAME_UNSAFE_RE.sub("_", title).split())[:room].strip(" .")
     if not cleaned:
-        return "audiobook"
+        return f"audiobook{suffix}"
     # `CON.m4b` is the console device on Windows, whatever the extension.
     if cleaned.split(".")[0].upper() in _WINDOWS_RESERVED:
         cleaned = f"_{cleaned}"
-    return cleaned
+    return f"{cleaned}{suffix}"
 
 
 class ExportRequest(BaseModel):
@@ -68,6 +75,8 @@ class ExportRequest(BaseModel):
     #: `start_export` below, which hardcodes `speed = 1.0`.
     speed: float | None = None
     include_skippable: bool = False
+    #: Only these chapters (ids from `text.json`). None = the whole book.
+    chapter_ids: Annotated[list[str], Field(min_length=1)] | None = None
 
 
 class ExportListItem(BaseModel):
@@ -101,6 +110,9 @@ class ExportListItem(BaseModel):
     voice_id: str | None = None
     speed: float | None = None
     include_skippable: bool = False
+    #: The selected chapters and their name ("Chapters 3-4"); None = whole book.
+    chapter_ids: list[str] | None = None
+    chapters_label: str | None = None
     size_bytes: int | None = None
     filename: str | None = None
     created_at: str
@@ -138,6 +150,20 @@ async def start_export(doc_id: str, body: ExportRequest, request: Request) -> di
     if engine_id not in engines_mgr.configs:
         raise HTTPException(400, f"unknown engine {engine_id!r}")
 
+    chapter_ids: list[str] | None = None
+    chapters_label: str | None = None
+    if body.chapter_ids is not None:
+        try:
+            whole_book, _pending, _blocks, known = export.compute_export_plan(
+                doc_id, engine_id, voice_id, speed, body.include_skippable,
+                await export.read_skip_credits(db),
+                *await export.read_start(db, doc_id),
+                skip_references=await export.read_skip_references(db, doc_id),
+            )
+            chapter_ids, chapters_label = export.resolve_chapters(body.chapter_ids, known, whole_book)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+
     # Idempotent while an identical export is still pending/running: return
     # that job instead of starting a duplicate (a second tap, a second
     # client, a resumed-after-restart job...).
@@ -156,6 +182,7 @@ async def start_export(doc_id: str, body: ExportRequest, request: Request) -> di
             and ep.get("engine_id") == engine_id
             and ep.get("voice_id") == voice_id
             and bool(ep.get("include_skippable", False)) == body.include_skippable
+            and ep.get("chapter_ids") == chapter_ids
         ):
             return {"job_id": existing["id"], "resumed_from": None, "already_running": True}
 
@@ -171,6 +198,7 @@ async def start_export(doc_id: str, body: ExportRequest, request: Request) -> di
             await export.read_skip_credits(db),
             *await export.read_start(db, doc_id),
             skip_references=await export.read_skip_references(db, doc_id),
+            chapter_ids=chapter_ids,
         )
         resumed_from = {"done": len(included) - len(pending), "total": len(included)}
     except Exception:  # noqa: BLE001 - purely a response hint, never fatal here
@@ -187,6 +215,8 @@ async def start_export(doc_id: str, body: ExportRequest, request: Request) -> di
         voice_id=voice_id,
         speed=speed,
         include_skippable=body.include_skippable,
+        chapter_ids=chapter_ids,
+        chapters_label=chapters_label,
     )
     return {"job_id": job_id, "resumed_from": resumed_from}
 
@@ -249,6 +279,8 @@ def _row_to_list_item(row: Any) -> ExportListItem:
         voice_id=params.get("voice_id"),
         speed=params.get("speed"),
         include_skippable=bool(params.get("include_skippable", False)),
+        chapter_ids=params.get("chapter_ids"),
+        chapters_label=params.get("chapters_label"),
         size_bytes=size_bytes,
         filename=filename,
         created_at=row["created_at"],
@@ -270,14 +302,19 @@ class ActiveExportItem(BaseModel):
     status: str
     progress: float = 0.0
     message: str | None = None
+    chapter_ids: list[str] | None = None
+    chapters_label: str | None = None
     progress_snapshot: dict[str, Any] | None = None
 
 
 @router.get("/api/exports", response_model=list[ActiveExportItem])
-async def list_active_exports(request: Request, status: str = "pending,running") -> list[ActiveExportItem]:
+async def list_active_exports(
+    request: Request, status: str = "pending,running", partial: bool = False
+) -> list[ActiveExportItem]:
     """Export jobs of every document filtered by `status` (comma separated,
     default `pending,running`). The desktop's phone service polls this to
-    learn about exports started from the web UI or resumed after a restart."""
+    learn about exports started from the web UI or resumed after a restart.
+    `partial=true` also lists exports of selected chapters."""
     wanted = [s.strip() for s in status.split(",") if s.strip()]
     allowed = {"pending", "running", "done", "failed", "cancelled"}
     if not wanted or any(s not in allowed for s in wanted):
@@ -291,6 +328,8 @@ async def list_active_exports(request: Request, status: str = "pending,running")
     out: list[ActiveExportItem] = []
     for row in await cur.fetchall():
         item = _row_to_list_item(row)
+        if item.chapter_ids is not None and not partial:
+            continue
         out.append(
             ActiveExportItem(
                 job_id=row["id"],
@@ -300,6 +339,8 @@ async def list_active_exports(request: Request, status: str = "pending,running")
                 status=row["status"],
                 progress=row["progress"],
                 message=row["message"],
+                chapter_ids=item.chapter_ids,
+                chapters_label=item.chapters_label,
                 progress_snapshot=item.progress_snapshot,
             )
         )
@@ -307,7 +348,9 @@ async def list_active_exports(request: Request, status: str = "pending,running")
 
 
 @router.get("/api/docs/{doc_id}/exports", response_model=list[ExportListItem])
-async def list_exports(doc_id: str, request: Request) -> list[ExportListItem]:
+async def list_exports(doc_id: str, request: Request, partial: bool = False) -> list[ExportListItem]:
+    """`partial=true` also lists exports of selected chapters (see the module
+    docstring for why they are left out otherwise)."""
     db = request.app.state.db
     await _fetch_doc_row(db, doc_id)  # 404 if unknown doc
     cur = await db.execute(
@@ -315,7 +358,8 @@ async def list_exports(doc_id: str, request: Request) -> list[ExportListItem]:
         (doc_id,),
     )
     rows = await cur.fetchall()
-    return [_row_to_list_item(row) for row in rows]
+    items = [_row_to_list_item(row) for row in rows]
+    return [i for i in items if partial or i.chapter_ids is None]
 
 
 @router.delete("/api/exports/{job_id}", status_code=204)
@@ -404,9 +448,10 @@ async def download_export(job_id: str, request: Request) -> FileResponse:
     doc_cur = await db.execute("SELECT title FROM documents WHERE id = ?", (row["doc_id"],))
     doc_row = await doc_cur.fetchone()
     title = doc_row["title"] if doc_row else "audiobook"
+    label = _row_to_list_item(row).chapters_label
     ext = path.suffix
     media_type = "audio/mp4" if ext == ".m4b" else "audio/mpeg"
-    return FileResponse(path, media_type=media_type, filename=f"{_safe_filename(title)}{ext}")
+    return FileResponse(path, media_type=media_type, filename=f"{_safe_filename(title, label)}{ext}")
 
 
 # HEAD as its own route: one route with both methods gave the two the same

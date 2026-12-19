@@ -51,6 +51,9 @@ export interface ExportListItem {
   voice_id: string | null;
   speed: number | null;
   include_skippable: boolean;
+  /** Selected chapters and their name ("Chapters 3-4"); null = whole book. */
+  chapter_ids?: string[] | null;
+  chapters_label?: string | null;
   size_bytes: number | null;
   filename: string | null;
   created_at: string;

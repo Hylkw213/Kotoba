@@ -408,8 +408,9 @@ export function getJob(jobId: string): Promise<Job> {
   return request<Job>(`/api/jobs/${jobId}`);
 }
 
+/** Includes exports of selected chapters, which the api leaves out by default. */
 export function listExports(docId: string): Promise<ExportListItem[]> {
-  return request<ExportListItem[]>(`/api/docs/${docId}/exports`);
+  return request<ExportListItem[]>(`/api/docs/${docId}/exports?partial=true`);
 }
 
 export async function deleteExport(jobId: string): Promise<void> {

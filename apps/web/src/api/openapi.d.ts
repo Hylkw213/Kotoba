@@ -530,7 +530,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Exports */
+        /**
+         * List Exports
+         * @description `partial=true` also lists exports of selected chapters (see the module
+         *     docstring for why they are left out otherwise).
+         */
         get: operations["list_exports_api_docs__doc_id__exports_get"];
         put?: never;
         /** Start Export */
@@ -1050,6 +1054,7 @@ export interface paths {
          * @description Export jobs of every document filtered by `status` (comma separated,
          *     default `pending,running`). The desktop's phone service polls this to
          *     learn about exports started from the web UI or resumed after a restart.
+         *     `partial=true` also lists exports of selected chapters.
          */
         get: operations["list_active_exports_api_exports_get"];
         put?: never;
@@ -1630,6 +1635,10 @@ export interface components {
          * @description One row of `GET /api/exports` (export jobs across all documents).
          */
         ActiveExportItem: {
+            /** Chapter Ids */
+            chapter_ids?: string[] | null;
+            /** Chapters Label */
+            chapters_label?: string | null;
             /** Doc Id */
             doc_id: string;
             /** Format */
@@ -2062,6 +2071,10 @@ export interface components {
          *     the first SSE tick arrives (e.g. right after reopening the dialog).
          */
         ExportListItem: {
+            /** Chapter Ids */
+            chapter_ids?: string[] | null;
+            /** Chapters Label */
+            chapters_label?: string | null;
             /** Created At */
             created_at: string;
             /** Delivered At */
@@ -2113,6 +2126,8 @@ export interface components {
         };
         /** ExportRequest */
         ExportRequest: {
+            /** Chapter Ids */
+            chapter_ids?: string[] | null;
             /** Engine Id */
             engine_id?: string | null;
             /**
@@ -6924,7 +6939,9 @@ export interface operations {
     };
     list_exports_api_docs__doc_id__exports_get: {
         parameters: {
-            query?: never;
+            query?: {
+                partial?: boolean;
+            };
             header?: never;
             path: {
                 doc_id: string;
@@ -10247,6 +10264,7 @@ export interface operations {
         parameters: {
             query?: {
                 status?: string;
+                partial?: boolean;
             };
             header?: never;
             path?: never;

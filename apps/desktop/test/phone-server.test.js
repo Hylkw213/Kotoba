@@ -54,7 +54,7 @@ async function fakeApi() {
         if (id === "synth1") return json(res, 200, { id, doc_id: "d1", kind: "synthesis", status: "done", created_at: "x" });
         return json(res, 404, { detail: "nope" });
       }
-      if (req.url === "/api/docs/d1/exports") return json(res, 200, exportsOf.d1);
+      if (req.url.startsWith("/api/docs/d1/exports")) return json(res, 200, exportsOf.d1);
       if (req.url === "/api/settings") {
         if (req.method === "PUT" && body.toString().includes("bad_value")) return json(res, 422, { detail: [{ loc: ["body", "skip_back_s"], msg: "bad" }] });
         return json(res, 200, { library_folder_path: "/home/u/Books", default_speed: 1.5, auto_rewind: true, skip_back_s: 15, skip_forward_s: 30, start_at_body: false });

@@ -1,8 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useAudioStore } from "../store/audio";
 import { useReaderStore } from "../store/reader";
 import * as api from "../api/client";
 import { docEventsUrl, subscribeToEvents } from "../api/sse";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
+import { exportChapters } from "../lib/exportChapters";
+import { formatChapterLength } from "./chapterLengths";
 import { ExportsPanel } from "./ExportsPanel";
 import type { ExportListItem } from "../api/exports";
 import type {
@@ -29,7 +32,14 @@ import "../exports.css";
  * stays available. */
 export function findMatchingExport(
   items: ExportListItem[],
-  settings: { format: ExportFormat; includeSkippable: boolean; engineId: string | null; voiceId: string | null },
+  settings: {
+    format: ExportFormat;
+    includeSkippable: boolean;
+    engineId: string | null;
+    voiceId: string | null;
+    /** The selected chapters in book order; null = whole book. */
+    chapterIds: string[] | null;
+  },
 ): ExportListItem | null {
   const candidates = items.filter(
     (i) =>
@@ -37,15 +47,14 @@ export function findMatchingExport(
       i.include_skippable === settings.includeSkippable &&
       i.engine_id === settings.engineId &&
       i.voice_id === settings.voiceId &&
+      (i.chapter_ids ?? null)?.join("\n") === settings.chapterIds?.join("\n") &&
       (i.status === "done" || i.status === "running" || i.status === "pending" || i.status === "cancelled"),
   );
   return candidates.find((i) => i.status === "done") ?? candidates[0] ?? null;
 }
 
-const WORDS_PER_MINUTE = 155;
-
 // Rough real-time factors (synthesis compute time ÷ output audio duration)
-// per engine, used only to turn "N words" into a "≈ N min" export-time
+// per engine, used only to turn audio length into a "≈ N min" export-time
 // hint below -- the API contract has no per-engine expected-duration
 // field, so this is a small hardcoded table rather than something
 // measured live. Kokoro runs on-GPU and fast.
@@ -54,12 +63,8 @@ const ENGINE_RTF: Record<string, number> = {
 };
 const DEFAULT_RTF = 0.3; // unknown/unlisted engine — rough middle-of-the-road guess
 
-function estimateExportMinutes(
-  totalWords: number | null | undefined,
-  engineId: string | null | undefined,
-): number | null {
-  if (!totalWords || totalWords <= 0) return null;
-  const audioSeconds = (totalWords / WORDS_PER_MINUTE) * 60;
+/** Only audio that doesn't exist yet takes time to speak of. */
+function estimateExportMinutes(audioSeconds: number, engineId: string | null | undefined): number {
   const rtf = ENGINE_RTF[engineId || ''] ?? DEFAULT_RTF;
   const minutes = Math.round((audioSeconds * rtf) / 60);
   return Math.max(1, minutes);
@@ -80,6 +85,12 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
 
   const [format, setFormat] = useState<ExportFormat>("m4b");
   const [includeSkippable, setIncludeSkippable] = useState(false);
+  const text = useReaderStore((s) => s.text);
+  const chunks = useReaderStore((s) => s.chunks);
+  const skipCredits = useReaderStore((s) => s.settings?.skip_credits ?? true);
+  const durations = useAudioStore((s) => s.chunkDurationsS);
+  // What is left OUT, so the whole book stays selected by default.
+  const [deselected, setDeselected] = useState<ReadonlySet<string>>(new Set());
   const [job, setJob] = useState<Job | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
@@ -95,11 +106,23 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     setForceNew(false);
-  }, [format, includeSkippable]);
+  }, [format, includeSkippable, deselected]);
 
   const engine = engines.find((e) => e.id === doc?.engine_id);
   const voice = engine?.voices.find((v) => v.id === doc?.voice_id);
-  const estimateMinutes = doc ? estimateExportMinutes(doc.total_words, doc.engine_id) : null;
+  const chapters = useMemo(
+    () => (doc && text ? exportChapters(text, chunks, durations, doc, { includeSkippable, skipCredits }) : []),
+    [doc, text, chunks, durations, includeSkippable, skipCredits],
+  );
+  const selected = chapters.filter((c) => !deselected.has(c.id));
+  const allSelected = selected.length === chapters.length;
+  const chapterIds = allSelected ? null : selected.map((c) => c.id);
+  const nothingSelected = chapters.length > 0 && selected.length === 0;
+  const lengthS = selected.reduce((sum, c) => sum + c.seconds, 0);
+  const estimateMinutes = estimateExportMinutes(
+    selected.reduce((sum, c) => sum + c.missingSeconds, 0),
+    doc?.engine_id,
+  );
   const matchingExport =
     doc && existingItems
       ? findMatchingExport(existingItems, {
@@ -107,6 +130,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           includeSkippable,
           engineId: doc.engine_id ?? null,
           voiceId: doc.voice_id ?? null,
+          chapterIds,
         })
       : null;
 
@@ -157,7 +181,11 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     setStarting(true);
     setError(null);
     try {
-      const { job_id } = await api.createExport(doc.id, { format, include_skippable: includeSkippable });
+      const { job_id } = await api.createExport(doc.id, {
+        format,
+        include_skippable: includeSkippable,
+        ...(chapterIds && { chapter_ids: chapterIds }),
+      });
       const initial = await api.getJob(job_id);
       setJob(initial);
     } catch (err) {
@@ -165,6 +193,14 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     } finally {
       setStarting(false);
     }
+  }
+
+  function toggleChapter(id: string) {
+    setDeselected((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
   }
 
   const isDone = job?.status === "done";
@@ -249,6 +285,47 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             />
           </label>
 
+          {chapters.length > 1 && (
+            <details className="export-chapters">
+              <summary className="export-option">
+                <span className="export-option-text">
+                  <span className="export-option-label">Chapters</span>
+                  <span className="export-option-desc">Choose which ones to export</span>
+                </span>
+                <span className="export-option-value">
+                  {allSelected ? "Whole book" : `${selected.length} of ${chapters.length}`}
+                </span>
+              </summary>
+              <fieldset disabled={!!job} aria-label="Chapters to export">
+                <div className="export-chapters-all">
+                  <button type="button" disabled={allSelected} onClick={() => setDeselected(new Set())}>
+                    Select all
+                  </button>
+                  <button
+                    type="button"
+                    disabled={nothingSelected}
+                    onClick={() => setDeselected(new Set(chapters.map((c) => c.id)))}
+                  >
+                    Select none
+                  </button>
+                </div>
+                <ul className="export-chapters-list">
+                  {chapters.map((c) => (
+                    <li key={c.id}>
+                      <label>
+                        <input type="checkbox" checked={!deselected.has(c.id)} onChange={() => toggleChapter(c.id)} />
+                        <span className="export-chapters-title">
+                          {c.position}. {c.title || "Untitled"}
+                        </span>
+                        <span className="export-chapters-length">{formatChapterLength(c.seconds)}</span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              </fieldset>
+            </details>
+          )}
+
           {!job && matchingExport && !forceNew && (
             <div className="export-existing-notice">
               {matchingExport.status === "done" && (
@@ -271,8 +348,11 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             </div>
           )}
 
-          {showExportButton && estimateMinutes != null && (
-            <p className="export-estimate">About {estimateMinutes} min to export</p>
+          {showExportButton && nothingSelected && <p className="export-estimate">Select at least one chapter</p>}
+          {showExportButton && lengthS > 0 && (
+            <p className="export-estimate">
+              {formatChapterLength(lengthS)} of audio · about {estimateMinutes} min to export
+            </p>
           )}
 
           {job && !isSettled && <p className="export-estimate">Export started — progress below</p>}
@@ -300,7 +380,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               type="button"
               className="export-start"
               onClick={() => void startExport()}
-              disabled={starting || !showExportButton}
+              disabled={starting || !showExportButton || nothingSelected}
             >
               {starting ? "Starting…" : "Export"}
             </button>

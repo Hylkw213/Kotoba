@@ -1,5 +1,11 @@
-import { describe, expect, it } from "vitest";
-import { findMatchingExport } from "./ExportDialog";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as api from "../api/client";
+import type { Chunk, Document, DocumentText } from "../api/types";
+import { useAudioStore } from "../store/audio";
+import { useReaderStore } from "../store/reader";
+import { ExportDialog, findMatchingExport } from "./ExportDialog";
 import type { ExportListItem, ExportListStatus } from "../api/exports";
 
 function item(overrides: Partial<ExportListItem> = {}): ExportListItem {
@@ -23,7 +29,7 @@ function item(overrides: Partial<ExportListItem> = {}): ExportListItem {
   };
 }
 
-const SETTINGS = { format: "m4b" as const, includeSkippable: false, engineId: "kokoro", voiceId: "heart" };
+const SETTINGS = { format: "m4b" as const, includeSkippable: false, engineId: "kokoro", voiceId: "heart", chapterIds: null };
 
 describe("findMatchingExport", () => {
   it("finds a done export matching format/skippable/engine/voice", () => {
@@ -68,7 +74,116 @@ describe("findMatchingExport", () => {
     expect(findMatchingExport([done, cancelled], SETTINGS)).toBe(done);
   });
 
+  it("only matches an export of the same chapters", () => {
+    const whole = item({ job_id: "whole" });
+    const part = item({ job_id: "part", chapter_ids: ["c3", "c4"], chapters_label: "Chapters 3-4" });
+    expect(findMatchingExport([part, whole], SETTINGS)).toBe(whole);
+    expect(findMatchingExport([part], SETTINGS)).toBeNull();
+    expect(findMatchingExport([whole, part], { ...SETTINGS, chapterIds: ["c3", "c4"] })).toBe(part);
+    expect(findMatchingExport([whole, part], { ...SETTINGS, chapterIds: ["c3"] })).toBeNull();
+  });
+
   it("returns null when there is nothing matching", () => {
     expect(findMatchingExport([], SETTINGS)).toBeNull();
+  });
+});
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+vi.mock("../api/client", () => ({ createExport: vi.fn(), getJob: vi.fn() }));
+vi.mock("../api/sse", () => ({ docEventsUrl: () => "", subscribeToEvents: () => ({ close: () => undefined }) }));
+vi.mock("./ExportsPanel", () => ({ ExportsPanel: () => null }));
+
+/** Cover (before the book's start), three chapters of two chunks, and a
+ * chapter with only a footnote. Offsets run through the whole document. */
+function book(): { text: DocumentText; chunks: Chunk[] } {
+  const titles = ["Cover", "One", "Two", "Three", "Notes"];
+  const chunks: Chunk[] = [];
+  const blocks = titles.map((_, c) => {
+    const start = c * 100;
+    for (let n = 0; n < 2; n++) {
+      chunks.push({
+        id: `k${c}${n}`,
+        index: chunks.length,
+        chapter_id: `c${c}`,
+        block_id: `b${c}`,
+        sentence_ids: [`b${c}:s${n}`],
+        char_start: start + n * 50,
+        char_end: start + n * 50 + 49,
+      } as Chunk);
+    }
+    const footnote = c === 4;
+    return {
+      id: `b${c}`,
+      chapter_id: `c${c}`,
+      kind: footnote ? "footnote" : "text",
+      page: c,
+      skippable: footnote,
+      text: "x".repeat(99),
+      char_start: start,
+      char_end: start + 99,
+      sentences: [],
+    };
+  });
+  const chapters = titles.map((title, c) => ({ id: `c${c}`, index: c, title, level: 1, start_page: c, block_ids: [`b${c}`] }));
+  return { text: { title: "Alice", page_count: 5, chapters, blocks } as DocumentText, chunks };
+}
+
+describe("ExportDialog chapters", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    vi.mocked(api.createExport).mockReset().mockResolvedValue({ job_id: "j", resumed_from: null });
+    vi.mocked(api.getJob).mockReset().mockResolvedValue({ id: "j", status: "running" } as never);
+    useReaderStore.setState({
+      ...book(),
+      engines: [],
+      currentDoc: {
+        id: "d", title: "Alice", engine_id: "other", voice_id: "v", total_words: 1000,
+        start_chapter_id: "c1", start_sentence_id: "b1:s0", skip_references: true,
+      } as Document,
+    });
+    // 10 minutes per chunk; chapter Three has no audio yet.
+    useAudioStore.setState({ chunkDurationsS: [600, 600, 600, 600, 600, 600, null, null, 600, 600] });
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => root.render(<ExportDialog onClose={() => undefined} />));
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  const rows = () => Array.from(container.querySelectorAll<HTMLLabelElement>(".export-chapters-list label"));
+  const start = () => container.querySelector<HTMLButtonElement>("button.export-start")!;
+  const click = (el: HTMLElement) => act(async () => el.click());
+
+  it("lists the chapters that would be read, all selected, and exports the whole book", async () => {
+    expect(rows().map((r) => r.querySelector(".export-chapters-title")!.textContent)).toEqual(["1. One", "2. Two", "3. Three"]);
+    expect(rows().every((r) => r.querySelector("input")!.checked)).toBe(true);
+    await click(start());
+    expect(vi.mocked(api.createExport).mock.calls).toEqual([["d", { format: "m4b", include_skippable: false }]]);
+  });
+
+  it("sends only the selected chapters, in book order, and shows their length", async () => {
+    await click(rows()[2]);
+    expect(container.querySelector(".export-estimate")!.textContent).toBe("40 min of audio · about 1 min to export");
+    await click(rows()[0]);
+    expect(container.querySelector(".export-estimate")!.textContent).toContain("20 min of audio");
+    await click(rows()[0]);
+    await click(start());
+    expect(vi.mocked(api.createExport).mock.calls).toEqual([
+      ["d", { format: "m4b", include_skippable: false, chapter_ids: ["c1", "c2"] }],
+    ]);
+  });
+
+  it("can't export an empty selection", async () => {
+    const none = Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Select none")!;
+    await click(none);
+    expect(start().disabled).toBe(true);
+    expect(container.textContent).toContain("Select at least one chapter");
   });
 });

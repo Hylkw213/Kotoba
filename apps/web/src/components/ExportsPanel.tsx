@@ -357,6 +357,8 @@ export function ExportsPanel({
         voice_id: item.voice_id,
         speed: item.speed,
         include_skippable: item.include_skippable,
+        // Without these a retry would make the whole book.
+        ...(item.chapter_ids && { chapter_ids: item.chapter_ids }),
       });
       if (resumed_from) {
         setResumedSeed((prev) => ({
@@ -497,7 +499,7 @@ function ExportItemRow({
   const displayProgress = item.status === "running" ? jobProgress : null;
   const [confirmingCancel, setConfirmingCancel] = useState(false);
 
-  const title = [(item.format ?? "?").toUpperCase(), relativeTime(item.created_at) || null]
+  const title = [(item.format ?? "?").toUpperCase(), item.chapters_label, relativeTime(item.created_at) || null]
     .filter(Boolean)
     .join(" · ");
   const meta = [
