@@ -309,6 +309,12 @@ class InstanceDispatcher:
                         break
                     inflight.add(self._start_job(instance_id, job, reserved))
 
+                if assigned_doc_id is not None and s.is_playing(assigned_doc_id):
+                    # Same hand-back once more: a book that starts playing
+                    # also lowers `concurrency` on a CPU, which ends the loop
+                    # above before its own check.
+                    release()
+
                 if not inflight:
                     if assigned_doc_id is not None:
                         # Nothing left to dispatch for the claimed doc and

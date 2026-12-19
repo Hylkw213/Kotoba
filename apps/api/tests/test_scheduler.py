@@ -2948,7 +2948,8 @@ async def test_reset_failed_for_engine_only_clears_backoff_for_instances_actuall
         await db.close()
 
 
-async def test_background_instance_rechecks_is_playing_inside_dispatch_batch(data_dir, tmp_path, monkeypatch):
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+async def test_background_instance_rechecks_is_playing_inside_dispatch_batch(data_dir, tmp_path, monkeypatch, device):
     """Code-review finding #5: the real bug is a narrow timing race -- a
     `POST .../priority` call landing in the exact window BETWEEN two of a
     background instance's up-to-`concurrency` dispatches for its claimed
@@ -2978,6 +2979,8 @@ async def test_background_instance_rechecks_is_playing_inside_dispatch_batch(dat
     r0 = FakeEngine("kokoro", "http://kokoro-0.test", coresident=True)
     r1 = FakeEngine("kokoro", "http://kokoro-1.test", coresident=True)
     db, bus, mgr, sched = await make_pool_scheduler(tmp_path, [r0, r1])
+    # On a CPU, playing also lowers how many parts an instance gets at once.
+    monkeypatch.setattr(mgr, "instance_on_cpu", lambda _instance_id: device == "cpu")
     try:
         await insert_doc(db, "doc-1", "kokoro", "v1", queue_position=0)
         # Park the reserved instance in backoff for the whole test so only
@@ -3003,6 +3006,13 @@ async def test_background_instance_rechecks_is_playing_inside_dispatch_batch(dat
             return job
 
         monkeypatch.setattr(sched, "_next_job", spying_next_job)
+
+        # The dispatched parts stay in flight: one finishing would bring the
+        # loop back to its once-per-iteration check, which also hands back.
+        async def never_finishes(*_args) -> None:
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(sched, "_run_job", never_finishes)
         # ENGINE_CONCURRENCY["kokoro"] == 3, so a single outer-loop pass can
         # fire up to 3 assigned_doc_id dispatches back to back with no
         # await of a completed job in between -- exactly the batch window
