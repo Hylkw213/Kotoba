@@ -90,6 +90,10 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// Windows' Python otherwise reads and writes files in the system's old code
+// page (cp1252), which broke Kokoro's config there (#119). Linux has UTF-8.
+const PYTHON_ENV = { PYTHONUTF8: "1" };
+
 // ROCm settings carried over from compose.gpu.yml's engine-kokoro block;
 // the container-only parts (devices, group_add, seccomp, ipc, shm_size)
 // have no native equivalent and aren't needed. "cuda" is how ROCm torch
@@ -123,6 +127,7 @@ function engineSpec({ python, sock, name = "engine", engineId = "kokoro", python
     args: ["-m", "common.run"],
     env: {
       ...baseEnv,
+      ...PYTHON_ENV,
       PYTHONPATH: modelPackages && engineId !== "kokoro" ? [pythonPath, modelPackages].join(path.delimiter) : pythonPath,
       HF_HOME: path.join(modelsDir, "hf"),
       // No other program uses that cache: the engine may remove what it no
@@ -169,6 +174,7 @@ function processSpecs({ python, apiSock, engineSock, pythonPath, flavor, dataDir
     : ["-m", "uvicorn", "app.main:app", ...(isTcp(apiSock) ? ["--host", apiSock.host, "--port", String(apiSock.port)] : ["--uds", apiSock]), ...(reload ? ["--reload", ...reload.apiDirs.flatMap((d) => ["--reload-dir", d]), "--timeout-graceful-shutdown", "1"] : [])];
   const common = {
     ...baseEnv,
+    ...PYTHON_ENV,
     PYTHONPATH: pythonPath,
     HF_HOME: path.join(modelsDir, "hf"),
     ...(token ? { ENGINE_TOKEN: token } : {}),
