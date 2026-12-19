@@ -1056,7 +1056,12 @@ async def readiness_map(
             if file_status[c["id"]] == "ready":
                 out[c["id"]] = "degraded" if db_status.get(c["id"]) == "degraded" else "ready"
             else:
-                out[c["id"]] = db_status.get(c["id"], "pending")  # type: ignore[assignment]
+                resolved = db_status.get(c["id"], "pending")
+                # Its audio is gone (pruned, deleted) or stale: still to be
+                # made, as `synthesis_summary` says.
+                if resolved in ("ready", "degraded"):
+                    resolved = "pending"
+                out[c["id"]] = resolved  # type: ignore[assignment]
         return out
 
     return await asyncio.to_thread(_compute)
