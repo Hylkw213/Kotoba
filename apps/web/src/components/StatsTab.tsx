@@ -193,19 +193,19 @@ export function StatsTab({ onSelect }: { onSelect: (docId: string) => void }) {
       ) : (
         <>
           <h2 className="stats-heading">By book</h2>
-          <ul className="downloads-list">
+          <ul className="stats-books">
             {data.books.map((b) => {
               const hasCover = documents.find((d) => d.id === b.document_id)?.has_cover ?? false;
               return (
-                <li key={b.document_id} className="downloads-item">
-                  <div className="downloads-cover">
+                <li key={b.document_id} className="stats-book">
+                  <div className="stats-book-cover">
                     <CoverThumb docId={b.document_id} src={api.docCoverUrl(b.document_id)} hasCover={hasCover} />
                   </div>
-                  <div className="downloads-body">
-                    <button type="button" className="downloads-title" title={b.title} onClick={() => onSelect(b.document_id)}>
+                  <div className="stats-book-text">
+                    <button type="button" className="stats-book-title" title={b.title} onClick={() => onSelect(b.document_id)}>
                       {b.title}
                     </button>
-                    <div className="downloads-meta">
+                    <div className="stats-book-meta">
                       {formatDuration(b.listened_s)}
                       {b.content_s > b.listened_s * 1.05 && ` · ${formatDuration(b.content_s)} of book`}
                       {` · ${b.sessions} ${b.sessions === 1 ? "session" : "sessions"}`}

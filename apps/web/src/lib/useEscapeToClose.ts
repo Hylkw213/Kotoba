@@ -8,20 +8,32 @@
  * `modal: false` is for a panel beside the page (the docked voice picker):
  * it doesn't count as a modal, so the playback shortcuts keep working, and
  * Escape first goes to a modal or a player bar menu opened on top of it.
+ *
+ * With one modal over another (the voice picker over Settings), Escape
+ * closes only the top one.
  */
 
 import { useEffect, useRef } from "react";
 import { closeModal, isModalOpen, openModal } from "./modalState";
+
+/** The open modals, the top one last. */
+const stack: symbol[] = [];
 
 export function useEscapeToClose(onClose: () => void, { modal = true }: { modal?: boolean } = {}): void {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
   useEffect(() => {
-    if (modal) openModal();
+    const self = Symbol("modal");
+    if (modal) {
+      openModal();
+      stack.push(self);
+    }
     function onKeyDown(e: KeyboardEvent): void {
       if (e.key === "Escape") {
         if (!modal && (isModalOpen() || document.querySelector(".player-bar-popover"))) return;
+        // `defaultPrevented`: the modal that was on top has just taken it.
+        if (modal && (e.defaultPrevented || stack[stack.length - 1] !== self)) return;
         e.preventDefault();
         onCloseRef.current();
       }
@@ -29,7 +41,10 @@ export function useEscapeToClose(onClose: () => void, { modal = true }: { modal?
     document.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("keydown", onKeyDown);
-      if (modal) closeModal();
+      if (modal) {
+        closeModal();
+        stack.splice(stack.indexOf(self), 1);
+      }
     };
   }, [modal]);
 }

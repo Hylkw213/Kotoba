@@ -207,7 +207,7 @@ function PageHeader({ title, children }: { title: string; children?: ReactNode }
 export default function App() {
   const [hashDocId, setHashDocId] = useState(() => parseDocIdFromHash(window.location.hash));
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTarget, setSettingsTarget] = useState<{ category: "performance" | "updates"; scrollTo?: string } | null>(null);
+  const [settingsTarget, setSettingsTarget] = useState<{ category: "performance" | "general"; scrollTo?: string } | null>(null);
   const [phoneOpen, setPhoneOpen] = useState(false);
   // "Documents" (upload + the cover-grid of ad-hoc uploads) is the
   // default -- "Library" (the auto-imported contents of the folder
@@ -600,7 +600,7 @@ export default function App() {
       <SetupDialog />
       <UpdateToast
         onView={() => {
-          setSettingsTarget({ category: "updates" });
+          setSettingsTarget({ category: "general" });
           setSettingsOpen(true);
         }}
       />

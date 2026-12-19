@@ -1,4 +1,4 @@
-// Settings -> "Appearance": light or dark regardless of the system. Kept in
+// Settings -> General -> "Theme": light or dark regardless of the system. Kept in
 // settings.json as `theme` and applied through Electron's
 // `nativeTheme.themeSource`, which every window's `prefers-color-scheme`
 // follows (the app, the splash), also while they are open.

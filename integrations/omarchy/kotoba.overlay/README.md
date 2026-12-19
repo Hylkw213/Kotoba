@@ -11,7 +11,7 @@ colour and upcoming words slightly dimmer. A new sentence fades/slides in.
 
 ## How it works
 
-With "Show text overlay on screen" on (Kotoba Settings, Reading defaults; off
+With "Show text overlay on screen" on (Kotoba Settings, Playback; off
 by default, desktop app only), the app writes
 `$XDG_RUNTIME_DIR/kotoba/now-reading.json`:
 
