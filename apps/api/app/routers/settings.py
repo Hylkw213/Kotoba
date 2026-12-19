@@ -26,7 +26,7 @@ import aiosqlite
 from fastapi import APIRouter, HTTPException, Request
 
 from app import config
-from app.models import Settings, SettingsUpdate
+from app.models import Settings, SettingsUpdate, VoiceRef
 from app.services import audio_store, doc_language, generation, library_scan
 from app.services.events import GLOBAL_TOPIC
 
@@ -58,7 +58,15 @@ def _row_to_settings(row: aiosqlite.Row) -> Settings:
         learn_pool_size=bool(row["learn_pool_size"]),
         opus_bitrate_kbps=row["opus_bitrate_kbps"],
         preferred_voices=_load_preferred_voices(row["preferred_voices_json"]),
+        favourite_voices=_load_favourite_voices(row["favourite_voices_json"]),
     )
+
+
+def _load_favourite_voices(raw: str | None) -> list[VoiceRef]:
+    try:
+        return [VoiceRef.model_validate(v) for v in json.loads(raw or "[]")]
+    except (ValueError, TypeError):
+        return []
 
 
 def _load_preferred_voices(raw: str | None) -> dict[str, dict[str, str]]:
@@ -185,6 +193,12 @@ async def update_settings(update: SettingsUpdate, request: Request) -> Settings:
         fields["preferred_voices_json"] = json.dumps(
             await _validate_preferred_voices(engines_mgr, update.preferred_voices)
         )
+
+    if update.favourite_voices is not None:
+        # Not checked against the installed voices: a favourite outlives
+        # its voice or model being removed. Duplicates are dropped.
+        unique = {(f.engine_id, f.voice_id): f.model_dump() for f in update.favourite_voices}
+        fields["favourite_voices_json"] = json.dumps(list(unique.values()))
 
     if "parallel_prepare" in update.model_fields_set:
         # null clears the limit (automatic); a number sets it.

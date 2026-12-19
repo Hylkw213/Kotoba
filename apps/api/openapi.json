@@ -2309,6 +2309,45 @@
         "title": "PositionUpdate",
         "type": "object"
       },
+      "PreparedVoice": {
+        "properties": {
+          "duration_s": {
+            "title": "Duration S",
+            "type": "number"
+          },
+          "engine_id": {
+            "title": "Engine Id",
+            "type": "string"
+          },
+          "voice_id": {
+            "title": "Voice Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "engine_id",
+          "voice_id",
+          "duration_s"
+        ],
+        "title": "PreparedVoice",
+        "type": "object"
+      },
+      "PreparedVoicesResponse": {
+        "properties": {
+          "voices": {
+            "items": {
+              "$ref": "#/components/schemas/PreparedVoice"
+            },
+            "title": "Voices",
+            "type": "array"
+          }
+        },
+        "required": [
+          "voices"
+        ],
+        "title": "PreparedVoicesResponse",
+        "type": "object"
+      },
       "PriorityRequest": {
         "properties": {
           "background": {
@@ -2410,6 +2449,13 @@
             "default": false,
             "title": "Downloads Paused",
             "type": "boolean"
+          },
+          "favourite_voices": {
+            "items": {
+              "$ref": "#/components/schemas/VoiceRef"
+            },
+            "title": "Favourite Voices",
+            "type": "array"
           },
           "keep_synthesized_audio": {
             "default": false,
@@ -2648,6 +2694,21 @@
               }
             ],
             "title": "Downloads Paused"
+          },
+          "favourite_voices": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/VoiceRef"
+                },
+                "maxItems": 500,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Favourite Voices"
           },
           "keep_synthesized_audio": {
             "anyOf": [
@@ -3049,6 +3110,27 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "VoiceRef": {
+        "description": "One voice of one voice model.",
+        "properties": {
+          "engine_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Engine Id",
+            "type": "string"
+          },
+          "voice_id": {
+            "title": "Voice Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "engine_id",
+          "voice_id"
+        ],
+        "title": "VoiceRef",
         "type": "object"
       },
       "_BlendComponentIn": {
@@ -6722,6 +6804,156 @@
           }
         },
         "summary": "Get Chunk Durations",
+        "tags": [
+          "audio"
+        ]
+      }
+    },
+    "/api/docs/{doc_id}/audio/voices": {
+      "get": {
+        "description": "The voices this book already has audio in, most audio first (the\nvoice picker's \"Already prepared for this book\"). Counted from the files\non disk, like the durations above, so audio that was cleaned up doesn't\ncount.",
+        "operationId": "get_prepared_voices_api_docs__doc_id__audio_voices_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "doc_id",
+            "required": true,
+            "schema": {
+              "title": "Doc Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreparedVoicesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Missing or wrong api token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Cross-site request refused"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Conflict with the current state"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Gone for good"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Upload too large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unsupported file type"
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Wrong Host header"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "An engine couldn't be reached"
+          }
+        },
+        "summary": "Get Prepared Voices",
         "tags": [
           "audio"
         ]

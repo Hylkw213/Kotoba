@@ -285,6 +285,9 @@ export interface ReaderState {
   reorderGeneration: (docIds: string[]) => Promise<void>;
 
   loadSettings: () => Promise<void>;
+  /** Adds or removes a favourite voice (shown at once, undone if saving
+   * fails). */
+  toggleFavouriteVoice: (engineId: string, voiceId: string) => Promise<void>;
   saveSettings: (update: SettingsUpdate) => Promise<void>;
 
   /** Fetches synthesis coverage for `docId` (the doc's own current
@@ -787,6 +790,23 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
       const settings = await api.getSettings();
       set({ settings });
     } catch (err) {
+      set({ error: String(err) });
+    }
+  },
+
+  toggleFavouriteVoice: async (engineId: string, voiceId: string) => {
+    const before = get().settings;
+    if (!before) return;
+    const current = before.favourite_voices ?? [];
+    const without = current.filter((f) => f.engine_id !== engineId || f.voice_id !== voiceId);
+    const favourite_voices =
+      without.length < current.length ? without : [...current, { engine_id: engineId, voice_id: voiceId }];
+    set({ settings: { ...before, favourite_voices } });
+    try {
+      await api.updateSettings({ favourite_voices });
+    } catch (err) {
+      const now = get().settings;
+      if (now?.favourite_voices === favourite_voices) set({ settings: { ...now, favourite_voices: current } });
       set({ error: String(err) });
     }
   },

@@ -201,6 +201,28 @@ export function TextView({ text, chapterId, docId }: { text: DocumentText; chapt
     return () => cancelAnimationFrame(raf);
   }, [focusMode, setFollowing]);
 
+  // Anything else that changes the column's width (the docked voice panel,
+  // the window) reflows the text as well: keep the sentence being read in
+  // view, unless the user scrolled away from it.
+  useEffect(() => {
+    const container = document.querySelector<HTMLElement>(".reader-column-wrap");
+    if (!container || typeof ResizeObserver === "undefined") return;
+    let width = container.clientWidth;
+    const ro = new ResizeObserver(() => {
+      const now = container.clientWidth;
+      if (now === width) return;
+      const wasHidden = width === 0;
+      width = now;
+      const id = currentSentenceIdRef.current;
+      if (!now || wasHidden || !id || !followingRef.current) return;
+      document
+        .querySelector<HTMLElement>(`[data-sentence-id="${id}"]`)
+        ?.scrollIntoView({ block: "center", behavior: "auto" });
+    });
+    ro.observe(container);
+    return () => ro.disconnect();
+  }, []);
+
   // Hover underline on any word, without extra spans: the CSS Custom
   // Highlight API (`::highlight(hover-word)`); silently absent elsewhere.
   useEffect(() => {

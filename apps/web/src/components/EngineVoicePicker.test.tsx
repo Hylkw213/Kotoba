@@ -2,12 +2,15 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Engine } from "../api/types";
+import { useAudioStore } from "../store/audio";
+import { useModelsStore } from "../store/models";
 import { EngineVoicePicker, groupVoicesByLanguage, listedVoices, matchesQuery, orderLanguageLabels } from "./EngineVoicePicker";
 
 // `vi.hoisted` so `state` is initialized before the (hoisted) `vi.mock`
 // factory below runs, and mutable so individual tests/describe blocks can
 // swap in a different `engines`/`currentDoc` fixture without re-mocking.
 type Doc = {
+  id?: string;
   engine_id: string;
   voice_id: string;
   language?: string | null;
@@ -18,23 +21,42 @@ const state = vi.hoisted(() => ({
   engines: [] as Engine[],
   currentDoc: null as Doc | null,
   loadEngines: vi.fn(),
+  currentDocId: null as string | null,
+  settings: { favourite_voices: [] } as { favourite_voices: { engine_id: string; voice_id: string }[] },
+  loadSettings: vi.fn(),
+  toggleFavouriteVoice: vi.fn(),
 }));
 
 vi.mock("../store/reader", () => ({
   useReaderStore: (selector: (s: typeof state) => unknown) => selector(state),
 }));
 
-const apiMock = vi.hoisted(() => ({ installVoice: vi.fn() }));
+const apiMock = vi.hoisted(() => ({
+  installVoice: vi.fn(),
+  getPreparedVoices: vi.fn(async () => [] as { engine_id: string; voice_id: string; duration_s: number }[]),
+}));
+vi.mock("../lib/voiceSamples", async (orig) => ({
+  ...(await orig<typeof import("../lib/voiceSamples")>()),
+  loadSampleIndex: async () => ({
+    kokoro: [{ id: "af_heart", name: "Heart" }, { id: "af_bella", name: "Bella" }],
+    kitten: [{ id: "nl_sanne", name: "Sanne" }],
+  }),
+}));
 vi.mock("../api/client", () => ({
   enginePreviewUrl: (e: string, v: string) => `/preview/${e}/${v}`,
   installVoice: apiMock.installVoice,
+  getPreparedVoices: apiMock.getPreparedVoices,
 }));
 // Mutable (like `state` above) so the "no PlayerProvider ancestor" test
 // below can swap in `null` -- mirrors what `usePlayerOptional()` actually
 // returns outside a `PlayerProvider` (e.g. `EngineVoicePicker` embedded in
 // `SettingsDialog`, mounted from `App.tsx` rather than `Reader.tsx`).
 const playerState = vi.hoisted(() => ({
-  player: { setEngineVoice: vi.fn() } as { setEngineVoice: (engineId: string, voiceId: string) => Promise<void> } | null,
+  player: { setEngineVoice: vi.fn() } as {
+    setEngineVoice: (engineId: string, voiceId: string) => Promise<void>;
+    play?: () => void;
+    pause?: () => void;
+  } | null,
 }));
 
 vi.mock("../player/PlayerContext", () => ({
@@ -563,5 +585,149 @@ describe("listedVoices / matchesQuery", () => {
     expect(matchesQuery(v, "warm")).toBe(true);
     expect(matchesQuery(v, "british")).toBe(true);
     expect(matchesQuery(v, "spanish")).toBe(false);
+  });
+});
+
+describe("EngineVoicePicker as the docked panel", () => {
+  let root: Root;
+  let container: HTMLDivElement;
+  let originalAudio: unknown;
+  const panel = () => document.querySelector<HTMLElement>(".voice-panel")!;
+  const group = (name: string) => panel().querySelector<HTMLElement>(`[role="group"][aria-label="${name}"]`);
+  const click = async (el: Element | null) => {
+    await act(async () => {
+      (el as HTMLElement).click();
+      await Promise.resolve();
+    });
+  };
+  const render = (onClose = vi.fn()) => act(async () => root.render(<EngineVoicePicker panel onClose={onClose} />));
+  const byLabel = (label: string) => panel().querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
+
+  beforeEach(() => {
+    state.engines = [
+      {
+        ...testEngine(),
+        supports_voice_management: true,
+        voices: [
+          { id: "af_heart", name: "Heart", installed: true },
+          { id: "af_bella", name: "Bella", installed: false },
+          { id: "af_sky", name: "Sky", installed: false },
+          { id: "am_adam", name: "Adam", installed: true },
+        ],
+      },
+    ];
+    state.currentDoc = { id: "d1", engine_id: "kokoro", voice_id: "af_heart", audio_mode: "save" };
+    state.settings = { favourite_voices: [] };
+    state.toggleFavouriteVoice.mockReset();
+    apiMock.getPreparedVoices.mockReset().mockResolvedValue([]);
+    playerState.player = { setEngineVoice: vi.fn().mockResolvedValue(undefined), play: vi.fn(), pause: vi.fn() };
+    useModelsStore.setState({ models: [] });
+    useAudioStore.setState({ playbackState: "idle" });
+    FakeAudio.instances = [];
+    originalAudio = (globalThis as unknown as { Audio?: unknown }).Audio;
+    (globalThis as unknown as { Audio: unknown }).Audio = FakeAudio;
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    useModelsStore.setState({ models: [] });
+    useAudioStore.setState({ playbackState: "idle" });
+    (globalThis as unknown as { Audio: unknown }).Audio = originalAudio;
+  });
+
+  it("stays open after choosing, so voices can be compared", async () => {
+    const onClose = vi.fn();
+    await render(onClose);
+    const rows = () => [...panel().querySelectorAll<HTMLElement>(".voice-row-select")];
+    await click(rows().find((r) => r.textContent!.includes("Adam"))!);
+    expect(playerState.player!.setEngineVoice).toHaveBeenCalledWith("kokoro", "am_adam");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("plays the shipped clip of a voice that isn't installed, and has no button without one", async () => {
+    await render();
+    await click(byLabel("Preview Bella"));
+    expect(FakeAudio.instances[0].src).toContain("voice-samples/kokoro/af_bella.opus");
+    expect(byLabel("Preview Sky")).toBeNull();
+    // Installed: the engine itself; and only one sample at a time.
+    await click(byLabel("Preview Heart"));
+    expect(FakeAudio.instances).toHaveLength(1);
+    expect(FakeAudio.instances[0].src).toBe("/preview/kokoro/af_heart");
+    expect(byLabel("Preview Bella")).not.toBeNull();
+    expect(byLabel("Stop preview of Heart")).not.toBeNull();
+  });
+
+  it("pauses a playing book for a sample and continues it afterwards", async () => {
+    useAudioStore.setState({ playbackState: "playing" });
+    await render();
+    await click(byLabel("Preview Heart"));
+    expect(playerState.player!.pause).toHaveBeenCalledTimes(1);
+    useAudioStore.setState({ playbackState: "paused" });
+    const ended = FakeAudio.instances[0].addEventListener.mock.calls.find((c) => c[0] === "ended")![1] as () => void;
+    await act(async () => ended());
+    expect(playerState.player!.play).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a paused book paused, and stops the sample when the book is started", async () => {
+    await render();
+    await click(byLabel("Preview Heart"));
+    expect(playerState.player!.pause).not.toHaveBeenCalled();
+    await act(async () => useAudioStore.setState({ playbackState: "playing" }));
+    expect(FakeAudio.instances[0].pause).toHaveBeenCalled();
+    expect(byLabel("Preview Heart")).not.toBeNull();
+    expect(playerState.player!.play).not.toHaveBeenCalled();
+  });
+
+  it("lists prepared voices only when another voice has audio", async () => {
+    apiMock.getPreparedVoices.mockResolvedValue([{ engine_id: "kokoro", voice_id: "af_heart", duration_s: 300 }]);
+    await render();
+    expect(group("Already prepared for this book")).toBeNull();
+    await act(async () => root.unmount());
+
+    root = createRoot(container);
+    apiMock.getPreparedVoices.mockResolvedValue([
+      { engine_id: "kokoro", voice_id: "af_heart", duration_s: 3900 },
+      { engine_id: "kokoro", voice_id: "am_adam", duration_s: 20 },
+    ]);
+    await render();
+    const rows = [...group("Already prepared for this book")!.querySelectorAll(".voice-row-select")];
+    expect(rows.map((r) => r.textContent)).toEqual(["Heart1 h 5 min", "Adam<1 min"]);
+    await click(rows[1]);
+    expect(playerState.player!.setEngineVoice).toHaveBeenCalledWith("kokoro", "am_adam");
+  });
+
+  it("groups favourites across models, each with its usual action", async () => {
+    await render();
+    expect(group("Favourites")).toBeNull();
+    await click(byLabel("Favourite Bella"));
+    expect(state.toggleFavouriteVoice).toHaveBeenCalledWith("kokoro", "af_bella");
+    await act(async () => root.unmount());
+
+    root = createRoot(container);
+    const setEnabled = vi.fn(async () => {});
+    useModelsStore.setState({
+      setEnabled,
+      models: [{ id: "kitten", display_name: "Kitten", enabled: false, downloaded: false, state: "off", download_mb: 300 }] as never,
+    });
+    state.settings = {
+      favourite_voices: [
+        { engine_id: "kitten", voice_id: "nl_sanne" },
+        { engine_id: "kokoro", voice_id: "af_bella" },
+        { engine_id: "kokoro", voice_id: "deleted_mix" },
+      ],
+    };
+    await render();
+    const rows = [...group("Favourites")!.querySelectorAll<HTMLElement>(".voice-row")];
+    expect(rows).toHaveLength(3);
+    expect(rows[0].querySelector('[aria-label="Preview Sanne"]')).not.toBeNull();
+    await click([...rows[0].querySelectorAll("button")].find((b) => b.textContent!.startsWith("Download Kitten"))!);
+    expect(setEnabled).toHaveBeenCalledWith("kitten", true);
+    expect(rows[1].querySelector('[aria-label="Download Bella"]')).not.toBeNull();
+    expect(rows[1].querySelector('[aria-label="Favourite Bella"]')!.getAttribute("aria-pressed")).toBe("true");
+    expect(rows[2].textContent).toContain("Not available");
   });
 });

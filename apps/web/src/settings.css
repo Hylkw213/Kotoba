@@ -597,7 +597,7 @@ button.voice-row-preview:hover { background: var(--bg-selected); color: var(--te
 .voice-picker-engine .engine-card-reason { margin: 0; }
 
 .voice-picker-voices { display: flex; flex-direction: column; gap: 2px; }
-.modal input.voice-picker-search {
+:is(.modal, .voice-panel) input.voice-picker-search {
   width: 100%; height: 34px; padding: 0 10px; margin-bottom: 6px;
   border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 13px;
 }
@@ -615,6 +615,43 @@ button.voice-row-preview:hover { background: var(--bg-selected); color: var(--te
 .voice-picker-section-name { margin: 8px 0 2px 4px; font-size: 12px; font-weight: 600; color: var(--text-muted); }
 .voice-row.not-installed .voice-row-name { color: var(--text-muted); }
 .voice-row-download { flex: none; min-height: 28px; padding: 0 12px; margin-right: 4px; }
+
+.voice-row-favourite {
+  flex: none; width: 28px; height: 28px; padding: 0; margin-right: 4px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: none; border-radius: 50%; background: transparent; color: var(--text-muted);
+}
+.voice-row-favourite svg { width: 15px; height: 15px; }
+.voice-row-favourite:hover { background: var(--bg-selected); color: var(--text); }
+.voice-row-favourite[aria-pressed="true"] { color: var(--text); }
+.voice-row-state { flex: none; font-size: 12px; color: var(--text-muted); }
+.voice-picker-group { padding-bottom: 10px; margin-bottom: 8px; border-bottom: 1px solid var(--border); }
+.voice-picker-group .voice-picker-section-name { margin-top: 0; }
+
+/* The picker docked beside the page (the player bar's voice button). The
+ * page makes room for it, so the text being read stays in view. */
+.voice-panel {
+  position: fixed; top: 0; right: 0; z-index: 35;
+  bottom: calc(var(--library-player-h, 88px) + var(--phone-bar-h, 0px));
+  width: var(--voice-panel-w); box-sizing: border-box;
+  background: var(--bg); color: var(--text);
+  border-left: 1px solid var(--border);
+}
+.voice-panel:focus { outline: none; }
+.voice-panel .modal-header { padding-left: 20px; padding-right: 16px; }
+.voice-panel .voice-picker-body { padding: 4px 16px 16px; }
+.voice-panel .voice-picker-footer,
+.voice-panel .voice-picker-confirm { padding: 12px 16px; }
+:root { --voice-panel-w: 22rem; }
+body:has(.voice-panel) :is(.main, .library-view) { margin-right: var(--voice-panel-w); }
+/* Too narrow for the sidebar, the text and the panel: the text stays. */
+@media (max-width: 1150px) {
+  body:has(.voice-panel) .nav { display: none; }
+}
+@media (max-width: 800px) {
+  :root { --voice-panel-w: 100vw; }
+  body:has(.voice-panel) :is(.main, .library-view) { margin-right: 0; }
+}
 
 .voice-picker-footer,
 .voice-picker-confirm { flex: none; padding: 12px 24px 18px; border-top: 1px solid var(--border); }
