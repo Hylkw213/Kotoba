@@ -186,3 +186,32 @@ async def test_backfill_gives_a_dutch_book_its_numbers_back(client, data_dir):
     before = (doc_dir / "chunks.json").read_text()
     assert await extraction.backfill_normalization_fixes(db, data_dir / "docs") == 0
     assert (doc_dir / "chunks.json").read_text() == before
+
+
+async def test_backfill_numbers_next_to_letters(client, data_dir):
+    db = client.app.state.db
+    doc_id = "doc-glued"
+    doc_dir = data_dir / "docs" / doc_id
+    doc_dir.mkdir(parents=True)
+
+    def old(cid, text, nt):
+        return {"id": cid, "index": 0, "text": text, "normalized_text": nt, "text_hash": PH(nt), "language": "en"}
+
+    water = old("g0", "drink H2O now", "drink Htwo O now")
+    apart = old("g1", "drink 2 cups, 5km on", "drink two cups, five km on")
+    (doc_dir / "chunks.json").write_text(json.dumps([water, apart]))
+    await db.execute(
+        "INSERT INTO documents (id, title, filename, status, created_at) "
+        "VALUES (?, 't', 't.epub', 'ready', '2024-01-01T00:00:00Z')", (doc_id,)
+    )
+    await db.commit()
+    for c in (water, apart):
+        _audio(doc_id, c)
+
+    assert await extraction.backfill_normalization_fixes(db, data_dir / "docs") == 1
+    chunks = json.loads((doc_dir / "chunks.json").read_text())
+    assert chunks[0]["normalized_text"] == "drink H two O now"
+    assert chunks[1] == apart
+    args = (doc_id, "kokoro", "af", audio_store.BASE_SPEED)
+    assert [audio_store.status(c, *args) for c in chunks] == ["pending", "ready"]
+    assert await extraction.backfill_normalization_fixes(db, data_dir / "docs") == 0

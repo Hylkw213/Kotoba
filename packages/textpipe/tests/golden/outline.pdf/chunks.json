@@ -82,8 +82,8 @@
   {
     "chapter_id": "ch-2",
     "block_id": "b7",
-    "text": "When they finally returned in 2012, the whole town gathered to hear the story. Prof. Whitfield, ever the skeptic, asked for evidence, i.e. anything beyond hearsay. Dr. Alvarez smiled and produced the re-assembled pages of the diary, now numbering 42 in total.",
-    "normalized_text": "When they finally returned in twenty twelve, the whole town gathered to hear the story. Professor Whitfield, ever the skeptic, asked for evidence, that is anything beyond hearsay. Doctor Alvarez smiled and produced the re-assembled pages of the diary, now numbering forty-two in total.",
+    "text": "When they finally returned in 2012, the whole town gathered to hear the story. Prof. Whitfield, ever the skeptic, asked for evidence, i.e. anything beyond hearsay. Dr. Alvarez smiled and produced the reassembled pages of the diary, now numbering 42 in total.",
+    "normalized_text": "When they finally returned in twenty twelve, the whole town gathered to hear the story. Professor Whitfield, ever the skeptic, asked for evidence, that is anything beyond hearsay. Doctor Alvarez smiled and produced the reassembled pages of the diary, now numbering forty-two in total.",
     "gap_before_ms": 400,
     "is_heading": false
   },

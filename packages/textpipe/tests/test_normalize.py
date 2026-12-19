@@ -1,4 +1,5 @@
 import random
+import time
 
 import pytest
 
@@ -558,3 +559,64 @@ def test_numbers_are_spelled_out_in_english_only():
     assert "".join(src[c:d] for _, _, c, d in nl.spans) == src
     assert "twenty-three" in norm(src, "en-GB").text
     assert "twenty-three" in norm(src).text  # unknown language: English, as before
+
+
+@pytest.mark.parametrize(
+    "src, expected",
+    [
+        ("H2O", "H two O"),
+        ("A4", "A four"),
+        ("B12", "B twelve"),
+        ("iPhone15", "iPhone fifteen"),
+        ("E51", "E fifty-one"),
+        ("x2 = 5", "x two = five"),
+        ("p. e51000", "p. e five one zero zero zero"),
+        ("RTX3080", "RTX three zero eight zero"),
+        ("VOC2007", "VOC two thousand and seven"),
+        ("v2.0", "v two point zero"),
+        ("US$5", "US five dollars"),
+        ("2x2", "two x two"),
+        # Not glued to a letter in front: as before.
+        ("1st", "first"),
+        ("the 1800s", "the eighteen hundreds"),
+        ("5km", "five km"),
+        ("24/7", "24/7"),
+    ],
+)
+def test_number_next_to_a_letter_is_a_separate_word(src, expected):
+    assert normalize(src).text == expected
+
+
+def test_number_next_to_a_letter_is_left_alone_in_other_languages():
+    assert normalize("H2O en A4", "nl").text == "H2O en A4"
+
+
+def test_word_with_a_number_in_it_is_one_span():
+    src = "Pure H2O, then A4b12 or 5km."
+    nt = normalize(src)
+    for word, spoken in [("H2O", "H two O"), ("A4b12", "A four b twelve"), ("5km", "five km")]:
+        at = nt.text.index(spoken)
+        for part in spoken.split():
+            i = nt.text.index(part, at)
+            start, end = map_norm_to_src(nt, i, i + len(part))
+            assert src[start:end] == word
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["H2O", "a1b2c3", "15%off H2O", "Dr.5x", "x1,000y z", "A4—B5", "**H2O**", "H2O H2O", "www.a1.com/x2 b3", "e5Dr. x"],
+)
+def test_glued_number_spans_tile(text):
+    nt = normalize(text)
+    assert "".join(text[s:e] for _, _, s, e in nt.spans) == text
+    assert "".join(nt.text[a:b] for a, b, _, _ in nt.spans) == nt.text
+    for a, b in zip(nt.spans, nt.spans[1:]):
+        assert a[1] == b[0] and a[3] == b[2]
+
+
+def test_one_endless_word_of_letters_and_numbers_is_fast():
+    """Finding the word around each number must not rescan it every time."""
+    started = time.perf_counter()
+    nt = normalize("a1" * 20_000)
+    assert len(nt.spans) == 1
+    assert time.perf_counter() - started < 20  # about 3 s; minutes when it does
