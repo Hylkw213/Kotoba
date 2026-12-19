@@ -14,9 +14,11 @@ CLAUDE.md's "Documents get the title 'source'" bug writeup).
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 
 from textpipe import pipeline
 from textpipe.extract import Box, Line, Page, RawDocument
+from textpipe.types import PipelineOptions
 
 from .conftest import run_sample, sample_group
 
@@ -119,3 +121,14 @@ def test_stitch_cross_page_chains_across_several_breaks():
         [draft(0, "a sentence that runs on"), draft(1, "and on through"), draft(2, "the third page.")]
     )
     assert [d.text for d in out] == ["a sentence that runs on and on through the third page."]
+
+
+def test_a_language_the_user_set_goes_for_every_chunk():
+    """Also over a chapter's own detected language; what was detected stays
+    in the document."""
+    source = Path(__file__).resolve().parents[3] / "samples" / "outline.epub"
+    doc, _ = pipeline.run(source)
+    fixed, chunks = pipeline.run(source, PipelineOptions(language="nl"))
+    assert {c.language for c in chunks} == {"nl"}
+    assert fixed.language == doc.language
+    assert [ch.language for ch in fixed.chapters] == [ch.language for ch in doc.chapters]

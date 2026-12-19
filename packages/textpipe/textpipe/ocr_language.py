@@ -41,6 +41,17 @@ _SCRIPT_MODELS = {
 }
 
 
+def installed_model(language: str | None) -> str | None:
+    """The Tesseract model for a language the user set, or None (unknown, or
+    its data isn't installed), which leaves it to `detect`."""
+    model = MODELS.get((language or "").split("-")[0].lower())
+    try:
+        return model if model in tesseract.languages() else None
+    except Exception as exc:
+        _log.warning("could not list Tesseract's languages: %s", exc)
+        return None
+
+
 def _sample_order(n: int) -> list[int]:
     """Pages from the middle of the book first: covers, title pages and
     indexes say little about its language."""

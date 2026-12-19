@@ -152,6 +152,10 @@ class PipelineOptions(BaseModel):
     # need read aloud" and a caller may want to skip one but not the other.
     skip_front_matter: bool = False
     skip_references: bool = False
+    # The book's language as the user set it: every chunk is normalized for
+    # it and scanned pages are read in it. None = detect. What was detected
+    # is in `DocumentText.language` either way.
+    language: str | None = None
     ocr: OcrMode = "auto"
     max_chunk_chars: int = 300
     min_chunk_chars: int = 60

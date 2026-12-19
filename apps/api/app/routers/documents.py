@@ -27,10 +27,11 @@ from app.models import (
     Document,
     DocumentDetailsUpdate,
     DocumentSettingsUpdate,
+    LanguageImpact,
     PositionUpdate,
 )
 from app.services import book_details
-from app.services import audio_store, chunk_store, generation, reading_progress
+from app.services import audio_store, chunk_store, doc_language, generation, reading_progress
 from app.services.background import track_acquire, track_background, track_background_task
 from app.services.events import GLOBAL_TOPIC
 from app.services.extraction import delete_doc_dir, filename_name, run_extraction, source_path
@@ -149,7 +150,9 @@ def _row_to_document(row: aiosqlite.Row, start_at_body: bool = True) -> Document
         start_chapter_id=row["body_start_chapter_id"] if start_at_body else None,
         last_active_at=row["last_active_at"],
         total_words=row["total_words"],
-        language=row["language"],
+        language=doc_language.effective(row),
+        detected_language=row["language"],
+        language_override=row["language_override"],
         library_book_id=row["library_book_id"],
         background_synthesis=bool(row["background_synthesis"]),
         has_cover=cover is not None,
@@ -864,16 +867,46 @@ async def update_document_settings(
 
 @router.patch("/{doc_id}/details", response_model=Document)
 async def update_document_details(doc_id: str, update: DocumentDetailsUpdate, request: Request) -> Document:
-    """"Edit details": title, author, series, series index. Stored as
-    overrides so a re-extract never undoes them."""
+    """"Edit details": title, author, series, series index, language. Stored
+    as overrides so a re-extract never undoes them. 409 for a new language
+    while the book is being extracted (its text is about to be replaced)."""
     db: aiosqlite.Connection = request.app.state.db
-    await _fetch_doc_row(db, doc_id)
+    row = await _fetch_doc_row(db, doc_id)
     fields = {k: getattr(update, k) for k in update.model_fields_set}
     if "title" in fields and not (fields["title"] or "").strip():
         raise HTTPException(400, "title can't be empty")
+    new_language = _language_choice(fields.pop("language")) if "language" in fields else row["language_override"]
+    if new_language != row["language_override"] and row["status"] == "extracting":
+        raise HTTPException(409, "the book is still being read: change its language when that is done")
     await book_details.apply_details(db, doc_id, fields)
+    if new_language != row["language_override"]:
+        changed = await doc_language.set_override(db, get_docs_dir() / doc_id, doc_id, new_language)
+        if changed and row["audio_mode"] == "full":
+            await generation.revoice(request.app, doc_id)  # a downloaded book: make the changed parts again
+        elif changed:
+            request.app.state.scheduler.retarget(doc_id)
     row = await _fetch_doc_row(db, doc_id)
     return _row_to_document(row, await _start_at_body(db))
+
+
+def _language_choice(value: str | None) -> str | None:
+    """The tag to store for a language typed or picked; None = automatic."""
+    from textpipe.language import normalize_language_tag
+
+    if not (value or "").strip():
+        return None
+    tag = normalize_language_tag(value)
+    if tag is None:
+        raise HTTPException(400, f"unknown language {value!r}")
+    return tag
+
+
+@router.get("/{doc_id}/language-impact", response_model=LanguageImpact)
+async def language_impact(doc_id: str, request: Request, language: str | None = None) -> LanguageImpact:
+    """How much audio choosing `language` (left out = automatic) would
+    change, for "Edit details" to say so before saving."""
+    row = await _fetch_doc_row(request.app.state.db, doc_id)
+    return await doc_language.impact(row, get_docs_dir() / doc_id, _language_choice(language))
 
 
 @router.post("/{doc_id}/audio-mode", response_model=Document)
