@@ -301,7 +301,7 @@ async def test_vram_status_shape_with_governor_available():
 
 async def test_pressure_shedding_unloads_lru_engine_when_over_budget():
     kokoro = FakeEngine("kokoro", "http://kokoro.test", coresident=True, initially_loaded=True, vram_used_mb=1000)
-    reader = FakeVramReader(VramUsage(used_mb=17000, total_mb=20000))  # over the 16000 budget
+    reader = FakeVramReader(VramUsage(used_mb=16500, total_mb=20000))  # over the 15904 budget
     mgr = EngineManager(
         EventBus(), _configs(kokoro), transport=make_transport([kokoro]),
         vram_reader=reader, vram_reserve_mb=4096, vram_governor_interval_s=0.02,
@@ -314,7 +314,7 @@ async def test_pressure_shedding_unloads_lru_engine_when_over_budget():
 
         def read_with_unload_effect():
             if not kokoro.loaded:
-                reader.usage = VramUsage(used_mb=16000, total_mb=20000)
+                reader.usage = VramUsage(used_mb=15500, total_mb=20000)
             return original_read()
 
         reader.read = read_with_unload_effect  # type: ignore[method-assign]
@@ -322,6 +322,7 @@ async def test_pressure_shedding_unloads_lru_engine_when_over_budget():
         await mgr.start()
         await _wait_until(lambda: kokoro.unload_calls >= 1)
         assert kokoro.loaded is False
+        await asyncio.sleep(0.08)  # a few more governor ticks
         assert mgr.vram_pressure is False  # back under budget -- no pressure needed
     finally:
         await mgr.stop()
