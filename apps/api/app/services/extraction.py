@@ -77,9 +77,10 @@ path live here rather than there:
   branch below: sentence ids are `b<block-index>:s<sentence-index-within-
   block>`, assigned in document order at extraction time (see
   `textpipe.pipeline.run`), so ANY change in block count/order changes
-  every id from that point on. A saved position is kept only if it still
-  names a real sentence in the freshly-written `chunks.json`, else
-  cleared -- never left pointing at content that no longer exists.
+  every id from that point on, and an id that still exists may name other
+  text. The old sentences are read before the worker replaces `text.json`,
+  and the position is moved to the same sentence in the new text, or near
+  it when it is gone (`_relocate_position`).
 
 Cover generation: after a successful extraction, `run_extraction` also
 renders a small cover-thumbnail image (`data/docs/<id>/cover.<ext>`) via
@@ -114,7 +115,7 @@ from typing import Any
 
 import aiosqlite
 
-from app.services import audio_store, chunk_store, doc_language, pronunciation, reading_progress
+from app.services import audio_store, bookmarks, chunk_store, doc_language, pronunciation, reading_progress
 from app.services.events import GLOBAL_TOPIC, EventBus
 
 _log = logging.getLogger(__name__)
@@ -271,16 +272,27 @@ def resolve_title(current_title: str, extracted_title: str, title_override: str 
     return current_title
 
 
-def _position_sentence_exists(position_sentence_id: str, doc_dir: Path) -> bool:
-    """True if `position_sentence_id` (`b<block>:s<n>`, see the module
-    docstring) still names a real sentence in `doc_dir`'s just-written
-    `chunks.json` -- checked against each chunk's `sentence_ids`, the same
-    list `Scheduler._position_index` forward-fills from."""
+def _relocate_position(
+    old_sentences: list[bookmarks.Sent] | None, position_sentence_id: str, doc_dir: Path
+) -> tuple[str, bool] | None:
+    """The saved position's sentence id in `doc_dir`'s just-written text, and
+    whether that is the same sentence (so the offset into it still fits).
+    None when the position means nothing any more. Only ids that are in a
+    chunk count: those are what playback and `reading_progress` look up.
+
+    When the old text can't tell what the id named (no readable `text.json`,
+    or the id wasn't in it), an id that exists in the new text is kept."""
     try:
         chunks = chunk_store.load_chunks_from_dir_sync(doc_dir)
     except (OSError, ValueError):
-        return False
-    return any(position_sentence_id in (c.get("sentence_ids") or []) for c in chunks)
+        return None
+    ids = {sid for c in chunks for sid in c.get("sentence_ids") or []}
+    if old_sentences:
+        new_sentences = [s for s in bookmarks.load_sentences(doc_dir) or [] if s.id in ids]
+        moved = bookmarks.relocate(old_sentences, new_sentences, position_sentence_id)
+        if moved is not None:
+            return moved
+    return (position_sentence_id, True) if position_sentence_id in ids else None
 
 
 def _friendly_error(raw_error: str) -> str:
@@ -562,6 +574,15 @@ async def _run_extraction_admitted(
         last_stage, last_pct, last_published_at = stage, pct, now_mono
         asyncio.ensure_future(_publish_extract_progress(db, bus, doc_id, job_id, stage, pct))
 
+    # What the saved position's id means now; the worker replaces this file.
+    # All of it, not just that sentence: the position can still move while
+    # the extraction runs.
+    old_sentences: list[bookmarks.Sent] | None = None
+    try:
+        old_sentences = await asyncio.to_thread(bookmarks.load_sentences, doc_dir)
+    except Exception:  # an odd old file must not stop it being replaced
+        _log.warning("couldn't read the old text of document %s", doc_id, exc_info=True)
+
     drain_future = loop.run_in_executor(None, _drain_progress, progress_queue, loop, on_progress)
 
     start = time.perf_counter()
@@ -612,7 +633,7 @@ async def _run_extraction_admitted(
 
     if error is None and result is not None:
         row_cur = await db.execute(
-            "SELECT title, title_override, position_sentence_id, library_book_id, total_words "
+            "SELECT title, title_override, library_book_id, total_words "
             "FROM documents WHERE id = ?", (doc_id,)
         )
         doc_row = await row_cur.fetchone()
@@ -621,22 +642,11 @@ async def _run_extraction_admitted(
             current_title, result["title"], doc_row["title_override"] if doc_row else None
         )
 
-        # A saved reading position may name a sentence id that no longer
-        # exists in the freshly-(re)written chunks.json -- see the module
-        # docstring's "Re-extraction" section for why block renumbering
-        # invalidates ids. Keep it only if it still resolves; a fresh
-        # upload never has a position set yet, so this is a no-op there.
         chunk_store.invalidate_dir(doc_dir)  # the worker just rewrote chunks.json
-        clear_position = False
-        old_position = doc_row["position_sentence_id"] if doc_row else None
-        if old_position and not _position_sentence_exists(old_position, doc_dir):
-            clear_position = True
 
         # Bookmarks anchor on those same positional ids: re-resolve them.
         try:
-            from app.services import bookmarks as bookmarks_service
-
-            await bookmarks_service.reanchor(db, doc_id, doc_dir)
+            await bookmarks.reanchor(db, doc_id, doc_dir)
         except Exception:
             _log.warning("bookmark re-anchoring failed for document %s", doc_id, exc_info=True)
 
@@ -648,16 +658,6 @@ async def _run_extraction_admitted(
             new_title, result["page_count"], result["total_words"],
             result.get("language"), doc_language.LANGUAGE_VERSION,
         ]
-        if clear_position:
-            set_clause += ", position_sentence_id = NULL, position_offset_s = 0.0, reading_progress = 0.0"
-        elif old_position:
-            # Re-extraction can shift char offsets even when the id
-            # survives -- keep the stored fraction honest.
-            reading_progress.invalidate(doc_dir)
-            fraction = reading_progress.fraction_for_sentence(doc_dir, old_position)
-            if fraction is not None:
-                set_clause += ", reading_progress = ?"
-                params.append(fraction)
         from app.services import body_start as body_start_service
 
         bs = await body_start_service.compute(doc_dir)
@@ -676,6 +676,26 @@ async def _run_extraction_admitted(
                 await doc_language.auto_pick_voice(db, engines, doc_id, result.get("language"))
             except Exception:
                 _log.warning("picking a voice for document %s failed", doc_id, exc_info=True)
+        # Last, so a position saved during any of the above is moved too.
+        pos_cur = await db.execute("SELECT position_sentence_id FROM documents WHERE id = ?", (doc_id,))
+        pos_row = await pos_cur.fetchone()
+        old_position = pos_row["position_sentence_id"] if pos_row else None
+        if old_position:
+            moved = await asyncio.to_thread(_relocate_position, old_sentences, old_position, doc_dir)
+            if moved is None:
+                set_clause += ", position_sentence_id = NULL, position_offset_s = 0.0, reading_progress = 0.0"
+            else:
+                new_position, same_sentence = moved
+                set_clause += ", position_sentence_id = ?"
+                params.append(new_position)
+                if not same_sentence:  # the offset is seconds into the old sentence
+                    set_clause += ", position_offset_s = 0.0"
+                # Char offsets shift even when the id doesn't.
+                reading_progress.invalidate(doc_dir)
+                fraction = reading_progress.fraction_for_sentence(doc_dir, new_position)
+                if fraction is not None:
+                    set_clause += ", reading_progress = ?"
+                    params.append(fraction)
         await db.execute(f"UPDATE documents SET {set_clause} WHERE id = ?", (*params, doc_id))
         await db.execute(
             "UPDATE jobs SET status = 'done', progress = 100, message = ?, finished_at = ? WHERE id = ?",

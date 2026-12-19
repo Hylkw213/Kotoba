@@ -427,7 +427,7 @@ async def _reextract_and_resume(
     """Background-task body for `POST /{id}/reextract`: runs the normal
     `run_extraction` (same worker-pool path as upload -- flips status
     `extracting -> ready`/`failed`, rewrites `text.json`/`chunks.json`
-    atomically, reconciles a stale `position_sentence_id`, see
+    atomically, moves `position_sentence_id` along with its sentence, see
     `services/extraction.py`), then always resumes the scheduler
     regardless of outcome (`scheduler.stop_document(doc_id)` was called
     synchronously in the request handler below, before this task was even
@@ -456,8 +456,8 @@ async def reextract_document(doc_id: str, request: Request) -> Document:
     audio). `engine_id`/`voice_id`/`speed`/`skip_*` are untouched (this only
     updates `status`/`title`/`page_count`/`total_words`/`error`, same
     columns `run_extraction` always touches); a `position_sentence_id`
-    that no longer resolves in the new `chunks.json` is cleared (see
-    `extraction._position_sentence_exists`). Cached audio for chunks whose
+    moves to the same sentence in the new text, or near it if that sentence
+    is gone (see `extraction._relocate_position`). Cached audio for chunks whose
     text is unchanged is kept -- `audio_store.status()` matches sidecars by
     `text_hash`, not chunk id."""
     db: aiosqlite.Connection = request.app.state.db
