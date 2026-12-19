@@ -5,6 +5,10 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **A clearer start-up screen**: when a program Kotoba needs is missing, it says
+  which one and what it's for, and continues by itself once you've installed it.
+  Other start-up errors explain themselves without opening "Show details". The
+  screen now looks like the rest of the app, in light and dark.
 - **Back up and restore**: Settings > Backup in the desktop app saves your
   library in one file: books, reading positions, bookmarks, collections,
   listening stats and settings, and if you want the prepared audio and the files

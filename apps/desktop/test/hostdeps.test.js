@@ -1,7 +1,7 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { missing, installCommand, parseOsRelease } = require("../src/hostdeps");
+const { missing, missingReport, installCommand, parseOsRelease } = require("../src/hostdeps");
 
 function fakeHost({ present = ["ffmpeg", "espeak-ng", "tesseract"], langs = "List of available languages (2):\neng\nosd\n", code = 0 } = {}) {
   const runs = [];
@@ -41,7 +41,7 @@ test("hostdeps: per-distro install commands use that distro's package names", ()
   const arch = parseOsRelease('NAME="Arch Linux"\nID=arch\n');
   const ubuntu = parseOsRelease("ID=ubuntu\nID_LIKE=debian\n");
   const fedora = parseOsRelease('ID=fedora\n');
-  assert.equal(installCommand(["ffmpeg", "tesseract-eng"], arch), "yay -S --needed ffmpeg tesseract-data-eng");
+  assert.equal(installCommand(["ffmpeg", "tesseract-eng"], arch), "sudo pacman -S --needed ffmpeg tesseract-data-eng");
   assert.equal(installCommand(["espeak-ng"], ubuntu), "sudo apt install -y espeak-ng");
   assert.equal(installCommand(["ffmpeg"], fedora), "sudo dnf install -y ffmpeg-free");
 });
@@ -53,6 +53,25 @@ test("hostdeps: a missing tesseract also installs its English data", () => {
   );
 });
 
-test("hostdeps: unknown distro gets plain names, not a dead end", () => {
-  assert.match(installCommand(["ffmpeg", "tesseract-eng"], {}), /ffmpeg, tesseract English language data/);
+test("hostdeps: one missing program is named, with what it's for", () => {
+  const r = missingReport(["espeak-ng"], { platform: "linux", osRelease: { ID: "arch" } });
+  assert.equal(r.text, "Kotoba needs espeak-ng");
+  assert.equal(r.command, "sudo pacman -S --needed espeak-ng");
+  assert.match(r.detail, /^It works out how unusual words are pronounced\. Install it with the command below/);
+});
+
+test("hostdeps: several missing programs are all named and listed", () => {
+  const r = missingReport(["ffmpeg", "espeak-ng", "tesseract"], { platform: "win32" });
+  assert.equal(r.text, "Kotoba needs ffmpeg, espeak-ng and tesseract");
+  assert.deepEqual(r.programs.map((p) => p.name), ["ffmpeg", "espeak-ng", "tesseract"]);
+  assert.ok(r.programs.every((p) => p.use));
+  assert.match(r.command, /^winget install/);
+});
+
+test("hostdeps: unknown distro gets words instead of a command, not a dead end", () => {
+  assert.equal(installCommand(["ffmpeg"], {}), null);
+  const r = missingReport(["ffmpeg", "tesseract"], { platform: "linux" });
+  assert.equal(r.command, undefined);
+  assert.equal(r.text, "Kotoba needs ffmpeg and tesseract");
+  assert.match(r.detail, /package manager \(tesseract also needs its English language data\)/);
 });
