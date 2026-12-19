@@ -5,6 +5,7 @@ import * as api from "../api/client";
 import type { Document, Engine, GenerationItem, GenerationState, SynthesisProgress } from "../api/types";
 import { formatRelativeDate } from "../lib/relativeDate";
 import { languageName } from "../lib/language";
+import { isReadable } from "../lib/readable";
 import { CoverThumb } from "./CoverThumb";
 import { EditDetailsDialog } from "./EditDetailsDialog";
 import { AddToCollectionDialog } from "./AddToCollectionDialog";
@@ -121,7 +122,9 @@ function ExtractionStatus({
   waitingTotal: number;
 }) {
   if (doc.status === "extracting") {
-    const label = extractionStageLabel(doc.extract_stage, doc.extract_pct);
+    const label = isReadable(doc)
+      ? `You can start reading${doc.extract_pct != null ? ` \u00b7 rest ${Math.round(doc.extract_pct)}%` : ""}`
+      : extractionStageLabel(doc.extract_stage, doc.extract_pct);
     return (
       <div className="library-item-progress library-item-progress-extraction" title={label}>
         {doc.extract_pct != null && (

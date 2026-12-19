@@ -12,6 +12,7 @@ import type {
   ExtractDoneEvent,
   ExtractFailedEvent,
   ExtractProgressEvent,
+  ExtractReadableEvent,
   GenerationQueueEvent,
 } from "./api/types";
 import { BannerContext, BannerSlot } from "./components/bannerSlot";
@@ -54,6 +55,8 @@ import { loadStoredSidebarTab, storeSidebarTab, type SidebarTab } from "./lib/si
 import "./settings.css";
 import "./bookmarks.css";
 import "./generation.css";
+
+const PARTIAL_TEXT_POLL_MS = 10_000;
 
 /** The full player bar, docked at the bottom of the window (library and
  * reader alike) while a book is loaded (the `PlayerProvider` sits above both views). Publishes its
@@ -250,6 +253,9 @@ export default function App() {
   const onExtractFailed = useReaderStore((s) => s.onExtractFailed);
   const onLibraryExtractProgress = useReaderStore((s) => s.onLibraryExtractProgress);
   const onLibraryExtractDone = useReaderStore((s) => s.onLibraryExtractDone);
+  const onExtractReadable = useReaderStore((s) => s.onExtractReadable);
+  const completeText = useReaderStore((s) => s.completeText);
+  const textPartial = useReaderStore((s) => s.textPartial);
   const onLibraryExtractFailed = useReaderStore((s) => s.onLibraryExtractFailed);
   const onCoverReady = useReaderStore((s) => s.onCoverReady);
   const onDocPosition = useReaderStore((s) => s.onDocPosition);
@@ -330,6 +336,7 @@ export default function App() {
       // this topic (see `ExtractProgressEvent` in `api/types.ts`).
       "extract.progress": (data: ExtractProgressEvent) =>
         data.doc_id && onLibraryExtractProgress(data.doc_id, data.stage, data.pct),
+      "extract.readable": (data: ExtractReadableEvent) => void onExtractReadable(data.doc_id),
       "extract.done": (data: ExtractDoneEvent) => void onLibraryExtractDone(data.doc_id),
       "extract.failed": (data: ExtractFailedEvent) => onLibraryExtractFailed(data.doc_id, data.error),
       // The cover thumbnail lands on disk sometime AFTER `extract.done`
@@ -346,6 +353,7 @@ export default function App() {
     applyGenerationState,
     onLibraryExtractProgress,
     onLibraryExtractDone,
+    onExtractReadable,
     onLibraryExtractFailed,
     onCoverReady,
     onDocPosition,
@@ -363,6 +371,15 @@ export default function App() {
     });
     return () => sub.close();
   }, [currentDocId, onExtractProgress, onExtractDone, onExtractFailed]);
+
+  // `extract.done` brings the rest of a book that was opened early. Should
+  // that event get lost (a dropped connection), playback would wait at the
+  // end of the first chapters forever: look for it now and then too.
+  useEffect(() => {
+    if (!currentDocId || !textPartial) return;
+    const timer = setInterval(() => void completeText(currentDocId).catch(() => {}), PARTIAL_TEXT_POLL_MS);
+    return () => clearInterval(timer);
+  }, [currentDocId, textPartial, completeText]);
 
   // No document open: the library page. Otherwise the reader sits in the
   // same shell (nav + main + docked player).

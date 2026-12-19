@@ -23,6 +23,7 @@ GLOBAL_TOPIC = "*"
 # later events, so those are what get shed when a subscriber falls behind.
 TERMINAL_EVENTS = frozenset(
     {
+        "extract.readable",
         "extract.done",
         "extract.failed",
         "export.done",

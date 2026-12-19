@@ -892,6 +892,11 @@
             ],
             "title": "Prepared At"
           },
+          "readable": {
+            "default": false,
+            "title": "Readable",
+            "type": "boolean"
+          },
           "reading_progress": {
             "anyOf": [
               {

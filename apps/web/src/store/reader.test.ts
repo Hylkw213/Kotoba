@@ -38,6 +38,7 @@ const baseDoc: Document = {
   deleted_at: null,
   ephemeral: false,
   bookmark_count: 0,
+  readable: false,
   collection_ids: [],
 };
 

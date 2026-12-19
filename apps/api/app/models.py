@@ -138,6 +138,9 @@ class Document(BaseModel):
     # lives on Document (already in the web store) rather than the storage
     # listing, which scans the audio tree on every call.
     prepared_at: str | None = None
+    # The text can be opened and played: `ready`, or a long book whose first
+    # chapters are done while the rest is still `extracting` (early_text.py).
+    readable: bool = False
     # Latest extraction progress while `status == "extracting"` -- mirrors
     # the `extract.progress` SSE payload (`{stage, pct}`), persisted so a
     # freshly-loaded library grid shows the current stage immediately

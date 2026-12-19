@@ -19,6 +19,9 @@ per call, so `split_many` runs one paragraph per thread, each with a model
 call of its own: the boundaries are the ones the paragraph gets alone, and
 no time goes to padding or to threads waiting for each other inside a call.
 
+With ``background=True`` the threads run at a lower priority (Linux only):
+the book is open by then, and the voice needs the processor more.
+
 ``TEXTPIPE_ONNX_THREADS`` sets how many run at once. Unset = half of the
 logical CPUs, which is the number of cores on most computers.
 """
@@ -27,9 +30,10 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 import threading
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from functools import cache
 from pathlib import Path
 
@@ -76,12 +80,23 @@ def _threads() -> int:
 _worker = threading.local()
 
 
+_BACKGROUND_NICE = 10
+
+
+def _new_pool(background: bool = False) -> ThreadPoolExecutor:
+    def start() -> None:
+        _worker.busy = True
+        if background and sys.platform == "linux":
+            # Linux has a priority per thread. These threads end with the
+            # pool: raising it again afterwards isn't allowed.
+            os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), _BACKGROUND_NICE)
+
+    return ThreadPoolExecutor(_threads(), thread_name_prefix="sentences", initializer=start)
+
+
 @cache
 def _pool() -> ThreadPoolExecutor:
-    def mark() -> None:
-        _worker.busy = True
-
-    return ThreadPoolExecutor(_threads(), thread_name_prefix="sentences", initializer=mark)
+    return _new_pool()
 
 
 class _WindowByWindow:
@@ -220,13 +235,23 @@ def split_sentences(text: str) -> list[tuple[int, int]]:
 _LONG_TEXT_CHARS = 4000
 
 
-def split_many(texts: list[str]) -> Iterator[list[tuple[int, int]]]:
+def split_many(texts: list[str], background: bool = False) -> Iterator[list[tuple[int, int]]]:
     """`split_sentences` for each of `texts`, in order, several at once."""
     if len(texts) < 2 or _threads() == 1 or get_backend() != "wtpsplit":
         yield from map(split_sentences, texts)
         return
-    pool = _pool()
-    pending = [None if len(t) > _LONG_TEXT_CHARS else pool.submit(split_sentences, t) for t in texts]
+    pool = _new_pool(background) if background else _pool()
+    pending: list[Future | None] = [None] * len(texts)
+    # In the background each long text takes one thread (the others must not
+    # get work at normal priority), so those go first: the last one would
+    # keep a single thread busy after all the others are done.
+    if background:
+        for i, text in enumerate(texts):
+            if len(text) > _LONG_TEXT_CHARS:
+                pending[i] = pool.submit(split_sentences, text)
+    for i, text in enumerate(texts):
+        if len(text) <= _LONG_TEXT_CHARS:
+            pending[i] = pool.submit(split_sentences, text)
     try:
         for text, future in zip(texts, pending):
             yield split_sentences(text) if future is None else future.result()
@@ -234,6 +259,8 @@ def split_many(texts: list[str]) -> Iterator[list[tuple[int, int]]]:
         for future in pending:
             if future is not None:
                 future.cancel()  # the import failed or was stopped halfway
+        if background:
+            pool.shutdown(wait=False)
 
 
 def _spaced_word_char(c: str) -> bool:

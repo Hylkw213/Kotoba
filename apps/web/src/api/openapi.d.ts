@@ -1920,6 +1920,11 @@ export interface components {
             position_sentence_id?: string | null;
             /** Prepared At */
             prepared_at?: string | null;
+            /**
+             * Readable
+             * @default false
+             */
+            readable: boolean;
             /** Reading Progress */
             reading_progress?: number | null;
             /** Series */

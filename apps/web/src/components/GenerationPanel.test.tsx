@@ -71,6 +71,7 @@ function testDoc(overrides: Partial<Document> = {}): Document {
     deleted_at: null,
     ephemeral: false,
     bookmark_count: 0,
+    readable: true,
     collection_ids: [],
     ...overrides,
   };

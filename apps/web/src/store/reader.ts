@@ -5,6 +5,7 @@
  * testable without a real EventSource.
  */
 
+import { isReadable } from "../lib/readable";
 import { create } from "zustand";
 import { loadStoredFocusMode, storeFocusMode } from "../lib/focusMode";
 import { loadStoredSidebarCollapsed, storeSidebarCollapsed } from "../lib/sidebarCollapsed";
@@ -206,7 +207,16 @@ export interface ReaderState {
     opts?: { keepalive?: boolean },
   ) => Promise<void>;
 
+  /** `text`/`chunks` are only the start of a long book; the rest is still
+   * being prepared and `completeText` adds it. */
+  textPartial: boolean;
+  /** Fetches the open book's text again if that was only its start and the
+   * rest is there now. What was loaded is exactly how the full text begins,
+   * so playback, the chapter and the highlight carry on undisturbed. */
+  completeText: (docId: string) => Promise<void>;
   onExtractProgress: (docId: string, stage: string, pct: number | null) => void;
+  /** `extract.readable`: opens the book if it is the one being waited for. */
+  onExtractReadable: (docId: string) => Promise<void>;
   onExtractDone: (docId: string) => Promise<void>;
   onExtractFailed: (docId: string, error: string | null) => void;
   /** The GLOBAL-topic counterpart of `onExtractProgress` -- patches
@@ -327,6 +337,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   recenterNonce: 0,
   followingPlayback: true,
   extraction: null,
+  textPartial: false,
   engines: [],
   libraryLoading: false,
   docLoading: false,
@@ -365,7 +376,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   openDocument: async (id: string) => {
     discardIfEphemeral(id);
     openStartedAt = Date.now();
-    set({ docLoading: true, error: null, openError: null, currentDocId: id, currentDoc: null, text: null, chunks: [] });
+    set({ docLoading: true, error: null, openError: null, currentDocId: id, currentDoc: null, text: null, chunks: [], textPartial: false });
     try {
       const doc = await api.getDocument(id);
       // Stale-response guard: the user may have clicked another document (or
@@ -373,7 +384,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
       // the store that now belongs to the newer `currentDocId`.
       if (get().currentDocId !== id) return;
       set({ currentDoc: doc });
-      if (doc.status === "ready") {
+      if (isReadable(doc)) {
         const [text, chunksResp] = await Promise.all([
           api.getDocumentText(id),
           api.getDocumentChunks(id),
@@ -383,6 +394,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
           text,
           chunks: chunksResp.chunks,
           readiness: chunksResp.readiness,
+          textPartial: doc.status !== "ready",
           // Land on the saved position's OWN chapter, not always chapter 0 —
           // `TextView` only renders `currentChapterId`'s blocks, so without
           // this a saved position past chapter 1 has no matching
@@ -574,7 +586,44 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     set({ extraction: { stage, pct } });
   },
 
+  completeText: async (docId: string) => {
+    if (get().currentDocId !== docId || !get().textPartial) return;
+    const doc = await api.getDocument(docId);
+    if (doc.status === "failed") get().onExtractFailed(docId, doc.error ?? null);
+    if (doc.status !== "ready") return;
+    const [text, chunksResp] = await Promise.all([api.getDocumentText(docId), api.getDocumentChunks(docId)]);
+    if (get().currentDocId !== docId || !get().textPartial) return;
+    set((s) => ({
+      currentDoc: doc,
+      documents: s.documents.map((d) => (d.id === docId ? doc : d)),
+      text,
+      chunks: chunksResp.chunks,
+      readiness: chunksResp.readiness,
+      textPartial: false,
+      extraction: null,
+    }));
+    void get().refreshSynthesisProgress(docId);
+  },
+
+  onExtractReadable: async (docId: string) => {
+    try {
+      const doc = await api.getDocument(docId);
+      set((s) => ({ documents: s.documents.map((d) => (d.id === docId ? doc : d)) }));
+    } catch {
+      return; // it opens when the whole book is ready
+    }
+    if (get().currentDocId === docId && !get().text) await get().openDocument(docId);
+  },
+
   onExtractDone: async (docId: string) => {
+    if (get().currentDocId === docId && get().textPartial) {
+      try {
+        await get().completeText(docId);
+      } catch {
+        // App.tsx tries again while `textPartial` is set.
+      }
+      return;
+    }
     // The `extract.done` payload itself doesn't carry every field a
     // Library row needs (page_count/total_words in particular) — refetch
     // the full `Document` rather than patching in just `status`, so the
@@ -608,7 +657,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
         d.id === docId ? { ...d, status: "failed", error } : d,
       ),
       ...(s.currentDocId === docId
-        ? { extraction: null, currentDoc: s.currentDoc ? { ...s.currentDoc, status: "failed", error } : s.currentDoc }
+        ? { extraction: null, textPartial: false, currentDoc: s.currentDoc ? { ...s.currentDoc, status: "failed", error } : s.currentDoc }
         : {}),
     }));
   },

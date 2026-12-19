@@ -111,6 +111,7 @@ function makeFixture(id: string, prefix: string, savedSentence: string | null): 
     deleted_at: null,
     ephemeral: false,
     bookmark_count: 0,
+    readable: true,
     collection_ids: [],
   };
   return { doc, text, chunks };

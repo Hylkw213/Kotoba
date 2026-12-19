@@ -29,6 +29,12 @@ you press a book's re-extract button; at most 4 books extract at a time,
 the rest show as **queued**, and anything that was mid-extraction when the
 api stopped is re-queued automatically on the next start.
 
+**A long book opens before it is completely imported**: once its first
+chapters are done you can read and listen, and the card says "You can start
+reading". The other chapters appear by themselves; if playback gets to the end
+of what there is, it waits and then goes on. Downloading, exporting and the
+phone need the complete book.
+
 (In the Docker/source setup, the api container bind-mounts your home
 directory read-write, so any path under it works with no `.env` change; see
 `docker-compose.yml`.)

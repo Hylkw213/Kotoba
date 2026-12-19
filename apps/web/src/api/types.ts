@@ -409,6 +409,12 @@ export interface ExtractProgressEvent {
   doc_id?: string;
 }
 
+/** The first chapters of a long book can be opened; `extract.done` follows
+ * when the rest is there. */
+export interface ExtractReadableEvent {
+  doc_id: string;
+}
+
 export interface ExtractDoneEvent {
   doc_id: string;
   page_count: number;

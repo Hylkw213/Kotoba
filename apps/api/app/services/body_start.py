@@ -16,6 +16,7 @@ import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import aiosqlite
 
@@ -47,7 +48,12 @@ def compute_sync(doc_dir: Path) -> StoredBodyStart:
         src: Path | None = source_path(doc_dir)
     except FileNotFoundError:
         src = None
-    found = find_body_start(text, src)
+    return resolve(text, find_body_start(text, src))
+
+
+def resolve(text: Any, found: Any) -> StoredBodyStart:
+    """textpipe's `BodyStart` (or None) as stored; `text` is the
+    `DocumentText` that holds its block and sentences."""
     if found is None:
         return StoredBodyStart(None, None, None)
     sentence_id = found.sentence_id

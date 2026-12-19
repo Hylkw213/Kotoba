@@ -31,7 +31,7 @@ from app.models import (
     PositionUpdate,
 )
 from app.services import book_details
-from app.services import audio_store, chunk_store, doc_language, generation, reading_progress
+from app.services import audio_store, chunk_store, doc_language, early_text, generation, reading_progress
 from app.services.background import track_acquire, track_background, track_background_task
 from app.services.events import GLOBAL_TOPIC
 from app.services.extraction import delete_doc_dir, filename_name, run_extraction, source_path
@@ -134,6 +134,7 @@ def _row_to_document(row: aiosqlite.Row, start_at_body: bool = True) -> Document
         format=_format_from_filename(row["filename"]),
         page_count=row["page_count"],
         status=row["status"],
+        readable=row["status"] == "ready" or early_text.is_open(row["id"]),
         error=row["error"],
         created_at=row["created_at"],
         engine_id=row["engine_id"],
@@ -389,6 +390,7 @@ async def create_document_from_source(
             source_file_path=stored_source_path,
             opts_dict={"fallback_title": title},
             engines=getattr(app.state, "engines", None),
+            scheduler=getattr(app.state, "scheduler", None),
         ),
     )
 
@@ -446,6 +448,7 @@ async def requeue_interrupted_extractions(app: FastAPI) -> int:
                 source_file_path=stored_source_path,
                 opts_dict={"fallback_title": row["title"]},
                 engines=getattr(app.state, "engines", None),
+                scheduler=getattr(app.state, "scheduler", None),
             ),
         )
         requeued += 1

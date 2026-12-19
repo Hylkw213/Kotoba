@@ -3,6 +3,11 @@
 Stages, in order: extract -> OCR (if needed) -> layout classification ->
 chapter detection -> draft block assembly (clean text + cross-page
 stitching) -> chapter assignment -> Block/Sentence construction -> chunking.
+
+Finding the sentences takes most of the time. `run` can hand over the start
+of a long book before the rest is done (`early_cb`): block, sentence and
+chunk ids and all offsets depend only on the text before them, so what it
+gets is exactly how the finished book begins.
 """
 
 from __future__ import annotations
@@ -15,6 +20,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import clean, images, layout, ocr, ocr_language, sentences, structure
+from .body_start import BodyStart, find_body_start
 from .chunk import chunk_block
 from .ebook import is_ebook
 from .epub import extract_epub
@@ -24,6 +30,28 @@ from .types import Block, Chapter, Chunk, DocumentText, PipelineOptions, Sentenc
 from .structure import ChapterSeed
 
 ProgressCallback = Callable[[str, int, int], None]
+
+
+@dataclass
+class EarlyText:
+    """The start of a book whose other sentences are still being found."""
+
+    text: DocumentText  # complete chapters, or the start of a long one
+    chunks: list[Chunk]
+    total_words: int  # of the whole book
+    # Where the story starts, judged on the whole book (None: nothing to skip).
+    body_start: BodyStart | None
+
+
+EarlyCallback = Callable[[EarlyText], None]
+
+# The early part runs to the first chapter end at least this far past the
+# start of the story (about 5 minutes of listening, so a "Part One" page
+# isn't all there is), and no further than the second number.
+_EARLY_MIN_CHARS = 4_000
+_EARLY_MAX_CHARS = 20_000
+# Less text than this after it is not worth opening the book twice for.
+_EARLY_MIN_REST_CHARS = 40_000
 
 
 @dataclass
@@ -313,12 +341,64 @@ def _should_skip_chunks(kind: str, opts: PipelineOptions) -> bool:
     return False
 
 
+def _early_block_count(blocks: list[Block], start_block_id: str | None) -> int:
+    """How many blocks the early part has; 0 = the book is too short for one."""
+    start = next((b.char_start for b in blocks if b.id == start_block_id), 0)
+    total = blocks[-1].char_end if blocks else 0
+    for i, block in enumerate(blocks[1:], 1):
+        size = block.char_start - start
+        chapter_ends = block.chapter_id != blocks[i - 1].chapter_id
+        if (size >= _EARLY_MIN_CHARS and chapter_ends) or size >= _EARLY_MAX_CHARS:
+            return i if total - block.char_start >= _EARLY_MIN_REST_CHARS else 0
+    return 0
+
+
+def _early_text(full: DocumentText, n: int) -> DocumentText:
+    """`full` with only its first `n` blocks and the chapters they are in."""
+    blocks = full.blocks[:n]
+    kept = {b.id for b in blocks}
+    chapters = []
+    for ch in full.chapters:
+        ids = [i for i in ch.block_ids if i in kept]
+        if ids:
+            chapters.append(ch.model_copy(update={"block_ids": ids}))
+    return full.model_copy(update={"blocks": blocks, "chapters": chapters})
+
+
+def _build_chunks(
+    blocks: list[Block],
+    document_text: DocumentText,
+    document_text_str: str,
+    opts: PipelineOptions,
+    report: ProgressCallback | None = None,
+) -> list[Chunk]:
+    chunks: list[Chunk] = []
+    # Each chunk is normalized for its chapter's language (a bilingual book's
+    # chapters differ), else the book's; a language the user set goes for all.
+    chapter_language = {ch.id: ch.language for ch in document_text.chapters}
+    for i, block in enumerate(blocks):
+        if not _should_skip_chunks(block.kind, opts):
+            language = opts.language or chapter_language.get(block.chapter_id) or document_text.language
+            chunks.extend(chunk_block(document_text_str, block, opts, language))
+        if report:
+            report("chunk", i + 1, len(blocks))
+
+    # renumber globally + fix very first chunk's gap
+    for idx, c in enumerate(chunks):
+        c.index = idx
+        c.id = f"chunk-{idx:05d}"
+    if chunks:
+        chunks[0].gap_before_ms = 0
+    return chunks
+
+
 def run(
     source_path: str | Path,
     opts: PipelineOptions | None = None,
     progress_cb: ProgressCallback | None = None,
     extract_log_path: str | Path | None = None,
     assets_dir: str | Path | None = None,
+    early_cb: EarlyCallback | None = None,
 ) -> tuple[DocumentText, list[Chunk]]:
     """Dispatches on ``source_path``'s suffix: ``.pdf`` -> the pypdfium2 +
     heuristics extraction path (``extract.extract_document``), ``.epub``/``.mobi`` -> ``epub.extract_epub`` (same
@@ -333,6 +413,9 @@ def run(
     ``"images/ab12cd34ef56.jpg"``), and is set the same way whether or not
     ``assets_dir`` is given (callers that only want the detected image
     metadata, e.g. tests, can pass ``None`` and skip disk I/O entirely).
+
+    ``early_cb``, when given, is called at most once, with the start of a
+    long book as soon as that is ready (see ``EarlyText``).
     """
     opts = opts or PipelineOptions()
     suffix = Path(source_path).suffix.lower()
@@ -408,8 +491,7 @@ def run(
     doc_text_parts: list[str] = []
     pos = 0
     n_drafts = len(drafts)
-    sentence_spans = sentences.split_many([db.text for db in drafts])
-    for i, (db, spans) in enumerate(zip(drafts, sentence_spans)):
+    for i, db in enumerate(drafts):
         chapter_id = chapter_id_by_index[db.chapter_index]
         block_id = f"b{i}"
         text = db.text
@@ -430,20 +512,10 @@ def run(
             width=db.img_width,
             height=db.img_height,
         )
-        for k, (s0, s1) in enumerate(spans):
-            block.sentences.append(
-                Sentence(
-                    id=f"{block_id}:s{k}",
-                    block_id=block_id,
-                    char_start=char_start + s0,
-                    char_end=char_start + s1,
-                )
-            )
         blocks.append(block)
         doc_text_parts.append(text)
         pos = char_end + 2  # "\n\n" separator
         chapter_by_id[chapter_id].block_ids.append(block_id)
-        report("blocks", i + 1, n_drafts)
 
     document_text_str = "\n\n".join(doc_text_parts)
 
@@ -457,27 +529,34 @@ def run(
         language=detected_language,
     )
 
-    chunks: list[Chunk] = []
-    n_blocks = len(blocks)
-    # Each chunk is normalized for its chapter's language (a bilingual book's
-    # chapters differ), else the book's; a language the user set goes for all.
-    chapter_language = {ch.id: ch.language for ch in chapters}
-    for i, block in enumerate(blocks):
-        if _should_skip_chunks(block.kind, opts):
-            report("chunk", i + 1, n_blocks)
-            continue
-        language = opts.language or chapter_language.get(block.chapter_id) or detected_language
-        block_chunks = chunk_block(document_text_str, block, opts, language)
-        chunks.extend(block_chunks)
-        report("chunk", i + 1, n_blocks)
+    def find_sentences(start: int, end: int, background: bool = False) -> None:
+        spans_per_block = sentences.split_many([b.text for b in blocks[start:end]], background)
+        for i, spans in enumerate(spans_per_block, start):
+            block = blocks[i]
+            block.sentences = [
+                Sentence(
+                    id=f"{block.id}:s{k}",
+                    block_id=block.id,
+                    char_start=block.char_start + s0,
+                    char_end=block.char_start + s1,
+                )
+                for k, (s0, s1) in enumerate(spans)
+            ]
+            report("blocks", i + 1, n_drafts)
 
-    # renumber globally + fix very first chunk's gap
-    for idx, c in enumerate(chunks):
-        c.index = idx
-        c.id = f"chunk-{idx:05d}"
-    if chunks:
-        chunks[0].gap_before_ms = 0
+    n_early = 0
+    if early_cb is not None:
+        body_start = find_body_start(document_text, Path(source_path))
+        n_early = _early_block_count(blocks, body_start.block_id if body_start else None)
+    if n_early:
+        find_sentences(0, n_early)
+        early = _early_text(document_text, n_early)
+        early_chunks = _build_chunks(early.blocks, document_text, document_text_str, opts)
+        if early_chunks:
+            early_cb(EarlyText(early, early_chunks, sum(len(b.text.split()) for b in blocks), body_start))
+    find_sentences(n_early, n_drafts, background=n_early > 0)
 
+    chunks = _build_chunks(blocks, document_text, document_text_str, opts, report)
     return document_text, chunks
 
 
