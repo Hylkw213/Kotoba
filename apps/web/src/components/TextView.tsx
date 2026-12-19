@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
 import type { Block, Chunk, DocumentText, Sentence, WordTiming } from "../api/types";
 import { useAudioStore } from "../store/audio";
 import { useReaderStore } from "../store/reader";
@@ -606,6 +606,23 @@ export function buildChunkedSegments(
   return out;
 }
 
+/** `block.text` from `start` to `end` (block offsets), with its italic and
+ * bold parts marked up. Plain text stays one string. */
+export function emphasized(block: Block, start: number, end: number): ReactNode {
+  const text = block.text;
+  const inside = (block.emphasis ?? []).filter((e) => e.start < end && e.end > start);
+  if (inside.length === 0) return text.slice(start, end);
+  const cuts = new Set([start, end]);
+  for (const e of inside) cuts.add(Math.max(start, e.start)).add(Math.min(end, e.end));
+  const at = [...cuts].sort((a, b) => a - b);
+  return at.slice(0, -1).map((from, i) => {
+    const piece = text.slice(from, at[i + 1]);
+    const has = (style: "italic" | "bold") => inside.some((e) => e.style === style && e.start <= from && e.end > from);
+    const italic = has("italic") ? <em>{piece}</em> : piece;
+    return <Fragment key={from}>{has("bold") ? <strong>{italic}</strong> : italic}</Fragment>;
+  });
+}
+
 function ActiveSentenceContent({
   block,
   sentence,
@@ -621,25 +638,27 @@ function ActiveSentenceContent({
   currentWordIndex: number | null;
   wordsForChunk: (chunkId: string) => WordTiming[] | undefined;
 }): ReactNode {
-  const plainText = block.text.slice(
-    sentence.char_start - block.char_start,
-    sentence.char_end - block.char_start,
-  );
   const segments = buildChunkedSegments(block.text, block.char_start, sentence, chunks, wordsForChunk);
-  if (!segments.some((seg) => seg.wordIndex !== null)) return plainText;
+  let end = sentence.char_start - block.char_start;
+  if (!segments.some((seg) => seg.wordIndex !== null)) {
+    return emphasized(block, end, sentence.char_end - block.char_start);
+  }
 
-  return segments.map((seg, i) =>
-    seg.wordIndex === null ? (
-      seg.text
+  return segments.map((seg, i) => {
+    const start = end; // segments follow each other without gaps
+    end += seg.text.length;
+    const content = emphasized(block, start, end);
+    return seg.wordIndex === null ? (
+      <Fragment key={`t-${i}`}>{content}</Fragment>
     ) : (
       <span
         className={`word${seg.chunkId === currentChunkId && seg.wordIndex === currentWordIndex ? " current-word" : ""}`}
         key={`w-${i}-${seg.chunkId}-${seg.wordIndex}`}
       >
-        {seg.text}
+        {content}
       </span>
-    ),
-  );
+    );
+  });
 }
 
 function BlockSentences({
@@ -658,7 +677,7 @@ function BlockSentences({
     const start = sentence.char_start - block.char_start;
     const end = sentence.char_end - block.char_start;
     if (start > cursor) {
-      parts.push(block.text.slice(cursor, start));
+      parts.push(<Fragment key={`t-${cursor}`}>{emphasized(block, cursor, start)}</Fragment>);
     }
     const isActive = sentence.id === currentSentenceId;
     const markerFor = bookmarks?.starts.get(sentence.id);
@@ -679,7 +698,7 @@ function BlockSentences({
             wordsForChunk={wordsForChunk}
           />
         ) : (
-          block.text.slice(start, end)
+          emphasized(block, start, end)
         )}
         {markerFor && (
           <button
@@ -700,7 +719,7 @@ function BlockSentences({
     cursor = end;
   }
   if (cursor < block.text.length) {
-    parts.push(block.text.slice(cursor));
+    parts.push(<Fragment key={`t-${cursor}`}>{emphasized(block, cursor, block.text.length)}</Fragment>);
   }
   return parts;
 }
