@@ -107,6 +107,10 @@ let engineScaler = null; // src/scaler.js: grows/shrinks the engine pool while t
 let voiceModels = null; // src/voicemodels.js: runs the engines of the voice models turned on
 let procs = null; // the object src/procs.js's createProcs() returns, once started
 let quitting = false;
+// "Open with > Kotoba" (src/openfiles.js): this launch's own arguments, and
+// what the window still has to be told (it fetches that: it may be loading).
+const OWN_ARGS = openFilesMod.appArgs(process.argv, { appPath: process.defaultApp ? app.getAppPath() : null });
+let openedFiles = { docId: null, changed: false };
 let overlay = null; // src/overlay.js writer for the screen-overlay file, once paths are known
 // Filled in by start() once paths are known; read by the scheme handler.
 let schemeCtx = null; // { socketPath, distDir }
@@ -114,10 +118,6 @@ let schemeCtx = null; // { socketPath, distDir }
 // listens, it dials out to paired phones. Started once the api socket is
 // known and runs until the app quits.
 let phone = null;
-// "Open with > Kotoba" (src/openfiles.js): this launch's own arguments, and
-// what the window still has to be told (it fetches that: it may be loading).
-const OWN_ARGS = openFilesMod.appArgs(process.argv, { appPath: process.defaultApp ? app.getAppPath() : null });
-let openedFiles = { docId: null, changed: false };
 let activeFlavor = null; // the runtime flavor this launch runs on (src/gpu.js), once detected
 // First-run setup (building the Python runtime, fetching models) happens
 // with the app window already open and a progress popup over it, not on the
@@ -669,8 +669,8 @@ async function start() {
     engineScaler.start();
     voiceModels.start();
     console.log("[kotoba] ready");
-    openFiles.ready();
     if (fallbackFrom) warnCpuFallback(win, fallbackFrom);
+    openFiles.ready();
   } catch (err) {
     if (bail()) return; // errors from a killed child / closed window on the way out
     // runtime.js and prefetch() throw with the command's own tail output
