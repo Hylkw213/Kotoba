@@ -3,6 +3,7 @@ import * as api from "../api/client";
 import { useReaderStore } from "../store/reader";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { getDesktopBridge } from "../lib/desktop";
+import { saveLibraryFolder } from "../lib/libraryFolder";
 import {
   loadStoredScreenOverlay,
   storeScreenOverlay,
@@ -472,21 +473,7 @@ export function SettingsDialog({
     setLibrarySaving(true);
     setLibraryError(null);
     try {
-      await saveSettings({ library_folder_path: value });
-      if (value !== "") {
-        // A newly configured (or changed) folder is auto-imported right
-        // away rather than waiting for the user to find the "Rescan
-        // folder" button in the Library tab -- best-effort: a sync
-        // failure here (e.g. a transient fs error) doesn't fail the path
-        // save itself, since the Library tab's own Rescan button covers
-        // retrying.
-        try {
-          await api.syncLibrary();
-        } catch {
-          // ignore -- see comment above
-        }
-        await loadLibrary();
-      }
+      await saveLibraryFolder(value, { saveSettings, loadLibrary });
     } catch (err) {
       setLibraryError(String(err));
     } finally {
