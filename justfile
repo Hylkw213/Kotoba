@@ -154,6 +154,19 @@ diagrams-check:
         -v {{justfile_directory()}}/docs/architecture:/usr/local/structurizr \
         structurizr/structurizr validate -w /usr/local/structurizr/workspace.dsl
 
+# Regenerate the web app's API types from the api's OpenAPI schema
+# (issue #110): apps/api/openapi.json (written from the app object, no
+# server) and apps/web/src/api/openapi.d.ts (openapi-typescript). Run after
+# touching any Python model in apps/api/app/models.py.
+generate-api-types:
+    ./scripts/generate-api-types.sh
+
+# The counterpart of `diagrams-check` for the web's API types: fails when
+# the committed generated files no longer match what the schema currently
+# produces (the same check CI's api-types job runs).
+check-api-types:
+    ./scripts/check-api-types.sh
+
 # Optional: run any recipe on arch-server against a snapshot of this working
 # tree (uncommitted edits included) in the separate ~/aldea/Kotoba-dev
 # checkout there -- e.g. `just remote test` for the full suite on the GPU

@@ -108,6 +108,9 @@ function makeFixture(id: string, prefix: string, savedSentence: string | null): 
     audio_mode: "save",
     finished: false,
     deleted_at: null,
+    ephemeral: false,
+    bookmark_count: 0,
+    collection_ids: [],
   };
   return { doc, text, chunks };
 }

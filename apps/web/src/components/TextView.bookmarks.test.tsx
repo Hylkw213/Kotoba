@@ -85,7 +85,14 @@ describe("TextView bookmarks", () => {
     const items = Array.from(container.querySelectorAll<HTMLElement>(".sentence-menu button")).map((b) => b.textContent);
     expect(items).toEqual(["Bookmark", "Bookmark with note…"]);
     await act(async () => container.querySelector<HTMLElement>(".sentence-menu button")!.click());
-    expect(api.createBookmark).toHaveBeenCalledWith("d", { sentence_id: "b0:s0", end_sentence_id: null });
+    // The store spells out the api's defaults: offset_s 0, and null for
+    // end_sentence_id and note on the api.
+    expect(api.createBookmark).toHaveBeenCalledWith("d", {
+      sentence_id: "b0:s0",
+      end_sentence_id: null,
+      offset_s: 0,
+      note: null,
+    });
     expect(container.querySelector(".sentence-menu")).toBeNull();
     await act(async () => useBookmarksStore.setState({ items: [] }));
 

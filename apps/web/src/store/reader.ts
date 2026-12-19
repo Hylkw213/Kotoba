@@ -388,7 +388,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
           // reset to the start, even though `MediaElementEngine.primeAt()` (see
           // `PlayerContext`) correctly primed the *audio* position.
           currentChapterId:
-            chapterIdForSentence(text, doc.position_sentence_id) ??
+            chapterIdForSentence(text, doc.position_sentence_id ?? null) ??
             (!doc.position_sentence_id && doc.start_chapter_id &&
             text.chapters.some((c) => c.id === doc.start_chapter_id)
               ? doc.start_chapter_id
@@ -550,7 +550,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     if (discardedIds.has(id)) return;
     lastOwnPositionWrite = {
       docId: id,
-      sentenceId: update.position_sentence_id,
+      sentenceId: update.position_sentence_id ?? null,
       offsetS: update.position_offset_s,
     };
     const doc = await api.updateDocumentPosition(id, update, opts);

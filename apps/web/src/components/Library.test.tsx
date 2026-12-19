@@ -62,6 +62,7 @@ function generationWith(
   return {
     paused: false,
     vram_pressure: false,
+    downloads_paused: false,
     active_doc_id: item ? item.doc_id : null,
     playing_doc_id: null,
     items: item
@@ -118,6 +119,9 @@ function testDoc(overrides: Partial<Document> = {}): Document {
     audio_mode: "save",
     finished: false,
     deleted_at: null,
+    ephemeral: false,
+    bookmark_count: 0,
+    collection_ids: [],
     ...overrides,
   };
 }

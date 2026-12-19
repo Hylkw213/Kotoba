@@ -116,6 +116,9 @@ function makeFixture(): { doc: Document; text: DocumentText; chunks: Chunk[] } {
     audio_mode: "save",
     finished: false,
     deleted_at: null,
+    ephemeral: false,
+    bookmark_count: 0,
+    collection_ids: [],
   };
   return { doc, text, chunks };
 }

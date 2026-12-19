@@ -45,7 +45,7 @@ export function modelSpeaks(
 /** The voice to start on: the book's own when it is on this model, else
  * the model's default, else its first voice in the language. */
 export function defaultVoice(voices: Voice[], engine: Engine | undefined, modelId: string, doc: Document): string | null {
-  if (modelId === doc.engine_id && voices.some((v) => v.id === doc.voice_id)) return doc.voice_id;
+  if (modelId === doc.engine_id && voices.some((v) => v.id === doc.voice_id)) return doc.voice_id ?? null;
   if (engine && voices.some((v) => v.id === engine.default_voice)) return engine.default_voice;
   return voices[0]?.id ?? null;
 }

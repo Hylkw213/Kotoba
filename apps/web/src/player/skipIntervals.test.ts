@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { decodedChunks, useAudioStore } from "../store/audio";
 import { useReaderStore } from "../store/reader";
-import type { Chunk, Document } from "../api/types";
+import type { Chunk, Document, Settings } from "../api/types";
 import { createPlayerRuntime, type PlayerRuntime } from "./playerRuntime";
 import { seekByOffset, skipByInterval } from "./playerActions";
 import { skipBackS, skipForwardS } from "./skipIntervals";
@@ -45,7 +45,12 @@ describe("skip intervals", () => {
     expect(skipBackS(null)).toBe(15);
     expect(skipForwardS(undefined)).toBe(30);
     expect(skipBackS({ skip_back_s: 45 })).toBe(45);
-    expect(skipForwardS({ skip_forward_s: 20 })).toBe(30);
+    // 20 is NOT one of the api's allowed values (10/15/30/45/60) -- it can
+    // only reach us as stale/legacy data, hence the cast; the runtime guard
+    // is what makes this test meaningful.
+    expect(
+      skipForwardS({ skip_forward_s: 20 } as unknown as Pick<Settings, "skip_forward_s">),
+    ).toBe(30);
   });
 
   it("skipByInterval reads the current setting each call", () => {
