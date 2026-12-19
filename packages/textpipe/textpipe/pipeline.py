@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import warnings
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -112,7 +113,7 @@ def _looks_like_title(text: str) -> bool:
     return True
 
 
-def _first_heading_title(raw: RawDocument) -> str:
+def _first_heading_title(raw: RawDocument, word_counts: Mapping[str, int] | None = None) -> str:
     """The first ``title``/``section-header`` box in document reading order
     that looks like a plausible title, cleaned the same way body text is.
     Used by ``_guess_title`` when PDF metadata carries no title at all
@@ -124,13 +125,15 @@ def _first_heading_title(raw: RawDocument) -> str:
                 continue
             if box.boxclass not in ("title", "section-header"):
                 continue
-            text = clean.clean_box_text([l.text for l in box.lines])
+            text = clean.clean_box_text([l.text for l in box.lines], word_counts)
             if _looks_like_title(text):
                 return text
     return ""
 
 
-def _guess_title(raw: RawDocument, fallback_title: str = "") -> str:
+def _guess_title(
+    raw: RawDocument, fallback_title: str = "", word_counts: Mapping[str, int] | None = None
+) -> str:
     """Prefer PDF `/Title` metadata, then a plausible first heading box.
     When neither exists, fall back to ``fallback_title`` (empty string by
     default) -- callers that have a meaningful name for this document (the
@@ -143,13 +146,15 @@ def _guess_title(raw: RawDocument, fallback_title: str = "") -> str:
     meta_title = meta_title.strip()
     if meta_title:
         return meta_title
-    heading_title = _first_heading_title(raw)
+    heading_title = _first_heading_title(raw, word_counts)
     if heading_title:
         return heading_title
     return fallback_title.strip()
 
 
-def _build_draft_blocks(raw: RawDocument, opts: PipelineOptions) -> list[DraftBlock]:
+def _build_draft_blocks(
+    raw: RawDocument, opts: PipelineOptions, word_counts: Mapping[str, int] | None = None
+) -> list[DraftBlock]:
     drafts: list[DraftBlock] = []
     for page in raw.pages:
         for bi, box in enumerate(page.boxes):
@@ -177,7 +182,7 @@ def _build_draft_blocks(raw: RawDocument, opts: PipelineOptions) -> list[DraftBl
                     )
                 )
                 continue
-            text = clean.clean_box_text([l.text for l in box.lines])
+            text = clean.clean_box_text([l.text for l in box.lines], word_counts)
             if not text.strip():
                 continue
             skippable = box.role == "skippable"
@@ -193,7 +198,9 @@ def _build_draft_blocks(raw: RawDocument, opts: PipelineOptions) -> list[DraftBl
     return drafts
 
 
-def _stitch_cross_page(drafts: list[DraftBlock], is_epub: bool = False) -> list[DraftBlock]:
+def _stitch_cross_page(
+    drafts: list[DraftBlock], is_epub: bool = False, word_counts: Mapping[str, int] | None = None
+) -> list[DraftBlock]:
     """Join a mid-sentence paragraph split across a page break (see
     clean.should_stitch). For EPUB, each "page" is a separate spine
     document (a whole XHTML file, e.g. a chapter) -- a paragraph never
@@ -223,7 +230,7 @@ def _stitch_cross_page(drafts: list[DraftBlock], is_epub: bool = False) -> list[
                 kind="text",
                 page=cur.page,
                 skippable=False,
-                text=clean.stitch(cur.text, nxt.text),
+                text=clean.stitch(cur.text, nxt.text, word_counts),
                 box_ref=cur.box_ref,
             )
             last_page = nxt.page
@@ -362,12 +369,15 @@ def run(
         _write_extract_log(raw, extract_log_path, scanned_pages)
 
     seeds = structure.detect_chapters(raw)
-    title = _guess_title(raw, opts.fallback_title)
+    word_counts = clean.count_words(
+        line.text for page in raw.pages for box in page.boxes if box.role != "drop" for line in box.lines
+    )
+    title = _guess_title(raw, opts.fallback_title, word_counts)
     if not seeds:
         seeds = [ChapterSeed(title=title, level=1, start_page=0, box_ref=None)]
 
-    drafts = _build_draft_blocks(raw, opts)
-    drafts = _stitch_cross_page(drafts, is_epub=is_epub)
+    drafts = _build_draft_blocks(raw, opts, word_counts)
+    drafts = _stitch_cross_page(drafts, is_epub=is_epub, word_counts=word_counts)
     _assign_chapters(drafts, seeds)
 
     has_front_matter = any(d.chapter_index == -1 for d in drafts)

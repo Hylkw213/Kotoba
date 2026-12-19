@@ -139,3 +139,15 @@ def test_compute_words_falls_back_to_interpolation_on_normalizer_mismatch(caplog
     assert [w["w"] for w in words] == ["Hello", "world"]
     assert abs(words[-1]["e"] - 4.0) < 1e-9
     assert "no longer reproduces" in caplog.text
+
+
+def test_word_with_a_number_in_it_highlights_as_one_word():
+    text = "Drink H2O now."
+    nt = normalize(text)
+    assert nt.text == "Drink H two O now."
+    engine_words = []
+    for i, w in enumerate(["Drink", "H", "two", "O", "now"]):
+        at = nt.text.index(w)
+        engine_words.append({"w": w, "s": float(i), "e": i + 1.0, "char_start": at, "char_end": at + len(w)})
+    words = timings.map_words_to_source(engine_words, text, nt.text)
+    assert [(w["w"], w["s"], w["e"]) for w in words] == [("Drink", 0.0, 1.0), ("H2O", 1.0, 4.0), ("now", 4.0, 5.0)]

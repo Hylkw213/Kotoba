@@ -124,6 +124,20 @@ def _number_to_words(numstr: str) -> str:
         return _digits_one_by_one(numstr)
 
 
+_SPOKEN_YEAR_RE = re.compile(r"1[5-9]\d{2}|20\d{2}")
+
+
+def _number_after_letter_to_words(numstr: str) -> str:
+    """A number glued to the letter before it. From four digits on that is a
+    code ("e51000", "RTX3080"), read digit by digit, or a year ("VOC2007");
+    shorter ones are read as numbers ("A4", "B12", "v2.0")."""
+    if numstr.isdigit() and len(numstr) >= 4:
+        if _SPOKEN_YEAR_RE.fullmatch(numstr):
+            return _year_to_words(numstr)
+        return _digits_one_by_one(numstr)
+    return _number_to_words(numstr)
+
+
 def _currency_to_words(text: str) -> str:
     body = _strip_commas(text.lstrip("$").strip())
     parts = body.split()
@@ -273,6 +287,10 @@ def _is_number_range(s: str, i: int) -> bool:
     return True
 
 
+def _letter_before(m: re.Match) -> bool:
+    return m.start() > 0 and m.string[m.start() - 1].isalpha()
+
+
 def _transform(m: re.Match) -> str:
     gd = m.groupdict()
     if gd.get("url"):
@@ -296,6 +314,8 @@ def _transform(m: re.Match) -> str:
     if gd.get("time"):
         return _time_to_words(gd["time"])
     if gd.get("number"):
+        if _letter_before(m):
+            return _number_after_letter_to_words(gd["number"])
         return _number_to_words(gd["number"])
     if gd.get("abbr"):
         return _ABBREVIATIONS[gd["abbr"]]
@@ -429,6 +449,59 @@ def is_english(language: str | None) -> bool:
     return not language or language.split("-")[0].lower() == "en"
 
 
+# Rules that spell out a number. Next to a letter the result needs a space:
+# "H2O" -> "H two O", "15%off" -> "fifteen percent off".
+_NUMBER_RULES = frozenset(
+    {"currency", "percent", "ordinal", "decade", "year", "oldyear", "number", "fraction", "time"}
+)
+
+
+def _merge_glued(
+    spans: list[tuple[int, int, int, int]], text: str, glued: list[tuple[int, int]]
+) -> list[tuple[int, int, int, int]]:
+    """Make each word with a spelled-out number in it ("H2O") one span, so
+    that "H", "two" and "O" all highlight the whole word. `glued` holds the
+    source ranges of those numbers, in order."""
+    words: list[list[int]] = []
+    for start, end in glued:
+        if words and end <= words[-1][1]:
+            continue  # in the word just added
+        while start > 0 and text[start - 1].isalnum():
+            start -= 1
+        while end < len(text) and text[end].isalnum():
+            end += 1
+        if words and start <= words[-1][1]:
+            words[-1][1] = max(end, words[-1][1])
+        else:
+            words.append([start, end])
+
+    out: list[tuple[int, int, int, int]] = []
+    w = 0
+    for ns, ne, ss, se in spans:
+        while ss < se:
+            while w < len(words) and words[w][1] <= ss:
+                w += 1
+            start, end = words[w] if w < len(words) else (se, se)
+            if start >= se:  # no such word in this span
+                out.append((ns, ne, ss, se))
+                break
+            if ne - ns != se - ss:  # a rewritten part can't be cut: the word takes all of it
+                start, end = min(start, ss), max(end, se)
+                words[w] = [start, end]
+            if ss < start:
+                cut = start - ss
+                out.append((ns, ns + cut, ss, start))
+                ns, ss = ns + cut, start
+            stop = min(se, end)
+            stop_n = ne if stop == se else ns + (stop - ss)
+            if out and ss > start:  # continues the word
+                out[-1] = (out[-1][0], stop_n, out[-1][2], stop)
+            else:
+                out.append((ns, stop_n, ss, stop))
+            ns, ss = stop_n, stop
+    return out
+
+
 def normalize(text: str, language: str | None = None) -> NormalizedText:
     # Same-length rewrite: the regex below runs on the original `text` (so
     # match offsets are untouched) while passthrough gaps are copied from
@@ -439,6 +512,7 @@ def normalize(text: str, language: str | None = None) -> NormalizedText:
     norm_pos = 0
     src_pos = 0
     english = is_english(language)
+    glued: list[tuple[int, int]] = []
     for m in _COMBINED_RE.finditer(text):
         if not english and m.lastgroup in _ENGLISH_ONLY:
             continue  # left as written: copied with the next gap
@@ -448,27 +522,15 @@ def normalize(text: str, language: str | None = None) -> NormalizedText:
             norm_parts.append(gap)
             norm_pos += len(gap)
         replacement = _transform(m)
-        # A number-like replacement directly glued to a following letter in
-        # the source (e.g. "3.14pm", "15%off") needs a separating space so
-        # the expansion doesn't run into the next word ("three point one
-        # fourpm"); URL/abbreviation/dash/markdown replacements don't.
-        if (
-            m.lastgroup
-            in (
-                "currency",
-                "percent",
-                "ordinal",
-                "decade",
-                "year",
-                "oldyear",
-                "number",
-                "fraction",
-                "time",
-            )
-            and m.end() < len(text)
-            and text[m.end()].isalpha()
-        ):
-            replacement += " "
+        if m.lastgroup in _NUMBER_RULES:
+            before = _letter_before(m) and replacement != m.group(0)
+            after = m.end() < len(text) and text[m.end()].isalpha()
+            if before:
+                replacement = " " + replacement
+            if after:
+                replacement += " "
+            if before or after:
+                glued.append((m.start(), m.end()))
         spans.append((norm_pos, norm_pos + len(replacement), m.start(), m.end()))
         norm_parts.append(replacement)
         norm_pos += len(replacement)
@@ -478,6 +540,8 @@ def normalize(text: str, language: str | None = None) -> NormalizedText:
         spans.append((norm_pos, norm_pos + len(gap), src_pos, len(text)))
         norm_parts.append(gap)
         norm_pos += len(gap)
+    if glued:
+        spans = _merge_glued(spans, text, glued)
     return NormalizedText(text="".join(norm_parts), spans=spans)
 
 

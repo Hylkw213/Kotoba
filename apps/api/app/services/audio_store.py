@@ -514,17 +514,16 @@ def _chunk_ready(
     factored out so the stale-pair-deletion rule lives in exactly one place.
     See `status()`'s docstring for what "stale" means and why a non-base
     speed needs the extra `derived_from` check."""
+    if _sidecar_matches(chunk, speed, jpath, jstat):
+        return True
+    return _remove_stale_pair(chunk, speed, opath, jpath, derived)
+
+
+def _sidecar_matches(chunk: dict[str, Any], speed: float, jpath: Path, jstat: os.stat_result) -> bool:
     fields = _sidecar_fields(jpath, jstat)
-    if fields is None:
-        _remove_pair(opath, jpath, derived)
+    if fields is None or fields["text_hash"] != chunk.get("text_hash"):
         return False
-    if fields["text_hash"] != chunk.get("text_hash"):
-        _remove_pair(opath, jpath, derived)
-        return False
-    if speed_key(speed) != speed_key(BASE_SPEED) and fields["derived_from"] != speed_key(BASE_SPEED):
-        _remove_pair(opath, jpath, derived)
-        return False
-    return True
+    return speed_key(speed) == speed_key(BASE_SPEED) or fields["derived_from"] == speed_key(BASE_SPEED)
 
 
 def status(chunk: dict[str, Any], doc_id: str, engine_id: str, voice_id: str, speed: float) -> FileStatus:
@@ -758,7 +757,8 @@ def read_sidecar(doc_id: str, engine_id: str, voice_id: str, speed: float, chunk
 
 _SIDECARS_COMPACTED_MARKER = ".sidecars-v2"
 
-# Taken by everything that deletes chunk audio (`remove_tree`, `_remove_pair`)
+# Taken by everything that deletes chunk audio (`remove_tree`, `_remove_pair`),
+# by `audio_rematch.install` while it renames a re-extracted book's audio,
 # and, per file, by `compact_sidecars_sync` around its check-then-rename. A
 # rename onto a sidecar path that a delete running at the same moment had
 # just unlinked puts the file back: the book is left with word-timing files
@@ -826,11 +826,42 @@ def compact_sidecars_sync() -> tuple[int, int, int] | None:
 
 def _remove_pair(opath: Path, jpath: Path, derived: Iterable[str] | None = None) -> None:
     with AUDIO_DELETE_LOCK:
-        before = _dir_mtime_ns(opath.parent) if derived is None else None
-        opath.unlink(missing_ok=True)
-        jpath.unlink(missing_ok=True)
-        # The lazy padded files derived from this `.opus` are now stale too.
-        _unlink_derived(opath, derived, mtime_before_own_unlinks=before)
+        _remove_pair_locked(opath, jpath, derived)
+
+
+def _remove_pair_locked(opath: Path, jpath: Path, derived: Iterable[str] | None = None) -> None:
+    before = _dir_mtime_ns(opath.parent) if derived is None else None
+    opath.unlink(missing_ok=True)
+    jpath.unlink(missing_ok=True)
+    # The lazy padded files derived from this `.opus` are now stale too.
+    _unlink_derived(opath, derived, mtime_before_own_unlinks=before)
+
+
+def _remove_stale_pair(
+    chunk: dict[str, Any], speed: float, opath: Path, jpath: Path, derived: Iterable[str] | None
+) -> bool:
+    """Deletes a pair that looked stale, unless a second look under the lock
+    says otherwise; returns whether the chunk has its audio after all.
+
+    A re-extraction changes the chunk list and renames the audio to match
+    while holding this lock (`audio_rematch.install`). A check that started
+    before it has the old `chunk`, or the old file's stat, and must not
+    delete what is now another chunk's audio, or this chunk's own."""
+    with AUDIO_DELETE_LOCK:
+        try:
+            if _sidecar_matches(chunk, speed, jpath, jpath.stat()) and opath.exists():
+                return True
+        except OSError:
+            pass
+        doc_dir = opath.parents[4]  # <docs>/<doc_id>/audio/<engine>/<voice>/<speed>/<file>
+        try:
+            current = chunk_store.chunk_by_id_from_dir_sync(doc_dir, chunk["id"])
+        except (OSError, ValueError):
+            current = None
+        if current is not None and current.get("text_hash") != chunk.get("text_hash"):
+            return False  # the caller's chunk list is outdated
+        _remove_pair_locked(opath, jpath, derived)
+        return False
 
 
 async def ensure_padded(
@@ -858,11 +889,20 @@ async def ensure_padded(
     if ppath.exists():
         return ppath
     opath = opus_path(doc_id, engine_id, voice_id, speed, chunk_id)
-    opus_bytes = opath.read_bytes()
     tmp_ppath = ppath.with_name(f"{ppath.name}.{uuid.uuid4().hex}.tmp")
     try:
-        await pad_opus_to_file(opus_bytes, tmp_ppath, pad_ms, "webm" if ext == "webm" else "ogg")
-        tmp_ppath.replace(ppath)
+        while True:
+            made_from = opath.stat()
+            opus_bytes = opath.read_bytes()
+            await pad_opus_to_file(opus_bytes, tmp_ppath, pad_ms, "webm" if ext == "webm" else "ogg")
+            # Saved only if it is still this part's audio: it can be made
+            # again meanwhile, or be another part's after a re-extraction
+            # (`audio_rematch`), and nothing would ever replace the copy.
+            with AUDIO_DELETE_LOCK:
+                now = opath.stat()
+                if (now.st_ino, now.st_mtime_ns) == (made_from.st_ino, made_from.st_mtime_ns):
+                    tmp_ppath.replace(ppath)
+                    break
     finally:
         tmp_ppath.unlink(missing_ok=True)
     # The unpadded `.webm` older versions cached is never served now.

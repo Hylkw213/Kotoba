@@ -1,3 +1,9 @@
+import importlib.util
+import time
+from pathlib import Path
+
+import pytest
+
 from textpipe import clean
 
 
@@ -91,3 +97,83 @@ def test_strip_urls_keeps_trailing_punctuation():
     assert clean.strip_urls("See https://x.org/a. Next") == "See . Next"
     assert clean.strip_urls("(see https://x.org/a), ok") == "(see ), ok"
     assert clean.strip_urls("go https://x.org/a?q=1;") == "go ;"
+
+
+@pytest.mark.parametrize(
+    "before, after, expected",
+    [
+        ("pre-", "dicts", "predicts"),
+        ("re-", "gression", "regression"),
+        ("pro-", "duce", "produce"),
+        ("re-", "sponsible", "responsible"),
+        ("un-", "like", "unlike"),
+        ("inter-", "act", "interact"),
+        ("multi-", "ple", "multiple"),
+        ("Inter-", "national", "International"),
+        ("detec-", "tors", "detectors"),
+        # Not in the word list, and "ponentiate" is no word: one word cut in two.
+        ("ex-", "ponentiate", "exponentiate"),
+        ("self-", "aware", "self-aware"),
+        ("non-", "maximal", "non-maximal"),
+        ("co-", "adaptation", "co-adaptation"),
+        ("multi-", "part", "multi-part"),
+        ("ex-", "wife's", "ex-wife's"),
+    ],
+)
+def test_dehyphenate_decides_per_word(before, after, expected):
+    assert clean.dehyphenate_join(before, after) == expected
+    assert clean.dehyphenate_join(f"It was “{before}", f"{after}” again.") == f"It was “{expected}” again."
+
+
+def test_dehyphenate_follows_the_documents_own_spelling():
+    counts = clean.count_words(["A pre-trained model, and real-time video.", "The nonmaximal one."])
+    assert clean.dehyphenate_join("pre-", "trained", counts) == "pre-trained"
+    assert clean.dehyphenate_join("Real-", "time", counts) == "Real-time"
+    assert clean.dehyphenate_join("non-", "maximal", counts) == "nonmaximal"
+    # Without that evidence: the word list and prefix rules.
+    assert clean.dehyphenate_join("pre-", "trained") == "pretrained"
+
+
+def test_dehyphenate_word_written_both_ways_follows_the_more_common_form():
+    often_one_word = clean.count_words(["pretrained pretrained pre-trained"])
+    assert clean.dehyphenate_join("pre-", "trained", often_one_word) == "pretrained"
+    often_hyphenated = clean.count_words(["pretrained pre-trained pre-trained"])
+    assert clean.dehyphenate_join("pre-", "trained", often_hyphenated) == "pre-trained"
+    # As often one way as the other: no evidence, so the later steps decide.
+    tie = clean.count_words(["selfaware self-aware"])
+    assert clean.dehyphenate_join("self-", "aware", tie) == "self-aware"
+
+
+def test_dehyphenate_document_spelling_works_for_other_languages():
+    counts = clean.count_words(["Das E-Mail-Konto und die Überprüfung."])
+    assert clean.dehyphenate_join("E-Mail-", "konto", counts) == "E-Mail-konto"
+    assert clean.dehyphenate_join("Über-", "prüfung", counts) == "Überprüfung"
+
+
+def test_count_words_ignores_words_cut_at_a_line_end():
+    counts = clean.count_words(["The model pre-", "dicts boxes.", "It predicts."])
+    assert counts["predicts"] == 1
+    assert "pre" not in counts and "dicts" not in counts
+    assert counts["boxes"] == 1
+
+
+def test_stitch_uses_the_documents_own_spelling():
+    counts = clean.count_words(["pre-trained"])
+    assert clean.stitch("a pre-", "trained model", counts) == "a pre-trained model"
+
+
+def test_english_words_match_the_engines_dictionary():
+    """The list is generated; the dictionary it comes from lives elsewhere."""
+    script = Path(__file__).resolve().parents[3] / "scripts" / "gen_english_words.py"
+    spec = importlib.util.spec_from_file_location("gen_english_words", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert clean._english_words() == frozenset(module.words())
+
+
+def test_endless_words_are_fast():
+    started = time.perf_counter()
+    for text in ("a" * 100_000, "a-" * 50_000):
+        clean.count_words([text])
+        clean.dehyphenate_join(text + "b-", "c")
+    assert time.perf_counter() - started < 5

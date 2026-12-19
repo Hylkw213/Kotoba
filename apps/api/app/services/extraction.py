@@ -2,13 +2,14 @@
 process, persists `text.json`/`chunks.json`/`extract.log`, and updates the
 `jobs`/`documents` rows + SSE events as it goes.
 
-Process pool: a single module-level `ProcessPoolExecutor(max_workers=4)`,
-created in the app lifespan (`app/main.py`) so it's shared across requests
-and shut down cleanly on exit. The `Manager()` below is created lazily, on
-the first extraction (`get_manager`): starting it spawns a whole server
-process, which every app start -- and so every api test using the `client`
-fixture -- used to pay even when nothing was ever extracted. The pool's own
-workers are already lazy. Both the pool and the `Manager()` are
+Process pool: one module-level `ProcessPoolExecutor`, shared across
+requests. It is made on first use and shut down again after `POOL_IDLE_S`
+without work, because every worker keeps the sentence-splitting model
+loaded (about 1 GB each); see `_in_use`. How many workers it gets depends
+on the cores and free memory at that moment (`_choose_workers`). The
+`Manager()` below follows the same rule: made on the first extraction
+(`get_manager`; starting it spawns a whole server process), closed with the
+pool. Both are
 built with an explicit `multiprocessing.get_context("spawn")` instead of
 the platform default (`"fork"` on Linux) -- this process is long-lived and
 multi-threaded (asyncio's default executor, the progress-drain thread,
@@ -67,12 +68,13 @@ same function against the doc's already-stored `source.pdf` to rebuild
 the document row (settings, cached audio). Two things specific to that
 path live here rather than there:
 
-- `_write_outputs_atomically` (used from the worker instead of
-  `textpipe.pipeline.write`, which writes both files in place) so a
-  `GET .../text` or `.../chunks` request that lands mid-write never sees
-  a half-written/truncated file -- only matters for re-extraction, since
-  a fresh upload's `text.json`/`chunks.json` don't exist yet for anyone
-  to be reading concurrently.
+- The worker writes its results next to the current files
+  (`_write_new_outputs`, not `textpipe.pipeline.write`, which writes both
+  in place); back in this process `audio_rematch.install` renames them into
+  place and, in the same step, renames the book's cached audio to the new
+  chunk ids. So a `GET .../text` or `.../chunks` request never sees a
+  half-written file, and no status check sees new chunk ids next to audio
+  still named after the old ones (it would delete that audio as stale).
 - the `position_sentence_id` reconciliation at the end of the success
   branch below: sentence ids are `b<block-index>:s<sentence-index-within-
   block>`, assigned in document order at extraction time (see
@@ -98,6 +100,7 @@ documents whose directory predates this feature.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import multiprocessing
@@ -106,6 +109,7 @@ import re
 import shutil
 import time
 import uuid
+from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 import threading
@@ -115,12 +119,18 @@ from typing import Any
 
 import aiosqlite
 
-from app.services import audio_store, bookmarks, chunk_store, doc_language, pronunciation, reading_progress
+from app.services import audio_rematch, audio_store, bookmarks, chunk_store, doc_language, host_load, pronunciation, reading_progress
 from app.services.events import GLOBAL_TOPIC, EventBus
 
 _log = logging.getLogger(__name__)
 
 MAX_WORKERS = 4
+# One worker with the sentence-splitting model loaded and a book in it
+# (900 MB idle, 1.2 GB measured while extracting).
+WORKER_MEMORY_BYTES = 1_200_000_000
+# How long the workers stay after the last import. Long enough that books
+# added one after another don't each wait for the model to load again.
+POOL_IDLE_S = 180.0
 
 # Throttle for `on_progress` below: `blocks` (sentence-splitting) ticks once
 # per paragraph -- a 1,600-paragraph book would otherwise publish 1,600 SSE
@@ -137,35 +147,48 @@ _manager: SyncManager | None = None
 # Guards the lazy `Manager()` start in `get_manager`, which runs in executor
 # threads -- two extractions starting at once must not start two Managers.
 _manager_lock = threading.Lock()
-# Admission gate for `run_extraction`: only MAX_WORKERS extractions are
-# "in flight" (job row, `extracting` status, Manager queue, drain thread)
+# Admission gate for `run_extraction`: only as many extractions as
+# there are workers are "in flight" (job row, `extracting` status, Manager queue, drain thread)
 # at once; the rest wait here still marked `uploaded` (the UI shows that as
 # "queued"). Without it a 60-book library sync started 60 extractions at
 # once, and each one parked a `_drain_progress` thread in the *default*
 # asyncio executor (20 threads on a 16-core box) for as long as it sat
 # behind the 4-worker process pool -- exhausting that executor and
 # stalling every other `run_in_executor(None, ...)` in the api, the
-# library sync's own file copies included. Created in `init_pool` (inside
-# the app's loop) rather than at import time, see `_sync_lock` in
-# services/library_sync.py for the same reasoning.
+# library sync's own file copies included. Made together with the pool,
+# whose size it has.
 _slots: asyncio.Semaphore | None = None
+_workers = MAX_WORKERS  # the current pool's size
+
+
+class _Usage:
+    """Who is using the pool, from `init_pool` to `shutdown_pool`."""
+
+    def __init__(self) -> None:
+        self.users = 0
+        self.timer: asyncio.TimerHandle | None = None
+
+    def cancel_timer(self) -> None:
+        if self.timer is not None:
+            self.timer.cancel()
+            self.timer = None
+
+
+_usage: _Usage | None = None
 
 
 def init_pool() -> None:
-    global _pool, _slots
-    # MAX_WORKERS processes each run textpipe's ONNX sentence splitter;
-    # give each its share of the cores instead of all of them (see
-    # TEXTPIPE_ONNX_THREADS in textpipe/sentences.py: 1.8x throughput).
-    # Spawned workers inherit the environment.
-    os.environ.setdefault("TEXTPIPE_ONNX_THREADS", str(max(1, (os.cpu_count() or 1) // MAX_WORKERS)))
-    ctx = multiprocessing.get_context("spawn")
-    if _pool is None:
-        _pool = ProcessPoolExecutor(max_workers=MAX_WORKERS, mp_context=ctx)
-    _slots = asyncio.Semaphore(MAX_WORKERS)
+    """Allows extractions; the pool itself is made by the first one."""
+    global _usage
+    if _usage is None:
+        _usage = _Usage()
 
 
 def shutdown_pool() -> None:
-    global _pool, _manager, _slots
+    global _pool, _manager, _slots, _usage
+    if _usage is not None:
+        _usage.cancel_timer()
+        _usage = None
     if _pool is not None:
         _pool.shutdown(wait=False, cancel_futures=True)
         _pool = None
@@ -175,16 +198,92 @@ def shutdown_pool() -> None:
     _slots = None
 
 
-def get_slots() -> asyncio.Semaphore:
-    if _slots is None:
+def _choose_workers() -> int:
+    """One worker per core up to MAX_WORKERS, as long as they fit in half of
+    the memory that is free now; at least one."""
+    workers = min(MAX_WORKERS, os.cpu_count() or 1)
+    free = host_load.available_memory()
+    if free is not None:
+        workers = min(workers, free // 2 // WORKER_MEMORY_BYTES)
+    return max(1, workers)
+
+
+def _new_pool() -> ProcessPoolExecutor:
+    global _own_threads
+    # Every worker runs textpipe's ONNX sentence splitter; give each its
+    # share of the cores instead of all of them (see TEXTPIPE_ONNX_THREADS
+    # in textpipe/sentences.py: 1.8x throughput). Spawned workers inherit
+    # the environment. A value set from outside wins.
+    if os.environ.get("TEXTPIPE_ONNX_THREADS") in (None, _own_threads):
+        _own_threads = str(max(1, (os.cpu_count() or 1) // _workers))
+        os.environ["TEXTPIPE_ONNX_THREADS"] = _own_threads
+    return ProcessPoolExecutor(max_workers=_workers, mp_context=multiprocessing.get_context("spawn"))
+
+
+_own_threads: str | None = None  # the value `_new_pool` set itself
+
+
+def _ensure_pool() -> None:
+    global _pool, _slots, _workers
+    if _usage is None:
         raise RuntimeError("extraction process pool not initialized")
+    if _pool is None:
+        _workers = _choose_workers()
+        _pool = _new_pool()
+    if _slots is None:
+        _slots = asyncio.Semaphore(_workers)
+
+
+def get_slots() -> asyncio.Semaphore:
+    _ensure_pool()
+    assert _slots is not None
     return _slots
 
 
 def get_pool() -> ProcessPoolExecutor:
-    if _pool is None:
-        raise RuntimeError("extraction process pool not initialized")
+    _ensure_pool()
+    assert _pool is not None
     return _pool
+
+
+@contextlib.contextmanager
+def _in_use() -> Iterator[None]:
+    """Keeps the pool while work is running or waiting for it. When the last
+    user leaves, the idle countdown starts; the next one stops it. Event
+    loop only, like everything that touches `_pool`."""
+    usage = _usage
+    if usage is None:
+        raise RuntimeError("extraction process pool not initialized")
+    usage.cancel_timer()
+    usage.users += 1
+    try:
+        yield
+    finally:
+        usage.users -= 1
+        if usage.users == 0 and usage is _usage:
+            usage.timer = asyncio.get_running_loop().call_later(POOL_IDLE_S, _retire_pool, usage)
+
+
+def _retire_pool(usage: _Usage) -> None:
+    """Ends the idle workers and the Manager. The module forgets them first,
+    with no `await` in between, so an import arriving while they close
+    simply starts new ones."""
+    global _pool, _slots, _manager
+    if usage is not _usage or usage.users:
+        return
+    usage.timer = None
+    pool, _pool, _slots = _pool, None, None
+    if pool is not None:
+        pool.shutdown(wait=False)
+    # Only busy if a cancelled extraction is still starting a Manager; then
+    # that one stays until the next time.
+    if _manager_lock.acquire(blocking=False):
+        try:
+            manager, _manager = _manager, None
+        finally:
+            _manager_lock.release()
+        if manager is not None:  # waits for its process: not on the loop
+            asyncio.get_running_loop().run_in_executor(None, manager.shutdown)
 
 
 def _replace_broken_pool(broken: ProcessPoolExecutor) -> None:
@@ -199,7 +298,7 @@ def _replace_broken_pool(broken: ProcessPoolExecutor) -> None:
         return
     _log.warning("an extraction worker process died; starting a new process pool")
     broken.shutdown(wait=False, cancel_futures=True)
-    _pool = ProcessPoolExecutor(max_workers=MAX_WORKERS, mp_context=multiprocessing.get_context("spawn"))
+    _pool = _new_pool()
 
 
 async def run_in_pool(fn: Any, *args: Any) -> Any:
@@ -207,6 +306,11 @@ async def run_in_pool(fn: Any, *args: Any) -> Any:
     breaks while running it) broken, replace it and try once more. The
     second `BrokenProcessPool` propagates: then `fn` itself very likely
     killed its worker."""
+    with _in_use():
+        return await _run_in_pool(fn, *args)
+
+
+async def _run_in_pool(fn: Any, *args: Any) -> Any:
     loop = asyncio.get_running_loop()
     pool = get_pool()
     try:
@@ -226,7 +330,7 @@ def get_manager() -> SyncManager:
     died). Blocks while the Manager process spawns, so call it from an
     executor thread, not the loop."""
     global _manager
-    if _pool is None:
+    if _usage is None:
         raise RuntimeError("extraction process pool not initialized")
     with _manager_lock:
         process = getattr(_manager, "_process", None)
@@ -312,28 +416,20 @@ def _friendly_error(raw_error: str) -> str:
     return raw_error
 
 
-def _write_outputs_atomically(document_text: Any, chunks: list[Any], outdir: Path) -> None:
-    """Writes `text.json`/`chunks.json` the same way `textpipe.pipeline.
-    write` does (same content, same indent), but via temp-file + rename
-    instead of an in-place `write_text` -- see the module docstring's
-    "Re-extraction" section. `Path.replace` is an atomic rename on the
-    same filesystem (true for `data/docs/<id>/` here), so a concurrent
-    reader (`GET .../text`, `.../chunks`) always sees either the old file
-    or the fully-written new one, never a partial write."""
+def _write_new_outputs(document_text: Any, chunks: list[Any], outdir: Path) -> None:
+    """Writes `text.json.tmp`/`chunks.json.tmp` with the content
+    `textpipe.pipeline.write` would give `text.json`/`chunks.json`;
+    `audio_rematch.install` puts them in place (see the module docstring's
+    "Re-extraction" section)."""
     outdir.mkdir(parents=True, exist_ok=True)
-    text_path = outdir / "text.json"
-    chunks_path = outdir / "chunks.json"
-    tmp_text_path = outdir / "text.json.tmp"
-    tmp_chunks_path = outdir / "chunks.json.tmp"
+    tmp_text_path = outdir / f"text.json{audio_rematch.NEW_SUFFIX}"
+    tmp_chunks_path = outdir / f"chunks.json{audio_rematch.NEW_SUFFIX}"
 
     tmp_text_path.write_text(document_text.model_dump_json(indent=2), encoding="utf-8")
     chunks_payload = [c.model_dump() for c in chunks]
     for c in chunks_payload:  # pronunciation-aware cache key, see pronunciation.py
         c["text_hash"] = pronunciation.chunk_hash(c["normalized_text"])
     tmp_chunks_path.write_text(json.dumps(chunks_payload, indent=2), encoding="utf-8")
-
-    tmp_text_path.replace(text_path)
-    tmp_chunks_path.replace(chunks_path)
 
 
 def _run_pipeline_in_worker(
@@ -374,7 +470,7 @@ def _run_pipeline_in_worker(
         extract_log_path=outdir / "extract.log",
         assets_dir=images_dir,
     )
-    _write_outputs_atomically(document_text, chunks, outdir)
+    _write_new_outputs(document_text, chunks, outdir)
 
     total_words = sum(len(b.text.split()) for b in document_text.blocks)
     return {
@@ -507,18 +603,19 @@ async def run_extraction(
     publishes `extract.progress` / `extract.done` / `extract.failed` on the
     doc's SSE topic as it goes.
 
-    Waits for one of the MAX_WORKERS admission slots first (see `_slots`);
+    Waits for one of the admission slots first (see `_slots`);
     the doc stays `uploaded` ("queued" in the UI) until then.
 
     `engines` (the app's `EngineManager`), when given, lets a document's
     first extraction switch it to a voice in its language (see
     `doc_language.auto_pick_voice`); re-extraction leaves it out.
     """
-    async with get_slots():
-        await _run_extraction_admitted(
-            db=db, bus=bus, doc_id=doc_id, doc_dir=doc_dir,
-            source_file_path=source_file_path, opts_dict=opts_dict, engines=engines,
-        )
+    with _in_use():  # the books waiting for a slot count too
+        async with get_slots():
+            await _run_extraction_admitted(
+                db=db, bus=bus, doc_id=doc_id, doc_dir=doc_dir,
+                source_file_path=source_file_path, opts_dict=opts_dict, engines=engines,
+            )
 
 
 async def _run_extraction_admitted(
@@ -588,6 +685,7 @@ async def _run_extraction_admitted(
     start = time.perf_counter()
     error: str | None = None
     result: dict[str, Any] | None = None
+    installed: audio_rematch.Installed | None = None
     try:
         result = await run_in_pool(
             _run_pipeline_in_worker,
@@ -596,6 +694,7 @@ async def _run_extraction_admitted(
             str(doc_dir),
             progress_queue,
         )
+        installed = await asyncio.to_thread(audio_rematch.install, doc_dir)
     except BrokenProcessPool:
         # `run_in_pool` already tried it twice in a fresh pool.
         error = (
@@ -642,7 +741,11 @@ async def _run_extraction_admitted(
             current_title, result["title"], doc_row["title_override"] if doc_row else None
         )
 
-        chunk_store.invalidate_dir(doc_dir)  # the worker just rewrote chunks.json
+        if installed is not None:
+            try:
+                await audio_rematch.sync_rows(db, doc_id, installed)
+            except Exception:
+                _log.warning("updating the audio rows of document %s failed", doc_id, exc_info=True)
 
         # Bookmarks anchor on those same positional ids: re-resolve them.
         try:
@@ -901,6 +1004,9 @@ async def backfill_normalization_fixes(db: aiosqlite.Connection, docs_dir: Path)
     dash_re = re.compile(
         r"(?<=[^\W_])[\u2012\u2013\u2015\u2212](?=[^\W_])|(?<=\d)-(?=\d)"
     )
+    # The same goes for a number glued to the letter before it: "H2O" used to
+    # become "Htwo O", which no longer shows where the number was.
+    glued_number_re = re.compile(r"[^\W\d_][$]?\d")
     cur = await db.execute("SELECT id, language FROM documents")
     rows = await cur.fetchall()
     changed_total = 0
@@ -926,7 +1032,7 @@ async def backfill_normalization_fixes(db: aiosqlite.Connection, docs_dir: Path)
                 if is_english(c["language"]):
                     for fix in fixes:
                         fixed = fix(fixed)
-                if isinstance(src, str) and (renormalize or dash_re.search(src)):
+                if isinstance(src, str) and (renormalize or dash_re.search(src) or glued_number_re.search(src)):
                     fixed = normalize(src, c["language"]).text
                 want = pronunciation.chunk_hash(fixed)
                 tagged = tagged or added_language  # saved, but its audio still fits

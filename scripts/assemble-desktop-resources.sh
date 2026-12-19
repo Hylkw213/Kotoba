@@ -50,10 +50,11 @@ while IFS=$'\t' read -r name rel; do
     (cd "$REPO_ROOT/$rel" && tar --exclude='./tests' --exclude='__pycache__' --exclude='*.pyc' \
         --exclude='.nltk_data' --exclude='Dockerfile' -cf - .) | tar -xf - -C "$OUT/python/$name"
 done
-# Data files the engine needs at synthesis time. A clean checkout (CI) has
+# Data files the engine needs at synthesis time, and textpipe at import. A clean checkout (CI) has
 # only what git tracks, so fail here rather than ship an engine that 500s
 # on the first proper name (cmudict.dict was once gitignored by accident).
 for f in engine_kokoro/data/cmudict.dict engine_kokoro/data/CMUDICT-LICENSE \
+         textpipe/data/english_words.txt textpipe/data/CMUDICT-LICENSE \
          engine_voxcpm/voices/narrator_f.flac engine_voxcpm/voices/narrator_m.flac \
          engine_voxcpm/voices/narrator_f_gb.flac engine_voxcpm/voices/narrator_m_gb.flac; do
     [ -s "$OUT/python/$f" ] || { echo "FAIL: $f is missing from the assembled python source (is it committed?)" >&2; exit 1; }
