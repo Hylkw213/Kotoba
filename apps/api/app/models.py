@@ -242,11 +242,6 @@ class Settings(BaseModel):
     # playback/synthesis/export. Live like `vram_reserve_mb` (see
     # routers/settings.py).
     skip_credits: bool = True
-    # GLOBAL audio retention (docs/audio-retention-plan.md). When
-    # `keep_synthesized_audio` is false, chunk audio unused for
-    # `audio_retention_days` is auto-deleted and delivered exports are removed.
-    keep_synthesized_audio: bool = False
-    audio_retention_days: int = Field(default=7, ge=1, le=365)
     # GLOBAL: start books at their first chapter instead of the cover /
     # copyright pages (see Document.start_sentence_id).
     start_at_body: bool = True
@@ -295,8 +290,6 @@ class SettingsUpdate(BaseModel):
     default_skip_front_matter: bool | None = None
     default_skip_references: bool | None = None
     skip_credits: bool | None = None
-    keep_synthesized_audio: bool | None = None
-    audio_retention_days: int | None = Field(default=None, ge=1, le=365)
     vram_reserve_mb: int | None = Field(default=None, ge=0, le=24000)
     # Unlike every other field on this model, `None`/absent does NOT mean
     # "leave unchanged" here -- it does for every field above, but a

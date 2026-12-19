@@ -47,8 +47,6 @@ async def test_get_settings_defaults(client):
         "library_folder_path": None,
         "default_ephemeral": False,
         "skip_credits": True,
-        "keep_synthesized_audio": False,
-        "audio_retention_days": 7,
         "start_at_body": True,
         "auto_rewind": True,
         "skip_back_s": 15,

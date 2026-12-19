@@ -76,8 +76,6 @@ const baseSettings: Settings = {
   // returns (see the defaults in apps/api/app/models.py).
   default_ephemeral: false,
   skip_credits: true,
-  keep_synthesized_audio: false,
-  audio_retention_days: 7,
   start_at_body: true,
   auto_rewind: true,
   skip_back_s: 15,

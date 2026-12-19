@@ -6,8 +6,7 @@ finished M4B/MP3 file.
 
 Delivery rule (docs/audio-retention-plan.md): `POST /api/exports/{id}/delivered`
 (204) is called by the phone once it has the file + timeline saved. It stamps
-`jobs.delivered_at` and, unless the global `keep_synthesized_audio` switch is
-on, deletes the export file and its `.timeline.json` sidecar. 404 unknown job,
+`jobs.delivered_at` and deletes the export file and its `.timeline.json` sidecar. 404 unknown job,
 409 if the export isn't `done`. Idempotent.
 
 Export-status choice: the `status` enum (`pending|running|done|failed|
@@ -401,8 +400,7 @@ async def export_delivered(job_id: str, request: Request) -> None:
         )
         await db.commit()
 
-    keep, _days = await audio_retention.get_retention_settings(db)
-    if not keep and row["result_path"]:
+    if row["result_path"]:
         path = Path(row["result_path"])
         try:
             path.unlink(missing_ok=True)

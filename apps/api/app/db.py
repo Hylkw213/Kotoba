@@ -18,7 +18,7 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Bump this and add a migration branch in `_migrate` when schema.sql changes
 # in a way existing databases need to catch up on. schema.sql itself always
 # holds the full CURRENT-version shape, applied in one shot for a fresh DB.
-SCHEMA_VERSION = 42
+SCHEMA_VERSION = 43
 
 
 # Same statements as the bookmarks block in schema.sql (kept here so a
@@ -368,11 +368,8 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
         # Audio retention (docs/audio-retention-plan.md): the two global
         # settings, `documents.audio_last_used_at` and
         # `jobs.delivered_at`. Guarded like v18 (tests rewind user_version
-        # on DBs that already have the columns). `audio_last_used_at` is
-        # left NULL here; the lifespan's `audio_retention.backfill_last_used`
-        # sets it to "now" for docs that already have audio on disk (needs
-        # the filesystem, so it can't live in a migration), so upgrading
-        # never causes a surprise mass deletion.
+        # on DBs that already have the columns). All but `delivered_at` are
+        # dropped again in v43.
         async def _cols(table: str) -> set[str]:
             cur = await conn.execute(f"PRAGMA table_info({table})")
             return {r[1] for r in await cur.fetchall()}
@@ -663,6 +660,21 @@ async def _migrate(conn: aiosqlite.Connection) -> None:
                 "ALTER TABLE settings ADD COLUMN favourite_voices_json TEXT NOT NULL DEFAULT '[]'"
             )
         await conn.execute("PRAGMA user_version = 42")
+        await conn.commit()
+
+    if version < 43:
+        # Audio made while listening is no longer removed after some days
+        # without use: it stays until the user deletes it. The settings and
+        # the "last used" clock go.
+        for table, column in (
+            ("settings", "keep_synthesized_audio"),
+            ("settings", "audio_retention_days"),
+            ("documents", "audio_last_used_at"),
+        ):
+            cur = await conn.execute(f"PRAGMA table_info({table})")
+            if column in {r[1] for r in await cur.fetchall()}:
+                await conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+        await conn.execute("PRAGMA user_version = 43")
         await conn.commit()
 
     # Future migrations: `if version < 21: ... ALTER TABLE ...`

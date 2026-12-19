@@ -2802,13 +2802,6 @@
       "Settings": {
         "description": "App-level defaults applied to newly uploaded documents (see\n`routers/documents.py::upload_document`) -- mirrors the singleton\n`settings` table (id=1, see `schema.sql`). Existing documents keep\ntheir own settings regardless of later changes here.",
         "properties": {
-          "audio_retention_days": {
-            "default": 7,
-            "maximum": 365.0,
-            "minimum": 1.0,
-            "title": "Audio Retention Days",
-            "type": "integer"
-          },
           "auto_rewind": {
             "default": true,
             "title": "Auto Rewind",
@@ -2870,11 +2863,6 @@
             },
             "title": "Favourite Voices",
             "type": "array"
-          },
-          "keep_synthesized_audio": {
-            "default": false,
-            "title": "Keep Synthesized Audio",
-            "type": "boolean"
           },
           "learn_pool_size": {
             "default": true,
@@ -2973,19 +2961,6 @@
       },
       "SettingsUpdate": {
         "properties": {
-          "audio_retention_days": {
-            "anyOf": [
-              {
-                "maximum": 365.0,
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Audio Retention Days"
-          },
           "auto_rewind": {
             "anyOf": [
               {
@@ -3123,17 +3098,6 @@
               }
             ],
             "title": "Favourite Voices"
-          },
-          "keep_synthesized_audio": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Keep Synthesized Audio"
           },
           "learn_pool_size": {
             "anyOf": [
@@ -7407,7 +7371,7 @@
     },
     "/api/docs/{doc_id}/audio": {
       "delete": {
-        "description": "Same safety skips as the hourly cleanup, except the playing doc is\nallowed once playback has stopped (409 while it is playing). An\nexporting doc is also 409. A queued/downloaded doc is allowed: this is\nthe user removing a download, so it is dequeued and its audio mode\ndrops to 'save' first (else the scheduler would re-synthesize it at\nonce). Exports are untouched.",
+        "description": "409 while the doc is playing; allowed once playback has stopped. An\nexporting doc is also 409. A queued/downloaded doc is allowed: this is\nthe user removing a download, so it is dequeued and its audio mode\ndrops to 'save' first (else the scheduler would re-synthesize it at\nonce). Exports are untouched.",
         "operationId": "delete_doc_audio_api_docs__doc_id__audio_delete",
         "parameters": [
           {
@@ -11726,7 +11690,7 @@
         ]
       },
       "post": {
-        "description": "Asks for the WHOLE book to be synthesized in the background (the\nphone's \"download while it is still busy\"): appends the document to the\ngeneration queue (idempotent -- a book already queued keeps its place)\nunless every chunk already has audio. A queued document is never swept\nby the audio-retention cleanup, and this also restarts that clock, so\naudio the phone has not fetched yet survives until it has.\n\n`added` says whether THIS call put the book in the queue (it was not\nthere before). The phone remembers that and only undoes it (`DELETE`)\nfor a book it queued itself -- one the desktop user queued stays.",
+        "description": "Asks for the WHOLE book to be synthesized in the background (the\nphone's \"download while it is still busy\"): appends the document to the\ngeneration queue (idempotent -- a book already queued keeps its place)\nunless every chunk already has audio.\n\n`added` says whether THIS call put the book in the queue (it was not\nthere before). The phone remembers that and only undoes it (`DELETE`)\nfor a book it queued itself -- one the desktop user queued stays.",
         "operationId": "synthesize_whole_book_api_docs__doc_id__synthesis_all_post",
         "parameters": [
           {

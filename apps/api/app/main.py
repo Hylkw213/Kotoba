@@ -255,13 +255,8 @@ async def lifespan(app: FastAPI):
     except Exception:
         _log.warning("resuming interrupted exports failed", exc_info=True)
 
-    # Audio retention: docs with audio on disk but no last-used stamp get
-    # "now" (so the first cleanup can never delete anything unstamped), then
-    # the cleanup loop (first pass ~1 min after startup, then hourly).
-    try:
-        await audio_retention.backfill_last_used(app.state.db)
-    except Exception:
-        _log.warning("audio_last_used_at backfill failed", exc_info=True)
+    # Audio nobody keeps (stream books, replaced voices): now, then again ~1 min
+    # after startup and hourly.
     try:
         await audio_retention.purge_stream_docs(app)  # stream books keep nothing across restarts
     except Exception:

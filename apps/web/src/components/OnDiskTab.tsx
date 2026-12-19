@@ -6,8 +6,7 @@
  *
  * - Ready: every part prepared with some voice.
  * - Partly prepared: prepared in part (in the queue, or stopped).
- * - From listening: a few parts from playing the book; this audio expires
- *   (Settings > Storage), prepared books don't.
+ * - From listening: a few parts from playing the book.
  *
  * Each row names the voice (and voice model) the audio was made with, its
  * status and size, and can delete the audio (asks inline first). A
@@ -24,7 +23,7 @@ import { useReaderStore } from "../store/reader";
 import { CoverThumb } from "./CoverThumb";
 import { IconNavTrash } from "./icons";
 import { PrepareDialog } from "./PrepareDialog";
-import { expiryLabel, formatBytes } from "./StorageAudioList";
+import { formatBytes } from "./StorageAudioList";
 
 const REFRESH_MS = 30_000;
 const THROTTLE_MS = 1_500;
@@ -206,7 +205,6 @@ export function OnDiskTab({
   const barTotal = totals.reduce((n, t) => n + t.bytes, 0);
   const withAudio = new Set(books.map((b) => b.doc.doc_id));
   const notPrepared = documents.filter((d) => !d.deleted_at && !withAudio.has(d.id)).length;
-  const keep = data?.keep_synthesized_audio ?? false;
   // A filter whose group emptied (its last book deleted) falls back to All.
   const active = filter && totals.some((t) => t.id === filter && t.count > 0) ? filter : null;
   const shown = books
@@ -215,8 +213,8 @@ export function OnDiskTab({
   const hint =
     active === "ready"
       ? "These play without waiting, also offline."
-      : active === "listening" && !keep && data
-        ? `Audio made while you listen is removed ${data.audio_retention_days} days after you last play the book.`
+      : active === "listening"
+        ? "Audio made while you listen. It stays until you delete it."
         : null;
 
   function status(b: DiskBook) {
@@ -231,7 +229,7 @@ export function OnDiskTab({
     const text =
       b.group === "partial"
         ? `${pct}%${queuedIds.has(b.doc.doc_id) ? " · queued" : ""}`
-        : [`${pct}%`, expiryLabel(b.doc, keep)].filter(Boolean).join(" · ");
+        : `${pct}%`;
     return (
       <span className="disk-status" title={`${pct}% of the book prepared`}>
         <ProgressRing fraction={b.fraction} />
