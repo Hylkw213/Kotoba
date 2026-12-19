@@ -72,6 +72,13 @@ def test_stitch_joins_with_single_space():
     assert clean.stitch("first part", "second part.") == "first part second part."
 
 
+def test_stitch_joins_a_word_hyphenated_at_the_page_break():
+    """Same rule as a word hyphenated at a line wrap (dehyphenate_join)."""
+    assert clean.stitch("the creature was named the hydra-", "ulic, and it") == "the creature was named the hydraulic, and it"
+    assert clean.stitch("he was very self-", "aware by then") == "he was very self-aware by then"
+    assert clean.stitch("it was late --", "and dark") == "it was late -- and dark"
+
+
 def test_clean_box_text_full_pipeline():
     lines = ["This para-", "graph has a citation [1] and a URL https://x.com/y."]
     result = clean.clean_box_text(lines)
