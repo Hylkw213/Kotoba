@@ -13,6 +13,7 @@ import { BannerSlot } from "./bannerSlot";
 import { KeyboardShortcuts } from "./KeyboardShortcuts";
 import { BookmarksHost } from "./BookmarksHost";
 import { BookmarksMenu } from "./BookmarksMenu";
+import { BookSearch } from "./BookSearch";
 import { usePlayer } from "../player/PlayerContext";
 import { CoverThumb } from "./CoverThumb";
 import { IconChapters, IconClose, IconCollapse, IconExpand } from "./icons";
@@ -502,6 +503,7 @@ export function Reader({
         </div>,
         <>
           <BookmarksMenu />
+          <BookSearch />
           <ChaptersMenu chapters={text.chapters} activeChapterId={chapterId} />
         </>,
       )}

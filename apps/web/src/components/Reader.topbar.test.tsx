@@ -109,19 +109,28 @@ describe("Reader top bar and chapter list", () => {
     return btn;
   }
 
-  it("has a Chapters button left of the focus button and no chapter column", () => {
+  it("has a Search button left of the Chapters button, left of the focus button, and no chapter column", () => {
     render();
     const end = container.querySelector(".reader-topbar-end")!;
     const btns = Array.from(end.querySelectorAll("button"));
     expect(btns.map((b) => b.getAttribute("aria-label"))).toEqual([
       "Bookmarks (0)",
+      "Search this book (Ctrl+F)",
       "Chapters",
       "Focus mode: hide the sidebar",
       "Close document",
     ]);
-    expect(btns[1].getAttribute("aria-haspopup")).toBe("menu");
+    expect(btns[1].getAttribute("aria-haspopup")).toBe("dialog");
     expect(btns[1].getAttribute("aria-expanded")).toBe("false");
+    expect(btns[2].getAttribute("aria-haspopup")).toBe("menu");
+    expect(btns[2].getAttribute("aria-expanded")).toBe("false");
     expect(container.querySelector(".chapter-nav, .panel-divider")).toBeNull();
+  });
+
+  it("has no Search button while the book is still extracting", () => {
+    act(() => useReaderStore.setState({ currentDoc: { ...(doc as object), status: "extracting" } as never, text: null }));
+    render();
+    expect(container.querySelector(".book-search-button")).toBeNull();
   });
 
   it("opens a popover listing chapters with the current one, generated check and skipped label", () => {
