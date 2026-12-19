@@ -44,7 +44,7 @@ const chunks = [
 const doc = {
   id: "d1", title: "d", filename: "d.epub", format: "epub", page_count: 1, status: "ready", error: null,
   created_at: "2026-01-01T00:00:00Z", engine_id: "kokoro", voice_id: "af_heart", speed: 1,
-  skip_captions: false, skip_footnotes: false, skip_tables: false, skip_front_matter: true,
+  skip_captions: false, skip_footnotes: false, skip_tables: false, skip_front_matter: true, skip_references: false,
   position_sentence_id: null, position_offset_s: 0, total_words: 2, library_book_id: null, has_cover: false,
   reading_progress: null, background_synthesis: false, finished: false, deleted_at: null,
 } as Document;

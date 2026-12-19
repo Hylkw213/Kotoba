@@ -29,6 +29,7 @@ def test_base_role_mapping():
     assert base_role("formula") == "drop"
     assert base_role("caption") == "skippable"
     assert base_role("footnote") == "skippable"
+    assert base_role("reference") == "skippable"
     assert base_role("table") == "skippable"
     assert base_role("text") == "speak"
     assert base_role("title") == "speak"
@@ -414,3 +415,94 @@ def test_epub_front_matter_boundary_fallback_when_no_title_match():
     # Heading and text are on the TOC page itself, so untouched
     assert weird_heading.boxclass == "title"
     assert in_chapter_box.boxclass == "text"
+
+
+# --- reference lists --------------------------------------------------------
+
+
+def _boxes(*items: tuple, fmt: str | None = None) -> RawDocument:
+    """`(boxclass, text)` or `(boxclass, text, header_level)` per box, 30 pages'
+    worth of nothing around them: only order and words matter here."""
+    boxes = [
+        Box(index=i, boxclass=kind, bbox=(0, 300, 400, 320), max_fontsize=11,
+            header_level=level[0] if level else 0, lines=[_line(text)])
+        for i, (kind, text, *level) in enumerate(items)
+    ]
+    return RawDocument(
+        pages=[Page(page_number=0, width=400, height=800, boxes=boxes)],
+        toc=[], metadata={"format": fmt} if fmt else {}, page_count=1,
+    )
+
+
+REF = "[1] J. Smith and A. Jones. A study of things. Journal of Studies, 4:1-9, 2014."
+REF2 = "Bourdev, L. (2009). Poselets. In Proceedings of ICCV, pp. 13-24."
+PROSE = "The proof follows from the lemma by induction over the length of the word."
+
+
+def _kinds(raw: RawDocument) -> list[str]:
+    classify(raw)
+    return [b.boxclass for b in raw.pages[0].boxes]
+
+
+@pytest.mark.parametrize(
+    "heading",
+    ["References", "REFERENCES", "7. References", "VII. REFERENCES", "Bibliography:", "Works Cited",
+     "Literatuurlijst", "Literaturverzeichnis", "Références bibliographiques", "参考文献"],
+)
+@pytest.mark.parametrize("heading_kind", ["section-header", "page-header", "text"])
+def test_reference_list_is_marked_whatever_its_heading_came_out_as(heading, heading_kind):
+    raw = _boxes(("section-header", "6. Conclusion", 2), ("text", PROSE), (heading_kind, heading, 2),
+                 ("list-item", REF), ("text", REF2))
+    assert _kinds(raw) == ["section-header", "text", heading_kind, "reference", "reference"]
+    assert [b.role for b in raw.pages[0].boxes[3:]] == ["skippable", "skippable"]
+
+
+def test_appendix_after_the_references_is_still_read():
+    with_heading = _boxes(("section-header", "References", 2), ("list-item", REF), ("list-item", REF2),
+                          ("section-header", "A. Proofs", 3), ("text", PROSE), ("text", "Shown in 2014."))
+    assert _kinds(with_heading)[3:] == ["section-header", "text", "text"]
+    # Its heading not recognized as one: the prose itself ends the list.
+    without = _boxes(("section-header", "References", 2), ("list-item", REF), ("list-item", REF2), ("list-item", REF),
+                     ("text", "Proofs"), ("text", PROSE), ("text", PROSE), ("text", "Shown in 2014."))
+    assert _kinds(without)[1:] == ["reference"] * 3 + ["text"] * 4
+
+
+def test_entry_without_details_inside_the_list_is_marked_too():
+    raw = _boxes(("section-header", "References", 2), ("list-item", REF), ("text", "Darknet: open source networks in C."),
+                 ("list-item", REF2))
+    assert _kinds(raw)[1:] == ["reference"] * 3
+
+
+def test_chapter_about_literature_is_read():
+    raw = _boxes(("title", "Literature", 1), ("text", PROSE), ("text", "In 1914 he moved to Paris."), ("text", PROSE), fmt="epub")
+    assert _kinds(raw)[1:] == ["text"] * 3
+    long = "He read all winter. " * 40 + "It was 1914."
+    assert _kinds(_boxes(("title", "Bibliography", 1), ("text", long), fmt="epub"))[1:] == ["text"]
+
+
+def test_epub_bibliography_with_parts():
+    raw = _boxes(("title", "Bibliography", 1), ("section-header", "Primary sources", 2), ("text", REF2),
+                 ("section-header", "Secondary sources", 2), ("text", REF), ("title", "Index", 1), ("text", "apples, 1999"), fmt="epub")
+    assert _kinds(raw)[1:] == ["section-header", "reference", "section-header", "reference", "title", "text"]
+
+
+def test_author_biographies_after_a_numbered_list_are_read():
+    bio = "K. H. Smith retired from the University of Cambridge in 2015 after a long career."
+    raw = _boxes(("section-header", "References", 2), ("list-item", REF), ("list-item", REF.replace("[1]", "[2]")),
+                 ("text", bio), ("text", bio))
+    assert _kinds(raw)[1:] == ["reference", "reference", "text", "text"]
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "Einstein, A. (1905). Zur Elektrodynamik bewegter Körper. Annalen der Physik, 322(10), 891-921.",
+        "3. Jansen, P. Geschiedenis van de molen. Amsterdam, 1987.",
+        "Толстой Л. Н. Война и мир. М.: Наука, 1981.",
+        "夏目漱石『こころ』岩波書店、1914年。",
+        "[Kn84] Knuth. The TeXbook.",
+        "Smith, J. Collected letters. Oxford University Press, n.d.",
+    ],
+)
+def test_reference_styles(entry):
+    assert _kinds(_boxes(("section-header", "References", 2), ("text", entry), ("text", entry)))[1:] == ["reference"] * 2

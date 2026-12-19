@@ -23,7 +23,7 @@ const mk = (id: string, index: number, ch: string, block: string, sid: string, c
     text: "abcd", normalized_text: "abcd", text_hash: id, gap_before_ms: 0, is_heading: false }) as Chunk;
 const chunks = [mk("c0", 0, "ch1", "b1", "s1", 0), mk("c1", 1, "ch2", "b2", "s2", 4)];
 const doc = { id: "d1", status: "ready", speed: 1, skip_captions: false, skip_footnotes: false,
-  skip_tables: false, skip_front_matter: false } as unknown as Document;
+  skip_tables: false, skip_front_matter: false, skip_references: false } as unknown as Document;
 
 function setup(state: string) {
   useReaderStore.setState({ currentDocId: "d1", currentDoc: doc, chunks, text, readiness: {}, engines: [], settings: null } as never);

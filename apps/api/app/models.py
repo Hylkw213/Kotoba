@@ -68,6 +68,7 @@ class Document(BaseModel):
     # -- see textpipe's `BoxKind`) -- skipped by default for new documents,
     # unlike the other skip_* toggles (see schema.sql).
     skip_front_matter: bool = True
+    skip_references: bool = True
     position_sentence_id: str | None = None
     position_offset_s: float = 0.0
     # EFFECTIVE start of the book: the detected first-chapter start when the
@@ -163,6 +164,7 @@ class DocumentSettingsUpdate(BaseModel):
     skip_footnotes: bool | None = None
     skip_tables: bool | None = None
     skip_front_matter: bool | None = None
+    skip_references: bool | None = None
     finished: bool | None = None
     # Only `false` is accepted ("Keep this book") -- a kept document can't
     # be turned back into a listen-only one (400, see update_settings).
@@ -192,6 +194,7 @@ class Settings(BaseModel):
     default_skip_footnotes: bool = False
     default_skip_tables: bool = False
     default_skip_front_matter: bool = True
+    default_skip_references: bool = True
     # VRAM (MB) the governor always keeps free for the desktop compositor /
     # games / anything else on the card -- see `app/services/vram.py` and
     # `EngineManager`'s governor docstring. NOT a per-document default like
@@ -262,6 +265,7 @@ class SettingsUpdate(BaseModel):
     default_skip_footnotes: bool | None = None
     default_skip_tables: bool | None = None
     default_skip_front_matter: bool | None = None
+    default_skip_references: bool | None = None
     skip_credits: bool | None = None
     keep_synthesized_audio: bool | None = None
     audio_retention_days: int | None = Field(default=None, ge=1, le=365)
