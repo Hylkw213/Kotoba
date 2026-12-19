@@ -22,7 +22,7 @@ import aiosqlite
 from fastapi import FastAPI
 
 from app.config import get_docs_dir
-from app.services import library_scan, library_sync
+from app.services import audio_store, library_scan, library_sync
 from app.services.extraction import delete_doc_dir
 
 _log = logging.getLogger(__name__)
@@ -31,6 +31,9 @@ TRASH_RETENTION_DAYS = 7
 # An ephemeral document with no position write for this long is taken to
 # be abandoned. Long enough that pausing overnight doesn't lose the book.
 EPHEMERAL_IDLE_HOURS = 24
+# Left in the folder of a removed document that couldn't be deleted
+# completely, so that a later purge tries again (`_sweep_leftovers`).
+LEFTOVER_MARKER = ".purge-leftover"
 
 
 @dataclass
@@ -79,7 +82,35 @@ async def purge_expired(app: FastAPI) -> PurgeResult:
             _log.warning("trash purge failed for document %r", row["id"], exc_info=True)
             result.errors += 1
 
+    await _sweep_leftovers(db)
     return result
+
+
+def remove_doc_dir(doc_id: str) -> None:
+    """Deletes `docs/{doc_id}`, or as much of it as possible: one file that
+    can't be deleted (open in another program on Windows, a permission
+    problem) must not keep the document itself around. What's left is
+    marked for `_sweep_leftovers`."""
+    doc_dir = get_docs_dir() / doc_id
+    try:
+        delete_doc_dir(doc_dir)
+        return
+    except OSError as exc:
+        _log.warning("could not delete all of %s, will try again later: %s", doc_dir, exc)
+    audio_store.remove_tree(doc_dir, ignore_errors=True)
+    if doc_dir.exists():
+        try:
+            (doc_dir / LEFTOVER_MARKER).touch()
+        except OSError:
+            _log.warning("could not mark %s for a later delete; remove it by hand", doc_dir)
+
+
+async def _sweep_leftovers(db: aiosqlite.Connection) -> None:
+    for marker in list(get_docs_dir().glob(f"*/{LEFTOVER_MARKER}")):
+        doc_id = marker.parent.name
+        cur = await db.execute("SELECT 1 FROM documents WHERE id = ?", (doc_id,))
+        if await cur.fetchone() is None:
+            remove_doc_dir(doc_id)
 
 
 async def purge_document(db: aiosqlite.Connection, row: aiosqlite.Row) -> None:
@@ -89,7 +120,7 @@ async def purge_document(db: aiosqlite.Connection, row: aiosqlite.Row) -> None:
     doc_id = row["id"]
     if row["library_book_id"]:
         await _delete_library_source(db, row["library_book_id"])
-    delete_doc_dir(get_docs_dir() / doc_id)
+    remove_doc_dir(doc_id)
     await db.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
     await db.execute("DELETE FROM jobs WHERE doc_id = ?", (doc_id,))
     await db.execute("DELETE FROM chunk_audio WHERE doc_id = ?", (doc_id,))
@@ -108,4 +139,7 @@ async def _delete_library_source(db: aiosqlite.Connection, library_book_id: str)
     except library_scan.LibraryScanError:
         _log.warning("trash purge: could not resolve library source for %r", library_book_id, exc_info=True)
         return
-    source_path.unlink(missing_ok=True)
+    try:
+        source_path.unlink(missing_ok=True)
+    except OSError:
+        _log.warning("trash purge: could not delete library source %s", source_path, exc_info=True)

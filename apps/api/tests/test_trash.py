@@ -239,3 +239,58 @@ async def test_purge_sweeps_listen_only_documents_left_idle(client):
     assert not (get_docs_dir() / idle_id).exists()
     assert await _row(client, active_id) is not None
     assert await _row(client, kept_id) is not None
+
+
+def _break_rmtree(monkeypatch, name: str):
+    """Make every file called `name` undeletable, as one that another
+    program has open is on Windows. Returns a function that undoes it."""
+    import os
+
+    real = os.unlink
+
+    def unlink(path, *args, **kw):
+        if os.path.basename(os.fspath(path)) == name:
+            raise PermissionError(13, "in use", name)
+        return real(path, *args, **kw)
+
+    monkeypatch.setattr(os, "unlink", unlink)
+    return lambda: monkeypatch.setattr(os, "unlink", real)
+
+
+async def test_one_undeletable_file_does_not_keep_a_document_in_the_trash(client, monkeypatch):
+    doc_id = await _upload_and_delete(client)
+    await _backdate(client, doc_id, days_ago=trash.TRASH_RETENTION_DAYS + 1)
+    doc_dir = get_docs_dir() / doc_id
+    (doc_dir / "audio").mkdir(exist_ok=True)
+    (doc_dir / "audio" / "locked.opus").write_bytes(b"x")
+    unlock = _break_rmtree(monkeypatch, "locked.opus")
+
+    result = await trash.purge_expired(client.app)
+    assert (result.purged, result.errors) == (1, 0)
+    assert await _row(client, doc_id) is None
+    assert [p.name for p in doc_dir.rglob("*") if p.is_file() and p.name != trash.LEFTOVER_MARKER] == ["locked.opus"]
+
+    # Still locked: the next purge leaves it for later, without an error.
+    assert (await trash.purge_expired(client.app)).errors == 0
+    assert doc_dir.exists()
+    # Free again: the next purge takes the rest of the folder away.
+    unlock()
+    await trash.purge_expired(client.app)
+    assert not doc_dir.exists()
+
+
+async def test_deleting_a_listen_only_document_with_an_undeletable_file(client, monkeypatch):
+    doc_id = await _upload_listen_only(client)
+    await _poll_status(client, doc_id)
+    (get_docs_dir() / doc_id / "locked.opus").write_bytes(b"x")
+    _break_rmtree(monkeypatch, "locked.opus")
+
+    assert (await client.delete(f"/api/docs/{doc_id}")).status_code == 204
+    assert await _row(client, doc_id) is None
+
+
+async def test_leftover_sweep_never_touches_a_document_that_exists(client):
+    doc_id = await _upload_and_delete(client)  # in the trash, still restorable
+    (get_docs_dir() / doc_id / trash.LEFTOVER_MARKER).touch()
+    await trash.purge_expired(client.app)
+    assert (get_docs_dir() / doc_id / "text.json").exists()
