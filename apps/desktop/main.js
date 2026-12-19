@@ -942,36 +942,6 @@ for (const [name, fn] of Object.entries(PHONE_HANDLERS)) {
   });
 }
 
-// Settings -> "Speech engine runs on" (window.kotobaDesktop.compute in
-// app-preload.js). A new choice takes effect on the next start, so set()
-// only saves it; restart() relaunches the app.
-const COMPUTE_HANDLERS = {
-  get: () => ({
-    choice: gpuMod.choiceFromSettings(readSettings()),
-    active: activeFlavor,
-    fallbackFrom,
-    // KOTOBA_FLAVOR beats the saved choice (src/gpu.js); the UI says so.
-    overridden: ["cpu", "rocm", "cuda"].includes(process.env.KOTOBA_FLAVOR),
-    ...gpuMod.hostOptions(),
-  }),
-  set: (choice) => {
-    if (!gpuMod.hostOptions().choices.includes(choice)) throw new Error("bad choice");
-    writeSettings({ computeDevice: choice, preferCpu: undefined });
-    return true;
-  },
-  restart: () => {
-    app.relaunch();
-    shutdown();
-    return true;
-  },
-};
-for (const [name, fn] of Object.entries(COMPUTE_HANDLERS)) {
-  ipcMain.handle(`kotoba:compute:${name}`, async (event, arg) => {
-    if (!fromAppWindow(event)) throw new Error("not allowed");
-    return fn(arg);
-  });
-}
-
 // Settings -> "Updates" (window.kotobaDesktop.updates in app-preload.js).
 // The window can't reach the network (ADR 0030), so the request is made
 // here; src/updates.js says when and what. Electron's fetch, unlike Node's,
@@ -1002,6 +972,36 @@ const UPDATE_HANDLERS = {
 };
 for (const [name, fn] of Object.entries(UPDATE_HANDLERS)) {
   ipcMain.handle(`kotoba:updates:${name}`, async (event, arg) => {
+    if (!fromAppWindow(event)) throw new Error("not allowed");
+    return fn(arg);
+  });
+}
+
+// Settings -> "Speech engine runs on" (window.kotobaDesktop.compute in
+// app-preload.js). A new choice takes effect on the next start, so set()
+// only saves it; restart() relaunches the app.
+const COMPUTE_HANDLERS = {
+  get: () => ({
+    choice: gpuMod.choiceFromSettings(readSettings()),
+    active: activeFlavor,
+    fallbackFrom,
+    // KOTOBA_FLAVOR beats the saved choice (src/gpu.js); the UI says so.
+    overridden: ["cpu", "rocm", "cuda"].includes(process.env.KOTOBA_FLAVOR),
+    ...gpuMod.hostOptions(),
+  }),
+  set: (choice) => {
+    if (!gpuMod.hostOptions().choices.includes(choice)) throw new Error("bad choice");
+    writeSettings({ computeDevice: choice, preferCpu: undefined });
+    return true;
+  },
+  restart: () => {
+    app.relaunch();
+    shutdown();
+    return true;
+  },
+};
+for (const [name, fn] of Object.entries(COMPUTE_HANDLERS)) {
+  ipcMain.handle(`kotoba:compute:${name}`, async (event, arg) => {
     if (!fromAppWindow(event)) throw new Error("not allowed");
     return fn(arg);
   });
