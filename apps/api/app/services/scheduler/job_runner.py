@@ -376,6 +376,7 @@ class JobRunner:
                 {
                     "chunk_id": chunk_id, "engine_id": engine_id, "voice_id": voice_id,
                     "speed": speed, "duration_s": duration_s, "degraded": degraded,
+                    "synth_speed_x": s.engines.synth_speed_x(engine_id),
                 },
             )
             # A queued document (per the `doc` row the job was dispatched
@@ -401,7 +402,7 @@ class JobRunner:
                 # than requeueing (the scheduler sees the file and would
                 # never redo the chunk, leaving it pending forever).
                 await self._record_landed_on_cancel(doc_id, chunk_id, engine_id, voice_id, speed, landed)
-            elif instance_id in s._retired_instances:
+            elif instance_id in s._retired_instances or job["key"] in s._outdated_jobs:
                 await self._requeue_cancelled(doc_id, chunk, engine_id, voice_id, speed)
             raise
         except audio_store.DocumentDeleted:
@@ -449,7 +450,8 @@ class JobRunner:
         self, doc_id: str, chunk: dict[str, Any], engine_id: str, voice_id: str, speed: float
     ) -> None:
         """A job cancelled because its engine instance was deliberately
-        removed (scale-down), or dropped because its book went to the trash: put the chunk back to `pending` WITHOUT
+        removed (scale-down) or its book switched to another voice, or
+        dropped because its book went to the trash: put the chunk back to `pending` WITHOUT
         touching its attempt counter, so another instance simply redoes it.
 
         Unless its audio made it to disk anyway: `audio_store.write` runs in

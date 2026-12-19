@@ -1735,6 +1735,8 @@ export interface components {
             base_speed: number;
             /** Durations */
             durations: (number | null)[];
+            /** Synth Speed X */
+            synth_speed_x?: number | null;
         };
         /**
          * ChunksResponse

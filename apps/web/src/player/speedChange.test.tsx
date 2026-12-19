@@ -204,7 +204,7 @@ describe("M10.3: a pure speed change sets playbackRate without rebuilding the Pr
     expect(destroySpy.mock.calls.length).toBe(destroyCallsBefore); // Prefetcher untouched
   });
 
-  it("a genuine engine/voice switch still restarts the chunk at offset 0 (coarse behavior, unchanged)", async () => {
+  it("a genuine engine/voice switch reloads the chunk, to continue at the spoken sentence", async () => {
     await act(async () => {
       await useReaderStore.getState().openDocument(fx.doc.id);
     });
@@ -222,6 +222,6 @@ describe("M10.3: a pure speed change sets playbackRate without rebuilding the Pr
 
     const call = seekSpy.mock.calls.find((c) => c[0] === "chunk-0");
     expect(call).toBeDefined();
-    expect(call![1]).toBe(0);
+    expect(call![2]).toMatchObject({ force: true, resolveOffsetS: expect.any(Function) });
   });
 });

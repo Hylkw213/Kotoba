@@ -58,6 +58,10 @@ class Scheduler:
         # job cancelled on one of them is a deliberate scale-down, not a
         # failure (see `JobRunner.run_job`).
         self._retired_instances: set[str] = set()
+        # In-flight job key -> its task, and the keys cancelled because their
+        # document switched voice (see `cancel_outdated_jobs`).
+        self._job_tasks: dict[tuple, asyncio.Task] = {}
+        self._outdated_jobs: set[tuple] = set()
         self._last_heal: dict[str, float] = {}  # doc_id -> monotonic, see heal_drained_claim
 
         self._queue = QueueSelector(
@@ -292,17 +296,35 @@ class Scheduler:
 
     def retarget(self, doc_id: str) -> None:
         """Called after a settings change (or priority/resume): ensures the
-        target engine's worker tasks exist and wakes them so the change
-        takes effect within one in-flight chunk."""
+        target engine's worker tasks exist, cancels the document's in-flight
+        jobs for a previous engine/voice and wakes the workers. The new
+        voice is dispatched at once; an engine can't interrupt a part it is
+        already generating, so it starts after at most one old part."""
         asyncio.ensure_future(self._retarget_async(doc_id))
 
     async def _retarget_async(self, doc_id: str) -> None:
-        cur = await self.db.execute("SELECT engine_id FROM documents WHERE id = ?", (doc_id,))
+        cur = await self.db.execute("SELECT engine_id, voice_id FROM documents WHERE id = ?", (doc_id,))
         row = await cur.fetchone()
         if row is None or row["engine_id"] is None:
             return
+        if row["voice_id"] is not None:
+            self.cancel_outdated_jobs(doc_id, row["engine_id"], row["voice_id"])
         self._ensure_engine_task(row["engine_id"])
         self._wake_engine(row["engine_id"])
+
+    def cancel_outdated_jobs(self, doc_id: str, engine_id: str, voice_id: str) -> int:
+        """Cancels `doc_id`'s in-flight jobs for any other engine/voice: the
+        listener switched, and their audio would only hold up the new
+        voice. They go back to `pending` without counting an attempt (see
+        `JobRunner.run_job`). Other documents' jobs are left alone. Returns
+        how many were cancelled."""
+        n = 0
+        for key, task in list(self._job_tasks.items()):
+            if key[0] == doc_id and key[2:4] != (engine_id, voice_id) and not task.done():
+                self._outdated_jobs.add(key)
+                task.cancel()
+                n += 1
+        return n
 
     # -- dispatch (see instance_loop.InstanceDispatcher) -----------------
 

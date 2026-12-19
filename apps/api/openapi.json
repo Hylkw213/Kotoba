@@ -414,6 +414,17 @@
             },
             "title": "Durations",
             "type": "array"
+          },
+          "synth_speed_x": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synth Speed X"
           }
         },
         "required": [

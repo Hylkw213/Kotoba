@@ -80,6 +80,12 @@ class EngineSpeed:
             return None
         return cur["x"]
 
+    def latest(self, key: str) -> float | None:
+        """The running average however little it is based on: for deciding
+        how far ahead the player must be, a first measurement beats none."""
+        cur = self._data.get(key)
+        return cur["x"] if cur is not None else None
+
     def save(self) -> None:
         self._saved_at = time.monotonic()
         if self._path is None or not self._dirty:

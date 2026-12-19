@@ -102,6 +102,15 @@ class InstanceDispatcher:
         for instance_id in list(self._s._wake.keys()):
             self.wake_instance(instance_id)
 
+    def concurrency(self, engine_id: str, instance_id: str) -> int:
+        """How many parts `instance_id` gets at once. Several keep a GPU
+        busy; on a CPU they compete with the one the listener is waiting
+        for, so it gets one at a time while a book is playing. Read before
+        every dispatch: playing, and the device, change at runtime."""
+        if self._s.playing_doc_id() is not None and self._s.engines.instance_on_cpu(instance_id):
+            return 1
+        return tunables.ENGINE_CONCURRENCY.get(engine_id, tunables.DEFAULT_CONCURRENCY)
+
     # -- claiming ---------------------------------------------------------------
 
     def release_claim(self, doc_id: str, instance_id: str) -> None:
@@ -165,6 +174,25 @@ class InstanceDispatcher:
 
     # -- the loop -----------------------------------------------------------------
 
+    def _start_job(self, instance_id: str, job: dict, reserved: set[tuple]) -> asyncio.Task:
+        s = self._s
+        key = job["key"]
+        reserved.add(key)
+        task = asyncio.create_task(s._run_job(instance_id, job, reserved))
+        s._job_tasks[key] = task
+
+        def finished(_task: asyncio.Task) -> None:
+            if s._job_tasks.get(key) is not task:
+                return  # the same part was already dispatched again
+            del s._job_tasks[key]
+            s._outdated_jobs.discard(key)
+            # `run_job` does this itself, unless it was cancelled before it
+            # ever ran.
+            reserved.discard(key)
+
+        task.add_done_callback(finished)
+        return task
+
     async def run(self, engine_id: str, instance_id: str) -> None:
         """One dispatch loop per pool instance. `instance_id == engine_id` is
         the reserved instance (replica 0); that is the only thing
@@ -177,7 +205,6 @@ class InstanceDispatcher:
         instead of sitting frozen behind a dead replica's timer."""
         s = self._s
         is_reserved = instance_id == engine_id
-        concurrency = tunables.ENGINE_CONCURRENCY.get(engine_id, tunables.DEFAULT_CONCURRENCY)
         wake = s._wake[instance_id]
         reserved = s._reserved[instance_id]
         inflight: set[asyncio.Task] = set()
@@ -233,7 +260,7 @@ class InstanceDispatcher:
                         release()
 
                 while (
-                    len(inflight) < concurrency
+                    len(inflight) < self.concurrency(engine_id, instance_id)
                     and s._engine_backoff_until.get(instance_id, 0.0) <= time.monotonic()
                 ):
                     if is_reserved:
@@ -280,8 +307,13 @@ class InstanceDispatcher:
                         job = await s._next_job(instance_id, reserved, assigned_doc_id=assigned_doc_id)
                     if job is None:
                         break
-                    reserved.add(job["key"])
-                    inflight.add(asyncio.create_task(s._run_job(instance_id, job, reserved)))
+                    inflight.add(self._start_job(instance_id, job, reserved))
+
+                if assigned_doc_id is not None and s.is_playing(assigned_doc_id):
+                    # Same hand-back once more: a book that starts playing
+                    # also lowers `concurrency` on a CPU, which ends the loop
+                    # above before its own check.
+                    release()
 
                 if not inflight:
                     if assigned_doc_id is not None:
@@ -315,6 +347,8 @@ class InstanceDispatcher:
                 )
                 inflight = pending
                 for t in done:
+                    if t.cancelled():
+                        continue  # its book switched voice (`cancel_outdated_jobs`)
                     exc = t.exception()
                     if exc:
                         logger.exception("scheduler job failed", exc_info=exc)

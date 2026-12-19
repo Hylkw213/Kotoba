@@ -66,6 +66,8 @@ router = APIRouter(prefix="/api/docs/{doc_id}", tags=["audio"])
 class ChunkDurationsResponse(BaseModel):
     base_speed: float
     durations: list[float | None]
+    # Seconds of audio this engine makes per second here; None = not known.
+    synth_speed_x: float | None = None
 
 
 class ChapterSynthesisProgress(BaseModel):
@@ -269,7 +271,9 @@ async def get_chunk_durations(
             d = derived.get(cid)
         durations.append(None if d is None else d + pauses.get(cid, chunk_pause.CHUNK_PAUSE_MS) / 1000.0)
 
-    return ChunkDurationsResponse(base_speed=1.0, durations=durations)
+    return ChunkDurationsResponse(
+        base_speed=1.0, durations=durations, synth_speed_x=request.app.state.engines.synth_speed_x(e)
+    )
 
 
 @router.get("/synthesis")
