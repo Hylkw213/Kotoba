@@ -21,6 +21,7 @@
 "use strict";
 
 const crypto = require("node:crypto");
+const childProcess = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -88,8 +89,32 @@ function venvHome(venvDir) {
 // msvcp140 needs a vcruntime at least as new.
 function installVcRuntime(vcRuntimeDir, pythonHome) {
   for (const name of fs.readdirSync(vcRuntimeDir)) {
-    if (name.toLowerCase().endsWith(".dll")) fs.copyFileSync(path.join(vcRuntimeDir, name), path.join(pythonHome, name));
+    if (!name.toLowerCase().endsWith(".dll")) continue;
+    const from = path.join(vcRuntimeDir, name);
+    const to = path.join(pythonHome, name);
+    // Already there (an update): a DLL in use can't be overwritten.
+    if (fs.existsSync(to) && fs.readFileSync(from).equals(fs.readFileSync(to))) continue;
+    fs.copyFileSync(from, to);
   }
+}
+
+// Windows: ends every process still running from `dir` (the runtime), with
+// what it started. Kotoba 0.2.0's import workers stayed behind when the
+// installer of a newer version closed the app; they lock the files an
+// install has to replace (#119). Called before an install, when nothing of
+// this app runs from there yet (and there is only one Kotoba at a time).
+function winStopLeftovers(dir, spawnSync = childProcess.spawnSync) {
+  const script =
+    "Get-CimInstance Win32_Process | " +
+    "Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($env:KOTOBA_LEFTOVERS_IN, [StringComparison]::OrdinalIgnoreCase) } | " +
+    "ForEach-Object { taskkill /PID $_.ProcessId /T /F 2>$null | Out-Null; $_.ProcessId }";
+  const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+    encoding: "utf8",
+    windowsHide: true,
+    timeout: 30_000,
+    env: { ...process.env, KOTOBA_LEFTOVERS_IN: dir.endsWith("\\") ? dir : `${dir}\\` },
+  });
+  return (r.stdout || "").split(/\s+/).filter(Boolean).map(Number);
 }
 
 // The venv's interpreter: bin/python, or Scripts\python.exe on Windows.
@@ -161,6 +186,7 @@ function createRuntime({
   fetchImpl = globalThis.fetch,
   log = console.log,
   vcRuntimeDir = null,
+  stopLeftovers = platform === "win32" ? winStopLeftovers : null,
   gpuTargets = [],
   pruneImpl = rocmprune.prune,
 }) {
@@ -234,6 +260,8 @@ function createRuntime({
       resumed: hasPartialInstall(),
       ...(small ? { restWeight: CPU_REST_WEIGHT } : {}),
     });
+    const stopped = stopLeftovers ? stopLeftovers(baseDir) : [];
+    if (stopped.length) log(`[runtime] stopped processes an earlier Kotoba left running: ${stopped.join(", ")}`);
     try {
       await installOnce(progress, signal, false);
     } catch (err) {
@@ -399,6 +427,7 @@ function createModelPackages({ baseDir, lockDir, uv, run, python, fetchImpl = gl
 }
 
 module.exports = {
+  winStopLeftovers,
   createModelPackages,
   createRuntime,
   runtimeKey,

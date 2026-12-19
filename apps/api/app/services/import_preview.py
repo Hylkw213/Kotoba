@@ -23,6 +23,7 @@ from typing import Any
 
 import aiosqlite
 
+from app.services.child_process import exit_with_parent
 from app.services.events import GLOBAL_TOPIC, EventBus
 
 _log = logging.getLogger(__name__)
@@ -56,7 +57,9 @@ async def _read(source: Path, doc_dir: Path) -> dict[str, Any]:
         _turn = asyncio.Lock()
     async with _turn:
         if _pool is None:
-            _pool = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn"))
+            _pool = ProcessPoolExecutor(
+                max_workers=1, mp_context=multiprocessing.get_context("spawn"), initializer=exit_with_parent
+            )
         pool = _pool
         try:
             return await asyncio.get_running_loop().run_in_executor(

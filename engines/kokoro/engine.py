@@ -124,7 +124,7 @@ def _load_onnx(env, progress_cb: ProgressCallback) -> OnnxKokoro:
     from the same config.json the torch model uses."""
     from huggingface_hub import hf_hub_download
 
-    config = json.loads(Path(hf_hub_download(repo_id=REPO_ID, filename="config.json", revision=REVISION)).read_text())
+    config = json.loads(Path(hf_hub_download(repo_id=REPO_ID, filename="config.json", revision=REVISION)).read_text(encoding="utf-8"))
     variant = variant_file(env)
     folder = snapshot(ONNX_REPO_ID, ONNX_REVISION, [variant], progress_cb, end=70.0)
     return OnnxKokoro(
@@ -347,7 +347,7 @@ class Backend(EngineBackend):
 
     def _voice_store(self) -> VoiceStore:
         if self._store is None:
-            catalog = [Voice(**v) for v in json.loads(VOICES_PATH.read_text())]
+            catalog = [Voice(**v) for v in json.loads(VOICES_PATH.read_text(encoding="utf-8"))]
             self._store = VoiceStore(
                 default_voices_dir(),
                 catalog,

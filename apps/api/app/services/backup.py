@@ -744,7 +744,7 @@ def _finish(
     previous = data_dir / PREVIOUS
     if previous.exists():
         shutil.rmtree(previous)
-    with open(staging / _READY, "w") as f:
+    with open(staging / _READY, "w", encoding="utf-8") as f:
         os.fsync(f.fileno())
 
 
