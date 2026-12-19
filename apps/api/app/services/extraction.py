@@ -881,6 +881,9 @@ async def backfill_normalization_fixes(db: aiosqlite.Connection, docs_dir: Path)
     dash_re = re.compile(
         r"(?<=[^\W_])[\u2012\u2013\u2015\u2212](?=[^\W_])|(?<=\d)-(?=\d)"
     )
+    # The same goes for a number glued to the letter before it: "H2O" used to
+    # become "Htwo O", which no longer shows where the number was.
+    glued_number_re = re.compile(r"[^\W\d_][$]?\d")
     cur = await db.execute("SELECT id, language FROM documents")
     rows = await cur.fetchall()
     changed_total = 0
@@ -906,7 +909,7 @@ async def backfill_normalization_fixes(db: aiosqlite.Connection, docs_dir: Path)
                 if is_english(c["language"]):
                     for fix in fixes:
                         fixed = fix(fixed)
-                if isinstance(src, str) and (renormalize or dash_re.search(src)):
+                if isinstance(src, str) and (renormalize or dash_re.search(src) or glued_number_re.search(src)):
                     fixed = normalize(src, c["language"]).text
                 want = pronunciation.chunk_hash(fixed)
                 tagged = tagged or added_language  # saved, but its audio still fits
