@@ -293,6 +293,10 @@ def _friendly_error(raw_error: str) -> str:
     lowered = raw_error.lower()
     if "incorrect password" in lowered or "still encrypted" in lowered:
         return "This PDF is password-protected — remove the password and upload again"
+    if "tesseract is not installed" in lowered:
+        return "This file has scanned pages. Reading them needs Tesseract, which is not installed"
+    if "failed loading language" in lowered:
+        return "This file has scanned pages, but Tesseract's language data for reading them is missing"
     return raw_error
 
 

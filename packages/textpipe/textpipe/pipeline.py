@@ -470,9 +470,11 @@ def _write_extract_log(raw: RawDocument, path: str | Path, scanned_pages: list[i
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     lines: list[str] = []
-    lines.append(f"page_count={raw.page_count} scanned_pages={scanned_pages}")
+    lines.append(f"page_count={raw.page_count} scanned_pages={scanned_pages} ocr_language={raw.ocr_language}")
     for page in raw.pages:
         lines.append(f"--- page {page.page_number} ({page.width}x{page.height}) ---")
+        if page.ocr_error:
+            lines.append(f"  OCR failed: {page.ocr_error}")
         for bi, box in enumerate(page.boxes):
             preview = box.raw_text.replace("\n", " ")[:100]
             lines.append(
