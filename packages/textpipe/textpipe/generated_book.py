@@ -11,7 +11,6 @@ There is no table of contents: every ``<h1>``-``<h3>`` becomes a chapter
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from .epub_reader import MAX_ENTRY_BYTES, ManifestItem, TocEntry
@@ -23,7 +22,9 @@ _XHTML = "application/xhtml+xml"
 CODE_CLASS = "kotoba-code"
 
 # Not allowed in HTML/XML, and never meant to be read.
-_CONTROL_RE = re.compile("[\x00-\x08\x0b\x0e-\x1f\x7f\ufeff\ufffe\uffff]")
+_REMOVED = dict.fromkeys(
+    [*(c for c in range(0x20) if chr(c) not in "\t\n\f\r"), 0x7F, 0xFEFF, 0xFFFE, 0xFFFF]
+)
 
 
 class BookFileError(ValueError):
@@ -31,7 +32,7 @@ class BookFileError(ValueError):
 
 
 def remove_control_chars(text: str) -> str:
-    return _CONTROL_RE.sub("", text)
+    return text.translate(_REMOVED)
 
 
 def read_limited(path: str | Path) -> bytes:
