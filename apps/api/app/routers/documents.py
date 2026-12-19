@@ -490,8 +490,8 @@ async def reextract_document(doc_id: str, request: Request) -> Document:
     columns `run_extraction` always touches); a `position_sentence_id`
     moves to the same sentence in the new text, or near it if that sentence
     is gone (see `extraction._relocate_position`). Cached audio for chunks whose
-    text is unchanged is kept -- `audio_store.status()` matches sidecars by
-    `text_hash`, not chunk id."""
+    text is unchanged is kept, in every voice: it is renamed along when
+    their chunk ids change (see `services/audio_rematch.py`)."""
     db: aiosqlite.Connection = request.app.state.db
     row = await _fetch_doc_row(db, doc_id)
     if row["status"] == "extracting":

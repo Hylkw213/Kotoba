@@ -67,12 +67,13 @@ same function against the doc's already-stored `source.pdf` to rebuild
 the document row (settings, cached audio). Two things specific to that
 path live here rather than there:
 
-- `_write_outputs_atomically` (used from the worker instead of
-  `textpipe.pipeline.write`, which writes both files in place) so a
-  `GET .../text` or `.../chunks` request that lands mid-write never sees
-  a half-written/truncated file -- only matters for re-extraction, since
-  a fresh upload's `text.json`/`chunks.json` don't exist yet for anyone
-  to be reading concurrently.
+- The worker writes its results next to the current files
+  (`_write_new_outputs`, not `textpipe.pipeline.write`, which writes both
+  in place); back in this process `audio_rematch.install` renames them into
+  place and, in the same step, renames the book's cached audio to the new
+  chunk ids. So a `GET .../text` or `.../chunks` request never sees a
+  half-written file, and no status check sees new chunk ids next to audio
+  still named after the old ones (it would delete that audio as stale).
 - the `position_sentence_id` reconciliation at the end of the success
   branch below: sentence ids are `b<block-index>:s<sentence-index-within-
   block>`, assigned in document order at extraction time (see
@@ -115,7 +116,7 @@ from typing import Any
 
 import aiosqlite
 
-from app.services import audio_store, bookmarks, chunk_store, doc_language, pronunciation, reading_progress
+from app.services import audio_rematch, audio_store, bookmarks, chunk_store, doc_language, pronunciation, reading_progress
 from app.services.events import GLOBAL_TOPIC, EventBus
 
 _log = logging.getLogger(__name__)
@@ -312,28 +313,20 @@ def _friendly_error(raw_error: str) -> str:
     return raw_error
 
 
-def _write_outputs_atomically(document_text: Any, chunks: list[Any], outdir: Path) -> None:
-    """Writes `text.json`/`chunks.json` the same way `textpipe.pipeline.
-    write` does (same content, same indent), but via temp-file + rename
-    instead of an in-place `write_text` -- see the module docstring's
-    "Re-extraction" section. `Path.replace` is an atomic rename on the
-    same filesystem (true for `data/docs/<id>/` here), so a concurrent
-    reader (`GET .../text`, `.../chunks`) always sees either the old file
-    or the fully-written new one, never a partial write."""
+def _write_new_outputs(document_text: Any, chunks: list[Any], outdir: Path) -> None:
+    """Writes `text.json.tmp`/`chunks.json.tmp` with the content
+    `textpipe.pipeline.write` would give `text.json`/`chunks.json`;
+    `audio_rematch.install` puts them in place (see the module docstring's
+    "Re-extraction" section)."""
     outdir.mkdir(parents=True, exist_ok=True)
-    text_path = outdir / "text.json"
-    chunks_path = outdir / "chunks.json"
-    tmp_text_path = outdir / "text.json.tmp"
-    tmp_chunks_path = outdir / "chunks.json.tmp"
+    tmp_text_path = outdir / f"text.json{audio_rematch.NEW_SUFFIX}"
+    tmp_chunks_path = outdir / f"chunks.json{audio_rematch.NEW_SUFFIX}"
 
     tmp_text_path.write_text(document_text.model_dump_json(indent=2), encoding="utf-8")
     chunks_payload = [c.model_dump() for c in chunks]
     for c in chunks_payload:  # pronunciation-aware cache key, see pronunciation.py
         c["text_hash"] = pronunciation.chunk_hash(c["normalized_text"])
     tmp_chunks_path.write_text(json.dumps(chunks_payload, indent=2), encoding="utf-8")
-
-    tmp_text_path.replace(text_path)
-    tmp_chunks_path.replace(chunks_path)
 
 
 def _run_pipeline_in_worker(
@@ -374,7 +367,7 @@ def _run_pipeline_in_worker(
         extract_log_path=outdir / "extract.log",
         assets_dir=images_dir,
     )
-    _write_outputs_atomically(document_text, chunks, outdir)
+    _write_new_outputs(document_text, chunks, outdir)
 
     total_words = sum(len(b.text.split()) for b in document_text.blocks)
     return {
@@ -588,6 +581,7 @@ async def _run_extraction_admitted(
     start = time.perf_counter()
     error: str | None = None
     result: dict[str, Any] | None = None
+    installed: audio_rematch.Installed | None = None
     try:
         result = await run_in_pool(
             _run_pipeline_in_worker,
@@ -596,6 +590,7 @@ async def _run_extraction_admitted(
             str(doc_dir),
             progress_queue,
         )
+        installed = await asyncio.to_thread(audio_rematch.install, doc_dir)
     except BrokenProcessPool:
         # `run_in_pool` already tried it twice in a fresh pool.
         error = (
@@ -642,7 +637,11 @@ async def _run_extraction_admitted(
             current_title, result["title"], doc_row["title_override"] if doc_row else None
         )
 
-        chunk_store.invalidate_dir(doc_dir)  # the worker just rewrote chunks.json
+        if installed is not None:
+            try:
+                await audio_rematch.sync_rows(db, doc_id, installed)
+            except Exception:
+                _log.warning("updating the audio rows of document %s failed", doc_id, exc_info=True)
 
         # Bookmarks anchor on those same positional ids: re-resolve them.
         try:
