@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { getDesktopBridge } from "../lib/desktop";
 import { Toast, type ToastMessage } from "./Toast";
 
-/** Desktop only: says so when the weekly update check (Settings > Updates,
+/** Desktop only: says so when the weekly update check (Settings > General,
  * off by default) found a new version. Stays longer than other toasts,
  * since nothing the user did led to it. */
 export function UpdateToast({ onView }: { onView: () => void }) {

@@ -1,6 +1,6 @@
 // "Check for updates" (ADR 0039). Kotoba promises no network use after
 // setup, so nothing here runs by itself unless the user turned the weekly
-// check on (Settings -> Updates, off by default); the button checks once.
+// check on (Settings -> General, off by default); the button checks once.
 //
 // One anonymous GET to GitHub's API for this repo's latest release: no
 // cookies, and a User-Agent that says "Kotoba" and nothing else (not the

@@ -262,7 +262,7 @@ makes itself the default app. In dev mode: `npm start -- /path/to/book.epub`.
 
 ### Screen overlay (Omarchy)
 
-Settings -> Reading defaults -> "Show text overlay on screen" (off by
+Settings -> Playback -> "Show text overlay on screen" (off by
 default, desktop app only) shows the sentence being read at the top of the
 screen over other apps. The renderer calls `kotobaDesktop.setOverlay`
 (`app-preload.js`), `main.js` validates it and `src/overlay.js` writes

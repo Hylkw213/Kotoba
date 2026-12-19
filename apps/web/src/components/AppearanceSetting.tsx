@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ThemeBridge, ThemeChoice } from "../lib/desktop";
 import { Segmented } from "./Segmented";
-import { SettingItem, SettingsGroup } from "./SettingsDialog";
+import { SettingItem, SettingsGroup } from "./settingsUi";
 
 /** Desktop only: light or dark regardless of the system. The main process
  * sets Electron's `nativeTheme.themeSource`, which is what
@@ -33,8 +33,8 @@ export function AppearanceSetting({ bridge }: { bridge: ThemeBridge }) {
   }
 
   return (
-    <SettingsGroup>
-      <SettingItem label="Theme" description="System follows your computer's light or dark setting.">
+    <SettingsGroup title="Appearance">
+      <SettingItem label="Theme" description="System follows your computer. Text size and font are under Aa in an open book.">
         {theme && (
           <Segmented
             label="Theme"

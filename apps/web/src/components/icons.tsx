@@ -251,17 +251,7 @@ export function IconFolder({ className }: IconProps): React.ReactElement {
   );
 }
 
-/** Open book -- Settings "Reading defaults" category. */
-export function IconBook({ className }: IconProps): React.ReactElement {
-  return (
-    <StrokeSvg className={className}>
-      <path d="M12 6.5C10.5 5 8 4.5 4 4.5V18c4 0 6.5.5 8 2 1.5-1.5 4-2 8-2V4.5c-4 0-6.5.5-8 2z" />
-      <line x1="12" y1="6.5" x2="12" y2="20" />
-    </StrokeSvg>
-  );
-}
-
-/** Text lines with a strike-through -- Settings "Text cleanup" category. */
+/** Text lines with a strike-through -- Settings "Text to skip" category. */
 export function IconTextCleanup({ className }: IconProps): React.ReactElement {
   return (
     <StrokeSvg className={className}>
@@ -336,6 +326,16 @@ export function IconNavDisk({ className }: IconProps): React.ReactElement {
   );
 }
 
+/** Play mark in a circle (Settings "Playback" category). */
+export function IconNavPlayback({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <circle cx="8" cy="8" r="5.8" />
+      <path d="M6.8 5.8v4.4L10.3 8z" />
+    </Svg16>
+  );
+}
+
 export function IconNavSettings({ className }: IconProps): React.ReactElement {
   return (
     <Svg16 className={className}>
@@ -359,22 +359,6 @@ export function IconNavStats({ className }: IconProps): React.ReactElement {
   return (
     <Svg16 className={className}>
       <path d="M3 13.5v-4M8 13.5v-9M13 13.5v-6M2 13.5h12" />
-    </Svg16>
-  );
-}
-
-export function IconNavAppearance({ className }: IconProps): React.ReactElement {
-  return (
-    <Svg16 className={className}>
-      <path d="M8 2.5a5.5 5.5 0 1 0 0 11a5.5 5.5 0 0 0 0-11zM8 2.5v11M8 5.5h3.8M8 8h5.4M8 10.5h3.8" />
-    </Svg16>
-  );
-}
-
-export function IconNavUpdates({ className }: IconProps): React.ReactElement {
-  return (
-    <Svg16 className={className}>
-      <path d="M8 2v8M4.8 7 8 10.2 11.2 7M2.5 13.5h11" />
     </Svg16>
   );
 }

@@ -183,7 +183,7 @@ and [ADR 30](architecture/decisions/0030-unix-sockets-and-custom-scheme.md).
 
 After setup, the desktop app goes online for two things only: downloading a
 voice model you turn on, and checking for a new version. The check runs when
-you press **Settings > Updates > Check for updates**, or once a week if you
+you press **Settings > General > Check for updates**, or once a week if you
 turn on **Check once a week** (off by default). It is one anonymous request
 to `https://api.github.com/repos/Hylkw213/Kotoba/releases/latest`, without
 cookies and without anything about you, your computer, your Kotoba version

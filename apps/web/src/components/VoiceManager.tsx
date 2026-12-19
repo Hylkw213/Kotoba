@@ -3,6 +3,7 @@ import { useReaderStore } from "../store/reader";
 import * as api from "../api/client";
 import type { Engine, EngineVoice } from "../api/types";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
+import { useModalFocus } from "../lib/useModalFocus";
 import { groupVoicesByLanguage, orderLanguageLabels } from "./EngineVoicePicker";
 import { IconClose, IconPlay, IconStop, IconPlus } from "./modalIcons";
 
@@ -43,6 +44,7 @@ export function VoiceManager({ onClose }: { onClose: () => void }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEscapeToClose(onClose);
+  const modalRef = useModalFocus<HTMLDivElement>();
 
   useEffect(() => {
     return () => {
@@ -88,7 +90,15 @@ export function VoiceManager({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal voice-picker voice-manager" onClick={(e) => e.stopPropagation()}>
+      <div
+        ref={modalRef}
+        className="modal voice-picker voice-manager"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Voices"
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="modal-header">
           <h2>Voices</h2>
           <button className="modal-close" aria-label="Close" onClick={onClose}><IconClose /></button>

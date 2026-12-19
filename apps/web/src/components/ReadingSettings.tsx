@@ -12,7 +12,7 @@ import {
   type ReadingSettings,
 } from "../store/reading";
 import { Segmented } from "./Segmented";
-import { Switch } from "./SettingsDialog";
+import { Switch } from "./settingsUi";
 
 /** `pages`: a PDF's own pages are shown, so only the sentence highlight
  * applies; what is about the text is left out. */
