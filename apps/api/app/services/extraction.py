@@ -209,18 +209,7 @@ def _choose_workers() -> int:
 
 
 def _new_pool() -> ProcessPoolExecutor:
-    global _own_threads
-    # Every worker runs textpipe's ONNX sentence splitter; give each its
-    # share of the cores instead of all of them (see TEXTPIPE_ONNX_THREADS
-    # in textpipe/sentences.py: 1.8x throughput). Spawned workers inherit
-    # the environment. A value set from outside wins.
-    if os.environ.get("TEXTPIPE_ONNX_THREADS") in (None, _own_threads):
-        _own_threads = str(max(1, (os.cpu_count() or 1) // _workers))
-        os.environ["TEXTPIPE_ONNX_THREADS"] = _own_threads
     return ProcessPoolExecutor(max_workers=_workers, mp_context=multiprocessing.get_context("spawn"))
-
-
-_own_threads: str | None = None  # the value `_new_pool` set itself
 
 
 def _ensure_pool() -> None:

@@ -211,6 +211,8 @@ class QueueSelector:
             return bool(doc_row["skip_front_matter"])
         if kind == "table":
             return bool(doc_row["skip_tables"])
+        if kind == "reference":
+            return bool(doc_row["skip_references"])
         return False
 
     def doc_rank_key(self, doc: aiosqlite.Row) -> tuple[int, int]:

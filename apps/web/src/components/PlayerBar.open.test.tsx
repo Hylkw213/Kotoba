@@ -103,7 +103,7 @@ describe("PlayerBar onOpenReader", () => {
       e.textContent?.includes("Playback settings"),
     )!;
     act(() => settings.click());
-    expect(container.querySelectorAll(".player-bar-skip-toggle input").length).toBe(4);
+    expect(container.querySelectorAll(".player-bar-skip-toggle input").length).toBe(5);
   });
 
   it("replaces the play glyph with a spinner while buffering", () => {

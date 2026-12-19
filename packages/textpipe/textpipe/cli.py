@@ -18,6 +18,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--skip-captions", action="store_true")
     p.add_argument("--skip-footnotes", action="store_true")
     p.add_argument("--skip-tables", action="store_true")
+    p.add_argument("--skip-references", action="store_true")
     p.add_argument("--ocr", choices=["auto", "force", "off"], default="auto")
     p.add_argument("--max-chunk-chars", type=int, default=300)
     p.add_argument("--min-chunk-chars", type=int, default=60)
@@ -30,6 +31,7 @@ def main(argv: list[str] | None = None) -> int:
         skip_captions=args.skip_captions,
         skip_footnotes=args.skip_footnotes,
         skip_tables=args.skip_tables,
+        skip_references=args.skip_references,
         ocr=args.ocr,
         max_chunk_chars=args.max_chunk_chars,
         min_chunk_chars=args.min_chunk_chars,

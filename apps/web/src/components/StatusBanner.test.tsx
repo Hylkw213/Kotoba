@@ -40,6 +40,7 @@ function baseSettings(): Settings {
     default_skip_footnotes: false,
     default_skip_tables: false,
     default_skip_front_matter: true,
+    default_skip_references: true,
     vram_reserve_mb: 4096,
   };
 }
