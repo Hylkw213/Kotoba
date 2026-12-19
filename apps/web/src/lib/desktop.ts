@@ -24,6 +24,8 @@ export interface KotobaDesktopBridge {
   /** Settings -> "Speech engine runs on". Optional so a newer web build
    * still runs inside an older desktop shell. */
   compute?: ComputeBridge;
+  /** Settings -> "Updates". Optional like the others. */
+  updates?: UpdatesBridge;
   /** Phone-companion bridge (see docs/phone-companion-plan.md). Optional
    * so a newer web build still runs inside an older desktop shell. */
   phone?: PhoneBridge;
@@ -61,6 +63,36 @@ export interface SetupBridge {
   onStatus(cb: (status: SetupStatus) => void): () => void;
   /** "retry" | "use-cpu" | "quit", or "copy" with the text as payload. */
   action(id: string, payload?: string): void;
+}
+
+/** A Kotoba version newer than the running one. */
+export interface AvailableUpdate {
+  version: string;
+  /** Its page on GitHub, with the downloads. */
+  url: string;
+  /** Plain text. */
+  notes: string;
+}
+
+export interface UpdatesState {
+  currentVersion: string;
+  /** The weekly check is on (off by default). */
+  weekly: boolean;
+  /** Epoch milliseconds of the last check that got an answer. */
+  checkedAt: number | null;
+  available: AvailableUpdate | null;
+  /** Set when a package manager installed this copy and should update it. */
+  packageManager: "aur" | null;
+}
+
+export interface UpdatesBridge {
+  /** No network use. */
+  get(): Promise<UpdatesState>;
+  /** Asks GitHub for the latest release. */
+  check(): Promise<UpdatesState | { error: string }>;
+  setWeekly(on: boolean): Promise<UpdatesState>;
+  /** A weekly check found a new version. Returns an unsubscribe function. */
+  onFound(cb: (update: AvailableUpdate) => void): () => void;
 }
 
 /** Where the speech engine runs: "auto" picks NVIDIA, then AMD, then CPU. */
