@@ -40,7 +40,9 @@ version is also its GitHub release notes (`scripts/release.sh`).
   listening stats and settings, and if you want the prepared audio and the files
   in your library folder. Restore it later or on another computer, also under
   another user name. Your current library is only replaced once the backup has
-  been unpacked and checked. Phones have to be paired again on a new computer.
+  been unpacked and checked. The file holds your original books, not what Kotoba
+  makes from them, so it stays small; after a restore the books are read again.
+  Phones have to be paired again on a new computer.
   (#136)
 - **A much smaller install on computers without a supported GPU**, Windows
   included: about 0.6 GB instead of 2 GB. Kokoro no longer needs PyTorch there,

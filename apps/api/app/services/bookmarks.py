@@ -246,6 +246,31 @@ def relocate(old: list[Sent], new: list[Sent], sentence_id: str) -> tuple[str, b
     return None
 
 
+ANCHOR_FILE = "position.json"  # only in a restored book that isn't read again yet
+
+
+def make_anchor(doc_dir: Path, sentence_id: str) -> bytes | None:
+    """What a backup without the book's text keeps of its reading position."""
+    found = describe(load_sentences(doc_dir) or [], sentence_id, None)
+    if found is None:
+        return None
+    return json.dumps({"sentence_id": sentence_id, "quote": found[0], "context_hash": found[1]}).encode()
+
+
+def relocate_by_anchor(doc_dir: Path, new: list[Sent], sentence_id: str) -> tuple[str, bool] | None:
+    """`relocate` for a book restored without its old text. None when there is
+    no (usable) anchor, it is about another position, or the sentence is gone."""
+    try:
+        a = json.loads((doc_dir / ANCHOR_FILE).read_text(encoding="utf-8"))
+        if a["sentence_id"] != sentence_id:
+            return None
+        quote = _norm(a["quote"])
+        hit = resolve(new, sentence_id=sentence_id, end_sentence_id=None, quote=quote, ctx_hash=str(a["context_hash"]))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return (new[hit[0]].id, new[hit[0]].text == quote) if hit else None
+
+
 async def reanchor(db: aiosqlite.Connection, doc_id: str, doc_dir: Path) -> int:
     """Re-resolve every live bookmark of `doc_id` against the doc's
     (freshly written) `text.json`. Returns how many rows changed. Does not

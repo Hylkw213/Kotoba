@@ -515,9 +515,12 @@ def _relocate_position(
     except (OSError, ValueError):
         return None
     ids = {sid for c in chunks for sid in c.get("sentence_ids") or []}
-    if old_sentences:
+    if old_sentences or (doc_dir / bookmarks.ANCHOR_FILE).exists():
         new_sentences = [s for s in bookmarks.load_sentences(doc_dir) or [] if s.id in ids]
-        moved = bookmarks.relocate(old_sentences, new_sentences, position_sentence_id)
+        if old_sentences:
+            moved = bookmarks.relocate(old_sentences, new_sentences, position_sentence_id)
+        else:  # restored from a backup without its text
+            moved = bookmarks.relocate_by_anchor(doc_dir, new_sentences, position_sentence_id)
         if moved is not None:
             return moved
     return (position_sentence_id, True) if position_sentence_id in ids else None
@@ -815,7 +818,8 @@ async def run_extraction(
     """
     with _in_use():  # the books waiting for a slot count too
         preview: asyncio.Task[None] | None = None
-        if scheduler is not None and not await _was_complete(db, doc_id):
+        # A book restored from a backup was complete, but has no cover yet.
+        if scheduler is not None and (not any(doc_dir.glob("cover.*")) or not await _was_complete(db, doc_id)):
             preview = asyncio.create_task(import_preview.run(db, bus, doc_id, doc_dir, source_file_path))
         try:
             slots = get_slots()
@@ -1059,6 +1063,7 @@ async def _run_extraction_admitted(
             (f"extracted in {elapsed:.2f}s", finished_at, job_id),
         )
         await db.commit()
+        (doc_dir / bookmarks.ANCHOR_FILE).unlink(missing_ok=True)  # the text is here now
         early_text.closed(doc_id)  # only now: `readable` must not drop out in between
         # Author / series from the source file (overrides stay untouched).
         from app.services import book_details

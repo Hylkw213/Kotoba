@@ -477,3 +477,130 @@ async def test_a_restored_library_that_wont_open_is_rolled_back(old, tmp_path, m
         assert app.state.backup.status.last_restore == "failed"
         cur = await app.state.db.execute("SELECT COUNT(*) FROM documents")
         assert (await cur.fetchone())[0] == 2
+
+
+# -- without the text ------------------------------------------------------
+
+
+def book_text(*sentences: str) -> str:
+    """A text.json with one block per sentence."""
+    return json.dumps({"chapters": [], "blocks": [
+        {"id": f"b{n}", "char_start": 0, "text": s, "sentences": [{"id": f"b{n}:s0", "char_start": 0, "char_end": len(s)}]}
+        for n, s in enumerate(sentences)
+    ]})
+
+
+async def test_without_audio_only_the_books_and_the_database_go_in(old, new, tmp_path):
+    await make_library(*old)
+    doc = old[0] / "docs" / "doc-a"
+    (doc / "extract.log").write_text("log")
+    (doc / "text.json").write_text(book_text("One.", "Two.", "Three."))
+    with closing(sqlite3.connect(old[0] / "app.sqlite")) as db:
+        db.execute("UPDATE documents SET position_sentence_id = 'b1:s0'")
+        db.commit()
+    target = tmp_path / "b.zip"
+    make_backup(old[0], target, old[1], audio=False, library=False)
+    assert sorted(zipfile.ZipFile(target).namelist()) == [
+        "app.sqlite", "docs/doc-a/position.json", "docs/doc-a/source.epub", "docs/doc-b/source.epub", "manifest.json"]
+
+    await prepare(target, *new)
+    backup.apply_pending_restore(new[0])
+    # Read again at the next start, with the position still known.
+    assert rows(new[0], "SELECT status, position_sentence_id FROM documents") == [("uploaded", "b1:s0")] * 2
+    # Backing up before that has happened keeps the anchor.
+    again = tmp_path / "again.zip"
+    make_backup(new[0], again, new[1], audio=False, library=False)
+    name = "docs/doc-a/position.json"
+    assert zipfile.ZipFile(again).read(name) == zipfile.ZipFile(target).read(name)
+
+
+async def test_only_books_with_audio_bring_their_text(old, tmp_path):
+    await make_library(*old)
+    for sub in ("audio", "exports"):
+        shutil.rmtree(old[0] / "docs" / "doc-b" / sub)
+    (old[0] / "docs" / "doc-a" / "extract.log").write_text("log")
+    target = tmp_path / "b.zip"
+    make_backup(old[0], target, old[1], library=False)
+    names = zipfile.ZipFile(target).namelist()
+    assert "docs/doc-a/text.json" in names and "docs/doc-a/images/i1.png" in names
+    assert not any(n.endswith("extract.log") for n in names)
+    assert [n for n in names if n.startswith("docs/doc-b/")] == ["docs/doc-b/source.epub"]
+
+
+async def test_a_book_without_its_file_keeps_its_text(old, tmp_path):
+    await make_library(*old)
+    (old[0] / "docs" / "doc-a" / "source.epub").unlink()
+    target = tmp_path / "b.zip"
+    make_backup(old[0], target, old[1], audio=False, library=False)
+    assert "docs/doc-a/text.json" in zipfile.ZipFile(target).namelist()
+
+
+def test_the_position_is_found_in_renumbered_text(tmp_path):
+    from app.services import bookmarks
+
+    (tmp_path / "text.json").write_text(book_text("One.", "Same.", "Two.", "Same.", "Three."))
+    (tmp_path / bookmarks.ANCHOR_FILE).write_bytes(bookmarks.make_anchor(tmp_path, "b3:s0"))
+    (tmp_path / "text.json").write_text(book_text("New.", "New too.", "One.", "Same.", "Two.", "Same.", "Three."))
+    sentences = bookmarks.load_sentences(tmp_path)
+    assert bookmarks.relocate_by_anchor(tmp_path, sentences, "b3:s0") is not None
+    (tmp_path / bookmarks.ANCHOR_FILE).write_text("[1]")
+    assert bookmarks.relocate_by_anchor(tmp_path, sentences, "b3:s0") is None
+
+
+async def test_a_restored_book_is_read_again_and_keeps_its_place(tmp_path, monkeypatch):
+    """A real book through backup, restore and the startup repair."""
+    from app.main import app
+    from app.services import bookmarks
+    from tests.conftest import OUTLINE_PDF
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOST_HOME", str(home))
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "a"))
+
+    def connect():
+        return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1")
+
+    async def ready(c, doc_id):
+        for _ in range(600):
+            doc = (await c.get(f"/api/docs/{doc_id}")).json()
+            if doc["status"] in ("ready", "failed"):
+                assert doc["status"] == "ready", doc
+                return doc
+            await asyncio.sleep(0.1)
+        raise AssertionError("never ready")
+
+    async with app.router.lifespan_context(app), connect() as c:
+        doc_id = (await c.post("/api/docs", files={"file": ("outline.pdf", OUTLINE_PDF.read_bytes())})).json()["id"]
+        await ready(c, doc_id)
+    doc_dir = tmp_path / "a" / "docs" / doc_id
+    sentences = bookmarks.load_sentences(doc_dir)
+    # As if an older Kotoba had numbered the sentences differently.
+    chunks = json.loads((doc_dir / "chunks.json").read_text())
+    spoken = [i for c in chunks for i in c["sentence_ids"]]
+    texts = [s.text for s in sentences]
+    target_sent = next(s for s in reversed(sentences) if s.id in spoken and texts.count(s.text) == 1)
+    raw = json.loads((doc_dir / "text.json").read_text())
+    for block in raw["blocks"]:
+        for s in block["sentences"]:
+            if s["id"] == target_sent.id:
+                s["id"] = "b9999:s0"
+    (doc_dir / "text.json").write_text(json.dumps(raw))
+    with closing(sqlite3.connect(tmp_path / "a" / "app.sqlite")) as db:
+        db.execute("UPDATE documents SET position_sentence_id = 'b9999:s0', position_offset_s = 1.5")
+        db.commit()
+
+    target = tmp_path / "b.zip"
+    make_backup(tmp_path / "a", target, home, audio=False, library=False)
+    (tmp_path / "b").mkdir()
+    await prepare(target, tmp_path / "b", home)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "b"))
+    async with app.router.lifespan_context(app), connect() as c:
+        doc = await ready(c, doc_id)
+        assert (doc["position_sentence_id"], doc["position_offset_s"]) == (target_sent.id, 1.5)
+        for _ in range(100):
+            if (await c.get(f"/api/docs/{doc_id}")).json()["has_cover"]:
+                break
+            await asyncio.sleep(0.1)
+        assert (await c.get(f"/api/docs/{doc_id}")).json()["has_cover"]
+    assert not (tmp_path / "b" / "docs" / doc_id / bookmarks.ANCHOR_FILE).exists()

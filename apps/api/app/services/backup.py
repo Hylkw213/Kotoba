@@ -4,10 +4,19 @@
 
     manifest.json        format, app and schema version, what's inside
     app.sqlite           a snapshot made with SQLite's backup API
-    docs/<id>/...        each document's source, text, chunks, cover, images
-    docs/<id>/audio/...  prepared audio, and finished exports (optional)
+    docs/<id>/source.*   each document's original file
+    docs/<id>/position.json  the sentence its reading position is at
+    docs/<id>/audio/...  prepared audio, and finished exports (optional); a
+                         book that has any brings its text, chunks, cover and
+                         images too, so it plays without being read again
     library/<n>.<ext>    the books in the library folder (optional); their
                          real names are in the manifest
+
+A book's text, cover and pictures are made from its file, so they are left
+out: a restored book without text is `uploaded`, and the normal startup repair
+reads it again. Sentence ids can come out differently then (another Kotoba
+version), so bookmarks find their place by their quote and the reading
+position by `position.json` (`bookmarks.relocate_by_anchor`).
 
 Not in it: the runtime, voice models, logs, caches, and the phone pairing
 (private keys, kept by the desktop app outside the data folder).
@@ -15,9 +24,9 @@ Not in it: the runtime, voice models, logs, caches, and the phone pairing
 **Consistency.** The database and the files are not one transaction. The
 files' times are listed *before* the snapshot and compared when each file is
 copied, so a book whose text was replaced in between is noticed, and the
-backup starts over (its sentence ids must match the saved positions). Books
-still being imported are exempt: they are extracted again after a restore,
-like after any restart.
+backup starts over (its sentence ids must match the saved positions, also
+for `position.json`). Books still being imported are exempt: they are
+extracted again after a restore, like after any restart.
 
 **Restoring** never touches the live library. `prepare_restore` unpacks into
 `<data>/restore-staging`, checks and migrates the database there, and writes
@@ -53,12 +62,12 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from app.db import SCHEMA_VERSION, open_db
-from app.services import library_scan
+from app.services import bookmarks, library_scan
 
 _log = logging.getLogger(__name__)
 
 FORMAT = "kotoba-backup"
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2  # 2: books without prepared audio come without their text
 
 STAGING = "restore-staging"
 PREVIOUS = "before-restore"
@@ -73,6 +82,9 @@ _MAX_MANIFEST_BYTES = 64 * 1024 * 1024
 # Left free on a disk we write to, so the rest of the system keeps working.
 _HEADROOM_BYTES = 200 * 1024 * 1024
 _MAX_ATTEMPTS = 4
+
+_SOURCE_RE = re.compile(r"docs/[^/]+/source\.[a-z0-9]+")
+_LOG = "extract.log"
 
 _ID_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _WINDOWS_RESERVED = re.compile(r"(?i)(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?")
@@ -167,6 +179,36 @@ def _core_files(docs: Path) -> dict[str, list[_File]]:
     return out
 
 
+def _needed(files: list[_File], with_text: bool) -> list[_File]:
+    """The files of one document that go in: its source, and what is made
+    from that only `with_text` (or when there is no source to make it from)."""
+    sources = [f for f in files if _SOURCE_RE.fullmatch(f.name)]
+    if sources and not with_text:
+        return sources
+    return [f for f in files if not f.name.endswith(f"/{_LOG}")]
+
+
+def _position_anchor(doc_dir: Path, files: list[_File], sentence_id: str | None) -> bytes | None:
+    """`position.json` for a book that goes in without its text."""
+    if not sentence_id:
+        return None
+    text = next((f for f in files if f.name == f"docs/{doc_dir.name}/text.json"), None)
+    if text is None:
+        # Restored earlier and not read again yet: pass its anchor on.
+        try:
+            return (doc_dir / bookmarks.ANCHOR_FILE).read_bytes()
+        except FileNotFoundError:
+            return None
+    anchor = bookmarks.make_anchor(doc_dir, sentence_id)
+    try:
+        st = text.path.stat()
+    except FileNotFoundError:
+        raise _Changed(text.doc_id) from None
+    if (st.st_size, st.st_mtime_ns) != (text.size, text.mtime_ns):
+        raise _Changed(text.doc_id)
+    return anchor
+
+
 def _audio_files(docs: Path, doc_id: str, exports: set[str]) -> Iterator[_File]:
     """Finished parts (an `.opus` with its `.json`) and finished exports."""
     files = list(_list_files(docs / doc_id / "audio", f"docs/{doc_id}/audio", doc_id))
@@ -204,19 +246,23 @@ def _library_files(folder: Path) -> list[tuple[str, Path, int]]:
 
 
 def estimate(data_dir: Path, home: str | None) -> dict[str, Any]:
-    """Sizes for the dialog. Text is compressed, so the real file is smaller."""
+    """Sizes for the dialog. `audio_bytes` includes the text and pictures that
+    come along with it (compressed in the real file, so that is smaller)."""
     docs = data_dir / "docs"
-    core = sum(f.size for files in _core_files(docs).values() for f in files)
     db_path = data_dir / _DB
-    audio = 0
-    for d in os.scandir(docs) if docs.is_dir() else ():
-        if d.is_dir(follow_symlinks=False):
-            for sub in ("audio", "exports"):
-                for e in _walk(Path(d.path) / sub):
-                    try:
-                        audio += e.stat(follow_symlinks=False).st_size
-                    except FileNotFoundError:
-                        pass
+    core = audio = 0
+    for doc_id, files in _core_files(docs).items():
+        size = sum(f.size for f in _needed(files, False))
+        core += size
+        sounds = 0
+        for sub in ("audio", "exports"):
+            for e in _walk(docs / doc_id / sub):
+                try:
+                    sounds += e.stat(follow_symlinks=False).st_size
+                except FileNotFoundError:
+                    pass
+        if sounds:
+            audio += sounds + sum(f.size for f in _needed(files, True)) - size
     with closing(sqlite3.connect(db_path, timeout=30)) as db:
         books = db.execute("SELECT COUNT(*) FROM documents WHERE deleted_at IS NULL").fetchone()[0]
         folder = _library_folder(db, home)
@@ -296,7 +342,7 @@ def _write_archive(
     _check(cancel)
     _snapshot(data_dir / _DB, snapshot)
     with closing(sqlite3.connect(snapshot)) as db:
-        rows = db.execute("SELECT id, status, deleted_at FROM documents").fetchall()
+        rows = db.execute("SELECT id, status, deleted_at, position_sentence_id FROM documents").fetchall()
         library_path = db.execute("SELECT library_folder_path FROM settings WHERE id = 1").fetchone()
         exports = {
             PureWindowsPath(r[0]).name
@@ -306,17 +352,23 @@ def _write_archive(
 
     must_match: list[_File] = []
     may_change: list[_File] = []
-    for doc_id, status, _deleted in rows:
+    anchors: dict[str, bytes] = {}
+    for doc_id, status, _deleted, position in rows:
+        audio = list(_audio_files(docs, doc_id, exports)) if include_audio else []
+        all_files = core.get(doc_id, [])
+        files = _needed(all_files, bool(audio))
         if status in ("ready", "failed"):
             if doc_id not in core and (docs / doc_id).is_dir():
                 raise _Changed(doc_id)  # added between the listing and the snapshot
-            must_match.extend(core.get(doc_id, ()))
+            must_match.extend(files)
         else:
-            may_change.extend(core.get(doc_id, ()))
+            may_change.extend(files)
             if doc_id not in core:
                 raise _Changed(doc_id)
-        if include_audio:
-            may_change.extend(_audio_files(docs, doc_id, exports))
+        may_change.extend(audio)
+        if len(files) < len(all_files) and not audio:
+            if anchor := _position_anchor(docs / doc_id, all_files, position):
+                anchors[doc_id] = anchor
         _check(cancel)
     library = _library_files(folder) if folder else []
 
@@ -367,6 +419,8 @@ def _write_archive(
     with zipfile.ZipFile(part, "w", allowZip64=True) as zf:
         zf.writestr("manifest.json", json.dumps(manifest, indent=1), compress_type=zipfile.ZIP_DEFLATED)
         add(zf, snapshot, _DB)
+        for doc_id, anchor in anchors.items():
+            zf.writestr(f"docs/{doc_id}/{bookmarks.ANCHOR_FILE}", anchor, compress_type=zipfile.ZIP_DEFLATED)
         for f in must_match:
             try:
                 add(zf, f.path, f.name, f)
@@ -660,6 +714,13 @@ def _fix_database(staging: Path, data_dir: Path, info: BackupInfo, library: Path
             for (v,) in db.execute(f"SELECT DISTINCT {column} FROM {table} WHERE {column} IS NOT NULL"):
                 if not isinstance(v, str) or (v and ("/" in v or not _safe_name(v))):
                     raise BackupError(_DAMAGED)
+
+        # Books that came without their text are read again from their file, by
+        # the same startup repair as an import that was interrupted.
+        for (doc_id,) in db.execute("SELECT id FROM documents WHERE status = 'ready'").fetchall():
+            folder = staging / "docs" / doc_id
+            if not ((folder / "text.json").is_file() and (folder / "chunks.json").is_file()):
+                db.execute("UPDATE documents SET status = 'uploaded' WHERE id = ?", (doc_id,))
 
         def moved(stored: str | None, doc_id: str) -> str | None:
             rest = _inside_doc(stored or "", doc_id) if doc_id in ids else None
