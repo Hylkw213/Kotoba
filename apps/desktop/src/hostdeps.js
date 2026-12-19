@@ -56,18 +56,16 @@ const PACKAGES = {
 
 // The command that installs exactly what's missing on this distro. A
 // missing tesseract also needs its English data, which no distro installs
-// with it by default. Unknown distros get the program names, never a dead
-// end.
+// with it by default. null on an unknown distro: missingReport() then says
+// what to install in words.
 function installCommand(names, osRelease = {}) {
   const want = names.includes("tesseract") && !names.includes("tesseract-eng") ? [...names, "tesseract-eng"] : names;
   const id = `${osRelease.ID || ""} ${osRelease.ID_LIKE || ""}`.toLowerCase();
   const pick = (distro) => want.map((n) => PACKAGES[distro][n]).join(" ");
-  if (id.includes("arch")) return `yay -S --needed ${pick("arch")}`;
+  if (id.includes("arch")) return `sudo pacman -S --needed ${pick("arch")}`;
   if (id.includes("fedora") || id.includes("rhel")) return `sudo dnf install -y ${pick("fedora")}`;
   if (id.includes("debian") || id.includes("ubuntu")) return `sudo apt install -y ${pick("debian")}`;
-  return `Install these with your distribution's package manager: ${want
-    .map((n) => (n === "tesseract-eng" ? "tesseract English language data" : n))
-    .join(", ")}`;
+  return null;
 }
 
 // Where the winget packages below put their programs, when that's not on
@@ -158,4 +156,33 @@ function windowsInstallCommand(names) {
   return `winget install -e --source winget --accept-package-agreements --accept-source-agreements ${ids.join(" ")}`;
 }
 
-module.exports = { PROGRAMS, missing, parseOsRelease, installCommand, windowsInstallCommand, windowsToolDirs, bundledTools, hostPath, parseRegPath, registryPath };
+// What each missing() entry is called on screen and what Kotoba does with it.
+const ABOUT = {
+  ffmpeg: { name: "ffmpeg", use: "Saves and converts the audio" },
+  "espeak-ng": { name: "espeak-ng", use: "Works out how unusual words are pronounced" },
+  tesseract: { name: "tesseract", use: "Reads the text in scanned PDFs" },
+  "tesseract-eng": { name: "tesseract’s English data", use: "Lets tesseract read English text" },
+};
+
+// The "missing programs" screen: { text, detail, programs, command } for
+// main.js's fail(). `detail` has to make sense without the `programs` list,
+// which only splash.html shows (the setup popup doesn't).
+function missingReport(names, { platform = process.platform, osRelease = {} } = {}) {
+  const programs = names.map((n) => ABOUT[n]);
+  const list = programs.map((p) => p.name);
+  const listed = list.length > 1 ? `${list.slice(0, -1).join(", ")} and ${list.at(-1)}` : list[0];
+  const command = platform === "win32" ? windowsInstallCommand(names) : installCommand(names, osRelease);
+  const it = names.length > 1 ? "them" : "it";
+  const use = names.length > 1 ? "" : `It ${programs[0].use[0].toLowerCase()}${programs[0].use.slice(1)}. `;
+  const how = command ? `Install ${it} with the command below` : `Install ${it} with your distribution’s package manager`;
+  // A distro's tesseract comes without the English data (see installCommand).
+  const eng = !command && names.includes("tesseract") ? " (tesseract also needs its English language data)" : "";
+  return {
+    text: `Kotoba needs ${listed}`,
+    detail: `${use}${how}${eng}, and Kotoba continues by itself.`,
+    programs,
+    command: command || undefined,
+  };
+}
+
+module.exports = { PROGRAMS, missing, missingReport, parseOsRelease, installCommand, windowsInstallCommand, windowsToolDirs, bundledTools, hostPath, parseRegPath, registryPath };

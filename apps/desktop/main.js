@@ -177,7 +177,7 @@ function progress(text, extra = {}) {
 function fail(text, detail, opts = {}) {
   const buttons = [...(opts.buttons || [{ id: "retry", label: "Retry" }]), { id: "quit", label: "Quit" }];
   console.error(`[kotoba] error: ${text}${opts.command ? ` (fix: ${opts.command})` : ""}`);
-  sendStatus({ phase: "error", text, detail: detail || "", command: opts.command, buttons });
+  sendStatus({ phase: "error", text, detail: detail || "", command: opts.command, programs: opts.programs, buttons });
 }
 
 // Best-effort distro detection for the "missing programs" screen (wording
@@ -391,6 +391,33 @@ async function waitForDevServer(origin, timeoutMs) {
   return false;
 }
 
+// The host programs that aren't there (src/hostdeps.js missing()). Looks
+// again from scratch each time, so it sees what was installed since.
+async function findMissingPrograms() {
+  if (WIN) currentRegistryPath = await hostdepsMod.registryPath({ run: runMod.run, env: process.env });
+  bundledTools = DEV ? null : hostdepsMod.bundledTools(path.join(process.resourcesPath, "resources"));
+  const hostPath = hostdepsMod.hostPath(process.env, process.platform, currentRegistryPath, bundledTools ? bundledTools.dirs : []);
+  return hostdepsMod.missing({
+    which: (n) => runMod.which(n, hostPath),
+    run: runMod.run,
+    env: bundledTools ? bundledTools.env : undefined,
+  });
+}
+
+// While the "missing programs" screen is up: start again as soon as
+// something on the list has been installed, without waiting for the button.
+let missingTimer = null;
+function watchMissingPrograms(before) {
+  clearTimeout(missingTimer);
+  missingTimer = setTimeout(async () => {
+    if (quitting || starting) return;
+    const now = await findMissingPrograms().catch(() => before);
+    if (quitting || starting) return;
+    if (now.join() === before.join()) watchMissingPrograms(before);
+    else start();
+  }, 3000);
+}
+
 // The whole host-deps -> runtime -> processes -> loadURL lifecycle. Re-run
 // wholesale on retry: every step is cheap to re-check and re-verifying
 // from the top avoids a matrix of "resume from step N" bugs for an
@@ -402,6 +429,7 @@ async function start() {
     return;
   }
   starting = true;
+  clearTimeout(missingTimer);
   openFiles.notReady();
   // Shutdown can land during any await below; every await is followed by
   // this check so a quitting app never builds windows or reports errors.
@@ -420,23 +448,13 @@ async function start() {
     }
 
     progress("Checking required programs…");
-    if (WIN) currentRegistryPath = await hostdepsMod.registryPath({ run: runMod.run, env: process.env });
-    if (bail()) return;
-    bundledTools = DEV ? null : hostdepsMod.bundledTools(path.join(process.resourcesPath, "resources"));
-    const hostPath = hostdepsMod.hostPath(process.env, process.platform, currentRegistryPath, bundledTools ? bundledTools.dirs : []);
-    const missing = await hostdepsMod.missing({
-      which: (n) => runMod.which(n, hostPath),
-      run: runMod.run,
-      env: bundledTools ? bundledTools.env : undefined,
-    });
+    const missing = await findMissingPrograms();
     if (bail()) return;
     if (missing.length) {
-      return fail(
-        "Some programs Kotoba needs aren't installed",
-        `Kotoba uses ffmpeg (audio), espeak-ng (pronunciation) and tesseract with English data (scanned PDFs). Missing: ${missing.join(", ")}.` +
-          (WIN ? " Install them with the command below (in a terminal), then quit and reopen Kotoba." : ""),
-        { command: WIN ? hostdepsMod.windowsInstallCommand(missing) : hostdepsMod.installCommand(missing, osRelease()) },
-      );
+      const report = hostdepsMod.missingReport(missing, { osRelease: osRelease() });
+      fail(report.text, report.detail, { ...report, buttons: [{ id: "retry", label: "Check again" }] });
+      watchMissingPrograms(missing);
+      return;
     }
 
     const gpuInfo = gpuMod.detectHost({ choice: gpuMod.choiceFromSettings(readSettings()) });
@@ -448,7 +466,7 @@ async function start() {
       return fail("Kotoba can't use your AMD GPU yet", help.detail, {
         command: help.command,
         buttons: [
-          { id: "retry", label: "Retry (after logging out and back in)" },
+          { id: "retry", label: "Check again" },
           { id: "use-cpu", label: "Use CPU instead" },
         ],
       });
@@ -747,11 +765,12 @@ function handleCrash(p, name, code) {
 function showStoppingOverlay() {
   const win = currentWindow();
   if (!win) return;
+  const fg = nativeTheme.shouldUseDarkColors ? "#f5f5f7" : "#1d1d1f";
   const js = `
     (() => {
       const o = document.createElement("div");
       o.id = "kotoba-stopping-overlay";
-      o.style.cssText = "position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;background:#111418;color:#e8eaed;font:16px system-ui,-apple-system,sans-serif;";
+      o.style.cssText = "position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;background:${theme.background("app")};color:${fg};font:14px system-ui,-apple-system,sans-serif;";
       o.textContent = "Stopping Kotoba…";
       document.body.appendChild(o);
     })();

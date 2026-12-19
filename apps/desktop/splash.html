@@ -11,21 +11,21 @@
     />
     <title>Kotoba</title>
     <style>
+      /* The app's own palette and type scale (apps/web/src/styles.css), so the
+         window doesn't change character when the app replaces this page. */
       :root {
         color-scheme: dark;
-        --bg: #111418;
-        --text: #e8eaed;
-        --muted: #9aa0a6;
-        --line: #2c323a;
-        --spin: #8ab4f8;
-        --error-bg: #3a2020;
-        --error: #f28b82;
-        --box: #1a1e24;
-        --code: #cbe4ff;
-        --button: #2c323a;
-        --button-line: #3c434d;
-        --button-hover: #363d47;
-        --detail: #0c0e11;
+        --bg: #1e1e1e;
+        --text: #f5f5f7;
+        --muted: #98989d;
+        --border: #3a3a3c;
+        --raised: #2a2a2c;
+        --hover: #3a3a3c;
+        --track: #4d4d4d;
+        --accent: #e8e8e8;
+        --accent-hover: #ffffff;
+        --accent-contrast: #1e1e1e;
+        --focus: rgba(255, 255, 255, 0.55);
       }
       @media (prefers-color-scheme: light) {
         :root {
@@ -33,141 +33,242 @@
           --bg: #ffffff;
           --text: #1d1d1f;
           --muted: #6e6e73;
-          --line: #d1d1d6;
-          --spin: #1d1d1f;
-          --error-bg: #fdecea;
-          --error: #c62828;
-          --box: #f5f5f7;
-          --code: #1d1d1f;
-          --button: #e8e8ed;
-          --button-line: #c7c7cc;
-          --button-hover: #dcdce1;
-          --detail: #f5f5f7;
+          --border: #e5e5ea;
+          --raised: #f5f5f7;
+          --hover: #e8e8ed;
+          --track: #d1d1d6;
+          --accent: #1d1d1f;
+          --accent-hover: #3a3a3c;
+          --accent-contrast: #ffffff;
+          --focus: rgba(0, 0, 0, 0.45);
         }
       }
-      html, body { height: 100%; margin: 0; }
-      /* The flex containers below would otherwise override the hidden attribute. */
+      * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--track) transparent; }
+      ::selection { background: color-mix(in srgb, var(--text) 24%, transparent); }
+      :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+      /* The display values below would otherwise override the hidden attribute. */
       [hidden] { display: none !important; }
       body {
-        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        display: flex; min-height: 100vh; margin: 0; padding: 32px;
         background: var(--bg); color: var(--text);
-        font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
-        padding: 24px; box-sizing: border-box;
+        font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+        -webkit-font-smoothing: antialiased;
       }
-      h1 { font-weight: 600; font-size: 28px; margin: 0 0 20px; letter-spacing: 0.02em; }
+      /* margin: auto rather than centring on the body: content taller than the
+         window then scrolls from its top instead of being cut off there. */
+      #progress, #error { margin: auto; width: 100%; }
+      h1 { margin: 0; font-weight: 600; text-wrap: balance; }
 
-      #progress { display: flex; flex-direction: column; align-items: center; }
-      .spinner {
-        width: 28px; height: 28px; border-radius: 50%;
-        border: 3px solid var(--line); border-top-color: var(--spin);
-        animation: spin 0.9s linear infinite; margin-bottom: 16px;
+      #progress { max-width: 240px; text-align: center; }
+      #progress h1 { font-size: 20px; line-height: 1.3; }
+      .bar { height: 3px; margin: 20px 0 14px; border-radius: 2px; background: var(--track); overflow: hidden; }
+      .bar::before {
+        content: ""; display: block; width: 40%; height: 100%; border-radius: 2px;
+        background: var(--accent); animation: slide 1.6s ease-in-out infinite;
       }
-      #status { color: var(--muted); white-space: pre-line; text-align: center; }
-      @keyframes spin { to { transform: rotate(360deg); } }
+      @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+      #status { color: var(--muted); font-size: 13px; white-space: pre-line; }
 
-      #error { display: flex; flex-direction: column; align-items: center; width: 100%; max-width: 560px; }
-      .error-icon {
-        width: 40px; height: 40px; border-radius: 50%; background: var(--error-bg); color: var(--error);
-        display: flex; align-items: center; justify-content: center;
-        font-size: 22px; font-weight: 700; margin-bottom: 16px;
-      }
-      #error-text { text-align: center; margin-bottom: 16px; }
+      #error { max-width: 480px; }
+      #error h1 { font-size: 24px; line-height: 1.25; overflow-wrap: anywhere; }
+      #lead { margin: 8px 0 0; color: var(--muted); overflow-wrap: anywhere; }
 
-      #command-box {
-        display: flex; align-items: center; gap: 8px; width: 100%;
-        background: var(--box); border: 1px solid var(--line); border-radius: 6px;
-        padding: 10px 12px; margin-bottom: 16px;
+      #programs { margin: 20px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--border); }
+      #programs li { display: flex; flex-wrap: wrap; gap: 0 16px; padding: 9px 0; border-bottom: 1px solid var(--border); }
+      #programs b { flex: 0 0 120px; font-weight: 600; }
+      #programs span { flex: 1 1 200px; color: var(--muted); }
+
+      #command-box { margin-top: 24px; }
+      #command-label { margin: 0 0 6px; font-size: 13px; font-weight: 500; }
+      .command-row {
+        display: flex; align-items: flex-start; gap: 8px; padding: 6px 6px 6px 14px;
+        background: var(--raised); border: 1px solid var(--border); border-radius: 8px;
       }
-      #command { flex: 1; font: 13px/1.4 ui-monospace, "SF Mono", Consolas, monospace; color: var(--code); word-break: break-all; }
+      #command {
+        flex: 1; min-width: 0; padding: 6px 0; overflow-wrap: anywhere; user-select: all;
+        font: 13px/20px ui-monospace, "SF Mono", Consolas, monospace; font-variant-ligatures: none;
+      }
+      /* One word of the command: lines break between words, not inside a flag. */
+      #command span { display: inline-block; max-width: 100%; }
 
       button {
-        background: var(--button); color: var(--text); border: 1px solid var(--button-line); border-radius: 6px;
-        padding: 8px 16px; font-size: 14px; cursor: pointer;
+        min-height: 32px; padding: 0 14px; border: 1px solid var(--border); border-radius: 8px;
+        background: transparent; color: var(--text); font-family: inherit; font-size: 13px; font-weight: 500; cursor: pointer;
       }
-      button:hover { background: var(--button-hover); }
-      #buttons { display: flex; gap: 10px; margin-bottom: 12px; }
+      button:hover { background: var(--hover); }
+      button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
+      button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+      button:disabled { opacity: 0.6; cursor: default; }
+      #copy-btn { flex: none; min-width: 72px; border-color: transparent; }
 
-      details { width: 100%; color: var(--muted); }
-      summary { cursor: pointer; }
+      .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 24px; }
+      #buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+      #note { margin-left: 4px; color: var(--muted); font-size: 13px; }
+
+      details { margin-top: 24px; color: var(--muted); font-size: 13px; }
+      summary { display: inline-flex; align-items: center; gap: 6px; border-radius: 4px; cursor: pointer; list-style: none; }
+      summary:hover { color: var(--text); }
+      summary svg { transition: transform 0.15s ease-out; }
+      details[open] summary svg { transform: rotate(90deg); }
       #detail-text {
-        max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-word;
-        background: var(--detail); border: 1px solid var(--line); border-radius: 6px;
-        padding: 10px; font: 12px/1.4 ui-monospace, "SF Mono", Consolas, monospace; margin-top: 8px;
+        max-height: 240px; overflow: auto; margin: 10px 0 0; padding: 10px 14px;
+        background: var(--raised); border: 1px solid var(--border); border-radius: 8px;
+        font: 12px/1.5 ui-monospace, "SF Mono", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .bar::before { width: 100%; opacity: 0.5; animation: none; }
+        summary svg { transition: none; }
       }
     </style>
   </head>
   <body>
-    <h1>Kotoba</h1>
+    <main id="progress">
+      <h1>Kotoba</h1>
+      <div class="bar" aria-hidden="true"></div>
+      <div id="status" role="status">Starting…</div>
+    </main>
 
-    <div id="progress">
-      <div class="spinner"></div>
-      <div id="status">Starting…</div>
-    </div>
-
-    <div id="error" hidden>
-      <div class="error-icon">!</div>
-      <div id="error-text"></div>
-      <div id="command-box" hidden>
-        <code id="command"></code>
-        <button id="copy-btn" type="button">Copy</button>
+    <main id="error" hidden>
+      <div role="alert">
+        <h1 id="error-text"></h1>
+        <p id="lead" hidden></p>
       </div>
-      <div id="buttons"></div>
+      <ul id="programs" hidden></ul>
+      <div id="command-box" hidden>
+        <p id="command-label">Run this in a terminal</p>
+        <div class="command-row">
+          <code id="command"></code>
+          <button id="copy-btn" type="button" aria-live="polite">Copy</button>
+        </div>
+      </div>
+      <div class="actions">
+        <div id="buttons"></div>
+        <span id="note" role="status"></span>
+      </div>
       <details id="details" hidden>
-        <summary>Show details</summary>
-        <pre id="detail-text"></pre>
+        <summary>
+          <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 1.5 7 5 3.5 8.5" /></svg>
+          Show details
+        </summary>
+        <pre id="detail-text" tabindex="0"></pre>
       </details>
-    </div>
+    </main>
 
     <script>
-      const progressEl = document.getElementById("progress");
-      const errorEl = document.getElementById("error");
-      const statusEl = document.getElementById("status");
-      const errorTextEl = document.getElementById("error-text");
-      const commandBox = document.getElementById("command-box");
-      const commandEl = document.getElementById("command");
-      const copyBtn = document.getElementById("copy-btn");
-      const buttonsEl = document.getElementById("buttons");
-      const detailsEl = document.getElementById("details");
-      const detailTextEl = document.getElementById("detail-text");
+      const $ = (id) => document.getElementById(id);
+      // A retry usually fails again within milliseconds. Holding each change
+      // this long keeps the page from flashing and lets "Checking…" be read.
+      const HOLD_MS = 500;
+      let pending = null; // the status change being held
+      let retriedAt = 0; // when Retry was pressed, until its result is in
+      let copyTimer = null;
 
-      function render(payload) {
-        if (payload.phase === "error") {
-          progressEl.hidden = true;
-          errorEl.hidden = false;
-          errorTextEl.textContent = payload.text || "Something went wrong";
-
-          if (payload.command) {
-            commandBox.hidden = false;
-            commandEl.textContent = payload.command;
-          } else {
-            commandBox.hidden = true;
-          }
-
-          // Buttons are driven entirely by main.js so it stays the single
-          // source of truth for what's retryable in each failure state.
-          buttonsEl.innerHTML = "";
-          for (const b of payload.buttons || [{ id: "retry", label: "Retry" }]) {
-            const btn = document.createElement("button");
-            btn.type = "button";
-            btn.textContent = b.label;
-            btn.addEventListener("click", () => window.kotoba.action(b.id));
-            buttonsEl.appendChild(btn);
-          }
-
-          if (payload.detail) {
-            detailsEl.hidden = false;
-            detailTextEl.textContent = payload.detail;
-          } else {
-            detailsEl.hidden = true;
-          }
-        } else {
-          errorEl.hidden = true;
-          progressEl.hidden = false;
-          statusEl.textContent = payload.text || "Starting…";
-        }
+      // The detail's short first paragraph is written for people and shown as
+      // text; the rest (a log) is folded away. Same rule as splitDetail() in
+      // apps/web/src/components/SetupDialog.tsx.
+      function splitDetail(detail) {
+        if (!detail) return ["", ""];
+        const cut = detail.indexOf("\n\n");
+        const first = cut === -1 ? detail : detail.slice(0, cut);
+        if (first.length > 300 || first.includes("\n")) return ["", detail];
+        return [first, cut === -1 ? "" : detail.slice(cut + 2)];
       }
 
-      copyBtn.addEventListener("click", () => window.kotoba.action("copy", commandEl.textContent));
+      function setText(el, text) {
+        el.textContent = text || "";
+        el.hidden = !text;
+      }
+
+      function showProgress(payload) {
+        retriedAt = 0;
+        $("error").hidden = true;
+        $("progress").hidden = false;
+        $("status").textContent = payload.text || "Starting…";
+      }
+
+      function showError(payload) {
+        const retried = retriedAt > 0;
+        retriedAt = 0;
+        $("progress").hidden = true;
+        $("error").hidden = false;
+
+        const same = retried && $("error-text").textContent === payload.text;
+        $("note").textContent = same ? (payload.programs ? "Still not installed" : "Same problem as before") : "";
+
+        const [lead, log] = splitDetail(payload.detail);
+        $("error-text").textContent = payload.text || "Something went wrong";
+        setText($("lead"), lead);
+
+        const programs = payload.programs || [];
+        $("programs").hidden = programs.length < 2; // one is covered by the text above
+        $("programs").replaceChildren(
+          ...programs.map(({ name, use }) => {
+            const li = document.createElement("li");
+            const b = document.createElement("b");
+            const span = document.createElement("span");
+            b.textContent = name;
+            span.textContent = use;
+            li.append(b, span);
+            return li;
+          }),
+        );
+
+        $("command-box").hidden = !payload.command;
+        $("command").replaceChildren(
+          ...(payload.command || "").split(/( +)/).map((part) => {
+            if (!part.trim()) return part;
+            const word = document.createElement("span");
+            word.textContent = part;
+            return word;
+          }),
+        );
+        clearTimeout(copyTimer);
+        $("copy-btn").textContent = "Copy";
+
+        // Buttons are driven entirely by main.js so it stays the single
+        // source of truth for what's retryable in each failure state.
+        const buttons = (payload.buttons || [{ id: "retry", label: "Retry" }]).map((b, i) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.textContent = b.label;
+          if (i === 0) btn.className = "primary";
+          btn.addEventListener("click", () => {
+            if (b.id === "retry") {
+              retriedAt = Date.now();
+              btn.textContent = "Checking…";
+              $("note").textContent = "";
+              btn.disabled = true;
+            }
+            window.kotoba.action(b.id);
+          });
+          return btn;
+        });
+        $("buttons").replaceChildren(...buttons);
+        if (retried) buttons[0].focus(); // it was replaced while focused
+
+        $("details").hidden = !log;
+        $("details").open = false;
+        $("detail-text").textContent = log;
+      }
+
+      function render(payload) {
+        clearTimeout(pending);
+        const error = payload.phase === "error";
+        const show = () => (error ? showError(payload) : showProgress(payload));
+        // Progress replaces an error only once it has lasted; an error after
+        // Retry waits until "Checking…" has been up for a moment.
+        let wait = 0;
+        if (!$("error").hidden) wait = error ? Math.max(0, retriedAt + HOLD_MS - Date.now()) : HOLD_MS;
+        if (wait) pending = setTimeout(show, wait);
+        else show();
+      }
+
+      $("copy-btn").addEventListener("click", () => {
+        window.kotoba.action("copy", $("command").textContent);
+        $("copy-btn").textContent = "Copied";
+        clearTimeout(copyTimer);
+        copyTimer = setTimeout(() => ($("copy-btn").textContent = "Copy"), 2000);
+      });
       window.kotoba.onStatus(render);
     </script>
   </body>
