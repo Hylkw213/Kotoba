@@ -15,7 +15,7 @@
 // (app-preload.js, not splash's preload.js), so the contextBridge API
 // splash.html gets (retry/quit/status) can never reach the loaded Kotoba
 // app, and vice versa (see createAppWindow).
-const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, protocol, session, net } = require("electron");
+const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, protocol, session, net, nativeTheme } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -38,6 +38,7 @@ const runMod = require("./src/run");
 const runtimeMod = require("./src/runtime");
 const schemeMod = require("./src/scheme");
 const securityMod = require("./src/security");
+const themeMod = require("./src/theme");
 const updatesMod = require("./src/updates");
 const { PhoneService, parseExtraHosts } = require("./src/phone");
 
@@ -212,6 +213,9 @@ function writeSettings(patch) {
   fs.writeFileSync(settingsFile(), JSON.stringify({ ...readSettings(), ...patch }, null, 2));
 }
 
+// Light or dark (Settings -> "Appearance", src/theme.js).
+const theme = themeMod.createTheme({ nativeTheme, readSettings, writeSettings });
+
 // Variables from the user's environment that would make the runtime's
 // python pick up the wrong interpreter state.
 // PATH also gets the host programs' install dirs (src/hostdeps.js; only
@@ -297,7 +301,7 @@ function createSplashWindow({ onLoad = start, bounds = { width: 1280, height: 86
     minWidth: 720,
     minHeight: 480,
     title: "Kotoba",
-    backgroundColor: "#111418",
+    backgroundColor: theme.background("splash"),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
@@ -327,7 +331,7 @@ function createAppWindow() {
     minWidth: 720,
     minHeight: 480,
     title: "Kotoba",
-    backgroundColor: "#111418",
+    backgroundColor: theme.background("app"),
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
@@ -1011,6 +1015,19 @@ for (const [name, fn] of Object.entries(UPDATE_HANDLERS)) {
   });
 }
 
+// Settings -> "Appearance" (window.kotobaDesktop.theme in app-preload.js).
+for (const [name, fn] of Object.entries({ get: theme.get, set: theme.set })) {
+  ipcMain.handle(`kotoba:theme:${name}`, async (event, arg) => {
+    if (!fromAppWindow(event)) throw new Error("not allowed");
+    return fn(arg);
+  });
+}
+// Also when the system switches: what shows behind the page while resizing.
+nativeTheme.on("updated", () => {
+  if (splashWin && !splashWin.isDestroyed()) splashWin.setBackgroundColor(theme.background("splash"));
+  if (appWin && !appWin.isDestroyed()) appWin.setBackgroundColor(theme.background("app"));
+});
+
 // Settings -> "Speech engine runs on" (window.kotobaDesktop.compute in
 // app-preload.js). A new choice takes effect on the next start, so set()
 // only saves it; restart() relaunches the app.
@@ -1060,6 +1077,7 @@ if (!app.requestSingleInstanceLock({ files: launchFiles })) {
   });
 
   app.whenReady().then(() => {
+    theme.apply();
     setupAppSession();
     createSplashWindow();
   });

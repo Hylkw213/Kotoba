@@ -14,6 +14,7 @@ import { KeyboardShortcuts } from "./KeyboardShortcuts";
 import { BookmarksHost } from "./BookmarksHost";
 import { BookmarksMenu } from "./BookmarksMenu";
 import { BookSearch } from "./BookSearch";
+import { ReadingSettingsMenu } from "./ReadingSettings";
 import { usePlayer } from "../player/PlayerContext";
 import { CoverThumb } from "./CoverThumb";
 import { IconChapters, IconClose, IconCollapse, IconExpand } from "./icons";
@@ -513,6 +514,7 @@ export function Reader({
         <>
           <BookmarksMenu />
           <BookSearch />
+          {listenMode !== "listen" && <ReadingSettingsMenu />}
           <ChaptersMenu chapters={text.chapters} activeChapterId={chapterId} />
         </>,
       )}

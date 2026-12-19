@@ -5,6 +5,13 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **Reading settings**: the new **Aa** button in an open book sets the font
+  (serif, sans, or OpenDyslexic, made for readers with dyslexia), the text size
+  (80 to 200 %), the line spacing and the width of the text, for all books. The
+  highlight can be made subtler or stronger there too, or turned off for the
+  sentence, the word or both. Reset brings back the normal look. (#82)
+- **Light or dark, whatever the system does**: Settings > Appearance in the
+  desktop app has System, Light and Dark. The start screen follows it too. (#82)
 - **MOBI books**: `.mobi` files can be added like PDFs and EPUBs, from the
   computer, the library folder or the phone, with their chapters, cover,
   author and pictures. Books with copy protection (DRM) can't be opened. In

@@ -7,12 +7,13 @@ import type { Block } from "../api/types";
  * line-height 1.7, ~72ch wide). Only used for the ESTIMATE shown before a
  * block has been mounted and measured; real heights replace them. */
 const LINE_PX = 29.4;
+const LINE_HEIGHT = 1.65;
 const CHAR_PX = 8.3;
 const BLOCK_MARGIN_PX = 18;
 const FALLBACK_COLUMN_PX = 620;
 
 /** Estimated rendered height (px, including margins) of one block. */
-export function estimateBlockHeight(block: Block, columnWidth: number): number {
+export function estimateBlockHeight(block: Block, columnWidth: number, textScale = 1, lineHeight = LINE_HEIGHT): number {
   const width = columnWidth > 0 ? columnWidth : FALLBACK_COLUMN_PX;
   if (block.kind === "image") {
     const w = block.width || 0;
@@ -21,11 +22,13 @@ export function estimateBlockHeight(block: Block, columnWidth: number): number {
     return imgH + 48;
   }
   const scale = block.kind === "title" ? 1.6 : block.kind === "section-header" ? 1.2 : 1;
-  const charsPerLine = Math.max(10, Math.floor(width / (CHAR_PX * scale)));
+  const charsPerLine = Math.max(10, Math.floor(width / (CHAR_PX * scale * textScale)));
   const lines = Math.max(1, Math.ceil(block.text.length / charsPerLine));
   const margin =
     block.kind === "title" ? 24 : block.kind === "section-header" ? 44 : BLOCK_MARGIN_PX;
-  return lines * LINE_PX * (scale === 1 ? 1 : scale * 0.8) + margin;
+  // Headings have their own line height, whatever the spacing setting says.
+  const linePx = LINE_PX * textScale * (scale === 1 ? lineHeight / LINE_HEIGHT : scale * 0.8);
+  return lines * linePx + margin;
 }
 
 /** `offsets[i]` = top of block i, `offsets[n]` = total height. */

@@ -27,6 +27,8 @@ export interface KotobaDesktopBridge {
   /** Settings -> "Speech engine runs on". Optional so a newer web build
    * still runs inside an older desktop shell. */
   compute?: ComputeBridge;
+  /** Settings -> "Appearance". Optional like the others. */
+  theme?: ThemeBridge;
   /** Settings -> "Updates". Optional like the others. */
   updates?: UpdatesBridge;
   /** Phone-companion bridge (see docs/phone-companion-plan.md). Optional
@@ -122,6 +124,14 @@ export interface ComputeInfo {
   choices: ComputeChoice[];
   /** Which GPU kinds were found on this computer. */
   hardware: { cuda: boolean; rocm: boolean };
+}
+
+export type ThemeChoice = "system" | "light" | "dark";
+
+export interface ThemeBridge {
+  get(): Promise<ThemeChoice>;
+  /** Applies at once and is remembered; resolves to the choice now in use. */
+  set(choice: ThemeChoice): Promise<ThemeChoice>;
 }
 
 export interface ComputeBridge {

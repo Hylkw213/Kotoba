@@ -689,13 +689,25 @@ body.is-resizing * {
   }
 }
 
+/* The --reader-* values and data attributes come from the reading settings
+ * (store/reading.ts, set by TextView); the fallbacks are the normal look. */
 .reader-column {
-  max-width: 68ch;
+  max-width: var(--reader-width, 68ch);
   margin: 0 auto;
   color: var(--text);
   font-family: var(--font-serif);
-  font-size: 19px;
-  line-height: 1.65;
+  font-size: calc(19px * var(--reader-scale, 1));
+  line-height: var(--reader-line-height, 1.65);
+  overflow-wrap: break-word;
+}
+
+.reader-column[data-font="sans"] {
+  font-family: var(--font-ui);
+}
+
+.reader-column[data-font="dyslexic"],
+.reader-column[data-font="dyslexic"] :is(h2, h3) {
+  font-family: "OpenDyslexic", var(--font-ui);
 }
 
 .reader-column h2.block-title,
@@ -707,12 +719,12 @@ body.is-resizing * {
 }
 
 .reader-column h2.block-title {
-  font-size: 28px;
+  font-size: calc(28px * var(--reader-scale, 1));
   margin: 0 0 28px;
 }
 
 .reader-column h3.block-section-header {
-  font-size: 20px;
+  font-size: calc(20px * var(--reader-scale, 1));
   margin: 40px 0 12px;
 }
 
@@ -740,7 +752,7 @@ body.is-resizing * {
 }
 
 .reader-block.list-item {
-  padding-left: 1.2rem;
+  padding-left: calc(1.2rem * var(--reader-scale, 1));
   position: relative;
 }
 
@@ -787,6 +799,53 @@ body.is-resizing * {
   text-decoration-thickness: 1px;
   text-decoration-color: var(--text-muted);
   text-underline-offset: 0.2em;
+}
+
+/* Reading settings: how strong the highlight is, or none. `normal` is the
+ * look above. Strong keeps at least 3:1 between the sentence's background
+ * and the page, and full-strength text on it (store/reading.test.ts). */
+.reader-column {
+  --highlight-subtle: rgba(0, 0, 0, 0.035);
+  --highlight-strong: #8f8f93;
+}
+
+@media (prefers-color-scheme: dark) {
+  .reader-column {
+    --highlight-subtle: rgba(255, 255, 255, 0.05);
+    --highlight-strong: #6e6e72;
+  }
+}
+
+.reader-column[data-highlight-strength="subtle"] .sentence.current-sentence {
+  background: var(--highlight-subtle);
+}
+
+.reader-column[data-highlight-strength="strong"] .sentence.current-sentence {
+  background: var(--highlight-strong);
+  color: var(--text);
+}
+
+.reader-column[data-highlight-strength="subtle"] .current-word {
+  text-decoration-color: color-mix(in srgb, var(--text-muted) 60%, transparent);
+}
+
+.reader-column[data-highlight-strength="strong"] .current-word {
+  text-decoration-thickness: 3px;
+  text-decoration-color: var(--text);
+}
+
+.reader-column[data-highlight-sentence="off"] .sentence.current-sentence:not(:hover) {
+  background: none;
+  color: inherit;
+}
+
+.reader-column[data-highlight-sentence="off"] .sentence.current-sentence:hover {
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  color: inherit;
+}
+
+.reader-column[data-highlight-word="off"] .current-word {
+  text-decoration: none;
 }
 
 .extraction-banner {
@@ -2766,6 +2825,123 @@ body.is-resizing * {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+/* The "Aa" popover (ReadingSettings.tsx). */
+.reading-settings-button {
+  font-family: var(--font-serif);
+  font-size: 17px;
+}
+
+.reading-settings {
+  width: 340px;
+  max-height: calc(100vh - 160px);
+  padding: 14px 16px;
+  gap: 12px;
+}
+
+.reading-settings hr {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.reading-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 30px;
+}
+
+.reading-settings-label {
+  font-size: 13px;
+}
+
+.reading-settings-size {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.reading-settings-size output {
+  width: 44px;
+  text-align: center;
+  font-size: 13px;
+}
+
+.reading-settings-size button,
+.reading-settings-reset {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.reading-settings-size button {
+  width: 34px;
+  height: 28px;
+  padding: 0;
+}
+
+.reading-settings-reset {
+  align-self: flex-end;
+  padding: 5px 14px;
+  font-size: 13px;
+}
+
+.reading-settings button:hover:not(:disabled) {
+  background: var(--bg-selected);
+}
+
+.reading-settings button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.segmented {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--bg-selected);
+}
+
+.segmented-option {
+  position: relative;
+  cursor: pointer;
+}
+
+.segmented-option input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+
+.segmented-option span {
+  display: block;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.segmented-option input:checked + span {
+  background: var(--bg);
+  color: var(--text);
+}
+
+.segmented-option input:focus-visible + span {
+  outline: 2px solid var(--focus);
+}
+
+.segmented-option:has(input:disabled) {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .chapters-menu-item {

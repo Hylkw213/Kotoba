@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
 import type { Block, Chunk, DocumentText, Sentence, WordTiming } from "../api/types";
 import { useAudioStore } from "../store/audio";
 import { useReaderStore } from "../store/reader";
@@ -7,9 +7,13 @@ import { docImageUrl } from "../api/client";
 import { wordRangeAt } from "../lib/wordRange";
 import { BLOCK_INDEX_ATTR, useBlockWindow } from "./useBlockWindow";
 import { useBookmarksStore } from "../store/bookmarks";
+import { COLUMN_WIDTH, layoutKey, LINE_HEIGHT, useReadingStore } from "../store/reading";
 import { coveredSentenceIds, sentenceOrder } from "../lib/bookmarks";
 import { BookmarkGlyph } from "./BookmarkIcons";
 import { useSentenceContextMenu } from "./SentenceContextMenu";
+
+/** How long the reading place is held after the text is laid out again. */
+const LAYOUT_SETTLE_MS = 300;
 
 /** Renders ONLY the given chapter's blocks, one `<span data-sentence-id>`
  * per sentence. The ACTIVE sentence (per the audio store) additionally
@@ -43,6 +47,7 @@ export function TextView({ text, chapterId, docId }: { text: DocumentText; chapt
   const currentSentenceId = useAudioStore((s) => s.currentSentenceId);
   const currentWordIndex = useAudioStore((s) => s.currentWordIndex);
   const currentChunkId = useAudioStore((s) => s.currentChunkId);
+  const reading = useReadingStore((s) => s.reading);
   const player = usePlayer();
 
   // sentence id -> owning block INDEX, so the render below can hand the
@@ -89,6 +94,7 @@ export function TextView({ text, chapterId, docId }: { text: DocumentText; chapt
     columnRef,
     chapterId,
     activeBlockIndex !== undefined,
+    { key: layoutKey(reading), textScale: reading.size / 100, lineHeight: LINE_HEIGHT[reading.spacing] },
   );
   const activeBlockIndexRef = useRef(activeBlockIndex);
   activeBlockIndexRef.current = activeBlockIndex;
@@ -221,6 +227,55 @@ export function TextView({ text, chapterId, docId }: { text: DocumentText; chapt
     });
     ro.observe(container);
     return () => ro.disconnect();
+  }, []);
+
+  // New reading settings (font, size, spacing, width) lay the whole text out
+  // again. Keep the sentence being read in view; someone reading elsewhere
+  // keeps the block at the top of their window. The subscription runs before
+  // React renders the change, so that block is found in the old layout.
+  // Once is not enough: block heights are measured again after the first
+  // scroll and a font can still be loading, so the place is held until the
+  // layout has settled, or until the reader scrolls.
+  useEffect(() => {
+    let raf = 0;
+    let removeListeners = () => {};
+    const release = () => {
+      cancelAnimationFrame(raf);
+      removeListeners();
+    };
+    const unsubscribe = useReadingStore.subscribe((now, before) => {
+      if (layoutKey(now.reading) === layoutKey(before.reading)) return;
+      const container = columnRef.current?.closest<HTMLElement>(".reader-column-wrap");
+      if (!container) return;
+      release();
+      const top = container.getBoundingClientRect().top;
+      const following = followingRef.current && currentSentenceIdRef.current !== null;
+      const topBlock = [...container.querySelectorAll<HTMLElement>(`[${BLOCK_INDEX_ATTR}]`)]
+        .find((el) => el.getBoundingClientRect().bottom > top + 1)
+        ?.getAttribute(BLOCK_INDEX_ATTR);
+      let until = performance.now() + LAYOUT_SETTLE_MS;
+      const hold = () => {
+        const selector = following
+          ? `[data-sentence-id="${currentSentenceIdRef.current}"]`
+          : `[${BLOCK_INDEX_ATTR}="${topBlock}"]`;
+        container
+          .querySelector<HTMLElement>(selector)
+          ?.scrollIntoView({ block: following ? "center" : "start", behavior: "auto" });
+        if (document.fonts?.status === "loading") until = performance.now() + LAYOUT_SETTLE_MS;
+        if (performance.now() < until) raf = requestAnimationFrame(hold);
+        else removeListeners();
+      };
+      const events = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
+      for (const type of events) container.addEventListener(type, release, { passive: true });
+      removeListeners = () => {
+        for (const type of events) container.removeEventListener(type, release);
+      };
+      raf = requestAnimationFrame(hold);
+    });
+    return () => {
+      unsubscribe();
+      release();
+    };
   }, []);
 
   // Hover underline on any word, without extra spans: the CSS Custom
@@ -374,7 +429,23 @@ export function TextView({ text, chapterId, docId }: { text: DocumentText; chapt
   // blocks above the viewport are measured; the browser's own anchoring
   // would apply the same correction twice.
   return (
-    <div className="reader-column" ref={columnRef} style={{ overflowAnchor: "none" }} onContextMenu={onContextMenu}>
+    <div
+      className="reader-column"
+      ref={columnRef}
+      data-font={reading.font}
+      data-highlight-sentence={reading.highlightSentence ? undefined : "off"}
+      data-highlight-word={reading.highlightWord ? undefined : "off"}
+      data-highlight-strength={reading.strength}
+      style={
+        {
+          overflowAnchor: "none",
+          "--reader-scale": reading.size / 100,
+          "--reader-line-height": LINE_HEIGHT[reading.spacing],
+          "--reader-width": COLUMN_WIDTH[reading.width],
+        } as CSSProperties
+      }
+      onContextMenu={onContextMenu}
+    >
       {out}
       {contextMenu}
     </div>

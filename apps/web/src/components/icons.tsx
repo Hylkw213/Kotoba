@@ -363,6 +363,14 @@ export function IconNavStats({ className }: IconProps): React.ReactElement {
   );
 }
 
+export function IconNavAppearance({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <path d="M8 2.5a5.5 5.5 0 1 0 0 11a5.5 5.5 0 0 0 0-11zM8 2.5v11M8 5.5h3.8M8 8h5.4M8 10.5h3.8" />
+    </Svg16>
+  );
+}
+
 export function IconNavUpdates({ className }: IconProps): React.ReactElement {
   return (
     <Svg16 className={className}>

@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DocumentText } from "../api/types";
 import { TextView } from "./TextView";
+import { useReadingStore } from "../store/reading";
 import { buildOffsets, estimateBlockHeight, indexAtOffset, mergeIntervals, visibleRange } from "./virtualWindow";
 
 const state = vi.hoisted(() => ({ currentSentenceId: null as string | null, currentWordIndex: null as number | null }));
@@ -57,6 +58,9 @@ describe("virtualWindow helpers", () => {
   it("estimates grow with text length", () => {
     const mk = (n: number) => ({ kind: "text", text: "a".repeat(n) }) as never;
     expect(estimateBlockHeight(mk(2000), 620)).toBeGreaterThan(estimateBlockHeight(mk(20), 620));
+    // Larger text, and more space between the lines (reading settings).
+    expect(estimateBlockHeight(mk(2000), 620, 2)).toBeGreaterThan(3 * estimateBlockHeight(mk(2000), 620));
+    expect(estimateBlockHeight(mk(2000), 620, 1, 2)).toBeGreaterThan(estimateBlockHeight(mk(2000), 620));
   });
 });
 
@@ -109,6 +113,7 @@ describe("TextView windowing", () => {
     act(() => root.unmount());
     container.remove();
     HTMLElement.prototype.scrollIntoView = original;
+    useReadingStore.getState().resetReading();
     vi.restoreAllMocks();
   });
 
@@ -132,6 +137,25 @@ describe("TextView windowing", () => {
     expect(mounted()).toContain(0);
     expect(container.querySelector('[data-sentence-id="s1500"]')).not.toBeNull();
     expect(scrollSpy.mock.contexts.map((e) => (e as HTMLElement).getAttribute("data-sentence-id"))).toEqual(["s1500"]);
+  });
+
+  it("keeps the sentence being read in view when the text size changes", async () => {
+    state.currentSentenceId = "s1500";
+    await render();
+    scrollSpy.mockClear();
+    await act(async () => {
+      useReadingStore.getState().setReading({ size: 150 });
+      await new Promise((r) => requestAnimationFrame(r));
+    });
+    expect(scrollSpy.mock.contexts.map((e) => (e as HTMLElement).getAttribute("data-sentence-id"))).toContain("s1500");
+    // The place is held for a moment while the layout settles, then let go.
+    await act(async () => void (await new Promise((r) => setTimeout(r, 400))));
+    scrollSpy.mockClear();
+    await act(async () => {
+      useReadingStore.getState().setReading({ strength: "strong" });
+      await new Promise((r) => requestAnimationFrame(r));
+    });
+    expect(scrollSpy).not.toHaveBeenCalled();
   });
 
   it("moves the window when the user scrolls", async () => {

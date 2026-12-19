@@ -43,10 +43,19 @@ export function useBlockWindow(
   columnRef: RefObject<HTMLElement | null>,
   chapterId: string,
   activeInChapter: boolean,
+  /** The reading settings' effect on heights; a new `key` drops every
+   * measured height, since all the text is laid out again. */
+  layout: { key: string; textScale: number; lineHeight: number },
 ): BlockWindow {
   const heightsRef = useRef(new Map<string, number>());
   const leadsRef = useRef(new Map<string, number>());
   const widthRef = useRef(0);
+  const layoutKeyRef = useRef(layout.key);
+  if (layoutKeyRef.current !== layout.key) {
+    layoutKeyRef.current = layout.key;
+    heightsRef.current.clear();
+    leadsRef.current.clear();
+  }
   const [version, setVersion] = useState(0);
   const [tick, setTick] = useState(0);
   const bumpsRef = useRef(0);
@@ -68,10 +77,10 @@ export function useBlockWindow(
   const offsets = useMemo(
     () =>
       buildOffsets(
-        blocks.map((b) => heightsRef.current.get(b.id) ?? estimateBlockHeight(b, widthRef.current)),
+        blocks.map((b) => heightsRef.current.get(b.id) ?? estimateBlockHeight(b, widthRef.current, layout.textScale, layout.lineHeight)),
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [blocks, version],
+    [blocks, version, layout.key],
   );
   const offsetsRef = useRef(offsets);
   offsetsRef.current = offsets;
