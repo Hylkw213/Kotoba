@@ -57,6 +57,16 @@ contextBridge.exposeInMainWorld("kotobaDesktop", {
       return () => ipcRenderer.removeListener("kotoba:updates:found", handler);
     },
   },
+  // Settings -> "Backup" (src/backup.js): each resolves to {value} or
+  // {error}. create(options) and choose() open a native file dialog;
+  // restore(libraryFolder) prepares the chosen backup, which takes effect
+  // after restart(). Progress: GET /api/backup/status.
+  backup: {
+    create: (options) => ipcRenderer.invoke("kotoba:backup:create", options),
+    choose: () => ipcRenderer.invoke("kotoba:backup:choose"),
+    restore: (libraryFolder) => ipcRenderer.invoke("kotoba:backup:restore", libraryFolder),
+    restart: () => ipcRenderer.invoke("kotoba:backup:restart"),
+  },
   // First-run setup: get() -> the latest status ({phase: "progress" |
   // "error" | "ready", text, fraction, detail, ...}); onStatus(cb) returns an
   // unsubscribe function; action(id) is retry/use-cpu/quit/copy (accepted

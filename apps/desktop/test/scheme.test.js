@@ -464,3 +464,11 @@ test("proxyToSocket: a healthy response is unaffected by the close handler", asy
   assert.equal(res.status, 200);
   assert.equal(await res.text(), "ok");
 });
+
+test("handleRequest: the window can't call the backup routes that take a path", async () => {
+  const opts = { socketPath: "/nowhere", token: "t", distDir: "/", httpRequest: () => assert.fail("reached the api") };
+  for (const p of ["create", "inspect", "restore", "restore/", "%63reate", "create%2F", "%E0%A4%A"]) {
+    const r = await scheme.handleRequest({ url: `kotoba://app/api/backup/${p}`, method: "POST", headers: new Headers() }, opts);
+    assert.equal(r.status, 403, p);
+  }
+});

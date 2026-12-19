@@ -331,6 +331,19 @@ async function serveCover(request, ctx, cache, id, v) {
   return new Response(data, { status: 200, headers: headers(rawType, data.length) });
 }
 
+// Routes that take a file path. Only the main process calls them, with a path
+// from a native dialog (src/backup.js): a script that got into the page must
+// not be able to write to or read from a path of its choosing.
+const MAIN_ONLY = /^\/api\/backup\/(create|inspect|restore)(\/|$)/;
+
+function isMainOnly(pathname) {
+  try {
+    return MAIN_ONLY.test(decodeURIComponent(pathname));
+  } catch {
+    return true; // the api would decode it some other way
+  }
+}
+
 // protocol.handle("kotoba", (request) => handleRequest(request, opts))
 // `devServer` (dev mode only) sends everything but /api/* to Vite instead of
 // `distDir`.
@@ -353,6 +366,7 @@ async function handleRequest(request, { socketPath, token, distDir, httpRequest,
     if (m && v !== null && /^\d+$/.test(v)) return serveCover(request, { socketPath, token, url, httpRequest }, coverCache, m[1], v);
   }
   if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
+    if (isMainOnly(url.pathname)) return new Response("Forbidden", { status: 403 });
     return proxyToSocket(request, { socketPath, token, url, httpRequest });
   }
   if (devServer) return proxyToDevServer(request, { devServer, url, httpRequest });

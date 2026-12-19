@@ -5,6 +5,13 @@ version is also its GitHub release notes (`scripts/release.sh`).
 
 ## Unreleased
 
+- **Back up and restore**: Settings > Backup in the desktop app saves your
+  library in one file: books, reading positions, bookmarks, collections,
+  listening stats and settings, and if you want the prepared audio and the files
+  in your library folder. Restore it later or on another computer, also under
+  another user name. Your current library is only replaced once the backup has
+  been unpacked and checked. Phones have to be paired again on a new computer.
+  (#136)
 - **See the original pages of a PDF while you listen**: PDFs have a **Text /
   Pages** switch in the reader. Pages shows the book as it was printed, with
   its figures, tables and equations, highlights the sentence being read and

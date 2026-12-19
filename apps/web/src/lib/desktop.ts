@@ -31,6 +31,8 @@ export interface KotobaDesktopBridge {
   theme?: ThemeBridge;
   /** Settings -> "Updates". Optional like the others. */
   updates?: UpdatesBridge;
+  /** Settings -> "Backup". Optional like the others. */
+  backup?: BackupBridge;
   /** Phone-companion bridge (see docs/phone-companion-plan.md). Optional
    * so a newer web build still runs inside an older desktop shell. */
   phone?: PhoneBridge;
@@ -124,6 +126,40 @@ export interface ComputeInfo {
   choices: ComputeChoice[];
   /** Which GPU kinds were found on this computer. */
   hardware: { cuda: boolean; rocm: boolean };
+}
+
+/** The main process's answer: a value, or a message to show. */
+export type BridgeResult<T> = { value: T; error?: undefined } | { error: string };
+
+/** What `choose()` found in a backup (api: `BackupContents`). */
+export interface ChosenBackup {
+  /** The file's name, without its folder. */
+  name: string;
+  created_at: string;
+  app_version: string;
+  books: number;
+  audio: boolean;
+  library_files: number;
+  had_library_folder: boolean;
+  /** Where the library folder would go on this computer, or null. */
+  library_folder: string | null;
+  library_folder_exists: boolean;
+}
+
+/** The file paths stay in the main process; progress comes from
+ * `GET /api/backup/status`. */
+export interface BackupBridge {
+  /** Asks where to save, then starts. false: cancelled in the dialog. */
+  create(options: {
+    audio: boolean;
+    library: boolean;
+    windowSettings: Record<string, string>;
+  }): Promise<BridgeResult<boolean>>;
+  /** Asks which file. null: cancelled in the dialog. */
+  choose(): Promise<BridgeResult<ChosenBackup | null>>;
+  /** Prepares the chosen backup; it replaces the library after restart(). */
+  restore(libraryFolder: string | null): Promise<BridgeResult<boolean>>;
+  restart(): Promise<BridgeResult<boolean>>;
 }
 
 export type ThemeChoice = "system" | "light" | "dark";

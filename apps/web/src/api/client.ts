@@ -37,6 +37,8 @@ import type {
   LogsLocation,
   VoiceModel,
   SentencePositions,
+  BackupEstimate,
+  BackupStatus,
 } from "./types";
 import type { ExportListItem, ResumedFrom } from "./exports";
 
@@ -657,4 +659,19 @@ export function getStats(from: string, to: string): Promise<Stats> {
 
 export async function clearListeningHistory(): Promise<void> {
   await request<void>("/api/stats", { method: "DELETE" });
+}
+
+// ---- Backup (started through the desktop bridge, see lib/desktop.ts) ----
+
+export function getBackupEstimate(): Promise<BackupEstimate> {
+  return request<BackupEstimate>("/api/backup/estimate");
+}
+
+export function getBackupStatus(): Promise<BackupStatus> {
+  return request<BackupStatus>("/api/backup/status");
+}
+
+/** Stops a running backup or restore, or forgets a prepared one. */
+export function cancelBackup(): Promise<BackupStatus> {
+  return request<BackupStatus>("/api/backup/cancel", { method: "POST" });
 }

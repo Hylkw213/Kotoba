@@ -379,6 +379,14 @@ export function IconNavUpdates({ className }: IconProps): React.ReactElement {
   );
 }
 
+export function IconNavBackup({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <path d="M2 2.5h12v3H2zM3 5.5v8h10v-8M6.5 8h3" />
+    </Svg16>
+  );
+}
+
 export function IconNavTrash({ className }: IconProps): React.ReactElement {
   return (
     <Svg16 className={className}>

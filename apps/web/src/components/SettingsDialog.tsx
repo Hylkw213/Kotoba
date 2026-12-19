@@ -20,6 +20,7 @@ import {
   IconFolder,
   IconNavStats,
   IconNavAppearance,
+  IconNavBackup,
   IconNavUpdates,
   IconTextCleanup,
   IconVoices,
@@ -28,6 +29,7 @@ import { StatsTab } from "./StatsTab";
 import { ComputeDeviceSetting } from "./ComputeDeviceSetting";
 import { AppearanceSetting } from "./AppearanceSetting";
 import { UpdatesSetting } from "./UpdatesSetting";
+import { BackupSetting } from "./BackupSetting";
 import type { GpuStatus, PreferredVoices, SettingsUpdate } from "../api/types";
 import { languageVoiceRows } from "../lib/language";
 import { formatSpeedValue, speedSteps } from "../player/constants";
@@ -87,6 +89,7 @@ type CategoryId =
   | "storage"
   | "stats"
   | "appearance"
+  | "backup"
   | "updates";
 
 /** The Performance subtitle where the engine can only run on the CPU. */
@@ -156,6 +159,13 @@ const CATEGORIES: Array<{
     title: "Appearance",
     subtitle: "Light or dark. Text size and font are under Aa in an open book.",
     Icon: IconNavAppearance,
+  },
+  {
+    id: "backup",
+    label: "Backup",
+    title: "Backup",
+    subtitle: "Keep a copy of your library, or move it to another computer.",
+    Icon: IconNavBackup,
   },
   {
     id: "updates",
@@ -625,6 +635,7 @@ export function SettingsDialog({
     (c) =>
       (c.id !== "voices" || hasVoiceManagement || hasVoiceModels) &&
       (c.id !== "appearance" || desktop?.theme) &&
+      (c.id !== "backup" || desktop?.backup) &&
       (c.id !== "updates" || desktop?.updates),
   );
   const active =
@@ -1369,6 +1380,10 @@ export function SettingsDialog({
 
               {active.id === "appearance" && desktop?.theme && (
                 <AppearanceSetting bridge={desktop.theme} />
+              )}
+
+              {active.id === "backup" && desktop?.backup && (
+                <BackupSetting desktop={desktop} bridge={desktop.backup} />
               )}
 
               {active.id === "updates" && desktop?.updates && (

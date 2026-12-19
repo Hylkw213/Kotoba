@@ -26,11 +26,13 @@ from app.config import get_api_token, get_data_dir, get_db_path, get_docs_dir, l
 from app import openapi_errors
 from app.db import open_db
 from app.routers import audio, bookmarks, collections, documents, engines, events, exports, library, phone, settings, stats, storage
+from app.routers import backup as backup_router
 from app.routers import generation as generation_router
 from app.routers import lifecycle
 from app.routers import models as models_router
 from app.security import LocalGuardMiddleware, warn_if_no_token
 from app.services import audio_retention, audio_store, body_start, book_details, doc_language, extraction, generation, library_sync, trash
+from app.services import backup
 from app.services import shutdown as shutdown_state
 from app.services import voice_models
 from app.services import export as export_service
@@ -123,7 +125,18 @@ async def lifespan(app: FastAPI):
     # every real failure is recorded as a shutdown interruption.
     shutdown_state.reset()
     warn_if_no_token(get_api_token())
-    app.state.db = await open_db(get_db_path())
+    # A restore prepared by the previous run takes effect here, while nothing
+    # has the library open (services/backup.py).
+    restored = await asyncio.to_thread(backup.apply_pending_restore, get_data_dir())
+    try:
+        app.state.db = await open_db(get_db_path())
+    except Exception:
+        if not restored or not await asyncio.to_thread(backup.roll_back, get_data_dir()):
+            raise
+        _log.exception("the restored library couldn't be opened; went back to the previous one")
+        restored = False
+        app.state.db = await open_db(get_db_path())
+    app.state.backup = backup_router.BackupJobs(restored)
     app.state.bus = EventBus()
     app.state.now_playing = None
     app.state.background_tasks = set()
@@ -258,7 +271,12 @@ async def lifespan(app: FastAPI):
     # ones earlier versions saved (see audio_store.remove_saved_padded_opus_sync).
     # Same for the word-timing sidecars: rewrite old ones in the compact
     # format (audio_store.compact_sidecars_sync).
-    for one_off in (_remove_saved_padded_opus(), _compact_sidecars()):
+    # And the library a restore replaced.
+    for one_off in (
+        _remove_saved_padded_opus(),
+        _compact_sidecars(),
+        asyncio.to_thread(backup.remove_previous, get_data_dir()),
+    ):
         task = asyncio.create_task(one_off)
         app.state.background_tasks.add(task)
         task.add_done_callback(app.state.background_tasks.discard)
@@ -269,6 +287,7 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         shutdown_state.mark_shutting_down()
+        await app.state.backup.stop()
         if app.state.library_sync_task is not None:
             app.state.library_sync_task.cancel()
             await asyncio.gather(app.state.library_sync_task, return_exceptions=True)
@@ -350,6 +369,7 @@ app.include_router(bookmarks.router)
 app.include_router(collections.router)
 app.include_router(stats.router)
 app.include_router(generation_router.router)
+app.include_router(backup_router.router)
 app.include_router(lifecycle.router)
 openapi_errors.install(app)
 
