@@ -11,7 +11,7 @@ import { SpeedControl } from "./SpeedControl";
 import { SleepTimerControl } from "./SleepTimerControl";
 import { ExportDialog } from "./ExportDialog";
 import { BookmarkButton } from "./BookmarkButton";
-import { EngineVoicePicker } from "./EngineVoicePicker";
+import { EngineVoicePicker, VOICE_PANEL_ID } from "./EngineVoicePicker";
 import { availabilityReason, shortReason } from "./engineAvailability";
 import { languageMismatch, languageName, sameLanguage } from "../lib/language";
 import { useModelsStore, visibleEngines } from "../store/models";
@@ -120,7 +120,8 @@ function hasVolumeApi(player: PlayerApi): player is PlayerApiWithVolume {
   return "setVolume" in player && typeof (player as PlayerApiWithVolume).setVolume === "function";
 }
 
-/** The single "More playback options" popover: voice, playback settings
+/** The single "More playback options" popover: voice (only while the bar is
+ * too narrow for its own voice button, see player.css), playback settings
  * (skip toggles, a sub-view), scroll-to-sentence and export.
  * Closes on outside click or Escape; Escape in the sub-view goes back to
  * the menu first. */
@@ -197,7 +198,12 @@ function MoreMenu({
       </button>
       {open && view === "menu" && (
         <div className="player-bar-popover" role="menu" aria-label="More playback options">
-          <button type="button" role="menuitem" className="player-bar-menu-item" onClick={() => pick(onVoice)}>
+          <button
+            type="button"
+            role="menuitem"
+            className="player-bar-menu-item player-bar-menu-voice"
+            onClick={() => pick(onVoice)}
+          >
             <VoiceGlyph />
             <span className="player-bar-menu-label">Voice</span>
             <span className="player-bar-menu-hint" title={voiceLabel}>
@@ -374,6 +380,14 @@ export function PlayerBar({
 
   const [exportOpen, setExportOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const voiceButtonRef = useRef<HTMLButtonElement>(null);
+  const closePicker = () => {
+    setPickerOpen(false);
+    const button = voiceButtonRef.current;
+    // On a narrow window the picker was opened from the "…" menu instead.
+    const visible = !!button && getComputedStyle(button).display !== "none";
+    (visible ? button : document.querySelector<HTMLElement>(".player-bar-more > button"))?.focus();
+  };
 
   // Kotoba Connect: the devices button shows once a phone is (or was) around.
   const phoneReport = useConnectStore((s) => s.phone);
@@ -844,6 +858,19 @@ export function PlayerBar({
 
       <div className="player-bar-actions">
         <SpeedControl speed={doc.speed} onChange={(v) => void player.setSpeed(v)} />
+        <button
+          ref={voiceButtonRef}
+          type="button"
+          className="player-bar-voice"
+          aria-label={`Voice: ${voiceLabel}`}
+          title={`Voice: ${voiceLabel}`}
+          aria-expanded={pickerOpen}
+          aria-controls={pickerOpen ? VOICE_PANEL_ID : undefined}
+          onClick={() => (pickerOpen ? closePicker() : setPickerOpen(true))}
+        >
+          <VoiceGlyph />
+          <span className="player-bar-voice-name">{currentVoice?.name ?? "Voice"}</span>
+        </button>
         <SleepTimerControl />
 
         <MoreMenu
@@ -877,7 +904,7 @@ export function PlayerBar({
       </div>
 
       {exportOpen && <ExportDialog onClose={() => setExportOpen(false)} />}
-      {pickerOpen && <EngineVoicePicker onClose={() => setPickerOpen(false)} />}
+      {pickerOpen && <EngineVoicePicker panel onClose={closePicker} />}
     </div>
   );
 }

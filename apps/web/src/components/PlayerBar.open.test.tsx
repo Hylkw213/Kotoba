@@ -134,7 +134,9 @@ describe("PlayerBar onOpenReader", () => {
     const status = container.querySelector(".player-bar-status")!;
     expect(status.textContent).toContain("Book is in Spanish");
     act(() => status.querySelector<HTMLButtonElement>("button")!.click());
-    expect(container.querySelector(".voice-picker-language-note")).not.toBeNull();
+    expect(document.querySelector(".voice-panel .voice-picker-language-note")).not.toBeNull();
+    act(() => document.querySelector<HTMLButtonElement>(".voice-panel .modal-close")!.click());
+    expect(document.querySelector(".voice-panel")).toBeNull();
 
     // Matching voice: no line.
     act(() => useReaderStore.setState({ currentDoc: { ...useReaderStore.getState().currentDoc!, voice_id: "ef_dora" } }));
@@ -168,6 +170,33 @@ describe("PlayerBar onOpenReader", () => {
       "Dutch: turn on VoxCPM2 in Settings › Voices",
     );
     act(() => useModelsStore.setState({ models: [] }));
+  });
+
+  it("shows the voice, opens the panel with one click and gives the focus back on close", () => {
+    const voices = [{ id: "af_heart", name: "Heart" }, { id: "af_bella", name: "Bella" }];
+    useReaderStore.setState({
+      engines: [{ id: "kokoro", display_name: "Kokoro", availability: "ready", coresident: true, voices }] as never,
+      currentDoc: { ...useReaderStore.getState().currentDoc!, engine_id: "kokoro", voice_id: "af_heart" } as never,
+    });
+    act(() => root.render(<PlayerBar />));
+    const button = container.querySelector<HTMLButtonElement>(".player-bar-voice")!;
+    expect(button.textContent).toBe("Heart");
+    expect(button.getAttribute("aria-label")).toBe("Voice: Kokoro \u00b7 Heart");
+    act(() => button.click());
+    const panel = document.querySelector<HTMLElement>("section.voice-panel")!;
+    expect(panel.getAttribute("aria-label")).toBe("Voice");
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(panel);
+    expect(document.querySelector(".modal-overlay")).toBeNull();
+    // Not a modal: the playback shortcuts stay on.
+    expect(document.body.hasAttribute("data-modal-open")).toBe(false);
+
+    act(() => useReaderStore.setState({ currentDoc: { ...useReaderStore.getState().currentDoc!, voice_id: "af_bella" } }));
+    expect(button.textContent).toBe("Bella");
+
+    act(() => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(document.querySelector(".voice-panel")).toBeNull();
+    expect(document.activeElement).toBe(button);
   });
 
   it("shows a Retry button in the status line when the current chunk failed", () => {

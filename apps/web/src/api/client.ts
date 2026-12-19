@@ -308,6 +308,17 @@ export function getChunkDurations(
   );
 }
 
+export interface PreparedVoice {
+  engine_id: string;
+  voice_id: string;
+  duration_s: number;
+}
+
+/** The voices a book already has audio in, most audio first. */
+export async function getPreparedVoices(docId: string): Promise<PreparedVoice[]> {
+  return (await request<{ voices: PreparedVoice[] }>(`/api/docs/${docId}/audio/voices`)).voices;
+}
+
 // ---- M3: synthesis control ----
 
 export function postSynthesisPriority(

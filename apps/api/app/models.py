@@ -196,6 +196,13 @@ class LanguageImpact(BaseModel):
     prepared_chunks: int
 
 
+class VoiceRef(BaseModel):
+    """One voice of one voice model."""
+
+    engine_id: str = Field(min_length=1, max_length=64)
+    voice_id: VoiceId
+
+
 class Settings(BaseModel):
     """App-level defaults applied to newly uploaded documents (see
     `routers/documents.py::upload_document`) -- mirrors the singleton
@@ -269,6 +276,9 @@ class Settings(BaseModel):
     # Settings. The default voice's own language isn't listed: books in it
     # keep the default voice. See app/services/doc_language.py.
     preferred_voices: dict[str, dict[str, str]] = Field(default_factory=dict)
+    # Voices marked as favourites, in the order they were added. Kept as
+    # engine + voice, whether or not either is installed right now.
+    favourite_voices: list[VoiceRef] = Field(default_factory=list)
 
 
 class SettingsUpdate(BaseModel):
@@ -310,6 +320,8 @@ class SettingsUpdate(BaseModel):
     opus_bitrate_kbps: OpusBitrate | None = None
     # Replaces the whole map (absent/None = unchanged, {} = all automatic).
     preferred_voices: dict[str, dict[str, str]] | None = None
+    # Replaces the whole list (absent/None = unchanged, [] = none).
+    favourite_voices: list[VoiceRef] | None = Field(default=None, max_length=500)
 
 
 class PositionUpdate(BaseModel):

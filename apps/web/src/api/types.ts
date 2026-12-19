@@ -634,6 +634,9 @@ export interface ExportCancelledEvent {
 
 export type PreferredVoices = Record<string, Record<string, string>>;
 
+/** One voice of one voice model. */
+export type VoiceRef = components["schemas"]["VoiceRef"];
+
 // ---- Audio storage (`GET /api/storage/audio`) ----
 export interface StorageVoice {
   engine_id: string;

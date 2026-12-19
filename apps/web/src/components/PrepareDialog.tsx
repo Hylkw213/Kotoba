@@ -10,7 +10,7 @@
  * Estimates: `lib/prepareEstimate.ts` (the book's remaining audio length
  * divided by the model's speed here, measured once it has made some
  * audio). */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { enginePreviewUrl } from "../api/client";
 import { loadSampleIndex, modelVoices, sampleUrlFor, type SampleIndex } from "../lib/voiceSamples";
 import type { Document, Engine, VoiceModel } from "../api/types";
@@ -21,10 +21,12 @@ import {
   prepareSeconds,
   remainingAudioSeconds,
 } from "../lib/prepareEstimate";
+import { useFavouriteVoices } from "../lib/useFavouriteVoices";
+import { useVoicePreview } from "../lib/useVoicePreview";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { useModelsStore } from "../store/models";
 import { useReaderStore } from "../store/reader";
-import { IconCheck, IconClose, IconPlay, IconStop } from "./modalIcons";
+import { IconCheck, IconClose, IconPlay, IconStar, IconStop } from "./modalIcons";
 import { isAvailable } from "../lib/voiceModels";
 
 type Voice = Engine["voices"][number];
@@ -132,31 +134,10 @@ export function PrepareDialog({
   const [error, setError] = useState<string | null>(null);
   // One sample plays at a time: a model's bundled sample ("m:<id>") or the
   // chosen voice live ("v:<engine>/<voice>").
-  const [playing, setPlaying] = useState<string | null>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  useEffect(
-    () => () => {
-      audioRef.current?.pause();
-      audioRef.current = null;
-    },
-    [],
-  );
-  function play(key: string, url: string) {
-    if (!audioRef.current) {
-      audioRef.current = new Audio();
-      audioRef.current.addEventListener("ended", () => setPlaying(null));
-      audioRef.current.addEventListener("error", () => setPlaying(null));
-    }
-    const audio = audioRef.current;
-    if (playing === key) {
-      audio.pause();
-      setPlaying(null);
-      return;
-    }
-    audio.src = url;
-    setPlaying(key);
-    void audio.play().catch(() => setPlaying(null));
-  }
+  const preview = useVoicePreview();
+  const playing = preview.playing;
+  const play = (key: string, url: string) => preview.toggle(key, [url]);
+  const { favourites, isFavourite, toggleFavourite } = useFavouriteVoices();
 
   // A newly picked model (or its voices arriving once it is ready) picks a
   // sensible voice unless the current one still fits.
@@ -180,6 +161,13 @@ export function PrepareDialog({
     const m = models.find((x) => x.id === engineId);
     return m?.state === "ready" ? enginePreviewUrl(engineId, id) : null;
   }
+  /** Favourites that can read these books, on any model listed here. */
+  const favouriteVoices = favourites.flatMap((f) => {
+    if (!models.some((m) => m.id === f.engine_id && isAvailable(m))) return [];
+    const own = modelVoices(engines.find((e) => e.id === f.engine_id), index, f.engine_id, language);
+    const voice = own.find((v) => v.id === f.voice_id);
+    return voice ? [{ engineId: f.engine_id, voice, name: voiceName(voice, own) }] : [];
+  });
   const switching = all.some((d) => modelId !== d.engine_id || voiceId !== d.voice_id);
   const sameModel = all.every((d) => d.engine_id === doc.engine_id);
   const currentName = sameModel ? (models.find((m) => m.id === doc.engine_id)?.display_name ?? doc.engine_id) : null;
@@ -219,6 +207,51 @@ export function PrepareDialog({
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
+  }
+
+  /** One voice to choose; `group` is the radio group it belongs to. */
+  function voiceRow(group: string, engineId: string, v: Voice, name: string, about: string | null | undefined) {
+    const url = voiceSample(engineId, v.id);
+    const key = `v:${engineId}/${v.id}`;
+    const checked = engineId === modelId && v.id === voiceId;
+    const choose = () => {
+      setModelId(engineId);
+      setVoiceId(v.id);
+    };
+    const favourite = isFavourite(engineId, v.id);
+    return (
+      <li key={key} className={`prepare-voice-row${checked ? " selected" : ""}`} data-voice={v.id}>
+        <button
+          type="button"
+          className={`prepare-voice-play${playing === key ? " playing" : ""}`}
+          aria-label={`${playing === key ? "Stop" : "Play"} ${v.name}`}
+          disabled={!url}
+          title={url ? undefined : "No sample for this voice yet"}
+          onClick={() => {
+            choose();
+            if (url) play(key, url);
+          }}
+        >
+          {playing === key ? <IconStop aria-hidden="true" /> : <IconPlay aria-hidden="true" />}
+        </button>
+        <label className="prepare-voice-main">
+          <input type="radio" name={group} value={v.id} checked={checked} onChange={choose} />
+          <span className="prepare-voice-name">{name}</span>
+          {about && <span className="prepare-voice-desc">{about}</span>}
+        </label>
+        {checked && <IconCheck className="prepare-voice-check" aria-hidden="true" />}
+        <button
+          type="button"
+          className="voice-row-favourite"
+          aria-label={`Favourite ${v.name}`}
+          aria-pressed={favourite}
+          title={favourite ? "Remove from favourites" : "Add to favourites"}
+          onClick={() => toggleFavourite(engineId, v.id)}
+        >
+          <IconStar on={favourite} />
+        </button>
+      </li>
+    );
   }
 
   // A model this computer can't run isn't a choice here (Settings says why).
@@ -334,6 +367,19 @@ export function PrepareDialog({
         </div>
         </div>
 
+        {favouriteVoices.length > 0 && (
+          <div className="prepare-section prepare-favourites">
+            <div className="prepare-section-head">
+              <span>Favourites</span>
+            </div>
+            <ul className="prepare-voice-list" role="radiogroup" aria-label="Favourites">
+              {favouriteVoices.map((f) =>
+                voiceRow("prepare-favourite", f.engineId, f.voice, f.name, models.find((m) => m.id === f.engineId)?.display_name),
+              )}
+            </ul>
+          </div>
+        )}
+
         {selected && voices.length > 0 && (
           <div className="prepare-section prepare-voices">
             <div className="prepare-section-head">
@@ -344,40 +390,7 @@ export function PrepareDialog({
               </span>
             </div>
             <ul className="prepare-voice-list" role="radiogroup" aria-label="Voice">
-              {voices.map((v) => {
-                const url = voiceSample(modelId, v.id);
-                const key = `v:${modelId}/${v.id}`;
-                const checked = v.id === voiceId;
-                return (
-                  <li key={v.id} className={`prepare-voice-row${checked ? " selected" : ""}`} data-voice={v.id}>
-                    <button
-                      type="button"
-                      className={`prepare-voice-play${playing === key ? " playing" : ""}`}
-                      aria-label={`${playing === key ? "Stop" : "Play"} ${v.name}`}
-                      disabled={!url}
-                      title={url ? undefined : "No sample for this voice yet"}
-                      onClick={() => {
-                        setVoiceId(v.id);
-                        if (url) play(key, url);
-                      }}
-                    >
-                      {playing === key ? <IconStop aria-hidden="true" /> : <IconPlay aria-hidden="true" />}
-                    </button>
-                    <label className="prepare-voice-main">
-                      <input
-                        type="radio"
-                        name="prepare-voice"
-                        value={v.id}
-                        checked={checked}
-                        onChange={() => setVoiceId(v.id)}
-                      />
-                      <span className="prepare-voice-name">{voiceName(v, voices)}</span>
-                      {v.description && <span className="prepare-voice-desc">{v.description}</span>}
-                    </label>
-                    {checked && <IconCheck className="prepare-voice-check" aria-hidden="true" />}
-                  </li>
-                );
-              })}
+              {voices.map((v) => voiceRow("prepare-voice", modelId, v, voiceName(v, voices), v.description))}
             </ul>
           </div>
         )}

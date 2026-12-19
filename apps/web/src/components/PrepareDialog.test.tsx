@@ -6,6 +6,10 @@ import { PrepareDialog, defaultVoice, modelSpeaks, voiceName } from "./PrepareDi
 
 const reader = vi.hoisted(() => ({
   engines: [] as Engine[],
+  currentDocId: null as string | null,
+  settings: { favourite_voices: [] } as { favourite_voices: { engine_id: string; voice_id: string }[] },
+  loadSettings: vi.fn(async () => {}),
+  toggleFavouriteVoice: vi.fn(async () => {}),
   synthesisProgress: {} as Record<string, { fraction: number }>,
   updateDocumentSettingsById: vi.fn(async () => {}),
   enqueueGeneration: vi.fn(async () => {}),
@@ -160,6 +164,30 @@ describe("PrepareDialog", () => {
     await act(async () => button.click());
     expect(reader.updateDocumentSettingsById).not.toHaveBeenCalled();
     expect(reader.enqueueGeneration).toHaveBeenCalledWith("d1");
+  });
+
+  it("lists favourites of every model that can read the book; choosing one picks its model too", async () => {
+    await act(async () => root.render(<PrepareDialog doc={doc()} onClose={() => {}} />));
+    expect(container.querySelector('[aria-label="Favourites"]')).toBeNull();
+    act(() => root.unmount());
+
+    root = createRoot(container);
+    reader.settings = {
+      favourite_voices: [
+        { engine_id: "kokoro", voice_id: "af_heart" }, // doesn't speak Dutch
+        { engine_id: "zonos", voice_id: "nl_Wyatt" },
+      ],
+    };
+    await act(async () => root.render(<PrepareDialog doc={doc()} onClose={() => {}} />));
+    const rows = [...container.querySelectorAll<HTMLElement>('[aria-label="Favourites"] [data-voice]')];
+    expect(rows.map((r) => r.dataset.voice)).toEqual(["nl_Wyatt"]);
+    await act(async () => rows[0].querySelector<HTMLInputElement>("input")!.click());
+    expect(container.querySelector('[data-model="zonos"]')!.className).toContain("selected");
+    // Its model is off: the usual action is to download that first.
+    expect([...container.querySelectorAll("button")].some((b) => b.textContent === "Download Zonos · 2.5 GB")).toBe(true);
+    act(() => rows[0].querySelector<HTMLButtonElement>('[aria-label="Favourite Wyatt"]')!.click());
+    expect(reader.toggleFavouriteVoice).toHaveBeenCalledWith("zonos", "nl_Wyatt");
+    reader.settings = { favourite_voices: [] };
   });
 
   it("lets you choose a model that is still getting ready, and offers to retry one that failed", async () => {

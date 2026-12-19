@@ -338,3 +338,21 @@ async def test_v39_gets_skip_references_default_on(tmp_path):
         assert (await cur.fetchone())[0] == 1
     finally:
         await migrated.close()
+
+
+async def test_v41_gets_no_favourite_voices(tmp_path):
+    path = tmp_path / "v41.sqlite"
+    conn = await open_db(path)
+    try:
+        await conn.execute("ALTER TABLE settings DROP COLUMN favourite_voices_json")
+        await conn.execute("PRAGMA user_version = 41")
+        await conn.commit()
+    finally:
+        await conn.close()
+
+    migrated = await open_db(path)
+    try:
+        cur = await migrated.execute("SELECT favourite_voices_json FROM settings WHERE id = 1")
+        assert (await cur.fetchone())[0] == "[]"
+    finally:
+        await migrated.close()

@@ -58,6 +58,7 @@ async def test_get_settings_defaults(client):
         "learn_pool_size": True,
         "opus_bitrate_kbps": 24,
         "preferred_voices": {},
+        "favourite_voices": [],
     }
 
 
@@ -498,3 +499,17 @@ async def test_opus_bitrate_defaults_to_24_and_applies_live(client):
     r = await client.put("/api/settings", json={"opus_bitrate_kbps": 64})
     assert r.status_code == 422
     audio_store.set_opus_bitrate_kbps(24)
+
+
+async def test_favourite_voices_are_kept_without_checking_them(client):
+    """A favourite outlives its voice or model: nothing has to be installed."""
+    refs = [{"engine_id": "kokoro", "voice_id": "af_heart"}, {"engine_id": "gone", "voice_id": "nl_sanne"}]
+    r = await client.put("/api/settings", json={"favourite_voices": [*refs, refs[0]]})
+    assert r.status_code == 200
+    assert r.json()["favourite_voices"] == refs
+    # Other settings leave them alone; an empty list clears them.
+    await client.put("/api/settings", json={"auto_rewind": False})
+    assert (await client.get("/api/settings")).json()["favourite_voices"] == refs
+    assert (await client.put("/api/settings", json={"favourite_voices": []})).json()["favourite_voices"] == []
+    bad = await client.put("/api/settings", json={"favourite_voices": [{"engine_id": "kokoro", "voice_id": "../x"}]})
+    assert bad.status_code == 422

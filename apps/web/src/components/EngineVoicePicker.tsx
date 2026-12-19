@@ -1,14 +1,20 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useReaderStore } from "../store/reader";
 import { useModelsStore, visibleEngines } from "../store/models";
 import { usePlayerOptional } from "../player/PlayerContext";
 import * as api from "../api/client";
-import type { Engine } from "../api/types";
+import type { Engine, VoiceRef } from "../api/types";
 import { AVAILABILITY_LABEL, availabilityReason, gpuHint, isEngineSelectable, shortReason } from "./engineAvailability";
 import { useEscapeToClose } from "../lib/useEscapeToClose";
 import { useAsyncAction } from "../lib/useAsyncAction";
 import { VoiceManager } from "./VoiceManager";
-import { IconClose, IconCheck, IconPlay, IconStop } from "./modalIcons";
+import { IconClose, IconCheck, IconPlay, IconStar, IconStop } from "./modalIcons";
+import { formatSize } from "../lib/prepareEstimate";
+import { useFavouriteVoices } from "../lib/useFavouriteVoices";
+import { useVoicePreview } from "../lib/useVoicePreview";
+import { previewUrls, resolveVoiceRef, type ResolvedVoice } from "../lib/voiceRefs";
+import { loadSampleIndex, type SampleIndex, type Voice } from "../lib/voiceSamples";
 import { languageMismatch, languageName, sameLanguage, voiceLanguage } from "../lib/language";
 
 /** The engine card's own status text — distinct from `AVAILABILITY_LABEL`
@@ -146,7 +152,9 @@ function sectionsOf(
 /** The voice panel, opened from `PlayerBar` (and, in "choose default"
  * mode, from Settings; see `onSelect`/`selected`). One list per engine:
  * a search box, a chip per language (plus Blends), and every voice with
- * ▶ preview. Click a voice to use it. A voice that isn't downloaded yet
+ * ▶ preview (installed or not, see `previewUrls`) and a favourite star.
+ * Favourites, and the voices this book already has audio in, are listed
+ * first, across every engine. Click a voice to use it. A voice that isn't downloaded yet
  * has a Download button; clicking it (or the voice) downloads it and then
  * selects it. Deleting voices and making blends stay in `VoiceManager`
  * ("Manage voices…"). With more than one engine, tabs switch between them.
@@ -155,6 +163,10 @@ function sectionsOf(
  * book. If that book is downloaded (`audio_mode = 'full'`), it asks first:
  * the api downloads it again in the new voice and removes the old voice's
  * audio once that's complete (`generation.revoice`).
+ *
+ * With `panel` (the player bar) it is docked to the right of the page
+ * instead of a dialog over it, and stays open after a choice, so voices can
+ * be compared while the text stays in view. Nothing about it is modal.
  *
  * With `onSelect(engineId, voiceId)` it is a plain chooser (the Settings
  * default voice): selecting calls `onSelect`, `selected` marks the current
@@ -165,13 +177,16 @@ export function EngineVoicePicker({
   onClose,
   onSelect,
   selected,
+  panel = false,
 }: {
   onClose: () => void;
+  panel?: boolean;
   onSelect?: (engineId: string, voiceId: string) => void;
   selected?: { engineId: string; voiceId: string };
 }) {
   const allEngines = useReaderStore((s) => s.engines);
   const models = useModelsStore((s) => s.models);
+  const setModelEnabled = useModelsStore((s) => s.setEnabled);
   const loadEngines = useReaderStore((s) => s.loadEngines);
   const doc = useReaderStore((s) => s.currentDoc);
   const player = usePlayerOptional();
@@ -198,61 +213,73 @@ export function EngineVoicePicker({
     currentEngineId ?? engines.find(isEngineSelectable)?.id ?? engines[0]?.id ?? null,
   );
   const engine = engines.find((e) => e.id === engineId) ?? engines[0];
-  const [previewKey, setPreviewKey] = useState<string | null>(null);
   const [managerOpen, setManagerOpen] = useState(false);
   const [downloading, setDownloading] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ engineId: string; voiceId: string } | null>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
 
-  useEscapeToClose(onClose);
+  const preview = useVoicePreview();
+  const { favourites, isFavourite, toggleFavourite } = useFavouriteVoices();
 
-  // Closing the panel while a preview plays would otherwise leave it
-  // audible: nothing else pauses it once its owner is gone.
+  const [index, setIndex] = useState<SampleIndex>({});
   useEffect(() => {
+    let live = true;
+    void loadSampleIndex().then((i) => live && setIndex(i));
     return () => {
-      if (audioRef.current) {
-        audioRef.current.pause();
-        audioRef.current.src = "";
-        audioRef.current = null;
-      }
+      live = false;
     };
   }, []);
 
-  function togglePreview(eId: string, voiceId: string): void {
-    const key = `${eId}:${voiceId}`;
-    if (!audioRef.current) {
-      audioRef.current = new Audio();
-      audioRef.current.addEventListener("ended", () => setPreviewKey(null));
-    }
-    const audio = audioRef.current;
-    if (previewKey === key) {
-      audio.pause();
-      setPreviewKey(null);
-      return;
-    }
-    audio.src = api.enginePreviewUrl(eId, voiceId);
-    void audio.play().catch(() => setPreviewKey(null));
-    setPreviewKey(key);
-  }
+  // Read once, when the picker opens; not for the Settings default.
+  const docId = selected ? null : doc?.id ?? null;
+  const [prepared, setPrepared] = useState<api.PreparedVoice[]>([]);
+  useEffect(() => {
+    setPrepared([]);
+    if (!docId) return;
+    let live = true;
+    api
+      .getPreparedVoices(docId)
+      .then((voices) => live && setPrepared(voices))
+      .catch(() => {}); // only a hint: the picker works without it
+    return () => {
+      live = false;
+    };
+  }, [docId]);
+  const isCurrent = (engineId: string, voiceId: string) => engineId === currentEngineId && voiceId === currentVoiceId;
+  const showPrepared = prepared.some((p) => !isCurrent(p.engine_id, p.voice_id));
+
+  useEscapeToClose(onClose, { modal: !panel });
+
+  // The panel is the next stop for the keyboard, but it doesn't trap it.
+  const panelRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (panel) panelRef.current?.focus({ preventScroll: true });
+  }, [panel]);
 
   const { run, error } = useAsyncAction();
 
   function voiceName(eId: string | null, voiceId: string | null): string {
-    const v = engines.find((e) => e.id === eId)?.voices.find((x) => x.id === voiceId);
-    return v?.name ?? voiceId ?? "";
+    if (!eId || !voiceId) return "";
+    return resolveVoiceRef({ engine_id: eId, voice_id: voiceId }, allEngines, models, index).voice.name;
   }
 
   async function apply(eId: string, voiceId: string): Promise<void> {
+    // The book goes on in the new voice, not for a moment in the old one.
+    preview.stop({ resume: false });
     const ok = await run(async () => {
       if (onSelect) onSelect(eId, voiceId);
       else if (player) await player.setEngineVoice(eId, voiceId);
     });
-    if (ok) onClose();
+    preview.resume();
+    if (!ok) return;
+    if (!panel) onClose();
+    setConfirm(null);
+    setEngineId(eId);
   }
 
   /** A downloaded book changing voice is a re-download: ask first. */
   function choose(eId: string, voiceId: string): void {
-    const changed = eId !== currentEngineId || voiceId !== currentVoiceId;
+    const changed = !isCurrent(eId, voiceId);
+    if (!changed && panel) return;
     if (changed && !onSelect && doc?.audio_mode === "full") {
       setConfirm({ engineId: eId, voiceId });
       return;
@@ -261,7 +288,7 @@ export function EngineVoicePicker({
   }
 
   async function downloadThenChoose(eId: string, voiceId: string): Promise<void> {
-    setDownloading(voiceId);
+    setDownloading(`${eId}:${voiceId}`);
     const ok = await run(async () => {
       await api.installVoice(eId, voiceId);
       await loadEngines();
@@ -270,12 +297,53 @@ export function EngineVoicePicker({
     if (ok) choose(eId, voiceId);
   }
 
+  async function turnModelOn(eId: string): Promise<void> {
+    await run(() => setModelEnabled(eId, true));
+  }
+
+  function togglePreview(eId: string, voice: Voice): void {
+    preview.toggle(`${eId}:${voice.id}`, previewUrls(eId, voice, allEngines, index));
+  }
+
+  /** The parts of a row that are the same in every list. */
+  function rowProps(eId: string, voice: Voice) {
+    return {
+      voice,
+      hasPreview: previewUrls(eId, voice, allEngines, index).length > 0,
+      previewing: preview.playing === `${eId}:${voice.id}`,
+      onTogglePreview: () => togglePreview(eId, voice),
+      favourite: isFavourite(eId, voice.id),
+      onToggleFavourite: () => toggleFavourite(eId, voice.id),
+      busy: downloading === `${eId}:${voice.id}`,
+      downloadsBlocked: downloading !== null,
+      onChoose: () => choose(eId, voice.id),
+      onDownload: () => void downloadThenChoose(eId, voice.id),
+    };
+  }
+
+  /** A row in a list across voice models: what it offers depends on its
+   * model too. */
+  function refRow(ref: VoiceRef, note?: string) {
+    const r = resolveVoiceRef(ref, allEngines, models, index);
+    const about = [note, allEngines.length > 1 || r.state === "model-off" ? r.modelName : null].filter(Boolean).join(" \u00b7 ");
+    return (
+      <VoiceRow
+        key={`${ref.engine_id}:${ref.voice_id}`}
+        {...rowProps(ref.engine_id, r.voice)}
+        selected={isCurrent(ref.engine_id, ref.voice_id)}
+        about={about || undefined}
+        state={r.state}
+        modelAction={r.state === "model-off" ? modelActionLabel(r) : undefined}
+        onModelAction={() => void turnModelOn(ref.engine_id)}
+      />
+    );
+  }
+
   const selectable = engine ? isEngineSelectable(engine) : false;
   const reason = engine ? availabilityReason(engine) : null;
 
-  return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal voice-picker" onClick={(e) => e.stopPropagation()}>
+  const content = (
+    <>
         <div className="modal-header">
           <h2>Voice</h2>
           <button className="modal-close" aria-label="Close" onClick={onClose}><IconClose /></button>
@@ -292,6 +360,14 @@ export function EngineVoicePicker({
                 : !hasVoiceForBook &&
                   ` No ${languageName(mismatch.docLanguage)} voice is installed yet: download one below.`}
             </p>
+          )}
+          {showPrepared && (
+            <VoiceGroup title="Already prepared for this book">
+              {prepared.map((p) => refRow(p, formatMinutes(p.duration_s)))}
+            </VoiceGroup>
+          )}
+          {favourites.length > 0 && (
+            <VoiceGroup title="Favourites">{favourites.map((f) => refRow(f))}</VoiceGroup>
           )}
           {engines.length === 0 && <p className="voice-picker-empty">No engines configured.</p>}
           {engines.length > 1 && (
@@ -338,11 +414,8 @@ export function EngineVoicePicker({
               engine={engine}
               currentVoiceId={engine.id === currentEngineId ? currentVoiceId : null}
               bookLanguage={bookLanguage}
-              previewKey={previewKey}
-              downloading={downloading}
-              onTogglePreview={togglePreview}
-              onChoose={(voiceId) => choose(engine.id, voiceId)}
-              onDownload={(voiceId) => void downloadThenChoose(engine.id, voiceId)}
+              rowProps={(voice) => rowProps(engine.id, voice)}
+              scrollToCurrent={!showPrepared && favourites.length === 0}
             />
           )}
         </div>
@@ -377,8 +450,170 @@ export function EngineVoicePicker({
             </div>
           )
         )}
+    </>
+  );
+  const manager = managerOpen && <VoiceManager onClose={() => setManagerOpen(false)} />;
+
+  if (panel) {
+    // Outside the player bar, whose own stacking would trap it.
+    return createPortal(
+      <>
+        <section
+          id={VOICE_PANEL_ID}
+          ref={panelRef}
+          className="voice-picker voice-panel"
+          aria-label="Voice"
+          tabIndex={-1}
+          onKeyDown={(e) => {
+            // Space presses the focused button instead of playing the book.
+            if (e.key === " " && (e.target as HTMLElement).closest("button")) e.nativeEvent.stopPropagation();
+          }}
+        >
+          {content}
+        </section>
+        {manager}
+      </>,
+      document.body,
+    );
+  }
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal voice-picker" onClick={(e) => e.stopPropagation()}>
+        {content}
       </div>
-      {managerOpen && <VoiceManager onClose={() => setManagerOpen(false)} />}
+      {manager}
+    </div>
+  );
+}
+
+/** The docked panel's element id, for the player bar button's `aria-controls`. */
+export const VOICE_PANEL_ID = "voice-panel";
+
+/** "12 min", "<1 min", "2 h 5 min". */
+export function formatMinutes(seconds: number): string {
+  const min = Math.floor(seconds / 60);
+  if (min < 1) return "<1 min";
+  if (min < 60) return `${min} min`;
+  return min % 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min / 60} h`;
+}
+
+function modelActionLabel({ model, modelName }: ResolvedVoice): string {
+  if (model?.downloaded) return `Turn on ${modelName}`;
+  const size = formatSize(model?.download_mb);
+  return `Download ${modelName}${size ? ` \u00b7 ${size}` : ""}`;
+}
+
+function VoiceGroup({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="voice-picker-section voice-picker-group" role="group" aria-label={title}>
+      <div className="voice-picker-section-name" aria-hidden="true">{title}</div>
+      {children}
+    </div>
+  );
+}
+
+/** One voice: ▶ sample (if there is one), the voice itself, its favourite
+ * star and, when it can't be used yet, what to do about that. */
+function VoiceRow({
+  voice,
+  selected,
+  state,
+  about,
+  hasPreview,
+  previewing,
+  onTogglePreview,
+  favourite,
+  onToggleFavourite,
+  busy,
+  downloadsBlocked,
+  onChoose,
+  onDownload,
+  modelAction,
+  onModelAction,
+  rowRef,
+}: {
+  voice: Voice;
+  selected: boolean;
+  state: ResolvedVoice["state"];
+  /** Replaces the voice's own description. */
+  about?: string;
+  hasPreview: boolean;
+  previewing: boolean;
+  onTogglePreview: () => void;
+  favourite: boolean;
+  onToggleFavourite: () => void;
+  busy: boolean;
+  downloadsBlocked: boolean;
+  onChoose: () => void;
+  onDownload: () => void;
+  modelAction?: string;
+  onModelAction?: () => void;
+  rowRef?: React.Ref<HTMLDivElement>;
+}) {
+  const ready = state === "ready";
+  const description = about ?? voice.description;
+  return (
+    <div ref={rowRef} className={`voice-row${selected ? " selected" : ""}${ready ? "" : " not-installed"}`}>
+      {hasPreview ? (
+        <button
+          type="button"
+          className="voice-row-preview"
+          aria-label={previewing ? `Stop preview of ${voice.name}` : `Preview ${voice.name}`}
+          onClick={onTogglePreview}
+        >
+          {previewing ? <IconStop /> : <IconPlay />}
+        </button>
+      ) : (
+        <span className="voice-row-preview" aria-hidden="true" />
+      )}
+      <button
+        type="button"
+        className="voice-row-select"
+        aria-current={selected || undefined}
+        disabled={busy || !(ready || state === "download")}
+        onClick={ready ? onChoose : onDownload}
+      >
+        {selected && (
+          <span className="voice-row-check" aria-hidden="true">
+            <IconCheck />
+          </span>
+        )}
+        <span className="voice-row-name">{voice.name}</span>
+        {voice.gender && !isGenderRedundant(voice) && <span className="voice-row-gender">{voice.gender}</span>}
+        {description && (
+          <span className="voice-row-description" title={description}>
+            {description}
+          </span>
+        )}
+      </button>
+      {state === "download" && (
+        <button
+          type="button"
+          className="voice-manager-action voice-row-download"
+          aria-label={`Download ${voice.name}`}
+          disabled={downloadsBlocked}
+          onClick={onDownload}
+        >
+          {busy ? "Downloading…" : "Download"}
+        </button>
+      )}
+      {modelAction && (
+        <button type="button" className="voice-manager-action voice-row-download" onClick={onModelAction}>
+          {modelAction}
+        </button>
+      )}
+      {state === "waiting" && <span className="voice-row-state">Not ready yet</span>}
+      {state === "unavailable" && <span className="voice-row-state">Not available</span>}
+      <button
+        type="button"
+        className="voice-row-favourite"
+        aria-label={`Favourite ${voice.name}`}
+        aria-pressed={favourite}
+        title={favourite ? "Remove from favourites" : "Add to favourites"}
+        onClick={onToggleFavourite}
+      >
+        <IconStar on={favourite} />
+      </button>
     </div>
   );
 }
@@ -389,22 +624,18 @@ function VoiceList({
   engine,
   currentVoiceId,
   bookLanguage,
-  previewKey,
-  downloading,
-  onTogglePreview,
-  onChoose,
-  onDownload,
+  rowProps,
+  scrollToCurrent,
 }: {
   engine: Engine;
   currentVoiceId: string | null;
   /** Set when the open book's language differs from its voice's: that
    * language's chip goes first and starts selected. */
   bookLanguage: string | null;
-  previewKey: string | null;
-  downloading: string | null;
-  onTogglePreview: (engineId: string, voiceId: string) => void;
-  onChoose: (voiceId: string) => void;
-  onDownload: (voiceId: string) => void;
+  rowProps: (voice: Voice) => Omit<Parameters<typeof VoiceRow>[0], "selected" | "state">;
+  /** Bring the current voice into view on open (not past the groups above
+   * the list). */
+  scrollToCurrent: boolean;
 }) {
   const voices = listedVoices(engine, currentVoiceId);
   const currentVoice = currentVoiceId != null ? voices.find((v) => v.id === currentVoiceId) : undefined;
@@ -423,66 +654,24 @@ function VoiceList({
 
   const selectedRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    selectedRef.current?.scrollIntoView?.({ block: "nearest" });
+    if (scrollToCurrent) selectedRef.current?.scrollIntoView?.({ block: "nearest" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- on open only
   }, []);
 
   const shown: [string, Engine["voices"]][] = searching
     ? sections.map(([l, vs]) => [l, vs.filter((v) => matchesQuery(v, query))] as [string, Engine["voices"]]).filter(([, vs]) => vs.length > 0)
     : sections.filter(([l]) => labels.length <= 1 || l === activeChip);
 
-  function row(voice: Engine["voices"][number]) {
-    const installed = voice.installed !== false;
+  function row(voice: Voice) {
     const isSelected = voice.id === currentVoiceId;
-    const busy = downloading === voice.id;
     return (
-      <div
+      <VoiceRow
         key={voice.id}
-        ref={isSelected ? selectedRef : undefined}
-        className={`voice-row${isSelected ? " selected" : ""}${installed ? "" : " not-installed"}`}
-      >
-        {installed ? (
-          <button
-            type="button"
-            className="voice-row-preview"
-            aria-label={`Preview ${voice.name}`}
-            onClick={() => onTogglePreview(engine.id, voice.id)}
-          >
-            {previewKey === `${engine.id}:${voice.id}` ? <IconStop /> : <IconPlay />}
-          </button>
-        ) : (
-          <span className="voice-row-preview" aria-hidden="true" />
-        )}
-        <button
-          type="button"
-          className="voice-row-select"
-          disabled={busy}
-          onClick={() => (installed ? onChoose(voice.id) : onDownload(voice.id))}
-        >
-          {isSelected && (
-            <span className="voice-row-check" aria-hidden="true">
-              <IconCheck />
-            </span>
-          )}
-          <span className="voice-row-name">{voice.name}</span>
-          {voice.gender && !isGenderRedundant(voice) && <span className="voice-row-gender">{voice.gender}</span>}
-          {voice.description && (
-            <span className="voice-row-description" title={voice.description}>
-              {voice.description}
-            </span>
-          )}
-        </button>
-        {!installed && (
-          <button
-            type="button"
-            className="voice-manager-action voice-row-download"
-            aria-label={`Download ${voice.name}`}
-            disabled={downloading !== null}
-            onClick={() => onDownload(voice.id)}
-          >
-            {busy ? "Downloading…" : "Download"}
-          </button>
-        )}
-      </div>
+        {...rowProps(voice)}
+        selected={isSelected}
+        state={voice.installed !== false ? "ready" : "download"}
+        rowRef={isSelected ? selectedRef : undefined}
+      />
     );
   }
 

@@ -340,6 +340,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/docs/{doc_id}/audio/voices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Prepared Voices
+         * @description The voices this book already has audio in, most audio first (the
+         *     voice picker's "Already prepared for this book"). Counted from the files
+         *     on disk, like the durations above, so audio that was cleaned up doesn't
+         *     count.
+         */
+        get: operations["get_prepared_voices_api_docs__doc_id__audio_voices_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/docs/{doc_id}/audio/{chunk_id}.json": {
         parameters: {
             query?: never;
@@ -2399,6 +2422,20 @@ export interface components {
             /** Position Sentence Id */
             position_sentence_id?: string | null;
         };
+        /** PreparedVoice */
+        PreparedVoice: {
+            /** Duration S */
+            duration_s: number;
+            /** Engine Id */
+            engine_id: string;
+            /** Voice Id */
+            voice_id: string;
+        };
+        /** PreparedVoicesResponse */
+        PreparedVoicesResponse: {
+            /** Voices */
+            voices: components["schemas"]["PreparedVoice"][];
+        };
         /** PriorityRequest */
         PriorityRequest: {
             /**
@@ -2482,6 +2519,8 @@ export interface components {
              * @default false
              */
             downloads_paused: boolean;
+            /** Favourite Voices */
+            favourite_voices?: components["schemas"]["VoiceRef"][];
             /**
              * Keep Synthesized Audio
              * @default false
@@ -2562,6 +2601,8 @@ export interface components {
             default_voice_id?: string | null;
             /** Downloads Paused */
             downloads_paused?: boolean | null;
+            /** Favourite Voices */
+            favourite_voices?: components["schemas"]["VoiceRef"][] | null;
             /** Keep Synthesized Audio */
             keep_synthesized_audio?: boolean | null;
             /** Learn Pool Size */
@@ -2678,6 +2719,16 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /**
+         * VoiceRef
+         * @description One voice of one voice model.
+         */
+        VoiceRef: {
+            /** Engine Id */
+            engine_id: string;
+            /** Voice Id */
+            voice_id: string;
         };
         /** _BlendComponentIn */
         _BlendComponentIn: {
@@ -5528,6 +5579,127 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChunkDurationsResponse"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Missing or wrong api token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Cross-site request refused */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Conflict with the current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Gone for good */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Upload too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unsupported file type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Wrong Host header */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description An engine couldn't be reached */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    get_prepared_voices_api_docs__doc_id__audio_voices_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                doc_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreparedVoicesResponse"];
                 };
             };
             /** @description Bad request */
